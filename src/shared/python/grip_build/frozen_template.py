@@ -55,6 +55,7 @@ class CapsulePose:
     radius_m: float
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the JSON-safe form of this capsule, round-tripping :meth:`from_dict`."""
         return {
             "owner": self.owner,
             "segment": self.segment,
@@ -65,6 +66,7 @@ class CapsulePose:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> CapsulePose:
+        """Rebuild a capsule from *raw*, raising :class:`FrozenTemplateError` on bad data."""
         if not isinstance(raw, dict):
             raise FrozenTemplateError("capsule entry must be a JSON object")
         owner = raw.get("owner")
@@ -111,6 +113,7 @@ class HandTemplate:
     capsules: tuple[CapsulePose, ...]
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the JSON-safe form of this hand, round-tripping :meth:`from_dict`."""
         return {
             "role": self.role,
             "curl_sign": self.curl_sign,
@@ -128,6 +131,7 @@ class HandTemplate:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> HandTemplate:
+        """Rebuild a hand from *raw*, rejecting any field outside the schema."""
         if not isinstance(raw, dict):
             raise FrozenTemplateError("hand template must be a JSON object")
         role = raw.get("role")
@@ -239,12 +243,14 @@ class FrozenGripTemplate:
             )
 
     def hand(self, role: str) -> HandTemplate:
+        """Return the stored hand for *role* ("lead" or "trail") or fail closed."""
         for hand in self.hands:
             if hand.role == role:
                 return hand
         raise FrozenTemplateError(f"no {role!r} hand in frozen template")
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the JSON-safe form of the template, round-tripping :meth:`from_dict`."""
         return {
             "schema": self.schema,
             "schema_version": self.schema_version,
@@ -260,13 +266,16 @@ class FrozenGripTemplate:
         }
 
     def canonical_json(self) -> str:
+        """Return the key-sorted compact JSON used to compare templates byte-for-byte."""
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
 
     def to_json(self) -> str:
+        """Return the indented JSON written by :func:`write_frozen_template`."""
         return json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n"
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> FrozenGripTemplate:
+        """Rebuild a template from *raw*; :meth:`__post_init__` still validates the stamp."""
         if not isinstance(raw, dict):
             raise FrozenTemplateError("frozen template must be a JSON object")
         hands_raw = raw.get("hands")
@@ -300,6 +309,7 @@ class FrozenGripTemplate:
 
     @classmethod
     def from_json(cls, blob: str) -> FrozenGripTemplate:
+        """Parse a JSON *blob* into a template via :meth:`from_dict`."""
         return cls.from_dict(json.loads(blob))
 
 
