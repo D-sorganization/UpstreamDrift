@@ -91,7 +91,10 @@ def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
             if node.tag == "texture":
                 if node.get("nchannel", "3") not in {"1", "2", "3", "4"}:
                     raise ValueError("Invalid texture channels")
-                if not node.get("file") and node.get("builtin", "none") == "none":
+                builtin = node.get("builtin", "none")
+                if builtin not in ("none", "gradient", "checker", "flat"):
+                    raise ValueError("Invalid texture builtin")
+                if not node.get("file") and builtin == "none":
                     raise ValueError("Texture requires a source")
                 name = node.get("file")
                 if name in assets:
@@ -100,7 +103,7 @@ def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
                     )
                 if node.get("content_type", "image/png") != "image/png":
                     raise ValueError("Only PNG content is supported")
-            if node.tag == "texture" and node.get("builtin") and not node.get("file"):
+            if node.tag == "texture" and node.get("builtin", "none") != "none":
                 try:
                     width, height = (
                         int(node.get("width", "0")),

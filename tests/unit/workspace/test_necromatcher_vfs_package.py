@@ -205,14 +205,13 @@ def test_texture_allocation_limits():
     from src.shared.python.workspace.necromatcher_vfs import _physical_tree
 
     png = png_bytes()[:16] + (3000).to_bytes(4, "big") * 2
-    repeated = "".join(
-        f'<texture name="{i}" type="2d" file="a.png"/>' for i in range(4)
-    )
-    cube = '<texture name="a" type="skybox" builtin="flat" width="2400" height="1"/>'
-    channels = '<texture name="a" type="2d" builtin="flat" width="1" height="1" nchannel="999"/>'
-    for texture in (repeated, cube, channels, '<texture name="z"/>'):
+    r = "".join(f'<texture name="{i}" type="2d" file="a.png"/>' for i in range(4))
+    c = '<texture name="a" type="skybox" builtin="flat" width="2400" height="1"/>'
+    n = '<texture name="a" type="2d" builtin="flat" width="1" height="1" nchannel="999"/>'
+    x = c.replace('builtin="flat"', 'builtin="flat" file="a.png"')
+    for texture in (r, c, n, '<texture builtin=""/>', x, x.replace("flat", "bad")):
         with pytest.raises(ValueError):
             _physical_tree(
                 f"<mujoco><asset>{texture}</asset></mujoco>",
-                {"a.png": png} if texture == repeated else {},
+                {"a.png": png} if 'file="a.png"' in texture else {},
             )
