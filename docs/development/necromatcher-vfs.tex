@@ -1,0 +1,4 @@
+\documentclass{article}\begin{document}\section*{Optional MuJoCo VFS package binding}
+Version-one ZIPs contain a definition, MJCF, manifest and at most eight PNGs. The ZIP and every input are SHA-256 bound. Duplicate, oversized, missing, unexpected or altered entries fail before compile. Only visual assets and zero-mass, non-colliding visual geoms may differ from regenerated MJCF. Physical mesh assets are unsupported.
+Verified PNGs enter MuJoCo VFS. Names, scalar types and native addresses are checked. Tests compare mass, inertia, qM, bias and acceleration at three states. Package identity is distinct from the legacy XML hash.
+Standalone XML and its binding stay unchanged; fit/range APIs do not implicitly accept package identities. This does not establish likeness, measured anatomy or motion qualification. Test: \texttt{python -m pytest tests/unit/workspace/test\_necromatcher\_vfs\_package.py -q --no-cov}.\end{document}
