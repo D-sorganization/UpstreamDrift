@@ -17,8 +17,7 @@ import sys
 import tempfile
 from typing import Any
 
-from scripts.prepare_golfer_delivery import PLAYERS
-
+PLAYERS: tuple[str, ...] = ()
 MODES = ("sized_candidate", "appearance_only")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -45,19 +44,42 @@ def require_exact_main(repo: Path) -> str:
 
 def catalog_profiles(repo: Path) -> dict[str, dict[str, Any]]:
     """Load all twelve delivery profiles from this checkout's catalog."""
-    sys.path[:0] = [str(repo), str(repo / "src"), str(repo / "vendor/ud-tools/src")]
+    repo = _prepare_checkout(repo)
     from src.shared.python.model_appearance.player_models import player_profile
 
     return {player: player_profile(player) for player in PLAYERS}
 
 
+def _prepare_checkout(repo: Path) -> Path:
+    repo = Path(repo).resolve(strict=True)
+    if not Path(__file__).resolve().is_relative_to(repo):
+        raise ValueError("Gate script is outside the verified checkout")
+    for name, module in sys.modules.items():
+        if name.partition(".")[0] in {"src", "scripts"}:
+            paths = (
+                getattr(module, "__file__", None),
+                *getattr(module, "__path__", ()),
+            )
+            if any(p and not Path(p).resolve().is_relative_to(repo) for p in paths):
+                raise ValueError(f"Cached project module is outside checkout: {name}")
+    sys.path[:0] = [str(repo), str(repo / "src"), str(repo / "vendor/ud-tools/src")]
+    return repo
+
+
+def _load_runner(repo: Path):
+    repo = _prepare_checkout(repo)
+    from scripts import prepare_golfer_delivery as runner
+
+    _prepare_checkout(repo)
+    global PLAYERS
+    PLAYERS = tuple(runner.PLAYERS)
+    return runner
+
+
 def _canonical(value: Any) -> bytes:
     return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
 
 
 def reviewed_bundle_digest(
@@ -68,61 +90,29 @@ def reviewed_bundle_digest(
         raise ValueError(
             "Reviewed digest requires all twelve profiles and a full commit"
         )
-    rows = []
-    for player in PLAYERS:
-        for mode in MODES:
-            folder = root / "models" / mode / player
-            files = (
-                "model.appearance.json",
-                "model.visual.json",
-                "receipt.json",
-                "model.xml",
-            )
-            hashes = {}
-            for name in files:
-                path = folder / name
-                if not path.is_file() or path.is_symlink():
-                    raise ValueError(f"missing reviewed bundle member: {path}")
-                hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-            receipt = json.loads((folder / "receipt.json").read_text(encoding="utf-8"))
-            if receipt.get("player") != player or receipt.get("mode") != mode:
-                raise ValueError(f"source receipt identity mismatch: {player}/{mode}")
-            rows.append(
-                {
-                    "player_id": player,
-                    "mode": mode,
-                    "catalog_profile_sha256": hashlib.sha256(
-                        _canonical(profiles[player])
-                    ).hexdigest(),
-                    "files": hashes,
-                }
-            )
+    rows = [_digest_row(root, p, m, profiles[p]) for p in PLAYERS for m in MODES]
     return hashlib.sha256(
         _canonical({"source_commit": source_commit, "rows": rows})
     ).hexdigest()
 
 
-def reviewed_digest_from_scratch(repo: Path, root: Path) -> str:
-    """Return a digest for a complete preliminary scratch bundle."""
-    manifest = json.loads((root / "delivery-manifest.json").read_text(encoding="utf-8"))
-    rows = manifest.get("models", [])
-    if manifest.get("status") != "scratch_preliminary_not_final" or manifest.get(
-        "players"
-    ) != list(PLAYERS):
-        raise ValueError("Review tokens require a complete preliminary scratch bundle")
-    if (
-        not isinstance(rows, list)
-        or len(rows) != len(PLAYERS)
-        or {row.get("player_id") for row in rows} != set(PLAYERS)
-        or any(
-            {v.get("mode") for v in row.get("variants", [])} != set(MODES)
-            for row in rows
-        )
-    ):
-        raise ValueError("Scratch manifest roster or modes are incomplete")
-    return reviewed_bundle_digest(
-        root, catalog_profiles(repo), manifest["source_commit"]
-    )
+def _digest_row(root: Path, player: str, mode: str, profile: dict[str, Any]):
+    folder = root / "models" / mode / player
+    names = ("model.appearance.json", "model.visual.json", "receipt.json", "model.xml")
+    paths = {n: folder / n for n in names}
+    if any(not p.is_file() or p.is_symlink() for p in paths.values()):
+        raise ValueError(f"missing reviewed bundle member: {folder}")
+    receipt = json.loads(paths["receipt.json"].read_text(encoding="utf-8"))
+    if receipt.get("player") != player or receipt.get("mode") != mode:
+        raise ValueError(f"source receipt identity mismatch: {player}/{mode}")
+    return {
+        "player_id": player,
+        "mode": mode,
+        "catalog_profile_sha256": hashlib.sha256(_canonical(profile)).hexdigest(),
+        "files": {
+            n: hashlib.sha256(p.read_bytes()).hexdigest() for n, p in paths.items()
+        },
+    }
 
 
 def _overlaps(left: Path, right: Path) -> bool:
@@ -185,15 +175,15 @@ def _verify_manifest(
         ) != profile.get("limitations", []):
             raise ValueError(f"Source provenance or uncertainties changed for {player}")
         variants = row.get("variants", [])
-        valid = len(variants) == len(MODES) and {
-            v.get("mode") for v in variants
-        } == set(MODES)
-        valid = valid and all(
-            isinstance(v.get("import"), dict)
-            and v["import"].get("native_binding_verified") is True
-            for v in variants
-        )
-        if not valid:
+        if (
+            len(variants) != len(MODES)
+            or {v.get("mode") for v in variants} != set(MODES)
+            or not all(
+                isinstance(v.get("import"), dict)
+                and v["import"].get("native_binding_verified") is True
+                for v in variants
+            )
+        ):
             raise ValueError(f"Both model modes are required for {player}")
 
 
@@ -248,10 +238,8 @@ def finalize(repo: Path, output: Path, expected_digest: str) -> dict[str, Any]:
         raise ValueError("A full operator-reviewed SHA-256 digest is required")
     source_commit = require_exact_main(repo)
     target = safe_output_target(repo, output)
+    runner = _load_runner(repo)
     profiles = catalog_profiles(repo)
-    sys.path[:0] = [str(repo), str(repo / "src"), str(repo / "vendor/ud-tools/src")]
-    from scripts import prepare_golfer_delivery as runner
-
     importer = runner._import_api(required=True)
     if importer is None:
         raise RuntimeError("Final delivery requires the merged catalog importer")

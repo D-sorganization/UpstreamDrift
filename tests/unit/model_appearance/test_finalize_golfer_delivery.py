@@ -1,14 +1,17 @@
 import json
+import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
-import scripts
 
 from scripts import finalize_golfer_delivery as final
 
 pytestmark = pytest.mark.unit
+PLAYER_IDS = "mac_ogrady rory_mcilroy jon_rahm dustin_johnson sergio_garcia tom_watson greg_norman_1986 moe_norman george_knudson john_schlee johnny_miller lee_trevino"
+PLAYERS = tuple(PLAYER_IDS.split())
 
 
 def _git(cwd, *args):
@@ -27,7 +30,7 @@ def _git_pair(tmp_path):
     _git(repo, "add", "profile.txt")
     _git(repo, "commit", "-m", "initial")
     _git(repo, "push", "-u", "origin", "main")
-    return repo, remote
+    return repo
 
 
 def _bundle(root):
@@ -37,7 +40,7 @@ def _bundle(root):
         "receipt.json": '{{"player":"{player}","mode":"{mode}"}}',
         "model.xml": "<model/>",
     }
-    for player in final.PLAYERS:
+    for player in PLAYERS:
         for mode in final.MODES:
             folder = root / "models" / mode / player
             folder.mkdir(parents=True)
@@ -46,21 +49,16 @@ def _bundle(root):
 
 
 def test_fresh_main_check_rejects_stale_and_dirty_checkout(tmp_path):
-    repo, remote = _git_pair(tmp_path)
+    repo = _git_pair(tmp_path)
     expected = final.require_exact_main(repo)
     _git(repo, "checkout", "--detach", "HEAD")
     assert final.require_exact_main(repo) == expected
-    other = tmp_path / "other"
-    _git(tmp_path, "clone", str(remote), str(other))
-    _git(other, "config", "user.name", "Test Agent")
-    _git(other, "config", "user.email", "test@users.noreply.github.com")
-    (other / "profile.txt").write_text("v2")
-    _git(other, "add", "profile.txt")
-    _git(other, "commit", "-m", "advance main")
-    _git(other, "push", "origin", "main")
-    with pytest.raises(
-        ValueError, match="HEAD does not match freshly fetched origin/main"
-    ):
+    (repo / "profile.txt").write_text("v2")
+    _git(repo, "add", "profile.txt")
+    _git(repo, "commit", "-m", "advance main")
+    _git(repo, "push", "origin", "HEAD:main")
+    _git(repo, "reset", "--hard", expected)
+    with pytest.raises(ValueError, match="origin/main"):
         final.require_exact_main(repo)
     _git(repo, "reset", "--hard", "origin/main")
     (repo / "untracked.txt").write_text("dirty")
@@ -68,11 +66,29 @@ def test_fresh_main_check_rejects_stale_and_dirty_checkout(tmp_path):
         final.require_exact_main(repo)
 
 
+@pytest.mark.parametrize("name", ("src.foreign", "scripts.prepare_golfer_delivery"))
+def test_project_code_must_come_from_selected_checkout(tmp_path, monkeypatch, name):
+    with pytest.raises(ValueError, match="Gate script is outside"):
+        final._prepare_checkout(tmp_path)
+    foreign = types.SimpleNamespace(__file__=str(tmp_path / "foreign.py"))
+    monkeypatch.setitem(sys.modules, name, foreign)
+    with pytest.raises(ValueError, match="outside checkout"):
+        final._prepare_checkout(Path(final.__file__).resolve().parents[1])
+    result = subprocess.run(
+        [sys.executable, str(final.__file__), "--help"],
+        cwd=tmp_path,
+        env=os.environ | {"PYTHONPATH": ""},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0 and "--reviewed-digest" in result.stdout
+
+
 def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkeypatch):
     repo, commit = tmp_path / "repo", "a" * 40
+    monkeypatch.setattr(final, "PLAYERS", PLAYERS)
     profiles = {
-        p: {"sources": [p], "limitations": ["appearance estimate"]}
-        for p in final.PLAYERS
+        p: {"sources": [p], "limitations": ["appearance estimate"]} for p in PLAYERS
     }
     repo.mkdir()
     review = tmp_path / "review"
@@ -81,8 +97,8 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     output = tmp_path.parent / f"{tmp_path.name}-delivery"
     outcome = {"case": "tampered"}
 
-    def run(self, root, staging, players, importer):
-        assert players == final.PLAYERS and importer is not None
+    def run(root, staging, players, importer):
+        assert players == PLAYERS and importer is not None
         _bundle(staging)
         receipt = staging / "models" / final.MODES[0] / players[0] / "receipt.json"
         if outcome["case"] == "tampered":
@@ -106,9 +122,9 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
             "library_import": "verified",
             "warnings": ["No historical motion is fitted."],
             "models": [
-                {
+                profiles[p]
+                | {
                     "player_id": p,
-                    "sources": profiles[p]["sources"],
                     "uncertainties": profiles[p]["limitations"],
                     "variants": [
                         {"mode": m, "import": {"native_binding_verified": True}}
@@ -119,20 +135,16 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
             ],
         }
 
-    runner = type(
-        "Runner",
-        (),
-        {
-            "_import_api": lambda self, required: (
-                None if outcome["case"] == "no importer" else object()
-            ),
-            "run": run,
-        },
-    )()
+    runner = types.SimpleNamespace(
+        _import_api=lambda required: (
+            None if outcome["case"] == "no importer" else object()
+        ),
+        run=run,
+    )
     monkeypatch.setattr(final, "require_exact_main", lambda _: commit)
     monkeypatch.setattr(final, "safe_output_target", lambda *_: output)
     monkeypatch.setattr(final, "catalog_profiles", lambda _: profiles)
-    monkeypatch.setattr(scripts, "prepare_golfer_delivery", runner, raising=False)
+    monkeypatch.setattr(final, "_load_runner", lambda _: runner)
     outcome["case"] = "no importer"
     with pytest.raises(RuntimeError, match="merged catalog importer"):
         final.finalize(repo, output, expected)
@@ -150,10 +162,7 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     assert result["status"] == manifest["status"] == "final_candidate"
     assert manifest["exact_origin_main"] == commit
     assert manifest["reviewed_catalog_receipt_sha256"] == expected
-    assert (
-        manifest["models"][0]["uncertainties"]
-        == profiles[final.PLAYERS[0]]["limitations"]
-    )
+    assert manifest["models"][0]["uncertainties"] == profiles[PLAYERS[0]]["limitations"]
     assert "delivery-manifest.json" in (output / "SHA256SUMS").read_text()
 
 
