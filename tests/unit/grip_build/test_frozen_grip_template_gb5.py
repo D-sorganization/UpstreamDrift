@@ -29,6 +29,8 @@ from src.shared.python.model_appearance.grip_hand_mesh import (
     components_from_frozen_template,
 )
 
+pytestmark = [pytest.mark.unit]
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 INVENTORY = REPO_ROOT / "src" / "config" / "grip_capability_inventory.json"
 AUDIT = REPO_ROOT / "docs" / "development" / "full_body_models" / "HANDS_AUDIT.md"
