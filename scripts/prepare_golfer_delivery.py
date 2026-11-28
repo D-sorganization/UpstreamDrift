@@ -433,6 +433,7 @@ def main() -> int:
     os.environ.setdefault("MUJOCO_GL", "egl")
     output = _output(args.output)
     manifest = run(repo, output, selected, importer)
+    print(f"Scratch output: {output} ({manifest['status']})")
     return 0
 
 
