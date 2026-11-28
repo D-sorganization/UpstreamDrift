@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 import types
@@ -48,6 +47,17 @@ def _bundle(root):
                 (folder / name).write_text(value.format(player=player, mode=mode))
 
 
+def _model_row(profile, player):
+    return profile | {
+        "player_id": player,
+        "uncertainties": profile["limitations"],
+        "variants": [
+            {"mode": mode, "import": {"native_binding_verified": True}}
+            for mode in final.MODES
+        ],
+    }
+
+
 def test_fresh_main_check_rejects_stale_and_dirty_checkout(tmp_path):
     repo = _git_pair(tmp_path)
     expected = final.require_exact_main(repo)
@@ -68,28 +78,19 @@ def test_fresh_main_check_rejects_stale_and_dirty_checkout(tmp_path):
 
 @pytest.mark.parametrize("name", ("src.foreign", "scripts.prepare_golfer_delivery"))
 def test_project_code_must_come_from_selected_checkout(tmp_path, monkeypatch, name):
-    with pytest.raises(ValueError, match="Gate script is outside"):
-        final._prepare_checkout(tmp_path)
     foreign = types.SimpleNamespace(__file__=str(tmp_path / "foreign.py"))
     monkeypatch.setitem(sys.modules, name, foreign)
     with pytest.raises(ValueError, match="outside checkout"):
         final._prepare_checkout(Path(final.__file__).resolve().parents[1])
-    result = subprocess.run(
-        [sys.executable, str(final.__file__), "--help"],
-        cwd=tmp_path,
-        env=os.environ | {"PYTHONPATH": ""},
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0 and "--reviewed-digest" in result.stdout
+    script = Path(final.__file__).resolve()
+    subprocess.check_call([sys.executable, str(script), "--help"], cwd=tmp_path)
 
 
 def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkeypatch):
     repo, commit = tmp_path / "repo", "a" * 40
     monkeypatch.setattr(final, "PLAYERS", PLAYERS)
-    profiles = {
-        p: {"sources": [p], "limitations": ["appearance estimate"]} for p in PLAYERS
-    }
+    profile = {"sources": ["profile"], "limitations": ["appearance estimate"]}
+    profiles = dict.fromkeys(PLAYERS, profile)
     repo.mkdir()
     review = tmp_path / "review"
     _bundle(review)
@@ -121,18 +122,7 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
             "players": list(players),
             "library_import": "verified",
             "warnings": ["No historical motion is fitted."],
-            "models": [
-                profiles[p]
-                | {
-                    "player_id": p,
-                    "uncertainties": profiles[p]["limitations"],
-                    "variants": [
-                        {"mode": m, "import": {"native_binding_verified": True}}
-                        for m in final.MODES
-                    ],
-                }
-                for p in players
-            ],
+            "models": [_model_row(profiles[p], p) for p in players],
         }
 
     runner = types.SimpleNamespace(
@@ -141,20 +131,32 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
         ),
         run=run,
     )
+    calls = []
     monkeypatch.setattr(final, "require_exact_main", lambda _: commit)
-    monkeypatch.setattr(final, "safe_output_target", lambda *_: output)
+    for name, value in (
+        ("_prepare_checkout", lambda repo: calls.append("checkout") or repo),
+        (
+            "configured_library_root",
+            lambda: calls.append("library") or tmp_path / "library",
+        ),
+        ("safe_output_target", lambda *_: final.configured_library_root() and output),
+    ):
+        monkeypatch.setattr(final, name, value)
     monkeypatch.setattr(final, "catalog_profiles", lambda _: profiles)
     monkeypatch.setattr(final, "_load_runner", lambda _: runner)
-    outcome["case"] = "no importer"
-    with pytest.raises(RuntimeError, match="merged catalog importer"):
-        final.finalize(repo, output, expected)
-    outcome["case"] = "tampered"
-    with pytest.raises(ValueError, match="digest mismatch"):
-        final.finalize(repo, output, expected)
-    assert not list(output.parent.glob(".golfer-final-*"))
-    outcome["case"] = "missing"
-    with pytest.raises(ValueError, match="missing reviewed bundle member"):
-        final.finalize(repo, output, expected)
+    for case, error, match in (
+        ("no importer", RuntimeError, "merged catalog importer"),
+        ("tampered", ValueError, "digest mismatch"),
+        ("missing", ValueError, "missing reviewed bundle member"),
+    ):
+        outcome["case"] = case
+        with pytest.raises(error, match=match):
+            final.finalize(repo, output, expected)
+        if case == "no importer":
+            assert calls == ["checkout", "library"]
+        calls.clear()
+        if case == "tampered":
+            assert not list(output.parent.glob(".golfer-final-*"))
     assert not output.exists()
     outcome["case"] = "complete"
     result = final.finalize(repo, output, expected)

@@ -237,6 +237,7 @@ def finalize(repo: Path, output: Path, expected_digest: str) -> dict[str, Any]:
     if not _SHA256.fullmatch(expected_digest):
         raise ValueError("A full operator-reviewed SHA-256 digest is required")
     source_commit = require_exact_main(repo)
+    repo = _prepare_checkout(repo)
     target = safe_output_target(repo, output)
     runner = _load_runner(repo)
     profiles = catalog_profiles(repo)
