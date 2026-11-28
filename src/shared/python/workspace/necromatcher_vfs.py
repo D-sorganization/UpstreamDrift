@@ -63,7 +63,7 @@ def _asset_names(assets: dict[str, bytes]) -> None:
         raise ValueError("Invalid VFS asset names or sizes")
 
 
-def _physical_tree(xml: str, names: set[str]) -> str:
+def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
     """Remove only safe visual elements, rejecting external or physical mesh inputs."""
     if (
         not isinstance(xml, str)
@@ -88,7 +88,17 @@ def _physical_tree(xml: str, names: set[str]) -> str:
                 > {"texture": 64, "mesh": 256, "material": 128}[node.tag]
             ):
                 raise ValueError("Package asset count exceeds limit")
-            if node.tag == "texture" and node.get("builtin"):
+            if node.tag == "texture":
+                if node.get("nchannel", "3") not in {"1", "2", "3", "4"}:
+                    raise ValueError("Invalid texture channels")
+                name = node.get("file")
+                if name in assets:
+                    pixels += _png_pixels(assets[name]) * (
+                        6 if node.get("type", "cube") in {"cube", "skybox"} else 1
+                    )
+                if node.get("content_type", "image/png") != "image/png":
+                    raise ValueError("Only PNG content is supported")
+            if node.tag == "texture" and node.get("builtin") and not node.get("file"):
                 try:
                     width, height = (
                         int(node.get("width", "0")),
@@ -98,9 +108,13 @@ def _physical_tree(xml: str, names: set[str]) -> str:
                     raise ValueError("Invalid texture dimensions") from exc
                 if not 1 <= width <= 4096 or not 1 <= height <= 4096:
                     raise ValueError("Texture dimensions exceed limit")
-                pixels += width * height * (6 if node.get("type") == "cube" else 1)
-                if pixels > 32_000_000:
-                    raise ValueError("Procedural texture pixels exceed limit")
+                pixels += width * (
+                    6 * width
+                    if node.get("type", "cube") in {"cube", "skybox"}
+                    else height
+                )
+            if pixels > 32_000_000:
+                raise ValueError("Texture pixels exceed limit")
             for element in node.iter():
                 if element.tag == "plugin":
                     raise ValueError("Asset plugins are unsupported")
@@ -114,7 +128,7 @@ def _physical_tree(xml: str, names: set[str]) -> str:
                             raise ValueError("Only PNG texture files are supported")
                         used_files.add(value)
         root.remove(asset)
-    if used_files != names:
+    if used_files != set(assets):
         raise ValueError("Texture references differ from VFS manifest")
     for parent in root.iter():
         if parent.tag == "include" or any(
@@ -145,7 +159,7 @@ def _validate(definition: bytes, xml: str, assets: dict[str, bytes]) -> None:
         raise ValueError("Invalid native definition")
     try:
         original = export_bound_native_xml(definition)
-        if _physical_tree(original, set()) != _physical_tree(xml, set(assets)):
+        if _physical_tree(original, {}) != _physical_tree(xml, assets):
             raise ValueError("Package changes canonical physical XML")
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError("Invalid package definition") from exc
