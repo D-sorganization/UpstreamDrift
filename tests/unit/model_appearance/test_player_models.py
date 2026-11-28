@@ -160,6 +160,34 @@ def test_unknown_cap_style_fails_before_output_creation(tmp_path):
     assert not output.exists()
 
 
+def test_structured_baseball_override_replaces_straw_material(tmp_path, monkeypatch):
+    """Do not retain a straw material when selecting the structured cap."""
+    from src.shared.python.model_appearance import player_models
+    from src.shared.python.motion_matching.execution.golfer_reference_specs import (
+        reference_spec,
+    )
+    from src.engines.physics_engines.mujoco.python import full_body_mjcf
+
+    source = tmp_path / "base.json"
+    source.write_text(json.dumps(reference_spec("driver")))
+    monkeypatch.setattr(
+        full_body_mjcf,
+        "export_full_body_mjcf",
+        lambda *_args, **_kwargs: ("<mujoco/>", {}),
+    )
+    result = player_models.export_player(
+        "sam_snead",
+        tmp_path / "structured-cap",
+        base_spec=source,
+        cap_style="baseball_cap_structured",
+    )
+    appearance = json.loads((result.parent / "model.appearance.json").read_text())
+    receipt = json.loads((result.parent / "receipt.json").read_text())
+    assert appearance["head"]["cap_material"] == "cap_white"
+    assert receipt["profile"]["appearance"]["head"]["cap_material"] == "hat_straw"
+    assert receipt["appearance_override"]["head.cap_material"] == "cap_white"
+
+
 def test_cli_forwards_cap_style_to_exporter(tmp_path, monkeypatch):
     """Forward a selected cap override to each fresh appearance export."""
     from scripts import export_player_models
