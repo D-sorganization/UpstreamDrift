@@ -1154,6 +1154,7 @@
 {"path": "impact_optimization/swing_variant.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/trajectory_optimiser.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/trust_region.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
+{"path": "impact_optimization/trust_region_acceptance.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_parameters/__init__.py", "classification": "ud-only", "package": "impact_parameters", "spelling_only": false}
 {"path": "impact_parameters/adapters/__init__.py", "classification": "ud-only", "package": "impact_parameters", "spelling_only": false}
 {"path": "impact_parameters/adapters/club_face.py", "classification": "ud-only", "package": "impact_parameters", "spelling_only": false}
