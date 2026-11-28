@@ -1,9 +1,9 @@
-"""Optional native VFS packages bind exact visual assets without changing physics."""
+"""Optional VFS packages bind exact visual assets without changing physics."""
 
 import io
 import json
-import zipfile
 import warnings
+import zipfile
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -14,18 +14,15 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 
 
 def png_bytes():
-    """Produce a tiny, valid RGB PNG for VFS tests."""
-    data = io.BytesIO()
-    Image.new("RGB", (2, 2), (128, 96, 64)).save(data, format="PNG")
-    return data.getvalue()
-
-
-PNG = png_bytes()
+    """Create a valid miniature texture with no external file."""
+    out = io.BytesIO()
+    Image.new("RGB", (2, 2), (128, 96, 64)).save(out, format="PNG")
+    return out.getvalue()
 
 
 @pytest.fixture(scope="module")
 def package_parts():
-    """Build the real 52-coordinate reference and attach a visual-only VFS texture."""
+    """Export the styled canonical plant and add a zero-mass textured visual."""
     pytest.importorskip("mujoco")
     from src.shared.python.motion_matching.execution.golfer_reference_specs import (
         reference_spec,
@@ -38,13 +35,10 @@ def package_parts():
     ).encode()
     original = export_bound_native_xml(definition)
     root = ET.fromstring(original)
-    asset = root.find("asset")
-    if asset is None:
-        asset = ET.SubElement(root, "asset")
+    asset, world = root.find("asset"), root.find("worldbody")
+    assert asset is not None and world is not None
     ET.SubElement(asset, "texture", name="package_test", type="2d", file="skin.png")
     ET.SubElement(asset, "material", name="package_mat", texture="package_test")
-    world = root.find("worldbody")
-    assert world is not None
     ET.SubElement(
         world,
         "geom",
@@ -58,102 +52,69 @@ def package_parts():
     return spec, definition, original, ET.tostring(root, encoding="unicode")
 
 
-def test_vfs_package_binds_native_model_and_preserves_legacy(
-    fit_case, tmp_path, package_parts, monkeypatch
-):
-    """Import and bind a verified package while keeping legacy native physics unchanged."""
-    from src.shared.python.workspace.necromatcher_vfs import (
-        make_native_package,
-        load_native_package_binding,
-    )
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
+def test_package_compiles_without_changing_legacy_plant(package_parts):
+    """Verify the VFS model preserves all 52 native DOFs and dynamics."""
     import mujoco
-
-    lib, _, _ = fit_case
-    spec, definition, original, visual = package_parts
-    raw = make_native_package(definition, visual, {"skin.png": PNG})
-    assert raw == make_native_package(definition, visual, {"skin.png": PNG})
-    path = tmp_path / "model.zip"
-    path.write_bytes(raw)
-    asset = lib.add_model(
-        "vfs_model",
-        "practice",
-        path,
-        engine="mujoco",
-        dofs=tuple(spec["coordinate_order"]),
-    )
+    from src.shared.python.motion_matching.pipeline.plant import get_plant
     from src.shared.python.motion_matching.pipeline.plants.mujoco_plant import (
         MujocoMatchingPlant,
     )
+    from src.shared.python.workspace.necromatcher_vfs import (
+        make_native_package,
+        read_native_package,
+    )
 
+    spec, definition, _, visual = package_parts
+    png = png_bytes()
+    package = make_native_package(definition, visual, {"skin.png": png})
+    assert package == make_native_package(definition, visual, {"skin.png": png})
+    raw, xml, assets = read_native_package(package)
+    assert raw == definition
     plain = get_plant("mujoco", definition)
     assert isinstance(plain, MujocoMatchingPlant)
-    bound = load_native_package_binding(lib, asset.dataset_id, plain.coordinate_units)
-    assert bound.model_hash == asset.metadata["hash"]
-    assert tuple(bound.plant.coordinate_order) == tuple(spec["coordinate_order"])
-    assert bound.visual_model.nq == bound.visual_model.nv == 52
-    with pytest.raises(ValueError, match="units differ"):
-        load_native_package_binding(lib, asset.dataset_id, ("m",) * 52)
-    keys: tuple[str, ...] = ("body_mass", "body_inertia", "body_ipos", "body_pos")
-    keys += ("jnt_qposadr", "jnt_range")
+    model = mujoco.MjModel.from_xml_string(xml, assets=assets)
+    assert model.nq == model.nv == 52
+    assert tuple(plain.coordinate_order) == tuple(spec["coordinate_order"])
+    keys = (
+        "body_mass",
+        "body_inertia",
+        "body_ipos",
+        "body_pos",
+        "jnt_qposadr",
+        "jnt_range",
+    )
     for key in keys:
         np.testing.assert_array_equal(
-            getattr(bound.visual_model, key), getattr(plain.adapter.model, key)
+            getattr(model, key), getattr(plain.adapter.model, key)
         )
     for phase in (0.0, 0.03, -0.04):
         states = []
-        for model in (bound.visual_model, plain.adapter.model):
-            state = mujoco.MjData(model)
-            state.qpos[:] = model.qpos0 + phase
+        for native in (model, plain.adapter.model):
+            state = mujoco.MjData(native)
+            state.qpos[:] = native.qpos0 + phase
             state.qvel[:] = phase
-            mujoco.mj_forward(model, state)
+            mujoco.mj_forward(native, state)
             states.append(state)
         for key in ("qM", "qfrc_bias", "qacc"):
             np.testing.assert_array_equal(
                 getattr(states[0], key), getattr(states[1], key)
             )
-    from src.shared.python.workspace.necromatcher_native import (
-        load_native_model_binding,
-    )
-
-    legacy_path = tmp_path / "legacy.xml"
-    legacy_path.write_text(original)
-    legacy = lib.add_model(
-        "legacy_vfs_test",
-        "practice",
-        legacy_path,
-        engine="mujoco",
-        dofs=tuple(spec["coordinate_order"]),
-    )
-    assert (
-        load_native_model_binding(
-            lib, legacy.dataset_id, definition, plain.coordinate_units
-        ).model_hash
-        == legacy.metadata["hash"]
-    )
-
-    original_load = lib.load_asset
-
-    def swap_after_verify(model_id):
-        """Simulate a file swap immediately after the library's own check."""
-        loaded = original_load(model_id)
-        (lib.root / loaded.path).write_bytes(raw + b"swapped")
-        return loaded
-
-    monkeypatch.setattr(lib, "load_asset", swap_after_verify)
-    with pytest.raises(ValueError, match="changed after verification"):
-        load_native_package_binding(lib, asset.dataset_id, plain.coordinate_units)
 
 
-def test_reject_bad_package_components(package_parts):
-    """Reject mutated assets, duplicate entries and changed physical structure."""
+def test_bad_inputs_rejected(package_parts, monkeypatch):
+    """Reject altered archive contents and changes outside safe visual scope."""
     from src.shared.python.workspace.necromatcher_vfs import (
         make_native_package,
         read_native_package,
     )
 
     _, definition, original, visual = package_parts
-    raw = make_native_package(definition, visual, {"skin.png": PNG})
+    monkeypatch.setattr(
+        "src.shared.python.workspace.necromatcher_vfs.export_bound_native_xml",
+        lambda _: original,
+    )
+    png = png_bytes()
+    raw = make_native_package(definition, visual, {"skin.png": png})
     with zipfile.ZipFile(io.BytesIO(raw)) as src:
         files = {n: src.read(n) for n in src.namelist()}
     for name, replacement in (
@@ -161,58 +122,79 @@ def test_reject_bad_package_components(package_parts):
         ("model.xml", b"<mujoco/>"),
         ("definition.json", b"{}"),
         ("manifest.json", b"{}"),
+        ("unexpected", b"x"),
     ):
         changed = dict(files)
         changed[name] = replacement
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w") as dest:
-            for item, content in changed.items():
-                dest.writestr(item, content)
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as dest:
+            for key, value in changed.items():
+                dest.writestr(key, value)
         with pytest.raises(ValueError):
-            read_native_package(output.getvalue())
-    physical_xml = ET.fromstring(original)
-    option = physical_xml.find("option")
-    assert option is not None
-    option.set("gravity", "0 0 -1")
-    with pytest.raises(ValueError):
-        make_native_package(
-            definition, ET.tostring(physical_xml, encoding="unicode"), {}
-        )
-    bad = ET.fromstring(visual)
-    world = bad.find("worldbody")
-    assert world is not None
-    ET.SubElement(
-        world,
-        "geom",
-        {"class": "visual", "type": "sphere", "size": "1", "mass": "1"},
-    )
-    with pytest.raises(ValueError, match="physical overrides"):
-        make_native_package(
-            definition, ET.tostring(bad, encoding="unicode"), {"skin.png": PNG}
-        )
-    assert raw != make_native_package(
-        definition, visual, {"skin.png": PNG + b"different"}
-    )
-    with pytest.raises(ValueError):
-        make_native_package(definition, visual, {"../skin.png": PNG})
-    with pytest.raises(ValueError):
-        make_native_package(definition, visual, {})
-    external = ET.fromstring(original)
-    ET.SubElement(external, "include", file="../unsafe.xml")
-    with pytest.raises(ValueError, match="includes"):
-        make_native_package(definition, ET.tostring(external, encoding="unicode"), {})
-    default = ET.fromstring(original)
-    defaults = default.find("default")
-    assert defaults is not None
-    ET.SubElement(defaults, "geom", mesh="physical_asset")
-    with pytest.raises(ValueError, match="asset references"):
-        make_native_package(definition, ET.tostring(default, encoding="unicode"), {})
-    output = io.BytesIO()
-    with warnings.catch_warnings():
+            read_native_package(out.getvalue())
+    out = io.BytesIO()
+    with warnings.catch_warnings(), zipfile.ZipFile(out, "w") as dest:
         warnings.simplefilter("ignore", UserWarning)
-        with zipfile.ZipFile(output, "w") as dest:
-            for name, data in files.items():
-                dest.writestr(name, data)
-            dest.writestr("manifest.json", files["manifest.json"])
+        for name, data in files.items():
+            dest.writestr(name, data)
+        dest.writestr("manifest.json", files["manifest.json"])
     with pytest.raises(ValueError, match="Duplicate"):
-        read_native_package(output.getvalue())
+        read_native_package(out.getvalue())
+    assert raw != make_native_package(
+        definition, visual, {"skin.png": png + b"changed"}
+    )
+    for assets in (
+        {"../skin.png": png},
+        {},
+        {"skin.png": b"not a PNG"},
+        {"skin.png": png[:16] + (99999).to_bytes(4, "big") + png[20:]},
+    ):
+        with pytest.raises(ValueError):
+            make_native_package(definition, visual, assets)
+    for alteration in (
+        "physical",
+        "mass",
+        "include",
+        "default_mesh",
+        "default_visual",
+        "namespace",
+        "huge_texture",
+    ):
+        tree = ET.fromstring(visual)
+        world, defaults, asset = (
+            tree.find("worldbody"),
+            tree.find("default"),
+            tree.find("asset"),
+        )
+        assert world is not None and defaults is not None and asset is not None
+        if alteration == "physical":
+            option = tree.find("option")
+            assert option is not None
+            option.set("gravity", "0 0 -1")
+        elif alteration == "mass":
+            ET.SubElement(
+                world,
+                "geom",
+                {"class": "visual", "type": "sphere", "size": "1", "mass": "1"},
+            )
+        elif alteration == "include":
+            ET.SubElement(tree, "include", file="../unsafe.xml")
+        elif alteration == "default_mesh":
+            ET.SubElement(defaults, "geom", mesh="physical_asset")
+        elif alteration == "default_visual":
+            ET.SubElement(defaults, "geom", {"class": "visual", "mass": "1"})
+        elif alteration == "namespace":
+            tree.set("xmlns:evil", "urn:evil")
+        else:
+            ET.SubElement(
+                asset,
+                "texture",
+                name="huge",
+                builtin="flat",
+                width="99999",
+                height="99999",
+            )
+        with pytest.raises(ValueError):
+            make_native_package(
+                definition, ET.tostring(tree, encoding="unicode"), {"skin.png": png}
+            )

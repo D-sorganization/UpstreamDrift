@@ -1,4 +1,20 @@
-\documentclass{article}\begin{document}\section*{Optional MuJoCo VFS package binding}
-Version-one ZIPs contain a definition, MJCF, manifest and at most eight PNGs. The ZIP and every input are SHA-256 bound. Duplicate, oversized, missing, unexpected or altered entries fail before compile. Only visual assets and zero-mass, non-colliding visual geoms may differ from regenerated MJCF. Physical mesh assets are unsupported.
-Verified PNGs enter MuJoCo VFS. Names, scalar types and native addresses are checked. Tests compare mass, inertia, qM, bias and acceleration at three states. Package identity is distinct from the legacy XML hash.
-Standalone XML and its binding stay unchanged; fit/range APIs do not implicitly accept package identities. This does not establish likeness, measured anatomy or motion qualification. Test: \texttt{python -m pytest tests/unit/workspace/test\_necromatcher\_vfs\_package.py -q --no-cov}.\end{document}
+\documentclass{article}
+\begin{document}
+\section*{Optional MuJoCo VFS Package Format}
+Version-one packages contain a definition, MJCF, manifest and at most eight
+PNG assets. The exact deterministic ZIP is SHA-256 identifiable, and its
+canonical manifest hashes each input. Duplicate, oversized, malformed, missing,
+unexpected or altered entries fail verification. PNG dimensions and procedural
+texture allocation are bounded before native compilation. Namespaces, external
+paths, includes, physical mesh dependencies and visual-geom physical overrides
+are rejected. The nonvisual tree must match MJCF regenerated from the definition.
+A test compiles the verified VFS assets and compares 52-coordinate mass, inertia,
+qM, bias and acceleration at three states against the canonical physical plant.
+This encoder/verifier does not register or bind packages in Necromatcher; issue
+15996 tracks that separately. Existing standalone XML export and binding remain
+unchanged. Visual geom IDs can differ; consumers must resolve names rather than
+reuse IDs. This is not likeness, measured anatomy or motion qualification.
+\begin{verbatim}
+python -m pytest tests/unit/workspace/test_necromatcher_vfs_package.py -q --no-cov
+\end{verbatim}
+\end{document}

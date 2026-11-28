@@ -12,9 +12,6 @@ import io
 import json
 import re
 import zipfile
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
 from xml.etree import ElementTree as ET
 
 from .necromatcher_ranges import export_bound_native_xml
@@ -30,6 +27,19 @@ _MAX_TOTAL = 32_000_000
 def _sha(data: bytes) -> str:
     """Return an unprefixed SHA-256 digest for an exact byte sequence."""
     return hashlib.sha256(data).hexdigest()
+
+
+def _png_pixels(data: bytes) -> int:
+    """Bound decoded PNG dimensions before passing untrusted bytes to MuJoCo."""
+    if len(data) < 24 or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+        raise ValueError("Invalid PNG header")
+    width, height = (
+        int.from_bytes(data[16:20], "big"),
+        int.from_bytes(data[20:24], "big"),
+    )
+    if not 1 <= width <= 4096 or not 1 <= height <= 4096:
+        raise ValueError("PNG dimensions exceed limit")
+    return width * height
 
 
 def _asset_names(assets: dict[str, bytes]) -> None:
@@ -48,23 +58,49 @@ def _asset_names(assets: dict[str, bytes]) -> None:
         )
         or len({name.casefold() for name in assets}) != len(assets)
         or sum(map(len, assets.values())) > _MAX_TOTAL
+        or sum(_png_pixels(data) for data in assets.values()) > 32_000_000
     ):
         raise ValueError("Invalid VFS asset names or sizes")
 
 
 def _physical_tree(xml: str, names: set[str]) -> str:
     """Remove only safe visual elements, rejecting external or physical mesh inputs."""
-    if not isinstance(xml, str) or "<!" in xml:
+    if (
+        not isinstance(xml, str)
+        or "<!" in xml
+        or re.search(r"\bxmlns(?::[\w.-]+)?\s*=", xml)
+    ):
         raise ValueError("Invalid or unsafe package XML")
     try:
         root = ET.fromstring(xml)
     except ET.ParseError as exc:
         raise ValueError("Invalid package XML") from exc
     used_files: set[str] = set()
+    counts = {"texture": 0, "mesh": 0, "material": 0}
+    pixels = 0
     for asset in list(root.findall("asset")):
         for node in asset:
             if node.tag not in {"mesh", "texture", "material"}:
                 raise ValueError("Unsupported package asset")
+            counts[node.tag] += 1
+            if (
+                counts[node.tag]
+                > {"texture": 64, "mesh": 256, "material": 128}[node.tag]
+            ):
+                raise ValueError("Package asset count exceeds limit")
+            if node.tag == "texture" and node.get("builtin"):
+                try:
+                    width, height = (
+                        int(node.get("width", "0")),
+                        int(node.get("height", "0")),
+                    )
+                except ValueError as exc:
+                    raise ValueError("Invalid texture dimensions") from exc
+                if not 1 <= width <= 4096 or not 1 <= height <= 4096:
+                    raise ValueError("Texture dimensions exceed limit")
+                pixels += width * height * (6 if node.get("type") == "cube" else 1)
+                if pixels > 32_000_000:
+                    raise ValueError("Procedural texture pixels exceed limit")
             for element in node.iter():
                 if element.tag == "plugin":
                     raise ValueError("Asset plugins are unsupported")
@@ -88,6 +124,8 @@ def _physical_tree(xml: str, names: set[str]) -> str:
             raise ValueError("Physical asset references and includes are unsupported")
         for geom in list(parent.findall("geom")):
             if geom.get("class") == "visual":
+                if parent.tag not in {"worldbody", "body"}:
+                    raise ValueError("Visual geoms must belong to bodies")
                 if set(geom.attrib) - _SAFE_GEOM or list(geom):
                     raise ValueError("Visual geom contains physical overrides")
                 parent.remove(geom)
@@ -109,7 +147,7 @@ def _validate(definition: bytes, xml: str, assets: dict[str, bytes]) -> None:
         original = export_bound_native_xml(definition)
         if _physical_tree(original, set()) != _physical_tree(xml, set(assets)):
             raise ValueError("Package changes canonical physical XML")
-    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError("Invalid package definition") from exc
 
 
@@ -197,69 +235,3 @@ def read_native_package(raw: bytes) -> tuple[bytes, str, dict[str, bytes]]:
         json.JSONDecodeError,
     ) as exc:
         raise ValueError("Invalid native package") from exc
-
-
-@dataclass(frozen=True)
-class NativePackageBinding:
-    """Verified package identity, physical plant and VFS-compiled visual model."""
-
-    model_id: str
-    model_hash: str
-    definition_bytes: bytes
-    plant: Any
-    visual_model: Any
-    coordinate_units: tuple[str, ...]
-
-
-def load_native_package_binding(
-    library: Any, model_id: str, coordinate_units: tuple[str, ...]
-) -> NativePackageBinding:
-    """Bind a registered package without changing legacy native model binding."""
-    import mujoco
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
-    from src.shared.python.motion_matching.pipeline.plants.mujoco_plant import (
-        MujocoMatchingPlant,
-    )
-
-    model = library.load_asset(model_id)
-    if model.kind != "native_model" or model.metadata["engine"] != "mujoco":
-        raise ValueError("VFS binding requires a registered MuJoCo model")
-    with (Path(library.root) / model.path).open("rb") as handle:
-        raw = handle.read(_MAX_TOTAL + 2 * _MAX_FILE + 1_000_000 + 1)
-    if "sha256:" + _sha(raw) != model.metadata["hash"]:
-        raise ValueError("Registered package bytes changed after verification")
-    definition, xml, assets = read_native_package(raw)
-    order = tuple(json.loads(definition)["coordinate_order"])
-    if order != tuple(model.metadata["dofs"]):
-        raise ValueError("Package coordinate order differs from registered model")
-    plant = get_plant("mujoco", definition)
-    if not isinstance(plant, MujocoMatchingPlant):
-        raise ValueError("VFS binding requires the MuJoCo plant")
-    if tuple(plant.coordinate_order) != order or tuple(plant.coordinate_units) != tuple(
-        coordinate_units
-    ):
-        raise ValueError("Package native coordinate order or units differ")
-    visual = mujoco.MjModel.from_xml_string(xml, assets=assets)
-    physical = plant.adapter.model
-    if visual.nq != len(order) or visual.nv != len(order):
-        raise ValueError("VFS model coordinate inventory differs")
-    for name in order:
-        j = mujoco.mj_name2id(visual, mujoco.mjtObj.mjOBJ_JOINT, name)
-        k = mujoco.mj_name2id(physical, mujoco.mjtObj.mjOBJ_JOINT, name)
-        if (
-            j < 0
-            or k < 0
-            or any(
-                getattr(visual, field)[j] != getattr(physical, field)[k]
-                for field in ("jnt_qposadr", "jnt_dofadr", "jnt_type")
-            )
-        ):
-            raise ValueError("VFS model coordinate mapping differs")
-    return NativePackageBinding(
-        model_id,
-        model.metadata["hash"],
-        definition,
-        plant,
-        visual,
-        tuple(coordinate_units),
-    )

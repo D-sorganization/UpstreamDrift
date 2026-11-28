@@ -7,7 +7,7 @@ detail of a finished slice to the archive instead of growing this file.
 
 ## Must-Read Pointers
 
-- #15848/#15853/#15854/#15909/#15966/#15993: Period appearance and [VFS binding](docs/development/necromatcher-vfs.tex); see the [player reference](docs/development/player-models.tex).
+- #15848/#15853/#15854/#15909/#15966/#15993: Period appearance and [VFS package format](docs/development/necromatcher-vfs.tex); see the [player reference](docs/development/player-models.tex).
 
 - `AGENTS.md`, `CLAUDE.md`: binding policy, discovery workflow and the shared-infrastructure directory.
 - `docs/development/DEVELOPMENT_LOG.md`: one `DL-#<issue>` state row per feature. `docs/development/HANDOFF.md`: canonical fleet handoff.
