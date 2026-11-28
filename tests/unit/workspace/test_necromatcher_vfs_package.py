@@ -201,7 +201,7 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
 
 
 def test_texture_allocation_limits():
-    """Count repeated PNG decodes and cube/skybox faces, including channels."""
+    """Bound repeated textures, cube faces, channels, and missing sources."""
     from src.shared.python.workspace.necromatcher_vfs import _physical_tree
 
     png = png_bytes()[:16] + (3000).to_bytes(4, "big") * 2
@@ -210,7 +210,7 @@ def test_texture_allocation_limits():
     )
     cube = '<texture name="a" type="skybox" builtin="flat" width="2400" height="1"/>'
     channels = '<texture name="a" type="2d" builtin="flat" width="1" height="1" nchannel="999"/>'
-    for texture in (repeated, cube, channels):
+    for texture in (repeated, cube, channels, '<texture name="z"/>'):
         with pytest.raises(ValueError):
             _physical_tree(
                 f"<mujoco><asset>{texture}</asset></mujoco>",
