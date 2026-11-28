@@ -3226,6 +3226,7 @@ Rows dated up to 2026-10-24 (about 1,800 of them), the per-pull-request sections
 | 2026-11-27 | #15554 | Correct the GS3DX design report: the committed Simscape golfer ships a rigid shaft, and a test pins the claim to the model. |
 | 2026-11-27 | #15571 | Preserve smooth CC0 hair shading in shared native-viewer OBJ exports, matching MuJoCo's hair selection |
 | 2026-11-27 | #15174 | Regression: 16 anatomical torque-capacity slots are VERIFIED or ASSUMED with rationale.; Wave-0 architecture_budget rows cite issue #15029 via structured issue field. |
+| 2026-11-27 | #15850 | Add WP-0 F0 reference baseline documents and test record for BunkerShot3D gaps (docs/bunkershot3d/baselines/) |
 | 2026-11-15 | #15118 | Desktop UI sends the launcher capability token on backend API requests through one shared fetch helper |
 | 2026-11-15 | #15116 | Local API app applies the shared allowed-host policy |
 | 2026-11-15 | #15114 | Fail closed on per-crate maturin build errors in Dockerfile and enforce in check_dockerfile_contracts.py. |
