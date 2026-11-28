@@ -952,6 +952,7 @@
 {"path": "grip_build/club_sdf.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
 {"path": "grip_build/contact_protocol.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
 {"path": "grip_build/finger_order.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
+{"path": "grip_build/frozen_template.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
 {"path": "grip_build/full_builder.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
 {"path": "grip_build/geometry.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
 {"path": "grip_build/goldens.py", "classification": "ud-only", "package": "grip_build", "spelling_only": false}
