@@ -130,6 +130,7 @@ def _overlaps(left: Path, right: Path) -> bool:
 
 
 def configured_library_root() -> Path:
+    """Resolve the configured library path without opening or creating it."""
     configured = os.environ.get("NECROMATCHER_LIBRARY_ROOT")
     if configured:
         return Path(configured).expanduser().absolute()
