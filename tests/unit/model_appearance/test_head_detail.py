@@ -126,7 +126,14 @@ def test_detail_does_not_change_native_dynamics():
 
 
 @pytest.mark.parametrize(
-    "style", ["baseball_cap", "flat_cap", "straw_hat", "newsboy_cap"]
+    "style",
+    [
+        "baseball_cap",
+        "baseball_cap_structured",
+        "flat_cap",
+        "straw_hat",
+        "newsboy_cap",
+    ],
 )
 def test_detail_keeps_headwear_and_face_parts_aligned(style):
     """Keep the existing cap, underlying hair, eyes and mouth at their baseline positions."""
