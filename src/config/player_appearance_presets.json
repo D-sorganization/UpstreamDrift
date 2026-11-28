@@ -505,6 +505,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap; hair is obscured.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=JfKSVRV1vTA",
           "values": "Selected frames show a white cap and dark navy polo with a visible stripe pattern.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -514,7 +519,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass."
+        "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; the visible cap may not match a particular swing-footage era, and its logo is not reconstructed."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -563,7 +569,7 @@
           "hair_style": "side_swept",
           "hair_part": "none",
           "eye_color": "brown",
-          "cap_style": "none",
+          "cap_style": "baseball_cap",
           "cap_material": "cap_white",
           "cap_brim": 0.3,
           "sizing": "stature",
@@ -600,6 +606,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap and a full dark beard.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=xNXF3u7fuVI",
           "values": "Selected frames show a white cap and pale blue-gray polo.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -610,7 +621,8 @@
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
         "The pale blue-gray palette and +0.25 body_build are illustrative appearance settings from a single edited outfit reference; neither claims portrait likeness or is derived from roster mass.",
-        "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903."
+        "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903.",
+        "The official profile portrait is undated; its visible cap and grooming may not match a particular swing-footage era. The portrait beard is not used because the current beard shell reads as an abrupt, oversized mask in native preview."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -659,7 +671,7 @@
           "hair_style": "short_crop",
           "hair_part": "none",
           "eye_color": "brown",
-          "cap_style": "none",
+          "cap_style": "baseball_cap",
           "cap_material": "cap_white",
           "cap_brim": 0.3,
           "sizing": "stature",
@@ -696,6 +708,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+          "values": "Official PGA TOUR profile portrait shows short brown hair with a high, receding hairline and close-cropped facial hair.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=G_3NcKrZNdk",
           "values": "Selected rear-view frames show a white cap and dark navy polo; the source does not show his face clearly.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -705,7 +722,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass."
+        "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used because the current beard shell reads as a hard mask; receding_crop and hair_brown are a limited hair-contour approximation."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -749,9 +767,9 @@
         "head": {
           "enabled": true,
           "headwear": "hair",
-          "headwear_material": "hair_dark_brown",
+          "headwear_material": "hair_brown",
           "model": "cc0_mesh",
-          "hair_style": "short_crop",
+          "hair_style": "receding_crop",
           "hair_part": "none",
           "eye_color": "brown",
           "cap_style": "none",
@@ -791,6 +809,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+          "values": "Official PGA TOUR profile portrait shows very short dark hair with a receding hairline and light stubble.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=e2Bojr03bOQ",
           "values": "Selected frames show a dark cap and maroon polo with a visible stripe pattern.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -800,7 +823,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass."
+        "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used and the receding hairline remains unmodeled: current beard and recession geometry were visually rejected, so the existing short crop is retained."
       ],
       "appearance": {
         "schema_version": "appearance-v1",

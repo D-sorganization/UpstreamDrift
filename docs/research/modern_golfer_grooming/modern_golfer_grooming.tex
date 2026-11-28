@@ -1,0 +1,71 @@
+% Standalone research note for issue #16001; not a physical anthropometry fit.
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\title{Modern Golfer Grooming Cues}
+\date{Issue \#16001}
+\begin{document}
+\maketitle
+
+\section{Status and Scope}
+This is a reproducible appearance-only note for the current catalog presets in
+\texttt{src/config/player\_appearance\_presets.json}. It does not alter player
+stature, mass, segment proportions, inertias, frames, or motion. The CC0 head,
+hair, cap, and face controls are visual approximations and do not establish
+identity-level likeness.
+
+\section{Sources and Uncertainty}
+The reviewed PGA TOUR profile portraits are:
+\begin{itemize}
+\item Rory McIlroy: \href{https://www.pgatour.com/player/28237/rory-mcilroy/bio}{official PGA TOUR portrait}
+\item Jon Rahm: \href{https://www.pgatour.com/player/46970/jon-rahm/bio}{official PGA TOUR portrait}
+\item Dustin Johnson: \href{https://www.pgatour.com/player/30925/dustin-johnson/bio}{official PGA TOUR portrait}
+\item Sergio Garcia: \href{https://www.pgatour.com/player/21209/sergio-garcia/bio}{official PGA TOUR portrait}
+\end{itemize}
+Portrait dates and relation to any swing capture are unknown. Their visible
+features are observations from those profile images, not measurements or
+claims about a specific golf-video era.
+
+\newpage
+\section{Selection Method}
+The native desktop and phone renders were compared visually with the undated
+profile portraits. Rory's and Rahm's white caps are visible in their portraits,
+so the existing \texttt{baseball\_cap} setting is enabled. Johnson's short
+brown hair and high hairline are represented with the existing
+\texttt{receding\_crop} and \texttt{hair\_brown} options. Sergio's existing
+\texttt{short\_crop} is retained because the receding crop exaggerates the
+frontal recession in the render. No face morphs or body-build values are
+changed.
+
+The current \texttt{short\_beard} and \texttt{dense\_short\_beard} controls
+were rendered as trials for Rahm, Johnson, and Garcia. Each produced a hard,
+oversized mask rather than a useful stubble or beard approximation. The
+catalog therefore leaves facial hair unset and records this limitation.
+
+\section{Coordinate and Physical Separation}
+Hair and cap parameters are dimensionless values in the canonical CC0 head
+frame; the appearance exporter maps them to the visual head mesh. These
+settings are not biometric estimates. The validation compares MuJoCo
+\texttt{body\_mass}, \texttt{body\_inertia}, body and joint frames, joint
+ranges, and \texttt{qpos0} exactly, then compares \texttt{qM},
+\texttt{qfrc\_bias}, and \texttt{qacc} at neutral and two perturbed states.
+The result qualifies only that these visual choices leave the tested
+mechanics unchanged; it is not a swing fit or a portrait-likeness score.
+
+\section{Reproduction and Evidence}
+From the repository root, export the selected native render previews with:
+\begin{verbatim}
+export MUJOCO_GL=egl
+export PYTHONPATH=.:src:vendor/ud-tools/src
+python scripts/export_player_models.py \
+  --player rory_mcilroy jon_rahm \
+    dustin_johnson sergio_garcia \
+  --output /tmp/16001-modern-grooming-review
+\end{verbatim}
+The private before/after review used the same command on current-main and the
+candidate settings. Committed desktop and phone comparisons are under
+\texttt{docs/development/evidence/16001-modern-grooming/}. The source portrait
+images are private review inputs and are not included in this repository.
+
+\end{document}
