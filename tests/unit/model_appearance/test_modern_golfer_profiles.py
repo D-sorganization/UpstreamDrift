@@ -12,7 +12,7 @@ from src.shared.python.model_appearance.schema import (
     physics_spec_sha256,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 
 
 @pytest.mark.parametrize(
