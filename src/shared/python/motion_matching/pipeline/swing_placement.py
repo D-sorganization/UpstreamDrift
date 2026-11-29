@@ -16,6 +16,7 @@ is measured, not fitted) keep their placement.
 from __future__ import annotations
 
 import argparse
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -35,6 +36,7 @@ Attachments = Mapping[str, tuple[str, Sequence[float]]]
 MakeKinematics = Callable[[Mapping[str, tuple[str, Offset]]], Any]
 
 DEFAULT_PLACEMENT_PASSES = 0
+DEFAULT_MAX_TOTAL_MOVE_M = 0.05
 DEFAULT_KEEP_BODIES: tuple[str, ...] = ("Clubhead",)
 #: Probe points that read a segment's frame: its origin and its three axes.
 _PROBES: tuple[tuple[str, Offset], ...] = (
@@ -56,8 +58,28 @@ def _passes(value: str) -> int:
 def _move(value: str) -> float:
     """Parse a non-negative maximum marker move in metres."""
     number = float(value)
-    if not number >= 0.0:
-        raise argparse.ArgumentTypeError("must be non-negative")
+    if not (math.isfinite(number) and number >= 0.0):
+        raise argparse.ArgumentTypeError("must be finite and non-negative")
+    return number
+
+
+def _optional_move(value: str) -> float | None:
+    """Parse a non-negative finite move limit in metres, or ``none``."""
+    if value.strip().lower() == "none":
+        return None
+    number = float(value)
+    if not (math.isfinite(number) and number >= 0.0):
+        raise argparse.ArgumentTypeError("must be finite and non-negative, or 'none'")
+    return number
+
+
+def _validate_total_limit(limit: float | None) -> float | None:
+    """Validate that a total move limit is ``None`` or a finite non-negative float."""
+    if limit is None:
+        return None
+    number = float(limit)
+    if not (math.isfinite(number) and number >= 0.0):
+        raise ValueError("max_total_move_m must be finite and non-negative, or None")
     return number
 
 
@@ -78,6 +100,13 @@ def add_placement_arguments(parser: argparse.ArgumentParser) -> None:
         help="furthest a marker may move on its segment in one pass (m)",
     )
     parser.add_argument(
+        "--placement-max-total-move-m",
+        type=_optional_move,
+        default=DEFAULT_MAX_TOTAL_MOVE_M,
+        help="furthest a marker may move from its first placement across all "
+        "passes (m), or 'none' to disable (#15289)",
+    )
+    parser.add_argument(
         "--placement-keep-bodies",
         nargs="*",
         default=list(DEFAULT_KEEP_BODIES),
@@ -88,6 +117,12 @@ def add_placement_arguments(parser: argparse.ArgumentParser) -> None:
 def placement_settings(args: argparse.Namespace) -> PlacementSettings:
     """The placement settings a parsed command line asks for."""
     return PlacementSettings(max_move_m=args.placement_max_move_m)
+
+
+def max_total_move_limit(args: argparse.Namespace) -> float | None:
+    """The cumulative total-move limit from parsed CLI arguments, or ``None``."""
+    raw = getattr(args, "placement_max_total_move_m", DEFAULT_MAX_TOTAL_MOVE_M)
+    return _validate_total_limit(raw)
 
 
 def segment_poses(
@@ -202,6 +237,57 @@ def replaced_attachments(
     return out, report
 
 
+def clamp_to_first_placement(
+    attachments: Attachments,
+    first_attachments: Attachments,
+    report: dict[str, Any],
+    max_total_move_m: float | None = DEFAULT_MAX_TOTAL_MOVE_M,
+    prev_attachments: Attachments | None = None,
+) -> tuple[dict[str, tuple[str, Offset]], dict[str, Any]]:
+    """Clamp each moved marker so its distance from first placement <= ``max_total_move_m``.
+
+    Records ``max_total_move_m`` and ``clamped_markers`` on the receipt, and
+    ``total_move_from_first_m`` and ``clamped`` on each marker entry. When
+    ``prev_attachments`` is provided, ``moved_m`` is updated to the clamped
+    single-pass displacement.
+    """
+    limit = _validate_total_limit(max_total_move_m)
+    out: dict[str, tuple[str, Offset]] = {
+        label: (body, (float(o[0]), float(o[1]), float(o[2])))
+        for label, (body, o) in attachments.items()
+    }
+    updated_report = dict(report)
+    markers_report = {
+        label: dict(entry) for label, entry in report.get("markers", {}).items()
+    }
+    clamped_markers: list[str] = []
+    for label, marker_entry in markers_report.items():
+        if label not in out or label not in first_attachments:
+            continue
+        body, current_raw = out[label]
+        current = np.asarray(current_raw, dtype=float)
+        first = np.asarray(first_attachments[label][1], dtype=float)
+        delta = current - first
+        dist = float(np.linalg.norm(delta))
+        was_clamped = limit is not None and dist > limit
+        if was_clamped and limit is not None:
+            final = first + delta * (limit / dist)
+            out[label] = (body, (float(final[0]), float(final[1]), float(final[2])))
+            dist = limit
+            clamped_markers.append(label)
+        else:
+            final = current
+        if prev_attachments is not None and label in prev_attachments:
+            prev = np.asarray(prev_attachments[label][1], dtype=float)
+            marker_entry["moved_m"] = float(np.linalg.norm(final - prev))
+        marker_entry["total_move_from_first_m"] = dist
+        marker_entry["clamped"] = was_clamped
+    updated_report["max_total_move_m"] = limit
+    updated_report["clamped_markers"] = sorted(clamped_markers)
+    updated_report["markers"] = markers_report
+    return out, updated_report
+
+
 def replace_run_markers(
     lane: Any, calibrated: Any, q: Array, args: argparse.Namespace
 ) -> tuple[Any, dict[str, Any]]:
@@ -209,10 +295,18 @@ def replace_run_markers(
 
     ``calibrated`` is the pipeline's calibration result; the copy returned has
     the new attachments and leg offsets, marker kinematics and simulator built
-    on them, and the address solved again from the old one.
+    on them, and the address solved again from the old one. Across passes,
+    the first placement attachments are preserved so cumulative displacement
+    never exceeds ``--placement-max-total-move-m``.
     """
     from src.shared.python.motion_matching import full_body_forward_dynamics as fs
 
+    first_attachments = getattr(calibrated, "_placement_first_attachments", None)
+    if first_attachments is None:
+        first_attachments = {
+            label: (body, (float(o[0]), float(o[1]), float(o[2])))
+            for label, (body, o) in calibrated.attachments.items()
+        }
     attachments, report = replaced_attachments(
         lane.plant.create_ik,
         lane.points,
@@ -222,6 +316,13 @@ def replace_run_markers(
         q,
         placement_settings(args),
         tuple(args.placement_keep_bodies),
+    )
+    attachments, report = clamp_to_first_placement(
+        attachments,
+        first_attachments,
+        report,
+        max_total_move_limit(args),
+        prev_attachments=calibrated.attachments,
     )
     adapter, kin = lane.kinematics(
         calibrated.spec_bytes,
@@ -240,4 +341,5 @@ def replace_run_markers(
         sim=fs.FullBodySimulator(adapter),
         address2=address,
     )
+    object.__setattr__(updated, "_placement_first_attachments", first_attachments)
     return updated, report

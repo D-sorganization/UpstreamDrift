@@ -21,7 +21,10 @@ pytest.importorskip("mujoco")
 from src.shared.python.motion_matching.pipeline.plant import get_plant  # noqa: E402
 from src.shared.python.motion_matching.pipeline.swing_placement import (  # noqa: E402
     add_placement_arguments,
+    clamp_to_first_placement,
+    max_total_move_limit,
     placement_settings,
+    replace_run_markers,
     replaced_attachments,
     segment_poses,
 )
@@ -179,3 +182,196 @@ def test_the_options_are_off_by_default_and_checked() -> None:
     assert args.placement_keep_bodies == ["Clubhead"]
     with pytest.raises(SystemExit):
         parser.parse_args(["--placement-passes", "-1"])
+
+
+def test_max_total_move_option_defaults_and_validation() -> None:
+    """Total move limit defaults to 0.05 m, accepts 'none', and rejects bad values."""
+    parser = argparse.ArgumentParser()
+    add_placement_arguments(parser)
+    args = parser.parse_args([])
+    assert args.placement_max_total_move_m == pytest.approx(0.05)
+    assert max_total_move_limit(args) == pytest.approx(0.05)
+
+    args = parser.parse_args(["--placement-max-total-move-m", "0.08"])
+    assert max_total_move_limit(args) == pytest.approx(0.08)
+
+    args = parser.parse_args(["--placement-max-total-move-m", "none"])
+    assert max_total_move_limit(args) is None
+
+    for bad in ("-0.01", "nan", "inf"):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--placement-max-total-move-m", bad])
+
+
+def test_clamp_to_first_placement_limits_cumulative_move_and_records_receipt(
+    plant, truth, swing
+) -> None:
+    """Cumulative displacement across passes is clamped to max_total_move_m."""
+    q, points = swing
+    first = _shifted(truth, 0.08)
+    valid = np.ones(points.shape[:2], dtype=bool)
+    labels = tuple(truth)
+    step_settings = PlacementSettings(max_move_m=0.03)
+
+    pass1, report1 = replaced_attachments(
+        plant.create_ik,
+        points,
+        valid,
+        labels,
+        first,
+        q,
+        step_settings,
+        keep_bodies=(),
+    )
+    pass1, report1 = clamp_to_first_placement(
+        pass1, first, report1, max_total_move_m=0.05, prev_attachments=first
+    )
+    assert report1["max_total_move_m"] == pytest.approx(0.05)
+    assert report1["clamped_markers"] == []
+    assert report1["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
+        0.03, rel=1e-6
+    )
+    assert report1["markers"]["BackTop"]["clamped"] is False
+
+    pass2, report2 = replaced_attachments(
+        plant.create_ik,
+        points,
+        valid,
+        labels,
+        pass1,
+        q,
+        step_settings,
+        keep_bodies=(),
+    )
+    pass2, report2 = clamp_to_first_placement(
+        pass2, first, report2, max_total_move_m=0.05, prev_attachments=pass1
+    )
+    assert report2["clamped_markers"] == sorted(truth)
+    assert report2["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
+        0.05, rel=1e-6
+    )
+    assert report2["markers"]["BackTop"]["moved_m"] == pytest.approx(0.02, rel=1e-6)
+    assert report2["markers"]["BackTop"]["clamped"] is True
+    for label in truth:
+        dist = float(
+            np.linalg.norm(np.asarray(pass2[label][1]) - np.asarray(first[label][1]))
+        )
+        assert dist == pytest.approx(0.05, abs=1e-9)
+
+
+def test_clamp_to_first_placement_none_disables_limit_and_validates(
+    plant, truth, swing
+) -> None:
+    """None disables the cumulative move limit; negative or non-finite raises."""
+    q, points = swing
+    first = _shifted(truth, 0.08)
+    valid = np.ones(points.shape[:2], dtype=bool)
+    placed, report = replaced_attachments(
+        plant.create_ik,
+        points,
+        valid,
+        tuple(truth),
+        first,
+        q,
+        PlacementSettings(max_move_m=None),
+        keep_bodies=(),
+    )
+    unclamped, report = clamp_to_first_placement(
+        placed, first, report, max_total_move_m=None, prev_attachments=first
+    )
+    assert report["max_total_move_m"] is None
+    assert report["clamped_markers"] == []
+    assert report["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
+        0.08, rel=1e-6
+    )
+    assert unclamped["BackTop"] == placed["BackTop"]
+
+    for bad in (-0.01, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="max_total_move_m"):
+            clamp_to_first_placement(placed, first, report, max_total_move_m=bad)
+
+
+def test_replace_run_markers_tracks_first_placement_across_passes(
+    plant, truth, swing
+) -> None:
+    """replace_run_markers remembers the initial placement across multiple passes."""
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+
+    q, points = swing
+    first = _shifted(truth, 0.08)
+    valid = np.ones(points.shape[:2], dtype=bool)
+
+    @dataclass(frozen=True)
+    class _FakeCalibrated:
+        spec_bytes: bytes
+        attachments: dict[str, Any]
+        offsets: dict[str, Any]
+        adapter: Any
+        kin: Any
+        sim: Any
+        address2: Any
+
+    class _FakeLane:
+        def __init__(self) -> None:
+            self.points = points
+            self.valid = valid
+            self.labels = tuple(truth)
+            self.plant = plant
+
+        def kinematics(
+            self, _spec_bytes: bytes, attachments: Any, ik_backend: str = "lm"
+        ) -> tuple[Any, Any]:
+            """Build kinematics for the fake lane."""
+            kin = plant.create_ik(attachments, ik_backend=ik_backend)
+            return (
+                SimpleNamespace(
+                    coordinate_order=kin.coordinate_order,
+                    upper_body_coordinates=len(kin.coordinate_order),
+                ),
+                kin,
+            )
+
+        def best_address(self, _kin: Any, address_q: Any) -> Any:
+            """Return a dummy address result."""
+            return SimpleNamespace(q=address_q, marker_rms_m=0.0)
+
+    parser = argparse.ArgumentParser()
+    add_placement_arguments(parser)
+    args = parser.parse_args(
+        [
+            "--placement-passes",
+            "2",
+            "--placement-max-move-m",
+            "0.03",
+            "--placement-max-total-move-m",
+            "0.05",
+            "--placement-keep-bodies",
+        ]
+    )
+    cal = _FakeCalibrated(
+        spec_bytes=b"{}",
+        attachments=first,
+        offsets={},
+        adapter=None,
+        kin=None,
+        sim=None,
+        address2=SimpleNamespace(q=q[0], marker_rms_m=0.0),
+    )
+    lane = _FakeLane()
+    cal1, report1 = replace_run_markers(lane, cal, q, args)
+    assert report1["clamped_markers"] == []
+    assert report1["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
+        0.03, rel=1e-6
+    )
+
+    cal2, report2 = replace_run_markers(lane, cal1, q, args)
+    assert "BackTop" in report2["clamped_markers"]
+    assert report2["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
+        0.05, rel=1e-6
+    )
+    assert float(
+        np.linalg.norm(
+            np.asarray(cal2.attachments["BackTop"][1]) - np.asarray(first["BackTop"][1])
+        )
+    ) == pytest.approx(0.05, abs=1e-9)
