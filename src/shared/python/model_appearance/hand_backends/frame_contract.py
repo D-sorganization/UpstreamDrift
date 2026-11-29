@@ -124,12 +124,20 @@ def freeze_rest_buffers(vertices: ArrayLike, faces: ArrayLike) -> ImmutableRestB
 
 @dataclass(frozen=True)
 class MeshIntegrityReport:
-    """Structured mesh integrity verification output."""
+    """Structured mesh integrity verification output.
+
+    Every field is a property of the *geometry*: winding orientation,
+    degenerate faces and outward-facing normals. None of them can identify
+    which anatomical hand a mesh represents, because this repo builds a left
+    hand by mirroring and rewinding (``myohand.mirror_y_vertices``,
+    ``mujoco_extract.py`` ``flip_winding``), which leaves signed volume and
+    centroid-to-face-dot unchanged. The subject's handedness is therefore
+    carried by :attr:`GripHandFrameSpec.handedness`, never inferred here.
+    """
 
     is_valid: bool
     vertex_count: int
     face_count: int
-    handedness: Handedness
     degenerate_face_count: int
     signed_volume: float
     mean_outward_dot: float
@@ -156,14 +164,18 @@ def validate_mesh_integrity(
     vertices: object,
     faces: object,
     *,
-    expected_handedness: Handedness = "right",
     min_outward_dot: float = 0.0,
     min_face_area_m2: float = 1e-14,
     max_degenerate_faces: int = 0,
     raise_on_error: bool = False,
 ) -> MeshIntegrityReport:
-    """Verify finiteness, valid indices, non-degenerate faces, and outward normals."""
-    handedness = validate_handedness(expected_handedness)
+    """Verify finiteness, valid indices, non-degenerate faces, and outward normals.
+
+    Deliberately takes no handedness argument: mirroring and rewinding a mesh
+    leaves both ``signed_volume`` and ``mean_outward_dot`` unchanged, so no
+    geometry quantity here can confirm which anatomical hand a mesh is. The
+    subject handedness travels with the frame spec instead.
+    """
     if (
         not math.isfinite(min_outward_dot)
         or min_face_area_m2 < 0.0
@@ -191,7 +203,6 @@ def validate_mesh_integrity(
         is_valid=not violations,
         vertex_count=0 if verts is None else int(verts.shape[0]),
         face_count=0 if tris is None else int(tris.shape[0]),
-        handedness=handedness,
         degenerate_face_count=degen,
         signed_volume=vol,
         mean_outward_dot=mean_dot,
@@ -247,9 +258,7 @@ def build_backend_frame_contract(
     if not isinstance(mesh, Mesh):
         raise ValueError("result.mesh must be Mesh")
     resolved = validate_handedness(handedness)
-    report = validate_mesh_integrity(
-        mesh.vertices, mesh.faces, expected_handedness=resolved, raise_on_error=True
-    )
+    report = validate_mesh_integrity(mesh.vertices, mesh.faces, raise_on_error=True)
     normals = result.vertex_normals
     if normals is not None:
         arr = np.asarray(normals, dtype=np.float64)

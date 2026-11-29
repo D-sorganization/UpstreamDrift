@@ -28,15 +28,35 @@ from src.shared.python.model_appearance.hand_backends.frame_contract import (
     validate_mesh_integrity,
 )
 
+from src.shared.python.model_appearance.hand_backends.myohand import (
+    mirror_y_vertices,
+)
+
 pytestmark = pytest.mark.unit
-GRIP_RADIUS_M, SHAFT_ROLL_DEG, ROLL_ATOL_M = 0.012, 22.5, 1e-4
+GRIP_RADIUS_M, SHAFT_ROLL_DEG, ROLL_ATOL_M = 0.012, 22.5, 1e-6
 SIDES: tuple[HandSide, ...] = ("lead", "trail")
 HANDEDNESS: tuple[Handedness, ...] = ("right", "left")
 PAIR_CASES: tuple[tuple[Handedness, HandSide], ...] = tuple(
     (h, s) for h in HANDEDNESS for s in SIDES
 )
 BACKENDS: tuple[str, ...] = list_hand_visual_backends(include_disabled=True)
+#: Backends that must always be collected. ``myohand`` is excluded because
+#: ``myohand.register()`` returns early without its vendored myo_sim assets,
+#: so its presence is an environment property, not a conformance result.
+REQUIRED_BACKENDS: frozenset[str] = frozenset(
+    {"procedural_skin", "shadow", "skinned_human"}
+)
 BuiltCache = dict[tuple[str, Handedness, HandSide, float], HandVisualResult]
+
+
+def test_backend_floor_is_asserted() -> None:
+    """A registry regression that drops a backend must fail, not shrink silently."""
+    assert set(BACKENDS) >= REQUIRED_BACKENDS, (
+        f"missing backends {sorted(REQUIRED_BACKENDS - set(BACKENDS))}; "
+        f"collected {BACKENDS}"
+    )
+    optional = set(BACKENDS) - REQUIRED_BACKENDS
+    assert optional <= {"myohand"}, f"unexpected backend(s) {sorted(optional)}"
 
 
 def _tet() -> Mesh:
@@ -120,24 +140,40 @@ def test_freeze_rest_buffers_makes_readonly_and_fails_closed() -> None:
             freeze_rest_buffers(bv, bf)
 
 
-def test_validate_mesh_integrity_detects_winding_degenerates_and_mirroring() -> None:
+def test_validate_mesh_integrity_detects_winding_degenerates_and_inversion() -> None:
     """Verify MeshIntegrityReport checks finite vertices, indices, and winding."""
     tet = _tet()
-    ok = validate_mesh_integrity(tet.vertices, tet.faces, expected_handedness="right")
+    ok = validate_mesh_integrity(tet.vertices, tet.faces)
     assert isinstance(ok, MeshIntegrityReport) and ok.is_valid
     assert ok.signed_volume > 0.0 and ok.mean_outward_dot > 0.0 and ok.violations == ()
-    mv = tet.vertices.copy()
-    mv[:, 1] *= -1.0
-    mirrored = validate_mesh_integrity(
-        mv, tet.faces[:, ::-1], expected_handedness="left"
-    )
-    assert mirrored.is_valid and mirrored.signed_volume > 0.0
     inverted = validate_mesh_integrity(tet.vertices, tet.faces[:, ::-1])
     assert not inverted.is_valid and inverted.signed_volume < 0.0
     degen = validate_mesh_integrity(
         tet.vertices, np.vstack([tet.faces, np.array([[0, 0, 1]], dtype=np.int64)])
     )
     assert not degen.is_valid and degen.degenerate_face_count >= 1
+
+
+def test_mesh_integrity_cannot_identify_anatomical_side() -> None:
+    """Mirror-and-rewind is geometry-indistinguishable, so no handedness is inferred.
+
+    This repo builds a left hand by negating y *and* reversing winding
+    (``myohand.mirror_y_vertices``), which preserves both signed volume and
+    the outward dot. The report therefore carries no ``handedness`` field and
+    ``validate_mesh_integrity`` takes no handedness argument (#16033 review).
+    """
+    tet = _tet()
+    left = mirror_y_vertices(tet)
+    right_rep = validate_mesh_integrity(tet.vertices, tet.faces)
+    left_rep = validate_mesh_integrity(left.vertices, left.faces)
+    assert right_rep.is_valid and left_rep.is_valid
+    assert left_rep.signed_volume == pytest.approx(right_rep.signed_volume, abs=1e-18)
+    assert left_rep.mean_outward_dot == pytest.approx(
+        right_rep.mean_outward_dot, abs=1e-18
+    )
+    assert not hasattr(left_rep, "handedness")
+    with pytest.raises(TypeError, match="expected_handedness"):
+        validate_mesh_integrity(tet.vertices, tet.faces, expected_handedness="left")
 
 
 def test_assert_single_application_shaft_roll_catches_double_roll() -> None:
@@ -178,9 +214,7 @@ def test_registered_backend_frame_integrity_and_immutable_buffers(
     res = built_results[(backend_name, handedness, side, 0.0)]
     spec = build_backend_frame_contract(backend_name, res, handedness=handedness)
     assert spec.schema_version == SCHEMA_VERSION and spec.handedness == handedness
-    report = validate_mesh_integrity(
-        res.mesh.vertices, res.mesh.faces, expected_handedness=handedness
-    )
+    report = validate_mesh_integrity(res.mesh.vertices, res.mesh.faces)
     assert report.is_valid, (
         f"{backend_name} ({handedness}, {side}): {report.violations}"
     )
@@ -217,4 +251,10 @@ def test_registered_backend_single_application_shaft_roll(
     )
     assert_single_application_shaft_roll(
         base.mesh.vertices, rolled.mesh.vertices, deg, atol=ROLL_ATOL_M
+    )
+    other: HandSide = "trail" if side == "lead" else "lead"
+    other_rolled = built_results[(backend_name, handedness, other, SHAFT_ROLL_DEG)]
+    other_base = built_results[(backend_name, handedness, other, 0.0)]
+    np.testing.assert_allclose(
+        other_rolled.mesh.vertices, other_base.mesh.vertices, atol=ROLL_ATOL_M
     )
