@@ -64,7 +64,7 @@ def test_propagate_so3_invariance_and_noise() -> None:
     assert _run(timing_skew_sigma_s=0.004, n_draws=30, seed=11).psi_hub.std > 1e-4
     p_rep = _run(hub_position_sigma_m=0.002, n_draws=30, seed=19)
     assert p_rep.kappa_h.std > 0.0 and p_rep.hub_rate.std > 0.0
-    assert p_rep.kappa_h.draw_low_quantile <= p_rep.kappa_h.draw_high_quantile
+    assert p_rep.kappa_h.draw_low_quantile < p_rep.kappa_h.draw_high_quantile
 
 
 def test_propagate_rejects_invalid_inputs() -> None:
@@ -81,7 +81,7 @@ def test_propagate_rejects_invalid_inputs() -> None:
 
 
 def test_work_ledger_resolved_and_floor() -> None:
-    """Verify trapezoidal integration, bounded share, resolution floor, and ztcf_3d_status."""
+    """Verify trapezoidal integration, signed share, closure gate, resolution floor, ztcf."""
     fn = audit_inverse_dynamics_work_ledger
     t5 = np.array([0.0, 0.5, 1.0, 1.5, 2.0])
     a = fn(t5, np.full(5, 60.0), np.full(5, 40.0), 100.0 * t5)
@@ -95,7 +95,16 @@ def test_work_ledger_resolved_and_floor() -> None:
 
     opp = fn(t5, np.full(5, 50.0), np.full(5, -50.0), 100.0 * t5)
     assert opp.work_share_hub == pytest.approx(0.5)
-    assert -1.0 <= float(opp.work_share_hub) <= 1.0
+    # ``-1 <= share <= 1`` was true for every input of share = W_hub /
+    # (|W_hub| + |W_wrist|), so it audited nothing (#16029 review, finding 3).
+    # The residual behind this fixture is the audited quantity: net work 0
+    # against delta KE 200 is a 100 % miss and must not read as closed.
+    assert opp.residual_fraction == pytest.approx(1.0)
+    assert opp.status == "closure_violation" and opp.qualifies is False
+
+    neg = fn(t5, np.full(5, -60.0), np.full(5, 40.0), -20.0 * t5)
+    assert neg.status == "resolved"
+    assert neg.work_share_hub == pytest.approx(-0.6)
 
     t3 = np.array([0.0, 0.5, 1.0])
     low = fn(t3, np.full(3, 0.1), np.full(3, -0.2), np.zeros(3), work_floor_j=1.0)

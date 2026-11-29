@@ -40,6 +40,33 @@ def _audit(ke_slope: float, **kw: object) -> InverseDynamicsWorkAudit:
     )
 
 
+def _arc(n: int = 41) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Uniform planar arc: hub radius 0.5, shaft radial out to 1.5."""
+    t = np.linspace(0.0, 0.8, n)
+    c, s, z = np.cos(4.0 * t), np.sin(4.0 * t), np.zeros_like(t)
+    return (
+        t,
+        np.column_stack([0.5 * c, 0.5 * s, z]),
+        np.column_stack([1.5 * c, 1.5 * s, z]),
+    )
+
+
+def _kappa_bracket_width(hub_position_sigma_m: float) -> float:
+    """Width of the kappa_h draw quantile bracket under position noise."""
+    t, hub, head = _arc()
+    rep = propagate_observable_uncertainty(
+        t,
+        hub,
+        head,
+        UncertaintyNoiseConfig(
+            hub_position_sigma_m=hub_position_sigma_m, n_draws=40, seed=19
+        ),
+    )
+    k = rep.kappa_h
+    assert k.n_valid_draws == 40
+    return float(k.draw_high_quantile - k.draw_low_quantile)
+
+
 def test_closure_tolerance_is_preregistered() -> None:
     """The closure budget exists and matches the registered 2 % energy balance."""
     assert PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"] == 0.02
@@ -114,10 +141,7 @@ def test_below_floor_is_not_a_qualification() -> None:
 
 def test_draw_quantiles_replace_mislabelled_ci() -> None:
     """Monte-Carlo draw percentiles are named for what they are."""
-    t = np.linspace(0.0, 0.8, 41)
-    c, s, z = np.cos(4.0 * t), np.sin(4.0 * t), np.zeros_like(t)
-    hub = np.column_stack([0.5 * c, 0.5 * s, z])
-    head = np.column_stack([1.5 * c, 1.5 * s, z])
+    t, hub, head = _arc()
     rep = propagate_observable_uncertainty(
         t,
         hub,
@@ -126,15 +150,27 @@ def test_draw_quantiles_replace_mislabelled_ci() -> None:
     )
     k = rep.kappa_h
     assert not hasattr(k, "ci_low_95") and not hasattr(k, "ci_high_95")
-    assert k.draw_low_quantile <= k.draw_high_quantile
+    assert k.draw_low_quantile < k.draw_high_quantile
+
+
+def test_draw_quantile_bracket_tracks_the_noise() -> None:
+    """The bracket must measure the draws, not just be ordered by definition.
+
+    ``percentile(2.5) <= percentile(97.5)`` cannot fail for any input, which is
+    the tautology class of #16029 review finding 3. These assertions can: with
+    zero noise every draw is identical so the bracket collapses, and a coarser
+    position noise must widen it.
+    """
+    zero = _kappa_bracket_width(0.0)
+    fine = _kappa_bracket_width(0.0005)
+    coarse = _kappa_bracket_width(0.004)
+    assert zero == pytest.approx(0.0, abs=1e-12)
+    assert 0.0 < fine < coarse
 
 
 def test_excessive_draw_loss_fails_closed() -> None:
     """The reviewer's 20-of-40 dropped-draw case must raise, not return a report."""
-    t = np.linspace(0.0, 0.8, 41)
-    c, s, z = np.cos(4.0 * t), np.sin(4.0 * t), np.zeros_like(t)
-    hub = np.column_stack([0.5 * c, 0.5 * s, z])
-    head = np.column_stack([1.5 * c, 1.5 * s, z])
+    t, hub, head = _arc()
     cfg = UncertaintyNoiseConfig(calibration_scale_sigma=3.0, n_draws=40, seed=5)
     with pytest.raises(ValueError, match="draw"):
         propagate_observable_uncertainty(t, hub, head, cfg)
