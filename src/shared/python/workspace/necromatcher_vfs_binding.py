@@ -137,15 +137,68 @@ def _check_physics(visual: Any, physical: Any) -> None:
             raise ValueError(
                 "Compiled package changes physical body or joint properties"
             )
+    _check_geometries(visual, physical)
+
+
+def _check_geometries(visual: Any, physical: Any) -> None:
+    """Match physical geoms by name and require all package-only geoms noncolliding."""
+    import mujoco
+
+    originals = {
+        mujoco.mj_id2name(physical, mujoco.mjtObj.mjOBJ_GEOM, index): index
+        for index in range(physical.ngeom)
+    }
+    if None in originals:
+        raise ValueError("Canonical physical geoms require stable names")
+    seen = set()
+    fields = (
+        "geom_bodyid",
+        "geom_type",
+        "geom_contype",
+        "geom_conaffinity",
+        "geom_condim",
+        "geom_size",
+        "geom_pos",
+        "geom_quat",
+        "geom_friction",
+        "geom_solref",
+        "geom_solimp",
+        "geom_margin",
+        "geom_gap",
+    )
+    for index in range(visual.ngeom):
+        name = mujoco.mj_id2name(visual, mujoco.mjtObj.mjOBJ_GEOM, index)
+        original = originals.get(name)
+        if original is None:
+            if visual.geom_contype[index] or visual.geom_conaffinity[index]:
+                raise ValueError("Visual package geoms may not participate in contact")
+            continue
+        seen.add(name)
+        if any(
+            not np.array_equal(
+                getattr(visual, field)[index], getattr(physical, field)[original]
+            )
+            for field in fields
+        ):
+            raise ValueError("Compiled package changes physical geometry properties")
+    if seen != set(originals):
+        raise ValueError("Compiled package is missing canonical physical geoms")
 
 
 def load_native_vfs_package_binding(
     library: NecromatcherLibrary, package_id: str
 ) -> NativeVfsPackageBinding:
-    """Verify bytes, exact coordinates and compiled physics before exposing visuals."""
+    """Verify bytes, coordinates and physics before exposing visuals.
+
+    Registration stores immutable candidate bytes; this loader validates their
+    manifest and checks metadata declarations. Unknown IDs raise ``KeyError``.
+    """
     import mujoco
 
-    asset = library._store.load_project().datasets[package_id]
+    try:
+        asset = library._store.load_project().datasets[package_id]
+    except KeyError as exc:
+        raise KeyError(f"Unknown native VFS package: {package_id}") from exc
     metadata = asset.metadata
     if (
         asset.kind != "native_model_package"

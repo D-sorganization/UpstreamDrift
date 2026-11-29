@@ -453,7 +453,7 @@ class NecromatcherLibrary:
         dofs: tuple[str, ...],
         coordinate_units: tuple[str, ...],
     ) -> DatasetMetadata:
-        """Store a hash-bound visual package with its ordered native coordinates."""
+        """Store immutable bytes without parsing; the binding loader validates them."""
         if (
             not dofs
             or len(dofs) != len(set(dofs))
