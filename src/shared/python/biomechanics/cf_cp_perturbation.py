@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Final, Literal
 
 MODEL_SCENARIO_PROVENANCE: Final[Literal["model_scenario"]] = "model_scenario"
@@ -41,6 +41,17 @@ def _require_finite(value: float, label: str) -> float:
     if not math.isfinite(numeric):
         raise ValueError(f"{label} must be finite, got {value!r}")
     return numeric
+
+
+def _json_safe(value: float) -> float | str:
+    """Return a number when JSON can carry it, otherwise its readable form.
+
+    Recorded telemetry must stay serialisable under ``allow_nan=False``, which
+    the module already relies on, so a non-finite reading that the gate is
+    busy reporting as a violation cannot also poison the payload.
+    """
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else repr(numeric)
 
 
 def _validate_phase_and_lock(phase_name: str, lock_strength: float) -> float:
@@ -80,7 +91,31 @@ class QualificationInput:
     attrition_rate: float
     kappa_cv: float
     work_denominator_j: float
-    work_ledger_status: str = "resolved"
+    work_ledger_status: str
+
+    def __post_init__(self) -> None:
+        """Require genuine numeric telemetry and an explicitly reported status.
+
+        Finiteness and range stay the gate's decision so every threshold
+        remains visible in its violations; this boundary only refuses values
+        that are not numbers at all. Without it a coercible ``"4.5"`` reached
+        the comparisons unexamined, and the old ``work_ledger_status`` default
+        turned a WP-2 run that never reported a verdict into an earned
+        ``"resolved"`` qualification.
+        """
+        for name, value in (
+            ("power_balance_residual_j", self.power_balance_residual_j),
+            ("attrition_rate", self.attrition_rate),
+            ("kappa_cv", self.kappa_cv),
+            ("work_denominator_j", self.work_denominator_j),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{name} must be a number, got {value!r}")
+        status = self.work_ledger_status
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError(
+                f"work_ledger_status must report a WP-2 status, got {status!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -90,6 +125,8 @@ class QualificationGateResult:
     passed: bool
     gate_status: GateStatus
     violations: tuple[str, ...] = ()
+    applied_bounds: dict[str, float] = field(default_factory=dict)
+    evaluated_inputs: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Enforce consistency between passed flag, gate_status, and violations."""
@@ -102,11 +139,19 @@ class QualificationGateResult:
             raise ValueError("blocked_unqualified gate must record violations")
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the qualification gate outcome to a JSON-safe dictionary."""
+        """Serialize the outcome together with the bounds that decided it.
+
+        A qualification is only interpretable next to the thresholds that
+        produced it, so the applied bounds and the telemetry they judged
+        travel with the verdict instead of being reconstructible only by
+        whoever held the ``QualificationBounds`` object.
+        """
         return {
             "passed": self.passed,
             "gate_status": self.gate_status,
             "violations": list(self.violations),
+            "applied_bounds": dict(self.applied_bounds),
+            "evaluated_inputs": dict(self.evaluated_inputs),
         }
 
 
@@ -162,8 +207,11 @@ class H2PhaseSweepSample:
             raise ValueError("Invalid speed values or speed_delta_mps mismatch")
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize this sweep sample to a plain dictionary."""
-        return asdict(self)
+        """Serialize this sample with the provenance the module promises."""
+        payload = asdict(self)
+        payload["provenance_tag"] = MODEL_SCENARIO_PROVENANCE
+        payload["observational_claim"] = False
+        return payload
 
 
 @dataclass(frozen=True)
@@ -237,7 +285,22 @@ def evaluate_wp2_qualification_gate(
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
     return QualificationGateResult(
-        passed=passed, gate_status=status, violations=tuple(violations)
+        passed=passed,
+        gate_status=status,
+        violations=tuple(violations),
+        applied_bounds={
+            "max_power_residual_j": float(active.max_power_residual_j),
+            "max_attrition_rate": float(active.max_attrition_rate),
+            "max_kappa_cv": float(active.max_kappa_cv),
+            "min_work_denominator_j": float(active.min_work_denominator_j),
+        },
+        evaluated_inputs={
+            "power_balance_residual_j": _json_safe(q_input.power_balance_residual_j),
+            "attrition_rate": _json_safe(q_input.attrition_rate),
+            "kappa_cv": _json_safe(q_input.kappa_cv),
+            "work_denominator_j": _json_safe(q_input.work_denominator_j),
+            "work_ledger_status": q_input.work_ledger_status,
+        },
     )
 
 
@@ -266,6 +329,30 @@ def _simulate_phase_lock_sample(
     )
 
 
+def _validated_axes(
+    phases: Sequence[str], lock_strengths: Sequence[float]
+) -> tuple[tuple[str, ...], tuple[float, ...]]:
+    """Return the sweep axes once they are known to be usable at all.
+
+    These are preconditions of the sweep, not of qualification, so they are
+    checked ahead of the gate. Validating them only when WP-2 happens to pass
+    hides a caller error behind a blocked verdict, which reads as a clean
+    refusal to sweep rather than as the malformed request it is.
+    """
+    if not phases or not lock_strengths:
+        raise ValueError("phases and lock_strengths must be non-empty")
+    for phase in phases:
+        if phase not in VALID_SWEEP_PHASES:
+            raise ValueError(f"Unsupported phase {phase!r}")
+    strengths = tuple(
+        _require_finite(strength, "lock_strength") for strength in lock_strengths
+    )
+    for strength in strengths:
+        if not 0.0 <= strength <= 1.0:
+            raise ValueError(f"lock_strength must be in [0, 1], got {strength}")
+    return tuple(phases), strengths
+
+
 def run_gated_h2_radius_lock_sweep(
     q_input: QualificationInput,
     bounds: QualificationBounds | None = None,
@@ -274,23 +361,20 @@ def run_gated_h2_radius_lock_sweep(
     phase_conditions: Mapping[str, PhaseLockCondition] | None = None,
 ) -> H2PerturbationSweepReport:
     """Run deterministic H2 radius-lock sweep only when WP-2 gate passes."""
+    axes, strengths = _validated_axes(phases, lock_strengths)
     gate = evaluate_wp2_qualification_gate(q_input, bounds)
     if not gate.passed:
         return H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, gate, ())
-    if not phases or not lock_strengths:
-        raise ValueError("phases and lock_strengths must be non-empty")
 
     conditions = {**_DEFAULT_PHASE_CONDITIONS, **(phase_conditions or {})}
     samples: list[H2PhaseSweepSample] = []
-    for phase in phases:
-        if phase not in VALID_SWEEP_PHASES:
-            raise ValueError(f"Unsupported phase {phase!r}")
+    for phase in axes:
         condition = conditions[phase]
         if condition.phase_name != phase:
             raise ValueError(
                 f"phase_conditions[{phase!r}] mismatch: {condition.phase_name!r}"
             )
-        for strength in lock_strengths:
+        for strength in strengths:
             samples.append(_simulate_phase_lock_sample(condition, strength))
 
     return H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, gate, tuple(samples))

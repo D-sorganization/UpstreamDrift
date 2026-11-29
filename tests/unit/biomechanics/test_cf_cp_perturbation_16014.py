@@ -157,3 +157,73 @@ def test_invariants_reject_invalid_provenance_or_lock_bounds() -> None:
         H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, failed_gate, (sample,))
     with pytest.raises(ValueError, match="lock_strength"):
         PhaseLockCondition(phase_name="early_downswing", lock_strength=1.2)
+
+
+@pytest.mark.parametrize("bad", ["4.5", None, True, [4.5], {"value": 4.5}])
+def test_qualification_input_refuses_non_numeric_telemetry(bad: object) -> None:
+    """Residual telemetry is typed at the boundary, not coerced inside the gate.
+
+    Finiteness is deliberately left to the gate, which reports it as a named
+    violation instead of raising, so only non-numeric values fail here.
+    """
+    with pytest.raises(ValueError, match="power_balance_residual_j"):
+        QualificationInput(bad, 0.05, 0.10, 120.0, "resolved")  # type: ignore[arg-type]
+
+
+def test_work_ledger_status_must_be_reported() -> None:
+    """An omitted WP-2 verdict is not a qualification, so it has no default."""
+    with pytest.raises(TypeError):
+        QualificationInput(4.5, 0.05, 0.10, 120.0)
+    for blank in ("", "   ", None, 7):
+        with pytest.raises(ValueError, match="work_ledger_status"):
+            QualificationInput(4.5, 0.05, 0.10, 120.0, blank)  # type: ignore[arg-type]
+
+
+def test_below_resolution_floor_is_not_a_qualification() -> None:
+    """The ledger's non-verdict status blocks rather than passing quietly."""
+    gate = evaluate_wp2_qualification_gate(
+        QualificationInput(4.5, 0.05, 0.10, 120.0, "below_resolution_floor"),
+        QualificationBounds(),
+    )
+    assert gate.passed is False
+    assert any("work_ledger_status" in item for item in gate.violations)
+
+
+def test_gate_publishes_the_bounds_and_telemetry_it_applied() -> None:
+    """Threshold shopping is auditable: widened bounds travel with the verdict."""
+    loose = QualificationBounds(1e18, 1.0, 1e18, 1e-9)
+    bought = evaluate_wp2_qualification_gate(_qualified_input(), loose)
+    strict = evaluate_wp2_qualification_gate(_qualified_input(), QualificationBounds())
+    assert bought.passed and strict.passed
+    assert bought.applied_bounds["max_power_residual_j"] == 1e18
+    assert strict.applied_bounds["max_power_residual_j"] == 15.0
+    exported = export_model_scenario_dict(
+        H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, bought, ())
+    )
+    assert exported["gate"]["applied_bounds"]["max_kappa_cv"] == 1e18
+    assert exported["gate"]["evaluated_inputs"]["work_ledger_status"] == "resolved"
+    assert exported["gate"]["evaluated_inputs"]["kappa_cv"] == 0.10
+
+
+def test_sample_payload_carries_the_provenance_the_docstring_promises() -> None:
+    """Every exported payload is model-scenario tagged, samples included."""
+    sample = H2PhaseSweepSample("late_release", 0.5, 44.0, 41.8, -2.2, -4.5, 0.08)
+    payload = sample.to_dict()
+    assert payload["provenance_tag"] == "model_scenario"
+    assert payload["observational_claim"] is False
+    assert payload["phase_name"] == "late_release"
+
+
+def test_sweep_axes_are_validated_before_the_gate() -> None:
+    """A blocked gate must not silently tolerate axes a qualified run rejects."""
+    blocked = QualificationInput(99.0, 0.05, 0.10, 100.0, "below_resolution_floor")
+    with pytest.raises(ValueError, match="Unsupported phase"):
+        run_gated_h2_radius_lock_sweep(
+            blocked, phases=("backswing",), lock_strengths=(0.5,)
+        )
+    with pytest.raises(ValueError, match="non-empty"):
+        run_gated_h2_radius_lock_sweep(blocked, phases=(), lock_strengths=(0.5,))
+    with pytest.raises(ValueError, match="lock_strength"):
+        run_gated_h2_radius_lock_sweep(
+            blocked, phases=("mid_downswing",), lock_strengths=(1.4,)
+        )
