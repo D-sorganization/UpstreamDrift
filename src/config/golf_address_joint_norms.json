@@ -1,27 +1,237 @@
 {
-  "schema_version": "golf-address-norms-v1",
+  "schema_version": "golf-address-norms-v2",
   "units": "deg",
+  "sign_space": "model",
+  "sign_space_note": "Keys are full-body v1 model coordinates and every angle is in that coordinate's own sign, exactly as coordinate_sign_map.py states it and as range_of_motion.HUMAN_RANGES_DEG is written. There is no second anatomical space in this file: an ISB-style reading must be converted with a row's sign_relation before it is passed to the audit. This file deliberately carries no range-of-motion numbers; the loader reads them from HUMAN_RANGES_DEG.",
   "provenance": {
     "issue": 15297,
     "parent_issue": 15150,
-    "conventions": "ISB joint coordinate conventions (Wu et al. 2002, 2005); knee prior aligned with #12684",
-    "description": "Anatomical ROM bounds, golf address norm bands, and minimum limit margins for address posture auditing."
+    "rom_authority": "src.shared.python.motion_matching.range_of_motion.HUMAN_RANGES_DEG is the single source of truth (DESIGN_DECISIONS.md records enforcing it in the matching and IK layers; wrist_scapula_rom.py and neck_rom.py re-export into it and are pinned by tests). No range is restated here.",
+    "sense_authority": "src.shared.python.motion_matching.coordinate_sign_map.COORDINATE_SIGN_MAP (measured, not transcribed). Each positive_is below is that row's meaning verbatim and the loader asserts the match.",
+    "address_bound_authorities": "ADDRESS_ELBOW_BOUNDS_DEG and TRAIL_WRIST_ADDRESS_DEG in pipeline/constants.py; KNEE_FLEX_PRIOR_DEG and KNEE_FLEX_BAND_DEG in address_knee.py (owner ruling #12684, DESIGN_DECISIONS_2.md section 22). Rows citing these are re-derived and compared at load.",
+    "norm_bands": "Rows marked golf_address_prior are plausibility bands carried over from the address review in #15297. They are an assumption pending a cited source, not transcribed literature, hence verified_from_primary false. Rows marked unestablished have no governed address band in this repository and are audited for range of motion only: no band was invented for them.",
+    "declines": "RSInputZ, LSInputZ, RSInputY and LSInputY are Euler components of the shoulder gimbal. range_of_motion.py states these 'have no anatomical range on their own and are absent', so these rows carry no range and the audit declines the limit check rather than asserting one. estimation/dime_human_priors.py max_shoulder_elevation_rad = 3.10 is a separate solver prior and is not copied here as a range.",
+    "recorded_conflict": "coordinate_sign_map.py gives RScapInputX the meaning 'elevation of the right shoulder' while wrist_scapula_rom.py labels its (-35, 20) range 'elevation/depression', i.e. elevation as the lower bound, and range_of_motion.py's header says right scapula elevation is negative. The audit reads the sense from the sign map and states no band for that row, so the inconsistency is recorded rather than guessed away. #15297 owns settling it.",
+    "min_limit_margins": "Audit policy, not anatomy: how far from a pinned limit a coordinate must stay at address. The knee margin is 10 deg so the pinned +10 deg hyperextension allowance in HUMAN_RANGES_DEG can never be reached silently at address.",
+    "out_of_scope": "Shoulder plane of elevation (*SInputX) is a gimbal component with no pinned range and no governed address band, so it has no row here; adding one would fabricate one of the two."
   },
   "joints": {
-    "trail_shoulder_axial_rotation_deg": {"rom_min_deg": -90.0, "rom_max_deg": 90.0, "norm_min_deg": -25.0, "norm_max_deg": 15.0, "min_limit_margin_deg": 10.0, "isb_convention": "negative external, positive internal"},
-    "lead_shoulder_axial_rotation_deg": {"rom_min_deg": -90.0, "rom_max_deg": 90.0, "norm_min_deg": -15.0, "norm_max_deg": 25.0, "min_limit_margin_deg": 10.0, "isb_convention": "negative external, positive internal"},
-    "trail_shoulder_elevation_deg": {"rom_min_deg": 0.0, "rom_max_deg": 170.0, "norm_min_deg": 15.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "glenohumeral elevation from thorax"},
-    "lead_shoulder_elevation_deg": {"rom_min_deg": 0.0, "rom_max_deg": 170.0, "norm_min_deg": 15.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "glenohumeral elevation from thorax"},
-    "trail_elbow_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 145.0, "norm_min_deg": 5.0, "norm_max_deg": 30.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion from full extension"},
-    "lead_elbow_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 145.0, "norm_min_deg": 5.0, "norm_max_deg": 20.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion from full extension"},
-    "trail_forearm_pronation_deg": {"rom_min_deg": -85.0, "rom_max_deg": 85.0, "norm_min_deg": -10.0, "norm_max_deg": 40.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive pronation, negative supination"},
-    "lead_forearm_pronation_deg": {"rom_min_deg": -85.0, "rom_max_deg": 85.0, "norm_min_deg": -10.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive pronation, negative supination"},
-    "trail_wrist_flexion_deg": {"rom_min_deg": -70.0, "rom_max_deg": 80.0, "norm_min_deg": -30.0, "norm_max_deg": 10.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive flexion, negative extension"},
-    "lead_wrist_flexion_deg": {"rom_min_deg": -70.0, "rom_max_deg": 80.0, "norm_min_deg": -20.0, "norm_max_deg": 20.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive flexion, negative extension"},
-    "lumbar_flexion_deg": {"rom_min_deg": -20.0, "rom_max_deg": 60.0, "norm_min_deg": 15.0, "norm_max_deg": 40.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive forward flexion"},
-    "thoracic_flexion_deg": {"rom_min_deg": -15.0, "rom_max_deg": 50.0, "norm_min_deg": 10.0, "norm_max_deg": 35.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive forward flexion"},
-    "hip_flexion_deg": {"rom_min_deg": -15.0, "rom_max_deg": 120.0, "norm_min_deg": 20.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion"},
-    "knee_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 135.0, "norm_min_deg": 10.0, "norm_max_deg": 25.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion, 0 deg = straight leg"},
-    "ankle_dorsiflexion_deg": {"rom_min_deg": -40.0, "rom_max_deg": 25.0, "norm_min_deg": 0.0, "norm_max_deg": 15.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive dorsiflexion, negative plantarflexion"}
+    "RSInputZ": {
+      "anatomical": "trail shoulder axial rotation",
+      "positive_is": "right humeral external rotation (at the forward-raised zero pose)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [-15.0, 25.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LSInputZ": {
+      "anatomical": "lead shoulder axial rotation",
+      "positive_is": "left humeral external rotation (at the forward-raised zero pose)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [-25.0, 15.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "RSInputY": {
+      "anatomical": "trail humeral elevation",
+      "positive_is": "lowering of the forward-raised right arm (arm tip moves down)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [15.0, 45.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LSInputY": {
+      "anatomical": "lead humeral elevation",
+      "positive_is": "lowering of the forward-raised left arm (arm tip moves down)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [15.0, 45.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "RScapInputX": {
+      "anatomical": "trail scapula elevation",
+      "positive_is": "elevation of the right shoulder",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "LScapInputX": {
+      "anatomical": "lead scapula elevation",
+      "positive_is": "elevation of the left shoulder",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "RScapInputY": {
+      "anatomical": "trail scapula retraction",
+      "positive_is": "retraction of the right shoulder (moves backward)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "LScapInputY": {
+      "anatomical": "lead scapula retraction",
+      "positive_is": "retraction of the left shoulder (moves backward)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "REInput": {
+      "anatomical": "trail elbow flexion",
+      "positive_is": "right elbow extension (flexion is negative; forearm tip moves down)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [3.0, 30.0],
+      "norm_source": "pipeline_address_bounds",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LEInput": {
+      "anatomical": "lead elbow flexion",
+      "positive_is": "left elbow extension (flexion is negative; forearm tip moves down)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [-5.0, 35.0],
+      "norm_source": "pipeline_address_bounds",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "RFInput": {
+      "anatomical": "trail forearm pronation",
+      "positive_is": "supination of the right forearm (about the proximal direction; neutral at zero)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [-10.0, 40.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LFInput": {
+      "anatomical": "lead forearm pronation",
+      "positive_is": "supination of the left forearm (about the proximal direction; neutral at zero)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [-10.0, 45.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "RWInputX": {
+      "anatomical": "trail wrist radial deviation",
+      "positive_is": "radial deviation of the right wrist (cock; toward the elbow pit; ulnar is negative)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LWInputX": {
+      "anatomical": "lead wrist radial deviation",
+      "positive_is": "radial deviation of the left wrist (cock; toward the elbow pit; ulnar is negative)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "RWInputY": {
+      "anatomical": "trail wrist flexion",
+      "positive_is": "extension of the right wrist (toward the dorsum; flexion is negative)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [-30.0, 10.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "LWInputY": {
+      "anatomical": "lead wrist flexion",
+      "positive_is": "extension of the left wrist (toward the dorsum; flexion is negative)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [-20.0, 20.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "SpineInputX": {
+      "anatomical": "trunk lateral flexion",
+      "positive_is": "trunk lateral flexion to the right (top moves right)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "SpineInputY": {
+      "anatomical": "trunk flexion",
+      "positive_is": "trunk forward flexion (top moves forward)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [15.0, 40.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "TorsoInput": {
+      "anatomical": "trunk axial rotation",
+      "positive_is": "axial rotation to the left of the upper torso on the pelvis (twist about pelvis z)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "hip_flexion_r": {
+      "anatomical": "trail hip flexion",
+      "positive_is": "flexion of the right hip (thigh swings forward)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [20.0, 45.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "hip_flexion_l": {
+      "anatomical": "lead hip flexion",
+      "positive_is": "flexion of the left hip (thigh swings forward)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [20.0, 45.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "knee_angle_r": {
+      "anatomical": "trail knee flexion",
+      "positive_is": "extension of the right knee (flexion is negative; shank swings forward)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [10.0, 20.0],
+      "norm_source": "owner_knee_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "knee_angle_l": {
+      "anatomical": "lead knee flexion",
+      "positive_is": "extension of the left knee (flexion is negative; shank swings forward)",
+      "sign_relation": -1,
+      "anatomical_norm_deg": [10.0, 20.0],
+      "norm_source": "owner_knee_prior",
+      "min_limit_margin_deg": 10.0,
+      "verified_from_primary": false
+    },
+    "ankle_angle_r": {
+      "anatomical": "trail ankle dorsiflexion",
+      "positive_is": "dorsiflexion of the right ankle (forefoot rises)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [0.0, 15.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "ankle_angle_l": {
+      "anatomical": "lead ankle dorsiflexion",
+      "positive_is": "dorsiflexion of the left ankle (forefoot rises)",
+      "sign_relation": 1,
+      "anatomical_norm_deg": [0.0, 15.0],
+      "norm_source": "golf_address_prior",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    }
   }
 }

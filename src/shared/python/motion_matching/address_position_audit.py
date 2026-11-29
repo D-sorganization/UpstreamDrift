@@ -1,16 +1,49 @@
-"""Golf address joint norm & range-of-motion audit (#15297)."""
+"""Golf address joint norm & range-of-motion audit (#15297).
+
+One sign space: the full-body v1 model coordinates. Callers pass the same
+degrees the address solve produces, so the audit can never disagree with the
+bounds that solve is enforced with.
+
+Ranges are not restated here. ``range_of_motion.HUMAN_RANGES_DEG`` is the
+repository's single source of truth and is read at load; a coordinate the
+authority deliberately declines to bound (a shoulder-gimbal Euler component)
+gets no range and no limit check rather than an invented one. Each row's
+anatomical sense is asserted against the measured ``coordinate_sign_map.py``.
+"""
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-_EXPECTED_SCHEMA = "golf-address-norms-v1"
+from src.shared.python.motion_matching.address_knee import (
+    KNEE_FLEX_BAND_DEG,
+    KNEE_FLEX_PRIOR_DEG,
+)
+from src.shared.python.motion_matching.coordinate_sign_map import (
+    COORDINATE_SIGN_MAP,
+    sign_for,
+)
+from src.shared.python.motion_matching.pipeline.constants import (
+    ADDRESS_ELBOW_BOUNDS_DEG,
+)
+from src.shared.python.motion_matching.range_of_motion import HUMAN_RANGES_DEG
+
+_EXPECTED_SCHEMA = "golf-address-norms-v2"
 _EXPECTED_UNITS = "deg"
+_EXPECTED_SIGN_SPACE = "model"
+_NORM_SOURCES = frozenset(
+    {
+        "pipeline_address_bounds",
+        "owner_knee_prior",
+        "golf_address_prior",
+        "unestablished",
+    }
+)
 _DEFAULT_NORMS_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "golf_address_joint_norms.json"
 )
@@ -18,40 +51,61 @@ _DEFAULT_NORMS_PATH = (
 
 @dataclass(frozen=True)
 class AddressJointNormSpec:
-    """Anatomical ROM and golf address norm band for one joint."""
+    """Address norm band and pinned range for one model coordinate."""
 
-    joint_name: str
-    rom_min_deg: float
-    rom_max_deg: float
-    norm_min_deg: float
-    norm_max_deg: float
+    coordinate: str
+    anatomical_quantity: str
+    positive_is: str
+    sign_relation: int
+    norm_range_deg: tuple[float, float] | None
+    rom_range_deg: tuple[float, float] | None
     min_limit_margin_deg: float
-    isb_convention: str = ""
+    norm_source: str
+    verified_from_primary: bool
+
+    @property
+    def norm_established(self) -> bool:
+        """Whether a governed address band exists for this coordinate."""
+        return self.norm_range_deg is not None
+
+    @property
+    def rom_pinned(self) -> bool:
+        """Whether ``HUMAN_RANGES_DEG`` bounds this coordinate."""
+        return self.rom_range_deg is not None
+
+    def to_anatomical(self, model_deg: float) -> float:
+        """Convert a model-coordinate reading to the row's anatomical sense."""
+        return self.sign_relation * model_deg
 
 
 @dataclass(frozen=True)
 class GolfAddressNorms:
-    """Loaded golf address joint norm specification set."""
+    """Loaded address norm specification set and the file it came from."""
 
     schema_version: str
     units: str
+    sign_space: str
+    path: str
     provenance: dict[str, Any] = field(default_factory=dict)
     joints: dict[str, AddressJointNormSpec] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class JointAddressAuditRow:
-    """Per-joint audit result comparing address angle to norm and ROM."""
+    """Per-coordinate audit result comparing address angle to norm and range."""
 
-    joint_name: str
-    angle_deg: float
-    norm_min_deg: float
-    norm_max_deg: float
-    rom_min_deg: float
-    rom_max_deg: float
-    nearest_limit_margin_deg: float
+    coordinate: str
+    anatomical_quantity: str
+    model_angle_deg: float
+    anatomical_angle_deg: float
+    norm_min_deg: float | None
+    norm_max_deg: float | None
+    rom_min_deg: float | None
+    rom_max_deg: float | None
+    nearest_limit_margin_deg: float | None
     within_norm: bool
     near_or_past_limit: bool
+    marker_accepted: bool
     outlier_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -67,7 +121,15 @@ class AddressPositionReport:
     rows: list[JointAddressAuditRow] = field(default_factory=list)
     outlier_joints: list[str] = field(default_factory=list)
     limit_risk_joints: list[str] = field(default_factory=list)
+    marker_accepted_joints: list[str] = field(default_factory=list)
     marker_residual_m: float | None = None
+
+    def row(self, coordinate: str) -> JointAddressAuditRow:
+        """The audited row of ``coordinate``; ``ValueError`` names unknown ones."""
+        for candidate in self.rows:
+            if candidate.coordinate == coordinate:
+                return candidate
+        raise ValueError(f"{coordinate!r} was not audited")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize report to a JSON-compatible dictionary."""
@@ -76,13 +138,14 @@ class AddressPositionReport:
             "rows": [row.to_dict() for row in self.rows],
             "outlier_joints": list(self.outlier_joints),
             "limit_risk_joints": list(self.limit_risk_joints),
+            "marker_accepted_joints": list(self.marker_accepted_joints),
             "marker_residual_m": self.marker_residual_m,
         }
 
 
 @dataclass(frozen=True)
 class BeforeAfterAddressComparison:
-    """Before/after address posture audit with marker residual non-regression."""
+    """Before/after address audit with marker residual non-regression."""
 
     before: AddressPositionReport
     after: AddressPositionReport
@@ -109,30 +172,128 @@ def _require_finite_float(value: Any, label: str) -> float:
     return num
 
 
-def _parse_joint_spec(joint_name: str, raw: Mapping[str, Any]) -> AddressJointNormSpec:
-    """Parse and validate a single joint norm entry."""
-    rom_min = _require_finite_float(raw["rom_min_deg"], f"{joint_name}.rom_min_deg")
-    rom_max = _require_finite_float(raw["rom_max_deg"], f"{joint_name}.rom_max_deg")
-    norm_min = _require_finite_float(raw["norm_min_deg"], f"{joint_name}.norm_min_deg")
-    norm_max = _require_finite_float(raw["norm_max_deg"], f"{joint_name}.norm_max_deg")
+def _field(raw: Mapping[str, Any], key: str, coordinate: str) -> Any:
+    """Read a required row field, failing as ValueError like every other error."""
+    if key not in raw:
+        raise ValueError(f"{coordinate} is missing required field {key!r}")
+    return raw[key]
+
+
+def _require_pair(raw: Mapping[str, Any], coordinate: str) -> tuple[float, float]:
+    """Read the anatomical norm band as an ordered pair of finite numbers."""
+    value = _field(raw, "anatomical_norm_deg", coordinate)
+    if not isinstance(value, Sequence) or isinstance(value, str) or len(value) != 2:
+        raise ValueError(f"{coordinate}.anatomical_norm_deg must be a pair of numbers")
+    low = _require_finite_float(value[0], f"{coordinate}.anatomical_norm_deg[0]")
+    high = _require_finite_float(value[1], f"{coordinate}.anatomical_norm_deg[1]")
+    if low > high:
+        raise ValueError(f"{coordinate}.anatomical_norm_deg is inverted")
+    return low, high
+
+
+def _check_governed_band(
+    coordinate: str,
+    source: str,
+    anatomical: tuple[float, float],
+    model: tuple[float, float],
+) -> None:
+    """Refuse a row whose stated band no longer matches the source it cites."""
+    if source == "pipeline_address_bounds":
+        expected = ADDRESS_ELBOW_BOUNDS_DEG.get(coordinate)
+        if expected is None:
+            raise ValueError(
+                f"{coordinate} cites ADDRESS_ELBOW_BOUNDS_DEG which has no such key"
+            )
+        if model != tuple(expected):
+            raise ValueError(
+                f"{coordinate} disagrees with ADDRESS_ELBOW_BOUNDS_DEG: "
+                f"states {model}, authority has {tuple(expected)}"
+            )
+    elif source == "owner_knee_prior":
+        expected = (
+            KNEE_FLEX_PRIOR_DEG - KNEE_FLEX_BAND_DEG,
+            KNEE_FLEX_PRIOR_DEG + KNEE_FLEX_BAND_DEG,
+        )
+        if anatomical != expected:
+            raise ValueError(
+                f"{coordinate} disagrees with the #12684 owner knee prior: "
+                f"states {anatomical}, ruling is {expected}"
+            )
+
+
+def _resolve_norm_range(
+    coordinate: str,
+    raw: Mapping[str, Any],
+    source: str,
+    relation: int,
+) -> tuple[float, float] | None:
+    """Convert the row's anatomical band to model space, checking its source."""
+    if source == "unestablished":
+        if "anatomical_norm_deg" in raw:
+            raise ValueError(f"{coordinate} is unestablished but states a band")
+        return None
+    anatomical = _require_pair(raw, coordinate)
+    first = float(relation * anatomical[0])
+    second = float(relation * anatomical[1])
+    model = (min(first, second), max(first, second))
+    _check_governed_band(coordinate, source, anatomical, model)
+    return model
+
+
+def _parse_joint_spec(coordinate: str, raw: Mapping[str, Any]) -> AddressJointNormSpec:
+    """Parse and validate a single row against the model's own authorities."""
+    if coordinate not in COORDINATE_SIGN_MAP:
+        raise ValueError(f"{coordinate!r} is not a model coordinate")
+    anatomical = str(_field(raw, "anatomical", coordinate)).strip()
+    if not anatomical:
+        raise ValueError(f"{coordinate}.anatomical must be a non-empty name")
+    positive_is = str(_field(raw, "positive_is", coordinate))
+    if positive_is != sign_for(coordinate).meaning:
+        raise ValueError(
+            f"{coordinate}.positive_is does not match coordinate_sign_map: "
+            f"states {positive_is!r}, authority is {sign_for(coordinate).meaning!r}"
+        )
+    relation = _field(raw, "sign_relation", coordinate)
+    if relation not in (-1, 1):
+        raise ValueError(f"{coordinate}.sign_relation must be -1 or 1")
+    source = str(_field(raw, "norm_source", coordinate))
+    if source not in _NORM_SOURCES:
+        raise ValueError(
+            f"{coordinate}.norm_source {source!r} is not one of {sorted(_NORM_SOURCES)}"
+        )
     margin = _require_finite_float(
-        raw["min_limit_margin_deg"], f"{joint_name}.min_limit_margin_deg"
+        _field(raw, "min_limit_margin_deg", coordinate),
+        f"{coordinate}.min_limit_margin_deg",
     )
-    if not (rom_min <= norm_min <= norm_max <= rom_max) or margin < 0.0:
-        raise ValueError(f"Invalid ROM/norm bounds for joint {joint_name}")
+    if margin < 0.0:
+        raise ValueError(f"{coordinate}.min_limit_margin_deg must be non-negative")
+    verified = _field(raw, "verified_from_primary", coordinate)
+    if not isinstance(verified, bool):
+        raise ValueError(f"{coordinate}.verified_from_primary must be a bool")
+
+    norm_range = _resolve_norm_range(coordinate, raw, source, int(relation))
+    rom_range = HUMAN_RANGES_DEG.get(coordinate)
+    if norm_range is not None and rom_range is not None:
+        if norm_range[0] < rom_range[0] or norm_range[1] > rom_range[1]:
+            raise ValueError(
+                f"{coordinate} band {norm_range} is outside the pinned range "
+                f"{rom_range} in HUMAN_RANGES_DEG"
+            )
     return AddressJointNormSpec(
-        joint_name=joint_name,
-        rom_min_deg=rom_min,
-        rom_max_deg=rom_max,
-        norm_min_deg=norm_min,
-        norm_max_deg=norm_max,
+        coordinate=coordinate,
+        anatomical_quantity=anatomical,
+        positive_is=positive_is,
+        sign_relation=int(relation),
+        norm_range_deg=norm_range,
+        rom_range_deg=rom_range,
         min_limit_margin_deg=margin,
-        isb_convention=str(raw.get("isb_convention", "")),
+        norm_source=source,
+        verified_from_primary=verified,
     )
 
 
 def load_golf_address_norms(path: Path | str | None = None) -> GolfAddressNorms:
-    """Load and validate golf address joint norms from JSON config."""
+    """Load and validate the address norms, deriving ranges from the authority."""
     target = Path(path) if path is not None else _DEFAULT_NORMS_PATH
     if not target.is_file():
         raise FileNotFoundError(f"Golf address norms config not found: {target}")
@@ -141,6 +302,11 @@ def load_golf_address_norms(path: Path | str | None = None) -> GolfAddressNorms:
         raise ValueError(f"Unsupported schema_version: {data.get('schema_version')}")
     if data.get("units") != _EXPECTED_UNITS:
         raise ValueError(f"Unsupported units: {data.get('units')}")
+    if data.get("sign_space") != _EXPECTED_SIGN_SPACE:
+        raise ValueError(
+            f"Unsupported sign_space: {data.get('sign_space')!r}, "
+            f"expected {_EXPECTED_SIGN_SPACE!r}"
+        )
     raw_joints = data.get("joints")
     if not isinstance(raw_joints, Mapping) or not raw_joints:
         raise ValueError("Norms config must define a non-empty 'joints' mapping")
@@ -154,87 +320,126 @@ def load_golf_address_norms(path: Path | str | None = None) -> GolfAddressNorms:
     return GolfAddressNorms(
         schema_version=str(data["schema_version"]),
         units=str(data["units"]),
+        sign_space=str(data["sign_space"]),
+        path=str(target),
         provenance=dict(provenance),
         joints=joints,
     )
 
 
-def _format_outlier_reason(
+def _outlier_reason(
     spec: AddressJointNormSpec,
-    angle_deg: float,
-    margin_deg: float,
+    model_deg: float,
+    margin_deg: float | None,
     within_norm: bool,
     near_or_past_limit: bool,
 ) -> str | None:
-    """Build a diagnostic outlier reason string when a joint fails checks."""
-    if within_norm and not near_or_past_limit:
-        return None
+    """Build a diagnostic reason naming the anatomy, never a coordinate key."""
     parts: list[str] = []
-    if not within_norm:
-        if (
-            spec.joint_name == "trail_shoulder_axial_rotation_deg"
-            and angle_deg < spec.norm_min_deg
-        ):
-            parts.append(
-                f"trail shoulder external rotation outlier ({angle_deg:.2f} deg "
-                f"< norm [{spec.norm_min_deg:.2f}, {spec.norm_max_deg:.2f}])"
-            )
-        else:
-            parts.append(
-                f"outside norm [{spec.norm_min_deg:.2f}, {spec.norm_max_deg:.2f}] "
-                f"(got {angle_deg:.2f} deg)"
-            )
-    if near_or_past_limit:
+    band = spec.norm_range_deg
+    if not within_norm and band is not None:
+        low, high = band
         parts.append(
-            f"near/past ROM limit (margin {margin_deg:.2f} < "
-            f"{spec.min_limit_margin_deg:.2f} deg)"
+            f"{spec.anatomical_quantity} outside norm "
+            f"[{low:.2f}, {high:.2f}] deg (got {spec.to_anatomical(model_deg):.2f} "
+            f"deg anatomical, {model_deg:.2f} deg model)"
         )
-    return "; ".join(parts)
+    if near_or_past_limit and margin_deg is not None:
+        parts.append(
+            f"{spec.anatomical_quantity} near/past limit (margin "
+            f"{margin_deg:.2f} < {spec.min_limit_margin_deg:.2f} deg)"
+        )
+    return "; ".join(parts) if parts else None
+
+
+def _validated_residual(marker_residual_m: Any) -> float | None:
+    """Validate the reported marker residual, if any."""
+    if marker_residual_m is None:
+        return None
+    residual = _require_finite_float(marker_residual_m, "marker_residual_m")
+    if residual < 0.0:
+        raise ValueError("marker_residual_m must be non-negative")
+    return residual
+
+
+def _validated_support(
+    marker_supported: Sequence[str],
+    norms: GolfAddressNorms,
+    marker_residual_m: float | None,
+) -> frozenset[str]:
+    """Check a marker-evidence claim is backed and names audited coordinates."""
+    supported = frozenset(str(name) for name in marker_supported)
+    if not supported:
+        return supported
+    if marker_residual_m is None:
+        raise ValueError(
+            "marker_supported claims the markers show it, so marker_residual_m "
+            "must be reported with it (#15297 acceptance item 3)"
+        )
+    unknown = sorted(supported - set(norms.joints))
+    if unknown:
+        raise ValueError(f"{unknown[0]!r} is not an audited coordinate")
+    return supported
 
 
 def audit_address_posture(
     joint_angles_deg: Mapping[str, float],
     *,
     marker_residual_m: float | None = None,
+    marker_supported: Sequence[str] = (),
     norms: GolfAddressNorms | None = None,
 ) -> AddressPositionReport:
-    """Audit address joint angles against anatomical norms and ROM limits."""
-    resolved_norms = norms if norms is not None else load_golf_address_norms()
-    if not resolved_norms.joints:
+    """Audit address joint angles against address norms and pinned ranges.
+
+    ``joint_angles_deg`` is in model-coordinate degrees. A coordinate named in
+    ``marker_supported`` may deviate and still pass, recording that the capture
+    shows it; that claim requires a reported ``marker_residual_m``.
+    """
+    resolved = norms if norms is not None else load_golf_address_norms()
+    if not resolved.joints:
         raise ValueError("GolfAddressNorms contains no joint specifications")
-    if marker_residual_m is not None:
-        res_m = _require_finite_float(marker_residual_m, "marker_residual_m")
-        if res_m < 0.0:
-            raise ValueError("marker_residual_m must be non-negative")
-    else:
-        res_m = None
+    residual = _validated_residual(marker_residual_m)
+    supported = _validated_support(marker_supported, resolved, residual)
 
     rows: list[JointAddressAuditRow] = []
     outliers: list[str] = []
     limit_risks: list[str] = []
-    for joint_name, spec in resolved_norms.joints.items():
-        if joint_name not in joint_angles_deg:
-            raise ValueError(f"Missing required address joint angle: {joint_name}")
-        angle = _require_finite_float(joint_angles_deg[joint_name], joint_name)
-        margin = min(angle - spec.rom_min_deg, spec.rom_max_deg - angle)
-        within_norm = spec.norm_min_deg <= angle <= spec.norm_max_deg
-        near_limit = margin < spec.min_limit_margin_deg
-        reason = _format_outlier_reason(spec, angle, margin, within_norm, near_limit)
-        if not within_norm:
-            outliers.append(joint_name)
-        if near_limit:
-            limit_risks.append(joint_name)
+    accepted: list[str] = []
+    for coordinate, spec in resolved.joints.items():
+        if coordinate not in joint_angles_deg:
+            raise ValueError(f"Missing required address joint angle: {coordinate}")
+        angle = _require_finite_float(joint_angles_deg[coordinate], coordinate)
+        margin = _limit_margin(spec, angle)
+        within_norm = _is_within_norm(spec, angle)
+        near_limit = margin is not None and margin < spec.min_limit_margin_deg
+        excused = coordinate in supported and (not within_norm or near_limit)
+        reason = (
+            None
+            if excused
+            else _outlier_reason(spec, angle, margin, within_norm, near_limit)
+        )
+        if not within_norm and not excused:
+            outliers.append(coordinate)
+        if near_limit and not excused:
+            limit_risks.append(coordinate)
+        if excused:
+            accepted.append(coordinate)
+        low, high = spec.norm_range_deg or (None, None)
+        rom_low, rom_high = spec.rom_range_deg or (None, None)
         rows.append(
             JointAddressAuditRow(
-                joint_name=joint_name,
-                angle_deg=angle,
-                norm_min_deg=spec.norm_min_deg,
-                norm_max_deg=spec.norm_max_deg,
-                rom_min_deg=spec.rom_min_deg,
-                rom_max_deg=spec.rom_max_deg,
+                coordinate=coordinate,
+                anatomical_quantity=spec.anatomical_quantity,
+                model_angle_deg=angle,
+                anatomical_angle_deg=spec.to_anatomical(angle),
+                norm_min_deg=low,
+                norm_max_deg=high,
+                rom_min_deg=rom_low,
+                rom_max_deg=rom_high,
                 nearest_limit_margin_deg=margin,
                 within_norm=within_norm,
                 near_or_past_limit=near_limit,
+                marker_accepted=excused,
                 outlier_reason=reason,
             )
         )
@@ -243,8 +448,25 @@ def audit_address_posture(
         rows=rows,
         outlier_joints=outliers,
         limit_risk_joints=limit_risks,
-        marker_residual_m=res_m,
+        marker_accepted_joints=accepted,
+        marker_residual_m=residual,
     )
+
+
+def _limit_margin(spec: AddressJointNormSpec, angle_deg: float) -> float | None:
+    """Distance to the nearer pinned limit, or None where the range is declined."""
+    if spec.rom_range_deg is None:
+        return None
+    low, high = spec.rom_range_deg
+    return min(angle_deg - low, high - angle_deg)
+
+
+def _is_within_norm(spec: AddressJointNormSpec, angle_deg: float) -> bool:
+    """Whether an angle sits in the address band; vacuously true without one."""
+    if spec.norm_range_deg is None:
+        return True
+    low, high = spec.norm_range_deg
+    return low <= angle_deg <= high
 
 
 def compare_address_before_after(
@@ -253,6 +475,7 @@ def compare_address_before_after(
     *,
     before_residual_m: float,
     after_residual_m: float,
+    marker_supported: Sequence[str] = (),
     norms: GolfAddressNorms | None = None,
     residual_tol_m: float = 1e-6,
 ) -> BeforeAfterAddressComparison:
@@ -264,17 +487,23 @@ def compare_address_before_after(
         raise ValueError("Residuals and tolerance must be non-negative")
 
     before_rep = audit_address_posture(
-        before_angles, marker_residual_m=before_res, norms=norms
+        before_angles,
+        marker_residual_m=before_res,
+        marker_supported=marker_supported,
+        norms=norms,
     )
     after_rep = audit_address_posture(
-        after_angles, marker_residual_m=after_res, norms=norms
+        after_angles,
+        marker_residual_m=after_res,
+        marker_supported=marker_supported,
+        norms=norms,
     )
     before_flagged = set(before_rep.outlier_joints) | set(before_rep.limit_risk_joints)
     after_flagged = set(after_rep.outlier_joints) | set(after_rep.limit_risk_joints)
     improved = [
-        row.joint_name
+        row.coordinate
         for row in after_rep.rows
-        if row.joint_name in before_flagged and row.joint_name not in after_flagged
+        if row.coordinate in before_flagged and row.coordinate not in after_flagged
     ]
     return BeforeAfterAddressComparison(
         before=before_rep,
