@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 _ARTIFACT_KINDS = {
     "native_model": ArtifactKind.MODEL,
     "native_model_bundle": ArtifactKind.MODEL,
+    "native_model_package": ArtifactKind.MODEL,
     "torque_profile": ArtifactKind.DRIVING_PROFILE,
     "image_capture": ArtifactKind.OBSERVATION,
     "kinematic_fit": ArtifactKind.TRAJECTORY,
@@ -439,6 +440,41 @@ class NecromatcherLibrary:
                     "schema": "necromatcher/native-model/1",
                     "engine": engine,
                     "dofs": list(dofs),
+                    "qualification": "unqualified_candidate",
+                },
+            )
+
+    def add_vfs_model_package(
+        self,
+        package_id: str,
+        swing_id: str,
+        source: Path,
+        *,
+        dofs: tuple[str, ...],
+        coordinate_units: tuple[str, ...],
+    ) -> DatasetMetadata:
+        """Store a hash-bound visual package with its ordered native coordinates."""
+        if (
+            not dofs
+            or len(dofs) != len(set(dofs))
+            or any(not name.strip() for name in dofs)
+            or len(coordinate_units) != len(dofs)
+            or any(unit not in {"m", "rad"} for unit in coordinate_units)
+        ):
+            raise ValueError(
+                "VFS package requires ordered scalar coordinates and units"
+            )
+        with self._write_lock():
+            return self._save_asset(
+                package_id,
+                swing_id,
+                source,
+                "native_model_package",
+                {
+                    "schema": "necromatcher/mujoco-vfs/1",
+                    "engine": "mujoco",
+                    "dofs": list(dofs),
+                    "coordinate_units": list(coordinate_units),
                     "qualification": "unqualified_candidate",
                 },
             )
