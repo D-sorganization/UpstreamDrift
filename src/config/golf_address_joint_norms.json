@@ -1,0 +1,27 @@
+{
+  "schema_version": "golf-address-norms-v1",
+  "units": "deg",
+  "provenance": {
+    "issue": 15297,
+    "parent_issue": 15150,
+    "conventions": "ISB joint coordinate conventions (Wu et al. 2002, 2005); knee prior aligned with #12684",
+    "description": "Anatomical ROM bounds, golf address norm bands, and minimum limit margins for address posture auditing."
+  },
+  "joints": {
+    "trail_shoulder_axial_rotation_deg": {"rom_min_deg": -90.0, "rom_max_deg": 90.0, "norm_min_deg": -25.0, "norm_max_deg": 15.0, "min_limit_margin_deg": 10.0, "isb_convention": "negative external, positive internal"},
+    "lead_shoulder_axial_rotation_deg": {"rom_min_deg": -90.0, "rom_max_deg": 90.0, "norm_min_deg": -15.0, "norm_max_deg": 25.0, "min_limit_margin_deg": 10.0, "isb_convention": "negative external, positive internal"},
+    "trail_shoulder_elevation_deg": {"rom_min_deg": 0.0, "rom_max_deg": 170.0, "norm_min_deg": 15.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "glenohumeral elevation from thorax"},
+    "lead_shoulder_elevation_deg": {"rom_min_deg": 0.0, "rom_max_deg": 170.0, "norm_min_deg": 15.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "glenohumeral elevation from thorax"},
+    "trail_elbow_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 145.0, "norm_min_deg": 5.0, "norm_max_deg": 30.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion from full extension"},
+    "lead_elbow_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 145.0, "norm_min_deg": 5.0, "norm_max_deg": 20.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion from full extension"},
+    "trail_forearm_pronation_deg": {"rom_min_deg": -85.0, "rom_max_deg": 85.0, "norm_min_deg": -10.0, "norm_max_deg": 40.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive pronation, negative supination"},
+    "lead_forearm_pronation_deg": {"rom_min_deg": -85.0, "rom_max_deg": 85.0, "norm_min_deg": -10.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive pronation, negative supination"},
+    "trail_wrist_flexion_deg": {"rom_min_deg": -70.0, "rom_max_deg": 80.0, "norm_min_deg": -30.0, "norm_max_deg": 10.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive flexion, negative extension"},
+    "lead_wrist_flexion_deg": {"rom_min_deg": -70.0, "rom_max_deg": 80.0, "norm_min_deg": -20.0, "norm_max_deg": 20.0, "min_limit_margin_deg": 10.0, "isb_convention": "positive flexion, negative extension"},
+    "lumbar_flexion_deg": {"rom_min_deg": -20.0, "rom_max_deg": 60.0, "norm_min_deg": 15.0, "norm_max_deg": 40.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive forward flexion"},
+    "thoracic_flexion_deg": {"rom_min_deg": -15.0, "rom_max_deg": 50.0, "norm_min_deg": 10.0, "norm_max_deg": 35.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive forward flexion"},
+    "hip_flexion_deg": {"rom_min_deg": -15.0, "rom_max_deg": 120.0, "norm_min_deg": 20.0, "norm_max_deg": 45.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion"},
+    "knee_flexion_deg": {"rom_min_deg": 0.0, "rom_max_deg": 135.0, "norm_min_deg": 10.0, "norm_max_deg": 25.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive flexion, 0 deg = straight leg"},
+    "ankle_dorsiflexion_deg": {"rom_min_deg": -40.0, "rom_max_deg": 25.0, "norm_min_deg": 0.0, "norm_max_deg": 15.0, "min_limit_margin_deg": 5.0, "isb_convention": "positive dorsiflexion, negative plantarflexion"}
+  }
+}
