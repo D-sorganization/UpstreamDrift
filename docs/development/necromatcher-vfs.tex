@@ -1,13 +1,3 @@
-\documentclass{article}
-\begin{document}
-\section*{Optional MuJoCo VFS Package Format}
-Version-one packages contain a definition, MJCF, manifest and at most eight PNG assets. The exact deterministic ZIP is SHA-256 identifiable, and its
-canonical manifest hashes each input. Invalid or altered entries fail verification. The 32 million pixel cap and
-four-channel maximum bound decoded pixel storage to 128 MB. Namespaces, paths, includes,
-physical mesh dependencies and visual-geom physical overrides are rejected. The nonvisual tree must match MJCF regenerated from the definition.
-A test compares native 52-coordinate mass, inertia, qM, bias and acceleration at three states.
-Issue 15996 tracks package binding. Existing XML export and binding remain unchanged. Visual geom IDs can differ; consumers must resolve names rather than reuse IDs. This is not likeness, measured anatomy or motion qualification.
-\begin{verbatim}
-python -m pytest tests/unit/workspace/test_necromatcher_vfs_package.py -q --no-cov
-\end{verbatim}
-\end{document}
+\documentclass{article}\begin{document}\section*{Optional MuJoCo VFS Package}
+Version one binds a definition, visual MJCF and up to eight PNGs in a deterministic SHA-256-identified ZIP. Its canonical manifest hashes each input; invalid entries fail closed. Asset and pixel caps bound image memory. Namespaces, paths, includes, physical meshes and visual physical overrides are rejected; the nonvisual tree must match the canonical export.
+Native comparison covers 52 coordinates, mass, inertia, qM, bias forces and acceleration at three states. Package binding is tracked in issue 15996; XML binding stays unchanged, visual geom IDs may differ, and this is not likeness or motion qualification. Run \verb|python -m pytest tests/unit/workspace/test_necromatcher_vfs_package.py -q --no-cov|.\end{document}

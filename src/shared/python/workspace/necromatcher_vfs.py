@@ -12,7 +12,9 @@ import io
 import json
 import re
 import zipfile
-from xml.etree import ElementTree as ET
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from .necromatcher_ranges import export_bound_native_xml
 
@@ -72,8 +74,10 @@ def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
     ):
         raise ValueError("Invalid or unsafe package XML")
     try:
-        root = ET.fromstring(xml)
-    except ET.ParseError as exc:
+        root = ET.fromstring(
+            xml, forbid_dtd=True, forbid_entities=True, forbid_external=True
+        )
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise ValueError("Invalid package XML") from exc
     used_files: set[str] = set()
     counts = {"texture": 0, "mesh": 0, "material": 0}
@@ -148,7 +152,11 @@ def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
                 if set(geom.attrib) - _SAFE_GEOM or list(geom):
                     raise ValueError("Visual geom contains physical overrides")
                 parent.remove(geom)
-    return ET.canonicalize(ET.tostring(root, encoding="unicode"), strip_text=True)
+    for element in root.iter():
+        element.attrib = dict(sorted(element.attrib.items()))
+        element.text = (element.text or "").strip() or None
+        element.tail = (element.tail or "").strip() or None
+    return ET.tostring(root, encoding="unicode")
 
 
 def _validate(definition: bytes, xml: str, assets: dict[str, bytes]) -> None:

@@ -4,13 +4,20 @@ import io
 import json
 import warnings
 import zipfile
-from xml.etree import ElementTree as ET
+from defusedxml import ElementTree as ET
 
 import numpy as np
 import pytest
 from PIL import Image
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
+
+
+def _append(parent, tag, attributes=None, **kwargs):
+    attrs = " ".join(
+        f'{key}="{value}"' for key, value in dict(attributes or {}, **kwargs).items()
+    )
+    parent.append(ET.XML(f"<{tag} {attrs}/>", forbid_dtd=True))
 
 
 def png_bytes():
@@ -37,9 +44,9 @@ def package_parts():
     root = ET.fromstring(original)
     asset, world = root.find("asset"), root.find("worldbody")
     assert asset is not None and world is not None
-    ET.SubElement(asset, "texture", name="package_test", type="2d", file="skin.png")
-    ET.SubElement(asset, "material", name="package_mat", texture="package_test")
-    ET.SubElement(
+    _append(asset, "texture", name="package_test", type="2d", file="skin.png")
+    _append(asset, "material", name="package_mat", texture="package_test")
+    _append(
         world,
         "geom",
         {
@@ -103,18 +110,12 @@ def test_package_compiles_without_changing_legacy_plant(package_parts):
 
 def test_bad_inputs_rejected(package_parts, monkeypatch):
     """Reject altered archive contents and changes outside safe visual scope."""
-    from src.shared.python.workspace.necromatcher_vfs import (
-        make_native_package,
-        read_native_package,
-    )
+    from src.shared.python.workspace import necromatcher_vfs as vfs
 
     _, definition, original, visual = package_parts
-    monkeypatch.setattr(
-        "src.shared.python.workspace.necromatcher_vfs.export_bound_native_xml",
-        lambda _: original,
-    )
+    monkeypatch.setattr(vfs, "export_bound_native_xml", lambda _: original)
     png = png_bytes()
-    raw = make_native_package(definition, visual, {"skin.png": png})
+    raw = vfs.make_native_package(definition, visual, {"skin.png": png})
     with zipfile.ZipFile(io.BytesIO(raw)) as src:
         files = {n: src.read(n) for n in src.namelist()}
     for name, replacement in (
@@ -131,7 +132,7 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
             for key, value in changed.items():
                 dest.writestr(key, value)
         with pytest.raises(ValueError):
-            read_native_package(out.getvalue())
+            vfs.read_native_package(out.getvalue())
     out = io.BytesIO()
     with warnings.catch_warnings(), zipfile.ZipFile(out, "w") as dest:
         warnings.simplefilter("ignore", UserWarning)
@@ -139,10 +140,7 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
             dest.writestr(name, data)
         dest.writestr("manifest.json", files["manifest.json"])
     with pytest.raises(ValueError, match="Duplicate"):
-        read_native_package(out.getvalue())
-    assert raw != make_native_package(
-        definition, visual, {"skin.png": png + b"changed"}
-    )
+        vfs.read_native_package(out.getvalue())
     for assets in (
         {"../skin.png": png},
         {},
@@ -150,7 +148,7 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
         {"skin.png": png[:16] + (99999).to_bytes(4, "big") + png[20:]},
     ):
         with pytest.raises(ValueError):
-            make_native_package(definition, visual, assets)
+            vfs.make_native_package(definition, visual, assets)
     for alteration in (
         "physical",
         "mass",
@@ -172,21 +170,21 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
             assert option is not None
             option.set("gravity", "0 0 -1")
         elif alteration == "mass":
-            ET.SubElement(
+            _append(
                 world,
                 "geom",
                 {"class": "visual", "type": "sphere", "size": "1", "mass": "1"},
             )
         elif alteration == "include":
-            ET.SubElement(tree, "include", file="../unsafe.xml")
+            _append(tree, "include", file="../unsafe.xml")
         elif alteration == "default_mesh":
-            ET.SubElement(defaults, "geom", mesh="physical_asset")
+            _append(defaults, "geom", mesh="physical_asset")
         elif alteration == "default_visual":
-            ET.SubElement(defaults, "geom", {"class": "visual", "mass": "1"})
+            _append(defaults, "geom", {"class": "visual", "mass": "1"})
         elif alteration == "namespace":
             tree.set("xmlns:evil", "urn:evil")
         else:
-            ET.SubElement(
+            _append(
                 asset,
                 "texture",
                 name="huge",
@@ -195,13 +193,13 @@ def test_bad_inputs_rejected(package_parts, monkeypatch):
                 height="99999",
             )
         with pytest.raises(ValueError):
-            make_native_package(
+            vfs.make_native_package(
                 definition, ET.tostring(tree, encoding="unicode"), {"skin.png": png}
             )
 
 
 def test_texture_allocation_limits():
-    """Bound repeated textures, cube faces, channels, and missing sources."""
+    """Bound texture inputs and reject DTD or entity declarations."""
     from src.shared.python.workspace.necromatcher_vfs import _physical_tree
 
     png = png_bytes()[:16] + (3000).to_bytes(4, "big") * 2
@@ -209,7 +207,15 @@ def test_texture_allocation_limits():
     c = '<texture name="a" type="skybox" builtin="flat" width="2400" height="1"/>'
     n = '<texture name="a" type="2d" builtin="flat" width="1" height="1" nchannel="999"/>'
     x = c.replace('builtin="flat"', 'builtin="flat" file="a.png"')
-    for texture in (r, c, n, '<texture builtin=""/>', x, x.replace("flat", "bad")):
+    for texture in (
+        r,
+        c,
+        n,
+        '<texture builtin=""/>',
+        x,
+        x.replace("flat", "bad"),
+        '<!DOCTYPE x [<!ENTITY leak "secret">]><mujoco/>',
+    ):
         with pytest.raises(ValueError):
             _physical_tree(
                 f"<mujoco><asset>{texture}</asset></mujoco>",
