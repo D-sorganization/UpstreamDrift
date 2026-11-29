@@ -80,6 +80,10 @@ from src.tools.native_viewer_export.runner import ExportJob, run_export
 from src.tools.native_viewer_export.ztcf_axial import SHADING_PARTS
 from src.tools.native_viewer_export.ztcf_ground import FORCE_PARTS
 from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES
+from src.tools.native_viewer_export.hand_nullspace_feed import (
+    NULLSPACE_LOADS,
+    NULLSPACE_OBJECTIVES,
+)
 from src.tools.native_viewer_export import camera_framing, shot_setup
 
 logger = logging.getLogger(__name__)
@@ -230,6 +234,31 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         help="draw the lead hand, the trail hand or both, or midhands: both "
         "reduced to one force + couple at their midpoint, one case per "
         "--ztcf-zvcf-view (default: both) (#15720)",
+    )
+    p.add_argument(
+        "--swing-plane-3d",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the Kwon FSP quad, the per-state ISP disc and ribbon and the "
+        "MacKenzie net-force arrow onto the 3D MuJoCo golfer itself, not as a "
+        "side plot; needs MuJoCo for the clubhead path and Pinocchio for the "
+        "club's Newton-Euler state (default: off) (#16057)",
+    )
+    p.add_argument(
+        "--hand-nullspace",
+        choices=("off", *NULLSPACE_LOADS),
+        default="off",
+        help="draw the hand-on-club split that cancels the least opposing force, "
+        "solved from the strict Pinocchio ZTCF/ZVCF club load of the named part "
+        "(total, ztcf or zvcf); fails closed without Pinocchio (default: off) (#16057)",
+    )
+    p.add_argument(
+        "--hand-nullspace-objective",
+        choices=NULLSPACE_OBJECTIVES,
+        default="min_cancellation",
+        help="which member of the hand-load null space to draw: the one that "
+        "minimises the opposing-force cancellation, or the minimum squared "
+        "force (alpha = 0) (default: min_cancellation) (#16057)",
     )
     p.add_argument(
         "--palm-thumb-force",
@@ -977,6 +1006,9 @@ def main(
                     arrow_style=args.arrow_style,
                     shaft_loads=settings.shaft_loads,
                     shaft_loads_part=settings.shaft_loads_part,
+                    swing_plane_3d=args.swing_plane_3d,
+                    hand_nullspace=args.hand_nullspace,
+                    hand_nullspace_objective=args.hand_nullspace_objective,
                 ),
             ),
         )
