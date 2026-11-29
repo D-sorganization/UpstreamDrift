@@ -11,8 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
+
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # ── Route Registry Tests ─────────────────────────────────────────
 
@@ -46,9 +51,7 @@ class TestRouteRegistry:
         They are excluded from auto-discovery but must still be served —
         this test protects against accidental removal of the explicit registration.
         """
-        source = (
-            __import__("pathlib").Path("src/api/server.py").read_text(encoding="utf-8")
-        )
+        source = (REPO_ROOT / "src/api/server.py").read_text(encoding="utf-8")
         assert "chat_ws" in source, (
             "server.py does not register chat_ws router. "
             "WebSocket modules are excluded from auto-discovery and must be "
@@ -541,9 +544,7 @@ class TestLinkageMechanismsDecomposition:
 
     def test_init_has_no_logic(self) -> None:
         """__init__.py contains only imports and __all__, no function/class definitions."""
-        from pathlib import Path
-
-        init_path = Path(
+        init_path = REPO_ROOT / (
             "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/"
             "linkage_mechanisms/__init__.py"
         )
