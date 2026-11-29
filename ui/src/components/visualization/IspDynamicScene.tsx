@@ -99,7 +99,7 @@ export function IspDynamicScene(props: IspDynamicSceneProps) {
       <aside data-testid="isp-readout-panel" className="absolute top-3 right-3 bg-surface/90 border border-token-border rounded-md p-3 text-xs text-token-text space-y-1.5 backdrop-blur-sm min-w-[180px]">
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-token-muted">ISP Readout</span>
-          <span data-testid="isp-status-badge" className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${readout.status === 'valid' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+          <span data-testid="isp-status-badge" className={`px-1.5 py-0.5 rounded font-mono text-xs ${readout.status === 'valid' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
             {readout.status}
           </span>
         </div>
@@ -113,7 +113,7 @@ export function IspDynamicScene(props: IspDynamicSceneProps) {
           <dt className="text-token-subtle">Inc (deg/s)</dt><dd className="text-right">{readout.inclination_rate_deg_s}</dd>
         </dl>
         {readout.degeneracyFlags.length > 0 && (
-          <div className="text-[11px] text-amber-300 font-mono truncate">flags: {readout.degeneracyFlags.join(', ')}</div>
+          <div className="text-xs text-amber-300 font-mono truncate">flags: {readout.degeneracyFlags.join(', ')}</div>
         )}
       </aside>
     </div>
