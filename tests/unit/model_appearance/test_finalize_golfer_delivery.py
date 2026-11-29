@@ -92,9 +92,18 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     profile = {"sources": ["profile"], "limitations": ["appearance estimate"]}
     profiles = dict.fromkeys(PLAYERS, profile)
     repo.mkdir()
+    catalog_bytes = b"catalog bytes for the reviewed profile set"
+    catalog = repo / "src/config/player_appearance_presets.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_bytes(catalog_bytes)
     review = tmp_path / "review"
     _bundle(review)
-    expected = final.reviewed_bundle_digest(review, profiles, commit)
+    expected = final.reviewed_bundle_digest(
+        review, profiles, commit, PLAYERS, catalog_bytes
+    )
+    assert expected != final.reviewed_bundle_digest(
+        review, profiles, commit, PLAYERS, catalog_bytes + b" changed"
+    )
     output = tmp_path.parent / f"{tmp_path.name}-delivery"
     outcome = {"case": "tampered"}
 
@@ -166,6 +175,13 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     assert manifest["reviewed_catalog_receipt_sha256"] == expected
     assert manifest["models"][0]["uncertainties"] == profiles[PLAYERS[0]]["limitations"]
     assert "delivery-manifest.json" in (output / "SHA256SUMS").read_text()
+
+
+def test_reviewed_digest_rejects_empty_roster_before_runner_load(monkeypatch, tmp_path):
+    """Never hash zero profiles when the helper runs before runner loading."""
+    monkeypatch.setattr(final, "PLAYERS", ())
+    with pytest.raises(ValueError, match="complete twelve-player roster"):
+        final.reviewed_bundle_digest(tmp_path, {}, "a" * 40, (), b"catalog")
 
 
 def test_safe_target_rejects_symlinks_and_library_overlap(tmp_path, monkeypatch):
