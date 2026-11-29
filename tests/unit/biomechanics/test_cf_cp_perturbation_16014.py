@@ -1,0 +1,159 @@
+"""Unit tests for gated H2 radius-lock matched-phase perturbation sweep (#16014)."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from src.shared.python.biomechanics.cf_cp_perturbation import (
+    MODEL_SCENARIO_PROVENANCE,
+    H2PerturbationSweepReport,
+    H2PhaseSweepSample,
+    PhaseLockCondition,
+    QualificationBounds,
+    QualificationGateResult,
+    QualificationInput,
+    evaluate_wp2_qualification_gate,
+    export_model_scenario_dict,
+    run_gated_h2_radius_lock_sweep,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _qualified_input() -> QualificationInput:
+    """Return a baseline qualification input that passes default WP-2 bounds."""
+    return QualificationInput(4.5, 0.05, 0.10, 120.0, "resolved")
+
+
+def test_qualification_gate_passes_valid_inputs() -> None:
+    """Verify WP-2 qualification gate passes when all criteria satisfy bounds."""
+    result = evaluate_wp2_qualification_gate(_qualified_input(), QualificationBounds())
+    assert result.passed is True
+    assert result.gate_status == "qualified"
+    assert result.violations == ()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_fragment"),
+    [
+        ({"power_balance_residual_j": float("nan")}, "power_balance_residual_j"),
+        ({"attrition_rate": float("inf")}, "attrition_rate"),
+        ({"kappa_cv": float("-inf")}, "kappa_cv"),
+        ({"work_denominator_j": float("nan")}, "work_denominator_j"),
+        ({"power_balance_residual_j": 25.0}, "power_balance_residual_j"),
+        ({"attrition_rate": 0.30}, "attrition_rate"),
+        ({"kappa_cv": 0.50}, "kappa_cv"),
+        ({"work_denominator_j": 5.0}, "work_denominator_j"),
+        ({"work_ledger_status": "unresolved"}, "work_ledger_status"),
+        ({"power_balance_residual_j": -1.0}, "power_balance_residual_j"),
+        ({"attrition_rate": -0.01}, "attrition_rate"),
+        ({"kappa_cv": -0.05}, "kappa_cv"),
+    ],
+)
+def test_qualification_gate_fails_closed(
+    overrides: dict[str, object], expected_fragment: str
+) -> None:
+    """Verify WP-2 gate fails closed on non-finite, out-of-bounds, or unresolved inputs."""
+    base = _qualified_input()
+    payload = {
+        "power_balance_residual_j": base.power_balance_residual_j,
+        "attrition_rate": base.attrition_rate,
+        "kappa_cv": base.kappa_cv,
+        "work_denominator_j": base.work_denominator_j,
+        "work_ledger_status": base.work_ledger_status,
+        **overrides,
+    }
+    result = evaluate_wp2_qualification_gate(
+        QualificationInput(**payload),  # type: ignore[arg-type]
+        QualificationBounds(),
+    )
+    assert result.passed is False
+    assert result.gate_status == "blocked_unqualified"
+    assert any(expected_fragment in item for item in result.violations)
+
+
+def test_blocked_sweep_never_runs_and_returns_empty_samples() -> None:
+    """Verify failed WP-2 gate blocks sweep execution and emits no samples."""
+    blocked = QualificationInput(99.0, 0.05, 0.10, 100.0, "unresolved")
+    report = run_gated_h2_radius_lock_sweep(
+        blocked, phases=("early_downswing", "mid_downswing"), lock_strengths=(0.5, 1.0)
+    )
+    assert report.provenance_tag == MODEL_SCENARIO_PROVENANCE
+    assert report.gate.passed is False
+    assert report.gate.gate_status == "blocked_unqualified"
+    assert report.samples == ()
+
+
+def test_qualified_sweep_produces_deterministic_monotonic_samples() -> None:
+    """Verify qualified H2 radius-lock sweep runs deterministically across phases."""
+    phases = ("early_downswing", "mid_downswing", "late_release")
+    strengths = (0.0, 0.5, 1.0)
+    report_a = run_gated_h2_radius_lock_sweep(
+        _qualified_input(), phases=phases, lock_strengths=strengths
+    )
+    report_b = run_gated_h2_radius_lock_sweep(
+        _qualified_input(), phases=phases, lock_strengths=strengths
+    )
+    assert report_a == report_b
+    assert report_a.provenance_tag == MODEL_SCENARIO_PROVENANCE
+    assert report_a.gate.passed is True
+    assert len(report_a.samples) == 9
+
+    for phase in phases:
+        rows = [s for s in report_a.samples if s.phase_name == phase]
+        assert rows[0].lock_strength == 0.0
+        assert math.isclose(rows[0].speed_delta_mps, 0.0, abs_tol=1e-12)
+        assert math.isclose(rows[0].release_angle_delta_deg, 0.0, abs_tol=1e-12)
+        assert math.isclose(rows[0].curvature_delta_inv_m, 0.0, abs_tol=1e-12)
+        assert rows[2].curvature_delta_inv_m > rows[1].curvature_delta_inv_m
+        assert abs(rows[2].speed_delta_mps) > abs(rows[1].speed_delta_mps)
+
+
+def test_custom_phase_conditions_and_export_provenance() -> None:
+    """Verify custom PhaseLockCondition overrides and strict scenario export tags."""
+    custom = {
+        "mid_downswing": PhaseLockCondition(
+            phase_name="mid_downswing",
+            lock_strength=1.0,
+            baseline_clubhead_speed_mps=45.0,
+            baseline_radius_m=0.90,
+            contraction_ratio=0.10,
+        )
+    }
+    report = run_gated_h2_radius_lock_sweep(
+        _qualified_input(),
+        phases=("mid_downswing",),
+        lock_strengths=(0.5,),
+        phase_conditions=custom,
+    )
+    sample = report.samples[0]
+    assert isinstance(sample, H2PhaseSweepSample)
+    assert sample.baseline_clubhead_speed_mps == 45.0
+    assert math.isclose(
+        sample.speed_delta_mps,
+        sample.perturbed_clubhead_speed_mps - sample.baseline_clubhead_speed_mps,
+        abs_tol=1e-12,
+    )
+    exported = export_model_scenario_dict(report)
+    assert exported["provenance_tag"] == "model_scenario"
+    assert exported["observational_claim"] is False
+    assert exported["sweep_executed"] is True
+    assert report.to_dict()["provenance_tag"] == "model_scenario"
+
+
+def test_invariants_reject_invalid_provenance_or_lock_bounds() -> None:
+    """Verify dataclasses reject invalid provenance tags, lock bounds, or unblocked samples."""
+    passed_gate = QualificationGateResult(True, "qualified", ())
+    failed_gate = QualificationGateResult(
+        False, "blocked_unqualified", ("residual exceeded",)
+    )
+    sample = H2PhaseSweepSample("late_release", 0.5, 44.0, 41.8, -2.2, -4.5, 0.08)
+
+    with pytest.raises(ValueError, match="provenance_tag"):
+        H2PerturbationSweepReport("observational", passed_gate, (sample,))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="blocked"):
+        H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, failed_gate, (sample,))
+    with pytest.raises(ValueError, match="lock_strength"):
+        PhaseLockCondition(phase_name="early_downswing", lock_strength=1.2)
