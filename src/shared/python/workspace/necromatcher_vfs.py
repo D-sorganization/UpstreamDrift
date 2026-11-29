@@ -44,6 +44,16 @@ def _png_pixels(data: bytes) -> int:
     return width * height
 
 
+def _parse_xml(xml: str):
+    """Parse package XML with DTDs, entities and external references disabled."""
+    try:
+        return ET.fromstring(
+            xml, forbid_dtd=True, forbid_entities=True, forbid_external=True
+        )
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise ValueError("Invalid package XML") from exc
+
+
 def _asset_names(assets: dict[str, bytes]) -> None:
     """Reject ambiguous names and unsupported or oversized VFS assets."""
     if (
@@ -67,18 +77,9 @@ def _asset_names(assets: dict[str, bytes]) -> None:
 
 def _physical_tree(xml: str, assets: dict[str, bytes]) -> str:
     """Remove only safe visual elements, rejecting external or physical mesh inputs."""
-    if (
-        not isinstance(xml, str)
-        or "<!" in xml
-        or re.search(r"\bxmlns(?::[\w.-]+)?\s*=", xml)
-    ):
+    if not isinstance(xml, str) or re.search(r"\bxmlns(?::[\w.-]+)?\s*=", xml):
         raise ValueError("Invalid or unsafe package XML")
-    try:
-        root = ET.fromstring(
-            xml, forbid_dtd=True, forbid_entities=True, forbid_external=True
-        )
-    except (ET.ParseError, DefusedXmlException) as exc:
-        raise ValueError("Invalid package XML") from exc
+    root = _parse_xml(xml)
     used_files: set[str] = set()
     counts = {"texture": 0, "mesh": 0, "material": 0}
     pixels = 0
