@@ -43,6 +43,13 @@ reports 5 ft 8 in; an 80 kg mass is an unmeasured provisional modeling estimate,
 not a sourced weight. His build and the other players' faces, hair and clothing
 are artistic candidates. The underlying body and inertia priors, coordinate
 frames and validation limits are described below.
+Watson's 1980 candidate uses a medium-blue top, dark trousers
+and visual \texttt{body\_build} $-0.25$, informed by the dated St Andrews
+photograph in the catalog. The reference shows a long-sleeved sweater; the
+model has short sleeves; shoes are obscured in the photograph and retain their
+illustrative dark color. Color and silhouette are artistic approximations,
+not measurements; the physical frame prior remains independent. Reproduce the
+desktop and phone comparison with \texttt{scripts/render\_watson\_1980.py}.
 \begin{verbatim}
 python scripts/export_player_models.py --player moe_norman john_schlee \
   johnny_miller lee_trevino --output output/historic
@@ -185,6 +192,8 @@ and subject-specific inertias are unmeasured. Bounds and alternatives such as
 $b\pm0.25$ are illustrative sensitivity cases, not confidence intervals.
 The tapered visual shape and uniform transverse inertia transforms have
 different geometry even when their parameters happen to be equal.
+Optional CC0 local face-detail controls and their source provenance are
+documented in \texttt{docs/research/cc0\_face\_detail/cc0\_face\_detail.tex}.
 For the historical candidates, O'Grady, Watson, Greg Norman, Knudson,
 Schlee, Miller and Trevino opt in using the selected dated roster source in
 their profile. The 1984 O'Grady and 1971 Trevino alternatives remain recorded

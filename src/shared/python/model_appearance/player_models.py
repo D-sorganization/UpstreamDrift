@@ -154,8 +154,15 @@ def export_player(
             head_changes["cap_brim"] = 0.12
         if cap_style == "straw_hat":
             head_changes["cap_material"] = "hat_straw"
-        elif cap_style in {"baseball_cap", "flat_cap", "newsboy_cap"} and (
-            doc.head.cap_material == "hat_straw"
+        elif (
+            cap_style
+            in {
+                "baseball_cap",
+                "baseball_cap_structured",
+                "flat_cap",
+                "newsboy_cap",
+            }
+            and doc.head.cap_material == "hat_straw"
         ):
             head_changes["cap_material"] = "cap_white"
         overridden = replace(doc, head=replace(doc.head, **head_changes))
