@@ -33,6 +33,8 @@ def _git_pair(tmp_path):
 
 
 def _bundle(root):
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o700)
     files = {
         "model.appearance.json": "{{}}",
         "model.visual.json": "{{}}",
@@ -92,9 +94,37 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     profile = {"sources": ["profile"], "limitations": ["appearance estimate"]}
     profiles = dict.fromkeys(PLAYERS, profile)
     repo.mkdir()
+    catalog_bytes = b"catalog bytes for the reviewed profile set"
+    catalog = repo / "src/config/player_appearance_presets.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_bytes(catalog_bytes)
     review = tmp_path / "review"
     _bundle(review)
-    expected = final.reviewed_bundle_digest(review, profiles, commit)
+    preliminary = {
+        "status": "scratch_preliminary_not_final",
+        "source_commit": commit,
+        "players": list(PLAYERS),
+        "library_import": "verified",
+        "warnings": ["No historical motion is fitted."],
+        "models": [_model_row(profile, player) for player in PLAYERS],
+    }
+    final._write_final_receipts(review, preliminary)
+    expected = final.reviewed_bundle_digest(
+        review,
+        profiles,
+        commit,
+        PLAYERS,
+        catalog_bytes,
+        (review / "delivery-manifest.json").read_bytes(),
+    )
+    assert expected != final.reviewed_bundle_digest(
+        review,
+        profiles,
+        commit,
+        PLAYERS,
+        catalog_bytes + b" changed",
+        (review / "delivery-manifest.json").read_bytes(),
+    )
     output = tmp_path.parent / f"{tmp_path.name}-delivery"
     outcome = {"case": "tampered"}
 
@@ -116,7 +146,7 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
                 / players[-1]
                 / "model.appearance.json"
             ).unlink()
-        return {
+        manifest = {
             "status": "scratch_preliminary_not_final",
             "source_commit": commit,
             "players": list(players),
@@ -124,6 +154,8 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
             "warnings": ["No historical motion is fitted."],
             "models": [_model_row(profiles[p], p) for p in players],
         }
+        final._write_final_receipts(staging, manifest)
+        return manifest
 
     runner = types.SimpleNamespace(
         _import_api=lambda required: (
@@ -166,6 +198,21 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     assert manifest["reviewed_catalog_receipt_sha256"] == expected
     assert manifest["models"][0]["uncertainties"] == profiles[PLAYERS[0]]["limitations"]
     assert "delivery-manifest.json" in (output / "SHA256SUMS").read_text()
+
+
+def test_reviewed_digest_rejects_empty_roster_before_runner_load(monkeypatch, tmp_path):
+    """Never hash zero profiles when the helper runs before runner loading."""
+    monkeypatch.setattr(final, "PLAYERS", ())
+    with pytest.raises(ValueError, match="complete twelve-player roster"):
+        final.reviewed_bundle_digest(tmp_path, {}, "a" * 40, (), b"catalog", b"{}")
+    monkeypatch.setattr(final, "PLAYERS", PLAYERS)
+    for roster in (PLAYERS[:-1], tuple(reversed(PLAYERS)), PLAYERS[:-1] + ("other",)):
+        with pytest.raises(ValueError, match="complete twelve-player roster"):
+            final._require_digest_roster(roster)
+    altered = PLAYERS[:-1] + ("other",)
+    monkeypatch.setattr(final, "PLAYERS", altered)
+    with pytest.raises(ValueError, match="complete twelve-player roster"):
+        final._require_digest_roster(altered)
 
 
 def test_safe_target_rejects_symlinks_and_library_overlap(tmp_path, monkeypatch):
