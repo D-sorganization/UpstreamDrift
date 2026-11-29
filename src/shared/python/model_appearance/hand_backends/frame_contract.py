@@ -175,6 +175,16 @@ def validate_mesh_integrity(
     leaves both ``signed_volume`` and ``mean_outward_dot`` unchanged, so no
     geometry quantity here can confirm which anatomical hand a mesh is. The
     subject handedness travels with the frame spec instead.
+
+    Relation to ``qa.py::skinning_defects``: that helper audits skinning
+    quality — it needs a ``rest_asset`` and bone transforms, and its
+    ``flipped`` count flags crease faces folded into a flexed joint, which
+    uncorrected skinned poses legitimately produce (pinned > 0 by
+    ``test_correctives_unfold_the_webs_and_seat_the_palm_pad``). This
+    validator is instead domain-free well-formedness for *every* backend's
+    posed triangle soup — capsule and procedural results carry no rest
+    asset, so delegating here would fail closed on valid output. Skinned
+    backends get both audits, and they answer different questions.
     """
     if (
         not math.isfinite(min_outward_dot)

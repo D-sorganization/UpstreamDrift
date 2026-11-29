@@ -30,6 +30,9 @@ from src.shared.python.model_appearance.hand_backends.capsule import (
 from src.shared.python.model_appearance.hand_backends.contract import (
     GripArticulation,
 )
+from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    build_backend_frame_contract,
+)
 from src.shared.python.model_appearance.hand_backends.joint_angles import (
     HandJointAngles,
 )
@@ -614,7 +617,9 @@ def build_hand_visual(
     """Lofted procedural skin in the hand-grip frame (ADR-0057 A2 contract).
 
     The hand poses itself from ``grip_spec``; explicit joint angles are not
-    supported. The shaft roll is applied last, as a rigid rotation.
+    supported. The shaft roll is applied last, as a rigid rotation. Every
+    result is gated through the ``grip-hand-frame-v1`` contract (#15445):
+    a mesh that violates it raises instead of shipping.
     """
     if joint_angles is not None:
         raise ValueError("procedural_skin poses itself; pass joint_angles=None")
@@ -625,13 +630,15 @@ def build_hand_visual(
         grip_radius_m=float(grip_radius_m),
         settings=settings,
     )
-    return HandVisualResult(
+    result = HandVisualResult(
         backend=BACKEND_ID,
         side=side,
         mesh=rolled_about_shaft(built.mesh, grip_spec, side),
         skin_rgb=skin_rgb or skin_rgb_for(settings.skin_material_for_role(side)),
         grip_radius_m=float(grip_radius_m),
     )
+    build_backend_frame_contract(BACKEND_ID, result, handedness=grip_spec.handedness)
+    return result
 
 
 def register() -> None:

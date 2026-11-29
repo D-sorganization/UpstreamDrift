@@ -205,6 +205,56 @@ def test_build_backend_frame_contract_rejects_invalid_result() -> None:
         build_backend_frame_contract("b", "bad")  # type: ignore[arg-type]
 
 
+def test_build_backend_frame_contract_validates_optional_vertex_normals() -> None:
+    """The vertex_normals branch fires on populated results (#16033 dead-branch)."""
+    tet = _tet()
+    conforming = np.tile(
+        np.array([0.0, 0.0, 1.0]) / np.linalg.norm([0.0, 0.0, 1.0]),
+        (tet.vertices.shape[0], 1),
+    )
+    with_normals = replace(
+        HandVisualResult("b", "lead", tet, (0.5, 0.5, 0.5), GRIP_RADIUS_M),
+        vertex_normals=conforming,
+    )
+    assert (
+        build_backend_frame_contract("b", with_normals).schema_version == SCHEMA_VERSION
+    )
+    for wrong in (
+        conforming[:-1],  # one vertex short
+        np.full_like(conforming, np.nan),
+    ):
+        broken = replace(
+            HandVisualResult("b", "lead", tet, (0.5, 0.5, 0.5), GRIP_RADIUS_M),
+            vertex_normals=wrong,
+        )
+        with pytest.raises(ValueError, match="vertex_normals"):
+            build_backend_frame_contract("b", broken)
+
+
+def test_procedural_skin_ships_results_through_the_frame_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contract gates shipping code: every procedural_skin build runs it (#16033)."""
+    import src.shared.python.model_appearance.hand_backends.procedural_skin as ps
+
+    calls: list[tuple[str, HandSide]] = []
+    real = ps.build_backend_frame_contract
+
+    def spy(name: str, result: HandVisualResult, **kw: object) -> GripHandFrameSpec:
+        calls.append((name, result.side))
+        return real(name, result, **kw)
+
+    monkeypatch.setattr(ps, "build_backend_frame_contract", spy)
+    res = build_hand_visual(
+        GripSpec.legacy(),
+        "lead",
+        grip_radius_m=GRIP_RADIUS_M,
+        backend="procedural_skin",
+    )
+    assert calls == [("procedural_skin", "lead")]
+    assert res.backend == "procedural_skin"
+
+
 @pytest.mark.parametrize("backend_name", BACKENDS)
 @pytest.mark.parametrize(("handedness", "side"), PAIR_CASES)
 def test_registered_backend_frame_integrity_and_immutable_buffers(
