@@ -16,9 +16,9 @@ import numpy as np
 
 from src.shared.python.motion_matching.pipeline.plant import (
     MatchingPlant,
-    ScalarCoordinateUnits,
     get_plant,
 )
+from src.shared.python.motion_matching.pipeline.plants import mujoco_plant
 from .necromatcher_vfs import _MAX_FILE, _MAX_TOTAL, read_native_package
 
 if TYPE_CHECKING:
@@ -227,8 +227,8 @@ def load_native_vfs_package_binding(
     ):
         raise ValueError("Registered package coordinate order is invalid")
     physical = get_plant("mujoco", definition)
-    if not isinstance(physical, ScalarCoordinateUnits):
-        raise ValueError("Canonical model does not expose compiled coordinate units")
+    if not isinstance(physical, mujoco_plant.MujocoMatchingPlant):
+        raise ValueError("Canonical model is not a MuJoCo matching plant")
     if (
         tuple(physical.coordinate_order) != order
         or physical.coordinate_units != declared_units
