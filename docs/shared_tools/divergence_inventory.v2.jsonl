@@ -370,6 +370,7 @@
 {"path": "body_part_viz/skin_load_settings.py", "classification": "ud-only", "package": "body_part_viz", "spelling_only": false}
 {"path": "body_part_viz/theme.py", "classification": "ud-only", "package": "body_part_viz", "spelling_only": false}
 {"path": "body_part_viz/urdf_bridge.py", "classification": "ud-only", "package": "body_part_viz", "spelling_only": false}
+{"path": "body_part_viz/viewer_strobe_controls.py", "classification": "ud-only", "package": "body_part_viz", "spelling_only": false}
 {"path": "body_segment_parameters/__init__.py", "classification": "ud-only", "package": "body_segment_parameters", "spelling_only": false}
 {"path": "body_segment_parameters/data/de_leva_1996_table4.json", "classification": "ud-only", "package": "body_segment_parameters", "spelling_only": false}
 {"path": "body_segment_parameters/de_leva_1996.py", "classification": "ud-only", "package": "body_segment_parameters", "spelling_only": false}
@@ -1434,6 +1435,9 @@
 {"path": "model_appearance/grip_hand_mesh.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/grip_hands.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/grip_pose.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/grip_preview_matplotlib.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/grip_shadow_hand_assets.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/grip_shadow_hand_visual.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/README.md", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/__init__.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/assets/myohand/LICENSE", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
@@ -1469,6 +1473,11 @@
 {"path": "model_appearance/hand_backends/rest_shape.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/sdf_meshing.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/settings.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/shadow.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/shadow_capsule_compare.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/shadow_settings.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/shadow_skin.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/shadow_solver.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/skeleton_export.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/skeleton_extract.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/skinned_human.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
@@ -1484,6 +1493,7 @@
 {"path": "model_appearance/hand_spec.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/head.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/head_cap.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/head_detail.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/head_features.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/head_hair.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/head_hair_styles.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
@@ -1642,7 +1652,9 @@
 {"path": "motion_matching/club_only/body_candidates.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/calibration_and_phase.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/canonical_v2_dynamics.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/club_only/canonical_v2_ik.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/canonical_v2_matrix.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/club_only/canonical_v2_replay.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/canonical_v2_trial.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/constrained_ik.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/club_only/control_replay.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -1784,6 +1796,7 @@
 {"path": "motion_matching/inverse/collapse.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/inverse/cvae.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/inverse/masked_proposal.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/inverse/ood_rejection.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/inverse/predict.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/inverse/proposal_shared.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/inverse/proposal_training.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -1815,6 +1828,7 @@
 {"path": "motion_matching/leaderboard.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/ledger.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/ledger_schema.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/legacy_spec_migration.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_body_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_club_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/loaders/__init__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -2112,6 +2126,7 @@
 {"path": "neural_motion/roster.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
 {"path": "neural_motion/surrogates/__init__.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
 {"path": "neural_motion/surrogates/comparison.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
+{"path": "neural_motion/surrogates/forward_surrogate_runner.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
 {"path": "neural_motion/surrogates/physics_structured.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
 {"path": "neural_motion/surrogates/sparse_residual.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
 {"path": "neural_motion/surrogates/types.py", "classification": "ud-only", "package": "neural_motion", "spelling_only": false}
@@ -2322,7 +2337,9 @@
 {"path": "physics/contact_reaction_decomposition.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/dimple_geometry.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/divot_model.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
+{"path": "physics/energy_ledger_charts.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_ledger_contract.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
+{"path": "physics/energy_ledger_evaluator.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_monitor.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/equipment.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/flexible_shaft.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
@@ -2378,6 +2395,8 @@
 {"path": "playback/__init__.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
 {"path": "playback/bidirectional_overlay.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
 {"path": "playback/camera_perspective.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
+{"path": "playback/overlay_geometry_schema.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
+{"path": "playback/parkland_fairway_scene.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
 {"path": "playback/quiver_profiling_fixture.py", "classification": "ud-only", "package": "playback", "spelling_only": false}
 {"path": "plot_engine/__init__.py", "classification": "tools-only", "package": "plot_engine", "spelling_only": false}
 {"path": "plot_engine/contour.py", "classification": "tools-only", "package": "plot_engine", "spelling_only": false}
@@ -2702,6 +2721,7 @@
 {"path": "shadow_tracker/footage_workflows.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/forward_model.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/frame_pin.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/heldout_phase_annotations.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/historical_capture.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/ingestion.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/initialization.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
@@ -2711,7 +2731,9 @@
 {"path": "shadow_tracker/segmentation.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/service.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/source_records.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/tiger_pd_controller.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/tiger_trajectory_fitter.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/track_a_pose_pipeline.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/track_b_observation_export.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "sidekick/__init__.py", "classification": "identical", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/__main__.py", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
@@ -3821,6 +3843,7 @@
 {"path": "workspace/necromatcher_caption.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_capture.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_capture_identity.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
+{"path": "workspace/necromatcher_catalog_import.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_constraints.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_contacts.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_efforts.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}

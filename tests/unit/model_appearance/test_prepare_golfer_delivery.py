@@ -1,0 +1,49 @@
+import importlib
+import sys
+import pytest
+
+from scripts import prepare_golfer_delivery as delivery
+
+pytestmark = pytest.mark.unit
+
+
+def test_output_and_importer_fail_closed(tmp_path, monkeypatch):
+    target = delivery._output(tmp_path / "delivery")
+    with pytest.raises(FileExistsError):
+        delivery._output(target)
+    temp_root = tmp_path / "scratch"
+    monkeypatch.setattr(delivery.tempfile, "gettempdir", lambda: str(temp_root))
+    with pytest.raises(ValueError, match="system temp directory"):
+        delivery._output(tmp_path / "outside")
+    monkeypatch.setattr(
+        importlib, "import_module", lambda _: (_ for _ in ()).throw(ImportError())
+    )
+    assert delivery._import_api(required=False) is None
+    with pytest.raises(RuntimeError, match="#15957"):
+        delivery._import_api(required=True)
+    monkeypatch.setattr(sys, "argv", ["runner", "--final"])
+    with pytest.raises(SystemExit):
+        delivery.main()
+
+
+def test_main_reports_scratch_output_and_status(tmp_path, monkeypatch, capsys):
+    output = tmp_path / "result"
+    repo = tmp_path
+    players = ["rory_mcilroy"]
+    skip_library_import = True
+    args = delivery.argparse.Namespace(**locals())
+    monkeypatch.setattr(delivery.argparse.ArgumentParser, "parse_args", lambda *_: args)
+    monkeypatch.setattr(
+        delivery, "run", lambda *args: {"status": "scratch_preliminary_not_final"}
+    )
+    assert delivery.main() == 0
+    reported = capsys.readouterr().out
+    assert str(output) in reported and "scratch_preliminary_not_final" in reported
+
+
+def test_native_validation_rejects_missing_coordinate_order(tmp_path):
+    pytest.importorskip("mujoco")
+    xml = tmp_path / "minimal.xml"
+    xml.write_text("<mujoco/>")
+    with pytest.raises(ValueError, match="Native coordinate order/count differs"):
+        delivery._native_checks(xml, {"coordinate_order": []}, {}, "sized_candidate")
