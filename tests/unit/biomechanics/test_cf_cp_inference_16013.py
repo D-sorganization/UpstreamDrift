@@ -102,27 +102,31 @@ def test_evaluate_heldout_elpd_replication_and_non_replication() -> None:
 
 
 def test_post_lock_concordance_requires_lock_and_computes_kappa() -> None:
-    """Post-lock concordance fails closed when unlocked and computes kappa."""
+    """Post-lock concordance needs a lock record and computes kappa.
+
+    The ``analysis_locked=True`` this test used to pass is gone: #16013 review
+    item 5 called the bare bool "a self-asserted flag with no lock record behind
+    it", so a lock that names the plan is what authorizes the metric now.
+    """
     probs = np.array([0.9, 0.8, 0.7, 0.2, 0.1, 0.9, 0.3, 0.2])
     labels = [1, 1, 0, 0, 0, 1, 1, 0]
-    with pytest.raises(ValueError, match="locked"):
-        cfi.compute_post_lock_concordance(probs, labels, analysis_locked=False)
+    lock = cfi.Wp3AnalysisLock("issue-16010-lock", "2026-11-29T00:00:00Z")
+    with pytest.raises(ValueError, match="lock_ref"):
+        cfi.Wp3AnalysisLock("", "2026-11-29T00:00:00Z")
 
-    res = cfi.compute_post_lock_concordance(probs, labels, analysis_locked=True)
+    res = cfi.compute_post_lock_concordance(probs, labels, lock=lock)
     assert isinstance(res, cfi.CoachConcordanceResult)
     assert (res.tp, res.fp, res.fn, res.tn) == (3, 1, 1, 3)
     assert res.agreement_rate == pytest.approx(0.75)
     assert res.cohens_kappa == pytest.approx(0.50)
     perf = cfi.compute_post_lock_concordance(
-        np.array([0.9, 0.1, 0.8, 0.2]), [1, 0, 1, 0], analysis_locked=True
+        np.array([0.9, 0.1, 0.8, 0.2]), [1, 0, 1, 0], lock=lock
     )
     assert perf.agreement_rate == pytest.approx(
         1.0
     ) and perf.cohens_kappa == pytest.approx(1.0)
     with pytest.raises(ValueError):
-        cfi.compute_post_lock_concordance(
-            np.array([1.2, 0.1]), [1, 0], analysis_locked=True
-        )
+        cfi.compute_post_lock_concordance(np.array([1.2, 0.1]), [1, 0], lock=lock)
 
 
 def test_heldout_cohorts_must_be_disjoint() -> None:
@@ -178,7 +182,9 @@ def test_screen_emits_the_standardized_separation_the_power_function_consumes() 
 def test_constant_predictor_reports_kappa_as_undefined() -> None:
     """Zero information cannot score perfect concordance."""
     res = cfi.compute_post_lock_concordance(
-        np.array([0.9, 0.9, 0.9, 0.9]), [1, 1, 1, 1], analysis_locked=True
+        np.array([0.9, 0.9, 0.9, 0.9]),
+        [1, 1, 1, 1],
+        lock=cfi.Wp3AnalysisLock("issue-16010-lock", "2026-11-29T00:00:00Z"),
     )
     assert res.agreement_rate == pytest.approx(1.0)
     assert res.cohens_kappa is None

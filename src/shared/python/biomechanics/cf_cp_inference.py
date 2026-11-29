@@ -25,18 +25,25 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import logsumexp
 from scipy.stats import chi2, ncx2, norm
 
+from src.config.parity_tolerances_loader import registered_maximum
+
+#: The recorded budget the WP-3 decision values are read from (#16049). The
+#: review's minimum asked for a CF/CP regime in ``parity_tolerances.yaml``; the
+#: lanes before this one could not add it because #16049 had not landed, so the
+#: values were mirrored here instead. They are now the record's.
+WP3_BUDGET: Final[str] = "cf_cp_inference"
 #: The single recorded home of the WP-3 decision budgets (#16013 review:
 #: "nothing here is preregistered"). A level a caller can shop after seeing
 #: its own p-value is not a preregistration, so screens refuse deviation.
 PREREGISTERED_WP3_DECISIONS: Final[Mapping[str, float]] = MappingProxyType(
     {
         # Nominal rejection level for every screen in the registered family.
-        "alpha": 0.05,
+        "alpha": registered_maximum(WP3_BUDGET, "alpha"),
         # Cluster-bootstrap resamples behind the held-out ELPD z-score; the
         # review measured the replication verdict flipping on this knob alone.
-        "n_boot": 200.0,
+        "n_boot": registered_maximum(WP3_BUDGET, "bootstrap_replicates"),
         # Power the delta_min design calculation is solved against.
-        "power_target": 0.80,
+        "power_target": registered_maximum(WP3_BUDGET, "power_target"),
     }
 )
 #: The registered family of ~5 %-level screens run on the same residuals.
@@ -108,6 +115,16 @@ class HartiganDipResult:
     n_permutations: int
     rejects_unimodal: bool
     alpha: float = 0.05
+    #: The dip is only affine-invariant, so the reference family changes the
+    #: null: the review measured null p95 0.0219 (normal) against 0.0278
+    #: (uniform), ~35 % apart from Hartigan's standard uniform calibration. A
+    #: bare statistic invites comparison against published critical values it
+    #: was not produced under, so the family travels with the number (#16013).
+    reference_family: str = "standard_normal"
+    reference_note: str = (
+        "Monte Carlo null drawn from N(0,1), not uniform; not comparable to "
+        "published uniform-calibrated Hartigan critical values."
+    )
     plan_digest: str = WP3_PLAN_DIGEST
 
 
@@ -158,7 +175,40 @@ class CoachConcordanceResult:
     fp: int
     fn: int
     tn: int
+    lock_ref: str = ""
     plan_digest: str = WP3_PLAN_DIGEST
+
+
+@dataclass(frozen=True)
+class Wp3AnalysisLock:
+    """A lock record: the #16013 review named ``analysis_locked`` a bare bool.
+
+    "Post-lock" only means something if a lock exists somewhere a reader can
+    check, so the concordance metric is issued against this record instead of
+    against a caller's assertion. ``plan_digest`` defaults to the live WP-3
+    plan and is checked on construction, which makes a lock recorded against a
+    superseded plan unable to authorize the metric.
+    """
+
+    lock_ref: str
+    locked_at: str
+    plan_digest: str = WP3_PLAN_DIGEST
+
+    def __post_init__(self) -> None:
+        """Require real provenance and a lock taken against this exact plan."""
+        if not isinstance(self.lock_ref, str) or not self.lock_ref.strip():
+            raise ValueError(
+                f"lock_ref must name where the lock is recorded, got {self.lock_ref!r}"
+            )
+        if not isinstance(self.locked_at, str) or not self.locked_at.strip():
+            raise ValueError(
+                f"locked_at must record when the lock was taken, got {self.locked_at!r}"
+            )
+        if self.plan_digest != WP3_PLAN_DIGEST:
+            raise ValueError(
+                "lock was recorded against a different WP-3 plan; its digest "
+                f"{self.plan_digest!r} is not the live {WP3_PLAN_DIGEST!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -365,7 +415,13 @@ def hartigan_dip_screen(
     )
     pval = float((1 + ge) / (n_permutations + 1))
     return HartiganDipResult(
-        dip, pval, n, n_permutations, pval < lvl, lvl, WP3_PLAN_DIGEST
+        dip,
+        pval,
+        n,
+        n_permutations,
+        pval < lvl,
+        lvl,
+        plan_digest=WP3_PLAN_DIGEST,
     )
 
 
@@ -414,6 +470,28 @@ def estimate_golfer_cluster_power(
         lvl,
         target,
         WP3_PLAN_DIGEST,
+    )
+
+
+def estimate_screen_cluster_power(
+    screen: GmmBicScreenResult,
+    n_golfers: int,
+    trials_per_golfer: float,
+    icc: float,
+    *,
+    alpha: float | None = None,
+) -> ClusterPowerEstimate:
+    """Power of the design against the separation this screen actually fitted.
+
+    The #16013 review's finding was that no call site connected the screen to
+    its own power estimate, which is why the PR never stated that the dip
+    rejects only ~24-50 % of the time at a plausible 1.43 sigma separation.
+    Composing them here means the sensitivity is in the output rather than
+    something a reader has to derive; ``effect_size_d`` is the standardized
+    separation, so no caller converts nats by hand and saturates the estimate.
+    """
+    return estimate_golfer_cluster_power(
+        n_golfers, trials_per_golfer, icc, screen.effect_size_d, alpha=alpha
     )
 
 
@@ -485,9 +563,15 @@ def compute_post_lock_concordance(
     posterior_p_h1: ArrayLike,
     coach_labels: Sequence[int | bool],
     *,
-    analysis_locked: bool,
+    lock: Wp3AnalysisLock,
 ) -> CoachConcordanceResult:
     """Compute agreement rate, Cohen's kappa, and contingency counts after lock.
+
+    ``lock`` replaces the old ``analysis_locked: bool``. The #16013 review
+    called that flag "a self-asserted flag with no lock record behind it -- the
+    same hole as WP-1 ``unblind(lock_verified=...)``", and it is what the
+    "post-lock" wording is supposed to mean; a caller can no longer reach this
+    metric by passing ``True``.
 
     ``cohens_kappa`` is ``None`` when the expected agreement is degenerate
     (``1 - pe == 0``), which happens whenever the predictor carries no
@@ -496,8 +580,6 @@ def compute_post_lock_concordance(
     predictor as perfect concordance. The agreement rate and the contingency
     counts are still returned, so the vacuity is visible rather than rewarded.
     """
-    if not analysis_locked:
-        raise ValueError("Analysis must be locked before concordance check.")
     probs = _finite_1d(posterior_p_h1, "posterior_p_h1", 1)
     if np.any((probs < 0.0) | (probs > 1.0)) or len(coach_labels) != probs.size:
         raise ValueError("posterior_p_h1 must be in [0, 1] and match coach_labels.")
@@ -514,7 +596,7 @@ def compute_post_lock_concordance(
     po = float((tp + tn) / n)
     pe = float(((tp + fp) * (tp + fn) + (tn + fn) * (tn + fp)) / (n * n))
     kappa = None if 1.0 - pe <= 1e-15 else float((po - pe) / (1.0 - pe))
-    return CoachConcordanceResult(n, po, kappa, tp, fp, fn, tn)
+    return CoachConcordanceResult(n, po, kappa, tp, fp, fn, tn, lock.lock_ref)
 
 
 def holm_reject_family(
