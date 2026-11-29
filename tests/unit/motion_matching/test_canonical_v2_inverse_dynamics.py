@@ -1,149 +1,429 @@
-"""TDD unit tests for canonical-v2 inverse dynamics & GRF/CoP gate (WP4, #15787)."""
+"""TDD unit tests for the canonical-v2 dynamics feasibility gate (WP4, #15787).
+
+Every gate branch is driven with an input that makes it fire, and each budget is
+asserted against the repository contract it derives from rather than a literal
+copied into the test.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 import math
+from dataclasses import replace
 
 import pytest
 
 from src.shared.python.biomechanics.cop_grf_replay_harness import (
     ContactPointRecord as CPR,
 )
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+from src.shared.python.motion_matching.acceptance import AcceptanceGates
 from src.shared.python.motion_matching.club_only.canonical_v2_dynamics import (
     DynamicsFeasibilityThresholds as Thr,
     FootContactWrench as FCW,
     InverseDynamicsFrame as IDF,
     RepairConfig as RCfg,
     build_irreparable_dynamics_fixture as build_irrep,
+    coupled_trunk_angles,
     evaluate_inverse_dynamics_gate as eval_gate,
+    is_trunk_coordinate,
     repair_dynamically_infeasible_trajectory as repair_traj,
+    trunk_split_residual_rad,
+)
+from src.shared.python.motion_matching.club_only.canonical_v2_trial import (
+    load_canonical_v2_thresholds,
+)
+from src.shared.python.motion_matching.full_body_migration import RegionalPrior
+from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.motion_matching.full_body_v2_coupling import (
+    trunk_coupling_ratios,
 )
 
 pytestmark = pytest.mark.unit
+_G = float(GRAVITY_M_S2)
+_MASS, _HEIGHT = 80.0, 1.85
+_WEIGHT = _MASS * _G
 _PL = ((0.0, -0.05), (0.24, -0.05), (0.24, 0.05), (0.0, 0.05))
 _PR = ((0.0, 0.25), (0.24, 0.25), (0.24, 0.35), (0.0, 0.35))
+_AXES = {"flexion": 0.4, "lateral_bending": 0.1, "axial_rotation": 0.2}
+_ANGLES = coupled_trunk_angles(_AXES)
 
 
 def _f(idx: int, **kw: object) -> IDF:
-    """Build a nominal feasible frame with optional fault overrides."""
-    tmap = kw.get("tau") or {"lumbar_L5_S1_flexion": 45.0, "hip_l_extension": 85.0}
-    lf = kw.get("lf", (20.0, 5.0, 350.0))
-    lm = kw.get("lm", (0.0, 0.0, 0.0))
+    """Build a contract-feasible frame with optional fault overrides."""
+    tau = kw.get("tau") or {"lumbar_flexion": 45.0, "wrist_flex": 85.0}
+    half = _WEIGHT / 2.0
+    lf = kw.get("lf", (2.0, 1.0, half))
+    rf2 = kw.get("rf2", (-2.0, 1.0, half))
+    lm, lmr = kw.get("lm", (0.0, 0.0, 0.0)), kw.get("lmr", (0.0, 0.0, 0.0))
     rf, rm = kw.get("rf", (1.0, -1.0, 2.0)), kw.get("rm", (0.5, -0.5, 0.5))
-    cl = CPR(f"l_{idx}", "foot_l", "left", (0.12, 0.0, 0.0), lf, lm)  # type: ignore[arg-type]
-    cr = CPR(f"r_{idx}", "foot_r", "right", (0.12, 0.3, 0.0), (-10.0, 5.0, 350.0))
-    ws = (FCW("left", (cl,), _PL), FCW("right", (cr,), _PR))
-    q = kw.get("q", (0.0, 0.0, 0.0, 0.0))
-    trk, grp = kw.get("trk", 0.01), kw.get("grp", 0.001)
-    coupled = kw.get("coupled", True)
-    return IDF(idx, 0.01 * idx, q, tmap, rf, rm, ws, trk, grp, coupled)  # type: ignore[arg-type]
+    ws = kw.get("ws")
+    if ws is None:
+        c1 = CPR(f"l_{idx}", "foot_l", "left", (0.12, 0.0, 0.0), lf, lm)  # type: ignore[arg-type]
+        c2 = CPR(f"r_{idx}", "foot_r", "right", (0.12, 0.3, 0.0), rf2, lmr)  # type: ignore[arg-type]
+        ws = (FCW("left", (c1,), _PL), FCW("right", (c2,), _PR))
+    return IDF(
+        idx,
+        0.01 * idx,
+        kw.get("q", (0.0, 0.0, 0.0, 0.0)),  # type: ignore[arg-type]
+        tau,  # type: ignore[arg-type]
+        rf,  # type: ignore[arg-type]
+        rm,  # type: ignore[arg-type]
+        tuple(ws),  # type: ignore[arg-type]
+        kw.get("angles", _ANGLES),  # type: ignore[arg-type]
+        kw.get("trk", 0.01),  # type: ignore[arg-type]
+        kw.get("grp", 0.001),  # type: ignore[arg-type]
+    )
 
 
-def test_feasible_and_breaches() -> None:
-    """Verify valid trajectory passes and torque/ADR-0059/GRF/CoP/root breaches fail."""
-    ok = eval_gate([_f(i) for i in range(4)], Thr())
-    assert ok.passed and ok.failure_reasons == () and ok.cop_excursion_count == 0
-    assert ok.min_normal_force_n == pytest.approx(350.0)
+def _thr(**over: object) -> Thr:
+    """Contract-derived thresholds with optional field overrides."""
+    base = Thr.from_pinned_contract(_MASS, _HEIGHT)
+    return base if not over else replace(base, **over)  # type: ignore[arg-type]
 
-    t1 = Thr(tau_max_nm=200.0, trunk_coupled_tau_max_nm=150.0)
-    rl = eval_gate([_f(0), _f(1, tau={"hip_l_extension": 240.0})], t1)
-    assert not rl.passed and "torque_ceiling_exceeded" in rl.failure_reasons
-    assert rl.failing_frame_indices == (1,)
-    assert rl.peak_torque_nm == pytest.approx(240.0)
-    rt = eval_gate([_f(0, tau={"thoracic_T12_L1_axial": -185.0})], t1)
+
+def test_thresholds_derive_from_the_pinned_contract() -> None:
+    """Budgets trace to the SHA-pinned #15787 contract and AcceptanceGates."""
+    tol = load_canonical_v2_thresholds().tolerances
+    gates = AcceptanceGates()
+    th = _thr()
+    assert th.tau_max_nm == gates.max_actuator_torque_n_m
+    assert th.friction_mu == gates.max_friction_coefficient
+    assert th.min_cop_inside_fraction == gates.min_inside_support_polygon_fraction
+    assert th.max_club_tracking_error_m == tol["grip_position_rmse_m"]
+    assert th.max_grip_closure_error_m == tol["grip_closure_max_m"]
+    assert th.root_force_tol_n == pytest.approx(
+        tol["max_root_force_bw_fraction"] * _WEIGHT
+    )
+    assert th.root_moment_tol_nm == pytest.approx(
+        tol["max_root_moment_bw_height_fraction"] * _WEIGHT * _HEIGHT
+    )
+    assert th.grf_balance_tol_n == pytest.approx(
+        tol["max_grf_residual_bw_fraction"] * _WEIGHT
+    )
+    assert th.max_normal_force_n == pytest.approx(
+        gates.max_normal_force_bw_multiplier * _WEIGHT
+    )
+    assert pytest.approx(th.trunk_split_tol_rad, rel=1e-12) == math.radians(2.0)
+
+
+def test_thresholds_follow_the_athlete_instead_of_a_hard_coded_newton_floor() -> None:
+    """A different body mass rescales every bodyweight budget (#15886-4)."""
+    light, heavy = (
+        Thr.from_pinned_contract(50.0, _HEIGHT),
+        Thr.from_pinned_contract(100.0, _HEIGHT),
+    )
+    assert heavy.root_force_tol_n / light.root_force_tol_n == pytest.approx(2.0)
+    assert heavy.grf_balance_tol_n / light.grf_balance_tol_n == pytest.approx(2.0)
+    assert heavy.max_normal_force_n / light.max_normal_force_n == pytest.approx(2.0)
+    assert heavy.root_moment_tol_nm / light.root_moment_tol_nm == pytest.approx(2.0)
+    assert heavy.tau_max_nm == light.tau_max_nm, "torque ceiling is not bodyweight"
+
+
+def test_raising_the_load_floor_cannot_disable_cop_enforcement() -> None:
+    """A huge floor fails construction; a sub-floor contact records a reason."""
+    with pytest.raises(ValueError, match="sensor floor"):
+        _thr(min_loaded_fz_n=1e12)
+    with pytest.raises(ValueError, match="sensor floor"):
+        _thr(min_loaded_fz_n=0.5 * _WEIGHT)
+    light_floor = _thr(min_loaded_fz_n=0.2 * _WEIGHT)
+    res = eval_gate([_f(0, lf=(0.0, 0.0, 100.0), rf2=(0.0, 0.0, 100.0))], light_floor)
+    assert not res.passed
+    assert "cop_unresolved_below_load_floor" in res.failure_reasons
+    assert res.cop_inside_fraction == pytest.approx(0.0)
+    assert res.loaded_contact_frames == 1
+
+
+def test_zero_ground_contact_is_not_reported_as_feasible() -> None:
+    """No loaded contact yields an explicit reason, not passed=True with 0 N."""
+    empty = IDF(
+        0,
+        0.0,
+        (0.0,) * 4,
+        {"wrist_flex": 10.0},
+        (1.0, 0.0, 1.0),
+        (0.0, 1.0, 0.0),
+        (),
+        _ANGLES,
+        0.01,
+        0.001,
+    )
+    res = eval_gate([empty, empty], _thr())
+    assert not res.passed
+    assert "insufficient_ground_contact" in res.failure_reasons
+    assert res.min_normal_force_n == 0.0
+    assert res.loaded_contact_frames == 0
+    assert res.cop_inside_fraction == pytest.approx(0.0)
+
+
+def test_feasible_trajectory_and_each_named_breach() -> None:
+    """The nominal trajectory passes; each breach class reports its own reason."""
+    th = _thr()
+    ok = eval_gate([_f(i) for i in range(6)], th)
+    assert ok.passed and ok.failure_reasons == ()
+    assert ok.cop_excursion_count == 0 and ok.cop_inside_fraction == pytest.approx(1.0)
+    assert ok.min_normal_force_n == pytest.approx(_WEIGHT / 2.0)
+    assert ok.loaded_contact_frames == 6
+    assert ok.grf_vertical_imbalance_n == pytest.approx(0.0, abs=1e-9)
+
+    rt = eval_gate([_f(0, tau={"lumbar_flexion": -240.0})], th)
     assert not rt.passed and "trunk_torque_ceiling_exceeded" in rt.failure_reasons
-    assert rt.peak_trunk_torque_nm == pytest.approx(185.0)
-    ru = eval_gate([_f(0, coupled=False)], t1)
-    assert not ru.passed and "adr0059_uncoupled_trunk" in ru.failure_reasons
-
-    t2 = Thr(friction_mu=0.6, root_force_tol_n=10.0, root_moment_tol_nm=8.0)
-    fz = eval_gate([_f(0, lf=(0.0, 0.0, -25.0))], t2)
+    assert rt.peak_trunk_torque_nm == pytest.approx(240.0)
+    assert rt.failing_frame_indices == (0,)
+    rn = eval_gate([_f(0, tau={"wrist_flex": 240.0})], th)
+    assert "torque_ceiling_exceeded" in rn.failure_reasons
+    fz = eval_gate([_f(0, lf=(0.0, 0.0, -25.0))], th)
     assert not fz.passed and "unilateral_normal_force_breach" in fz.failure_reasons
     assert fz.min_normal_force_n == pytest.approx(-25.0)
-    mu = eval_gate([_f(0, lf=(60.0, 60.0, 100.0))], t2)
-    assert not mu.passed and "friction_cone_breach" in mu.failure_reasons
-    assert mu.peak_friction_ratio == pytest.approx(math.hypot(60.0, 60.0) / 100.0)
-    cop = eval_gate([_f(0, lf=(0.0, 0.0, 100.0), lm=(0.0, -30.0, 0.0))], t2)
-    assert not cop.passed and "cop_outside_support_polygon" in cop.failure_reasons
-    assert cop.cop_excursion_count == 1
-    rf = eval_gate([_f(0, rf=(9.0, 9.0, 0.0))], t2)
-    assert not rf.passed and "root_residual_force_exceeded" in rf.failure_reasons
-    assert rf.peak_root_force_n == pytest.approx(math.hypot(9.0, 9.0))
-    rm = eval_gate([_f(0, rm=(0.0, 12.0, 0.0))], t2)
-    assert not rm.passed and "root_residual_moment_exceeded" in rm.failure_reasons
-    assert rm.peak_root_moment_nm == pytest.approx(12.0)
+    mu = eval_gate([_f(0, lf=(600.0, 600.0, _WEIGHT / 2.0))], th)
+    assert "friction_cone_breach" in mu.failure_reasons
+    assert mu.peak_friction_ratio == pytest.approx(
+        math.hypot(600.0, 600.0) / (_WEIGHT / 2.0)
+    )
+    rf = eval_gate([_f(0, rf=(12.0, 12.0, 0.0))], th)
+    assert "root_residual_force_exceeded" in rf.failure_reasons
+    assert rf.peak_root_force_n == pytest.approx(math.hypot(12.0, 12.0))
+    rm = eval_gate([_f(0, rm=(0.0, 40.0, 0.0))], th)
+    assert "root_residual_moment_exceeded" in rm.failure_reasons
+    assert rm.peak_root_moment_nm == pytest.approx(40.0)
+    trk = eval_gate([_f(0, trk=0.09, grp=0.02)], th)
+    assert {
+        "club_tracking_tolerance_exceeded",
+        "grip_closure_tolerance_exceeded",
+    } <= set(trk.failure_reasons)
 
 
-def test_capped_repair_and_tolerance_preservation() -> None:
-    """Verify capped repair fixes small breaches preserving tracking & closure."""
-    thr = Thr(tau_max_nm=200.0, trunk_coupled_tau_max_nm=150.0, root_force_tol_n=10.0)
-    cfg = RCfg(max_iters=12, max_delta_q_rad=0.04, step_size_rad=0.01)
+def test_cop_verdict_reconciles_with_acceptance_gates() -> None:
+    """One excursion in a long swing is allowed; a majority outside is not."""
+    th = _thr()
+    out = _f(0, lm=(0.0, -120.0, 0.0))
+    single = eval_gate([out] + [_f(i) for i in range(1, 8)], th)
+    assert single.cop_excursion_count == 1
+    assert single.cop_inside_fraction == pytest.approx(15.0 / 16.0)
+    assert single.passed, "85 % of frames inside is the contract on main"
+    many = eval_gate([_f(i, lm=(0.0, -120.0, 0.0)) for i in range(4)], th)
+    assert not many.passed
+    assert "cop_support_fraction_below_contract" in many.failure_reasons
+    assert many.cop_excursion_count == 4
+    assert many.cop_inside_fraction == pytest.approx(0.5)
+    assert many.cop_inside_fraction < th.min_cop_inside_fraction
 
-    def _eval(cands: Sequence[IDF]) -> tuple[IDF, ...]:
-        """Recompute dynamics for perturbed posture: q[0]=0.025 clears breaches."""
 
-        def _upd(f: IDF) -> IDF:
-            """Update frame 1 based on perturbation q[0]."""
+def test_trunk_coupling_is_computed_from_angles_not_a_boolean() -> None:
+    """The cited split is evaluated from the trunk angles (#15886-3)."""
+    ratios = trunk_coupling_ratios(
+        RegionalPrior.from_coupling_law("bruno2015_regional")
+    )
+    assert is_trunk_coordinate("lumbar_flexion") and is_trunk_coordinate(
+        "thoracic_axial_rotation"
+    )
+    for other in ("pelvis_tilt", "chest_rot", "spine_bend", "trunk_flex", "hip_flex"):
+        assert not is_trunk_coordinate(other), other
+    for coord in V2_TRUNK.coordinates:
+        assert is_trunk_coordinate(coord), coord
+    assert trunk_split_residual_rad(_ANGLES) < 1e-12
+    uncoupled = {
+        **_ANGLES,
+        "thoracic_flexion": _ANGLES["lumbar_flexion"],
+        "thoracic_lateral_bending": _ANGLES["lumbar_lateral_bending"],
+        "thoracic_axial_rotation": _ANGLES["lumbar_axial_rotation"],
+    }
+    assert trunk_split_residual_rad(uncoupled) > 0.1
+    assert eval_gate([_f(0, angles=uncoupled)], _thr()).failure_reasons == (
+        "trunk_coupling_split_violated",
+    )
+    missing = eval_gate([_f(0, angles={})], _thr())
+    assert "trunk_coupling_evidence_missing" in missing.failure_reasons
+    assert eval_gate([_f(0, angles={})], _thr(require_trunk_coupling=False)).passed
+    with pytest.raises(ValueError, match="V2_TRUNK coordinate"):
+        trunk_split_residual_rad({"lumbar_flexion": 0.1})
+    with pytest.raises(ValueError, match="non-V2_TRUNK keys"):
+        _f(0, angles={"pelvis_tilt": 0.1})
+    assert ratios["flexion"] == pytest.approx(49.0 / 51.0)
+
+
+def test_peak_normal_force_and_per_joint_capacity_are_enforced() -> None:
+    """An upper GRF bound and the per-joint capacity map both bite (#15886-5)."""
+    th = _thr(joint_tau_max_nm={"wrist_flex": 50.0})
+    assert th.joint_tau_max_nm["wrist_flex"] == 50.0
+    assert eval_gate([_f(0, tau={"wrist_flex": 40.0})], _thr()).passed
+    cap_only = eval_gate([_f(0, tau={"wrist_flex": 60.0})], th)
+    assert not cap_only.passed and "torque_ceiling_exceeded" in cap_only.failure_reasons
+    assert cap_only.peak_torque_nm == pytest.approx(60.0)
+    assert eval_gate([_f(0, tau={"wrist_flex": 60.0})], _thr()).passed, (
+        "60 N-m is under the global ceiling, so the override is what rejects it"
+    )
+    frozen = th.joint_tau_max_nm
+    with pytest.raises(TypeError):
+        frozen["other"] = 1.0
+    huge = eval_gate([_f(0, lf=(0.0, 0.0, 4000.0), rf2=(0.0, 0.0, 0.0))], th)
+    assert "peak_normal_force_exceeded" in huge.failure_reasons
+    assert huge.peak_normal_force_n > th.max_normal_force_n
+
+
+def test_grf_balance_cross_checks_contacts_against_body_weight() -> None:
+    """Two independently supplied quantities are compared, not norms of one."""
+    light = eval_gate([_f(0, lf=(0.0, 0.0, 40.0), rf2=(0.0, 0.0, 40.0))], _thr())
+    assert not light.passed and "grf_vertical_balance_breach" in light.failure_reasons
+    assert light.grf_vertical_imbalance_n == pytest.approx(_WEIGHT - 80.0, rel=1e-9)
+    within = _thr(grf_balance_tol_n=_WEIGHT)
+    assert eval_gate([_f(0, lf=(0.0, 0.0, 40.0), rf2=(0.0, 0.0, 40.0))], within).passed
+
+
+def test_repair_converges_and_reports_falsifiable_budget_numbers() -> None:
+    """Capped repair fixes a small breach; the reported numbers can be wrong."""
+    th = _thr()
+    cfg = RCfg(max_iters=12, max_delta_q_rad=0.03, step_size_rad=0.01)
+
+    def _ev(cands: Sequence[IDF]) -> tuple[IDF, ...]:
+        """Solver recompute: lumbar torque falls as q[0] rises, split stays cited."""
+
+        def _one(f: IDF) -> IDF:
             q0 = f.q_rad[0]
-            dq, my = abs(q0 - 0.025), -22.0 * max(0.0, (0.025 - q0) / 0.025)
-            tau = {"lumbar_L5_S1_flexion": 140.0 + 1200.0 * dq}
-            rf, tk = (2.0 + 600.0 * dq, 0.0, 0.0), 0.015 + 0.4 * abs(q0)
-            lf, lm = (10.0, 0.0, 200.0), (0.0, my, 0.0)
-            return _f(1, q=f.q_rad, tau=tau, lf=lf, lm=lm, rf=rf, trk=tk)
+            tau = {"lumbar_flexion": 260.0 - 3000.0 * q0, "wrist_flex": 85.0}
+            angles = coupled_trunk_angles({**_AXES, "flexion": max(0.05, q0)})
+            return _f(f.frame_index, q=f.q_rad, tau=tau, angles=angles)
 
-        return tuple(_upd(f) if f.frame_index == 1 else f for f in cands)
+        return tuple(_one(f) for f in cands)
 
-    init = _eval(tuple(_f(i) for i in range(3)))
-    assert not eval_gate(init, thr).passed
-    rep = repair_traj(init, thr, cfg, _eval)
+    init = _ev([_f(i) for i in range(3)])
+    assert not eval_gate(init, th).passed
+    rep = repair_traj(init, th, cfg, _ev)
     assert rep.passed and rep.repair_attempted and rep.repair_succeeded
-    assert rep.repair_iterations <= cfg.max_iters
+    assert 0 < rep.repair_iterations < cfg.max_iters
     assert rep.max_applied_delta_q_rad <= cfg.max_delta_q_rad + 1e-12
     assert rep.peak_club_tracking_error_m <= cfg.max_club_tracking_error_m
     assert rep.peak_grip_closure_error_m <= cfg.max_grip_closure_error_m
 
-    thr2 = Thr(trunk_coupled_tau_max_nm=150.0, max_club_tracking_error_m=0.02)
-    cfg2 = RCfg(max_iters=8, max_delta_q_rad=0.04, max_club_tracking_error_m=0.02)
+
+def test_repair_cap_binds_and_loops_terminate_on_their_own_terms() -> None:
+    """The cap and the iteration guard are observable, not tautologies."""
+    th = _thr()
+
+    def _slow(cands: Sequence[IDF]) -> tuple[IDF, ...]:
+        """Only 1 N·m of torque relief per 0.001 rad, so the cap is unreachable."""
+
+        def _one(f: IDF) -> IDF:
+            tau = {"lumbar_flexion": 260.0 - 1000.0 * f.q_rad[0], "wrist_flex": 85.0}
+            angles = coupled_trunk_angles({**_AXES, "flexion": max(0.05, f.q_rad[0])})
+            return _f(f.frame_index, q=f.q_rad, tau=tau, angles=angles)
+
+        return tuple(_one(f) for f in cands)
+
+    tight = RCfg(max_iters=3, max_delta_q_rad=0.01, step_size_rad=0.002)
+    stuck = repair_traj(_slow([_f(0)]), th, tight, _slow)
+    assert not stuck.passed and stuck.repair_attempted and not stuck.repair_succeeded
+    assert stuck.repair_iterations == tight.max_iters, "stopped by the iteration guard"
+    assert stuck.max_applied_delta_q_rad == pytest.approx(
+        tight.max_iters * tight.step_size_rad
+    ), "the iteration guard bound it, not the cap"
+
+    roomy = RCfg(max_iters=4, max_delta_q_rad=0.03, step_size_rad=0.01)
+    capped = repair_traj(_slow([_f(0)]), th, roomy, _slow)
+    assert capped.max_applied_delta_q_rad == pytest.approx(roomy.max_delta_q_rad), (
+        "the clamp is what stops the search, so the assertion can fail"
+    )
+    assert not capped.passed, "0.03 rad cannot clear a breach needing 0.06 rad"
+
+    with pytest.raises(ValueError, match="step_size_rad"):
+        RCfg(max_delta_q_rad=0.01, step_size_rad=0.05)
+
+
+def test_repair_fails_closed_when_tolerances_conflict() -> None:
+    """Clearing torque necessarily breaks club tracking, so repair reports failure."""
+    th = _thr(max_club_tracking_error_m=0.02)
+    cfg = RCfg(
+        max_iters=8,
+        max_delta_q_rad=0.03,
+        step_size_rad=0.01,
+        max_club_tracking_error_m=0.02,
+    )
 
     def _conflict(cands: Sequence[IDF]) -> tuple[IDF, ...]:
-        """Lowering torque necessarily breaks club tracking beyond 0.02 m."""
+        """Torque and tracking move in opposite directions along q[0]."""
 
-        def _c(f: IDF) -> IDF:
-            """Compute conflicting frame."""
-            t = {"lumbar_L5_S1_flexion": max(100.0, 175.0 - 3e3 * abs(f.q_rad[0]))}
-            return _f(f.frame_index, q=f.q_rad, tau=t, trk=0.01 + 2.0 * abs(f.q_rad[0]))
+        def _one(f: IDF) -> IDF:
+            q0 = f.q_rad[0]
+            tau = {"lumbar_flexion": max(100.0, 260.0 - 3000.0 * q0)}
+            angles = coupled_trunk_angles({**_AXES, "flexion": max(0.05, q0)})
+            return _f(
+                f.frame_index,
+                q=f.q_rad,
+                tau=tau,
+                angles=angles,
+                trk=0.01 + 2.0 * abs(q0),
+            )
 
-        return tuple(_c(f) for f in cands)
+        return tuple(_one(f) for f in cands)
 
-    bad = repair_traj(_conflict([_f(0)]), thr2, cfg2, _conflict)
+    bad = repair_traj(_conflict([_f(0)]), th, cfg, _conflict)
     assert not bad.passed and bad.repair_attempted and not bad.repair_succeeded
+    assert "trunk_torque_ceiling_exceeded" in bad.failure_reasons
+    assert bad.repair_iterations == 1, (
+        "every torque-relieving step breaks tracking, so no move is admissible"
+    )
+    assert bad.max_applied_delta_q_rad == pytest.approx(0.0)
+    assert bad.peak_club_tracking_error_m <= cfg.max_club_tracking_error_m
 
 
 def test_irreparable_fixture_strictly_rejected_even_after_repair() -> None:
-    """Verify grossly impossible demands remain strictly rejected after repair."""
-    thr, cfg = Thr(), RCfg(max_iters=10, max_delta_q_rad=0.05, step_size_rad=0.01)
+    """Grossly impossible demands stay rejected, for breach reasons not timeouts."""
+    th, cfg = _thr(), RCfg(max_iters=10, max_delta_q_rad=0.03, step_size_rad=0.01)
     fix = build_irrep()
-    pre = eval_gate(fix, thr)
-    assert not pre.passed and "trunk_torque_ceiling_exceeded" in pre.failure_reasons
-    assert "root_residual_force_exceeded" in pre.failure_reasons
+    pre = eval_gate(fix, th)
+    assert not pre.passed
+    expected = {
+        "trunk_torque_ceiling_exceeded",
+        "torque_ceiling_exceeded",
+        "root_residual_force_exceeded",
+        "peak_normal_force_exceeded",
+    }
+    assert expected <= set(pre.failure_reasons)
 
     def _bounded(cands: Sequence[IDF]) -> tuple[IDF, ...]:
-        """Perturbations within cap alter demands slightly, staying irreparable."""
+        """Perturbations inside the cap relieve the demands only marginally."""
 
         def _sc(o: IDF, c: IDF) -> IDF:
-            """Scale original impossible loads by perturbation cap."""
             dq = sum(abs(a - b) for a, b in zip(c.q_rad, o.q_rad, strict=True))
             s = max(0.85, 1.0 - 0.5 * dq)
-            rf, rm = o.root_residual_force_n, o.root_residual_moment_nm
             taus = {k: v * s for k, v in o.joint_torques_nm.items()}
-            rfs = (rf[0] * s, rf[1] * s, rf[2] * s)
-            rms = (rm[0] * s, rm[1] * s, rm[2] * s)
             return IDF(
-                c.frame_index, c.time_s, c.q_rad, taus, rfs, rms, o.foot_wrenches
+                c.frame_index,
+                c.time_s,
+                c.q_rad,
+                taus,
+                o.root_residual_force_n,
+                o.root_residual_moment_nm,
+                o.foot_wrenches,
+                o.trunk_angles_rad,
             )
 
         return tuple(_sc(o, c) for o, c in zip(fix, cands, strict=True))
 
-    rep = repair_traj(fix, thr, cfg, _bounded)
+    rep = repair_traj(fix, th, cfg, _bounded)
     assert not rep.passed and rep.repair_attempted and not rep.repair_succeeded
+    assert "trunk_torque_ceiling_exceeded" in rep.failure_reasons
+
+
+def test_constructors_fail_closed_on_invalid_budgets() -> None:
+    """Threshold, wrench and frame invariants reject nonsense rather than clamp."""
+    for bad in (0.0, -1.0, float("nan"), True):
+        with pytest.raises(ValueError):
+            Thr.from_pinned_contract(bad, _HEIGHT)
+    with pytest.raises(ValueError, match="min_cop_inside_fraction"):
+        _thr(min_cop_inside_fraction=0.0)
+    with pytest.raises(ValueError, match="friction_mu"):
+        _thr(friction_mu=1.5)
+    with pytest.raises(ValueError, match="non-empty"):
+        FCW("  ", (), _PL)
+    with pytest.raises(ValueError, match="at least 3 vertices"):
+        FCW("left", (), ((0.0, 0.0), (1.0, 1.0)))
+    with pytest.raises(ValueError, match="joint_tau_max_nm keys"):
+        _thr(joint_tau_max_nm={" ": 10.0})
+    with pytest.raises(ValueError, match="joint_tau_max_nm"):
+        _thr(joint_tau_max_nm={"wrist_flex": -1.0})
+    with pytest.raises(ValueError, match="frames must be non-empty"):
+        eval_gate([], _thr())
+    half = _WEIGHT / 2.0
+    with pytest.raises(ValueError, match="q_or_t"):
+        _f(0, q=(float("nan"), 0.0, 0.0, 0.0), lf=(0.0, 0.0, half))
