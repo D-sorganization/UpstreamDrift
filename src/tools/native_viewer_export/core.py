@@ -1007,13 +1007,22 @@ def prepare_shot(
     contact instant), the settings (solved roll, contact ``impact_time_s``)
     and the ball manifest record. Shared by the export and the live playback
     overlay (#15150), so both show the same ball and shot.
+
+    Without an impact time anywhere (#16055), a strike placement the face
+    really reached becomes the contact instant, so the card, the strip cursor,
+    the frame hold and the flight all count from it; a tee-held pass (a miss)
+    claims no contact and the panels keep their closest-approach fallback.
     """
-    from src.tools.native_viewer_export.ball import attach_ball
+    from src.tools.native_viewer_export.ball import attach_ball, strike_contact_s
 
     settings, setup_record = shot_setup.solve_shot_shape(swing, settings)
     swing = shot_setup.apply_club_roll(swing, settings.club_roll_in_hands_deg)
     swing, ball_record = attach_ball(swing, settings, limitation)
     ball_record = shot_setup.with_setup_record(ball_record, setup_record)
+    if settings.impact_time_s is None and not swing.has_impact_provenance:
+        contact = strike_contact_s(ball_record)
+        if contact is not None:
+            settings = replace(settings, impact_time_s=contact)
     if settings.impact_time_s is not None or swing.has_impact_provenance:
         swing, contact = contact_frame.refine(swing, impact_time_s(swing, settings))
         if contact is not None:  # frames, HUD and panels count from contact

@@ -70,10 +70,14 @@ python3 -m src.tools.native_viewer_export \
   `model_appearance.ball.ball_position_at_address`, source `address_geometry`).
   With the `strike` placement of `model_appearance/ball_strike_settings.json`
   (#15150, the default) that ball is then moved to where the face centre passes
-  nearest it around impact (source `strike_geometry`, record key `strike`). It
-  is a display placement: no joint angle or club dimension changes, and the
-  face is not squared. A swing that misses by more than `max_shift_m` keeps the
-  address ball and records why.
+  nearest it around impact (source `strike_geometry`, record key `strike`).
+  When the swing records no impact time that search runs from the top of the
+  backswing, the shared post-top rule of the impact panel, instead of a window
+  around the last sample (#16055). A strike the face really reached becomes
+  the export's contact instant; a pass held above the ball by the tee limit is
+  a miss record and claims no contact. It is a display placement: no joint
+  angle or club dimension changes, and the face is not squared. A swing that
+  misses by more than `max_shift_m` keeps the address ball and records why.
   A ball that rests more than `min_gap_m` above the ground (a driver ball) gets a
   tee (#15150): a peg from the ground to a cup under the ball, drawn from
   `model_appearance/ball_tee.py` and `ball_tee_settings.json` (`enabled`,
@@ -102,7 +106,7 @@ python3 -m src.tools.native_viewer_export \
   clip of that many swing seconds centred on impact.
 - `--stride` is deprecated (alias for one fixed index step; warns).
 - The HUD shows playback speed and milliseconds from impact.
-- A HUD line wider than the frame wraps onto further rows at its ` | `
+- A HUD line wider than the frame wraps onto further rows at its `|`
   separators (`compositor.wrap_hud_line`), so the per-point ellipsoid lines are
   never cut at the frame edge.
 - Mobility and capability ellipsoids are evaluated at the pose of the frame they
