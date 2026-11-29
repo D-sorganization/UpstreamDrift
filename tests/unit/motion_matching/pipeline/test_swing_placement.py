@@ -21,6 +21,7 @@ pytest.importorskip("mujoco")
 
 from src.shared.python.motion_matching.pipeline.plant import get_plant  # noqa: E402
 from src.shared.python.motion_matching.pipeline.swing_placement import (  # noqa: E402
+    DEFAULT_MAX_TOTAL_MOVE_M,
     add_placement_arguments,
     clamp_to_first_placement,
     max_total_move_limit,
@@ -558,4 +559,55 @@ def test_clamp_restates_the_rms_of_only_the_markers_it_cuts() -> None:
         float(np.sqrt((5 * 0.0**2 + 10 * 0.02**2) / 15))
     )
     assert clamped["rms_after_m"] != stale_pooled
+    json.dumps(clamped)
+
+
+def test_a_marker_a_float_past_the_budget_is_not_reported_as_cut() -> None:
+    """The receipt says which markers were cut, so a cut must move something.
+
+    At the stock defaults the per-pass cap and the cumulative budget are the same
+    0.05 m, so a limited marker lands exactly on the budget and re-measuring it
+    can come out one float above. Naming that a cut reports a clamp that moved
+    the marker by an attometre, and it is the default/default pair no test
+    covered: every other case here pins 0.03 per-pass against 0.05 cumulative.
+    """
+    budget = DEFAULT_MAX_TOTAL_MOVE_M
+    edge = float(np.nextafter(budget, np.inf))
+    report: dict[str, Any] = {
+        "rms_after_m": 0.01,
+        "markers": {
+            "EDGE": {
+                "body": "Spine",
+                "moved_m": budget,
+                "rms_before_m": 0.09,
+                "rms_after_m": 0.01,
+                "frames_used": 5,
+            },
+            "OVER": {
+                "body": "Spine",
+                "moved_m": 0.06,
+                "rms_before_m": 0.09,
+                "rms_after_m": 0.01,
+                "frames_used": 5,
+            },
+        },
+    }
+    first = {"EDGE": ("Spine", (0.0, 0.0, 0.0)), "OVER": ("Spine", (0.0, 0.0, 0.0))}
+    placed = {
+        "EDGE": ("Spine", (0.0, 0.0, edge)),
+        "OVER": ("Spine", (0.0, 0.0, 0.0501)),
+    }
+
+    shipped, clamped = clamp_to_first_placement(
+        placed, first, report, max_total_move_m=budget, prev_attachments=first
+    )
+
+    assert clamped["clamped_markers"] == ["OVER"]
+    assert clamped["markers"]["EDGE"]["clamped"] is False
+    assert shipped["EDGE"] == placed["EDGE"]
+    assert clamped["markers"]["EDGE"]["total_move_from_first_m"] == pytest.approx(
+        edge, abs=1e-15
+    )
+    assert clamped["markers"]["OVER"]["clamped"] is True
+    np.testing.assert_allclose(shipped["OVER"][1], (0.0, 0.0, budget), atol=1e-12)
     json.dumps(clamped)

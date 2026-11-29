@@ -37,6 +37,11 @@ MakeKinematics = Callable[[Mapping[str, tuple[str, Offset]]], Any]
 
 DEFAULT_PLACEMENT_PASSES = 0
 DEFAULT_MAX_TOTAL_MOVE_M = 0.05
+#: Slack on the budget when deciding whether a marker was cut. The per-pass cap
+#: can leave a marker exactly on the cumulative budget, where re-measuring it
+#: differs from the limit by float noise alone, and a cut that moved nothing
+#: would misreport which placements the clamp actually changed (#15289).
+_CUT_SLACK = 1.0 + 1e-12
 DEFAULT_KEEP_BODIES: tuple[str, ...] = ("Clubhead",)
 #: Probe points that read a segment's frame: its origin and its three axes.
 _PROBES: tuple[tuple[str, Offset], ...] = (
@@ -282,6 +287,9 @@ def clamp_to_first_placement(
 ) -> tuple[dict[str, tuple[str, Offset]], dict[str, Any]]:
     """Clamp each moved marker so its distance from first placement <= ``max_total_move_m``.
 
+    A marker already on the budget within float noise stays where it is and is
+    not listed as cut, so ``clamped_markers`` names only the placements this
+    clamp changed.
     Records ``max_total_move_m`` and ``clamped_markers`` on the receipt, and
     ``total_move_from_first_m`` and ``clamped`` on each marker entry. When
     ``prev_attachments`` is provided, ``moved_m`` is updated to the clamped
@@ -313,7 +321,7 @@ def clamp_to_first_placement(
         first = np.asarray(first_attachments[label][1], dtype=float)
         delta = current - first
         dist = float(np.linalg.norm(delta))
-        was_clamped = limit is not None and dist > limit
+        was_clamped = limit is not None and dist > limit * _CUT_SLACK
         if was_clamped and limit is not None:
             final = first + delta * (limit / dist)
             out[label] = (body, (float(final[0]), float(final[1]), float(final[2])))
