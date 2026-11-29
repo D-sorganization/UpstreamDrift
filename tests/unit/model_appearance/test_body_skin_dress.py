@@ -521,3 +521,26 @@ def test_the_skin_neck_is_drawn_in_and_closed_by_a_plug_of_its_own() -> None:
     for change in ({"apex_height_m": -0.01}, {"tuck_span_m": 0.0}, {"lip_passes": -1}):
         with pytest.raises(ValueError, match="neck_cap"):
             dataclasses.replace(cap, **change)
+
+
+def test_close_neck_refuses_an_end_that_is_not_one_closed_ring() -> None:
+    """A rim pinched at a vertex cannot be plugged as though it were a ring."""
+    points = np.array(
+        [
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.9],
+            [0.0, 1.0, 0.95],
+            [0.0, -1.0, 0.9],
+            [1.0, 1.0, 0.85],
+        ]
+    )
+    torn = dress.Layer(
+        points,
+        np.full((len(points), 2), 0.5),
+        np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
+    )
+    joint = np.array([0.0, 0.0, 0.6])
+    off = dataclasses.replace(SETTINGS.neck_cap, apex_height_m=0.0)
+    assert dress.close_neck(torn, joint, off) is torn
+    with pytest.raises(ValueError, match="closed ring"):
+        dress.close_neck(torn, joint, SETTINGS.neck_cap)
