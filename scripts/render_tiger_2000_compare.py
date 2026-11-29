@@ -147,6 +147,45 @@ def _model_layer(
     return front, (mask * 255).astype(np.uint8)[:, :, None]
 
 
+def _facing_block(
+    facing_xy: tuple[float, float], *, azimuth: float, source_facing: str
+) -> dict[str, Any]:
+    """Receipt block naming the chosen azimuth and what a half-turn would show.
+
+    The #15837 showcase driver was never committed, so its azimuth is not
+    recoverable as a measurement; recorded instead is the azimuth the broadcast
+    requires, and the predicates a half-turn away from it fails.
+    """
+    from src.shared.python.shadow_tracker import tiger_facing
+
+    reversed_az = (azimuth + 180.0) % 360.0
+    return {
+        "facing_axis_xy": list(facing_xy),
+        "facing_axis_azimuth_deg": tiger_facing.facing_azimuth_deg(facing_xy),
+        "source_facing": source_facing,
+        "corrected_azimuth_deg": azimuth,
+        "corrected_screen_facing": tiger_facing.screen_facing(facing_xy, azimuth),
+        "corrected_shows_face": tiger_facing.shows_face(facing_xy, azimuth),
+        "reversed_azimuth_deg": reversed_az,
+        "reversed_shows_face": tiger_facing.shows_face(facing_xy, reversed_az),
+        "one_eighty_error_rejected": not tiger_facing.shows_face(
+            facing_xy, reversed_az
+        ),
+    }
+
+
+def _alignment_block(fit: Any, *, gate_px: float) -> dict[str, Any]:
+    """Receipt block for one registration, gated on a disclosed pixel budget."""
+    return {
+        "scale": fit.scale,
+        "offset_px": [fit.offset_x_px, fit.offset_y_px],
+        "residual_px": fit.residual_px,
+        "landmark_pairs": fit.pair_count,
+        "gate_px": gate_px,
+        "aligned": fit.residual_px <= gate_px,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Write the aligned overlay and a receipt naming the chosen camera."""
     from src.shared.python.shadow_tracker import tiger_compare, tiger_facing
@@ -203,7 +242,6 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
-    reversed_az = (azimuth + 180.0) % 360.0
     receipt = {
         "schema_version": "tiger-2000-compare/1.0.0",
         "issue": 16056,
@@ -214,19 +252,9 @@ def main(argv: list[str] | None = None) -> int:
         "review_pose_sha256": sha(args.model_dir / "review_pose.json"),
         "source_facing_evidence": "pinned detector head-versus-pelvis offset",
         "registration_pairs": [label for label, _suffix in PAIRS],
-        "facing": {
-            "facing_axis_xy": list(facing_xy),
-            "facing_axis_azimuth_deg": tiger_facing.facing_azimuth_deg(facing_xy),
-            "source_facing": source_facing,
-            "corrected_azimuth_deg": azimuth,
-            "corrected_screen_facing": tiger_facing.screen_facing(facing_xy, azimuth),
-            "corrected_shows_face": tiger_facing.shows_face(facing_xy, azimuth),
-            "reversed_azimuth_deg": reversed_az,
-            "reversed_shows_face": tiger_facing.shows_face(facing_xy, reversed_az),
-            "one_eighty_error_rejected": not tiger_facing.shows_face(
-                facing_xy, reversed_az
-            ),
-        },
+        "facing": _facing_block(
+            facing_xy, azimuth=azimuth, source_facing=source_facing
+        ),
         "camera": {
             "azimuth_deg": azimuth,
             "elevation_deg": ELEVATION_DEG,
@@ -234,14 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             "lookat_m": lookat,
             "fovy_deg": float(model.vis.global_.fovy),
         },
-        "alignment": {
-            "scale": fit.scale,
-            "offset_px": [fit.offset_x_px, fit.offset_y_px],
-            "residual_px": fit.residual_px,
-            "landmark_pairs": fit.pair_count,
-            "gate_px": args.gate_px,
-            "aligned": fit.residual_px <= args.gate_px,
-        },
+        "alignment": _alignment_block(fit, gate_px=args.gate_px),
         "qualification": "image_observations_only",
         "physical_time_verified": False,
         "timebase": "unverified",
