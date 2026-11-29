@@ -40,24 +40,159 @@ const RUN_STYLES = [
   { stroke: '#d97706', opacity: 0.65, dashArray: '4 3' },
 ] as const;
 
-/** Validate and parse an AffineDrift comparison fixture payload. */
-function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid AffineDrift fixture: expected object');
+/** Validate and parse an AffineDrift comparison fixture payload.
+ *
+ * DbC: every field the component dereferences is checked here, so render
+ * sites dereference directly — a malformed fixture throws instead of
+ * silently zero-filling (a fabricated 0 deg trunk angle is otherwise
+ * indistinguishable from real data in the rendered trace).
+ */
+const isRecord = (raw: unknown): raw is Record<string, unknown> =>
+  typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+
+const needFiniteNumber = (raw: unknown, where: string): number => {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw new Error(`Invalid AffineDrift fixture: ${where} must be a finite number`);
   }
-  const obj = raw as Record<string, unknown>;
-  if (obj.schema_version !== 'affinedrift_compare.v1') {
+  return raw;
+};
+
+const needNonEmptyString = (raw: unknown, where: string): string => {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    throw new Error(`Invalid AffineDrift fixture: ${where} must be a non-empty string`);
+  }
+  return raw;
+};
+
+function parseFrame(raw: unknown, runId: string, index: number): SkeletonFrame {
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid AffineDrift fixture: ${runId}.frames[${index}] must be an object`);
+  }
+  const frame: SkeletonFrame = {};
+  for (const [joint, value] of Object.entries(raw)) {
+    if (!Array.isArray(value) || value.length !== 2) {
+      throw new Error(
+        `Invalid AffineDrift fixture: ${runId}.frames[${index}].${joint} must be an [x, y] pair`,
+      );
+    }
+    frame[joint] = [
+      needFiniteNumber(value[0], `${runId}.frames[${index}].${joint}[0]`),
+      needFiniteNumber(value[1], `${runId}.frames[${index}].${joint}[1]`),
+    ];
+  }
+  return frame;
+}
+
+function parseRun(
+  raw: unknown,
+  index: number,
+  frameCount: number,
+  bones: [string, string][],
+): AffineDriftRun {
+  const where = `runs[${index}]`;
+  if (!isRecord(raw)) throw new Error(`Invalid AffineDrift fixture: ${where} must be an object`);
+  const id = needNonEmptyString(raw.id, `${where}.id`);
+  const label = needNonEmptyString(raw.label, `${where}.label`);
+  if (!Array.isArray(raw.trunk_angle_deg) || raw.trunk_angle_deg.length !== frameCount) {
     throw new Error(
-      `Unsupported schema_version "${String(obj.schema_version)}": expected "affinedrift_compare.v1"`,
+      `Invalid AffineDrift fixture: ${where}.trunk_angle_deg must hold exactly ${frameCount} values`,
     );
   }
-  if (!Array.isArray(obj.runs) || obj.runs.length !== 2) {
+  if (!Array.isArray(raw.frames) || raw.frames.length !== frameCount) {
+    throw new Error(
+      `Invalid AffineDrift fixture: ${where}.frames must hold exactly ${frameCount} frames`,
+    );
+  }
+  const trunkAngleDeg = raw.trunk_angle_deg.map((v, i) =>
+    needFiniteNumber(v, `${where}.trunk_angle_deg[${i}]`),
+  );
+  const frames = raw.frames.map((frame, f) => parseFrame(frame, id, f));
+  for (let f = 0; f < frames.length; f += 1) {
+    for (const [a, b] of bones) {
+      if (!frames[f][a] || !frames[f][b]) {
+        throw new Error(
+          `Invalid AffineDrift fixture: ${id}.frames[${f}] is missing joint ${frames[f][a] ? b : a} referenced by skeleton_bones`,
+        );
+      }
+    }
+  }
+  return { id, label, trunk_angle_deg: trunkAngleDeg, frames };
+}
+
+function parseMarker(raw: unknown, name: string, frameCount: number): AffineDriftMarker {
+  if (!isRecord(raw)) throw new Error(`Invalid AffineDrift fixture: ${name} must be an object`);
+  const frameIndex = needFiniteNumber(raw.frame_index, `${name}.frame_index`);
+  if (!Number.isInteger(frameIndex) || frameIndex < 0 || frameIndex >= frameCount) {
+    throw new Error(
+      `Invalid AffineDrift fixture: ${name}.frame_index ${frameIndex} is outside the ${frameCount}-frame fixture`,
+    );
+  }
+  return {
+    label: needNonEmptyString(raw.label, `${name}.label`),
+    frame_index: frameIndex,
+    time_s: needFiniteNumber(raw.time_s, `${name}.time_s`),
+  };
+}
+
+function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
+  if (!isRecord(raw)) {
+    throw new Error('Invalid AffineDrift fixture: expected object');
+  }
+  if (raw.schema_version !== 'affinedrift_compare.v1') {
+    throw new Error(
+      `Unsupported schema_version "${String(raw.schema_version)}": expected "affinedrift_compare.v1"`,
+    );
+  }
+  if (!Array.isArray(raw.runs) || raw.runs.length !== 2) {
     throw new Error('Invalid AffineDrift fixture: expected exactly 2 runs');
   }
-  if (!Array.isArray(obj.time_s) || obj.time_s.length === 0) {
+  if (!Array.isArray(raw.time_s) || raw.time_s.length === 0) {
     throw new Error('Invalid AffineDrift fixture: expected non-empty time_s');
   }
-  return obj as unknown as AffineDriftCompareData;
+  const time_s = raw.time_s.map((v, i) => needFiniteNumber(v, `time_s[${i}]`));
+  const title = needNonEmptyString(raw.title, 'title');
+  if (!isRecord(raw.units)) {
+    throw new Error('Invalid AffineDrift fixture: units must be an object');
+  }
+  const units = {
+    angle: needNonEmptyString(raw.units.angle, 'units.angle'),
+    time: needNonEmptyString(raw.units.time, 'units.time'),
+    position: needNonEmptyString(raw.units.position, 'units.position'),
+  };
+  if (!Array.isArray(raw.skeleton_bones)) {
+    throw new Error('Invalid AffineDrift fixture: skeleton_bones must be an array');
+  }
+  const skeleton_bones: [string, string][] = raw.skeleton_bones.map((bone, i) => {
+    if (!Array.isArray(bone) || bone.length !== 2) {
+      throw new Error(
+        `Invalid AffineDrift fixture: skeleton_bones[${i}] must be a [joint, joint] pair`,
+      );
+    }
+    return [
+      needNonEmptyString(bone[0], `skeleton_bones[${i}][0]`),
+      needNonEmptyString(bone[1], `skeleton_bones[${i}][1]`),
+    ];
+  });
+  if (!isRecord(raw.markers)) {
+    throw new Error('Invalid AffineDrift fixture: markers must be an object');
+  }
+  const markers = {
+    top_of_swing: parseMarker(raw.markers.top_of_swing, 'markers.top_of_swing', time_s.length),
+    impact: parseMarker(raw.markers.impact, 'markers.impact', time_s.length),
+  };
+  const runs: [AffineDriftRun, AffineDriftRun] = [
+    parseRun(raw.runs[0], 0, time_s.length, skeleton_bones),
+    parseRun(raw.runs[1], 1, time_s.length, skeleton_bones),
+  ];
+  return {
+    schema_version: 'affinedrift_compare.v1',
+    title,
+    units,
+    markers,
+    skeleton_bones,
+    time_s,
+    runs,
+  };
 }
 
 function buildTracePath(
@@ -67,7 +202,7 @@ function buildTracePath(
   yScale: (v: number) => number,
 ): string {
   return times
-    .map((t, i) => `${i === 0 ? 'M' : 'L'} ${xScale(t).toFixed(1)} ${yScale(values[i] ?? 0).toFixed(1)}`)
+    .map((t, i) => `${i === 0 ? 'M' : 'L'} ${xScale(t).toFixed(1)} ${yScale(values[i]).toFixed(1)}`)
     .join(' ');
 }
 
@@ -76,32 +211,51 @@ export function AffineDriftCompareViewer({
   initialFrameIndex,
 }: AffineDriftCompareViewerProps) {
   const parsed = useMemo(() => parseAffineDriftCompareData(data), [data]);
-  const [activeFrameIndex, setActiveFrameIndex] = useState<number>(
-    initialFrameIndex ?? parsed.markers.impact.frame_index,
-  );
+  const [frameState, setFrameState] = useState<{
+    source: AffineDriftCompareData;
+    index: number;
+  }>(() => ({ source: parsed, index: initialFrameIndex ?? parsed.markers.impact.frame_index }));
+  if (frameState.source !== parsed) {
+    // Frame index is data-relative; reset it when a new fixture arrives so a
+    // stale index cannot silently clamp to the wrong frame.
+    setFrameState({ source: parsed, index: initialFrameIndex ?? parsed.markers.impact.frame_index });
+  }
+  const setActiveFrameIndex = (index: number) => setFrameState({ source: parsed, index });
+  const activeFrameIndex =
+    frameState.source === parsed
+      ? frameState.index
+      : initialFrameIndex ?? parsed.markers.impact.frame_index;
 
   const frameCount = parsed.time_s.length;
   const clampedFrame = Math.max(0, Math.min(frameCount - 1, activeFrameIndex));
-  const activeTime = parsed.time_s[clampedFrame] ?? 0;
+  const activeTime = parsed.time_s[clampedFrame];
 
   const impactIdx = parsed.markers.impact.frame_index;
   const topIdx = parsed.markers.top_of_swing.frame_index;
   const [runA, runB] = parsed.runs;
 
   const impactDelta = useMemo(() => {
-    const angleA = runA.trunk_angle_deg[impactIdx] ?? 0;
-    const angleB = runB.trunk_angle_deg[impactIdx] ?? 0;
+    const angleA = runA.trunk_angle_deg[impactIdx];
+    const angleB = runB.trunk_angle_deg[impactIdx];
     const diff = Math.abs(angleA - angleB);
     const largerRun = angleA >= angleB ? runA : runB;
     return { angleA, angleB, diff, largerRun };
   }, [runA, runB, impactIdx]);
 
   const traceBounds = useMemo(() => {
-    const tMin = parsed.time_s[0] ?? 0;
-    const tMax = parsed.time_s[frameCount - 1] ?? 1;
+    const tMin = parsed.time_s[0];
+    const tMax = parsed.time_s[frameCount - 1];
     const allAngles = [...runA.trunk_angle_deg, ...runB.trunk_angle_deg];
-    const minDeg = Math.floor(Math.min(...allAngles) - 2);
-    const maxDeg = Math.ceil(Math.max(...allAngles) + 2);
+    // reduce, not Math.min(...allAngles): a spread of a full capture overflows
+    // the argument stack.
+    let minAngle = allAngles[0];
+    let maxAngle = allAngles[0];
+    for (const angle of allAngles) {
+      if (angle < minAngle) minAngle = angle;
+      if (angle > maxAngle) maxAngle = angle;
+    }
+    const minDeg = Math.floor(minAngle - 2);
+    const maxDeg = Math.ceil(maxAngle + 2);
     return { tMin, tMax: tMax === tMin ? tMin + 1 : tMax, minDeg, maxDeg: maxDeg === minDeg ? minDeg + 1 : maxDeg };
   }, [parsed.time_s, frameCount, runA.trunk_angle_deg, runB.trunk_angle_deg]);
 
@@ -188,8 +342,8 @@ export function AffineDriftCompareViewer({
           <div className="mb-2 flex items-center justify-between text-xs text-token-muted">
             <span>2D Ghosted Skeleton Overlay</span>
             <span>
-              {runA.label}: {(runA.trunk_angle_deg[clampedFrame] ?? 0).toFixed(1)} {parsed.units.angle} |{' '}
-              {runB.label}: {(runB.trunk_angle_deg[clampedFrame] ?? 0).toFixed(1)} {parsed.units.angle}
+              {runA.label}: {runA.trunk_angle_deg[clampedFrame].toFixed(1)} {parsed.units.angle} |{' '}
+              {runB.label}: {runB.trunk_angle_deg[clampedFrame].toFixed(1)} {parsed.units.angle}
             </span>
           </div>
           <svg
@@ -201,7 +355,7 @@ export function AffineDriftCompareViewer({
           >
             <line x1="-0.8" y1="0" x2="0.8" y2="0" stroke="currentColor" strokeOpacity="0.25" strokeWidth="0.01" />
             {parsed.runs.map((run, idx) => {
-              const frame = run.frames[clampedFrame] ?? {};
+              const frame = run.frames[clampedFrame];
               const style = RUN_STYLES[idx] ?? RUN_STYLES[0];
               return (
                 <g
@@ -214,9 +368,10 @@ export function AffineDriftCompareViewer({
                   strokeLinecap="round"
                 >
                   {parsed.skeleton_bones.map(([a, b]) => {
+                    // The parser rejects any frame missing a joint referenced by
+                    // skeleton_bones, so these dereferences are total.
                     const pA = frame[a];
                     const pB = frame[b];
-                    if (!pA || !pB) return null;
                     return <line key={`${a}-${b}`} x1={pA[0]} y1={-pA[1]} x2={pB[0]} y2={-pB[1]} />;
                   })}
                   {Object.entries(frame).map(([joint, [jx, jy]]) => (
@@ -243,7 +398,7 @@ export function AffineDriftCompareViewer({
             aria-label="Aligned trunk angle time series"
           >
             {[topIdx, impactIdx].map((mIdx) => {
-              const mx = xScale(parsed.time_s[mIdx] ?? 0);
+              const mx = xScale(parsed.time_s[mIdx]);
               return (
                 <line
                   key={mIdx}
@@ -269,7 +424,7 @@ export function AffineDriftCompareViewer({
             {parsed.runs.map((run, idx) => {
               const style = RUN_STYLES[idx] ?? RUN_STYLES[0];
               const d = buildTracePath(parsed.time_s, run.trunk_angle_deg, xScale, yScale);
-              const cy = yScale(run.trunk_angle_deg[clampedFrame] ?? 0);
+              const cy = yScale(run.trunk_angle_deg[clampedFrame]);
               return (
                 <g key={run.id}>
                   <path

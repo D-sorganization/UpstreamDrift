@@ -1,7 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { AffineDriftCompareViewer } from './AffineDriftCompareViewer';
+import type { AffineDriftCompareData } from './AffineDriftCompareViewer';
 import fixtureData from './fixtures/affineDriftCompare.v1.json';
+
+const cloneFixture = () => structuredClone(fixtureData) as unknown as AffineDriftCompareData;
+
+function expectRejected(data: unknown, matcher: RegExp) {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(() => render(<AffineDriftCompareViewer data={data} />)).toThrow(matcher);
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 describe('AffineDriftCompareViewer', () => {
   it('parses the versioned affinedrift_compare.v1 fixture and renders run labels and units', () => {
@@ -20,6 +32,30 @@ describe('AffineDriftCompareViewer', () => {
       render(<AffineDriftCompareViewer data={{ ...fixtureData, schema_version: 'wrong.v0' }} />),
     ).toThrow(/schema_version/i);
     spy.mockRestore();
+  });
+
+  it('rejects a trunk_angle_deg series shorter than time_s instead of zero-filling', () => {
+    const bad = cloneFixture();
+    bad.runs[0].trunk_angle_deg = bad.runs[0].trunk_angle_deg.slice(0, -1);
+    expectRejected(bad, /trunk_angle_deg/);
+  });
+
+  it('rejects a marker frame_index outside the time_s range', () => {
+    const bad = cloneFixture();
+    bad.markers.impact.frame_index = bad.time_s.length;
+    expectRejected(bad, /frame_index/);
+  });
+
+  it('rejects a frame missing a joint that skeleton_bones references', () => {
+    const bad = cloneFixture();
+    delete (bad.runs[1].frames[4] as Record<string, unknown>)['lead_wrist'];
+    expectRejected(bad, /lead_wrist/);
+  });
+
+  it('rejects a non-finite trunk angle instead of rendering NaN geometry', () => {
+    const bad = cloneFixture();
+    bad.runs[0].trunk_angle_deg[3] = Number.NaN;
+    expectRejected(bad, /finite/i);
   });
 
   it('renders synchronized SVG skeletons and aligned trunk-angle traces', () => {
