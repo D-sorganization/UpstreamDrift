@@ -89,28 +89,28 @@ export function IspDynamicScene(props: IspDynamicSceneProps) {
   const readout = useMemo(() => formatIspReadout(activeFrame, maxGapS, prevFrame), [activeFrame, maxGapS, prevFrame]);
 
   return (
-    <div data-testid="isp-dynamic-scene" className={`relative w-full h-full min-h-[320px] bg-slate-950 rounded-lg overflow-hidden ${className}`}>
+    <div data-testid="isp-dynamic-scene" className={`relative w-full h-full min-h-[320px] bg-canvas rounded-lg overflow-hidden ${className}`}>
       <Canvas camera={{ position: [1.5, 1.4, 1.8], fov: 45 }}>
         <ambientLight intensity={0.6} />
         <directionalLight position={[2, 4, 3]} intensity={0.9} />
         <OrbitControls makeDefault />
         <IspDynamicOverlay {...props} />
       </Canvas>
-      <aside data-testid="isp-readout-panel" className="absolute top-3 right-3 bg-slate-900/90 border border-slate-700 rounded-md p-3 text-xs text-slate-100 space-y-1.5 backdrop-blur-sm min-w-[180px]">
+      <aside data-testid="isp-readout-panel" className="absolute top-3 right-3 bg-surface/90 border border-token-border rounded-md p-3 text-xs text-token-text space-y-1.5 backdrop-blur-sm min-w-[180px]">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-300">ISP Readout</span>
+          <span className="font-semibold text-token-muted">ISP Readout</span>
           <span data-testid="isp-status-badge" className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${readout.status === 'valid' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
             {readout.status}
           </span>
         </div>
         <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono">
-          <dt className="text-slate-400">t (s)</dt><dd className="text-right">{readout.t_s}</dd>
+          <dt className="text-token-subtle">t (s)</dt><dd className="text-right">{readout.t_s}</dd>
           <dt className="text-sky-400">F_s (N)</dt><dd className="text-right">{readout.f_s}</dd>
           <dt className="text-emerald-400">F_t (N)</dt><dd className="text-right">{readout.f_t}</dd>
           <dt className="text-orange-400">F_n (N)</dt><dd className="text-right">{readout.f_n}</dd>
-          <dt className="text-slate-400">Elev (deg)</dt><dd className="text-right">{readout.elevation_deg}</dd>
-          <dt className="text-slate-400">|ω| (rad/s)</dt><dd className="text-right">{readout.omega_norm}</dd>
-          <dt className="text-slate-400">Inc (deg/s)</dt><dd className="text-right">{readout.inclination_rate_deg_s}</dd>
+          <dt className="text-token-subtle">Elev (deg)</dt><dd className="text-right">{readout.elevation_deg}</dd>
+          <dt className="text-token-subtle">|ω| (rad/s)</dt><dd className="text-right">{readout.omega_norm}</dd>
+          <dt className="text-token-subtle">Inc (deg/s)</dt><dd className="text-right">{readout.inclination_rate_deg_s}</dd>
         </dl>
         {readout.degeneracyFlags.length > 0 && (
           <div className="text-[11px] text-amber-300 font-mono truncate">flags: {readout.degeneracyFlags.join(', ')}</div>
