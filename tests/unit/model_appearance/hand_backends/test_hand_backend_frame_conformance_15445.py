@@ -246,15 +246,23 @@ def test_registered_backend_single_application_shaft_roll(
     """Verify per-hand shaft roll (#15138) is applied exactly once on all backends."""
     base = built_results[(backend_name, handedness, side, 0.0)]
     rolled = built_results[(backend_name, handedness, side, SHAFT_ROLL_DEG)]
-    deg = resolved_shaft_roll_deg(
-        _with_roll(GripSpec.legacy(handedness=handedness), side, SHAFT_ROLL_DEG), side
-    )
+    hand_spec = GripSpec.legacy(handedness=handedness)
+    deg = resolved_shaft_roll_deg(_with_roll(hand_spec, side, SHAFT_ROLL_DEG), side)
     assert_single_application_shaft_roll(
         base.mesh.vertices, rolled.mesh.vertices, deg, atol=ROLL_ATOL_M
     )
+    # Cross-hand leakage: rolling one hand must leave the other hand's geometry
+    # untouched. The cache keys the rolled side and the built side together, so
+    # the other hand has to be built from the side-rolled spec explicitly.
     other: HandSide = "trail" if side == "lead" else "lead"
-    other_rolled = built_results[(backend_name, handedness, other, SHAFT_ROLL_DEG)]
-    other_base = built_results[(backend_name, handedness, other, 0.0)]
+    other_rolled = build_hand_visual(
+        _with_roll(hand_spec, side, SHAFT_ROLL_DEG),
+        other,
+        grip_radius_m=GRIP_RADIUS_M,
+        backend=backend_name,  # type: ignore[arg-type]
+    )
     np.testing.assert_allclose(
-        other_rolled.mesh.vertices, other_base.mesh.vertices, atol=ROLL_ATOL_M
+        other_rolled.mesh.vertices,
+        built_results[(backend_name, handedness, other, 0.0)].mesh.vertices,
+        atol=ROLL_ATOL_M,
     )
