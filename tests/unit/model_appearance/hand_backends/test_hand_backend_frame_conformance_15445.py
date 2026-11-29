@@ -1,0 +1,220 @@
+"""Shared frame contract, roll ownership, and immutable buffer conformance (#15445)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from src.shared.python.core.handedness import Handedness
+from src.shared.python.grip_spec import GripSpec
+from src.shared.python.grip_spec.shaft_roll import resolved_shaft_roll_deg
+from src.shared.python.model_appearance.geometry import Mesh
+from src.shared.python.model_appearance.hand_backends import (
+    HandSide,
+    HandVisualResult,
+    build_hand_visual,
+    list_hand_visual_backends,
+)
+from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    SCHEMA_VERSION,
+    GripHandFrameSpec,
+    ImmutableRestBuffers,
+    MeshIntegrityReport,
+    assert_single_application_shaft_roll,
+    build_backend_frame_contract,
+    freeze_rest_buffers,
+    validate_mesh_integrity,
+)
+
+pytestmark = pytest.mark.unit
+GRIP_RADIUS_M, SHAFT_ROLL_DEG, ROLL_ATOL_M = 0.012, 22.5, 1e-4
+SIDES: tuple[HandSide, ...] = ("lead", "trail")
+HANDEDNESS: tuple[Handedness, ...] = ("right", "left")
+PAIR_CASES: tuple[tuple[Handedness, HandSide], ...] = tuple(
+    (h, s) for h in HANDEDNESS for s in SIDES
+)
+BACKENDS: tuple[str, ...] = list_hand_visual_backends(include_disabled=True)
+BuiltCache = dict[tuple[str, Handedness, HandSide, float], HandVisualResult]
+
+
+def _tet() -> Mesh:
+    """Return a closed outward-wound tetrahedron mesh for contract tests."""
+    v = np.array(
+        [
+            [0.01, 0.01, -0.02],
+            [0.05, 0.01, -0.02],
+            [0.01, 0.06, -0.02],
+            [0.01, 0.01, 0.04],
+        ]
+    )
+    f = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]], dtype=np.int64)
+    return Mesh(v, f)
+
+
+def _assert_readonly(buf: ImmutableRestBuffers) -> None:
+    """Assert vertex and face buffers reject in-place writes with ValueError."""
+    assert not buf.vertices.flags.writeable and not buf.faces.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        buf.vertices[0, 0] = 0.0
+    with pytest.raises(ValueError, match="read-only"):
+        buf.faces[0, 0] = 0
+
+
+def _with_roll(spec: GripSpec, side: HandSide, deg: float) -> GripSpec:
+    """Return a copy of ``spec`` with ``shaft_roll_deg`` updated for ``side``."""
+    return replace(spec, **{side: replace(getattr(spec, side), shaft_roll_deg=deg)})
+
+
+@pytest.fixture(scope="module")
+def built_results() -> BuiltCache:
+    """Cache built hand visuals per (backend, handedness, side, roll_deg) for speed."""
+    cache: BuiltCache = {}
+    for name in BACKENDS:
+        for hand in HANDEDNESS:
+            base = GripSpec.legacy(handedness=hand)
+            for side in SIDES:
+                for deg, sp in (
+                    (0.0, base),
+                    (SHAFT_ROLL_DEG, _with_roll(base, side, SHAFT_ROLL_DEG)),
+                ):
+                    cache[(name, hand, side, deg)] = build_hand_visual(
+                        sp, side, grip_radius_m=GRIP_RADIUS_M, backend=name
+                    )
+    return cache
+
+
+def test_frame_spec_defaults_and_validation() -> None:
+    """Verify GripHandFrameSpec defaults and right-handed/handedness guards."""
+    spec = GripHandFrameSpec(handedness="right")
+    assert spec.schema_version == SCHEMA_VERSION == "grip-hand-frame-v1"
+    assert spec.origin == "grip_center_at_z0" and spec.units == "m"
+    assert spec.axes == ("+x_face_normal", "+y_cross_grip", "+z_to_butt")
+    assert spec.roll_ownership == "single_application_per_hand"
+    assert GripHandFrameSpec(handedness="left").handedness == "left"
+    with pytest.raises(ValueError, match="handedness"):
+        GripHandFrameSpec(handedness="ambidextrous")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="right-handed"):
+        GripHandFrameSpec(axes=("-x_face_normal", "+y_cross_grip", "+z_to_butt"))
+    with pytest.raises(ValueError, match="schema_version"):
+        GripHandFrameSpec(schema_version="grip-hand-frame-v0")
+
+
+def test_freeze_rest_buffers_makes_readonly_and_fails_closed() -> None:
+    """Verify freeze_rest_buffers creates read-only copies and rejects bad inputs."""
+    tet = _tet()
+    ov, of = tet.vertices.copy(), tet.faces.copy()
+    frozen = freeze_rest_buffers(ov, of)
+    assert isinstance(frozen, ImmutableRestBuffers)
+    assert ov.flags.writeable and of.flags.writeable
+    _assert_readonly(frozen)
+    for bv, bf in [
+        (np.empty((0, 3)), of),
+        (np.array([[0.0, np.nan, 0.0]]), np.array([[0, 0, 0]])),
+        (ov, np.array([[0, 1, 999]], dtype=np.int64)),
+        (ov, np.array([[0, 1, -1]], dtype=np.int64)),
+        (ov, np.array([[0.0, 1.0, 2.0]], dtype=np.float64)),
+    ]:
+        with pytest.raises(ValueError):
+            freeze_rest_buffers(bv, bf)
+
+
+def test_validate_mesh_integrity_detects_winding_degenerates_and_mirroring() -> None:
+    """Verify MeshIntegrityReport checks finite vertices, indices, and winding."""
+    tet = _tet()
+    ok = validate_mesh_integrity(tet.vertices, tet.faces, expected_handedness="right")
+    assert isinstance(ok, MeshIntegrityReport) and ok.is_valid
+    assert ok.signed_volume > 0.0 and ok.mean_outward_dot > 0.0 and ok.violations == ()
+    mv = tet.vertices.copy()
+    mv[:, 1] *= -1.0
+    mirrored = validate_mesh_integrity(
+        mv, tet.faces[:, ::-1], expected_handedness="left"
+    )
+    assert mirrored.is_valid and mirrored.signed_volume > 0.0
+    inverted = validate_mesh_integrity(tet.vertices, tet.faces[:, ::-1])
+    assert not inverted.is_valid and inverted.signed_volume < 0.0
+    degen = validate_mesh_integrity(
+        tet.vertices, np.vstack([tet.faces, np.array([[0, 0, 1]], dtype=np.int64)])
+    )
+    assert not degen.is_valid and degen.degenerate_face_count >= 1
+
+
+def test_assert_single_application_shaft_roll_catches_double_roll() -> None:
+    """Verify single-application z-rotation passes and double-application fails."""
+    verts, th = _tet().vertices, np.radians(SHAFT_ROLL_DEG)
+    rot = np.array(
+        [[np.cos(th), -np.sin(th), 0.0], [np.sin(th), np.cos(th), 0.0], [0.0, 0.0, 1.0]]
+    )
+    once = verts @ rot.T
+    assert_single_application_shaft_roll(verts, once, SHAFT_ROLL_DEG, atol=ROLL_ATOL_M)
+    with pytest.raises(AssertionError, match="double-applied"):
+        assert_single_application_shaft_roll(
+            verts, once @ rot.T, SHAFT_ROLL_DEG, atol=ROLL_ATOL_M
+        )
+
+
+def test_build_backend_frame_contract_rejects_invalid_result() -> None:
+    """Verify build_backend_frame_contract fails closed on invalid HandVisualResult."""
+    tet = _tet()
+    valid = HandVisualResult("b", "lead", tet, (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+    assert build_backend_frame_contract("b", valid).handedness == "right"
+    with pytest.raises(ValueError):
+        build_backend_frame_contract("other", valid)
+    inv = Mesh(tet.vertices, tet.faces[:, ::-1])
+    bad = HandVisualResult("b", "lead", inv, (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+    with pytest.raises(ValueError, match="signed volume"):
+        build_backend_frame_contract("b", bad)
+    with pytest.raises(ValueError):
+        build_backend_frame_contract("b", "bad")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("backend_name", BACKENDS)
+@pytest.mark.parametrize(("handedness", "side"), PAIR_CASES)
+def test_registered_backend_frame_integrity_and_immutable_buffers(
+    built_results: BuiltCache, backend_name: str, handedness: Handedness, side: HandSide
+) -> None:
+    """Verify frame contract, outward mesh integrity, and immutable buffers."""
+    res = built_results[(backend_name, handedness, side, 0.0)]
+    spec = build_backend_frame_contract(backend_name, res, handedness=handedness)
+    assert spec.schema_version == SCHEMA_VERSION and spec.handedness == handedness
+    report = validate_mesh_integrity(
+        res.mesh.vertices, res.mesh.faces, expected_handedness=handedness
+    )
+    assert report.is_valid, (
+        f"{backend_name} ({handedness}, {side}): {report.violations}"
+    )
+    assert report.signed_volume > 0.0 and report.mean_outward_dot > 0.0
+    _assert_readonly(freeze_rest_buffers(res.mesh.vertices, res.mesh.faces))
+    if res.rest_asset is not None:
+        _assert_readonly(
+            freeze_rest_buffers(res.rest_asset.rest_vertices, res.rest_asset.faces)
+        )
+
+
+@pytest.mark.parametrize("backend_name", BACKENDS)
+def test_registered_backend_rejects_unsupported_side(backend_name: str) -> None:
+    """Verify every registered backend raises ValueError on an unsupported side."""
+    with pytest.raises(ValueError):
+        build_hand_visual(
+            GripSpec.legacy(),
+            "center",
+            grip_radius_m=GRIP_RADIUS_M,
+            backend=backend_name,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("backend_name", BACKENDS)
+@pytest.mark.parametrize(("handedness", "side"), PAIR_CASES)
+def test_registered_backend_single_application_shaft_roll(
+    built_results: BuiltCache, backend_name: str, handedness: Handedness, side: HandSide
+) -> None:
+    """Verify per-hand shaft roll (#15138) is applied exactly once on all backends."""
+    base = built_results[(backend_name, handedness, side, 0.0)]
+    rolled = built_results[(backend_name, handedness, side, SHAFT_ROLL_DEG)]
+    deg = resolved_shaft_roll_deg(
+        _with_roll(GripSpec.legacy(handedness=handedness), side, SHAFT_ROLL_DEG), side
+    )
+    assert_single_application_shaft_roll(
+        base.mesh.vertices, rolled.mesh.vertices, deg, atol=ROLL_ATOL_M
+    )
