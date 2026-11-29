@@ -50,6 +50,11 @@ from .historical_research import (
 )
 from .necromatcher import NecromatcherLibrary, default_necromatcher_library
 from .necromatcher_authenticated_read import AuthenticatedRead, authenticated_read
+from .necromatcher_catalog_import import (
+    CatalogImportCandidate,
+    discover_catalog_imports,
+    import_catalog_model,
+)
 from .necromatcher_efforts import AuthoredEffortProfile, EFFORT_SCHEMA
 from .necromatcher_native import (
     NativeFitBinding,
@@ -278,6 +283,9 @@ __all__ = [
     "NecromatcherLibrary",
     "AuthenticatedRead",
     "authenticated_read",
+    "CatalogImportCandidate",
+    "discover_catalog_imports",
+    "import_catalog_model",
     "CaptureReview",
     "default_necromatcher_library",
     "ActionAvailability",

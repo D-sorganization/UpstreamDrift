@@ -62,6 +62,13 @@ _FIT_RECALL_CHAIN: ContextVar[tuple[tuple[str, str], ...]] = ContextVar(
     "necromatcher_fit_recall_chain", default=()
 )
 
+# Catalog imports tag their session with a mode-specific kind; discovery reads
+# the same mapping so the two paths never disagree on a magic string.
+CATALOG_SESSION_KINDS = {
+    "sized_candidate": "sized_catalog_candidate",
+    "appearance_only": "appearance_only_reference_skin",
+}
+
 
 @dataclass(frozen=True)
 class CatalogModelBundle:
@@ -214,11 +221,7 @@ def _build_catalog_bundle_plan(bundle: CatalogModelBundle) -> _CatalogBundlePlan
         bundle,
         {"catalog_profile_sha256": bundle.source_profile_sha256},
         {
-            "kind": (
-                "sized_catalog_candidate"
-                if bundle.candidate_mode == "sized_candidate"
-                else "appearance_only_reference_skin"
-            ),
+            "kind": CATALOG_SESSION_KINDS[bundle.candidate_mode],
             "model_version": bundle.model_version,
             "source_manifest_sha256": source_hash,
             "source_profile_sha256": bundle.source_profile_sha256,

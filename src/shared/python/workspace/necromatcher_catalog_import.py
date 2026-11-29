@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
@@ -13,6 +14,7 @@ from src.shared.python.model_appearance.golfer_model_versions import (
     current_golfer_model,
 )
 from src.shared.python.model_appearance.player_models import (
+    player_ids,
     player_profile,
 )
 from src.shared.python.model_appearance.schema import (
@@ -25,7 +27,11 @@ from src.shared.python.motion_matching.pipeline.plant import (
     get_plant,
 )
 
-from .necromatcher import CatalogModelBundle, NecromatcherLibrary
+from .necromatcher import (
+    CATALOG_SESSION_KINDS,
+    CatalogModelBundle,
+    NecromatcherLibrary,
+)
 from .project_store import DatasetMetadata
 from .necromatcher_ranges import export_bound_native_xml
 
@@ -270,3 +276,106 @@ def import_catalog_model(
             reference_baseline_id=baseline_id,
         )
     )
+
+
+_MODE_LABELS = {
+    "sized_candidate": "Sized candidate",
+    "appearance_only": "Reference skin",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogImportCandidate:
+    """One catalog export that passed the cheap structural import screen."""
+
+    player_id: str
+    display_name: str
+    mode: str
+    export_directory: Path
+    requires_reference_baseline: bool
+    already_imported: bool
+    physics_spec_sha256: str
+
+    @property
+    def label(self) -> str:
+        parts = [self.display_name, _MODE_LABELS[self.mode]]
+        if self.requires_reference_baseline:
+            parts.append("needs trusted baseline")
+        if self.already_imported:
+            parts.append("already imported")
+        return " · ".join(parts)
+
+
+def _structural_screen(candidate: Path, player_id: str) -> dict[str, Any] | None:
+    """Return receipt facts when the export is self-consistent, else None.
+
+    Full hash, MJCF and native-compilation authority stays with
+    :func:`import_catalog_model`; this screen only rejects what cannot import.
+    """
+    try:
+        _, receipt = _read_json(candidate / "receipt.json", "receipt.json")
+        _, spec = _read_json(candidate / "model.json", "model.json")
+        _, visual = _read_json(candidate / "model.visual.json", "model.visual.json")
+        _, appearance = _read_json(
+            candidate / "model.appearance.json", "model.appearance.json"
+        )
+    except (OSError, ValueError):
+        return None
+    mode = receipt.get("mode")
+    if receipt.get("player") != player_id or mode not in CATALOG_SESSION_KINDS:
+        return None
+    if receipt.get("profile") != player_profile(player_id):
+        return None
+    if receipt.get("visual_definition") != "model.visual.json":
+        return None
+    spec_hash = receipt.get("physics_spec_sha256")
+    if not isinstance(spec_hash, str) or physics_spec_sha256(spec) != spec_hash:
+        return None
+    if receipt.get("coordinate_order") != spec.get("coordinate_order"):
+        return None
+    if {key: value for key, value in visual.items() if key != "appearance"} != spec:
+        return None
+    if visual.get("appearance") != appearance:
+        return None
+    xml_path = candidate / "model.xml"
+    if xml_path.is_symlink() or not xml_path.is_file():
+        return None
+    return {"mode": mode, "spec_hash": spec_hash}
+
+
+def discover_catalog_imports(
+    library: NecromatcherLibrary, source_root: Path | str
+) -> tuple[CatalogImportCandidate, ...]:
+    """List catalog exports that the import path can consume, without writing.
+
+    Preconditions: ``library`` is an opened Necromatcher library and
+    ``source_root`` is an existing directory of ``export_player`` outputs named
+    ``<player_id>/``. Invariant: this call never mutates the library and never
+    compiles a model; incomplete, stale or unknown exports are skipped rather
+    than reported. Postcondition: candidates are ordered by catalog player id.
+    """
+    root = Path(source_root).expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Catalog export root must be an existing directory")
+    candidates: list[CatalogImportCandidate] = []
+    for player_id in player_ids():
+        export_directory = root / player_id
+        screened = _structural_screen(export_directory, player_id)
+        if screened is None:
+            continue
+        mode = screened["mode"]
+        candidates.append(
+            CatalogImportCandidate(
+                player_id=player_id,
+                display_name=str(player_profile(player_id)["display_name"]),
+                mode=mode,
+                export_directory=export_directory,
+                requires_reference_baseline=mode == "appearance_only",
+                already_imported=any(
+                    session.metadata.get("kind") == CATALOG_SESSION_KINDS[mode]
+                    for session in library.swings(player_id)
+                ),
+                physics_spec_sha256=screened["spec_hash"],
+            )
+        )
+    return tuple(candidates)

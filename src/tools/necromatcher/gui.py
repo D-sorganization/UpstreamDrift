@@ -29,8 +29,11 @@ from src.shared.python.theme.tool_stylesheet import apply_tool_theme
 from src.shared.python.ui.adapters import BackgroundWorker, get_worker_adapter
 from src.shared.python.workspace import (
     CaptureReview,
+    CatalogImportCandidate,
     NecromatcherLibrary,
     default_necromatcher_library,
+    discover_catalog_imports,
+    import_catalog_model,
     NativeFitProjectionProcess,
     NativeRefitSession,
     refit_plan,
@@ -87,6 +90,7 @@ class NecromatcherWidget(QWidget):
             ("Add Player", self._add_player),
             ("Add Swing", self._add_swing),
             ("Import Version", self._import_version),
+            ("Import Catalog Model", self._import_catalog),
             ("Export Swing", self._export),
             ("Refit Selected Version", self._refit),
             ("Export Fitted Overlay", self._video_export),
@@ -449,6 +453,69 @@ class NecromatcherWidget(QWidget):
                 dofs=ordered,
             )
         self._run(target, lambda _: self._swings_changed())
+
+    def _import_catalog(self) -> None:
+        """Discover catalog exports and atomically import the chosen player."""
+        root = QFileDialog.getExistingDirectory(self, "Catalog Model Exports")
+        if not root:
+            self.status.setText("Catalog import cancelled.")
+            return
+        self._run(
+            partial(discover_catalog_imports, self.library, Path(root)),
+            self._catalog_discovered,
+        )
+
+    def _catalog_discovered(
+        self, candidates: tuple[CatalogImportCandidate, ...]
+    ) -> None:
+        if self._closed:
+            return
+        if not candidates:
+            self.status.setText("No importable catalog exports found.")
+            return
+        labels = tuple(candidate.label for candidate in candidates)
+        choice, accepted = QInputDialog.getItem(
+            self, "Import Catalog Model", "Candidate", list(labels), 0, False
+        )
+        if not accepted:
+            self.status.setText("Catalog import cancelled.")
+            return
+        candidate = candidates[labels.index(choice)]
+        baseline: Path | None = None
+        baseline_id: str | None = None
+        if candidate.requires_reference_baseline:
+            source, _ = QFileDialog.getOpenFileName(
+                self, "Trusted Reference Baseline (model.json)"
+            )
+            provenance, accepted = QInputDialog.getText(
+                self, "Trusted Reference Baseline", "Source Provenance ID"
+            )
+            if not source or not accepted or not provenance.strip():
+                self.status.setText(
+                    "Reference skins need a trusted baseline file and provenance ID."
+                )
+                return
+            baseline, baseline_id = Path(source), provenance.strip()
+        self._run(
+            partial(
+                import_catalog_model,
+                self.library,
+                candidate.player_id,
+                candidate.export_directory,
+                reference_baseline=baseline,
+                reference_baseline_id=baseline_id,
+            ),
+            self._catalog_imported,
+        )
+
+    def _catalog_imported(self, records: tuple[Any, Any]) -> None:
+        if self._closed:
+            return
+        self.refresh()
+        self.status.setText(
+            f"Catalog import registered {records[0].dataset_id}; "
+            "existing players unchanged."
+        )
 
     def _refit(self) -> None:
         source_id = self._fit_id
