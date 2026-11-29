@@ -43,7 +43,6 @@ class OverlayBlendConfig:
     skeleton_color_bgr: tuple[int, int, int] = (0, 255, 255)
     skeleton_thickness_px: int = 2
     bg_threshold: int = 8
-    flip_model_horizontal: bool = False
     target_center_px: Point2D | None = None
 
     def __post_init__(self) -> None:
@@ -56,7 +55,6 @@ class OverlayBlendConfig:
         bg = val.check_int(self.bg_threshold, "bg_threshold")
         if bg < 0 or bg > 254:
             raise ValueError(f"bg_threshold must be in [0, 254], got {bg}")
-        val.check_bool(self.flip_model_horizontal, "flip_model_horizontal")
         if len(self.skeleton_color_bgr) != 3:
             raise ValueError("skeleton_color_bgr must have 3 channels")
         for ch in self.skeleton_color_bgr:
@@ -85,20 +83,25 @@ class AlignedOverlayManifest:
     timebase: str = "unverified"
     physical_time_verified: bool = False
     qualification: str = "image_observations_only"
+    alignment_passed: bool = False
     manifest_sha256: str = ""
 
     def __post_init__(self) -> None:
-        """Validate positive facing alignment and pin manifest SHA-256."""
+        """Validate measured facing dots, derive the verdict and pin the digest."""
         val.check_sha256(self.config_sha256, "config_sha256")
         val.check_bool(self.physical_time_verified, "physical_time_verified")
         val.check_float(self.facing_correction_rad, "facing_correction_rad")
-        val.check_float(self.facing_dot_before, "facing_dot_before")
-        dot_after = val.check_float(self.facing_dot_after, "facing_dot_after")
-        if dot_after <= 0.0:
-            raise ValueError(f"facing_dot_after must be positive, got {dot_after}")
+        before = val.check_float(self.facing_dot_before, "facing_dot_before")
+        after = val.check_float(self.facing_dot_after, "facing_dot_after")
+        for name, dot in (("facing_dot_before", before), ("facing_dot_after", after)):
+            if not -1.0 <= dot <= 1.0:
+                raise ValueError(f"{name} must be within [-1, 1], got {dot}")
+        object.__setattr__(self, "alignment_passed", after > 0.0)
         payload = {
             "c": self.config_sha256,
-            "d": self.facing_dot_after,
+            "b": before,
+            "d": after,
+            "p": self.alignment_passed,
             "f": list(self.frame_entries),
             "s": list(self.side_by_side_entries),
         }
@@ -182,7 +185,12 @@ def composite_aligned_broadcast_overlay(
     skeleton_segments: Sequence[Segment2D] | None = None,
     config: OverlayBlendConfig | None = None,
 ) -> np.ndarray:
-    """Alpha-blend aligned MuJoCo model and skeleton directly onto broadcast frame."""
+    """Alpha-blend aligned MuJoCo model and skeleton directly onto broadcast frame.
+
+    Facing must already be corrected in 3D by the caller with
+    ``rotate_model_points_z``; this compositor never flips pixels, because a
+    horizontal mirror reverses lead/trail hand order and swing direction.
+    """
     cfg = config or OverlayBlendConfig()
     b_arr = _validate_bgr_frame(broadcast_bgr, "broadcast_bgr")
     m_arr = _validate_bgr_frame(model_bgr, "model_bgr")
@@ -190,8 +198,6 @@ def composite_aligned_broadcast_overlay(
         raise ValueError(
             f"Frame shapes must match: broadcast={b_arr.shape}, model={m_arr.shape}"
         )
-    if cfg.flip_model_horizontal:
-        m_arr = m_arr[:, ::-1, :]
     fg_mask = np.max(m_arr, axis=2) > cfg.bg_threshold
     if cfg.target_center_px is not None:
         m_arr, fg_mask = _shift_foreground(m_arr, fg_mask, cfg.target_center_px)
@@ -212,25 +218,33 @@ def composite_aligned_broadcast_overlay(
 def build_aligned_overlay_manifest(
     report: AblationComparisonReport,
     *,
-    facing_alignment: FacingAlignmentResult | None = None,
+    facing_alignment: FacingAlignmentResult,
+    measured_dot_after: float | None = None,
     source_refs: Sequence[str] | None = None,
     overlay_refs: Sequence[str] | None = None,
 ) -> AlignedOverlayManifest:
-    """Build manifest combining direct aligned overlay and side-by-side entries."""
+    """Build manifest from measured facing vectors, recording failures honestly.
+
+    ``facing_alignment`` is required: a hardcoded stand-in would make every
+    manifest report success regardless of what was actually rendered.
+    """
     side_manifest = build_side_by_side_overlay_manifest(report, source_refs=source_refs)
     f = report.fused_ab
     ov_refs = tuple(overlay_refs or (f"overlay://{fid}" for fid in f.frame_ids))
     if len(ov_refs) != len(f.frame_ids):
         raise ValueError("overlay_refs length must match frame count")
-    align = facing_alignment or align_golfer_facing_yaw(
-        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=np.pi
-    )
+    if measured_dot_after is not None:
+        dot_after = val.check_float(measured_dot_after, "measured_dot_after")
+    elif f.facing_dot_after is not None:
+        dot_after = f.facing_dot_after
+    else:
+        dot_after = facing_alignment.corrected_dot
     entries = tuple(
         {
             **entry,
             "overlay": ov_refs[i],
             "overlay_mode": "direct_aligned_alpha",
-            "facing_dot_after": align.corrected_dot,
+            "facing_dot_after": dot_after,
         }
         for i, entry in enumerate(side_manifest.frame_entries)
     )
@@ -238,9 +252,9 @@ def build_aligned_overlay_manifest(
         schema_version=SCORECARD_SCHEMA,
         model_id=report.model_id,
         config_sha256=report.config_sha256,
-        facing_correction_rad=align.correction_rad,
-        facing_dot_before=align.raw_dot,
-        facing_dot_after=align.corrected_dot,
+        facing_correction_rad=facing_alignment.total_yaw_rad,
+        facing_dot_before=facing_alignment.raw_dot,
+        facing_dot_after=dot_after,
         frame_entries=entries,
         side_by_side_entries=side_manifest.frame_entries,
     )

@@ -23,10 +23,10 @@ def _synthetic_ablation_report() -> ttf.AblationComparisonReport:
     return ttf.run_ablation_comparison(obs_a, obs_b, ttf.TigerFitConfig())
 
 
-def test_tiger_fit_config_defaults_to_180_deg_facing_correction() -> None:
-    """Verify TigerFitConfig defaults to pi-radian yaw offset and positive facing enforcement."""
+def test_tiger_fit_config_ships_a_neutral_facing_offset() -> None:
+    """Verify the yaw offset is a calibration input, never a hardcoded half-turn."""
     cfg = ttf.TigerFitConfig()
-    assert math.isclose(cfg.facing_yaw_offset_rad, math.pi, rel_tol=1e-9)
+    assert math.isclose(cfg.facing_yaw_offset_rad, 0.0, abs_tol=1e-12)
     assert cfg.enforce_facing_alignment is True
 
 
@@ -40,7 +40,7 @@ def test_compute_facing_yaw_correction_detects_180_deg_reversal() -> None:
 
 
 def test_align_golfer_facing_yaw_produces_positive_dot_product() -> None:
-    """Verify facing alignment rotates reversed chest/pelvis normal to positive dot > 0."""
+    """Verify raw facing is measured before correction and the result faces forward."""
     res_unfixed = tor.align_golfer_facing_yaw(
         model_forward=(-1.0, 0.0, 0.0),
         target_facing=(1.0, 0.0, 0.0),
@@ -49,14 +49,15 @@ def test_align_golfer_facing_yaw_produces_positive_dot_product() -> None:
     assert res_unfixed.was_reversed is True
     assert res_unfixed.raw_dot < 0.0
     assert res_unfixed.corrected_dot > 0.99
+    assert math.isclose(abs(res_unfixed.total_yaw_rad), math.pi, rel_tol=1e-9)
 
     res_fixed = tor.align_golfer_facing_yaw(
         model_forward=(-1.0, 0.0, 0.0),
         target_facing=(1.0, 0.0, 0.0),
         yaw_offset_rad=math.pi,
     )
-    assert res_fixed.was_reversed is False
-    assert res_fixed.raw_dot > 0.99
+    assert res_fixed.was_reversed is True
+    assert res_fixed.raw_dot < 0.0
     assert res_fixed.corrected_dot > 0.99
 
 
