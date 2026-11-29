@@ -87,17 +87,18 @@ def test_evaluate_heldout_elpd_replication_and_non_replication() -> None:
     """Held-out ELPD replicates H1 on bimodal data and rejects unimodal."""
     disc = _bimodal(seed=31, n_each=90, sep=3.0)
     held = _bimodal(seed=37, n_each=50, sep=3.0)
+    disc_gids = [f"d_{i // 10}" for i in range(len(disc))]
     gids = [f"g_{i // 10}" for i in range(len(held))]
-    rep = cfi.evaluate_heldout_elpd(disc, held, gids, seed=42, n_boot=150)
+    rep = cfi.evaluate_heldout_elpd(disc, disc_gids, held, gids, seed=42, n_boot=150)
     assert isinstance(rep, cfi.HeldOutElpdResult) and rep.delta_elpd > 0.0
     assert rep.cluster_se > 0.0 and rep.n_golfers == 10 and rep.replicates_h1
 
     uni = np.random.default_rng(41).normal(0.0, 2.5, size=100)
     assert not cfi.evaluate_heldout_elpd(
-        disc, uni, gids, seed=42, n_boot=150
+        disc, disc_gids, uni, gids, seed=42, n_boot=150
     ).replicates_h1
     with pytest.raises(ValueError):
-        cfi.evaluate_heldout_elpd(disc, held, gids[:-1])
+        cfi.evaluate_heldout_elpd(disc, disc_gids, held, gids[:-1])
 
 
 def test_post_lock_concordance_requires_lock_and_computes_kappa() -> None:
@@ -122,3 +123,68 @@ def test_post_lock_concordance_requires_lock_and_computes_kappa() -> None:
         cfi.compute_post_lock_concordance(
             np.array([1.2, 0.1]), [1, 0], analysis_locked=True
         )
+
+
+def test_heldout_cohorts_must_be_disjoint() -> None:
+    """A replication cannot be manufactured by reusing the discovery golfers."""
+    disc = _bimodal(seed=31, n_each=90, sep=3.0)
+    held = _bimodal(seed=37, n_each=50, sep=3.0)
+    disc_gids = [f"d_{i // 10}" for i in range(len(disc))]
+    same = [f"d_{i // 10}" for i in range(len(held))]
+    with pytest.raises(ValueError, match="disjoint"):
+        cfi.evaluate_heldout_elpd(disc, disc_gids, disc[: len(held)], same)
+
+
+def test_heldout_verdict_records_its_simulation_budget() -> None:
+    """n_boot decides marginal verdicts, so it must travel with the result."""
+    disc = _bimodal(seed=31, n_each=90, sep=3.0)
+    held = _bimodal(seed=37, n_each=50, sep=3.0)
+    disc_gids = [f"d_{i // 10}" for i in range(len(disc))]
+    gids = [f"g_{i // 10}" for i in range(len(held))]
+    rep = cfi.evaluate_heldout_elpd(
+        disc, disc_gids, held, gids, seed=7, n_boot=2000, alpha=0.01
+    )
+    assert (rep.n_boot, rep.seed, rep.alpha) == (2000, 7, 0.01)
+    with pytest.raises(ValueError, match="n_boot"):
+        cfi.evaluate_heldout_elpd(disc, disc_gids, held, gids, n_boot=1)
+    with pytest.raises(ValueError, match="alpha"):
+        cfi.evaluate_heldout_elpd(disc, disc_gids, held, gids, alpha=0.0)
+    with pytest.raises(ValueError, match="residual lengths"):
+        cfi.evaluate_heldout_elpd(disc, disc_gids[:5], held, gids)
+
+
+def test_dip_screen_alpha_is_a_recorded_parameter() -> None:
+    """The rejection level was unreachable at 0.05; now it is stated."""
+    bi = _bimodal(seed=23, n_each=90, sep=3.0)
+    default = cfi.hartigan_dip_screen(bi, n_permutations=60, seed=42)
+    assert default.alpha == pytest.approx(0.05)
+    assert default.rejects_unimodal == (default.p_value < 0.05)
+
+    lenient = cfi.hartigan_dip_screen(bi, n_permutations=60, seed=42, alpha=0.50)
+    assert lenient.alpha == pytest.approx(0.50)
+    assert lenient.rejects_unimodal == (lenient.p_value < 0.50)
+    with pytest.raises(ValueError, match="alpha"):
+        cfi.hartigan_dip_screen(bi, n_permutations=60, seed=42, alpha=1.0)
+
+
+def test_screen_emits_the_standardized_separation_the_power_function_consumes() -> None:
+    """effect_size_d is Cohen's d of the fitted modes, not the BIC difference."""
+    bi = _bimodal(seed=13, n_each=80, sep=3.0)
+    screen = cfi.screen_h0_vs_h1_gmm_bic(bi, seed=42)
+    analytic_d = (2.0 * 3.0) / 0.4
+    assert screen.effect_size_d == pytest.approx(analytic_d, rel=0.20)
+    assert screen.effect_size_d != screen.delta_bic
+    est = cfi.estimate_golfer_cluster_power(
+        20, 10, 0.25, screen.effect_size_d, alpha=0.05
+    )
+    assert est.power <= 1.0 and est.alpha == pytest.approx(0.05)
+
+
+def test_constant_predictor_reports_kappa_as_undefined() -> None:
+    """Zero information cannot score perfect concordance."""
+    res = cfi.compute_post_lock_concordance(
+        np.array([0.9, 0.9, 0.9, 0.9]), [1, 1, 1, 1], analysis_locked=True
+    )
+    assert res.agreement_rate == pytest.approx(1.0)
+    assert res.cohens_kappa is None
+    assert (res.tp, res.fp, res.fn, res.tn) == (4, 0, 0, 0)

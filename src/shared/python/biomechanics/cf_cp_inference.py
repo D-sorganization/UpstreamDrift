@@ -24,6 +24,7 @@ class GmmBicScreenResult:
     component_weights: tuple[float, float]
     component_means: tuple[float, float]
     component_stds: tuple[float, float]
+    effect_size_d: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class HartiganDipResult:
     n_samples: int
     n_permutations: int
     rejects_unimodal: bool
+    alpha: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,9 @@ class HeldOutElpdResult:
     n_heldout: int
     n_golfers: int
     replicates_h1: bool
+    n_boot: int = 200
+    seed: int = 42
+    alpha: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -73,7 +78,7 @@ class CoachConcordanceResult:
 
     n_samples: int
     agreement_rate: float
-    cohens_kappa: float
+    cohens_kappa: float | None
     tp: int
     fp: int
     fn: int
@@ -175,7 +180,11 @@ def screen_h0_vs_h1_gmm_bic(
     )
     bic_h1 = 5.0 * math.log(n) - 2.0 * ll1
     db = bic_h0 - bic_h1
-    return GmmBicScreenResult(n, bic_h0, bic_h1, db, db > 0.0, w, m, s)
+    pooled_sd = math.sqrt((float(s[0]) ** 2 + float(s[1]) ** 2) / 2.0)
+    separation_d = (
+        abs(float(m[1]) - float(m[0])) / pooled_sd if pooled_sd > 0.0 else 0.0
+    )
+    return GmmBicScreenResult(n, bic_h0, bic_h1, db, db > 0.0, w, m, s, separation_d)
 
 
 def _hull(
@@ -224,12 +233,24 @@ def _dip_stat(xs: NDArray[np.float64]) -> float:
 
 
 def hartigan_dip_screen(
-    residuals: ArrayLike, *, n_permutations: int = 200, seed: int = 42
+    residuals: ArrayLike,
+    *,
+    n_permutations: int = 200,
+    seed: int = 42,
+    alpha: float = 0.05,
 ) -> HartiganDipResult:
-    """Compute Hartigan's Dip statistic and Monte Carlo unimodal normal p-value."""
+    """Compute Hartigan's Dip statistic and Monte Carlo unimodal normal p-value.
+
+    ``alpha`` is the rejection level for the unimodality null, validated the
+    same way :func:`estimate_golfer_cluster_power` validates its own and
+    carried out on the result. A threshold that is not a parameter cannot be
+    recorded or reported, which is what makes a screen's verdict unauditable.
+    """
     x = _finite_1d(residuals, "residuals", 4)
     if n_permutations < 1:
         raise ValueError("n_permutations must be >= 1.")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be in (0, 1).")
     xs = np.sort(x)
     dip, rng, n = _dip_stat(xs), np.random.default_rng(seed), int(xs.size)
     ge = sum(
@@ -238,26 +259,34 @@ def hartigan_dip_screen(
         if _dip_stat(np.sort(rng.normal(0.0, 1.0, size=n))) >= dip
     )
     pval = float((1 + ge) / (n_permutations + 1))
-    return HartiganDipResult(dip, pval, n, n_permutations, pval < 0.05)
+    return HartiganDipResult(dip, pval, n, n_permutations, pval < alpha, alpha)
 
 
 def estimate_golfer_cluster_power(
     n_golfers: int,
     trials_per_golfer: float,
     icc: float,
-    delta_bic_effect: float,
+    effect_size: float,
     *,
     alpha: float = 0.05,
 ) -> ClusterPowerEstimate:
-    """Estimate golfer-clustered effective N, non-centrality power, and delta_min."""
+    """Estimate golfer-clustered effective N, non-centrality power, and delta_min.
+
+    ``effect_size`` is a standardized mean difference on the same scale as
+    :attr:`GmmBicScreenResult.effect_size_d` and :attr:`delta_min`, not the
+    screen's ``delta_bic`` in nats. The two were previously conflated under the
+    name ``delta_bic_effect``, which made ``ncp = n_eff * delta ** 2``
+    dimensionally wrong and let a caller raise a BIC difference straight into
+    a saturated power of 1.00000000.
+    """
     bad_n = n_golfers < 2 or trials_per_golfer < 1.0 or not (0.0 <= icc <= 1.0)
-    bad_eff = not math.isfinite(delta_bic_effect) or delta_bic_effect < 0.0
+    bad_eff = not math.isfinite(effect_size) or effect_size < 0.0
     if bad_n or bad_eff or not (0.0 < alpha < 1.0):
         raise ValueError("Invalid cluster design, effect size, or alpha.")
     m = float(trials_per_golfer)
     deff = 1.0 + (m - 1.0) * float(icc)
     n_eff = (float(n_golfers) * m) / deff
-    ncp = n_eff * (float(delta_bic_effect) ** 2)
+    ncp = n_eff * (float(effect_size) ** 2)
     pwr = float(1.0 - ncx2.cdf(float(chi2.ppf(1.0 - alpha, df=1)), df=1, nc=ncp))
     d_min = float((norm.ppf(1.0 - alpha / 2.0) + norm.ppf(0.80)) / math.sqrt(n_eff))
     n_tot = round(n_golfers * m)
@@ -268,17 +297,40 @@ def estimate_golfer_cluster_power(
 
 def evaluate_heldout_elpd(
     discovery_residuals: ArrayLike,
+    discovery_golfer_ids: Sequence[object],
     heldout_residuals: ArrayLike,
     heldout_golfer_ids: Sequence[object],
     *,
     seed: int = 42,
     n_boot: int = 200,
+    alpha: float = 0.05,
 ) -> HeldOutElpdResult:
-    """Evaluate out-of-sample ELPD of H1 vs. H0 with golfer-cluster bootstrap SE."""
+    """Evaluate out-of-sample ELPD of H1 vs. H0 with golfer-cluster bootstrap SE.
+
+    Both cohorts must name the golfers they came from, and the two id sets must
+    be disjoint: without them, passing the discovery sample as the held-out
+    sample is indistinguishable from a genuine replication and returns a large
+    positive ``delta_elpd``. ``n_boot``, ``seed`` and ``alpha`` are carried on
+    the result, because a replication verdict that can be flipped by lowering a
+    bootstrap count has to say which count produced it.
+    """
     disc = _finite_1d(discovery_residuals, "discovery_residuals", 4)
     held = _finite_1d(heldout_residuals, "heldout_residuals", 2)
-    if len(heldout_golfer_ids) != held.size or n_boot < 2:
-        raise ValueError("Mismatched heldout_golfer_ids or n_boot < 2.")
+    if len(discovery_golfer_ids) != disc.size or len(heldout_golfer_ids) != held.size:
+        raise ValueError("golfer id sequences must match their residual lengths.")
+    if n_boot < 2:
+        raise ValueError("n_boot must be >= 2.")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be in (0, 1).")
+    leaked = {str(gid) for gid in discovery_golfer_ids} & {
+        str(gid) for gid in heldout_golfer_ids
+    }
+    if leaked:
+        shown = ", ".join(sorted(leaked)[:5])
+        raise ValueError(
+            f"discovery and held-out cohorts must be disjoint; {len(leaked)} "
+            f"golfer id(s) shared: {shown}"
+        )
     fit = screen_h0_vs_h1_gmm_bic(disc, seed=seed)
     mu0, sd0, _ = _h0_params(disc)
     lpd0 = _gauss_lpdf(held, mu0, sd0)
@@ -301,8 +353,10 @@ def evaluate_heldout_elpd(
     e0, e1 = float(np.sum(lpd0)), float(np.sum(lpd1))
     de = e1 - e0
     z = de / se if se > 0.0 else 0.0
-    rep = ng >= 2 and de > 0.0 and de > 1.96 * se
-    return HeldOutElpdResult(e0, e1, de, se, z, int(held.size), ng, rep)
+    rep = ng >= 2 and de > 0.0 and de > float(norm.ppf(1.0 - alpha / 2.0)) * se
+    return HeldOutElpdResult(
+        e0, e1, de, se, z, int(held.size), ng, rep, n_boot, seed, alpha
+    )
 
 
 def compute_post_lock_concordance(
@@ -311,7 +365,15 @@ def compute_post_lock_concordance(
     *,
     analysis_locked: bool,
 ) -> CoachConcordanceResult:
-    """Compute agreement rate, Cohen's kappa, and contingency counts after lock."""
+    """Compute agreement rate, Cohen's kappa, and contingency counts after lock.
+
+    ``cohens_kappa`` is ``None`` when the expected agreement is degenerate
+    (``1 - pe == 0``), which happens whenever the predictor carries no
+    information -- a constant prediction over a constant label set. Kappa is
+    undefined there, and reporting it as ``1.00`` scored a zero-information
+    predictor as perfect concordance. The agreement rate and the contingency
+    counts are still returned, so the vacuity is visible rather than rewarded.
+    """
     if not analysis_locked:
         raise ValueError("Analysis must be locked before concordance check.")
     probs = _finite_1d(posterior_p_h1, "posterior_p_h1", 1)
@@ -329,9 +391,5 @@ def compute_post_lock_concordance(
     n = int(probs.size)
     po = float((tp + tn) / n)
     pe = float(((tp + fp) * (tp + fn) + (tn + fn) * (tn + fp)) / (n * n))
-    kappa = (
-        (1.0 if po >= 1.0 - 1e-15 else 0.0)
-        if 1.0 - pe <= 1e-15
-        else (po - pe) / (1.0 - pe)
-    )
-    return CoachConcordanceResult(n, po, float(kappa), tp, fp, fn, tn)
+    kappa = None if 1.0 - pe <= 1e-15 else float((po - pe) / (1.0 - pe))
+    return CoachConcordanceResult(n, po, kappa, tp, fp, fn, tn)
