@@ -15,13 +15,10 @@ declaration fails closed before a preview is published.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
-
-import mujoco
-import numpy as np
 
 from src.shared.python.workspace.necromatcher_native import NativeFitBinding
 from src.shared.python.workspace.necromatcher_vfs_binding import (
@@ -37,6 +34,8 @@ PHYSICAL_AUTHORITY = "native_fit_plant"
 
 def _geom_names(model: Any) -> dict[str, int]:
     """Map every named geom of ``model`` to its MuJoCo index."""
+    import mujoco
+
     return {
         name: index
         for index in range(model.ngeom)
@@ -45,11 +44,13 @@ def _geom_names(model: Any) -> dict[str, int]:
 
 
 def _body_of(model: Any, index: int) -> str:
+    import mujoco
+
     body_id = int(model.geom_bodyid[index])
     return mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
 
 
-def _bgr(rgba: np.ndarray) -> tuple[int, int, int]:
+def _bgr(rgba: Sequence[float]) -> tuple[int, int, int]:
     """Convert an MuJoCo ``rgba`` triple to the BGR order the preview draws in."""
     red, green, blue = (int(round(float(value) * 255.0)) for value in rgba[:3])
     return blue, green, red

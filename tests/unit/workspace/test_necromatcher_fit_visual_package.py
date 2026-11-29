@@ -198,8 +198,10 @@ def test_without_a_package_the_legacy_preview_is_unchanged(styled_case, tmp_path
     assert overlay["geometry_basis"] == "model_conditioned_visual_proxy"
 
 
-def test_selected_package_is_recorded_in_preview_provenance(visual_case, tmp_path):
-    """The manifest names the exact package the preview drew."""
+def test_selected_package_is_recorded_without_upgrading_the_claim(
+    visual_case, tmp_path
+):
+    """The manifest names the drawn package and keeps the preview unqualified."""
     library, binding, package, _body, package_id = visual_case
     visual = bind_fit_visual_package(binding, package)
     manifest = _export(library, tmp_path / "vfs", visual_package=visual)
@@ -216,23 +218,13 @@ def test_selected_package_is_recorded_in_preview_provenance(visual_case, tmp_pat
     assert record["visual_geoms"] == sorted(record["visual_geoms"])
     assert record["textures"] == {"hand.png": hashlib.sha256(_png()).hexdigest()}
     assert record["coordinate_order"] == list(binding.plant.coordinate_order)
-    assert manifest["shape_overlay"]["appearance_source"] == (
-        "verified_vfs_visual_package"
-    )
-
-
-def test_selection_never_upgrades_the_preview_claim(visual_case, tmp_path):
-    """A package is presentation only: the preview stays an unqualified render."""
-    library, binding, package, _body, _pid = visual_case
-    visual = bind_fit_visual_package(binding, package)
-    manifest = _export(library, tmp_path / "vfs", visual_package=visual)
+    overlay = manifest["shape_overlay"]
+    assert overlay["appearance_source"] == "verified_vfs_visual_package"
+    # Presentation only: geometry stays proxy-derived and the claim stays research.
+    assert overlay["geometry_basis"] == "model_conditioned_visual_proxy"
+    assert overlay["physical_geometry_qualified"] is False
+    assert overlay["uncertainty_calibrated"] is False
     assert manifest["qualification"] == "monocular_research_hypothesis"
-    assert manifest["shape_overlay"]["physical_geometry_qualified"] is False
-    assert manifest["shape_overlay"]["uncertainty_calibrated"] is False
-    # Geometry still comes from the model-conditioned proxy, not from the package.
-    assert manifest["shape_overlay"]["geometry_basis"] == (
-        "model_conditioned_visual_proxy"
-    )
 
 
 def test_package_appearance_reaches_the_preview_draw_call(visual_case, monkeypatch):

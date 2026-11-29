@@ -7,6 +7,13 @@ attachment offsets and observations are omitted rather than reconstructed here.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - import stays light for the facade
+    from src.shared.python.workspace.necromatcher_fit_visual import (
+        FitVisualPackage,
+    )
+
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 import hashlib
@@ -46,10 +53,6 @@ from src.shared.python.workspace.necromatcher_review import CaptureReview
 from src.shared.python.workspace.necromatcher_shaft_evidence import (
     BoundShaftEvidence,
     bind_fit_shaft_evidence,
-)
-from src.shared.python.workspace.necromatcher_fit_visual import (
-    FitVisualPackage,
-    resolve_fit_visual_package,
 )
 from src.shared.python.workspace.necromatcher_shape_overlay import NativeShapeOverlay
 from src.shared.python.workspace.necromatcher_video_forces import (
@@ -980,6 +983,11 @@ def _prepare_export_layers(
     caption_overlay: CaptionOverlayOptions | None,
     visual_package: FitVisualPackage | None = None,
 ) -> tuple[dict[str, Any], list[str], VideoOverlayLayers]:
+    # Imported lazily: the stills/video facade must load without MuJoCo.
+    from src.shared.python.workspace.necromatcher_fit_visual import (
+        resolve_fit_visual_package,
+    )
+
     # Resolve before staging so a rejected package publishes no partial export.
     visual = resolve_fit_visual_package(binding, visual_package)
     anatomy, missing = _anatomical_attachments(binding)
