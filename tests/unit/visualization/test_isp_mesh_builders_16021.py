@@ -13,6 +13,8 @@ from src.shared.python.dashboard.advanced_analysis import SwingPlaneTab
 from src.shared.python.visualization import isp_mesh_builders as imb
 from src.shared.python.visualization.fsp_renderer import FspRenderConfig
 
+pytestmark = pytest.mark.unit
+
 
 class _MockViewport:
     """Minimal viewport double for FspRenderer delegation checks."""
