@@ -85,6 +85,7 @@ def test_opt_out_preserves_legacy_capsule_spec() -> None:
     assert preserved == raw_bytes
 
 
+@pytest.mark.timeout(120)
 def test_mujoco_worker_build_scene_xml_defaults_to_modern_grip() -> None:
     """mujoco_worker.build_scene_xml with modern_grip=True upgrades unrevised specs."""
     from src.tools.native_viewer_export.backends.mujoco_worker import build_scene_xml
@@ -105,6 +106,7 @@ def test_include_skinned_body_false_keeps_skinned_human_hands() -> None:
     assert upgraded["spec_revision"]["configuration"] == "skinned_hand_wrists"
 
 
+@pytest.mark.timeout(120)
 def test_mujoco_worker_build_scene_xml_falls_back_on_legacy_body_frames() -> None:
     """Legacy-body driver_v2_bundle.npz falls back to skinned_human hands cleanly."""
     from src.tools.native_viewer_export.backends.mujoco_worker import build_scene_xml

@@ -87,11 +87,7 @@ def build_scene_xml(
             show_contact_spheres=show_contact_spheres,
         )
     except ValueError as exc:
-        if (
-            modern_grip
-            and not allow_legacy_grip
-            and "missing body frame" in str(exc)
-        ):
+        if modern_grip and not allow_legacy_grip and "missing body frame" in str(exc):
             logging.getLogger(__name__).warning(
                 "Falling back to skinned_human hands without skinned_cc0 body: %s",
                 exc,
@@ -189,6 +185,10 @@ def main(job_path: str) -> None:
     renderer = mujoco.Renderer(model, job.height, job.width)
     try:
         for pos, k in enumerate(job.indices):
+            # Pre-fitted InputBundle trajectories (including legacy bundles such
+            # as driver_v2_bundle.npz when falling back to include_skinned_body=False)
+            # are replayed directly without per-frame skinned_arm_refit.refit_arms_to_club
+            # so rendering stays deterministic and avoids per-frame IK overhead.
             data.qpos[adr] = q[k]
             mujoco.mj_forward(model, data)
             if axial_frames is not None and shading is not None:
