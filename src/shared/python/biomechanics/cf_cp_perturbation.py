@@ -12,7 +12,32 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Final, Literal
 
+from src.config.parity_tolerances_loader import (
+    ParityToleranceError,
+    registered_maximum,
+)
+
 MODEL_SCENARIO_PROVENANCE: Final[Literal["model_scenario"]] = "model_scenario"
+#: The recorded budget the qualification bounds are read from (#16049). Kept as
+#: a constant so an exported verdict can name the contract that judged it.
+CF_CP_BUDGET: Final[str] = "cf_cp_qualification"
+#: Name of the versioned file the bounds were read from, carried on every
+#: verdict so an exported qualification states its own contract.
+_BOUNDS_RECORD: Final[str] = "parity_tolerances.yaml"
+#: The recorded numbers, read once at import. A budget a gate copies by hand is
+#: a budget the drift check can never see being widened, which is why #16049
+#: made the record importable; the review bought ``QB(1e18, 1.0, 1e18, 1e-9)``
+#: and got a qualification, so these four thresholds no longer live here.
+_REGISTERED_POWER_RESIDUAL_J: Final[float] = registered_maximum(
+    CF_CP_BUDGET, "power_residual_j"
+)
+_REGISTERED_ATTRITION_RATE: Final[float] = registered_maximum(
+    CF_CP_BUDGET, "attrition_rate"
+)
+_REGISTERED_KAPPA_CV: Final[float] = registered_maximum(CF_CP_BUDGET, "kappa_cv")
+_REGISTERED_WORK_DENOMINATOR_J: Final[float] = registered_maximum(
+    CF_CP_BUDGET, "work_denominator_floor_j"
+)
 VALID_SWEEP_PHASES: Final[tuple[str, ...]] = (
     "early_downswing",
     "mid_downswing",
@@ -36,6 +61,7 @@ WP2_WORK_FLOOR_J: Final[float] = 1.0
 
 __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
+    "CF_CP_BUDGET",
     "VALID_SWEEP_PHASES",
     "WP2_CLOSURE_RELATIVE_RESIDUAL",
     "WP2_WORK_FLOOR_J",
@@ -58,6 +84,21 @@ def _require_finite(value: float, label: str) -> float:
     if not math.isfinite(numeric):
         raise ValueError(f"{label} must be finite, got {value!r}")
     return numeric
+
+
+def _not_looser_than_record(bound: str, value: float, recorded: float) -> None:
+    """Refuse a ceiling raised past what ``parity_tolerances.yaml`` records.
+
+    Tighter and equal are legal; this only stops the permissive direction, so
+    an exported qualification cannot be one the caller negotiated.
+    """
+    if value > recorded:
+        raise ParityToleranceError(
+            f"{bound} {value!r} is looser than the recorded "
+            f"{CF_CP_BUDGET}.{bound} maximum {recorded!r}; change it in "
+            "parity_tolerances.yaml with an approved "
+            "parity_capability_changelog.yaml entry instead"
+        )
 
 
 def _json_safe(value: float) -> float | str:
@@ -83,12 +124,20 @@ def _validate_phase_and_lock(phase_name: str, lock_strength: float) -> float:
 
 @dataclass(frozen=True)
 class QualificationBounds:
-    """Thresholds governing WP-2 qualification before H2 scenario sweeps."""
+    """Thresholds governing WP-2 qualification before H2 scenario sweeps.
 
-    max_power_residual_j: float = 15.0
-    max_attrition_rate: float = 0.15
-    max_kappa_cv: float = 0.25
-    min_work_denominator_j: float = 10.0
+    Every default is the number recorded in ``parity_tolerances.yaml`` under
+    ``cf_cp_qualification`` (read through #16049's loader), and a caller may
+    only tighten it. The #16031 review bought a qualification with
+    ``QB(1e18, 1.0, 1e18, 1e-9)``, which returned ``passed=True`` over 999 J of
+    residual work; against a registered ceiling and a registered floor that
+    object can no longer be constructed.
+    """
+
+    max_power_residual_j: float = _REGISTERED_POWER_RESIDUAL_J
+    max_attrition_rate: float = _REGISTERED_ATTRITION_RATE
+    max_kappa_cv: float = _REGISTERED_KAPPA_CV
+    min_work_denominator_j: float = _REGISTERED_WORK_DENOMINATOR_J
 
     def __post_init__(self) -> None:
         """Validate that qualification bounds are finite and physically valid."""
@@ -98,6 +147,20 @@ class QualificationBounds:
         denom = _require_finite(self.min_work_denominator_j, "min_work_denominator_j")
         if res < 0.0 or cv < 0.0 or not 0.0 <= attr <= 1.0 or denom <= 0.0:
             raise ValueError("Invalid qualification bounds")
+        _not_looser_than_record("power_residual_j", res, _REGISTERED_POWER_RESIDUAL_J)
+        _not_looser_than_record("attrition_rate", attr, _REGISTERED_ATTRITION_RATE)
+        _not_looser_than_record("kappa_cv", cv, _REGISTERED_KAPPA_CV)
+        # Opposite direction: this criterion is a floor, so dropping it is the
+        # permissive move. require_within_registered_budget only models
+        # ceilings, hence the explicit comparison against the recorded value.
+        if denom < _REGISTERED_WORK_DENOMINATOR_J:
+            raise ParityToleranceError(
+                f"min_work_denominator_j {denom!r} is below the recorded "
+                f"{CF_CP_BUDGET}.work_denominator_floor_j "
+                f"{_REGISTERED_WORK_DENOMINATOR_J!r}; change it in "
+                "parity_tolerances.yaml with an approved "
+                "parity_capability_changelog.yaml entry instead"
+            )
 
 
 @dataclass(frozen=True)
@@ -149,6 +212,7 @@ class QualificationGateResult:
     violations: tuple[str, ...] = ()
     applied_bounds: dict[str, float] = field(default_factory=dict)
     evaluated_inputs: dict[str, object] = field(default_factory=dict)
+    bounds_source: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Enforce consistency between passed flag, gate_status, and violations."""
@@ -159,6 +223,10 @@ class QualificationGateResult:
             raise ValueError("qualified gate cannot carry violations")
         if not self.passed and not self.violations:
             raise ValueError("blocked_unqualified gate must record violations")
+        if self.applied_bounds and self.bounds_source.get("record") != (_BOUNDS_RECORD):
+            raise ValueError(
+                "a gate that published bounds must name the record they came from"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the outcome together with the bounds that decided it.
@@ -174,6 +242,7 @@ class QualificationGateResult:
             "violations": list(self.violations),
             "applied_bounds": dict(self.applied_bounds),
             "evaluated_inputs": dict(self.evaluated_inputs),
+            "bounds_source": dict(self.bounds_source),
         }
 
 
@@ -336,6 +405,10 @@ def evaluate_wp2_qualification_gate(
             "kappa_cv": _json_safe(q_input.kappa_cv),
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,
+        },
+        bounds_source={
+            "record": _BOUNDS_RECORD,
+            "budget": CF_CP_BUDGET,
         },
     )
 

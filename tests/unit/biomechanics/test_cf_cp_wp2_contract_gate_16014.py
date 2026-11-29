@@ -63,9 +63,11 @@ def test_resolved_claim_contradicting_its_telemetry_is_blocked() -> None:
 
 def test_resolved_below_the_work_floor_is_contradictory() -> None:
     """WP-2 can only say 'resolved' at or above the registered floor."""
-    gate = evaluate_wp2_qualification_gate(
-        _consistent(0.0, 0.5), QualificationBounds(15.0, 0.15, 0.25, 0.1)
-    )
+    # Default bounds: the 0.1 J floor this test used to pass is now refused at
+    # construction, since a denominator floor a caller may drop to 0.1 J is
+    # precisely the loosening #16031 review named. The assertion below does not
+    # need that bypass — it only needs the closure contract to fire.
+    gate = evaluate_wp2_qualification_gate(_consistent(0.0, 0.5), QualificationBounds())
     assert gate.passed is False
     assert any("contradicts" in item for item in gate.violations)
 

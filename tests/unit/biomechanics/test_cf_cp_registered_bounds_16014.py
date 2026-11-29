@@ -1,0 +1,111 @@
+"""The WP-4 qualification bounds must come from the recorded budget, not literals.
+
+The #16031 review measured that telemetry failing under the defaults (999 J
+residual, 99 % attrition, kappa CV 5.0, 0.5 J work) still returned
+``passed=True`` under ``QB(1e18, 1.0, 1e18, 1e-9)``: the four thresholds in
+``QualificationBounds`` were inline literals, so a caller who wanted a
+qualification could buy one, and the exported payload could not say which
+contract judged it. #16049 put the recorded budgets behind
+``src/config/parity_tolerances_loader.py``; these tests pin that WP-4 now reads
+that record and refuses a loosened bound instead of accepting it.
+"""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from src.config.parity_tolerances_loader import (
+    ParityToleranceError,
+    TOLERANCES_PATH,
+    registered_maximum,
+)
+from src.shared.python.biomechanics.cf_cp_perturbation import (
+    CF_CP_BUDGET,
+    QualificationBounds,
+    QualificationInput,
+    evaluate_wp2_qualification_gate,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_registered_budget_records_the_cf_cp_qualification_bound() -> None:
+    """The thresholds live in parity_tolerances.yaml, not only in this module."""
+    document = yaml.safe_load(TOLERANCES_PATH.read_text(encoding="utf-8"))
+    assert CF_CP_BUDGET in document["regimes"], f"{CF_CP_BUDGET} regime missing"
+    bounds = document["regimes"][CF_CP_BUDGET]["bounds"]
+    for name in (
+        "power_residual_j",
+        "attrition_rate",
+        "kappa_cv",
+        "work_denominator_floor_j",
+    ):
+        assert name in bounds, f"{CF_CP_BUDGET}.{name} unrecorded"
+    assert document["regimes"][CF_CP_BUDGET]["issues"] == [16013, 16014]
+
+
+def test_defaults_are_the_recorded_maxima() -> None:
+    """Each default equals the registered number, so the two cannot drift."""
+    active = QualificationBounds()
+    assert active.max_power_residual_j == pytest.approx(
+        registered_maximum(CF_CP_BUDGET, "power_residual_j")
+    )
+    assert active.max_attrition_rate == pytest.approx(
+        registered_maximum(CF_CP_BUDGET, "attrition_rate")
+    )
+    assert active.max_kappa_cv == pytest.approx(
+        registered_maximum(CF_CP_BUDGET, "kappa_cv")
+    )
+    assert active.min_work_denominator_j == pytest.approx(
+        registered_maximum(CF_CP_BUDGET, "work_denominator_floor_j")
+    )
+
+
+def test_the_review_bought_bounds_are_now_refused() -> None:
+    """QB(1e18, 1.0, 1e18, 1e-9) from the review must not construct."""
+    with pytest.raises(ParityToleranceError, match=CF_CP_BUDGET):
+        QualificationBounds(1e18, 1.0, 1e18, 1e-9)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "bound"),
+    [
+        ({"max_power_residual_j": 15.1}, "power_residual_j"),
+        ({"max_attrition_rate": 0.16}, "attrition_rate"),
+        ({"max_kappa_cv": 0.26}, "kappa_cv"),
+        ({"min_work_denominator_j": 9.99}, "work_denominator_floor_j"),
+    ],
+)
+def test_a_bound_looser_than_the_record_is_refused(
+    kwargs: dict[str, float], bound: str
+) -> None:
+    """Loosening in the permissive direction of each criterion is refused."""
+    with pytest.raises(ParityToleranceError, match=bound):
+        QualificationBounds(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "key"),
+    [
+        ({"max_power_residual_j": 5.0}, "max_power_residual_j"),
+        ({"max_attrition_rate": 0.05}, "max_attrition_rate"),
+        ({"max_kappa_cv": 0.10}, "max_kappa_cv"),
+        ({"min_work_denominator_j": 50.0}, "min_work_denominator_j"),
+    ],
+)
+def test_a_tighter_bound_is_still_accepted(kwargs: dict[str, float], key: str) -> None:
+    """The record is a ceiling on permissiveness, not a fixed value."""
+    active = QualificationBounds(**kwargs)  # type: ignore[arg-type]
+    assert getattr(active, key) == pytest.approx(next(iter(kwargs.values())))
+
+
+def test_exported_verdict_names_the_record_it_was_judged_against() -> None:
+    """A reader can see the bound came from the versioned record."""
+    gate = evaluate_wp2_qualification_gate(
+        QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved"),
+        QualificationBounds(),
+    )
+    provenance = gate.to_dict()["bounds_source"]
+    assert provenance["record"] == "parity_tolerances.yaml"
+    assert provenance["budget"] == CF_CP_BUDGET

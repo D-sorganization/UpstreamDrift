@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from src.config.parity_tolerances_loader import ParityToleranceError
 from src.shared.python.biomechanics.cf_cp_perturbation import (
     MODEL_SCENARIO_PROVENANCE,
     H2PerturbationSweepReport,
@@ -195,19 +196,29 @@ def test_below_resolution_floor_is_not_a_qualification() -> None:
 
 
 def test_gate_publishes_the_bounds_and_telemetry_it_applied() -> None:
-    """Threshold shopping is auditable: widened bounds travel with the verdict."""
-    loose = QualificationBounds(1e18, 1.0, 1e18, 1e-9)
-    bought = evaluate_wp2_qualification_gate(_qualified_input(), loose)
+    """Threshold shopping is closed: the record is published, not the bypass.
+
+    This test used to build ``QualificationBounds(1e18, 1.0, 1e18, 1e-9)`` to
+    show widened bounds travelled with the verdict. #16031 review found exactly
+    that pair bought a qualification, so those numbers are now read from
+    ``parity_tolerances.yaml`` and the object cannot be constructed; the audit
+    trail it proved is still pinned here on a legal tightening, plus the refusal.
+    """
+    tight = QualificationBounds(5.0, 0.05, 0.10, 50.0)
+    bought = evaluate_wp2_qualification_gate(_qualified_input(), tight)
     strict = evaluate_wp2_qualification_gate(_qualified_input(), QualificationBounds())
     assert bought.passed and strict.passed
-    assert bought.applied_bounds["max_power_residual_j"] == 1e18
+    assert bought.applied_bounds["max_power_residual_j"] == 5.0
     assert strict.applied_bounds["max_power_residual_j"] == 15.0
     exported = export_model_scenario_dict(
         H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, bought, ())
     )
-    assert exported["gate"]["applied_bounds"]["max_kappa_cv"] == 1e18
+    assert exported["gate"]["applied_bounds"]["max_kappa_cv"] == 0.10
     assert exported["gate"]["evaluated_inputs"]["work_ledger_status"] == "resolved"
     assert exported["gate"]["evaluated_inputs"]["kappa_cv"] == 0.10
+    assert exported["gate"]["bounds_source"]["record"] == "parity_tolerances.yaml"
+    with pytest.raises(ParityToleranceError):
+        QualificationBounds(1e18, 1.0, 1e18, 1e-9)
 
 
 def test_sample_payload_carries_the_provenance_the_docstring_promises() -> None:
