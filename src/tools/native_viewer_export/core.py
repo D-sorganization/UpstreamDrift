@@ -488,9 +488,11 @@ class SwingInput:
 
     @property
     def n_states(self) -> int:
+        """States in the displayed rollout (one per source step)."""
         return int(self.q.shape[0])
 
     def time_s(self, index: int) -> float:
+        """Swing time of displayed state ``index`` (clip clock or source clock)."""
         if self.sample_times_s is not None:
             return float(self.sample_times_s[index])
         return float(index * self.bundle.dt_s)
@@ -641,7 +643,6 @@ class NativeBackend(Protocol):
 
     def unavailable_reason(self) -> str | None:
         """``None`` when ready, else why this backend cannot run here."""
-        ...
 
     def render(
         self,
@@ -651,12 +652,16 @@ class NativeBackend(Protocol):
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
         """Yield ``{view name: RGB frame}`` for every state index in order."""
-        ...
 
 
 class ClipWriter(Protocol):
-    def append_data(self, frame: Image8) -> None: ...
-    def close(self) -> None: ...
+    """One mp4 sink: append rendered frames, then close (file stays open)."""
+
+    def append_data(self, frame: Image8) -> None:
+        """Queue one RGB frame for encoding."""
+
+    def close(self) -> None:
+        """Flush and close the file."""
 
 
 WriterFactory = Callable[[Path, int], ClipWriter]
@@ -707,10 +712,12 @@ class ExportResult:
 
     @property
     def skipped(self) -> bool:
+        """True when the backend could not run (nothing was written)."""
         return self.skipped_reason is not None
 
 
 def clip_name(swing: SwingInput, engine: str, view: str, suffix: str = "") -> str:
+    """mp4 file name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
     return f"{swing.swing}_{engine}_{view}{suffix}.mp4"
 
 

@@ -120,6 +120,7 @@ class BallPlacement:
         return self.hide_after_s is None or t_s <= self.hide_after_s
 
     def to_dict(self) -> dict[str, Any]:
+        """Manifest record of this placement (ground height only when set)."""
         doc: dict[str, Any] = {
             "position_m": list(self.position_m),
             "radius_m": self.radius_m,
@@ -132,6 +133,7 @@ class BallPlacement:
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> BallPlacement:
+        """Placement read back from :meth:`to_dict` (round-trip exact)."""
         return cls(
             tuple(doc["position_m"]),  # type: ignore[arg-type]
             doc["radius_m"],
