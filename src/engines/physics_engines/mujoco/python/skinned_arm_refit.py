@@ -332,6 +332,54 @@ def refit_arms_to_club(
     for name, angle in posture.items():
         at = arms.index(order.index(name))
         rest[at], stay[at] = angle, posture_weight
+    problem = _RefitProblem(
+        start=start,
+        arms=arms,
+        club_rotation=club_rotation,
+        club_origin=club_origin,
+        cuffs=cuffs,
+        low=low,
+        high=high,
+        rest=rest,
+        stay=stay,
+    )
+    return _solve_refit(
+        target,
+        problem,
+        alignment_weight=alignment_weight,
+        hold_club=hold_club,
+    )
+
+
+@dataclass(frozen=True)
+class _RefitProblem:
+    """Kinematics targets, bounds, and coordinate pulls for ``_solve_refit``."""
+
+    start: Array
+    arms: list[int]
+    club_rotation: Array
+    club_origin: Array
+    cuffs: Mapping[str, Array]
+    low: Array
+    high: Array
+    rest: Array
+    stay: Array
+
+
+def _solve_refit(
+    target: _Model,
+    problem: _RefitProblem,
+    *,
+    alignment_weight: float,
+    hold_club: bool,
+) -> ArmRefit:
+    """Solve the two-pass bounded least-squares arm refit and build the report."""
+    start = problem.start
+    arms = problem.arms
+    club_rotation = problem.club_rotation
+    club_origin = problem.club_origin
+    cuffs = problem.cuffs
+    low, high = problem.low, problem.high
 
     def errors(x: Array) -> tuple[Array, Array, Array, Array]:
         """Club offset, club turn, weld gap, and weld twist at ``x``."""
@@ -359,7 +407,7 @@ def refit_arms_to_club(
                 stiffness * gap / _POSITION_SCALE_M,
                 stiffness * twist / _TURN_SCALE_RAD,
                 np.concatenate(pull) * alignment_weight,
-                (x - rest) * stay,
+                (x - problem.rest) * problem.stay,
             ]
         )
 
