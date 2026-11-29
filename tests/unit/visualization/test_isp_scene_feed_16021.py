@@ -204,3 +204,5 @@ def test_tab_scene_reset_and_legacy_mapping(qtbot: Any) -> None:
     assert tab._isp_scene_data is legacy
     tab.set_isp_scene_data(None)
     assert tab._isp_scene_data is None
+    with pytest.raises(TypeError):
+        tab.set_isp_scene_data([1, 2, 3])  # type: ignore[arg-type]

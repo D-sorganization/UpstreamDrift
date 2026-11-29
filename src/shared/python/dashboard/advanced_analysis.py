@@ -343,13 +343,17 @@ class SwingPlaneTab(QtWidgets.QWidget):
         :func:`scene_from_isp_scene_v1` so the tab renders measured MacKenzie
         forces instead of invented ones; ``None`` clears the seam.
         """
-        record = isinstance(scene_data, IspSceneV1) or (
-            isinstance(scene_data, Mapping)
-            and scene_data.get("schema_version") == SCHEMA_VERSION
-        )
-        self._isp_scene_data = (
-            scene_from_isp_scene_v1(scene_data) if record else scene_data
-        )
+        if isinstance(scene_data, IspSceneV1):
+            self._isp_scene_data = scene_from_isp_scene_v1(scene_data)
+        elif isinstance(scene_data, Mapping):
+            record = scene_data.get("schema_version") == SCHEMA_VERSION
+            self._isp_scene_data = (
+                scene_from_isp_scene_v1(scene_data) if record else scene_data
+            )
+        elif scene_data is not None:
+            raise TypeError("scene_data must be an IspSceneV1, a mapping, or None")
+        else:
+            self._isp_scene_data = None
         self.update_plot()
 
     def _on_visual_mode_changed(self, index: int) -> None:
