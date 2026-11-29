@@ -239,6 +239,21 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         "contact patch (an equivalent of the grip closure force, not a "
         "measured contact; unloaded frames draw nothing; default: off)",
     )
+    p.add_argument(
+        "--swing-planes",
+        action="store_true",
+        help="overlay Kwon's FSP quad, the instantaneous swing-plane discs "
+        "with a fading history and the MacKenzie net-force arrows directly "
+        "on the 3D MuJoCo golfer (MuJoCo forward kinematics, no fitted "
+        "window, no estimated planes) (#16057)",
+    )
+    p.add_argument(
+        "--hand-min-cancellation",
+        action="store_true",
+        help="allocate --ztcf-zvcf-hand-force between the hands by the "
+        "least-cancellation member of the two-hand null space on the strict "
+        "Pinocchio split; fails closed without Pinocchio (#16057)",
+    )
 
 
 def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
@@ -977,6 +992,8 @@ def main(
                     arrow_style=args.arrow_style,
                     shaft_loads=settings.shaft_loads,
                     shaft_loads_part=settings.shaft_loads_part,
+                    swing_planes=args.swing_planes,
+                    hand_min_cancellation=args.hand_min_cancellation,
                 ),
             ),
         )

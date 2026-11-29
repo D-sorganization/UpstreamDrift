@@ -102,7 +102,7 @@ python3 -m src.tools.native_viewer_export \
   clip of that many swing seconds centred on impact.
 - `--stride` is deprecated (alias for one fixed index step; warns).
 - The HUD shows playback speed and milliseconds from impact.
-- A HUD line wider than the frame wraps onto further rows at its ` | `
+- A HUD line wider than the frame wraps onto further rows at its `|`
   separators (`compositor.wrap_hud_line`), so the per-point ellipsoid lines are
   never cut at the frame edge.
 - Mobility and capability ellipsoids are evaluated at the pose of the frame they
@@ -250,6 +250,27 @@ normal force at the contact patch as a sky-blue arrow, independent of
 force (`method="allocation"`), not a measured contact; unloaded frames draw
 nothing and the legend says "allocated (not measured)". MuJoCo overlay source only;
 the compiled model is unchanged (HRG-H1, #13189).
+
+## Swing Planes and Least-Cancellation Hand Loads
+
+`--swing-planes` (off by default, #16057) draws the reference planes directly
+into the 3D MuJoCo scene: Kwon's FSP as a translucent quad fitted to the
+face-centre path (`swing_plane_feed.py`, green/orange/blue by the late-arc
+mean deviation), the instantaneous swing plane as a flat disc with a fading
+history of the last states, and the MacKenzie net-force vector at the clubhead
+with its (shaft, tangent, normal) components. Every geometry comes from MuJoCo
+forward kinematics at `(q, v)` (exact body spatial velocities, no finite
+differences); a degenerate frame draws nothing. It implies the grip overlay for
+the MacKenzie force. Standalone matplotlib plane plots are rejected — these
+are scene overlays (owner review, 2026-11-29).
+
+`--hand-min-cancellation` (off by default, #16057) requires
+`--ztcf-zvcf-hand-force`: it keeps the strict Pinocchio ZTCF/ZVCF net wrenches
+from `ztcf_feed.split_provider` (`PinocchioForceAdapter`) but reallocates each
+part between the hands by the least-opposing-force member of the two-hand null
+space (`hand_load_nullspace.solver`, `objective="min_cancellation"`). It fails
+closed (`BackendUnavailable`) without Pinocchio — no wrist-share approximation
+is ever substituted (`hand_min_cancellation.py`).
 
 ## Appearance Flags
 
