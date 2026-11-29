@@ -1,15 +1,85 @@
-"""Preregistered H0 vs. H1 inference and held-out ELPD replication (#16013)."""
+"""Preregistered H0 vs. H1 inference and held-out ELPD replication (#16013).
+
+The decision budgets live in one frozen record (``PREREGISTERED_WP3_DECISIONS``)
+that is published as a sha256 digest (``WP3_PLAN_DIGEST``); the screens refuse a
+caller override that deviates from it, following
+``optimization/admission.py::PREREGISTERED_TOLERANCES`` and the WP-2 ledger's
+``PREREGISTERED_CF_CP_TOLERANCES``. The four ~5 %-level screens run on the same
+residuals are registered in ``WP3_SCREEN_FAMILY``, and a combined verdict over
+them goes through ``holm_reject_family`` so multiplicity is controlled rather
+than bought screen-by-screen.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logsumexp
 from scipy.stats import chi2, ncx2, norm
+
+#: The single recorded home of the WP-3 decision budgets (#16013 review:
+#: "nothing here is preregistered"). A level a caller can shop after seeing
+#: its own p-value is not a preregistration, so screens refuse deviation.
+PREREGISTERED_WP3_DECISIONS: Final[Mapping[str, float]] = MappingProxyType(
+    {
+        # Nominal rejection level for every screen in the registered family.
+        "alpha": 0.05,
+        # Cluster-bootstrap resamples behind the held-out ELPD z-score; the
+        # review measured the replication verdict flipping on this knob alone.
+        "n_boot": 200.0,
+        # Power the delta_min design calculation is solved against.
+        "power_target": 0.80,
+    }
+)
+#: The registered family of ~5 %-level screens run on the same residuals.
+#: Combining their verdicts requires ``holm_reject_family`` (#16013 review:
+#: "no multiplicity control across four ~5 %-level screens").
+WP3_SCREEN_FAMILY: Final[tuple[str, ...]] = (
+    "gmm_bic",
+    "dip",
+    "heldout_elpd",
+    "concordance",
+)
+#: sha256 over the canonical JSON of the registry; carried on every result so
+#: a verdict provably came from this record and not an edited copy.
+WP3_PLAN_DIGEST: Final[str] = hashlib.sha256(
+    json.dumps(
+        {
+            "decisions": {
+                name: float(value)
+                for name, value in PREREGISTERED_WP3_DECISIONS.items()
+            },
+            "family": list(WP3_SCREEN_FAMILY),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+).hexdigest()
+
+
+def _registered(name: str, value: float | None) -> float:
+    """Return the preregistered decision value, refusing a deviating override."""
+    expected = float(PREREGISTERED_WP3_DECISIONS[name])
+    if value is None:
+        return expected
+    shoppable = (
+        isinstance(value, bool)
+        or not math.isfinite(float(value))
+        or not math.isclose(float(value), expected, rel_tol=0.0, abs_tol=1e-12)
+    )
+    if shoppable:
+        raise ValueError(
+            f"{name} must stay at the preregistered value {expected:g}, got {value}"
+        )
+    return expected
 
 
 @dataclass(frozen=True)
@@ -25,6 +95,7 @@ class GmmBicScreenResult:
     component_means: tuple[float, float]
     component_stds: tuple[float, float]
     effect_size_d: float = 0.0
+    plan_digest: str = WP3_PLAN_DIGEST
 
 
 @dataclass(frozen=True)
@@ -37,6 +108,7 @@ class HartiganDipResult:
     n_permutations: int
     rejects_unimodal: bool
     alpha: float = 0.05
+    plan_digest: str = WP3_PLAN_DIGEST
 
 
 @dataclass(frozen=True)
@@ -53,6 +125,8 @@ class ClusterPowerEstimate:
     power: float
     delta_min: float
     alpha: float
+    power_target: float = 0.80
+    plan_digest: str = WP3_PLAN_DIGEST
 
 
 @dataclass(frozen=True)
@@ -70,6 +144,7 @@ class HeldOutElpdResult:
     n_boot: int = 200
     seed: int = 42
     alpha: float = 0.05
+    plan_digest: str = WP3_PLAN_DIGEST
 
 
 @dataclass(frozen=True)
@@ -83,6 +158,37 @@ class CoachConcordanceResult:
     fp: int
     fn: int
     tn: int
+    plan_digest: str = WP3_PLAN_DIGEST
+
+
+@dataclass(frozen=True)
+class HolmFamilyVerdict:
+    """Holm step-down verdict over registered WP-3 screens (#16013 multiplicity).
+
+    ``rejected`` is recomputed from ``adjusted_p`` in ``__post_init__``, so a
+    hand-built verdict cannot claim a rejection its own adjusted p-values do
+    not support.
+    """
+
+    rejected: tuple[str, ...]
+    adjusted_p: Mapping[str, float] = field(default_factory=dict)
+    alpha: float = 0.05
+    family_size: int = 0
+    plan_digest: str = WP3_PLAN_DIGEST
+
+    def __post_init__(self) -> None:
+        """Freeze the mapping and refuse a verdict that does not recompute."""
+        object.__setattr__(self, "adjusted_p", MappingProxyType(dict(self.adjusted_p)))
+        object.__setattr__(self, "rejected", tuple(self.rejected))
+        if self.family_size != len(self.adjusted_p):
+            raise ValueError("family_size must equal the number of adjusted p-values")
+        ordered = sorted(self.adjusted_p.items(), key=lambda kv: (kv[1], kv[0]))
+        expected = tuple(name for name, p in ordered if p <= self.alpha)
+        if self.rejected != expected:
+            raise ValueError(
+                f"rejected set must recompute from adjusted_p at alpha "
+                f"{self.alpha:g}: expected {expected}, got {self.rejected}"
+            )
 
 
 def _finite_1d(values: ArrayLike, name: str, min_len: int) -> NDArray[np.float64]:
@@ -237,20 +343,19 @@ def hartigan_dip_screen(
     *,
     n_permutations: int = 200,
     seed: int = 42,
-    alpha: float = 0.05,
+    alpha: float | None = None,
 ) -> HartiganDipResult:
     """Compute Hartigan's Dip statistic and Monte Carlo unimodal normal p-value.
 
-    ``alpha`` is the rejection level for the unimodality null, validated the
-    same way :func:`estimate_golfer_cluster_power` validates its own and
-    carried out on the result. A threshold that is not a parameter cannot be
-    recorded or reported, which is what makes a screen's verdict unauditable.
+    ``alpha`` defaults to the preregistered level and a deviating override is
+    refused, the way :func:`evaluate_heldout_elpd` pins its bootstrap count;
+    recording a threshold that any caller may still rewrite leaves the verdict
+    as shoppable as the inline literal it replaced (#16030 review).
     """
     x = _finite_1d(residuals, "residuals", 4)
     if n_permutations < 1:
         raise ValueError("n_permutations must be >= 1.")
-    if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha must be in (0, 1).")
+    lvl = _registered("alpha", alpha)
     xs = np.sort(x)
     dip, rng, n = _dip_stat(xs), np.random.default_rng(seed), int(xs.size)
     ge = sum(
@@ -259,7 +364,9 @@ def hartigan_dip_screen(
         if _dip_stat(np.sort(rng.normal(0.0, 1.0, size=n))) >= dip
     )
     pval = float((1 + ge) / (n_permutations + 1))
-    return HartiganDipResult(dip, pval, n, n_permutations, pval < alpha, alpha)
+    return HartiganDipResult(
+        dip, pval, n, n_permutations, pval < lvl, lvl, WP3_PLAN_DIGEST
+    )
 
 
 def estimate_golfer_cluster_power(
@@ -268,7 +375,7 @@ def estimate_golfer_cluster_power(
     icc: float,
     effect_size: float,
     *,
-    alpha: float = 0.05,
+    alpha: float | None = None,
 ) -> ClusterPowerEstimate:
     """Estimate golfer-clustered effective N, non-centrality power, and delta_min.
 
@@ -277,21 +384,36 @@ def estimate_golfer_cluster_power(
     screen's ``delta_bic`` in nats. The two were previously conflated under the
     name ``delta_bic_effect``, which made ``ncp = n_eff * delta ** 2``
     dimensionally wrong and let a caller raise a BIC difference straight into
-    a saturated power of 1.00000000.
+    a saturated power of 1.00000000. ``alpha`` is pinned to the preregistered
+    level and the 0.80 that was an inline literal inside ``delta_min`` is now
+    the recorded ``power_target`` carried out on the result.
     """
+    lvl = _registered("alpha", alpha)
     bad_n = n_golfers < 2 or trials_per_golfer < 1.0 or not (0.0 <= icc <= 1.0)
     bad_eff = not math.isfinite(effect_size) or effect_size < 0.0
-    if bad_n or bad_eff or not (0.0 < alpha < 1.0):
-        raise ValueError("Invalid cluster design, effect size, or alpha.")
+    if bad_n or bad_eff:
+        raise ValueError("Invalid cluster design or effect size.")
+    target = float(PREREGISTERED_WP3_DECISIONS["power_target"])
     m = float(trials_per_golfer)
     deff = 1.0 + (m - 1.0) * float(icc)
     n_eff = (float(n_golfers) * m) / deff
     ncp = n_eff * (float(effect_size) ** 2)
-    pwr = float(1.0 - ncx2.cdf(float(chi2.ppf(1.0 - alpha, df=1)), df=1, nc=ncp))
-    d_min = float((norm.ppf(1.0 - alpha / 2.0) + norm.ppf(0.80)) / math.sqrt(n_eff))
+    pwr = float(1.0 - ncx2.cdf(float(chi2.ppf(1.0 - lvl, df=1)), df=1, nc=ncp))
+    d_min = float((norm.ppf(1.0 - lvl / 2.0) + norm.ppf(target)) / math.sqrt(n_eff))
     n_tot = round(n_golfers * m)
     return ClusterPowerEstimate(
-        n_golfers, m, float(icc), deff, n_tot, n_eff, ncp, pwr, d_min, float(alpha)
+        n_golfers,
+        m,
+        float(icc),
+        deff,
+        n_tot,
+        n_eff,
+        ncp,
+        pwr,
+        d_min,
+        lvl,
+        target,
+        WP3_PLAN_DIGEST,
     )
 
 
@@ -302,26 +424,26 @@ def evaluate_heldout_elpd(
     heldout_golfer_ids: Sequence[object],
     *,
     seed: int = 42,
-    n_boot: int = 200,
-    alpha: float = 0.05,
+    n_boot: int | None = None,
+    alpha: float | None = None,
 ) -> HeldOutElpdResult:
     """Evaluate out-of-sample ELPD of H1 vs. H0 with golfer-cluster bootstrap SE.
 
     Both cohorts must name the golfers they came from, and the two id sets must
     be disjoint: without them, passing the discovery sample as the held-out
     sample is indistinguishable from a genuine replication and returns a large
-    positive ``delta_elpd``. ``n_boot``, ``seed`` and ``alpha`` are carried on
-    the result, because a replication verdict that can be flipped by lowering a
-    bootstrap count has to say which count produced it.
+    positive ``delta_elpd``. ``n_boot`` and ``alpha`` are pinned to the
+    preregistered record — the review measured the verdict flipping on
+    ``n_boot`` alone (2/3/5 → True, 10/200/2000 → False), which is exactly a
+    threshold a caller shops — and both travel on the result with the plan
+    digest that fixed them.
     """
     disc = _finite_1d(discovery_residuals, "discovery_residuals", 4)
     held = _finite_1d(heldout_residuals, "heldout_residuals", 2)
     if len(discovery_golfer_ids) != disc.size or len(heldout_golfer_ids) != held.size:
         raise ValueError("golfer id sequences must match their residual lengths.")
-    if n_boot < 2:
-        raise ValueError("n_boot must be >= 2.")
-    if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha must be in (0, 1).")
+    nb = int(_registered("n_boot", None if n_boot is None else float(n_boot)))
+    lvl = _registered("alpha", alpha)
     leaked = {str(gid) for gid in discovery_golfer_ids} & {
         str(gid) for gid in heldout_golfer_ids
     }
@@ -348,14 +470,14 @@ def evaluate_heldout_elpd(
     ng = int(csums.size)
     se = 0.0
     if ng >= 2:
-        idx = np.random.default_rng(seed).integers(0, ng, size=(n_boot, ng))
+        idx = np.random.default_rng(seed).integers(0, ng, size=(nb, ng))
         se = float(np.std(np.sum(csums[idx], axis=1), ddof=1))
     e0, e1 = float(np.sum(lpd0)), float(np.sum(lpd1))
     de = e1 - e0
     z = de / se if se > 0.0 else 0.0
-    rep = ng >= 2 and de > 0.0 and de > float(norm.ppf(1.0 - alpha / 2.0)) * se
+    rep = ng >= 2 and de > 0.0 and de > float(norm.ppf(1.0 - lvl / 2.0)) * se
     return HeldOutElpdResult(
-        e0, e1, de, se, z, int(held.size), ng, rep, n_boot, seed, alpha
+        e0, e1, de, se, z, int(held.size), ng, rep, nb, seed, lvl, WP3_PLAN_DIGEST
     )
 
 
@@ -393,3 +515,45 @@ def compute_post_lock_concordance(
     pe = float(((tp + fp) * (tp + fn) + (tn + fn) * (tn + fp)) / (n * n))
     kappa = None if 1.0 - pe <= 1e-15 else float((po - pe) / (1.0 - pe))
     return CoachConcordanceResult(n, po, kappa, tp, fp, fn, tn)
+
+
+def holm_reject_family(
+    p_values: Mapping[str, float], *, alpha: float | None = None
+) -> HolmFamilyVerdict:
+    """Holm step-down rejection over registered WP-3 screens (#16013 multiplicity).
+
+    The wave runs four ~5 %-level screens on the same residuals, so five
+    percent per screen is not five percent for the family. ``rejected`` is the
+    prefix passing the monotone Holm-adjusted p-values at the preregistered
+    level; a per-screen boolean is nominal until this function has judged the
+    family it belongs to.
+    """
+    lvl = _registered("alpha", alpha)
+    if not p_values:
+        raise ValueError("p_values must not be empty.")
+    unknown = sorted(set(p_values) - set(WP3_SCREEN_FAMILY))
+    if unknown:
+        raise ValueError(f"screen(s) not in WP3_SCREEN_FAMILY: {', '.join(unknown)}")
+    pairs: list[tuple[float, str]] = []
+    for name, raw in p_values.items():
+        bad = (
+            isinstance(raw, bool)
+            or not math.isfinite(float(raw))
+            or not 0.0 <= float(raw) <= 1.0
+        )
+        if bad:
+            raise ValueError(f"{name} p-value must be in [0, 1], got {raw!r}")
+        pairs.append((float(raw), name))
+    pairs.sort()
+    m = len(pairs)
+    adjusted: dict[str, float] = {}
+    running = 0.0
+    for rank, (p, name) in enumerate(pairs):
+        running = max(running, (m - rank) * p)
+        adjusted[name] = min(1.0, running)
+    rejected = tuple(
+        name
+        for name, adj in sorted(adjusted.items(), key=lambda kv: (kv[1], kv[0]))
+        if adj <= lvl
+    )
+    return HolmFamilyVerdict(rejected, adjusted, lvl, m, WP3_PLAN_DIGEST)
