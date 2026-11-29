@@ -147,9 +147,15 @@ class Inventory:
 
     @property
     def counts(self) -> Counter[str]:
+        """Classification totals over every recorded shared path."""
         return Counter(record.classification for record in self.files)
 
     def by_package(self) -> dict[str, Counter[str]]:
+        """Return per-package classification counts, sorted by package name.
+
+        A spelling-only file counts under its own classification and again
+        under ``"spelling-only"``, so the values are not a partition.
+        """
         table: dict[str, Counter[str]] = defaultdict(Counter)
         for record in self.files:
             table[record.package][record.classification] += 1
@@ -668,6 +674,14 @@ def render_package_table(inventory: Inventory) -> str:
 
 
 def render_markdown(inventory: Inventory) -> str:
+    """Render the human-readable divergence report.
+
+    Pairs the package summary with one table per package of diverged paths,
+    sized by byte delta and dated by last touch. The two last-touch columns
+    render as ``?`` unless the inventory was built with ``with_authorship`` --
+    which is why this output is printed by ``--report`` and never committed
+    (UD #12833).
+    """
     authorship_by_path = {entry.path: entry for entry in inventory.authorship}
     parts = [
         "# Shared Tools Divergence Inventory",
@@ -796,6 +810,13 @@ def _prune_fragments(json_path: Path, fragments_dir: Path) -> list[Path]:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    """Return the CLI parser for this inventory tool.
+
+    ``--write``, ``--shard`` and ``--check`` are mutually exclusive modes: the
+    first owns the base JSONL, the second only the fragment directory, the
+    third compares the merged view without writing. Path options stay
+    repo-root-relative so the tool behaves identically from any cwd.
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo-root", type=Path, default=_REPO_ROOT)
     parser.add_argument("--json", type=Path, default=DEFAULT_JSON)
@@ -841,6 +862,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected mode and return its process exit status.
+
+    Postcondition: only a stale ``--check`` returns 1; every other mode returns
+    0, including a shard run that wrote nothing. The default mode (no flag) and
+    ``--write`` both end by printing the package table.
+    """
     args = build_arg_parser().parse_args(argv)
     repo_root = args.repo_root.resolve()
     if args.check:

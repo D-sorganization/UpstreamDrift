@@ -472,3 +472,17 @@ def test_sharded_branches_adding_adjacent_entries_merge_cleanly(
     _branch("feat-a", "pkg03/aaa.py", "--shard")
     _branch("feat-b", "pkg03/aab.py", "--shard")
     assert "CONFLICT" not in _merge("feat-a", "feat-b")
+
+
+def test_module_stays_clean_under_the_ci_code_quality_gate() -> None:
+    """The gate audits a changed file in full, so inherited gaps block this PR.
+
+    From the code-quality failure on #16072: five public functions that predate
+    the fragment layer had no docstring, and touching the file turned that
+    legacy debt into a required check. The gate's own checker is the oracle, so
+    this test cannot drift from the rule it guards.
+    """
+    from src.tools.code_quality_check import check_file
+
+    findings = check_file(Path(inv.__file__))
+    assert findings == [], f"code-quality findings: {findings}"
