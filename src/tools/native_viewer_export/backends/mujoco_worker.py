@@ -39,6 +39,7 @@ from src.tools.native_viewer_export.backends._skin_shading import (
 )
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
 from src.tools.native_viewer_export.backends.myosuite_worker import make_camera
+from src.tools.native_viewer_export.modern_grip import ensure_modern_grip_spec
 from src.tools.native_viewer_export.shading import (
     log_coverage,
     mujoco_scene_coverage,
@@ -55,20 +56,30 @@ def build_scene_xml(
     spec_bytes: bytes,
     appearance: Mapping[str, Any] | None = None,
     show_contact_spheres: bool = False,
+    *,
+    modern_grip: bool = False,
+    allow_legacy_grip: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Full-body MJCF with the appearance document (body, club, scene).
 
     ``appearance`` is the resolved document of the job (``None``: the contract
     default); the exporter's own ball stays off either way. Contact spheres
     stay out of the drawing unless ``show_contact_spheres`` is true.
+    When ``modern_grip`` is true, unrevised specs are upgraded to the modern
+    skinned grip unless ``allow_legacy_grip`` is true.
 
     Postcondition: the returned summary's ``visual_layer`` records the mesh
     count and whether the club assembly was attached.
     """
     document = {**(APPEARANCE if appearance is None else appearance)}
     document["ball"] = {"enabled": False}
+    resolved_spec_bytes = (
+        ensure_modern_grip_spec(spec_bytes, allow_legacy=allow_legacy_grip)
+        if modern_grip
+        else spec_bytes
+    )
     return export_full_body_mjcf(
-        spec_bytes,
+        resolved_spec_bytes,
         appearance=document_from_dict(document),
         show_contact_spheres=show_contact_spheres,
     )
@@ -131,13 +142,14 @@ def write_depth(renderer: Any, job: WorkerJob, view: str, position: int) -> None
 
 
 def main(job_path: str) -> None:
+    """Run the MuJoCo offscreen render worker for ``job_path``."""
     os.environ.setdefault("MUJOCO_GL", "egl")
     import mujoco
 
     job = WorkerJob.load(Path(job_path))
     bundle = InputBundle.load(Path(job.bundle_path))
     q = np.load(job.q_path)
-    xml, _ = build_scene_xml(bundle.spec_bytes, job.appearance)
+    xml, _ = build_scene_xml(bundle.spec_bytes, job.appearance, modern_grip=True)
     xml = light_scene(xml, job.lighting)  # studio lights and sun unless opted in
     axial_frames, shading = job.load_axial_frames(), job.load_shading()
     model, skin = compile_shaded_model(xml, axial_frames, shading)
