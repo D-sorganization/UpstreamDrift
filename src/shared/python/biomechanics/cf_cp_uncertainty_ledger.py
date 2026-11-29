@@ -16,8 +16,14 @@ import numpy as np
 import numpy.typing as npt
 
 FloatArray: TypeAlias = npt.NDArray[np.float64]
-_EPS = 1e-9
 _MIN_DRAWS = 10
+#: Mirrors ``cf_cp_cohort.HUB_SPEED_FLOOR_MPS`` at #16028 branch head
+#: 4bcd8cfa39. WP-1 owns the swing-geometry contract; this module mirrors its
+#: arithmetic instead of forking it (#16029 review, finding 4: the old
+#: ``_EPS = 1e-9`` + default ``edge_order=1`` + interior mask made kappa_h
+#: measurably two numbers across the wave, rel 9.9e-3 on one fixture).
+#: Replace with an import from the shared module once #16028 lands on main.
+_HUB_SPEED_FLOOR_MPS = 1e-8
 
 #: Decision budgets for the CF/CP release regime (#16012). Preregistered so a
 #: caller cannot shop a threshold after seeing the residual, following the
@@ -145,33 +151,35 @@ def _interpolate_series(t: FloatArray, series: FloatArray, skew: float) -> Float
 def _compute_swing_observables(
     times_s: FloatArray, hub_pos_m: FloatArray, head_pos_m: FloatArray
 ) -> tuple[float, float, float, float] | None:
-    """Compute SO(3)-invariant (kappa_h, psi_hub, shaft_rate, hub_rate) means."""
-    vel_hub = np.gradient(hub_pos_m, times_s, axis=0)
-    acc_hub = np.gradient(vel_hub, times_s, axis=0)
+    """Compute SO(3)-invariant (kappa_h, psi_hub, shaft_rate, hub_rate) means.
+
+    The conventions are WP-1's ``compute_release_observables`` verbatim:
+    ``edge_order=2`` gradients, samples below the hub-speed floor zero-filled
+    rather than masked away, and the mean over the full array — so "the"
+    kappa_h is one number across the wave (#16029 review, finding 4). A draw
+    whose shaft collapses or whose hub never moves returns ``None`` so Monte
+    Carlo can drop it; WP-1 rejects such *inputs* outright, which is right
+    for validation but wrong for a perturbation stream.
+    """
+    floor = _HUB_SPEED_FLOOR_MPS
+    vel_hub = np.gradient(hub_pos_m - hub_pos_m[0:1], times_s, axis=0, edge_order=2)
+    acc_hub = np.gradient(vel_hub, times_s, axis=0, edge_order=2)
     speed_hub = np.linalg.norm(vel_hub, axis=1)
     shaft_vec = head_pos_m - hub_pos_m
     shaft_len = np.linalg.norm(shaft_vec, axis=1)
-    valid = (speed_hub > _EPS) & (shaft_len > _EPS)
-    if times_s.size >= 5:
-        interior = np.zeros_like(valid)
-        interior[1:-1] = True
-        if np.any(valid & interior):
-            valid = valid & interior
-    if not np.any(valid):
+    if np.any(shaft_len <= floor) or not np.any(speed_hub > floor):
         return None
-    shaft_dir = np.zeros_like(shaft_vec)
-    shaft_ok = shaft_len > _EPS
-    shaft_dir[shaft_ok] = shaft_vec[shaft_ok] / shaft_len[shaft_ok, None]
-    shaft_dot = np.gradient(shaft_dir, times_s, axis=0)
-    cross_norm = np.linalg.norm(np.cross(vel_hub[valid], acc_hub[valid]), axis=1)
-    speeds = speed_hub[valid]
-    kappa_h = float(np.mean(cross_norm / (speeds**3)))
-    hub_rate = float(np.mean(cross_norm / (speeds**2)))
-    shaft_rate = float(np.mean(np.linalg.norm(shaft_dot[valid], axis=1)))
-    cos_psi = np.clip(
-        np.sum((vel_hub[valid] / speeds[:, None]) * shaft_dir[valid], axis=1), -1.0, 1.0
-    )
-    psi_hub = float(np.mean(np.arccos(cos_psi)))
+    shaft_dir = shaft_vec / shaft_len[:, None]
+    shaft_dot = np.gradient(shaft_dir, times_s, axis=0, edge_order=2)
+    cross_norm = np.linalg.norm(np.cross(vel_hub, acc_hub), axis=1)
+    moving = speed_hub > floor
+    safe_speed = np.where(moving, speed_hub, 1.0)
+    kappa_h = float(np.mean(np.where(moving, cross_norm / safe_speed**3, 0.0)))
+    hub_rate = float(np.mean(np.where(moving, cross_norm / safe_speed**2, 0.0)))
+    shaft_rate = float(np.mean(np.linalg.norm(shaft_dot, axis=1)))
+    v_hat = np.where(moving[:, None], vel_hub / safe_speed[:, None], 0.0)
+    cos_psi = np.clip(np.sum(v_hat * shaft_dir, axis=1), -1.0, 1.0)
+    psi_hub = float(np.mean(np.where(moving, np.arccos(cos_psi), 0.0)))
     vals = (kappa_h, psi_hub, shaft_rate, hub_rate)
     return vals if all(np.isfinite(v) for v in vals) else None
 
