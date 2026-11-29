@@ -19,10 +19,27 @@ VALID_SWEEP_PHASES: Final[tuple[str, ...]] = (
     "late_release",
 )
 GateStatus = Literal["qualified", "blocked_unqualified"]
+#: WP-2's audit vocabulary, mirroring ``cf_cp_uncertainty_ledger._WORK_STATUSES``
+#: at #16029 branch head 980379181d. WP-2 is unmerged, so this branch cannot
+#: import it; a status outside this set was never produced by the ledger and
+#: is refused as a caller error. Replace with an import post-merge.
+WP2_WORK_STATUSES: Final[tuple[str, ...]] = (
+    "resolved",
+    "below_resolution_floor",
+    "closure_violation",
+)
+#: Mirrors ``PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"]`` and
+#: ``["work_floor_j"]`` at the same head — the contract WP-2 derives
+#: ``"resolved"`` from, re-checked here instead of accepted on assertion.
+WP2_CLOSURE_RELATIVE_RESIDUAL: Final[float] = 0.02
+WP2_WORK_FLOOR_J: Final[float] = 1.0
 
 __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
     "VALID_SWEEP_PHASES",
+    "WP2_CLOSURE_RELATIVE_RESIDUAL",
+    "WP2_WORK_FLOOR_J",
+    "WP2_WORK_STATUSES",
     "H2PerturbationSweepReport",
     "H2PhaseSweepSample",
     "PhaseLockCondition",
@@ -98,10 +115,10 @@ class QualificationInput:
 
         Finiteness and range stay the gate's decision so every threshold
         remains visible in its violations; this boundary only refuses values
-        that are not numbers at all. Without it a coercible ``"4.5"`` reached
-        the comparisons unexamined, and the old ``work_ledger_status`` default
-        turned a WP-2 run that never reported a verdict into an earned
-        ``"resolved"`` qualification.
+        that are not numbers at all and statuses the ledger can never emit.
+        Without it a coercible ``"4.5"`` reached the comparisons unexamined,
+        and the old ``work_ledger_status`` default turned a WP-2 run that
+        never reported a verdict into an earned ``"resolved"`` qualification.
         """
         for name, value in (
             ("power_balance_residual_j", self.power_balance_residual_j),
@@ -115,6 +132,11 @@ class QualificationInput:
         if not isinstance(status, str) or not status.strip():
             raise ValueError(
                 f"work_ledger_status must report a WP-2 status, got {status!r}"
+            )
+        if status not in WP2_WORK_STATUSES:
+            raise ValueError(
+                f"work_ledger_status {status!r} is not a WP-2 verdict; "
+                f"expected one of {WP2_WORK_STATUSES}"
             )
 
 
@@ -281,6 +303,18 @@ def evaluate_wp2_qualification_gate(
         violations.append(
             f"work_ledger_status must be 'resolved', got {q_input.work_ledger_status!r}"
         )
+    else:
+        res = float(q_input.power_balance_residual_j)
+        denom = float(q_input.work_denominator_j)
+        if math.isfinite(res) and math.isfinite(denom):
+            frac = abs(res) / denom if denom > 0.0 else 1.0
+            if denom < WP2_WORK_FLOOR_J or frac > WP2_CLOSURE_RELATIVE_RESIDUAL:
+                violations.append(
+                    "work_ledger_status 'resolved' contradicts the WP-2 "
+                    f"closure contract: residual {res:g} on denominator "
+                    f"{denom:g} (floor {WP2_WORK_FLOOR_J:g} J, budget "
+                    f"{WP2_CLOSURE_RELATIVE_RESIDUAL:g} relative)"
+                )
 
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
@@ -293,6 +327,8 @@ def evaluate_wp2_qualification_gate(
             "max_attrition_rate": float(active.max_attrition_rate),
             "max_kappa_cv": float(active.max_kappa_cv),
             "min_work_denominator_j": float(active.min_work_denominator_j),
+            "closure_relative_residual": WP2_CLOSURE_RELATIVE_RESIDUAL,
+            "work_floor_j": WP2_WORK_FLOOR_J,
         },
         evaluated_inputs={
             "power_balance_residual_j": _json_safe(q_input.power_balance_residual_j),

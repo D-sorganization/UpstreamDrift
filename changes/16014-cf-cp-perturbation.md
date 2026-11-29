@@ -17,3 +17,12 @@ Repairs taken from the exact-head review at `c6f63b051090`, which verified this 
 - Phase and lock-strength validation moved ahead of the gate into `_validated_axes`. A blocked sweep previously returned quietly on axes that a qualified sweep would reject, reporting a caller error as a clean refusal.
 
 Left alone by this section, because they need WP-1/WP-2 geometry and an empirical anchor rather than a local edit: the `speed_delta_mps` identity in `H2PhaseSweepSample.__post_init__`, the single-`eff_r` derivation of the nine samples, and the provenance of `contraction_ratio` and `release_lag_gain_deg`. No bound value was changed.
+
+## The Gate Now Re-Derives WP-2's Verdict (#16014)
+
+The review's blocker was that this is "not a WP-2 qualification gate": nothing tied the telemetry to the ledger, so "a sweep can be reported as qualified without WP-2 ever having run". A full import of `cf_cp_uncertainty_ledger` is impossible on this branch (the module is unmerged on #16029), but the status contract is not a mystery that has to be trusted, and this closes what a local edit can close:
+
+- `WP2_WORK_STATUSES`, `WP2_CLOSURE_RELATIVE_RESIDUAL` (0.02) and `WP2_WORK_FLOOR_J` (1.0 J) mirror `cf_cp_uncertainty_ledger` at #16029 head `980379181d`, with a post-merge dedupe note. `QualificationInput` refuses a status outside the ledger's vocabulary — `"unresolved"` or `"RESOLVED"` is now a construction error, not a silent gate violation dressed as a WP-2 outcome.
+- A `"resolved"` claim is re-derived from the two numbers WP-2 derives it from: `|residual| / denominator > 2 %`, or a denominator below the registered 1 J floor, contradicts the status and the gate blocks with a `contradicts the WP-2 closure contract` violation. A hand-typed `"resolved"` over a non-closed ledger no longer qualifies — the 4.5 J on 120 J fixture (3.75 %) this file's own section used is itself such a case and now fails, which is why the test baseline moved to a genuinely closing 2.0/120 pair.
+- The closure budget and floor join `applied_bounds`, so the exported verdict shows which contract judged it.
+- Still open, and named so rather than papered over: importing the audit object once #16029 merges, a `kappa_cv` producer (none exists anywhere in the wave), and the self-confirming `speed_delta_mps` identity, which needs WP-1 geometry to anchor.

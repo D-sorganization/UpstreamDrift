@@ -1,0 +1,97 @@
+"""The WP-4 gate must re-derive WP-2's verdict, not accept it on assertion.
+
+The #16031 review's blocker was that this is "not a WP-2 qualification gate":
+no module import ties it to the ledger, and a hand-typed ``"resolved"`` was
+enough to qualify. #16031 head ``ce276edd84`` made the status required and
+numeric telemetry typed, but an inconsistent ``"resolved"`` still passed, and
+statuses the ledger can never emit ("unresolved", "banana") were accepted as
+ordinary gate violations instead of caller errors. This pins the fix: the
+status vocabulary is WP-2's, and a ``"resolved"`` claim is re-checked against
+the same telemetry pair WP-2 derives it from (mirrors at head 980379181d).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from src.shared.python.biomechanics.cf_cp_perturbation import (
+    WP2_CLOSURE_RELATIVE_RESIDUAL,
+    WP2_WORK_FLOOR_J,
+    WP2_WORK_STATUSES,
+    QualificationBounds,
+    QualificationInput,
+    evaluate_wp2_qualification_gate,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _consistent(residual: float = 2.0, denom: float = 120.0) -> QualificationInput:
+    """Telemetry pair that genuinely satisfies WP-2's closure contract."""
+    return QualificationInput(residual, 0.05, 0.10, denom, "resolved")
+
+
+def test_wp2_contract_constants_mirror_the_ledger() -> None:
+    """The vocabulary and budgets are WP-2's, pinned to its branch head."""
+    assert WP2_WORK_STATUSES == (
+        "resolved",
+        "below_resolution_floor",
+        "closure_violation",
+    )
+    assert pytest.approx(0.02) == WP2_CLOSURE_RELATIVE_RESIDUAL
+    assert pytest.approx(1.0) == WP2_WORK_FLOOR_J
+
+
+@pytest.mark.parametrize("alien", ["banana", "OK", "unresolved", "RESOLVED", 7])
+def test_alien_ledger_status_is_a_construction_error(alien: object) -> None:
+    """A status WP-2 can never emit is a caller bug, not a gate violation."""
+    with pytest.raises(ValueError, match="work_ledger_status"):
+        QualificationInput(2.0, 0.05, 0.10, 120.0, alien)  # type: ignore[arg-type]
+
+
+def test_resolved_claim_contradicting_its_telemetry_is_blocked() -> None:
+    """The review's core path: hand-typed 'resolved' over a non-closed ledger."""
+    # 9 J on 120 J is 7.5 % relative — inside the 15 J absolute bound,
+    # outside WP-2's 2 % registered closure budget.
+    gate = evaluate_wp2_qualification_gate(
+        _consistent(9.0, 120.0), QualificationBounds()
+    )
+    assert gate.passed is False
+    assert any("contradicts" in item for item in gate.violations)
+    assert not any("power_balance_residual_j (" in item for item in gate.violations)
+
+
+def test_resolved_below_the_work_floor_is_contradictory() -> None:
+    """WP-2 can only say 'resolved' at or above the registered floor."""
+    gate = evaluate_wp2_qualification_gate(
+        _consistent(0.0, 0.5), QualificationBounds(15.0, 0.15, 0.25, 0.1)
+    )
+    assert gate.passed is False
+    assert any("contradicts" in item for item in gate.violations)
+
+
+def test_consistent_resolved_qualifies() -> None:
+    """A ledger pair that really closes still passes — no new veto invented."""
+    gate = evaluate_wp2_qualification_gate(_consistent(), QualificationBounds())
+    assert gate.passed is True
+    assert gate.violations == ()
+
+
+def test_non_resolved_statuses_block_without_pretending_to_be_consistent() -> None:
+    """closure_violation / below_resolution_floor stay non-qualifying."""
+    for status in ("closure_violation", "below_resolution_floor"):
+        gate = evaluate_wp2_qualification_gate(
+            QualificationInput(2.0, 0.05, 0.10, 120.0, status), QualificationBounds()
+        )
+        assert gate.passed is False
+        assert any("work_ledger_status" in item for item in gate.violations)
+
+
+def test_applied_bounds_publish_the_contract_that_judged() -> None:
+    """The re-derived closure check is visible in the exported verdict."""
+    gate = evaluate_wp2_qualification_gate(_consistent(9.0, 120.0))
+    payload = gate.to_dict()
+    assert payload["applied_bounds"]["closure_relative_residual"] == pytest.approx(
+        WP2_CLOSURE_RELATIVE_RESIDUAL
+    )
+    assert payload["applied_bounds"]["work_floor_j"] == pytest.approx(WP2_WORK_FLOOR_J)

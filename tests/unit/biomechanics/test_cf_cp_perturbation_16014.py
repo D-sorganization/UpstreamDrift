@@ -23,8 +23,13 @@ pytestmark = pytest.mark.unit
 
 
 def _qualified_input() -> QualificationInput:
-    """Return a baseline qualification input that passes default WP-2 bounds."""
-    return QualificationInput(4.5, 0.05, 0.10, 120.0, "resolved")
+    """Return a baseline qualification input that passes default WP-2 bounds.
+
+    2.0 J on 120 J closes inside WP-2's registered 2 % budget, so "resolved"
+    is a consistent claim; 4.5 on 120 was a 3.75 % fork the contract re-check
+    now (correctly) blocks.
+    """
+    return QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved")
 
 
 def test_qualification_gate_passes_valid_inputs() -> None:
@@ -46,7 +51,7 @@ def test_qualification_gate_passes_valid_inputs() -> None:
         ({"attrition_rate": 0.30}, "attrition_rate"),
         ({"kappa_cv": 0.50}, "kappa_cv"),
         ({"work_denominator_j": 5.0}, "work_denominator_j"),
-        ({"work_ledger_status": "unresolved"}, "work_ledger_status"),
+        ({"work_ledger_status": "closure_violation"}, "work_ledger_status"),
         ({"power_balance_residual_j": -1.0}, "power_balance_residual_j"),
         ({"attrition_rate": -0.01}, "attrition_rate"),
         ({"kappa_cv": -0.05}, "kappa_cv"),
@@ -76,7 +81,7 @@ def test_qualification_gate_fails_closed(
 
 def test_blocked_sweep_never_runs_and_returns_empty_samples() -> None:
     """Verify failed WP-2 gate blocks sweep execution and emits no samples."""
-    blocked = QualificationInput(99.0, 0.05, 0.10, 100.0, "unresolved")
+    blocked = QualificationInput(99.0, 0.05, 0.10, 100.0, "closure_violation")
     report = run_gated_h2_radius_lock_sweep(
         blocked, phases=("early_downswing", "mid_downswing"), lock_strengths=(0.5, 1.0)
     )
