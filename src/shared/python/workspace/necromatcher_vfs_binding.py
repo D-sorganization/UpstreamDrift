@@ -117,7 +117,6 @@ def _check_physics(visual: Any, physical: Any) -> None:
         "body_inertia",
         "body_ipos",
         "body_iquat",
-        "jnt_type",
         "jnt_qposadr",
         "jnt_dofadr",
         "jnt_bodyid",
