@@ -21,6 +21,8 @@ from src.shared.python.biomechanics.swing_plane_visualization import (
     SwingPlaneVisualizer,
 )
 
+pytestmark = pytest.mark.unit
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "isp_scene"
 
 
