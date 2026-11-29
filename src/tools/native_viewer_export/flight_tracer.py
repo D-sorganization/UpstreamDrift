@@ -761,9 +761,16 @@ def flight_for_export(
         return None
     impact = settings.impact_time_s
     if impact is None:
-        if not swing.has_impact_provenance:
+        if swing.has_impact_provenance:
+            impact = swing.impact_time_s
+        elif (
+            swing.ball is not None
+            and swing.ball.source == "strike_geometry"
+            and swing.ball.hide_after_s is not None
+        ):
+            impact = swing.ball.hide_after_s
+        else:
             return FlightPlayback(config, NO_IMPACT)
-        impact = swing.impact_time_s
     if swing.ball is None:
         return FlightPlayback(config, "no ball placed")
     if verdict is not None and not verdict.contact:

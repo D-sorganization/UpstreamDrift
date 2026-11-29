@@ -39,10 +39,15 @@ from src.shared.python.model_appearance.ball import (
     resolve_ball_visual,
 )
 from src.shared.python.model_appearance.ball_strike import (
+    StrikePlacement,
     load_ball_strike_settings,
     strike_ball_centre,
 )
-from src.tools.native_viewer_export import shot_setup
+from src.shared.python.model_appearance.club_face import (
+    nearest_on_path,
+    top_of_backswing_index,
+)
+from src.tools.native_viewer_export import impact_card, shot_setup
 from src.tools.native_viewer_export.club_pose import ClubPoseModel
 from src.tools.native_viewer_export.core import (
     ExportSettings,
@@ -112,6 +117,7 @@ class BallPlacement:
         return self.hide_after_s is None or t_s <= self.hide_after_s
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the ball placement to a JSON-compatible dictionary."""
         doc: dict[str, Any] = {
             "position_m": list(self.position_m),
             "radius_m": self.radius_m,
@@ -124,6 +130,7 @@ class BallPlacement:
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> BallPlacement:
+        """Reconstruct a :class:`BallPlacement` from :meth:`to_dict` output."""
         return cls(
             tuple(doc["position_m"]),  # type: ignore[arg-type]
             doc["radius_m"],
@@ -214,6 +221,95 @@ def address_ball(swing: SwingInput, impact_time_s: float | None) -> BallPlacemen
     )
 
 
+def _downswing_impact_time_s(swing: SwingInput, nominal: BallPlacement) -> float | None:
+    """Closest-approach time of the face centre to ``nominal`` after top of backswing."""
+    try:
+        model = ClubPoseModel(swing.bundle.spec_bytes)
+        times = np.array([swing.time_s(i) for i in range(swing.n_states)], dtype=float)
+        if times.size < 2:
+            return None
+        names = swing.bundle.coordinate_order
+        centres = np.array(
+            [
+                model.face_world(
+                    dict(zip(names, map(float, swing.q[i]), strict=True))
+                ).centre_m
+                for i in range(swing.n_states)
+            ],
+            dtype=float,
+        )
+    except (ImportError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
+        return None
+    try:
+        top = top_of_backswing_index(times, centres)
+    except ValueError:
+        top = 0
+    if times.shape[0] - top < 2:
+        top = 0
+    target = np.asarray(nominal.position_m, dtype=float)
+    along, foot = nearest_on_path(centres[top:], target)
+    j = int(np.argmin(np.linalg.norm(foot - target, axis=1)))
+    k = top + j
+    return float(times[k] + along[j] * (times[k + 1] - times[k]))
+
+
+def _strike_within_face(
+    times: np.ndarray,
+    centres: np.ndarray,
+    normals: np.ndarray,
+    nominal: BallPlacement,
+    *,
+    tee_limit: float,
+    max_shift_m: float,
+    ground_height_m: float,
+) -> StrikePlacement:
+    """Strike placement, relaxing the tee clamp only when it would miss the face."""
+    try:
+        strike = strike_ball_centre(
+            times,
+            centres,
+            normals,
+            nominal.position_m,
+            max_tee_height_m=tee_limit,
+            max_shift_m=max_shift_m,
+            ground_height_m=ground_height_m,
+            radius_m=nominal.radius_m,
+        )
+        if abs(strike.height_limited_m) <= impact_card.MAX_FACE_OFFSET_M:
+            return strike
+        exc_to_raise: ValueError | None = None
+    except ValueError as exc:
+        strike = None
+        exc_to_raise = exc
+
+    if max_shift_m < impact_card.MAX_FACE_OFFSET_M:
+        if exc_to_raise is not None:
+            raise exc_to_raise
+        assert strike is not None
+        return strike
+
+    unclamped = strike_ball_centre(
+        times,
+        centres,
+        normals,
+        nominal.position_m,
+        max_tee_height_m=max(tee_limit, 1.0),
+        max_shift_m=max(max_shift_m, 1.0),
+        ground_height_m=ground_height_m,
+        radius_m=nominal.radius_m,
+    )
+    horiz_shift = math.hypot(unclamped.shift_m[0], unclamped.shift_m[1])
+    if (
+        horiz_shift <= max_shift_m
+        and unclamped.tee_height_m - tee_limit > impact_card.MAX_FACE_OFFSET_M
+    ):
+        return unclamped
+    if exc_to_raise is not None:
+        raise exc_to_raise
+    assert strike is not None
+    return strike
+
+
 def strike_ball(
     swing: SwingInput, nominal: BallPlacement, impact_time_s: float
 ) -> tuple[BallPlacement, dict[str, Any] | None]:
@@ -237,15 +333,14 @@ def strike_ball(
             model.face_world(dict(zip(names, map(float, swing.q[i]), strict=True)))
             for i in rows
         ]
-        strike = strike_ball_centre(
+        strike = _strike_within_face(
             times[rows],
             np.array([face.centre_m for face in faces]).reshape(-1, 3),
             np.array([face.normal for face in faces]).reshape(-1, 3),
-            nominal.position_m,
-            max_tee_height_m=settings.tee_limit_m(model.head_alias),
+            nominal,
+            tee_limit=settings.tee_limit_m(model.head_alias),
             max_shift_m=settings.max_shift_m,
             ground_height_m=model.ground_height_m,
-            radius_m=nominal.radius_m,
         )
     except (ImportError, ValueError, KeyError) as exc:
         return nominal, {
@@ -289,6 +384,15 @@ def attach_ball(
                     "ball_position_shift_m": shift,
                     "position_note": shot_setup.POSITION_NOTE,
                 }
+            if (
+                settings.impact_time_s is None
+                and not swing.has_impact_provenance
+                and placed.source == SOURCE_ADDRESS
+                and load_ball_strike_settings().placement == "strike"
+            ):
+                detected = _downswing_impact_time_s(swing, placed)
+                if detected is not None:
+                    impact = detected
             placed, strike = strike_ball(swing, placed, impact)
     if isinstance(placed, str):
         logger.warning("no golf ball drawn: %s", placed)
