@@ -55,7 +55,8 @@ def compute_reviewed_digest(repo: Path, scratch_export: Path) -> str:
     manifest_path = scratch / "delivery-manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError("Scratch export has no regular delivery manifest")
-    manifest: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_bytes = final._read_regular(manifest_path)
+    manifest: Any = json.loads(manifest_bytes.decode("utf-8"))
     if not isinstance(manifest, dict) or manifest.get("status") != (
         "scratch_preliminary_not_final"
     ):
@@ -65,9 +66,11 @@ def compute_reviewed_digest(repo: Path, scratch_export: Path) -> str:
             "Scratch manifest does not contain the exact twelve-player roster"
         )
     final._verify_manifest(manifest, profiles, source_commit)
-    catalog_bytes = (repo / "src/config/player_appearance_presets.json").read_bytes()
+    catalog_bytes = final._read_regular(
+        repo / "src/config/player_appearance_presets.json"
+    )
     digest = final.reviewed_bundle_digest(
-        scratch, profiles, source_commit, roster, catalog_bytes
+        scratch, profiles, source_commit, roster, catalog_bytes, manifest_bytes
     )
     if final.require_exact_main(repo) != source_commit:
         raise ValueError("origin/main changed while computing the reviewed digest")

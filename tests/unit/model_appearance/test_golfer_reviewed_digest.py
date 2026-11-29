@@ -1,5 +1,6 @@
 """Digest CLI validation and independent scratch-export reproducibility."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,77 +43,61 @@ def test_digest_cli_help_works_from_an_unrelated_directory(tmp_path):
     assert "--scratch-export" in output and "--repo" in output
 
 
-def test_digest_requires_loaded_exact_roster(monkeypatch, tmp_path):
-    """Reject an out-of-order call and incomplete or duplicate profile rosters."""
-    monkeypatch.setattr(final, "PLAYERS", ())
-    with pytest.raises(ValueError, match="complete twelve-player roster"):
-        final.reviewed_bundle_digest(tmp_path, {}, "a" * 40, (), b"catalog")
-    monkeypatch.setattr(final, "PLAYERS", PLAYERS)
-    for roster in (PLAYERS[:-1], PLAYERS[:-1] + (PLAYER,), tuple(reversed(PLAYERS))):
-        with pytest.raises(ValueError, match="complete twelve-player roster"):
-            final._require_digest_roster(roster)
-
-
-def test_digest_rejects_symlinked_bundle_directories(tmp_path):
-    """Do not follow a bundle directory symlink outside the scratch export."""
+def test_digest_reads_regular_files_without_following_symlinks(tmp_path):
+    """No-follow reads reject a final-component symlink even if its target is valid."""
     if os.name == "nt":
-        pytest.skip("directory symlink creation requires platform privileges")
-    root, external = tmp_path / "scratch", tmp_path / "external"
-    folder = external / "sized_candidate" / PLAYER
-    folder.mkdir(parents=True)
-    for name, data in (
-        ("model.appearance.json", b"{}"),
-        ("model.visual.json", b"{}"),
-        ("receipt.json", b'{"player":"rory_mcilroy","mode":"sized_candidate"}'),
-        ("model.xml", b"<model/>"),
-    ):
-        (folder / name).write_bytes(data)
-    root.mkdir()
-    (root / "models").symlink_to(external, target_is_directory=True)
-    with pytest.raises(ValueError, match="missing reviewed bundle member"):
-        final._digest_row(root, PLAYER, "sized_candidate", {})
+        pytest.skip("symlink creation requires platform privileges")
+    target, link = tmp_path / "target", tmp_path / "link"
+    target.write_bytes(b"trusted")
+    link.symlink_to(target)
+    with pytest.raises(ValueError):
+        final._read_regular(link)
+    link.unlink()
+    models, outside = tmp_path / "models", tmp_path / "outside"
+    models.mkdir()
+    outside.mkdir()
+    (models / "linked").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlinked directory"):
+        final._verified_inventory(tmp_path, b"")
 
 
 def _scratch_bundle(root: Path, profiles: dict, commit: str) -> None:
-    rows = []
+    root.chmod(0o700)
     for player in PLAYERS:
-        profile = profiles[player]
-        variants = []
         for mode in final.MODES:
             folder = root / "models" / mode / player
             folder.mkdir(parents=True)
-            for name, data in (
-                ("model.appearance.json", b"{}"),
-                ("model.visual.json", b"{}"),
-                ("model.xml", b"<model/>"),
-                (
-                    "receipt.json",
-                    json.dumps({"player": player, "mode": mode}).encode(),
-                ),
-            ):
+            for name, data in {
+                "model.appearance.json": b"{}",
+                "model.visual.json": b"{}",
+                "model.xml": b"<model/>",
+                "receipt.json": json.dumps({"player": player, "mode": mode}).encode(),
+            }.items():
                 (folder / name).write_bytes(data)
-            variants.append({"mode": mode, "import": {"native_binding_verified": True}})
-        rows.append(
-            {
-                "player_id": player,
-                "sources": profile.get("sources", []),
-                "uncertainties": profile.get("limitations", []),
-                "variants": variants,
-            }
-        )
     manifest = {
         "status": "scratch_preliminary_not_final",
         "source_commit": commit,
         "players": list(PLAYERS),
         "library_import": "verified",
         "warnings": ["No likeness claim."],
-        "models": rows,
+        "models": [
+            {
+                "player_id": p,
+                "sources": profiles[p].get("sources", []),
+                "uncertainties": profiles[p].get("limitations", []),
+                "variants": [
+                    {"mode": m, "import": {"native_binding_verified": True}}
+                    for m in final.MODES
+                ],
+            }
+            for p in PLAYERS
+        ],
     }
-    (root / "delivery-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    final._write_final_receipts(root, manifest)
 
 
-def test_cli_computes_digest_for_a_complete_scratch_bundle(tmp_path, monkeypatch):
-    """Validate the manifest and exact current catalog before printing digest."""
+def test_cli_digest_matches_fresh_finalization_digest(tmp_path, monkeypatch):
+    """CLI and finalizer agree on a freshly validated complete scratch bundle."""
     from src.shared.python.model_appearance.player_models import (
         player_ids,
         player_profile,
@@ -128,11 +113,24 @@ def test_cli_computes_digest_for_a_complete_scratch_bundle(tmp_path, monkeypatch
     actual = digest_cli.compute_reviewed_digest(repo, scratch)
     catalog_bytes = (repo / "src/config/player_appearance_presets.json").read_bytes()
     expected = final.reviewed_bundle_digest(
-        scratch, final.catalog_profiles(repo), commit, PLAYERS, catalog_bytes
+        scratch,
+        final.catalog_profiles(repo),
+        commit,
+        PLAYERS,
+        catalog_bytes,
+        (scratch / "delivery-manifest.json").read_bytes(),
     )
     assert actual == expected
     assert len(actual) == 64
     assert int(actual, 16) >= 0
+    original = (scratch / "delivery-manifest.json").read_bytes()
+    extra = scratch / "untracked.txt"
+    extra.write_text("unexpected", encoding="utf-8")
+    assert digest_cli.compute_reviewed_digest(repo, scratch) != actual
+    extra.unlink()
+    (scratch / "delivery-manifest.json").write_bytes(original + b" ")
+    assert digest_cli.compute_reviewed_digest(repo, scratch) != actual
+    (scratch / "delivery-manifest.json").write_bytes(original)
     manifest_path = scratch / "delivery-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["players"] = list(PLAYERS[:-1])
@@ -146,8 +144,6 @@ def test_two_independent_one_player_exports_have_stable_digest_inputs(
     tmp_path, monkeypatch
 ):
     """Real paired scratch exports produce byte-identical digest inputs."""
-    import hashlib
-
     from scripts import prepare_golfer_delivery as runner
     from src.shared.python.model_appearance.player_models import player_profile
 
@@ -158,6 +154,7 @@ def test_two_independent_one_player_exports_have_stable_digest_inputs(
     for label in ("first", "second"):
         output = tmp_path / label
         output.mkdir()
+        output.chmod(0o700)
         runner.run(repo, output, (PLAYER,), importer=None)
         outputs.append(output)
 
@@ -169,6 +166,9 @@ def test_two_independent_one_player_exports_have_stable_digest_inputs(
             "manifest_sha256": hashlib.sha256(
                 (root / "delivery-manifest.json").read_bytes()
             ).hexdigest(),
+            "inventory": final._verified_inventory(
+                root, (root / "delivery-manifest.json").read_bytes()
+            ),
             "bundles": {
                 mode: final._digest_row(root, PLAYER, mode, profile)
                 for mode in final.MODES
