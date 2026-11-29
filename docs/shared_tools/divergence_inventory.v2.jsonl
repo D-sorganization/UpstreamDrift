@@ -3885,6 +3885,7 @@
 {"path": "workspace/necromatcher_spline.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_spline_restriction.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_vfs.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
+{"path": "workspace/necromatcher_vfs_binding.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video_forces.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video_jobs.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
