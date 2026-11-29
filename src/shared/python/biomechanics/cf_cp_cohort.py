@@ -13,7 +13,16 @@ import numpy as np
 import numpy.typing as npt
 
 FloatArray: TypeAlias = npt.NDArray[np.float64]
-_EPS = 1e-8
+
+#: Hub speed below which the hub counts as stationary. Preregistered for #16011
+#: so the "is the hub moving" floor is a recorded budget, not a call-site literal.
+HUB_SPEED_FLOOR_MPS = 1e-8
+_EPS = HUB_SPEED_FLOOR_MPS
+#: Registrar-held blinding salt must be at least this long, so hashing the
+#: two-value regime space cannot recover a label without the secret.
+_MIN_SALT_CHARS = 16
+#: The complete coach regime alphabet. Sealing outside it is a caller error.
+COACH_REGIMES: tuple[str, ...] = ("CF", "CP")
 
 
 class AnatomicalHubLandmark(str, Enum):
@@ -97,9 +106,22 @@ def _uniform_grid(duration_s: float, n_samples: int) -> FloatArray:
     return np.linspace(0.0, dur, n_samples, dtype=np.float64)
 
 
+#: A stationary or straight-line hub has zero curvature, hence unbounded
+#: radius. WP-1 defines the release contract, so it fixes the representation
+#: here: the radius is capped at this finite ceiling and flagged, rather than
+#: emitting ``inf`` into a payload that JSON must serialize with
+#: ``allow_nan=False`` (address and top-of-backswing both hit this).
+RADIUS_CEILING_M = 1.0 / HUB_SPEED_FLOOR_MPS
+
+
 def _safe_radius(kappa: FloatArray, eps: float = _EPS) -> FloatArray:
-    """Convert hub curvature kappa_H to radius of curvature."""
-    return np.where(kappa > eps, 1.0 / np.maximum(kappa, eps), np.inf)
+    """Convert hub curvature kappa_H to radius, capped at the registered ceiling."""
+    return np.where(kappa > eps, 1.0 / np.maximum(kappa, eps), RADIUS_CEILING_M)
+
+
+def radius_is_capped(kappa: FloatArray, eps: float = _EPS) -> npt.NDArray[np.bool_]:
+    """Mark the samples whose radius is the ceiling, not a measured curvature."""
+    return np.asarray(kappa, dtype=float) <= eps
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,48 +149,154 @@ class GolferCovariates:
 
 
 @dataclass(frozen=True, slots=True)
+class CohortLock:
+    """Registrar-issued attestation over one exact sealed manifest.
+
+    ``entries`` are the ``"<trial_id>:<digest_label>"`` rows that were sealed,
+    and ``manifest_digest`` is their SHA-256. Binding the lock to the digests
+    and not merely the trial ids is what stops a lock authorising a cohort
+    that was re-sealed under different regime assignments.
+    """
+
+    manifest_digest: str
+    entries: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Require a hex digest over unique, well-formed sealed rows."""
+        if len(self.manifest_digest) != 64 or any(
+            c not in "0123456789abcdef" for c in self.manifest_digest.lower()
+        ):
+            raise ValueError("manifest_digest must be a 64-character hex digest")
+        rows = tuple(self.entries)
+        if not rows:
+            raise ValueError("entries must not be empty")
+        if len(set(rows)) != len(rows):
+            raise ValueError("entries must be unique")
+        for row in rows:
+            tid, _, digest = row.rpartition(":")
+            if (
+                not tid.strip()
+                or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest.lower())
+            ):
+                raise ValueError(
+                    f"entry must be '<trial_id>:<64-hex-digest>' got {row!r}"
+                )
+        object.__setattr__(self, "entries", tuple(sorted(rows)))
+
+    @classmethod
+    def from_tags(cls, tags: Sequence[BlindedCoachTag]) -> CohortLock:
+        """Attest the lock over the exact manifest these sealed tags form."""
+        if not tags:
+            raise ValueError("a lock needs at least one sealed tag")
+        ids = [tag.trial_id for tag in tags]
+        if len(set(ids)) != len(ids):
+            raise ValueError("sealed manifest trial ids must be unique")
+        rows = tuple(sorted(f"{tag.trial_id}:{tag.digest_label}" for tag in tags))
+        digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()
+        return cls(digest, rows)
+
+    def attests(self, tag: BlindedCoachTag) -> bool:
+        """Return True when this lock seals exactly ``tag``'s id and digest."""
+        return f"{tag.trial_id}:{tag.digest_label}" in self.entries
+
+
+@dataclass(frozen=True, slots=True)
+class RevealedCoachTag:
+    """Coach regime label released against a verified cohort lock."""
+
+    trial_id: str
+    label: str
+
+    def __post_init__(self) -> None:
+        """Require non-empty identifier and label."""
+        _non_empty("trial_id", self.trial_id)
+        _non_empty("label", self.label)
+
+
+@dataclass(frozen=True, slots=True)
 class BlindedCoachTag:
-    """Sealed coach regime tag that fails closed before explicit unblinding."""
+    """Sealed coach regime tag carrying a digest only, never the plaintext.
+
+    The analyst-facing object holds no label attribute at all: the regime is
+    recovered only by presenting the registrar's salt together with a
+    :class:`CohortLock` that attests this trial's sealed manifest.
+    """
 
     trial_id: str
     digest_label: str
-    revealed: bool = False
-    _sealed_label: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        """Enforce non-empty identifiers and sealed consistency."""
+        """Enforce non-empty identifiers and a hex digest label."""
         s = object.__setattr__
         s(self, "trial_id", _non_empty("trial_id", self.trial_id))
-        s(self, "digest_label", _non_empty("digest_label", self.digest_label))
-        if self.revealed and not (self._sealed_label or "").strip():
-            raise ValueError("revealed tag requires a non-empty sealed label")
+        if len(self.digest_label) != 64 or any(
+            c not in "0123456789abcdef" for c in self.digest_label.lower()
+        ):
+            raise ValueError("digest_label must be a 64-character hex digest")
 
-    @property
-    def label(self) -> str:
-        """Return the coach label only after verified unblinding."""
-        if not self.revealed or self._sealed_label is None:
-            raise RuntimeError("BlindedCoachTag cannot be read before unblinding")
-        return self._sealed_label
-
-    def unblind(self, *, lock_verified: bool) -> BlindedCoachTag:
-        """Return an unblinded copy once cohort lock verification passes."""
-        if not lock_verified:
-            raise RuntimeError("Cannot unblind coach tag until lock_verified=True")
-        if self._sealed_label is None:
-            raise ValueError("Cannot unblind tag without a sealed label")
-        return BlindedCoachTag(
-            self.trial_id, self.digest_label, True, self._sealed_label
-        )
+    @staticmethod
+    def _digest(trial_id: str, coach_label: str, salt: str) -> str:
+        """Return the sealed digest for one trial under the registrar salt."""
+        return hashlib.sha256(f"{salt}:{trial_id}:{coach_label}".encode()).hexdigest()
 
     @classmethod
-    def seal(
-        cls, trial_id: str, coach_label: str, *, salt: str = ""
-    ) -> BlindedCoachTag:
-        """Create a deterministic SHA-256 blinded coach tag."""
+    def seal(cls, trial_id: str, coach_label: str, *, salt: str) -> BlindedCoachTag:
+        """Seal a coach regime under a registrar-held salt.
+
+        An empty or short salt makes a two-value label space enumerable by
+        hashing both candidates, so the salt length is a floor, not a hint.
+        """
         tid = _non_empty("trial_id", trial_id)
         lbl = _non_empty("coach_label", coach_label)
-        digest = hashlib.sha256(f"{salt}:{tid}:{lbl}".encode()).hexdigest()
-        return cls(tid, digest, False, lbl)
+        if len(salt) < _MIN_SALT_CHARS:
+            raise ValueError(
+                f"salt must be a registrar-held secret of at least "
+                f"{_MIN_SALT_CHARS} characters; a short salt makes the "
+                f"two-value label space enumerable by hashing both labels"
+            )
+        return cls(tid, cls._digest(tid, lbl, salt))
+
+    def unblind(self, *, salt: str, lock: CohortLock) -> RevealedCoachTag:
+        """Reveal the regime for this trial against the attesting cohort lock."""
+        if not lock.attests(self):
+            raise RuntimeError(
+                f"trial {self.trial_id!r} digest is not attested by lock "
+                f"{lock.manifest_digest[:12]}"
+            )
+        if len(salt) < _MIN_SALT_CHARS:
+            raise RuntimeError("unblinding requires the registrar-held salt")
+        for candidate in COACH_REGIMES:
+            if self._digest(self.trial_id, candidate, salt) == self.digest_label:
+                return RevealedCoachTag(self.trial_id, candidate)
+        raise RuntimeError(
+            "no registered coach regime matches the sealed digest under this salt"
+        )
+
+
+def hub_position_m(
+    hub_landmark: AnatomicalHubLandmark | str,
+    left_wrist_m: npt.ArrayLike,
+    right_wrist_m: npt.ArrayLike,
+) -> FloatArray:
+    """Return the hub track named by ``hub_landmark`` from the two wrist tracks.
+
+    This is the one place the anatomical hub choice is resolved, so the
+    landmark that a trial records actually selects the geometry that WP-2
+    integrates (#16011 review finding 4).
+    """
+    lm = AnatomicalHubLandmark.validate(hub_landmark)
+    left = np.asarray(left_wrist_m, dtype=float)
+    right = np.asarray(right_wrist_m, dtype=float)
+    if left.ndim != 2 or left.shape[1] != 3 or right.shape != left.shape:
+        raise ValueError("wrist tracks must be matching (N, 3) arrays")
+    if not (np.isfinite(left).all() and np.isfinite(right).all()):
+        raise ValueError("wrist tracks contain non-finite values")
+    if lm is AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER:
+        return left.copy()
+    if lm is AnatomicalHubLandmark.RIGHT_WRIST_JOINT_CENTER:
+        return right.copy()
+    return 0.5 * (left + right)
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +311,8 @@ class SwingTrialRecord:
     times_s: FloatArray
     hub_pos_m: FloatArray
     head_pos_m: FloatArray
+    left_wrist_m: FloatArray | None = None
+    right_wrist_m: FloatArray | None = None
 
     def __post_init__(self) -> None:
         """Validate identifiers, landmark, strictly increasing time, and 3D shape."""
@@ -194,6 +324,16 @@ class SwingTrialRecord:
         t, hub, head = _validate_traj(
             self.times_s, self.hub_pos_m, self.head_pos_m, _EPS
         )
+        left_w, right_w = self.left_wrist_m, self.right_wrist_m
+        if (left_w is None) != (right_w is None):
+            raise ValueError("wrist tracks must be supplied as a pair")
+        if left_w is not None and right_w is not None:
+            selected = hub_position_m(lm, left_w, right_w)
+            if not np.array_equal(selected, hub):
+                raise ValueError(
+                    f"hub_pos_m does not match the {lm.value} hub track derived "
+                    f"from the supplied wrist tracks"
+                )
         updates = {
             "trial_id": tid,
             "golfer_id": gid,

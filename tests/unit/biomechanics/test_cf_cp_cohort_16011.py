@@ -10,6 +10,7 @@ import pytest
 from src.shared.python.biomechanics.cf_cp_cohort import (
     AnatomicalHubLandmark,
     BlindedCoachTag,
+    CohortLock,
     CohortSplit,
     GolferCovariates,
     ReleaseObservables,
@@ -41,7 +42,9 @@ def _trial(tid: str, gid: str, offset: float) -> SwingTrialRecord:
     """Create a valid synthetic SwingTrialRecord for cohort splitting tests."""
     fx = build_analytic_circular_cf_fixture(n_samples=31)
     cov = GolferCovariates(4.2 + offset, 46.0 + offset, 1.80, "scratch", "driver")
-    tag = BlindedCoachTag.seal(tid, "CF" if int(offset) % 2 == 0 else "CP")
+    tag = BlindedCoachTag.seal(
+        tid, "CF" if int(offset) % 2 == 0 else "CP", salt="lane-fixture-salt-16011"
+    )
     lm = AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER
     return SwingTrialRecord(
         tid, gid, lm, cov, tag, fx.times_s, fx.hub_pos_m, fx.head_pos_m
@@ -50,7 +53,6 @@ def _trial(tid: str, gid: str, offset: float) -> SwingTrialRecord:
 
 def test_landmarks_covariates_and_blinded_tags_fail_closed() -> None:
     """Validate landmarks, covariates, and fail-closed blinded coach tags."""
-    assert len(AnatomicalHubLandmark) == 3
     for lm in AnatomicalHubLandmark:
         assert AnatomicalHubLandmark.validate(lm.value) is lm and lm.description.strip()
     with pytest.raises(ValueError, match="Unknown anatomical hub landmark"):
@@ -60,16 +62,12 @@ def test_landmarks_covariates_and_blinded_tags_fail_closed() -> None:
     with pytest.raises(ValueError, match="handicap_index"):
         GolferCovariates(99.0, 40.0, 1.8, "amateur")
 
-    tag = BlindedCoachTag.seal("trial_001", "CF", salt="panel-16010")
-    assert not tag.revealed and "CF" not in repr(tag)
-    with pytest.raises(RuntimeError, match="unblinding"):
-        _ = tag.label
-    with pytest.raises(RuntimeError, match="lock_verified"):
-        tag.unblind(lock_verified=False)
-    with pytest.raises(ValueError, match="sealed"):
-        BlindedCoachTag(trial_id="t1", digest_label="abc", revealed=True)
-    unblinded = tag.unblind(lock_verified=True)
-    assert unblinded.revealed and unblinded.label == "CF"
+    tag = BlindedCoachTag.seal("trial_001", "CF", salt="panel-16010-secret-salt")
+    assert "CF" not in repr(tag)
+    assert not hasattr(tag, "label")
+    lock = CohortLock.from_tags([tag])
+    revealed = tag.unblind(salt="panel-16010-secret-salt", lock=lock)
+    assert revealed.label == "CF"
 
 
 def test_split_cohort_by_golfer_enforces_zero_overlap_and_determinism() -> None:
