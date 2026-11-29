@@ -55,10 +55,15 @@ def _passes(value: str) -> int:
     return number
 
 
+def _bounded_move(number: float) -> bool:
+    """Whether a move limit in metres is usable: finite and non-negative."""
+    return math.isfinite(number) and number >= 0.0
+
+
 def _move(value: str) -> float:
     """Parse a non-negative maximum marker move in metres."""
     number = float(value)
-    if not (math.isfinite(number) and number >= 0.0):
+    if not _bounded_move(number):
         raise argparse.ArgumentTypeError("must be finite and non-negative")
     return number
 
@@ -68,7 +73,7 @@ def _optional_move(value: str) -> float | None:
     if value.strip().lower() == "none":
         return None
     number = float(value)
-    if not (math.isfinite(number) and number >= 0.0):
+    if not _bounded_move(number):
         raise argparse.ArgumentTypeError("must be finite and non-negative, or 'none'")
     return number
 
@@ -78,9 +83,36 @@ def _validate_total_limit(limit: float | None) -> float | None:
     if limit is None:
         return None
     number = float(limit)
-    if not (math.isfinite(number) and number >= 0.0):
+    if not _bounded_move(number):
         raise ValueError("max_total_move_m must be finite and non-negative, or None")
     return number
+
+
+def _pooled_rms(values: Sequence[float], weights: Sequence[float]) -> float:
+    """Frame-weighted root-mean-square of the per-marker values."""
+    turns = np.asarray(weights, dtype=float)
+    total = max(float(turns.sum()), 1.0)
+    return float(np.sqrt(np.nansum(turns * np.square(values)) / total))
+
+
+def _rms_at_placement(
+    rms_at_reported: float,
+    centre: Array | Sequence[float],
+    reported: Array | Sequence[float],
+    shipped: Array | Sequence[float],
+) -> float:
+    """The RMS those measurements give at ``shipped`` rather than ``reported``.
+
+    Both placements sit in one segment frame, so the mean square error about
+    either is the spread about their fit centre plus the squared distance from
+    that centre; the spread is the same in both and drops out. Precondition:
+    ``rms_at_reported`` was measured at ``reported``.
+    """
+    turn = np.asarray(centre, dtype=float)
+    from_centre = np.linalg.norm(turn - np.asarray(shipped, dtype=float)) ** 2
+    was_centre = np.linalg.norm(turn - np.asarray(reported, dtype=float)) ** 2
+    spread = max(rms_at_reported * rms_at_reported - float(was_centre), 0.0)
+    return float(math.sqrt(spread + float(from_centre)))
 
 
 def add_placement_arguments(parser: argparse.ArgumentParser) -> None:
@@ -165,18 +197,22 @@ def replaced_attachments(
     q: Array,
     settings: PlacementSettings,
     keep_bodies: Sequence[str] = DEFAULT_KEEP_BODIES,
-) -> tuple[dict[str, tuple[str, Offset]], dict[str, Any]]:
-    """Attachments re-placed over the solved swing ``q``, and a report.
+) -> tuple[dict[str, tuple[str, Offset]], dict[str, Any], dict[str, Offset]]:
+    """Attachments re-placed over the solved swing ``q``, a report, the fit centres.
 
     Markers without an attachment and markers on ``keep_bodies`` are passed
     through. The report is plain data for the receipt: the RMS distance of the
     moved markers from their measured positions before and after, at the same
-    segment poses, and each marker's move.
+    segment poses, and each marker's move. The fit centres are each moved
+    marker's best placement in its segment frame, unconstrained by
+    ``max_move_m``: what ``clamp_to_first_placement`` needs to restate the
+    receipt when it cuts a move shorter.
 
     Preconditions: ``points_m`` is (frames, markers, 3) with one marker per
     label and ``q`` has one row per frame (``ValueError`` otherwise).
     Postconditions: ``attachments`` is not changed; every label that had an
-    attachment still has one on the same segment.
+    attachment still has one on the same segment; the fit centres cover exactly
+    the labels the report lists under ``markers``.
     """
     poses = np.asarray(q, dtype=float)
     points = np.asarray(points_m, dtype=float)
@@ -206,13 +242,7 @@ def replaced_attachments(
         origins,
         settings,
     )
-    frames = np.array([entry.frames_used for entry in placed.values()], dtype=float)
-    total = max(float(frames.sum()), 1.0)
-
-    def pooled(values: list[float]) -> float:
-        """Frame-weighted root-mean-square of the per-marker values."""
-        return float(np.sqrt(np.nansum(frames * np.square(values)) / total))
-
+    frames = [entry.frames_used for entry in placed.values()]
     for label, entry in placed.items():
         out[label] = (entry.body, entry.offset_m)
     report = {
@@ -221,8 +251,12 @@ def replaced_attachments(
         "kept_bodies": sorted(kept),
         "moved": sum(entry.replaced for entry in placed.values()),
         "limited": sorted(label for label, entry in placed.items() if entry.limited),
-        "rms_before_m": pooled([entry.rms_before_m for entry in placed.values()]),
-        "rms_after_m": pooled([entry.rms_after_m for entry in placed.values()]),
+        "rms_before_m": _pooled_rms(
+            [entry.rms_before_m for entry in placed.values()], frames
+        ),
+        "rms_after_m": _pooled_rms(
+            [entry.rms_after_m for entry in placed.values()], frames
+        ),
         "markers": {
             label: {
                 "body": entry.body,
@@ -234,7 +268,8 @@ def replaced_attachments(
             for label, entry in placed.items()
         },
     }
-    return out, report
+    centres = {label: entry.fit_centre_m for label, entry in placed.items()}
+    return out, report, centres
 
 
 def clamp_to_first_placement(
@@ -243,13 +278,21 @@ def clamp_to_first_placement(
     report: dict[str, Any],
     max_total_move_m: float | None = DEFAULT_MAX_TOTAL_MOVE_M,
     prev_attachments: Attachments | None = None,
+    fit_centres: Mapping[str, Offset] | None = None,
 ) -> tuple[dict[str, tuple[str, Offset]], dict[str, Any]]:
     """Clamp each moved marker so its distance from first placement <= ``max_total_move_m``.
 
     Records ``max_total_move_m`` and ``clamped_markers`` on the receipt, and
     ``total_move_from_first_m`` and ``clamped`` on each marker entry. When
     ``prev_attachments`` is provided, ``moved_m`` is updated to the clamped
-    single-pass displacement.
+    single-pass displacement. When ``fit_centres`` is provided, every cut
+    marker's ``rms_after_m`` is restated for the placement that ships, and the
+    pooled ``rms_after_m`` with it: a receipt that measured the fit before the
+    cut would certify a model that was thrown away. ``rms_before_m`` still
+    measures the old placement, which the cut did not touch.
+
+    Precondition: ``fit_centres``, when given, comes from the same
+    ``replaced_attachments`` call as ``report``.
     """
     limit = _validate_total_limit(max_total_move_m)
     out: dict[str, tuple[str, Offset]] = {
@@ -261,6 +304,7 @@ def clamp_to_first_placement(
         label: dict(entry) for label, entry in report.get("markers", {}).items()
     }
     clamped_markers: list[str] = []
+    restated_fit = False
     for label, marker_entry in markers_report.items():
         if label not in out or label not in first_attachments:
             continue
@@ -275,6 +319,12 @@ def clamp_to_first_placement(
             out[label] = (body, (float(final[0]), float(final[1]), float(final[2])))
             dist = limit
             clamped_markers.append(label)
+            centre = None if fit_centres is None else fit_centres.get(label)
+            if centre is not None:
+                marker_entry["rms_after_m"] = _rms_at_placement(
+                    float(marker_entry["rms_after_m"]), centre, current, final
+                )
+                restated_fit = True
         else:
             final = current
         if prev_attachments is not None and label in prev_attachments:
@@ -282,6 +332,11 @@ def clamp_to_first_placement(
             marker_entry["moved_m"] = float(np.linalg.norm(final - prev))
         marker_entry["total_move_from_first_m"] = dist
         marker_entry["clamped"] = was_clamped
+    if restated_fit:
+        updated_report["rms_after_m"] = _pooled_rms(
+            [entry["rms_after_m"] for entry in markers_report.values()],
+            [entry["frames_used"] for entry in markers_report.values()],
+        )
     updated_report["max_total_move_m"] = limit
     updated_report["clamped_markers"] = sorted(clamped_markers)
     updated_report["markers"] = markers_report
@@ -307,7 +362,7 @@ def replace_run_markers(
             label: (body, (float(o[0]), float(o[1]), float(o[2])))
             for label, (body, o) in calibrated.attachments.items()
         }
-    attachments, report = replaced_attachments(
+    attachments, report, fit_centres = replaced_attachments(
         lane.plant.create_ik,
         lane.points,
         lane.valid,
@@ -323,6 +378,7 @@ def replace_run_markers(
         report,
         max_total_move_limit(args),
         prev_attachments=calibrated.attachments,
+        fit_centres=fit_centres,
     )
     adapter, kin = lane.kinematics(
         calibrated.spec_bytes,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,32 @@ def swing(plant: Any, truth: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     return q, points
 
 
+def _local_positions(
+    rotations: dict[str, np.ndarray],
+    origins: dict[str, np.ndarray],
+    points: np.ndarray,
+    index: int,
+    body: str,
+) -> np.ndarray:
+    """One marker's measured positions expressed in its segment's frame."""
+    return np.einsum("fji,fj->fi", rotations[body], points[:, index] - origins[body])
+
+
+def _rms_to(points_local: np.ndarray, offset: Sequence[float]) -> float:
+    """RMS distance of the measured positions from a placement on the segment."""
+    delta = points_local - np.asarray(offset, dtype=float)
+    return float(np.sqrt(np.mean(np.sum(np.square(delta), axis=1))))
+
+
+def _pooled(markers: dict[str, dict[str, Any]], key: str) -> float:
+    """Frame-weighted root-mean-square of a per-marker receipt field."""
+    weights = np.array(
+        [float(entry["frames_used"]) for entry in markers.values()], dtype=float
+    )
+    values = np.array([float(entry[key]) for entry in markers.values()], dtype=float)
+    return float(np.sqrt(np.sum(weights * np.square(values)) / max(weights.sum(), 1.0)))
+
+
 def _shifted(truth: dict[str, Any], by_m: float) -> dict[str, Any]:
     """The true attachments, each offset moved by ``by_m``."""
     rng = np.random.default_rng(7)
@@ -108,7 +135,7 @@ def test_misplaced_markers_return_to_their_segments(plant, truth, swing) -> None
     q, points = swing
     start = _shifted(truth, 0.02)
     before = json.dumps(start, sort_keys=True)
-    placed, report = replaced_attachments(
+    placed, report, centres = replaced_attachments(
         plant.create_ik,
         points,
         np.ones(points.shape[:2], dtype=bool),
@@ -122,6 +149,8 @@ def test_misplaced_markers_return_to_their_segments(plant, truth, swing) -> None
     for label, (body, offset) in truth.items():
         assert placed[label][0] == body
         np.testing.assert_allclose(placed[label][1], offset, atol=1e-8)
+        # A move the per-pass cap never binds is already the fit centre.
+        np.testing.assert_allclose(centres[label], placed[label][1], atol=1e-9)
     assert report["rms_before_m"] == pytest.approx(0.02, rel=1e-6)
     assert report["rms_after_m"] < 1e-8
     assert report["moved"] == len(truth)
@@ -133,7 +162,7 @@ def test_markers_on_kept_segments_stay(plant, truth, swing) -> None:
     """Clubhead markers stay put; markers on other segments move."""
     q, points = swing
     start = _shifted(truth, 0.02)
-    placed, report = replaced_attachments(
+    placed, report, _ = replaced_attachments(
         plant.create_ik,
         points,
         np.ones(points.shape[:2], dtype=bool),
@@ -213,7 +242,7 @@ def test_clamp_to_first_placement_limits_cumulative_move_and_records_receipt(
     labels = tuple(truth)
     step_settings = PlacementSettings(max_move_m=0.03)
 
-    pass1, report1 = replaced_attachments(
+    pass1, report1, centres1 = replaced_attachments(
         plant.create_ik,
         points,
         valid,
@@ -224,7 +253,12 @@ def test_clamp_to_first_placement_limits_cumulative_move_and_records_receipt(
         keep_bodies=(),
     )
     pass1, report1 = clamp_to_first_placement(
-        pass1, first, report1, max_total_move_m=0.05, prev_attachments=first
+        pass1,
+        first,
+        report1,
+        max_total_move_m=0.05,
+        prev_attachments=first,
+        fit_centres=centres1,
     )
     assert report1["max_total_move_m"] == pytest.approx(0.05)
     assert report1["clamped_markers"] == []
@@ -233,7 +267,7 @@ def test_clamp_to_first_placement_limits_cumulative_move_and_records_receipt(
     )
     assert report1["markers"]["BackTop"]["clamped"] is False
 
-    pass2, report2 = replaced_attachments(
+    pass2, report2, centres2 = replaced_attachments(
         plant.create_ik,
         points,
         valid,
@@ -244,7 +278,12 @@ def test_clamp_to_first_placement_limits_cumulative_move_and_records_receipt(
         keep_bodies=(),
     )
     pass2, report2 = clamp_to_first_placement(
-        pass2, first, report2, max_total_move_m=0.05, prev_attachments=pass1
+        pass2,
+        first,
+        report2,
+        max_total_move_m=0.05,
+        prev_attachments=pass1,
+        fit_centres=centres2,
     )
     assert report2["clamped_markers"] == sorted(truth)
     assert report2["markers"]["BackTop"]["total_move_from_first_m"] == pytest.approx(
@@ -266,7 +305,7 @@ def test_clamp_to_first_placement_none_disables_limit_and_validates(
     q, points = swing
     first = _shifted(truth, 0.08)
     valid = np.ones(points.shape[:2], dtype=bool)
-    placed, report = replaced_attachments(
+    placed, report, centres = replaced_attachments(
         plant.create_ik,
         points,
         valid,
@@ -277,7 +316,12 @@ def test_clamp_to_first_placement_none_disables_limit_and_validates(
         keep_bodies=(),
     )
     unclamped, report = clamp_to_first_placement(
-        placed, first, report, max_total_move_m=None, prev_attachments=first
+        placed,
+        first,
+        report,
+        max_total_move_m=None,
+        prev_attachments=first,
+        fit_centres=centres,
     )
     assert report["max_total_move_m"] is None
     assert report["clamped_markers"] == []
@@ -375,3 +419,143 @@ def test_replace_run_markers_tracks_first_placement_across_passes(
             np.asarray(cal2.attachments["BackTop"][1]) - np.asarray(first["BackTop"][1])
         )
     ) == pytest.approx(0.05, abs=1e-9)
+
+
+def test_clamp_refreshes_the_receipt_rms_to_the_shipped_offsets(
+    plant, truth, swing
+) -> None:
+    """A cut receipt reports the fit of the placement that actually ships (#16039).
+
+    ``rms_after_m`` is the receipt's only "after" number, so a clamp that
+    rewrites an offset without refreshing it certifies a fit the shipped
+    model does not have.
+    """
+    q, points = swing
+    first = _shifted(truth, 0.08)
+    valid = np.ones(points.shape[:2], dtype=bool)
+    labels = tuple(truth)
+    step_settings = PlacementSettings(max_move_m=0.03)
+
+    placed1, report1, centres1 = replaced_attachments(
+        plant.create_ik, points, valid, labels, first, q, step_settings, keep_bodies=()
+    )
+    pass1, _ = clamp_to_first_placement(
+        placed1,
+        first,
+        report1,
+        max_total_move_m=0.05,
+        prev_attachments=first,
+        fit_centres=centres1,
+    )
+    placed, report, centres = replaced_attachments(
+        plant.create_ik, points, valid, labels, pass1, q, step_settings, keep_bodies=()
+    )
+    stale = json.loads(json.dumps(report))
+
+    shipped, clamped = clamp_to_first_placement(
+        placed,
+        first,
+        report,
+        max_total_move_m=0.05,
+        prev_attachments=pass1,
+        fit_centres=centres,
+    )
+    assert clamped["clamped_markers"] == sorted(truth)
+
+    bodies = sorted({body for body, _ in truth.values()})
+    rotations, origins = segment_poses(plant.create_ik, bodies, q)
+    for index, (label, (body, _)) in enumerate(truth.items()):
+        measured = _local_positions(rotations, origins, points, index, body)
+        entry, cut = clamped["markers"][label], stale["markers"][label]
+        assert entry["rms_after_m"] == pytest.approx(
+            _rms_to(measured, shipped[label][1]), rel=1e-9
+        )
+        assert entry["rms_after_m"] > cut["rms_after_m"]
+        assert entry["rms_before_m"] == cut["rms_before_m"]
+    assert clamped["rms_after_m"] == pytest.approx(
+        _pooled(clamped["markers"], "rms_after_m"), rel=1e-9
+    )
+    assert clamped["rms_after_m"] > stale["rms_after_m"]
+
+
+def test_clamp_leaves_the_receipt_rms_alone_when_nothing_is_cut(
+    plant, truth, swing
+) -> None:
+    """Inside the budget the receipt keeps the numbers the placement reported."""
+    q, points = swing
+    first = _shifted(truth, 0.08)
+    valid = np.ones(points.shape[:2], dtype=bool)
+    placed, report, centres = replaced_attachments(
+        plant.create_ik,
+        points,
+        valid,
+        tuple(truth),
+        first,
+        q,
+        PlacementSettings(max_move_m=0.03),
+        keep_bodies=(),
+    )
+    before = json.loads(json.dumps(report))
+    shipped, clamped = clamp_to_first_placement(
+        placed,
+        first,
+        report,
+        max_total_move_m=0.05,
+        prev_attachments=first,
+        fit_centres=centres,
+    )
+    assert clamped["clamped_markers"] == []
+    assert shipped == placed
+    assert clamped["rms_after_m"] == before["rms_after_m"]
+    for label, entry in clamped["markers"].items():
+        assert entry["rms_after_m"] == before["markers"][label]["rms_after_m"]
+        assert entry["rms_before_m"] == before["markers"][label]["rms_before_m"]
+
+
+def test_clamp_restates_the_rms_of_only_the_markers_it_cuts() -> None:
+    """A cut marker's RMS is recomputed at the shipped offset; the rest stand."""
+    stale_pooled = float(np.sqrt((5 * 0.01**2 + 10 * 0.02**2) / 15))
+    report: dict[str, Any] = {
+        "rms_after_m": stale_pooled,
+        "markers": {
+            "CUT": {
+                "body": "Spine",
+                "moved_m": 0.06,
+                "rms_before_m": 0.09,
+                "rms_after_m": 0.01,
+                "frames_used": 5,
+            },
+            "KEPT": {
+                "body": "Spine",
+                "moved_m": 0.04,
+                "rms_before_m": 0.07,
+                "rms_after_m": 0.02,
+                "frames_used": 10,
+            },
+        },
+    }
+    first = {"CUT": ("Spine", (0.0, 0.0, 0.10)), "KEPT": ("Spine", (0.0, 0.0, 0.10))}
+    placed = {"CUT": ("Spine", (0.0, 0.0, 0.16)), "KEPT": ("Spine", (0.0, 0.0, 0.14))}
+    # Every measurement of CUT sits at 0.15, so its spread about the centre is nil.
+    centres = {"CUT": (0.0, 0.0, 0.15), "KEPT": (0.0, 0.0, 0.15)}
+
+    shipped, clamped = clamp_to_first_placement(
+        placed,
+        first,
+        report,
+        max_total_move_m=0.05,
+        prev_attachments=first,
+        fit_centres=centres,
+    )
+
+    assert clamped["clamped_markers"] == ["CUT"]
+    np.testing.assert_allclose(shipped["CUT"][1], (0.0, 0.0, 0.15), atol=1e-12)
+    assert shipped["KEPT"] == placed["KEPT"]
+    assert clamped["markers"]["CUT"]["rms_after_m"] == pytest.approx(0.0, abs=1e-12)
+    assert clamped["markers"]["KEPT"]["rms_after_m"] == 0.02
+    assert clamped["markers"]["KEPT"]["rms_before_m"] == 0.07
+    assert clamped["rms_after_m"] == pytest.approx(
+        float(np.sqrt((5 * 0.0**2 + 10 * 0.02**2) / 15))
+    )
+    assert clamped["rms_after_m"] != stale_pooled
+    json.dumps(clamped)
