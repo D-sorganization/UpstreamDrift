@@ -48,13 +48,15 @@ _TRAIL = "swing_plane:nullspace_trail"
 #: Names the strict source: every number traces back to Pinocchio's RNEA.
 _SOURCE = "pinocchio:club_subtree_load"
 _ORIGIN = (0.0, 0.0, 0.0)
+#: a 1-D vector from either a sequence or an array
+Vec = Sequence[float] | np.ndarray
 NULLSPACE_LEGEND = (
     "Least-cancellation two-hand split of the strict Pinocchio ZTCF/ZVCF "
     "club load (null-space member, not a measured contact)"
 )
 
 
-def _triple(value: Sequence[float], name: str) -> tuple[float, float, float]:
+def _triple(value: Vec, name: str) -> tuple[float, float, float]:
     arr = np.asarray(value, dtype=float)
     if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
         raise ValueError(f"{name} must be a finite 3-vector")
@@ -64,8 +66,8 @@ def _triple(value: Sequence[float], name: str) -> tuple[float, float, float]:
 def nullspace_wrenches(
     p_l: Sequence[float],
     p_r: Sequence[float],
-    force_n: Sequence[float],
-    moment_nm: Sequence[float],
+    force_n: Vec,
+    moment_nm: Vec,
     *,
     load_kind: str = "total",
     objective: str = "min_cancellation",
@@ -162,8 +164,8 @@ def _glyphs(
 def nullspace_arrows(
     p_l: Sequence[float],
     p_r: Sequence[float],
-    force_n: Sequence[float],
-    moment_nm: Sequence[float],
+    force_n: Vec,
+    moment_nm: Vec,
     style: ForceGlyphStyle,
     *,
     time_s: float = 0.0,

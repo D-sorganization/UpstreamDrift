@@ -59,6 +59,14 @@ NET_FORCE_LABEL = "swing_plane:mackenzie_net"
 _NET_SOURCE = "pinocchio:club_newton_euler"
 _EPS = 1e-9
 FSP_WINDOW_MS = 100.0
+#: a 1-D vector from either a sequence or an array
+Vec = Sequence[float] | np.ndarray
+
+
+def _triple(values: Any) -> tuple[float, float, float]:
+    """A fixed-length float triple from any length-3 vector."""
+    arr = np.asarray(values, dtype=float)
+    return (float(arr[0]), float(arr[1]), float(arr[2]))
 
 
 def _path(value: Any, name: str) -> np.ndarray:
@@ -79,7 +87,7 @@ def _times(value: Any, rows: int) -> np.ndarray:
     return arr
 
 
-def club_head_velocity(times: Sequence[float], head: Any) -> np.ndarray:
+def club_head_velocity(times: Vec, head: Any) -> np.ndarray:
     """Rate of the recorded clubhead path: central differences, one-sided ends."""
     path = _path(head, "head")
     return np.gradient(path, _times(times, path.shape[0]), axis=0)
@@ -87,7 +95,7 @@ def club_head_velocity(times: Sequence[float], head: Any) -> np.ndarray:
 
 def fsp_plane_of(
     head: Any,
-    times: Sequence[float] | None = None,
+    times: Vec | None = None,
     *,
     impact_s: float | None = None,
     window_ms: float = FSP_WINDOW_MS,
@@ -115,7 +123,7 @@ def fsp_plane_of(
     return fit_kwon_fsp_plane(path)
 
 
-def isp_planes_of(head: Any, grip: Any, times: Sequence[float]) -> tuple[Any, ...]:
+def isp_planes_of(head: Any, grip: Any, times: Vec) -> tuple[Any, ...]:
     """One instantaneous plane per state, or ``None`` where it is degenerate.
 
     The plane spans the club shaft and the clubhead velocity (the TrackMan
@@ -181,8 +189,8 @@ class PlaneSeries:
             WrenchKind.EXTERNAL,
             NET_FORCE_LABEL,
             "clubhead",
-            tuple(float(v) for v in self.head_m[index]),
-            tuple(float(v) for v in force),
+            _triple(self.head_m[index]),
+            _triple(force),
             source=_NET_SOURCE,
         )
         set_ = build_glyphs(
@@ -219,7 +227,7 @@ def plane_series(
     head: Any,
     grip: Any,
     net_force_n: Any,
-    times: Sequence[float],
+    times: Vec,
     look: SwingPlaneLook,
     style: ForceGlyphStyle,
     *,

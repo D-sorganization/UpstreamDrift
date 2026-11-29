@@ -122,13 +122,25 @@ def plane_corners(plane: Any, half_size_m: float) -> np.ndarray:
     )
 
 
+def _xyz(values: Any) -> Vec3:
+    """A fixed-length float triple, so the glyph records type-check."""
+    arr = np.asarray(values, dtype=float)
+    return (float(arr[0]), float(arr[1]), float(arr[2]))
+
+
+def _rgba(colour: Sequence[float]) -> Rgba:
+    """A fixed-length float quad for a glyph colour."""
+    arr = np.asarray(colour, dtype=float)
+    return (float(arr[0]), float(arr[1]), float(arr[2]), float(arr[3]))
+
+
 def _edges(
     corners: np.ndarray, rgba: Rgba, width_m: float
 ) -> tuple[LineSegmentGlyph, ...]:
     return tuple(
         LineSegmentGlyph(
-            start=tuple(float(v) for v in corners[i]),
-            end=tuple(float(v) for v in corners[(i + 1) % len(corners)]),
+            start=_xyz(corners[i]),
+            end=_xyz(corners[(i + 1) % len(corners)]),
             rgba=rgba,
             width_m=width_m,
         )
@@ -141,7 +153,7 @@ def plane_quad_segments(
 ) -> tuple[LineSegmentGlyph, ...]:
     """The closed four-edge outline of ``plane``."""
     return _edges(
-        plane_corners(plane, look.quad_half_size_m), tuple(rgba), look.line_width_m
+        plane_corners(plane, look.quad_half_size_m), _rgba(rgba), look.line_width_m
     )
 
 
@@ -156,11 +168,12 @@ def plane_ribbon(
     if len(taken) < 2:
         return ()
     rings = [plane_corners(p, look.quad_half_size_m) for p in taken]
+    colour = _rgba(rgba)
     return tuple(
         LineSegmentGlyph(
-            start=tuple(float(v) for v in rings[k][corner]),
-            end=tuple(float(v) for v in rings[k + 1][corner]),
-            rgba=tuple(rgba),
+            start=_xyz(rings[k][corner]),
+            end=_xyz(rings[k + 1][corner]),
+            rgba=colour,
             width_m=look.line_width_m,
         )
         for k in range(len(rings) - 1)
@@ -172,10 +185,10 @@ def plane_disc(plane: Any, rgba: Rgba, look: SwingPlaneLook) -> EllipsoidGlyph:
     """``plane`` as a flattened ellipsoid: a disc lying in the plane."""
     origin, axes = plane_frame(plane)
     return EllipsoidGlyph(
-        centre=tuple(float(v) for v in origin),
-        axes=tuple(tuple(float(v) for v in row) for row in axes),
+        centre=_xyz(origin),
+        axes=tuple(_xyz(row) for row in axes),
         radii=(look.disc_radius_m, look.disc_radius_m, look.disc_thickness_m),
-        rgba=tuple(rgba),
+        rgba=_rgba(rgba),
         label="swing_plane:isp_disc",
     )
 
