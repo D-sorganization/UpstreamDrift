@@ -24,9 +24,15 @@ drives that branch with a row-space vector and asserts the envelope stays empty.
 review flagged: the module ranks with an absolute `singular_tol` while `pinv` ranks relatively, and
 the two now fail closed instead of silently disagreeing.
 
-**No clamp that launders a broken basis.** The `min(1.0, max(0.0, .))` on the null fraction is gone;
-an out-of-range basis is caught by the projector agreement check and raises, which is what
-`nullspace_proposals` consents to ("fail closed instead of inventing a closure").
+**No clamp that launders a broken basis.** The projector agreement check runs _before_ any clamping,
+so an out-of-range basis raises — which is what `nullspace_proposals` consents to ("fail closed
+instead of inventing a closure"), and what `test_broken_basis_raises_instead_of_clamping_into_a_valid_score`
+drives with a basis scaled by 2. The `min(1.0, max(0.0, .))` on the null fraction is deliberately
+**kept**, because it is numerically required rather than a cover-up: once the deviation check has
+passed, `diag(B·Bᵀ)` is within `basis_tol` (1e-9) of a true projector diagonal, so it can still be
+fractionally outside `[0, 1]`, and taking `sqrt` of that yields `nan` and an opaque
+`invalid joint observability entry` instead of the projector message. It can now move a value by at
+most `1e-9`; before this change it could move an arbitrarily wrong basis to exactly `1.0`.
 
 **The sibling module's rank-deficiency refusal is restored.** `analyze_grip_jacobian_nullspace`
 raises on `is_singular` in `propose_nullspace_offsets`; this module dropped that check. Both
@@ -40,10 +46,13 @@ and `amplitude_budget_rad` defaults to `admission.PREREGISTERED_TOLERANCES["repl
 recorded budget and now raise.
 
 **Trunk DOFs share one definition with WP4 #15886.** `_TORSO`'s substring list, which counted
-`pelvis_*`, `spine_*` and `chest_*` as trunk while WP4 did not, is replaced by
-`is_trunk_coordinate`, derived from `full_body_v2.V2_TRUNK.coordinates`. `_infer_weights` no longer
-falls back to a positional half-split that would label arbitrary coordinate blocks as `torso_led`;
-it raises when no trunk or arm DOF is present.
+`pelvis_*`, `spine_*` and `chest_*` as trunk while WP4 did not, is gone. The predicate is now
+`full_body_v2.is_trunk_coordinate` — a single function in the module that declares `V2_TRUNK`,
+imported by both work packages rather than re-declared in each, so the trunk DOF set cannot drift
+between WP4's torque ceiling and WP6's strategy weights. `test_trunk_rule_is_the_shared_authority_not_a_wp6_copy`
+asserts identity with the authority object. `_infer_weights` no longer falls back to a positional
+half-split that would label arbitrary coordinate blocks as `torso_led`; it raises when no trunk or
+arm DOF is present.
 
 **Envelope exclusion, unchanged.** The filter on `c.passed` before building bounds was already
 correct and is untouched; the test now additionally asserts the rejected amplitudes are absent from

@@ -19,14 +19,9 @@ from src.shared.python.motion_matching.club_only.nullspace_proposals import (
     NullSpaceAnalysis,
     analyze_grip_jacobian_nullspace,
 )
-from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.motion_matching.full_body_v2 import is_trunk_coordinate
 from src.shared.python.optimization.admission import PREREGISTERED_TOLERANCES
 
-#: Trunk DOFs are exactly the coordinates ``V2_TRUNK`` declares, so WP4's
-#: coupled-trunk torque ceiling and WP6's strategy weights agree (#15787).
-_TRUNK_PREFIXES = tuple(
-    sorted({f"{c.split('_', 1)[0]}_" for c in V2_TRUNK.coordinates})
-)
 _ARM = ("arm", "shoulder", "elbow", "wrist", "forearm", "hand", "ulnar", "radial")
 #: Whole-swing joint RMS budget this WP's perturbations must stay inside.
 _AMPLITUDE_BUDGET_RAD = float(PREREGISTERED_TOLERANCES["replay_joint_rms_rad"])
@@ -45,11 +40,6 @@ class CandidateGateEvaluator(Protocol):
         strategy: str,
     ) -> tuple[bool, tuple[str, ...]]:
         """Return ``(passed, reasons)`` for tracking, dynamics, and replay."""
-
-
-def is_trunk_coordinate(name: str) -> bool:
-    """True when ``name`` is a ``V2_TRUNK`` coordinate (shared WP4/WP6 rule)."""
-    return str(name).lower().startswith(_TRUNK_PREFIXES)
 
 
 def _arr(

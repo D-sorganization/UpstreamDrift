@@ -25,11 +25,15 @@ from src.shared.python.motion_matching.club_only.canonical_v2_nullspace import (
     is_trunk_coordinate,
     shared_constraint_residual,
 )
+from src.shared.python.motion_matching.club_only import canonical_v2_nullspace
 from src.shared.python.motion_matching.club_only.nullspace_proposals import (
     NullSpaceAnalysis,
     analyze_grip_jacobian_nullspace,
 )
 from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.motion_matching.full_body_v2 import (
+    is_trunk_coordinate as authority_is_trunk,
+)
 from src.shared.python.optimization.admission import PREREGISTERED_TOLERANCES
 
 pytestmark = pytest.mark.unit
@@ -107,6 +111,25 @@ def test_trunk_definition_matches_the_shared_v2_authority() -> None:
         assert not is_trunk_coordinate(other), other
     spec = _spec()
     assert spec.trunk_indices() == (0, 1)
+
+
+def test_trunk_rule_is_the_shared_authority_not_a_wp6_copy() -> None:
+    """WP6 must reuse ``full_body_v2``'s predicate, not re-declare one (#15888-5).
+
+    Two independent copies of the trunk rule is how WP4 and WP6 came to classify
+    different DOFs as trunk; identity with the authority module is what stops
+    them drifting apart again, and it is what the change fragment claims.
+    """
+    assert canonical_v2_nullspace.is_trunk_coordinate is authority_is_trunk
+    for name, want in (
+        ("lumbar_flexion", True),
+        ("THORACIC_AXIAL_ROTATION", True),
+        ("pelvis_tilt", False),
+        ("chest_rot", False),
+        ("spine_bend", False),
+        ("trunk_flex", False),
+    ):
+        assert authority_is_trunk(name) is want, name
 
 
 def test_kernel_offsets_report_a_recomputed_relative_residual() -> None:
