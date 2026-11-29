@@ -144,8 +144,15 @@ def bind_fit_visual_package(
         raise ValueError("Visual package joint order differs from the fit's model")
     if tuple(package.coordinate_units) != tuple(binding.coordinate_units):
         raise ValueError("Visual package coordinate units differ from the fit's model")
+    from src.shared.python.motion_matching.pipeline.plants.mujoco_plant import (
+        MujocoMatchingPlant,
+    )
+
+    plant = binding.plant
+    if not isinstance(plant, MujocoMatchingPlant):
+        raise ValueError("Visual package selection requires a MuJoCo native plant")
     visual = package.visual_model
-    canonical = binding.plant.adapter.model
+    canonical = plant.adapter.model
     if visual.nq != canonical.nq or visual.nv != canonical.nv:
         raise ValueError("Visual package coordinate dimensions differ from the fit")
     package_geoms = _package_only_geoms(visual, canonical)
