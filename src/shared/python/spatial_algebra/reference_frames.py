@@ -12,12 +12,14 @@ Also includes Functional Swing Plane (FSP) computation for post-simulation analy
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
+import math
 from typing import TYPE_CHECKING, Any
 
-import math
 import numpy as np
+from numpy.typing import NDArray
 
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -477,3 +479,187 @@ class ReferenceFrameTransformer:
             raise ValueError("Swing plane not set")
 
         return decompose_wrench_in_swing_plane(wrench, self.swing_plane)
+
+
+@dataclass(frozen=True)
+class InstantaneousSwingPlaneState:
+    """Instantaneous shaft-and-hub swing plane state for a single frame."""
+
+    hub_position_m: NDArray[np.float64]
+    head_position_m: NDArray[np.float64]
+    shaft_axis_s: NDArray[np.float64]
+    sweep_tangent_t: NDArray[np.float64]
+    normal_n: NDArray[np.float64]
+    shaft_degenerate: bool
+    motion_degenerate: bool
+    collinear_degenerate: bool
+    valid: bool
+    inclination_deg: float
+    direction_deg: float
+
+
+def _as_finite_vec3(
+    values: NDArray[np.float64] | Sequence[float],
+    name: str,
+) -> NDArray[np.float64]:
+    """Validate and return a finite float64 3-vector copy."""
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
+        raise ValueError(f"{name} must be a finite 3-vector")
+    return arr.copy()
+
+
+def _as_unit_finite_vec3(
+    values: NDArray[np.float64] | Sequence[float] | None,
+    *,
+    unit_tol: float = 1e-3,
+) -> NDArray[np.float64] | None:
+    """Return normalized 3-vector when finite and unit-length, else None."""
+    if values is None:
+        return None
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
+        return None
+    mag = _norm3(arr)
+    return (arr / mag) if abs(mag - 1.0) <= unit_tol else None
+
+
+def _align_isp_normal(
+    normal: NDArray[np.float64],
+    previous_normal: NDArray[np.float64] | Sequence[float] | None,
+    reference_normal: NDArray[np.float64] | Sequence[float] | None,
+    tolerance: float,
+) -> NDArray[np.float64]:
+    """Orient unit normal by previous_normal, reference_normal, or +z/dominant axis."""
+    prev = _as_unit_finite_vec3(previous_normal)
+    if prev is not None:
+        return -normal if float(np.dot(normal, prev)) < 0.0 else normal
+    if reference_normal is not None:
+        ref = np.asarray(reference_normal, dtype=np.float64)
+        is_valid_ref = (
+            ref.shape == (3,)
+            and bool(np.all(np.isfinite(ref)))
+            and _norm3(ref) > tolerance
+        )
+        if is_valid_ref:
+            return -normal if float(np.dot(normal, ref)) < 0.0 else normal
+    if abs(float(normal[2])) > tolerance:
+        return -normal if float(normal[2]) < 0.0 else normal
+    dom = int(np.argmax(np.abs(normal)))
+    return -normal if float(normal[dom]) < 0.0 else normal
+
+
+def compute_shaft_hub_isp(
+    hub_position_m: NDArray[np.float64] | Sequence[float],
+    head_position_m: NDArray[np.float64] | Sequence[float],
+    hub_velocity_m_s: NDArray[np.float64] | Sequence[float],
+    head_velocity_m_s: NDArray[np.float64] | Sequence[float],
+    *,
+    previous_normal: NDArray[np.float64] | Sequence[float] | None = None,
+    reference_normal: NDArray[np.float64] | Sequence[float] | None = None,
+    tolerance: float = 1e-6,
+) -> InstantaneousSwingPlaneState:
+    """Compute instantaneous shaft-and-hub swing plane state for one frame."""
+    if not math.isfinite(tolerance) or tolerance <= 0.0:
+        raise ValueError("tolerance must be finite and > 0")
+    hub_pos = _as_finite_vec3(hub_position_m, "hub_position_m")
+    head_pos = _as_finite_vec3(head_position_m, "head_position_m")
+    hub_vel = _as_finite_vec3(hub_velocity_m_s, "hub_velocity_m_s")
+    head_vel = _as_finite_vec3(head_velocity_m_s, "head_velocity_m_s")
+
+    shaft_vec = head_pos - hub_pos
+    shaft_len = _norm3(shaft_vec)
+    shaft_deg = shaft_len <= tolerance
+    zero3 = np.zeros(3, dtype=np.float64)
+    shaft_axis = zero3.copy() if shaft_deg else shaft_vec / shaft_len
+
+    vel_rel = head_vel - hub_vel
+    motion_deg = _norm3(vel_rel) <= tolerance
+    v_perp: NDArray[np.float64] = zero3
+    v_perp_len = 0.0
+    collinear_deg = False
+    if not shaft_deg and not motion_deg:
+        v_perp = vel_rel - float(np.dot(vel_rel, shaft_axis)) * shaft_axis
+        v_perp_len = _norm3(v_perp)
+        collinear_deg = v_perp_len <= tolerance
+
+    if shaft_deg or motion_deg or collinear_deg:
+        return InstantaneousSwingPlaneState(
+            hub_pos,
+            head_pos,
+            shaft_axis,
+            zero3,
+            zero3.copy(),
+            shaft_deg,
+            motion_deg,
+            collinear_deg,
+            False,
+            0.0,
+            0.0,
+        )
+
+    tangent = v_perp / v_perp_len
+    raw_normal = np.cross(shaft_axis, tangent)
+    unit_normal = _align_isp_normal(
+        raw_normal / _norm3(raw_normal), previous_normal, reference_normal, tolerance
+    )
+    incl_deg = float(math.degrees(math.acos(min(1.0, abs(float(unit_normal[2]))))))
+    dir_deg = float(
+        math.degrees(math.atan2(float(unit_normal[1]), float(unit_normal[0])))
+    )
+    return InstantaneousSwingPlaneState(
+        hub_pos,
+        head_pos,
+        shaft_axis,
+        tangent,
+        unit_normal,
+        False,
+        False,
+        False,
+        True,
+        incl_deg,
+        dir_deg,
+    )
+
+
+def compute_isp_sequence(
+    hub_positions_m: NDArray[np.float64] | Sequence[Sequence[float]],
+    head_positions_m: NDArray[np.float64] | Sequence[Sequence[float]],
+    hub_velocities_m_s: NDArray[np.float64] | Sequence[Sequence[float]],
+    head_velocities_m_s: NDArray[np.float64] | Sequence[Sequence[float]],
+    *,
+    tolerance: float = 1e-6,
+) -> tuple[InstantaneousSwingPlaneState, ...]:
+    """Compute temporal ISP sequence with continuity across valid segments."""
+    if not math.isfinite(tolerance) or tolerance <= 0.0:
+        raise ValueError("tolerance must be finite and > 0")
+    arrays: list[NDArray[np.float64]] = []
+    for raw, name in (
+        (hub_positions_m, "hub_positions_m"),
+        (head_positions_m, "head_positions_m"),
+        (hub_velocities_m_s, "hub_velocities_m_s"),
+        (head_velocities_m_s, "head_velocities_m_s"),
+    ):
+        arr = np.asarray(raw, dtype=np.float64)
+        if arr.ndim != 2 or arr.shape[1] != 3 or not bool(np.all(np.isfinite(arr))):
+            raise ValueError(f"{name} must be a finite (N, 3) array")
+        arrays.append(arr)
+    hub_pos, head_pos, hub_vel, head_vel = arrays
+    if len({a.shape for a in arrays}) != 1:
+        raise ValueError("All trajectory arrays must have identical (N, 3) shapes")
+
+    states: list[InstantaneousSwingPlaneState] = []
+    prev_valid: NDArray[np.float64] | None = None
+    for idx in range(hub_pos.shape[0]):
+        state = compute_shaft_hub_isp(
+            hub_pos[idx],
+            head_pos[idx],
+            hub_vel[idx],
+            head_vel[idx],
+            previous_normal=prev_valid,
+            tolerance=tolerance,
+        )
+        states.append(state)
+        if state.valid:
+            prev_valid = state.normal_n
+    return tuple(states)
