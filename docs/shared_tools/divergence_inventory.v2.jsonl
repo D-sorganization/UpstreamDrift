@@ -2331,6 +2331,7 @@
 {"path": "physics/energy_ledger_charts.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_ledger_contract.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_ledger_evaluator.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
+{"path": "physics/energy_ledger_nullspace_comparison.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_monitor.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/equipment.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/flexible_shaft.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
