@@ -30,6 +30,7 @@ Design by Contract
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -147,6 +148,7 @@ class ShallowingMetrics:
     passive_torque: float
     steepness_index: float
     shallowing_index: float
+    valid: bool = True
 
 
 def classify_swing_plane(
@@ -162,6 +164,9 @@ def classify_swing_plane(
       ``steepness_index > shallowing_index``, else ``shallow``.
 
     Design by Contract:
+        Preconditions:
+            - ``metrics`` must be marked valid (``metrics.valid`` is True).
+            - All numeric fields of ``metrics`` must be finite.
         Postconditions:
             - Returns one of the literal strings ``"steep"``, ``"on_plane"``,
               ``"shallow"``.
@@ -171,7 +176,25 @@ def classify_swing_plane(
 
     Returns:
         Classification label as a string literal.
+
+    Raises:
+        ValueError: If ``metrics`` is None, marked invalid, or contains any
+            non-finite (``NaN`` or ``inf``) metric value.
     """
+    if metrics is None:
+        raise ValueError("metrics must be provided")
+    if not bool(getattr(metrics, "valid", True)):
+        raise ValueError("Cannot classify swing plane from invalid metrics")
+    for field_name in (
+        "com_offset",
+        "passive_torque",
+        "steepness_index",
+        "shallowing_index",
+    ):
+        value = float(getattr(metrics, field_name))
+        if not math.isfinite(value):
+            raise ValueError(f"metrics.{field_name} must be finite, got {value!r}")
+
     delta = abs(metrics.steepness_index - metrics.shallowing_index)
     if delta < _ON_PLANE_THRESHOLD_M:
         return "on_plane"
