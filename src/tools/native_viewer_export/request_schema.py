@@ -15,6 +15,7 @@ import argparse
 import importlib
 import json
 import shlex
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, NoReturn
@@ -25,6 +26,25 @@ from src.tools.native_viewer_export.cli import build_parser, build_settings
 
 _SETTINGS_PATH = Path(__file__).with_name("request_schema_settings.json")
 EXPORT_STAGE = "export"
+
+
+@dataclass(frozen=True)
+class IspOverlayOptions:
+    """Optional ISP/FSP and MacKenzie 3D overlay flags for export requests."""
+
+    show_isp_planes: bool = False
+    show_mackenzie_forces: bool = False
+
+
+def extract_isp_overlay_options(request: dict[str, Any] | None) -> IspOverlayOptions:
+    """Extract optional ISP/MacKenzie overlay flags from an export request."""
+    options = request.get("options") if isinstance(request, dict) else None
+    if not isinstance(options, dict):
+        return IspOverlayOptions()
+    return IspOverlayOptions(
+        show_isp_planes=bool(options.get("show_isp_planes", False)),
+        show_mackenzie_forces=bool(options.get("show_mackenzie_forces", False)),
+    )
 
 
 @cache

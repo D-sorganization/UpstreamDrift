@@ -24,6 +24,10 @@ from src.shared.python.body_part_viz.mujoco_force_colors import (
 )
 from src.shared.python.force_overlay.glyphs import GlyphSet
 from src.tools.native_viewer_export.arrow_style import head_span_shaft_radii
+from src.tools.native_viewer_export.isp_3d_overlay import (
+    Isp3dOverlaySequence,
+    append_isp_overlays_to_mujoco_scene,
+)
 
 __all__ = ["apply_scene_overlays"]
 
@@ -37,6 +41,7 @@ def apply_scene_overlays(
     glyph_sets: Sequence[GlyphSet] | None,
     *,
     keep_geoms: Collection[int] = frozenset(),
+    isp_overlay: Isp3dOverlaySequence | None = None,
 ) -> None:
     """Shade the segments then add the glyphs of frame ``position``.
 
@@ -56,3 +61,5 @@ def apply_scene_overlays(
         )
         if frame.ellipsoids:
             add_ellipsoids_to_scene(scene, frame.ellipsoids)
+    if isp_overlay is not None:
+        append_isp_overlays_to_mujoco_scene(scene, isp_overlay, position)
