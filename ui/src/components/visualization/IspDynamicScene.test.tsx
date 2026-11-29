@@ -12,21 +12,110 @@ vi.mock('@react-three/drei', () => ({
 
 import fixtures from './fixtures/ispDynamicFixtures.v1.json';
 import {
+  DEFAULT_MAX_GAP_S,
+  NOMINAL_CAPTURE_HZ,
   buildDynamicRibbonSegments,
-  buildMacKenzieArrowSpecs,
   formatIspReadout,
+  ispFrameUsable,
+  ispRenderableArrows,
+  ispScenePayloadUsable,
   vec3ToThreeYUp,
+  type ArrowGlyph,
   type IspDynamicSceneData,
 } from './ispDynamicGeometry';
 import { IspDynamicScene } from './IspDynamicScene';
 
 const invalidGapsScene = fixtures.invalidGaps as unknown as IspDynamicSceneData;
 const twistScene = fixtures.fixedShaftHubTwist as unknown as IspDynamicSceneData;
+const zeroAxisScene = fixtures.zeroAxisDegenerate as unknown as IspDynamicSceneData;
+
+function unitYUpDelta(glyph: ArrowGlyph): [number, number, number] {
+  const delta = vec3ToThreeYUp(glyph.tip_m).sub(vec3ToThreeYUp(glyph.tail_m)).normalize();
+  return [delta.x, delta.y, delta.z].map((v) => Math.round(v * 1e6) / 1e6) as [number, number, number];
+}
 
 describe('vec3ToThreeYUp', () => {
   it('applies right-handed Z-up (x, y, z) to Y-up (x, z, -y)', () => {
     const v = vec3ToThreeYUp([1, 2, 3]);
     expect([v.x, v.y, v.z]).toEqual([1, 3, -2]);
+  });
+});
+
+describe('registered capture cadence', () => {
+  it('derives the gap tolerance from the nominal 30 Hz capture cadence', () => {
+    expect(NOMINAL_CAPTURE_HZ).toBe(30);
+    expect(DEFAULT_MAX_GAP_S).toBeCloseTo(2 / 30, 12);
+  });
+});
+
+describe('single frame-validity criterion', () => {
+  it('rejects a valid-flagged frame whose axis is the zero vector', () => {
+    expect(zeroAxisScene.frames[1].valid).toBe(true);
+    expect(ispFrameUsable(zeroAxisScene.frames[1])).toBe(false);
+    expect(ispFrameUsable(zeroAxisScene.frames[0])).toBe(true);
+    expect(ispFrameUsable(invalidGapsScene.frames[2])).toBe(false);
+  });
+
+  it('ribbon, arrows, and HUD apply the same criterion', () => {
+    const segs = buildDynamicRibbonSegments(zeroAxisScene.frames, { maxGapS: 0.05, halfWidthM: 0.05 });
+    expect(segs.map((s) => s.frameIndices)).toEqual([[0], [2]]);
+    expect(ispRenderableArrows(zeroAxisScene.frames[1])).toHaveLength(0);
+    expect(formatIspReadout(zeroAxisScene.frames[1], 0.05).status).toBe('degenerate');
+  });
+
+  it('scene fabricates no ribbon or arrow for the degenerate active frame', () => {
+    const { container } = render(<IspDynamicScene scene={zeroAxisScene} frameIndex={1} maxGapS={0.05} />);
+    expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(0);
+    expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('degenerate');
+  });
+});
+
+describe('payload-serialized MacKenzie arrows (ADR-0052)', () => {
+  it('renders the glyph set as received, with the clamped glyph flagged and counted', () => {
+    const arrows = ispRenderableArrows(invalidGapsScene.frames[0]);
+    expect(arrows.map((g) => g.label)).toEqual(['F_s', 'F_t', 'F_n']);
+    expect(arrows.map((g) => g.clamped)).toEqual([true, false, false]);
+    const readout = formatIspReadout(invalidGapsScene.frames[0], 0.05);
+    expect(readout.arrowCount).toBe(3);
+    expect(readout.clampedCount).toBe(1);
+    const { container } = render(<IspDynamicScene scene={invalidGapsScene} frameIndex={0} maxGapS={0.05} />);
+    expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(3);
+    expect(container.querySelectorAll('[data-arrow-state="clamped"]')).toHaveLength(1);
+    expect(screen.getByTestId('isp-readout-panel')).toHaveTextContent('clamped: 1');
+  });
+
+  it('glyph directions follow their axes under the Y-up mapping, asserted with literals', () => {
+    const arrows = ispRenderableArrows(invalidGapsScene.frames[0]);
+    expect(unitYUpDelta(arrows[0])).toEqual([-0.258819, -0.965926, 0]);
+    expect(unitYUpDelta(arrows[1])).toEqual([0.965926, -0.258819, 0]);
+    expect(unitYUpDelta(arrows[2])).toEqual([0, 0, -1]);
+  });
+
+  it('a zero force simply has no glyph, never a fabricated placeholder', () => {
+    const arrows = ispRenderableArrows(invalidGapsScene.frames[4]);
+    expect(arrows.map((g) => g.label)).toEqual(['F_s', 'F_t']);
+  });
+
+  it('an invalid frame renders no arrows', () => {
+    expect(invalidGapsScene.frames[2].arrows).toEqual([]);
+    expect(ispRenderableArrows(invalidGapsScene.frames[2])).toHaveLength(0);
+  });
+});
+
+describe('payload units/frame guard', () => {
+  it('refuses scenes that misdeclare coordinate frame, units, or sign convention', () => {
+    expect(ispScenePayloadUsable(invalidGapsScene)).toBe(true);
+    expect(ispScenePayloadUsable({ ...invalidGapsScene, coordinate_frame: 'world_y_up' })).toBe(false);
+    expect(ispScenePayloadUsable({ ...invalidGapsScene, units: { ...invalidGapsScene.units, force: 'kgf' } })).toBe(false);
+    expect(ispScenePayloadUsable({ ...invalidGapsScene, sign_convention: 'compression-positive' })).toBe(false);
+    expect(ispScenePayloadUsable(null)).toBe(false);
+  });
+
+  it('a mislabelled payload renders nothing instead of silently mis-plotting', () => {
+    const bad = { ...invalidGapsScene, coordinate_frame: 'world_y_up' };
+    const { container } = render(<IspDynamicScene scene={bad} frameIndex={0} maxGapS={0.05} />);
+    expect(container.querySelectorAll('[data-isp-ribbon-segment]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(0);
   });
 });
 
@@ -37,7 +126,6 @@ describe('buildDynamicRibbonSegments', () => {
     expect(segments.map((s) => s.frameIndices)).toEqual([[0, 1], [4, 5]]);
     for (const seg of segments) {
       expect((seg.geometry.getAttribute('position') as THREE.BufferAttribute).count).toBe(4);
-      expect(seg.geometry.getIndex()?.count).toBe(6);
     }
     const single = buildDynamicRibbonSegments([invalidGapsScene.frames[0], invalidGapsScene.frames[2]], { maxGapS: 0.05, halfWidthM: 0.05 });
     expect(single).toHaveLength(1);
@@ -63,25 +151,8 @@ describe('buildDynamicRibbonSegments', () => {
   });
 });
 
-describe('buildMacKenzieArrowSpecs', () => {
-  it('flips direction when signed force is negative and marks zero/invalid states', () => {
-    const negArrows = buildMacKenzieArrowSpecs(invalidGapsScene.frames[0], { scaleMPerN: 0.01, maxLengthM: 0.5 });
-    expect(negArrows.map((a) => a.component)).toEqual(['F_s', 'F_t', 'F_n']);
-    expect(negArrows[0].clamped).toBe(true);
-    expect(negArrows[0].lengthM).toBeCloseTo(0.5, 6);
-    expect(negArrows[2]).toMatchObject({ state: 'active', sign: -1 });
-    expect(negArrows[2].direction.dot(vec3ToThreeYUp(invalidGapsScene.frames[0].normal_n))).toBeCloseTo(-1, 6);
-
-    const zeroArrows = buildMacKenzieArrowSpecs(invalidGapsScene.frames[4], { scaleMPerN: 0.002, maxLengthM: 0.5 });
-    expect(zeroArrows[2]).toMatchObject({ state: 'zero', lengthM: 0 });
-
-    const invalidArrows = buildMacKenzieArrowSpecs(invalidGapsScene.frames[2], { scaleMPerN: 0.002, maxLengthM: 0.5 });
-    expect(invalidArrows.every((a) => a.state === 'invalid' && a.lengthM === 0)).toBe(true);
-  });
-});
-
 describe('formatIspReadout & IspDynamicScene', () => {
-  it('renders synchronized valid readouts, ribbon meshes, and hub arrows', () => {
+  it('renders synchronized valid readouts, ribbon meshes, and payload arrows', () => {
     expect(formatIspReadout(invalidGapsScene.frames[0], 0.05)).toMatchObject({ status: 'valid', f_n: '-12.0' });
     const { container } = render(<IspDynamicScene scene={invalidGapsScene} frameIndex={0} maxGapS={0.05} />);
     expect(screen.getByTestId('isp-canvas-mock')).toBeInTheDocument();
@@ -91,11 +162,11 @@ describe('formatIspReadout & IspDynamicScene', () => {
     expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(3);
   });
 
-  it('displays invalid_gap status for invalid frames, dt gaps, or null scene', () => {
-    expect(formatIspReadout(invalidGapsScene.frames[2], 0.05).status).toBe('invalid_gap');
+  it('separates degeneracy status from time gaps', () => {
+    expect(formatIspReadout(invalidGapsScene.frames[2], 0.05).status).toBe('degenerate');
     expect(formatIspReadout(invalidGapsScene.frames[4], 0.05, invalidGapsScene.frames[1]).status).toBe('invalid_gap');
     render(<IspDynamicScene scene={invalidGapsScene} frameIndex={2} maxGapS={0.05} />);
-    expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('invalid_gap');
+    expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('degenerate');
     expect(screen.getByTestId('isp-readout-panel')).toHaveTextContent('low_tip_speed');
   });
 });

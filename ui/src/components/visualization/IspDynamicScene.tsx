@@ -2,16 +2,18 @@ import { useEffect, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Line, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { buildArrowMeshGroup } from './forceOverlayScene';
 import {
   DEFAULT_MAX_GAP_S,
-  alignPlusYTo,
   buildDynamicRibbonSegments,
-  buildMacKenzieArrowSpecs,
   formatIspReadout,
-  isFiniteVec3,
+  glyphToThreeYUp,
+  ispFrameUsable,
+  ispRenderableArrows,
+  ispScenePayloadUsable,
   vec3ToThreeYUp,
+  type ArrowGlyph,
   type IspDynamicSceneData,
-  type MacKenzieArrowSpec,
 } from './ispDynamicGeometry';
 
 export interface IspDynamicSceneProps {
@@ -19,40 +21,31 @@ export interface IspDynamicSceneProps {
   frameIndex: number;
   maxGapS?: number;
   halfWidthM?: number;
-  scaleMPerN?: number;
-  maxArrowLengthM?: number;
   className?: string;
 }
 
-function MacKenzieArrowMesh({ arrow }: { arrow: MacKenzieArrowSpec }) {
-  const quat = useMemo(() => alignPlusYTo(arrow.direction), [arrow.direction]);
-  const headLen = Math.min(0.08, arrow.lengthM * 0.3);
-  const shaftLen = Math.max(0, arrow.lengthM - headLen);
-  const shaftMid = useMemo(() => arrow.anchor.clone().addScaledVector(arrow.direction, shaftLen * 0.5), [arrow.anchor, arrow.direction, shaftLen]);
-  const headMid = useMemo(() => arrow.anchor.clone().addScaledVector(arrow.direction, shaftLen + headLen * 0.5), [arrow.anchor, arrow.direction, shaftLen, headLen]);
+/** Render one serialized ADR-0052 arrow glyph through the shared mesh builder. */
+function IspArrowGlyphMesh({ glyph }: { glyph: ArrowGlyph }) {
+  const group = useMemo(() => buildArrowMeshGroup(glyphToThreeYUp(glyph)), [glyph]);
+  useEffect(() => () => {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
+      }
+    });
+  }, [group]);
 
   return (
-    <group name={`mackenzie-arrow-${arrow.component}`} data-isp-arrow={arrow.component} data-arrow-state={arrow.state}>
-      {arrow.state === 'active' && arrow.lengthM > 1e-6 && (
-        <>
-          {shaftLen > 1e-6 && (
-            <mesh position={[shaftMid.x, shaftMid.y, shaftMid.z]} quaternion={quat}>
-              <cylinderGeometry args={[0.01, 0.01, shaftLen, 12]} />
-              <meshStandardMaterial color={arrow.color} />
-            </mesh>
-          )}
-          <mesh position={[headMid.x, headMid.y, headMid.z]} quaternion={quat}>
-            <coneGeometry args={[0.024, headLen, 12]} />
-            <meshStandardMaterial color={arrow.color} />
-          </mesh>
-        </>
-      )}
+    <group name={`mackenzie-arrow-${glyph.label}`} data-isp-arrow={glyph.label} data-arrow-state={glyph.clamped ? 'clamped' : 'active'}>
+      <primitive object={group} />
     </group>
   );
 }
 
-export function IspDynamicOverlay({ scene, frameIndex, maxGapS = DEFAULT_MAX_GAP_S, halfWidthM, scaleMPerN, maxArrowLengthM }: IspDynamicSceneProps) {
-  const frames = useMemo(() => scene?.frames ?? [], [scene]);
+export function IspDynamicOverlay({ scene, frameIndex, maxGapS = DEFAULT_MAX_GAP_S, halfWidthM }: IspDynamicSceneProps) {
+  const usableScene = useMemo(() => (ispScenePayloadUsable(scene) ? scene : null), [scene]);
+  const frames = useMemo(() => (usableScene ? usableScene.frames : []), [usableScene]);
   const activeFrame = frameIndex >= 0 && frameIndex < frames.length ? frames[frameIndex] : null;
   const segments = useMemo(() => buildDynamicRibbonSegments(frames, { maxGapS, halfWidthM }), [frames, maxGapS, halfWidthM]);
 
@@ -60,9 +53,9 @@ export function IspDynamicOverlay({ scene, frameIndex, maxGapS = DEFAULT_MAX_GAP
     for (const seg of segments) seg.geometry.dispose();
   }, [segments]);
 
-  const arrows = useMemo(() => buildMacKenzieArrowSpecs(activeFrame, { scaleMPerN, maxLengthM: maxArrowLengthM }), [activeFrame, scaleMPerN, maxArrowLengthM]);
+  const arrows = useMemo(() => ispRenderableArrows(activeFrame), [activeFrame]);
   const shaftPoints = useMemo<[number, number, number][] | null>(() => {
-    if (!activeFrame || !isFiniteVec3(activeFrame.hub_m) || !isFiniteVec3(activeFrame.head_m)) return null;
+    if (!ispFrameUsable(activeFrame)) return null;
     const hub = vec3ToThreeYUp(activeFrame.hub_m);
     const head = vec3ToThreeYUp(activeFrame.head_m);
     return [[hub.x, hub.y, hub.z], [head.x, head.y, head.z]];
@@ -76,14 +69,15 @@ export function IspDynamicOverlay({ scene, frameIndex, maxGapS = DEFAULT_MAX_GAP
         </mesh>
       ))}
       {shaftPoints && <Line points={shaftPoints} color="#e2e8f0" lineWidth={3} />}
-      {arrows.map((arrow) => <MacKenzieArrowMesh key={arrow.component} arrow={arrow} />)}
+      {arrows.map((glyph) => <IspArrowGlyphMesh key={glyph.label} glyph={glyph} />)}
     </group>
   );
 }
 
 export function IspDynamicScene(props: IspDynamicSceneProps) {
   const { scene, frameIndex, maxGapS = DEFAULT_MAX_GAP_S, className = '' } = props;
-  const frames = scene?.frames ?? [];
+  const usableScene = ispScenePayloadUsable(scene) ? scene : null;
+  const frames = usableScene ? usableScene.frames : [];
   const activeFrame = frameIndex >= 0 && frameIndex < frames.length ? frames[frameIndex] : null;
   const prevFrame = frameIndex > 0 && frameIndex < frames.length ? frames[frameIndex - 1] : null;
   const readout = useMemo(() => formatIspReadout(activeFrame, maxGapS, prevFrame), [activeFrame, maxGapS, prevFrame]);
@@ -112,6 +106,9 @@ export function IspDynamicScene(props: IspDynamicSceneProps) {
           <dt className="text-token-subtle">|ω| (rad/s)</dt><dd className="text-right">{readout.omega_norm}</dd>
           <dt className="text-token-subtle">Inc (deg/s)</dt><dd className="text-right">{readout.inclination_rate_deg_s}</dd>
         </dl>
+        {readout.arrowCount > 0 && (
+          <div data-testid="isp-arrow-legend" className="text-xs text-token-subtle font-mono">arrows: {readout.arrowCount} · clamped: {readout.clampedCount}</div>
+        )}
         {readout.degeneracyFlags.length > 0 && (
           <div className="text-xs text-amber-300 font-mono truncate">flags: {readout.degeneracyFlags.join(', ')}</div>
         )}
