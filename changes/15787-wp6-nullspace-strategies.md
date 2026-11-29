@@ -57,3 +57,21 @@ arm DOF is present.
 **Envelope exclusion, unchanged.** The filter on `c.passed` before building bounds was already
 correct and is untouched; the test now additionally asserts the rejected amplitudes are absent from
 the envelope bound rather than only comparing counts.
+
+## Follow-Up: Declared Weights Must Not Run the Default Inference
+
+Re-auditing this head by execution found one defect that the review fixes themselves introduced. The
+entry point called `_infer_weights` before looking at `strategy_weights`, so a caller that declared
+its own weights still ran into the inferred defaults' guards: a joint set with no arm DOF aborted
+with `no arm/wrist coordinate in joint_names; arm_wrist_led is empty`, and one with no trunk DOF
+with `no V2_TRUNK coordinate in joint_names` — even though the inferred map was discarded by the very
+next statement and neither default strategy had been requested. A guard on a value the caller
+overrode is not a contract, it is a spurious failure at a public boundary, and it would have bitten
+the first WP5 caller that named its own strategies.
+
+The inference is now the `else` branch of the override, so its refusal only applies to the
+`torso_led` / `arm_wrist_led` pair it actually produces.
+`test_declared_weights_do_not_run_the_default_inference` drives both name sets (no arm DOF, no
+trunk DOF) through declared weights and asserts the report carries exactly the caller's strategy;
+the inferred-path refusal is still pinned by `test_infer_weights_refuses_a_positional_guess`. No
+other behaviour, error text or budget changed.

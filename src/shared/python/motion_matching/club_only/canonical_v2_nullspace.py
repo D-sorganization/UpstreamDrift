@@ -488,11 +488,12 @@ def generate_and_qualify_nullspace_strategies(
     if analysis.basis.shape[1] < 1:
         raise ValueError("empty null-space basis; no underdetermined body DOFs")
     obs = _obs_from_analysis(spec.joint_names, analysis, j_shared)
-    wmap = _infer_weights(spec.joint_names, spec.trunk_indices())
     if strategy_weights is not None:
         wmap = {
             str(k): _arr(v, f"weights[{k}]", 1) for k, v in strategy_weights.items()
         }
+    else:
+        wmap = _infer_weights(spec.joint_names, spec.trunk_indices())
     seeded = {
         str(k): _unit(f"direction[{k}]", np.asarray(v, float), nq)
         for k, v in (strategy_directions or {}).items()

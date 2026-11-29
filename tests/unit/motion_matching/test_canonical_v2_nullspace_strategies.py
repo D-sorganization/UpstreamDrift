@@ -402,3 +402,62 @@ def test_infer_weights_refuses_a_positional_guess() -> None:
             amplitudes=(-0.02, 0.02),
             strategy_directions={"not_a_strategy": np.ones(len(JOINTS))},
         )
+
+
+def test_declared_weights_do_not_run_the_default_inference() -> None:
+    """``strategy_weights`` replaces the defaults, so their guard must not fire.
+
+    ``_infer_weights`` refuses a joint set that has no trunk or no arm DOF, which
+    is right when the caller asked for the inferred ``torso_led`` /
+    ``arm_wrist_led`` pair. When the caller declares its own weights the inferred
+    map is discarded, so running it anyway aborts a call that never requested
+    either default strategy.
+    """
+    no_arm = (
+        "lumbar_flexion",
+        "thoracic_flexion",
+        "left_ankle",
+        "right_ankle",
+        "club_shaft",
+    )
+    declared = SharedJacobianSpec(
+        np.array([[0.0, 0.0, 0.0, 0.0, 1.0]]),
+        np.array([[0.5, 0.3, 0.0, 0.0, -0.5]]),
+        np.array([[0, 1.0, 0, 0, 0], [0, 0, 1.0, 0, 0]]),
+        no_arm,
+    )
+    rep = _gen(
+        spec=declared,
+        q_nominal=np.zeros(len(no_arm)),
+        gate_evaluator=_StubGate(),
+        strategy_weights={"ankle_led": np.array([0.0, 0.0, 0.0, 1.0, 0.0])},
+    )
+    assert sorted(rep.envelopes) == ["ankle_led"]
+    assert 0 < rep.envelopes["ankle_led"].passing_count == len(rep.candidates)
+    assert all(c.strategy == "ankle_led" for c in rep.candidates)
+    assert all(
+        c.constraint_residual_norm <= rep.constraint_tol for c in rep.passing_candidates
+    )
+
+    no_trunk = (
+        "shoulder_elev",
+        "elbow_flex",
+        "wrist_ulnar",
+        "left_ankle",
+        "club_shaft",
+    )
+    arms_only = SharedJacobianSpec(
+        np.array([[0.0, 0.0, 0.0, 0.0, 1.0]]),
+        np.array([[1.0, 0.5, 0.0, 0.0, 0.0]]),
+        np.array([[0, 1.0, 0, 0, 0], [0, 0, 1.0, 0, 0]]),
+        no_trunk,
+    )
+    assert arms_only.trunk_indices() == ()
+    rep2 = _gen(
+        spec=arms_only,
+        q_nominal=np.zeros(len(no_trunk)),
+        gate_evaluator=_StubGate(),
+        strategy_weights={"ankle_led": np.array([0.0, 0.0, 0.0, 1.0, 0.0])},
+    )
+    assert sorted(rep2.envelopes) == ["ankle_led"]
+    assert rep2.passing_candidates
