@@ -24,6 +24,7 @@ from src.tools.native_viewer_export.arrow_style import load_arrow_style
 from src.tools.native_viewer_export.overlay_interpolation import (
     FlickerSuppressionConfig,
     HysteresisState,
+    resolve_extra_arrows_fn,
     resolve_following_fn,
     step_feed_glyphs,
 )
@@ -152,7 +153,7 @@ class OverlayFeed:
         frame_fn, cfg = resolve_following_fn(
             source, source_index, swing, self.flicker_config, use_smooth
         )
-        ea = None if arrows_at is None else (lambda i: arrows_at(source_index(int(i))))
+        ea = resolve_extra_arrows_fn(arrows_at, source_index, swing, cfg, use_smooth)
         feed = replace(
             self,
             frame_at=frame_fn,
