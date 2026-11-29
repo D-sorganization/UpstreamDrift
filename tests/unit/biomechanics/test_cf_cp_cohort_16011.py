@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.cf_cp_cohort import (
+    CP_KAPPA_RTOL,
     AnatomicalHubLandmark,
     BlindedCoachTag,
     CohortLock,
@@ -124,7 +125,9 @@ def test_analytic_cf_and_cp_fixtures_match_closed_form_expectations() -> None:
         "hub_rotation_rate_rad_s",
     ):
         np.testing.assert_allclose(
-            getattr(cp_obs, name)[sl], getattr(cp.expected, name)[sl], rtol=5e-3
+            getattr(cp_obs, name)[sl],
+            getattr(cp.expected, name)[sl],
+            rtol=CP_KAPPA_RTOL,
         )
 
 

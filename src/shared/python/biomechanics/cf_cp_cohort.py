@@ -23,6 +23,15 @@ _EPS = HUB_SPEED_FLOOR_MPS
 _MIN_SALT_CHARS = 16
 #: The complete coach regime alphabet. Sealing outside it is a caller error.
 COACH_REGIMES: tuple[str, ...] = ("CF", "CP")
+#: Registered analytic-vs-finite-difference kappa tolerance for the CP
+#: fixture (#16028 review finding 5). Measured 2026-11-29 at the default
+#: tau_s/duration_s: max relative kappa error 0.0032 at dt=tau/20, 0.0050 at
+#: dt=tau/16, 0.0128 at dt=tau/10, 0.0757 at dt=tau/4.
+CP_KAPPA_RTOL = 5e-3
+#: Minimum grid samples per ``tau_s`` that keeps CP_KAPPA_RTOL valid; sparser
+#: grids silently stop matching the analytic expectation, which is exactly the
+#: sampling a sparse capture pipeline produces.
+CP_MIN_SAMPLES_PER_TAU = 20
 
 
 class AnatomicalHubLandmark(str, Enum):
@@ -368,6 +377,19 @@ class CohortSplit:
         if len(set(t_ids)) != len(t_ids):
             raise ValueError("Duplicate trial_id found across cohort split")
 
+    @property
+    def realized_held_out_fraction(self) -> float:
+        """Golfer-level hold-out fraction this split actually achieved.
+
+        Derived from the records, never asserted: ``held_out_fraction`` keeps
+        what the caller requested, while quantization to whole golfers may
+        realize a different value (2 golfers @ 0.30 realizes 0.50), which
+        downstream concordance claims must cite (#16028 review finding 5).
+        """
+        d_ids = {r.golfer_id for r in self.discovery}
+        h_ids = {r.golfer_id for r in self.held_out}
+        return len(h_ids) / (len(d_ids) + len(h_ids))
+
 
 def split_cohort_by_golfer(
     trials: Sequence[SwingTrialRecord],
@@ -387,6 +409,14 @@ def split_cohort_by_golfer(
     perm = np.random.default_rng(seed).permutation(len(golfers))
     n_held = max(1, min(len(golfers) - 1, round(len(golfers) * held_out_fraction)))
     held_ids = {golfers[int(idx)] for idx in perm[:n_held]}
+    realized = len(held_ids) / len(golfers)
+    if abs(realized - held_out_fraction) > 0.5 / len(golfers):
+        raise ValueError(
+            f"held_out_fraction={held_out_fraction} is not realizable with "
+            f"{len(golfers)} golfers: the nearest golfer-level split realizes "
+            f"{realized:.3f}; rounding to whole golfers cannot land within "
+            f"half a golfer of the request"
+        )
     disc = tuple(r for r in trials if r.golfer_id not in held_ids)
     held = tuple(r for r in trials if r.golfer_id in held_ids)
     return CohortSplit(disc, held, seed, held_out_fraction)
@@ -476,6 +506,14 @@ def build_analytic_tight_cp_fixture(
     tau = _in_range("tau_s", tau_s, 1e-4)
     length = _in_range("shaft_length_m", shaft_length_m, 1e-4)
     t = _uniform_grid(duration_s, n_samples)
+    dt_s = duration_s / (n_samples - 1)
+    if dt_s * CP_MIN_SAMPLES_PER_TAU > tau:
+        raise ValueError(
+            f"CP fixture grid is too sparse: dt={dt_s:.3e}s provides only "
+            f"{tau / dt_s:.1f} samples per tau_s={tau:.3e}, below the "
+            f"minimum {CP_MIN_SAMPLES_PER_TAU} needed to keep the registered "
+            f"kappa rtol {CP_KAPPA_RTOL:g}"
+        )
     t_peak = 0.5 * float(t[-1])
     u = (t - t_peak) / tau
     hub_y = vy * tau * (np.logaddexp(u, -u) - math.log(2.0))
