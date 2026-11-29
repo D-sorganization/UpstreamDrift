@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -101,7 +102,20 @@ def test_driver_v2_launches_ball_flight(monkeypatch: pytest.MonkeyPatch) -> None
     assert play is not None
     assert play.status != flight_tracer.NO_IMPACT
     assert play.status != flight_tracer.NO_CONTACT_STATUS
-    assert play.path_m is not None and len(play.path_m) >= 2
+
+    # driver_v2_bundle.npz has ~24 deg dynamic loft and -7 deg AoA, yielding ~6672 rpm spin
+    # (outside the 3500 rpm driver validity envelope), so draw_invalid_flight=True is
+    # needed to inspect the computed trajectory when the Rust kernel is active.
+    inspect_settings = ExportSettings(
+        ball_flight=dataclasses.replace(
+            flight_tracer.load_tracer_settings(), draw_invalid_flight=True
+        )
+    )
+    play_drawn = flight_tracer.flight_for_export(placed, inspect_settings, verdict)
+    assert play_drawn is not None
+    assert play_drawn.status != flight_tracer.NO_IMPACT
+    assert play_drawn.status != flight_tracer.NO_CONTACT_STATUS
+    assert play_drawn.path_m is not None and len(play_drawn.path_m) >= 2
 
 
 def test_driver_v2_grf_cop_reflects_bundle_unilateral_contact() -> None:
