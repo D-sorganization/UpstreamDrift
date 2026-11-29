@@ -128,19 +128,19 @@ export function IspStaticScene({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-gray-950 text-white" data-testid="isp-static-scene">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-gray-900/90 border-b border-white/10">
+    <div className="relative w-full h-full flex flex-col bg-canvas text-token-text" data-testid="isp-static-scene">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-surface/90 border-b border-token-border">
         <div role="radiogroup" aria-label="ISP view mode" className="flex items-center gap-1">
           {VIEW_MODES.map((item) => (
             <button
               key={item.id} type="button" role="radio" aria-checked={activeMode === item.id} onClick={() => selectMode(item.id)}
-              className={`px-2.5 py-1 text-xs rounded transition-colors ${activeMode === item.id ? 'bg-blue-600 text-white font-semibold' : 'text-gray-300 hover:text-white hover:bg-white/10'}`}
+              className={`px-2.5 py-1 text-xs rounded transition-colors ${activeMode === item.id ? 'bg-primary text-white font-semibold' : 'text-token-muted hover:text-token-text hover:bg-surface-raised'}`}
             >
               {item.label}
             </button>
           ))}
         </div>
-        <div className="text-xs text-gray-300">
+        <div className="text-xs text-token-muted">
           {!activeFrame ? 'No frames available' : activeFrame.valid ? `t = ${activeFrame.t_s.toFixed(3)} s` : `Invalid / degenerate frame (${activeFrame.degeneracy_flags.join(', ') || 'unavailable'})`}
         </div>
       </div>
