@@ -1,0 +1,185 @@
+"""Tests for the CF/CP WP-2 closure gate, preregistered tolerances, and attrition verdict.
+
+These are the #16029 FIX-NEEDED items that had no gate at head 8b78fa88b7:
+the closure residual was computed and never consulted, ``work_floor_j`` was a
+free caller-supplied knob, draw loss was checked only at 100 %, and the
+attrition audit carried no threshold or verdict.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    PREREGISTERED_CF_CP_TOLERANCES,
+    FailedAttritionReport,
+    InverseDynamicsWorkAudit,
+    TrialOutcomeRecord,
+    UncertaintyNoiseConfig,
+    audit_failed_attrition,
+    audit_inverse_dynamics_work_ledger,
+    propagate_observable_uncertainty,
+)
+
+pytestmark = pytest.mark.unit
+
+_T5 = np.array([0.0, 0.5, 1.0, 1.5, 2.0])
+_HUB60 = np.full(5, 60.0)
+_WRIST40 = np.full(5, 40.0)
+
+
+def _audit(ke_slope: float, **kw: object) -> InverseDynamicsWorkAudit:
+    """Audit constant hub/wrist powers against a linear kinetic-energy ramp."""
+    return audit_inverse_dynamics_work_ledger(
+        _T5,
+        _HUB60,
+        _WRIST40,
+        ke_slope * _T5,
+        **kw,  # type: ignore[arg-type]
+    )
+
+
+def test_closure_tolerance_is_preregistered() -> None:
+    """The closure budget exists and matches the registered 2 % energy balance."""
+    assert PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"] == 0.02
+    assert PREREGISTERED_CF_CP_TOLERANCES["work_floor_j"] == 1.0
+    assert PREREGISTERED_CF_CP_TOLERANCES["max_attrition_rate"] == 0.15
+    with pytest.raises(TypeError):
+        PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"] = 0.9  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("ke_slope", "expected"),
+    [
+        (100.0, "resolved"),  # exact closure
+        (101.0, "resolved"),  # +1 % residual, inside the 2 % budget
+        (99.0, "resolved"),  # -1 % residual
+        (103.0, "closure_violation"),  # +3 % residual, outside it
+        (97.0, "closure_violation"),  # -3 % residual
+        (1000.0, "closure_violation"),  # 900 % residual (the reported defect)
+    ],
+)
+def test_closure_residual_gates_status(ke_slope: float, expected: str) -> None:
+    """A violated energy balance is a distinct status, never 'resolved'."""
+    assert _audit(ke_slope).status == expected
+
+
+def test_reviewed_defect_case_now_fails_closed() -> None:
+    """The exact measured case from the review: 1800 J residual was 'resolved'."""
+    rep = _audit(1000.0)
+    assert rep.power_balance_residual_j == pytest.approx(1800.0)
+    assert rep.residual_fraction == pytest.approx(9.0)
+    assert rep.status == "closure_violation"
+    assert rep.qualifies is False
+
+
+def test_resolved_status_cannot_be_constructed_over_budget() -> None:
+    """DbC: a hand-built report cannot claim 'resolved' with a violated closure."""
+    with pytest.raises(ValueError, match="closure"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=120.0,
+            w_wrist_j=80.0,
+            delta_kinetic_energy_j=2000.0,
+            power_balance_residual_j=1800.0,
+            denominator_j=200.0,
+            work_share_hub=0.6,
+            status="resolved",
+        )
+
+
+@pytest.mark.parametrize("floor", [1e12, 1e-12, 2.0])
+def test_work_floor_override_is_refused(floor: float) -> None:
+    """Deviation from the preregistered floor fails closed, as admission.py does."""
+    with pytest.raises(ValueError, match="preregistered"):
+        _audit(100.0, work_floor_j=floor)
+
+
+def test_non_positive_work_floor_is_rejected() -> None:
+    """A zero or negative floor is rejected as malformed, not merely different."""
+    with pytest.raises(ValueError, match="work_floor_j"):
+        _audit(100.0, work_floor_j=0.0)
+
+
+def test_below_floor_is_not_a_qualification() -> None:
+    """An unevaluable ledger reports a non-qualifying, non-'resolved' status."""
+    t3 = np.array([0.0, 0.5, 1.0])
+    rep = audit_inverse_dynamics_work_ledger(
+        t3, np.full(3, 0.1), np.full(3, -0.2), np.zeros(3)
+    )
+    assert rep.status == "below_resolution_floor"
+    assert rep.work_share_hub is None
+    assert rep.qualifies is False
+
+
+def test_draw_quantiles_replace_mislabelled_ci() -> None:
+    """Monte-Carlo draw percentiles are named for what they are."""
+    t = np.linspace(0.0, 0.8, 41)
+    c, s, z = np.cos(4.0 * t), np.sin(4.0 * t), np.zeros_like(t)
+    hub = np.column_stack([0.5 * c, 0.5 * s, z])
+    head = np.column_stack([1.5 * c, 1.5 * s, z])
+    rep = propagate_observable_uncertainty(
+        t,
+        hub,
+        head,
+        UncertaintyNoiseConfig(hub_position_sigma_m=0.002, n_draws=30, seed=19),
+    )
+    k = rep.kappa_h
+    assert not hasattr(k, "ci_low_95") and not hasattr(k, "ci_high_95")
+    assert k.draw_low_quantile <= k.draw_high_quantile
+
+
+def test_excessive_draw_loss_fails_closed() -> None:
+    """The reviewer's 20-of-40 dropped-draw case must raise, not return a report."""
+    t = np.linspace(0.0, 0.8, 41)
+    c, s, z = np.cos(4.0 * t), np.sin(4.0 * t), np.zeros_like(t)
+    hub = np.column_stack([0.5 * c, 0.5 * s, z])
+    head = np.column_stack([1.5 * c, 1.5 * s, z])
+    cfg = UncertaintyNoiseConfig(calibration_scale_sigma=3.0, n_draws=40, seed=5)
+    with pytest.raises(ValueError, match="draw"):
+        propagate_observable_uncertainty(t, hub, head, cfg)
+
+
+def _records(pairs: list[tuple[str, str, bool]]) -> list[TrialOutcomeRecord]:
+    """Build TrialOutcomeRecord objects from (trial_id, golfer_id, passed) triples."""
+    return [
+        TrialOutcomeRecord(tid, gid, ok, None if ok else "marker_dropout")
+        for tid, gid, ok in pairs
+    ]
+
+
+def test_attrition_audit_reports_a_verdict() -> None:
+    """Attrition has registered thresholds and a status, not just counts."""
+    balanced = _records([(f"t{i}", f"g{i % 4}", i % 10 != 0) for i in range(40)])
+    rep = audit_failed_attrition(balanced)
+    assert isinstance(rep, FailedAttritionReport)
+    assert (
+        rep.max_golfer_imbalance
+        <= PREREGISTERED_CF_CP_TOLERANCES["max_golfer_imbalance"]
+    )
+    assert rep.status == "qualified" and rep.qualifies is True
+
+    skewed = _records(
+        [("t1", "g1", True), ("t2", "g1", True)]
+        + [(f"t{i}", "g2", False) for i in range(3, 13)]
+    )
+    bad = audit_failed_attrition(skewed)
+    assert bad.attrition_rate == pytest.approx(10 / 12)
+    assert bad.status != "qualified"
+    assert bad.qualifies is False
+    assert "attrition" in bad.status
+
+
+def test_attrition_status_cannot_be_self_asserted() -> None:
+    """DbC: constructing a qualified report over the registered budget raises."""
+    with pytest.raises(ValueError, match="attrition"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=1,
+            failed_trials=9,
+            attrition_rate=0.9,
+            reason_counts={"marker_dropout": 9},
+            per_golfer_attrition={"g1": 0.9},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )

@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, TypeAlias
+from typing import Any, Final, TypeAlias
 
 import numpy as np
 import numpy.typing as npt
@@ -18,6 +18,38 @@ import numpy.typing as npt
 FloatArray: TypeAlias = npt.NDArray[np.float64]
 _EPS = 1e-9
 _MIN_DRAWS = 10
+
+#: Decision budgets for the CF/CP release regime (#16012). Preregistered so a
+#: caller cannot shop a threshold after seeing the residual, following the
+#: refusal convention in ``optimization/admission.py::PREREGISTERED_TOLERANCES``.
+PREREGISTERED_CF_CP_TOLERANCES: Final[Mapping[str, float]] = MappingProxyType(
+    {
+        # |residual| / (|W_hub| + |W_wrist|) above which the ledger does not close.
+        "closure_relative_residual": 0.02,
+        # Total |work| below which the share is not resolvable at all.
+        "work_floor_j": 1.0,
+        # Monte Carlo draws that may be discarded before the report is untrustworthy.
+        "max_draw_loss_fraction": 0.25,
+        "max_attrition_rate": 0.15,
+        "max_golfer_imbalance": 0.3,
+    }
+)
+_ATTRITION_QUALIFIED = "qualified"
+_ATTRITION_BUDGET_STATUS = "attrition_exceeds_budget"
+_ATTRITION_IMBALANCE_STATUS = "golfer_imbalance_exceeds_budget"
+_WORK_STATUSES = ("resolved", "below_resolution_floor", "closure_violation")
+_CLOSURE_BUDGET = PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"]
+
+
+def _registered(name: str, value: float, *, positive: bool = True) -> float:
+    """Return the preregistered budget, refusing a deviating caller override."""
+    expected = PREREGISTERED_CF_CP_TOLERANCES[name]
+    checked = _validate_finite(name, value, positive=positive)
+    if not np.isclose(checked, expected, rtol=0.0, atol=1e-12):
+        raise ValueError(
+            f"{name} must stay at the preregistered value {expected}, got {checked}"
+        )
+    return float(expected)
 
 
 def _validate_finite(name: str, value: float, *, positive: bool = False) -> float:
@@ -74,12 +106,12 @@ class UncertaintyNoiseConfig:
 
 @dataclass(frozen=True)
 class ObservableUncertaintySummary:
-    """Empirical summary statistics for one propagated scalar observable."""
+    """Empirical summary of one propagated observable over Monte Carlo draws."""
 
     mean: float
     std: float
-    ci_low_95: float
-    ci_high_95: float
+    draw_low_quantile: float
+    draw_high_quantile: float
     n_valid_draws: int
 
 
@@ -145,7 +177,12 @@ def _compute_swing_observables(
 
 
 def _summarize_samples(samples: list[float]) -> ObservableUncertaintySummary:
-    """Build an ObservableUncertaintySummary from valid Monte Carlo draws."""
+    """Build an ObservableUncertaintySummary from valid Monte Carlo draws.
+
+    The bracket is the 2.5/97.5 percentile of the draws themselves — the
+    predictive spread of the perturbation — not an interval estimate on the
+    observable, so it is named as a draw quantile (#16012 review).
+    """
     arr = np.asarray(samples, dtype=float)
     std = float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0
     lo, hi = float(np.percentile(arr, 2.5)), float(np.percentile(arr, 97.5))
@@ -198,6 +235,13 @@ def propagate_observable_uncertainty(
                 buckets[idx].append(value)
     if not buckets[0]:
         raise ValueError("No valid Monte Carlo draws remained after perturbation")
+    lost = 1.0 - len(buckets[0]) / config.n_draws
+    if lost > PREREGISTERED_CF_CP_TOLERANCES["max_draw_loss_fraction"]:
+        raise ValueError(
+            f"Monte Carlo draw loss {len(buckets[0])}/{config.n_draws} exceeds the "
+            f"preregistered maximum draw loss fraction "
+            f"{PREREGISTERED_CF_CP_TOLERANCES['max_draw_loss_fraction']:g}"
+        )
     return PropagatedUncertaintyReport(*(_summarize_samples(b) for b in buckets))
 
 
@@ -218,14 +262,31 @@ class InverseDynamicsWorkAudit:
         """Enforce ledger invariants and forbid fabricating 3-D ZTCF status."""
         if self.ztcf_3d_status != "unavailable":
             raise ValueError("ztcf_3d_status must remain 'unavailable'")
-        if self.status not in ("resolved", "below_resolution_floor"):
+        if self.status not in _WORK_STATUSES:
             raise ValueError(f"Unsupported audit status: {self.status!r}")
         if self.status == "below_resolution_floor" and self.work_share_hub is not None:
             raise ValueError("work_share_hub must be None below resolution floor")
-        if self.status == "resolved" and (
-            self.work_share_hub is None or not (-1.0 <= self.work_share_hub <= 1.0)
-        ):
-            raise ValueError("resolved work_share_hub must lie in [-1.0, 1.0]")
+        if self.status == "resolved":
+            if self.work_share_hub is None:
+                raise ValueError("resolved audits require a work_share_hub")
+            if self.residual_fraction > _CLOSURE_BUDGET:
+                raise ValueError(
+                    f"'resolved' requires closure; residual fraction "
+                    f"{self.residual_fraction:g} exceeds the preregistered "
+                    f"{_CLOSURE_BUDGET:g}"
+                )
+
+    @property
+    def residual_fraction(self) -> float:
+        """Closure residual relative to total |work|; 1.0 when work is nil."""
+        if self.denominator_j <= 0.0:
+            return 1.0
+        return float(abs(self.power_balance_residual_j) / self.denominator_j)
+
+    @property
+    def qualifies(self) -> bool:
+        """Only a closed ledger qualifies; a floor case is not a verdict."""
+        return self.status == "resolved"
 
 
 def audit_inverse_dynamics_work_ledger(
@@ -234,10 +295,15 @@ def audit_inverse_dynamics_work_ledger(
     power_wrist_w: Any,
     kinetic_energy_j: Any,
     *,
-    work_floor_j: float = 1.0,
+    work_floor_j: float = PREREGISTERED_CF_CP_TOLERANCES["work_floor_j"],
 ) -> InverseDynamicsWorkAudit:
-    """Integrate hub/wrist powers and audit kinetic-energy work closure."""
-    floor = _validate_finite("work_floor_j", work_floor_j, positive=True)
+    """Integrate hub/wrist powers and audit kinetic-energy work closure.
+
+    The resolution floor is preregistered, so raising it cannot launder an
+    unresolved ledger into a reportable status, and a residual outside the
+    registered closure budget is a ``closure_violation``, never ``resolved``.
+    """
+    floor = _registered("work_floor_j", work_floor_j)
     times = _validate_time_axis(times_s, min_samples=2)
     p_hub = _validate_array("power_hub_w", power_hub_w, (times.size,))
     p_wrist = _validate_array("power_wrist_w", power_wrist_w, (times.size,))
@@ -248,8 +314,14 @@ def audit_inverse_dynamics_work_ledger(
     dke = float(ke[-1] - ke[0])
     res, denom = float(abs((wh + ww) - dke)), float(abs(wh) + abs(ww))
     below = denom < floor
-    status = "below_resolution_floor" if below else "resolved"
-    share = None if below else float(np.clip(wh / denom, -1.0, 1.0))
+    frac = res / denom if denom > 0.0 else 1.0
+    if below:
+        status = "below_resolution_floor"
+    elif frac > _CLOSURE_BUDGET:
+        status = "closure_violation"
+    else:
+        status = "resolved"
+    share = None if below else float(wh / denom)
     return InverseDynamicsWorkAudit(
         wh, ww, dke, res, denom, share, status, "unavailable"
     )
@@ -290,11 +362,38 @@ class FailedAttritionReport:
         default_factory=lambda: MappingProxyType({})
     )
     max_golfer_imbalance: float = 0.0
+    status: str = _ATTRITION_BUDGET_STATUS
 
     def __post_init__(self) -> None:
-        """Freeze mapping fields into read-only MappingProxyType instances."""
+        """Freeze mapping fields and refuse a verdict the rates do not support."""
         for attr in ("reason_counts", "per_golfer_attrition"):
             object.__setattr__(self, attr, MappingProxyType(dict(getattr(self, attr))))
+        if (
+            self.total_trials <= 0
+            or self.passed_trials + self.failed_trials != self.total_trials
+        ):
+            raise ValueError("attrition counts must be a non-empty passed/failed split")
+        expected = _attrition_status(self.attrition_rate, self.max_golfer_imbalance)
+        if self.status != expected:
+            raise ValueError(
+                f"attrition status must be {expected!r} for rate "
+                f"{self.attrition_rate:g} and imbalance "
+                f"{self.max_golfer_imbalance:g}, not {self.status!r}"
+            )
+
+    @property
+    def qualifies(self) -> bool:
+        """True only when attrition is within both registered budgets."""
+        return self.status == _ATTRITION_QUALIFIED
+
+
+def _attrition_status(rate: float, imbalance: float) -> str:
+    """Return the preregistered attrition verdict for these observed rates."""
+    if rate > PREREGISTERED_CF_CP_TOLERANCES["max_attrition_rate"]:
+        return _ATTRITION_BUDGET_STATUS
+    if imbalance > PREREGISTERED_CF_CP_TOLERANCES["max_golfer_imbalance"]:
+        return _ATTRITION_IMBALANCE_STATUS
+    return _ATTRITION_QUALIFIED
 
 
 def audit_failed_attrition(
@@ -323,6 +422,14 @@ def audit_failed_attrition(
     per_g = {g: failures[g] / cnt for g, cnt in sorted(totals.items())}
     rates = list(per_g.values())
     imb = float(max(rates) - min(rates)) if rates else 0.0
+    rate = bad / n
     return FailedAttritionReport(
-        n, ok, bad, bad / n, dict(sorted(reasons.items())), per_g, imb
+        n,
+        ok,
+        bad,
+        rate,
+        dict(sorted(reasons.items())),
+        per_g,
+        imb,
+        _attrition_status(rate, imb),
     )

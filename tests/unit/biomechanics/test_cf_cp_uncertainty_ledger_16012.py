@@ -64,7 +64,7 @@ def test_propagate_so3_invariance_and_noise() -> None:
     assert _run(timing_skew_sigma_s=0.004, n_draws=30, seed=11).psi_hub.std > 1e-4
     p_rep = _run(hub_position_sigma_m=0.002, n_draws=30, seed=19)
     assert p_rep.kappa_h.std > 0.0 and p_rep.hub_rate.std > 0.0
-    assert p_rep.kappa_h.ci_low_95 <= p_rep.kappa_h.mean <= p_rep.kappa_h.ci_high_95
+    assert p_rep.kappa_h.draw_low_quantile <= p_rep.kappa_h.draw_high_quantile
 
 
 def test_propagate_rejects_invalid_inputs() -> None:
