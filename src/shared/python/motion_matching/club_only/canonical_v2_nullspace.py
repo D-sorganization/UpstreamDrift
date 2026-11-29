@@ -213,6 +213,47 @@ class NullspaceStrategyReport:
     is_singular: bool = False
 
 
+@dataclass(frozen=True)
+class StrategyConfig:
+    """Validated tuning knobs for strategy generation and qualification."""
+
+    amplitudes: tuple[float, ...] = (-0.02, 0.02)
+    constraint_tol: float = 1.0e-8
+    allow_singular: bool = False
+    amplitude_budget_rad: float = _AMPLITUDE_BUDGET_RAD
+
+    def __post_init__(self) -> None:
+        """Reject amplitudes or tolerances outside the recorded contract.
+
+        Raises ``ValueError`` for an empty or non-finite amplitude list, for a
+        ``constraint_tol`` outside ``(0, 1]`` (it scales a relative residual),
+        for a budget above the preregistered replay figure, and for any
+        amplitude that exceeds the budget it is meant to bound.
+        """
+        if not np.isfinite(self.constraint_tol) or not 0.0 < self.constraint_tol <= 1.0:
+            raise ValueError("constraint_tol is a relative measure in (0, 1]")
+        if (
+            not np.isfinite(self.amplitude_budget_rad)
+            or not 0.0 < self.amplitude_budget_rad <= _AMPLITUDE_BUDGET_RAD
+        ):
+            raise ValueError(
+                "amplitude_budget_rad must be in (0, "
+                f"{_AMPLITUDE_BUDGET_RAD:.6g}] (the preregistered replay budget)"
+            )
+        amps = tuple(float(a) for a in self.amplitudes)
+        if not amps or any(not np.isfinite(a) for a in amps):
+            raise ValueError("amplitudes must be non-empty and finite")
+        over = [a for a in amps if abs(a) > self.amplitude_budget_rad + _BASIS_TOL]
+        if over:
+            raise ValueError(
+                f"amplitudes {over} exceed the replay budget "
+                f"{self.amplitude_budget_rad:.6g} rad"
+            )
+        if not isinstance(self.allow_singular, bool):
+            raise ValueError("allow_singular must be a bool")
+        object.__setattr__(self, "amplitudes", amps)
+
+
 def _obs_from_analysis(
     names: tuple[str, ...],
     analysis: NullSpaceAnalysis,
@@ -391,13 +432,12 @@ def _qualify_strategy(
     j_shared: NDArray[np.float64],
     j_norm: float,
     gate: CandidateGateEvaluator,
-    amplitudes: tuple[float, ...],
+    cfg: StrategyConfig,
     bounds: tuple[NDArray[np.float64], NDArray[np.float64]] | None,
-    tol: float,
 ) -> list[StrategyCandidate]:
     """Generate and gate all amplitude candidates for a single strategy."""
     cands: list[StrategyCandidate] = []
-    for idx, amp in enumerate(amplitudes):
+    for idx, amp in enumerate(cfg.amplitudes):
         if direction is None:
             dq, qc, res, passed = np.zeros_like(q_nom), q_nom.copy(), 0.0, False
             reasons: tuple[str, ...] = ("strategy_fully_constrained_in_nullspace",)
@@ -407,7 +447,7 @@ def _qualify_strategy(
             res = shared_constraint_residual(j_shared, dq, j_norm=j_norm)
             gate_ok, gate_reasons = gate.evaluate(qc, dq, strategy)
             rlist = list(gate_reasons)
-            if res > tol:
+            if res > cfg.constraint_tol:
                 rlist.append("shared_constraint_tolerance_exceeded")
             if not gate_ok and not rlist:
                 rlist.append("gate_rejected")
@@ -424,13 +464,10 @@ def generate_and_qualify_nullspace_strategies(
     spec: SharedJacobianSpec,
     q_nominal: NDArray[np.floating],
     gate_evaluator: CandidateGateEvaluator,
-    amplitudes: Sequence[float] = (-0.02, 0.02),
+    config: StrategyConfig | None = None,
     strategy_weights: Mapping[str, Sequence[float]] | None = None,
     strategy_directions: Mapping[str, Sequence[float]] | None = None,
     q_bounds: tuple[NDArray[np.floating], NDArray[np.floating]] | None = None,
-    constraint_tol: float = 1.0e-8,
-    allow_singular: bool = False,
-    amplitude_budget_rad: float = _AMPLITUDE_BUDGET_RAD,
 ) -> NullspaceStrategyReport:
     """Compute ``ker(J_shared)``, generate gated body strategies, and report.
 
@@ -439,24 +476,7 @@ def generate_and_qualify_nullspace_strategies(
     by :func:`shared_constraint_residual` instead of being trusted, so the
     ``shared_constraint_tolerance_exceeded`` gate is live, not decorative.
     """
-    if not np.isfinite(constraint_tol) or not 0.0 < constraint_tol <= 1.0:
-        raise ValueError("constraint_tol is a relative measure in (0, 1]")
-    if (
-        not np.isfinite(amplitude_budget_rad)
-        or not 0.0 < amplitude_budget_rad <= _AMPLITUDE_BUDGET_RAD
-    ):
-        raise ValueError(
-            f"amplitude_budget_rad must be in (0, {_AMPLITUDE_BUDGET_RAD:.6g}]"
-            " (the preregistered replay budget)"
-        )
-    amps = tuple(float(a) for a in amplitudes)
-    if not amps or any(not np.isfinite(a) for a in amps):
-        raise ValueError("amplitudes must be non-empty and finite")
-    over = [a for a in amps if abs(a) > amplitude_budget_rad + _BASIS_TOL]
-    if over:
-        raise ValueError(
-            f"amplitudes {over} exceed the replay budget {amplitude_budget_rad:.6g} rad"
-        )
+    cfg = StrategyConfig() if config is None else config
     nq = len(spec.joint_names)
     q_nom = _arr(q_nominal, "q_nominal", 1)
     if q_nom.size != nq:
@@ -470,7 +490,7 @@ def generate_and_qualify_nullspace_strategies(
         bounds = (lo, hi)
     j_shared = spec.stacked()
     analysis = analyze_grip_jacobian_nullspace(j_shared, singular_tol=spec.singular_tol)
-    if analysis.is_singular and not allow_singular:
+    if analysis.is_singular and not cfg.allow_singular:
         raise ValueError(
             "rank-deficient shared Jacobian; local strategies refused "
             "(null-space columns are not a global feasibility proof)"
@@ -492,19 +512,23 @@ def generate_and_qualify_nullspace_strategies(
         raise ValueError(f"strategy_directions names unknown strategies {unknown}")
     all_cands: list[StrategyCandidate] = []
     envs: dict[str, StrategyEnvelope] = {}
-    gate, tol = gate_evaluator, constraint_tol
+    gate = gate_evaluator
     j_norm = float(np.linalg.norm(j_shared, 2))
     for strat, w in wmap.items():
         if w.shape != (nq,) or np.any(w < 0.0):
             raise ValueError(f"invalid strategy weights for {strat!r}")
         d = seeded[strat] if strat in seeded else _weighted_dir(analysis.basis, w)
-        sc = _qualify_strategy(
-            strat, d, q_nom, j_shared, j_norm, gate, amps, bounds, tol
-        )
+        sc = _qualify_strategy(strat, d, q_nom, j_shared, j_norm, gate, cfg, bounds)
         all_cands.extend(sc)
         envs[strat] = _build_envelope(strat, sc)
     ok = tuple(c for c in all_cands if c.passed)
     bad = tuple(c for c in all_cands if not c.passed)
     return NullspaceStrategyReport(
-        obs, envs, tuple(all_cands), ok, bad, tol, bool(analysis.is_singular)
+        obs,
+        envs,
+        tuple(all_cands),
+        ok,
+        bad,
+        cfg.constraint_tol,
+        bool(analysis.is_singular),
     )

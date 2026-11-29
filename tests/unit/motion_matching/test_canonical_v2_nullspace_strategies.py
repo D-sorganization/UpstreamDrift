@@ -17,6 +17,7 @@ from src.shared.python.motion_matching.club_only.canonical_v2_nullspace import (
     JointObservabilityReport,
     NullspaceStrategyReport,
     SharedJacobianSpec,
+    StrategyConfig,
     _obs_from_analysis,
     compute_joint_observability,
     generate_and_qualify_nullspace_strategies,
@@ -45,6 +46,17 @@ JOINTS = (
 )
 #: Preregistered whole-swing joint RMS budget (admission.py, #15808).
 BUDGET = float(PREREGISTERED_TOLERANCES["replay_joint_rms_rad"])
+
+#: Tuning knobs that now travel to the entry point inside StrategyConfig.
+_CFG_KEYS = frozenset(
+    {"amplitudes", "constraint_tol", "allow_singular", "amplitude_budget_rad"}
+)
+
+
+def _gen(**kw: object) -> NullspaceStrategyReport:
+    """Call the entry point, grouping its tuning knobs into a validated config."""
+    cfg = {k: kw.pop(k) for k in tuple(_CFG_KEYS) if k in kw}
+    return generate_and_qualify_nullspace_strategies(config=StrategyConfig(**cfg), **kw)
 
 
 class _StubGate:
@@ -103,9 +115,7 @@ def test_kernel_offsets_report_a_recomputed_relative_residual() -> None:
     j_shared, gate = spec.stacked(), _StubGate()
     assert isinstance(gate, CandidateGateEvaluator)
     amps = (-0.03, -0.01, 0.01, 0.03)
-    rep = generate_and_qualify_nullspace_strategies(
-        spec=spec, q_nominal=q0, gate_evaluator=gate, amplitudes=amps
-    )
+    rep = _gen(spec=spec, q_nominal=q0, gate_evaluator=gate, amplitudes=amps)
     assert isinstance(rep, NullspaceStrategyReport) and rep.candidates
     assert not rep.is_singular
     for c in rep.candidates:
@@ -119,7 +129,7 @@ def test_constraint_gate_is_live_for_an_out_of_kernel_direction() -> None:
     """A seeded direction outside ker(J) fires the tolerance branch (#15888-1)."""
     spec, q0 = _spec(), np.zeros(len(JOINTS))
     bad = _row_space_direction(spec)
-    rep = generate_and_qualify_nullspace_strategies(
+    rep = _gen(
         spec=spec,
         q_nominal=q0,
         gate_evaluator=_StubGate(),
@@ -143,9 +153,7 @@ def test_gate_rejection_excludes_candidates_from_envelope_bounds() -> None:
     gate = _StubGate(reject_strategy="arm_wrist_led", max_norm=BUDGET * 0.6)
     amps = (-0.03, -0.01, 0.01, 0.03)
     q0 = np.zeros(len(JOINTS))
-    rep = generate_and_qualify_nullspace_strategies(
-        spec=_spec(), q_nominal=q0, gate_evaluator=gate, amplitudes=amps
-    )
+    rep = _gen(spec=_spec(), q_nominal=q0, gate_evaluator=gate, amplitudes=amps)
     ae, te = rep.envelopes["arm_wrist_led"], rep.envelopes["torso_led"]
     assert ae.passing_count == 0 and ae.rejected_count == len(amps)
     assert ae.min_q is None and ae.max_q is None
@@ -164,7 +172,7 @@ def test_torso_vs_arm_wrist_strategies_differentiate_bounded_envelopes() -> None
     j_shared = spec.stacked()
     q0 = np.array([0.1, -0.1, 0.2, 0.3, -0.1, 0.0, 0.0, 0.5])
     lo, hi = q0 - 0.12, q0 + 0.12
-    rep = generate_and_qualify_nullspace_strategies(
+    rep = _gen(
         spec=spec,
         q_nominal=q0,
         gate_evaluator=_StubGate(),
@@ -279,13 +287,13 @@ def test_rank_deficient_shared_jacobian_is_refused() -> None:
     spec = SharedJacobianSpec(jc, jg, jf, JOINTS)
     assert analyze_grip_jacobian_nullspace(spec.stacked()).is_singular
     with pytest.raises(ValueError, match="rank-deficient shared Jacobian"):
-        generate_and_qualify_nullspace_strategies(
+        _gen(
             spec=spec,
             q_nominal=np.zeros(len(JOINTS)),
             gate_evaluator=_StubGate(),
             amplitudes=(-0.02, 0.02),
         )
-    rep = generate_and_qualify_nullspace_strategies(
+    rep = _gen(
         spec=spec,
         q_nominal=np.zeros(len(JOINTS)),
         gate_evaluator=_StubGate(),
@@ -301,21 +309,21 @@ def test_amplitudes_beyond_the_replay_budget_are_rejected() -> None:
     assert pytest.approx(0.03490658503988659, rel=1e-12) == BUDGET
     for amps in ((-0.05, 0.05), (-0.10, 0.10), (0.0, BUDGET + 1e-6)):
         with pytest.raises(ValueError, match="replay budget"):
-            generate_and_qualify_nullspace_strategies(
+            _gen(
                 spec=spec,
                 q_nominal=q0,
                 gate_evaluator=_StubGate(),
                 amplitudes=amps,
             )
     with pytest.raises(ValueError, match="replay budget"):
-        generate_and_qualify_nullspace_strategies(
+        _gen(
             spec=spec,
             q_nominal=q0,
             gate_evaluator=_StubGate(),
             amplitudes=(-0.02, 0.02),
             amplitude_budget_rad=0.5,
         )
-    ok = generate_and_qualify_nullspace_strategies(
+    ok = _gen(
         spec=spec,
         q_nominal=q0,
         gate_evaluator=_StubGate(),
@@ -327,14 +335,12 @@ def test_amplitudes_beyond_the_replay_budget_are_rejected() -> None:
 def test_default_amplitudes_and_tolerance_stay_inside_the_contract() -> None:
     """Defaults no longer exceed the budget and constraint_tol is a fraction."""
     spec, q0 = _spec(), np.zeros(len(JOINTS))
-    rep = generate_and_qualify_nullspace_strategies(
-        spec=spec, q_nominal=q0, gate_evaluator=_StubGate()
-    )
+    rep = _gen(spec=spec, q_nominal=q0, gate_evaluator=_StubGate())
     assert all(abs(c.amplitude) <= BUDGET for c in rep.candidates)
     assert 0.0 < rep.constraint_tol <= 1.0
     for tol in (0.0, -1.0, 2.0, float("nan")):
         with pytest.raises(ValueError, match="constraint_tol"):
-            generate_and_qualify_nullspace_strategies(
+            _gen(
                 spec=spec,
                 q_nominal=q0,
                 gate_evaluator=_StubGate(),
@@ -359,14 +365,14 @@ def test_infer_weights_refuses_a_positional_guess() -> None:
     )
     assert loose.trunk_indices() == ()
     with pytest.raises(ValueError, match="no V2_TRUNK coordinate"):
-        generate_and_qualify_nullspace_strategies(
+        _gen(
             spec=loose,
             q_nominal=np.zeros(len(loose_names)),
             gate_evaluator=_StubGate(),
             amplitudes=(-0.02, 0.02),
         )
     with pytest.raises(ValueError, match="unknown strategies"):
-        generate_and_qualify_nullspace_strategies(
+        _gen(
             spec=_spec(),
             q_nominal=np.zeros(len(JOINTS)),
             gate_evaluator=_StubGate(),
