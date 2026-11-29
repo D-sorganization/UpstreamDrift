@@ -15,7 +15,7 @@ Contains widgets and a dialog for advanced signal processing analysis:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -34,6 +34,11 @@ from src.shared.python.signal_toolkit.signal_processing import (
     compute_coherence,
     compute_cwt,
     compute_spectrogram,
+)
+from src.shared.python.visualization.isp_mesh_builders import (
+    IspTabRenderHelper,
+    IspVisualMode,
+    MeshGeometry,
 )
 
 logger = get_logger(__name__)
@@ -290,8 +295,20 @@ class SwingPlaneTab(QtWidgets.QWidget):
         self.recorder = recorder
         self.analyzer = SwingPlaneAnalyzer()
         self._data_artists: list[Any] = []
+        self._isp_helper = IspTabRenderHelper(mode=IspVisualMode.FSP_OVERLAY)
+        self._isp_scene_data: Mapping[str, Any] | None = None
 
         layout = QtWidgets.QVBoxLayout(self)
+        row = QtWidgets.QHBoxLayout()
+        self.combo_visual_mode = QtWidgets.QComboBox()
+        for m in IspVisualMode:
+            self.combo_visual_mode.addItem(m.value.replace("_", " ").title(), m)
+        self.combo_visual_mode.setItemText(4, "FSP Overlay (Default)")
+        self.combo_visual_mode.setCurrentIndex(4)
+        self.combo_visual_mode.currentIndexChanged.connect(self._on_visual_mode_changed)
+        row.addWidget(QtWidgets.QLabel("Visual Mode:"))
+        row.addWidget(self.combo_visual_mode)
+        layout.addLayout(row)
 
         self.canvas = MplCanvas(width=5, height=6, dpi=100)
         self.ax3d = self.canvas.fig.add_subplot(211, projection="3d")
@@ -300,6 +317,32 @@ class SwingPlaneTab(QtWidgets.QWidget):
         layout.addWidget(self.canvas)
 
         self.update_plot()
+
+    @property
+    def isp_visual_mode(self) -> IspVisualMode:
+        """Return the currently selected ISP visualization mode."""
+        return self._isp_helper.mode
+
+    def set_isp_visual_mode(self, mode: IspVisualMode | str) -> None:
+        """Select a new ISP visualization mode and refresh the plot."""
+        idx = self.combo_visual_mode.findData(self._isp_helper.set_mode(mode))
+        if idx >= 0:
+            self.combo_visual_mode.blockSignals(True)
+            self.combo_visual_mode.setCurrentIndex(idx)
+            self.combo_visual_mode.blockSignals(False)
+        self.update_plot()
+
+    def set_isp_scene_data(self, scene_data: Mapping[str, Any] | None) -> None:
+        """Attach optional isp_scene.v1-shaped scene data and refresh the plot."""
+        self._isp_scene_data = scene_data
+        self.update_plot()
+
+    def _on_visual_mode_changed(self, index: int) -> None:
+        """Handle user selection changes in the visual mode combo box."""
+        mode = self.combo_visual_mode.itemData(index)
+        if mode is not None:
+            self._isp_helper.set_mode(mode)
+            self.update_plot()
 
     def _init_axes(self) -> None:
         """Create the static decorations and the reusable artists once."""
@@ -329,6 +372,7 @@ class SwingPlaneTab(QtWidgets.QWidget):
         self.canvas.fig.tight_layout()
 
     def _clear_data_artists(self) -> None:
+        """Remove all previously plotted data-bearing artists."""
         for artist in self._data_artists:
             artist.remove()
         self._data_artists.clear()
@@ -362,12 +406,34 @@ class SwingPlaneTab(QtWidgets.QWidget):
         self._draw_deviation(pos, times, metrics)
         self.canvas.draw_idle()
 
+    def _draw_isp_meshes(self, ax3d: Any, meshes: Mapping[str, MeshGeometry]) -> None:
+        """Render pure-Python MeshGeometry overlays onto the 3D Matplotlib axes."""
+        for mesh in meshes.values():
+            if not len(mesh.faces):
+                continue
+            v, c, alpha = mesh.vertices, mesh.colors, 0.35
+            col: Any = "steelblue"
+            if c is not None and len(c) > 0:
+                col = (float(c[0, 0]), float(c[0, 1]), float(c[0, 2]))
+                alpha = float(c[0, 3]) if c.shape[1] == 4 else alpha
+            art = ax3d.plot_trisurf(
+                v[:, 0], v[:, 1], v[:, 2], triangles=mesh.faces, color=col, alpha=alpha
+            )
+            self._data_artists.append(art)
+
     def _draw_trajectory(self, pos: np.ndarray, times: Any, metrics: Any) -> None:
         """Scatter the club path and overlay the fitted plane on the 3D axes."""
         ax3d: Any = self.ax3d
         self._data_artists.append(
             ax3d.scatter(pos[:, 0], pos[:, 1], pos[:, 2], c=times, cmap="viridis")
         )
+        sd, mode = self._isp_scene_data, self.isp_visual_mode
+        if mode != IspVisualMode.FSP_OVERLAY or sd is not None:
+            if sd is None:
+                c, n = metrics.point_on_plane, metrics.normal_vector
+                sd = self._isp_helper.build_scene_from_trajectory(times, pos, c, n)
+            self._draw_isp_meshes(ax3d, self._isp_helper.build_meshes(sd))
+            return
 
         # Plane eq: ax + by + cz + d = 0 => z = (-d - ax - by) / c
         centroid = metrics.point_on_plane
