@@ -17,6 +17,8 @@ from src.shared.python.spatial_algebra.reference_frames import (
     compute_shaft_hub_isp,
 )
 
+pytestmark = pytest.mark.unit
+
 _O = [0.0, 0.0, 0.0]
 _X = [1.0, 0.0, 0.0]
 _Y = [0.0, 1.0, 0.0]
