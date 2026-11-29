@@ -92,3 +92,24 @@ def test_mujoco_worker_build_scene_xml_defaults_to_modern_grip() -> None:
     xml, meta = build_scene_xml(ANTHRO_DRIVER_SPEC.read_bytes(), modern_grip=True)
     assert meta["visual_layer"]["meshes"] > 0
     assert "visual_capsule" not in xml
+
+
+def test_include_skinned_body_false_keeps_skinned_human_hands() -> None:
+    """include_skinned_body=False upgrades hands to skinned_human without skinned_cc0."""
+    bundle = InputBundle.load(DRIVER_V2_BUNDLE)
+    upgraded = json.loads(
+        ensure_modern_grip_spec(bundle.spec_bytes, include_skinned_body=False)
+    )
+    assert upgraded["subject"]["hand_visual_backend"] == "skinned_human"
+    assert "body_visual_backend" not in upgraded["subject"]
+    assert upgraded["spec_revision"]["configuration"] == "skinned_hand_wrists"
+
+
+def test_mujoco_worker_build_scene_xml_falls_back_on_legacy_body_frames() -> None:
+    """Legacy-body driver_v2_bundle.npz falls back to skinned_human hands cleanly."""
+    from src.tools.native_viewer_export.backends.mujoco_worker import build_scene_xml
+
+    bundle = InputBundle.load(DRIVER_V2_BUNDLE)
+    xml, meta = build_scene_xml(bundle.spec_bytes, modern_grip=True)
+    assert meta["visual_layer"]["meshes"] > 0
+    assert "visual_capsule" not in xml

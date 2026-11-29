@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -73,16 +74,39 @@ def build_scene_xml(
     """
     document = {**(APPEARANCE if appearance is None else appearance)}
     document["ball"] = {"enabled": False}
+    appearance_doc = document_from_dict(document)
     resolved_spec_bytes = (
         ensure_modern_grip_spec(spec_bytes, allow_legacy=allow_legacy_grip)
         if modern_grip
         else spec_bytes
     )
-    return export_full_body_mjcf(
-        resolved_spec_bytes,
-        appearance=document_from_dict(document),
-        show_contact_spheres=show_contact_spheres,
-    )
+    try:
+        return export_full_body_mjcf(
+            resolved_spec_bytes,
+            appearance=appearance_doc,
+            show_contact_spheres=show_contact_spheres,
+        )
+    except ValueError as exc:
+        if (
+            modern_grip
+            and not allow_legacy_grip
+            and "missing body frame" in str(exc)
+        ):
+            logging.getLogger(__name__).warning(
+                "Falling back to skinned_human hands without skinned_cc0 body: %s",
+                exc,
+            )
+            fallback_spec_bytes = ensure_modern_grip_spec(
+                spec_bytes,
+                allow_legacy=False,
+                include_skinned_body=False,
+            )
+            return export_full_body_mjcf(
+                fallback_spec_bytes,
+                appearance=appearance_doc,
+                show_contact_spheres=show_contact_spheres,
+            )
+        raise
 
 
 SCENE_EXTENT_PATH = Path(__file__).with_name("scene_extent_settings.json")
