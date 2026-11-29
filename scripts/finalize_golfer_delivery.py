@@ -12,12 +12,27 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 from typing import Any
 
 PLAYERS: tuple[str, ...] = ()
+EXPECTED_PLAYERS = (
+    "mac_ogrady",
+    "rory_mcilroy",
+    "jon_rahm",
+    "dustin_johnson",
+    "sergio_garcia",
+    "tom_watson",
+    "greg_norman_1986",
+    "moe_norman",
+    "george_knudson",
+    "john_schlee",
+    "johnny_miller",
+    "lee_trevino",
+)
 MODES = ("sized_candidate", "appearance_only")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -45,8 +60,13 @@ def require_exact_main(repo: Path) -> str:
 def catalog_profiles(repo: Path) -> dict[str, dict[str, Any]]:
     """Load all twelve delivery profiles from this checkout's catalog."""
     repo = _prepare_checkout(repo)
-    from src.shared.python.model_appearance.player_models import player_profile
+    from src.shared.python.model_appearance.player_models import (
+        player_ids,
+        player_profile,
+    )
 
+    if not set(EXPECTED_PLAYERS).issubset(set(player_ids())):
+        raise ValueError("Catalog is missing a required delivery profile")
     return {player: player_profile(player) for player in PLAYERS}
 
 
@@ -73,6 +93,8 @@ def _load_runner(repo: Path):
     _prepare_checkout(repo)
     global PLAYERS
     PLAYERS = tuple(runner.PLAYERS)
+    if PLAYERS != EXPECTED_PLAYERS:
+        raise ValueError("Exporter roster differs from the required twelve golfers")
     return runner
 
 
@@ -82,25 +104,54 @@ def _canonical(value: Any) -> bytes:
     ).encode()
 
 
+def _require_digest_roster(roster: tuple[str, ...]) -> tuple[str, ...]:
+    """Require the runner-loaded, exact, nonempty twelve-player roster."""
+    if not PLAYERS or PLAYERS != EXPECTED_PLAYERS or tuple(roster) != EXPECTED_PLAYERS:
+        raise ValueError("Digest requires the complete twelve-player roster")
+    return roster
+
+
 def reviewed_bundle_digest(
-    root: Path, profiles: dict[str, dict[str, Any]], source_commit: str
+    root: Path,
+    profiles: dict[str, dict[str, Any]],
+    source_commit: str,
+    roster: tuple[str, ...],
+    catalog_bytes: bytes,
+    manifest_bytes: bytes,
 ) -> str:
-    """Hash catalog profiles and source bundle bytes for both modes."""
-    if set(profiles) != set(PLAYERS) or not _COMMIT.fullmatch(source_commit):
+    """Hash exact catalog, profile and bundle bytes for every roster mode."""
+    roster = _require_digest_roster(roster)
+    if set(profiles) != set(roster) or not _COMMIT.fullmatch(source_commit):
         raise ValueError(
             "Reviewed digest requires all twelve profiles and a full commit"
         )
-    rows = [_digest_row(root, p, m, profiles[p]) for p in PLAYERS for m in MODES]
+    if not catalog_bytes:
+        raise ValueError("Reviewed digest requires exact catalog bytes")
+    rows = [_digest_row(root, p, m, profiles[p]) for p in roster for m in MODES]
+    inventory = _verified_inventory(root, manifest_bytes)
     return hashlib.sha256(
-        _canonical({"source_commit": source_commit, "rows": rows})
+        _canonical(
+            {
+                "source_commit": source_commit,
+                "roster": roster,
+                "catalog_sha256": hashlib.sha256(catalog_bytes).hexdigest(),
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                "rows": rows,
+                "inventory": inventory,
+            }
+        )
     ).hexdigest()
 
 
 def _digest_row(root: Path, player: str, mode: str, profile: dict[str, Any]):
+    root = Path(root).resolve(strict=True)
     folder = root / "models" / mode / player
     names = ("model.appearance.json", "model.visual.json", "receipt.json", "model.xml")
     paths = {n: folder / n for n in names}
-    if any(not p.is_file() or p.is_symlink() for p in paths.values()):
+    parents = (root / "models", root / "models" / mode, folder)
+    if any(p.is_symlink() for p in (*parents, *paths.values())) or any(
+        not p.is_file() for p in paths.values()
+    ):
         raise ValueError(f"missing reviewed bundle member: {folder}")
     receipt = json.loads(paths["receipt.json"].read_text(encoding="utf-8"))
     if receipt.get("player") != player or receipt.get("mode") != mode:
@@ -110,9 +161,61 @@ def _digest_row(root: Path, player: str, mode: str, profile: dict[str, Any]):
         "mode": mode,
         "catalog_profile_sha256": hashlib.sha256(_canonical(profile)).hexdigest(),
         "files": {
-            n: hashlib.sha256(p.read_bytes()).hexdigest() for n, p in paths.items()
+            n: hashlib.sha256(_read_regular(p)).hexdigest() for n, p in paths.items()
         },
     }
+
+
+def _read_regular(path: Path) -> bytes:
+    """Read one regular file without following a final-component symlink."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError(f"not a regular bundle file: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (
+            before.st_dev,
+            before.st_ino,
+        ):
+            raise ValueError(f"not a regular bundle file: {path}")
+        with os.fdopen(descriptor, "rb", closefd=False) as source:
+            return source.read()
+    finally:
+        os.close(descriptor)
+
+
+def _verified_inventory(root: Path, manifest_bytes: bytes) -> list[tuple[str, str]]:
+    """Hash the exact scratch tree, including its manifest and receipt indexes."""
+    root = Path(root).resolve(strict=True)
+    root_stat = root.stat()
+    if (
+        hasattr(os, "getuid") and root_stat.st_uid != os.getuid()
+    ) or root_stat.st_mode & 0o022:
+        raise ValueError("Scratch directory must be owned and not group/world writable")
+    if (root / "models").is_symlink() or not (root / "models").is_dir():
+        raise ValueError("Scratch bundle has no regular models directory")
+    inventory: list[tuple[str, str]] = []
+    for current, directories, files in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        if any((current_path / name).is_symlink() for name in directories):
+            raise ValueError("Scratch bundle contains a symlinked directory")
+        for name in files:
+            path = current_path / name
+            relative = path.relative_to(root).as_posix()
+            data = _read_regular(path)
+            inventory.append((relative, hashlib.sha256(data).hexdigest()))
+    inventory.sort()
+    manifest_path = root / "delivery-manifest.json"
+    if _read_regular(manifest_path) != manifest_bytes:
+        raise ValueError("Scratch manifest changed while computing digest")
+    if (
+        "delivery-manifest.json",
+        hashlib.sha256(manifest_bytes).hexdigest(),
+    ) not in inventory:
+        raise ValueError("Scratch manifest is absent from its hashed inventory")
+    return inventory
 
 
 def _overlaps(left: Path, right: Path) -> bool:
@@ -152,6 +255,7 @@ def safe_output_target(repo: Path, output: Path) -> Path:
 def _verify_manifest(
     manifest: dict[str, Any], profiles: dict[str, dict[str, Any]], source_commit: str
 ) -> None:
+    roster = _require_digest_roster(PLAYERS)
     if (
         manifest.get("source_commit") != source_commit
         or manifest.get("library_import") != "verified"
@@ -160,13 +264,14 @@ def _verify_manifest(
     rows = manifest.get("models")
     if (
         not isinstance(rows, list)
-        or len(rows) != len(PLAYERS)
+        or len(rows) != len(roster)
         or not isinstance(manifest.get("warnings"), list)
         or not manifest["warnings"]
+        or manifest.get("players") != list(roster)
     ):
         raise ValueError("Final delivery must include all twelve profiles")
     by_player = {row.get("player_id"): row for row in rows}
-    if set(by_player) != set(PLAYERS):
+    if set(by_player) != set(roster):
         raise ValueError("Final delivery profile roster differs from catalog")
     for player, profile in profiles.items():
         row = by_player[player]
@@ -252,7 +357,17 @@ def finalize(repo: Path, output: Path, expected_digest: str) -> dict[str, Any]:
         staging.mkdir()
         manifest = runner.run(repo, staging, PLAYERS, importer)
         _verify_manifest(manifest, profiles, source_commit)
-        digest = reviewed_bundle_digest(staging, profiles, source_commit)
+        catalog_bytes = (
+            repo / "src/config/player_appearance_presets.json"
+        ).read_bytes()
+        digest = reviewed_bundle_digest(
+            staging,
+            profiles,
+            source_commit,
+            PLAYERS,
+            catalog_bytes,
+            (staging / "delivery-manifest.json").read_bytes(),
+        )
         if not hmac.compare_digest(digest, expected_digest):
             raise ValueError("Operator-reviewed catalog/receipt digest mismatch")
         manifest.update(

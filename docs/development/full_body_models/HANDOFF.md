@@ -1,5 +1,12 @@
 # Full-Body Models Handoff (Epic #10062)
 
+## Appearance Grooming Reference (#16001)
+
+The current source-attributed profile appearance comparison and its desktop/phone
+render evidence are documented in [Appearance Reference Notes](appearance_reference/README.md).
+The standalone research record is [Modern Golfer Grooming](../../research/modern_golfer_grooming/modern_golfer_grooming.tex).
+
+
 ## Global Polynomial Step Prerequisite (#10265)
 
 The name-safe effort mapping and native RK4 step preserve the global degree-six

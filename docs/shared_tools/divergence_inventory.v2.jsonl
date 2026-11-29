@@ -269,6 +269,7 @@
 {"path": "biomechanics/fsp_integration.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/fsp_telemetry.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/golf_trajectory.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
+{"path": "biomechanics/grf_cop_filtering.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/grf_visualization.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/grip_extraction.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/grip_plot_model.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
@@ -280,6 +281,7 @@
 {"path": "biomechanics/humanoid_urdf_contracts.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/interaction_evidence.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/isp_force_metrics.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
+{"path": "biomechanics/isp_scene_schema.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/joint_conventions.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/kinematic_sequence.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/metric_definitions/__init__.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
@@ -1283,6 +1285,7 @@
 {"path": "loop_nullspace/allocation.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/allocation_spec.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/autodiff_derivatives.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
+{"path": "loop_nullspace/balance_preserving_allocation.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/capacity.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/closure_alternatives.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/closure_alternatives_report.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
@@ -2159,6 +2162,7 @@
 {"path": "optimization/applied_effort_audit.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
 {"path": "optimization/backend_registry.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
 {"path": "optimization/batch_swing_optimizer.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
+{"path": "optimization/canonical_baseline_admission.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
 {"path": "optimization/casadi_backend.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
 {"path": "optimization/contact_root.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
 {"path": "optimization/crocoddyl_backend.py", "classification": "ud-only", "package": "optimization", "spelling_only": false}
@@ -2341,6 +2345,7 @@
 {"path": "physics/energy_ledger_charts.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_ledger_contract.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_ledger_evaluator.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
+{"path": "physics/energy_ledger_viewer_linkage.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/energy_monitor.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/equipment.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
 {"path": "physics/flexible_shaft.py", "classification": "ud-only", "package": "physics", "spelling_only": false}
@@ -3881,6 +3886,7 @@
 {"path": "workspace/necromatcher_source_scope.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_spline.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_spline_restriction.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
+{"path": "workspace/necromatcher_vfs.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video_forces.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_video_jobs.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
