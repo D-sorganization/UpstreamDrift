@@ -32,6 +32,7 @@ from src.shared.python.workspace import necromatcher_shape_overlay
 from src.shared.python.workspace.necromatcher_fit_visual import (
     FitVisualPackage,
     bind_fit_visual_package,
+    load_fit_visual_package,
 )
 from src.shared.python.workspace.necromatcher_native import load_native_fit_binding
 from src.shared.python.workspace.necromatcher_ranges import export_bound_native_xml
@@ -351,6 +352,17 @@ def test_export_rejects_a_selection_from_another_fit_and_publishes_nothing(
     destination = tmp_path / "stale"
     with pytest.raises(ValueError, match="different native model"):
         _export(library, destination, visual_package=stale)
+    assert not destination.exists() or not any(destination.iterdir())
+
+
+def test_missing_package_is_rejected_before_publication(visual_case, tmp_path):
+    """An unregistered id fails at selection, and never reaches publication."""
+    library, binding, _package, _body, _pid = visual_case
+    with pytest.raises(KeyError, match="Unknown native VFS package"):
+        load_fit_visual_package(library, binding, "never-registered")
+    destination = tmp_path / "missing"
+    with pytest.raises(TypeError, match="FitVisualPackage"):
+        _export(library, destination, visual_package="never-registered")
     assert not destination.exists() or not any(destination.iterdir())
 
 
