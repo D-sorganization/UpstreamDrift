@@ -22,6 +22,7 @@ _VERSION = "necromatcher/mujoco-vfs/1"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.png\Z")
 _SAFE_GEOM = {"class", "name", "type", "mesh", "material", "rgba"}
 _SAFE_GEOM |= {"pos", "quat", "size", "group"}
+_SAFE_GEOM |= {"contype", "conaffinity"}
 _MAX_FILE = 12_000_000
 _MAX_TOTAL = 32_000_000
 
