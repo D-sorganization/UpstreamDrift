@@ -30,11 +30,15 @@ from src.shared.python.motion_matching.club_only.canonical_v2_dynamics import (
     repair_dynamically_infeasible_trajectory as repair_traj,
     trunk_split_residual_rad,
 )
+from src.shared.python.motion_matching.club_only import canonical_v2_dynamics
 from src.shared.python.motion_matching.club_only.canonical_v2_trial import (
     load_canonical_v2_thresholds,
 )
 from src.shared.python.motion_matching.full_body_migration import RegionalPrior
 from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.motion_matching.full_body_v2 import (
+    is_trunk_coordinate as authority_is_trunk,
+)
 from src.shared.python.motion_matching.full_body_v2_coupling import (
     trunk_coupling_ratios,
 )
@@ -240,6 +244,25 @@ def test_trunk_coupling_is_computed_from_angles_not_a_boolean() -> None:
     with pytest.raises(ValueError, match="non-V2_TRUNK keys"):
         _f(0, angles={"pelvis_tilt": 0.1})
     assert ratios["flexion"] == pytest.approx(49.0 / 51.0)
+
+
+def test_trunk_rule_is_the_shared_authority_not_a_wp4_copy() -> None:
+    """WP4 must reuse ``full_body_v2``'s predicate, not re-declare one (#15888-5).
+
+    Two independent copies of the trunk rule is precisely how WP4 and WP6 came
+    to disagree about which DOFs are the trunk; identity against the authority
+    module is what keeps them from drifting apart again.
+    """
+    assert canonical_v2_dynamics.is_trunk_coordinate is authority_is_trunk
+    for name, want in (
+        ("lumbar_flexion", True),
+        ("THORACIC_AXIAL_ROTATION", True),
+        ("pelvis_tilt", False),
+        ("chest_rot", False),
+        ("spine_bend", False),
+        ("trunk_flex", False),
+    ):
+        assert authority_is_trunk(name) is want, name
 
 
 def test_peak_normal_force_and_per_joint_capacity_are_enforced() -> None:

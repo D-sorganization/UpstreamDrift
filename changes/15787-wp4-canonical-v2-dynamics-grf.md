@@ -51,9 +51,11 @@ axis splits as `bruno2015_regional`. This replaces the caller-supplied `trunk_co
 defaulted to `True`; absent evidence now yields `trunk_coupling_evidence_missing` instead of a free
 pass.
 
-**Trunk DOFs share one definition with WP6 #15888.** Both modules derive their trunk prefix set
-from `full_body_v2.V2_TRUNK.coordinates` through `is_trunk_coordinate`, so `pelvis_*`, `spine_*`
-and `chest_*` are no longer trunk in one WP and not the other.
+**Trunk DOFs share one definition with WP6 #15888.** The predicate is
+`full_body_v2.is_trunk_coordinate` — one function in the module that declares `V2_TRUNK`, imported by
+both work packages instead of re-declared in each, so `pelvis_*`, `spine_*` and `chest_*` are no
+longer trunk in one WP and not the other, and the two cannot drift apart again.
+`test_trunk_rule_is_the_shared_authority_not_a_wp4_copy` asserts identity with the authority object.
 
 **Cross-checked quantities, not parallel norms.** `grf_vertical_balance_breach` compares the
 foot-force sum against bodyweight, and `joint_tau_max_nm` is populated and exercised so a per-joint

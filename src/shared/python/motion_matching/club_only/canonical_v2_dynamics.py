@@ -31,7 +31,10 @@ from src.shared.python.motion_matching.club_only.canonical_v2_trial import (
     load_canonical_v2_thresholds,
 )
 from src.shared.python.motion_matching.full_body_migration import RegionalPrior
-from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.motion_matching.full_body_v2 import (
+    V2_TRUNK,
+    is_trunk_coordinate,
+)
 from src.shared.python.motion_matching.full_body_v2_coupling import (
     trunk_coupling_ratios,
 )
@@ -52,10 +55,6 @@ __all__ = [
 
 _G = float(GRAVITY_M_S2)
 _GATES = AcceptanceGates()
-#: Trunk DOFs are exactly the ``V2_TRUNK`` coordinate families, shared with WP6.
-_TRUNK_PREFIXES = tuple(
-    sorted({f"{c.split('_', 1)[0]}_" for c in V2_TRUNK.coordinates})
-)
 #: A loaded-contact floor is a sensor threshold, so it cannot exceed this
 #: fraction of body weight without switching the CoP channel off.
 _LOADED_FLOOR_BW_FRACTION = 0.25
@@ -86,11 +85,6 @@ def _chk(obj: object, pos: tuple[str, ...], nn: tuple[str, ...]) -> None:
         _req(k, getattr(obj, k), pos=True)
     for k in nn:
         _req(k, getattr(obj, k), nn=True)
-
-
-def is_trunk_coordinate(name: str) -> bool:
-    """True when ``name`` is a ``V2_TRUNK`` coordinate (shared WP4/WP6 rule)."""
-    return str(name).lower().startswith(_TRUNK_PREFIXES)
 
 
 def trunk_split_residual_rad(angles_rad: Mapping[str, float]) -> float:
