@@ -148,7 +148,7 @@ def _check_geometries(visual: Any, physical: Any) -> None:
         mujoco.mj_id2name(physical, mujoco.mjtObj.mjOBJ_GEOM, index): index
         for index in range(physical.ngeom)
     }
-    if None in originals:
+    if any(not name for name in originals):
         raise ValueError("Canonical physical geoms require stable names")
     seen = set()
     fields = (

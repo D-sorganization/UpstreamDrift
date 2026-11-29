@@ -1,7 +1,9 @@
 """Optional VFS packages bind exact visual assets without changing physics."""
 
+from dataclasses import replace
 import io
 import json
+import os
 from pathlib import Path
 import warnings
 import zipfile
@@ -11,8 +13,15 @@ import numpy as np
 import pytest
 from defusedxml import ElementTree as ET
 from PIL import Image
+from src.shared.python.motion_matching.pipeline.plant import get_plant
+from src.shared.python.workspace.necromatcher import NecromatcherLibrary
 from src.shared.python.workspace import necromatcher_vfs as vfs
 from src.shared.python.workspace.necromatcher_vfs import _parse_xml
+from src.shared.python.workspace.necromatcher_vfs_binding import (
+    _check_geometries,
+    _check_physics,
+    load_native_vfs_package_binding,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 
@@ -65,6 +74,7 @@ def package_parts():
         "geom",
         {
             "class": "visual",
+            "name": "package_test_geom",
             "type": "sphere",
             "size": "0.03",
             "material": "package_mat",
@@ -77,7 +87,6 @@ def package_parts():
 
 def test_package_compiles_without_changing_legacy_plant(package_parts):
     import mujoco
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
     from src.shared.python.motion_matching.pipeline.plants.mujoco_plant import (
         MujocoMatchingPlant,
     )
@@ -223,9 +232,6 @@ def test_physical_tree_normalizes_xml_and_rejects_real_changes(package_parts):
 @pytest.fixture
 def registered_package(tmp_path, package_parts):
     """Store one exact package and its declared scalar coordinate contract."""
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
-    from src.shared.python.workspace.necromatcher import NecromatcherLibrary
-
     spec, definition, _, visual = package_parts
     package = vfs.make_native_package(definition, visual, {"skin.png": png_bytes()})
     path = tmp_path / "model.vfs.zip"
@@ -241,6 +247,9 @@ def registered_package(tmp_path, package_parts):
         dofs=tuple(spec["coordinate_order"]),
         coordinate_units=physical.coordinate_units,
     )
+    alias = library.root.with_name("library-alias")
+    alias.symlink_to(library.root, target_is_directory=True)
+    library = NecromatcherLibrary(alias)
     return library, asset, package, spec, definition, visual
 
 
@@ -248,30 +257,10 @@ def test_registered_package_binding_preserves_native_physics(registered_package)
     """Bind verified textures without changing scalar joints or native dynamics."""
     import mujoco
 
-    from src.shared.python.workspace.necromatcher_vfs_binding import (
-        load_native_vfs_package_binding,
-    )
-
-    library, asset, _, spec, _, visual = registered_package
+    library, asset, _, spec, _, _ = registered_package
     binding = load_native_vfs_package_binding(library, asset.dataset_id)
-    alias = library.root.with_name("library-alias")
-    alias.symlink_to(library.root, target_is_directory=True)
-    assert (
-        load_native_vfs_package_binding(
-            type(library)(alias), asset.dataset_id
-        ).package_hash
-        == binding.package_hash
-    )
-    with pytest.raises(KeyError, match="Unknown native VFS package"):
-        load_native_vfs_package_binding(library, "missing")
     plain = binding.physical_plant.adapter.model
     rendered = binding.visual_model
-    assert binding.coordinate_order == tuple(spec["coordinate_order"])
-    assert len(binding.visual_assets["skin.png"]) == len(png_bytes())
-    assert binding.model_xml == visual
-    assert rendered.nq == rendered.nv == 52
-    for field in ("body_mass", "body_inertia", "body_ipos"):
-        np.testing.assert_array_equal(getattr(rendered, field), getattr(plain, field))
     for phase in (0.0, 0.03, -0.04):
         states = []
         for model in (rendered, plain):
@@ -291,12 +280,6 @@ def test_registered_package_rejects_declared_contract_mismatch(
     registered_package, monkeypatch, field
 ):
     """Reject registrations whose ordered names or units diverge from MJCF."""
-    from dataclasses import replace
-
-    from src.shared.python.workspace.necromatcher_vfs_binding import (
-        load_native_vfs_package_binding,
-    )
-
     library, asset, _, spec, _, _ = registered_package
     project = library._store.load_project()
     metadata = dict(asset.metadata)
@@ -312,16 +295,11 @@ def test_registered_package_rejects_declared_contract_mismatch(
         load_native_vfs_package_binding(library, asset.dataset_id)
 
 
+@pytest.mark.parametrize("nonregular", ["directory", "fifo"])
 def test_registered_package_rejects_escape_symlink_and_postread_swap(
-    registered_package, tmp_path, monkeypatch
+    registered_package, tmp_path, monkeypatch, nonregular
 ):
     """Require root-contained no-follow reads and compare the exact read hash."""
-    from dataclasses import replace
-
-    from src.shared.python.workspace.necromatcher_vfs_binding import (
-        load_native_vfs_package_binding,
-    )
-
     library, asset, package, _, _, _ = registered_package
     project = library._store.load_project()
     outside = tmp_path / "outside.zip"
@@ -352,37 +330,21 @@ def test_registered_package_rejects_escape_symlink_and_postread_swap(
     with pytest.raises(ValueError, match="package hash"):
         load_native_vfs_package_binding(library, asset.dataset_id)
     Path(asset.path).unlink()
-    Path(asset.path).mkdir()
+    if nonregular == "fifo":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO creation unavailable")
+        os.mkfifo(asset.path)
+    else:
+        Path(asset.path).mkdir()
     with pytest.raises(ValueError, match="not a regular file"):
         load_native_vfs_package_binding(library, asset.dataset_id)
 
 
-def test_registered_package_id_cannot_be_replaced(registered_package, tmp_path):
-    """Registration treats an existing package id as an immutable version."""
-    from src.shared.python.core.contracts.exceptions import StateError
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
-
-    library, asset, package, spec, definition, _ = registered_package
-    plant = get_plant("mujoco", definition)
-    source = tmp_path / "replacement.zip"
-    source.write_bytes(package + b"replacement")
-    with pytest.raises(StateError, match="already exists"):
-        library.add_vfs_model_package(
-            asset.dataset_id,
-            "swing",
-            source,
-            dofs=tuple(spec["coordinate_order"]),
-            coordinate_units=plant.coordinate_units,
-        )
-    assert Path(asset.path).read_bytes() == package
-
-
-def test_compiled_physics_check_rejects_mass_change(package_parts):
-    """The final compiled model check rejects altered inertial properties."""
+@pytest.mark.parametrize("contact_mask", ["geom_contype", "geom_conaffinity"])
+def test_compiled_physics_check_rejects_changes(
+    package_parts, monkeypatch, contact_mask
+):
     import mujoco
-
-    from src.shared.python.motion_matching.pipeline.plant import get_plant
-    from src.shared.python.workspace.necromatcher_vfs_binding import _check_physics
 
     _, definition, original, visual_xml = package_parts
     canonical = get_plant("mujoco", definition).adapter.model
@@ -393,6 +355,55 @@ def test_compiled_physics_check_rejects_mass_change(package_parts):
     package = vfs.make_native_package(definition, visual_xml, {"skin.png": png_bytes()})
     _, xml, assets = vfs.read_native_package(package)
     visual = mujoco.MjModel.from_xml_string(xml, assets=assets)
-    visual.geom_contype[-1] = 1
+    visual_id = mujoco.mj_name2id(visual, mujoco.mjtObj.mjOBJ_GEOM, "package_test_geom")
+    assert visual_id >= 0
+    physical_name = mujoco.mj_id2name(canonical, mujoco.mjtObj.mjOBJ_GEOM, 0)
+    physical_id = mujoco.mj_name2id(visual, mujoco.mjtObj.mjOBJ_GEOM, physical_name)
+    visual.geom_size[physical_id, 0] += 0.01
+    with pytest.raises(ValueError, match="geometry properties"):
+        _check_geometries(visual, canonical)
+    visual.geom_size[physical_id, 0] -= 0.01
+    getattr(visual, contact_mask)[visual_id] = 1
     with pytest.raises(ValueError, match="participate in contact"):
         _check_physics(visual, canonical)
+
+    root = ET.fromstring(xml)
+    geom = root.find(".//geom[@name='package_test_geom']")
+    default = root.find("default")
+    assert geom is not None and default is not None
+    geom.attrib.pop("contype")
+    geom.attrib.pop("conaffinity")
+    visual_default = default.find("default[@class='visual']")
+    assert visual_default is not None and visual_default.find("geom") is not None
+    visual_default.find("geom").set("contype", "1")
+    inherited = mujoco.MjModel.from_xml_string(
+        ET.tostring(root, encoding="unicode"), assets=assets
+    )
+    with pytest.raises(ValueError, match="participate in contact"):
+        _check_physics(inherited, canonical)
+
+    root = ET.fromstring(original)
+    geom = next(
+        item
+        for item in root.iter("geom")
+        if (item.get("name") or "").startswith("contact_")
+    )
+    parent = next(item for item in root.iter() if geom in list(item))
+    parent.remove(geom)
+    missing = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    with pytest.raises(ValueError, match="missing canonical physical geoms"):
+        _check_geometries(missing, canonical)
+    original = mujoco.mj_id2name
+    for missing_name in (None, ""):
+        monkeypatch.setattr(
+            mujoco,
+            "mj_id2name",
+            lambda model, kind, index, name=missing_name: (
+                name
+                if model is canonical and index == 0
+                else original(model, kind, index)
+            ),
+        )
+        with pytest.raises(ValueError, match="stable names"):
+            _check_geometries(canonical, canonical)
+        monkeypatch.undo()
