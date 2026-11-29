@@ -1,4 +1,10 @@
-"""Unit tests for shared null-space body strategies and observability (#15787)."""
+"""Unit tests for shared null-space body strategies and observability (#15787).
+
+Each assertion is written to be falsifiable: reported audit quantities are
+recomputed in the test through an independent path (pseudo-inverse projector,
+explicit row-space leak), and every gate branch is driven with an input that
+makes it fire.
+"""
 
 from __future__ import annotations
 
@@ -11,14 +17,25 @@ from src.shared.python.motion_matching.club_only.canonical_v2_nullspace import (
     JointObservabilityReport,
     NullspaceStrategyReport,
     SharedJacobianSpec,
+    _obs_from_analysis,
     compute_joint_observability,
     generate_and_qualify_nullspace_strategies,
+    independent_null_projector_diag,
+    is_trunk_coordinate,
+    shared_constraint_residual,
 )
+from src.shared.python.motion_matching.club_only.nullspace_proposals import (
+    NullSpaceAnalysis,
+    analyze_grip_jacobian_nullspace,
+)
+from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.optimization.admission import PREREGISTERED_TOLERANCES
 
 pytestmark = pytest.mark.unit
+#: Trunk coordinates carry the ``V2_TRUNK`` names so WP4 and WP6 agree.
 JOINTS = (
-    "torso_twist",
-    "torso_bend",
+    "lumbar_flexion",
+    "thoracic_flexion",
     "shoulder_elev",
     "elbow_flex",
     "wrist_ulnar",
@@ -26,6 +43,8 @@ JOINTS = (
     "right_ankle",
     "club_shaft",
 )
+#: Preregistered whole-swing joint RMS budget (admission.py, #15808).
+BUDGET = float(PREREGISTERED_TOLERANCES["replay_joint_rms_rad"])
 
 
 class _StubGate:
@@ -51,47 +70,96 @@ class _StubGate:
 
 
 def _spec() -> SharedJacobianSpec:
-    """Construct club, grip, and active-foot Jacobians leaving torso/arm null space."""
+    """Construct club, grip, and active-foot Jacobians leaving torso/arm freedom."""
     jc = np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
     jg = np.array([[0.5, 0.0, 0.4, 0.3, 0.2, 0.0, 0.0, -0.5]])
     jf = np.array([[0, 0, 0, 0, 0, 1.0, 0, 0], [0, 0, 0, 0, 0, 0, 1.0, 0]])
     return SharedJacobianSpec(jc, jg, jf, JOINTS)
 
 
-def test_every_generated_offset_lies_in_shared_kernel() -> None:
-    """Every generated offset delta_q satisfies ||J_shared @ delta_q|| < tol."""
+def _row_space_direction(spec: SharedJacobianSpec) -> NDArray[np.float64]:
+    """Return a unit vector with a guaranteed non-zero row-space component."""
+    j = spec.stacked()
+    _u, sv, vh = np.linalg.svd(j, full_matrices=False)
+    assert float(sv[0]) > 0.0
+    return np.asarray(vh[0, :], dtype=np.float64)
+
+
+def test_trunk_definition_matches_the_shared_v2_authority() -> None:
+    """WP6 classifies trunk DOFs from V2_TRUNK, not a private substring list."""
+    assert is_trunk_coordinate("lumbar_flexion")
+    assert is_trunk_coordinate("thoracic_axial_rotation")
+    for coord in V2_TRUNK.coordinates:
+        assert is_trunk_coordinate(coord), coord
+    for other in ("pelvis_tilt", "chest_rot", "spine_bend", "trunk_flex", "hip_flex"):
+        assert not is_trunk_coordinate(other), other
+    spec = _spec()
+    assert spec.trunk_indices() == (0, 1)
+
+
+def test_kernel_offsets_report_a_recomputed_relative_residual() -> None:
+    """Every generated offset lies in ker(J) and its residual is reproducible."""
     spec, q0 = _spec(), np.zeros(len(JOINTS))
     j_shared, gate = spec.stacked(), _StubGate()
     assert isinstance(gate, CandidateGateEvaluator)
-    amps = (-0.08, -0.04, 0.04, 0.08)
+    amps = (-0.03, -0.01, 0.01, 0.03)
     rep = generate_and_qualify_nullspace_strategies(
         spec=spec, q_nominal=q0, gate_evaluator=gate, amplitudes=amps
     )
     assert isinstance(rep, NullspaceStrategyReport) and rep.candidates
+    assert not rep.is_singular
     for c in rep.candidates:
-        res = float(np.linalg.norm(j_shared @ c.delta_q))
-        assert res < 1.0e-8
+        res = shared_constraint_residual(j_shared, c.delta_q)
         assert c.constraint_residual_norm == pytest.approx(res, abs=1e-12)
+        assert res <= rep.constraint_tol
+        assert float(np.linalg.norm(j_shared @ c.delta_q)) <= 1.0e-12
 
 
-def test_gate_enforcement_rejects_and_excludes_from_envelopes() -> None:
-    """Candidates failing tracking/dynamics/replay gates are excluded from envelopes."""
-    gate = _StubGate(reject_strategy="arm_wrist_led", max_norm=0.05)
-    amps, q0 = (-0.10, -0.03, 0.03, 0.10), np.zeros(len(JOINTS))
+def test_constraint_gate_is_live_for_an_out_of_kernel_direction() -> None:
+    """A seeded direction outside ker(J) fires the tolerance branch (#15888-1)."""
+    spec, q0 = _spec(), np.zeros(len(JOINTS))
+    bad = _row_space_direction(spec)
+    rep = generate_and_qualify_nullspace_strategies(
+        spec=spec,
+        q_nominal=q0,
+        gate_evaluator=_StubGate(),
+        amplitudes=(-0.02, 0.02),
+        strategy_directions={"torso_led": bad},
+    )
+    torso = [c for c in rep.candidates if c.strategy == "torso_led"]
+    assert torso and all(not c.passed for c in torso)
+    assert all(
+        "shared_constraint_tolerance_exceeded" in c.rejection_reasons for c in torso
+    )
+    assert all(c.constraint_residual_norm > rep.constraint_tol for c in torso)
+    te = rep.envelopes["torso_led"]
+    assert te.passing_count == 0 and te.max_delta_q is None
+    arm = [c for c in rep.passing_candidates if c.strategy == "arm_wrist_led"]
+    assert arm, "the unseeded strategy must still qualify"
+
+
+def test_gate_rejection_excludes_candidates_from_envelope_bounds() -> None:
+    """Rejected candidates cannot widen an envelope, at the bound level."""
+    gate = _StubGate(reject_strategy="arm_wrist_led", max_norm=BUDGET * 0.6)
+    amps = (-0.03, -0.01, 0.01, 0.03)
+    q0 = np.zeros(len(JOINTS))
     rep = generate_and_qualify_nullspace_strategies(
         spec=_spec(), q_nominal=q0, gate_evaluator=gate, amplitudes=amps
     )
     ae, te = rep.envelopes["arm_wrist_led"], rep.envelopes["torso_led"]
-    assert ae.passing_count == 0 and ae.rejected_count == 4
+    assert ae.passing_count == 0 and ae.rejected_count == len(amps)
     assert ae.min_q is None and ae.max_q is None
     assert te.passing_count == 2 and te.rejected_count == 2
-    max_ok = max(float(np.linalg.norm(c.delta_q)) for c in rep.passing_candidates)
-    assert max_ok <= 0.05
+    rejected = max(float(np.linalg.norm(c.delta_q)) for c in rep.rejected_candidates)
+    assert rejected > gate.max_norm
+    assert te.max_delta_q is not None and te.min_delta_q is not None
+    span = float(np.max(np.abs(te.max_delta_q))) + float(np.max(np.abs(te.min_delta_q)))
+    assert span <= gate.max_norm, "envelope must exclude the rejected amplitudes"
     assert all(not c.passed and c.rejection_reasons for c in rep.rejected_candidates)
 
 
 def test_torso_vs_arm_wrist_strategies_differentiate_bounded_envelopes() -> None:
-    """torso_led and arm_wrist_led yield distinct body envelopes at zero constraint drift."""
+    """torso_led and arm_wrist_led give distinct envelopes at zero constraint drift."""
     spec = _spec()
     j_shared = spec.stacked()
     q0 = np.array([0.1, -0.1, 0.2, 0.3, -0.1, 0.0, 0.0, 0.5])
@@ -100,7 +168,7 @@ def test_torso_vs_arm_wrist_strategies_differentiate_bounded_envelopes() -> None
         spec=spec,
         q_nominal=q0,
         gate_evaluator=_StubGate(),
-        amplitudes=(-0.08, 0.08),
+        amplitudes=(-0.03, 0.03),
         q_bounds=(lo, hi),
     )
     te, ae = rep.envelopes["torso_led"], rep.envelopes["arm_wrist_led"]
@@ -117,21 +185,191 @@ def test_torso_vs_arm_wrist_strategies_differentiate_bounded_envelopes() -> None
         assert np.allclose(j_shared @ c.q_candidate, j_shared @ q0, atol=1e-8)
 
 
-def test_joint_observability_report_matches_analytical_rank_and_norms() -> None:
-    """Observability scores in [0, 1] match SVD row/null norms and rank."""
+def test_observability_matches_an_independent_projector_not_its_own_definition() -> (
+    None
+):
+    """The [0, 1] claim is audited against the pseudo-inverse projector (#15888-2)."""
     spec = _spec()
     jc, jg, jf = spec.j_club, spec.j_grip, spec.j_foot
+    stacked = spec.stacked()
     obs: JointObservabilityReport = compute_joint_observability(jc, jg, jf, JOINTS)
-    rank = int(np.linalg.matrix_rank(spec.stacked()))
+    rank = int(np.linalg.matrix_rank(stacked))
     assert obs.rank == rank and obs.null_dim == len(JOINTS) - rank
+    independent = 1.0 - np.diag(np.linalg.pinv(stacked) @ stacked)
+    assert obs.null_projector_diag == pytest.approx(independent, abs=1e-12)
+    assert obs.basis_projection_deviation <= 1.0e-9
     by_name = {e.joint_name: e for e in obs.entries}
     for name in ("left_ankle", "right_ankle", "club_shaft"):
         assert by_name[name].observability_score == pytest.approx(1.0, abs=1e-12)
         assert by_name[name].null_space_norm == pytest.approx(0.0, abs=1e-12)
-    assert by_name["torso_bend"].observability_score == pytest.approx(0.0, abs=1e-12)
-    assert by_name["torso_bend"].null_space_norm == pytest.approx(1.0, abs=1e-12)
-    for e in obs.entries:
-        assert 0.0 <= e.observability_score <= 1.0
-        norm_sq = e.row_space_norm**2 + e.null_space_norm**2
-        assert norm_sq == pytest.approx(1.0, abs=1e-12)
+    assert by_name["thoracic_flexion"].observability_score == pytest.approx(
+        0.0, abs=1e-12
+    )
+    assert by_name["thoracic_flexion"].null_space_norm == pytest.approx(1.0, abs=1e-12)
+    for idx, e in enumerate(obs.entries):
+        assert e.observability_score == pytest.approx(
+            1.0 - float(independent[idx]), abs=1e-9
+        )
     assert sum(e.observability_score for e in obs.entries) == pytest.approx(float(rank))
+
+
+def test_rank_disagreement_between_tolerances_fails_closed() -> None:
+    """An absolute singular_tol that disagrees with the independent projector raises.
+
+    ``analyze_grip_jacobian_nullspace`` ranks with an absolute tolerance while
+    ``pinv`` ranks relatively, so a near-zero mode makes the two disagree. The
+    module must refuse rather than report a rank no other method confirms.
+    """
+    names = ("lumbar_flexion", "thoracic_flexion", "shoulder_elev", "elbow_flex")
+    jc = np.zeros((3, 4))
+    jc[0, 0] = jc[1, 1] = 1.0
+    jc[2, 2] = 1.0e-9
+    jz = np.zeros((1, 4))
+    stacked = np.vstack([jc, jz, jz])
+    assert int(np.linalg.matrix_rank(stacked)) == 3, "relative rank keeps the mode"
+    with pytest.raises(ValueError, match="disagrees with the pseudo-inverse projector"):
+        compute_joint_observability(
+            jc, jz, jz, names, singular_tol=1.0e-8, allow_singular=True
+        )
+    strict = compute_joint_observability(
+        jc, jz, jz, names, singular_tol=1.0e-10, allow_singular=True
+    )
+    assert strict.rank == 3 == int(np.linalg.matrix_rank(stacked))
+    assert strict.basis_projection_deviation <= 1.0e-9
+
+
+def test_broken_basis_raises_instead_of_clamping_into_a_valid_score() -> None:
+    """A mis-scaled kernel basis fails closed rather than scoring as 1.0."""
+    spec = _spec()
+    stacked = spec.stacked()
+    analysis = analyze_grip_jacobian_nullspace(stacked)
+    inflated = NullSpaceAnalysis(
+        analysis.rank,
+        analysis.singular_values,
+        analysis.basis * 2.0,
+        analysis.is_singular,
+        analysis.singular_tol,
+    )
+    with pytest.raises(ValueError, match="disagrees with the pseudo-inverse projector"):
+        _obs_from_analysis(spec.joint_names, inflated, stacked)
+
+
+def test_broken_basis_also_breaks_the_independent_projector_claim() -> None:
+    """The projector guard fails for a wrong basis, so it cannot pass vacuously."""
+    spec = _spec()
+    stacked = spec.stacked()
+    diag = independent_null_projector_diag(stacked)
+    null_dim = len(JOINTS) - int(np.linalg.matrix_rank(stacked))
+    assert float(np.sum(diag)) == pytest.approx(float(null_dim), abs=1.0e-9)
+    analysis = analyze_grip_jacobian_nullspace(stacked)
+    good = float(
+        np.max(np.abs(np.einsum("ij,ij->i", analysis.basis, analysis.basis) - diag))
+    )
+    assert good <= 1.0e-9
+    wrong = np.eye(len(JOINTS))[:, :null_dim]
+    bad = float(np.max(np.abs(np.einsum("ij,ij->i", wrong, wrong) - diag)))
+    assert bad > 1.0e-9, "a non-kernel basis must be detectable"
+
+
+def test_rank_deficient_shared_jacobian_is_refused() -> None:
+    """A duplicate constraint row is surfaced as singular, not silently used."""
+    jc = np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]])
+    jg = jc.copy()
+    jf = np.array([[0, 0, 0, 0, 0, 0, 1.0, 0], [0, 0, 0, 0, 0, 0, 0, 1.0]])
+    spec = SharedJacobianSpec(jc, jg, jf, JOINTS)
+    assert analyze_grip_jacobian_nullspace(spec.stacked()).is_singular
+    with pytest.raises(ValueError, match="rank-deficient shared Jacobian"):
+        generate_and_qualify_nullspace_strategies(
+            spec=spec,
+            q_nominal=np.zeros(len(JOINTS)),
+            gate_evaluator=_StubGate(),
+            amplitudes=(-0.02, 0.02),
+        )
+    rep = generate_and_qualify_nullspace_strategies(
+        spec=spec,
+        q_nominal=np.zeros(len(JOINTS)),
+        gate_evaluator=_StubGate(),
+        amplitudes=(-0.02, 0.02),
+        allow_singular=True,
+    )
+    assert rep.is_singular and rep.candidates
+
+
+def test_amplitudes_beyond_the_replay_budget_are_rejected() -> None:
+    """±0.05 and ±0.10 rad exceed the preregistered budget and cannot be passed."""
+    spec, q0 = _spec(), np.zeros(len(JOINTS))
+    assert pytest.approx(0.03490658503988659, rel=1e-12) == BUDGET
+    for amps in ((-0.05, 0.05), (-0.10, 0.10), (0.0, BUDGET + 1e-6)):
+        with pytest.raises(ValueError, match="replay budget"):
+            generate_and_qualify_nullspace_strategies(
+                spec=spec,
+                q_nominal=q0,
+                gate_evaluator=_StubGate(),
+                amplitudes=amps,
+            )
+    with pytest.raises(ValueError, match="replay budget"):
+        generate_and_qualify_nullspace_strategies(
+            spec=spec,
+            q_nominal=q0,
+            gate_evaluator=_StubGate(),
+            amplitudes=(-0.02, 0.02),
+            amplitude_budget_rad=0.5,
+        )
+    ok = generate_and_qualify_nullspace_strategies(
+        spec=spec,
+        q_nominal=q0,
+        gate_evaluator=_StubGate(),
+        amplitudes=(-BUDGET, BUDGET),
+    )
+    assert all(abs(c.amplitude) <= BUDGET + 1e-12 for c in ok.candidates)
+
+
+def test_default_amplitudes_and_tolerance_stay_inside_the_contract() -> None:
+    """Defaults no longer exceed the budget and constraint_tol is a fraction."""
+    spec, q0 = _spec(), np.zeros(len(JOINTS))
+    rep = generate_and_qualify_nullspace_strategies(
+        spec=spec, q_nominal=q0, gate_evaluator=_StubGate()
+    )
+    assert all(abs(c.amplitude) <= BUDGET for c in rep.candidates)
+    assert 0.0 < rep.constraint_tol <= 1.0
+    for tol in (0.0, -1.0, 2.0, float("nan")):
+        with pytest.raises(ValueError, match="constraint_tol"):
+            generate_and_qualify_nullspace_strategies(
+                spec=spec,
+                q_nominal=q0,
+                gate_evaluator=_StubGate(),
+                constraint_tol=tol,
+            )
+
+
+def test_infer_weights_refuses_a_positional_guess() -> None:
+    """Names with no trunk DOF raise instead of labelling half the body as torso."""
+    loose_names = (
+        "hip_flex",
+        "knee_flex",
+        "ankle_dorsi",
+        "shoulder_elev",
+        "elbow_flex",
+    )
+    loose = SharedJacobianSpec(
+        np.array([[1.0, 0.0, 0.0, 0.0, 0.0]]),
+        np.array([[0.0, 1.0, 0.0, 0.0, 0.0]]),
+        np.array([[0.0, 0.0, 1.0, 0.0, 0.0]]),
+        loose_names,
+    )
+    assert loose.trunk_indices() == ()
+    with pytest.raises(ValueError, match="no V2_TRUNK coordinate"):
+        generate_and_qualify_nullspace_strategies(
+            spec=loose,
+            q_nominal=np.zeros(len(loose_names)),
+            gate_evaluator=_StubGate(),
+            amplitudes=(-0.02, 0.02),
+        )
+    with pytest.raises(ValueError, match="unknown strategies"):
+        generate_and_qualify_nullspace_strategies(
+            spec=_spec(),
+            q_nominal=np.zeros(len(JOINTS)),
+            gate_evaluator=_StubGate(),
+            amplitudes=(-0.02, 0.02),
+            strategy_directions={"not_a_strategy": np.ones(len(JOINTS))},
+        )

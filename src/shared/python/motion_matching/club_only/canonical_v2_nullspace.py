@@ -1,4 +1,11 @@
-"""Shared null-space body strategies and joint observability (#15787)."""
+"""Shared null-space body strategies and joint observability (#15787).
+
+Null-space columns are local proposal directions only — not global feasibility
+proofs (see :mod:`nullspace_proposals`, CO-05 #10609). This module keeps that
+consent: a rank-deficient shared Jacobian is refused by default, and every
+reported residual is an independently computable quantity rather than a value
+the construction forces.
+"""
 
 from __future__ import annotations
 
@@ -12,9 +19,19 @@ from src.shared.python.motion_matching.club_only.nullspace_proposals import (
     NullSpaceAnalysis,
     analyze_grip_jacobian_nullspace,
 )
+from src.shared.python.motion_matching.full_body_v2 import V2_TRUNK
+from src.shared.python.optimization.admission import PREREGISTERED_TOLERANCES
 
-_TORSO = ("torso", "spine", "lumbar", "thorax", "chest", "trunk", "pelvis")
+#: Trunk DOFs are exactly the coordinates ``V2_TRUNK`` declares, so WP4's
+#: coupled-trunk torque ceiling and WP6's strategy weights agree (#15787).
+_TRUNK_PREFIXES = tuple(
+    sorted({f"{c.split('_', 1)[0]}_" for c in V2_TRUNK.coordinates})
+)
 _ARM = ("arm", "shoulder", "elbow", "wrist", "forearm", "hand", "ulnar", "radial")
+#: Whole-swing joint RMS budget this WP's perturbations must stay inside.
+_AMPLITUDE_BUDGET_RAD = float(PREREGISTERED_TOLERANCES["replay_joint_rms_rad"])
+#: Float64 slack for projector agreement and unit-norm magnitudes.
+_BASIS_TOL = 1.0e-9
 
 
 @runtime_checkable
@@ -30,6 +47,11 @@ class CandidateGateEvaluator(Protocol):
         """Return ``(passed, reasons)`` for tracking, dynamics, and replay."""
 
 
+def is_trunk_coordinate(name: str) -> bool:
+    """True when ``name`` is a ``V2_TRUNK`` coordinate (shared WP4/WP6 rule)."""
+    return str(name).lower().startswith(_TRUNK_PREFIXES)
+
+
 def _arr(
     val: object, name: str, ndim: int, n_cols: int | None = None
 ) -> NDArray[np.float64]:
@@ -40,6 +62,20 @@ def _arr(
     if n_cols is not None and arr.shape[1] != n_cols:
         raise ValueError(f"{name} cols {arr.shape[1]} != {n_cols}")
     return arr.copy()
+
+
+def independent_null_projector_diag(
+    j_shared: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Return ``diag(I - J+ @ J)`` from the pseudo-inverse row projector.
+
+    Computed without the SVD ``vh`` slicing that builds the strategy basis, so
+    comparing it against ``diag(B @ B.T)`` is evidence rather than a tautology.
+    """
+    j = np.asarray(j_shared, dtype=np.float64)
+    if j.ndim != 2 or j.size == 0 or not np.all(np.isfinite(j)):
+        raise ValueError("j_shared must be a finite non-empty 2-D array")
+    return 1.0 - np.diag(np.linalg.pinv(j) @ j)
 
 
 @dataclass(frozen=True)
@@ -72,6 +108,12 @@ class SharedJacobianSpec:
         """Return ``J_shared = np.vstack([J_club, J_grip, J_foot])``."""
         return np.vstack([self.j_club, self.j_grip, self.j_foot])
 
+    def trunk_indices(self) -> tuple[int, ...]:
+        """Indices of the ``V2_TRUNK`` coordinates in ``joint_names``."""
+        return tuple(
+            i for i, n in enumerate(self.joint_names) if is_trunk_coordinate(n)
+        )
+
 
 @dataclass(frozen=True)
 class JointObservabilityEntry:
@@ -85,14 +127,14 @@ class JointObservabilityEntry:
 
     def __post_init__(self) -> None:
         """Validate observability score in [0, 1] and finite norms."""
-        lim = 1.0 + 1.0e-12
+        lim = 1.0 + _BASIS_TOL
         norms_ok = (
             0.0 <= self.row_space_norm <= lim and 0.0 <= self.null_space_norm <= lim
         )
         if (
             not self.joint_name
             or self.joint_index < 0
-            or not (0.0 <= self.observability_score <= 1.0)
+            or not (0.0 - _BASIS_TOL <= self.observability_score <= 1.0)
             or not norms_ok
         ):
             raise ValueError("invalid joint observability entry")
@@ -107,6 +149,8 @@ class JointObservabilityReport:
     n_joints: int
     singular_values: NDArray[np.float64]
     entries: tuple[JointObservabilityEntry, ...]
+    null_projector_diag: NDArray[np.float64]
+    basis_projection_deviation: float
 
 
 @dataclass(frozen=True)
@@ -127,6 +171,8 @@ class StrategyCandidate:
         res = self.constraint_residual_norm
         if not np.isfinite(res) or res < 0.0:
             raise ValueError("constraint_residual_norm must be finite and >= 0")
+        if res > 1.0 + _BASIS_TOL:
+            raise ValueError("constraint_residual_norm is a relative measure <= 1")
         if (self.passed and self.rejection_reasons) or (
             not self.passed and not self.rejection_reasons
         ):
@@ -164,24 +210,46 @@ class NullspaceStrategyReport:
     passing_candidates: tuple[StrategyCandidate, ...]
     rejected_candidates: tuple[StrategyCandidate, ...]
     constraint_tol: float
+    is_singular: bool = False
 
 
 def _obs_from_analysis(
-    names: tuple[str, ...], analysis: NullSpaceAnalysis
+    names: tuple[str, ...],
+    analysis: NullSpaceAnalysis,
+    j_shared: NDArray[np.float64],
+    *,
+    basis_tol: float = _BASIS_TOL,
 ) -> JointObservabilityReport:
-    """Compute per-joint observability entries from an SVD null-space analysis."""
+    """Compute auditable per-joint observability entries from an SVD analysis."""
     basis = analysis.basis
     n_null = int(basis.shape[1])
+    p_null_diag = independent_null_projector_diag(j_shared)
+    svd_diag = (
+        np.einsum("ij,ij->i", basis, basis) if n_null else np.zeros(len(names), float)
+    )
+    deviation = float(np.max(np.abs(svd_diag - p_null_diag)))
+    if deviation > basis_tol:
+        raise ValueError(
+            "null-space basis disagrees with the pseudo-inverse projector "
+            f"(max |diag(B B.T) - diag(I - J+ J)| = {deviation:.3g} > {basis_tol:g})"
+        )
     entries: list[JointObservabilityEntry] = []
     for idx, name in enumerate(names):
-        n_norm = float(np.linalg.norm(basis[idx, :])) if n_null > 0 else 0.0
-        n_sq = min(1.0, max(0.0, n_norm * n_norm))
-        r_sq = min(1.0, max(0.0, 1.0 - n_sq))
+        # Agreement above already bounds this within ``basis_tol`` of a projector
+        # diagonal, so this only absorbs float noise — it cannot hide a broken
+        # basis, which the deviation check raises on.
+        n_sq = min(1.0, max(0.0, float(svd_diag[idx])))
+        r_sq = 1.0 - n_sq
         rn, nn = float(np.sqrt(r_sq)), float(np.sqrt(n_sq))
         entries.append(JointObservabilityEntry(name, idx, r_sq, rn, nn))
-    sv = analysis.singular_values
     return JointObservabilityReport(
-        analysis.rank, n_null, len(names), sv, tuple(entries)
+        analysis.rank,
+        n_null,
+        len(names),
+        analysis.singular_values,
+        tuple(entries),
+        p_null_diag,
+        deviation,
     )
 
 
@@ -192,6 +260,7 @@ def compute_joint_observability(
     joint_names: Sequence[str],
     *,
     singular_tol: float = 1.0e-8,
+    allow_singular: bool = False,
 ) -> JointObservabilityReport:
     """Compute per-joint SVD row-space observability and null-space fraction."""
     jc, jg, jf = (
@@ -200,22 +269,72 @@ def compute_joint_observability(
         np.asarray(j_foot, float),
     )
     spec = SharedJacobianSpec(jc, jg, jf, tuple(joint_names), singular_tol)
-    return _obs_from_analysis(
-        spec.joint_names,
-        analyze_grip_jacobian_nullspace(spec.stacked(), singular_tol=singular_tol),
+    analysis = analyze_grip_jacobian_nullspace(
+        spec.stacked(), singular_tol=singular_tol
     )
+    if analysis.is_singular and not allow_singular:
+        raise ValueError(
+            "rank-deficient shared Jacobian; local observability refused "
+            "(null-space columns are not a global feasibility proof)"
+        )
+    return _obs_from_analysis(spec.joint_names, analysis, spec.stacked())
 
 
-def _infer_weights(names: tuple[str, ...]) -> dict[str, NDArray[np.float64]]:
+def _infer_weights(
+    names: tuple[str, ...], trunk_idx: Sequence[int]
+) -> dict[str, NDArray[np.float64]]:
     """Build default DOF weight vectors for ``torso_led`` and ``arm_wrist_led``."""
     nq = len(names)
-    t = np.array([float(any(k in n.lower() for k in _TORSO)) for n in names])
+    t = np.zeros(nq)
+    for i in trunk_idx:
+        t[int(i)] = 1.0
     a = np.array([float(any(k in n.lower() for k in _ARM)) for n in names])
-    if float(np.sum(t)) == 0.0 or float(np.sum(a)) == 0.0:
-        half = max(1, nq // 2)
-        t, a = np.zeros(nq), np.zeros(nq)
-        t[:half], a[half:] = 1.0, 1.0
+    if float(np.sum(t)) == 0.0:
+        raise ValueError(
+            "no V2_TRUNK coordinate in joint_names; refusing a positional "
+            "torso_led guess that would label arbitrary blocks as the trunk"
+        )
+    if float(np.sum(a)) == 0.0:
+        raise ValueError(
+            "no arm/wrist coordinate in joint_names; arm_wrist_led is empty"
+        )
     return {"torso_led": t, "arm_wrist_led": a}
+
+
+def _unit(name: str, vec: NDArray[np.float64], nq: int) -> NDArray[np.float64]:
+    """Validate a length-``nq`` direction and return it as a unit vector."""
+    v = _arr(vec, name, 1)
+    if v.size != nq:
+        raise ValueError(f"{name} length {v.size} != {nq}")
+    norm = float(np.linalg.norm(v))
+    if norm <= _BASIS_TOL:
+        raise ValueError(f"{name} must be non-zero")
+    return v / norm
+
+
+def shared_constraint_residual(
+    j_shared: NDArray[np.float64],
+    dq: NDArray[np.float64],
+    *,
+    j_norm: float | None = None,
+) -> float:
+    """Return ``‖J·dq‖ / (‖J‖₂ · ‖dq‖)``, the relative row-space leak of ``dq``.
+
+    Scale-free, so ``constraint_tol`` carries the same meaning for any
+    Jacobian units, and zero only when ``dq`` lies in ``ker(J)``.
+    """
+    q_norm = float(np.linalg.norm(np.asarray(dq, dtype=np.float64)))
+    if q_norm <= 0.0:
+        return 0.0
+    sn = (
+        float(np.linalg.norm(np.asarray(j_shared, dtype=np.float64), 2))
+        if j_norm is None
+        else float(j_norm)
+    )
+    if sn <= 0.0:
+        raise ValueError("j_shared must be non-zero to audit a constraint residual")
+    leak = float(np.linalg.norm(np.asarray(j_shared, dtype=np.float64) @ dq))
+    return leak / (sn * q_norm)
 
 
 def _weighted_dir(
@@ -270,6 +389,7 @@ def _qualify_strategy(
     direction: NDArray[np.float64] | None,
     q_nom: NDArray[np.float64],
     j_shared: NDArray[np.float64],
+    j_norm: float,
     gate: CandidateGateEvaluator,
     amplitudes: tuple[float, ...],
     bounds: tuple[NDArray[np.float64], NDArray[np.float64]] | None,
@@ -284,7 +404,7 @@ def _qualify_strategy(
         else:
             dq = _scale_bounds(q_nom, amp * direction, bounds)
             qc = q_nom + dq
-            res = float(np.linalg.norm(j_shared @ dq))
+            res = shared_constraint_residual(j_shared, dq, j_norm=j_norm)
             gate_ok, gate_reasons = gate.evaluate(qc, dq, strategy)
             rlist = list(gate_reasons)
             if res > tol:
@@ -304,17 +424,39 @@ def generate_and_qualify_nullspace_strategies(
     spec: SharedJacobianSpec,
     q_nominal: NDArray[np.floating],
     gate_evaluator: CandidateGateEvaluator,
-    amplitudes: Sequence[float] = (-0.05, 0.05),
+    amplitudes: Sequence[float] = (-0.02, 0.02),
     strategy_weights: Mapping[str, Sequence[float]] | None = None,
+    strategy_directions: Mapping[str, Sequence[float]] | None = None,
     q_bounds: tuple[NDArray[np.floating], NDArray[np.floating]] | None = None,
     constraint_tol: float = 1.0e-8,
+    allow_singular: bool = False,
+    amplitude_budget_rad: float = _AMPLITUDE_BUDGET_RAD,
 ) -> NullspaceStrategyReport:
-    """Compute ``ker(J_shared)``, generate gated body strategies, and report."""
-    if not np.isfinite(constraint_tol) or constraint_tol <= 0.0:
-        raise ValueError("constraint_tol must be finite and > 0")
+    """Compute ``ker(J_shared)``, generate gated body strategies, and report.
+
+    ``strategy_directions`` lets a caller seed a strategy from an externally
+    produced direction; such a direction is audited against ``ker(J_shared)``
+    by :func:`shared_constraint_residual` instead of being trusted, so the
+    ``shared_constraint_tolerance_exceeded`` gate is live, not decorative.
+    """
+    if not np.isfinite(constraint_tol) or not 0.0 < constraint_tol <= 1.0:
+        raise ValueError("constraint_tol is a relative measure in (0, 1]")
+    if (
+        not np.isfinite(amplitude_budget_rad)
+        or not 0.0 < amplitude_budget_rad <= _AMPLITUDE_BUDGET_RAD
+    ):
+        raise ValueError(
+            f"amplitude_budget_rad must be in (0, {_AMPLITUDE_BUDGET_RAD:.6g}]"
+            " (the preregistered replay budget)"
+        )
     amps = tuple(float(a) for a in amplitudes)
     if not amps or any(not np.isfinite(a) for a in amps):
         raise ValueError("amplitudes must be non-empty and finite")
+    over = [a for a in amps if abs(a) > amplitude_budget_rad + _BASIS_TOL]
+    if over:
+        raise ValueError(
+            f"amplitudes {over} exceed the replay budget {amplitude_budget_rad:.6g} rad"
+        )
     nq = len(spec.joint_names)
     q_nom = _arr(q_nominal, "q_nominal", 1)
     if q_nom.size != nq:
@@ -328,24 +470,41 @@ def generate_and_qualify_nullspace_strategies(
         bounds = (lo, hi)
     j_shared = spec.stacked()
     analysis = analyze_grip_jacobian_nullspace(j_shared, singular_tol=spec.singular_tol)
+    if analysis.is_singular and not allow_singular:
+        raise ValueError(
+            "rank-deficient shared Jacobian; local strategies refused "
+            "(null-space columns are not a global feasibility proof)"
+        )
     if analysis.basis.shape[1] < 1:
         raise ValueError("empty null-space basis; no underdetermined body DOFs")
-    obs = _obs_from_analysis(spec.joint_names, analysis)
-    wmap = _infer_weights(spec.joint_names)
+    obs = _obs_from_analysis(spec.joint_names, analysis, j_shared)
+    wmap = _infer_weights(spec.joint_names, spec.trunk_indices())
     if strategy_weights is not None:
         wmap = {
             str(k): _arr(v, f"weights[{k}]", 1) for k, v in strategy_weights.items()
         }
+    seeded = {
+        str(k): _unit(f"direction[{k}]", np.asarray(v, float), nq)
+        for k, v in (strategy_directions or {}).items()
+    }
+    unknown = sorted(set(seeded) - set(wmap))
+    if unknown:
+        raise ValueError(f"strategy_directions names unknown strategies {unknown}")
     all_cands: list[StrategyCandidate] = []
     envs: dict[str, StrategyEnvelope] = {}
     gate, tol = gate_evaluator, constraint_tol
+    j_norm = float(np.linalg.norm(j_shared, 2))
     for strat, w in wmap.items():
         if w.shape != (nq,) or np.any(w < 0.0):
             raise ValueError(f"invalid strategy weights for {strat!r}")
-        d = _weighted_dir(analysis.basis, w)
-        sc = _qualify_strategy(strat, d, q_nom, j_shared, gate, amps, bounds, tol)
+        d = seeded[strat] if strat in seeded else _weighted_dir(analysis.basis, w)
+        sc = _qualify_strategy(
+            strat, d, q_nom, j_shared, j_norm, gate, amps, bounds, tol
+        )
         all_cands.extend(sc)
         envs[strat] = _build_envelope(strat, sc)
     ok = tuple(c for c in all_cands if c.passed)
     bad = tuple(c for c in all_cands if not c.passed)
-    return NullspaceStrategyReport(obs, envs, tuple(all_cands), ok, bad, tol)
+    return NullspaceStrategyReport(
+        obs, envs, tuple(all_cands), ok, bad, tol, bool(analysis.is_singular)
+    )

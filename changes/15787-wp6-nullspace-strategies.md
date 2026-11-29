@@ -1,7 +1,50 @@
 ---
 issue: 15787
-summary: "Add shared null-space body strategies (torso_led vs arm_wrist_led), CandidateGateEvaluator enforcement, and per-joint observability report"
+summary: "Add shared null-space body strategies with an independently audited constraint residual, singular-Jacobian refusal, and per-joint observability (T2-WP6)"
 dl_state: "in_review"
-next_step: "Merge after CI green"
+next_step: "Independent exact-head re-review of the live constraint gate and the projector audit, then consume in T2-WP5 closed-loop replay"
 branch: "ag/15787-wp6-nullspace-strategies"
 ---
+
+## Review Resolution (FIX-NEEDED@d0118b5b38)
+
+**The constraint residual is live and scale-free.** `shared_constraint_residual` reports the
+relative row-space leak `||J*dq|| / (||J||_2 * ||dq||)` instead of an absolute newton-metre number
+that the construction forced to rounding zero, so `constraint_tol` means the same thing for any
+Jacobian units and is validated to lie in `(0, 1]`. The branch is now reachable: a caller (or a
+test) can seed `strategy_directions`, and a direction outside `ker(J_shared)` is rejected with
+`shared_constraint_tolerance_exceeded` rather than being trusted. `test_constraint_gate_is_live_for_an_out_of_kernel_direction`
+drives that branch with a row-space vector and asserts the envelope stays empty.
+
+**Observability is audited against an independent projector.** `_obs_from_analysis` now compares
+`diag(B * B.T)` against `diag(I - J+ * J)` from `np.linalg.pinv`, a different code path from the
+`vh[rank:].T` slicing that builds the basis, and raises when they disagree. The report carries
+`null_projector_diag` and `basis_projection_deviation` so a reader can recompute the claim, and
+`row^2 + null^2 == 1` is no longer the suite's evidence for it. This also pins the boundary the
+review flagged: the module ranks with an absolute `singular_tol` while `pinv` ranks relatively, and
+the two now fail closed instead of silently disagreeing.
+
+**No clamp that launders a broken basis.** The `min(1.0, max(0.0, .))` on the null fraction is gone;
+an out-of-range basis is caught by the projector agreement check and raises, which is what
+`nullspace_proposals` consents to ("fail closed instead of inventing a closure").
+
+**The sibling module's rank-deficiency refusal is restored.** `analyze_grip_jacobian_nullspace`
+raises on `is_singular` in `propose_nullspace_offsets`; this module dropped that check. Both
+`compute_joint_observability` and `generate_and_qualify_nullspace_strategies` now refuse a
+rank-deficient shared Jacobian by default, and `allow_singular=True` surfaces the flag on
+`NullspaceStrategyReport.is_singular` with the "not a global feasibility proof" caveat.
+
+**Amplitudes are bounded by the preregistered replay budget.** The default is now `(-0.02, 0.02)`
+and `amplitude_budget_rad` defaults to `admission.PREREGISTERED_TOLERANCES["replay_joint_rms_rad"]`
+(~0.0349 rad); the previous `+/-0.05` default and the `+/-0.10` test amplitudes exceeded the whole
+recorded budget and now raise.
+
+**Trunk DOFs share one definition with WP4 #15886.** `_TORSO`'s substring list, which counted
+`pelvis_*`, `spine_*` and `chest_*` as trunk while WP4 did not, is replaced by
+`is_trunk_coordinate`, derived from `full_body_v2.V2_TRUNK.coordinates`. `_infer_weights` no longer
+falls back to a positional half-split that would label arbitrary coordinate blocks as `torso_led`;
+it raises when no trunk or arm DOF is present.
+
+**Envelope exclusion, unchanged.** The filter on `c.passed` before building bounds was already
+correct and is untouched; the test now additionally asserts the rejected amplitudes are absent from
+the envelope bound rather than only comparing counts.
