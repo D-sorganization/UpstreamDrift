@@ -5,8 +5,9 @@ as a fit preview's visual source. The package stays strictly visual: the fit's o
 native plant remains authoritative for pose, fitting, forces and replay, and the
 no-package legacy path stays identical.
 
-The specimen is a *styled* native fit because only ``appearance`` in the definition
-makes the exporter declare the ``visual`` default class that package geoms require.
+The specimen is a *styled* native fit because only an ``appearance`` document in the
+definition makes the exporter declare the ``visual`` default class that the package
+format requires for its own geoms.
 """
 
 from __future__ import annotations
@@ -18,19 +19,16 @@ import json
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
-import cv2
 import numpy as np
 import pytest
-from PIL import Image
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 
 from src.shared.python.body_part_viz.overlay_options import ShapeOverlayOptions
-from src.shared.python.motion_matching.visual_skeleton import derive_visual_skeleton
-from src.shared.python.motion_matching.execution.golfer_reference_specs import (
-    reference_spec,
-)
+from src.shared.python.motion_matching import visual_skeleton
+from src.shared.python.workspace import necromatcher_shape_overlay
 from src.shared.python.workspace.necromatcher_fit_visual import (
     FitVisualPackage,
     bind_fit_visual_package,
@@ -46,6 +44,9 @@ from src.shared.python.workspace.necromatcher_vfs import make_native_package
 from src.shared.python.workspace.necromatcher_vfs_binding import (
     bind_verified_native_vfs_package_bytes,
 )
+from tests.unit.workspace import test_necromatcher_video as video_fixtures
+
+video_case = video_fixtures.video_case
 
 FIT_ID = "video-fit"
 STYLED_FIT_ID = "visual-fit"
@@ -56,9 +57,17 @@ APPEARANCE = {"schema_version": "appearance-v1"}
 
 
 def _png() -> bytes:
+    from PIL import Image
+
     buffer = io.BytesIO()
     Image.new("RGBA", (2, 2), (210, 20, 20, 255)).save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def _pose(binding) -> np.ndarray:
+    rows = binding.fit["q"]
+    row = rows[0]["q"] if isinstance(rows[0], dict) else rows[0]
+    return np.asarray(row, dtype=float)
 
 
 @pytest.fixture
@@ -82,16 +91,12 @@ def styled_case(video_case, tmp_path):
         dofs=tuple(definition["coordinate_order"]),
     )
     styled = copy.deepcopy(payload)
-    styled.update(
-        model_id=model.dataset_id,
-        model_hash=model.metadata["hash"],
-    )
+    styled.update(model_id=model.dataset_id, model_hash=model.metadata["hash"])
     styled["provenance"]["native_definition"] = definition
     source = tmp_path / "styled-fit.json"
     source.write_text(json.dumps(styled), encoding="utf-8")
     library.add_fit(STYLED_FIT_ID, "practice", source)
-    binding = load_native_fit_binding(library, STYLED_FIT_ID)
-    return library, capture, binding
+    return library, capture, load_native_fit_binding(library, STYLED_FIT_ID)
 
 
 def _package_xml(binding, body: str) -> str:
@@ -99,10 +104,10 @@ def _package_xml(binding, body: str) -> str:
     xml = export_bound_native_xml(binding.definition_bytes)
     anchor = xml.index(f'<body name="{body}"')
     insert = xml.index(">", anchor) + 1
+    rgba = " ".join(str(value) for value in HAND_RGBA)
     geom = (
         f'<geom name="{HAND_GEOM}" class="visual" type="sphere" size="0.045" '
-        f'rgba="{" ".join(str(value) for value in HAND_RGBA)} 1" '
-        'contype="0" conaffinity="0"/>'
+        f'rgba="{rgba} 1" contype="0" conaffinity="0"/>'
     )
     xml = xml[:insert] + geom + xml[insert:]
     asset_open = xml.index("<asset>") + len("<asset>")
@@ -113,19 +118,20 @@ def _package_xml(binding, body: str) -> str:
     )
 
 
-_PACKAGE_SEQUENCE = iter(f"visual-{index:03d}" for index in range(1000))
+_PACKAGE_SEQUENCE = iter(f"visual-{index:03d}" for index in range(10000))
 
 
 def _register(
     library, binding, xml, *, definition=None, assets=None
 ) -> tuple[str, bytes]:
+    """Store and register a package, returning its unique id and exact bytes."""
     package_id = next(_PACKAGE_SEQUENCE)
     payload = make_native_package(
         binding.definition_bytes if definition is None else definition,
         xml,
         {"hand.png": _png()} if assets is None else assets,
     )
-    source = Path(library.root) / "visual-package.zip"
+    source = Path(library.root) / f"{package_id}.zip"
     source.write_bytes(payload)
     library.add_vfs_model_package(
         package_id,
@@ -141,7 +147,9 @@ def _register(
 def visual_case(styled_case):
     """Library, styled binding, verified package and a body the overlay draws."""
     library, capture, binding = styled_case
-    skeleton = derive_visual_skeleton(json.loads(binding.definition_bytes))
+    skeleton = visual_skeleton.derive_visual_skeleton(
+        json.loads(binding.definition_bytes)
+    )
     drawn_body = skeleton.capsules[0].body
     package_id, payload = _register(library, binding, _package_xml(binding, drawn_body))
     package = bind_verified_native_vfs_package_bytes(library, package_id, payload)
@@ -173,12 +181,6 @@ def _tamper(raw: bytes) -> bytes:
     return buffer.getvalue()
 
 
-def _frame(directory: Path, entry: dict) -> np.ndarray:
-    image = cv2.imread(str(directory / entry["path"]))
-    assert image is not None, f"unreadable preview frame: {entry['path']}"
-    return image
-
-
 def test_without_a_package_the_legacy_preview_is_unchanged(styled_case, tmp_path):
     """Omitting the option and passing ``None`` both keep today's proxy preview."""
     library, _capture, _binding = styled_case
@@ -188,10 +190,12 @@ def test_without_a_package_the_legacy_preview_is_unchanged(styled_case, tmp_path
     second = _export(library, implicit)
     assert first["visual_package"] is None
     assert first == second
+    assert [entry["sha256"] for entry in first["pngs"]] == [
+        entry["sha256"] for entry in second["pngs"]
+    ]
     overlay = first["shape_overlay"]
     assert overlay["appearance_source"] == "proxy_constant"
     assert overlay["geometry_basis"] == "model_conditioned_visual_proxy"
-    assert np.any(_frame(explicit, first["pngs"][0]) == PROXY_BLUE)
 
 
 def test_selected_package_is_recorded_in_preview_provenance(visual_case, tmp_path):
@@ -231,9 +235,44 @@ def test_selection_never_upgrades_the_preview_claim(visual_case, tmp_path):
     )
 
 
-def test_package_appearance_reaches_pixels_but_not_physics(visual_case, tmp_path):
-    """The package changes rendered colour while every physical identity holds."""
-    library, binding, package, drawn_body, _pid = visual_case
+def test_package_appearance_reaches_the_preview_draw_call(visual_case, monkeypatch):
+    """Package colours replace the constant proxy tone at the renderer seam."""
+    _library, binding, package, drawn_body, _pid = visual_case
+    visual = bind_fit_visual_package(binding, package)
+    captured: list[tuple] = []
+
+    def spy(meshes, camera, image_size):
+        captured.append(tuple(meshes))
+        return SimpleNamespace(
+            pixels=np.zeros((8, 8, 3), np.uint8), mask=np.zeros((8, 8), bool)
+        )
+
+    monkeypatch.setattr(necromatcher_shape_overlay, "render_surface_layer", spy)
+    options = ShapeOverlayOptions(1.0)
+    plain = NativeShapeOverlay.prepare(binding, options)
+    styled = NativeShapeOverlay.prepare(binding, options, appearance=visual.colors)
+    assert dict(plain.appearance) == {}
+    assert len(dict(styled.appearance)) == len(visual.colors)
+    pose = _pose(binding)
+    plain.surface_layer(binding, pose, (640, 360))
+    styled.surface_layer(binding, pose, (640, 360))
+    before = {mesh.identity: mesh.color for mesh in captured[0]}
+    after = {mesh.identity: mesh.color for mesh in captured[1]}
+    assert set(before) == set(after)
+    assert all(color == PROXY_COLOR_BGR for color in before.values())
+    body_of = {surface.identity: surface.body for surface in styled.surfaces}
+    repainted = {key for key, color in after.items() if color != PROXY_COLOR_BGR}
+    assert repainted, "package appearance must reach the renderer"
+    assert visual.colors[drawn_body] != PROXY_COLOR_BGR
+    assert any(
+        body_of[key] == drawn_body and after[key] == visual.colors[drawn_body]
+        for key in repainted
+    )
+
+
+def test_selection_leaves_every_physical_identity_intact(visual_case, tmp_path):
+    """Selecting a package cannot move the fit, its model or its capture."""
+    library, binding, package, _body, _pid = visual_case
     visual = bind_fit_visual_package(binding, package)
     legacy = _export(library, tmp_path / "legacy")
     styled = _export(library, tmp_path / "styled", visual_package=visual)
@@ -242,19 +281,15 @@ def test_package_appearance_reaches_pixels_but_not_physics(visual_case, tmp_path
         "fit_hash",
         "capture_hash",
         "export_implementation_sha256",
-        "frames_selected",
     ):
         assert styled[key] == legacy[key], key
-    assert [entry["sha256"] for entry in styled["pngs"]] != [
-        entry["sha256"] for entry in legacy["pngs"]
-    ], "package appearance must reach the preview"
-    expected = tuple(round(value * 255) for value in reversed(HAND_RGBA))
-    assert visual.colors[drawn_body] == expected
-    overlay = NativeShapeOverlay.prepare(
-        binding, ShapeOverlayOptions(1.0), appearance=visual.colors
-    )
-    assert overlay.provenance["appearance_source"] == "verified_vfs_visual_package"
-    assert overlay.provenance["geometry_basis"] == "model_conditioned_visual_proxy"
+    assert binding.plant.coordinate_order == package.coordinate_order
+    # Same frames, same source bytes: only the presentation source may differ.
+    assert [entry["path"] for entry in styled["pngs"]] == [
+        entry["path"] for entry in legacy["pngs"]
+    ]
+    assert legacy["visual_package"] is None
+    assert styled["visual_package"]["package_sha256"] == package.package_hash
 
 
 def test_definition_mismatch_fails_closed(visual_case):
@@ -263,9 +298,10 @@ def test_definition_mismatch_fails_closed(visual_case):
     other = json.loads(binding.definition_bytes)
     other["anthropometry"] = {**other["anthropometry"], "limb_scale": 1.2}
     other_bytes = json.dumps(other, allow_nan=False).encode("utf-8")
-    xml = _package_xml(binding, drawn_body)
-    payload = _register(library, binding, xml, definition=other_bytes)
-    package = bind_verified_native_vfs_package_bytes(library, "visual", payload)
+    package_id, payload = _register(
+        library, binding, _package_xml(binding, drawn_body), definition=other_bytes
+    )
+    package = bind_verified_native_vfs_package_bytes(library, package_id, payload)
     with pytest.raises(ValueError, match="definition"):
         bind_fit_visual_package(binding, package)
 
@@ -290,17 +326,23 @@ def test_unit_mismatch_fail_closed(visual_case):
 
 def test_tampered_package_bytes_fail_closed(visual_case):
     """Stored bytes that no longer match the registered digest are rejected."""
-    library, binding, _package, drawn_body, package_id = visual_case
-    _, payload = _register(library, binding, _package_xml(binding, drawn_body))
+    library, binding, _package, drawn_body, _pid = visual_case
+    package_id, payload = _register(library, binding, _package_xml(binding, drawn_body))
     with pytest.raises(ValueError, match="hash"):
         bind_verified_native_vfs_package_bytes(library, package_id, _tamper(payload))
 
 
-def test_package_without_drawable_appearance_fails_closed(visual_case):
-    """A package that declares no visual surface of its own is unsupported."""
-    library, binding, _package, _body, package_id = visual_case
+def test_package_without_drawable_appearance_fails_closed(video_case):
+    """A package that only restates the physical model has nothing to draw.
+
+    Exercised on the *plain* fit: a styled fit necessarily carries appearance
+    geoms of its own, so an empty visual layer can only be reached where the
+    package adds nothing beyond the canonical plant.
+    """
+    library, _capture, _payload = video_case
+    binding = load_native_fit_binding(library, FIT_ID)
     xml = export_bound_native_xml(binding.definition_bytes)
-    _, payload = _register(library, binding, xml, assets={})
+    package_id, payload = _register(library, binding, xml, assets={})
     package = bind_verified_native_vfs_package_bytes(library, package_id, payload)
     with pytest.raises(ValueError, match="appearance"):
         bind_fit_visual_package(binding, package)

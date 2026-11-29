@@ -56,7 +56,12 @@ def _bgr(rgba: np.ndarray) -> tuple[int, int, int]:
 
 
 def _package_only_geoms(visual: Any, canonical: Any) -> tuple[tuple[str, int], ...]:
-    """Return the named geoms this package declares that the fit's model does not."""
+    """Return named geoms the package declares beyond the fit's canonical plant.
+
+    Comparison is against the *canonical physical* plant, so on an appearance-styled
+    fit these also include the model's own visual geoms: that is exactly the visual
+    layer the package is allowed to drive, and none of it reaches physics.
+    """
     physical_names = set(_geom_names(canonical))
     return tuple(
         (name, index)

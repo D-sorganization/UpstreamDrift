@@ -977,7 +977,7 @@ def _prepare_export_layers(
     binding: NativeFitBinding,
     shaft_evidence: ShaftAxisEvidence | None,
     shape_overlay: ShapeOverlayOptions | None,
-    caption_overlay: CaptionOverlayOptions | None = None,
+    caption_overlay: CaptionOverlayOptions | None,
     visual_package: FitVisualPackage | None = None,
 ) -> tuple[dict[str, Any], list[str], VideoOverlayLayers]:
     # Resolve before staging so a rejected package publishes no partial export.
