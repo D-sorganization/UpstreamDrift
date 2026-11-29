@@ -4,11 +4,11 @@ import io
 import json
 import warnings
 import zipfile
-from defusedxml import ElementTree as ET
 from html import escape
 
 import numpy as np
 import pytest
+from defusedxml import ElementTree as ET
 from PIL import Image
 from src.shared.python.workspace import necromatcher_vfs as vfs
 from src.shared.python.workspace.necromatcher_vfs import _parse_xml
