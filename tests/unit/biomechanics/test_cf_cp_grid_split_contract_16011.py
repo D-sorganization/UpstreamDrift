@@ -16,10 +16,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from src.config.parity_tolerances_loader import registered_maximum
 from src.shared.python.biomechanics.cf_cp_cohort import (
     CP_ANGLE_ATOL_RAD,
     CP_KAPPA_RTOL,
     CP_MIN_SAMPLES_PER_TAU,
+    HUB_SPEED_FLOOR_MPS,
+    KAPPA_FLOOR_PER_M,
     AnatomicalHubLandmark,
     BlindedCoachTag,
     CohortSplit,
@@ -28,6 +31,7 @@ from src.shared.python.biomechanics.cf_cp_cohort import (
     build_analytic_circular_cf_fixture,
     build_analytic_tight_cp_fixture,
     compute_release_observables,
+    radius_is_capped,
     split_cohort_by_golfer,
 )
 
@@ -68,6 +72,61 @@ def test_cp_fixture_floor_is_registered_and_matches_the_measured_grid() -> None:
     assert CP_KAPPA_RTOL == 5e-3
     n_floor = round(_CP_DURATION_S / (_CP_TAU_S / CP_MIN_SAMPLES_PER_TAU)) + 1
     assert n_floor == 101  # dt = 2.00 ms = tau/20
+
+
+def test_wp1_budgets_are_recorded_in_the_parity_tolerances_registry() -> None:
+    """Every budget the module calls "registered" must exist in the record.
+
+    The module docstrings and the change fragment call ``HUB_SPEED_FLOOR_MPS``
+    "Preregistered" and ``CP_KAPPA_RTOL`` "Registered", yet at head dc02cac59f
+    ``parity_tolerances.yaml`` had no CF/CP regime: the "registered" word was a
+    comment, ``validate_parity_capability_matrix.py`` only detects loosening of
+    *recorded* budgets, and the pins above compared literals to literals, so
+    widening ``CP_KAPPA_RTOL`` to 5e-1 kept every gate on main green. Each bound
+    is now read from the record in the abuse direction the registry documents
+    (a floor recorded as an upper bound, per the ``torque_floor_nm`` precedent).
+    """
+    assert registered_maximum("cf_cp_cohort", "hub_speed_floor_mps") == pytest.approx(
+        HUB_SPEED_FLOOR_MPS
+    )
+    assert registered_maximum(
+        "cf_cp_cohort", "hub_curvature_floor_per_m"
+    ) == pytest.approx(KAPPA_FLOOR_PER_M)
+    assert registered_maximum(
+        "cf_cp_cohort", "cp_kappa_relative_error"
+    ) == pytest.approx(CP_KAPPA_RTOL)
+    assert registered_maximum(
+        "cf_cp_cohort", "cp_hub_angle_error_rad"
+    ) == pytest.approx(CP_ANGLE_ATOL_RAD)
+    # "20 samples per tau" in the registry's max-only arithmetic is dt/tau <= 1/20.
+    assert registered_maximum("cf_cp_cohort", "cp_grid_dt_over_tau") == pytest.approx(
+        1.0 / CP_MIN_SAMPLES_PER_TAU
+    )
+
+
+def test_epsilon_cannot_be_widened_past_the_recorded_speed_floor() -> None:
+    """A call-site epsilon above the record is refused, not honoured.
+
+    Reproduced at head dc02cac59f: ``epsilon`` was validated only as
+    ``finite and >= 1e-15`` with no ceiling, so
+    ``compute_release_observables(..., epsilon=1e3)`` returned a fully valid,
+    JSON-safe bundle in which every kappa, psi and hub-rate sample was zero and
+    every radius was the ceiling -- a vacuous measurement presented as computed,
+    1e11 times the "recorded budget" the constant's own docstring names. This is
+    the call-site widening #15794 exists to refuse.
+    """
+    fx = build_analytic_tight_cp_fixture()
+    with pytest.raises(ValueError, match="hub_speed_floor_mps"):
+        compute_release_observables(
+            fx.times_s, fx.hub_pos_m, fx.head_pos_m, epsilon=1e-3
+        )
+    with pytest.raises(ValueError, match="hub_curvature_floor_per_m"):
+        radius_is_capped(np.array([0.5]), floor_per_m=1e-3)
+    # Tighter-than-record values stay legal, and the recorded default is exact.
+    obs = compute_release_observables(
+        fx.times_s, fx.hub_pos_m, fx.head_pos_m, epsilon=1e-9
+    )
+    assert obs.kappa_h_inv_m.shape == fx.times_s.shape
 
 
 def test_cp_fixture_refuses_grids_too_sparse_for_its_registered_rtol() -> None:

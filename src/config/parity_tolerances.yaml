@@ -44,3 +44,25 @@ regimes:
         max: 10.0
       vertical_load_threshold_n:
         max: 50.0
+  cf_cp_cohort:
+    description: >
+      CF/CP WP-1 release-observable budgets (#16011). The two error bounds are
+      the fixture's analytic-versus-finite-difference acceptance: relative on
+      hub curvature, absolute on the hub angle because the arccos channel is
+      ill-conditioned near zero (measured 2026-11-30 at the n=101 grid floor:
+      max relative psi error 8.16e-3 for a worst absolute error of 3.43e-4 rad).
+      The floors and the grid ratio follow the torque_floor_nm precedent: a
+      higher stationary or curvature floor zeroes more samples and a coarser
+      dt/tau invalidates the kappa bound, so each is an upper bound.
+    issues: [16011]
+    bounds:
+      hub_speed_floor_mps:
+        max: 1.0e-8
+      hub_curvature_floor_per_m:
+        max: 1.0e-8
+      cp_kappa_relative_error:
+        max: 5.0e-3
+      cp_hub_angle_error_rad:
+        max: 1.0e-3
+      cp_grid_dt_over_tau:
+        max: 0.05

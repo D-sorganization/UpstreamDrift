@@ -12,18 +12,22 @@ from typing import TypeAlias
 
 import numpy as np
 import numpy.typing as npt
+from src.config.parity_tolerances_loader import require_within_registered_budget
 
 FloatArray: TypeAlias = npt.NDArray[np.float64]
 BoolArray: TypeAlias = npt.NDArray[np.bool_]
 
-#: Hub speed below which the hub counts as stationary, in m/s. Preregistered for
-#: #16011 so the "is the hub moving" floor is a recorded budget, not a call-site
-#: literal. This is the only budget the public ``epsilon`` argument moves.
+#: Hub speed below which the hub counts as stationary, in m/s. Recorded as
+#: ``cf_cp_cohort.hub_speed_floor_mps`` in ``parity_tolerances.yaml`` so the "is
+#: the hub moving" floor is a governed budget, not a call-site literal:
+#: :func:`compute_release_observables` refuses an ``epsilon`` above it, and this
+#: is the only budget that public argument moves.
 HUB_SPEED_FLOOR_MPS = 1e-8
-#: Hub curvature below which the path counts as straight, in 1/m. Kept separate
-#: from the speed floor: curvature is an inverse metre, so sharing one literal
-#: made ``RADIUS_CEILING_M`` the reciprocal of a speed instead of the reciprocal
-#: of a curvature (#16011 diagnostic R4).
+#: Recorded hub curvature (``cf_cp_cohort.hub_curvature_floor_per_m``) below
+#: which the path counts as straight, in 1/m. Kept separate from the speed
+#: floor: curvature is an inverse metre, so sharing one literal made
+#: ``RADIUS_CEILING_M`` the reciprocal of a speed instead of the reciprocal of a
+#: curvature (#16011 diagnostic R4).
 KAPPA_FLOOR_PER_M = 1e-8
 #: Shaft vector below this length, in metres, is degenerate. Separate again:
 #: metres, and it guards a different quantity from either rate or curvature.
@@ -33,22 +37,24 @@ SHAFT_MIN_LENGTH_M = 1e-8
 _MIN_SALT_CHARS = 16
 #: The complete coach regime alphabet. Sealing outside it is a caller error.
 COACH_REGIMES: tuple[str, ...] = ("CF", "CP")
-#: Registered analytic-vs-finite-difference kappa tolerance for the CP
-#: fixture (#16028 review finding 5). Measured 2026-11-29 at the default
-#: tau_s/duration_s: max relative kappa error 0.0032 at dt=tau/20, 0.0050 at
-#: dt=tau/16, 0.0128 at dt=tau/10, 0.0757 at dt=tau/4.
+#: Registered analytic-vs-finite-difference kappa tolerance for the CP fixture
+#: (``cf_cp_cohort.cp_kappa_relative_error``; #16028 review finding 5). Measured
+#: 2026-11-29 at the default tau_s/duration_s: max relative kappa error 0.0032
+#: at dt=tau/20, 0.0050 at dt=tau/16, 0.0128 at dt=tau/10, 0.0757 at dt=tau/4.
 CP_KAPPA_RTOL = 5e-3
-#: Absolute companion for the CP hub-angle channel, in radians. kappa and an
-#: arccos do not share an error law: at the coarsest admitted grid the CP psi
-#: channel measures max relative error 8.16e-3 (1.63x CP_KAPPA_RTOL) for a worst
-#: absolute error of only 3.43e-4 rad, because the samples that fail are the
-#: near-zero angles where the arccos argument is ill-conditioned. Measured
-#: 2026-11-30 at n=101; a relative bound alone either rejects valid accuracy or,
-#: left out entirely, leaves the channel unvalidated (diagnostic R3).
+#: Absolute companion for the CP hub-angle channel, in radians
+#: (``cf_cp_cohort.cp_hub_angle_error_rad``). kappa and an arccos do not share an
+#: error law: at the coarsest admitted grid the CP psi channel measures max
+#: relative error 8.16e-3 (1.63x CP_KAPPA_RTOL) for a worst absolute error of
+#: only 3.43e-4 rad, because the samples that fail are the near-zero angles
+#: where the arccos argument is ill-conditioned. Measured 2026-11-30 at n=101; a
+#: relative bound alone either rejects valid accuracy or, left out entirely,
+#: leaves the channel unvalidated (diagnostic R3).
 CP_ANGLE_ATOL_RAD = 1e-3
 #: Minimum grid samples per ``tau_s`` that keeps CP_KAPPA_RTOL valid; sparser
 #: grids silently stop matching the analytic expectation, which is exactly the
-#: sampling a sparse capture pipeline produces.
+#: sampling a sparse capture pipeline produces. Recorded in the registry's
+#: max-only arithmetic as ``cf_cp_cohort.cp_grid_dt_over_tau`` = 1/20.
 CP_MIN_SAMPLES_PER_TAU = 20
 
 
@@ -166,20 +172,34 @@ def _uniform_grid(duration_s: float, n_samples: int) -> FloatArray:
 RADIUS_CEILING_M = 1.0 / KAPPA_FLOOR_PER_M
 
 
+def _curvature_floor(floor_per_m: float) -> float:
+    """Return the curvature floor while it stays inside its recorded budget.
+
+    A higher floor caps more samples at the ceiling and zeroes more curvature,
+    so the registry records it as an upper bound and a call site cannot widen it
+    (#15794 enforcement pattern; #16011).
+    """
+    return require_within_registered_budget(
+        _in_range("floor_per_m", floor_per_m, 1e-15),
+        "cf_cp_cohort",
+        "hub_curvature_floor_per_m",
+        parameter="floor_per_m",
+    )
+
+
 def _safe_radius(
     kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
 ) -> FloatArray:
     """Convert hub curvature kappa_H to radius, capped at the registered ceiling."""
-    return np.where(
-        kappa > floor_per_m, 1.0 / np.maximum(kappa, floor_per_m), RADIUS_CEILING_M
-    )
+    floor = _curvature_floor(floor_per_m)
+    return np.where(kappa > floor, 1.0 / np.maximum(kappa, floor), RADIUS_CEILING_M)
 
 
 def radius_is_capped(
     kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
 ) -> BoolArray:
     """Mark the samples whose radius is the ceiling, not a measured curvature."""
-    return np.asarray(kappa, dtype=float) <= floor_per_m
+    return np.asarray(kappa, dtype=float) <= _curvature_floor(floor_per_m)
 
 
 @dataclass(frozen=True, slots=True)
@@ -577,9 +597,18 @@ def compute_release_observables(
     """Compute SE(3)-invariant hub curvature, shaft angle, and rotation rates.
 
     ``epsilon`` is the hub-speed floor in m/s and nothing else; the curvature and
-    shaft budgets are the module constants that carry those units.
+    shaft budgets are the module constants that carry those units. It may only be
+    tightened below the recorded ``cf_cp_cohort.hub_speed_floor_mps`` budget: a
+    wider floor reclassifies a real swing as stationary and returns an all-zero
+    measurement bundle that still serializes, which is exactly the call-site
+    widening the parity registry exists to refuse (#15794 pattern, #16011).
     """
-    eps = _in_range("epsilon", epsilon, 1e-15)
+    eps = require_within_registered_budget(
+        _in_range("epsilon", epsilon, 1e-15),
+        "cf_cp_cohort",
+        "hub_speed_floor_mps",
+        parameter="epsilon",
+    )
     t, hub, head = _validate_traj(times_s, hub_pos_m, head_pos_m)
     shaft = head - hub
     s_hat = shaft / np.linalg.norm(shaft, axis=1, keepdims=True)

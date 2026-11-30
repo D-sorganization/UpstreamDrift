@@ -282,7 +282,9 @@ def test_radius_ceiling_and_shaft_guard_keep_their_own_dimensions() -> None:
     degenerate-shaft threshold, which made ``RADIUS_CEILING_M`` evaluate to
     ``1 / 1e-8 m/s`` -- a divide-by-zero guard wearing the name of a physical
     ceiling. Each budget now has its own unit-carrying constant, and the public
-    ``epsilon`` argument means only what its name says.
+    ``epsilon`` argument means only what its name says: tightening it within the
+    recorded budget stays legal, widening it past 1e-8 is refused (see
+    test_epsilon_cannot_be_widened_past_the_recorded_speed_floor).
     """
     assert pytest.approx(1.0 / KAPPA_FLOOR_PER_M) == RADIUS_CEILING_M
     assert pytest.approx(1e-8) == HUB_SPEED_FLOOR_MPS
@@ -290,7 +292,7 @@ def test_radius_ceiling_and_shaft_guard_keep_their_own_dimensions() -> None:
     t = np.linspace(0.0, 0.4, 41)
     hub = np.column_stack((t, 0.05 * np.sin(9.0 * t), np.zeros_like(t)))
     head = hub + np.array([1e-7, 0.0, 0.0])
-    raised = compute_release_observables(t, hub, head, epsilon=1e-3)
+    raised = compute_release_observables(t, hub, head, epsilon=1e-9)
     assert raised.radius_of_curvature_m.shape == t.shape
     assert raised.radius_is_capped.shape == t.shape
 
