@@ -5,13 +5,13 @@ The archive contains five separately sized candidates and five appearances on
 the current reference physics, using `full_body_skinned_flex_v2`, skinned hands
 and body, and the flexible driver. These are stylized interpretations.
 
-| Player | Selected Height | Selected Mass | Prior Limitations |
-| --- | ---: | ---: | --- |
-| Seve Ballesteros | 1.83 m | 80 kg | Undated professional profile |
-| Jack Nicklaus | 1.778 m | 83.91458845 kg | Other published height and mass conflict |
-| Bobby Jones | 1.7272 m | 74.84274105 kg | Source describes weight as approximate |
-| Sam Snead | 1.8034 m | 86.1825503 kg | Other published height and mass conflict |
-| Byron Nelson | 1.8542 m | 79.37866475 kg | A 1945 account gives a lower mass |
+| Player           | Selected Height |  Selected Mass | Prior Limitations                        |
+| ---------------- | --------------: | -------------: | ---------------------------------------- |
+| Seve Ballesteros |          1.83 m |          80 kg | Undated professional profile             |
+| Jack Nicklaus    |         1.778 m | 83.91458845 kg | Other published height and mass conflict |
+| Bobby Jones      |        1.7272 m | 74.84274105 kg | Source describes weight as approximate   |
+| Sam Snead        |        1.8034 m |  86.1825503 kg | Other published height and mass conflict |
+| Byron Nelson     |        1.8542 m | 79.37866475 kg | A 1945 account gives a lower mass        |
 
 Full source URLs, alternatives, era caveats and authored appearance choices are
 in each `receipt.json` and `src/config/player_appearance_presets.json`. Exact SI
@@ -19,7 +19,9 @@ conversion does not make a historical estimate an exact measurement. Height is
 calibrated from neutral head skin to lowest shoe sole: it includes shoes and
 excludes hair and headwear. Segment anatomy is estimated from the shared priors.
 Faces and hair were revised against close-up references on 2026-11-27. Era and
-feature choices are recorded in the receipts. These remain stylized; fine skin
+feature choices are recorded in the receipts. The bundle was regenerated on
+2026-11-30 with the merged #15866 period-cap fit, and the refreshed receipts
+bind the current source hashes. These remain stylized; fine skin
 texture, wrinkles, collars and garment cuts are not reconstructed.
 
 ## Use the Models
