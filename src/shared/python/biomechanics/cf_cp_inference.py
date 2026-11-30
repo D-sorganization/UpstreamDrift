@@ -244,6 +244,11 @@ class HolmFamilyVerdict:
     hand-built verdict cannot claim a rejection its own adjusted p-values do
     not support, and ``adjusted_p`` must name every registered screen, so the
     step-down cannot be tightened or loosened by choosing who is in the family.
+    The level and the plan are bound the same way: re-derivation is consistent at
+    *any* alpha, so an unvalidated ``alpha`` lets a caller publish a verdict the
+    factory would refuse, and a stale ``plan_digest`` lets a verdict outlive the
+    budgets it was priced against, which the sibling :class:`Wp3AnalysisLock`
+    already refuses (#16013).
     """
 
     rejected: tuple[str, ...]
@@ -256,6 +261,12 @@ class HolmFamilyVerdict:
         """Freeze the mapping and refuse a verdict that does not recompute."""
         object.__setattr__(self, "adjusted_p", MappingProxyType(dict(self.adjusted_p)))
         object.__setattr__(self, "rejected", tuple(self.rejected))
+        _registered("alpha", self.alpha)
+        if self.plan_digest != WP3_PLAN_DIGEST:
+            raise ValueError(
+                "Holm verdict was recorded against a different WP-3 plan; its "
+                f"digest {self.plan_digest!r} is not the live {WP3_PLAN_DIGEST!r}"
+            )
         if self.family_size != len(self.adjusted_p):
             raise ValueError("family_size must equal the number of adjusted p-values")
         ordered = sorted(self.adjusted_p.items(), key=lambda kv: (kv[1], kv[0]))

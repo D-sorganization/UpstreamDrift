@@ -190,6 +190,64 @@ def test_holm_verdict_cannot_be_hand_built_on_a_partial_family() -> None:
         )
 
 
+def test_holm_verdict_cannot_be_hand_built_at_a_shopped_level() -> None:
+    """The bound on the level has to live on the artifact, not only the factory.
+
+    Membership was closed above; the *level* was still open. ``holm_reject_family``
+    refuses ``alpha=0.40``, but the verdict it returns is the object a report
+    publishes, and re-deriving ``rejected`` from ``adjusted_p`` is self-consistent
+    at any level. So replaying the factory's own adjusted numbers at 0.40 claims
+    ``dip`` and ``heldout_elpd`` where the recorded plan supports only ``dip``: a
+    guard that checks internal consistency alone lets a shopped threshold through
+    wearing correct arithmetic (#16013 review finding 1, same class as membership).
+    """
+    truth = cfi.holm_reject_family(
+        {
+            "dip": 0.001,
+            "heldout_elpd": 0.02,
+            "gmm_bic": 0.30,
+            "concordance": 0.44,
+        }
+    )
+    assert truth.rejected == ("dip",)
+    with pytest.raises(ValueError, match="preregistered"):
+        cfi.HolmFamilyVerdict(
+            rejected=("dip", "heldout_elpd"),
+            adjusted_p=dict(truth.adjusted_p),
+            alpha=0.40,
+            family_size=4,
+            plan_digest=cfi.WP3_PLAN_DIGEST,
+        )
+    # Non-vacuous: the identical record at the registered level is accepted, so
+    # the refusal above is the level and not the numbers.
+    honest = cfi.HolmFamilyVerdict(
+        rejected=("dip",),
+        adjusted_p=dict(truth.adjusted_p),
+        alpha=0.05,
+        family_size=4,
+        plan_digest=cfi.WP3_PLAN_DIGEST,
+    )
+    assert honest.rejected == ("dip",)
+
+
+def test_holm_verdict_refuses_a_superseded_plan_digest() -> None:
+    """The verdict must name the plan it was priced against, as the lock does.
+
+    ``Wp3AnalysisLock`` already refuses a foreign digest; the family verdict did
+    not, so a verdict carrying a stale plan still read as a valid WP-3 statement
+    even though the budgets it was judged under had moved.
+    """
+    adjusted = {"dip": 0.004, "heldout_elpd": 0.06, "gmm_bic": 0.6, "concordance": 0.6}
+    with pytest.raises(ValueError, match="plan"):
+        cfi.HolmFamilyVerdict(
+            rejected=("dip",),
+            adjusted_p=adjusted,
+            alpha=0.05,
+            family_size=4,
+            plan_digest="0" * 64,
+        )
+
+
 def test_holm_verdict_cannot_be_self_asserted() -> None:
     """DbC: a hand-built verdict must recompute from its own adjusted p-values."""
     with pytest.raises(ValueError, match="recomput"):
