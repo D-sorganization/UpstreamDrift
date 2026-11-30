@@ -332,6 +332,31 @@ def _beard_parts(
     ]
 
 
+def age_detail_parts(skin: Mesh, strength: float) -> list[tuple[str, Mesh, str]]:
+    """Skin-toned shallow under-eye and cheek folds in unit-head coordinates."""
+    out = []
+    for side, sign in (("l", 1.0), ("r", -1.0)):
+        for name, yz, half, shape in (
+            (
+                "eye",
+                (sign * 0.13, 0.486),
+                (0.0015, 0.057, 0.003 * strength),
+                (-0.08, 0.08, 0.3),
+            ),
+            (
+                "cheek",
+                (sign * 0.11, 0.32),
+                (0.0015, 0.020, 0.003 * strength),
+                (-2.3, 0.12, 0.3),
+            ),
+        ):
+            mesh = _strip(yz, half, sign, shape)
+            out.append(
+                (f"age_{name}_{side}", _on_cover(skin, mesh, 0.0001, 0.001), "skin")
+            )
+    return out
+
+
 def face_parts(
     skin: Mesh, marks: FaceLandmarks | None = None
 ) -> list[tuple[str, Mesh, str]]:

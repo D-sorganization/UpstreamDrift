@@ -51,6 +51,7 @@ from src.tools.native_viewer_export.compositor import (
     event_caption_for_time,
 )
 from src.tools.native_viewer_export import contact_frame, flight_tracer, replay_mode
+from src.tools.native_viewer_export import club_history as club_history_mod
 from src.tools.native_viewer_export import model_card, model_card_panel, shot_setup
 from src.tools.native_viewer_export import shaft_loads as shaft_load_look
 from src.tools.native_viewer_export import ellipsoid_panel as ellipsoid_hud
@@ -94,6 +95,9 @@ PREVIEW_SIZE = (640, 544)
 HQ_CRF = 18
 PREVIEW_CRF = 23
 MAX_CRF = 51
+#: Smooth-playback budget (#16082 D1): one video frame may advance the swing
+#: by at most this many seconds, so playback never reads as a jumpy slideshow.
+SMOOTH_PLAYBACK_MAX_DT_S = 1.0 / 60.0
 
 ELLIPSOID_KINDS: tuple[str, ...] = (
     "mobility",
@@ -213,6 +217,14 @@ class ExportSettings:
     #: shaft loads (``bending``, ``shear``, ``None``: off) and part (#15150 Z9c)
     shaft_loads: str | None = None
     shaft_loads_part: str = shaft_load_look.PARTS[0]
+    #: zero-gap clubhead trace ribbon and stroboscopic frozen-shaft history
+    #: (a ``club_history.ClubHistorySettings``; ``None`` = off; #16082 PR-D1)
+    club_history: Any = None
+    #: distinct FSP / ISP plane discs (a ``swing_planes.PlaneOverlaySettings``;
+    #: ``None`` = off; #16082 PR-D1)
+    swing_planes: Any = None
+    #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
+    mocap_overlay: str | None = None
 
     @property
     def shading_enabled(self) -> bool:
@@ -323,6 +335,23 @@ class ExportSettings:
         ):
             raise ValueError("mobility_condition_cutoff must be positive")
         require_ellipsoid_color_mode(self.ellipsoid_color_by)
+        self._validate_club_history()
+
+    def _validate_club_history(self) -> None:
+        """Types and couplings of the #16082 PR-D1 displays (``ValueError``)."""
+        if self.club_history is not None and not hasattr(self.club_history, "to_dict"):
+            raise TypeError("club_history must be a ClubHistorySettings or None")
+        if self.swing_planes is not None and not hasattr(self.swing_planes, "to_dict"):
+            raise TypeError("swing_planes must be a PlaneOverlaySettings or None")
+        if self.mocap_overlay is not None:
+            if not isinstance(self.mocap_overlay, str) or not self.mocap_overlay:
+                raise ValueError(
+                    "mocap_overlay must be a non-empty path string or None"
+                )
+
+    def playback_dt_s(self, speed: float) -> float:
+        """Seconds of swing shown by one video frame at ``speed``."""
+        return float(speed) / float(self.fps)
 
     def effective_speeds(self, dt_s: float) -> tuple[float, ...]:
         """Speeds to export; a deprecated ``stride`` maps to its equivalent speed."""
@@ -405,6 +434,9 @@ class SwingInput:
     sample_times_s: tuple[float, ...] | None = None  # set on resampled swings
     ball: BallPlacement | None = None  # decorative ball, set once per export
     v: NDArray[np.float64] | None = None
+    #: world ball centre per clip position once the modelled flight is on,
+    #: ``None`` where the ball is not flying (visible launch, #16082 PR-D1)
+    flight_ball_m: list[list[float] | None] | None = None
 
     @property
     def reference_shape(self) -> tuple[int, ...]:
@@ -488,11 +520,11 @@ class SwingInput:
 
     @property
     def n_states(self) -> int:
-        """States in the displayed rollout (one per source step)."""
+        """Number of rollout states this swing carries."""
         return int(self.q.shape[0])
 
     def time_s(self, index: int) -> float:
-        """Swing time of displayed state ``index`` (clip clock or source clock)."""
+        """Swing time of state ``index`` (resampled clip time when set)."""
         if self.sample_times_s is not None:
             return float(self.sample_times_s[index])
         return float(index * self.bundle.dt_s)
@@ -655,13 +687,13 @@ class NativeBackend(Protocol):
 
 
 class ClipWriter(Protocol):
-    """One mp4 sink: append rendered frames, then close (file stays open)."""
+    """Minimal video-writer surface the exporter drives."""
 
     def append_data(self, frame: Image8) -> None:
-        """Queue one RGB frame for encoding."""
+        """Queue one RGB frame."""
 
     def close(self) -> None:
-        """Flush and close the file."""
+        """Flush and close the clip."""
 
 
 WriterFactory = Callable[[Path, int], ClipWriter]
@@ -712,12 +744,12 @@ class ExportResult:
 
     @property
     def skipped(self) -> bool:
-        """True when the backend could not run (nothing was written)."""
+        """True when nothing rendered because the backend reported a reason."""
         return self.skipped_reason is not None
 
 
 def clip_name(swing: SwingInput, engine: str, view: str, suffix: str = "") -> str:
-    """mp4 file name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
+    """File name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
     return f"{swing.swing}_{engine}_{view}{suffix}.mp4"
 
 
@@ -753,6 +785,29 @@ def clip_plans(swing: SwingInput, settings: ExportSettings) -> list[ClipPlan]:
             )
         )
     return plans
+
+
+def playback_warnings(
+    settings: ExportSettings, plans: Sequence[ClipPlan]
+) -> tuple[str, ...]:
+    """One line per clip whose swing-time frame step exceeds 1/60 s (#16082 D1).
+
+    The default export is smooth (60 fps at every default speed); a coarse
+    ``--fps`` with a fast playback can still advance the swing faster than
+    the smooth-playback budget, and the run then says so instead of quietly
+    shipping a jumpy clip.
+    """
+    slow = [
+        plan
+        for plan in plans
+        if settings.playback_dt_s(plan.speed) > SMOOTH_PLAYBACK_MAX_DT_S + 1e-12
+    ]
+    return tuple(
+        f"clip {plan.suffix} shows {settings.playback_dt_s(plan.speed):.4f} s of "
+        f"swing per frame, over the smooth-playback budget 1/60 s "
+        f"(raise --fps or lower the speed)"
+        for plan in slow
+    )
 
 
 def _resampled(
@@ -906,6 +961,26 @@ def _draw_keys(
     return model_card_panel.draw_all(overlays, hud, outputs)
 
 
+def _staged_flight(
+    overlays: ClipOverlays | None,
+    shown: SwingInput,
+    shown_feed: OverlayFeed | None,
+    settings: ExportSettings,
+    plan: ClipPlan,
+) -> tuple[flight_tracer.FlightPlayback | None, SwingInput, OverlayFeed | None]:
+    """Clip frames held until the modelled flight lands; also stages the 3D ball."""
+    flight = overlays.flight if overlays is not None else None
+    if flight is not None and plan.window is None:  # hold until the ball lands
+        step_s = plan.speed / settings.fps
+        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    if flight is not None and settings.ball_flight is not None:
+        # the 3D ball follows the same modelled flight as the 2D tracer
+        times = [shown.time_s(k) for k in range(shown.n_states)]
+        ball = club_history_mod.flight_ball_positions(flight.flown, times)
+        shown = replace(shown, flight_ball_m=ball)
+    return flight, shown, shown_feed
+
+
 def _export_clip(
     backend: NativeBackend,
     swing: SwingInput,
@@ -921,10 +996,9 @@ def _export_clip(
     factors = overlays.factors if overlays is not None else None
     engine = backend.engine
     shown, shown_feed = _resampled(swing, feed, settings, plan)
-    flight = overlays.flight if overlays is not None else None
-    if flight is not None and plan.window is None:  # hold until the ball lands
-        step_s = plan.speed / settings.fps
-        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    flight, shown, shown_feed = _staged_flight(
+        overlays, shown, shown_feed, settings, plan
+    )
     indices = list(range(shown.n_states))
     names = [*settings.views, *([GRID_VIEW] if settings.multiview else [])]
     paths = {
@@ -1068,6 +1142,8 @@ def export_swing(
     if settings.impact_factors is not None:
         factors, settings = factors_panel.factors_for_export(swing, settings)
     plans = clip_plans(swing, settings)
+    for line in playback_warnings(settings, plans):
+        logger.warning(line)
     out_dir.mkdir(parents=True, exist_ok=True)
     factory = writer_factory or functools.partial(imageio_writer, crf=settings.crf)
     feed = overlay if settings.overlays else None
