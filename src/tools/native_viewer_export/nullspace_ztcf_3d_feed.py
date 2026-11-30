@@ -1,17 +1,11 @@
-"""Strict Pinocchio ZTCF/ZVCF + least-cancellation 3D feed for MuJoCo (#16057).
-
-Wires ``hand_load_nullspace.solver`` (``objective="min_cancellation"``) and
-strict Pinocchio ZTCF/ZVCF decompositions into ``OverlayFeed`` 3D glyphs.
-Fails closed (``ImportError`` / ``RuntimeError``) when real ``pinocchio``
-with callable ``rnea`` is unavailable.
-"""
+"""Strict Pinocchio ZTCF/ZVCF + least-cancellation 3D feed for MuJoCo (#16057)."""
 
 from __future__ import annotations
 
 import importlib
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -38,6 +32,7 @@ from src.tools.native_viewer_export.overlay_feed import OverlayFeed, default_gly
 from src.tools.native_viewer_export.ztcf_feed import (
     SplitProvider,
     _states,
+    gained_style,
     hand_styles,
     hands_colour_key,
     split_provider,
@@ -50,14 +45,10 @@ __all__ = [
     "nullspace_ztcf_glyphs",
     "require_pinocchio_rnea",
     "solve_least_cancellation_hand_loads",
-]
-
+]  # noqa: E501
 Vec3Like: TypeAlias = Sequence[float] | np.ndarray
 WrenchLike: TypeAlias = tuple[Vec3Like, Vec3Like] | Vec3Like
-LEGEND = (
-    "Lead & trail hand loads: strict Pinocchio ZTCF + ZVCF "
-    "with min_cancellation nullspace allocation"
-)
+LEGEND = "Lead & trail hand loads: strict Pinocchio ZTCF + ZVCF with min_cancellation nullspace allocation"
 
 
 @dataclass(frozen=True)
@@ -76,8 +67,7 @@ def require_pinocchio_rnea() -> Any:
     pin = importlib.import_module("pinocchio")
     if not callable(getattr(pin, "rnea", None)):
         raise RuntimeError(
-            "Real pinocchio with callable 'rnea' is required for strict "
-            "ZTCF/ZVCF; cannot substitute approximations."
+            "Real pinocchio with callable 'rnea' is required for strict ZTCF/ZVCF."
         )
     return pin
 
@@ -103,35 +93,6 @@ def _unpack_wrench(
     return _vec3_tuple(arr[:3]), _vec3_tuple(arr[3:6])
 
 
-def _solve_part(
-    p_l: tuple[float, float, float],
-    p_r: tuple[float, float, float],
-    force_n: tuple[float, float, float],
-    moment_nm: tuple[float, float, float],
-    load_kind: str,
-    reference_point_m: tuple[float, float, float] | None,
-    couple_policy: str,
-    couple_bound_nm: float | None,
-) -> HandLoadSolution:
-    """Solve one load part with ``objective='min_cancellation'``."""
-    solution = solve(
-        HandLoadProblem(
-            p_l=p_l,
-            p_r=p_r,
-            force_n=force_n,
-            moment_nm=moment_nm,
-            reference_point_m=reference_point_m,
-            couple_policy=couple_policy,
-            couple_bound_nm=couple_bound_nm,
-            objective="min_cancellation",
-            load_kind=load_kind,
-        )
-    )
-    if not solution.feasible:
-        raise ValueError(f"Infeasible {load_kind} min_cancellation: {solution.reason}")
-    return solution
-
-
 def solve_least_cancellation_hand_loads(
     p_l: Vec3Like,
     p_r: Vec3Like,
@@ -149,43 +110,34 @@ def solve_least_cancellation_hand_loads(
     f_zvcf, m_zvcf = _unpack_wrench(zvcf_wrench)
     f_tot = (f_ztcf[0] + f_zvcf[0], f_ztcf[1] + f_zvcf[1], f_ztcf[2] + f_zvcf[2])
     m_tot = (m_ztcf[0] + m_zvcf[0], m_ztcf[1] + m_zvcf[1], m_ztcf[2] + m_zvcf[2])
-    return NullspaceZtcfHandLoads(
-        p_l=left,
-        p_r=right,
-        ztcf=_solve_part(
-            left, right, f_ztcf, m_ztcf, "ztcf", ref, couple_policy, couple_bound_nm
-        ),
-        zvcf=_solve_part(
-            left, right, f_zvcf, m_zvcf, "zvcf", ref, couple_policy, couple_bound_nm
-        ),
-        total=_solve_part(
-            left, right, f_tot, m_tot, "total", ref, couple_policy, couple_bound_nm
-        ),
-    )
 
-
-def _torque_arcs(
-    loads: NullspaceZtcfHandLoads, style: ForceGlyphStyle
-) -> tuple[TorqueArcGlyph, ...]:
-    """Build 3D torque arc glyphs for lead and trail hand couples."""
-    specs = (
-        ("grip:lead_ztcf", "lead_hand", loads.p_l, loads.ztcf.m_l_nm),
-        ("grip:lead_zvcf", "lead_hand", loads.p_l, loads.zvcf.m_l_nm),
-        ("grip:trail_ztcf", "trail_hand", loads.p_r, loads.ztcf.m_r_nm),
-        ("grip:trail_zvcf", "trail_hand", loads.p_r, loads.zvcf.m_r_nm),
-    )
-    wrenches = tuple(
-        OverlayWrench(
-            WrenchKind.GRIP, label, body, pt, torque_nm=trq, source="nullspace_ztcf"
+    def _one(
+        f_n: tuple[float, float, float], m_nm: tuple[float, float, float], kind: str
+    ) -> HandLoadSolution:
+        sol = solve(
+            HandLoadProblem(
+                left,
+                right,
+                f_n,
+                m_nm,
+                reference_point_m=ref,
+                couple_policy=couple_policy,
+                couple_bound_nm=couple_bound_nm,
+                objective="min_cancellation",
+                load_kind=kind,
+            )
         )
-        for label, body, pt, trq in specs
-        if trq is not None
+        if not sol.feasible:
+            raise ValueError(f"Infeasible {kind} min_cancellation: {sol.reason}")
+        return sol
+
+    return NullspaceZtcfHandLoads(
+        left,
+        right,
+        _one(f_ztcf, m_ztcf, "ztcf"),
+        _one(f_zvcf, m_zvcf, "zvcf"),
+        _one(f_tot, m_tot, "total"),
     )
-    if not wrenches:
-        return ()
-    return build_glyphs(
-        ForceTorqueFrame(0.0, "nullspace_ztcf", wrenches), style
-    ).torque_arcs
 
 
 def nullspace_ztcf_glyphs(
@@ -197,7 +149,7 @@ def nullspace_ztcf_glyphs(
     show_torque_arcs: bool = True,
 ) -> tuple[ArrowGlyph | TorqueArcGlyph, ...]:
     """Convert :class:`NullspaceZtcfHandLoads` into 3D ``ArrowGlyph`` & ``TorqueArcGlyph``."""
-    reach = replace(style, max_length_m=style.max_length_m * float(gain))
+    reach = gained_style(style, gain)
     looks = hand_styles()
     out: list[ArrowGlyph | TorqueArcGlyph] = []
     for hand_key, prefix, point, f_drift, f_ctrl in (
@@ -218,7 +170,28 @@ def nullspace_ztcf_glyphs(
                 )
             )
     if show_torque_arcs:
-        out.extend(_torque_arcs(loads, style))
+        wrenches = tuple(
+            OverlayWrench(
+                WrenchKind.GRIP,
+                f"grip:{h}_{k}",
+                f"{h}_hand",
+                pt,
+                torque_nm=trq,
+                source="nullspace_ztcf",
+            )
+            for h, pt, attr in (
+                ("lead", loads.p_l, "m_l_nm"),
+                ("trail", loads.p_r, "m_r_nm"),
+            )
+            for k, sol in (("ztcf", loads.ztcf), ("zvcf", loads.zvcf))
+            if (trq := getattr(sol, attr)) is not None
+        )
+        if wrenches:
+            out.extend(
+                build_glyphs(
+                    ForceTorqueFrame(0.0, "nullspace_ztcf", wrenches), style
+                ).torque_arcs
+            )
     return tuple(out)
 
 
