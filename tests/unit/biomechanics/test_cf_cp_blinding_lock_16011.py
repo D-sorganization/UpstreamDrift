@@ -337,3 +337,88 @@ def test_record_refuses_a_hub_that_contradicts_its_landmark() -> None:
         )
     with pytest.raises(ValueError, match="wrist tracks"):
         _record(AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER, left, left, None)
+
+
+def test_record_freezes_the_wrist_tracks_the_hub_is_certified_against() -> None:
+    """The tracks that certify ``hub_pos_m`` cannot change after construction.
+
+    ``__post_init__`` coerces ``times_s``/``hub_pos_m``/``head_pos_m`` to read-only
+    float64 copies but stored the wrist arguments untouched, so a caller still holding
+    the array it passed in could rewrite the lead track afterwards and leave a frozen
+    record attesting a landmark relation that no longer holds -- silently un-doing the
+    cross-check diagnostic R1 added. The tracks are the evidence, so they get the same
+    treatment as the geometry they certify.
+    """
+    fx = build_analytic_circular_cf_fixture(n_samples=31)
+    left = np.asarray(fx.hub_pos_m, dtype=float).copy()
+    right = left + np.array([0.0, 0.04, 0.0])
+    rec = _record(AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER, left, left, right)
+    assert rec.left_wrist_m.flags.writeable is False
+    assert rec.right_wrist_m.flags.writeable is False
+    left[:] = 0.0
+    right *= 7.0
+    assert np.array_equal(
+        rec.hub_pos_m,
+        hub_position_m(rec.hub_landmark, rec.left_wrist_m, rec.right_wrist_m),
+    )
+
+
+def test_record_coerces_volunteered_wrist_tracks_to_arrays() -> None:
+    """A ``FloatArray`` field may not hold a list.
+
+    The wrist tracks are annotated ``FloatArray`` and consumed by WP-2 as arrays, but
+    a volunteered list survived ``__post_init__`` unconverted, so the first
+    ``record.left_wrist_m[:, 0]`` raised ``TypeError`` on a record that had passed every
+    validation.
+    """
+    fx = build_analytic_circular_cf_fixture(n_samples=31)
+    left = np.asarray(fx.hub_pos_m, dtype=float)
+    right = left + np.array([0.0, 0.04, 0.0])
+    rec = _record(
+        AnatomicalHubLandmark.MID_HANDS_CENTER,
+        0.5 * (left + right),
+        left.tolist(),
+        right.tolist(),
+    )
+    assert isinstance(rec.left_wrist_m, np.ndarray)
+    assert isinstance(rec.right_wrist_m, np.ndarray)
+    assert rec.left_wrist_m[:, 0].shape == (31,)
+    with pytest.raises(ValueError, match="left_wrist_m must be a finite 2D array"):
+        _record(
+            AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER, left, [left, left], right
+        )
+    with pytest.raises(ValueError, match="matching"):
+        _record(AnatomicalHubLandmark.MID_HANDS_CENTER, left, left, right[:5])
+
+
+def test_seal_refuses_a_label_outside_the_registered_regime_alphabet() -> None:
+    """Every sealed tag must be recoverable, or the lock gates a dead trial.
+
+    ``COACH_REGIMES`` is documented as "The complete coach regime alphabet. Sealing
+    outside it is a caller error", and ``unblind`` probes only those two values, yet
+    ``seal`` accepted any non-empty string. A tag sealed as ``"cf"`` therefore passed
+    ``CohortLock.from_tags`` and then refused to unblind under the registrar's own salt
+    with a lock that attests it: the seal/attest/unblind round trip that WP-3 inherits
+    was not total, and the failure surfaced only at release time.
+    """
+    for bogus in ("cf", "cp", "SP", "CF/CP", "None"):
+        with pytest.raises(ValueError, match="coach regime"):
+            BlindedCoachTag.seal("t1", bogus, salt=SALT)
+    for regime in COACH_REGIMES:
+        tag = BlindedCoachTag.seal("t1", regime, salt=SALT)
+        lock = CohortLock.from_tags([tag], salt=SALT)
+        assert tag.unblind(salt=SALT, lock=lock).label == regime
+
+
+def test_revealed_tag_stores_the_normalized_identity_and_a_registered_regime() -> None:
+    """The released side agrees with the sealed side about what a label is.
+
+    ``BlindedCoachTag`` stores the stripped ``trial_id``; ``RevealedCoachTag`` called the
+    same ``_non_empty`` helper and discarded its result, so a revealed id kept its padding
+    and no longer joined to the ``SwingTrialRecord.trial_id`` it reveals.
+    """
+    revealed = RevealedCoachTag(" t9 ", "CF")
+    assert revealed.trial_id == "t9"
+    with pytest.raises(ValueError, match="coach regime"):
+        RevealedCoachTag("t9", "cf")
+    assert RevealedCoachTag("t9", "CP").label == "CP"

@@ -95,6 +95,23 @@ def _is_hex64(value: str) -> bool:
     return len(value) == 64 and all(c in "0123456789abcdef" for c in value.lower())
 
 
+def _registered_regime(name: str, value: str) -> str:
+    """Normalize a coach label and require it to be one of the sealed regimes.
+
+    ``unblind`` recovers a label by probing ``COACH_REGIMES`` only, so a label outside
+    that alphabet seals into a tag that can never be released even under the correct
+    salt and an attesting lock. Enforcing it at both entry points keeps the seal/release
+    round trip total instead of deferring the failure to unblind time.
+    """
+    cleaned = _non_empty(name, value)
+    if cleaned not in COACH_REGIMES:
+        raise ValueError(
+            f"{name} must be one of the registered coach regimes {COACH_REGIMES}, "
+            f"got {value!r}; unblind can only recover a label from that alphabet"
+        )
+    return cleaned
+
+
 def _in_range(name: str, value: float, low: float, high: float = math.inf) -> float:
     """Validate that a scalar float is finite and within [low, high]."""
     val = float(value)
@@ -278,9 +295,10 @@ class RevealedCoachTag:
     label: str
 
     def __post_init__(self) -> None:
-        """Require non-empty identifier and label."""
-        _non_empty("trial_id", self.trial_id)
-        _non_empty("label", self.label)
+        """Store the normalized identifier and require a registered regime."""
+        s = object.__setattr__
+        s(self, "trial_id", _non_empty("trial_id", self.trial_id))
+        s(self, "label", _registered_regime("label", self.label))
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,10 +331,12 @@ class BlindedCoachTag:
         """Seal a coach regime under a registrar-held salt.
 
         An empty or short salt makes a two-value label space enumerable by
-        hashing both candidates, so the salt length is a floor, not a hint.
+        hashing both candidates, so the salt length is a floor, not a hint. The
+        label must come from ``COACH_REGIMES``, otherwise the tag it produces is
+        sealed forever: :meth:`unblind` only probes that alphabet.
         """
         tid = _non_empty("trial_id", trial_id)
-        lbl = _non_empty("coach_label", coach_label)
+        lbl = _registered_regime("coach_label", coach_label)
         if len(salt) < _MIN_SALT_CHARS:
             raise ValueError(
                 f"salt must be a registrar-held secret of at least "
@@ -379,7 +399,9 @@ class SwingTrialRecord:
     Both wrist tracks are required. ``hub_landmark`` is the contrast variable the
     CF/CP cohort turns on, and a volunteered hub cannot be checked against it, so
     the record re-derives the hub from the tracks the landmark names and refuses a
-    mismatch or a missing pair (#16011 diagnostic R1).
+    mismatch or a missing pair (#16011 diagnostic R1). Those tracks are stored as
+    read-only copies like the other four arrays: an attestation is worthless if the
+    caller can edit the evidence behind it after construction.
     """
 
     trial_id: str
@@ -407,6 +429,8 @@ class SwingTrialRecord:
                 "wrist tracks must both be recorded: hub_pos_m is only verifiable "
                 "against the tracks the declared hub landmark is defined from"
             )
+        left_w = _ro_arr("left_wrist_m", left_w, 2)
+        right_w = _ro_arr("right_wrist_m", right_w, 2)
         selected = hub_position_m(lm, left_w, right_w)
         if not np.array_equal(selected, hub):
             raise ValueError(
@@ -420,6 +444,8 @@ class SwingTrialRecord:
             "times_s": t,
             "hub_pos_m": hub,
             "head_pos_m": head,
+            "left_wrist_m": left_w,
+            "right_wrist_m": right_w,
         }
         for k, v in updates.items():
             object.__setattr__(self, k, v)
