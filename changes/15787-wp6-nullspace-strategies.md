@@ -75,3 +75,24 @@ The inference is now the `else` branch of the override, so its refusal only appl
 trunk DOF) through declared weights and asserts the report carries exactly the caller's strategy;
 the inferred-path refusal is still pinned by `test_infer_weights_refuses_a_positional_guess`. No
 other behaviour, error text or budget changed.
+
+## Guard: The Scale-Free Residual Is Now Pinned by a Test, Not Only by a Probe
+
+Merging main and re-auditing by mutation rather than by reading showed that the repaired residual
+had no regression guard. Replacing `shared_constraint_residual(j_shared, dq, j_norm=j_norm)` with
+the original `np.linalg.norm(j_shared @ dq)` — the exact defect item 1 of the change request at
+`d0118b5b38` was about — left the whole suite green. The reason is arithmetic, not oversight: for a
+vector inside `ker(J)` both formulas are floating-point rounding, and on this fixture they differ by
+at most 7.2e-17, far inside the `abs=1e-12` the existing test compares with. So the assertion that
+looked like evidence for minimum 1 could not distinguish the relative leak from the absolute figure,
+and the scale invariance that does prove it was only ever run as a throwaway probe.
+
+`test_constraint_residual_is_relative_not_an_absolute_figure` closes that. A seeded pure row-space
+direction has a relative leak of exactly `1.0` in any units, because
+`||J*v1|| / (||J||_2 * ||v1||) = sigma_1 / sigma_1`, while an absolute figure would report
+`||J||_2 * ||dq||` and move with the scale factor. The test runs the same constraint geometry at
+`1x`, `1e6x` and `1e-6x` Jacobian units, asserts the seeded `torso_led` residual is `1.0` at every
+scale, and asserts the unseeded kernel strategy still reports inside `constraint_tol`. Verified
+red then green: against the absolute revert it fails at the first scale (`AssertionError: scale 1:
+a row-space direction must leak the whole constraint`); against this head it passes, and all five
+reverted fixes now fail the suite instead of four of five.

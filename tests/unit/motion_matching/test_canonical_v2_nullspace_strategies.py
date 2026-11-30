@@ -93,6 +93,18 @@ def _spec() -> SharedJacobianSpec:
     return SharedJacobianSpec(jc, jg, jf, JOINTS)
 
 
+def _scaled_spec(factor: float) -> SharedJacobianSpec:
+    """Return ``_spec()``'s constraint geometry expressed in other Jacobian units.
+
+    Scaling every block by ``factor`` leaves ``ker(J)`` and the singular vectors
+    untouched, so only an absolute residual would move with it.
+    """
+    spec = _spec()
+    return SharedJacobianSpec(
+        spec.j_club * factor, spec.j_grip * factor, spec.j_foot * factor, JOINTS
+    )
+
+
 def _row_space_direction(spec: SharedJacobianSpec) -> NDArray[np.float64]:
     """Return a unit vector with a guaranteed non-zero row-space component."""
     j = spec.stacked()
@@ -169,6 +181,41 @@ def test_constraint_gate_is_live_for_an_out_of_kernel_direction() -> None:
     assert te.passing_count == 0 and te.max_delta_q is None
     arm = [c for c in rep.passing_candidates if c.strategy == "arm_wrist_led"]
     assert arm, "the unseeded strategy must still qualify"
+
+
+def test_constraint_residual_is_relative_not_an_absolute_figure() -> None:
+    """The reported residual is unit-free, so it cannot drift with the Jacobian scale (#15888-1).
+
+    A kernel offset drives both ``‖J·dq‖`` and the relative leak
+    ``‖J·dq‖ / (‖J‖₂·‖dq‖)`` to floating-point rounding (~1e-17), so kernel
+    candidates alone cannot tell the repaired measure from the original
+    construction-forced one — they agree to well inside any float tolerance. A
+    seeded pure row-space direction separates them: its relative leak is exactly
+    ``1.0`` in every unit system, whereas an absolute figure would follow
+    ``‖J‖₂·‖dq‖`` and move by the scale factor.
+    """
+    q0 = np.zeros(len(JOINTS))
+    for factor in (1.0, 1.0e6, 1.0e-6):
+        spec = _scaled_spec(factor)
+        bad = _row_space_direction(spec)
+        rep = _gen(
+            spec=spec,
+            q_nominal=q0,
+            gate_evaluator=_StubGate(),
+            amplitudes=(-0.02, 0.02),
+            strategy_directions={"torso_led": bad},
+        )
+        torso = [c for c in rep.candidates if c.strategy == "torso_led"]
+        assert torso, f"no torso_led candidates at scale {factor}"
+        for c in torso:
+            assert c.constraint_residual_norm == pytest.approx(1.0, abs=1.0e-9), (
+                f"scale {factor:g}: a row-space direction must leak the whole "
+                f"constraint, so an absolute ‖J‖₂·‖dq‖ figure is a regression"
+            )
+        kernel = [c for c in rep.candidates if c.strategy == "arm_wrist_led"]
+        assert kernel
+        for c in kernel:
+            assert c.constraint_residual_norm <= rep.constraint_tol
 
 
 def test_gate_rejection_excludes_candidates_from_envelope_bounds() -> None:
