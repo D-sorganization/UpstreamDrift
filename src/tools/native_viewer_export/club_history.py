@@ -27,6 +27,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 Vec3 = NDArray[np.float64]
+#: Time series inputs accept a Python sequence or an ndarray of seconds.
+TimeIn = Sequence[float] | NDArray[np.float64]
 #: Driver clubhead peak ~ 58 m/s; 75 m/s is a physical upper bound, so a step
 #: beyond ``v_max * dt`` is a sampling gap, not a fast golfer.
 DEFAULT_V_MAX_M_S = 75.0
@@ -110,9 +112,10 @@ class ClubHistorySettings:
     @classmethod
     def from_dict(cls, doc: Mapping[str, Any]) -> ClubHistorySettings:
         """Rebuild from :meth:`to_dict` output (``ValueError`` when invalid)."""
-        return cls(
-            **{k: (list(v) if isinstance(v, list) else v) for k, v in doc.items()}
-        )
+        kwargs: dict[str, Any] = {
+            k: (list(v) if isinstance(v, list) else v) for k, v in doc.items()
+        }
+        return cls(**kwargs)
 
 
 @dataclass(frozen=True)
@@ -179,7 +182,7 @@ def build_track(
     pose_model: Any,
     coordinate_order: Sequence[str],
     q_rows: NDArray[np.float64],
-    times_s: Sequence[float],
+    times_s: TimeIn,
 ) -> ClubTrack:
     """FK club head and grip midpoint of ``q_rows`` at ``times_s``.
 
@@ -199,7 +202,7 @@ def build_track(
     return ClubTrack(times_s=t, head_m=heads, grip_m=grips)
 
 
-def resolve_at(track: ClubTrack, times_s: Sequence[float]) -> ClubTrack:
+def resolve_at(track: ClubTrack, times_s: TimeIn) -> ClubTrack:
     """Linear resolve of ``track``'s head and grip at ``times_s``.
 
     Precondition: every requested time lies inside the track's time span.

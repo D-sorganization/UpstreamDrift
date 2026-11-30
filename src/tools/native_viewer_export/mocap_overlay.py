@@ -20,6 +20,7 @@ from numpy.typing import NDArray
 
 from src.tools.native_viewer_export.club_history import (
     ClubTrack,
+    TimeIn,
     _rgba,
     build_track,
     resolve_at,
@@ -68,11 +69,11 @@ def load_mocap_q(
     with np.load(Path(path)) as data:
         if "q" not in data.files:
             raise ValueError(f"{path} holds no 'q' array (keys: {list(data.files)})")
-        rows = np.asarray(data["q"], dtype=float)
-        times = (
+        rows: NDArray[np.float64] = np.asarray(data["q"], dtype=float)
+        times: NDArray[np.float64] = (
             np.asarray(data["times_s"], dtype=float)
             if "times_s" in data.files
-            else np.arange(rows.shape[0]) * float(dt_s)
+            else np.arange(rows.shape[0], dtype=float) * float(dt_s)
         )
     if rows.ndim != 2 or rows.shape[0] < 2:
         raise ValueError("mocap q must be (N, nq) with at least two rows")
@@ -87,8 +88,8 @@ def mocap_frames(
     pose_model: Any,
     coordinate_order: Sequence[str],
     q_rows: NDArray[np.float64],
-    times_s: Sequence[float],
-    video_times_s: Sequence[float],
+    times_s: TimeIn,
+    video_times_s: TimeIn,
 ) -> dict[str, NDArray[np.float64]]:
     """Reference head/grip world series resolved on the clip's frame times.
 
