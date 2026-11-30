@@ -77,6 +77,7 @@ class ShaftVideoOverlay:
     assessment: ShaftAxisAssessment
 
     def to_record(self) -> dict[str, Any]:
+        """Serialise the freshly bound shaft evidence and authored axis for a manifest."""
         evidence = self.bound.evidence
         record = {
             "schema": "necromatcher/shaft-video-overlay/1",

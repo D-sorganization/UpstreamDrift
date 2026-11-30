@@ -99,6 +99,7 @@ class FitVisualPackage:
 
     @property
     def definition_sha256(self) -> str:
+        """Digest of the canonical physical definition the package was built on."""
         return hashlib.sha256(self.definition_bytes).hexdigest()
 
     def provenance(self) -> dict[str, Any]:
