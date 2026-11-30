@@ -730,6 +730,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-grid", action="store_true", help="skip the 2x2 clip")
     add_appearance_arguments(p)
     add_grip_arguments(p, physical=True)
+    p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+    )
     return p
 
 
@@ -976,6 +982,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         club_history=_club_history_for(args),
         swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
         mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        closed_loop_grip=bool(getattr(args, "closed_loop_grip", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,

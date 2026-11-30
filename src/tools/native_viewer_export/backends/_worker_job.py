@@ -52,6 +52,8 @@ class WorkerJob:
     #: world ball centre per position once the modelled flight is on, ``None``
     #: where the ball is not flying (visible 3D launch, #16082 D1)
     ball_flight: list[list[float] | None] | None = None
+    #: project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)
+    closed_loop_grip: bool = False
 
     def lookat_for(self, view: str, position: int) -> list[float]:
         """Look-at point of ``view`` at ``position`` (static ``lookat_m`` if unset)."""
