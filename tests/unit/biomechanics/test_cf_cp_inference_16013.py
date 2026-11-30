@@ -179,6 +179,31 @@ def test_screen_emits_the_standardized_separation_the_power_function_consumes() 
     assert est.power <= 1.0 and est.alpha == pytest.approx(0.05)
 
 
+def test_bic_screen_records_the_em_knobs_behind_its_effect_size() -> None:
+    """The EM budget moves the fitted separation, so it travels with the number.
+
+    Measured on this fixture: ``max_iter=1`` reports ``effect_size_d`` of 5.58
+    against 14.69 at the default 100, a 62 % swing in the value that
+    :func:`estimate_screen_cluster_power` turns into a published power
+    statement. An unrecorded ``n_boot`` was already called a shoppable level
+    above; an unrecorded EM budget is the same defect (#16013 review item 4).
+    """
+    bi = _bimodal(seed=13, n_each=80, sep=3.0)
+    screen = cfi.screen_h0_vs_h1_gmm_bic(bi, seed=42)
+    assert (screen.seed, screen.max_iter) == (42, 100)
+    truncated = cfi.screen_h0_vs_h1_gmm_bic(bi, seed=9, max_iter=1)
+    assert (truncated.seed, truncated.max_iter) == (9, 1)
+    # Non-vacuous: the recorded budget is the one that actually moved output.
+    assert truncated.effect_size_d != pytest.approx(screen.effect_size_d, rel=0.05)
+
+
+def test_dip_screen_records_the_seed_behind_its_permutation_draws() -> None:
+    """The p-value is Monte Carlo, so its null draws have to be recoverable."""
+    bi = _bimodal(seed=23, n_each=90, sep=3.0)
+    screen = cfi.hartigan_dip_screen(bi, n_permutations=60, seed=5)
+    assert (screen.n_permutations, screen.seed) == (60, 5)
+
+
 def test_constant_predictor_reports_kappa_as_undefined() -> None:
     """Zero information cannot score perfect concordance."""
     res = cfi.compute_post_lock_concordance(

@@ -115,6 +115,14 @@ class GmmBicScreenResult:
     component_means: tuple[float, float]
     component_stds: tuple[float, float]
     effect_size_d: float = 0.0
+    #: The EM restart draws and iteration budget that produced these numbers.
+    #: ``max_iter`` is not cosmetic: stopping the ascent after one pass moves
+    #: ``effect_size_d`` from 14.69 to 5.58 on the suite's own fixture, and
+    #: that value is what :func:`estimate_screen_cluster_power` publishes a
+    #: power statement against. A separation with no recorded budget cannot be
+    #: reproduced, which is the same hole the review named for ``n_boot``.
+    seed: int = 42
+    max_iter: int = 100
     plan_digest: str = WP3_PLAN_DIGEST
 
 
@@ -128,6 +136,10 @@ class HartiganDipResult:
     n_permutations: int
     rejects_unimodal: bool
     alpha: float = 0.05
+    #: The seed behind the Monte Carlo null. ``n_permutations`` already travels
+    #: on the record, but the count of draws means nothing for reproduction
+    #: without the draws themselves; the ELPD result keeps both (#16013).
+    seed: int = 42
     #: The dip is only affine-invariant, so the reference family changes the
     #: null: the review measured null p95 0.0219 (normal) against 0.0278
     #: (uniform), ~35 % apart from Hartigan's standard uniform calibration. A
@@ -338,7 +350,13 @@ def residualize_covariates(
 def screen_h0_vs_h1_gmm_bic(
     residuals: ArrayLike, *, seed: int = 42, max_iter: int = 100
 ) -> GmmBicScreenResult:
-    """Compare 1-component Gaussian H0 vs. 2-component GMM H1 by BIC."""
+    """Compare 1-component Gaussian H0 vs. 2-component GMM H1 by BIC.
+
+    ``max_iter`` decides where the EM ascent stops and therefore how wide the
+    fitted separation looks, and ``seed`` picks the restart set that finds it,
+    so both travel on the result next to the ``effect_size_d`` that
+    :func:`estimate_screen_cluster_power` turns into a power statement (#16013).
+    """
     x = _finite_1d(residuals, "residuals", 4)
     if max_iter < 1:
         raise ValueError("max_iter must be >= 1.")
@@ -360,7 +378,19 @@ def screen_h0_vs_h1_gmm_bic(
     separation_d = (
         abs(float(m[1]) - float(m[0])) / pooled_sd if pooled_sd > 0.0 else 0.0
     )
-    return GmmBicScreenResult(n, bic_h0, bic_h1, db, db > 0.0, w, m, s, separation_d)
+    return GmmBicScreenResult(
+        n,
+        bic_h0,
+        bic_h1,
+        db,
+        db > 0.0,
+        w,
+        m,
+        s,
+        separation_d,
+        seed=seed,
+        max_iter=max_iter,
+    )
 
 
 def _hull(
@@ -421,6 +451,14 @@ def hartigan_dip_screen(
     refused, the way :func:`evaluate_heldout_elpd` pins its bootstrap count;
     recording a threshold that any caller may still rewrite leaves the verdict
     as shoppable as the inline literal it replaced (#16030 review).
+
+    ``n_permutations`` and ``seed`` travel on the result rather than being
+    pinned: the count sets the resolution of the p-value, which cannot fall
+    below ``1 / (n_permutations + 1)``, and the seed fixes which null was drawn
+    against the statistic. Coarsening the count therefore raises the smallest
+    reportable p (at 19 permutations the screen cannot reject at all), so the
+    knob buries rejections rather than buying them and is disclosed instead of
+    refused.
     """
     x = _finite_1d(residuals, "residuals", 4)
     if n_permutations < 1:
@@ -441,6 +479,7 @@ def hartigan_dip_screen(
         n_permutations,
         pval < lvl,
         lvl,
+        seed=seed,
         plan_digest=WP3_PLAN_DIGEST,
     )
 
