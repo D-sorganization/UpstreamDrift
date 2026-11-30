@@ -478,6 +478,28 @@ def _apply_palm_thumb(
     provider.with_allocated_contacts(source, topo, static_friction=float(friction))
 
 
+def _apply_axial_loads(
+    provider: BundleOverlayProvider,
+    source: Any,
+    swing: SwingInput,
+    opts: OverlayOptions,
+    impact_time_s: float | None,
+) -> None:
+    """Segment axial loads on ``provider`` plus the ball-impact blackout window.
+
+    The impact time defaults to the shared detector's when not given; frames
+    within one bundle step of it withhold the loads because the impact impulse
+    is not modelled (#13179), unless ``opts.axial_impact_blackout`` is off, so
+    the loads there come from the motion alone (#15150).
+    """
+    provider.with_axial_loads(source)
+    impact = None
+    if opts.axial_impact_blackout:
+        impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
+    if impact is not None:
+        provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+
+
 def build_overlay_feed(
     swing: SwingInput,
     engine: str,
@@ -532,12 +554,7 @@ def build_overlay_feed(
     if grip_source is not None:
         provider.with_grip(grip_source, grip_name)
     if axial:
-        provider.with_axial_loads(source)
-        impact = None
-        if opts.axial_impact_blackout:
-            impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
-        if impact is not None:
-            provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+        _apply_axial_loads(provider, source, swing, opts, impact_time_s)
     if effective_palm_thumb:
         _apply_palm_thumb(provider, source, swing.bundle.spec_bytes)
     names = swing.bundle.coordinate_order

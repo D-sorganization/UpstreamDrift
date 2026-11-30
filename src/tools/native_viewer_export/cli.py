@@ -245,6 +245,20 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         "--ztcf-zvcf-view (default: both) (#15720)",
     )
     p.add_argument(
+        "--palm-thumb-force",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the allocated trail-palm-on-lead-thumb normal force at the "
+        "contact patch (an equivalent of the grip closure force, not a "
+        "measured contact; unloaded frames draw nothing; default: off)",
+    )
+
+
+def _add_swing_plane_arguments(p: argparse.ArgumentParser) -> None:
+    """Add the 3D FSP/ISP/MacKenzie overlay and least-cancellation hand-split
+    options (#16057); kept out of :func:`_add_hand_force_arguments` for the
+    function-lines budget."""
+    p.add_argument(
         "--swing-plane-3d",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -268,14 +282,6 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         help="which member of the hand-load null space to draw: the one that "
         "minimises the opposing-force cancellation, or the minimum squared "
         "force (alpha = 0) (default: min_cancellation) (#16057)",
-    )
-    p.add_argument(
-        "--palm-thumb-force",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="draw the allocated trail-palm-on-lead-thumb normal force at the "
-        "contact patch (an equivalent of the grip closure force, not a "
-        "measured contact; unloaded frames draw nothing; default: off)",
     )
 
 
@@ -301,6 +307,7 @@ def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
         "replay with zero efforts, where only this flag draws them)",
     )
     _add_hand_force_arguments(p)
+    _add_swing_plane_arguments(p)
     _add_ellipsoid_arguments(p)
     p.add_argument(
         "--axial-impact-blackout",
