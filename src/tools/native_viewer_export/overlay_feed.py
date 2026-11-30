@@ -6,9 +6,10 @@ here so existing imports keep working. Engine-SDK-free.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 import math
+from types import MappingProxyType
 from typing import Any
 
 from src.shared.python.core.constants import GRAVITY_FLOAT
@@ -18,6 +19,7 @@ from src.shared.python.force_overlay.glyphs import (
     GlyphSet,
     TorqueArcGlyph,
 )
+from src.shared.python.force_overlay.palette import FORCE_KIND_PALETTE
 from src.shared.python.force_overlay.renderers.meshcat_glyphs import legend_text
 from src.shared.python.grip_contact.palm_thumb import PALM_THUMB_LABEL
 from src.tools.native_viewer_export.arrow_style import load_arrow_style
@@ -50,12 +52,17 @@ def default_glyph_style(
     impact (NV-9, #11697). Without body mass the fixed 0.7 m per kN scale is kept.
 
     ``arrow_style`` names a look in ``arrow_style_settings.json``
-    (default: its ``default_style``); the shaft radius comes from it.
+    (default: its ``default_style``); it sets the shaft radius and, when the
+    look defines one, the high-contrast kind palette (#16082 PR-D1 "bold").
 
     Raises ``ValueError`` when ``body_mass_kg`` is not finite and positive or
     the arrow style is unknown.
     """
-    shaft_radius_m = load_arrow_style(arrow_style).shaft_radius_m
+    look = load_arrow_style(arrow_style)
+    shaft_radius_m = look.shaft_radius_m
+    glyph_palette: Mapping[str, str] = MappingProxyType(
+        {**FORCE_KIND_PALETTE, **(look.palette or {})}
+    )
     if body_mass_kg is None:
         return ForceGlyphStyle(
             force_scale_m_per_n=0.7 / 1000.0,
@@ -66,6 +73,7 @@ def default_glyph_style(
             shaft_radius_m=shaft_radius_m,
             magnitude_floor_nm=8.0,
             magnitude_floor_n=20.0,
+            palette=glyph_palette,
         )
     if not math.isfinite(body_mass_kg) or body_mass_kg <= 0.0:
         raise ValueError(
@@ -82,6 +90,7 @@ def default_glyph_style(
         shaft_radius_m=shaft_radius_m,
         magnitude_floor_nm=8.0,
         magnitude_floor_n=20.0,
+        palette=glyph_palette,
     )
 
 
