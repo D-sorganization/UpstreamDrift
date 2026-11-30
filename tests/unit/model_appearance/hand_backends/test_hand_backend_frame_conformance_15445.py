@@ -206,6 +206,38 @@ def test_freeze_rest_buffers_makes_readonly_and_fails_closed() -> None:
             freeze_rest_buffers(bv, bf)
 
 
+def test_immutable_rest_buffers_reject_a_writeable_input() -> None:
+    """Direct construction must fail closed, not alias a caller-editable buffer.
+
+    ``freeze_rest_buffers`` is the sanctioned path, but the dataclass guard is what
+    stops a caller from building ``ImmutableRestBuffers`` straight off a live array
+    and treating it as rest state. Both halves are needed: read-only input builds.
+    """
+    tet = _tet()
+    ov, of = tet.vertices.copy(), tet.faces.copy()
+    assert ov.flags.writeable and of.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        ImmutableRestBuffers(vertices=ov, faces=of)
+    frozen = freeze_rest_buffers(ov, of)
+    rebuilt = ImmutableRestBuffers(vertices=frozen.vertices, faces=frozen.faces)
+    _assert_readonly(rebuilt)
+
+
+def test_face_index_limit_is_the_last_vertex_index() -> None:
+    """``vertex_count`` itself must be rejected; ``vertex_count - 1`` must not be.
+
+    The existing out-of-range case uses index 999 against a 4-vertex mesh, which
+    passes for both ``>= vertex_count`` and ``> vertex_count``, so the boundary
+    where an off-by-one starts indexing one past the array was unpinned.
+    """
+    tet = _tet()
+    vertex_count = int(tet.vertices.shape[0])
+    last_valid = np.array([[0, 1, vertex_count - 1]], dtype=np.int64)
+    assert not freeze_rest_buffers(tet.vertices, last_valid).faces.flags.writeable
+    with pytest.raises(ValueError, match="face indices"):
+        freeze_rest_buffers(tet.vertices, np.array([[0, 1, vertex_count]], np.int64))
+
+
 def test_validate_mesh_integrity_detects_winding_degenerates_and_inversion() -> None:
     """Verify MeshIntegrityReport checks finite vertices, indices, and winding."""
     tet = _tet()
@@ -218,6 +250,26 @@ def test_validate_mesh_integrity_detects_winding_degenerates_and_inversion() -> 
         tet.vertices, np.vstack([tet.faces, np.array([[0, 0, 1]], dtype=np.int64)])
     )
     assert not degen.is_valid and degen.degenerate_face_count >= 1
+
+
+def test_validate_mesh_integrity_thresholds_are_validated() -> None:
+    """A negative area, a negative face allowance or a NaN dot must not silently run.
+
+    Each threshold turns into a comparison, so a nonsensical value would report a
+    mesh valid (or invalid) for the wrong reason. Defaults are re-checked so an
+    always-raising implementation cannot pass this test.
+    """
+    tet = _tet()
+    for kwargs in (
+        {"min_face_area_m2": -1.0},
+        {"max_degenerate_faces": -1},
+        {"min_outward_dot": float("nan")},
+    ):
+        with pytest.raises(
+            ValueError, match="thresholds must be finite and non-negative"
+        ):
+            validate_mesh_integrity(tet.vertices, tet.faces, **kwargs)
+    assert validate_mesh_integrity(tet.vertices, tet.faces).is_valid
 
 
 def test_mesh_integrity_cannot_identify_anatomical_side() -> None:
@@ -254,6 +306,31 @@ def test_assert_single_application_shaft_roll_catches_double_roll() -> None:
         assert_single_application_shaft_roll(
             verts, once @ rot.T, SHAFT_ROLL_DEG, atol=ROLL_ATOL_M
         )
+
+
+def test_assert_single_application_shaft_roll_rejects_degenerate_parameters() -> None:
+    """``atol`` <= 0 or a non-finite angle is a caller error, not a verdict.
+
+    With a zero or negative tolerance the comparison below it can no longer mean
+    "one rigid rotation applied once", so the guard must raise ValueError rather
+    than report a pass or an AssertionError. The documented default still passes.
+    """
+    verts, th = _tet().vertices, np.radians(SHAFT_ROLL_DEG)
+    rot = np.array(
+        [[np.cos(th), -np.sin(th), 0.0], [np.sin(th), np.cos(th), 0.0], [0.0, 0.0, 1.0]]
+    )
+    once = verts @ rot.T
+    for args, kwargs in (
+        ((SHAFT_ROLL_DEG,), {"atol": 0.0}),
+        ((SHAFT_ROLL_DEG,), {"atol": -1e-6}),
+        ((float("nan"),), {}),
+        ((float("inf"),), {}),
+    ):
+        with pytest.raises(
+            ValueError, match="roll_deg must be finite and atol must be positive"
+        ):
+            assert_single_application_shaft_roll(verts, once, *args, **kwargs)
+    assert_single_application_shaft_roll(verts, once, SHAFT_ROLL_DEG)
 
 
 def _rolled_about_shaft(verts: np.ndarray, roll_deg: float) -> np.ndarray:
@@ -306,6 +383,34 @@ def test_roll_ownership_rejects_an_unposed_rest_mesh() -> None:
     verify_roll_ownership(spec, grip, "lead", rest, rest.copy())
     with pytest.raises(ValueError, match="shape"):
         verify_roll_ownership(spec, grip, "lead", rest, rest[:-1])
+
+
+def test_roll_ownership_rejects_a_side_outside_the_hand_contract() -> None:
+    """An unknown ``side`` must be refused as a bad argument, not read as trail.
+
+    ``resolved_shaft_roll_deg`` treats any role that is not ``"lead"`` as the
+    trail hand, so without the guard an unsupported side would be silently
+    resolved to the other hand's roll and reported as a geometry mismatch. The
+    lead is pinned to a roll the trail deliberately does not carry, so the
+    mutant fails with the wrong error rather than passing.
+    """
+    rest = _tet().vertices
+    grip = _with_roll(
+        _with_roll(GripSpec.legacy(handedness="right"), "lead", SHAFT_ROLL_DEG),
+        "trail",
+        0.0,
+    )
+    spec = GripHandFrameSpec(handedness="right")
+    rolled = _rolled_about_shaft(rest, resolved_shaft_roll_deg(grip, "lead"))
+    verify_roll_ownership(spec, grip, "lead", rest, rolled)
+    with pytest.raises(ValueError, match="side must be one of"):
+        verify_roll_ownership(
+            spec,
+            grip,
+            "center",
+            rest,
+            rolled,  # type: ignore[arg-type]
+        )
 
 
 def test_build_backend_frame_contract_rejects_invalid_result() -> None:
