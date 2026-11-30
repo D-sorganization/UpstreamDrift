@@ -1,6 +1,6 @@
 ---
 issue: 16066
-summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, trend verdicts use distributed statistics, and every threshold bound must be finite and non-negative"
+summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, trend verdicts use distributed statistics, and every threshold bound must be finite, non-negative, and strictly positive wherever the metric cannot go negative"
 dl_state: "in_review"
 next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
 branch: "ag/16066-pr3-physics-conservation-gate"
@@ -50,3 +50,15 @@ conservation; that would need an impulse measured separately from the velocities
 values are bit-identical, so no measured behaviour changes. A single clubface sample
 now broadcasts across a multi-sample ball trajectory, matching the existing
 single-ball case.
+
+A third fail-open of the same class survived the non-negative rule and is closed at
+`0632a05778`'s successor. Requiring only non-negativity still permits `0.0`, and on a
+metric that cannot go negative a zero bound is unfailable for exactly the reason a NaN
+bound was: `0.0 >= 0.0` always holds. Measured on `0632a05778`, `min_displacement_m=0`
+with `min_apex_rise_m=0` reported `passed=True` and "Post-impact airborne motion
+verified" for a ball whose every sample is identical. Displacement is a norm and apex
+rise is measured against a sample that the maximum already contains, so neither can
+fail a zero bound; both motion bounds must now be strictly positive. The two signed
+trend bounds deliberately keep accepting `0.0`, because there a zero bound still means
+"must not move the wrong way", which is the sign check this gate is for. No default
+changes, so a valid caller sees identical verdicts and identical reason text.

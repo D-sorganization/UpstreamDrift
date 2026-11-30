@@ -289,6 +289,29 @@ class TestLeadCopAndGrfShift:
         assert negative_res.passed is False
         assert "Negative vertical GRF" in negative_res.reason
 
+    def test_zero_trend_bounds_still_enforce_a_sign_check(self) -> None:
+        # Unlike displacement and apex rise, the CoP shift and lead-share delta
+        # are signed, so a 0.0 bound still means "must not move trailward".
+        # Rejecting it here would delete a legitimate sign-only claim.
+        times = np.linspace(0.0, 0.25, 11)
+        trailward = np.linspace(0.04, -0.05, 11)
+        lead_fz = np.full(11, 400.0)
+        trail_fz = np.full(11, 400.0)
+
+        result = check_lead_cop_and_grf_shift(
+            times,
+            trailward,
+            lead_fz,
+            trail_fz,
+            window_start_s=0.0,
+            window_end_s=0.25,
+            min_cop_shift_m=0.0,
+            min_lead_share_rise=0.0,
+        )
+
+        assert result.passed is False
+        assert "cop_shift_m" in result.reason
+
 
 class TestClubfaceBallContact:
     """Tests for check_clubface_ball_contact."""
@@ -586,3 +609,78 @@ class TestPostImpactBallistics:
         assert result.passed is False
         assert "impulse_residual_ns" in result.reason
         assert result.metrics["impulse_residual_ns"] > 0.05
+
+    def test_fails_closed_on_zero_motion_bounds(self) -> None:
+        # Displacement is a norm and apex rise is measured against a sample that
+        # is inside the maximum, so both are non-negative by construction. A 0.0
+        # bound therefore cannot be violated by any input: it deletes the
+        # criterion exactly as a non-finite bound does, and a ball that never
+        # moves was reported as verified airborne motion.
+        ball_pos = np.array([[0.0, 0.0, 0.02], [0.0, 0.0, 0.02], [0.0, 0.0, 0.02]])
+        at_rest = np.zeros(3)
+        zero_impulse = np.zeros(3)
+
+        result = check_post_impact_ballistics(
+            ball_pos,
+            at_rest,
+            at_rest,
+            zero_impulse,
+            min_displacement_m=0.0,
+            min_apex_rise_m=0.0,
+            impulse_tol_ns=0.0,
+        )
+
+        assert result.passed is False
+        assert "min_displacement_m" in result.reason
+
+    def test_zero_apex_bound_cannot_certify_a_ground_roller(self) -> None:
+        # A ball travelling 3 m at constant height is not airborne. Isolating the
+        # apex bound on a fixture whose displacement clears every other criterion
+        # shows the zero bound alone is what turns the verdict to always-true.
+        ball_pos = np.array([[0.0, 0.0, 0.02], [1.5, 0.0, 0.02], [3.0, 0.0, 0.02]])
+        v_before = np.zeros(3)
+        v_after = np.array([50.0, 0.0, 0.0])
+        impulse = np.array([2.2965, 0.0, 0.0])
+
+        zero_bound = check_post_impact_ballistics(
+            ball_pos,
+            v_before,
+            v_after,
+            impulse,
+            impulse_tol_ns=1e-3,
+            min_apex_rise_m=0.0,
+        )
+        honest_bound = check_post_impact_ballistics(
+            ball_pos,
+            v_before,
+            v_after,
+            impulse,
+            impulse_tol_ns=1e-3,
+            min_apex_rise_m=0.1,
+        )
+
+        assert zero_bound.passed is False
+        assert "min_apex_rise_m" in zero_bound.reason
+        assert honest_bound.passed is False
+        assert "apex_rise_m" in honest_bound.reason
+
+    def test_small_positive_motion_bound_is_still_accepted(self) -> None:
+        # The guard is about unfailability, not magnitude: a strictly positive
+        # bound, however small, remains a real requirement on the measurement.
+        ball_pos = np.array([[0.0, 0.0, 0.02], [0.0, 0.0, 0.02], [0.0, 0.0, 0.02]])
+        at_rest = np.zeros(3)
+        zero_impulse = np.zeros(3)
+
+        result = check_post_impact_ballistics(
+            ball_pos,
+            at_rest,
+            at_rest,
+            zero_impulse,
+            min_displacement_m=1e-9,
+            min_apex_rise_m=1e-9,
+            impulse_tol_ns=0.0,
+        )
+
+        assert result.passed is False
+        assert "displacement_m=0.0000 m" in result.reason
+        assert "must be" not in result.reason

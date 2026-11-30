@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Final
+from typing import Final, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -103,7 +103,9 @@ def _endpoint_delta(values: NDArray[np.float64]) -> float:
     return float(values[-1] - values[0])
 
 
-def _threshold_failure(**thresholds: float) -> str | None:
+def _threshold_failure(
+    *, strictly_positive: Sequence[str] = (), **thresholds: float
+) -> str | None:
     """Return the first unusable verdict threshold, or ``None`` when all are sound.
 
     Every bound here configures a comparison against a measured magnitude. A
@@ -113,10 +115,23 @@ def _threshold_failure(**thresholds: float) -> str | None:
     missing cell in a config or an export reaches this module as. A negative
     bound inverts the documented claim instead of enforcing it, so both are
     reported as configuration errors rather than honoured as verdicts.
+
+    Bounds named in ``strictly_positive`` are rejected at zero as well. A bound on
+    a metric that cannot go negative is unfailable there for the same reason as a
+    NaN one -- ``0.0 >= 0.0`` always holds -- so it certifies the claim instead of
+    testing it. Signed metrics such as the CoP trend are deliberately excluded: a
+    zero bound there still enforces "must not move the wrong way", which is the
+    sign check this gate exists to make.
     """
     for name, value in thresholds.items():
         if not math.isfinite(value) or value < 0.0:
             return f"{name} must be a finite non-negative number, got {value}"
+        if name in strictly_positive and value <= 0.0:
+            return (
+                f"{name} must be greater than zero, got {value}: the metric it bounds "
+                "is non-negative by construction, so a zero bound can never be "
+                "violated and the check would certify motion it never examined"
+            )
     return None
 
 
@@ -381,7 +396,9 @@ def check_post_impact_ballistics(
     impulse, so it is an internal-consistency check on the exported record rather
     than independent evidence of conservation; that would need an impulse measured
     separately from the velocities. All three bounds must be finite and
-    non-negative.
+    non-negative, and the two motion bounds must be strictly positive: displacement
+    is a norm and apex rise is measured against a sample included in the maximum, so
+    neither can go negative and a zero bound on either could never be violated.
     """
     name = "post_impact_ballistics"
     if not math.isfinite(ball_mass_kg) or ball_mass_kg <= 0.0:
@@ -390,6 +407,7 @@ def check_post_impact_ballistics(
         min_displacement_m=min_displacement_m,
         min_apex_rise_m=min_apex_rise_m,
         impulse_tol_ns=impulse_tol_ns,
+        strictly_positive=("min_displacement_m", "min_apex_rise_m"),
     )
     if bound_failure:
         return _fail(name, bound_failure)
