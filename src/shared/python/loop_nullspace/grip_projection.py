@@ -22,20 +22,13 @@ DEFAULT_ACC_TOL_MPS2: float = 1e-6
 DEFAULT_PROJ_TOL: float = 1e-10
 DEFAULT_CLOSURE_SITE_A: str = "native_closure_a"
 DEFAULT_CLOSURE_SITE_B: str = "native_closure_b"
-DEFAULT_RIGHT_ARM_DOFS: tuple[str, ...] = (
-    "RScapInputX",
-    "RScapInputY",
-    "RSInputX",
-    "RSInputY",
-    "RSInputZ",
-    "REInput",
-    "RFInput",
-    "RWInputX",
-    "RWInputY",
+DEFAULT_RIGHT_ARM_DOFS: tuple[str, ...] = tuple(
+    "RScapInputX RScapInputY RSInputX RSInputY RSInputZ REInput RFInput RWInputX RWInputY".split()  # noqa: SIM905
 )
 
 
 def _freeze(obj: object, **fields: Any) -> None:
+    """Assign frozen dataclass fields during ``__post_init__``."""
     for k, v in fields.items():
         object.__setattr__(obj, k, v)
 
@@ -57,10 +50,28 @@ class GripClosureResidual:
         pe, oe = float(self.pos_error_m), float(self.ori_error_rad)
         if not np.isfinite(pe) or pe < 0.0 or not np.isfinite(oe) or oe < 0.0:
             raise ValueError("pos_error_m and ori_error_rad must be finite and >= 0")
-        object.__setattr__(self, "pos_error_vec_m", pv)
-        object.__setattr__(self, "ori_error_vec_rad", ov)
-        object.__setattr__(self, "pos_error_m", pe)
-        object.__setattr__(self, "ori_error_rad", oe)
+        _freeze(
+            self,
+            pos_error_vec_m=pv,
+            ori_error_vec_rad=ov,
+            pos_error_m=pe,
+            ori_error_rad=oe,
+        )
+
+
+@dataclass(frozen=True)
+class GripProjectionConfig:
+    """Solver tolerances and damping settings for closed-loop grip projection."""
+
+    pos_tol_m: float = DEFAULT_POS_TOL_M
+    ori_tol_rad: float = DEFAULT_ORI_TOL_RAD
+    max_iters: int = 50
+    damping: float = 1e-4
+    max_step_rad: float = 0.5
+
+    def __post_init__(self) -> None:
+        if self.max_iters < 1 or self.damping <= 0.0 or not np.isfinite(self.damping):
+            raise ValueError("max_iters >= 1 and positive finite damping required")
 
 
 @dataclass(frozen=True)
@@ -109,9 +120,7 @@ class ProjectedSwingTrajectory:
         dt = float(self.dt_s)
         if not np.isfinite(dt) or dt <= 0.0 or dt > MAX_PLAYBACK_DT_S + 1e-12:
             raise ValueError(f"dt_s={dt} must be in (0, {MAX_PLAYBACK_DT_S}]")
-        object.__setattr__(self, "times_s", t)
-        object.__setattr__(self, "qpos", q)
-        object.__setattr__(self, "residuals", tuple(self.residuals))
+        _freeze(self, times_s=t, qpos=q, residuals=tuple(self.residuals))
 
 
 def _site_error_6d(mj_data: Any, id_a: int, id_b: int) -> tuple[Array, Array]:
@@ -179,52 +188,48 @@ def project_grip_pose(
     active_dof_names: Sequence[str] = DEFAULT_RIGHT_ARM_DOFS,
     site_a: str = DEFAULT_CLOSURE_SITE_A,
     site_b: str = DEFAULT_CLOSURE_SITE_B,
-    pos_tol_m: float = DEFAULT_POS_TOL_M,
-    ori_tol_rad: float = DEFAULT_ORI_TOL_RAD,
-    max_iters: int = 50,
-    damping: float = 1e-4,
-    max_step_rad: float = 0.5,
+    config: GripProjectionConfig | None = None,
 ) -> ProjectedSwingPose:
     """Project ``qpos`` onto the dual-grip weld manifold BEFORE ``mj_forward``."""
     import mujoco
 
-    if max_iters < 1 or damping <= 0.0 or not np.isfinite(damping):
-        raise ValueError("max_iters >= 1 and positive finite damping required")
+    cfg = config or GripProjectionConfig()
     if not active_dof_names:
         raise ValueError("active_dof_names must not be empty")
     q_work = np.asarray(qpos, dtype=float).copy()
     check_shape(q_work, (mj_model.nq,), "qpos")
     q_idx = [int(mj_model.joint(n).qposadr[0]) for n in active_dof_names]
     v_idx = [int(mj_model.joint(n).dofadr[0]) for n in active_dof_names]
-    id_a = int(mj_model.site(site_a).id)
-    id_b = int(mj_model.site(site_b).id)
+    id_a, id_b = int(mj_model.site(site_a).id), int(mj_model.site(site_b).id)
     nv = int(mj_model.nv)
     jac_a, jac_b = np.zeros((6, nv), dtype=float), np.zeros((6, nv), dtype=float)
-    reg = (damping**2) * np.eye(6, dtype=float)
-
+    reg = (cfg.damping**2) * np.eye(6, dtype=float)
     iterations = 0
-    for it in range(max_iters):
+    for it in range(cfg.max_iters):
         mj_data.qpos[:] = q_work
         mujoco.mj_kinematics(mj_model, mj_data)
         pv, ov = _site_error_6d(mj_data, id_a, id_b)
-        if np.linalg.norm(pv) <= pos_tol_m and np.linalg.norm(ov) <= ori_tol_rad:
+        if (
+            np.linalg.norm(pv) <= cfg.pos_tol_m
+            and np.linalg.norm(ov) <= cfg.ori_tol_rad
+        ):
             break
         mujoco.mj_jacSite(mj_model, mj_data, jac_a[:3], jac_a[3:], id_a)
         mujoco.mj_jacSite(mj_model, mj_data, jac_b[:3], jac_b[3:], id_b)
         j_sub = (jac_a - jac_b)[:, v_idx]
         dq = -j_sub.T @ np.linalg.solve(j_sub @ j_sub.T + reg, np.concatenate((pv, ov)))
         step = float(np.max(np.abs(dq)))
-        if step > max_step_rad:
-            dq = dq * (max_step_rad / step)
+        if step > cfg.max_step_rad:
+            dq = dq * (cfg.max_step_rad / step)
         q_work[q_idx] += dq
         iterations = it + 1
-
     res = measure_grip_closure_residual(mj_model, mj_data, q_work, site_a, site_b)
     return ProjectedSwingPose(
         qpos=q_work,
         residual=res,
         iterations=iterations,
-        converged=res.pos_error_m <= pos_tol_m and res.ori_error_rad <= ori_tol_rad,
+        converged=res.pos_error_m <= cfg.pos_tol_m
+        and res.ori_error_rad <= cfg.ori_tol_rad,
         active_dof_names=tuple(active_dof_names),
     )
 
@@ -245,31 +250,19 @@ def compute_velocity_projector(
 
 
 def project_velocity_closure(
-    J_c: Array,
-    v: Array,
-    *,
-    tol: float = DEFAULT_VEL_TOL_MPS,
-    proj_tol: float = DEFAULT_PROJ_TOL,
-    rcond: float = 1e-10,
+    J_c: Array, v: Array, *, tol: float = DEFAULT_VEL_TOL_MPS
 ) -> Array:
     """Project generalized velocity ``v`` onto ``ker(J_c)`` enforcing ``||J_c v|| <= tol``."""
     v_arr = np.asarray(v, dtype=float)
     check_shape(v_arr, (J_c.shape[1],), "v")
-    v_proj = compute_velocity_projector(J_c, proj_tol=proj_tol, rcond=rcond) @ v_arr
+    v_proj = compute_velocity_projector(J_c) @ v_arr
     if float(np.linalg.norm(J_c @ v_proj)) > tol:
         raise ValueError("Velocity closure residual exceeds tolerance")
     return v_proj
 
 
 def project_acceleration_closure(
-    J_c: Array,
-    J_dot_c: Array,
-    v: Array,
-    a: Array,
-    *,
-    tol: float = DEFAULT_ACC_TOL_MPS2,
-    proj_tol: float = DEFAULT_PROJ_TOL,
-    rcond: float = 1e-10,
+    J_c: Array, J_dot_c: Array, v: Array, a: Array, *, tol: float = DEFAULT_ACC_TOL_MPS2
 ) -> Array:
     """Project generalized acceleration ``a`` enforcing ``||J_c a + J_dot_c v|| <= tol``."""
     j_arr, jd_arr = np.asarray(J_c, dtype=float), np.asarray(J_dot_c, dtype=float)
@@ -277,8 +270,8 @@ def project_acceleration_closure(
     v_arr, a_arr = np.asarray(v, dtype=float), np.asarray(a, dtype=float)
     check_shape(v_arr, (j_arr.shape[1],), "v")
     check_shape(a_arr, (j_arr.shape[1],), "a")
-    n_mat = compute_velocity_projector(j_arr, proj_tol=proj_tol, rcond=rcond)
-    a_proj = n_mat @ a_arr - np.linalg.pinv(j_arr, rcond=rcond) @ (jd_arr @ v_arr)
+    n_mat = compute_velocity_projector(j_arr)
+    a_proj = n_mat @ a_arr - np.linalg.pinv(j_arr, rcond=1e-10) @ (jd_arr @ v_arr)
     if float(np.linalg.norm(j_arr @ a_proj + jd_arr @ v_arr)) > tol:
         raise ValueError("Acceleration closure residual exceeds tolerance")
     return a_proj
@@ -316,8 +309,7 @@ def project_trajectory_60fps(
         q_proj[i] = pose.qpos
         residuals.append(pose.residual)
 
-    p_tol = float(project_kwargs.get("pos_tol_m", DEFAULT_POS_TOL_M))
-    o_tol = float(project_kwargs.get("ori_tol_rad", DEFAULT_ORI_TOL_RAD))
+    cfg = project_kwargs.get("config") or GripProjectionConfig()
     return ProjectedSwingTrajectory(
         times_s=t_out,
         qpos=q_proj,
@@ -327,6 +319,7 @@ def project_trajectory_60fps(
         max_pos_error_m=max(r.pos_error_m for r in residuals),
         max_ori_error_rad=max(r.ori_error_rad for r in residuals),
         all_converged=all(
-            r.pos_error_m <= p_tol and r.ori_error_rad <= o_tol for r in residuals
+            r.pos_error_m <= cfg.pos_tol_m and r.ori_error_rad <= cfg.ori_tol_rad
+            for r in residuals
         ),
     )

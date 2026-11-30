@@ -16,7 +16,7 @@ from src.engines.physics_engines.mujoco.python.full_body_mjcf import (  # noqa: 
 )
 from src.shared.python.loop_nullspace import grip_projection as gp  # noqa: E402
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 BUNDLE_PATH = (
     Path(__file__).resolve().parents[4]
     / "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
@@ -109,14 +109,14 @@ def test_naive_linear_interpolation_reopens_gap_whereas_60fps_projection_closes(
         and max(r.ori_error_rad for r in naive) > 0.05
     )
 
-    traj = gp.project_trajectory_60fps(
-        m, d, times_s[kidx], key_q, active_dof_names=gp.DEFAULT_RIGHT_ARM_DOFS
-    )
+    traj = gp.project_trajectory_60fps(m, d, times_s[kidx], key_q)
     assert isinstance(traj, gp.ProjectedSwingTrajectory)
     assert traj.dt_s <= gp.MAX_PLAYBACK_DT_S + 1e-12 and traj.fps >= 60.0 - 1e-9
     assert traj.all_converged
-    assert traj.max_pos_error_m <= gp.DEFAULT_POS_TOL_M
-    assert traj.max_ori_error_rad <= gp.DEFAULT_ORI_TOL_RAD
+    assert (
+        traj.max_pos_error_m <= gp.DEFAULT_POS_TOL_M
+        and traj.max_ori_error_rad <= gp.DEFAULT_ORI_TOL_RAD
+    )
 
 
 def test_velocity_and_acceleration_nullspace_projectors(
@@ -143,14 +143,16 @@ def test_velocity_and_acceleration_nullspace_projectors(
 def test_full_swing_perturbed_frames_close_cleanly(
     driver_bundle: dict[str, Any],
 ) -> None:
-    """Perturbed right-arm DOFs across the full swing close cleanly before mj_forward."""
+    """Perturbed right-arm DOFs across the full swing close cleanly."""
     m, d = driver_bundle["m"], driver_bundle["d"]
     qidx, rq = driver_bundle["qidx"], driver_bundle["ref_q"]
+    deltas = {"RSInputX": 0.10, "REInput": 0.15, "RWInputY": -0.10}
+    adrs = {m.joint(n).qposadr[0]: v for n, v in deltas.items()}
     bp, bo, ap, ao = 0.0, 0.0, 0.0, 0.0
     for idx in np.linspace(0, len(rq) - 1, 25, dtype=int):
         qp = _to_mj_qpos(m, qidx, rq[idx])
-        for dof, delta in (("RSInputX", 0.10), ("REInput", 0.15), ("RWInputY", -0.10)):
-            qp[m.joint(dof).qposadr[0]] += delta
+        for adr, dv in adrs.items():
+            qp[adr] += dv
         b = gp.measure_grip_closure_residual(m, d, qp)
         p = gp.project_grip_pose(m, d, qp)
         assert p.converged
