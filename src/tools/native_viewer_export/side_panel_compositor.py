@@ -387,6 +387,25 @@ def _column_map(ax: Any, t0: float, t1: float, height_px: int) -> PanelMap:
     )  # fmt: skip
 
 
+def _reserve_title_band(
+    fig: Any, canvas: Any, title: str, font_pt: float, height_px: int
+) -> None:
+    """Draw ``title`` at the panel's text scale and lower the charts below it.
+
+    The title is sized from the same font as the axes labels (not from the
+    frame height, which made it larger than the column at 720p), measured
+    after layout, and the top chart starts a fixed gap under its descenders so
+    neither the chart frame nor its legend can overlap it.
+    """
+    pad_px = max(2.0, 0.006 * height_px)
+    text = fig.suptitle(
+        title, color="white", fontsize=font_pt * 1.2, y=1.0 - pad_px / height_px,
+        va="top",
+    )  # fmt: skip
+    box = text.get_window_extent(renderer=canvas.get_renderer())
+    fig.subplots_adjust(top=(box.y0 - 2.0 * pad_px) / height_px)
+
+
 def render_panel(
     series: StripSeries, width_px: int, height_px: int, title: str = ""
 ) -> RenderedPanel:
@@ -411,13 +430,11 @@ def render_panel(
     )
     canvas = FigureCanvasAgg(fig)
     axes = fig.subplots(count, 1, squeeze=False, sharex=True)[:, 0]
-    fig.subplots_adjust(
-        left=0.16, right=0.98, top=0.95 if title else 0.98, bottom=0.12, hspace=0.62
-    )
-    if title:
-        fig.suptitle(title, color="white", fontsize=max(6.0, height_px * 0.035))
+    fig.subplots_adjust(left=0.16, right=0.98, top=0.98, bottom=0.12, hspace=0.62)
     t0, t1 = float(series.times_s[0]), float(series.times_s[-1])
     font_pt = max(6.0, min(11.0, width_px * 0.035)) * 72.0 / _DPI
+    if title:
+        _reserve_title_band(fig, canvas, title, font_pt, height_px)
     for index, (ax, panel) in enumerate(zip(axes, series.panels, strict=True)):
         for curve in panel.curves:
             ax.plot(
