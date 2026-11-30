@@ -70,10 +70,14 @@ python3 -m src.tools.native_viewer_export \
   `model_appearance.ball.ball_position_at_address`, source `address_geometry`).
   With the `strike` placement of `model_appearance/ball_strike_settings.json`
   (#15150, the default) that ball is then moved to where the face centre passes
-  nearest it around impact (source `strike_geometry`, record key `strike`). It
-  is a display placement: no joint angle or club dimension changes, and the
-  face is not squared. A swing that misses by more than `max_shift_m` keeps the
-  address ball and records why.
+  nearest it around impact (source `strike_geometry`, record key `strike`).
+  When the swing records no impact time that search runs from the top of the
+  backswing, the shared post-top rule of the impact panel, instead of a window
+  around the last sample (#16055). A strike the face really reached becomes
+  the export's contact instant; a pass held above the ball by the tee limit is
+  a miss record and claims no contact. It is a display placement: no joint
+  angle or club dimension changes, and the face is not squared. A swing that
+  misses by more than `max_shift_m` keeps the address ball and records why.
   A ball that rests more than `min_gap_m` above the ground (a driver ball) gets a
   tee (#15150): a peg from the ground to a cup under the ball, drawn from
   `model_appearance/ball_tee.py` and `ball_tee_settings.json` (`enabled`,
@@ -102,7 +106,7 @@ python3 -m src.tools.native_viewer_export \
   clip of that many swing seconds centred on impact.
 - `--stride` is deprecated (alias for one fixed index step; warns).
 - The HUD shows playback speed and milliseconds from impact.
-- A HUD line wider than the frame wraps onto further rows at its ` | `
+- A HUD line wider than the frame wraps onto further rows at its `|`
   separators (`compositor.wrap_hud_line`), so the per-point ellipsoid lines are
   never cut at the frame edge.
 - Mobility and capability ellipsoids are evaluated at the pose of the frame they
@@ -156,6 +160,54 @@ The OpenSim backend only ever runs under `xvfb-run` and refuses to start when
   `--lighting-settings PATH`) replaces the scene lights and the sun with the
   directional lights, headlight, shadow map and ground tone of
   `backends/showpiece_lighting_settings.json`. Display only; default `studio`.
+
+## Club Trace, Shaft Stroboscope, Swing Planes and Mocap Overlay
+
+The expert-panel display lane of epic #16082 (PR-D1, panel thread
+`th_f5086f9eb4f5`). The scene displays are opt-in, computed from the swing's
+own club pose model, and drawn in the MuJoCo-family scene (MuJoCo and MyoSuite).
+
+```bash
+python3 -m src.tools.native_viewer_export --bundle driver.npz --swing driver \
+  --out out/ --engines mujoco \
+  --club-trace --shaft-strobe-hz 12 --shaft-strobe-hold-s 0.8 \
+  --swing-planes --mocap-overlay tiger_ref.npz --arrow-style bold
+```
+
+- **Playback smoothness (#16082 D1).** The default export shows at most
+  `1/60 s` of the swing per video frame (`video_timing.DEFAULT_FPS`). A
+  coarser `--fps` with a fast speed still exports, but the run logs a
+  jumpy-playback warning naming the clip (`core.playback_warnings`).
+- **Zero-gap clubhead ribbon (`--club-trace`).**
+  `club_history.ClubTrack` FKs the club head per frame; the ribbon drawn at
+  each position is a chain of capsules whose consecutive vertices share
+  endpoints, and staging refuses the export (`ValueError`, "trace gap") when
+  a frame would move the head further than `v_max_m_s * dt` (default 75 m/s,
+  `--club-trace-settings` JSON to tune).
+- **Stroboscopic frozen shafts (`--shaft-strobe-hz`, `--shaft-strobe-hold-s`).**
+  The shaft (grip midpoint to club head) is captured every `1/strobe_hz`
+  seconds and each frozen pose persists, fading linearly, until it is older
+  than `strobe_hold_s` — past shaft poses stay visible while the live club
+  keeps moving. `strobe_enabled: false` in the settings document removes them.
+- **Distinct FSP and ISP discs (`--swing-planes`).** `swing_planes.py` fits
+  the functional (Kwon) plane over the impact neighbourhood — a large amber
+  disc, once per clip — while the instantaneous shaft-and-hub plane from the
+  shared `SwingPlaneAnalyzer` rides the club as a small magenta disc.
+  Degenerate frames carry `isp_valid = 0` and draw no plane (no invented
+  normals); collinear head points yield no FSP at all.
+- **Synced mocap overlay (`--mocap-overlay PATH`).** A reference `.npz`
+  (`q` rows in the bundle's coordinate order, optional `times_s`; the Tiger
+  2000 export of #16082 PR-B1 among them) is FK'd through the same club pose
+  model and linearly resolved onto the clip's own frame times, so the green
+  reference shaft and head can never drift off-beat; times outside the
+  capture abort staging instead of extrapolating.
+- **Bold high-contrast arrows (`--arrow-style bold`).**
+  `arrow_style_settings.json` gains the `bold` look: an 80 % thicker shaft
+  and an opaque saturated kind palette for the 3D force/torque glyphs.
+- **Visible ball flight (3D).** With `--ball-flight` the staged
+  `FlightPlayback` also moves the scene ball itself along the modelled
+  flight (per-position `WorkerJob.ball_flight`), not only the 2D tracer
+  overlay; the tee stays standing.
 
 ## Appearance Flags
 

@@ -9,8 +9,13 @@ Tests:
 
 from __future__ import annotations
 
+from pathlib import Path
 
 import pytest
+
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # ── Route Registry Tests ─────────────────────────────────────────
 
@@ -102,9 +107,7 @@ class TestLinkageMechanismsDecomposition:
 
     def test_init_has_no_logic(self) -> None:
         """__init__.py contains only imports and __all__, no function/class definitions."""
-        from pathlib import Path
-
-        init_path = Path(
+        init_path = REPO_ROOT / (
             "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/"
             "linkage_mechanisms/__init__.py"
         )

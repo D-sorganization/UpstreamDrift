@@ -108,9 +108,11 @@ def apply_hysteresis_ramp(
     sm: StateMap = {} if states is None else states
     fb = config.thresholds(style.magnitude_floor_n)
     tb = config.thresholds(style.magnitude_floor_nm, torque=True)
-    d, arrows, arcs = config.min_dwell_frames, [], []
+    d, arrows, arcs, seen = config.min_dwell_frames, [], [], set()
     for a in glyph_set.arrows:
-        if (g := _step(sm, f"f:{a.label}", a.magnitude, fb, d)) is not None:
+        k = f"f:{a.label}"
+        seen.add(k)
+        if (g := _step(sm, k, a.magnitude, fb, d)) is not None:
             if g < 1.0:
                 s, r, c = _MIN_S + (1.0 - _MIN_S) * g, a.rgba, a.tail_m
                 t, hb = _sc(a.tip_m, c, s), _sc(a.head_base_m, c, s)
@@ -121,7 +123,9 @@ def apply_hysteresis_ramp(
                 a = replace(a, shaft_radius_m=sr, head_radius_m=hr)
             arrows.append(a)
     for arc in glyph_set.torque_arcs:
-        if (g := _step(sm, f"t:{arc.label}", arc.magnitude, tb, d)) is not None:
+        k = f"t:{arc.label}"
+        seen.add(k)
+        if (g := _step(sm, k, arc.magnitude, tb, d)) is not None:
             if g < 1.0:
                 s, r, c = _MIN_S + (1.0 - _MIN_S) * g, arc.rgba, arc.center_m
                 pts = tuple(_sc(p, c, s) for p in arc.polyline_m)
@@ -134,6 +138,11 @@ def apply_hysteresis_ramp(
                     rgba=(r[0], r[1], r[2], r[3] * g),
                 )
             arcs.append(arc)
+    for k in list(sm):
+        if k not in seen:
+            st = sm[k]
+            dn = 1 if st.active else st.dwell_frames + 1
+            sm[k] = HysteresisState(False, dn, st.ever_switched)
     return replace(glyph_set, arrows=tuple(arrows), torque_arcs=tuple(arcs))
 
 
@@ -254,6 +263,145 @@ def interpolate_wrenches_to_frame_times(
     return tuple(out)
 
 
+def _deglitch_frames(frames: Sequence[FTF], min_dwell: int) -> list[FTF]:
+    """Suppress interior wrench bursts shorter than ``min_dwell`` frames."""
+    n = len(frames)
+    if min_dwell <= 1 or n < 2 * min_dwell:
+        return list(frames)
+    labels = {w.label for f in frames for w in f.wrenches}
+    drop_at: list[set[str]] = [set() for _ in range(n)]
+    for lbl in labels:
+        pres = [any(w.label == lbl for w in f.wrenches) for f in frames]
+        edges = np.flatnonzero(np.diff(np.r_[False, pres, False]))
+        for a, b in zip(edges[0::2], edges[1::2], strict=True):
+            if a > 0 and b < n and (b - a) < min_dwell:
+                for fi in range(int(a), int(b)):
+                    drop_at[fi].add(lbl)
+    return [
+        replace(f, wrenches=tuple(w for w in f.wrenches if w.label not in drop_at[i]))
+        if drop_at[i]
+        else f
+        for i, f in enumerate(frames)
+    ]
+
+
+def _interp_glyph_field(
+    vals: Arr, st_s: Arr, qt: Arr, cfg: Cfg, do_f: bool
+) -> list[Any]:
+    """Filter and linearly interpolate a 1D or 2D glyph attribute array."""
+    if do_f:
+        vals = zero_phase_butterworth_filter(
+            vals, 1.0 / float(np.median(np.diff(st_s))), cfg.cutoff_hz, cfg.filter_order
+        )
+    if vals.ndim == 1:
+        return np.interp(qt, st_s, vals).tolist()
+    cols = [np.interp(qt, st_s, col).tolist() for col in vals.T]
+    return list(zip(*cols, strict=True))
+
+
+def _interpolate_extra_glyphs(
+    raw: Sequence[Sequence[Any]], st: Arr, tt: Arr, cfg: Cfg
+) -> list[tuple[Any, ...]]:
+    """Interpolate and Butterworth-filter ``extra_arrows`` glyphs onto ``tt``."""
+    n_s = len(raw)
+    r_i = np.clip(np.searchsorted(st, tt, side="left"), min(1, n_s - 1), n_s - 1)
+    l_i = np.maximum(0, r_i - 1)
+    near = np.where((tt - st[l_i]) <= (st[r_i] - tt), l_i, r_i)
+    by_key = [{(type(g), g.label): g for g in gs} for gs in raw]
+    out: list[list[Any]] = [[] for _ in range(tt.size)]
+    for key in sorted(
+        {k for m in by_key for k in m}, key=lambda k: (k[0].__name__, k[1])
+    ):
+        gs_seq = [m.get(key) for m in by_key]
+        mask = np.array([g is not None for g in gs_seq])
+        edges = np.flatnonzero(np.diff(np.r_[False, mask, False]))
+        for a, b in zip(edges[0::2], edges[1::2] - 1, strict=True):
+            sub = [g for g in gs_seq[a : b + 1] if g is not None]
+            in_s = (a <= l_i) & (r_i <= b)
+            if (idx := np.flatnonzero(in_s)).size:
+                st_s, qt = st[a : b + 1], tt[idx]
+                dt = float(np.median(np.diff(st_s))) if st_s.size >= 4 else 0.0
+                do_f = dt > 0.0 and cfg.cutoff_hz < 0.5 / dt
+                is_arrow = isinstance(sub[0], fg.ArrowGlyph)
+                attrs = (
+                    ("tail_m", "tip_m", "head_base_m", "magnitude")
+                    if is_arrow
+                    else (
+                        "center_m",
+                        "axis_unit",
+                        "radius_m",
+                        "head_tip_m",
+                        "head_base_m",
+                        "magnitude",
+                    )
+                )
+                interp_cols = {
+                    attr: _interp_glyph_field(
+                        np.asarray([getattr(g, attr) for g in sub], float),
+                        st_s,
+                        qt,
+                        cfg,
+                        do_f,
+                    )
+                    for attr in attrs
+                }
+                poly_ok = not is_arrow and len({len(g.polyline_m) for g in sub}) == 1
+                polys = (
+                    [
+                        tuple(
+                            _interp_glyph_field(
+                                np.asarray([g.polyline_m[pi] for g in sub], float),
+                                st_s,
+                                qt,
+                                cfg,
+                                do_f,
+                            )
+                        )
+                        for pi in range(len(sub[0].polyline_m))
+                    ]
+                    if poly_ok
+                    else None
+                )
+                for pos, j in enumerate(idx):
+                    ref_g = gs_seq[int(near[j])] or sub[0]
+                    kw = {attr: interp_cols[attr][pos] for attr in attrs}
+                    if polys is not None:
+                        kw["polyline_m"] = tuple(p[pos] for p in polys)
+                    out[int(j)].append(replace(ref_g, **kw))
+            for j in np.flatnonzero((~in_s) & (a <= near) & (near <= b)):
+                if (gn := gs_seq[int(near[j])]) is not None:
+                    out[int(j)].append(gn)
+    return [tuple(gs) for gs in out]
+
+
+def resolve_extra_arrows_fn(
+    arrows_at: Fn | None,
+    src_idx: IdxFn,
+    swing: Any,
+    fcfg: Cfg | None,
+    smooth: bool,
+) -> Fn | None:
+    """Return smoothed/interpolated ``extra_arrows`` callable for ``OverlayFeed.following``."""
+    if arrows_at is None:
+        return None
+    st = getattr(swing, "source_times_s", None)
+    tt = getattr(swing, "sample_times_s", None)
+    if not smooth or st is None or tt is None or len(st) < 2 or len(tt) == 0:
+        return lambda i: arrows_at(src_idx(int(i)))
+    cfg = fcfg or FlickerSuppressionConfig(smooth=True)
+    st_arr, tt_arr = np.asarray(st, float), np.asarray(tt, float)
+    cache: list[tuple[Any, ...]] = []
+
+    def _at(index: int) -> tuple[Any, ...]:
+        """Return interpolated extra glyphs at ``index``."""
+        if not cache:
+            raw = [arrows_at(k) for k in range(len(st_arr))]
+            cache.extend(_interpolate_extra_glyphs(raw, st_arr, tt_arr, cfg))
+        return cache[min(max(int(index), 0), len(cache) - 1)]
+
+    return _at
+
+
 def resolve_following_fn(
     source: Fn, src_idx: IdxFn, swing: Any, fcfg: Cfg | None, smooth: bool
 ) -> tuple[Fn, Cfg | None]:
@@ -272,7 +420,8 @@ def resolve_following_fn(
             sf = [source(k) for k in range(len(st))]
             if any(x is None or not hasattr(x, "wrenches") for x in sf):
                 return source(src_idx(int(index)))
-            cache.extend(iw(sf, st, tt, config=cfg))
+            frames = iw(sf, st, tt, config=cfg)
+            cache.extend(_deglitch_frames(frames, cfg.min_dwell_frames))
         return cache[min(max(int(index), 0), len(cache) - 1)]
 
     return _at, cfg
@@ -284,9 +433,8 @@ def step_feed_glyphs(
     """Step hysteresis sequentially up to ``index`` and return ramped ``GlyphSet``."""
     states, cache, cursor = hyst
     if index not in cache:
-        th, mfn, mfm = cfg.thresholds, style.magnitude_floor_n, style.magnitude_floor_nm
-        fn = min(mfn, max(th(mfn)[1], 1e-6))
-        tn = min(mfm, max(th(mfm, torque=True)[1], 1e-6))
+        fn = min(style.magnitude_floor_n, 1e-6)
+        tn = min(style.magnitude_floor_nm, 1e-6)
         rs = replace(style, magnitude_floor_n=fn, magnitude_floor_nm=tn)
         for k in range(cursor[0] + 1, index + 1):
             cache[k] = apply_hysteresis_ramp(raw_fn(k, rs), cfg, style, states)

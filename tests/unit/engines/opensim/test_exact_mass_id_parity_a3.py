@@ -9,6 +9,10 @@ import defusedxml.ElementTree as SafeET
 import numpy as np
 import pytest
 
+from src.config.parity_tolerances_loader import (
+    ParityToleranceError,
+    registered_maximum,
+)
 from src.engines.physics_engines.opensim.python.motion_matching import (
     exact_mass_id_parity as emp,
 )
@@ -134,3 +138,36 @@ def test_evaluate_inverse_dynamics_parity_floor_and_bad_inputs_fail_closed() -> 
     assert not bad_n.passed and "non_finite_values:gravity" in bad_n.violations
     bad_s = emp.evaluate_inverse_dynamics_parity(z, np.zeros((2, 2)), z, z)
     assert not bad_s.passed and "shape_mismatch:gravity" in bad_s.violations
+
+
+def test_a3_defaults_equal_the_registered_budgets() -> None:
+    """The gate's shipped defaults are the #15794 record, not a second copy."""
+    assert (
+        registered_maximum("instantaneous_dynamics", "relative_l2")
+        == emp.DEFAULT_RELATIVE_L2_TOL
+    )
+    assert (
+        registered_maximum("instantaneous_dynamics", "torque_floor_nm")
+        == emp.DEFAULT_TORQUE_FLOOR_NM
+    )
+
+
+def test_registered_budget_cannot_be_loosened_at_the_call_site() -> None:
+    """#15794: neither recorded budget may be widened into a manufactured pass."""
+    mj = np.array([[10.0, 0.0, 0.0]])
+    os = mj + 0.05
+    assert not emp.evaluate_inverse_dynamics_parity(mj, os, mj, os).passed
+    with pytest.raises(ParityToleranceError, match="relative_l2"):
+        emp.evaluate_inverse_dynamics_parity(mj, os, mj, os, relative_l2_tol=1.0)
+    with pytest.raises(ParityToleranceError, match="torque_floor_nm"):
+        emp.evaluate_inverse_dynamics_parity(mj, os, mj, os, floor_nm=1.0e6)
+
+
+def test_tighter_thresholds_stay_caller_supplied() -> None:
+    """A stricter threshold than the record stays legal and still fails closed."""
+    mj = np.array([[10.0, 0.0, 0.0]])
+    os = mj + 0.05
+    rep = emp.evaluate_inverse_dynamics_parity(
+        mj, os, mj, os, relative_l2_tol=1e-4, floor_nm=1e-4
+    )
+    assert not rep.passed and rep.relative_l2_tol == 1e-4

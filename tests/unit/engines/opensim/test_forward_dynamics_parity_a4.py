@@ -8,6 +8,10 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.config.parity_tolerances_loader import (
+    ParityToleranceError,
+    registered_maximum,
+)
 from src.engines.physics_engines.opensim.python.motion_matching import (
     forward_dynamics_parity as fdp,
 )
@@ -175,3 +179,57 @@ def test_fail_closed_on_malformed_and_degenerate_inputs(
     rep = fdp.evaluate_forward_dynamics_parity(replace(_passing_inputs(), **overrides))
     assert not rep.passed and rep.failed_stage == expected_stage
     assert expected_violation in rep.stage_map[expected_stage].violations
+
+
+# Every A4 threshold with a record in parity_tolerances.yaml is registered as
+# an upper bound, so a caller may tighten it but never trade it for a pass.
+_LOOSER_THAN_RECORD: dict[str, float] = {
+    "free_motion_q_rms_rad": 2e-3,
+    "grip_closure_m": 2e-3,
+    "shaft_tip_deflection_m": 3e-3,
+    "modal_frequency_rel_error": 0.05,
+    "foot_impulse_rel_error": 0.04,
+    "cop_rms_m": 2e-2,
+    "vertical_load_threshold_n": 51.0,
+}
+
+
+@pytest.mark.parametrize(("field", "value"), sorted(_LOOSER_THAN_RECORD.items()))
+def test_registered_budget_cannot_be_loosened_at_the_constructor(
+    field: str, value: float
+) -> None:
+    """#15794: each recorded threshold refuses a looser caller value."""
+    with pytest.raises(ParityToleranceError, match=field):
+        fdp.ForwardDynamicsTolerances(**{field: value})
+
+
+def test_unregistered_a4_threshold_stays_caller_adjustable() -> None:
+    """No budget is recorded for q_dot RMS, so this gate invents none."""
+    tol = fdp.ForwardDynamicsTolerances(free_motion_qd_rms_rad_s=5.0)
+    assert tol.free_motion_qd_rms_rad_s == 5.0
+
+
+def test_a4_defaults_equal_the_registered_budgets() -> None:
+    """The shipped defaults are the record, bar the tighter load threshold."""
+    tol = fdp.ForwardDynamicsTolerances()
+    assert tol.free_motion_q_rms_rad == pytest.approx(
+        registered_maximum("prescribed_kinematics", "angular_error_mrad") * 1e-3
+    )
+    assert tol.grip_closure_m == pytest.approx(
+        registered_maximum("grip_flexible_shaft", "loop_closure_mm") * 1e-3
+    )
+    assert tol.shaft_tip_deflection_m == pytest.approx(
+        registered_maximum("grip_flexible_shaft", "tip_deflection_mm") * 1e-3
+    )
+    assert tol.modal_frequency_rel_error == pytest.approx(
+        registered_maximum("grip_flexible_shaft", "modal_frequency_relative_error")
+    )
+    assert tol.foot_impulse_rel_error == pytest.approx(
+        registered_maximum("ground_contact", "net_impulse_relative_error")
+    )
+    assert tol.cop_rms_m == pytest.approx(
+        registered_maximum("ground_contact", "cop_rms_mm") * 1e-3
+    )
+    assert tol.vertical_load_threshold_n <= registered_maximum(
+        "ground_contact", "vertical_load_threshold_n"
+    )
