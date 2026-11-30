@@ -93,6 +93,23 @@ def test_a_run_wires_the_renderer_and_phases(bundle, monkeypatch, status, code):
     assert callable(seen["render"]) and callable(seen["phases_of"])
 
 
+def test_a_run_records_the_bundle_as_the_video_input(bundle, monkeypatch) -> None:
+    """The command line tells the executor which file the videos come from,
+    so the manifest can hash it and a re-run can resume honestly."""
+    seen = {}
+
+    def fake_run(jobs, root, **kwargs):
+        seen["jobs"] = list(jobs)
+        return {"jobs": [{"key": j.key, "status": "done"} for j in jobs]}
+
+    monkeypatch.setattr(cli, "run_package", fake_run)
+    out = bundle.parent / "o"
+    assert cli.main(["--bundle", str(bundle), "--out", str(out)]) == 0
+    videos = [j for j in seen["jobs"] if j.kind == "video"]
+    assert videos and all(j.inputs == (bundle,) for j in videos)
+    assert all(not getattr(j, "inputs", ()) for j in seen["jobs"] if j.kind != "video")
+
+
 def test_bundle_phases_detects_from_the_configured_bodies(monkeypatch) -> None:
     calls = {}
 
