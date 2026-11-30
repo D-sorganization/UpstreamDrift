@@ -15,6 +15,7 @@ from .tiger_trajectory_fitter import (
     AblationComparisonReport,
     FacingAlignmentResult,
     RotatedModelPose,
+    TigerFitResult,
     _pin_hash,
     align_golfer_facing_yaw,
     build_side_by_side_overlay_manifest,
@@ -23,6 +24,10 @@ from .tiger_trajectory_fitter import (
 
 Point2D = tuple[float, float]
 Segment2D = tuple[Point2D, Point2D]
+# Two float paths over identical inputs agree to the bit; anything wider is a
+# different measurement, not rounding, so mixed evidence is rejected instead
+# of averaged.
+_EVIDENCE_TOL = 1e-9
 
 __all__ = [
     "AlignedOverlayManifest",
@@ -227,6 +232,38 @@ def composite_aligned_broadcast_overlay(
     return out
 
 
+def _require_same_measurement(
+    alignment: FacingAlignmentResult,
+    fit: TigerFitResult,
+    pose: RotatedModelPose | None,
+) -> None:
+    """Reject manifest evidence assembled from two different facing measurements.
+
+    The prescribed alignment, the fit's own record and the render pose must all
+    describe the same forward/target pair. Mixed sources let a passing dot from
+    one measurement certify the reversal claimed by another (review relay
+    run-c2449524399d reproduced raw_dot=-1, applied_yaw=pi and a pass).
+    """
+    checks: list[tuple[str, float | None]] = [
+        ("fused fit", fit.facing_dot_before),
+        ("facing_pose", None if pose is None else pose.dot_before),
+    ]
+    for name, dot in checks:
+        if dot is not None and abs(dot - alignment.raw_dot) > _EVIDENCE_TOL:
+            raise ValueError(
+                f"manifest {name} dot_before {dot} contradicts the alignment "
+                f"raw_dot {alignment.raw_dot} (different alignment evidence)"
+            )
+    if (
+        fit.facing_yaw_rad is not None
+        and abs(fit.facing_yaw_rad - alignment.total_yaw_rad) > _EVIDENCE_TOL
+    ):
+        raise ValueError(
+            f"manifest fit yaw {fit.facing_yaw_rad} contradicts the prescribed "
+            f"yaw {alignment.total_yaw_rad} (different alignment evidence)"
+        )
+
+
 def build_aligned_overlay_manifest(
     report: AblationComparisonReport,
     *,
@@ -243,16 +280,22 @@ def build_aligned_overlay_manifest(
     ``facing_pose`` is the geometry produced by ``rotate_pose_to_facing``; when it
     is supplied the manifest reports the yaw actually applied and the dot
     re-measured on the rotated points, so a renderer that skipped the correction
-    is recorded as failing instead of inheriting the prescribed pass.
+    is recorded as failing instead of inheriting the prescribed pass. Any two
+    evidence sources that contradict each other are rejected outright, so a
+    verdict can never be stitched together from different measurements.
     """
     side_manifest = build_side_by_side_overlay_manifest(report, source_refs=source_refs)
     f = report.fused_ab
+    _require_same_measurement(facing_alignment, f, facing_pose)
     ov_refs = tuple(overlay_refs or (f"overlay://{fid}" for fid in f.frame_ids))
     if len(ov_refs) != len(f.frame_ids):
         raise ValueError("overlay_refs length must match frame count")
-    yaw_applied = (
-        facing_alignment.total_yaw_rad if facing_pose is None else facing_pose.yaw_rad
-    )
+    if facing_pose is not None:
+        yaw_applied = facing_pose.yaw_rad
+    elif f.facing_yaw_rad is not None:
+        yaw_applied = f.facing_yaw_rad
+    else:
+        yaw_applied = facing_alignment.total_yaw_rad
     if measured_dot_after is not None:
         dot_after = val.check_float(measured_dot_after, "measured_dot_after")
     elif facing_pose is not None:

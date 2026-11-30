@@ -37,6 +37,7 @@ import cv2  # noqa: E402
 import mujoco  # noqa: E402
 
 from src.shared.python.shadow_tracker import tiger_broadcast_facing as tbf  # noqa: E402
+from src.shared.python.shadow_tracker import tiger_overlay_render as tor  # noqa: E402
 from src.shared.python.shadow_tracker import tiger_trajectory_fitter as ttf  # noqa: E402
 from src.shared.python.shadow_tracker.projection import (  # noqa: E402
     project_point_to_pixel,
@@ -416,11 +417,14 @@ def apply_frame(scene: Scene, swing: Swing, i: int) -> None:
     scene.apply_pose(i, swing.q_fit, swing.knee, swing.hip)
 
 
-def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
+def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str, dict]:
     """Measure model facing at the requested azimuth; flip 180 degrees if wrong.
 
-    Returns the requested azimuth and the measured model facing; the camera
-    is left at the resolved azimuth so the gate is applied once (#16056).
+    Returns the requested azimuth, the pre-flip model facing witness and the
+    ``gate_facing_evidence`` record, which re-measures facing through the
+    resolved camera after the flip: a gate that never checks its own output
+    certifies intent, not the render (#16073 relay). The camera is left at the
+    resolved azimuth so the gate is applied once (#16056).
     """
     apply_frame(scene, swing, 0)
     cam0 = float(scene.cam.azimuth)
@@ -433,7 +437,20 @@ def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
     scene.cam.azimuth = tbf.resolve_profile_azimuth(
         scene.cam.azimuth, model_facing, swing.facing
     )
-    return cam0, model_facing
+    cam_px1 = pinhole(scene)
+    pts1 = skeleton_world(scene.model, scene.data)
+    after = tbf.model_facing_from_pixels(
+        project_point_to_pixel(tuple(pts1["nose"]), cam_px1)[:2],
+        project_point_to_pixel(tuple(pts1["hip_mid"]), cam_px1)[:2],
+    )
+    evidence = tbf.gate_facing_evidence(
+        source_facing=swing.facing,
+        model_facing_at_request=model_facing,
+        azimuth_requested_deg=cam0,
+        azimuth_resolved_deg=float(scene.cam.azimuth),
+        model_facing_after_gate=after,
+    )
+    return cam0, model_facing, evidence
 
 
 def render_stills(
@@ -449,7 +466,9 @@ def render_stills(
 
     Each representative frame projects the skeleton through the live camera,
     aligns it onto the broadcast landmarks with a measured similarity fit and
-    reports the per-phase residuals in the caption and alignment record.
+    reports the per-phase residuals in the caption and alignment record. The
+    overlay itself is composited through the shared mirror-free compositor
+    ``tor.composite_aligned_broadcast_overlay`` (#16073 blocker 4).
     """
     align: dict = {}
     for i in swing.stills.values():
@@ -466,19 +485,26 @@ def render_stills(
             for k in px
             if not math.isnan(px[k][0])
         }
-        overlay = src.copy()
-        for a, b in EDGES:
-            if a in proj and b in proj:
-                cv2.line(
-                    overlay,
-                    tuple(map(int, proj[a])),
-                    tuple(map(int, proj[b])),
-                    (255, 255, 0),
-                    2,
-                )
-        for k in FIT_COLS:
-            if k in proj:
-                cv2.circle(overlay, tuple(map(int, proj[k])), 4, (0, 255, 255), -1)
+        overlay = tor.composite_aligned_broadcast_overlay(
+            src,
+            np.zeros_like(src),
+            skeleton_segments=[
+                (tuple(proj[a]), tuple(proj[b]))
+                for a, b in EDGES
+                if a in proj and b in proj
+            ],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(255, 255, 0), skeleton_thickness_px=2
+            ),
+        )
+        overlay = tor.composite_aligned_broadcast_overlay(
+            overlay,
+            np.zeros_like(src),
+            skeleton_segments=[(proj[k], proj[k]) for k in FIT_COLS if k in proj],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(0, 255, 255), skeleton_thickness_px=9
+            ),
+        )
         tag = (
             f"{swing.fids[i]} {swing.phases[i]} | aligned overlay | facing gate "
             f"{cam0:.0f}->{scene.cam.azimuth:.0f} (model was {model_facing}, "
@@ -512,6 +538,7 @@ def build_receipt(
     cam0: float,
     model_facing: str,
     align: dict,
+    evidence: dict,
 ) -> dict:
     """Receipt: provenance, facing-gate numbers, scorecard and disclosures."""
     card = swing.res.to_scorecard_dict()
@@ -527,6 +554,7 @@ def build_receipt(
         "model_facing_at_requested_azimuth": model_facing,
         "azimuth_requested_deg": float(cam0),
         "azimuth_resolved_deg": float(scene.cam.azimuth),
+        "facing_evidence": evidence,
         "unmapped_joints": scene.missing,
         "fit": {
             k: card.get(k)
@@ -551,6 +579,8 @@ def build_receipt(
             "timebase": "unverified; image-observations-only qualification",
             "overlay": "skeleton aligned by measured similarity fit; residuals "
             "reported per phase, never assumed",
+            "facing": "image-horizontal-frame gate evidence re-measured after "
+            "the flip; the compositor never mirrors pixels",
         },
     }
 
@@ -559,11 +589,18 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
     """Facing gate, phase stills, side-by-sides and receipt for one capture."""
     swing = fit_swing(rows)
     scene = open_scene(tdp, args.model_zip, args.azimuth)
-    cam0, model_facing = apply_facing_gate(scene, swing)
+    cam0, model_facing, evidence = apply_facing_gate(scene, swing)
+    if not (evidence["gate_consistent"] and evidence["post_gate_verified"]):
+        raise RuntimeError(
+            f"facing gate failed its own verification: required "
+            f"{evidence['required_flip_deg']} deg, applied "
+            f"{evidence['applied_flip_deg']} deg, post-gate dot "
+            f"{evidence['post_gate_dot']}"
+        )
     align = render_stills(
         scene, swing, rows, args.capture, args.out, cam0, model_facing
     )
-    receipt = build_receipt(args, swing, scene, cam0, model_facing, align)
+    receipt = build_receipt(args, swing, scene, cam0, model_facing, align, evidence)
     (args.out / "tiger_2000_facing_overlay_receipt.json").write_text(
         json.dumps(receipt, indent=1), "utf-8"
     )
@@ -573,6 +610,7 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
             {
                 "source_facing": swing.facing,
                 "azimuth": [cam0, float(scene.cam.azimuth)],
+                "facing_evidence": evidence,
                 "rmse": card["mean_2d_reprojection_rmse"],
                 "phases": sorted(align),
             },
