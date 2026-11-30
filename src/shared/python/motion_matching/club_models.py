@@ -104,6 +104,96 @@ IRON_7 = ClubSpec(
     head_gyration_m=(0.030, 0.020, 0.030),
 )
 CLUBS: dict[str, ClubSpec] = {DRIVER.name: DRIVER, IRON_7.name: IRON_7}
+
+#: Exact unit conversion for the published club lengths the sourced specs use.
+INCH_TO_M = 0.0254
+#: True Temper publishes the Dynamic Gold X100 at about 130 g over its 40.0 in
+#: raw length; a built shaft weighs the span it actually occupies at that
+#: linear density, so tip and butt trimming need no separate constant.
+X100_RAW_MASS_KG = 0.130
+X100_RAW_LENGTH_M = 40.0 * INCH_TO_M
+X100_LINEAR_DENSITY_KG_M = X100_RAW_MASS_KG / X100_RAW_LENGTH_M
+#: Tiger Woods played a Titleist Titanium 975D (7.5 deg) at 43.5 in with a
+#: Dynamic Gold X100 steel shaft through the 2000 season (Epic #16082, #16097).
+TIGER_2000_LENGTH_M = 43.5 * INCH_TO_M
+
+
+def x100_shaft_mass_kg(length_m: float, grip_length_m: float) -> float:
+    """Mass of Dynamic Gold X100 steel across a club's installed shaft span.
+
+    The modelled shaft runs from the head seat to the butt, ``length_m`` less
+    the grip, so a steel club weighs that span at
+    :data:`X100_LINEAR_DENSITY_KG_M` rather than at a fixed catalogue mass.
+    Raises ``ValueError`` unless the span is positive and finite.
+    """
+    span = length_m - grip_length_m
+    if not math.isfinite(span) or span <= 0:
+        raise ValueError(
+            f"installed shaft span must be positive, got {span!r} m for a "
+            f"{length_m!r} m club with a {grip_length_m!r} m grip"
+        )
+    return X100_LINEAR_DENSITY_KG_M * span
+
+
+#: Tiger Woods's 2000 driver, as a restatement of the ``"driver"`` catalogue
+#: entry: it keeps ``name="driver"`` so it enters a document through the
+#: ``club_spec`` kwarg of :func:`motion_matching.execution.spec_builder
+#: .compose_anthropometric_document` (#15296) and stays on the driver marker
+#: cluster.  Deliberately absent from :data:`CLUBS`, which lists club *types*.
+TIGER_2000_975D_X100 = ClubSpec(
+    name="driver",
+    length_m=TIGER_2000_LENGTH_M,
+    head_mass_kg=DRIVER.head_mass_kg,
+    shaft_mass_kg=x100_shaft_mass_kg(TIGER_2000_LENGTH_M, DRIVER.grip_length_m),
+    grip_mass_kg=DRIVER.grip_mass_kg,
+    grip_length_m=DRIVER.grip_length_m,
+    shaft_radius_m=DRIVER.shaft_radius_m,
+    head_shape="ellipsoid",
+    head_half_size_m=DRIVER.head_half_size_m,
+    head_gyration_m=DRIVER.head_gyration_m,
+)
+
+#: What the 975D numbers above are and are not.  Only the playing length, the
+#: shaft model and the loft are published for the 2000 build; the head mass and
+#: the swing weight of that specific club were never published, so the spec
+#: makes no assertion on them and carries the catalogue driver values instead.
+TIGER_2000_975D_PROVENANCE: dict[str, Any] = {
+    "head_model": "Titleist Titanium 975D, 7.5 deg loft, 260 cc",
+    "shaft_model": "True Temper Dynamic Gold X100, steel",
+    "length_m": TIGER_2000_LENGTH_M,
+    "length_basis": "published 43.5 in playing length, converted exactly",
+    "shaft_mass_basis": (
+        f"installed shaft span x {X100_LINEAR_DENSITY_KG_M:.6f} kg/m, the "
+        f"published {X100_RAW_MASS_KG} g raw weight over {X100_RAW_LENGTH_M} m"
+    ),
+    "head_mass_status": (
+        "unpublished: no primary source gives a 975D head mass, so the "
+        "catalogue driver head mass is carried and no claim is made for it"
+    ),
+    "swing_weight_status": (
+        "unpublished: D2-D4 swing weights are documented for the retail 975D, "
+        "not for Tiger Woods's 2000 build; no swing weight is asserted"
+    ),
+    "shaft_radius_status": (
+        "visual only: the modelled shaft radius is the catalogue driver's; the "
+        "flexible-shaft tube profile keeps its default_not_measured graphite "
+        "density, which is a separate open item for a steel shaft"
+    ),
+    "sources": [
+        {
+            "url": "https://golf.com/gear/drivers/tiger-woods-driver-2000-season",
+            "values": "Titleist 975D, 7.5 deg, 43.5 in Dynamic Gold X100 steel",
+        },
+        {
+            "url": "https://www.titleist.com/golf-clubs/drivers/1998-titanium-975d",
+            "values": "Titanium 975D catalogue page (loft, lie, volume)",
+        },
+        {
+            "url": "https://www.truetemper.com/dynamic-gold-shaft.html",
+            "values": "Dynamic Gold X100 raw weight about 130 g at 40.0 in",
+        },
+    ],
+}
 # Shape hints per catalogue club type; masses and lengths come from the club
 # database so there is one source of club numbers in the repository.
 HEAD_SHAPES: dict[str, tuple[str, tuple[float, float, float]]] = {
