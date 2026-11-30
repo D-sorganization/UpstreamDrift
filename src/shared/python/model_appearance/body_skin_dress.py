@@ -166,10 +166,14 @@ class DressSettings:
     leg_tube_rise: float
     neck_cap: NeckCapSettings
     hem_seam: bool = True
+    collar_head_follow: float = 0.9
+    collar_follow_span_m: float = 0.06
 
     def __post_init__(self) -> None:
         if not isinstance(self.hem_seam, bool):
             raise ValueError("hem_seam must be true or false")
+        if not 0.0 <= self.collar_head_follow <= 1.0:
+            raise ValueError("collar_head_follow must lie in [0, 1]")
         if len(self.leg_tube_m) != 2 or min(self.leg_tube_m) < 0.0:
             raise ValueError("leg_tube_m must hold two radii, none negative")
         if not (self.leg_tube_rise > 0.0 and self.sleeve_cap_m > 0.0):
@@ -178,7 +182,7 @@ class DressSettings:
             raise ValueError("sleeve_cap_passes must not be negative")
         positive: tuple[str, ...]
         positive = ("skin_margin_m", "waist_height_m", "tuck_m", "collar_gap_m")
-        positive += ("wrist_cut_m", "sleeve_hug_m")
+        positive += ("wrist_cut_m", "sleeve_hug_m", "collar_follow_span_m")
         positive += ("collar_front_reach_m", "neck_hug_m", "waistband_m", "waist_gap_m")
         for name in positive:
             if not getattr(self, name) > 0.0:
@@ -298,6 +302,31 @@ def _neck_line(skin: BodySkin, fitted: FittedSkin) -> tuple[Array, Array, Array]
     return ends[:, 0], ends[:, 1], over
 
 
+def _collar_frame(
+    start: Array, end: Array, fitted: FittedSkin, settings: DressSettings
+) -> tuple[Array, Array]:
+    """Collar centre and forward normal blended between thorax and head/neck frame."""
+    neck_points = 0.5 * (start + end)
+    centre = neck_points.mean(axis=0)
+    joints = fitted.joints
+    hip_mid = 0.5 * (joints["hip_l"] + joints["hip_r"])
+    thorax_up = joints["neck"] - hip_mid
+    thorax_up /= np.maximum(float(np.linalg.norm(thorax_up)), 1e-18)
+    left = joints["shoulder_l"] - joints["shoulder_r"]
+    left /= np.maximum(float(np.linalg.norm(left)), 1e-18)
+    thorax_forward = np.cross(left, thorax_up)
+    thorax_forward /= np.maximum(float(np.linalg.norm(thorax_forward)), 1e-18)
+    neck_up = np.linalg.svd(neck_points - centre, full_matrices=False)[2][-1]
+    if float(neck_up @ thorax_up) < 0.0:
+        neck_up = -neck_up
+    neck_forward = np.cross(left, neck_up)
+    neck_forward /= np.maximum(float(np.linalg.norm(neck_forward)), 1e-18)
+    follow = settings.collar_head_follow
+    forward = (1.0 - follow) * thorax_forward + follow * neck_forward
+    forward /= np.maximum(float(np.linalg.norm(forward)), 1e-18)
+    return centre, forward
+
+
 def _collar(skin: BodySkin, fitted: FittedSkin, settings: DressSettings) -> Array:
     """Distance below the collar line: a loop round the neck base, lower in front."""
     start, end, over = _neck_line(skin, fitted)
@@ -307,11 +336,25 @@ def _collar(skin: BodySkin, fitted: FittedSkin, settings: DressSettings) -> Arra
     nearest = offset - np.clip(share, 0.0, 1.0)[:, :, None] * span[None, :, :]
     distance = np.linalg.norm(nearest, axis=2).min(axis=1)
     distance[over > 0.0] *= -1.0
-    centre = 0.5 * float((start[:, 0] + end[:, 0]).mean())
-    ahead = (fitted.vertices[:, 0] - centre) / settings.collar_front_reach_m
+    centre, forward = _collar_frame(start, end, fitted, settings)
+    ahead = ((fitted.vertices - centre) @ forward) / settings.collar_front_reach_m
     ahead = np.clip(ahead, 0.0, 1.0)
     drop = settings.collar_front_drop_m * ahead**2 * (3.0 - 2.0 * ahead)  # no corner
     return distance - settings.collar_gap_m - drop
+
+
+def _collar_weights(
+    skin: BodySkin, weights: Array, collar: Array, settings: DressSettings
+) -> Array:
+    """Blend collar-band skinning weights smoothly toward the head group."""
+    if settings.collar_head_follow == 0.0 or "head" not in skin.groups:
+        return weights
+    head_index = skin.groups.index("head")
+    t = np.clip(1.0 - np.abs(collar) / settings.collar_follow_span_m, 0.0, 1.0)
+    alpha = settings.collar_head_follow * t * t * (3.0 - 2.0 * t)
+    blended = weights * (1.0 - alpha)[:, None]
+    blended[:, head_index] += alpha
+    return blended
 
 
 def _fields(skin: BodySkin, fitted: FittedSkin, settings: DressSettings) -> _Fields:
@@ -574,7 +617,8 @@ def dress_skin(
     fitted = _level_ankles(skin, fitted, settings)
     cut = _fields(skin, fitted, settings)
     shaped = _even_chest(fitted.vertices, skin.faces, cut, settings.chest)
-    body = np.column_stack([shaped, weights, cut.stack()])
+    collar_weights = _collar_weights(skin, weights, cut.collar, settings)
+    body = np.column_stack([shaped, collar_weights, cut.stack()])
     width = len(fields(_Fields))
     hem = np.maximum(cut.shirt, cut.trousers)  # positive under a garment
     bare = np.minimum(settings.skin_margin_m - hem, cut.wrist)  # a clean wrist ring

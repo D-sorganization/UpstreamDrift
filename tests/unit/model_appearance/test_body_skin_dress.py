@@ -456,6 +456,9 @@ def test_each_trouser_hem_hangs_below_the_bare_ankle(profile: str | None) -> Non
         {"sleeve_hug_gain": -0.1},
         {"ankle_end_fraction": 1.0},
         {"hem_seam": 1},
+        {"collar_head_follow": -0.1},
+        {"collar_head_follow": 1.1},
+        {"collar_follow_span_m": 0.0},
     ],
 )
 def test_invalid_settings_and_weights_raise(change: dict[str, object]) -> None:
@@ -521,6 +524,60 @@ def test_the_skin_neck_is_drawn_in_and_closed_by_a_plug_of_its_own() -> None:
     for change in ({"apex_height_m": -0.01}, {"tuck_span_m": 0.0}, {"lip_passes": -1}):
         with pytest.raises(ValueError, match="neck_cap"):
             dataclasses.replace(cap, **change)
+
+
+def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]:
+    """Front collar lag (mm) relative to head frame and rim-to-skin gap (mm) at address."""
+    posing = pose.load_pose_settings()
+    weights = pose.smooth_shoulder_weights(SKIN, FITTED, posing)
+    layers = dress.dress_skin(SKIN, FITTED, weights, settings)
+    shirt, bare = layers["shirt"], layers["skin"]
+    rim_idx = _rim(shirt)
+    collar_idx = rim_idx[shirt.vertices[rim_idx, 2] > FITTED.joints["shoulder_l"][2]]
+    neck = FITTED.joints["neck"]
+    front = collar_idx[shirt.vertices[collar_idx, 0] > neck[0]]
+    hip_mid = 0.5 * (FITTED.joints["hip_l"] + FITTED.joints["hip_r"])
+    thorax_m = pose.Rigid.about(Rotation.from_euler("y", 0.45).as_matrix(), hip_mid)
+    neck_posed = thorax_m.apply(neck)
+    head_rot = Rotation.from_euler("y", 0.80).as_matrix()
+    head_m = pose.Rigid(head_rot, neck_posed - head_rot @ neck)
+    motions = {
+        "thorax": thorax_m,
+        "girdle_l": thorax_m,
+        "upper_arm_l": thorax_m,
+        "girdle_r": thorax_m,
+        "upper_arm_r": thorax_m,
+        "head": head_m,
+    }
+    moves = pose.shoulder_transforms(motions, FITTED, posing)
+    posed_shirt = pose.pose_skin(shirt.vertices, shirt.weights, SKIN.groups, moves)
+    posed_skin = pose.pose_skin(bare.vertices, bare.weights, SKIN.groups, moves)
+    lag = np.linalg.norm(
+        head_m.apply(shirt.vertices[front]) - posed_shirt[front], axis=1
+    )
+    seam = cKDTree(posed_skin).query(posed_shirt[collar_idx])[0]
+    return 1.0e3 * float(lag.max()), 1.0e3 * float(seam.max())
+
+
+def test_collar_follows_head_at_address_pose() -> None:
+    """At address forward flexion, the front collar follows the head within 5 mm."""
+    lag_mm, seam_mm = _address_collar_lag_mm(SETTINGS)
+    assert lag_mm <= LIMITS["collar_address_lag_mm"]
+    assert seam_mm <= LIMITS["hem_seam_mm"]
+    unblended_lag_mm, _ = _address_collar_lag_mm(
+        dataclasses.replace(SETTINGS, collar_head_follow=0.0)
+    )
+    assert unblended_lag_mm > LIMITS["collar_address_lag_mm"]
+
+
+def test_collar_upright_pose_stays_smooth_without_straight_bottom_edge() -> None:
+    """In the upright default pose, the collar stays smooth with its front drop."""
+    rim, edge = _hems(LAYERS["shirt"])[0]
+    assert _roughness_mm(rim) <= LIMITS["collar_roughness_mm"]
+    assert _roughness_mm(edge) <= LIMITS["collar_roughness_mm"]
+    assert (
+        float(rim[:, 2].max() - rim[:, 2].min()) >= 0.5 * SETTINGS.collar_front_drop_m
+    )
 
 
 def test_close_neck_refuses_an_end_that_is_not_one_closed_ring() -> None:
