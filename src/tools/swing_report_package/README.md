@@ -12,7 +12,9 @@ python3 -m src.tools.swing_report_package --bundle swing.npz --out package
 ```
 
 `--dry-run` prints the planned manifest as JSON and renders nothing. A rerun
-into the same folder reuses finished clips.
+into the same folder reuses a finished output only while its recorded
+settings and inputs hash still match; changed settings or a replaced bundle
+re-render.
 
 ## Choosing and Customising
 
@@ -23,10 +25,15 @@ The default package renders both views at 0.25x: the `case_ztcf`,
 `--config FILE` is a custom request with the fields of `PackageRequest`:
 
 ```json
-{"default": false, "include": ["case_total", "midhands_grid"],
- "exclude": ["midhands_ztcf"], "views": ["face_on"], "speeds": [0.25, 1.0],
- "render_overrides": {"size": "3840x2160"},
- "item_overrides": {"case_total": {"ztcf_arrow_gain": 3}}}
+{
+  "default": false,
+  "include": ["case_total", "midhands_grid"],
+  "exclude": ["midhands_ztcf"],
+  "views": ["face_on"],
+  "speeds": [0.25, 1.0],
+  "render_overrides": { "size": "3840x2160" },
+  "item_overrides": { "case_total": { "ztcf_arrow_gain": 3 } }
+}
 ```
 
 A composite pulls in the videos it needs; unknown items, packages and keys
@@ -43,7 +50,10 @@ lists its videos in `needs`. Add it to `default_package` or `packages`.
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`;
-`manifest.json` records each job's key, status, outputs and error, and the
-key phases. Statuses: `planned` (dry run), `done`, `failed`, `blocked` (an
+`manifest.json` records each job's key, settings, inputs hash, status,
+outputs and error, and the key phases. A video's inputs hash is its bundle's
+SHA-256; a composite's covers the clips and frame-time sidecars it was built
+from, so a re-run can tell a finished output is still current.
+Statuses: `planned` (dry run), `done`, `failed`, `blocked` (an
 input video did not finish), `unavailable` (the exporter does not accept its
 options yet). Exit status: 1 when a job failed, 2 on bad input or low disk.

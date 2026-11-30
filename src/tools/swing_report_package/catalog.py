@@ -126,6 +126,8 @@ class Job:
     speed: float
     args: Mapping[str, Any] = field(default_factory=dict)
     needs: tuple[str, ...] = ()
+    #: input files of a video job (its bundle), stamped by the caller (#15724)
+    inputs: tuple[Path, ...] = ()
 
     @property
     def key(self) -> str:
