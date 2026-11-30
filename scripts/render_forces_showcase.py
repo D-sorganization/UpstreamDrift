@@ -114,6 +114,8 @@ class ShowcasePlan:
     speeds: tuple[float, ...]
     impact_clip: bool
     skip_unavailable: bool
+    #: grip-hub frame charts beside the render on grip clips (``--side-panel``)
+    side_panel: Any = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -147,6 +149,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="record unavailable engines in the manifest instead of failing",
     )
+    p.add_argument(
+        "--side-panel",
+        metavar="SERIES",
+        help="chart grip-hub frames beside the grip clips: 'default' or catalog ids",
+    )
     return p
 
 
@@ -162,6 +169,7 @@ def plan_from_args(args: argparse.Namespace) -> ShowcasePlan:
     """Validate arguments (``ValueError`` / ``FileNotFoundError`` with a reason)."""
     from src.tools.native_viewer_export.cli import parse_size, parse_speeds
     from src.tools.native_viewer_export.core import ENGINES
+    from src.tools.native_viewer_export.side_panel_frames import side_panel_config
 
     if args.capture not in CAPTURES:
         raise ValueError(f"capture must be one of {CAPTURES}, got {args.capture!r}")
@@ -200,6 +208,7 @@ def plan_from_args(args: argparse.Namespace) -> ShowcasePlan:
         speeds,
         not args.no_impact_clip,
         args.skip_unavailable,
+        side_panel_config(args.side_panel),
     )
     settings_for(plan, "clean")  # validates speeds and size via ExportSettings
     return plan
@@ -225,6 +234,7 @@ def settings_for(plan: ShowcasePlan, kind: str) -> Any:
         grip=spec.grip,
         impact_card=spec.impact_card,
         inset_strip=spec.inset_strip,
+        side_panel=plan.side_panel if spec.grip else None,  # charts the grip wrench
         multiview=False,
         **extra,
     )
@@ -288,6 +298,8 @@ def _clip_entry(
         entry["impact_card"] = result.impact_card
     if result.inset_strip is not None:  # strip record, or why it is unavailable
         entry["inset_strip"] = result.inset_strip
+    if result.side_panel is not None:  # panel record, or why it is unavailable
+        entry["side_panel"] = result.side_panel
     return entry
 
 
@@ -359,6 +371,7 @@ def run_showcase(
             else None
         ),
         "git_commit": _git_commit(),
+        "side_panel": None if plan.side_panel is None else plan.side_panel.to_mapping(),
         "known_gaps": list(KNOWN_GAPS),
         "clips": entries,
     }
