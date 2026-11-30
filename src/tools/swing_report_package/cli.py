@@ -1,7 +1,8 @@
 """Command line of the swing report package (#15724, SRP-5); see README.md.
 
 Selection is the catalog planner's: ``--config`` is a ``PackageRequest``
-file, ``--package`` its starting set, ``--add``/``--drop`` extend it.
+file, ``--package`` its starting set, ``--include``/``--exclude`` (alias
+``--add``/``--drop``) extend and trim it.
 """
 
 from __future__ import annotations
@@ -43,8 +44,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bundle", type=Path, help="kinetic-match swing bundle (.npz)")
     p.add_argument("--out", type=Path, help="package folder (manifest.json)")
     p.add_argument("--package", default=None, help="'default' or a named package")
-    p.add_argument("--add", action="append", default=[], metavar="ITEM")
-    p.add_argument("--drop", action="append", default=[], metavar="ITEM")
+    p.add_argument(
+        "--include",
+        "--add",
+        dest="add",
+        action="append",
+        default=[],
+        metavar="ITEM",
+        help="extend the package (repeatable; --add is the alias)",
+    )
+    p.add_argument(
+        "--exclude",
+        "--drop",
+        dest="drop",
+        action="append",
+        default=[],
+        metavar="ITEM",
+        help="trim the package (repeatable; --drop is the alias)",
+    )
     p.add_argument("--config", type=Path, help="custom package request (JSON)")
     p.add_argument("--swing", default=defaults["swing"])
     p.add_argument("--club", default=defaults["club"])
