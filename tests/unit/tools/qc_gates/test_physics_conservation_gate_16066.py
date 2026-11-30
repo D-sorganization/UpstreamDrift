@@ -26,31 +26,153 @@ class TestLeadCopAndGrfShift:
         lead_fz = np.linspace(220.0, 520.0, 11)
         trail_fz = np.linspace(500.0, 200.0, 11)
 
-        result = check_lead_cop_and_grf_shift(times, cop, lead_fz, trail_fz)
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.25
+        )
 
         assert isinstance(result, PhysicsGateResult)
         assert result.passed is True
-        assert result.metrics["cop_shift_m"] == pytest.approx(0.09)
+        assert result.metrics["cop_shift_m"] == pytest.approx(0.0495)
         assert result.metrics["lead_share_delta"] > 0.05
 
     def test_respects_early_downswing_window_bounds(self) -> None:
-        times = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
-        # Outside window [0.1, 0.3] values regress, inside window they shift leadward
-        cop = np.array([0.10, -0.02, 0.01, 0.04, -0.05])
-        lead_fz = np.array([600.0, 200.0, 350.0, 500.0, 100.0])
-        trail_fz = np.array([100.0, 500.0, 350.0, 200.0, 600.0])
+        # Literal doubles: linspace(0, 0.6, 7) yields 0.5000000000000001 at index
+        # 5, which would fall outside a 0.5 s window for arithmetic reasons only.
+        times = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+        # Outside window [0.1, 0.5] the CoP regresses; inside it moves leadward.
+        cop = np.array([0.12, -0.04, -0.02, 0.00, 0.02, 0.04, 0.11])
+        lead_fz = np.array([100.0, 200.0, 300.0, 350.0, 420.0, 480.0, 600.0])
+        trail_fz = np.array([600.0, 500.0, 420.0, 370.0, 320.0, 260.0, 150.0])
 
-        result = check_lead_cop_and_grf_shift(
+        windowed = check_lead_cop_and_grf_shift(
             times,
             cop,
             lead_fz,
             trail_fz,
             window_start_s=0.1,
-            window_end_s=0.3,
+            window_end_s=0.5,
+        )
+        assert windowed.passed is True
+        # Window is 5 samples (indices 1..5); median(first two) = -0.03 and
+        # median(last three) = 0.02, so the robust shift is 0.05, not the
+        # endpoint-only 0.08.
+        assert windowed.metrics["cop_shift_m"] == pytest.approx(0.05)
+        assert windowed.metrics["cop_shift_endpoint_m"] == pytest.approx(0.08)
+
+        masked_out = check_lead_cop_and_grf_shift(
+            times,
+            cop,
+            lead_fz,
+            trail_fz,
+            window_start_s=0.55,
+            window_end_s=0.6,
+        )
+        assert masked_out.passed is False
+        assert "samples" in masked_out.reason
+
+    def test_fails_closed_when_downswing_window_is_not_supplied(self) -> None:
+        times = np.linspace(0.0, 0.25, 11)
+        cop = np.linspace(-0.04, 0.05, 11)
+        lead_fz = np.linspace(220.0, 520.0, 11)
+        trail_fz = np.linspace(500.0, 200.0, 11)
+
+        no_window = check_lead_cop_and_grf_shift(times, cop, lead_fz, trail_fz)
+        start_only = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0
+        )
+        end_only = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_end_s=0.25
         )
 
-        assert result.passed is True
-        assert result.metrics["cop_shift_m"] == pytest.approx(0.06)
+        assert no_window.passed is False
+        assert "mandatory" in no_window.reason
+        assert "window_start_s" in no_window.reason
+        assert "window_end_s" in no_window.reason
+        assert start_only.passed is False
+        assert "window_end_s" in start_only.reason
+        assert end_only.passed is False
+        assert "window_start_s" in end_only.reason
+
+    def test_fails_closed_on_invalid_window_bounds(self) -> None:
+        times = np.linspace(0.0, 0.25, 11)
+        cop = np.linspace(-0.04, 0.05, 11)
+        lead_fz = np.linspace(220.0, 520.0, 11)
+        trail_fz = np.linspace(500.0, 200.0, 11)
+
+        inverted = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.2, window_end_s=0.1
+        )
+        non_finite = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=float("inf")
+        )
+
+        assert inverted.passed is False
+        assert "window_end_s" in inverted.reason
+        assert non_finite.passed is False
+
+    def test_isolated_last_sample_spike_cannot_certify_leadward_shift(self) -> None:
+        times = np.linspace(0.0, 0.4, 9)
+        # CoP is flat at 0.00 m for the whole window except a single 20 mm
+        # last-sample spike; a lone outlier is not a sustained leadward shift.
+        cop = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02])
+        lead_fz = np.linspace(200.0, 500.0, 9)
+        trail_fz = np.linspace(500.0, 200.0, 9)
+
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.4
+        )
+
+        assert result.passed is False
+        assert "cop_shift_m" in result.reason
+        assert result.metrics["cop_shift_m"] == pytest.approx(0.0)
+        assert result.metrics["cop_shift_endpoint_m"] == pytest.approx(0.02)
+
+    def test_isolated_lead_share_spike_cannot_certify_a_rising_share(
+        self,
+    ) -> None:
+        times = np.array([0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40])
+        # CoP genuinely migrates leadward, so only the share criterion can fail.
+        cop = np.linspace(-0.04, 0.05, 9)
+        # Lead Fz is flat for the whole window except one last-sample jump.
+        lead_fz = np.array(
+            [300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 520.0]
+        )
+        trail_fz = np.full(9, 400.0)
+
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.4
+        )
+
+        assert result.passed is False
+        assert "lead_share_delta" in result.reason
+        assert result.metrics["lead_share_delta"] == pytest.approx(0.0)
+        assert result.metrics["lead_share_delta_endpoint"] > 0.05
+
+    def test_fails_closed_when_window_is_under_sampled(self) -> None:
+        times = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
+        cop = np.array([0.0, 0.0, 0.0, 0.0, 0.05])
+        lead_fz = np.array([200.0, 260.0, 320.0, 380.0, 450.0])
+        trail_fz = np.array([500.0, 440.0, 380.0, 320.0, 250.0])
+
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.3, window_end_s=0.4
+        )
+
+        assert result.passed is False
+        assert "samples" in result.reason
+
+    def test_fails_closed_when_times_are_not_strictly_increasing(self) -> None:
+        times = np.array([0.0, 0.1, 0.2, 0.2, 0.3, 0.4, 0.5])
+        cop = np.linspace(-0.04, 0.05, 7)
+        lead_fz = np.linspace(220.0, 520.0, 7)
+        trail_fz = np.linspace(500.0, 200.0, 7)
+
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.5
+        )
+
+        assert result.passed is False
+        assert "increasing" in result.reason
 
     def test_fails_closed_when_cop_shifts_trailward_with_measured_value(self) -> None:
         times = np.linspace(0.0, 0.2, 6)
@@ -58,11 +180,13 @@ class TestLeadCopAndGrfShift:
         lead_fz = np.linspace(250.0, 450.0, 6)
         trail_fz = np.linspace(450.0, 250.0, 6)
 
-        result = check_lead_cop_and_grf_shift(times, cop, lead_fz, trail_fz)
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.2
+        )
 
         assert result.passed is False
-        assert "-0.0500" in result.reason
-        assert result.metrics["cop_shift_m"] == pytest.approx(-0.05)
+        assert "-0.0300" in result.reason
+        assert result.metrics["cop_shift_m"] == pytest.approx(-0.03)
 
     def test_fails_closed_when_lead_grf_share_drops(self) -> None:
         times = np.linspace(0.0, 0.2, 6)
@@ -70,7 +194,9 @@ class TestLeadCopAndGrfShift:
         lead_fz = np.linspace(480.0, 240.0, 6)
         trail_fz = np.linspace(240.0, 480.0, 6)
 
-        result = check_lead_cop_and_grf_shift(times, cop, lead_fz, trail_fz)
+        result = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, window_start_s=0.0, window_end_s=0.2
+        )
 
         assert result.passed is False
         assert "lead_share_delta" in result.reason
@@ -79,18 +205,34 @@ class TestLeadCopAndGrfShift:
     def test_fails_closed_when_force_plate_unloaded_or_empty(self) -> None:
         times = np.linspace(0.0, 0.2, 5)
         cop = np.linspace(-0.02, 0.04, 5)
+        window = {"window_start_s": 0.0, "window_end_s": 0.2}
         unloaded = np.zeros(5)
 
-        unloaded_res = check_lead_cop_and_grf_shift(times, cop, unloaded, unloaded)
-        empty_res = check_lead_cop_and_grf_shift([], [], [], [])
+        unloaded_res = check_lead_cop_and_grf_shift(
+            times, cop, unloaded, unloaded, **window
+        )
+        empty_res = check_lead_cop_and_grf_shift([], [], [], [], **window)
         nan_res = check_lead_cop_and_grf_shift(
-            [0.0, 0.1], [0.0, float("nan")], [300.0, 400.0], [400.0, 300.0]
+            [0.0, 0.1],
+            [0.0, float("nan")],
+            [300.0, 400.0],
+            [400.0, 300.0],
+            **window,
+        )
+        negative_res = check_lead_cop_and_grf_shift(
+            times,
+            cop,
+            np.linspace(-5.0, 300.0, 5),
+            np.linspace(400.0, 300.0, 5),
+            **window,
         )
 
         assert unloaded_res.passed is False
         assert "0.00" in unloaded_res.reason
         assert empty_res.passed is False
         assert nan_res.passed is False
+        assert negative_res.passed is False
+        assert "Negative vertical GRF" in negative_res.reason
 
 
 class TestClubfaceBallContact:
@@ -107,7 +249,9 @@ class TestClubfaceBallContact:
             ]
         )
 
-        result = check_clubface_ball_contact(clubface, ball, max_surface_gap_m=0.005)
+        result = check_clubface_ball_contact(
+            clubface, ball, max_surface_gap_m=0.005, max_interpenetration_m=0.005
+        )
 
         assert result.passed is True
         assert result.metrics["min_surface_gap_mm"] == pytest.approx(2.0)
@@ -123,20 +267,103 @@ class TestClubfaceBallContact:
             ]
         )
 
-        result = check_clubface_ball_contact(clubface, ball, max_surface_gap_m=0.005)
+        result = check_clubface_ball_contact(
+            clubface, ball, max_surface_gap_m=0.005, max_interpenetration_m=0.005
+        )
 
         assert result.passed is False
         assert "14.500 mm" in result.reason
         assert result.metrics["min_surface_gap_mm"] == pytest.approx(14.5)
 
+    def test_fails_closed_when_interpenetration_bound_is_not_supplied(self) -> None:
+        ball = np.array([0.0, 0.0, GOLF_BALL_RADIUS_M])
+        clubface = np.array(
+            [
+                [-0.20, 0.0, GOLF_BALL_RADIUS_M],
+                [GOLF_BALL_RADIUS_M + 0.002, 0.0, GOLF_BALL_RADIUS_M],
+                [0.25, 0.0, GOLF_BALL_RADIUS_M],
+            ]
+        )
+
+        result = check_clubface_ball_contact(clubface, ball, max_surface_gap_m=0.005)
+
+        assert result.passed is False
+        assert "max_interpenetration_m" in result.reason
+
+    def test_fails_closed_on_unphysical_face_ball_interpenetration(self) -> None:
+        ball = np.array([0.0, 0.0, 0.0])
+        # Face centre sitting on ball centre: the surfaces overlap by the whole
+        # ball radius, which no rigid-face contact may report as verified.
+        clubface = np.array([[-0.20, 0.0, 0.0], [0.0, 0.0, 0.0], [0.20, 0.0, 0.0]])
+
+        result = check_clubface_ball_contact(
+            clubface, ball, max_surface_gap_m=0.005, max_interpenetration_m=0.005
+        )
+
+        assert result.passed is False
+        assert "-21.335 mm" in result.reason
+        assert result.metrics["min_surface_gap_mm"] == pytest.approx(-21.335)
+        assert result.metrics["interpenetration_bound_mm"] == pytest.approx(5.0)
+
+    def test_passes_when_compliant_contact_stays_within_stated_bound(self) -> None:
+        ball = np.array([0.0, 0.0, 0.0])
+        # 2 mm of overlap, inside a caller-declared 5 mm compliant-contact bound.
+        overlap_m = GOLF_BALL_RADIUS_M - 0.002
+        clubface = np.array(
+            [[-0.20, 0.0, 0.0], [overlap_m, 0.0, 0.0], [0.20, 0.0, 0.0]]
+        )
+
+        result = check_clubface_ball_contact(
+            clubface, ball, max_surface_gap_m=0.005, max_interpenetration_m=0.005
+        )
+
+        assert result.passed is True
+        assert result.metrics["min_surface_gap_mm"] == pytest.approx(-2.0)
+
+    def test_fails_closed_on_invalid_interpenetration_bound(self) -> None:
+        ball = np.array([0.0, 0.0, 0.0])
+        clubface = np.array([[0.0, 0.0, 0.0]])
+
+        negative = check_clubface_ball_contact(
+            clubface, ball, max_interpenetration_m=-0.001
+        )
+        non_finite = check_clubface_ball_contact(
+            clubface, ball, max_interpenetration_m=float("nan")
+        )
+
+        assert negative.passed is False
+        assert non_finite.passed is False
+
+    def test_broadcasts_a_single_face_sample_over_the_ball_trajectory(self) -> None:
+        face = np.array([[0.0, 0.0, 0.0]])
+        # Nearest ball centre sits one radius plus 1 mm away => 1.0 mm gap.
+        ball = np.array(
+            [[0.05, 0.0, 0.0], [GOLF_BALL_RADIUS_M + 0.001, 0.0, 0.0], [0.08, 0.0, 0.0]]
+        )
+
+        result = check_clubface_ball_contact(
+            face, ball, max_surface_gap_m=0.005, max_interpenetration_m=0.005
+        )
+
+        assert result.passed is True
+        assert result.metrics["min_surface_gap_mm"] == pytest.approx(1.0)
+
     def test_fails_closed_on_empty_or_non_finite_positions(self) -> None:
-        empty_res = check_clubface_ball_contact(np.empty((0, 3)), [0.0, 0.0, 0.0])
+        empty_res = check_clubface_ball_contact(
+            np.empty((0, 3)), [0.0, 0.0, 0.0], max_interpenetration_m=0.005
+        )
         nan_res = check_clubface_ball_contact(
-            [[0.0, 0.0, float("nan")]], [0.0, 0.0, 0.0]
+            [[0.0, 0.0, float("nan")]], [0.0, 0.0, 0.0], max_interpenetration_m=0.005
+        )
+        mismatched_res = check_clubface_ball_contact(
+            [[0.0, 0.0, 0.0], [0.1, 0.0, 0.0]],
+            [[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.2, 0.0, 0.0]],
+            max_interpenetration_m=0.005,
         )
 
         assert empty_res.passed is False
         assert nan_res.passed is False
+        assert mismatched_res.passed is False
 
 
 class TestPostImpactBallistics:
@@ -152,14 +379,32 @@ class TestPostImpactBallistics:
         )
         v_before = np.array([0.0, 0.0, 0.0])
         v_after = np.array([60.0, 0.0, 18.0])
-        impulse = GOLF_BALL_MASS_KG * (v_after - v_before)
+        # Independently transcribed impulse in N*s. Deriving it from
+        # mass * (v_after - v_before) here would force the residual to zero by
+        # construction and make the conservation check unfalsifiable.
+        impulse = np.array([2.7558, 0.0, 0.8267])
 
-        result = check_post_impact_ballistics(ball_pos, v_before, v_after, impulse)
+        result = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, impulse_tol_ns=1e-3
+        )
 
         assert result.passed is True
         assert result.metrics["displacement_m"] > 1.0
         assert result.metrics["apex_rise_m"] == pytest.approx(3.08)
-        assert result.metrics["impulse_residual_ns"] == pytest.approx(0.0)
+        assert result.metrics["impulse_residual_ns"] == pytest.approx(0.0, abs=1e-3)
+
+    def test_impulse_residual_tracks_a_transposed_impulse_vector(self) -> None:
+        ball_pos = np.array([[0.0, 0.0, 0.02], [5.0, 0.0, 1.80], [10.0, 0.0, 3.10]])
+        v_before = np.array([0.0, 0.0, 0.0])
+        v_after = np.array([60.0, 0.0, 18.0])
+        transposed = np.array([0.8267, 0.0, 2.7558])
+
+        result = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, transposed, impulse_tol_ns=1e-3
+        )
+
+        assert result.passed is False
+        assert "impulse_residual_ns" in result.reason
 
     def test_fails_when_ball_not_airborne_or_stationary(self) -> None:
         ball_pos = np.array([[0.0, 0.0, 0.02], [0.2, 0.0, 0.02]])

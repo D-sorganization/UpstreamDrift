@@ -1,8 +1,10 @@
 """Physics conservation and sign-check QC gates for Stage B3 (#16066).
 
 Provides fail-closed verification of:
-1. Force-plate early-downswing leadward CoP shift and rising lead-foot GRF share.
-2. Clubface-ball minimum surface gap against contact tolerance (reported in mm).
+1. Force-plate early-downswing leadward CoP shift and rising lead-foot GRF share,
+   judged from distributed statistics over a caller-declared window.
+2. Clubface-ball surface gap bounded on both sides: no wider than the contact
+   tolerance and no deeper than a caller-declared interpenetration bound.
 3. Post-impact airborne ballistics and impulse-momentum conservation.
 """
 
@@ -15,9 +17,18 @@ from typing import Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-GOLF_BALL_RADIUS_M: Final[float] = 0.021335
-GOLF_BALL_MASS_KG: Final[float] = 0.04593
+from src.shared.python.core.physics_constants import GOLF_BALL_MASS_KG as _BALL_MASS_KG
+from src.shared.python.core.physics_constants import (
+    GOLF_BALL_RADIUS_M as _BALL_RADIUS_M,
+)
+
+# Re-exported from the governed authority so this gate cannot drift from the
+# values the swing models use; the literals previously here were duplicates.
+GOLF_BALL_RADIUS_M: Final[float] = float(_BALL_RADIUS_M)
+GOLF_BALL_MASS_KG: Final[float] = float(_BALL_MASS_KG)
 DEFAULT_MIN_TOTAL_FZ_N: Final[float] = 50.0
+#: Samples an early-downswing window must hold before a trend may be judged.
+MIN_WINDOW_SAMPLES: Final[int] = 5
 
 
 @dataclass(frozen=True)
@@ -77,6 +88,76 @@ def _fail(
     )
 
 
+def _median_half_delta(values: NDArray[np.float64]) -> float:
+    """Second-half median minus first-half median of ``values``.
+
+    Used in place of a two-point endpoint difference so a lone outlier sample
+    cannot, by itself, manufacture a trend across a window.
+    """
+    half = values.size // 2
+    return float(np.median(values[half:]) - np.median(values[:half]))
+
+
+def _endpoint_delta(values: NDArray[np.float64]) -> float:
+    """Last minus first of ``values``; published as a diagnostic, never a verdict."""
+    return float(values[-1] - values[0])
+
+
+def _downswing_mask(
+    times: NDArray[np.float64],
+    window_start_s: float | None,
+    window_end_s: float | None,
+) -> tuple[NDArray[np.bool_], str | None]:
+    """Mask ``times`` to a caller-declared early-downswing window.
+
+    The window is mandatory. A whole-swing default would let the documented
+    early-downswing claim be satisfied by samples the claim never covers, so a
+    missing or unusable bound is reported rather than silently widened.
+    """
+    empty = np.zeros(times.size, dtype=bool)
+    if window_start_s is None or window_end_s is None:
+        missing = [
+            label
+            for label, value in (
+                ("window_start_s", window_start_s),
+                ("window_end_s", window_end_s),
+            )
+            if value is None
+        ]
+        return empty, (
+            "Early-downswing window is mandatory: missing " + ", ".join(missing)
+        )
+    start = float(window_start_s)
+    end = float(window_end_s)
+    if not (math.isfinite(start) and math.isfinite(end)):
+        return empty, (
+            f"Downswing window bounds must be finite, got start={start}, end={end}"
+        )
+    if end <= start:
+        return empty, (
+            f"Inverted downswing window: window_end_s={end:.4f} s must exceed "
+            f"window_start_s={start:.4f} s"
+        )
+    return (times >= start) & (times <= end), None
+
+
+def _plate_load_failure(
+    lead_w: NDArray[np.float64], trail_w: NDArray[np.float64], min_total_fz: float
+) -> str | None:
+    """Return why the window's force-plate loading is unusable, or ``None``."""
+    if np.any(lead_w < -1e-6) or np.any(trail_w < -1e-6):
+        return (
+            f"Negative vertical GRF detected: min_lead={float(np.min(lead_w)):.2f} N, "
+            f"min_trail={float(np.min(trail_w)):.2f} N"
+        )
+    if min_total_fz < DEFAULT_MIN_TOTAL_FZ_N:
+        return (
+            f"Force plate unloaded in window: min_total_fz={min_total_fz:.2f} N "
+            f"< {DEFAULT_MIN_TOTAL_FZ_N:.2f} N"
+        )
+    return None
+
+
 def check_lead_cop_and_grf_shift(
     times_s: ArrayLike,
     cop_leadward_m: ArrayLike,
@@ -88,7 +169,15 @@ def check_lead_cop_and_grf_shift(
     min_cop_shift_m: float = 0.01,
     min_lead_share_rise: float = 0.05,
 ) -> PhysicsGateResult:
-    """Verify loaded leadward CoP shift and rising lead-foot Fz share."""
+    """Verify loaded leadward CoP shift and rising lead-foot Fz share.
+
+    ``window_start_s`` and ``window_end_s`` are both required and must be finite
+    with ``window_end_s > window_start_s``; the check reports the early-downswing
+    claim only over that interval. ``times_s`` must be strictly increasing, and at
+    least ``MIN_WINDOW_SAMPLES`` samples must fall inside the window. The verdict
+    uses median-half deltas so a single outlier cannot certify a trend; the
+    endpoint deltas remain in ``metrics`` as diagnostics.
+    """
     name = "lead_cop_and_grf_shift"
     try:
         t = _to_1d_float(times_s, "times_s")
@@ -104,62 +193,62 @@ def check_lead_cop_and_grf_shift(
             f"Mismatched series lengths: times={t.size}, cop={cop.size}, "
             f"lead_fz={lead_fz.size}, trail_fz={trail_fz.size}",
         )
-
-    mask = np.ones(t.size, dtype=bool)
-    if window_start_s is not None:
-        mask &= t >= float(window_start_s)
-    if window_end_s is not None:
-        mask &= t <= float(window_end_s)
-    if int(np.count_nonzero(mask)) < 2:
+    if np.any(np.diff(t) <= 0.0):
         return _fail(
             name,
-            f"Early-downswing window has {int(np.count_nonzero(mask))} samples (< 2)",
+            "times_s must be strictly increasing; duplicate or descending "
+            "timestamps make a windowed trend meaningless",
+        )
+
+    mask, window_err = _downswing_mask(t, window_start_s, window_end_s)
+    if window_err:
+        return _fail(name, window_err)
+    sample_count = int(np.count_nonzero(mask))
+    if sample_count < MIN_WINDOW_SAMPLES:
+        return _fail(
+            name,
+            f"Early-downswing window has {sample_count} samples "
+            f"(< {MIN_WINDOW_SAMPLES})",
         )
 
     cop_w, lead_w, trail_w = cop[mask], lead_fz[mask], trail_fz[mask]
     total_w = lead_w + trail_w
     min_total_fz = float(np.min(total_w))
-    if np.any(lead_w < -1e-6) or np.any(trail_w < -1e-6):
-        return _fail(
-            name,
-            f"Negative vertical GRF detected: min_lead={float(np.min(lead_w)):.2f} N, "
-            f"min_trail={float(np.min(trail_w)):.2f} N",
-            {"min_total_fz_n": min_total_fz},
-        )
-    if min_total_fz < DEFAULT_MIN_TOTAL_FZ_N:
-        return _fail(
-            name,
-            f"Force plate unloaded in window: min_total_fz={min_total_fz:.2f} N "
-            f"< {DEFAULT_MIN_TOTAL_FZ_N:.2f} N",
-            {"min_total_fz_n": min_total_fz},
-        )
+    load_failure = _plate_load_failure(lead_w, trail_w, min_total_fz)
+    if load_failure:
+        return _fail(name, load_failure, {"min_total_fz_n": min_total_fz})
 
-    cop_shift_m = float(cop_w[-1] - cop_w[0])
     lead_share = lead_w / total_w
-    lead_share_start = float(lead_share[0])
-    lead_share_end = float(lead_share[-1])
-    lead_share_delta = lead_share_end - lead_share_start
     metrics = {
-        "cop_shift_m": cop_shift_m,
-        "lead_share_start": lead_share_start,
-        "lead_share_end": lead_share_end,
-        "lead_share_delta": lead_share_delta,
+        "cop_shift_m": _median_half_delta(cop_w),
+        "cop_shift_endpoint_m": _endpoint_delta(cop_w),
+        "lead_share_start": float(lead_share[0]),
+        "lead_share_end": float(lead_share[-1]),
+        "lead_share_delta": _median_half_delta(lead_share),
+        "lead_share_delta_endpoint": _endpoint_delta(lead_share),
         "min_total_fz_n": min_total_fz,
+        "window_sample_count": float(sample_count),
     }
 
     failures: list[str] = []
-    if cop_shift_m < min_cop_shift_m:
-        failures.append(f"cop_shift_m={cop_shift_m:.4f} m < {min_cop_shift_m:.4f} m")
-    if lead_share_delta < min_lead_share_rise:
+    if metrics["cop_shift_m"] < min_cop_shift_m:
         failures.append(
-            f"lead_share_delta={lead_share_delta:.4f} < {min_lead_share_rise:.4f}"
+            f"cop_shift_m={metrics['cop_shift_m']:.4f} m < {min_cop_shift_m:.4f} m"
+        )
+    if metrics["lead_share_delta"] < min_lead_share_rise:
+        failures.append(
+            f"lead_share_delta={metrics['lead_share_delta']:.4f} "
+            f"< {min_lead_share_rise:.4f}"
         )
     if failures:
         return _fail(name, "Force-plate check failed: " + "; ".join(failures), metrics)
     return PhysicsGateResult(
         passed=True,
         check_name=name,
-        reason="Loaded leadward CoP shift and rising lead-foot Fz share verified",
+        reason=(
+            "Loaded leadward CoP shift and rising lead-foot Fz share verified over "
+            f"{sample_count} in-window samples"
+        ),
         metrics=metrics,
     )
 
@@ -171,8 +260,17 @@ def check_clubface_ball_contact(
     ball_radius_m: float = GOLF_BALL_RADIUS_M,
     face_half_thickness_m: float = 0.0,
     max_surface_gap_m: float = 0.005,
+    max_interpenetration_m: float | None = None,
 ) -> PhysicsGateResult:
-    """Verify minimum clubface-to-ball surface gap is within tolerance."""
+    """Verify clubface-to-ball surface gap stays inside a two-sided band.
+
+    Contact is verified only when the closest surface gap lies in
+    ``[-max_interpenetration_m, max_surface_gap_m]``. ``max_interpenetration_m``
+    is required: how much face-ball overlap is physical depends on whether the
+    producing solver models compliant contact, so the caller must state it. An
+    unbounded lower side would report a face centre sitting inside the ball as
+    verified contact, so omitting the bound fails closed instead of defaulting.
+    """
     name = "clubface_ball_contact"
     if not math.isfinite(ball_radius_m) or ball_radius_m <= 0.0:
         return _fail(name, f"ball_radius_m must be positive, got {ball_radius_m}")
@@ -185,6 +283,17 @@ def check_clubface_ball_contact(
         return _fail(
             name, f"max_surface_gap_m must be non-negative, got {max_surface_gap_m}"
         )
+    if max_interpenetration_m is None:
+        return _fail(
+            name,
+            "max_interpenetration_m is mandatory: without a lower gap bound this "
+            "check cannot separate contact from unphysical face-ball overlap",
+        )
+    if not math.isfinite(max_interpenetration_m) or max_interpenetration_m < 0.0:
+        return _fail(
+            name,
+            f"max_interpenetration_m must be non-negative, got {max_interpenetration_m}",
+        )
 
     try:
         face_pts = _to_points_3d(clubface_pos_m, "clubface_pos_m")
@@ -194,6 +303,8 @@ def check_clubface_ball_contact(
 
     if ball_pts.shape[0] == 1 and face_pts.shape[0] > 1:
         ball_pts = np.broadcast_to(ball_pts, face_pts.shape)
+    elif face_pts.shape[0] == 1 and ball_pts.shape[0] > 1:
+        face_pts = np.broadcast_to(face_pts, ball_pts.shape)
     elif face_pts.shape[0] != ball_pts.shape[0]:
         return _fail(
             name,
@@ -207,17 +318,26 @@ def check_clubface_ball_contact(
     min_gap_m = float(surface_gaps_m[min_index])
     min_gap_mm = min_gap_m * 1000.0
     max_gap_mm = max_surface_gap_m * 1000.0
+    bound_mm = max_interpenetration_m * 1000.0
     metrics = {
         "min_surface_gap_mm": min_gap_mm,
         "tolerance_mm": max_gap_mm,
+        "interpenetration_bound_mm": bound_mm,
         "min_gap_index": float(min_index),
     }
+    failures: list[str] = []
     if min_gap_m > max_surface_gap_m:
+        failures.append(
+            f"min_surface_gap_mm={min_gap_mm:.3f} mm > tolerance {max_gap_mm:.3f} mm"
+        )
+    if min_gap_m < -max_interpenetration_m:
+        failures.append(
+            f"min_surface_gap_mm={min_gap_mm:.3f} mm < {-bound_mm:.3f} mm "
+            "interpenetration bound"
+        )
+    if failures:
         return _fail(
-            name,
-            f"Clubface-ball contact missed: min surface gap = {min_gap_mm:.3f} mm "
-            f"> tolerance {max_gap_mm:.3f} mm",
-            metrics,
+            name, "Clubface-ball contact check failed: " + "; ".join(failures), metrics
         )
     return PhysicsGateResult(
         passed=True,
