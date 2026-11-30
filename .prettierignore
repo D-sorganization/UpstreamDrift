@@ -150,3 +150,9 @@ src/config/loop_nullspace_registry.json
 
 # UpstreamDrift#15648: generator-written, hash-pinned overlay (one operation per line)
 src/config/golfer_reference_specs.json
+
+# UpstreamDrift#15832: hand-formatted one-entry-per-line appearance configs; the
+# presets file is hash-pinned in the legends bundle manifest, and Prettier would
+# expand both files into whole-file rewrites (same reason as the two above).
+src/config/player_appearance_presets.json
+src/shared/python/model_appearance/appearance_v1.schema.json
