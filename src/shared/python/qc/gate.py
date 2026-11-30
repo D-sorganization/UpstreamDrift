@@ -140,10 +140,14 @@ def _check_trace(obs: KeyframeObservation, tol: QcTolerances) -> CheckOutcome:
         extra = ("trace timestamps not reported",)
     elif len(ts) < 2 or not all(math.isfinite(v) for v in ts):
         extra = ("trace needs at least two finite timestamps",)
-    elif (worst := max(b - a for a, b in zip(ts, ts[1:], strict=False))) <= 0.0:
-        extra = ("trace timestamps must increase strictly",)
     else:
-        gap = worst
+        gaps = tuple(b - a for a, b in zip(ts, ts[1:], strict=False))
+        # Only the largest gap feeds the budget, but every gap must be positive:
+        # a frozen or rewound frame between valid neighbours is still a break.
+        if min(gaps) <= 0.0:
+            extra = ("trace timestamps must increase strictly",)
+        else:
+            gap = max(gaps)
     return _specs(
         obs,
         "trace",

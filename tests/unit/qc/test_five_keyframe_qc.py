@@ -91,6 +91,10 @@ def test_all_green_certifies():
         (K.TOP, "arrow_screen_px", SHORT, "arrows"),
         (K.TOP, "trace_timestamps_s", (0.0, 0.05), "trace"),
         (K.TOP, "trace_timestamps_s", (0.0, -0.01), "trace"),
+        # Two-frame traces cannot tell a largest gap from a smallest one, so a
+        # rewind or frozen frame hiding between valid neighbours needs >=3 gaps.
+        (K.TOP, "trace_timestamps_s", (0.0, 0.005, 0.005, 0.010), "trace"),
+        (K.TOP, "trace_timestamps_s", (0.0, 0.010, 0.005, 0.015), "trace"),
         (K.TOP, "dt_s", 1 / 30, "trace"),
         (K.IMPACT, "ball_speed_mps", 0.0, "impact"),
         (K.IMPACT, "ball_spin_rpm", math.inf, "impact"),
