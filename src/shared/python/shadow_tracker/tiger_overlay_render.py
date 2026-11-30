@@ -1,0 +1,246 @@
+"""Aligned broadcast overlay compositor for Tiger 2000 MuJoCo model (Refs #16056)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+import math
+from typing import Any
+
+import numpy as np
+
+from . import _validation as val
+from .tiger_trajectory_fitter import (
+    SCORECARD_SCHEMA,
+    AblationComparisonReport,
+    FacingAlignmentResult,
+    _pin_hash,
+    align_golfer_facing_yaw,
+    build_side_by_side_overlay_manifest,
+    compute_facing_yaw_correction_rad,
+)
+
+Point2D = tuple[float, float]
+Segment2D = tuple[Point2D, Point2D]
+
+__all__ = [
+    "AlignedOverlayManifest",
+    "FacingAlignmentResult",
+    "OverlayBlendConfig",
+    "align_golfer_facing_yaw",
+    "build_aligned_overlay_manifest",
+    "composite_aligned_broadcast_overlay",
+    "compute_facing_yaw_correction_rad",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayBlendConfig:
+    """Configuration for alpha-blending rendered model and skeleton onto broadcast."""
+
+    model_alpha: float = 0.55
+    skeleton_alpha: float = 0.85
+    skeleton_color_bgr: tuple[int, int, int] = (0, 255, 255)
+    skeleton_thickness_px: int = 2
+    bg_threshold: int = 8
+    flip_model_horizontal: bool = False
+    target_center_px: Point2D | None = None
+
+    def __post_init__(self) -> None:
+        """Validate blending weights, color channels, and alignment parameters."""
+        for name in ("model_alpha", "skeleton_alpha"):
+            alpha = val.check_pos_float(getattr(self, name), name)
+            if alpha > 1.0:
+                raise ValueError(f"{name} must be in (0, 1], got {alpha}")
+        val.check_pos_int(self.skeleton_thickness_px, "skeleton_thickness_px")
+        bg = val.check_int(self.bg_threshold, "bg_threshold")
+        if bg < 0 or bg > 254:
+            raise ValueError(f"bg_threshold must be in [0, 254], got {bg}")
+        val.check_bool(self.flip_model_horizontal, "flip_model_horizontal")
+        if len(self.skeleton_color_bgr) != 3:
+            raise ValueError("skeleton_color_bgr must have 3 channels")
+        for ch in self.skeleton_color_bgr:
+            c = val.check_int(ch, "skeleton_color_bgr")
+            if c < 0 or c > 255:
+                raise ValueError(f"Color channel out of [0, 255]: {c}")
+        if self.target_center_px is not None:
+            if len(self.target_center_px) != 2:
+                raise ValueError("target_center_px must be a (cx, cy) pair")
+            val.check_float(self.target_center_px[0], "target_center_px[0]")
+            val.check_float(self.target_center_px[1], "target_center_px[1]")
+
+
+@dataclass(frozen=True, slots=True)
+class AlignedOverlayManifest:
+    """Hash-pinned manifest pairing direct aligned overlay with side-by-side frames."""
+
+    schema_version: str
+    model_id: str
+    config_sha256: str
+    facing_correction_rad: float
+    facing_dot_before: float
+    facing_dot_after: float
+    frame_entries: tuple[dict[str, Any], ...]
+    side_by_side_entries: tuple[dict[str, Any], ...]
+    timebase: str = "unverified"
+    physical_time_verified: bool = False
+    qualification: str = "image_observations_only"
+    manifest_sha256: str = ""
+
+    def __post_init__(self) -> None:
+        """Validate positive facing alignment and pin manifest SHA-256."""
+        val.check_sha256(self.config_sha256, "config_sha256")
+        val.check_bool(self.physical_time_verified, "physical_time_verified")
+        val.check_float(self.facing_correction_rad, "facing_correction_rad")
+        val.check_float(self.facing_dot_before, "facing_dot_before")
+        dot_after = val.check_float(self.facing_dot_after, "facing_dot_after")
+        if dot_after <= 0.0:
+            raise ValueError(f"facing_dot_after must be positive, got {dot_after}")
+        payload = {
+            "c": self.config_sha256,
+            "d": self.facing_dot_after,
+            "f": list(self.frame_entries),
+            "s": list(self.side_by_side_entries),
+        }
+        _pin_hash(self, "manifest_sha256", payload)
+
+
+def _validate_bgr_frame(frame: np.ndarray, name: str) -> np.ndarray:
+    """Validate that frame is a non-empty 3-channel uint8 BGR image."""
+    arr = np.asarray(frame)
+    if arr.ndim != 3 or arr.shape[2] != 3 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"{name} must have shape (H, W, 3), got {arr.shape}")
+    if arr.dtype != np.uint8:
+        raise TypeError(f"{name} must have dtype uint8, got {arr.dtype}")
+    return arr
+
+
+def _shift_foreground(
+    model_arr: np.ndarray, fg_mask: np.ndarray, target_center: Point2D
+) -> tuple[np.ndarray, np.ndarray]:
+    """Translate model foreground centroid to target_center without wrap-around."""
+    ys, xs = np.nonzero(fg_mask)
+    if len(xs) == 0:
+        return model_arr, fg_mask
+    dx = int(round(target_center[0] - float(np.mean(xs))))
+    dy = int(round(target_center[1] - float(np.mean(ys))))
+    if dx == 0 and dy == 0:
+        return model_arr, fg_mask
+    h, w = fg_mask.shape
+    shifted_arr = np.zeros_like(model_arr)
+    shifted_fg = np.zeros_like(fg_mask)
+    src_x0, src_x1 = max(0, -dx), min(w, w - dx)
+    src_y0, src_y1 = max(0, -dy), min(h, h - dy)
+    if src_x0 < src_x1 and src_y0 < src_y1:
+        dst_x0, dst_x1 = src_x0 + dx, src_x1 + dx
+        dst_y0, dst_y1 = src_y0 + dy, src_y1 + dy
+        shifted_arr[dst_y0:dst_y1, dst_x0:dst_x1] = model_arr[
+            src_y0:src_y1, src_x0:src_x1
+        ]
+        shifted_fg[dst_y0:dst_y1, dst_x0:dst_x1] = fg_mask[src_y0:src_y1, src_x0:src_x1]
+    return shifted_arr, shifted_fg
+
+
+def _blend_mask(
+    base: np.ndarray, overlay: np.ndarray, mask: np.ndarray, alpha: float
+) -> None:
+    """Alpha-blend overlay onto base in-place where mask is True."""
+    if not np.any(mask):
+        return
+    b_fg = base[mask].astype(np.float32)
+    o_fg = overlay[mask].astype(np.float32)
+    blended = np.clip((1.0 - alpha) * b_fg + alpha * o_fg, 0.0, 255.0)
+    base[mask] = blended.astype(np.uint8)
+
+
+def _rasterize_skeleton(
+    shape_hw: tuple[int, int],
+    segments: Sequence[Segment2D],
+    thickness: int,
+) -> np.ndarray:
+    """Rasterize 2D skeleton line segments into a boolean mask."""
+    h, w = shape_hw
+    mask = np.zeros((h, w), dtype=bool)
+    radius = max(0, thickness // 2)
+    for (x0, y0), (x1, y1) in segments:
+        steps = max(2, int(math.ceil(math.hypot(x1 - x0, y1 - y0))) * 2)
+        xs = np.rint(np.linspace(x0, x1, steps)).astype(np.int64)
+        ys = np.rint(np.linspace(y0, y1, steps)).astype(np.int64)
+        for ox in range(-radius, radius + 1):
+            for oy in range(-radius, radius + 1):
+                px = xs + ox
+                py = ys + oy
+                valid = (px >= 0) & (px < w) & (py >= 0) & (py < h)
+                mask[py[valid], px[valid]] = True
+    return mask
+
+
+def composite_aligned_broadcast_overlay(
+    broadcast_bgr: np.ndarray,
+    model_bgr: np.ndarray,
+    *,
+    skeleton_segments: Sequence[Segment2D] | None = None,
+    config: OverlayBlendConfig | None = None,
+) -> np.ndarray:
+    """Alpha-blend aligned MuJoCo model and skeleton directly onto broadcast frame."""
+    cfg = config or OverlayBlendConfig()
+    b_arr = _validate_bgr_frame(broadcast_bgr, "broadcast_bgr")
+    m_arr = _validate_bgr_frame(model_bgr, "model_bgr")
+    if b_arr.shape != m_arr.shape:
+        raise ValueError(
+            f"Frame shapes must match: broadcast={b_arr.shape}, model={m_arr.shape}"
+        )
+    if cfg.flip_model_horizontal:
+        m_arr = m_arr[:, ::-1, :]
+    fg_mask = np.max(m_arr, axis=2) > cfg.bg_threshold
+    if cfg.target_center_px is not None:
+        m_arr, fg_mask = _shift_foreground(m_arr, fg_mask, cfg.target_center_px)
+    out = b_arr.copy()
+    _blend_mask(out, m_arr, fg_mask, cfg.model_alpha)
+    if skeleton_segments:
+        skel_mask = _rasterize_skeleton(
+            (b_arr.shape[0], b_arr.shape[1]),
+            skeleton_segments,
+            cfg.skeleton_thickness_px,
+        )
+        skel_color = np.empty_like(out)
+        skel_color[:, :] = np.asarray(cfg.skeleton_color_bgr, dtype=np.uint8)
+        _blend_mask(out, skel_color, skel_mask, cfg.skeleton_alpha)
+    return out
+
+
+def build_aligned_overlay_manifest(
+    report: AblationComparisonReport,
+    *,
+    facing_alignment: FacingAlignmentResult | None = None,
+    source_refs: Sequence[str] | None = None,
+    overlay_refs: Sequence[str] | None = None,
+) -> AlignedOverlayManifest:
+    """Build manifest combining direct aligned overlay and side-by-side entries."""
+    side_manifest = build_side_by_side_overlay_manifest(report, source_refs=source_refs)
+    f = report.fused_ab
+    ov_refs = tuple(overlay_refs or (f"overlay://{fid}" for fid in f.frame_ids))
+    if len(ov_refs) != len(f.frame_ids):
+        raise ValueError("overlay_refs length must match frame count")
+    align = facing_alignment or align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=np.pi
+    )
+    entries = tuple(
+        {
+            **entry,
+            "overlay": ov_refs[i],
+            "overlay_mode": "direct_aligned_alpha",
+            "facing_dot_after": align.corrected_dot,
+        }
+        for i, entry in enumerate(side_manifest.frame_entries)
+    )
+    return AlignedOverlayManifest(
+        schema_version=SCORECARD_SCHEMA,
+        model_id=report.model_id,
+        config_sha256=report.config_sha256,
+        facing_correction_rad=align.correction_rad,
+        facing_dot_before=align.raw_dot,
+        facing_dot_after=align.corrected_dot,
+        frame_entries=entries,
+        side_by_side_entries=side_manifest.frame_entries,
+    )

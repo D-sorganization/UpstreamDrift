@@ -180,6 +180,13 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         "needs a dynamics bundle with efforts (default: off) (#15685)",
     )
     p.add_argument(
+        "--nullspace-ztcf",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="use strict Pinocchio ZTCF/ZVCF + min_cancellation nullspace "
+        "hand loads for 3D glyphs (default: off) (#16057)",
+    )
+    p.add_argument(
         "--ztcf-arrow-gain",
         type=float,
         default=1.0,
@@ -559,6 +566,7 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for native viewer exports."""
     p = argparse.ArgumentParser(
         prog="python -m src.tools.native_viewer_export",
         description=(
@@ -750,6 +758,7 @@ def build_appearance(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def parse_size(text: str) -> tuple[int, int]:
+    """Parse a ``WIDTHxHEIGHT`` string into integer pixel dimensions."""
     try:
         w, h = (int(part) for part in text.lower().split("x"))
     except ValueError:
@@ -758,6 +767,7 @@ def parse_size(text: str) -> tuple[int, int]:
 
 
 def parse_speeds(text: str) -> tuple[float, ...]:
+    """Parse a comma-separated string of playback speed multipliers."""
     try:
         return tuple(float(part) for part in text.split(",") if part.strip())
     except ValueError:
@@ -968,6 +978,7 @@ def main(
                     visibility=_visibility_of(args),
                     axial_impact_blackout=args.axial_impact_blackout,
                     ztcf_zvcf_hand_force=args.ztcf_zvcf_hand_force,
+                    nullspace_ztcf=args.nullspace_ztcf,
                     ztcf_arrow_gain=args.ztcf_arrow_gain,
                     ztcf_view=args.ztcf_zvcf_view,
                     ztcf_quantity=args.ztcf_zvcf_quantity,

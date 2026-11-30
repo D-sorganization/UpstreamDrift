@@ -14,6 +14,8 @@ import numpy as np
 import numpy.typing as npt
 from numpy.typing import NDArray
 
+from src.config.parity_tolerances_loader import require_within_registered_budget
+
 STAGE_ORDER: Final[tuple[str, ...]] = (
     "free_motion",
     "two_hand_closed_grip",
@@ -22,6 +24,25 @@ STAGE_ORDER: Final[tuple[str, ...]] = (
 )
 STATUS_PASSED, STATUS_FAILED, STATUS_BLOCKED = "passed", "failed", "blocked_by_upstream"
 IMPULSE_REF_FLOOR_NS: Final[float] = 1e-12
+
+#: The A4 thresholds that have a record in ``parity_tolerances.yaml``, as
+#: ``(budget, bound, unit_scale)``, where ``unit_scale`` moves the recorded
+#: unit into the one this gate holds (millimetres and milliradians into metres
+#: and radians). ``free_motion_qd_rms_rad_s`` is unrecorded, so it stays
+#: caller-adjustable instead of borrowing an unrelated budget.
+_REGISTERED_BUDGETS: Final[dict[str, tuple[str, str, float]]] = {
+    "free_motion_q_rms_rad": ("prescribed_kinematics", "angular_error_mrad", 1e-3),
+    "grip_closure_m": ("grip_flexible_shaft", "loop_closure_mm", 1e-3),
+    "shaft_tip_deflection_m": ("grip_flexible_shaft", "tip_deflection_mm", 1e-3),
+    "modal_frequency_rel_error": (
+        "grip_flexible_shaft",
+        "modal_frequency_relative_error",
+        1.0,
+    ),
+    "foot_impulse_rel_error": ("ground_contact", "net_impulse_relative_error", 1.0),
+    "cop_rms_m": ("ground_contact", "cop_rms_mm", 1e-3),
+    "vertical_load_threshold_n": ("ground_contact", "vertical_load_threshold_n", 1.0),
+}
 
 
 @dataclass(frozen=True)
@@ -38,12 +59,21 @@ class ForwardDynamicsTolerances:
     vertical_load_threshold_n: float = 20.0
 
     def __post_init__(self) -> None:
-        """Validate that every tolerance threshold is finite and strictly positive."""
+        """Require every threshold finite, positive, and inside its record."""
         for f in fields(self):
             val = getattr(self, f.name)
             bad = isinstance(val, bool) or not isinstance(val, (int, float))
             if bad or not math.isfinite(float(val)) or float(val) <= 0.0:
                 raise ValueError(f"{f.name} must be finite and > 0, got {val!r}")
+            if f.name in _REGISTERED_BUDGETS:
+                budget, bound, unit_scale = _REGISTERED_BUDGETS[f.name]
+                require_within_registered_budget(
+                    val,
+                    budget,
+                    bound,
+                    unit_scale=unit_scale,
+                    parameter=f.name,
+                )
 
 
 @dataclass(frozen=True)
