@@ -19,3 +19,11 @@ Review finding 3 objects that an assertion which cannot fail certifies nothing. 
 - `test_draw_quantile_bracket_tracks_the_noise` anchors the bracket to the draws it summarises: zero position noise collapses the width to 0.0 and coarser noise widens it monotonically. The naming test now uses a strict `<`.
 - Falsifiability was measured, not claimed. Restoring the pre-review status decision fails 5 tests; dropping the share sign fails the ledger suite, where the superseded bound passed it 5/5; a fixed-width bracket that ignores the draws fails the gate suite, where the superseded ordering assertion passed it 18/18.
 - The `_arc` trajectory builder is now shared by the three WP-2 propagation tests instead of being restated inline in each.
+
+## Audit Statuses Are Derived Inside the Record, Not Only the Builder (#16012)
+
+Re-deriving the declared summaries made the guards honest about the primitives they read, but two verdicts still rested on inputs nothing bounded, and the resolution floor was enforced only on the path that happened to call the builder.
+
+- `InverseDynamicsWorkAudit.__post_init__` now recomputes `status` through `_work_status`, the same helper the builder uses, so the registered `work_floor_j` binds the artifact: hand-building `denominator_j = 0.99` with `status = "resolved"` was accepted as a qualifying audit for data the builder reports as `below_resolution_floor`. The reverse direction is closed too, so a 150 J miss can no longer be filed under `below_resolution_floor` and disappear.
+- `FailedAttritionReport` refuses negative trial counts. `passed_trials = 11` beside `failed_trials = -1` satisfied the existing sum check, so the recomputed `attrition_rate` came out at `-0.1`, landed inside both budgets, and published a `qualified` verdict for an impossible cohort. Per-golfer rates are likewise confined to [0, 1], the range an attrition rate is defined on.
+- Seven cases were written red first; deleting or inverting any of the five budget branches, reverting the share recomputation to `resolved`-only, or loosening `_DERIVATION_RTOL` fails at least one of them (8/8 mutants caught). Two accepted-boundary cases keep the guards falsifiable rather than absolute: a ledger sitting exactly on the floor still qualifies, and rates of 0.0 and 1.0 still construct.

@@ -391,3 +391,134 @@ def test_factory_output_satisfies_the_recomputed_invariants() -> None:
         assert rep.max_golfer_imbalance == pytest.approx(
             max(rates) - min(rates), rel=1e-12, abs=1e-15
         )
+
+
+def test_resolution_floor_cannot_be_bypassed_by_hand_building() -> None:
+    """DbC: the resolution floor must bind the record, not only the builder.
+
+    ``audit_inverse_dynamics_work_ledger`` refuses a sub-floor ledger, but the
+    status it picked was never re-checked in ``__post_init__``, so the same
+    physics could be hand-built straight into a qualifying ``resolved`` audit.
+    """
+    with pytest.raises(ValueError, match="below_resolution_floor"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=0.6,
+            w_wrist_j=0.39,
+            delta_kinetic_energy_j=0.99,
+            power_balance_residual_j=0.0,
+            denominator_j=0.99,
+            work_share_hub=0.6 / 0.99,
+            status="resolved",
+        )
+
+
+def test_closure_violation_cannot_hide_behind_the_floor_status() -> None:
+    """The reverse direction: a violated ledger may not read as "unresolvable".
+
+    Reporting a 150 J miss as ``below_resolution_floor`` discards the closure
+    violation instead of surfacing it, which is the outcome the gate exists to
+    prevent (#16010 panel).
+    """
+    with pytest.raises(ValueError, match="closure_violation"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=100.0,
+            w_wrist_j=50.0,
+            delta_kinetic_energy_j=0.0,
+            power_balance_residual_j=150.0,
+            denominator_j=150.0,
+            work_share_hub=None,
+            status="below_resolution_floor",
+        )
+
+
+def test_ledger_exactly_at_the_floor_is_still_qualifying() -> None:
+    """Accepted-boundary half: the guard must stay failable, not absolute.
+
+    A record that rejects the floor case *and* everything sitting exactly on it
+    would silently void every honest audit near the registered budget.
+    """
+    at_floor = InverseDynamicsWorkAudit(
+        w_hub_j=1.0,
+        w_wrist_j=0.0,
+        delta_kinetic_energy_j=1.0,
+        power_balance_residual_j=0.0,
+        denominator_j=1.0,
+        work_share_hub=1.0,
+        status="resolved",
+    )
+    assert at_floor.qualifies is True
+    assert at_floor.status == "resolved"
+
+
+def test_closure_violation_share_must_still_match_the_primitives() -> None:
+    """A rejected ledger still reports a hub share, so that share is audited too.
+
+    The builder emits ``work_share_hub`` for every status except the floor case,
+    so deriving it only for ``resolved`` left a misreported share on the violated
+    ledgers the panel actually reads.
+    """
+    with pytest.raises(ValueError, match="work_share_hub"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=120.0,
+            w_wrist_j=80.0,
+            delta_kinetic_energy_j=2000.0,
+            power_balance_residual_j=1800.0,
+            denominator_j=200.0,
+            work_share_hub=0.0,
+            status="closure_violation",
+        )
+    honest = _audit(1000.0)
+    assert honest.status == "closure_violation"
+    assert honest.work_share_hub == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(("passed", "failed"), [(11, -1), (-1, 11)])
+def test_negative_trial_counts_are_refused(passed: int, failed: int) -> None:
+    """DbC: counts are cardinalities, so the derived rate cannot go negative.
+
+    ``attrition_rate`` is now recomputed from these fields, which makes them the
+    last unbounded input to the verdict: 11 passed of 10 produced a negative
+    rate inside both budgets and a fabricated ``qualified`` report.
+    """
+    with pytest.raises(ValueError, match="non-negative"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=passed,
+            failed_trials=failed,
+            attrition_rate=failed / 10,
+            reason_counts={},
+            per_golfer_attrition={},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_out_of_range_golfer_attrition_rate_is_refused() -> None:
+    """Per-golfer rates feed the imbalance verdict, so they live in [0, 1]."""
+    with pytest.raises(ValueError, match="per-golfer attrition rate"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=9,
+            failed_trials=1,
+            attrition_rate=0.1,
+            reason_counts={"marker_dropout": 1},
+            per_golfer_attrition={"g1": -3.0, "g2": -3.0},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_unit_interval_golfer_rates_are_still_accepted() -> None:
+    """Accepted-boundary half for the rate range: 0.0 and 1.0 are legal."""
+    rep = FailedAttritionReport(
+        total_trials=4,
+        passed_trials=2,
+        failed_trials=2,
+        attrition_rate=0.5,
+        reason_counts={"marker_dropout": 2},
+        per_golfer_attrition={"g1": 1.0, "g2": 0.0},
+        max_golfer_imbalance=1.0,
+        status="attrition_exceeds_budget",
+    )
+    assert rep.qualifies is False
+    assert rep.max_golfer_imbalance == pytest.approx(1.0)

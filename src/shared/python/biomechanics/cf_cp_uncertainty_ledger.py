@@ -45,6 +45,7 @@ _ATTRITION_BUDGET_STATUS = "attrition_exceeds_budget"
 _ATTRITION_IMBALANCE_STATUS = "golfer_imbalance_exceeds_budget"
 _WORK_STATUSES = ("resolved", "below_resolution_floor", "closure_violation")
 _CLOSURE_BUDGET = PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"]
+_WORK_FLOOR_J = PREREGISTERED_CF_CP_TOLERANCES["work_floor_j"]
 
 #: Slack allowed when re-deriving a declared summary from the record's own
 #: primitives. Fabricated summaries miss by orders of magnitude, while the
@@ -287,6 +288,20 @@ def propagate_observable_uncertainty(
     return PropagatedUncertaintyReport(*(_summarize_samples(b) for b in buckets))
 
 
+def _work_status(denominator_j: float, residual_fraction: float, floor_j: float) -> str:
+    """Return the preregistered work-ledger verdict for these audited numbers.
+
+    Shared by the builder and the record's guard so the two cannot drift into
+    two different definitions of the audited quantity, and so a hand-built
+    audit cannot claim a status its own denominator rules out.
+    """
+    if denominator_j < floor_j:
+        return "below_resolution_floor"
+    if residual_fraction > _CLOSURE_BUDGET:
+        return "closure_violation"
+    return "resolved"
+
+
 @dataclass(frozen=True)
 class InverseDynamicsWorkAudit:
     """Work-ledger closure audit for hub and wrist inverse-dynamics powers."""
@@ -321,20 +336,24 @@ class InverseDynamicsWorkAudit:
             self.denominator_j,
             abs(self.w_hub_j) + abs(self.w_wrist_j),
         )
-        if self.status == "below_resolution_floor" and self.work_share_hub is not None:
-            raise ValueError("work_share_hub must be None below resolution floor")
-        if self.status == "resolved":
+        expected = _work_status(
+            self.denominator_j, self.residual_fraction, _WORK_FLOOR_J
+        )
+        if self.status != expected:
+            raise ValueError(
+                f"audit status must be {expected!r} for a ledger closing at "
+                f"fraction {self.residual_fraction:g} on a denominator of "
+                f"{self.denominator_j:g} J, not {self.status!r}"
+            )
+        if self.status == "below_resolution_floor":
+            if self.work_share_hub is not None:
+                raise ValueError("work_share_hub must be None below resolution floor")
+        else:
             if self.work_share_hub is None:
-                raise ValueError("resolved audits require a work_share_hub")
+                raise ValueError(f"{self.status} audits require a work_share_hub")
             _require_derived(
                 "work_share_hub", self.work_share_hub, self._derived_work_share_hub()
             )
-            if self.residual_fraction > _CLOSURE_BUDGET:
-                raise ValueError(
-                    f"'resolved' requires closure; residual fraction "
-                    f"{self.residual_fraction:g} exceeds the preregistered "
-                    f"{_CLOSURE_BUDGET:g}"
-                )
 
     def _derived_work_share_hub(self) -> float:
         """Hub share of total |work|; 0.0 when the ledger carries no work."""
@@ -379,15 +398,9 @@ def audit_inverse_dynamics_work_ledger(
     ww = float(np.sum(0.5 * (p_wrist[:-1] + p_wrist[1:]) * dt))
     dke = float(ke[-1] - ke[0])
     res, denom = float(abs((wh + ww) - dke)), float(abs(wh) + abs(ww))
-    below = denom < floor
     frac = res / denom if denom > 0.0 else 1.0
-    if below:
-        status = "below_resolution_floor"
-    elif frac > _CLOSURE_BUDGET:
-        status = "closure_violation"
-    else:
-        status = "resolved"
-    share = None if below else float(wh / denom)
+    status = _work_status(denom, frac, floor)
+    share = None if status == "below_resolution_floor" else float(wh / denom)
     return InverseDynamicsWorkAudit(
         wh, ww, dke, res, denom, share, status, "unavailable"
     )
@@ -439,9 +452,14 @@ class FailedAttritionReport:
             object.__setattr__(self, attr, MappingProxyType(dict(getattr(self, attr))))
         if (
             self.total_trials <= 0
+            or self.passed_trials < 0
+            or self.failed_trials < 0
             or self.passed_trials + self.failed_trials != self.total_trials
         ):
-            raise ValueError("attrition counts must be a non-empty passed/failed split")
+            raise ValueError(
+                "attrition counts must be a non-negative passed/failed split of "
+                f"{self.total_trials} trials"
+            )
         # _attrition_status is computed from these two, so trusting a caller's
         # declaration of them made that guard circular: a rate of 0.0 beside 9
         # failed trials of 10 still produced a "qualified" report.
@@ -475,7 +493,15 @@ def _imbalance_of(per_golfer_attrition: Mapping[str, float]) -> float:
     Shared by the builder and the record's guard so the two cannot drift into
     two different definitions of the audited quantity.
     """
-    rates = [_finite(golfer, value) for golfer, value in per_golfer_attrition.items()]
+    rates: list[float] = []
+    for golfer, value in per_golfer_attrition.items():
+        rate = _finite(golfer, value)
+        if not 0.0 <= rate <= 1.0:
+            raise ValueError(
+                f"per-golfer attrition rate for {golfer!r} must lie in [0, 1], "
+                f"got {rate:g}"
+            )
+        rates.append(rate)
     if not rates:
         return 0.0
     return float(max(rates) - min(rates))
