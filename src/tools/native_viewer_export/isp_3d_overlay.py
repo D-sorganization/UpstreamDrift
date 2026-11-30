@@ -1,4 +1,4 @@
-"""3D MuJoCo scene geometry for FSP, ISP evolution, and MacKenzie net-force overlays (#16057)."""
+"""3D MuJoCo scene geometry for FSP, ISP evolution, and MacKenzie overlays (#16057)."""
 
 from __future__ import annotations
 
@@ -37,31 +37,29 @@ Rgba = tuple[float, float, float, float]
 Arr = NDArray[np.float64]
 SeqIn = Sequence[Sequence[float]] | NDArray[Any]
 
-_ISP_DISC_RGBA: Rgba = (0.95, 0.72, 0.15, 0.24)
-_SHAFT_EDGE_RGBA: Rgba = (0.98, 0.85, 0.25, 0.90)
-_TANGENT_EDGE_RGBA: Rgba = (0.35, 0.90, 0.85, 0.85)
+_ISP_RGBA: Rgba = (0.95, 0.72, 0.15, 0.24)
+_SHAFT_RGBA: Rgba = (0.98, 0.85, 0.25, 0.90)
+_TAN_RGBA: Rgba = (0.35, 0.90, 0.85, 0.85)
 _RIBBON_RGBA: Rgba = (0.98, 0.55, 0.18, 0.75)
-_FORCE_COLS: tuple[Rgba, Rgba, Rgba] = (
+_F_COLS: tuple[Rgba, Rgba, Rgba] = (
     (0.95, 0.25, 0.20, 0.95),
     (0.20, 0.85, 0.35, 0.95),
     (0.25, 0.55, 0.98, 0.95),
 )
-_MIN_ARROW_LEN_M = 1e-6
-_MAX_RIBBON_SEGMENTS = 60
+_MIN_LEN = 1e-6
+_MAX_RIBBON = 60
 
 
-def _sanitize_json(val: Any) -> Any:
+def _clean_json(val: Any) -> Any:
     """Convert non-finite floats to ``None`` and tuples to lists for JSON."""
     if isinstance(val, float):
         return val if math.isfinite(val) else None
     if isinstance(val, dict):
-        return {k: _sanitize_json(v) for k, v in val.items()}
-    if isinstance(val, (list, tuple)):
-        return [_sanitize_json(v) for v in val]
-    return val
+        return {k: _clean_json(v) for k, v in val.items()}
+    return [_clean_json(v) for v in val] if isinstance(val, (list, tuple)) else val
 
 
-def _pfloat(v: float | None) -> float:
+def _pf(v: float | None) -> float:
     """Parse JSON float or ``None`` (``NaN``)."""
     return math.nan if v is None else float(v)
 
@@ -87,17 +85,17 @@ class Isp3dOverlayFrame:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Isp3dOverlayFrame:
         """Deserialize frame from dictionary."""
-        mf_raw = d.get("mackenzie_force")
+        r = d.get("mackenzie_force")
         mf = (
             None
-            if mf_raw is None
+            if r is None
             else IspForceDecomposition(
-                _pfloat(mf_raw["f_shaft_n"]),
-                _pfloat(mf_raw["f_tangent_n"]),
-                _pfloat(mf_raw["f_normal_n"]),
-                _pfloat(mf_raw["force_magnitude_n"]),
-                _pfloat(mf_raw["force_elevation_deg"]),
-                bool(mf_raw["valid"]),
+                _pf(r["f_shaft_n"]),
+                _pf(r["f_tangent_n"]),
+                _pf(r["f_normal_n"]),
+                _pf(r["force_magnitude_n"]),
+                _pf(r["force_elevation_deg"]),
+                bool(r["valid"]),
             )
         )
         return cls(
@@ -127,13 +125,14 @@ class Fsp3dPlaneSpec:
     def from_dict(cls, d: dict[str, Any]) -> Fsp3dPlaneSpec:
         """Deserialize FSP spec from dictionary."""
         c = d.get("rgba", (0.20, 0.65, 0.95, 0.18))
+        rgba = (float(c[0]), float(c[1]), float(c[2]), float(c[3]))
         return cls(
             _v3(d["origin_m"]),
             _v3(d["normal_n"]),
             _v3(d["in_plane_x"]),
             _v3(d["in_plane_y"]),
             float(d.get("half_extent_m", 0.75)),
-            (float(c[0]), float(c[1]), float(c[2]), float(c[3])),
+            rgba,
         )
 
 
@@ -155,15 +154,17 @@ class Isp3dOverlaySequence:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize sequence to JSON-safe dictionary."""
-        return dict(_sanitize_json(asdict(self)))
+        return dict(_clean_json(asdict(self)))
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Isp3dOverlaySequence:
         """Deserialize sequence from dictionary."""
-        fsp_raw = d.get("fsp")
+        fr = d.get("fsp")
+        fsp = None if fr is None else Fsp3dPlaneSpec.from_dict(fr)
+        frames = tuple(Isp3dOverlayFrame.from_dict(f) for f in d["frames"])
         return cls(
-            fsp=None if fsp_raw is None else Fsp3dPlaneSpec.from_dict(fsp_raw),
-            frames=tuple(Isp3dOverlayFrame.from_dict(f) for f in d["frames"]),
+            fsp=fsp,
+            frames=frames,
             ribbon_half_width_m=float(d.get("ribbon_half_width_m", 0.012)),
             disc_radius_m=float(d.get("disc_radius_m", 0.35)),
             force_scale_m_per_n=float(d.get("force_scale_m_per_n", 0.002)),
@@ -180,26 +181,19 @@ def _validate_inputs(
 ) -> tuple[Arr, Arr, Arr, Arr | None]:
     """Validate shapes and finiteness of trajectory and optional force arrays."""
     t_arr = np.asarray(times_s, dtype=np.float64)
-    hub_arr, head_arr = (
-        np.asarray(hub_pos_m, dtype=np.float64),
-        np.asarray(head_pos_m, dtype=np.float64),
-    )
+    hub, head = np.asarray(hub_pos_m, dtype=float), np.asarray(head_pos_m, dtype=float)
     if t_arr.ndim != 1 or not bool(np.all(np.isfinite(t_arr))):
         raise ValueError("times_s must be a finite 1-D array")
     n = t_arr.shape[0]
     if n > 1 and not bool(np.all(np.diff(t_arr) > 0.0)):
         raise ValueError("times_s must be strictly increasing")
-    for name, arr in (("hub_pos_m", hub_arr), ("head_pos_m", head_arr)):
+    for name, arr in (("hub_pos_m", hub), ("head_pos_m", head)):
         if arr.shape != (n, 3) or not bool(np.all(np.isfinite(arr))):
             raise ValueError(f"{name} must be a finite ({n}, 3) array")
-    forces = (
-        None
-        if net_club_forces_n is None
-        else np.asarray(net_club_forces_n, dtype=np.float64)
-    )
-    if forces is not None and forces.shape != (n, 3):
+    frc = None if net_club_forces_n is None else np.asarray(net_club_forces_n, float)
+    if frc is not None and frc.shape != (n, 3):
         raise ValueError(f"net_club_forces_n must have shape ({n}, 3)")
-    return t_arr, hub_arr, head_arr, forces
+    return t_arr, hub, head, frc
 
 
 def build_isp_3d_overlay_sequence(
@@ -212,8 +206,8 @@ def build_isp_3d_overlay_sequence(
     show_isp_planes: bool = True,
     show_mackenzie_forces: bool = True,
 ) -> Isp3dOverlaySequence:
-    """Build FSP, ISP evolution, and signed MacKenzie force overlays from swing data."""
-    t_arr, hub_arr, head_arr, forces = _validate_inputs(
+    """Build FSP, ISP evolution, and signed MacKenzie force overlays from swing."""
+    t_arr, hub, head, frc = _validate_inputs(
         times_s, hub_pos_m, head_pos_m, net_club_forces_n
     )
     n = len(t_arr)
@@ -224,94 +218,91 @@ def build_isp_3d_overlay_sequence(
             show_isp_planes=show_isp_planes,
             show_mackenzie_forces=show_mackenzie_forces,
         )
-    hub_vel = (
+    hv = (
         np.zeros((1, 3))
         if n == 1
-        else np.asarray(np.gradient(hub_arr, t_arr, axis=0), dtype=np.float64)
+        else np.asarray(np.gradient(hub, t_arr, axis=0), float)
     )
-    head_vel = (
+    dv = (
         np.zeros((1, 3))
         if n == 1
-        else np.asarray(np.gradient(head_arr, t_arr, axis=0), dtype=np.float64)
+        else np.asarray(np.gradient(head, t_arr, axis=0), float)
     )
-    isp_states = compute_isp_sequence(hub_arr, head_arr, hub_vel, head_vel)
+    states = compute_isp_sequence(hub, head, hv, dv)
     fsp_spec: Fsp3dPlaneSpec | None = None
     if n >= 3:
         t_imp = (
             float(impact_time_s)
             if impact_time_s is not None and math.isfinite(impact_time_s)
-            else float(t_arr[int(np.argmax(np.linalg.norm(head_vel, axis=1)))])
+            else float(t_arr[int(np.argmax(np.linalg.norm(dv, axis=1)))])
         )
-        fsp = fit_functional_swing_plane(head_arr, t_arr, t_imp)
+        fsp = fit_functional_swing_plane(head, t_arr, t_imp)
         fsp_spec = Fsp3dPlaneSpec(
             _v3(fsp.origin), _v3(fsp.normal), _v3(fsp.in_plane_x), _v3(fsp.in_plane_y)
         )
-    frames = tuple(
-        Isp3dOverlayFrame(
-            float(t_arr[i]),
-            _v3(st.hub_position_m),
-            _v3(st.head_position_m),
-            _v3(st.shaft_axis_s),
-            _v3(st.sweep_tangent_t),
-            _v3(st.normal_n),
-            st.valid,
+    frames = []
+    for i, s in enumerate(states):
+        mf = (
             None
-            if forces is None
+            if frc is None
             else decompose_mackenzie_force(
-                forces[i],
-                st.shaft_axis_s,
-                st.sweep_tangent_t,
-                st.normal_n,
-                valid=st.valid,
-            ),
+                frc[i], s.shaft_axis_s, s.sweep_tangent_t, s.normal_n, valid=s.valid
+            )
         )
-        for i, st in enumerate(isp_states)
-    )
+        frames.append(
+            Isp3dOverlayFrame(
+                float(t_arr[i]),
+                _v3(s.hub_position_m),
+                _v3(s.head_position_m),
+                _v3(s.shaft_axis_s),
+                _v3(s.sweep_tangent_t),
+                _v3(s.normal_n),
+                s.valid,
+                mf,
+            )
+        )
     return Isp3dOverlaySequence(
         fsp_spec,
-        frames,
+        tuple(frames),
         show_isp_planes=show_isp_planes,
         show_mackenzie_forces=show_mackenzie_forces,
     )
 
 
-def _append_oriented_geom(
-    scene: mujoco.MjvScene,
-    geom_type: int,
-    size: Sequence[float],
+def _geom(
+    sc: mujoco.MjvScene,
+    gt: int,
+    sz: Sequence[float],
     pos: Vec3,
-    axes_cols: tuple[Vec3, Vec3, Vec3],
+    axes: tuple[Vec3, Vec3, Vec3],
     rgba: Rgba,
 ) -> bool:
-    """Append one oriented box or cylinder geom into ``scene``."""
-    if scene.ngeom >= scene.maxgeom:
+    """Append one oriented box or cylinder geom into ``sc``."""
+    if sc.ngeom >= sc.maxgeom:
         return False
+    mat = np.column_stack(axes).astype(np.float64).ravel()
     mujoco.mjv_initGeom(
-        scene.geoms[scene.ngeom],
-        geom_type,
-        np.asarray(size, dtype=np.float64),
-        np.asarray(pos, dtype=np.float64),
-        np.column_stack(axes_cols).astype(np.float64).ravel(),
-        np.asarray(rgba, dtype=np.float32),
+        sc.geoms[sc.ngeom],
+        gt,
+        np.asarray(sz, float),
+        np.asarray(pos, float),
+        mat,
+        np.asarray(rgba, np.float32),
     )
-    scene.ngeom += 1
+    sc.ngeom += 1
     return True
 
 
-def _append_connectors(
-    scene: mujoco.MjvScene,
-    geom_type: int,
-    width: float,
-    segments: Sequence[tuple[Arr, Arr, Rgba]],
+def _conns(
+    sc: mujoco.MjvScene, gt: int, w: float, segs: Sequence[tuple[Arr, Arr, Rgba]]
 ) -> tuple[int, int]:
     """Append connector geoms for non-degenerate ``(p0, p1, rgba)`` items."""
-    added = dropped = 0
-    for p0, p1, rgba in segments:
-        if float(np.linalg.norm(p1 - p0)) < _MIN_ARROW_LEN_M:
-            continue
-        ok = _append_connector(scene, geom_type, width, p0, p1, rgba)
-        added, dropped = added + int(ok), dropped + int(not ok)
-    return added, dropped
+    a = d = 0
+    for p0, p1, rgba in segs:
+        if float(np.linalg.norm(p1 - p0)) >= _MIN_LEN:
+            ok = _append_connector(sc, gt, w, p0, p1, rgba)
+            a, d = a + int(ok), d + int(not ok)
+    return a, d
 
 
 def append_isp_overlays_to_mujoco_scene(
@@ -328,9 +319,7 @@ def append_isp_overlays_to_mujoco_scene(
     if not sequence.frames:
         return SceneGlyphReceipt(added=0, dropped=0)
     if frame_index < 0 or frame_index >= len(sequence.frames):
-        raise IndexError(
-            f"frame_index {frame_index} out of range for {len(sequence.frames)} frames"
-        )
+        raise IndexError(f"frame_index {frame_index} out of range")
     planes = sequence.show_isp_planes if show_isp_planes is None else show_isp_planes
     forces = (
         sequence.show_mackenzie_forces
@@ -338,67 +327,56 @@ def append_isp_overlays_to_mujoco_scene(
         else show_mackenzie_forces
     )
     added = dropped = 0
-    frame = sequence.frames[frame_index]
+    fr = sequence.frames[frame_index]
     if planes and sequence.fsp is not None:
-        fsp = sequence.fsp
-        ok = _append_oriented_geom(
+        f = sequence.fsp
+        axes = (f.in_plane_x, f.in_plane_y, f.normal_n)
+        ok = _geom(
             scene,
             int(mujoco.mjtGeom.mjGEOM_BOX),
-            (fsp.half_extent_m, fsp.half_extent_m, 0.002),
-            fsp.origin_m,
-            (fsp.in_plane_x, fsp.in_plane_y, fsp.normal_n),
-            fsp.rgba,
+            (f.half_extent_m, f.half_extent_m, 0.002),
+            f.origin_m,
+            axes,
+            f.rgba,
         )
         added, dropped = added + int(ok), dropped + int(not ok)
-    if planes and frame.valid:
-        ok = _append_oriented_geom(
+    if planes and fr.valid:
+        axes = (fr.shaft_s, fr.tangent_t, fr.normal_n)
+        ok = _geom(
             scene,
             int(mujoco.mjtGeom.mjGEOM_CYLINDER),
             (sequence.disc_radius_m, 0.002, 0.0),
-            frame.hub_m,
-            (frame.shaft_s, frame.tangent_t, frame.normal_n),
-            _ISP_DISC_RGBA,
+            fr.hub_m,
+            axes,
+            _ISP_RGBA,
         )
         added, dropped = added + int(ok), dropped + int(not ok)
-        hub, head = np.asarray(frame.hub_m), np.asarray(frame.head_m)
-        t_tip = hub + sequence.disc_radius_m * np.asarray(frame.tangent_t)
-        cap_t = int(mujoco.mjtGeom.mjGEOM_CAPSULE)
-        a_e, d_e = _append_connectors(
-            scene,
-            cap_t,
-            0.008,
-            ((hub, head, _SHAFT_EDGE_RGBA), (hub, t_tip, _TANGENT_EDGE_RGBA)),
+        hub, head = np.asarray(fr.hub_m), np.asarray(fr.head_m)
+        t_tip = hub + sequence.disc_radius_m * np.asarray(fr.tangent_t)
+        cap = int(mujoco.mjtGeom.mjGEOM_CAPSULE)
+        a_e, d_e = _conns(
+            scene, cap, 0.008, ((hub, head, _SHAFT_RGBA), (hub, t_tip, _TAN_RGBA))
         )
-        start = max(1, frame_index - _MAX_RIBBON_SEGMENTS + 1)
-        ribbon = [
-            (
-                np.asarray(sequence.frames[i - 1].head_m),
-                np.asarray(sequence.frames[i].head_m),
-                _RIBBON_RGBA,
-            )
-            for i in range(start, frame_index + 1)
-            if sequence.frames[i - 1].valid and sequence.frames[i].valid
+        s0 = max(1, frame_index - _MAX_RIBBON + 1)
+        fs = sequence.frames
+        rib = [
+            (np.asarray(fs[i - 1].head_m), np.asarray(fs[i].head_m), _RIBBON_RGBA)
+            for i in range(s0, frame_index + 1)
+            if fs[i - 1].valid and fs[i].valid
         ]
-        a_r, d_r = _append_connectors(
-            scene, cap_t, 2.0 * sequence.ribbon_half_width_m, ribbon
-        )
+        a_r, d_r = _conns(scene, cap, 2.0 * sequence.ribbon_half_width_m, rib)
         added, dropped = added + a_e + a_r, dropped + d_e + d_r
-    decomp = frame.mackenzie_force
-    if forces and frame.valid and decomp is not None and decomp.valid:
-        hub, scale = (
-            np.asarray(frame.hub_m, dtype=np.float64),
-            float(sequence.force_scale_m_per_n),
+    dec = fr.mackenzie_force
+    if forces and fr.valid and dec is not None and dec.valid:
+        hub, sc = np.asarray(fr.hub_m, float), float(sequence.force_scale_m_per_n)
+        ts = (
+            (dec.f_shaft_n, fr.shaft_s, _F_COLS[0]),
+            (dec.f_tangent_n, fr.tangent_t, _F_COLS[1]),
+            (dec.f_normal_n, fr.normal_n, _F_COLS[2]),
         )
-        arrows = [
-            (hub, hub + float(val) * scale * np.asarray(ax, dtype=np.float64), col)
-            for val, ax, col in (
-                (decomp.f_shaft_n, frame.shaft_s, _FORCE_COLS[0]),
-                (decomp.f_tangent_n, frame.tangent_t, _FORCE_COLS[1]),
-                (decomp.f_normal_n, frame.normal_n, _FORCE_COLS[2]),
-            )
+        arrs = [
+            (hub, hub + float(v) * sc * np.asarray(ax, float), c) for v, ax, c in ts
         ]
-        a_m, d_m = _append_connectors(
-            scene, int(mujoco.mjtGeom.mjGEOM_ARROW), 0.016, arrows
-        )
+        a_m, d_m = _conns(scene, int(mujoco.mjtGeom.mjGEOM_ARROW), 0.016, arrs)
         added, dropped = added + a_m, dropped + d_m
     return SceneGlyphReceipt(added=added, dropped=dropped)

@@ -31,46 +31,38 @@ from src.tools.native_viewer_export.overlay_feed import OverlayFeed
 pytestmark = pytest.mark.unit
 
 
-def _make_scene(maxgeom: int = 200) -> mujoco.MjvScene:
-    return mujoco.MjvScene(
-        mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>"), maxgeom=maxgeom
-    )
+def _scene(maxgeom: int = 200) -> mujoco.MjvScene:
+    m = mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>")
+    return mujoco.MjvScene(m, maxgeom=maxgeom)
 
 
 def _swing(
     n: int = 15, *, stall: int | None = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    t, a = np.linspace(0.0, 0.28, n), np.linspace(-math.pi / 3.0, math.pi / 3.0, n)
+    t = np.linspace(0.0, 0.28, n)
+    a = np.linspace(-math.pi / 3.0, math.pi / 3.0, n)
     z, o = np.zeros(n), np.ones(n)
     hub = np.column_stack([0.2 * np.sin(a), z, 1.1 - 0.05 * np.cos(a)])
     head = hub + np.column_stack([np.sin(a), 0.25 * o, -np.cos(a)])
     if stall is not None:
         head[stall] = hub[stall]
-    forces = np.column_stack([120.0 * np.cos(a), -40.0 * o, 80.0 * np.sin(a)])
-    return t, hub, head, forces
+    frc = np.column_stack([120.0 * np.cos(a), -40.0 * o, 80.0 * np.sin(a)])
+    return t, hub, head, frc
 
 
-def _count(scene: mujoco.MjvScene, gtype: mujoco.mjtGeom) -> int:
-    return sum(1 for i in range(scene.ngeom) if int(scene.geoms[i].type) == int(gtype))
+def _cnt(sc: mujoco.MjvScene, gt: mujoco.mjtGeom) -> int:
+    return sum(1 for i in range(sc.ngeom) if int(sc.geoms[i].type) == int(gt))
 
 
 def test_build_isp_3d_overlay_sequence_computes_fsp_isp_and_mackenzie() -> None:
-    t, hub, head, forces = _swing()
+    t, hub, head, frc = _swing()
     seq = build_isp_3d_overlay_sequence(
-        t, hub, head, net_club_forces_n=forces, impact_time_s=float(t[7])
+        t, hub, head, net_club_forces_n=frc, impact_time_s=float(t[7])
     )
-    assert (
-        isinstance(seq, Isp3dOverlaySequence)
-        and isinstance(seq.fsp, Fsp3dPlaneSpec)
-        and len(seq.frames) == len(t)
-    )
+    assert isinstance(seq.fsp, Fsp3dPlaneSpec) and len(seq.frames) == len(t)
     mid = seq.frames[7]
-    assert (
-        isinstance(mid, Isp3dOverlayFrame)
-        and mid.valid
-        and mid.mackenzie_force is not None
-        and mid.mackenzie_force.valid
-    )
+    assert isinstance(mid, Isp3dOverlayFrame) and mid.valid
+    assert mid.mackenzie_force is not None and mid.mackenzie_force.valid
     s, tn, n = (
         np.asarray(mid.shaft_s),
         np.asarray(mid.tangent_t),
@@ -78,7 +70,7 @@ def test_build_isp_3d_overlay_sequence_computes_fsp_isp_and_mackenzie() -> None:
     )
     assert all(np.isclose(np.linalg.norm(v), 1.0, atol=1e-5) for v in (s, tn, n))
     assert abs(float(np.dot(s, tn))) < 1e-5 and abs(float(np.dot(s, n))) < 1e-5
-    f = forces[7]
+    f = frc[7]
     assert math.isclose(
         mid.mackenzie_force.f_shaft_n, float(np.dot(f, s)), rel_tol=1e-5
     )
@@ -105,35 +97,30 @@ def test_validate_inputs_rejects_bad_times_and_shapes() -> None:
 
 
 def test_append_isp_overlays_renders_and_respects_toggles() -> None:
-    t, hub, head, forces = _swing(10)
-    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=forces)
-    sc = _make_scene(256)
+    t, hub, head, frc = _swing(10)
+    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=frc)
+    sc = _scene(256)
     r = append_isp_overlays_to_mujoco_scene(sc, seq, frame_index=6)
     assert r.added == sc.ngeom and r.dropped == 0
+    g = mujoco.mjtGeom
     assert (
-        _count(sc, mujoco.mjtGeom.mjGEOM_BOX) == 1
-        and _count(sc, mujoco.mjtGeom.mjGEOM_CYLINDER) == 1
-    )
-    assert (
-        _count(sc, mujoco.mjtGeom.mjGEOM_ARROW) == 3
-        and _count(sc, mujoco.mjtGeom.mjGEOM_CAPSULE) >= 5
-    )
+        _cnt(sc, g.mjGEOM_BOX),
+        _cnt(sc, g.mjGEOM_CYLINDER),
+        _cnt(sc, g.mjGEOM_ARROW),
+    ) == (1, 1, 3)
+    assert _cnt(sc, g.mjGEOM_CAPSULE) >= 5
 
-    no_p = _make_scene(64)
+    no_p = _scene(64)
     append_isp_overlays_to_mujoco_scene(no_p, seq, 6, show_isp_planes=False)
     assert (
-        _count(no_p, mujoco.mjtGeom.mjGEOM_BOX) == 0
-        and _count(no_p, mujoco.mjtGeom.mjGEOM_CYLINDER) == 0
-        and _count(no_p, mujoco.mjtGeom.mjGEOM_ARROW) == 3
-    )
+        _cnt(no_p, g.mjGEOM_BOX),
+        _cnt(no_p, g.mjGEOM_CYLINDER),
+        _cnt(no_p, g.mjGEOM_ARROW),
+    ) == (0, 0, 3)
 
-    no_f = _make_scene(64)
+    no_f = _scene(64)
     append_isp_overlays_to_mujoco_scene(no_f, seq, 6, show_mackenzie_forces=False)
-    assert (
-        _count(no_f, mujoco.mjtGeom.mjGEOM_ARROW) == 0
-        and _count(no_f, mujoco.mjtGeom.mjGEOM_BOX) == 1
-    )
-
+    assert _cnt(no_f, g.mjGEOM_ARROW) == 0 and _cnt(no_f, g.mjGEOM_BOX) == 1
     with pytest.raises(IndexError):
         append_isp_overlays_to_mujoco_scene(no_f, seq, frame_index=99)
 
@@ -141,25 +128,25 @@ def test_append_isp_overlays_renders_and_respects_toggles() -> None:
 def test_append_isp_overlays_breaks_ribbon_caps_window_and_maxgeom() -> None:
     t_ok, h_ok, hd_ok, f_ok = _swing(10)
     seq_ok = build_isp_3d_overlay_sequence(t_ok, h_ok, hd_ok, net_club_forces_n=f_ok)
-    sc_ok = _make_scene(256)
+    sc_ok = _scene(256)
     append_isp_overlays_to_mujoco_scene(sc_ok, seq_ok, frame_index=8)
 
     t_g, h_g, hd_g, _ = _swing(10, stall=4)
     seq_g = build_isp_3d_overlay_sequence(t_g, h_g, hd_g)
     assert not seq_g.frames[4].valid
-    sc_g = _make_scene(256)
+    sc_g = _scene(256)
     append_isp_overlays_to_mujoco_scene(sc_g, seq_g, frame_index=8)
     cap = mujoco.mjtGeom.mjGEOM_CAPSULE
-    assert _count(sc_g, cap) == _count(sc_ok, cap) - 2
+    assert _cnt(sc_g, cap) == _cnt(sc_ok, cap) - 2
 
     t_l, h_l, hd_l, _ = _swing(80)
-    sc_l = _make_scene(256)
+    sc_l = _scene(256)
     append_isp_overlays_to_mujoco_scene(
-        sc_l, build_isp_3d_overlay_sequence(t_l, h_l, hd_l), frame_index=79
+        sc_l, build_isp_3d_overlay_sequence(t_l, h_l, hd_l), 79
     )
-    assert _count(sc_l, cap) == 62  # 2 triad edges + 60 capped ribbon segments
+    assert _cnt(sc_l, cap) == 62
 
-    sc_t = _make_scene(3)
+    sc_t = _scene(3)
     r = append_isp_overlays_to_mujoco_scene(sc_t, seq_ok, frame_index=5)
     assert sc_t.ngeom == 3 and r.added == 3 and r.dropped > 0
 
@@ -169,19 +156,10 @@ def test_apply_scene_overlays_isp_hook_is_opt_in() -> None:
     sc0 = mujoco.MjvScene(m, maxgeom=128)
     apply_scene_overlays(m, sc0, 0, None, None, None)
     assert sc0.ngeom == 0
-    t, hub, head, forces = _swing(6)
+    t, hub, head, frc = _swing(6)
     sc1 = mujoco.MjvScene(m, maxgeom=128)
-    apply_scene_overlays(
-        m,
-        sc1,
-        3,
-        None,
-        None,
-        None,
-        isp_overlay=build_isp_3d_overlay_sequence(
-            t, hub, head, net_club_forces_n=forces
-        ),
-    )
+    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=frc)
+    apply_scene_overlays(m, sc1, 3, None, None, None, isp_overlay=seq)
     assert sc1.ngeom > 0
 
 
@@ -197,28 +175,24 @@ def test_request_schema_accepts_isp_and_mackenzie_flags(
     bp = tmp_path / "b.npz"
     bp.write_bytes(b"")
     monkeypatch.setattr(rs, "allowed_roots", lambda: ((tmp_path,), tmp_path))
-    v = rs.validate(
-        {
-            "options": {
-                "bundle": str(bp),
-                "out": str(tmp_path / "o"),
-                "swing": "s",
-                "isp_overlay": True,
-                "mackenzie_forces": True,
-            }
-        }
-    )
+    opts = {
+        "bundle": str(bp),
+        "out": str(tmp_path / "o"),
+        "swing": "s",
+        "isp_overlay": True,
+        "mackenzie_forces": True,
+    }
+    v = rs.validate({"options": opts})
     assert "--isp-overlay" in v["argv"] and "--mackenzie-forces" in v["argv"]
 
 
 def test_isp_sequence_roundtrip_and_worker_job_length_check(tmp_path: Path) -> None:
-    t, hub, head, forces = _swing(6, stall=2)
-    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=forces)
+    t, hub, head, frc = _swing(6, stall=2)
+    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=frc)
     restored = Isp3dOverlaySequence.from_dict(json.loads(json.dumps(seq.to_dict())))
     assert len(restored.frames) == 6 and restored.fsp == seq.fsp
-    assert restored.frames[2].mackenzie_force is not None and math.isnan(
-        restored.frames[2].mackenzie_force.f_shaft_n
-    )
+    assert restored.frames[2].mackenzie_force is not None
+    assert math.isnan(restored.frames[2].mackenzie_force.f_shaft_n)
     p = tmp_path / "isp.json"
     p.write_text(json.dumps(seq.slice_indices([0, 2]).to_dict()), encoding="utf-8")
     job = WorkerJob(
@@ -243,38 +217,25 @@ def test_mujoco_worker_end_to_end_renders_isp_fsp_mackenzie_geoms(
     xml = '<mujoco><worldbody><body name="b"><joint name="j" type="hinge"/><geom size="0.05"/></body></worldbody></mujoco>'
     q = np.zeros((5, 1), dtype=np.float64)
     bundle = InputBundle(
-        spec_bytes=b'{"coordinate_order": ["j"]}',
-        coordinate_order=("j",),
-        dt_s=0.02,
-        q0=q[0],
-        v0=q[0],
-        efforts=q[:-1],
-        reference_q=q,
-        reference_v=q,
-        reference_engine="mujoco",
+        b'{"coordinate_order": ["j"]}', ("j",), 0.02, q[0], q[0], q[:-1], q, q, "mujoco"
     )
     swing = SwingInput(
         bundle=bundle, q=q, swing="s", club="driver", rollout_engine="mujoco"
     )
-    t, hub, head, forces = _swing(5)
+    t, hub, head, frc = _swing(5)
+    seq = build_isp_3d_overlay_sequence(t, hub, head, net_club_forces_n=frc)
     feed = OverlayFeed(
         frame_at=lambda _i: ForceTorqueFrame(time_s=0.0, engine="mujoco", wrenches=()),
-        isp_overlay=build_isp_3d_overlay_sequence(
-            t, hub, head, net_club_forces_n=forces
-        ),
+        isp_overlay=seq,
     )
-    job = stage_job(
-        swing,
-        ExportSettings(
-            views=("face_on",), width=32, height=32, multiview=False, ball=False
-        ),
-        [0, 2, 4],
-        feed,
-        tmp_path,
+    st = ExportSettings(
+        views=("face_on",), width=32, height=32, multiview=False, ball=False
     )
+    job = stage_job(swing, st, [0, 2, 4], feed, tmp_path)
     jf = tmp_path / "job.json"
     job.dump(jf)
     counts: list[tuple[int, int, int, int]] = []
+    g = mujoco.mjtGeom
 
     class _FakeRenderer:
         def __init__(self, model: mujoco.MjModel, _h: int, _w: int) -> None:
@@ -286,10 +247,10 @@ def test_mujoco_worker_end_to_end_renders_isp_fsp_mackenzie_geoms(
         def render(self) -> np.ndarray:
             counts.append(
                 (
-                    _count(self.scene, mujoco.mjtGeom.mjGEOM_BOX),
-                    _count(self.scene, mujoco.mjtGeom.mjGEOM_CYLINDER),
-                    _count(self.scene, mujoco.mjtGeom.mjGEOM_CAPSULE),
-                    _count(self.scene, mujoco.mjtGeom.mjGEOM_ARROW),
+                    _cnt(self.scene, g.mjGEOM_BOX),
+                    _cnt(self.scene, g.mjGEOM_CYLINDER),
+                    _cnt(self.scene, g.mjGEOM_CAPSULE),
+                    _cnt(self.scene, g.mjGEOM_ARROW),
                 )
             )
             return np.zeros((32, 32, 3), dtype=np.uint8)
