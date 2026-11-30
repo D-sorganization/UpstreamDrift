@@ -1,7 +1,7 @@
 """Source-bound model visual proxies, distinct from measured anatomical surfaces."""
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from types import MappingProxyType
 import hashlib
 import json
@@ -142,7 +142,9 @@ class NativeShapeOverlay:
     options: ShapeOverlayOptions
     surfaces: tuple[LocalSurface, ...]
     provenance: dict[str, Any]
-    appearance: Mapping[str, tuple[int, int, int]] = MappingProxyType({})
+    appearance: Mapping[str, tuple[int, int, int]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def prepare(
