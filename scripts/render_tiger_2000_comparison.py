@@ -23,7 +23,9 @@ import platform
 import sys
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 import numpy as np
 
@@ -92,6 +94,7 @@ _JOINTS = (
 
 
 def load_rows(capture: Path) -> list[dict]:
+    """Read the capture's pinned observation records in file order."""
     lines = (capture / "observations.jsonl").read_text("utf-8").splitlines()
     return [json.loads(ln) for ln in lines if ln.strip()]
 
@@ -116,6 +119,7 @@ def _seg_from_down(a, b) -> float:
 
 
 def source_facing(rows: list[dict]) -> str:
+    """Majority vote of the landmark facing over detected frames ('left'/'right')."""
     votes = [
         tbf.source_facing_from_landmarks(r["observation"]["landmarks"])
         for r in rows
@@ -236,6 +240,7 @@ def pose_driver(model, data, review: dict):
 
 
 def camera_frame(data, cam) -> tbf.CameraFrame:
+    """Snapshot MuJoCo's live camera frame into the shared CameraFrame record."""
     pos, fwd, up, right = (np.zeros((3, 1)) for _ in range(4))
     mujoco.mjv_cameraFrame(pos, fwd, up, right, data, cam)
     vec = lambda a: tuple(float(c) for c in a.ravel())  # noqa: E731
@@ -245,6 +250,8 @@ def camera_frame(data, cam) -> tbf.CameraFrame:
 
 
 def skeleton_world(model, data) -> dict:
+    """World positions of the BODIES landmarks plus shoulder/hip midpoints."""
+
     def pos(name):
         b = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
         return data.xpos[b].copy() if b >= 0 else np.full(3, np.nan)
@@ -256,6 +263,7 @@ def skeleton_world(model, data) -> dict:
 
 
 def label(text: str, width: int) -> np.ndarray:
+    """White-on-black caption band of the given width, for still footers."""
     band = np.zeros((30, width, 3), np.uint8)
     cv2.putText(
         band,
@@ -271,6 +279,7 @@ def label(text: str, width: int) -> np.ndarray:
 
 
 def leg_series(rows: list[dict], fs: float) -> tuple:
+    """Per-side (left, right) knee flexion magnitudes and hip->knee angles."""
     knees, hips = [], []
     for s in ("left", "right"):
         knees.append(
@@ -296,7 +305,35 @@ def leg_series(rows: list[dict], fs: float) -> tuple:
     return tuple(knees), tuple(hips)
 
 
-def main() -> None:
+@dataclass(frozen=True)
+class Swing:
+    """Fitted clip state shared by the render stages."""
+
+    facing: str
+    phases: list[str]
+    stills: dict[str, int]
+    fids: tuple[Any, ...]
+    res: ttf.TigerFitResult
+    q_fit: np.ndarray
+    knee: tuple[Any, ...]
+    hip: tuple[Any, ...]
+
+
+@dataclass
+class Scene:
+    """Live MuJoCo model/data/renderer/camera plus the validated pose driver."""
+
+    model: mujoco.MjModel
+    data: mujoco.MjData
+    renderer: mujoco.Renderer
+    cam: mujoco.MjvCamera
+    apply_pose: Callable[..., None]
+    base_qpos: np.ndarray
+    missing: list[str]
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """CLI: capture dir, output dir, pinned model zip and requested azimuth."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--capture", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -306,10 +343,11 @@ def main() -> None:
         default=REPO / "assets/player_models/player-models.zip",
     )
     ap.add_argument("--azimuth", type=float, default=90.0)
-    args = ap.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
+    return ap.parse_args(argv)
 
-    rows = load_rows(args.capture)
+
+def fit_swing(rows: list[dict]) -> Swing:
+    """Derive facing, Track C targets, phase hints and the fitted trajectory."""
     facing = source_facing(rows)
     fs = 1.0 if facing == "right" else -1.0
     tgt, conf = build_targets(rows, facing)
@@ -324,151 +362,232 @@ def main() -> None:
             tuple(float(c) for c in conf),
         )
     )
-    q_fit = np.asarray(res.fitted_angles, float)
     knee, hip = leg_series(rows, fs)
+    return Swing(
+        facing=facing,
+        phases=phases,
+        stills=stills,
+        fids=fids,
+        res=res,
+        q_fit=np.asarray(res.fitted_angles, float),
+        knee=knee,
+        hip=hip,
+    )
 
-    with tempfile.TemporaryDirectory() as td:
-        tdp = Path(td)
-        with zipfile.ZipFile(args.model_zip) as z:
-            (tdp / "model.xml").write_bytes(z.read(ZIP_ENTRY + "model.xml"))
-            review = json.loads(z.read(ZIP_ENTRY + "review_pose.json"))
-        model = mujoco.MjModel.from_xml_path(str(tdp / "model.xml"))
-        model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
-        data = mujoco.MjData(model)
-        apply_pose, base_qpos, missing = pose_driver(model, data, review)
-        renderer = mujoco.Renderer(model, HEIGHT, WIDTH)
-        cam = mujoco.MjvCamera()
-        cam.type = 0
-        cam.azimuth, cam.elevation, cam.distance = args.azimuth, -12.0, 2.6
-        cam.lookat[:] = [float(base_qpos[0]), 0.0, 1.0]
 
-        def pinhole() -> tbf.PinholeCameraModel:
-            return tbf.camera_frame_to_pinhole(
-                camera_frame(data, cam),
-                camera_id="tiger-2000-profile",
-                width_px=WIDTH,
-                height_px=HEIGHT,
-                fovy_deg=float(model.vis.global_.fovy),
-            )
+def open_scene(tdp: Path, model_zip: Path, azimuth: float) -> Scene:
+    """Unpack the pinned model into tdp; build renderer, profile camera, driver."""
+    with zipfile.ZipFile(model_zip) as z:
+        (tdp / "model.xml").write_bytes(z.read(ZIP_ENTRY + "model.xml"))
+        review = json.loads(z.read(ZIP_ENTRY + "review_pose.json"))
+    model = mujoco.MjModel.from_xml_path(str(tdp / "model.xml"))
+    model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
+    data = mujoco.MjData(model)
+    apply_pose, base_qpos, missing = pose_driver(model, data, review)
+    renderer = mujoco.Renderer(model, HEIGHT, WIDTH)
+    cam = mujoco.MjvCamera()
+    cam.type = 0
+    cam.azimuth, cam.elevation, cam.distance = azimuth, -12.0, 2.6
+    cam.lookat[:] = [float(base_qpos[0]), 0.0, 1.0]
+    return Scene(
+        model=model,
+        data=data,
+        renderer=renderer,
+        cam=cam,
+        apply_pose=apply_pose,
+        base_qpos=base_qpos,
+        missing=missing,
+    )
 
-        def pose(i: int) -> None:
-            apply_pose(i, q_fit, knee, hip)
 
-        # Facing gate: measure the model under the requested camera, flip 180
-        # degrees when it disagrees with the source; keep the resolved azimuth.
-        pose(0)
-        cam0, pts0, cam_px = cam.azimuth, skeleton_world(model, data), pinhole()
-        model_facing = tbf.model_facing_from_pixels(
-            project_point_to_pixel(tuple(pts0["nose"]), cam_px)[:2],
-            project_point_to_pixel(tuple(pts0["hip_mid"]), cam_px)[:2],
-        )
-        cam.azimuth = tbf.resolve_profile_azimuth(cam.azimuth, model_facing, facing)
+def pinhole(scene: Scene) -> tbf.PinholeCameraModel:
+    """Scene's live camera pose as a pinhole model, via the renderer's frame."""
+    return tbf.camera_frame_to_pinhole(
+        camera_frame(scene.data, scene.cam),
+        camera_id="tiger-2000-profile",
+        width_px=WIDTH,
+        height_px=HEIGHT,
+        fovy_deg=float(scene.model.vis.global_.fovy),
+    )
 
-        align = {}
-        for i in stills.values():
-            pose(i)
-            src = cv2.imread(str(args.capture / rows[i]["image"]))
-            renderer.update_scene(data, camera=cam)
-            img = renderer.render()[:, :, ::-1].copy()
-            cam_px, pts = pinhole(), skeleton_world(model, data)
-            px = {k: project_point_to_pixel(tuple(v), cam_px) for k, v in pts.items()}
-            pairs = [(px[k][:2], tuple(_lm(rows[i], k))) for k in FIT_COLS if px[k][2]]
-            fit = tbf.fit_similarity_transform(
-                [p for p, _ in pairs], [s for _, s in pairs]
-            )
-            proj = {
-                k: fit.transform.apply([px[k][:2]])[0]
-                for k in px
-                if not math.isnan(px[k][0])
-            }
-            overlay = src.copy()
-            for a, b in EDGES:
-                if a in proj and b in proj:
-                    cv2.line(
-                        overlay,
-                        tuple(map(int, proj[a])),
-                        tuple(map(int, proj[b])),
-                        (255, 255, 0),
-                        2,
-                    )
-            for k in FIT_COLS:
-                if k in proj:
-                    cv2.circle(overlay, tuple(map(int, proj[k])), 4, (0, 255, 255), -1)
-            tag = (
-                f"{fids[i]} {phases[i]} | aligned overlay | facing gate "
-                f"{cam0:.0f}->{cam.azimuth:.0f} (model was {model_facing}, "
-                f"source {facing}) | residual mean/max "
-                f"{fit.mean_residual_px:.1f}/{fit.max_residual_px:.1f} px"
-            )
-            cv2.imwrite(
-                str(args.out / f"tiger_2000_overlay_{phases[i]}.png"),
-                np.vstack([overlay, label(tag, WIDTH)]),
-            )
-            cv2.imwrite(
-                str(args.out / f"tiger_2000_side_by_side_{phases[i]}.png"),
-                np.vstack([np.hstack([src, img]), label(tag, 2 * WIDTH)]),
-            )
-            align[phases[i]] = {
-                "frame_id": fids[i],
-                "scale": fit.transform.scale,
-                "tx": fit.transform.tx,
-                "ty": fit.transform.ty,
-                "mean_residual_px": fit.mean_residual_px,
-                "max_residual_px": fit.max_residual_px,
-            }
-        card = res.to_scorecard_dict()
-        receipt = {
-            "provenance": (
-                f"UpstreamDrift @ {platform.python_version()} mujoco "
-                f"{mujoco.__version__} | capture {args.capture} | "
-                f"observations_sha256 "
-                f"{hashlib.sha256((args.capture / 'observations.jsonl').read_bytes()).hexdigest()} "
-                f"| model {args.model_zip.name}:{ZIP_ENTRY}"
-            ),
-            "source_facing": facing,
-            "model_facing_at_requested_azimuth": model_facing,
-            "azimuth_requested_deg": float(cam0),
-            "azimuth_resolved_deg": float(cam.azimuth),
-            "unmapped_joints": missing,
-            "fit": {
-                k: card.get(k)
-                for k in (
-                    "mode",
-                    "claim_label",
-                    "mean_2d_reprojection_rmse",
-                    "config_sha256",
-                    "scorecard_sha256",
-                    "timebase",
-                    "qualification",
-                )
-            },
-            "overlay_alignment": align,
-            "disclosures": {
-                "targets": "12-column Track C targets re-derived from pinned 2D "
-                "landmarks with a disclosed 0.55 m hip->shoulder proxy scale and "
-                "zero lateral/axial (unobservable in this near-profile view); not "
-                "byte-identical to the deleted lane derivation",
-                "phases": "auto-derived hints from wrist height, not reviewed "
-                "human annotations",
-                "timebase": "unverified; image-observations-only qualification",
-                "overlay": "skeleton aligned by measured similarity fit; residuals "
-                "reported per phase, never assumed",
-            },
+
+def apply_frame(scene: Scene, swing: Swing, i: int) -> None:
+    """Drive the model to fitted frame i with the delta-from-address recipe."""
+    scene.apply_pose(i, swing.q_fit, swing.knee, swing.hip)
+
+
+def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
+    """Measure model facing at the requested azimuth; flip 180 degrees if wrong.
+
+    Returns the requested azimuth and the measured model facing; the camera
+    is left at the resolved azimuth so the gate is applied once (#16056).
+    """
+    apply_frame(scene, swing, 0)
+    cam0 = float(scene.cam.azimuth)
+    cam_px = pinhole(scene)
+    pts0 = skeleton_world(scene.model, scene.data)
+    model_facing = tbf.model_facing_from_pixels(
+        project_point_to_pixel(tuple(pts0["nose"]), cam_px)[:2],
+        project_point_to_pixel(tuple(pts0["hip_mid"]), cam_px)[:2],
+    )
+    scene.cam.azimuth = tbf.resolve_profile_azimuth(
+        scene.cam.azimuth, model_facing, swing.facing
+    )
+    return cam0, model_facing
+
+
+def render_stills(
+    scene: Scene,
+    swing: Swing,
+    rows: list[dict],
+    capture: Path,
+    out: Path,
+    cam0: float,
+    model_facing: str,
+) -> dict:
+    """Write aligned-overlay and side-by-side stills per phase; return fits.
+
+    Each representative frame projects the skeleton through the live camera,
+    aligns it onto the broadcast landmarks with a measured similarity fit and
+    reports the per-phase residuals in the caption and alignment record.
+    """
+    align: dict = {}
+    for i in swing.stills.values():
+        apply_frame(scene, swing, i)
+        src = cv2.imread(str(capture / rows[i]["image"]))
+        scene.renderer.update_scene(scene.data, camera=scene.cam)
+        img = scene.renderer.render()[:, :, ::-1].copy()
+        cam_px, pts = pinhole(scene), skeleton_world(scene.model, scene.data)
+        px = {k: project_point_to_pixel(tuple(v), cam_px) for k, v in pts.items()}
+        pairs = [(px[k][:2], tuple(_lm(rows[i], k))) for k in FIT_COLS if px[k][2]]
+        sim = tbf.fit_similarity_transform([p for p, _ in pairs], [s for _, s in pairs])
+        proj = {
+            k: sim.transform.apply([px[k][:2]])[0]
+            for k in px
+            if not math.isnan(px[k][0])
         }
-        (args.out / "tiger_2000_facing_overlay_receipt.json").write_text(
-            json.dumps(receipt, indent=1), "utf-8"
+        overlay = src.copy()
+        for a, b in EDGES:
+            if a in proj and b in proj:
+                cv2.line(
+                    overlay,
+                    tuple(map(int, proj[a])),
+                    tuple(map(int, proj[b])),
+                    (255, 255, 0),
+                    2,
+                )
+        for k in FIT_COLS:
+            if k in proj:
+                cv2.circle(overlay, tuple(map(int, proj[k])), 4, (0, 255, 255), -1)
+        tag = (
+            f"{swing.fids[i]} {swing.phases[i]} | aligned overlay | facing gate "
+            f"{cam0:.0f}->{scene.cam.azimuth:.0f} (model was {model_facing}, "
+            f"source {swing.facing}) | residual mean/max "
+            f"{sim.mean_residual_px:.1f}/{sim.max_residual_px:.1f} px"
         )
-        print(
-            json.dumps(
-                {
-                    "source_facing": facing,
-                    "azimuth": [float(cam0), float(cam.azimuth)],
-                    "rmse": card["mean_2d_reprojection_rmse"],
-                    "phases": sorted(align),
-                },
-                indent=1,
+        phase = swing.phases[i]
+        cv2.imwrite(
+            str(out / f"tiger_2000_overlay_{phase}.png"),
+            np.vstack([overlay, label(tag, WIDTH)]),
+        )
+        cv2.imwrite(
+            str(out / f"tiger_2000_side_by_side_{phase}.png"),
+            np.vstack([np.hstack([src, img]), label(tag, 2 * WIDTH)]),
+        )
+        align[phase] = {
+            "frame_id": swing.fids[i],
+            "scale": sim.transform.scale,
+            "tx": sim.transform.tx,
+            "ty": sim.transform.ty,
+            "mean_residual_px": sim.mean_residual_px,
+            "max_residual_px": sim.max_residual_px,
+        }
+    return align
+
+
+def build_receipt(
+    args: argparse.Namespace,
+    swing: Swing,
+    scene: Scene,
+    cam0: float,
+    model_facing: str,
+    align: dict,
+) -> dict:
+    """Receipt: provenance, facing-gate numbers, scorecard and disclosures."""
+    card = swing.res.to_scorecard_dict()
+    return {
+        "provenance": (
+            f"UpstreamDrift @ {platform.python_version()} mujoco "
+            f"{mujoco.__version__} | capture {args.capture} | "
+            f"observations_sha256 "
+            f"{hashlib.sha256((args.capture / 'observations.jsonl').read_bytes()).hexdigest()} "
+            f"| model {args.model_zip.name}:{ZIP_ENTRY}"
+        ),
+        "source_facing": swing.facing,
+        "model_facing_at_requested_azimuth": model_facing,
+        "azimuth_requested_deg": float(cam0),
+        "azimuth_resolved_deg": float(scene.cam.azimuth),
+        "unmapped_joints": scene.missing,
+        "fit": {
+            k: card.get(k)
+            for k in (
+                "mode",
+                "claim_label",
+                "mean_2d_reprojection_rmse",
+                "config_sha256",
+                "scorecard_sha256",
+                "timebase",
+                "qualification",
             )
+        },
+        "overlay_alignment": align,
+        "disclosures": {
+            "targets": "12-column Track C targets re-derived from pinned 2D "
+            "landmarks with a disclosed 0.55 m hip->shoulder proxy scale and "
+            "zero lateral/axial (unobservable in this near-profile view); not "
+            "byte-identical to the deleted lane derivation",
+            "phases": "auto-derived hints from wrist height, not reviewed "
+            "human annotations",
+            "timebase": "unverified; image-observations-only qualification",
+            "overlay": "skeleton aligned by measured similarity fit; residuals "
+            "reported per phase, never assumed",
+        },
+    }
+
+
+def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> None:
+    """Facing gate, phase stills, side-by-sides and receipt for one capture."""
+    swing = fit_swing(rows)
+    scene = open_scene(tdp, args.model_zip, args.azimuth)
+    cam0, model_facing = apply_facing_gate(scene, swing)
+    align = render_stills(
+        scene, swing, rows, args.capture, args.out, cam0, model_facing
+    )
+    receipt = build_receipt(args, swing, scene, cam0, model_facing, align)
+    (args.out / "tiger_2000_facing_overlay_receipt.json").write_text(
+        json.dumps(receipt, indent=1), "utf-8"
+    )
+    card = swing.res.to_scorecard_dict()
+    print(
+        json.dumps(
+            {
+                "source_facing": swing.facing,
+                "azimuth": [cam0, float(scene.cam.azimuth)],
+                "rmse": card["mean_2d_reprojection_rmse"],
+                "phases": sorted(align),
+            },
+            indent=1,
         )
+    )
+
+
+def main() -> None:
+    """Entry point: load the capture, then render under a temporary model dir."""
+    args = parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    rows = load_rows(args.capture)
+    with tempfile.TemporaryDirectory() as td:
+        render_session(Path(td), args, rows)
 
 
 if __name__ == "__main__":
