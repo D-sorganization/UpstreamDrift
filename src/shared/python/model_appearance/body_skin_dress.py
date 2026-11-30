@@ -235,6 +235,7 @@ class _Fields:
     ankle: Array  # positive up the leg from the trouser hem (the last field)
 
     def stack(self) -> Array:
+        """Stack all fields column-wise into a single array."""
         return np.column_stack([getattr(self, f.name) for f in fields(self)])
 
 
