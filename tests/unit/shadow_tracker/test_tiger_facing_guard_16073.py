@@ -23,9 +23,18 @@ _PHASES = ("address", "backswing", "top", "impact")
 
 
 def _obs() -> ttf.FitterObservationInput:
-    """Build a deterministic 4-frame fused observation bundle."""
+    """Build a deterministic 4-frame fused observation bundle.
+
+    Every joint carries its own target value. A bundle whose twelve DOFs share
+    one number is symmetric under the lead/trail wrist swap, so the solver can
+    return bit-identical grips and their separation is only float-rounding
+    noise (this made the geometry guard below pass on Windows and fail as
+    exactly 0.0 on the Linux CI shard).
+    """
     fids = tuple(f"f-{i}" for i in range(len(_PHASES)))
-    rows = tuple(tuple(0.02 * i for _ in range(12)) for i in range(len(_PHASES)))
+    rows = tuple(
+        tuple(0.02 * i + 0.001 * j for j in range(12)) for i in range(len(_PHASES))
+    )
     return ttf.FitterObservationInput("fused_AB", fids, _PHASES, rows)
 
 
@@ -167,7 +176,8 @@ def test_fitted_model_points_expose_the_solved_pose_geometry() -> None:
     pts = ttf.fitted_model_points(res)
     assert pts.shape == (len(_PHASES), 2, 3)
     assert np.isfinite(pts).all()
-    assert float(np.max(np.linalg.norm(pts[:, 0] - pts[:, 1], axis=1))) > 0.0
+    sep = float(np.max(np.linalg.norm(pts[:, 0] - pts[:, 1], axis=1)))
+    assert sep > 1e-9
 
 
 def test_rotate_pose_to_facing_moves_the_geometry_by_the_measured_yaw() -> None:
