@@ -9,7 +9,11 @@ import pytest
 
 from src.shared.python.core.handedness import Handedness
 from src.shared.python.grip_spec import GripSpec
-from src.shared.python.grip_spec.shaft_roll import resolved_shaft_roll_deg
+from src.shared.python.grip_spec.shaft_roll import (
+    APPEARANCE_GRIP_SHAFT_AXIS,
+    apply_shaft_roll,
+    resolved_shaft_roll_deg,
+)
 from src.shared.python.model_appearance.geometry import Mesh
 from src.shared.python.model_appearance.hand_backends import (
     HandSide,
@@ -19,6 +23,7 @@ from src.shared.python.model_appearance.hand_backends import (
 )
 from src.shared.python.model_appearance.hand_backends.frame_contract import (
     SCHEMA_VERSION,
+    SINGLE_APPLICATION_ATOL_M,
     GripHandFrameSpec,
     ImmutableRestBuffers,
     MeshIntegrityReport,
@@ -26,6 +31,7 @@ from src.shared.python.model_appearance.hand_backends.frame_contract import (
     build_backend_frame_contract,
     freeze_rest_buffers,
     validate_mesh_integrity,
+    verify_roll_ownership,
 )
 
 from src.shared.python.model_appearance.hand_backends.myohand import (
@@ -33,7 +39,10 @@ from src.shared.python.model_appearance.hand_backends.myohand import (
 )
 
 pytestmark = pytest.mark.unit
-GRIP_RADIUS_M, SHAFT_ROLL_DEG, ROLL_ATOL_M = 0.012, 22.5, 1e-6
+GRIP_RADIUS_M, SHAFT_ROLL_DEG = 0.012, 22.5
+#: Same tolerance the shipping gate uses, so the suite cannot pass at a looser
+#: bound than ``procedural_skin`` enforces (#16033 review, finding 3).
+ROLL_ATOL_M = SINGLE_APPLICATION_ATOL_M
 SIDES: tuple[HandSide, ...] = ("lead", "trail")
 HANDEDNESS: tuple[Handedness, ...] = ("right", "left")
 PAIR_CASES: tuple[tuple[Handedness, HandSide], ...] = tuple(
@@ -121,6 +130,17 @@ def test_frame_spec_defaults_and_validation() -> None:
         GripHandFrameSpec(schema_version="grip-hand-frame-v0")
 
 
+def test_frame_axes_is_a_closed_constant_not_a_handedness_declaration() -> None:
+    """Right-handed alone must not satisfy ``axes``; only CANONICAL_AXES does.
+
+    The determinant rejects a left-handed triple; this pins the other half, so
+    the frame cannot silently loosen to any right-handed basis (#16033 review).
+    """
+    right_handed_other_basis = ("+y_cross_grip", "+x_face_normal", "-z_to_butt")
+    with pytest.raises(ValueError, match="axes must be"):
+        GripHandFrameSpec(axes=right_handed_other_basis)
+
+
 def test_freeze_rest_buffers_makes_readonly_and_fails_closed() -> None:
     """Verify freeze_rest_buffers creates read-only copies and rejects bad inputs."""
     tet = _tet()
@@ -190,6 +210,58 @@ def test_assert_single_application_shaft_roll_catches_double_roll() -> None:
         )
 
 
+def _rolled_about_shaft(verts: np.ndarray, roll_deg: float) -> np.ndarray:
+    """Rotate ``verts`` once about the appearance shaft axis, as the backends do."""
+    rot = apply_shaft_roll(np.eye(3), APPEARANCE_GRIP_SHAFT_AXIS, roll_deg)
+    return verts @ rot[:3, :3].T
+
+
+def test_declared_handedness_decides_the_roll_ownership_verdict() -> None:
+    """A contract spec that contradicts the pose must fail, not be echoed back.
+
+    ``GripHandFrameSpec.handedness`` is consumed here: the same shipped geometry
+    passes for the hand that posed it and fails for the other one, so the field
+    can change a verdict (#16033 review, finding 1).
+    """
+    rest = _tet().vertices
+    for posed in HANDEDNESS:
+        other: Handedness = "left" if posed == "right" else "right"
+        grip = _with_roll(GripSpec.legacy(handedness=posed), "lead", SHAFT_ROLL_DEG)
+        rolled = _rolled_about_shaft(rest, resolved_shaft_roll_deg(grip, "lead"))
+        verify_roll_ownership(
+            GripHandFrameSpec(handedness=posed), grip, "lead", rest, rolled
+        )
+        with pytest.raises(ValueError, match="handedness"):
+            verify_roll_ownership(
+                GripHandFrameSpec(handedness=other), grip, "lead", rest, rolled
+            )
+
+
+def test_roll_ownership_binds_the_declaration_to_the_geometry() -> None:
+    """Matching declaration, wrong geometry: sign and double-roll must fail."""
+    rest = _tet().vertices
+    grip = _with_roll(GripSpec.legacy(handedness="right"), "trail", SHAFT_ROLL_DEG)
+    spec = GripHandFrameSpec(handedness="right")
+    mirrored = _rolled_about_shaft(rest, -resolved_shaft_roll_deg(grip, "trail"))
+    with pytest.raises(AssertionError):
+        verify_roll_ownership(spec, grip, "trail", rest, mirrored)
+    doubled = _rolled_about_shaft(
+        _rolled_about_shaft(rest, SHAFT_ROLL_DEG), SHAFT_ROLL_DEG
+    )
+    with pytest.raises(AssertionError, match="double-applied"):
+        verify_roll_ownership(spec, grip, "trail", rest, doubled)
+
+
+def test_roll_ownership_rejects_an_unposed_rest_mesh() -> None:
+    """Zero roll is a valid single application; a mismatched shape is not."""
+    rest = _tet().vertices
+    grip = _with_roll(GripSpec.legacy(handedness="right"), "lead", 0.0)
+    spec = GripHandFrameSpec(handedness="right")
+    verify_roll_ownership(spec, grip, "lead", rest, rest.copy())
+    with pytest.raises(ValueError, match="shape"):
+        verify_roll_ownership(spec, grip, "lead", rest, rest[:-1])
+
+
 def test_build_backend_frame_contract_rejects_invalid_result() -> None:
     """Verify build_backend_frame_contract fails closed on invalid HandVisualResult."""
     tet = _tet()
@@ -253,6 +325,34 @@ def test_procedural_skin_ships_results_through_the_frame_contract(
     )
     assert calls == [("procedural_skin", "lead")]
     assert res.backend == "procedural_skin"
+
+
+def test_procedural_skin_verifies_roll_ownership_on_shipping_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shipping seam consumes the spec it was handed, not just builds it."""
+    import src.shared.python.model_appearance.hand_backends.procedural_skin as ps
+
+    seen: list[tuple[Handedness, HandSide]] = []
+    real = ps.verify_roll_ownership
+
+    def spy(
+        spec: GripHandFrameSpec,
+        grip_spec: GripSpec,
+        side: HandSide,
+        *args: object,
+        **kwargs: object,
+    ) -> None:
+        seen.append((spec.handedness, side))
+        real(spec, grip_spec, side, *args, **kwargs)
+
+    monkeypatch.setattr(ps, "verify_roll_ownership", spy)
+    grip = _with_roll(GripSpec.legacy(handedness="left"), "trail", SHAFT_ROLL_DEG)
+    res = build_hand_visual(
+        grip, "trail", grip_radius_m=GRIP_RADIUS_M, backend="procedural_skin"
+    )
+    assert seen == [("left", "trail")]
+    assert res.side == "trail"
 
 
 @pytest.mark.parametrize("backend_name", BACKENDS)

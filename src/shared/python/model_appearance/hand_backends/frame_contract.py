@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -12,16 +13,26 @@ from src.shared.python.core.handedness import Handedness, validate_handedness
 from src.shared.python.grip_spec.shaft_roll import (
     APPEARANCE_GRIP_SHAFT_AXIS,
     apply_shaft_roll,
+    resolved_shaft_roll_deg,
 )
 from src.shared.python.model_appearance.geometry import Mesh
 from src.shared.python.model_appearance.hand_backends.types import (
     HAND_SIDES,
+    HandSide,
     HandVisualResult,
 )
+
+if TYPE_CHECKING:
+    from src.shared.python.grip_spec.types import GripSpec
 
 SCHEMA_VERSION = "grip-hand-frame-v1"
 CANONICAL_AXES = ("+x_face_normal", "+y_cross_grip", "+z_to_butt")
 _BASIS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+
+#: Shaft roll is a double-precision rigid rotation, so a correctly rolled mesh
+#: reproduces it far below this bound. It matches the tolerance the existing
+#: backend conformance suite already passes at (#15138, #16033 review).
+SINGLE_APPLICATION_ATOL_M = 1e-6
 
 
 def _validate_right_handed_axes(axes: tuple[str, str, str]) -> None:
@@ -132,7 +143,8 @@ class MeshIntegrityReport:
     hand by mirroring and rewinding (``myohand.mirror_y_vertices``,
     ``mujoco_extract.py`` ``flip_winding``), which leaves signed volume and
     centroid-to-face-dot unchanged. The subject's handedness is therefore
-    carried by :attr:`GripHandFrameSpec.handedness`, never inferred here.
+    carried by :attr:`GripHandFrameSpec.handedness` and checked against the
+    posed mesh by :func:`verify_roll_ownership`, never inferred here.
     """
 
     is_valid: bool
@@ -228,7 +240,7 @@ def assert_single_application_shaft_roll(
     verts_rolled: ArrayLike,
     roll_deg: float,
     *,
-    atol: float = 1e-4,
+    atol: float = SINGLE_APPLICATION_ATOL_M,
 ) -> None:
     """Verify ``verts_rolled`` matches a single rigid z-rotation by ``roll_deg``."""
     if not math.isfinite(roll_deg) or not math.isfinite(atol) or atol <= 0.0:
@@ -277,13 +289,51 @@ def build_backend_frame_contract(
     return GripHandFrameSpec(handedness=resolved)
 
 
+def verify_roll_ownership(
+    spec: GripHandFrameSpec,
+    grip_spec: GripSpec,
+    side: HandSide,
+    rest_vertices: ArrayLike,
+    rolled_vertices: ArrayLike,
+    *,
+    atol: float = SINGLE_APPLICATION_ATOL_M,
+) -> None:
+    """Bind ``spec`` to the geometry that ``grip_spec`` actually produced.
+
+    Precondition: ``grip_spec`` is the spec the backend posed this hand with and
+    ``rest_vertices`` is that hand's mesh before the shaft roll was applied.
+
+    The declared handedness selects the roll sign — ``shaft_roll`` mirrors it for
+    left-handed golfers, and :func:`resolved_shaft_roll_deg` stays the single
+    authority for that rule, which this function does not restate. A contract
+    naming the other hand therefore changes the verdict instead of being echoed
+    back, which is what ``grip-hand-frame-v1`` claims when it pins
+    ``roll_ownership`` to one application per hand (#16033 review, finding 1).
+    """
+    if side not in HAND_SIDES:
+        raise ValueError(f"side must be one of {HAND_SIDES}, got {side!r}")
+    if spec.handedness != grip_spec.handedness:
+        raise ValueError(
+            f"frame contract declares {spec.handedness!r} handedness but the mesh "
+            f"was posed as {grip_spec.handedness!r}"
+        )
+    assert_single_application_shaft_roll(
+        rest_vertices,
+        rolled_vertices,
+        resolved_shaft_roll_deg(grip_spec, side),
+        atol=atol,
+    )
+
+
 __all__ = [
     "GripHandFrameSpec",
     "ImmutableRestBuffers",
     "MeshIntegrityReport",
     "SCHEMA_VERSION",
+    "SINGLE_APPLICATION_ATOL_M",
     "assert_single_application_shaft_roll",
     "build_backend_frame_contract",
     "freeze_rest_buffers",
     "validate_mesh_integrity",
+    "verify_roll_ownership",
 ]
