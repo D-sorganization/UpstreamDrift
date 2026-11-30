@@ -99,6 +99,47 @@ def resolve_profile_azimuth(
     return ((resolved + 180.0) % 360.0) - 180.0
 
 
+def gate_facing_evidence(
+    *,
+    source_facing: Facing,
+    model_facing_at_request: Facing,
+    azimuth_requested_deg: float,
+    azimuth_resolved_deg: float,
+    model_facing_after_gate: Facing,
+) -> dict[str, object]:
+    """Record what the facing gate measured against what it actually applied.
+
+    Every facing here is a witness in the declared broadcast image-horizontal
+    frame (``right`` = head ahead of hips toward image right); the dots compare
+    apparent facing, never world axes. The record separates the flip the
+    measurement required from the flip the camera applied and re-checks facing
+    after the flip, so a gate that skipped its flip or ran on stale data
+    reports itself as failing instead of certifying the intended outcome.
+    """
+    for name, facing in (
+        ("source_facing", source_facing),
+        ("model_facing_at_request", model_facing_at_request),
+        ("model_facing_after_gate", model_facing_after_gate),
+    ):
+        if facing not in _SIGN:
+            raise ValueError(f"{name} must be 'left' or 'right', got {facing!r}")
+    requested = check_strict_float(azimuth_requested_deg, "azimuth_requested_deg")
+    resolved = check_strict_float(azimuth_resolved_deg, "azimuth_resolved_deg")
+    raw_dot = _SIGN[model_facing_at_request] * _SIGN[source_facing]
+    required_flip = facing_mismatch_deg(model_facing_at_request, source_facing)
+    applied = ((resolved - requested + 180.0) % 360.0) - 180.0
+    post_dot = _SIGN[model_facing_after_gate] * _SIGN[source_facing]
+    return {
+        "frame": "broadcast image horizontal; right = +1",
+        "raw_dot": raw_dot,
+        "required_flip_deg": required_flip,
+        "applied_flip_deg": applied,
+        "gate_consistent": abs(abs(applied) - required_flip) <= 1e-6,
+        "post_gate_dot": post_dot,
+        "post_gate_verified": post_dot > 0.0,
+    }
+
+
 def _cross(a: tuple, b: tuple) -> tuple[float, float, float]:
     return (
         a[1] * b[2] - a[2] * b[1],
