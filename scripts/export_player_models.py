@@ -21,6 +21,240 @@ if sys.platform.startswith("linux") and not os.environ.get("MUJOCO_GL"):
 PLAYERS = ("tiger_woods", "ben_hogan")
 SIZE_DESKTOP = (1280, 960)
 SIZE_PHONE = (390, 844)
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+TIGER_2000_GATES = _REPO_ROOT / "src/config/tiger_2000_scorecard_gates.json"
+TIGER_2000_DRIVER = _REPO_ROOT / "src/config/tiger_2000_driver_spec.json"
+TIGER_2000_PLAYER = "tiger_woods"
+MAX_OVERLAY_DT_S = 1.0 / 60.0
+_CLUB_ROOT_SUFFIX = "Clubface Vector"
+
+
+class Tiger2000Error(ValueError):
+    """The exact Tiger Woods 2000 model cannot be honoured; nothing falls back."""
+
+
+def load_driver_spec() -> dict[str, Any]:
+    """Sourced Titleist 975D / Dynamic Gold X100 driver acceptance spec."""
+    return json.loads(TIGER_2000_DRIVER.read_text(encoding="utf-8"))
+
+
+def tiger_2000_sources(pin: dict[str, Any] | None = None) -> dict[str, bytes]:
+    """Return the hash-verified pinned ``model.xml`` and ``model.visual.json``.
+
+    Raises :class:`Tiger2000Error` on any archive or entry sha256 mismatch.
+    """
+    import zipfile
+
+    if pin is None:
+        gates = json.loads(TIGER_2000_GATES.read_text(encoding="utf-8"))
+        pin = gates["pinned_reference"]
+    archive = _REPO_ROOT / pin["model_archive"]
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != pin["model_archive_sha256"]:
+        raise Tiger2000Error(f"archive sha256 mismatch for {archive}")
+    out: dict[str, bytes] = {}
+    with zipfile.ZipFile(archive) as zf:
+        for key, entry, digest in (
+            ("model.xml", "model_xml_entry", "model_xml_sha256"),
+            ("model.visual.json", "model_visual_entry", "model_visual_sha256"),
+        ):
+            data = zf.read(pin[entry])
+            if hashlib.sha256(data).hexdigest() != pin[digest]:
+                raise Tiger2000Error(f"{pin[entry]} sha256 does not match the pin")
+            out[key] = data
+    return out
+
+
+def _club_body_ids(model: Any) -> list[int]:
+    roots = [
+        b for b in range(model.nbody) if model.body(b).name.endswith(_CLUB_ROOT_SUFFIX)
+    ]
+    if len(roots) != 1:
+        raise Tiger2000Error(f"expected one club root body, found {len(roots)}")
+    ids = list(roots)
+    for body in range(model.nbody):
+        if model.body_parentid[body] in ids and body not in ids:
+            ids.append(body)
+    return ids
+
+
+def measure_club(xml: bytes) -> dict[str, Any]:
+    """Club mass, COM and inertia from the compiled MuJoCo model at ``qpos0``.
+
+    Never reads club metadata.  COM and the inertia tensor about the COM are
+    expressed in the club root body frame; the shaft linear density uses the
+    non-tip shaft links (the tip link also carries the head).
+    """
+    import mujoco
+    import numpy as np
+
+    model = mujoco.MjModel.from_xml_string(xml.decode("utf-8"))
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    ids = _club_body_ids(model)
+    mass = float(sum(model.body_mass[b] for b in ids))
+    com = sum(model.body_mass[b] * data.xipos[b] for b in ids) / mass
+    inertia = np.zeros((3, 3))
+    for b in ids:
+        rot = data.ximat[b].reshape(3, 3)
+        r = data.xipos[b] - com
+        inertia += rot @ np.diag(model.body_inertia[b]) @ rot.T
+        inertia += model.body_mass[b] * (r @ r * np.eye(3) - np.outer(r, r))
+    root_rot = data.xmat[ids[0]].reshape(3, 3)
+    links = sorted(
+        (b for b in ids if "Shaft Link" in model.body(b).name),
+        key=lambda b: model.body(b).name,
+    )
+    spans = [
+        np.linalg.norm(data.xpos[n] - data.xpos[b])
+        for b, n in zip(links, links[1:], strict=False)
+    ]
+    return {
+        "mass_kg": mass,
+        "com_club_frame_m": (root_rot.T @ (com - data.xpos[ids[0]])).tolist(),
+        "inertia_about_com_kg_m2": (root_rot.T @ inertia @ root_rot).tolist(),
+        "shaft_linear_density_kg_m": float(
+            sum(model.body_mass[b] for b in links[:-1]) / sum(spans)
+        ),
+    }
+
+
+def verify_driver(
+    club: dict[str, Any], metadata: dict[str, Any], spec: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Failed checks of a measured club against the 975D spec (empty = authentic)."""
+    import numpy as np
+
+    shaft = spec["shaft"]
+    steel = shaft["raw_mass_kg"] / shaft["raw_length_m"]
+    inertia = np.asarray(club["inertia_about_com_kg_m2"], dtype=float)
+    eig = np.linalg.eigvalsh((inertia + inertia.T) / 2.0)
+    checks = (
+        (
+            "length_m",
+            metadata["length_m"],
+            spec["length_m"],
+            spec["length_tolerance_m"],
+        ),
+        (
+            "metadata_mass_kg",
+            club["mass_kg"],
+            metadata["total_mass_kg"],
+            spec["metadata_mass_tolerance_kg"],
+        ),
+        (
+            "shaft_steel_density",
+            club["shaft_linear_density_kg_m"],
+            steel,
+            steel * shaft["linear_density_tolerance"],
+        ),
+    )
+    failures = [
+        {"check": name, "measured": got, "expected": want, "tolerance": tol}
+        for name, got, want, tol in checks
+        if not abs(got - want) <= tol
+    ]
+    physical = eig.min() > 0.0 and eig.max() <= eig.sum() - eig.max() + 1e-12
+    if not physical or not np.allclose(inertia, inertia.T, atol=1e-12):
+        failures.append({"check": "inertia_physical", "eigenvalues": eig.tolist()})
+    return failures
+
+
+def export_tiger_2000(
+    folder: Path, *, base_spec: Path | None = None, cap_style: str | None = None
+) -> Path:
+    """Write the exact pinned Tiger 2000 model and its MuJoCo club certificate.
+
+    A base spec or cap override would build a tour-average sized candidate, so
+    both are refused.  ``club_verification.json`` records ``authentic``.
+    """
+    if base_spec is not None or cap_style is not None:
+        raise Tiger2000Error(
+            "Tiger Woods 2000 forbids the tour-average/sized-candidate fallback "
+            "(--base-spec/--cap-style); only the pinned exact model is exported"
+        )
+    from src.shared.python.model_appearance.schema import (
+        document_from_dict,
+        save_appearance,
+    )
+
+    sources = tiger_2000_sources()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model.xml").write_bytes(sources["model.xml"])
+    (folder / "model.visual.json").write_bytes(sources["model.visual.json"])
+    visual = json.loads(sources["model.visual.json"])
+    spec = {k: v for k, v in visual.items() if k != "appearance"}
+    (folder / "model.json").write_text(json.dumps(spec, indent=2) + "\n", "utf-8")
+    save_appearance(
+        document_from_dict(visual["appearance"]), folder / "model.appearance.json"
+    )
+    driver = load_driver_spec()
+    club = measure_club(sources["model.xml"])
+    failures = verify_driver(club, spec["club"], driver)
+    report = {
+        "authentic": not failures,
+        "failures": failures,
+        "measured_mujoco": club,
+        "metadata": {k: spec["club"][k] for k in ("length_m", "total_mass_kg")},
+        "driver": driver,
+    }
+    (folder / "club_verification.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    return folder / "model.xml"
+
+
+def align_overlay(
+    reference_t: Any,
+    reference_points: Any,
+    model_t: Any,
+    model_points: Any,
+    dt_s: float = MAX_OVERLAY_DT_S,
+) -> dict[str, Any]:
+    """Rigidly align model markers to reference markers on a shared time grid.
+
+    Both ``(T, K, 3)`` series are linearly resampled onto one grid with step
+    ``dt_s <= 1/60 s`` over their overlap; one Kabsch transform maps model to
+    reference.  Returns the grid, the 4x4 transform and per-sample/overall RMSE.
+    """
+    import numpy as np
+
+    from src.shared.python.model_appearance.hand_backends.registration import (
+        kabsch_rigid_transform,
+    )
+
+    if not 0.0 < dt_s <= MAX_OVERLAY_DT_S + 1e-12:
+        raise ValueError(f"dt_s must be in (0, 1/60] s, got {dt_s!r}")
+    series = []
+    for t, pts in ((reference_t, reference_points), (model_t, model_points)):
+        t, pts = np.asarray(t, float), np.asarray(pts, float)
+        if pts.ndim != 3 or pts.shape[2] != 3 or pts.shape[0] != t.size:
+            raise ValueError("points must be (T, K, 3) matching their times")
+        series.append((t, pts))
+    if series[0][1].shape[1] != series[1][1].shape[1]:
+        raise ValueError("reference and model must have the same markers")
+    start = max(series[0][0][0], series[1][0][0])
+    stop = min(series[0][0][-1], series[1][0][-1])
+    if stop <= start:
+        raise ValueError("reference and model time ranges do not overlap")
+    grid = np.linspace(start, stop, int(np.ceil((stop - start) / dt_s)) + 1)
+    ref, mod = (
+        np.stack(
+            [
+                [np.interp(grid, t, pts[:, k, a]) for a in range(3)]
+                for k in range(pts.shape[1])
+            ]
+        ).transpose(2, 0, 1)
+        for t, pts in series
+    )
+    transform = kabsch_rigid_transform(mod.reshape(-1, 3), ref.reshape(-1, 3))
+    moved = mod @ transform[:3, :3].T + transform[:3, 3]
+    err = np.sum((moved - ref) ** 2, axis=2)
+    return {
+        "times_s": grid.tolist(),
+        "model_to_reference": transform.tolist(),
+        "per_sample_rmse_m": np.sqrt(err.mean(axis=1)).tolist(),
+        "alignment_rmse_m": float(np.sqrt(err.mean())),
+    }
 
 
 def _bounds(model: Any, data: Any, mujoco: Any, indices: Any) -> tuple[Any, Any]:
@@ -307,7 +541,22 @@ def _parse_args(argv: list[str] | None, catalog: tuple[str, ...]) -> argparse.Na
     parser.add_argument(
         "--pose-root", type=Path, help="Directory containing player/review_pose.json"
     )
+    parser.add_argument(
+        "--tiger-2000",
+        action="store_true",
+        help="Export the exact hash-pinned Tiger Woods 2000 model (no fallback)",
+    )
     args = parser.parse_args(argv)
+    if args.tiger_2000 and (
+        args.base_spec
+        or args.cap_style
+        or args.render_existing
+        or set(args.player) - {TIGER_2000_PLAYER, "both"}
+    ):
+        parser.error(
+            "--tiger-2000 exports only the pinned tiger_woods model; "
+            "--base-spec/--cap-style/--render-existing/other players are forbidden"
+        )
     if args.render_existing and args.base_spec:
         parser.error("--base-spec cannot be used with --render-existing")
     if args.render_existing and args.cap_style is not None:
@@ -325,7 +574,11 @@ def main(argv: list[str] | None = None) -> int:
     catalog = player_ids()
     args = _parse_args(argv, catalog)
     args.output.mkdir(parents=True, exist_ok=True)
-    selected = _selected_players(tuple(args.player), catalog)
+    selected = (
+        (TIGER_2000_PLAYER,)
+        if args.tiger_2000
+        else _selected_players(tuple(args.player), catalog)
+    )
     items: list[dict[str, Any]] = []
     for player in selected:
         folder = args.output / player
@@ -336,6 +589,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise FileNotFoundError(
                     f"existing model files are missing under {folder}"
                 )
+        elif args.tiger_2000:
+            xml = export_tiger_2000(folder)
         else:
             xml = export_player(
                 player, folder, base_spec=args.base_spec, cap_style=args.cap_style
@@ -397,6 +652,9 @@ def main(argv: list[str] | None = None) -> int:
             (folder / f"previews/{mode}/preview_receipt.json").write_text(
                 json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
             )
+    if args.tiger_2000:
+        report = json.loads((items[0]["folder"] / "club_verification.json").read_text())
+        return 0 if report["authentic"] else 3  # club not certified: fail closed
     return 0
 
 
