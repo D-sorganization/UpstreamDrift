@@ -155,10 +155,12 @@ class RenderedStrip:
 
     @property
     def width(self) -> int:
+        """Strip width in pixels."""
         return int(self.rgba.shape[1])
 
     @property
     def height(self) -> int:
+        """Strip height in pixels."""
         return int(self.rgba.shape[0])
 
     def cursor_xs(self, t_s: float) -> tuple[int, ...]:
