@@ -2,7 +2,7 @@
 issue: 16014
 summary: "Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance."
 dl_state: "in_review"
-next_step: "Merge PR after CI."
+next_step: "Independent exact-head review by a provider other than the author and d-sorgcodexagent, then merge."
 branch: "ag/16014-cf-cp-perturbation"
 ---
 
@@ -38,3 +38,12 @@ The review's second blocker was that `QualificationBounds` were "inline literals
 - Two tests that had been written to prove widened bounds _travel_ with the verdict now use a legal tightening and additionally assert the widened pair is refused: what they were demonstrating was the defect.
 
 No threshold value changed. Still open and unchanged from the section above: the `cf_cp_uncertainty_ledger` import (blocked on #16029, which is still unmerged), a `kappa_cv` producer, and the unanchored `eff_r` sweep chain.
+
+## The Gate Tags Its Own Verdict and Refuses an Unattributed Kappa (#16014)
+
+Two findings from the third-lane evidence note at head `83a85b4324`, both closed in `cf_cp_perturbation.py` without touching a threshold value:
+
+- `QualificationGateResult.to_dict()` now emits `provenance_tag="model_scenario"` and `observational_claim=False`. The class is in `__all__` and `evaluate_wp2_qualification_gate` returns it directly, so a caller that serialised a qualification without building an `H2PerturbationSweepReport` exported an unattributed verdict while the module docstring claimed every exported payload carried the tags. The sample half of that promise had landed, the gate half had not; the docstring is now literally true for all three export paths (report, sample, gate).
+- `kappa_cv` has one named referent and can no longer buy a qualification on its own. The wave carries three unrelated kappas (WP-1 curvature `kappa_h` in 1/m, WP-2 `kappa_h: ObservableUncertaintySummary`, WP-3 Cohen's kappa), and the bound registered as `cf_cp_qualification.kappa_cv` matched none of them by name, so binding it to the wrong one would silently judge a different quantity. `KAPPA_CV_DEFINITION` states the producer and formula (`kappa_h.std / kappa_h.mean` from `cf_cp_uncertainty_ledger`, explicitly not Cohen's kappa), and `QualificationInput` gained `kappa_cv_source`: an unattributed ratio is now a blocking violation, because no module on this branch produces the reading while #16029 stays unmerged. `evaluated_inputs` publishes the attribution and `bounds_source` the definition, so a reader of a verdict can see which kappa judged it. Fail-closed by design: on this branch the gate cannot be satisfied by typing `0.10`, which is what every fixture here used to do.
+
+Deliberately not done here: the note's first suggestion was to name the producer in the `cf_cp_qualification` regime _description_ in `src/config/parity_tolerances.yaml`. That file is byte-identical between this head and sibling PR #16030 (blob `57726384d6f0`) and issue #16013 is under another lane's live lease, so editing the shared block from one side only makes the sibling merge either conflict or silently reinstate the old text. The referent is therefore pinned in code, where the comparison happens and where a test guards it. The YAML description update is left as a post-#16030 follow-up; `kappa_cv` remains the only bound in the regime with no producer, which the gate now refuses instead of crediting.

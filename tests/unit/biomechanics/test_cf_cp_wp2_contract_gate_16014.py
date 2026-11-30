@@ -27,8 +27,19 @@ pytestmark = pytest.mark.unit
 
 
 def _consistent(residual: float = 2.0, denom: float = 120.0) -> QualificationInput:
-    """Telemetry pair that genuinely satisfies WP-2's closure contract."""
-    return QualificationInput(residual, 0.05, 0.10, denom, "resolved")
+    """Telemetry pair that genuinely satisfies WP-2's closure contract.
+
+    The kappa reading is attributed; an unattributed ratio is no qualification
+    evidence while ``cf_cp_uncertainty_ledger`` (#16029) is still unmerged.
+    """
+    return QualificationInput(
+        residual,
+        0.05,
+        0.10,
+        denom,
+        "resolved",
+        kappa_cv_source="test stand-in: WP-2 kappa_h summary (std 0.2 / mean 2.0)",
+    )
 
 
 def test_wp2_contract_constants_mirror_the_ledger() -> None:

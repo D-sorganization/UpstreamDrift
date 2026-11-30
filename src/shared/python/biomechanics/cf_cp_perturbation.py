@@ -35,6 +35,19 @@ _REGISTERED_ATTRITION_RATE: Final[float] = registered_maximum(
     CF_CP_BUDGET, "attrition_rate"
 )
 _REGISTERED_KAPPA_CV: Final[float] = registered_maximum(CF_CP_BUDGET, "kappa_cv")
+#: What that governed ceiling actually binds. The wave carries three unrelated
+#: kappas — WP-1 curvature ``kappa_h`` (1/m), WP-2 ``kappa_h`` as an
+#: ``ObservableUncertaintySummary`` and WP-3 Cohen's kappa — so a bound named
+#: ``kappa_cv`` governs nothing until its referent is stated where the
+#: comparison happens; bound to the wrong one the gate silently judges a
+#: different quantity. No producer exists on this branch: the reading arrives
+#: with ``cf_cp_uncertainty_ledger`` when #16029 merges, which is why the gate
+#: refuses an unattributed ratio rather than crediting a typed number.
+KAPPA_CV_DEFINITION: Final[str] = (
+    "coefficient of variation of WP-2's kappa_h uncertainty summary "
+    "(kappa_h.std / kappa_h.mean), produced by cf_cp_uncertainty_ledger "
+    "(#16029, unmerged); not Cohen's kappa, not WP-1 curvature kappa_h"
+)
 _REGISTERED_WORK_DENOMINATOR_J: Final[float] = registered_maximum(
     CF_CP_BUDGET, "work_denominator_floor_j"
 )
@@ -62,6 +75,7 @@ WP2_WORK_FLOOR_J: Final[float] = 1.0
 __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
     "CF_CP_BUDGET",
+    "KAPPA_CV_DEFINITION",
     "VALID_SWEEP_PHASES",
     "WP2_CLOSURE_RELATIVE_RESIDUAL",
     "WP2_WORK_FLOOR_J",
@@ -172,6 +186,11 @@ class QualificationInput:
     kappa_cv: float
     work_denominator_j: float
     work_ledger_status: str
+    #: Names the WP-2 reading ``kappa_cv`` came from. Empty means "the caller
+    #: typed a ratio", which is not qualification evidence while #16029 is
+    #: unmerged. The gate blocks on it rather than ``__post_init__``, because
+    #: which readings count is the gate's decision, like finiteness and range.
+    kappa_cv_source: str = ""
 
     def __post_init__(self) -> None:
         """Require genuine numeric telemetry and an explicitly reported status.
@@ -191,6 +210,11 @@ class QualificationInput:
         ):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{name} must be a number, got {value!r}")
+        if not isinstance(self.kappa_cv_source, str):
+            raise ValueError(
+                f"kappa_cv_source must name a WP-2 reading, "
+                f"got {self.kappa_cv_source!r}"
+            )
         status = self.work_ledger_status
         if not isinstance(status, str) or not status.strip():
             raise ValueError(
@@ -234,9 +258,14 @@ class QualificationGateResult:
         A qualification is only interpretable next to the thresholds that
         produced it, so the applied bounds and the telemetry they judged
         travel with the verdict instead of being reconstructible only by
-        whoever held the ``QualificationBounds`` object.
+        whoever held the ``QualificationBounds`` object. The provenance tags
+        are emitted here too: this class is exported and the gate returns it
+        directly, so a verdict serialised without a sweep report would
+        otherwise contradict the module docstring's promise.
         """
         return {
+            "provenance_tag": MODEL_SCENARIO_PROVENANCE,
+            "observational_claim": False,
             "passed": self.passed,
             "gate_status": self.gate_status,
             "violations": list(self.violations),
@@ -385,6 +414,13 @@ def evaluate_wp2_qualification_gate(
                     f"{WP2_CLOSURE_RELATIVE_RESIDUAL:g} relative)"
                 )
 
+    if not q_input.kappa_cv_source.strip():
+        violations.append(
+            "kappa_cv is unattributed: no producer exists on this branch "
+            "(cf_cp_uncertainty_ledger arrives with #16029), so a bare ratio "
+            "typed at the call site is not WP-2 evidence"
+        )
+
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
     return QualificationGateResult(
@@ -403,12 +439,14 @@ def evaluate_wp2_qualification_gate(
             "power_balance_residual_j": _json_safe(q_input.power_balance_residual_j),
             "attrition_rate": _json_safe(q_input.attrition_rate),
             "kappa_cv": _json_safe(q_input.kappa_cv),
+            "kappa_cv_source": q_input.kappa_cv_source,
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,
         },
         bounds_source={
             "record": _BOUNDS_RECORD,
             "budget": CF_CP_BUDGET,
+            "kappa_cv_definition": KAPPA_CV_DEFINITION,
         },
     )
 

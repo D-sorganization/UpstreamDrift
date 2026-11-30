@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
 
 from src.config.parity_tolerances_loader import ParityToleranceError
 from src.shared.python.biomechanics.cf_cp_perturbation import (
+    KAPPA_CV_DEFINITION,
     MODEL_SCENARIO_PROVENANCE,
     H2PerturbationSweepReport,
     H2PhaseSweepSample,
@@ -22,15 +24,23 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
 
 pytestmark = pytest.mark.unit
 
+#: Stand-in for the reading ``cf_cp_uncertainty_ledger`` will produce once
+#: #16029 merges. Attribution is what the gate asks for; the value it carries
+#: is still the fixture's own arithmetic.
+_KAPPA_SOURCE = "test stand-in: WP-2 kappa_h summary (std 0.2 / mean 2.0)"
+
 
 def _qualified_input() -> QualificationInput:
     """Return a baseline qualification input that passes default WP-2 bounds.
 
     2.0 J on 120 J closes inside WP-2's registered 2 % budget, so "resolved"
     is a consistent claim; 4.5 on 120 was a 3.75 % fork the contract re-check
-    now (correctly) blocks.
+    now (correctly) blocks. The kappa reading is attributed, because an
+    unattributed ratio is no qualification evidence.
     """
-    return QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved")
+    return QualificationInput(
+        2.0, 0.05, 0.10, 120.0, "resolved", kappa_cv_source=_KAPPA_SOURCE
+    )
 
 
 def test_qualification_gate_passes_valid_inputs() -> None:
@@ -69,6 +79,7 @@ def test_qualification_gate_fails_closed(
         "kappa_cv": base.kappa_cv,
         "work_denominator_j": base.work_denominator_j,
         "work_ledger_status": base.work_ledger_status,
+        "kappa_cv_source": base.kappa_cv_source,
         **overrides,
     }
     result = evaluate_wp2_qualification_gate(
@@ -228,6 +239,81 @@ def test_sample_payload_carries_the_provenance_the_docstring_promises() -> None:
     assert payload["provenance_tag"] == "model_scenario"
     assert payload["observational_claim"] is False
     assert payload["phase_name"] == "late_release"
+
+
+def test_gate_payload_carries_the_provenance_the_docstring_promises() -> None:
+    """A verdict exported on its own is tagged too, not only the sweep around it.
+
+    ``QualificationGateResult`` is in ``__all__`` and
+    ``evaluate_wp2_qualification_gate`` returns it directly, so a caller that
+    serialised a qualification without building a report emitted an
+    unattributed verdict while the module docstring claimed every exported
+    payload carried the tags. The claim is now true instead of aspirational.
+    """
+    gate = evaluate_wp2_qualification_gate(_qualified_input(), QualificationBounds())
+    payload = gate.to_dict()
+    assert payload["provenance_tag"] == MODEL_SCENARIO_PROVENANCE
+    assert payload["observational_claim"] is False
+    json.dumps(payload, allow_nan=False)
+
+    exported = export_model_scenario_dict(
+        H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, gate, ())
+    )
+    assert exported["gate"]["provenance_tag"] == MODEL_SCENARIO_PROVENANCE
+    json.dumps(exported, allow_nan=False)
+
+
+def test_kappa_cv_bound_names_one_referent() -> None:
+    """The governed number says which kappa it binds, or it means nothing.
+
+    The wave carries three unrelated kappas (WP-1 curvature ``kappa_h``, WP-2
+    ``kappa_h: ObservableUncertaintySummary``, WP-3 Cohen's kappa), so a bound
+    called ``kappa_cv`` is only governable if its producer and formula are
+    stated where the comparison happens.
+    """
+    assert "kappa_h" in KAPPA_CV_DEFINITION
+    assert "cf_cp_uncertainty_ledger" in KAPPA_CV_DEFINITION
+    assert "not Cohen" in KAPPA_CV_DEFINITION
+
+
+def test_an_unattributed_kappa_reading_does_not_qualify() -> None:
+    """Typing a ratio inside the ceiling is not a WP-2 uncertainty reading.
+
+    Nothing in the wave produces ``kappa_cv`` until #16029 lands, so the
+    criterion must block rather than credit a number the caller invented —
+    the residue of the review blocker that the gate judged telemetry it could
+    not have seen.
+    """
+    unattributed = QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved")
+    gate = evaluate_wp2_qualification_gate(unattributed, QualificationBounds())
+    assert gate.passed is False
+    assert gate.gate_status == "blocked_unqualified"
+    assert any(
+        "kappa_cv" in item and "unattributed" in item for item in gate.violations
+    )
+
+
+def test_kappa_attribution_travels_with_the_verdict() -> None:
+    """A reader can tell an attributed WP-2 reading from a bare ratio."""
+    gate = evaluate_wp2_qualification_gate(_qualified_input(), QualificationBounds())
+    assert gate.passed is True
+    payload = gate.to_dict()
+    assert payload["evaluated_inputs"]["kappa_cv_source"] == _KAPPA_SOURCE
+    assert payload["bounds_source"]["kappa_cv_definition"] == KAPPA_CV_DEFINITION
+
+
+@pytest.mark.parametrize("bad", [7, None, True, ["wp2"]])
+def test_kappa_cv_source_must_be_text(bad: object) -> None:
+    """The attribution is a name, not a slot for any object."""
+    with pytest.raises(ValueError, match="kappa_cv_source"):
+        QualificationInput(
+            2.0,
+            0.05,
+            0.10,
+            120.0,
+            "resolved",
+            kappa_cv_source=bad,  # type: ignore[arg-type]
+        )
 
 
 def test_sweep_axes_are_validated_before_the_gate() -> None:
