@@ -191,7 +191,8 @@ class ReferenceFrameDTO:
     _series: Mapping[str, Mapping[str, Arr]]
 
     @property
-    def frame_names(self) -> tuple[str, ...]:  # noqa: D102 - ISP first
+    def frame_names(self) -> tuple[str, ...]:
+        """Frame ids in report order: ``ISP_FRAME``, then ``CLUB_FRAME``."""
         return tuple(self._series)
 
     def axis_labels(self, frame: str) -> tuple[str, str, str]:
