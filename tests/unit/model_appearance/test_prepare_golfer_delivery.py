@@ -47,3 +47,33 @@ def test_native_validation_rejects_missing_coordinate_order(tmp_path):
     xml.write_text("<mujoco/>")
     with pytest.raises(ValueError, match="Native coordinate order/count differs"):
         delivery._native_checks(xml, {"coordinate_order": []}, {}, "sized_candidate")
+
+
+def test_scratch_output_path_is_resolved(tmp_path):
+    nested = tmp_path / "nest"
+    (nested / "hold").mkdir(parents=True)
+    resolved = nested / "out"
+    assert delivery._output(nested / "hold" / ".." / "out") == resolved
+    assert resolved.is_dir()
+
+
+def test_main_reports_the_directory_the_manifest_lives_in(
+    tmp_path, monkeypatch, capsys
+):
+    nested = tmp_path / "nest"
+    (nested / "hold").mkdir(parents=True)
+    args = delivery.argparse.Namespace(
+        scratch=True,
+        repo=tmp_path,
+        output=nested / "hold" / ".." / "out",
+        players=["rory_mcilroy"],
+        skip_library_import=True,
+    )
+    monkeypatch.setattr(delivery.argparse.ArgumentParser, "parse_args", lambda *_: args)
+    monkeypatch.setattr(
+        delivery, "run", lambda *_: {"status": "scratch_preliminary_not_final"}
+    )
+    assert delivery.main() == 0
+    reported = capsys.readouterr().out
+    assert str(nested / "out") in reported
+    assert ".." not in reported

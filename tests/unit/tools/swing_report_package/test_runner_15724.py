@@ -1,7 +1,8 @@
 """Swing report package executor (#15724, SRP-5).
 
 Each video renders in its own temporary folder behind a free-disk guard, then
-grids and sheets are composed and ``manifest.json`` written; a rerun resumes.
+grids and sheets are composed and ``manifest.json`` written; a rerun skips an
+output only while its recorded settings and inputs hash still match.
 A video the exporter does not accept yet is ``unavailable`` before any render.
 """
 
@@ -46,9 +47,12 @@ def _phases(_swing):
     return (KeyPhase("top", "Top", 1, 0.1), KeyPhase("impact", "Impact", 2, 0.2))
 
 
-def _jobs(*items, view="face_on"):
+def _jobs(*items, view="face_on", size="64x48"):
     request = PackageRequest(
-        include=items, default=False, views=(view,), render_overrides=SMALL
+        include=items,
+        default=False,
+        views=(view,),
+        render_overrides={"size": size},
     )
     return plan_package(load_catalog(), request)
 
@@ -89,6 +93,73 @@ def test_a_rerun_skips_finished_renders(tmp_path) -> None:
     runner.run_package(jobs, tmp_path, **_kwargs(calls))
     runner.run_package(jobs, tmp_path, **_kwargs(calls))
     assert len(calls) == 3
+
+
+def test_manifest_entries_carry_settings_and_inputs_hash(tmp_path) -> None:
+    """Each output records the settings and the hash of the inputs it was
+    made with, so a re-run can tell whether an output is still current."""
+    calls: list[str] = []
+    bundle = tmp_path / "b.npz"
+    bundle.write_bytes(b"swing")
+    want = runner.content_hash(bundle)
+    jobs = runner.stamp_inputs(_jobs("case_grid", "phase_sheet"), bundle)
+    manifest = runner.run_package(jobs, tmp_path / "out", **_kwargs(calls))
+    by_key = {j["key"]: j for j in manifest["jobs"]}
+    assert all(j["settings"] for j in by_key.values())
+    assert all(j["inputs_hash"] for j in by_key.values())
+    assert by_key["case_ztcf@face_on@0.25x"]["inputs_hash"] == want
+    assert by_key["case_grid@face_on@0.25x"]["inputs_hash"].startswith("sha256:")
+    assert by_key["case_ztcf@face_on@0.25x"]["settings"]["size"] == "64x48"
+
+
+def test_a_rerun_with_other_settings_renders_again(tmp_path) -> None:
+    """A finished clip is reused only for the same settings; a changed render
+    option makes the re-run render afresh instead of skipping."""
+    root = tmp_path / "out"
+    calls: list[str] = []
+    runner.run_package(_jobs("case_grid"), root, **_kwargs(calls))
+    runner.run_package(_jobs("case_grid", size="32x24"), root, **_kwargs(calls))
+    assert len(calls) == 6  # the three clips re-render for the new settings
+
+
+def test_a_rerun_with_another_bundle_renders_again(tmp_path) -> None:
+    """A replaced bundle is a different input: nothing from the old run is
+    reused, even when the settings still match."""
+    calls: list[str] = []
+    bundle = tmp_path / "b.npz"
+    bundle.write_bytes(b"first")
+    root = tmp_path / "out"
+    runner.run_package(
+        runner.stamp_inputs(_jobs("case_grid"), bundle), root, **_kwargs(calls)
+    )
+    bundle.write_bytes(b"second and different")
+    runner.run_package(
+        runner.stamp_inputs(_jobs("case_grid"), bundle), root, **_kwargs(calls)
+    )
+    assert len(calls) == 6
+
+
+def test_a_rerun_skips_finished_composites(tmp_path, monkeypatch) -> None:
+    """Composing is work too: when the clips behind a grid are unchanged the
+    re-run keeps its recorded outputs instead of rebuilding them."""
+    from src.tools.swing_report_package import composite as comp
+
+    calls: list[str] = []
+    root = tmp_path / "out"
+    runner.run_package(_jobs("case_grid", "phase_sheet"), root, **_kwargs(calls))
+    grids: list = []
+    monkeypatch.setattr(
+        comp,
+        "compose_grid_video",
+        lambda *a, **k: grids.append(a[1]),
+    )
+    jobs = _jobs("case_grid", "phase_sheet")
+    manifest = runner.run_package(jobs, root, **_kwargs(calls))
+    assert grids == []
+    assert len(calls) == 3
+    grid = next(j for j in manifest["jobs"] if j["item"] == "case_grid")
+    assert grid["status"] == "done"
+    assert (root / grid["outputs"][0]).is_file()
 
 
 def test_the_disk_guard_stops_before_a_render(tmp_path) -> None:

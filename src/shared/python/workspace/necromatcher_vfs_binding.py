@@ -184,16 +184,8 @@ def _check_geometries(visual: Any, physical: Any) -> None:
         raise ValueError("Compiled package is missing canonical physical geoms")
 
 
-def load_native_vfs_package_binding(
-    library: NecromatcherLibrary, package_id: str
-) -> NativeVfsPackageBinding:
-    """Verify bytes, coordinates and physics before exposing visuals.
-
-    Registration stores immutable candidate bytes; this loader validates their
-    manifest and checks metadata declarations. Unknown IDs raise ``KeyError``.
-    """
-    import mujoco
-
+def _registered_package(library: NecromatcherLibrary, package_id: str):
+    """Return the dataset asset backing a supported VFS model package."""
     try:
         asset = library._store.load_project().datasets[package_id]
     except KeyError as exc:
@@ -206,7 +198,21 @@ def load_native_vfs_package_binding(
         or metadata.get("qualification") != "unqualified_candidate"
     ):
         raise ValueError("Registered asset is not a supported VFS model package")
-    raw = _read_asset(library, asset.path)
+    return asset
+
+
+def bind_verified_native_vfs_package_bytes(
+    library: NecromatcherLibrary, package_id: str, raw: bytes
+) -> NativeVfsPackageBinding:
+    """Bind package bytes the caller already holds.
+
+    Applies the same manifest, coordinate and physics verification as
+    :func:`load_native_vfs_package_binding` and still requires ``raw`` to match the
+    registered digest, but performs no filesystem access of its own.
+    """
+    import mujoco
+
+    metadata = _registered_package(library, package_id).metadata
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     if digest != metadata.get("hash"):
         raise ValueError("Registered package hash does not match read bytes")
@@ -250,4 +256,19 @@ def load_native_vfs_package_binding(
         physical,
         order,
         declared_units,
+    )
+
+
+def load_native_vfs_package_binding(
+    library: NecromatcherLibrary, package_id: str
+) -> NativeVfsPackageBinding:
+    """Verify bytes, coordinates and physics before exposing visuals.
+
+    Reads the registered package through directory-relative no-follow I/O and defers
+    every content check to :func:`bind_verified_native_vfs_package_bytes`. Unknown
+    IDs raise ``KeyError``.
+    """
+    asset = _registered_package(library, package_id)
+    return bind_verified_native_vfs_package_bytes(
+        library, package_id, _read_asset(library, asset.path)
     )

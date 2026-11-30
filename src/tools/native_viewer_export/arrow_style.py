@@ -29,12 +29,18 @@ ARROW_STYLE_PATH = Path(__file__).with_name("arrow_style_settings.json")
 
 @dataclass(frozen=True)
 class ArrowStyle:
-    """One arrow look: shaft radius (m) and its legibility floor."""
+    """One arrow look: shaft radius (m), legibility floor, colour overrides.
+
+    ``palette`` (optional) maps wrench-kind names to ``#RRGGBB`` hex colours
+    that override the shared ``FORCE_KIND_PALETTE`` for this look — the bold
+    high-contrast set of #16082 PR-D1.
+    """
 
     name: str
     shaft_radius_m: float
     min_height_px: float
     min_shaft_px: float
+    palette: dict[str, str] | None = None
 
 
 def _positive(doc: dict, key: str, where: str) -> float:
@@ -99,4 +105,16 @@ def load_arrow_style(name: str | None = None, path: Path | None = None) -> Arrow
         _positive(entry, "shaft_radius_m", where),
         _positive(entry, "min_height_px", where),
         _positive(entry, "min_shaft_px", where),
+        _palette(entry, where),
     )
+
+
+def _palette(entry: dict, where: str) -> dict[str, str] | None:
+    raw = entry.get("palette")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in raw.items()
+    ):
+        raise ValueError(f"{where}: palette must map kind names to hex colours")
+    return dict(raw)
