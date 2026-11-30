@@ -261,9 +261,11 @@ class QualificationGateResult:
             raise ValueError("qualified gate cannot carry violations")
         if not self.passed and not self.violations:
             raise ValueError("blocked_unqualified gate must record violations")
-        if self.applied_bounds and self.bounds_source.get("record") != (_BOUNDS_RECORD):
+        record_named = self.bounds_source.get("record") == _BOUNDS_RECORD
+        if not self.applied_bounds or not record_named:
             raise ValueError(
-                "a gate that published bounds must name the record they came from"
+                "a qualification verdict must name the thresholds that judged it "
+                f"and the record they came from ({_BOUNDS_RECORD})"
             )
 
     def to_dict(self) -> dict[str, Any]:

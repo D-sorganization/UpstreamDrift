@@ -17,7 +17,6 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     H2PhaseSweepSample,
     PhaseLockCondition,
     QualificationBounds,
-    QualificationGateResult,
     QualificationInput,
     evaluate_wp2_qualification_gate,
     export_model_scenario_dict,
@@ -165,10 +164,13 @@ def test_custom_phase_conditions_and_export_provenance() -> None:
 
 def test_invariants_reject_invalid_provenance_or_lock_bounds() -> None:
     """Verify dataclasses reject invalid provenance tags, lock bounds, or unblocked samples."""
-    passed_gate = QualificationGateResult(True, "qualified", ())
-    failed_gate = QualificationGateResult(
-        False, "blocked_unqualified", ("residual exceeded",)
+    passed_gate = evaluate_wp2_qualification_gate(
+        _qualified_input(), QualificationBounds()
     )
+    failed_input = QualificationInput(
+        999.0, 0.9, 5.0, 0.5, "below_resolution_floor", kappa_cv_source=_KAPPA_SOURCE
+    )
+    failed_gate = evaluate_wp2_qualification_gate(failed_input, QualificationBounds())
     sample = H2PhaseSweepSample(
         "late_release",
         0.5,

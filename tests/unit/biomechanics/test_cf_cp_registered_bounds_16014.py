@@ -23,6 +23,7 @@ from src.config.parity_tolerances_loader import (
 from src.shared.python.biomechanics.cf_cp_perturbation import (
     CF_CP_BUDGET,
     QualificationBounds,
+    QualificationGateResult,
     QualificationInput,
     evaluate_wp2_qualification_gate,
 )
@@ -135,3 +136,35 @@ def test_the_recorded_work_denominator_floor_can_only_rise() -> None:
     recorded = registered_maximum(CF_CP_BUDGET, "work_denominator_floor_j")
     assert recorded >= _MIN_RECORDED_WORK_DENOMINATOR_J
     assert QualificationBounds().min_work_denominator_j == pytest.approx(recorded)
+
+
+def test_a_qualification_that_names_no_thresholds_cannot_be_built() -> None:
+    """An unattributed verdict is the last way to buy a qualification.
+
+    ``test_exported_verdict_names_the_record_it_was_judged_against`` pins the
+    provenance of a gate that ran. The guard in ``QualificationGateResult`` was
+    conditioned on ``applied_bounds`` being non-empty, so the way round it is to
+    publish nothing: ``QualificationGateResult(True, "qualified", ())`` built
+    cleanly, could be handed to ``H2PerturbationSweepReport`` and exported with
+    ``sweep_executed=True`` while naming no bound and no record — review finding
+    1's "a qualified payload can be produced without the ledger ever having run",
+    surviving one object further downstream. Every verdict now carries the
+    contract that judged it, or it is not a verdict.
+    """
+    with pytest.raises(ValueError, match="name the thresholds"):
+        QualificationGateResult(True, "qualified", ())
+    with pytest.raises(ValueError, match="name the thresholds"):
+        QualificationGateResult(False, "blocked_unqualified", ("residual exceeded",))
+
+
+def test_a_verdict_with_bounds_must_name_their_record() -> None:
+    """Bounds without provenance are as unattributable as no bounds at all."""
+    with pytest.raises(ValueError, match="must name the thresholds"):
+        QualificationGateResult(
+            False,
+            "blocked_unqualified",
+            ("residual exceeded",),
+            {"max_power_residual_j": 15.0},
+            {},
+            {"budget": CF_CP_BUDGET},
+        )

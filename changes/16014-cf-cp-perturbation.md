@@ -80,3 +80,44 @@ The section above closed by naming this leak rather than fixing it: "the derived
 - Not claimed here: an empirical anchor for that chain. The nine samples still derive from one modelled radius per phase, `release_lag_gain_deg` is still a modelled gain, and the anchor needs WP-1/WP-2 geometry and real capture data, which stays open under epic #16010. Publishing the geometry makes the gap auditable; it does not close it, and this section does not say that it does.
 
 Verification: 82 passed across the three WP-4 files on py 3.12 (70 before the change, 12 added); the whole `tests/unit/biomechanics` suite ran to 100 % with no failures and 3 unrelated optional-dependency skips; `ruff check` and `ruff format --check` clean on both touched files; `mypy` replayed through `pre-commit run mypy --hook-stage pre-push` passes; `check_module_size_budget.py` reports all modules within budget. No consumer outside this PR imports the module, so the added required fields break no existing caller.
+
+## An Unattributed Verdict Can No Longer Be Built at All (#16014)
+
+Driving the shipped objects at `7b95fcc18f` rather than reading the sections above found the one
+remaining route to a qualification that judged nothing. `QualificationGateResult(True, "qualified",
+())` constructed cleanly, and attached to `H2PerturbationSweepReport` it exported with
+`sweep_executed: true`, `gate.passed: true`, `applied_bounds: {}` and `bounds_source: {}` - a
+qualified WP-2 verdict naming no threshold and no record. That is review finding 1's "a qualified
+payload can be produced without the ledger ever having run", surviving one object downstream of the
+telemetry checks that closed it. The section above states the intended invariant - "a gate that
+publishes bounds must name their record (`__post_init__` enforces it)" - and the enforcement was
+conditioned on `applied_bounds` being non-empty, so publishing nothing was exactly the way round
+it: a self-defeating guard. No threshold value changed and `src/config/parity_tolerances.yaml` is
+still byte-identical with the leased sibling #16030 (blob `57726384d6f0`).
+
+- `QualificationGateResult.__post_init__` now requires both halves of that contract for every
+  verdict, pass or block: non-empty `applied_bounds` and `bounds_source["record"]` naming
+  `parity_tolerances.yaml`. This costs no real producer anything - `evaluate_wp2_qualification_gate`
+  always publishes all six judged values plus the record, so the gate's own output is unchanged and
+  only a hand-built verdict is affected. The class is in `__all__` and the gate returns it directly,
+  which is why the invariant belongs on the object rather than on the sweep report that wraps it.
+- The two invariant fixtures in `test_cf_cp_perturbation_16014.py` were themselves buying verdicts
+  through the hole (`QualificationGateResult(True, "qualified", ())`), so they now obtain them from
+  the evaluator; a fixture that has to bypass a guard to set up is evidence about the guard.
+- Red-first: the two new tests failed at the unmodified head (13 passed, 2 failed) and all 84 pass
+  after the change; re-running the probe shows `bare_qualified_no_bounds` and
+  `blocked_with_bounds_missing` now raising `ValueError` while the evaluated gate still builds with
+  six bounds and the record named.
+
+Deliberately not taken here, for the reason already recorded above: promoting "named but absent" in
+`kappa_cv_producer_importable` from disclosure to violation. Every qualified verdict on this branch
+carries that flag as `False`, because #16029 is unmerged, so making it blocking would leave no way
+to qualify at all and would delete the sweep the issue asks for. It belongs with the real producer
+import. Also unchanged and still open: the `cf_cp_uncertainty_ledger` import once #16029 merges, the
+real `kappa_cv` producer, the YAML regime description (post-#16030), the `speed_delta_mps` identity
+that needs WP-1 geometry, and the empirical anchor for the `eff_r` chain.
+
+Verification: 84 passed across the three WP-4 files on py 3.12 (82 before the change, 2 added); the
+whole `tests/unit/biomechanics` suite is green at 682 passed / 3 skipped / 0 failed in 95 s;
+`ruff check` and `ruff format --check` clean on all three touched files; `mypy` replayed through
+`pre-commit run mypy --hook-stage pre-push` passes.
