@@ -22,7 +22,12 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 def write_catalog_export(
     root: Path, player_id: str, mode: str, *, omit_xml: bool = False
 ) -> Path:
-    """Write a structurally complete (but non-compiled) export for discovery."""
+    """Write a structurally complete export for discovery.
+
+    The placeholder ``export`` block satisfies the receipt screen; neither the
+    MJCF hash nor native compilation is modelled here, so these exports are not
+    importable end to end.
+    """
     profile = player_profile(player_id)
     directory = root / player_id
     directory.mkdir(parents=True)
@@ -38,6 +43,7 @@ def write_catalog_export(
         "visual_definition": "model.visual.json",
         "physics_spec_sha256": physics_spec_sha256(spec),
         "coordinate_order": spec["coordinate_order"],
+        "export": {"mjcf_sha256": "0" * 64},
         "model_version": "unit-test-model",
     }
     (directory / "model.json").write_text(json.dumps(spec), encoding="utf-8")
@@ -106,6 +112,20 @@ def test_discovery_skips_receipts_inconsistent_with_the_catalog(tmp_path):
     payload["physics_spec_sha256"] = "0" * 64
     (broken / "receipt.json").write_text(json.dumps(payload), encoding="utf-8")
 
+    assert discover_catalog_imports(library, root) == ()
+
+
+def test_discovery_never_offers_an_export_the_importer_rejects(tmp_path):
+    """Discovery's contract is to skip anything ``import_catalog_model`` refuses."""
+    library = NecromatcherLibrary.create(tmp_path / "library")
+    root = tmp_path / "exports"
+    directory = write_catalog_export(root, "tiger_woods", "sized_candidate")
+    truncated = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
+    del truncated["export"]
+    (directory / "receipt.json").write_text(json.dumps(truncated), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="export metadata is malformed"):
+        import_catalog_model(library, "tiger_woods", directory)
     assert discover_catalog_imports(library, root) == ()
 
 

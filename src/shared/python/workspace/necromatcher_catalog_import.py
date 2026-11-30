@@ -103,21 +103,20 @@ def _load_catalog_export(
     }
 
 
-def _validate_catalog_export(
-    source: dict[str, Any],
-    reference_baseline: Path | bytes | None,
-    reference_baseline_id: str | None,
-) -> None:
+def _validate_receipt_consistency(source: dict[str, Any]) -> None:
+    """Reject an export whose files cannot produce an importable bundle.
+
+    Shared authority for the cheap receipt checks, so the discovery screen can
+    never advertise an export :func:`import_catalog_model` would refuse. MJCF
+    regeneration and native compilation stay with the importer.
+    """
     player_id = source["player_id"]
     profile, receipt, spec, visual, appearance_record = (
         source[key]
         for key in ("profile", "receipt", "spec", "visual", "appearance_record")
     )
     mode = receipt.get("mode")
-    if receipt.get("player") != player_id or mode not in {
-        "sized_candidate",
-        "appearance_only",
-    }:
+    if receipt.get("player") != player_id or mode not in CATALOG_SESSION_KINDS:
         raise ValueError("Source receipt mode or player is not importable")
     if receipt.get("profile") != profile:
         raise ValueError(
@@ -125,8 +124,7 @@ def _validate_catalog_export(
         )
     if receipt.get("visual_definition") != "model.visual.json":
         raise ValueError("Source receipt does not identify model.visual.json")
-    export_record = receipt.get("export")
-    if not isinstance(export_record, dict):
+    if not isinstance(receipt.get("export"), dict):
         raise ValueError("Source receipt export metadata is malformed")
     if physics_spec_sha256(spec) != receipt.get("physics_spec_sha256"):
         raise ValueError("Physics spec hash does not match the source receipt")
@@ -137,6 +135,22 @@ def _validate_catalog_export(
         raise ValueError("Physics spec requires an ordered coordinate list")
     if receipt.get("coordinate_order") != spec["coordinate_order"]:
         raise ValueError("Receipt coordinate order differs from the physics spec")
+    visual_physics = dict(visual)
+    embedded_appearance = visual_physics.pop("appearance", None)
+    if visual_physics != spec or embedded_appearance != appearance_record:
+        raise ValueError(
+            "Visual definition does not combine the exact physics and appearance files"
+        )
+
+
+def _validate_catalog_export(
+    source: dict[str, Any],
+    reference_baseline: Path | bytes | None,
+    reference_baseline_id: str | None,
+) -> None:
+    _validate_receipt_consistency(source)
+    receipt, spec = source["receipt"], source["spec"]
+    mode, export_record = receipt["mode"], receipt["export"]
     baseline_bytes: bytes | None = None
     baseline_id: str | None = None
     baseline_sha: str | None = None
@@ -153,12 +167,6 @@ def _validate_catalog_export(
             )
         baseline_sha = hashlib.sha256(baseline_bytes).hexdigest()
 
-    visual_physics = dict(visual)
-    embedded_appearance = visual_physics.pop("appearance", None)
-    if visual_physics != spec or embedded_appearance != appearance_record:
-        raise ValueError(
-            "Visual definition does not combine the exact physics and appearance files"
-        )
     appearance = document_from_dict(source["appearance_record"])
     if document_to_dict(appearance) != source["appearance_record"]:
         raise ValueError("Appearance file is not in canonical validated form")
@@ -308,40 +316,20 @@ class CatalogImportCandidate:
 
 
 def _structural_screen(candidate: Path, player_id: str) -> dict[str, Any] | None:
-    """Return receipt facts when the export is self-consistent, else None.
+    """Return receipt facts when the export can import, else None.
 
-    Full hash, MJCF and native-compilation authority stays with
-    :func:`import_catalog_model`; this screen only rejects what cannot import.
+    Loads the export the same way the importer does and applies the shared
+    receipt authority, so discovery never advertises an export the importer
+    refuses; MJCF and native-compilation authority stays with
+    :func:`import_catalog_model`.
     """
     try:
-        _, receipt = _read_json(candidate / "receipt.json", "receipt.json")
-        _, spec = _read_json(candidate / "model.json", "model.json")
-        _, visual = _read_json(candidate / "model.visual.json", "model.visual.json")
-        _, appearance = _read_json(
-            candidate / "model.appearance.json", "model.appearance.json"
-        )
+        source = _load_catalog_export(player_id, candidate)
+        _validate_receipt_consistency(source)
     except (OSError, ValueError):
         return None
-    mode = receipt.get("mode")
-    if receipt.get("player") != player_id or mode not in CATALOG_SESSION_KINDS:
-        return None
-    if receipt.get("profile") != player_profile(player_id):
-        return None
-    if receipt.get("visual_definition") != "model.visual.json":
-        return None
-    spec_hash = receipt.get("physics_spec_sha256")
-    if not isinstance(spec_hash, str) or physics_spec_sha256(spec) != spec_hash:
-        return None
-    if receipt.get("coordinate_order") != spec.get("coordinate_order"):
-        return None
-    if {key: value for key, value in visual.items() if key != "appearance"} != spec:
-        return None
-    if visual.get("appearance") != appearance:
-        return None
-    xml_path = candidate / "model.xml"
-    if xml_path.is_symlink() or not xml_path.is_file():
-        return None
-    return {"mode": mode, "spec_hash": spec_hash}
+    receipt = source["receipt"]
+    return {"mode": receipt["mode"], "spec_hash": receipt["physics_spec_sha256"]}
 
 
 def discover_catalog_imports(

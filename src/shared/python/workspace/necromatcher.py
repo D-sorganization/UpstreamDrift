@@ -136,7 +136,7 @@ def _validate_catalog_model_bundle(
     )
     if any(not isinstance(value, str) or len(value) != 64 for value in hashes):
         raise ValueError("Catalog model requires exact source and physics hashes")
-    if bundle.candidate_mode not in {"sized_candidate", "appearance_only"}:
+    if bundle.candidate_mode not in CATALOG_SESSION_KINDS:
         raise ValueError("Unsupported catalog candidate mode")
     if bundle.candidate_mode == "appearance_only":
         if (
