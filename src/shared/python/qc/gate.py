@@ -57,6 +57,7 @@ class QcGateResult:
     outcomes: tuple[CheckOutcome, ...]
 
     def count(self, status: QcStatus) -> int:
+        """Return how many outcomes carry ``status`` in this gate run."""
         return sum(1 for o in self.outcomes if o.status is status)
 
     @property
