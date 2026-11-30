@@ -250,6 +250,22 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_isp_arguments(p: argparse.ArgumentParser) -> None:
+    """Add 3D FSP/ISP and MacKenzie net-force overlay flags."""
+    p.add_argument(
+        "--isp-overlay",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw 3D FSP quad, ISP disc, and clubhead ribbon trail (default: off)",
+    )
+    p.add_argument(
+        "--mackenzie-forces",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw 3D MacKenzie net-force arrows on the ISP triad (default: off)",
+    )
+
+
 def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
     """Add the overlay and segment-shading options."""
     p.add_argument(
@@ -273,18 +289,7 @@ def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
     )
     _add_hand_force_arguments(p)
     _add_ellipsoid_arguments(p)
-    p.add_argument(
-        "--isp-overlay",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="draw 3D FSP quad, ISP disc, and clubhead ribbon trail (default: off)",
-    )
-    p.add_argument(
-        "--mackenzie-forces",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="draw 3D MacKenzie net-force arrows on the ISP triad (default: off)",
-    )
+    _add_isp_arguments(p)
     p.add_argument(
         "--axial-impact-blackout",
         action=argparse.BooleanOptionalAction,
@@ -1018,8 +1023,6 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         model_card_panel=_card_panel_flag(args),
         shaft_loads=getattr(args, "shaft_loads", None),
         shaft_loads_part=getattr(args, "shaft_loads_part", shaft_load_look.PARTS[0]),
-        isp_overlay=bool(getattr(args, "isp_overlay", False)),
-        mackenzie_forces=bool(getattr(args, "mackenzie_forces", False)),
         ball=not args.no_ball,
         impact_factors=load_factor_settings(args.impact_factors_settings)
         if args.impact_factors or args.impact_factors_settings is not None
