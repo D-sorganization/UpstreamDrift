@@ -968,21 +968,16 @@ def _staged_flight(
     settings: ExportSettings,
     plan: ClipPlan,
 ) -> tuple[flight_tracer.FlightPlayback | None, SwingInput, OverlayFeed | None]:
-    """Clip frames held until the modelled flight lands, with the staged 3D
-    ball centres written onto the swing (all unchanged without a flight)."""
+    """Clip frames held until the modelled flight lands; also stages the 3D ball."""
     flight = overlays.flight if overlays is not None else None
     if flight is not None and plan.window is None:  # hold until the ball lands
         step_s = plan.speed / settings.fps
         shown, shown_feed = flight.held(shown, shown_feed, step_s)
     if flight is not None and settings.ball_flight is not None:
-        # the 3D ball of the MuJoCo-family workers follows the same modelled
-        # flight as the 2D tracer, so the launch is visible in the scene
-        shown = replace(
-            shown,
-            flight_ball_m=club_history_mod.flight_ball_positions(
-                flight.flown, [shown.time_s(k) for k in range(shown.n_states)]
-            ),
-        )
+        # the 3D ball follows the same modelled flight as the 2D tracer
+        times = [shown.time_s(k) for k in range(shown.n_states)]
+        ball = club_history_mod.flight_ball_positions(flight.flown, times)
+        shown = replace(shown, flight_ball_m=ball)
     return flight, shown, shown_feed
 
 
