@@ -236,7 +236,7 @@ def test_draw_strip_changes_only_the_strip_region() -> None:
     mask[y0:y1, x0:x1] = True
     assert not changed[~mask].any()
     assert (frame == 40).all()  # the input is not modified
-    assert y1 <= 360 - 52 and x0 >= 0 and x1 <= 640  # HUD stays uncovered
+    assert y1 <= 360 - 6 and x0 >= 0 and x1 <= 640  # the edge margin stays clear
 
 
 def test_cursor_moves_monotonically_with_time() -> None:

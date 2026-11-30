@@ -14,6 +14,12 @@ matplotlib Agg per frame size. Per displayed frame only a moving time cursor is
 drawn at the frame's swing time, so every speed clip and the impact window share
 one strip. Unavailable data are NaN (a gap in the line), never zero; when no
 curve has any data the builders return a reason string instead.
+
+Placement (#16082 visual QC): the strip's bottom edge sits on top of the HUD
+block the frame actually draws (:func:`compositor.hud_top_px`), so no HUD row
+is covered whatever its line count, and the panels leave a transparent central
+corridor (:func:`corridor_px`) where the camera frames the golfer, so the feet
+and the ground-reaction arrows stay visible.
 """
 
 from __future__ import annotations
@@ -26,12 +32,20 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from src.tools.native_viewer_export.compositor import Image8, _check_image
+from src.tools.native_viewer_export.compositor import (
+    HUD_LAYOUT,
+    HudInfo,
+    Image8,
+    _check_image,
+    hud_top_px,
+)
 
 MAX_SAMPLES = 600  # source samples used for the curves (stride-thinned)
 STRIP_HEIGHT_FRAC = 0.20  # keeps the strip below the impact card at 640x360
 STRIP_MARGIN_FRAC = 0.012
-HUD_CLEARANCE_PX = 52  # keep the HUD text lines (bottom edge) uncovered
+HUD_GAP_PX = 4  # clear pixels between the strip and the top HUD row
+CORRIDOR_FRAC = 0.34  # transparent centre band (feet and GRF arrows)
+_LABEL_PAD_FRAC = 0.05  # room for a right-hand panel's y label beside the corridor
 MIN_STRIP_PX = (160, 60)
 _DPI = 100
 _BACKGROUND = (0.04, 0.04, 0.06, 0.66)
@@ -311,9 +325,10 @@ def render_strip(series: StripSeries, width_px: int, height_px: int) -> Rendered
         facecolor=_BACKGROUND,
     )
     canvas = FigureCanvasAgg(fig)
-    n = len(series.panels)
-    axes = fig.subplots(1, n, squeeze=False)[0]
-    fig.subplots_adjust(left=0.06, right=0.995, bottom=0.27, top=0.95, wspace=0.28)
+    axes = [
+        fig.add_axes((x0, 0.27, w, 0.68))
+        for x0, w in _panel_spans(len(series.panels), width_px)
+    ]
     t0, t1 = float(series.times_s[0]), float(series.times_s[-1])
     for ax, panel in zip(axes, series.panels, strict=True):
         for curve in panel.curves:
@@ -328,6 +343,8 @@ def render_strip(series: StripSeries, width_px: int, height_px: int) -> Rendered
         _style_axes(ax, panel, font_pt)
     canvas.draw()
     rgba = np.asarray(canvas.buffer_rgba()).copy()
+    cx0, cx1 = corridor_px(width_px)
+    rgba[:, cx0:cx1] = 0  # nothing is drawn over the golfer's feet
     if rgba.shape[:2] != (height_px, width_px):
         raise RuntimeError(
             f"strip rendered as {rgba.shape[:2]}, expected {(height_px, width_px)}"
@@ -348,15 +365,50 @@ def render_strip(series: StripSeries, width_px: int, height_px: int) -> Rendered
     return RenderedStrip(rgba, tuple(maps))
 
 
+def corridor_px(width_px: int) -> tuple[int, int]:
+    """Columns ``[x0, x1)`` of the transparent centre band of a strip or frame.
+
+    The strip is centred in the frame, so the band is centred in both.
+    """
+    half = int(round(width_px * CORRIDOR_FRAC / 2.0))
+    return width_px // 2 - half, width_px // 2 + half
+
+
+def _panel_spans(n: int, width_px: int) -> list[tuple[float, float]]:
+    """Figure ``(x0, width)`` of ``n`` panels split either side of the corridor.
+
+    The first ``ceil(n / 2)`` panels share the left side, the rest the right.
+    """
+    cx0, cx1 = (c / width_px for c in corridor_px(width_px))
+    sides = ((0.06, cx0 - 0.01), (cx1 + _LABEL_PAD_FRAC, 0.995))
+    n_left = (n + 1) // 2
+    spans = []
+    for (lo, hi), count in zip(sides, (n_left, n - n_left), strict=True):
+        step = (hi - lo) / max(count, 1)
+        gap = _LABEL_PAD_FRAC if count > 1 else 0.0
+        spans += [
+            (lo + k * step + (gap if k else 0.0), step - gap) for k in range(count)
+        ]
+    return spans
+
+
 def strip_bbox(
-    frame_shape: tuple[int, ...], strip: RenderedStrip
+    frame_shape: tuple[int, ...], strip: RenderedStrip, hud_top: int | None = None
 ) -> tuple[int, int, int, int]:
-    """``(x0, y0, x1, y1)`` the strip covers in a frame of ``frame_shape``."""
+    """``(x0, y0, x1, y1)`` the strip covers in a frame of ``frame_shape``.
+
+    The bottom edge is ``HUD_GAP_PX`` above ``hud_top`` (the top row of the HUD
+    block, :func:`compositor.hud_top_px`), or the HUD edge margin above the
+    frame bottom without a HUD. Raises ``ValueError`` when it does not fit.
+    """
     height, width = int(frame_shape[0]), int(frame_shape[1])
     if strip.width > width or strip.height > height:
         raise ValueError("strip is larger than the frame")
     x0 = (width - strip.width) // 2
-    y1 = max(strip.height, height - HUD_CLEARANCE_PX)
+    floor = height - HUD_LAYOUT.edge_margin_px
+    y1 = floor if hud_top is None else min(floor, int(hud_top) - HUD_GAP_PX)
+    if y1 < strip.height:
+        raise ValueError("no room for the strip above the HUD")
     return x0, y1 - strip.height, x0 + strip.width, y1
 
 
@@ -370,11 +422,14 @@ def strip_size_for(frame_shape: tuple[int, ...]) -> tuple[int, int]:
     )
 
 
-def draw_strip(frame: Image8, strip: RenderedStrip, t_s: float) -> Image8:
+def draw_strip(
+    frame: Image8, strip: RenderedStrip, t_s: float, hud_top: int | None = None
+) -> Image8:
     """Return a copy of ``frame`` with the strip and a cursor at ``t_s`` drawn in.
 
-    Only pixels inside :func:`strip_bbox` change: the strip is alpha-blended and
-    a 2 px cursor is drawn in every panel at its column for ``t_s``.
+    Only pixels inside :func:`strip_bbox` and outside the frame's
+    :func:`corridor_px` band change: the strip is alpha-blended and a 2 px
+    cursor is drawn in every panel at its column for ``t_s``.
     Raises ``ValueError`` for a non-finite ``t_s`` or a bad frame.
     """
     _check_image(frame)
@@ -382,7 +437,7 @@ def draw_strip(frame: Image8, strip: RenderedStrip, t_s: float) -> Image8:
         raise TypeError("strip must be a RenderedStrip")
     if not math.isfinite(t_s):
         raise ValueError("t_s must be finite")
-    x0, y0, x1, y1 = strip_bbox(frame.shape, strip)
+    x0, y0, x1, y1 = strip_bbox(frame.shape, strip, hud_top)
     out = frame.copy()
     alpha = strip.rgba[..., 3:4].astype(np.float32) / 255.0
     base = out[y0:y1, x0:x1].astype(np.float32)
@@ -391,6 +446,8 @@ def draw_strip(frame: Image8, strip: RenderedStrip, t_s: float) -> Image8:
     for m, cx in zip(strip.maps, strip.cursor_xs(t_s), strict=True):
         region[m.y0 : m.y1, max(m.x0, cx - 1) : min(m.x1, cx + 1)] = _CURSOR
     out[y0:y1, x0:x1] = region
+    cx0, cx1 = corridor_px(int(frame.shape[1]))
+    out[:, cx0:cx1] = frame[:, cx0:cx1]  # the golfer's feet stay uncovered
     return out
 
 
@@ -403,10 +460,12 @@ class StripRenderer:
         self.series = series
         self._rendered: dict[tuple[int, int], RenderedStrip] = {}
 
-    def draw(self, frame: Image8, t_s: float) -> Image8:
+    def draw(self, frame: Image8, t_s: float, hud: HudInfo | None = None) -> Image8:
+        """``frame`` with the strip above the rows of ``hud`` (``None``: no HUD)."""
         _check_image(frame)
         key = (int(frame.shape[0]), int(frame.shape[1]))
         if key not in self._rendered:
             width, height = strip_size_for(frame.shape)
             self._rendered[key] = render_strip(self.series, width, height)
-        return draw_strip(frame, self._rendered[key], t_s)
+        top = None if hud is None else hud_top_px(frame.shape, hud)
+        return draw_strip(frame, self._rendered[key], t_s, top)
