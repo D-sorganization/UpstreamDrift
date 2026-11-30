@@ -1,12 +1,11 @@
-# #16066 PR 4 — Decoded-Pixel ROI Flicker Gate (Recalibrated After Review)
-
-- Pull request: https://github.com/D-sorganization/UpstreamDrift/pull/16101
-- Issue: https://github.com/D-sorganization/UpstreamDrift/issues/16101
-- Epic: https://github.com/D-sorganization/UpstreamDrift/issues/16066
-- Affected components:
-  - `src/tools/qc_gates/pixel_flicker_gate.py`
-  - `src/config/qc_gates/pixel_flicker_roi.json`
-  - `tests/unit/tools/qc_gates/`
+---
+issue: 16066
+summary: "recalibrated the decoded-pixel ROI flicker gate on real renders: colour-keyed glyph isolation, mirror-template orientation, fail-closed certification"
+dl_state: "in_review"
+next_step: "Independent non-Qwen exact-head review of 1d9bfbe05f, then an author-model label."
+title: "#16066 PR 4 — Decoded-Pixel ROI Flicker Gate (Recalibrated After Review)"
+branch: "ag/16066-pr4-pixel-flicker-gate"
+---
 
 ## What Changed
 
