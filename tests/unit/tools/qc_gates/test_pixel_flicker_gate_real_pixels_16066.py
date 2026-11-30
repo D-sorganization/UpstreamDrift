@@ -1,0 +1,303 @@
+"""Real decoded-pixel calibration tests for the flicker gate (#16066 PR 4).
+
+These are the acceptance clause the first revision missed: the gate is exercised
+against *known flickering and zero-crossing clips built from real decoded renders*
+(the committed force-overlay goldens), not against synthetic rectangles drawn on a
+uniform background. A synthetic arrow that fills the ROI cannot detect the defect
+this gate was reworked for, because the dilution came from real scene geometry.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from src.tools.qc_gates.pixel_flicker_gate import GlyphKey, audit_decoded_roi_flicker
+from src.tools.qc_gates.pixel_flicker_gate import load_calibration as _load_calibration
+
+# opencv-python-headless is a declared dev dependency ("Required for video/image
+# processing tests"), so this module imports cv2 plainly: an importorskip here would
+# let the whole calibration suite skip in CI and certify nothing.
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+GOLDENS = REPO_ROOT / "tests" / "visual" / "force_overlay" / "goldens"
+KIND = "joint_reaction"
+RAMPS = (1.0, 0.6, 0.2, 0.0, -0.2, -0.6, -1.0)
+
+
+def _calibration():
+    return _load_calibration()
+
+
+def _key():
+    return _calibration().key_for(KIND)
+
+
+def _golden(name: str) -> np.ndarray:
+    """Decode a committed real render.
+
+    These PNGs are tracked in the repository, so a missing one is a broken checkout
+    and must fail the suite rather than skip it: a skipped calibration test certifies
+    nothing, which is the defect this whole rework is about.
+    """
+    path = GOLDENS / name
+    assert path.exists(), f"calibration golden missing from the checkout: {path}"
+    bgr = cv2.imread(str(path))
+    assert bgr is not None, f"cv2 could not decode {path}"
+    return bgr[:, :, ::-1].copy()
+
+
+def _keyed(img: np.ndarray, key: GlyphKey) -> np.ndarray:
+    delta = np.abs(img.astype(np.int16) - np.array(key.rgb, dtype=np.int16))
+    return delta.max(axis=2) < key.tolerance
+
+
+def _largest(mask: np.ndarray) -> np.ndarray:
+    count, labels, stats, _cent = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8), 8
+    )
+    if count <= 1:
+        return mask
+    return labels == (1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])))
+
+
+def _scene_fill(img: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Median colour a few pixels outside the glyph: what the scene shows there."""
+    ys, xs = np.nonzero(mask)
+    ring = np.zeros_like(mask)
+    ring[max(ys.min() - 6, 0) : ys.max() + 7, max(xs.min() - 6, 0) : xs.max() + 7] = (
+        True
+    )
+    ring &= ~mask
+    return np.rint(np.median(img[ring].reshape(-1, 3), axis=0)).astype(np.uint8)
+
+
+def _morph(
+    img: np.ndarray,
+    glyph: np.ndarray,
+    fill: np.ndarray,
+    scale: float,
+    anchor: tuple[float, float],
+) -> np.ndarray:
+    """Scale a real rendered glyph about its own centroid.
+
+    ``scale=0`` deletes the arrow for one frame; ``scale=-1`` turns it 180 degrees.
+    Both act on real anti-aliased pixels of a real render, so the test measures the
+    gate against the artwork the QC pass will actually see.
+    """
+    src_y, src_x = np.nonzero(glyph)
+    out = img.copy()
+    out[glyph] = fill
+    if scale == 0.0:
+        return out
+    tx = np.rint(anchor[0] + scale * (src_x - anchor[0])).astype(int)
+    ty = np.rint(anchor[1] + scale * (src_y - anchor[1])).astype(int)
+    keep = (tx >= 0) & (tx < img.shape[1]) & (ty >= 0) & (ty < img.shape[0])
+    out[ty[keep], tx[keep]] = img[src_y[keep], src_x[keep]]
+    return out
+
+
+def _clip_setup(name: str):
+    """Real frame, the whole in-ROI glyph, scene fill, centroid and a padded ROI.
+
+    The injected defect removes the *entire* keyed glyph inside the ROI, not just its
+    main connected component. Erasing only the component left 10 anti-aliased fringe
+    pixels behind, which models a partly transparent arrow rather than the missing
+    overlay this gate has to catch.
+    """
+    key = _key()
+    img = _golden(name)
+    keyed = _keyed(img, key)
+    core = _largest(keyed)
+    assert int(core.sum()) >= 40, f"no calibratable {KIND} glyph in {name}"
+    ys, xs = np.nonzero(core)
+    height, width = img.shape[0], img.shape[1]
+    pad = 12
+    roi = (
+        max(int(xs.min()) - pad, 0),
+        max(int(ys.min()) - pad, 0),
+        min(int(xs.max()) + pad + 1, width),
+        min(int(ys.max()) + pad + 1, height),
+    )
+    glyph = np.zeros_like(keyed)
+    glyph[roi[1] : roi[3], roi[0] : roi[2]] = keyed[roi[1] : roi[3], roi[0] : roi[2]]
+    assert int(glyph.sum()) == int(keyed[roi[1] : roi[3], roi[0] : roi[2]].sum())
+    gy, gx = np.nonzero(glyph)
+    anchor = (float(gx.mean()), float(gy.mean()))
+    fill = _scene_fill(img, glyph)
+    return img, glyph, fill, anchor, roi
+
+
+def _audit(frames, roi, *, glyph_key="unset", thresholds=None):
+    cal = _calibration()
+    key = cal.key_for(KIND) if glyph_key == "unset" else glyph_key
+    th = cal.thresholds if thresholds is None else thresholds
+    return audit_decoded_roi_flicker(frames, {"g": roi}, glyph=key, thresholds=th)
+
+
+def _kinds(result) -> list[str]:
+    return sorted({event.kind for event in result.events})
+
+
+REAL_CLIPS = ["mujoco_pendulum_320x240.png", "opencv_pendulum_320x240.png"]
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_clean_real_clip_is_certified_clean(golden: str) -> None:
+    """A real render repeated across frames must pass, not come back inconclusive."""
+    img, _glyph, _fill, _anchor, roi = _clip_setup(golden)
+    result = _audit([img] * 5, roi)
+    assert result.passed is True, result.summary
+    assert result.status == "pass"
+    assert result.events == ()
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_one_frame_glyph_dropout_fails(golden: str) -> None:
+    """The blocker: a completely missing arrow for one frame must not pass."""
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    blank = _morph(img, glyph, fill, 0.0, anchor)
+    before = int(_keyed(img, _key())[roi[1] : roi[3], roi[0] : roi[2]].sum())
+    after = int(_keyed(blank, _key())[roi[1] : roi[3], roi[0] : roi[2]].sum())
+    assert before >= 40 and after == 0, f"injection left {after} of {before} px"
+    result = _audit([img, img, blank, img, img], roi)
+    assert result.passed is False, result.summary
+    assert "coverage_dropout" in _kinds(result)
+    event = next(e for e in result.events if e.kind == "coverage_dropout")
+    assert event.frame_index == 2
+    assert event.metric < 0.25
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_one_frame_180_degree_reversal_fails(golden: str) -> None:
+    """The second blocker: a real arrow turned end-for-end for one frame must fail."""
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    reversed_frame = _morph(img, glyph, fill, -1.0, anchor)
+    result = _audit([img, img, reversed_frame, img, img], roi)
+    assert result.passed is False, result.summary
+    assert "direction_flip" in _kinds(result)
+    event = next(e for e in result.events if e.kind == "direction_flip")
+    assert event.frame_index == 2
+    assert event.metric <= -0.5
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_sustained_reversal_is_not_flicker(golden: str) -> None:
+    """A reversal that stays reversed is a genuine sign change, so it must not fire."""
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    reversed_frame = _morph(img, glyph, fill, -1.0, anchor)
+    result = _audit([img, img, reversed_frame, reversed_frame, reversed_frame], roi)
+    assert "direction_flip" not in _kinds(result), result.summary
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_zero_crossing_is_not_reported_as_flicker(golden: str) -> None:
+    """The false-positive half of the acceptance clause.
+
+    A real arrow ramping through zero vanishes for a frame and comes back the other
+    way; that is physical, so neither detector may call it flicker. Whether the clip
+    is also *certifiable* depends on how many frames resolve an orientation, which is
+    asserted separately for the render that can resolve it.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in RAMPS]
+    result = _audit(frames, roi)
+    assert "direction_flip" not in _kinds(result), result.summary
+    assert "coverage_dropout" not in _kinds(result), result.summary
+
+
+def test_zero_crossing_certifies_cleanly_on_the_mujoco_render() -> None:
+    """Where orientation does resolve, the genuine crossing must fully pass."""
+    img, glyph, fill, anchor, roi = _clip_setup("mujoco_pendulum_320x240.png")
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in RAMPS]
+    result = _audit(frames, roi)
+    assert result.observability[0].orientation_observable is True, result.summary
+    assert result.passed is True, result.summary
+
+
+def test_scene_differencing_without_a_key_cannot_certify() -> None:
+    """The fail-closed core: no key means no verdict, never a silent pass.
+
+    Keyless auditing is what let the first revision report PASS for a missing arrow,
+    because the ROI foreground count was dominated by the rod (measured ratio 1.000 at
+    pad 1 and 0.624 at pad 4 against a 0.25 threshold). The gate now refuses to
+    certify rather than measure the wrong thing.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup("mujoco_pendulum_320x240.png")
+    blank = _morph(img, glyph, fill, 0.0, anchor)
+    result = _audit([img, img, blank, img, img], roi, glyph_key=None)
+    assert result.passed is False, result.summary
+    assert result.status == "not_observable"
+    assert "roi_not_observable" in _kinds(result)
+
+
+def test_roi_with_no_glyph_is_not_a_vacuous_pass() -> None:
+    """A misplaced box must report not-observable instead of PASS."""
+    img = _golden("mujoco_pendulum_320x240.png")
+    result = _audit([img] * 5, (0, 0, 60, 60))
+    assert result.passed is False, result.summary
+    assert "roi_not_observable" in _kinds(result)
+
+
+def test_achromatic_palette_kind_cannot_be_a_key() -> None:
+    """external #000000 keys 76,231 of the frame and gravity #999999 keys scene shading.
+
+    Both are in the governed palette, so the guard has to reject them rather than let
+    the audit measure the background and call it a glyph.
+    """
+    for kind in ("external", "gravity"):
+        with pytest.raises(ValueError, match="achromatic"):
+            GlyphKey.for_kind(kind)
+
+
+def test_background_coloured_key_is_not_observable() -> None:
+    """A hue-agnostic dilution guard: a key covering the ROI is not a glyph key.
+
+    Teal is chromatic, so no chroma rule can reject it, yet on this render it matches
+    a third of a small ROI (measured) and so cannot isolate a tens-of-pixels arrow.
+    """
+    img, _glyph, _fill, _anchor, roi = _clip_setup("mujoco_pendulum_320x240.png")
+    loose = GlyphKey(rgb=(20, 130, 200), tolerance=255.0)
+    result = audit_decoded_roi_flicker([img] * 5, {"g": roi}, glyph=loose)
+    assert result.passed is False, result.summary
+    assert "roi_not_observable" in _kinds(result)
+    assert "background" in result.observability[0].reason
+
+
+def test_short_clip_is_not_a_vacuous_pass() -> None:
+    """Two frames cannot contain a 1-frame flicker, so the audit is not a verdict."""
+    img = _golden("mujoco_pendulum_320x240.png")
+    result = _audit([img, img], (140, 95, 180, 150))
+    assert result.passed is False, result.summary
+    assert result.status == "not_audited"
+    assert "insufficient_frames" in _kinds(result)
+
+
+def test_calibration_is_single_sourced_from_the_governed_palette() -> None:
+    """The key must follow ADR-0052 rather than duplicate a hex literal."""
+    from src.shared.python.force_overlay.palette import FORCE_KIND_PALETTE, hex_to_rgba
+
+    red, green, blue, _alpha = hex_to_rgba(FORCE_KIND_PALETTE[KIND])
+    assert _key().rgb == (round(red * 255), round(green * 255), round(blue * 255))
+    assert _key().rgb == (204, 121, 167)
+
+
+def test_calibration_file_loads_and_covers_the_render_kinds() -> None:
+    cal = _calibration()
+    assert cal.thresholds.dropout_ratio == pytest.approx(0.25)
+    assert cal.tolerance == pytest.approx(60.0)
+    assert KIND in cal.kinds
+    with pytest.raises(ValueError, match="uncalibrated"):
+        cal.key_for("external")
+
+
+def test_unknown_calibration_key_is_rejected() -> None:
+    """A stale calibration must fail loudly, not be silently ignored."""
+    from src.tools.qc_gates.pixel_flicker_gate import FlickerThresholds
+
+    with pytest.raises(ValueError, match="unknown flicker thresholds"):
+        FlickerThresholds.from_dict({"not_a_threshold": 1.0})

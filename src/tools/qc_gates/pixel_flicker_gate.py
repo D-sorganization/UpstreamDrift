@@ -1,49 +1,220 @@
-"""Calibrated decoded-pixel flicker gate for force/torque/GRF arrow ROIs (#16066)."""
+"""Calibrated decoded-pixel flicker gate for force/torque/GRF arrow ROIs (#16066).
+
+Audits a decoded frame sequence for two overlay-glyph defects that whole-frame
+difference metrics miss - ``coverage_dropout`` (the glyph vanishes for one frame)
+and ``direction_flip`` (it points the other way for one frame and snaps back) -
+plus ``roi_not_observable`` and ``insufficient_frames`` so that a clip the gate
+could not actually see never comes back as a pass.
+
+Two design decisions carry the calibration, and every number behind them lives in
+``src/config/qc_gates/pixel_flicker_roi.json`` rather than being restated here:
+
+* **A colour key is required.** On a real render the glyph is tens of pixels on
+  bright scene geometry, so a "differs from the ROI border median" mask measures
+  the scene and a deleted arrow barely moves the count. Keying on the governed
+  ADR-0052 kind colour measures the glyph itself.
+* **Orientation is decided against the glyph's own mirror.** A principal axis is
+  sign-free, so the direction has to come from shape rather than axis. Extent
+  symmetry and mass skew were both measured and are too weak on real arrows, so
+  each frame is correlated against a template taken from the clip's fullest glyph
+  and against that template turned 180 degrees; a margin below
+  ``min_mirror_margin`` is reported unresolvable instead of guessed. Because the
+  margin keeps its sign all the way through a magnitude ramp, a genuine zero
+  crossing cannot produce an antiparallel consecutive pair and needs no
+  special-casing.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
 RoiBox = tuple[int, int, int, int]
-FlickerKind = Literal["coverage_dropout", "direction_flip"]
+XY = tuple[float, float]
+CROP_MARGIN = 4
+FlickerKind = Literal[
+    "coverage_dropout", "direction_flip", "roi_not_observable", "insufficient_frames"
+]
+AuditStatus = Literal["pass", "fail", "not_observable", "not_audited"]
+CALIBRATION_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "config"
+    / "qc_gates"
+    / "pixel_flicker_roi.json"
+)
+# Smallest channel spread among the chromatic ADR-0052 entries is 83
+# (joint_reaction #CC79A7). The achromatic entries are external #000000 and
+# gravity #999999, which key the background itself (76,231 and 393 px of a
+# 320x240 MuJoCo frame), so a usable key has to be clearly chromatic.
+MIN_KEY_CHROMA_SPREAD = 24
+
+
+@dataclass(frozen=True)
+class GlyphKey:
+    """Colour band isolating one governed overlay glyph from the scene behind it.
+
+    ``rgb`` is the kind colour the renderer used; ``tolerance`` is the per-channel
+    band around it, wide enough for anti-aliasing and video compression but
+    narrow enough to exclude scene geometry.
+    """
+
+    rgb: tuple[int, int, int]
+    tolerance: float = 60.0
+
+    def __post_init__(self) -> None:
+        if len(self.rgb) != 3 or not all(
+            isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255
+            for c in self.rgb
+        ):
+            raise ValueError("GlyphKey.rgb must be three ints in 0..255")
+        if not 0.0 < self.tolerance <= 255.0:
+            raise ValueError("GlyphKey.tolerance must be in (0, 255]")
+        if max(self.rgb) - min(self.rgb) < MIN_KEY_CHROMA_SPREAD:
+            raise ValueError(
+                f"GlyphKey.rgb {self.rgb} is achromatic: it keys scene shading and "
+                f"background rather than an overlay glyph"
+            )
+
+    @classmethod
+    def for_kind(cls, kind: str, tolerance: float = 60.0) -> GlyphKey:
+        """Key for a governed wrench kind, single-sourced from the ADR-0052 palette.
+
+        Reads ``FORCE_KIND_PALETTE`` directly instead of calling ``get_kind_rgba``,
+        which answers an unknown kind with black rather than raising and would
+        silently key the audit onto the scene's own shadows.
+        """
+        from src.shared.python.force_overlay.palette import (
+            FORCE_KIND_PALETTE,
+            hex_to_rgba,
+        )
+
+        if kind not in FORCE_KIND_PALETTE:
+            raise ValueError(
+                f"unknown wrench kind {kind!r}; palette kinds: {sorted(FORCE_KIND_PALETTE)}"
+            )
+        red, green, blue, _alpha = hex_to_rgba(FORCE_KIND_PALETTE[kind])
+        return cls(
+            rgb=(round(red * 255), round(green * 255), round(blue * 255)),
+            tolerance=tolerance,
+        )
+
+
+@dataclass(frozen=True)
+class FlickerThresholds:
+    """Sensitivity of one audit; every field is measured on real decoded clips."""
+
+    dropout_ratio: float = 0.25
+    flip_dot_threshold: float = -0.5
+    snap_back_dot: float = 0.5
+    min_glyph_px: int = 12
+    min_mirror_margin: float = 0.08
+    fade_ratio: float = 0.6
+    max_key_fraction: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.dropout_ratio < 1.0:
+            raise ValueError("dropout_ratio must be in (0, 1)")
+        if not -1.0 <= self.flip_dot_threshold < 0.0:
+            raise ValueError("flip_dot_threshold must be in [-1, 0)")
+        if not 0.0 < self.snap_back_dot <= 1.0:
+            raise ValueError("snap_back_dot must be in (0, 1]")
+        if self.snap_back_dot < -self.flip_dot_threshold:
+            raise ValueError(
+                "snap_back_dot must be at least as strict as -flip_dot_threshold"
+            )
+        if self.min_glyph_px < 1:
+            raise ValueError("min_glyph_px must be >= 1")
+        if not 0.0 <= self.min_mirror_margin < 1.0:
+            raise ValueError("min_mirror_margin must be in [0, 1)")
+        if not 0.0 < self.fade_ratio <= 1.0:
+            raise ValueError("fade_ratio must be in (0, 1]")
+        if not 0.0 < self.max_key_fraction <= 1.0:
+            raise ValueError("max_key_fraction must be in (0, 1]")
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> FlickerThresholds:
+        """Build from a calibration mapping, rejecting unknown keys loudly."""
+        unknown = sorted(set(payload) - set(cls.__dataclass_fields__))
+        if unknown:
+            raise ValueError(f"unknown flicker thresholds: {unknown}")
+        return cls(**dict(payload))
+
+
+@dataclass(frozen=True)
+class GateCalibration:
+    """Thresholds plus the governed glyph kinds they were calibrated against."""
+
+    thresholds: FlickerThresholds
+    tolerance: float
+    kinds: tuple[str, ...]
+
+    def key_for(self, kind: str) -> GlyphKey:
+        """Colour key for one calibrated kind; raises for an uncalibrated kind."""
+        if kind not in self.kinds:
+            raise ValueError(
+                f"uncalibrated glyph kind {kind!r}; calibrated: {list(self.kinds)}"
+            )
+        return GlyphKey.for_kind(kind, tolerance=self.tolerance)
+
+
+def load_calibration(path: Path | None = None) -> GateCalibration:
+    """Read the measured calibration shipped with the gate."""
+    payload = json.loads((path or CALIBRATION_PATH).read_text(encoding="utf-8"))
+    glyph_key = payload["glyph_key"]
+    return GateCalibration(
+        thresholds=FlickerThresholds.from_dict(payload["thresholds"]),
+        tolerance=float(glyph_key["tolerance"]),
+        kinds=tuple(glyph_key["kinds"]),
+    )
 
 
 @dataclass(frozen=True)
 class FlickerEvent:
-    """Single detected 1-frame flicker anomaly inside an arrow ROI."""
+    """One detected anomaly, or one reason the audit could not certify."""
 
     roi_name: str
-    frame_index: int
+    frame_index: int | None
     kind: FlickerKind
     detail: str
     metric: float
 
 
 @dataclass(frozen=True)
+class RoiObservability:
+    """What the gate could actually see inside one ROI (anti-vacuous-pass record)."""
+
+    roi_name: str
+    glyph_px_median: float
+    glyph_frames: int
+    direction_frames: int
+    frame_count: int
+    observable: bool
+    orientation_observable: bool
+    reason: str
+
+
+@dataclass(frozen=True)
 class FlickerAuditResult:
-    """Summary of decoded-pixel flicker audit across ROIs and frames."""
+    """Summary of a decoded-pixel flicker audit across ROIs and frames."""
 
     passed: bool
+    status: AuditStatus
     events: tuple[FlickerEvent, ...]
+    observability: tuple[RoiObservability, ...]
     roi_count: int
     frame_count: int
     summary: str
 
 
-@dataclass(frozen=True)
-class _RoiFrameStats:
-    fg_count: int
-    direction: tuple[float, float] | None
-
-
-def _dot2(a: tuple[float, float], b: tuple[float, float]) -> float:
+def _dot2(a: XY, b: XY) -> float:
     return a[0] * b[0] + a[1] * b[1]
 
 
@@ -56,6 +227,9 @@ def _normalize_frames(frames: Sequence[np.ndarray] | np.ndarray) -> list[np.ndar
         frame_list = [frames[i] for i in range(frames.shape[0])]
     else:
         frame_list = list(frames)
+
+    if not frame_list:
+        raise ValueError("frames must not be empty")
 
     normalized: list[np.ndarray] = []
     expected_hw: tuple[int, int] | None = None
@@ -70,7 +244,7 @@ def _normalize_frames(frames: Sequence[np.ndarray] | np.ndarray) -> list[np.ndar
             expected_hw = hw
         elif hw != expected_hw:
             raise ValueError(f"Frame {idx} shape {hw} differs from {expected_hw}")
-        normalized.append(arr[:, :, :3].astype(np.float32, copy=False))
+        normalized.append(arr[:, :, :3])
     return normalized
 
 
@@ -79,11 +253,10 @@ def _normalize_rois(
     frame_hw: tuple[int, int],
 ) -> dict[str, RoiBox]:
     height, width = frame_hw
-    items: list[tuple[str, RoiBox]]
     if isinstance(rois, Mapping):
-        items = [(str(k), v) for k, v in rois.items()]
+        items = [(str(name), box) for name, box in rois.items()]
     else:
-        items = [(f"roi_{i}", v) for i, v in enumerate(rois)]
+        items = [(f"roi_{index}", box) for index, box in enumerate(rois)]
 
     if not items:
         raise ValueError("rois must not be empty")
@@ -92,7 +265,7 @@ def _normalize_rois(
     for name, box in items:
         if len(box) != 4:
             raise ValueError(f"ROI {name!r} must be (x0, y0, x1, y1)")
-        x0, y0, x1, y1 = (int(c) for c in box)
+        x0, y0, x1, y1 = (int(coord) for coord in box)
         if x0 < 0 or y0 < 0 or x1 > width or y1 > height or x1 <= x0 or y1 <= y0:
             raise ValueError(
                 f"ROI {name!r} {(x0, y0, x1, y1)} is invalid for frame {(width, height)}"
@@ -101,186 +274,429 @@ def _normalize_rois(
     return validated
 
 
-def _estimate_roi_bg(
-    patch: np.ndarray, bg_rgb: tuple[int, int, int] | None
-) -> np.ndarray:
-    if bg_rgb is not None:
-        return np.asarray(bg_rgb, dtype=np.float32)
-    border = np.concatenate(
-        [patch[0, :, :], patch[-1, :, :], patch[:, 0, :], patch[:, -1, :]],
-        axis=0,
-    )
-    return np.median(border, axis=0).astype(np.float32)
+def _centroid(mask: np.ndarray) -> XY:
+    """Centre of mass of a glyph mask, in ROI patch coordinates."""
+    ys, xs = np.nonzero(mask)
+    return (float(xs.mean()), float(ys.mean()))
 
 
-def _extract_roi_stats(
-    patch: np.ndarray,
-    fg_threshold: float,
-    bg_rgb: tuple[int, int, int] | None,
-    min_fg_pixels: int,
-) -> _RoiFrameStats:
-    bg = _estimate_roi_bg(patch, bg_rgb)
-    diff = np.linalg.norm(patch - bg, axis=-1)
-    ys, xs = np.nonzero(diff > fg_threshold)
-    fg_count = int(xs.size)
-    if fg_count < min_fg_pixels:
-        return _RoiFrameStats(fg_count=fg_count, direction=None)
+def _glyph_frame(
+    patch: np.ndarray, key: GlyphKey, th: FlickerThresholds
+) -> tuple[np.ndarray | None, int, float, XY | None]:
+    """Isolate one frame's glyph inside an ROI patch.
 
-    coords = np.column_stack((xs.astype(np.float64), ys.astype(np.float64)))
-    centered = coords - coords.mean(axis=0, keepdims=True)
-    cov = centered.T @ centered
-    eigvals, eigvecs = np.linalg.eigh(cov)
-    if float(eigvals[-1]) <= 1e-9:
-        return _RoiFrameStats(fg_count=fg_count, direction=None)
-
-    vec = eigvecs[:, -1]
-    proj = centered @ vec
-    # Arrowhead widens the tip half, shifting the centroid past the extent midpoint.
-    midpoint_bias = -float(proj.min() + proj.max())
-    if abs(midpoint_bias) > 1e-6:
-        sign = 1.0 if midpoint_bias > 0.0 else -1.0
-    else:
-        skew = float(np.mean(proj**3))
-        sign = -1.0 if skew > 0.0 else 1.0
-    ux = float(vec[0] * sign)
-    uy = float(vec[1] * sign)
-    norm = float(np.hypot(ux, uy))
-    if norm <= 1e-9:
-        return _RoiFrameStats(fg_count=fg_count, direction=None)
-    return _RoiFrameStats(fg_count=fg_count, direction=(ux / norm, uy / norm))
+    Returns the keyed mask, its pixel count, its extent and its centroid. The mask
+    is kept because orientation is decided later, against a template registered on
+    the clip's own fullest glyph.
+    """
+    delta = np.abs(patch.astype(np.int16) - np.array(key.rgb, dtype=np.int16))
+    mask = delta.max(axis=2) < key.tolerance
+    count = int(mask.sum())
+    if count < th.min_glyph_px:
+        return None, count, 0.0, None
+    ys, xs = np.nonzero(mask)
+    extent = float(max(xs.max() - xs.min(), ys.max() - ys.min()) + 1)
+    return mask, count, extent, _centroid(mask)
 
 
-def _detect_roi_flicker(
+def _window(mask: np.ndarray, centre: XY, radius: int) -> np.ndarray:
+    """Fixed square of the mask centred on ``centre``, so rotation is about the mass.
+
+    Registration is deliberately by centre of mass and not by bounding box: a
+    reversing arrow changes extent (the real OpenCV arrow crops to 58x19 normally
+    and 64x19 reversed), so a bbox-aligned comparison truncates rows and reports
+    the reversal as an unresolved shape instead of a flipped one.
+    """
+    side = 2 * radius + 1
+    canvas = np.zeros((side, side), dtype=bool)
+    cx, cy = int(round(centre[0])), int(round(centre[1]))
+    height, width = mask.shape
+    y0, y1 = cy - radius, cy + radius + 1
+    x0, x1 = cx - radius, cx + radius + 1
+    sy0, sx0 = max(y0, 0), max(x0, 0)
+    sy1, sx1 = min(y1, height), min(x1, width)
+    if sy0 >= sy1 or sx0 >= sx1:
+        return canvas
+    canvas[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0] = mask[sy0:sy1, sx0:sx1]
+    return canvas
+
+
+def _correlation(a: np.ndarray, b: np.ndarray) -> float:
+    """Normalised cross-correlation of two equal-shaped boolean windows."""
+    left = a.astype(np.float64)
+    right = b.astype(np.float64)
+    left = left - left.mean()
+    right = right - right.mean()
+    denom = float(np.sqrt((left**2).sum() * (right**2).sum()))
+    return float((left * right).sum() / denom) if denom > 0.0 else 0.0
+
+
+def _principal_axis(template: np.ndarray) -> XY | None:
+    """Unit principal axis of the template glyph, in ROI patch coordinates."""
+    ys, xs = np.nonzero(template)
+    if len(xs) < 3:
+        return None
+    centred = np.column_stack((xs.astype(float), ys.astype(float)))
+    centred = centred - centred.mean(axis=0, keepdims=True)
+    evals, evecs = np.linalg.eigh(centred.T @ centred)
+    if float(evals[-1]) <= 1e-9:
+        return None
+    axis = evecs[:, -1]
+    return (float(axis[0]), float(axis[1]))
+
+
+def _orientations(
+    masks: Sequence[np.ndarray | None],
+    counts: Sequence[int],
+    extents: Sequence[float],
+    centres: Sequence[XY | None],
+    th: FlickerThresholds,
+) -> tuple[list[XY | None], list[float]]:
+    """Per-frame unit orientation and template-vs-mirror margin for one ROI.
+
+    The template is the clip's own fullest glyph, so the verdict is relative to
+    the clip and survives a different arrow style or render scale. A margin below
+    ``min_mirror_margin`` cannot tell an arrow from its mirror and is reported
+    unresolvable rather than guessed.
+    """
+    total = len(masks)
+    usable = [
+        i
+        for i, (mask, centre, count) in enumerate(
+            zip(masks, centres, counts, strict=True)
+        )
+        if mask is not None and centre is not None and count >= th.min_glyph_px
+    ]
+    if not usable:
+        return [None] * total, [0.0] * total
+    ref = max(usable, key=lambda i: counts[i])
+    ref_mask, ref_centre = masks[ref], centres[ref]
+    if ref_mask is None or ref_centre is None:  # pragma: no cover - usable guarantees
+        return [None] * total, [0.0] * total
+    radius = int(np.ceil(max(extents[ref], 1.0) / 2.0)) + CROP_MARGIN
+    template = _window(ref_mask, ref_centre, radius)
+    axis = _principal_axis(template)
+    if axis is None:
+        return [None] * total, [0.0] * total
+    turned = template[::-1, ::-1]
+
+    margins: list[float] = []
+    orientations: list[XY | None] = []
+    for index in range(total):
+        mask, centre = masks[index], centres[index]
+        if mask is None or centre is None:
+            margins.append(0.0)
+            orientations.append(None)
+            continue
+        window = _window(mask, centre, radius)
+        margin = _correlation(window, template) - _correlation(window, turned)
+        margins.append(margin)
+        if abs(margin) < th.min_mirror_margin:
+            orientations.append(None)
+            continue
+        sign = 1.0 if margin > 0.0 else -1.0
+        orientations.append((axis[0] * sign, axis[1] * sign))
+    return orientations, margins
+
+
+def _dropout_events(
     roi_name: str,
-    stats: list[_RoiFrameStats],
-    *,
-    dropout_ratio_threshold: float,
-    flip_dot_threshold: float,
-    min_fg_pixels: int,
+    counts: Sequence[int],
+    orientations: Sequence[XY | None],
+    th: FlickerThresholds,
 ) -> list[FlickerEvent]:
+    """One-frame glyph vanishing that is not an arrow ramping through zero."""
+    # Peak size, not the median: in a crossing the neighbours are shrinking too, so a
+    # median baseline sits close to them and lets the ramp through as a "dropout".
+    # Measured separation is 0.533 (coarse synthetic crossing) against 1.000 (flicker).
+    baseline = float(np.max(counts))
     events: list[FlickerEvent] = []
-    for t in range(1, len(stats) - 1):
-        prev_s, curr_s, next_s = stats[t - 1], stats[t], stats[t + 1]
-        ref_count = min(prev_s.fg_count, next_s.fg_count)
-        if (
-            ref_count >= min_fg_pixels
-            and curr_s.fg_count < dropout_ratio_threshold * ref_count
-        ):
-            is_zero_crossing = (
-                prev_s.direction is not None
-                and next_s.direction is not None
-                and _dot2(prev_s.direction, next_s.direction) < 0.0
+    for index in range(1, len(counts) - 1):
+        reference = min(counts[index - 1], counts[index + 1])
+        if reference < th.min_glyph_px or counts[index] >= th.dropout_ratio * reference:
+            continue
+        # A genuine zero crossing hides the glyph in two ways: it is already
+        # faded on both sides, or its neighbours point opposite ways, which only
+        # happens when the force changed sign through this frame. A flicker has
+        # full-size neighbours pointing the same way.
+        before = orientations[index - 1]
+        after = orientations[index + 1]
+        if before is not None and after is not None and _dot2(before, after) < 0.0:
+            continue
+        if max(counts[index - 1], counts[index + 1]) <= th.fade_ratio * baseline:
+            continue
+        ratio = counts[index] / float(reference)
+        events.append(
+            FlickerEvent(
+                roi_name=roi_name,
+                frame_index=index,
+                kind="coverage_dropout",
+                detail=(
+                    f"1-frame glyph dropout: {counts[index]} px vs neighbours "
+                    f"{counts[index - 1]}/{counts[index + 1]} px "
+                    f"(ratio={ratio:.3f}, clip peak={baseline:.0f} px)"
+                ),
+                metric=ratio,
             )
-            if not is_zero_crossing:
-                ratio = curr_s.fg_count / float(ref_count)
-                events.append(
-                    FlickerEvent(
-                        roi_name=roi_name,
-                        frame_index=t,
-                        kind="coverage_dropout",
-                        detail=(
-                            f"1-frame coverage dropout: {curr_s.fg_count} px "
-                            f"(neighbors min {ref_count} px, ratio={ratio:.3f})"
-                        ),
-                        metric=ratio,
-                    )
-                )
-                continue
-
-        if (
-            prev_s.direction is not None
-            and curr_s.direction is not None
-            and next_s.direction is not None
-        ):
-            dot_prev = _dot2(prev_s.direction, curr_s.direction)
-            dot_next = _dot2(curr_s.direction, next_s.direction)
-            dot_snap = _dot2(prev_s.direction, next_s.direction)
-            if (
-                dot_prev < flip_dot_threshold
-                and dot_next < flip_dot_threshold
-                and dot_snap > 0.5
-            ):
-                worst_dot = min(dot_prev, dot_next)
-                events.append(
-                    FlickerEvent(
-                        roi_name=roi_name,
-                        frame_index=t,
-                        kind="direction_flip",
-                        detail=(
-                            f"1-frame 180-deg flip: dot_prev={dot_prev:.3f}, "
-                            f"dot_next={dot_next:.3f}, snap={dot_snap:.3f}"
-                        ),
-                        metric=worst_dot,
-                    )
-                )
+        )
     return events
+
+
+def _flip_events(
+    roi_name: str,
+    orientations: Sequence[XY | None],
+    margins: Sequence[float],
+    th: FlickerThresholds,
+) -> list[FlickerEvent]:
+    """One-frame 180-degree glyph reversal that snaps straight back."""
+    events: list[FlickerEvent] = []
+    for index in range(1, len(orientations) - 1):
+        before, here, after = (orientations[j] for j in (index - 1, index, index + 1))
+        if before is None or here is None or after is None:
+            continue
+        worst = min(_dot2(before, here), _dot2(here, after))
+        if worst >= th.flip_dot_threshold:
+            continue
+        # Transient only if the neighbours agree: a sustained reversal is a real
+        # sign change, not flicker.
+        if _dot2(before, after) < th.snap_back_dot:
+            continue
+        events.append(
+            FlickerEvent(
+                roi_name=roi_name,
+                frame_index=index,
+                kind="direction_flip",
+                detail=(
+                    f"1-frame glyph reversal: orientation antiparallel to both "
+                    f"neighbours (worst dot={worst:.3f}), neighbours snap back "
+                    f"(dot={_dot2(before, after):.3f}), mirror margins "
+                    f"{margins[index - 1]:+.3f}/{margins[index]:+.3f}/"
+                    f"{margins[index + 1]:+.3f}"
+                ),
+                metric=worst,
+            )
+        )
+    return events
+
+
+def _observability(
+    roi_name: str,
+    counts: Sequence[int],
+    orientations: Sequence[XY | None],
+    key: GlyphKey | None,
+    roi_px: int,
+    th: FlickerThresholds,
+) -> RoiObservability:
+    """Record whether the glyph could actually be isolated inside one ROI.
+
+    The dilution test is hue-agnostic: a key covering most of the ROI is measuring
+    the background whatever colour it was given, which is how the achromatic
+    palette entries fail (``external`` keys 76,231 of a 320x240 frame).
+    """
+    median_px = float(np.median(counts)) if counts else 0.0
+    glyph_frames = sum(1 for c in counts if c >= th.min_glyph_px)
+    direction_frames = sum(1 for o in orientations if o is not None)
+    fraction = median_px / roi_px if roi_px else 0.0
+    if key is None:
+        reason = (
+            "no glyph colour key supplied: scene differencing cannot resolve a "
+            "tens-of-pixels overlay against the geometry behind it"
+        )
+    elif fraction > th.max_key_fraction:
+        reason = (
+            f"key colour matches {fraction:.0%} of the ROI ({median_px:.0f} of "
+            f"{roi_px} px): it keys the background, not the glyph"
+        )
+    elif glyph_frames < 3:
+        reason = (
+            f"keyed glyph found in only {glyph_frames} of {len(counts)} frames "
+            f"(median {median_px:.0f} px): ROI misplaced or overlay absent"
+        )
+    else:
+        reason = "ok"
+    observable = glyph_frames >= 3 and fraction <= th.max_key_fraction
+    # A one-frame orientation defect needs three frames whose mirror margin actually
+    # resolves; below that a direction_flip verdict would be unfounded.
+    orientation_ok = observable and direction_frames >= 3
+    if observable and not orientation_ok:
+        reason = (
+            f"glyph found but orientation unresolved in "
+            f"{len(counts) - direction_frames} of {len(counts)} frames "
+            f"(median {median_px:.0f} px): coverage can be certified, direction "
+            f"cannot"
+        )
+    return RoiObservability(
+        roi_name=roi_name,
+        glyph_px_median=median_px,
+        glyph_frames=glyph_frames,
+        direction_frames=direction_frames,
+        frame_count=len(counts),
+        observable=observable,
+        orientation_observable=orientation_ok,
+        reason=reason,
+    )
+
+
+def _not_audited_result(frame_count: int, roi_count: int) -> FlickerAuditResult:
+    """Refuse to certify a clip too short to contain a 1-frame flicker."""
+    detail = (
+        f"{frame_count} frame(s): 1-frame flicker needs at least 3 consecutive "
+        f"frames, so nothing was measured"
+    )
+    return FlickerAuditResult(
+        passed=False,
+        status="not_audited",
+        events=(
+            FlickerEvent(
+                roi_name="*",
+                frame_index=None,
+                kind="insufficient_frames",
+                detail=detail,
+                metric=float(frame_count),
+            ),
+        ),
+        observability=(),
+        roi_count=roi_count,
+        frame_count=frame_count,
+        summary=f"NOT AUDITED: {detail}.",
+    )
+
+
+def _measure_roi(
+    patches: Sequence[np.ndarray],
+    glyph: GlyphKey | None,
+    th: FlickerThresholds,
+) -> tuple[list[int], list[XY | None], list[float]]:
+    """Count and orient the glyph in each frame of one ROI.
+
+    An unkeyed audit measures nothing at all rather than measuring the scene: one
+    place decides that an unkeyed clip certifies nothing, instead of leaving a zero
+    count to be interpreted downstream.
+    """
+    if glyph is None:
+        return [0] * len(patches), [None] * len(patches), []
+    measured = [_glyph_frame(patch, glyph, th) for patch in patches]
+    counts = [item[1] for item in measured]
+    orientations, margins = _orientations(
+        [item[0] for item in measured],
+        counts,
+        [item[2] for item in measured],
+        [item[3] for item in measured],
+        th,
+    )
+    return counts, orientations, margins
+
+
+def _roi_events(
+    roi_name: str,
+    box: RoiBox,
+    frames: Sequence[np.ndarray],
+    glyph: GlyphKey | None,
+    th: FlickerThresholds,
+) -> tuple[RoiObservability, list[FlickerEvent]]:
+    """Observability record and defect events for one ROI."""
+    x0, y0, x1, y1 = box
+    patches = [frame[y0:y1, x0:x1, :] for frame in frames]
+    counts, orientations, margins = _measure_roi(patches, glyph, th)
+    report = _observability(
+        roi_name, counts, orientations, glyph, (y1 - y0) * (x1 - x0), th
+    )
+    if not report.observable:
+        return report, [
+            FlickerEvent(
+                roi_name=roi_name,
+                frame_index=None,
+                kind="roi_not_observable",
+                detail=report.reason,
+                metric=report.glyph_px_median,
+            )
+        ]
+    events = _dropout_events(roi_name, counts, orientations, th)
+    # No short-circuit on report.orientation_observable: _flip_events needs three
+    # consecutive resolvable orientations, which already implies it, and a guard that
+    # cannot change the outcome is the defect class this gate was reworked to remove.
+    events.extend(_flip_events(roi_name, orientations, margins, th))
+    return report, events
+
+
+def _verdict(
+    reports: Sequence[RoiObservability],
+    events: Sequence[FlickerEvent],
+    roi_count: int,
+    frame_count: int,
+) -> tuple[AuditStatus, str]:
+    """Turn per-ROI records into one verdict.
+
+    Coverage observability gates the verdict, because a ROI that never isolated a
+    glyph proves nothing. Orientation observability is reported rather than gated:
+    an overlay arrow legitimately shrinks to a few pixels mid-swing, and failing
+    every such clip would make the gate unusable instead of honest.
+    """
+    defects = [e for e in events if e.kind in ("coverage_dropout", "direction_flip")]
+    certified = all(r.observable for r in reports)
+    status: AuditStatus = (
+        "pass"
+        if certified and not events
+        else ("fail" if defects else "not_observable")
+    )
+    if status == "pass":
+        note = (
+            "direction certified"
+            if all(r.orientation_observable for r in reports)
+            else "direction NOT certified (orientation unresolved)"
+        )
+        return status, (
+            f"PASS: 0 flicker events across {roi_count} ROI(s) / "
+            f"{frame_count} frames; {note}."
+        )
+    reasons = [r.reason for r in reports if r.reason != "ok"]
+    return status, (
+        f"{status.upper()}: {len(events)} event(s) {sorted({e.kind for e in events})} "
+        f"across {roi_count} ROI(s) / {frame_count} frames; {reasons}"
+    )
 
 
 def audit_decoded_roi_flicker(
     frames: Sequence[np.ndarray] | np.ndarray,
     rois: Mapping[str, RoiBox] | Sequence[RoiBox],
     *,
-    fg_threshold: float = 20.0,
-    dropout_ratio_threshold: float = 0.25,
-    flip_dot_threshold: float = -0.5,
-    min_fg_pixels: int = 12,
-    bg_rgb: tuple[int, int, int] | None = None,
+    glyph: GlyphKey | None = None,
+    thresholds: FlickerThresholds | None = None,
 ) -> FlickerAuditResult:
     """Audit consecutive decoded RGB frames for 1-frame ROI flicker anomalies.
 
-    Detects 1-frame foreground coverage dropouts and 1-frame 180-degree
-    directional flips with snap-back, while excluding genuine zero crossings.
-    """
-    norm_frames = _normalize_frames(frames)
-    if not norm_frames:
-        raise ValueError("frames must not be empty")
-    if not 0.0 < dropout_ratio_threshold < 1.0:
-        raise ValueError("dropout_ratio_threshold must be in (0, 1)")
-    if not -1.0 <= flip_dot_threshold < 0.0:
-        raise ValueError("flip_dot_threshold must be in [-1, 0)")
+    ``frames`` is a sequence of ``(H, W, 3)`` decoded RGB arrays or one
+    ``(T, H, W, 3)`` array; ``rois`` maps a name to an ``(x0, y0, x1, y1)`` box or is
+    a sequence of such boxes. ``glyph`` selects the overlay to audit and
+    ``thresholds`` its sensitivity (default: the shipped measured calibration).
 
+    Fails closed. Without a ``glyph`` key, for a ROI that never isolates a glyph,
+    for a key that matches the background rather than the glyph, or for a clip
+    shorter than three frames, the result is ``passed is False``: the gate cannot
+    certify what it cannot see, and a silent pass on an inert metric was the defect
+    this audit exists to catch.
+    """
+    th = thresholds or FlickerThresholds()
+    norm_frames = _normalize_frames(frames)
     frame_hw = (int(norm_frames[0].shape[0]), int(norm_frames[0].shape[1]))
     norm_rois = _normalize_rois(rois, frame_hw)
     if len(norm_frames) < 3:
-        return FlickerAuditResult(
-            passed=True,
-            events=(),
-            roi_count=len(norm_rois),
-            frame_count=len(norm_frames),
-            summary="PASS: fewer than 3 frames; 1-frame flicker cannot occur.",
-        )
+        return _not_audited_result(len(norm_frames), len(norm_rois))
 
-    all_events: list[FlickerEvent] = []
-    for roi_name, (x0, y0, x1, y1) in norm_rois.items():
-        roi_stats = [
-            _extract_roi_stats(
-                frame[y0:y1, x0:x1, :],
-                fg_threshold,
-                bg_rgb,
-                min_fg_pixels,
-            )
-            for frame in norm_frames
-        ]
-        all_events.extend(
-            _detect_roi_flicker(
-                roi_name,
-                roi_stats,
-                dropout_ratio_threshold=dropout_ratio_threshold,
-                flip_dot_threshold=flip_dot_threshold,
-                min_fg_pixels=min_fg_pixels,
-            )
-        )
+    reports: list[RoiObservability] = []
+    events: list[FlickerEvent] = []
+    for roi_name, box in norm_rois.items():
+        report, roi_events = _roi_events(roi_name, box, norm_frames, glyph, th)
+        reports.append(report)
+        events.extend(roi_events)
 
-    passed = len(all_events) == 0
-    summary = (
-        f"PASS: 0 flicker events across {len(norm_rois)} ROI(s) / {len(norm_frames)} frames."
-        if passed
-        else f"FAIL: {len(all_events)} flicker event(s) detected across {len(norm_rois)} ROI(s)."
-    )
+    status, summary = _verdict(reports, events, len(norm_rois), len(norm_frames))
     logger.debug(summary)
     return FlickerAuditResult(
-        passed=passed,
-        events=tuple(all_events),
+        passed=status == "pass",
+        status=status,
+        events=tuple(events),
+        observability=tuple(reports),
         roi_count=len(norm_rois),
         frame_count=len(norm_frames),
         summary=summary,
