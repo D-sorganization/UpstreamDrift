@@ -6,6 +6,7 @@ from dataclasses import fields, replace
 
 import pytest
 
+from src.shared.python.physics import energy_ledger_charts as elch
 from src.shared.python.physics import energy_ledger_contract as elc
 from src.shared.python.physics import energy_ledger_evaluator as ele
 from src.shared.python.physics import energy_ledger_nullspace_comparison as elnc
@@ -133,9 +134,74 @@ def test_unavailable_channels_preserved_and_competition_ties() -> None:
         (b, tie, part, unav), baseline_strategy_id="b", policy=pol
     )
     by = {m.strategy_id: m for m in r.metrics}
-    assert by["b"].work_rank == by["b_tie"].work_rank == 2
+    assert by["b"].work_rank == by["b_tie"].work_rank == 1
+    assert by["b"].residual_rank == by["b_tie"].residual_rank == 1
+    assert by["u"].work_rank is None and by["u"].residual_rank is None
     assert by["p"].total_actuator_work_j is u and by["p"].work_rank is None
     assert not by["p"].availability_complete and not by["u"].availability_complete
     assert set(r.pareto_front_ids) == {"b", "b_tie"}
+    assert [m.strategy_id for m in r.metrics] == ["b", "b_tie", "p", "u"]
+    assert r.metrics[0].availability_complete
+    assert r.metrics[0].strategy_id in r.pareto_front_ids
     p_row = next(m for m in r.to_dict()["metrics"] if m["strategy_id"] == "p")
     assert p_row["total_actuator_work_j"] == "UNAVAILABLE"
+
+
+@pytest.mark.unit
+def test_incomplete_strategy_never_ranks_first() -> None:
+    """An unavailable replay is excluded from ranking and sorts after complete rows."""
+    b = _entry("b", 12.0)
+    u2 = replace(_entry("u2", 6.0), replay_status="unavailable")
+    r = elnc.compare_nullspace_strategy_ledgers((b, u2), baseline_strategy_id="b")
+    by = {m.strategy_id: m for m in r.metrics}
+    assert r.metrics[0].strategy_id == "b"
+    assert (by["b"].work_rank, by["b"].residual_rank) == (1, 1)
+    assert by["u2"].work_rank is None and by["u2"].residual_rank is None
+    assert not by["u2"].availability_complete and by["b"].availability_complete
+    assert tuple(r.pareto_front_ids) == ("b",)
+    assert [m.strategy_id for m in r.metrics] == ["b", "u2"]
+
+
+@pytest.mark.unit
+def test_provenance_reaches_serialised_metrics() -> None:
+    """Input provenance survives evaluation and appears in to_dict output."""
+    b = replace(_entry("b"), provenance={"solver": "rk4", "capture": "anon-1"})
+    u = replace(_entry("u", 6.0), provenance={"solver": "euler"})
+    r = elnc.compare_nullspace_strategy_ledgers((b, u), baseline_strategy_id="b")
+    rows = {m["strategy_id"]: m for m in r.to_dict()["metrics"]}
+    assert rows["b"]["provenance"] == {"solver": "rk4", "capture": "anon-1"}
+    assert rows["u"]["provenance"] == {"solver": "euler"}
+
+
+@pytest.mark.unit
+def test_max_res_unavailable_when_any_channel_missing() -> None:
+    """_max_res fails closed if any single residual channel is UNAVAILABLE."""
+    b = _entry("b", 12.0)
+    pol = ele.tolerance_policy_preset("forward_replay")
+    bal = ele.evaluate_segment_and_system_balance(
+        b.ledger_series, b.segment_records, pol
+    )
+    wf = elch.build_cumulative_waterfall(b.ledger_series)
+    assert isinstance(elnc._max_res(bal, wf), float)
+    un = elc.UNAVAILABLE
+    bad_sa = replace(
+        bal, system_audit=replace(bal.system_audit, max_abs_energy_residual_j=un)
+    )
+    assert elnc._max_res(bad_sa, wf) is un
+    assert elnc._max_res(bal, replace(wf, closure_residual_j=un)) is un
+    bad_ss = replace(bal, segment_sum_residual_j=un)
+    assert elnc._max_res(bad_ss, wf) is un
+    head, *rest = bal.segment_evaluations
+    bad_seg = replace(
+        bal, segment_evaluations=(replace(head, max_abs_energy_residual_j=un), *rest)
+    )
+    assert elnc._max_res(bad_seg, wf) is un
+
+
+@pytest.mark.unit
+def test_ang_imp_single_step_is_unavailable() -> None:
+    """A one-sample series has no interval to integrate: UNAVAILABLE, not 0.0."""
+    ser = _entry("b", 12.0).ledger_series
+    assert isinstance(elnc._ang_imp(ser), float)
+    one = replace(ser, steps=(ser.steps[0],))
+    assert elnc._ang_imp(one) is elc.UNAVAILABLE

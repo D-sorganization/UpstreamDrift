@@ -114,6 +114,7 @@ class StrategyLedgerMetrics:
     availability_complete: bool
     work_rank: int | None
     residual_rank: int | None
+    provenance: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validate strategy identifiers, status, and completeness flag."""
@@ -123,6 +124,8 @@ class StrategyLedgerMetrics:
             raise ValueError(f"invalid balance_status: {self.balance_status!r}")
         if not isinstance(self.availability_complete, bool):
             raise TypeError("availability_complete must be a bool")
+        if not isinstance(self.provenance, dict):
+            raise TypeError("provenance must be a dict[str, str]")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize metrics to a JSON-compatible dictionary."""
@@ -166,12 +169,12 @@ class StrategyComparisonReport:
 
 
 def _ang_imp(series: EnergyLedgerSeries) -> LedgerScalar:
-    """Compute norm of net external angular impulse via trapezoidal quadrature."""
+    """Norm of net external angular impulse; UNAVAILABLE without an interval."""
     steps = series.steps
     if not series.availability.angular_momentum:
         return UNAVAILABLE
     if len(steps) < 2:
-        return 0.0
+        return UNAVAILABLE
     acc = [0.0, 0.0, 0.0]
     for i in range(1, len(steps)):
         sa, sb = steps[i - 1], steps[i]
@@ -215,7 +218,16 @@ def _eval(
     ok = entry.replay_status != "unavailable" and bal.status != "unavailable"
     ok = ok and not any(isinstance(c, u) for c in ch)
     cls = StrategyLedgerMetrics
-    return cls(entry.strategy_id, entry.bundle_id, *ch, bal.status, ok, None, None)
+    return cls(
+        entry.strategy_id,
+        entry.bundle_id,
+        *ch,
+        bal.status,
+        ok,
+        None,
+        None,
+        provenance=dict(entry.provenance),
+    )
 
 
 def _ranks(items: Sequence[tuple[str, LedgerScalar]]) -> dict[str, int | None]:
@@ -237,7 +249,11 @@ def _ranks(items: Sequence[tuple[str, LedgerScalar]]) -> dict[str, int | None]:
 
 
 def _pareto(metrics: Sequence[StrategyLedgerMetrics]) -> tuple[str, ...]:
-    """Return IDs on the 2D Pareto frontier (min actuator work vs max residual)."""
+    """Return IDs on the 2D Pareto frontier (min work vs max residual).
+
+    Only ``availability_complete`` rows qualify, and frontier comparisons use
+    exact float equality, unlike the tolerance-based ties in :func:`_ranks`.
+    """
     pts: list[tuple[str, float, float]] = []
     u = UnavailableType
     for m in metrics:
@@ -315,11 +331,12 @@ def compare_nullspace_strategy_ledgers(
     else:
         raise TypeError("policy must be a TolerancePolicy, preset name, or None")
     raw = [_eval(e, pol) for e in adm]
-    wr = _ranks([(m.strategy_id, m.total_actuator_work_j) for m in raw])
-    rr = _ranks([(m.strategy_id, m.max_energy_residual_j) for m in raw])
+    pool = [m for m in raw if m.availability_complete]
+    wr = _ranks([(m.strategy_id, m.total_actuator_work_j) for m in pool])
+    rr = _ranks([(m.strategy_id, m.max_energy_residual_j) for m in pool])
     inf = sys.maxsize
     rows = [
-        replace(m, work_rank=wr[k], residual_rank=rr[k])
+        replace(m, work_rank=wr.get(k), residual_rank=rr.get(k))
         for m in raw
         for k in (m.strategy_id,)
     ]
