@@ -2615,6 +2615,10 @@
 {"path": "putting_validation/harness.py", "classification": "ud-only", "package": "putting_validation", "spelling_only": false}
 {"path": "putting_validation/reference_data.py", "classification": "ud-only", "package": "putting_validation", "spelling_only": false}
 {"path": "pyproject.toml", "classification": "ud-only", "package": "pyproject.toml", "spelling_only": false}
+{"path": "qc/__init__.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/gate.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/keyframes.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/report.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
 {"path": "qt_utils/wheel_event_filter.py", "classification": "ud-only", "package": "qt_utils", "spelling_only": false}
 {"path": "realtime/__init__.py", "classification": "diverged", "package": "realtime", "spelling_only": false}
 {"path": "realtime/api.py", "classification": "ud-only", "package": "realtime", "spelling_only": false}

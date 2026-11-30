@@ -1,0 +1,200 @@
+"""Tests for the #16082 PR-C2 five-keyframe QC gate and EOD report package."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+
+import pytest
+
+from src.shared.python.qc import (
+    KEYFRAME_ORDER,
+    REPORT_SCHEMA,
+    KeyframeObservation,
+    QcGateResult,
+    QcStatus,
+    QcTolerances,
+    assemble_end_of_day_report,
+    run_five_keyframe_qc,
+    verify_package_sha256,
+    write_report_package,
+)
+from src.shared.python.qc import KeyframeName as K
+
+pytestmark = pytest.mark.unit
+
+TOL = QcTolerances(
+    grip_orientation_rad=1e-3, overlay_rmse_m=1e-3, arrow_min_screen_px=12.0
+)
+GREEN = {"net_force": 40.0, "torque": 25.0}
+SHORT = {"net_force": 5.0, "torque": 25.0}
+MISSING = {"net_force": 40.0}
+GOOD = "a" * 64
+
+
+def _observation(name: K) -> KeyframeObservation:
+    return KeyframeObservation(
+        name=name,
+        dt_s=1 / 240,
+        grip_gap_m=1e-4,
+        weld_error_rad=5e-4,
+        velocity_closure=0.0,
+        accel_closure=0.0,
+        overlay_present=True,
+        overlay_rmse_m=2e-4,
+        overlay_sync_s=1e-4,
+        arrow_screen_px=GREEN,
+        trace_timestamps_s=(0.0, 1 / 120, 2 / 120, 3 / 120),
+        ball_speed_mps=65.0 if name is K.IMPACT else None,
+        ball_spin_rpm=2400.0 if name is K.IMPACT else None,
+        isp_valid=name is K.MID_DOWNSWING_ISP,
+    )
+
+
+def _five_frames() -> list[KeyframeObservation]:
+    return [_observation(kf) for kf in KEYFRAME_ORDER]
+
+
+def _mutate(keyframe: K, field: str, value: object) -> list[KeyframeObservation]:
+    """Five frames with one field changed on one keyframe."""
+    frames = _five_frames()
+    index = KEYFRAME_ORDER.index(keyframe)
+    frames[index] = dataclasses.replace(frames[index], **{field: value})
+    return frames
+
+
+def _outcome(result: QcGateResult, keyframe: K, check: str):
+    for row in result.outcomes:
+        if row.keyframe is keyframe and row.check == check:
+            return row
+    raise AssertionError(f"no outcome {keyframe}/{check}")
+
+
+def test_all_green_certifies():
+    result = run_five_keyframe_qc(_five_frames(), TOL)
+    assert result.certifies
+    assert len(result.outcomes) == 21
+    assert all(o.status is QcStatus.PASS for o in result.outcomes)
+
+
+@pytest.mark.parametrize(
+    ("keyframe", "field", "value", "check"),
+    [
+        (K.TOP, "grip_gap_m", 6e-3, "grip"),
+        (K.TOP, "weld_error_rad", 2e-3, "grip"),
+        (K.TOP, "velocity_closure", 1e-8, "grip"),
+        (K.TOP, "overlay_present", False, "overlay"),
+        (K.TOP, "overlay_rmse_m", 5e-3, "overlay"),
+        (K.TOP, "overlay_sync_s", 0.05, "overlay"),
+        (K.TOP, "arrow_screen_px", MISSING, "arrows"),
+        (K.TOP, "arrow_screen_px", SHORT, "arrows"),
+        (K.TOP, "trace_timestamps_s", (0.0, 0.05), "trace"),
+        (K.TOP, "trace_timestamps_s", (0.0, -0.01), "trace"),
+        (K.TOP, "dt_s", 1 / 30, "trace"),
+        (K.IMPACT, "ball_speed_mps", 0.0, "impact"),
+        (K.IMPACT, "ball_spin_rpm", math.inf, "impact"),
+        (K.MID_DOWNSWING_ISP, "isp_valid", False, "isp"),
+    ],
+)
+def test_single_defect_fails_only_its_check(keyframe, field, value, check):
+    result = run_five_keyframe_qc(_mutate(keyframe, field, value), TOL)
+    row = _outcome(result, keyframe, check)
+    assert row.status is QcStatus.FAIL
+    assert not result.certifies
+    assert all(o.status is QcStatus.PASS for o in result.outcomes if o is not row)
+
+
+def test_missing_audit_and_unset_budget_statuses():
+    frames = _mutate(K.ADDRESS, "grip_gap_m", None)
+    row = _outcome(run_five_keyframe_qc(frames, TOL), K.ADDRESS, "grip")
+    assert row.status is QcStatus.FAIL
+    assert "not reported" in row.detail
+    frames = _mutate(K.TOP, "weld_error_rad", 9.0)
+    result = run_five_keyframe_qc(frames, QcTolerances())
+    assert _outcome(result, K.TOP, "grip").status is QcStatus.UNCONFIGURED
+    assert result.count(QcStatus.FAIL) == 0 and not result.certifies
+    frames = _mutate(K.MID_DOWNSWING_ISP, "isp_valid", None)
+    row = _outcome(run_five_keyframe_qc(frames, TOL), K.MID_DOWNSWING_ISP, "isp")
+    assert row.status is QcStatus.UNCONFIGURED
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        [],
+        _mutate(K.TOP, "name", K.ADDRESS),
+        _five_frames() + [_observation(K.ADDRESS)],
+    ],
+    ids=["empty", "duplicated", "extra-frame"],
+)
+def test_bad_keyframe_sets_are_rejected(frames):
+    with pytest.raises(ValueError, match="exactly one observation per keyframe"):
+        run_five_keyframe_qc(frames, TOL)
+
+
+def test_bad_tolerances_and_observations_are_rejected():
+    with pytest.raises(ValueError, match="positive"):
+        run_five_keyframe_qc(_five_frames(), QcTolerances(grip_position_m=0.0))
+    with pytest.raises(TypeError):
+        run_five_keyframe_qc(_five_frames(), None)
+    with pytest.raises(TypeError):
+        run_five_keyframe_qc([object()] * 5, TOL)
+
+
+def _green_result() -> QcGateResult:
+    return run_five_keyframe_qc(_five_frames(), TOL)
+
+
+def _assemble(result: QcGateResult, **over: object) -> dict:
+    base: dict = {
+        "run_id": "r",
+        "report_date": "2026-11-29",
+        "model_id": "m",
+        "evidence_sha256": {"a.png": GOOD},
+    }
+    base.update(over)
+    return assemble_end_of_day_report(result, **base)
+
+
+def test_report_certifies_with_digests():
+    manifest = _assemble(_green_result())
+    assert manifest["schema"] == REPORT_SCHEMA
+    assert manifest["certified"] is True
+    assert manifest["certification_blockers"] == []
+    assert manifest["summary"]["pass"] == 21
+    assert verify_package_sha256(manifest)
+    assert not verify_package_sha256({**manifest, "model_id": "other"})
+
+
+def test_report_not_certified_on_failure_or_missing_evidence():
+    failing = run_five_keyframe_qc(_mutate(K.TOP, "grip_gap_m", 6e-3), TOL)
+    manifest = _assemble(failing)
+    assert manifest["certified"] is False
+    assert any("failing" in b for b in manifest["certification_blockers"])
+    no_evidence = _assemble(_green_result(), evidence_sha256={})
+    assert no_evidence["certified"] is False
+    assert any("evidence" in b for b in no_evidence["certification_blockers"])
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"run_id": ""},
+        {"report_date": "29-11-2026"},
+        {"evidence_sha256": {"a.png": "tooshort"}},
+        {"evidence_sha256": {"": GOOD}},
+    ],
+    ids=["empty-run", "bad-date", "bad-digest", "empty-artifact"],
+)
+def test_report_preconditions(kwargs):
+    with pytest.raises(ValueError):
+        _assemble(_green_result(), **kwargs)
+
+
+def test_write_report_package(tmp_path):
+    manifest = _assemble(_green_result())
+    json_path = write_report_package(manifest, tmp_path)
+    assert json.loads(json_path.read_text(encoding="utf-8")) == manifest
+    with pytest.raises(ValueError):
+        write_report_package({**manifest, "model_id": "other"}, tmp_path)
