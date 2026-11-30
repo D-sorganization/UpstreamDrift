@@ -4,12 +4,22 @@ Embeds the qualified upper-body rigid body tree byte-identically and appends the
 lower limbs, contact sphere geoms and sites, and the closed-loop dual-grip weld.
 Stock MuJoCo contact is disabled so that NativeMujocoFullBodyModel applies the
 FB-2 shared compliant Hunt-Crossley and regularized Coulomb contact law.
+
+``club_hand_partition=True`` compiles the club as the club: the full-body-v1
+specification welds the hand solids into the same rigid body as the club
+(NSX-01), which makes ``body_subtreemass`` of the club read hands plus club.
+The partition keeps that single rigid body but splits its *inertial* across two
+MuJoCo bodies, the hands on a lead-hand body and the bare club jointless below
+it, so the club subtree reports the sourced club mass, centre of mass and
+inertia. Nothing else moves: same coordinates, same world poses, same total
+mass, and identical equations of motion.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
 from collections.abc import Mapping
 from typing import Any
@@ -20,8 +30,16 @@ from src.engines.physics_engines.mujoco.python.native_mjcf import (
     _add_weld_equality,
     _attach_frame_site,
     _attach_joint_element,
+    _inertia,
     _numbers,
+    _pose,
 )
+from src.shared.python.biomechanics.club_inertia_partition import (
+    HAND_PARTITION_BODY,
+    club_solids_partition,
+    is_hand_solid,
+)
+from src.shared.python.model_appearance.club_assembly import club_body_name
 from src.shared.python.model_appearance.schema import AppearanceDocument
 from src.shared.python.motion_matching.full_body_schema import (
     require_full_body_schema,
@@ -33,9 +51,95 @@ from src.shared.python.motion_matching.full_body_v2_coupling import (
 from src.shared.python.motion_matching.neck_rom import NECK_ROM, neck_range_rad
 
 
+def _club_hand_split(spec: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The club body's club/hand solid split, or ``None`` when already separate.
+
+    Preconditions, all raising ``ValueError``: ``spec`` carries a ``club`` record
+    with a positive finite ``length_m``, and ``club.total_mass_kg`` agrees with
+    the bare club plus its flexible-shaft links to
+    :data:`~...club_inertia_partition.MASS_CHECK_TOLERANCE_KG` (checked by
+    :func:`club_solids_partition`, so an export can never certify a club whose
+    body inventory contradicts its own metadata).
+
+    Returns ``{"club_body", "club_solids", "hand_solids", "hand_mass_kg"}``.
+    """
+    club = spec.get("club")
+    if not isinstance(club, Mapping):
+        raise ValueError("club hand partition needs a club record")
+    length = club.get("length_m")
+    if isinstance(length, bool) or not isinstance(length, (int, float)):
+        raise ValueError(f"club length must be a number of metres, got {length!r}")
+    if not math.isfinite(length) or length <= 0:
+        raise ValueError(
+            f"club length must be a positive finite number of metres, got {length!r}"
+        )
+    name = club_body_name(spec)
+    if name is None:
+        return None
+    closure = spec.get("closure")
+    if not isinstance(closure, Mapping) or closure.get("body_b") != name:
+        raise ValueError(
+            f"club hand partition needs closure.body_b to be the club body {name!r}"
+        )
+    club_solids_partition(spec)
+    body = next(b for b in spec["bodies"] if b["name"] == name)
+    hands = [s for s in body["solids"] if is_hand_solid(str(s["name"]))]
+    if not hands:
+        return None
+    return {
+        "club_body": name,
+        "club_solids": [s for s in body["solids"] if not is_hand_solid(str(s["name"]))],
+        "hand_solids": hands,
+        "hand_mass_kg": sum(float(s["mass_kg"]) for s in hands),
+    }
+
+
+def _partition_receipt(split: Mapping[str, Any] | None) -> dict[str, Any]:
+    """How the requested partition resolved, recorded for the export receipt."""
+    if split is None:
+        return {"partitioned": False}
+    return {
+        "partitioned": True,
+        "hand_body": HAND_PARTITION_BODY,
+        "club_body": split["club_body"],
+        "hand_mass_kg": split["hand_mass_kg"],
+    }
+
+
+def _attach_split_club(
+    parent_element: ET.Element,
+    club_body: Mapping[str, Any],
+    joint: Mapping[str, Any],
+    parent_offset: np.ndarray,
+    coordinates: list[str],
+    split: Mapping[str, Any],
+) -> tuple[ET.Element, ET.Element, np.ndarray]:
+    """Emit the welded hands above the bare club, rigidly joined to them.
+
+    The wrist joint goes to :data:`HAND_PARTITION_BODY` carrying only the hand
+    solids, and the club body becomes its jointless child at the identity
+    transform, so it keeps the frame the single merged body used to have while
+    the club subtree carries only ``club_solids``.
+    """
+    hand, offset = _attach_joint_element(
+        parent_element,
+        {**club_body, "solids": list(split["hand_solids"])},
+        {**joint, "child": HAND_PARTITION_BODY},
+        parent_offset,
+        coordinates,
+    )
+    club_element = ET.SubElement(
+        hand, "body", {"name": str(club_body["name"]), **_pose(np.eye(4))}
+    )
+    bare = {**club_body, "solids": list(split["club_solids"])}
+    ET.SubElement(club_element, "inertial", _inertia(bare, offset))
+    return hand, club_element, offset
+
+
 def _build_full_body_kinematics(
     root: ET.Element,
     spec: Mapping[str, Any],
+    split: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, ET.Element], dict[str, np.ndarray]]:
     """Construct worldbody, rigid body elements, joints, and inertias."""
     world = ET.SubElement(root, "worldbody")
@@ -46,18 +150,32 @@ def _build_full_body_kinematics(
     elements: dict[str, ET.Element] = {"world": world}
     offsets: dict[str, np.ndarray] = {"world": np.eye(4)}
     coordinates: list[str] = []
+    partitioned = False
 
     for joint in order_full_body_joints(spec):
         parent, child = joint["parent"], joint["child"]
         if parent not in elements:
             raise ValueError(f"Parent body {parent} not yet constructed in tree")
-        element, offset = _attach_joint_element(
-            elements[parent], bodies[child], joint, offsets[parent], coordinates
-        )
+        if split is not None and child == split["club_body"]:
+            hand, element, offset = _attach_split_club(
+                elements[parent],
+                bodies[child],
+                joint,
+                offsets[parent],
+                coordinates,
+                split,
+            )
+            elements[HAND_PARTITION_BODY] = hand
+            partitioned = True
+        else:
+            element, offset = _attach_joint_element(
+                elements[parent], bodies[child], joint, offsets[parent], coordinates
+            )
         elements[child], offsets[child] = element, offset
 
+    expected = set(bodies) | ({HAND_PARTITION_BODY} if partitioned else set())
     if (
-        set(elements) != set(bodies)
+        set(elements) != expected
         or len(coordinates) != len(spec["coordinate_order"])
         or set(coordinates) != set(spec["coordinate_order"])
     ):
@@ -186,6 +304,7 @@ def export_full_body_mjcf(
     require_grip_binding: bool = False,
     neck_limits: bool = False,
     show_contact_spheres: bool = False,
+    club_hand_partition: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Export the full-body specification to MJCF with 41 scalar joints and contact sites.
 
@@ -206,6 +325,15 @@ def export_full_body_mjcf(
     ``show_contact_spheres`` keeps the contact spheres in the drawn groups of
     the visual layer; by default they are moved to the hidden group (the
     geoms and sites stay in the model, only their drawing changes, #15280).
+
+    ``club_hand_partition`` compiles the club body without the welded hands
+    (#16097): the hand solids move onto :data:`HAND_PARTITION_BODY`, which
+    carries the wrist joint, and the club becomes its jointless child. The
+    compiled club subtree then reports ``club.total_mass_kg`` instead of club
+    plus hands, which is what the 975D authenticity gate measures. Off by
+    default so every existing export, and the pinned player archives, stay
+    byte-identical; ``_club_hand_split`` refuses a spec whose club record
+    contradicts its own solids.
     """
     from src.shared.python.grip_contact.binding_manifest import (
         build_spec_grip_binding_manifest,
@@ -230,8 +358,9 @@ def export_full_body_mjcf(
     if not isinstance(spec.get("contact"), dict):
         raise ValueError("Missing contact specification")
 
+    split = _club_hand_split(spec) if club_hand_partition else None
     root = _mjcf_root(spec)
-    elements, offsets = _build_full_body_kinematics(root, spec)
+    elements, offsets = _build_full_body_kinematics(root, spec, split)
     if neck_limits:
         _limit_neck_joints(root)
     frame_sites, contact_sites = _attach_full_body_sites(root, elements, offsets, spec)
@@ -254,6 +383,8 @@ def export_full_body_mjcf(
 
     xml = ET.tostring(root, encoding="unicode")
     extra: dict[str, Any] = {} if visual_meta is None else {"visual_layer": visual_meta}
+    if club_hand_partition:
+        extra["club_hand_partition"] = _partition_receipt(split)
     if has_composed_club_spec(spec):
         extra["grip_binding"] = build_spec_grip_binding_manifest(
             spec,

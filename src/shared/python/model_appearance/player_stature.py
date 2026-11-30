@@ -56,13 +56,23 @@ def neutral_visual_height(spec: Mapping[str, Any]) -> float:
 
 
 def build_stature_calibrated(
-    stature_m: float, mass_kg: float, club: str = "driver", *, frame_build: float = 0.0
+    stature_m: float,
+    mass_kg: float,
+    club: str = "driver",
+    *,
+    frame_build: float = 0.0,
+    club_spec: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build current golfer with nominal mass, de Leva legs and calibrated trunk.
 
     Bracket [0.6, 1.2] prevents unconstrained anatomical extrapolation; a
     target outside it raises instead of silently producing a wrong model.
     The residual and chosen scale are returned for provenance.
+
+    ``club_spec`` is a :class:`~motion_matching.club_models.ClubSpec` that
+    restates ``club`` (#15296): the route a specific player's actual club
+    takes into the model, e.g. Tiger Woods's 2000 975D/X100 (#16097).
+    ``spec_builder`` rejects one whose name differs from ``club``.
     """
     if not all(math.isfinite(v) and v > 0 for v in (stature_m, mass_kg)):
         raise ValueError("stature and mass must be positive and finite")
@@ -100,6 +110,7 @@ def build_stature_calibrated(
             trunk_scale=scale,
             thigh_length_m=lengths["thigh"],
             shank_length_m=lengths["shank"],
+            club_spec=club_spec,
         )
 
     def residual(scale: float) -> float:
@@ -126,6 +137,13 @@ def build_stature_calibrated(
         "iterations": count,
         "convention": "zero-q CC0 skin top to lowest procedural shoe sole; shoes included",
     }
+    if club_spec is not None:
+        receipt["club_spec"] = {
+            "name": club_spec.name,
+            "length_m": club_spec.length_m,
+            "total_mass_kg": club_spec.total_mass_kg,
+            "shaft_mass_kg": club_spec.shaft_mass_kg,
+        }
     if frame_build:
         receipt["frame_inertia"] = {
             "frame_build": frame_build,
