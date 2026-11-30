@@ -9,23 +9,35 @@ from src.shared.python.model_appearance.player_models import (
     export_player,
     player_profile,
 )
-from src.shared.python.model_appearance.schema import physics_spec_sha256
+from src.shared.python.model_appearance.schema import (
+    document_from_dict,
+    document_to_dict,
+    physics_spec_sha256,
+)
 from src.shared.python.workspace import (
     NecromatcherLibrary,
     discover_catalog_imports,
     import_catalog_model,
 )
+from src.shared.python.workspace.necromatcher import CATALOG_SESSION_KINDS
+from src.shared.python.workspace.necromatcher_catalog_import import _MODE_LABELS
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(240)]
 
 
 def write_catalog_export(
-    root: Path, player_id: str, mode: str, *, omit_xml: bool = False
+    root: Path,
+    player_id: str,
+    mode: str,
+    *,
+    omit_xml: bool = False,
+    canonical_appearance: bool = True,
 ) -> Path:
     """Write a structurally complete export for discovery.
 
-    The placeholder ``export`` block satisfies the receipt screen; neither the
-    MJCF hash nor native compilation is modelled here, so these exports are not
+    The sidecar is canonicalised the way ``export_player`` writes it and the
+    ``export`` block is a placeholder, so the receipt checks pass while neither
+    the MJCF hash nor native compilation is modelled; these exports are not
     importable end to end.
     """
     profile = player_profile(player_id)
@@ -36,6 +48,8 @@ def write_catalog_export(
         "subject": {"stature_m": profile["stature_m"], "mass_kg": profile["mass_kg"]},
     }
     appearance = profile["appearance"]
+    if canonical_appearance:
+        appearance = document_to_dict(document_from_dict(appearance))
     receipt = {
         "player": player_id,
         "mode": mode,
@@ -115,18 +129,49 @@ def test_discovery_skips_receipts_inconsistent_with_the_catalog(tmp_path):
     assert discover_catalog_imports(library, root) == ()
 
 
-def test_discovery_never_offers_an_export_the_importer_rejects(tmp_path):
+@pytest.mark.parametrize(
+    "breakage,reason",
+    [
+        (lambda receipt: receipt.pop("export"), "export metadata is malformed"),
+        (
+            lambda receipt: receipt.update(model_version=""),
+            "must identify a model version",
+        ),
+    ],
+    ids=["export_block_removed", "model_version_blank"],
+)
+def test_discovery_never_offers_an_export_the_importer_rejects(
+    tmp_path, breakage, reason
+):
     """Discovery's contract is to skip anything ``import_catalog_model`` refuses."""
     library = NecromatcherLibrary.create(tmp_path / "library")
     root = tmp_path / "exports"
     directory = write_catalog_export(root, "tiger_woods", "sized_candidate")
-    truncated = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
-    del truncated["export"]
-    (directory / "receipt.json").write_text(json.dumps(truncated), encoding="utf-8")
+    receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
+    breakage(receipt)
+    (directory / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="export metadata is malformed"):
+    with pytest.raises(ValueError, match=reason):
         import_catalog_model(library, "tiger_woods", directory)
     assert discover_catalog_imports(library, root) == ()
+
+
+def test_discovery_skips_a_non_canonical_appearance_sidecar(tmp_path):
+    """Catalog presets are not canonical exports, so they must not be listed."""
+    library = NecromatcherLibrary.create(tmp_path / "library")
+    root = tmp_path / "exports"
+    directory = write_catalog_export(
+        root, "tiger_woods", "sized_candidate", canonical_appearance=False
+    )
+
+    with pytest.raises(ValueError, match="canonical validated form"):
+        import_catalog_model(library, "tiger_woods", directory)
+    assert discover_catalog_imports(library, root) == ()
+
+
+def test_display_labels_cover_every_catalog_mode():
+    """A mode added to the library authority must also reach the list label."""
+    assert _MODE_LABELS.keys() == CATALOG_SESSION_KINDS.keys()
 
 
 def test_discovery_rejects_a_missing_root_or_plain_file(tmp_path):

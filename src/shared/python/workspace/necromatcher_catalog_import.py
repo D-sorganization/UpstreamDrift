@@ -106,9 +106,11 @@ def _load_catalog_export(
 def _validate_receipt_consistency(source: dict[str, Any]) -> None:
     """Reject an export whose files cannot produce an importable bundle.
 
-    Shared authority for the cheap receipt checks, so the discovery screen can
-    never advertise an export :func:`import_catalog_model` would refuse. MJCF
-    regeneration and native compilation stay with the importer.
+    Shared authority for every check that only reads the exported files, so the
+    discovery screen can never advertise an export :func:`import_catalog_model`
+    would refuse. MJCF regeneration, native compilation and the trusted
+    baseline comparison need a compiler or the caller's context and stay with
+    the importer. Side effect: records the resolved ``model_version``.
     """
     player_id = source["player_id"]
     profile, receipt, spec, visual, appearance_record = (
@@ -126,6 +128,9 @@ def _validate_receipt_consistency(source: dict[str, Any]) -> None:
         raise ValueError("Source receipt does not identify model.visual.json")
     if not isinstance(receipt.get("export"), dict):
         raise ValueError("Source receipt export metadata is malformed")
+    model_version = receipt.get("model_version", current_golfer_model().version)
+    if not isinstance(model_version, str) or not model_version.strip():
+        raise ValueError("Source export must identify a model version")
     if physics_spec_sha256(spec) != receipt.get("physics_spec_sha256"):
         raise ValueError("Physics spec hash does not match the source receipt")
     if (
@@ -141,6 +146,10 @@ def _validate_receipt_consistency(source: dict[str, Any]) -> None:
         raise ValueError(
             "Visual definition does not combine the exact physics and appearance files"
         )
+    appearance = document_from_dict(appearance_record)
+    if document_to_dict(appearance) != appearance_record:
+        raise ValueError("Appearance file is not in canonical validated form")
+    source["model_version"] = model_version
 
 
 def _validate_catalog_export(
@@ -166,10 +175,6 @@ def _validate_catalog_export(
                 "Appearance-only physics differs from the trusted reference baseline"
             )
         baseline_sha = hashlib.sha256(baseline_bytes).hexdigest()
-
-    appearance = document_from_dict(source["appearance_record"])
-    if document_to_dict(appearance) != source["appearance_record"]:
-        raise ValueError("Appearance file is not in canonical validated form")
 
     generated_xml = export_bound_native_xml(source["visual_bytes"])
     if generated_xml.encode("utf-8") != source["xml_bytes"]:
@@ -261,9 +266,7 @@ def import_catalog_model(
     session_id = f"{player_id}-{mode_id}-catalog-{package_sha[:16]}"
     model_id = f"{player_id}-{mode_id}-mujoco-{xml_sha[:16]}"
     bundle_id = f"{model_id}-bundle"
-    model_version = receipt.get("model_version", current_golfer_model().version)
-    if not isinstance(model_version, str) or not model_version.strip():
-        raise ValueError("Source export must identify a model version")
+    model_version = source["model_version"]
     return library.add_catalog_model_bundle(
         CatalogModelBundle(
             player_id=player_id,
@@ -319,8 +322,8 @@ def _structural_screen(candidate: Path, player_id: str) -> dict[str, Any] | None
     """Return receipt facts when the export can import, else None.
 
     Loads the export the same way the importer does and applies the shared
-    receipt authority, so discovery never advertises an export the importer
-    refuses; MJCF and native-compilation authority stays with
+    file-level authority, so discovery never advertises an export the importer
+    refuses; MJCF regeneration and native compilation stay with
     :func:`import_catalog_model`.
     """
     try:
