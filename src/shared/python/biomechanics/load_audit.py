@@ -129,6 +129,18 @@ class LeastCancellationAuditResult:
 
 
 @dataclass(frozen=True)
+class ConstrainedDynamicsSystem:
+    """Constrained rigid-body dynamics inputs (M, C_v, g, tau, J_c, J_dot_v)."""
+
+    mass_matrix: ArrayLike
+    coriolis_v: ArrayLike
+    gravity_g: ArrayLike
+    tau: ArrayLike
+    jacobian_c: ArrayLike
+    j_dot_v: ArrayLike
+
+
+@dataclass(frozen=True)
 class ZtcfZvcfAuditResult:
     """Independent KKT constrained-solve ZTCF/ZVCF superposition audit."""
 
@@ -298,12 +310,7 @@ def _solve_kkt(
 
 
 def audit_ztcf_zvcf_constrained(
-    mass_matrix: ArrayLike,
-    jacobian_c: ArrayLike,
-    tau: ArrayLike,
-    coriolis_v: ArrayLike,
-    gravity_g: ArrayLike,
-    j_dot_v: ArrayLike,
+    system: ConstrainedDynamicsSystem,
     reported_ztcf_acc: ArrayLike | None = None,
     reported_zvcf_acc: ArrayLike | None = None,
     reported_ztcf_lambda: ArrayLike | None = None,
@@ -311,20 +318,16 @@ def audit_ztcf_zvcf_constrained(
     tol: float = 1e-7,
 ) -> ZtcfZvcfAuditResult:
     """Validate constrained ZTCF/ZVCF superposition via independent KKT solves."""
+    _pre(isinstance(system, ConstrainedDynamicsSystem), "bad system")
     _pre(math.isfinite(tol) and tol > 0.0, "tol must be positive")
-    m_mat, j_c = _mat(mass_matrix, "mass_matrix"), _mat(jacobian_c, "jacobian_c")
+    m_mat, j_c = _mat(system.mass_matrix, "M"), _mat(system.jacobian_c, "J_c")
     n_dof, n_con = m_mat.shape[0], j_c.shape[0]
-    _pre(
-        m_mat.shape == (n_dof, n_dof)
-        and n_dof > 0
-        and j_c.shape == (n_con, n_dof)
-        and n_con > 0,
-        "bad shapes",
-    )
-    tau_v = _vec(tau, n_dof, "tau")
-    c_v = _vec(coriolis_v, n_dof, "coriolis_v")
-    g_v = _vec(gravity_g, n_dof, "gravity_g")
-    jdv = _vec(j_dot_v, n_con, "j_dot_v")
+    _pre(m_mat.shape == (n_dof, n_dof) and n_dof > 0, "bad M shape")
+    _pre(j_c.shape == (n_con, n_dof) and n_con > 0, "bad J_c shape")
+    tau_v = _vec(system.tau, n_dof, "tau")
+    c_v = _vec(system.coriolis_v, n_dof, "coriolis_v")
+    g_v = _vec(system.gravity_g, n_dof, "gravity_g")
+    jdv = _vec(system.j_dot_v, n_con, "j_dot_v")
     kkt_mat = np.zeros((n_dof + n_con, n_dof + n_con), dtype=np.float64)
     kkt_mat[:n_dof, :n_dof], kkt_mat[:n_dof, n_dof:], kkt_mat[n_dof:, :n_dof] = (
         m_mat,

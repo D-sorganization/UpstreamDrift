@@ -7,6 +7,7 @@ import pytest
 
 from src.shared.python.biomechanics.load_audit import (
     ClubMomentumState,
+    ConstrainedDynamicsSystem,
     audit_least_cancellation_loads,
     audit_velocity_vs_grasp_kernel,
     audit_wrench_reconstruction,
@@ -115,8 +116,9 @@ def test_ztcf_zvcf_constrained_kkt_superposition_and_corruption_fail() -> None:
         np.array([0.0, 0.0, 9.81]),
     )
     j_dot_v = np.array([0.4])
+    system = ConstrainedDynamicsSystem(m, c_v, g, tau, j_c, j_dot_v)
 
-    ok = audit_ztcf_zvcf_constrained(m, j_c, tau, c_v, g, j_dot_v, tol=1e-8)
+    ok = audit_ztcf_zvcf_constrained(system, tol=1e-8)
     assert ok.passed
     assert max(ok.acc_superposition_residual, ok.lambda_superposition_residual) < 1e-11
     assert (
@@ -124,14 +126,7 @@ def test_ztcf_zvcf_constrained_kkt_superposition_and_corruption_fail() -> None:
     )
 
     bad = audit_ztcf_zvcf_constrained(
-        m,
-        j_c,
-        tau,
-        c_v,
-        g,
-        j_dot_v,
-        reported_ztcf_acc=np.linalg.solve(m, -c_v - g),
-        tol=1e-8,
+        system, reported_ztcf_acc=np.linalg.solve(m, -c_v - g), tol=1e-8
     )
     assert not bad.passed
     assert bad.reported_discrepancy is not None and bad.reported_discrepancy > 1e-2
