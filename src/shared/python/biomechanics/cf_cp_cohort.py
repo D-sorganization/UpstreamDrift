@@ -187,19 +187,37 @@ def _curvature_floor(floor_per_m: float) -> float:
     )
 
 
+def _ceiling_kappa_per_m(floor_per_m: float) -> float:
+    """Return the curvature at or below which a radius publishes as the ceiling.
+
+    A tightened ``floor_per_m`` reclassifies samples as measured, but it cannot
+    lift the publication ceiling: ``RADIUS_CEILING_M`` is the reciprocal of the
+    recorded curvature floor, so the ceiling bound is the wider of the two and
+    every admitted floor ends on the same capped sample set (#16011).
+    """
+    return max(_curvature_floor(floor_per_m), KAPPA_FLOOR_PER_M)
+
+
 def _safe_radius(
     kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
 ) -> FloatArray:
-    """Convert hub curvature kappa_H to radius, capped at the registered ceiling."""
-    floor = _curvature_floor(floor_per_m)
-    return np.where(kappa > floor, 1.0 / np.maximum(kappa, floor), RADIUS_CEILING_M)
+    """Convert hub curvature kappa_H to radius, capped at the registered ceiling.
+
+    The reciprocal is taken of the cap curvature rather than of the raw kappa,
+    which makes the ceiling structural instead of a second branch that has to be
+    kept in step with the flag: ``_ceiling_kappa_per_m`` never falls below the
+    recorded floor, so no admitted ``floor_per_m`` can publish a radius above
+    ``RADIUS_CEILING_M`` (#16011).
+    """
+    cap_kappa = _ceiling_kappa_per_m(floor_per_m)
+    return 1.0 / np.maximum(kappa, cap_kappa)
 
 
 def radius_is_capped(
     kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
 ) -> BoolArray:
     """Mark the samples whose radius is the ceiling, not a measured curvature."""
-    return np.asarray(kappa, dtype=float) <= _curvature_floor(floor_per_m)
+    return np.asarray(kappa, dtype=float) <= _ceiling_kappa_per_m(floor_per_m)
 
 
 @dataclass(frozen=True, slots=True)
@@ -579,6 +597,12 @@ class ReleaseObservables:
                 raise ValueError(f"{name} must be finite")
         capped = np.asarray(self.radius_is_capped, dtype=bool)
         radii = np.asarray(self.radius_of_curvature_m, dtype=float)
+        if np.any(radii > RADIUS_CEILING_M):
+            raise ValueError(
+                f"radius_of_curvature_m must stay at or below the registered ceiling "
+                f"{RADIUS_CEILING_M:g} m; a larger value is a near-zero curvature and "
+                f"has to ship capped, never as a measurement"
+            )
         if not np.array_equal(capped, radii == RADIUS_CEILING_M):
             raise ValueError(
                 "radius_is_capped must mark exactly the samples published at the "

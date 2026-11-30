@@ -29,6 +29,7 @@ from src.shared.python.biomechanics.cf_cp_cohort import (
     ReleaseObservables,
     RevealedCoachTag,
     SwingTrialRecord,
+    _safe_radius,
     build_analytic_circular_cf_fixture,
     compute_release_observables,
     hub_position_m,
@@ -272,6 +273,71 @@ def test_ceiling_radii_cannot_be_republished_as_measurements() -> None:
             obs.hub_rotation_rate_rad_s,
             0.5 * np.ones(t.size),
             np.ones(t.size, dtype=bool),
+        )
+
+
+def test_tightening_the_curvature_floor_cannot_publish_past_the_ceiling() -> None:
+    """A tighter floor may reclassify a sample, it may not lift the ceiling.
+
+    ``require_within_registered_budget`` refuses a looser floor and always
+    accepts a tighter one, and tightening used to be a licence: with
+    ``floor_per_m=1e-9`` a hub curvature of 5e-9 1/m published 2e8 m -- twice the
+    registered ceiling -- while ``radius_is_capped`` read False. Measured
+    2026-11-30 at head 6604881f. The ceiling is the reciprocal of the *recorded*
+    curvature floor, so it bounds every admitted floor.
+    """
+    kappa = np.array([5e-9, 5e-9, 5e-9])
+    tightened = 1e-9
+    assert tightened < KAPPA_FLOOR_PER_M
+    radii = _safe_radius(kappa, floor_per_m=tightened)
+    capped = radius_is_capped(kappa, floor_per_m=tightened)
+    assert np.array_equal(radii, np.full(kappa.size, RADIUS_CEILING_M))
+    assert capped.all()
+
+
+@pytest.mark.parametrize("floor_per_m", [KAPPA_FLOOR_PER_M, 1e-9, 1e-12, 1e-15])
+def test_no_admitted_floor_publishes_a_radius_above_the_ceiling(
+    floor_per_m: float,
+) -> None:
+    """The ceiling bounds the reciprocal for every floor the budget admits.
+
+    Checked against the ceiling itself rather than against the module's own
+    flag: the two helpers used to agree with each other while still shipping
+    2e8 m, which is why an agreement test alone did not catch it.
+    """
+    kappa = np.concatenate(
+        (
+            np.zeros(1),
+            np.geomspace(1e-15, 1e3, 400),
+            [floor_per_m, np.nextafter(floor_per_m, 0.0)],
+        )
+    )
+    radii = _safe_radius(kappa, floor_per_m=floor_per_m)
+    assert np.isfinite(radii).all()
+    assert float(radii.max()) <= RADIUS_CEILING_M
+    np.testing.assert_array_equal(
+        radius_is_capped(kappa, floor_per_m=floor_per_m), radii == RADIUS_CEILING_M
+    )
+
+
+def test_over_ceiling_radius_cannot_be_shipped_with_the_flag_cleared() -> None:
+    """No row may sit above the ceiling, flagged or not.
+
+    The flag binding above compares the flag against *exact equality* with the
+    ceiling, which leaves a producer that takes 1/kappa itself free to publish
+    2e8 m with the flag cleared: ``False == (2e8 == 1e8)`` is consistent, so the
+    bundle constructs and the payload reads like a measurement.
+    """
+    t = np.linspace(0.0, 1.0, 11)
+    hub = np.column_stack((t, 0.1 * t, np.zeros_like(t)))
+    head = hub + np.array([1.0, 0.0, 0.0])
+    obs = compute_release_observables(t, hub, head)
+    over = np.full(t.size, 2.0 * RADIUS_CEILING_M)
+    with pytest.raises(ValueError, match="at or below the registered ceiling"):
+        dataclasses.replace(
+            obs,
+            radius_of_curvature_m=over,
+            radius_is_capped=np.zeros(t.size, dtype=bool),
         )
 
 
