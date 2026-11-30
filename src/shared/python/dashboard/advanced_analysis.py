@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 from PyQt6 import QtWidgets
 
+from src.shared.python.biomechanics.isp_scene_schema import SCHEMA_VERSION, IspSceneV1
 from src.shared.python.biomechanics.swing_plane_analysis import SwingPlaneAnalyzer
 from src.shared.python.dashboard._analysis_refresh import (
     BoundedResultCache,
@@ -39,6 +40,7 @@ from src.shared.python.visualization.isp_mesh_builders import (
     IspTabRenderHelper,
     IspVisualMode,
     MeshGeometry,
+    scene_from_isp_scene_v1,
 )
 
 logger = get_logger(__name__)
@@ -332,9 +334,26 @@ class SwingPlaneTab(QtWidgets.QWidget):
             self.combo_visual_mode.blockSignals(False)
         self.update_plot()
 
-    def set_isp_scene_data(self, scene_data: Mapping[str, Any] | None) -> None:
-        """Attach optional isp_scene.v1-shaped scene data and refresh the plot."""
-        self._isp_scene_data = scene_data
+    def set_isp_scene_data(
+        self, scene_data: IspSceneV1 | Mapping[str, Any] | None
+    ) -> None:
+        """Attach an isp_scene.v1 record (or helper-shaped mapping) and refresh.
+
+        A versioned ``IspSceneV1`` instance or mapping is converted through
+        :func:`scene_from_isp_scene_v1` so the tab renders measured MacKenzie
+        forces instead of invented ones; ``None`` clears the seam.
+        """
+        if isinstance(scene_data, IspSceneV1):
+            self._isp_scene_data = scene_from_isp_scene_v1(scene_data)
+        elif isinstance(scene_data, Mapping):
+            record = scene_data.get("schema_version") == SCHEMA_VERSION
+            self._isp_scene_data = (
+                scene_from_isp_scene_v1(scene_data) if record else scene_data
+            )
+        elif scene_data is not None:
+            raise TypeError("scene_data must be an IspSceneV1, a mapping, or None")
+        else:
+            self._isp_scene_data = None
         self.update_plot()
 
     def _on_visual_mode_changed(self, index: int) -> None:
@@ -432,7 +451,10 @@ class SwingPlaneTab(QtWidgets.QWidget):
             if sd is None:
                 c, n = metrics.point_on_plane, metrics.normal_vector
                 sd = self._isp_helper.build_scene_from_trajectory(times, pos, c, n)
-            self._draw_isp_meshes(ax3d, self._isp_helper.build_meshes(sd))
+            meshes = self._isp_helper.build_meshes(sd)
+            if not meshes and mode is IspVisualMode.FORCE_ARROWS:
+                self._status_text.set_text("No MacKenzie force data")
+            self._draw_isp_meshes(ax3d, meshes)
             return
 
         # Plane eq: ax + by + cz + d = 0 => z = (-d - ax - by) / c
