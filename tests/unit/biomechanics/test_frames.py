@@ -7,10 +7,12 @@ transport, R^T R = I, det R = +1, round trip <= 1e-10, explicit ``isp_valid``.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from src.shared.python.biomechanics import frames as frames_module
 from src.shared.python.biomechanics.frames import (
     CLUB_FRAME,
     ISP_FRAME,
@@ -25,6 +27,8 @@ from src.shared.python.biomechanics.frames import (
 pytestmark = pytest.mark.unit
 
 _TOL = 1e-10
+_ROOT = Path(__file__).resolve().parents[3]
+_REFERENCE = "docs/research/grip_hub_reference_frames/grip_hub_reference_frames.tex"
 
 
 def _swing(n: int = 61, radius: float = 1.5, omega: float = 20.0) -> dict:
@@ -168,3 +172,51 @@ def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
 def test_input_contracts(over: dict, mask: np.ndarray | None, match: str) -> None:
     with pytest.raises(ValueError, match=match):
         _compute(_swing(), fsp_mask=mask, **over)
+
+
+def _reference_text() -> str:
+    path = _ROOT / _REFERENCE
+    assert path.is_file(), (
+        "AGENTS.md (Modeling Reference Documentation) requires a calculation-level "
+        f"LaTeX reference for these coordinate-frame definitions: missing {_REFERENCE}"
+    )
+    # LaTeX escapes underscores in identifiers (\texttt{isp\_valid}); match plain code.
+    return path.read_text(encoding="utf-8").replace("\\_", "_")
+
+
+def test_calculation_level_reference_is_linked_and_complete() -> None:
+    """The reference exists, is linked from the module and README, and is sectioned."""
+    text = _reference_text()
+    for anchor in (
+        "sec:scope",
+        "sec:frames",
+        "sec:equations",
+        "sec:parameters",
+        "sec:acceptance",
+        "sec:limitations",
+    ):
+        assert f"\\label{{{anchor}}}" in text, f"reference lacks {anchor}"
+    assert _REFERENCE in (frames_module.__doc__ or ""), (
+        "frames.py must link its calculation-level reference from the module docstring"
+    )
+    readme = _ROOT / "docs/research/grip_hub_reference_frames/README.md"
+    assert readme.is_file(), "the reference directory needs a README entry point"
+    assert Path(_REFERENCE).name in readme.read_text(encoding="utf-8")
+
+
+def test_reference_binds_frames_axes_and_numeric_contracts() -> None:
+    """The documented frame ids, axis names and tolerance budget match the code."""
+    text = _reference_text()
+    assert ISP_FRAME in text and CLUB_FRAME in text
+    s = _swing()
+    axes = (
+        build_isp_frame(s["vel"], s["acc"]).axis_labels
+        + build_club_frame(s["shaft"], s["face"]).axis_labels
+    )
+    for axis in axes:
+        assert axis in text, f"axis {axis!r} is not defined in the reference"
+    for bound in ("1e-10", "1e-6", "1e-9", "1/60"):
+        assert bound in text, f"reference does not pin the {bound} contract"
+    assert "move_wrench_point" in text and "fit_plane" in text, (
+        "the reference must cite the shared transport and plane fit it reuses"
+    )

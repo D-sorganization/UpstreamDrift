@@ -14,6 +14,9 @@ The global FSP (one best-fit plane) is separate from the per-sample ISP.  At
 address or near-zero curvature (``||v x a|| < eps``) ``isp_valid`` is False and
 ISP values are NaN, never fabricated; club frame, FSP and trace are unaffected.
 Wrench transport uses :func:`force_overlay.conversions.move_wrench_point`.
+
+Spec: docs/research/grip_hub_reference_frames/grip_hub_reference_frames.tex
+(``sec:frames`` for the bases, ``sec:transport`` for the hub moment).
 """
 
 from __future__ import annotations
