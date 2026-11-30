@@ -14,12 +14,11 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from src.shared.python.video_timing.frame_schedule import speed_suffix
 from src.tools.native_viewer_export.frame_times import frame_times_path
 from src.tools.swing_report_package import composite as comp
 from src.tools.swing_report_package import manifest_verify as mv
 from src.tools.swing_report_package import runner
-from src.tools.swing_report_package.catalog import Job
+from src.tools.swing_report_package.catalog import COMPOSITE_KINDS, Job
 
 CHECKPOINT_FILENAME = "multiplex_checkpoint.json"
 _ERR = (subprocess.SubprocessError, OSError, ValueError, RuntimeError)
@@ -94,8 +93,7 @@ def _write_json(path: Path, data: Mapping[str, Any]) -> None:
 
 def _clip(root: Path, job: Job, swing: str) -> Path:
     """Return deterministic clip path matching SRP-5 ``runner`` layout."""
-    eng, sfx = str(job.args.get("engines", "mujoco")), speed_suffix(job.speed)
-    return runner.job_dir(root, job) / f"{swing}_{eng}_{job.view}{sfx}.mp4"
+    return root / runner.planned_outputs(job, swing)[0]
 
 
 def plan_multiplex_groups(
@@ -225,6 +223,18 @@ def _run_composites(jobs: Any, clips: Any, ph: Any, mem: Any, ctx: Any) -> Any:
     """Execute grid and phase_sheet composites with checkpointing."""
     root, _, _, outcomes, by_key, _, cfg = ctx
     for job in (j for j in jobs if j.kind != "video"):
+        if job.kind not in COMPOSITE_KINDS:
+            # executorless deliverable (chart set, summary): the serial
+            # preflight marks it unavailable, so status stays parity-matched
+            if job.key not in outcomes:
+                _save(
+                    ctx,
+                    job.key,
+                    "unavailable",
+                    (),
+                    f"not available yet: no executor for kind {job.kind!r}",
+                )
+            continue
         if (c := _cached(job, ctx)) is not None:
             outcomes[job.key] = c
             continue

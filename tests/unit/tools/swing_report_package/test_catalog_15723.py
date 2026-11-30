@@ -14,8 +14,10 @@ import pytest
 
 from src.tools.swing_report_package.catalog import (
     CATALOG_PATH,
+    KINDS,
     PackageRequest,
     load_catalog,
+    package_request,
     plan_package,
 )
 
@@ -101,3 +103,83 @@ def test_the_catalog_is_checked(tmp_path) -> None:
     bad.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(ValueError, match="ghost"):
         load_catalog(bad)
+
+
+def test_the_catalog_holds_chart_and_summary_deliverables() -> None:
+    """Every deliverable kind of the issue is catalogued: case videos,
+    grids and phase sheets, plus the chart set and the summary."""
+    assert {"video", "grid", "phase_sheet", "chart_set", "summary"} == set(KINDS)
+    catalog = load_catalog()
+    charts = catalog.items["report_charts"]
+    summary = catalog.items["swing_summary"]
+    assert charts["kind"] == "chart_set" and charts["title"]
+    assert summary["kind"] == "summary" and summary["title"]
+    # no executor yet, so they are opt-in: in no shipped starting set
+    sets = {"default": catalog.default_package, **catalog.packages}
+    for name in ("report_charts", "swing_summary"):
+        assert not any(name in members for members in sets.values())
+
+
+def test_chart_and_summary_items_plan_as_jobs() -> None:
+    catalog = load_catalog()
+    jobs = plan_package(
+        catalog,
+        PackageRequest(include=("report_charts", "swing_summary"), default=False),
+    )
+    assert [(j.item, j.kind, j.view) for j in jobs] == [
+        ("report_charts", "chart_set", "face_on"),
+        ("report_charts", "chart_set", "down_the_line"),
+        ("swing_summary", "summary", "face_on"),
+        ("swing_summary", "summary", "down_the_line"),
+    ]
+
+
+def test_unknown_selection_names_list_the_valid_choices() -> None:
+    catalog = load_catalog()
+    with pytest.raises(ValueError, match=r"valid items: .*case_ztcf"):
+        plan_package(catalog, PackageRequest(include=("case_ztcf", "case_ztcf_")))
+    with pytest.raises(ValueError, match=r"valid items: .*phase_sheet"):
+        plan_package(catalog, PackageRequest(item_overrides={"phase_shee": {}}))
+    with pytest.raises(ValueError, match="midhands"):
+        package_request(catalog, "defualt")
+
+
+def test_unknown_override_options_fail_with_the_valid_choices() -> None:
+    catalog = load_catalog()
+    with pytest.raises(ValueError, match=r"sizee.*valid exporter options: .*size"):
+        plan_package(catalog, PackageRequest(render_overrides={"sizee": "64x48"}))
+    with pytest.raises(ValueError, match="arrow_styles"):
+        plan_package(
+            catalog,
+            PackageRequest(item_overrides={"case_ztcf": {"arrow_styles": "slim"}}),
+        )
+
+
+def test_runner_owned_options_may_not_be_overridden() -> None:
+    catalog = load_catalog()
+    for name in ("bundle", "out", "swing", "club", "views", "speeds", "impact_time"):
+        with pytest.raises(ValueError, match=f"reserved.*{name}"):
+            plan_package(catalog, PackageRequest(render_overrides={name: "x"}))
+
+
+def test_bad_views_and_speeds_are_refused() -> None:
+    catalog = load_catalog()
+    with pytest.raises(ValueError, match=r"unknown views.*face_on"):
+        plan_package(catalog, PackageRequest(views=("back_on",)))
+    with pytest.raises(ValueError, match="speed"):
+        plan_package(catalog, PackageRequest(speeds=(0,)))
+    with pytest.raises(ValueError, match="speed"):
+        plan_package(catalog, PackageRequest(speeds=("fast",)))
+
+
+def test_a_request_file_checks_its_value_types(tmp_path) -> None:
+    path = tmp_path / "types.json"
+    for doc, word in (
+        ({"include": "case_grid"}, "include"),
+        ({"views": "face_on"}, "views"),
+        ({"speeds": [0.25, "fast"]}, "speeds"),
+        ({"render_overrides": []}, "render_overrides"),
+    ):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        with pytest.raises(ValueError, match=word):
+            PackageRequest.from_file(path)

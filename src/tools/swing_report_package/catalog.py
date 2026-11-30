@@ -2,10 +2,13 @@
 
 The catalog (``package_catalog.json``) lists every item a package can hold:
 native-export videos with their options, case grids and phase sheets built
-from them. A :class:`PackageRequest` (flags or a request file) starts from
-the default package or from nothing, includes, excludes and overrides; the
-planner turns it into ordered :class:`Job` s, renders before the composites
-that need them. Planning renders nothing, so a dry run is free.
+from them, and the chart set and summary of the report itself. A
+:class:`PackageRequest` (flags or a request file) starts from the default
+package or from nothing, includes, excludes and overrides; the planner turns
+it into ordered :class:`Job` s, renders before the composites that need
+them. Selection names, override options, views and speeds are validated
+against the catalog and the exporter's own options, with the valid choices
+in every refusal. Planning renders nothing, so a dry run is free.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from typing import Any
 
 __all__ = [
     "CATALOG_PATH",
+    "COMPOSITE_KINDS",
     "KINDS",
     "Catalog",
     "Job",
@@ -28,8 +32,11 @@ __all__ = [
 ]
 
 CATALOG_PATH = Path(__file__).with_name("package_catalog.json")
-KINDS = ("video", "grid", "phase_sheet")
-_COMPOSITES = ("grid", "phase_sheet")
+KINDS = ("video", "grid", "phase_sheet", "chart_set", "summary")
+#: items composed from rendered clips (the planner schedules those last)
+COMPOSITE_KINDS = ("grid", "phase_sheet")
+#: exporter options the runner sets itself; overrides may not claim them
+_RESERVED_OPTIONS = ("bundle", "out", "swing", "club", "views", "speeds", "impact_time")
 
 
 @dataclass(frozen=True)
@@ -98,7 +105,9 @@ class PackageRequest:
         """A request from a JSON file with this class's field names.
 
         Raises:
-            ValueError: an unknown key (a typo would silently do nothing).
+            ValueError: an unknown key (a typo would silently do nothing)
+                or a value of the wrong shape (a bare string for a list
+                would silently split into single characters).
         """
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
         known = {f.name for f in fields(cls)}
@@ -109,9 +118,20 @@ class PackageRequest:
             )
         for key in ("include", "exclude", "views"):
             if key in doc:
-                doc[key] = tuple(doc[key])
+                doc[key] = _names(key, doc[key])
         if "speeds" in doc:
-            doc["speeds"] = tuple(float(s) for s in doc["speeds"])
+            doc["speeds"] = _numbers(doc["speeds"])
+        for key in ("render_overrides", "item_overrides"):
+            value = doc.get(key)
+            if value is not None and not isinstance(value, dict):
+                raise ValueError(f"{key} must be an object, got {value!r}")
+        item_overrides = doc.get("item_overrides")
+        if isinstance(item_overrides, dict):
+            for name, opts in item_overrides.items():
+                if not isinstance(opts, dict):
+                    raise ValueError(
+                        f"item_overrides[{name!r}] must be an object, got {opts!r}"
+                    )
         return cls(**doc)
 
 
@@ -157,14 +177,97 @@ def _selected(catalog: Catalog, request: PackageRequest) -> list[str]:
     asked = [*(catalog.default_package if request.default else ()), *request.include]
     unknown = sorted({n for n in (*asked, *request.exclude) if n not in catalog.items})
     if unknown:
-        raise ValueError(f"unknown package items {unknown}")
+        raise ValueError(
+            f"unknown package items {unknown}; valid items: {list(catalog.items)}"
+        )
     bad = sorted(set(request.item_overrides) - set(catalog.items))
     if bad:
-        raise ValueError(f"item override for unknown items {bad}")
+        raise ValueError(
+            f"item override for unknown items {bad}; valid items: {list(catalog.items)}"
+        )
     chosen = [n for n in asked if n not in request.exclude]
     for name in list(chosen):  # a composite pulls in what it is built from
         chosen.extend(catalog.items[name].get("needs", ()))
     return [n for n in catalog.items if n in chosen]  # catalog order, once each
+
+
+def _names(key: str, value: Any) -> tuple[str, ...]:
+    """``value`` as a tuple of strings; ``ValueError`` if it is not one."""
+    ok = isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value)
+    if not ok:
+        raise ValueError(f"{key} must be a list of names, got {value!r}")
+    return tuple(value)
+
+
+def _numbers(value: Any) -> tuple[float, ...]:
+    """``value`` as a tuple of floats; ``ValueError`` naming the bad value."""
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+        raise ValueError(f"speeds must be a list of numbers, got {value!r}")
+    try:
+        return tuple(float(s) for s in value)
+    except (TypeError, ValueError):
+        raise ValueError(f"speeds must be numbers, got {value!r}") from None
+
+
+def _exporter_option_names() -> set[str]:
+    """The option names ``native_viewer_export`` accepts (its own parser).
+
+    Imported lazily: a request without overrides never touches the exporter.
+    """
+    from src.tools.native_viewer_export.cli import build_parser
+
+    return {a.dest for a in build_parser()._actions if a.dest and a.dest != "help"}
+
+
+def _check_overrides(request: PackageRequest) -> None:
+    """Refuse override names that are reserved or no exporter option.
+
+    Raises:
+        ValueError: naming the offending option and the valid choices.
+    """
+    if not (request.render_overrides or request.item_overrides):
+        return
+    options = _exporter_option_names() - set(_RESERVED_OPTIONS)
+    asked = [("", k) for k in sorted(request.render_overrides)]
+    asked += [
+        (item, k)
+        for item, opts in sorted(request.item_overrides.items())
+        for k in sorted(opts)
+    ]
+    for item, name in asked:
+        where = f"{item} override" if item else "render override"
+        if name in _RESERVED_OPTIONS:
+            raise ValueError(
+                f"reserved {where} {name!r}: the runner sets {list(_RESERVED_OPTIONS)}"
+            )
+        if name not in options:
+            raise ValueError(
+                f"unknown {where} {name!r}; valid exporter options: {sorted(options)}"
+            )
+
+
+def _views_and_speeds(
+    catalog: Catalog, request: PackageRequest
+) -> tuple[tuple[str, ...], tuple[float, ...]]:
+    """The request's views and speeds, checked against the catalog.
+
+    Raises:
+        ValueError: a view outside the catalog's views (valid choices in
+            the message) or a speed that is not a positive number.
+    """
+    views = tuple(request.views) if request.views else catalog.views
+    bad = [v for v in views if v not in catalog.views]
+    if bad:
+        raise ValueError(f"unknown views {bad}; valid views: {list(catalog.views)}")
+    speeds = tuple(request.speeds) if request.speeds else catalog.speeds
+    for s in speeds:
+        try:
+            positive = float(s) > 0
+        except (TypeError, ValueError):
+            positive = False
+        if not positive:
+            raise ValueError(f"speed {s!r} is not a positive number")
+    return views, tuple(float(s) for s in speeds)
 
 
 def plan_package(catalog: Catalog, request: PackageRequest) -> list[Job]:
@@ -173,13 +276,15 @@ def plan_package(catalog: Catalog, request: PackageRequest) -> list[Job]:
     Postconditions: every job's ``needs`` are keys of earlier jobs.
 
     Raises:
-        ValueError: an unknown item in the request or its overrides.
+        ValueError: an unknown item, override option or view, or a bad
+            speed; refusals list the valid choices.
     """
     names = _selected(catalog, request)
-    views = request.views or catalog.views
-    speeds = request.speeds or catalog.speeds
+    _check_overrides(request)
+    views, speeds = _views_and_speeds(catalog, request)
+    items = catalog.items
     jobs: list[Job] = []
-    for name in sorted(names, key=lambda n: catalog.items[n]["kind"] in _COMPOSITES):
+    for name in sorted(names, key=lambda n: items[n]["kind"] in COMPOSITE_KINDS):
         item = catalog.items[name]
         args = {
             **catalog.render_defaults,
