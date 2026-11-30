@@ -561,6 +561,12 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "hands_closeup",
     )
     p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+    )
+    p.add_argument(
         "--no-ball",
         action="store_true",
         help="do not draw the decorative golf ball (shown until impact)",
@@ -730,12 +736,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-grid", action="store_true", help="skip the 2x2 clip")
     add_appearance_arguments(p)
     add_grip_arguments(p, physical=True)
-    p.add_argument(
-        "--closed-loop-grip",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
-    )
     return p
 
 
