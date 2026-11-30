@@ -298,6 +298,7 @@ class CatalogImportCandidate:
 
     @property
     def label(self) -> str:
+        """List label: name, import mode, then any baseline or re-import note."""
         parts = [self.display_name, _MODE_LABELS[self.mode]]
         if self.requires_reference_baseline:
             parts.append("needs trusted baseline")

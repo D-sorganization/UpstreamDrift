@@ -134,6 +134,7 @@ class NecromatcherWidget(QWidget):
         widget.addItem(item)
 
     def refresh(self) -> None:
+        """Reload the player list from the library, keeping the selection."""
         selected = self._id(self.player_list)
         self.player_list.clear()
         for player in self.library.players():
