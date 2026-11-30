@@ -158,7 +158,7 @@ def build_isp_frame(
         raise ValueError(f"eps must be finite and > 0, got {eps!r}")
     vel = _as_series(velocity_m_s, "velocity_m_s")
     acc = _as_series(acceleration_m_s2, "acceleration_m_s2", vel.shape[0])
-    binormal = np.cross(vel, acc)
+    binormal = np.asarray(np.cross(vel, acc), dtype=np.float64)
     n_hat, curvature = _unit_rows(binormal)
     t_hat, _ = _unit_rows(vel)
     ok = curvature >= eps
