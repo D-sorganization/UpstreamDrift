@@ -131,6 +131,7 @@ class Job:
 
     @property
     def key(self) -> str:
+        """Manifest identity of this job: ``item@view@speed``."""
         return f"{self.item}@{self.view}@{self.speed:g}x"
 
     def exporter_argv(self) -> list[str]:
