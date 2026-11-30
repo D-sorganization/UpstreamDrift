@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.biomechanics.isp_scene_schema import IspSceneV1
 from src.shared.python.visualization.fsp_renderer import FspRenderConfig, FspRenderer
 
 _EPS = 1e-12
@@ -220,6 +221,64 @@ def build_mackenzie_force_arrow_meshes(
     return out
 
 
+def scene_from_isp_scene_v1(
+    scene: IspSceneV1 | Mapping[str, Any], *, frame_index: int | None = None
+) -> dict[str, Any]:
+    """Convert a validated ``isp_scene.v1`` record into a helper render scene.
+
+    The mapping carries per-frame ribbon inputs plus an anchor triad from
+    *frame_index* (default: last valid frame). ``force_components_n`` is
+    emitted only when the anchor frame carries a real MacKenzie
+    decomposition, so force-arrow mode never renders invented magnitudes.
+    """
+    if isinstance(scene, Mapping):
+        scene = IspSceneV1.from_dict(scene)
+    elif not isinstance(scene, IspSceneV1):
+        raise TypeError("scene must be an IspSceneV1 instance or mapping")
+    frames = scene.frames
+    if not frames:
+        raise ValueError("scene must contain at least one frame")
+    if frame_index is None:
+        anchor = next((f for f in reversed(frames) if f.valid), None)
+        if anchor is None:
+            raise ValueError("scene has no valid frames")
+    else:
+        if not 0 <= frame_index < len(frames):
+            raise ValueError(
+                f"frame_index {frame_index} out of range for {len(frames)} frames"
+            )
+        anchor = frames[frame_index]
+        if not anchor.valid:
+            raise ValueError(
+                f"frame_index {frame_index} selects a frame that is not valid"
+            )
+    out: dict[str, Any] = {
+        "times_s": np.array([f.t_s for f in frames], dtype=float),
+        "hubs": np.array([f.hub_m for f in frames], dtype=float),
+        "normals": np.array([f.normal_n for f in frames], dtype=float),
+        "tangents": np.array([f.tangent_t for f in frames], dtype=float),
+        "valid_mask": np.array([f.valid for f in frames], dtype=bool),
+        "hub": np.array(anchor.hub_m, dtype=float),
+        "s": np.array(anchor.shaft_s, dtype=float),
+        "t": np.array(anchor.tangent_t, dtype=float),
+        "n": np.array(anchor.normal_n, dtype=float),
+    }
+    mf = anchor.mackenzie_force
+    if mf is not None:
+        out["force_components_n"] = {
+            "s": mf.f_shaft_n,
+            "t": mf.f_tangent_n,
+            "n": mf.f_normal_n,
+        }
+    if scene.fsp is not None:
+        out["plane"] = {
+            "centroid": np.array(scene.fsp.origin_m, dtype=float),
+            "normal": np.array(scene.fsp.normal_n, dtype=float),
+        }
+        out["mean_deviation"] = float(scene.fsp.rmse_m)
+    return out
+
+
 def _kw(sd: Mapping[str, Any], *keys: str) -> dict[str, Any]:
     """Extract optional scalar keyword overrides from an isp_scene mapping."""
     return {k: sd[k] for k in keys if k in sd}
@@ -286,7 +345,11 @@ class IspTabRenderHelper:
     def build_scene_from_trajectory(
         self, t: Any, p: Any, c: Any, n: Any
     ) -> dict[str, Any]:
-        """Synthesize an isp_scene-compatible dict from a 3D clubhead trajectory."""
+        """Synthesize a trajectory-only isp_scene dict (carries no force data).
+
+        Force arrows require a real MacKenzie decomposition supplied through
+        :func:`scene_from_isp_scene_v1`; invented magnitudes are never drawn.
+        """
         nh = _vec3(n, "normal", True)
         sh, th = _basis(nh)
         tg = np.gradient(p, axis=0) if len(p) >= 2 else np.tile(th, (len(p), 1))
@@ -296,5 +359,4 @@ class IspTabRenderHelper:
         d: dict[str, Any] = {"hub": ca, "s": sh, "t": th, "n": nh}
         d.update(centroid=ca, normal=nh, times_s=ts, hubs=hp, tangents=tg)
         d.update(normals=np.tile(nh, (len(p), 1)), valid_mask=np.ones(len(p), bool))
-        d["force_components_n"] = (40, 20, 10)
         return d

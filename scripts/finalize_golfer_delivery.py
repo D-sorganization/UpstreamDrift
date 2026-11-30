@@ -186,14 +186,33 @@ def _read_regular(path: Path) -> bytes:
         os.close(descriptor)
 
 
+def _current_uid() -> int | None:
+    """Return the active uid, or None where the platform models no ownership."""
+    getuid = getattr(os, "getuid", None)
+    return None if getuid is None else getuid()
+
+
+def _require_private_scratch_root(mode: int, uid: int, current_uid: int | None) -> None:
+    """Reject a scratch tree another local principal could rewrite.
+
+    Applied only where the mode bits gate access. ``current_uid`` is None on a
+    platform with no POSIX ownership, where ``st_mode`` is synthesised from the
+    DOS read-only attribute: every directory reports ``0o777`` and
+    ``Path.chmod`` cannot clear the group/world write bits, so testing them
+    would reject every such export while protecting nothing. The regular-file
+    checks and inventory hashes still bind the exact reviewed bytes.
+    """
+    if current_uid is None:
+        return
+    if uid != current_uid or mode & 0o022:
+        raise ValueError("Scratch directory must be owned and not group/world writable")
+
+
 def _verified_inventory(root: Path, manifest_bytes: bytes) -> list[tuple[str, str]]:
     """Hash the exact scratch tree, including its manifest and receipt indexes."""
     root = Path(root).resolve(strict=True)
     root_stat = root.stat()
-    if (
-        hasattr(os, "getuid") and root_stat.st_uid != os.getuid()
-    ) or root_stat.st_mode & 0o022:
-        raise ValueError("Scratch directory must be owned and not group/world writable")
+    _require_private_scratch_root(root_stat.st_mode, root_stat.st_uid, _current_uid())
     if (root / "models").is_symlink() or not (root / "models").is_dir():
         raise ValueError("Scratch bundle has no regular models directory")
     inventory: list[tuple[str, str]] = []
