@@ -219,3 +219,175 @@ def test_attrition_status_cannot_be_self_asserted() -> None:
             max_golfer_imbalance=0.0,
             status="qualified",
         )
+
+
+def test_closure_gate_reads_recomputed_not_declared_quantities() -> None:
+    """The closure verdict must follow the work primitives, not the caller's summary.
+
+    ``__post_init__`` compares ``residual_fraction`` with the budget, but
+    ``residual_fraction`` was built from the caller's own
+    ``power_balance_residual_j``/``denominator_j``, so declaring a small residual
+    laundered any ledger into ``resolved`` (#16029 repair round: the same
+    self-confirming-gate class as review finding 3).
+    """
+    with pytest.raises(ValueError, match="power_balance_residual_j"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=10.0,
+            w_wrist_j=5.0,
+            delta_kinetic_energy_j=1000.0,
+            power_balance_residual_j=0.0,
+            denominator_j=15.0,
+            work_share_hub=10.0 / 15.0,
+            status="resolved",
+        )
+    with pytest.raises(ValueError, match="denominator_j"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=10.0,
+            w_wrist_j=5.0,
+            delta_kinetic_energy_j=15.0,
+            power_balance_residual_j=0.0,
+            denominator_j=1e9,
+            work_share_hub=0.0,
+            status="resolved",
+        )
+    # A ledger can close honestly and still report a fabricated hub share, so
+    # that summary is recomputed too. Without this case the share guard is dead
+    # weight: deleting it leaves every other assertion in the suite green.
+    with pytest.raises(ValueError, match="work_share_hub"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=120.0,
+            w_wrist_j=80.0,
+            delta_kinetic_energy_j=200.0,
+            power_balance_residual_j=0.0,
+            denominator_j=200.0,
+            work_share_hub=0.9,
+            status="resolved",
+        )
+
+
+def test_attrition_summaries_cannot_be_fabricated() -> None:
+    """Rate and imbalance must follow the counts they summarise."""
+    with pytest.raises(ValueError, match="attrition_rate"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=1,
+            failed_trials=9,
+            attrition_rate=0.0,
+            reason_counts={"marker_dropout": 9},
+            per_golfer_attrition={"g1": 0.9},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+    with pytest.raises(ValueError, match="max_golfer_imbalance"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=8,
+            failed_trials=2,
+            attrition_rate=0.2,
+            reason_counts={"marker_dropout": 2},
+            per_golfer_attrition={"g1": 1.0, "g2": 0.0},
+            max_golfer_imbalance=0.0,
+            status="attrition_exceeds_budget",
+        )
+
+
+def test_consistent_summaries_are_still_accepted() -> None:
+    """The recomputation guards must stay failable in both directions.
+
+    A guard that rejected every construction would be as useless as the
+    tautological ``-1 <= share <= 1`` assertion removed in finding 3.
+    """
+    closed = InverseDynamicsWorkAudit(
+        w_hub_j=120.0,
+        w_wrist_j=80.0,
+        delta_kinetic_energy_j=200.0,
+        power_balance_residual_j=0.0,
+        denominator_j=200.0,
+        work_share_hub=0.6,
+        status="resolved",
+    )
+    assert closed.qualifies is True
+    assert closed.residual_fraction == pytest.approx(0.0)
+
+    honest = FailedAttritionReport(
+        total_trials=10,
+        passed_trials=8,
+        failed_trials=2,
+        attrition_rate=0.2,
+        reason_counts={"marker_dropout": 2},
+        per_golfer_attrition={"g1": 0.4, "g2": 0.0},
+        max_golfer_imbalance=0.4,
+        status="attrition_exceeds_budget",
+    )
+    assert honest.qualifies is False
+
+
+def test_numpy_scalars_still_satisfy_the_derivation_guard() -> None:
+    """Recomputation must not narrow which numeric types the record accepts.
+
+    Callers arriving from the trajectory pipelines hand over NumPy scalars, so
+    the guard has to compare values rather than reject on Python-float identity.
+    """
+    audit = InverseDynamicsWorkAudit(
+        w_hub_j=np.float64(120.0),
+        w_wrist_j=np.float32(80.0),
+        delta_kinetic_energy_j=np.float64(200.0),
+        power_balance_residual_j=np.float64(0.0),
+        denominator_j=np.float32(200.0),
+        work_share_hub=np.float64(0.6),
+        status="resolved",
+    )
+    assert audit.qualifies is True
+
+    report = FailedAttritionReport(
+        total_trials=10,
+        passed_trials=8,
+        failed_trials=2,
+        attrition_rate=np.float64(0.2),
+        reason_counts={"marker_dropout": 2},
+        per_golfer_attrition={"g1": np.float64(0.4), "g2": np.float32(0.0)},
+        max_golfer_imbalance=np.float64(0.4),
+        status="attrition_exceeds_budget",
+    )
+    assert report.qualifies is False
+
+
+@pytest.mark.parametrize("bad", [None, "0.6", [0.6], True])
+def test_non_numeric_summary_raises_value_error(bad: object) -> None:
+    """A non-numeric summary is malformed input, refused with ValueError."""
+    with pytest.raises(ValueError, match="work_share_hub"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=120.0,
+            w_wrist_j=80.0,
+            delta_kinetic_energy_j=200.0,
+            power_balance_residual_j=0.0,
+            denominator_j=200.0,
+            work_share_hub=bad,  # type: ignore[arg-type]
+            status="resolved",
+        )
+
+
+def test_factory_output_satisfies_the_recomputed_invariants() -> None:
+    """The shipped builders must remain constructible under the new guards."""
+    audit = _audit(100.0)
+    assert audit.qualifies is True
+    assert audit.residual_fraction == pytest.approx(0.0, abs=1e-12)
+
+    skewed_audit = _audit(1000.0)
+    assert skewed_audit.status == "closure_violation"
+    assert skewed_audit.qualifies is False
+
+    reports = [
+        audit_failed_attrition(
+            _records([(f"t{i}", f"g{i % 3}", i % 7 != 0) for i in range(30)])
+        ),
+        audit_failed_attrition(_records([(f"t{i}", "g1", True) for i in range(12)])),
+    ]
+    for rep in reports:
+        assert rep.attrition_rate == pytest.approx(
+            rep.failed_trials / rep.total_trials, rel=1e-12, abs=1e-15
+        )
+        rates = list(rep.per_golfer_attrition.values())
+        assert rep.max_golfer_imbalance == pytest.approx(
+            max(rates) - min(rates), rel=1e-12, abs=1e-15
+        )

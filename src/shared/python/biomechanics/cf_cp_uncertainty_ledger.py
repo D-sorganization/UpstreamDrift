@@ -46,6 +46,40 @@ _ATTRITION_IMBALANCE_STATUS = "golfer_imbalance_exceeds_budget"
 _WORK_STATUSES = ("resolved", "below_resolution_floor", "closure_violation")
 _CLOSURE_BUDGET = PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"]
 
+#: Slack allowed when re-deriving a declared summary from the record's own
+#: primitives. Fabricated summaries miss by orders of magnitude, while the
+#: shipped builders accumulate in float64, so this only ever catches a lie.
+_DERIVATION_RTOL: Final[float] = 1e-9
+_DERIVATION_ATOL: Final[float] = 1e-12
+
+
+def _finite(name: str, value: float) -> float:
+    """Return ``value`` as a float, refusing non-numbers and non-finite numbers."""
+    if isinstance(value, bool | str | bytes):
+        raise ValueError(f"{name} must be a real number, got {type(value).__name__}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a real number") from exc
+    if not np.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
+
+
+def _require_derived(name: str, declared: float, derived: float) -> float:
+    """Refuse a declared summary that disagrees with the value it summarises.
+
+    Postcondition: the result equals ``derived``. A verdict computed from a
+    caller-supplied summary instead of this value can be laundered by the caller.
+    """
+    value = _finite(name, declared)
+    if not np.isclose(value, derived, rtol=_DERIVATION_RTOL, atol=_DERIVATION_ATOL):
+        raise ValueError(
+            f"{name} must equal the value derived from this record's own fields "
+            f"({derived!r}), got {value!r}"
+        )
+    return value
+
 
 def _registered(name: str, value: float, *, positive: bool = True) -> float:
     """Return the preregistered budget, refusing a deviating caller override."""
@@ -272,17 +306,41 @@ class InverseDynamicsWorkAudit:
             raise ValueError("ztcf_3d_status must remain 'unavailable'")
         if self.status not in _WORK_STATUSES:
             raise ValueError(f"Unsupported audit status: {self.status!r}")
+        for attr in ("w_hub_j", "w_wrist_j", "delta_kinetic_energy_j"):
+            _finite(attr, getattr(self, attr))
+        # The closure verdict reads residual_fraction, so that fraction must come
+        # from the work primitives rather than the caller's own summary; a small
+        # declared residual used to launder any ledger into "resolved".
+        _require_derived(
+            "power_balance_residual_j",
+            self.power_balance_residual_j,
+            abs((self.w_hub_j + self.w_wrist_j) - self.delta_kinetic_energy_j),
+        )
+        _require_derived(
+            "denominator_j",
+            self.denominator_j,
+            abs(self.w_hub_j) + abs(self.w_wrist_j),
+        )
         if self.status == "below_resolution_floor" and self.work_share_hub is not None:
             raise ValueError("work_share_hub must be None below resolution floor")
         if self.status == "resolved":
             if self.work_share_hub is None:
                 raise ValueError("resolved audits require a work_share_hub")
+            _require_derived(
+                "work_share_hub", self.work_share_hub, self._derived_work_share_hub()
+            )
             if self.residual_fraction > _CLOSURE_BUDGET:
                 raise ValueError(
                     f"'resolved' requires closure; residual fraction "
                     f"{self.residual_fraction:g} exceeds the preregistered "
                     f"{_CLOSURE_BUDGET:g}"
                 )
+
+    def _derived_work_share_hub(self) -> float:
+        """Hub share of total |work|; 0.0 when the ledger carries no work."""
+        if self.denominator_j <= 0.0:
+            return 0.0
+        return float(self.w_hub_j / self.denominator_j)
 
     @property
     def residual_fraction(self) -> float:
@@ -384,6 +442,19 @@ class FailedAttritionReport:
             or self.passed_trials + self.failed_trials != self.total_trials
         ):
             raise ValueError("attrition counts must be a non-empty passed/failed split")
+        # _attrition_status is computed from these two, so trusting a caller's
+        # declaration of them made that guard circular: a rate of 0.0 beside 9
+        # failed trials of 10 still produced a "qualified" report.
+        _require_derived(
+            "attrition_rate",
+            self.attrition_rate,
+            self.failed_trials / self.total_trials,
+        )
+        _require_derived(
+            "max_golfer_imbalance",
+            self.max_golfer_imbalance,
+            _imbalance_of(self.per_golfer_attrition),
+        )
         expected = _attrition_status(self.attrition_rate, self.max_golfer_imbalance)
         if self.status != expected:
             raise ValueError(
@@ -396,6 +467,18 @@ class FailedAttritionReport:
     def qualifies(self) -> bool:
         """True only when attrition is within both registered budgets."""
         return self.status == _ATTRITION_QUALIFIED
+
+
+def _imbalance_of(per_golfer_attrition: Mapping[str, float]) -> float:
+    """Spread between the best and worst golfer attrition rate.
+
+    Shared by the builder and the record's guard so the two cannot drift into
+    two different definitions of the audited quantity.
+    """
+    rates = [_finite(golfer, value) for golfer, value in per_golfer_attrition.items()]
+    if not rates:
+        return 0.0
+    return float(max(rates) - min(rates))
 
 
 def _attrition_status(rate: float, imbalance: float) -> str:
@@ -431,8 +514,7 @@ def audit_failed_attrition(
     n, ok = len(outcomes), passed_count
     bad = n - ok
     per_g = {g: failures[g] / cnt for g, cnt in sorted(totals.items())}
-    rates = list(per_g.values())
-    imb = float(max(rates) - min(rates)) if rates else 0.0
+    imb = _imbalance_of(per_g)
     rate = bad / n
     return FailedAttritionReport(
         n,
