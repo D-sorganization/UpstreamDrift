@@ -1,7 +1,8 @@
 """Source-bound model visual proxies, distinct from measured anatomical surfaces."""
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
+from types import MappingProxyType
 import hashlib
 import json
 from typing import Any
@@ -32,10 +33,15 @@ from src.shared.python.body_part_viz.overlay_options import ShapeOverlayOptions
 from src.shared.python.motion_matching.visual_skeleton import derive_visual_skeleton
 
 
+PROXY_COLOR_BGR = (165, 145, 110)
+
+
 def shape_overlay_provenance(
     native_definition: Mapping[str, Any],
     native_xml_sha256: str,
     options: ShapeOverlayOptions,
+    *,
+    appearance_source: str = "proxy_constant",
 ) -> dict[str, Any]:
     """Compute expected display provenance without importing or compiling an SDK."""
     if not isinstance(native_definition, Mapping) or not isinstance(
@@ -61,6 +67,7 @@ def shape_overlay_provenance(
     return {
         "options": options.to_record(),
         "geometry_basis": "model_conditioned_visual_proxy",
+        "appearance_source": appearance_source,
         "definition_sha256": digest(definition),
         "native_xml_sha256": native_xml_sha256,
         "visual_description_sha256": digest(visual),
@@ -135,10 +142,17 @@ class NativeShapeOverlay:
     options: ShapeOverlayOptions
     surfaces: tuple[LocalSurface, ...]
     provenance: dict[str, Any]
+    appearance: Mapping[str, tuple[int, int, int]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     @classmethod
     def prepare(
-        cls, binding: NativeFitBinding, options: ShapeOverlayOptions
+        cls,
+        binding: NativeFitBinding,
+        options: ShapeOverlayOptions,
+        *,
+        appearance: Mapping[str, tuple[int, int, int]] | None = None,
     ) -> "NativeShapeOverlay":
         """Cache only geometry derived by the existing shared visual provider."""
         definition = json.loads(binding.definition_bytes)
@@ -149,10 +163,19 @@ class NativeShapeOverlay:
         surfaces += tuple(_hint_surface(h, i) for i, h in enumerate(skeleton.shapes))
         if not surfaces:
             raise ValueError("Native model has no visual proxies")
+        selected = dict(appearance or {})
         return cls(
             options,
             surfaces,
-            shape_overlay_provenance(definition, binding.model_hash, options),
+            shape_overlay_provenance(
+                definition,
+                binding.model_hash,
+                options,
+                appearance_source=(
+                    "verified_vfs_visual_package" if selected else "proxy_constant"
+                ),
+            ),
+            MappingProxyType(selected),
         )
 
     def composite(
@@ -192,7 +215,10 @@ class NativeShapeOverlay:
             vertices = np.asarray(surface.shape.transform(fitted)).reshape(-1, 3)
             meshes.append(
                 SurfaceMesh(
-                    surface.identity, vertices, surface.shape.faces(), (165, 145, 110)
+                    surface.identity,
+                    vertices,
+                    surface.shape.faces(),
+                    self.appearance.get(surface.body, PROXY_COLOR_BGR),
                 )
             )
         return render_surface_layer(tuple(meshes), camera, image_size)
