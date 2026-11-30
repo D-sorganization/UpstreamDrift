@@ -103,9 +103,15 @@ def test_build_aligned_overlay_manifest_includes_facing_and_side_by_side() -> No
     alignment = tor.align_golfer_facing_yaw(
         (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
     )
-    manifest = tor.build_aligned_overlay_manifest(report, facing_alignment=alignment)
+    pose = ttf.rotate_pose_to_facing(
+        np.array([[0.4, 0.1, 1.2], [-0.3, 0.2, 1.1]]), alignment
+    )
+    manifest = tor.build_aligned_overlay_manifest(
+        report, facing_alignment=alignment, facing_pose=pose
+    )
     assert manifest.schema_version == ttf.SCORECARD_SCHEMA
     assert manifest.facing_dot_after > 0.99
+    assert manifest.pose_measured is True
     assert len(manifest.frame_entries) == 4
     assert len(manifest.side_by_side_entries) == 4
     assert len(manifest.manifest_sha256) == 64

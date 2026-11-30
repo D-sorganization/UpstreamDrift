@@ -138,16 +138,13 @@ def test_manifest_records_a_failing_alignment_without_raising() -> None:
     assert len(man.manifest_sha256) == 64
 
 
-def test_manifest_passes_when_the_measured_render_faces_the_target() -> None:
-    """Blocker 3: a genuinely aligned render is reported as passing."""
+def test_manifest_cannot_pass_on_an_unapplied_correction() -> None:
+    """Blocker 1: a dot measured only on a vector never reached a pose, so it fails."""
     align = ttf.align_golfer_facing_yaw(
         (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
     )
-    man = tor.build_aligned_overlay_manifest(_report(), facing_alignment=align)
-    assert man.facing_correction_rad == pytest.approx(math.pi, rel=1e-9)
-    assert man.facing_dot_after == pytest.approx(1.0, rel=1e-9)
-    assert man.alignment_passed is True
-    assert man.frame_entries[0]["facing_dot_after"] == pytest.approx(1.0, rel=1e-9)
+    with pytest.raises(ValueError, match="pose"):
+        tor.build_aligned_overlay_manifest(_report(), facing_alignment=align)
 
 
 def test_manifest_rejects_dot_products_outside_the_unit_range() -> None:
@@ -159,3 +156,163 @@ def test_manifest_rejects_dot_products_outside_the_unit_range() -> None:
         tor.build_aligned_overlay_manifest(
             _report(), facing_alignment=align, measured_dot_after=1.5
         )
+
+
+# --- Blocker 1: the measured yaw must reach the pose, not just the report -----
+
+
+def test_fitted_model_points_expose_the_solved_pose_geometry() -> None:
+    """The fit must hand the renderer the real model-space geometry it solved."""
+    res = ttf.fit_tiger_trajectory(_obs(), ttf.TigerFitConfig())
+    pts = ttf.fitted_model_points(res)
+    assert pts.shape == (len(_PHASES), 2, 3)
+    assert np.isfinite(pts).all()
+    assert float(np.max(np.linalg.norm(pts[:, 0] - pts[:, 1], axis=1))) > 0.0
+
+
+def test_rotate_pose_to_facing_moves_the_geometry_by_the_measured_yaw() -> None:
+    """Blocker 1: a half-turn measurement must actually rotate the pose points."""
+    pts = np.array([[0.3, 0.1, 1.2], [-0.2, 0.4, 0.9]])
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
+    )
+    pose = ttf.rotate_pose_to_facing(pts, align)
+    np.testing.assert_allclose(
+        np.asarray(pose.points_xyz),
+        [[-0.3, -0.1, 1.2], [0.2, -0.4, 0.9]],
+        atol=1e-12,
+    )
+    assert pose.yaw_rad == pytest.approx(math.pi, rel=1e-9)
+
+
+def test_rotate_pose_to_facing_re_measures_the_dot_from_rotated_geometry() -> None:
+    """Blocker 1+3: the dot describes the yaw actually applied, never the one claimed.
+
+    A renderer that skipped the correction must be caught by the re-measurement.
+    """
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=0.0
+    )
+    assert align.total_yaw_rad == pytest.approx(math.pi, rel=1e-9)
+    skipped = ttf.rotate_pose_to_facing(np.array([[1.0, 0.0, 1.1]]), align, yaw_rad=0.0)
+    assert skipped.dot_before == pytest.approx(-1.0)
+    assert skipped.dot_after == pytest.approx(-1.0)
+    assert skipped.aligned is False
+    applied = ttf.rotate_pose_to_facing(np.array([[1.0, 0.0, 1.1]]), align)
+    assert applied.dot_after == pytest.approx(1.0, rel=1e-9)
+    assert applied.aligned is True
+
+
+def test_rotate_pose_to_facing_keeps_handedness_and_height() -> None:
+    """Blocker 4: the pose is rotated, never mirrored — z, distance, chirality survive."""
+    pts = np.array([[1.0, 0.0, 0.4], [0.0, 1.0, 1.1], [0.0, 0.0, 1.9]])
+    align = ttf.align_golfer_facing_yaw(
+        (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), yaw_offset_rad=0.0
+    )
+    turned = np.asarray(ttf.rotate_pose_to_facing(pts, align).points_xyz)
+    np.testing.assert_allclose(turned[:, 2], pts[:, 2], atol=1e-12)
+    zed = np.array([0.0, 0.0, 1.0])
+    before = np.dot(np.cross(pts[1] - pts[0], pts[2] - pts[0]), zed)
+    now = np.dot(np.cross(turned[1] - turned[0], turned[2] - turned[0]), zed)
+    assert before * now > 0.0
+    np.testing.assert_allclose(
+        np.linalg.norm(turned[1] - turned[0]),
+        np.linalg.norm(pts[1] - pts[0]),
+        atol=1e-12,
+    )
+
+
+def test_rotation_records_the_vectors_it_was_measured_against() -> None:
+    """Design by contract: the measurement record carries its own inputs."""
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
+    )
+    assert align.model_forward == pytest.approx((-1.0, 0.0, 0.0))
+    assert align.target_facing == pytest.approx((1.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="points"):
+        ttf.rotate_pose_to_facing(np.array([[1.0, 2.0]]), align)
+
+
+def test_fit_tiger_trajectory_returns_the_rotated_pose() -> None:
+    """Blocker 1: the fit output must carry geometry the renderer can use directly."""
+    cfg = ttf.TigerFitConfig(enforce_facing_alignment=False)
+    res = ttf.fit_tiger_trajectory(
+        _obs(), cfg, model_forward=(-1.0, 0.0, 0.0), target_facing=(1.0, 0.0, 0.0)
+    )
+    pose = res.facing_pose
+    assert pose is not None
+    assert pose.yaw_rad == pytest.approx(math.pi, rel=1e-9)
+    assert pose.dot_after == pytest.approx(1.0, rel=1e-9)
+    assert pose.aligned is True
+    raw = ttf.fitted_model_points(res)
+    turned = np.asarray(pose.points_xyz)
+    np.testing.assert_allclose(turned[:, :, :2], -raw[:, :, :2], atol=1e-9)
+    np.testing.assert_allclose(turned[:, :, 2], raw[:, :, 2], atol=1e-12)
+    assert not np.array_equal(turned, raw)
+
+
+def test_fit_without_facing_measurement_carries_no_pose() -> None:
+    """An unmeasured facing must not fabricate a rotated pose."""
+    res = ttf.fit_tiger_trajectory(_obs(), ttf.TigerFitConfig())
+    assert res.facing_pose is None
+    assert res.facing_dot_after is None
+
+
+def test_scorecard_omits_pose_geometry_so_digests_stay_stable() -> None:
+    """The pose is render plumbing, not scorecard evidence."""
+    res = ttf.fit_tiger_trajectory(
+        _obs(),
+        ttf.TigerFitConfig(enforce_facing_alignment=False),
+        model_forward=(-1.0, 0.0, 0.0),
+        target_facing=(1.0, 0.0, 0.0),
+    )
+    card = res.to_scorecard_dict()
+    assert "facing_pose" not in card
+    assert card["facing_yaw_rad"] == pytest.approx(math.pi, rel=1e-9)
+
+
+def test_manifest_records_a_renderer_that_skipped_the_correction() -> None:
+    """Blocker 1: an applied yaw of zero fails, it does not inherit the prescribed pass."""
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
+    )
+    skipped = ttf.rotate_pose_to_facing(np.array([[0.4, 0.1, 1.2]]), align, yaw_rad=0.0)
+    man = tor.build_aligned_overlay_manifest(
+        _report(), facing_alignment=align, facing_pose=skipped
+    )
+    assert man.facing_correction_rad == pytest.approx(math.pi, rel=1e-9)
+    assert man.facing_yaw_applied_rad == pytest.approx(0.0, abs=1e-12)
+    assert man.facing_dot_after == pytest.approx(-1.0)
+    assert man.pose_measured is True
+    assert man.alignment_passed is False
+
+
+def test_manifest_certifies_the_rotation_that_reached_the_pose() -> None:
+    """Blocker 1+3: the applied yaw is recorded and the dot comes from the pose."""
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
+    )
+    pose = ttf.rotate_pose_to_facing(np.array([[0.4, 0.1, 1.2]]), align)
+    man = tor.build_aligned_overlay_manifest(
+        _report(), facing_alignment=align, facing_pose=pose
+    )
+    assert man.facing_correction_rad == pytest.approx(math.pi, rel=1e-9)
+    assert man.facing_yaw_applied_rad == pytest.approx(math.pi, rel=1e-9)
+    assert man.facing_dot_after == pytest.approx(pose.dot_after, rel=1e-12)
+    assert man.pose_measured is True
+    assert man.alignment_passed is True
+    assert man.frame_entries[0]["facing_dot_after"] == pytest.approx(1.0, rel=1e-9)
+
+
+def test_manifest_records_a_render_that_still_faces_away() -> None:
+    """Blocker 3: a post-render measurement that fails overrides the prescribed pass."""
+    align = ttf.align_golfer_facing_yaw(
+        (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), yaw_offset_rad=math.pi
+    )
+    pose = ttf.rotate_pose_to_facing(np.array([[0.4, 0.1, 1.2]]), align)
+    man = tor.build_aligned_overlay_manifest(
+        _report(), facing_alignment=align, facing_pose=pose, measured_dot_after=-1.0
+    )
+    assert man.facing_yaw_applied_rad == pytest.approx(math.pi, rel=1e-9)
+    assert man.facing_dot_after == pytest.approx(-1.0)
+    assert man.alignment_passed is False

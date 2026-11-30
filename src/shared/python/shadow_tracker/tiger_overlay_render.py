@@ -14,6 +14,7 @@ from .tiger_trajectory_fitter import (
     SCORECARD_SCHEMA,
     AblationComparisonReport,
     FacingAlignmentResult,
+    RotatedModelPose,
     _pin_hash,
     align_golfer_facing_yaw,
     build_side_by_side_overlay_manifest,
@@ -27,6 +28,7 @@ __all__ = [
     "AlignedOverlayManifest",
     "FacingAlignmentResult",
     "OverlayBlendConfig",
+    "RotatedModelPose",
     "align_golfer_facing_yaw",
     "build_aligned_overlay_manifest",
     "composite_aligned_broadcast_overlay",
@@ -83,6 +85,8 @@ class AlignedOverlayManifest:
     timebase: str = "unverified"
     physical_time_verified: bool = False
     qualification: str = "image_observations_only"
+    facing_yaw_applied_rad: float = 0.0
+    pose_measured: bool = False
     alignment_passed: bool = False
     manifest_sha256: str = ""
 
@@ -90,18 +94,26 @@ class AlignedOverlayManifest:
         """Validate measured facing dots, derive the verdict and pin the digest."""
         val.check_sha256(self.config_sha256, "config_sha256")
         val.check_bool(self.physical_time_verified, "physical_time_verified")
+        measured = val.check_bool(self.pose_measured, "pose_measured")
         val.check_float(self.facing_correction_rad, "facing_correction_rad")
+        applied = val.check_float(self.facing_yaw_applied_rad, "facing_yaw_applied_rad")
         before = val.check_float(self.facing_dot_before, "facing_dot_before")
         after = val.check_float(self.facing_dot_after, "facing_dot_after")
         for name, dot in (("facing_dot_before", before), ("facing_dot_after", after)):
             if not -1.0 <= dot <= 1.0:
                 raise ValueError(f"{name} must be within [-1, 1], got {dot}")
+        if after > 0.0 and not measured:
+            raise ValueError(
+                "a passing facing verdict requires evidence the yaw reached the pose"
+            )
         object.__setattr__(self, "alignment_passed", after > 0.0)
         payload = {
             "c": self.config_sha256,
             "b": before,
             "d": after,
             "p": self.alignment_passed,
+            "y": applied,
+            "r": self.pose_measured,
             "f": list(self.frame_entries),
             "s": list(self.side_by_side_entries),
         }
@@ -219,6 +231,7 @@ def build_aligned_overlay_manifest(
     report: AblationComparisonReport,
     *,
     facing_alignment: FacingAlignmentResult,
+    facing_pose: RotatedModelPose | None = None,
     measured_dot_after: float | None = None,
     source_refs: Sequence[str] | None = None,
     overlay_refs: Sequence[str] | None = None,
@@ -227,14 +240,23 @@ def build_aligned_overlay_manifest(
 
     ``facing_alignment`` is required: a hardcoded stand-in would make every
     manifest report success regardless of what was actually rendered.
+    ``facing_pose`` is the geometry produced by ``rotate_pose_to_facing``; when it
+    is supplied the manifest reports the yaw actually applied and the dot
+    re-measured on the rotated points, so a renderer that skipped the correction
+    is recorded as failing instead of inheriting the prescribed pass.
     """
     side_manifest = build_side_by_side_overlay_manifest(report, source_refs=source_refs)
     f = report.fused_ab
     ov_refs = tuple(overlay_refs or (f"overlay://{fid}" for fid in f.frame_ids))
     if len(ov_refs) != len(f.frame_ids):
         raise ValueError("overlay_refs length must match frame count")
+    yaw_applied = (
+        facing_alignment.total_yaw_rad if facing_pose is None else facing_pose.yaw_rad
+    )
     if measured_dot_after is not None:
         dot_after = val.check_float(measured_dot_after, "measured_dot_after")
+    elif facing_pose is not None:
+        dot_after = facing_pose.dot_after
     elif f.facing_dot_after is not None:
         dot_after = f.facing_dot_after
     else:
@@ -257,4 +279,6 @@ def build_aligned_overlay_manifest(
         facing_dot_after=dot_after,
         frame_entries=entries,
         side_by_side_entries=side_manifest.frame_entries,
+        facing_yaw_applied_rad=yaw_applied,
+        pose_measured=facing_pose is not None or f.facing_dot_after is not None,
     )
