@@ -203,14 +203,76 @@ def test_cop_verdict_reconciles_with_acceptance_gates() -> None:
     out = _f(0, lm=(0.0, -120.0, 0.0))
     single = eval_gate([out] + [_f(i) for i in range(1, 8)], th)
     assert single.cop_excursion_count == 1
-    assert single.cop_inside_fraction == pytest.approx(15.0 / 16.0)
+    assert single.cop_inside_fraction == pytest.approx(7.0 / 8.0)
     assert single.passed, "85 % of frames inside is the contract on main"
     many = eval_gate([_f(i, lm=(0.0, -120.0, 0.0)) for i in range(4)], th)
     assert not many.passed
     assert "cop_support_fraction_below_contract" in many.failure_reasons
     assert many.cop_excursion_count == 4
-    assert many.cop_inside_fraction == pytest.approx(0.5)
+    assert many.cop_inside_fraction == pytest.approx(0.0)
     assert many.cop_inside_fraction < th.min_cop_inside_fraction
+
+
+def test_cop_fraction_counts_frames_not_foot_checks() -> None:
+    """The budget's unit is frames, so a two-foot stance cannot dilute it.
+
+    ``AcceptanceGates.min_inside_support_polygon_fraction`` is documented as
+    "85 % of frames" and ``receipt_dynamics`` computes it as the mean of one
+    boolean per frame. Averaging over ``(frame, foot)`` pairs instead reports a
+    frame whose left CoP is outside as half-compliant, so the same swing clears
+    WP4 at 21/24 = 0.875 and fails the shared acceptance gate at 9/12 = 0.75.
+    """
+    th = _thr()
+    half_out = [_f(i, lm=(0.0, -120.0, 0.0)) for i in range(3)]
+    clean = [_f(i) for i in range(3, 12)]
+    res = eval_gate(half_out + clean, th)
+    assert res.loaded_contact_frames == 12
+    assert res.cop_excursion_count == 3
+    assert res.cop_inside_fraction == pytest.approx(9.0 / 12.0)
+    assert "cop_support_fraction_below_contract" in res.failure_reasons
+    assert not res.passed, "a whole-frame excursion is a whole-frame miss"
+
+    # When both feet miss together the two units agree, which is what pins the
+    # difference to partial-frame dilution rather than to the fixture.
+    both_out = [_f(i, lm=(0.0, -120.0, 0.0), lmr=(0.0, 120.0, 0.0)) for i in range(2)]
+    worse = eval_gate(both_out + clean, th)
+    assert worse.loaded_contact_frames == 11
+    assert worse.cop_excursion_count == 2
+    assert worse.cop_inside_fraction == pytest.approx(9.0 / 11.0)
+
+
+def test_disabling_the_coupling_channel_is_recorded_on_the_result() -> None:
+    """The opt-out must be legible from the result, not only from the thresholds.
+
+    ``require_trunk_coupling=False`` is the caller's explicit way of switching
+    the coupling channel off; a reader holding only the gate result could not
+    tell "coupling verified" from "coupling never asked for", which is the same
+    objection that removed the old ``trunk_coupled`` claim boolean.
+    """
+    uncoupled = {
+        **_ANGLES,
+        "thoracic_flexion": _ANGLES["lumbar_flexion"],
+        "thoracic_lateral_bending": _ANGLES["lumbar_lateral_bending"],
+        "thoracic_axial_rotation": _ANGLES["lumbar_axial_rotation"],
+    }
+    on = eval_gate([_f(0, angles=uncoupled)], _thr())
+    assert not on.passed and on.trunk_coupling_checked is True
+    assert on.peak_trunk_split_residual_rad > 0.1
+
+    off = eval_gate([_f(0, angles=uncoupled)], _thr(require_trunk_coupling=False))
+    assert off.passed and off.trunk_coupling_checked is False
+    assert off.peak_trunk_split_residual_rad == 0.0, (
+        "no residual was measured, so reporting one would be a fabricated number"
+    )
+
+    cfg = RCfg(max_iters=4, max_delta_q_rad=0.03, step_size_rad=0.01)
+    rep = repair_traj(
+        [_f(0, angles=uncoupled)],
+        _thr(require_trunk_coupling=False),
+        cfg,
+        lambda c: tuple(c),
+    )
+    assert rep.trunk_coupling_checked is False, "repair must not imply it was checked"
 
 
 def test_trunk_coupling_is_computed_from_angles_not_a_boolean() -> None:

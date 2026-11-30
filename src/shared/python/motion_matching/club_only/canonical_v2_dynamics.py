@@ -280,7 +280,13 @@ class RepairConfig:
 
 @dataclass(frozen=True)
 class InverseDynamicsGateResult:
-    """Aggregated feasibility gate and optional capped-repair outcome."""
+    """Aggregated feasibility gate and optional capped-repair outcome.
+
+    ``cop_inside_fraction`` and ``cop_excursion_count`` are counted over frames,
+    the unit ``min_inside_support_polygon_fraction`` is documented in.
+    ``trunk_coupling_checked`` records whether the coupling channel was asked to
+    run, so ``passed=True`` cannot be read as verified coupling after an opt-out.
+    """
 
     passed: bool
     failure_reasons: tuple[str, ...]
@@ -299,6 +305,7 @@ class InverseDynamicsGateResult:
     grf_vertical_imbalance_n: float
     peak_trunk_split_residual_rad: float
     loaded_contact_frames: int
+    trunk_coupling_checked: bool
     repair_attempted: bool = False
     repair_succeeded: bool = False
     repair_iterations: int = 0
@@ -314,8 +321,8 @@ def _check_foot(
     Returns ``(min_contact_fz_or_None, resultant_fz, friction_ratio, cop_inside,
     cop_checked)``. A contact below the load floor is counted as *checked* but
     not *inside*, so raising ``min_loaded_fz_n`` cannot silently drop the
-    support-polygon channel; the verdict itself is the aggregate fraction, which
-    matches ``AcceptanceGates.min_inside_support_polygon_fraction``.
+    support-polygon channel. The gate aggregates these per foot into a
+    per-frame verdict; see :func:`evaluate_inverse_dynamics_gate`.
     """
     gz = th.ground_z_m
     nf, _, cop = compute_wrench_cop(w.contacts, (0.0, 0.0, gz), gz, th.min_loaded_fz_n)
@@ -349,7 +356,7 @@ def evaluate_inverse_dynamics_gate(
     bad: list[int] = []
     pt = ptr = pmu = prf = prm = ptrk = pgrp = pim = ptsr = 0.0
     pfz, mfz = 0.0, float("inf")
-    exc = checked = inside = loaded_frames = 0
+    exc = frames_inside = loaded_frames = 0
     for f in frames:
         fr: set[str] = set()
         for jnt, val in f.joint_torques_nm.items():
@@ -361,19 +368,27 @@ def evaluate_inverse_dynamics_gate(
             if mag > lim:
                 fr.add(_MSG_TRUNK if trunk else _MSG_TAU)
         fz_sum = 0.0
-        frame_loaded = 0
+        frame_checked = frame_inside = 0
         for w in f.foot_wrenches:
             wfz, wsum, wmu, win, wchk = _check_foot(w, th, fr)
             if wfz is not None:
                 mfz = min(mfz, wfz)
                 pfz = max(pfz, abs(wsum))
                 fz_sum += wsum
-                frame_loaded += 1
-                checked += wchk
-                inside += win
-                exc += 0 if win else 1
+                frame_checked += wchk
+                frame_inside += win
             pmu = max(pmu, wmu)
-        loaded_frames += min(frame_loaded, 1)
+        if frame_checked:
+            # Every frame that contributes a CoP check contributes exactly one
+            # vote to the fraction, so loaded_frames is the denominator.
+            loaded_frames += 1
+            # The contract's unit is frames, so a frame is supported only when
+            # every foot checked in it is inside its own patch. Averaging the
+            # per-foot results instead would credit a whole-frame miss as half
+            # a success and let one swing pass here and fail acceptance.py.
+            supported = int(frame_inside == frame_checked)
+            frames_inside += supported
+            exc += 1 - supported
         imbalance = abs(fz_sum - th.body_mass_kg * _G)
         pim = max(pim, imbalance)
         if imbalance > th.grf_balance_tol_n:
@@ -403,7 +418,7 @@ def evaluate_inverse_dynamics_gate(
         if fr:
             reasons.update(fr)
             bad.append(f.frame_index)
-    fraction = (inside / checked) if checked else 0.0
+    fraction = (frames_inside / loaded_frames) if loaded_frames else 0.0
     if loaded_frames == 0:
         reasons.add("insufficient_ground_contact")
         mfz = 0.0
@@ -428,6 +443,7 @@ def evaluate_inverse_dynamics_gate(
         grf_vertical_imbalance_n=pim,
         peak_trunk_split_residual_rad=ptsr,
         loaded_contact_frames=loaded_frames,
+        trunk_coupling_checked=th.require_trunk_coupling,
         frames=tuple(frames),
     )
 

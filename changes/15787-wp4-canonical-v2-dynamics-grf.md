@@ -63,3 +63,23 @@ capacity can reject what the global ceiling accepts.
 
 **Honest naming.** The module audits the output of an inverse-dynamics solver; it is not itself a
 dynamics computation, and the docstring now says so.
+
+## Review Round 2 (Open Items From the Audit at `de01d0ca98`)
+
+**The CoP fraction now counts frames, which is the unit its budget is stated in.** The round-1
+resolution adopted `AcceptanceGates.min_inside_support_polygon_fraction` and claimed "one trajectory
+cannot get two answers from the two gates", but the accumulator divided by
+`(frame, foot)` pairs instead of frames. With both feet checked, a frame whose left CoP leaves its
+patch was credited as a half-success, so the fraction was pulled toward 1 and was **more lenient**
+than the gate it claimed to match. Measured on the new fixture: 3 of 12 frames with one foot outside
+reported `21/24 = 0.875` here (pass) against `9/12 = 0.75` for `receipt_dynamics` (fail). A frame is
+now supported only when every foot checked in it is inside its own patch, which is strictly
+conservative — no trajectory that passed before can pass now that should not.
+`test_cop_fraction_counts_frames_not_foot_checks` pins both the value and the verdict flip.
+
+**The coupling opt-out is now legible from the result.** `require_trunk_coupling=False` remains the
+caller's explicit way to switch the channel off, but it left no trace: a reader holding only an
+`InverseDynamicsGateResult` could not distinguish "coupling verified" from "coupling never asked
+for", which is the objection that removed the `trunk_coupled` claim boolean in round 1. The result
+carries `trunk_coupling_checked`, and `peak_trunk_split_residual_rad` stays 0.0 when nothing was
+measured rather than reporting a number that was never computed.
