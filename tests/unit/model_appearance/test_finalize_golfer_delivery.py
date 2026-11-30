@@ -1,4 +1,6 @@
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import types
@@ -241,3 +243,39 @@ def test_safe_target_rejects_symlinks_and_library_overlap(tmp_path, monkeypatch)
             final.publish_no_replace(staging, output)
         assert (output / "user-data").read_text() == "preserve"
         assert (staging / "candidate").read_text() == "verified"
+
+
+def test_scratch_root_rule_rejects_an_exposed_posix_tree() -> None:
+    for mode, uid in ((0o40777, 1000), (0o40770, 1000), (0o40707, 1000), (0o40700, 0)):
+        with pytest.raises(ValueError, match="owned and not group/world writable"):
+            final._require_private_scratch_root(mode, uid, 1000)
+
+
+def test_scratch_root_rule_accepts_a_private_posix_tree() -> None:
+    final._require_private_scratch_root(0o40755, 1000, 1000)
+
+
+def test_scratch_root_rule_is_inert_where_ownership_is_not_modelled() -> None:
+    # Windows synthesises st_mode from the DOS read-only attribute, so every
+    # directory reports 0o777 and Path.chmod cannot narrow it (measured on
+    # Windows with Python 3.13: 0o777 before and after chmod(0o700)).
+    final._require_private_scratch_root(0o40777, 0, None)
+
+
+def test_current_uid_follows_the_platform_ownership_model() -> None:
+    uid = final._current_uid()
+    if sys.platform.startswith("win"):
+        assert uid is None
+    else:
+        assert uid == os.getuid()
+
+
+def test_verified_inventory_accepts_this_host_scratch_root(tmp_path) -> None:
+    """The reviewed digest must be computable on the host that runs the CLI."""
+    root = tmp_path / "scratch"
+    (root / "models").mkdir(parents=True)
+    payload = b'{"reviewed": true}'
+    (root / "delivery-manifest.json").write_bytes(payload)
+    assert final._verified_inventory(root, payload) == [
+        ("delivery-manifest.json", hashlib.sha256(payload).hexdigest())
+    ]
