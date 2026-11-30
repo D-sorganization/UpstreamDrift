@@ -217,12 +217,8 @@ class ExportSettings:
     #: shaft loads (``bending``, ``shear``, ``None``: off) and part (#15150 Z9c)
     shaft_loads: str | None = None
     shaft_loads_part: str = shaft_load_look.PARTS[0]
-    #: zero-gap clubhead trace ribbon and stroboscopic frozen-shaft history
-    #: (a ``club_history.ClubHistorySettings``; ``None`` = off; #16082 PR-D1)
-    club_history: Any = None
-    #: distinct FSP / ISP plane discs (a ``swing_planes.PlaneOverlaySettings``;
-    #: ``None`` = off; #16082 PR-D1)
-    swing_planes: Any = None
+    club_history: Any = None  # clubhead trace/shaft (ClubHistorySettings; #16082)
+    swing_planes: Any = None  # FSP / ISP plane discs (PlaneOverlaySettings; #16082)
     #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
     mocap_overlay: str | None = None
     isp_overlay: bool = False
