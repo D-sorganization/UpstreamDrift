@@ -58,6 +58,54 @@ describe('AffineDriftCompareViewer', () => {
     expectRejected(bad, /finite/i);
   });
 
+  it('rejects an empty time_s series', () => {
+    expectRejected({ ...cloneFixture(), time_s: [] }, /non-empty time_s/);
+  });
+
+  it('rejects a time_s series that runs backwards', () => {
+    const bad = cloneFixture();
+    bad.time_s = [...fixtureData.time_s].reverse();
+    expectRejected(bad, /strictly increase/);
+  });
+
+  it('rejects a duplicated time_s sample', () => {
+    const bad = cloneFixture();
+    bad.time_s = [...fixtureData.time_s];
+    bad.time_s[4] = bad.time_s[3];
+    expectRejected(bad, /strictly increase/);
+  });
+
+  it('rejects a marker whose time_s belongs to a different sample than its frame_index', () => {
+    const bad = cloneFixture();
+    bad.markers.impact.time_s = fixtureData.time_s[6] + 0.04;
+    expectRejected(bad, /markers\.impact\.time_s/);
+  });
+
+  it('keeps a marker whose time_s still resolves to its own sample', () => {
+    const rounded = cloneFixture();
+    rounded.markers.impact.time_s = fixtureData.time_s[6] + 0.02;
+    render(<AffineDriftCompareViewer data={rounded} />);
+    expect(screen.getByTestId('trace-cursor')).toBeInTheDocument();
+  });
+
+  it('keeps the trace cursor inside the plot for a single-frame capture', () => {
+    const single = cloneFixture();
+    single.time_s = [0.5];
+    single.markers.top_of_swing = { label: 'Top of Swing', frame_index: 0, time_s: 0.5 };
+    single.markers.impact = { label: 'Impact', frame_index: 0, time_s: 0.5 };
+    for (const run of single.runs) {
+      run.frames = [run.frames[0]];
+      run.trunk_angle_deg = [run.trunk_angle_deg[0]];
+    }
+    render(<AffineDriftCompareViewer data={single} />);
+    const cx = Number(screen.getByTestId('trace-cursor').getAttribute('cx'));
+    expect(Number.isNaN(cx)).toBe(false);
+    expect(cx).toBeGreaterThanOrEqual(0);
+    expect(cx).toBeLessThanOrEqual(360);
+    // Both guides must survive even though the two markers share one frame.
+    expect(screen.getByTestId('trunk-trace-svg').querySelectorAll('line')).toHaveLength(3);
+  });
+
   it('renders synchronized SVG skeletons and aligned trunk-angle traces', () => {
     render(<AffineDriftCompareViewer />);
 

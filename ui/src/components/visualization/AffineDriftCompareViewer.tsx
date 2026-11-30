@@ -64,6 +64,21 @@ const needNonEmptyString = (raw: unknown, where: string): string => {
   return raw;
 };
 
+/** Index of the sample closest to `instant`; ties resolve to the earlier sample.
+ * Relies on `frameTimes` strictly increasing, which parsing now guarantees. */
+const nearestSampleIndex = (frameTimes: number[], instant: number): number => {
+  let best = 0;
+  let bestGap = Math.abs(frameTimes[0] - instant);
+  for (let i = 1; i < frameTimes.length; i += 1) {
+    const gap = Math.abs(frameTimes[i] - instant);
+    if (gap < bestGap) {
+      best = i;
+      bestGap = gap;
+    }
+  }
+  return best;
+};
+
 function parseFrame(raw: unknown, runId: string, index: number): SkeletonFrame {
   if (!isRecord(raw)) {
     throw new Error(`Invalid AffineDrift fixture: ${runId}.frames[${index}] must be an object`);
@@ -119,18 +134,29 @@ function parseRun(
   return { id, label, trunk_angle_deg: trunkAngleDeg, frames };
 }
 
-function parseMarker(raw: unknown, name: string, frameCount: number): AffineDriftMarker {
+function parseMarker(raw: unknown, name: string, frameTimes: number[]): AffineDriftMarker {
   if (!isRecord(raw)) throw new Error(`Invalid AffineDrift fixture: ${name} must be an object`);
+  const frameCount = frameTimes.length;
   const frameIndex = needFiniteNumber(raw.frame_index, `${name}.frame_index`);
   if (!Number.isInteger(frameIndex) || frameIndex < 0 || frameIndex >= frameCount) {
     throw new Error(
       `Invalid AffineDrift fixture: ${name}.frame_index ${frameIndex} is outside the ${frameCount}-frame fixture`,
     );
   }
+  const time_s = needFiniteNumber(raw.time_s, `${name}.time_s`);
+  // Guides render at frameTimes[frame_index], so a declared time belonging to
+  // another sample would draw the marker at one instant while the fixture
+  // names a different one. Cross-checked instead of silently dropped.
+  const nearest = nearestSampleIndex(frameTimes, time_s);
+  if (nearest !== frameIndex) {
+    throw new Error(
+      `Invalid AffineDrift fixture: ${name}.time_s ${time_s} is sample ${nearest} (${frameTimes[nearest]}), not frame_index ${frameIndex} (${frameTimes[frameIndex]})`,
+    );
+  }
   return {
     label: needNonEmptyString(raw.label, `${name}.label`),
     frame_index: frameIndex,
-    time_s: needFiniteNumber(raw.time_s, `${name}.time_s`),
+    time_s,
   };
 }
 
@@ -150,6 +176,15 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
     throw new Error('Invalid AffineDrift fixture: expected non-empty time_s');
   }
   const time_s = raw.time_s.map((v, i) => needFiniteNumber(v, `time_s[${i}]`));
+  // The trace axis takes its bounds from time_s[0] and time_s[last], so an
+  // unordered series inverts xScale and silently mirrors the capture.
+  for (let i = 1; i < time_s.length; i += 1) {
+    if (time_s[i] <= time_s[i - 1]) {
+      throw new Error(
+        `Invalid AffineDrift fixture: time_s must strictly increase, but time_s[${i}] ${time_s[i]} follows time_s[${i - 1}] ${time_s[i - 1]}`,
+      );
+    }
+  }
   const title = needNonEmptyString(raw.title, 'title');
   if (!isRecord(raw.units)) {
     throw new Error('Invalid AffineDrift fixture: units must be an object');
@@ -177,8 +212,8 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
     throw new Error('Invalid AffineDrift fixture: markers must be an object');
   }
   const markers = {
-    top_of_swing: parseMarker(raw.markers.top_of_swing, 'markers.top_of_swing', time_s.length),
-    impact: parseMarker(raw.markers.impact, 'markers.impact', time_s.length),
+    top_of_swing: parseMarker(raw.markers.top_of_swing, 'markers.top_of_swing', time_s),
+    impact: parseMarker(raw.markers.impact, 'markers.impact', time_s),
   };
   const runs: [AffineDriftRun, AffineDriftRun] = [
     parseRun(raw.runs[0], 0, time_s.length, skeleton_bones),
@@ -256,6 +291,7 @@ export function AffineDriftCompareViewer({
     }
     const minDeg = Math.floor(minAngle - 2);
     const maxDeg = Math.ceil(maxAngle + 2);
+    // A strictly increasing time_s leaves tMax === tMin only for a 1-frame fixture.
     return { tMin, tMax: tMax === tMin ? tMin + 1 : tMax, minDeg, maxDeg: maxDeg === minDeg ? minDeg + 1 : maxDeg };
   }, [parsed.time_s, frameCount, runA.trunk_angle_deg, runB.trunk_angle_deg]);
 
@@ -397,11 +433,11 @@ export function AffineDriftCompareViewer({
             role="img"
             aria-label="Aligned trunk angle time series"
           >
-            {[topIdx, impactIdx].map((mIdx) => {
+            {[topIdx, impactIdx].map((mIdx, slot) => {
               const mx = xScale(parsed.time_s[mIdx]);
               return (
                 <line
-                  key={mIdx}
+                  key={`${slot}-${mIdx}`}
                   x1={mx}
                   y1={padT}
                   x2={mx}
