@@ -29,6 +29,7 @@ from src.shared.python.hand_load_nullspace.solver import (
 )
 from src.shared.python.simulation_backends.hand_force_split import part_states
 from src.tools.native_viewer_export.overlay_feed import OverlayFeed, default_glyph_style
+from src.tools.native_viewer_export.ztcf_load_audit import audit_hand_loads, audit_split
 from src.tools.native_viewer_export.ztcf_feed import (
     SplitProvider,
     _states,
@@ -102,8 +103,13 @@ def solve_least_cancellation_hand_loads(
     reference_point_m: Vec3Like | None = None,
     couple_policy: str = "axial_only",
     couple_bound_nm: float | None = None,
+    audit_index: int | None = None,
 ) -> NullspaceZtcfHandLoads:
-    """Allocate ZTCF, ZVCF, and total club wrenches using ``min_cancellation``."""
+    """Allocate ZTCF, ZVCF, and total club wrenches using ``min_cancellation``.
+
+    With ``audit_index`` set, each allocation is re-audited (#16094) and a
+    failure raises :class:`LoadAuditError` naming that frame.
+    """
     left, right = _vec3_tuple(p_l), _vec3_tuple(p_r)
     ref = None if reference_point_m is None else _vec3_tuple(reference_point_m)
     f_ztcf, m_ztcf = _unpack_wrench(ztcf_wrench)
@@ -114,19 +120,20 @@ def solve_least_cancellation_hand_loads(
     def _one(
         f_n: tuple[float, float, float], m_nm: tuple[float, float, float], kind: str
     ) -> HandLoadSolution:
-        sol = solve(
-            HandLoadProblem(
-                left,
-                right,
-                f_n,
-                m_nm,
-                reference_point_m=ref,
-                couple_policy=couple_policy,
-                couple_bound_nm=couple_bound_nm,
-                objective="min_cancellation",
-                load_kind=kind,
-            )
+        problem = HandLoadProblem(
+            left,
+            right,
+            f_n,
+            m_nm,
+            reference_point_m=ref,
+            couple_policy=couple_policy,
+            couple_bound_nm=couple_bound_nm,
+            objective="min_cancellation",
+            load_kind=kind,
         )
+        sol = solve(problem)
+        if audit_index is not None:
+            audit_hand_loads(problem, index=audit_index)
         if not sol.feasible:
             raise ValueError(f"Infeasible {kind} min_cancellation: {sol.reason}")
         return sol
@@ -225,11 +232,11 @@ def build_nullspace_ztcf_3d_overlay_feed(
     def extra_arrows(index: int) -> tuple[ArrowGlyph | TorqueArcGlyph, ...]:
         k = min(max(int(index), 0), q.shape[0] - 1)
         if k not in cache:
+            states = part_states(provider.provider, q[k], v[k], tau[k])
+            audit_split(provider.provider, q[k], v[k], tau[k], states, index=k)
             parts = {
                 p: provider.club_load(q[k], rates, a, grav)
-                for p, rates, a, _lam, grav in part_states(
-                    provider.provider, q[k], v[k], tau[k]
-                )
+                for p, rates, a, _lam, grav in states
             }
             _, p_r = provider.frame_at(q[k])
             loads = solve_least_cancellation_hand_loads(
@@ -239,6 +246,7 @@ def build_nullspace_ztcf_3d_overlay_feed(
                 parts["zvcf"],
                 reference_point_m=(0.0, 0.0, 0.0),
                 couple_policy=couple_policy,
+                audit_index=k,
             )
             cache[k] = nullspace_ztcf_glyphs(loads, glyph_style, view=view, gain=gain)
         return cache[k]
