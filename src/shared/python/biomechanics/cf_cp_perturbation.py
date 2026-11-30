@@ -2,7 +2,9 @@
 
 Simulates hypothetical matched-phase H2 radius-lock constraint perturbations
 strictly gated by WP-2 qualification criteria. Every exported payload carries
-``provenance_tag="model_scenario"`` and ``observational_claim=False``.
+``provenance_tag="model_scenario"`` and ``observational_claim=False``, and every
+sweep row publishes the baseline and modelled locked radii its deltas were
+derived from, so its arithmetic can be re-run without this module.
 """
 
 from __future__ import annotations
@@ -313,7 +315,13 @@ class PhaseLockCondition:
 
 @dataclass(frozen=True)
 class H2PhaseSweepSample:
-    """Single deterministic sample from an H2 matched-phase radius-lock sweep."""
+    """Single deterministic sample from an H2 matched-phase radius-lock sweep.
+
+    The radii the row was derived from travel with it: ``curvature_delta_inv_m``
+    is computed from them, so publishing both lets a reader re-derive the
+    curvature delta and recover the contraction ratio behind it without this
+    module's private constants. They are modelled geometry, never a measurement.
+    """
 
     phase_name: str
     lock_strength: float
@@ -322,9 +330,11 @@ class H2PhaseSweepSample:
     speed_delta_mps: float
     release_angle_delta_deg: float
     curvature_delta_inv_m: float
+    baseline_radius_m: float
+    modelled_locked_radius_m: float
 
     def __post_init__(self) -> None:
-        """Validate finiteness, lock bounds, and speed delta consistency."""
+        """Validate finiteness, lock bounds, speed delta and radius consistency."""
         _validate_phase_and_lock(self.phase_name, self.lock_strength)
         base = _require_finite(self.baseline_clubhead_speed_mps, "baseline_speed")
         pert = _require_finite(self.perturbed_clubhead_speed_mps, "perturbed_speed")
@@ -337,6 +347,38 @@ class H2PhaseSweepSample:
             or not math.isclose(delta, pert - base, abs_tol=1e-9)
         ):
             raise ValueError("Invalid speed values or speed_delta_mps mismatch")
+
+        for label, radius in (
+            ("baseline_radius_m", self.baseline_radius_m),
+            ("modelled_locked_radius_m", self.modelled_locked_radius_m),
+        ):
+            if not math.isfinite(radius) or radius <= 0.0:
+                raise ValueError(
+                    f"{label} {radius!r} must be a finite positive radius in metres"
+                )
+        if self.modelled_locked_radius_m > self.baseline_radius_m:
+            raise ValueError(
+                "modelled_locked_radius_m "
+                f"{self.modelled_locked_radius_m!r} exceeds baseline_radius_m "
+                f"{self.baseline_radius_m!r}: a radius lock contracts the radius"
+            )
+        # A curvature delta no published radius pair produces is exactly the
+        # self-confirming number the WP-4 review objected to (#16014).
+        recomputed = (1.0 / self.modelled_locked_radius_m) - (
+            1.0 / self.baseline_radius_m
+        )
+        if not math.isclose(
+            self.curvature_delta_inv_m,
+            recomputed,
+            rel_tol=1e-9,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                "curvature_delta_inv_m "
+                f"{self.curvature_delta_inv_m!r} disagrees with the published radii "
+                f"({recomputed:.12g} from {self.baseline_radius_m!r} m to "
+                f"{self.modelled_locked_radius_m!r} m)"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this sample with the provenance the module promises."""
@@ -526,6 +568,8 @@ def _simulate_phase_lock_sample(
         * eff_strength
         * (base_r / eff_r),
         curvature_delta_inv_m=(1.0 / eff_r) - (1.0 / base_r),
+        baseline_radius_m=base_r,
+        modelled_locked_radius_m=eff_r,
     )
 
 

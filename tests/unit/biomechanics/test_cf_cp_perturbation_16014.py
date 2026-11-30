@@ -169,7 +169,17 @@ def test_invariants_reject_invalid_provenance_or_lock_bounds() -> None:
     failed_gate = QualificationGateResult(
         False, "blocked_unqualified", ("residual exceeded",)
     )
-    sample = H2PhaseSweepSample("late_release", 0.5, 44.0, 41.8, -2.2, -4.5, 0.08)
+    sample = H2PhaseSweepSample(
+        "late_release",
+        0.5,
+        44.0,
+        41.8,
+        -2.2,
+        -4.5,
+        1.0 / 0.62 - 1.0 / 0.65,
+        0.65,
+        0.62,
+    )
 
     with pytest.raises(ValueError, match="provenance_tag"):
         H2PerturbationSweepReport("observational", passed_gate, (sample,))  # type: ignore[arg-type]
@@ -237,7 +247,17 @@ def test_gate_publishes_the_bounds_and_telemetry_it_applied() -> None:
 
 def test_sample_payload_carries_the_provenance_the_docstring_promises() -> None:
     """Every exported payload is model-scenario tagged, samples included."""
-    sample = H2PhaseSweepSample("late_release", 0.5, 44.0, 41.8, -2.2, -4.5, 0.08)
+    sample = H2PhaseSweepSample(
+        "late_release",
+        0.5,
+        44.0,
+        41.8,
+        -2.2,
+        -4.5,
+        1.0 / 0.62 - 1.0 / 0.65,
+        0.65,
+        0.62,
+    )
     payload = sample.to_dict()
     assert payload["provenance_tag"] == "model_scenario"
     assert payload["observational_claim"] is False
@@ -431,3 +451,85 @@ def test_a_credited_attribution_is_published_in_its_matched_form(
     assert gate.passed is True
     assert published == _KAPPA_SOURCE
     assert published in KAPPA_CV_PRODUCERS
+
+
+# ---------------------------------------------------------------------------
+# The derived modelled radius travels with the row it produced
+# ---------------------------------------------------------------------------
+def test_a_sample_publishes_the_radius_its_curvature_delta_came_from() -> None:
+    """Every exported row states the geometry it was derived from."""
+    report = run_gated_h2_radius_lock_sweep(_qualified_input())
+    assert report.samples
+    for payload in (sample.to_dict() for sample in report.samples):
+        assert payload["baseline_radius_m"] > 0.0
+        assert payload["modelled_locked_radius_m"] > 0.0
+        assert payload["modelled_locked_radius_m"] <= payload["baseline_radius_m"]
+
+
+def test_the_published_curvature_delta_recomputes_from_the_published_radii() -> None:
+    """A reader can re-derive the delta without this module's private constants."""
+    report = run_gated_h2_radius_lock_sweep(_qualified_input())
+    for payload in (sample.to_dict() for sample in report.samples):
+        recomputed = (
+            1.0 / payload["modelled_locked_radius_m"]
+            - 1.0 / payload["baseline_radius_m"]
+        )
+        assert float(payload["curvature_delta_inv_m"]) == pytest.approx(
+            recomputed, rel=1e-12, abs=1e-12
+        )
+
+
+def test_the_locked_radius_shrinks_as_lock_strength_rises() -> None:
+    """Radius is the one lever the three metrics share, so it must be ordered."""
+    by_phase: dict[str, list[float]] = {}
+    for sample in run_gated_h2_radius_lock_sweep(_qualified_input()).samples:
+        radii = by_phase.setdefault(sample.phase_name, [])
+        radii.append(float(sample.to_dict()["modelled_locked_radius_m"]))
+    assert len(by_phase) == 3
+    for radii in by_phase.values():
+        assert radii == sorted(radii, reverse=True)
+        assert radii[0] > radii[-1]
+
+
+def test_a_curvature_delta_that_disagrees_with_its_radii_is_refused() -> None:
+    """1/0.62 - 1/0.65 is 0.0744, so the 0.08 typed beside these radii is a lie."""
+    with pytest.raises(ValueError, match="curvature_delta_inv_m"):
+        H2PhaseSweepSample(
+            "late_release", 0.5, 44.0, 41.8, -2.2, -4.5, 0.08, 0.65, 0.62
+        )
+
+
+@pytest.mark.parametrize("bad_radius", [0.0, -0.65, float("nan"), float("inf")])
+def test_a_published_locked_radius_must_be_finite_and_positive(
+    bad_radius: float,
+) -> None:
+    with pytest.raises(ValueError, match="radius"):
+        H2PhaseSweepSample(
+            "late_release",
+            0.5,
+            44.0,
+            41.8,
+            -2.2,
+            -4.5,
+            1.0 / 0.62 - 1.0 / 0.65,
+            0.65,
+            bad_radius,
+        )
+
+
+@pytest.mark.parametrize("bad_radius", [0.0, -0.65, float("nan"), float("inf")])
+def test_a_published_baseline_radius_must_be_finite_and_positive(
+    bad_radius: float,
+) -> None:
+    with pytest.raises(ValueError, match="radius"):
+        H2PhaseSweepSample(
+            "late_release",
+            0.5,
+            44.0,
+            41.8,
+            -2.2,
+            -4.5,
+            1.0 / 0.65 - 1.0 / 0.62,
+            bad_radius,
+            0.62,
+        )
