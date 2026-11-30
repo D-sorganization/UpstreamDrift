@@ -31,6 +31,9 @@ from src.shared.python.model_appearance import document_from_dict
 from src.shared.python.model_appearance.defaults import default_document_dict
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.tools.native_viewer_export.backends._ball import draw_job_ball
+from src.tools.native_viewer_export.backends._club_history import (
+    append_club_history,
+)
 from src.tools.native_viewer_export.backends._scene_overlays import (
     apply_scene_overlays,
 )
@@ -179,6 +182,7 @@ def main(job_path: str) -> None:
     data = mujoco.MjData(model)
     adr = [model.joint(n).qposadr[0] for n in bundle.coordinate_order]
     glyph_sets = job.load_glyph_sets()
+    history = job.load_history()
     if axial_frames is not None and shading is not None:
         log_coverage("mujoco", *mujoco_scene_coverage(model, axial_frames))
     cams = {v: make_camera(mujoco, v, job) for v in job.views}
@@ -205,6 +209,8 @@ def main(job_path: str) -> None:
                     glyph_sets,
                     keep_geoms=skin.keep_geoms,
                 )
+                if history is not None:
+                    append_club_history(renderer.scene, pos, history, job.history)
                 draw_job_ball(renderer.scene, job, pos)
                 np.save(job.frame_path(view, pos), renderer.render().copy())
                 write_depth(renderer, job, view, pos)

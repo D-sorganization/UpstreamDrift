@@ -13,8 +13,9 @@ python3 -m src.tools.swing_report_package --bundle swing.npz --out package
 ```
 
 `--dry-run` prints the planned manifest as JSON — every job with its output
-names — and renders nothing. A rerun into the same folder reuses finished
-clips.
+names — and renders nothing. A rerun into the same folder reuses a finished
+output only while its recorded settings and inputs hash still match; changed
+settings or a replaced bundle re-render.
 
 ## Choosing and Customising
 
@@ -58,7 +59,10 @@ have no executor yet: the planner schedules them and the runner lists them
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`;
-`manifest.json` records each job's key, status, outputs and error, and the
-key phases. Statuses: `planned` (dry run), `done`, `failed`, `blocked` (an
+`manifest.json` records each job's key, settings, inputs hash, status,
+outputs and error, and the key phases. A video's inputs hash is its bundle's
+SHA-256; a composite's covers the clips and frame-time sidecars it was built
+from, so a re-run can tell a finished output is still current.
+Statuses: `planned` (dry run), `done`, `failed`, `blocked` (an
 input video did not finish), `unavailable` (the exporter does not accept its
 options yet). Exit status: 1 when a job failed, 2 on bad input or low disk.

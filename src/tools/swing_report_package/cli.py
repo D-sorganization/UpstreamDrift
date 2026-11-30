@@ -27,6 +27,7 @@ from src.tools.swing_report_package.runner import (
     load_runner_settings,
     plan_manifest,
     run_package,
+    stamp_inputs,
     subprocess_render,
 )
 
@@ -125,6 +126,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         jobs = plan_package(catalog, request_from_args(args, catalog))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
+    jobs = stamp_inputs(jobs, args.bundle)
     if args.dry_run:
         sys.stdout.write(json.dumps(plan_manifest(jobs, swing=args.swing)) + "\n")
         return 0
