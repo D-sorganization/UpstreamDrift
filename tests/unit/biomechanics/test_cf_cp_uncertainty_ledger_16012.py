@@ -144,3 +144,22 @@ def test_attrition_audit_summary_and_fail_closed() -> None:
             audit_failed_attrition(bad)
     with pytest.raises(ValueError, match="trial_id"):
         TrialOutcomeRecord("", "g1", False, "dropout")
+
+
+def test_trial_outcome_record_refuses_non_string_fields() -> None:
+    """Refuse non-string identifiers/reasons with ValueError, not AttributeError."""
+    cases = [
+        ({"trial_id": 5}, "trial_id must be a non-empty string"),
+        ({"golfer_id": None}, "golfer_id must be a non-empty string"),
+        ({"failure_reason": 12.5}, "failure_reason must be non-empty"),
+    ]
+    for override, match in cases:
+        fields = {
+            "trial_id": "t1",
+            "golfer_id": "g1",
+            "passed": False,
+            "failure_reason": "marker_dropout",
+        }
+        fields.update(override)
+        with pytest.raises(ValueError, match=match):
+            TrialOutcomeRecord(**fields)  # type: ignore[arg-type]

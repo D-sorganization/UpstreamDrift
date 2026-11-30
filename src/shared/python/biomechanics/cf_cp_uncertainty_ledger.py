@@ -347,11 +347,14 @@ class TrialOutcomeRecord:
     def __post_init__(self) -> None:
         """Validate identifier strings and failure_reason formatting."""
         for attr in ("trial_id", "golfer_id"):
-            if not getattr(self, attr).strip():
+            value = getattr(self, attr)
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{attr} must be a non-empty string")
         if not isinstance(self.passed, bool):
             raise ValueError("passed must be a bool")
-        if self.failure_reason is not None and not self.failure_reason.strip():
+        if self.failure_reason is not None and (
+            not isinstance(self.failure_reason, str) or not self.failure_reason.strip()
+        ):
             raise ValueError("failure_reason must be non-empty when provided")
 
 
