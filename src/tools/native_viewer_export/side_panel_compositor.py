@@ -367,9 +367,11 @@ def _style_column(ax: Any, panel: Panel, font_pt: float, labelled: bool) -> None
         loc="upper left",
         fontsize=font_pt,
         ncol=1,
-        framealpha=0.35,
-        borderpad=0.2,
-        handlelength=1.2,
+        framealpha=0.25,
+        borderpad=0.15,
+        labelspacing=0.15,
+        handlelength=0.9,
+        handletextpad=0.35,
     )
     for text in legend.get_texts():
         text.set_color("white")
