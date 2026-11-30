@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import numpy as np
@@ -55,7 +56,8 @@ BACKENDS: tuple[str, ...] = list_hand_visual_backends(include_disabled=True)
 REQUIRED_BACKENDS: frozenset[str] = frozenset(
     {"procedural_skin", "shadow", "skinned_human"}
 )
-BuiltCache = dict[tuple[str, Handedness, HandSide, float], HandVisualResult]
+CaseKey = tuple[str, Handedness, HandSide, float]
+BuiltCache = dict[CaseKey, HandVisualResult]
 
 
 def test_backend_floor_is_asserted() -> None:
@@ -96,22 +98,66 @@ def _with_roll(spec: GripSpec, side: HandSide, deg: float) -> GripSpec:
     return replace(spec, **{side: replace(getattr(spec, side), shaft_roll_deg=deg)})
 
 
+def build_case(key: CaseKey) -> HandVisualResult:
+    """Build one (backend, handedness, side, roll_deg) hand visual.
+
+    Precondition: ``key`` names a registered backend and a supported side.
+    Postcondition: the roll is applied to ``key[2]`` only, so ``deg == 0.0`` is
+    that case's unposed reference and ``deg != 0.0`` is the rolled one.
+    """
+    name, hand, side, deg = key
+    base = GripSpec.legacy(handedness=hand)
+    spec = base if deg == 0.0 else _with_roll(base, side, deg)
+    return build_hand_visual(spec, side, grip_radius_m=GRIP_RADIUS_M, backend=name)
+
+
+class _LazyBuiltCache(dict[CaseKey, HandVisualResult]):
+    """Memoising mapping that builds a case the first time a test asks for it.
+
+    The matrix is shared, but no single test may pay for all of it: pytest-timeout
+    bounds each test individually and fixture setup counts against that bound.
+    """
+
+    def __init__(self, builder: Callable[[CaseKey], HandVisualResult]) -> None:
+        super().__init__()
+        self._builder = builder
+
+    def __missing__(self, key: CaseKey) -> HandVisualResult:
+        built = self._builder(key)
+        self[key] = built
+        return built
+
+
 @pytest.fixture(scope="module")
 def built_results() -> BuiltCache:
-    """Cache built hand visuals per (backend, handedness, side, roll_deg) for speed."""
-    cache: BuiltCache = {}
-    for name in BACKENDS:
-        for hand in HANDEDNESS:
-            base = GripSpec.legacy(handedness=hand)
-            for side in SIDES:
-                for deg, sp in (
-                    (0.0, base),
-                    (SHAFT_ROLL_DEG, _with_roll(base, side, SHAFT_ROLL_DEG)),
-                ):
-                    cache[(name, hand, side, deg)] = build_hand_visual(
-                        sp, side, grip_radius_m=GRIP_RADIUS_M, backend=name
-                    )
-    return cache
+    """Share built hand visuals across the module, one case at a time."""
+    return _LazyBuiltCache(build_case)
+
+
+def test_case_cache_defers_each_build_until_it_is_requested() -> None:
+    """A shared build cache must cost one test one case, not the whole matrix.
+
+    ``pyproject.toml`` pins ``timeout = 60`` with ``timeout_method = "thread"``
+    and that timer covers fixture *setup*, so a module-scoped fixture that builds
+    every backend up front puts the whole MuJoCo solve inside a single test. The
+    eager version measured 194.27 s of setup here (and is the slowest setup in the
+    15,201-test CI shard at 43.54 s), so the suite cannot run at all inside the
+    repo's own per-test budget on a developer machine.
+    """
+    seen: list[CaseKey] = []
+
+    def builder(key: CaseKey) -> HandVisualResult:
+        seen.append(key)
+        return HandVisualResult(key[0], key[2], _tet(), (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+
+    cache: BuiltCache = _LazyBuiltCache(builder)
+    assert seen == [], "constructing the cache must not build anything"
+
+    key: CaseKey = ("procedural_skin", "right", "lead", 0.0)
+    first = cache[key]
+    assert seen == [key], f"one lookup built {len(seen)} cases, expected 1"
+    assert cache[key] is first, "a repeat lookup must be served from the cache"
+    assert seen == [key], "the cached lookup must not rebuild the case"
 
 
 def test_frame_spec_defaults_and_validation() -> None:
