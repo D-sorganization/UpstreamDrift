@@ -202,6 +202,61 @@ class TestLeadCopAndGrfShift:
         assert "lead_share_delta" in result.reason
         assert result.metrics["lead_share_delta"] < 0.0
 
+    def test_fails_closed_on_non_finite_trend_thresholds(self) -> None:
+        # A NaN threshold makes the comparison `value < nan` always False, which
+        # silently deletes the criterion it is meant to enforce. Flat CoP and
+        # constant forces must never certify a trend, whatever is passed as a
+        # threshold.
+        times = np.linspace(0.0, 0.5, 11)
+        cop = np.zeros(11)
+        lead_fz = np.full(11, 300.0)
+        trail_fz = np.full(11, 500.0)
+        window = {"window_start_s": 0.0, "window_end_s": 0.5}
+
+        nan_shift = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, min_cop_shift_m=float("nan"), **window
+        )
+        nan_share = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, min_lead_share_rise=float("nan"), **window
+        )
+        inf_shift = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, min_cop_shift_m=float("inf"), **window
+        )
+
+        assert nan_shift.passed is False
+        assert "min_cop_shift_m" in nan_shift.reason
+        assert "finite non-negative" in nan_shift.reason
+        assert nan_share.passed is False
+        assert "min_lead_share_rise" in nan_share.reason
+        assert inf_shift.passed is False
+        assert "min_cop_shift_m" in inf_shift.reason
+
+    def test_fails_closed_on_sign_flipped_trend_thresholds(self) -> None:
+        # Both thresholds are minimum required magnitudes of a leadward shift /
+        # rising share. A negative bound would certify the opposite trend, so it
+        # is rejected as a configuration error rather than honoured as a verdict.
+        times = np.linspace(0.0, 0.5, 11)
+        cop = np.zeros(11)
+        lead_fz = np.full(11, 300.0)
+        trail_fz = np.full(11, 500.0)
+        window = {"window_start_s": 0.0, "window_end_s": 0.5}
+
+        negative_shift = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, min_cop_shift_m=-1e9, **window
+        )
+        negative_share = check_lead_cop_and_grf_shift(
+            times, cop, lead_fz, trail_fz, min_lead_share_rise=-1e9, **window
+        )
+
+        assert negative_shift.passed is False
+        assert "min_cop_shift_m must be a finite non-negative number" in (
+            negative_shift.reason
+        )
+        assert negative_share.passed is False
+        assert "min_lead_share_rise must be a finite non-negative number" in (
+            negative_share.reason
+        )
+
     def test_fails_closed_when_force_plate_unloaded_or_empty(self) -> None:
         times = np.linspace(0.0, 0.2, 5)
         cop = np.linspace(-0.02, 0.04, 5)
@@ -332,7 +387,46 @@ class TestClubfaceBallContact:
         )
 
         assert negative.passed is False
+        assert "max_interpenetration_m must be a finite non-negative number" in (
+            negative.reason
+        )
         assert non_finite.passed is False
+        assert "max_interpenetration_m" in non_finite.reason
+
+    def test_fails_closed_on_invalid_contact_geometry_bounds(self) -> None:
+        # These three bounds are the only thing separating "contact" from
+        # "never measurable"; an unvalidated NaN bound deletes the criterion.
+        ball = np.array([[0.0, 0.0, GOLF_BALL_RADIUS_M]])
+        clubface = np.array([[GOLF_BALL_RADIUS_M + 0.002, 0.0, GOLF_BALL_RADIUS_M]])
+
+        nan_radius = check_clubface_ball_contact(
+            clubface, ball, ball_radius_m=float("nan"), max_interpenetration_m=0.005
+        )
+        negative_radius = check_clubface_ball_contact(
+            clubface, ball, ball_radius_m=-0.021335, max_interpenetration_m=0.005
+        )
+        nan_thickness = check_clubface_ball_contact(
+            clubface,
+            ball,
+            face_half_thickness_m=float("nan"),
+            max_interpenetration_m=0.005,
+        )
+        nan_gap = check_clubface_ball_contact(
+            clubface, ball, max_surface_gap_m=float("nan"), max_interpenetration_m=0.005
+        )
+
+        assert nan_radius.passed is False
+        assert "ball_radius_m must be positive" in nan_radius.reason
+        assert negative_radius.passed is False
+        assert "ball_radius_m must be positive" in negative_radius.reason
+        assert nan_thickness.passed is False
+        assert "face_half_thickness_m must be a finite non-negative number" in (
+            nan_thickness.reason
+        )
+        assert nan_gap.passed is False
+        assert (
+            "max_surface_gap_m must be a finite non-negative number" in nan_gap.reason
+        )
 
     def test_broadcasts_a_single_face_sample_over_the_ball_trajectory(self) -> None:
         face = np.array([[0.0, 0.0, 0.0]])
@@ -405,6 +499,63 @@ class TestPostImpactBallistics:
 
         assert result.passed is False
         assert "impulse_residual_ns" in result.reason
+
+    def test_fails_closed_on_non_finite_motion_thresholds(self) -> None:
+        # A stationary ball with a self-consistent impulse report leaves the two
+        # motion thresholds as the only barrier to "airborne verified"; a NaN or
+        # negative bound removes it.
+        ball_pos = np.array([[0.0, 0.0, 0.02], [0.0, 0.0, 0.02], [0.0, 0.0, 0.02]])
+        at_rest = np.zeros(3)
+        zero_impulse = np.zeros(3)
+
+        nan_disp = check_post_impact_ballistics(
+            ball_pos, at_rest, at_rest, zero_impulse, min_displacement_m=float("nan")
+        )
+        nan_rise = check_post_impact_ballistics(
+            ball_pos, at_rest, at_rest, zero_impulse, min_apex_rise_m=float("nan")
+        )
+        negative_disp = check_post_impact_ballistics(
+            ball_pos, at_rest, at_rest, zero_impulse, min_displacement_m=-1.0
+        )
+        negative_rise = check_post_impact_ballistics(
+            ball_pos, at_rest, at_rest, zero_impulse, min_apex_rise_m=-0.5
+        )
+
+        assert nan_disp.passed is False
+        assert "min_displacement_m must be a finite non-negative number" in (
+            nan_disp.reason
+        )
+        assert nan_rise.passed is False
+        assert "min_apex_rise_m must be a finite non-negative number" in (
+            nan_rise.reason
+        )
+        assert negative_disp.passed is False
+        assert "min_displacement_m" in negative_disp.reason
+        assert negative_rise.passed is False
+        assert "min_apex_rise_m" in negative_rise.reason
+
+    def test_fails_closed_on_invalid_ball_mass_and_impulse_tolerance(self) -> None:
+        ball_pos = np.array([[0.0, 0.0, 0.02], [5.0, 0.0, 1.80]])
+        v_before = np.zeros(3)
+        v_after = np.array([60.0, 0.0, 18.0])
+        impulse = np.array([2.7558, 0.0, 0.8267])
+
+        zero_mass = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, ball_mass_kg=0.0
+        )
+        nan_tol = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, impulse_tol_ns=float("nan")
+        )
+        negative_tol = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, impulse_tol_ns=-1e-3
+        )
+
+        assert zero_mass.passed is False
+        assert "ball_mass_kg must be positive" in zero_mass.reason
+        assert nan_tol.passed is False
+        assert "impulse_tol_ns must be a finite non-negative number" in nan_tol.reason
+        assert negative_tol.passed is False
+        assert "impulse_tol_ns" in negative_tol.reason
 
     def test_fails_when_ball_not_airborne_or_stationary(self) -> None:
         ball_pos = np.array([[0.0, 0.0, 0.02], [0.2, 0.0, 0.02]])

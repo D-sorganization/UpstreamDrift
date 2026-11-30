@@ -1,6 +1,6 @@
 ---
 issue: 16066
-summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, and trend verdicts use distributed statistics"
+summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, trend verdicts use distributed statistics, and every threshold bound must be finite and non-negative"
 dl_state: "in_review"
 next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
 branch: "ag/16066-pr3-physics-conservation-gate"
@@ -9,8 +9,8 @@ paths: "src/tools/qc_gates/physics_conservation_gate.py, tests/unit/tools/qc_gat
 
 Adds `src/tools/qc_gates/physics_conservation_gate.py` with three fail-closed gates
 for epic #16066 Stage B3: force-plate lead/trail loading with early-downswing CoP
-migration, clubface-ball contact geometry, and post-impact ballistics with
-impulse-momentum conservation.
+migration, clubface-ball contact geometry, and post-impact ballistics with an
+impulse-momentum internal-consistency check.
 
 The review at `8e54d2ce89` found two fail-open behaviours, both repaired here:
 
@@ -22,12 +22,28 @@ The review at `8e54d2ce89` found two fail-open behaviours, both repaired here:
   in-window samples), `times_s` must be strictly increasing, and the verdict uses
   median-half deltas; the endpoint deltas stay published as diagnostics.
 - `check_clubface_ball_contact` bounded the surface gap only above, so a face centre
-  sitting on the ball centre reported verified contact at `min_surface_gap_mm =
--21.335`. The gap must now stay within `[-max_interpenetration_m,
-max_surface_gap_m]`. The lower bound is caller-declared rather than defaulted: how
-  much overlap is physical depends on whether the producing solver models compliant
-  contact and the repo holds no governed value for it, so omitting it fails closed
-  instead of the gate inventing one.
+  sitting on the ball centre reported verified contact at
+  `min_surface_gap_mm = -21.335`. The gap must now stay within
+  `[-max_interpenetration_m, max_surface_gap_m]`. The lower bound is caller-declared
+  rather than defaulted: how much overlap is physical depends on whether the producing
+  solver models compliant contact and the repo holds no governed value for it, so
+  omitting it fails closed instead of the gate inventing one.
+
+The follow-up bound in that review is closed at `aa027e009b`'s successor: the four
+remaining verdict thresholds (`min_cop_shift_m`, `min_lead_share_rise`,
+`min_displacement_m`, `min_apex_rise_m`) carried no validation at all, so a non-finite
+or sign-flipped bound silently deleted the criterion it configures, because
+`measured < float("nan")` is always False. Measured on `aa027e009b`: flat CoP with
+constant plate forces returned `passed=True` on the NaN bound and on `-1e9`, and a
+stationary ball with a matching zero-impulse report was certified airborne. All eight
+bounds now pass through one `_threshold_failure` helper requiring a finite,
+non-negative value, which also replaces the three duplicated hand-written checks. No
+default changes, so a valid caller sees identical verdicts and identical reason text.
+
+`check_post_impact_ballistics` compares the _reported_ velocity change with the
+_reported_ impulse, so its residual is now documented and worded as an
+internal-consistency check on the exported record rather than independent evidence of
+conservation; that would need an impulse measured separately from the velocities.
 
 `GOLF_BALL_RADIUS_M` / `GOLF_BALL_MASS_KG` are now re-exported from the governed
 `src/shared/python/core/physics_constants.py` instead of duplicated as literals; the

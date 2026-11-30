@@ -5,7 +5,7 @@ Provides fail-closed verification of:
    judged from distributed statistics over a caller-declared window.
 2. Clubface-ball surface gap bounded on both sides: no wider than the contact
    tolerance and no deeper than a caller-declared interpenetration bound.
-3. Post-impact airborne ballistics and impulse-momentum conservation.
+3. Post-impact airborne ballistics and impulse-momentum internal consistency.
 """
 
 from __future__ import annotations
@@ -103,6 +103,23 @@ def _endpoint_delta(values: NDArray[np.float64]) -> float:
     return float(values[-1] - values[0])
 
 
+def _threshold_failure(**thresholds: float) -> str | None:
+    """Return the first unusable verdict threshold, or ``None`` when all are sound.
+
+    Every bound here configures a comparison against a measured magnitude. A
+    non-finite bound silently deletes that criterion: ``measured < float("nan")``
+    is always False, so the gate reports the trend, contact or airborne motion it
+    was asked to verify even when the data shows none. NaN is exactly what a
+    missing cell in a config or an export reaches this module as. A negative
+    bound inverts the documented claim instead of enforcing it, so both are
+    reported as configuration errors rather than honoured as verdicts.
+    """
+    for name, value in thresholds.items():
+        if not math.isfinite(value) or value < 0.0:
+            return f"{name} must be a finite non-negative number, got {value}"
+    return None
+
+
 def _downswing_mask(
     times: NDArray[np.float64],
     window_start_s: float | None,
@@ -173,12 +190,19 @@ def check_lead_cop_and_grf_shift(
 
     ``window_start_s`` and ``window_end_s`` are both required and must be finite
     with ``window_end_s > window_start_s``; the check reports the early-downswing
-    claim only over that interval. ``times_s`` must be strictly increasing, and at
-    least ``MIN_WINDOW_SAMPLES`` samples must fall inside the window. The verdict
-    uses median-half deltas so a single outlier cannot certify a trend; the
-    endpoint deltas remain in ``metrics`` as diagnostics.
+    claim only over that interval. ``times_s`` must be strictly increasing, at
+    least ``MIN_WINDOW_SAMPLES`` samples must fall inside the window, and both
+    trend bounds must be finite and non-negative. The verdict uses median-half
+    deltas so a single outlier cannot certify a trend; the endpoint deltas remain
+    in ``metrics`` as diagnostics.
     """
     name = "lead_cop_and_grf_shift"
+    bound_failure = _threshold_failure(
+        min_cop_shift_m=min_cop_shift_m,
+        min_lead_share_rise=min_lead_share_rise,
+    )
+    if bound_failure:
+        return _fail(name, bound_failure)
     try:
         t = _to_1d_float(times_s, "times_s")
         cop = _to_1d_float(cop_leadward_m, "cop_leadward_m")
@@ -274,26 +298,19 @@ def check_clubface_ball_contact(
     name = "clubface_ball_contact"
     if not math.isfinite(ball_radius_m) or ball_radius_m <= 0.0:
         return _fail(name, f"ball_radius_m must be positive, got {ball_radius_m}")
-    if not math.isfinite(face_half_thickness_m) or face_half_thickness_m < 0.0:
-        return _fail(
-            name,
-            f"face_half_thickness_m must be non-negative, got {face_half_thickness_m}",
-        )
-    if not math.isfinite(max_surface_gap_m) or max_surface_gap_m < 0.0:
-        return _fail(
-            name, f"max_surface_gap_m must be non-negative, got {max_surface_gap_m}"
-        )
     if max_interpenetration_m is None:
         return _fail(
             name,
             "max_interpenetration_m is mandatory: without a lower gap bound this "
             "check cannot separate contact from unphysical face-ball overlap",
         )
-    if not math.isfinite(max_interpenetration_m) or max_interpenetration_m < 0.0:
-        return _fail(
-            name,
-            f"max_interpenetration_m must be non-negative, got {max_interpenetration_m}",
-        )
+    bound_failure = _threshold_failure(
+        face_half_thickness_m=face_half_thickness_m,
+        max_surface_gap_m=max_surface_gap_m,
+        max_interpenetration_m=max_interpenetration_m,
+    )
+    if bound_failure:
+        return _fail(name, bound_failure)
 
     try:
         face_pts = _to_points_3d(clubface_pos_m, "clubface_pos_m")
@@ -358,12 +375,24 @@ def check_post_impact_ballistics(
     min_apex_rise_m: float = 0.1,
     impulse_tol_ns: float = 0.05,
 ) -> PhysicsGateResult:
-    """Verify airborne post-impact ball motion and impulse-momentum conservation."""
+    """Verify airborne post-impact ball motion and impulse/momentum agreement.
+
+    The residual compares the *reported* velocity change with the *reported*
+    impulse, so it is an internal-consistency check on the exported record rather
+    than independent evidence of conservation; that would need an impulse measured
+    separately from the velocities. All three bounds must be finite and
+    non-negative.
+    """
     name = "post_impact_ballistics"
     if not math.isfinite(ball_mass_kg) or ball_mass_kg <= 0.0:
         return _fail(name, f"ball_mass_kg must be positive, got {ball_mass_kg}")
-    if not math.isfinite(impulse_tol_ns) or impulse_tol_ns < 0.0:
-        return _fail(name, f"impulse_tol_ns must be non-negative, got {impulse_tol_ns}")
+    bound_failure = _threshold_failure(
+        min_displacement_m=min_displacement_m,
+        min_apex_rise_m=min_apex_rise_m,
+        impulse_tol_ns=impulse_tol_ns,
+    )
+    if bound_failure:
+        return _fail(name, bound_failure)
 
     try:
         pos = _to_points_3d(ball_pos_m, "ball_pos_m")
@@ -407,6 +436,9 @@ def check_post_impact_ballistics(
     return PhysicsGateResult(
         passed=True,
         check_name=name,
-        reason="Post-impact airborne motion and impulse-momentum agreement verified",
+        reason=(
+            "Post-impact airborne motion verified; reported impulse agrees with "
+            "the reported momentum change"
+        ),
         metrics=metrics,
     )
