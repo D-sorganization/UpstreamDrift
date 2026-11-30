@@ -402,3 +402,32 @@ def test_extreme_speed_exponent_is_a_contract_error_not_an_overflow() -> None:
             lock_strengths=(1.0,),
             phase_conditions={"mid_downswing": condition},
         )
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        f"  {_KAPPA_SOURCE}  ",
+        f"{_KAPPA_SOURCE}\n",
+        f"\t{_KAPPA_SOURCE}",
+    ],
+)
+def test_a_credited_attribution_is_published_in_its_matched_form(
+    claim: str,
+) -> None:
+    """The verdict must name the producer the gate actually matched.
+
+    The gate compares ``kappa_cv_source.strip()``, so padding credits the
+    reading; publishing the raw field then writes a name that
+    ``KAPPA_CV_PRODUCERS`` rejects. A post-#16029 audit that selects qualified
+    verdicts on that field would drop exactly the rows the registry was added
+    to vouch for, which reopens the misattribution this control closes.
+    """
+    gate = evaluate_wp2_qualification_gate(
+        QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved", kappa_cv_source=claim),
+        QualificationBounds(),
+    )
+    published = gate.to_dict()["evaluated_inputs"]["kappa_cv_source"]
+    assert gate.passed is True
+    assert published == _KAPPA_SOURCE
+    assert published in KAPPA_CV_PRODUCERS

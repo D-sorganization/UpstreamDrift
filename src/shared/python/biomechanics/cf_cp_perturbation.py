@@ -477,7 +477,12 @@ def evaluate_wp2_qualification_gate(
             "power_balance_residual_j": _json_safe(q_input.power_balance_residual_j),
             "attrition_rate": _json_safe(q_input.attrition_rate),
             "kappa_cv": _json_safe(q_input.kappa_cv),
-            "kappa_cv_source": q_input.kappa_cv_source,
+            # The matched form, not the raw claim: the registry test above runs
+            # on ``source``, so publishing the untrimmed string writes a
+            # producer name that ``KAPPA_CV_PRODUCERS`` itself rejects and an
+            # audit filtering qualified verdicts by producer loses the rows the
+            # registry exists to vouch for.
+            "kappa_cv_source": source,
             "kappa_cv_producer_importable": producer_importable,
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,

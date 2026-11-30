@@ -109,3 +109,29 @@ def test_exported_verdict_names_the_record_it_was_judged_against() -> None:
     provenance = gate.to_dict()["bounds_source"]
     assert provenance["record"] == "parity_tolerances.yaml"
     assert provenance["budget"] == CF_CP_BUDGET
+
+
+#: The denominator floor #16014 registered. This bound is stored under the
+#: schema's ``max`` key and read back as a minimum, so the permissive move is
+#: *downward* — the one direction ``_check_drift`` cannot see (it skips any
+#: ``new_max <= old_max``, and ``validate_paths`` passes no baseline at all, so
+#: the live ``test_committed_parity_package_matches_epic_gates`` never runs it).
+_MIN_RECORDED_WORK_DENOMINATOR_J = 10.0
+
+
+def test_the_recorded_work_denominator_floor_can_only_rise() -> None:
+    """Pin the direction of the one bound the drift gate reads backwards.
+
+    ``work_denominator_floor_j`` is a minimum recorded as a ``max``, so a drop
+    from 10.0 to 2.0 would widen the qualification while the diff still looks
+    like a tightening. A material drop is caught today only by accident:
+    ``test_a_bound_looser_than_the_record_is_refused`` feeds 9.99 and goes red
+    once the record falls to it, so it trips for the wrong reason and would
+    have to be edited alongside any legitimate tightening. This states the
+    invariant on its own terms, so lowering the floor takes a deliberate edit
+    here plus a ``parity_capability_changelog.yaml`` entry instead of a silent
+    one-line change in the YAML.
+    """
+    recorded = registered_maximum(CF_CP_BUDGET, "work_denominator_floor_j")
+    assert recorded >= _MIN_RECORDED_WORK_DENOMINATOR_J
+    assert QualificationBounds().min_work_denominator_j == pytest.approx(recorded)
