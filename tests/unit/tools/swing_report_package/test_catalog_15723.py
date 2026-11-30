@@ -9,9 +9,12 @@ jobs, pulling in what a composite needs, and never renders anything itself.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
+from src.tools.code_quality_check import check_file
+from src.tools.swing_report_package import catalog as catalog_module
 from src.tools.swing_report_package.catalog import (
     CATALOG_PATH,
     KINDS,
@@ -183,3 +186,9 @@ def test_a_request_file_checks_its_value_types(tmp_path) -> None:
         path.write_text(json.dumps(doc), encoding="utf-8")
         with pytest.raises(ValueError, match=word):
             PackageRequest.from_file(path)
+
+
+def test_the_catalog_module_clears_the_ci_quality_gate() -> None:
+    """The CI code-quality job scans every line of a changed file, not just the
+    added ones, so the module must pay its own debt in full."""
+    assert check_file(Path(catalog_module.__file__)) == []

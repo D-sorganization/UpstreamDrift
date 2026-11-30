@@ -149,6 +149,7 @@ class Job:
 
     @property
     def key(self) -> str:
+        """Stable ``item@view@speed`` identity: checkpoint, dependency and result key."""
         return f"{self.item}@{self.view}@{self.speed:g}x"
 
     def exporter_argv(self) -> list[str]:
