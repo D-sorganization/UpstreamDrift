@@ -114,18 +114,21 @@ def _linear_markers(t: np.ndarray) -> np.ndarray:
     return base[None] + t[:, None, None] * vel[None]
 
 
+def _rotation(deg: float) -> np.ndarray:
+    a = math.radians(deg)
+    return np.array(
+        [
+            [math.cos(a), -math.sin(a), 0.0],
+            [math.sin(a), math.cos(a), 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+
 def test_overlay_alignment_recovers_rigid_transform_on_shared_grid() -> None:
     ref_t = np.linspace(0.0, 1.0, 31)
     model_t = np.linspace(0.0, 1.0, 241)
-    ang = math.radians(25.0)
-    rot = np.array(
-        [
-            [math.cos(ang), -math.sin(ang), 0],
-            [math.sin(ang), math.cos(ang), 0],
-            [0, 0, 1],
-        ]
-    )
-    shift = np.array([0.2, -0.1, 0.05])
+    rot, shift = _rotation(25.0), np.array([0.2, -0.1, 0.05])
     ref = _linear_markers(ref_t) @ rot.T + shift
     result = epm.align_overlay(ref_t, ref, model_t, _linear_markers(model_t))
     grid = np.asarray(result["times_s"])
@@ -141,3 +144,165 @@ def test_overlay_alignment_contracts() -> None:
         epm.align_overlay(t, _linear_markers(t), t, _linear_markers(t), dt_s=0.05)
     with pytest.raises(ValueError, match="overlap"):
         epm.align_overlay(t, _linear_markers(t), t + 5.0, _linear_markers(t))
+
+
+def _stub_render(
+    _xml: Path, out: Path, _spec: dict, _coords: object, _dist: float
+) -> dict:
+    """Preview receipt without a GL context so main() reaches its club gate."""
+    out.mkdir(parents=True, exist_ok=True)
+    return {"previews": {"front": str(out / "front.png")}, "pose": "stub"}
+
+
+def test_cli_fails_closed_on_the_uncertified_pinned_club(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    monkeypatch.setattr(epm, "_render", _stub_render)
+    assert epm.main(["--tiger-2000", "--output", str(tmp_path)]) == 3
+    gate = tmp_path / "tiger_woods" / "club_verification.json"
+    assert json.loads(gate.read_text("utf-8"))["authentic"] is False
+
+
+def test_cli_exits_zero_once_the_club_is_certified(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    real_export = epm.export_tiger_2000
+
+    def _certified(folder: Path, **kwargs: object) -> Path:
+        xml = real_export(folder, **kwargs)
+        (folder / "club_verification.json").write_text(
+            json.dumps({"authentic": True}), "utf-8"
+        )
+        return xml
+
+    monkeypatch.setattr(epm, "export_tiger_2000", _certified)
+    monkeypatch.setattr(epm, "_render", _stub_render)
+    assert epm.main(["--tiger-2000", "--output", str(tmp_path)]) == 0
+
+
+def _write_capture(
+    path: Path,
+    names: list[str],
+    times: np.ndarray,
+    model: np.ndarray,
+    rot: np.ndarray,
+    shift: np.ndarray,
+    invalid: str = "",
+) -> None:
+    """Sidecar whose reference series is a rigid offset of its model series."""
+    valid = np.ones((times.size, len(names)), dtype=bool)
+    if invalid:
+        valid[:, names.index(invalid)] = False
+    np.savez(
+        path,
+        time_s=times,
+        target_markers_m=model @ rot.T + shift,
+        model_markers_m=model,
+        marker_validity=valid,
+        manifest_json=json.dumps({"marker_names": names}),
+    )
+
+
+def _pinned_marker_names(limit: int = 7) -> tuple[list[str], np.ndarray]:
+    visual = json.loads(epm.tiger_2000_sources(_PIN)["model.visual.json"])
+    marks = visual["marker_attachments"]
+    names = sorted(n for n, mark in marks.items() if mark["offset_m"])[:limit]
+    return names, np.asarray([marks[n]["offset_m"] for n in names], dtype=float)
+
+
+def test_cli_emits_synced_overlay_transform_and_rmse(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    monkeypatch.setattr(epm, "_render", _stub_render)
+    names, base = _pinned_marker_names()
+    times = np.arange(13) / 240.0
+    model = np.vstack([base, [[0.05, 0.1, 0.2]]])[None] + times[:, None, None] * 0.01
+    capture, rot = tmp_path / "capture.npz", _rotation(18.0)
+    shift = np.array([0.05, -0.2, 0.1])
+    _write_capture(
+        capture,
+        [*names, "LAnkleOut"],  # LAnkleOut: spec attachment with no published offset
+        times,
+        model,
+        rot,
+        shift,
+        invalid=names[-1],
+    )
+    code = epm.main(
+        ["--tiger-2000", "--output", str(tmp_path), "--overlay-capture", str(capture)]
+    )
+    record = json.loads(
+        (tmp_path / "tiger_woods" / epm.OVERLAY_RECORD).read_text("utf-8")
+    )
+    grid, transform = (
+        np.asarray(record["times_s"]),
+        np.asarray(record["model_to_reference"]),
+    )
+    assert code == 3  # the overlay never masks the club gate
+    assert record["status"] == "synced" and record["alignment_rmse_m"] < 1e-9
+    assert np.max(np.diff(grid)) <= 1.0 / 60.0 + 1e-12
+    assert np.allclose(transform[:3, :3], rot) and np.allclose(transform[:3, 3], shift)
+    assert names[-1] not in record["markers"]  # gaps never reach the rigid fit
+    assert "LAnkleOut" not in record["markers"]  # unpublished offsets refused
+    assert record["model_xml_sha256"] == _PIN["model_xml_sha256"]
+
+
+def test_export_records_no_overlay_claim_without_a_capture(tmp_path) -> None:
+    pytest.importorskip("mujoco")
+    epm.export_tiger_2000(tmp_path)
+    record = json.loads((tmp_path / epm.OVERLAY_RECORD).read_text("utf-8"))
+    assert record == {"status": "not_established", "reason": record["reason"]}
+    assert record["reason"]
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        "time_s",
+        "target_markers_m",
+        "model_markers_m",
+        "marker_validity",
+        "manifest_json",
+    ],
+)
+def test_malformed_overlay_capture_fails_closed(tmp_path, drop: str) -> None:
+    names, base = _pinned_marker_names(limit=3)
+    capture = tmp_path / "broken.npz"
+    _write_capture(
+        capture,
+        names,
+        np.arange(5) / 240.0,
+        np.tile(base, (5, 1, 1)),
+        _rotation(0.0),
+        np.zeros(3),
+    )
+    with np.load(capture) as blob:
+        keep = {key: blob[key] for key in blob.files if key != drop}
+    np.savez(capture, **keep)
+    (tmp_path / "model.xml").write_bytes(b"<mujoco/>")
+    spec = {"marker_attachments": {n: {"offset_m": [0.0, 0.0, 0.0]} for n in names}}
+    with pytest.raises(epm.Tiger2000Error, match=drop):
+        epm.export_overlay_alignment(tmp_path, spec, capture)
+    assert not (tmp_path / epm.OVERLAY_RECORD).exists()
+
+
+def test_overlay_capture_needs_three_usable_markers(tmp_path) -> None:
+    names, base = _pinned_marker_names(limit=3)
+    capture = tmp_path / "gappy.npz"
+    _write_capture(
+        capture,
+        names,
+        np.arange(5) / 240.0,
+        np.tile(base, (5, 1, 1)),
+        _rotation(0.0),
+        np.zeros(3),
+        invalid=names[-1],
+    )
+    (tmp_path / "model.xml").write_bytes(b"<mujoco/>")
+    spec = {"marker_attachments": {n: {"offset_m": [0.0, 0.0, 0.0]} for n in names}}
+    with pytest.raises(epm.Tiger2000Error, match="valid on every"):
+        epm.export_overlay_alignment(tmp_path, spec, capture)
+
+
+def test_cli_requires_tiger_2000_for_an_overlay_capture(tmp_path) -> None:
+    with pytest.raises(SystemExit):
+        epm._parse_args(
+            ["--overlay-capture", "c.npz", "--output", str(tmp_path)], epm.PLAYERS
+        )

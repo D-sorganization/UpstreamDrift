@@ -27,6 +27,14 @@ TIGER_2000_DRIVER = _REPO_ROOT / "src/config/tiger_2000_driver_spec.json"
 TIGER_2000_PLAYER = "tiger_woods"
 MAX_OVERLAY_DT_S = 1.0 / 60.0
 _CLUB_ROOT_SUFFIX = "Clubface Vector"
+OVERLAY_RECORD = "overlay_alignment.json"
+_CAPTURE_KEYS = (
+    "manifest_json",
+    "marker_validity",
+    "model_markers_m",
+    "target_markers_m",
+    "time_s",
+)
 
 
 class Tiger2000Error(ValueError):
@@ -100,10 +108,7 @@ def measure_club(xml: bytes) -> dict[str, Any]:
         inertia += rot @ np.diag(model.body_inertia[b]) @ rot.T
         inertia += model.body_mass[b] * (r @ r * np.eye(3) - np.outer(r, r))
     root_rot = data.xmat[ids[0]].reshape(3, 3)
-    links = sorted(
-        (b for b in ids if "Shaft Link" in model.body(b).name),
-        key=lambda b: model.body(b).name,
-    )
+    links = sorted(b for b in ids if "Shaft Link" in model.body(b).name)
     spans = [
         np.linalg.norm(data.xpos[n] - data.xpos[b])
         for b, n in zip(links, links[1:], strict=False)
@@ -160,12 +165,17 @@ def verify_driver(
 
 
 def export_tiger_2000(
-    folder: Path, *, base_spec: Path | None = None, cap_style: str | None = None
+    folder: Path,
+    *,
+    base_spec: Path | None = None,
+    cap_style: str | None = None,
+    overlay_capture: Path | None = None,
 ) -> Path:
-    """Write the exact pinned Tiger 2000 model and its MuJoCo club certificate.
+    """Write the exact pinned Tiger 2000 model, its club certificate and overlay.
 
     A base spec or cap override would build a tour-average sized candidate, so
-    both are refused.  ``club_verification.json`` records ``authentic``.
+    both are refused.  ``club_verification.json`` records ``authentic`` and
+    ``overlay_alignment.json`` the synced mocap/reference transform.
     """
     if base_spec is not None or cap_style is not None:
         raise Tiger2000Error(
@@ -200,6 +210,7 @@ def export_tiger_2000(
     (folder / "club_verification.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
+    export_overlay_alignment(folder, spec, overlay_capture)
     return folder / "model.xml"
 
 
@@ -255,6 +266,75 @@ def align_overlay(
         "per_sample_rmse_m": np.sqrt(err.mean(axis=1)).tolist(),
         "alignment_rmse_m": float(np.sqrt(err.mean())),
     }
+
+
+def _capture_series(capture: Path, resolved: list[str]) -> dict[str, Any]:
+    """Overlay transform + RMSE of a ``matched-swing-candidate-v1`` capture npz.
+
+    Only markers the exported spec resolves *and* that are valid on every sample
+    enter the fit; interpolating a marker across its own gap would fake the RMSE.
+    """
+    import numpy as np
+
+    with np.load(capture) as blob:
+        missing = [key for key in _CAPTURE_KEYS if key not in blob.files]
+        if missing:
+            raise Tiger2000Error(f"capture holds no {missing}")
+        names = json.loads(str(blob["manifest_json"]))["marker_names"]
+        times = np.asarray(blob["time_s"], dtype=float)
+        valid = np.asarray(blob["marker_validity"], dtype=bool)
+        if valid.shape != (times.size, len(names)):
+            raise Tiger2000Error("marker_validity needs one cell per sample/marker")
+        usable = [
+            i for i, name in enumerate(names) if name in resolved and valid[:, i].all()
+        ]
+        if len(usable) < 3:
+            raise Tiger2000Error(
+                f"capture needs >=3 spec markers valid on every sample, got {len(usable)}"
+            )
+        index = np.asarray(usable, dtype=int)
+        pair = tuple(
+            np.asarray(blob[key], dtype=float)[:, index]
+            for key in ("target_markers_m", "model_markers_m")
+        )
+    return {
+        **align_overlay(times, pair[0], times, pair[1]),
+        "markers": [names[i] for i in usable],
+    }
+
+
+def export_overlay_alignment(
+    folder: Path, spec: dict[str, Any], capture: Path | None
+) -> dict[str, Any]:
+    """Write ``overlay_alignment.json``: synced overlay transform + alignment RMSE.
+
+    Without a capture the pinned reference is image-observation only on an
+    unverified timebase, so the record says that instead of inventing an RMSE.
+    Raises ``Tiger2000Error`` before writing for an unusable capture.
+    """
+    if capture is None:
+        record: dict[str, Any] = {
+            "status": "not_established",
+            "reason": "no --overlay-capture; the pinned video timebase is unverified",
+        }
+    else:
+        resolved = sorted(
+            name
+            for name, mark in spec["marker_attachments"].items()
+            if mark.get("offset_m")
+        )
+        record = {
+            "status": "synced",
+            "capture_sha256": hashlib.sha256(capture.read_bytes()).hexdigest(),
+            "model_xml_sha256": hashlib.sha256(
+                (folder / "model.xml").read_bytes()
+            ).hexdigest(),
+            **_capture_series(capture, resolved),
+        }
+    (folder / OVERLAY_RECORD).write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    )
+    return record
 
 
 def _bounds(model: Any, data: Any, mujoco: Any, indices: Any) -> tuple[Any, Any]:
@@ -546,7 +626,15 @@ def _parse_args(argv: list[str] | None, catalog: tuple[str, ...]) -> argparse.Na
         action="store_true",
         help="Export the exact hash-pinned Tiger Woods 2000 model (no fallback)",
     )
+    parser.add_argument(
+        "--overlay-capture",
+        type=Path,
+        help="matched-swing-candidate-v1 .npz carrying the mocap/reference markers"
+        " to sync the exported overlay against",
+    )
     args = parser.parse_args(argv)
+    if args.overlay_capture is not None and not args.tiger_2000:
+        parser.error("--overlay-capture is only honoured by --tiger-2000")
     if args.tiger_2000 and (
         args.base_spec
         or args.cap_style
@@ -590,7 +678,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"existing model files are missing under {folder}"
                 )
         elif args.tiger_2000:
-            xml = export_tiger_2000(folder)
+            xml = export_tiger_2000(folder, overlay_capture=args.overlay_capture)
         else:
             xml = export_player(
                 player, folder, base_spec=args.base_spec, cap_style=args.cap_style
@@ -653,7 +741,9 @@ def main(argv: list[str] | None = None) -> int:
                 json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
             )
     if args.tiger_2000:
-        report = json.loads((items[0]["folder"] / "club_verification.json").read_text())
+        report = json.loads(
+            (items[0]["folder"] / "club_verification.json").read_text(encoding="utf-8")
+        )
         return 0 if report["authentic"] else 3  # club not certified: fail closed
     return 0
 
