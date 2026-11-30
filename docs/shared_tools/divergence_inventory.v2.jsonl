@@ -1143,6 +1143,10 @@
 {"path": "humanoid_robotics/option_a/fixture.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/plant.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/trace_contract.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
+{"path": "impact/__init__.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/ball_launch.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/impulse_balance.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/swept_contact.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
 {"path": "impact_optimization/__init__.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/continuation_report.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/full_body_ladder.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}

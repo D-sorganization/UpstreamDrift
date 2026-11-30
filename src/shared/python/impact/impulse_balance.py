@@ -127,6 +127,7 @@ class ResolvedImpact:
 
     @property
     def impulse_on_club_n_s(self) -> Array:
+        """The reaction impulse on the club: equal and opposite to the ball's."""
         return -self.impulse_on_ball_n_s
 
 
