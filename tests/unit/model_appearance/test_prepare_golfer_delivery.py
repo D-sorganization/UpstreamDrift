@@ -49,6 +49,46 @@ def test_native_validation_rejects_missing_coordinate_order(tmp_path):
         delivery._native_checks(xml, {"coordinate_order": []}, {}, "sized_candidate")
 
 
+def test_manifest_labels_import_mode_verified_or_not_run():
+    assert delivery._import_status(None) == "not_run"
+    assert delivery._import_status(lambda *args: None) == "verified"
+
+
+def test_variant_import_record_reports_not_run_without_temp_library(tmp_path):
+    context = {"importer": None, "library": None, "bytes": b"baseline"}
+    record = delivery._import_record(
+        context, "rory_mcilroy", tmp_path, "sized_candidate"
+    )
+    assert record == {"status": "not_run"}
+
+
+def test_variant_import_record_marks_verified_binding(tmp_path, monkeypatch):
+    verified = {
+        "dataset_id": "model-1",
+        "bundle_id": "bundle-1",
+        "model_hash": "hash-1",
+        "native_binding_verified": True,
+    }
+    monkeypatch.setattr(delivery, "_import_binding", lambda *args: verified)
+    context = {
+        "importer": lambda *args: None,
+        "library": object(),
+        "bytes": b"baseline",
+    }
+    record = delivery._import_record(
+        context, "rory_mcilroy", tmp_path, "appearance_only"
+    )
+    assert record == verified | {"status": "verified"}
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"), (("linux", "egl"), ("win32", "glfw"), ("darwin", "glfw"))
+)
+def test_render_backend_matches_platform(monkeypatch, platform, expected):
+    monkeypatch.setattr(delivery.sys, "platform", platform)
+    assert delivery._render_backend() == expected
+
+
 def test_scratch_output_path_is_resolved(tmp_path):
     nested = tmp_path / "nest"
     (nested / "hold").mkdir(parents=True)
