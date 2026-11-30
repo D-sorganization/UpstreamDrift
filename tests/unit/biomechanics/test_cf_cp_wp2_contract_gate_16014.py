@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from src.shared.python.biomechanics.cf_cp_perturbation import (
+    KAPPA_CV_PRODUCERS,
     WP2_CLOSURE_RELATIVE_RESIDUAL,
     WP2_WORK_FLOOR_J,
     WP2_WORK_STATUSES,
@@ -26,11 +27,16 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
 pytestmark = pytest.mark.unit
 
 
-def _consistent(residual: float = 2.0, denom: float = 120.0) -> QualificationInput:
+def _consistent(
+    residual: float = 2.0,
+    denom: float = 120.0,
+    kappa_cv_source: str = KAPPA_CV_PRODUCERS[0],
+) -> QualificationInput:
     """Telemetry pair that genuinely satisfies WP-2's closure contract.
 
-    The kappa reading is attributed; an unattributed ratio is no qualification
-    evidence while ``cf_cp_uncertainty_ledger`` (#16029) is still unmerged.
+    The kappa reading names a registered producer; a prose or blank
+    attribution is no qualification evidence while
+    ``cf_cp_uncertainty_ledger`` (#16029) is still unmerged.
     """
     return QualificationInput(
         residual,
@@ -38,7 +44,7 @@ def _consistent(residual: float = 2.0, denom: float = 120.0) -> QualificationInp
         0.10,
         denom,
         "resolved",
-        kappa_cv_source="test stand-in: WP-2 kappa_h summary (std 0.2 / mean 2.0)",
+        kappa_cv_source=kappa_cv_source,
     )
 
 
@@ -108,3 +114,25 @@ def test_applied_bounds_publish_the_contract_that_judged() -> None:
         WP2_CLOSURE_RELATIVE_RESIDUAL
     )
     assert payload["applied_bounds"]["work_floor_j"] == pytest.approx(WP2_WORK_FLOOR_J)
+
+
+def test_a_named_producer_still_qualifies_the_consistent_case() -> None:
+    """Registry membership is the gate's job; availability is only disclosed.
+
+    While #16029 is unmerged no producer resolves here, so the payload must say
+    so; promoting that disclosure into a violation is the post-#16029 step, and
+    until then the consistent case still has to qualify or the sweep cannot run
+    at all.
+    """
+    gate = evaluate_wp2_qualification_gate(_consistent(), QualificationBounds())
+    assert gate.passed is True
+    assert gate.to_dict()["evaluated_inputs"]["kappa_cv_producer_importable"] is False
+
+
+def test_a_blank_or_prose_attribution_blocks_the_consistent_case() -> None:
+    for claim in ("", "   ", "WP-2 said so"):
+        gate = evaluate_wp2_qualification_gate(
+            _consistent(kappa_cv_source=claim), QualificationBounds()
+        )
+        assert gate.passed is False
+        assert any("kappa_cv" in item for item in gate.violations), claim

@@ -7,6 +7,7 @@ strictly gated by WP-2 qualification criteria. Every exported payload carries
 
 from __future__ import annotations
 
+import importlib.util
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -48,6 +49,16 @@ KAPPA_CV_DEFINITION: Final[str] = (
     "(kappa_h.std / kappa_h.mean), produced by cf_cp_uncertainty_ledger "
     "(#16029, unmerged); not Cohen's kappa, not WP-1 curvature kappa_h"
 )
+#: The only origins a ``kappa_cv`` claim may name.
+#:
+#: Accepting any non-blank string leaves the control decorative: a caller can
+#: type ``"trust me"``, or name the very referent ``KAPPA_CV_DEFINITION`` exists
+#: to rule out (WP-3's Cohen's kappa), and the reading is credited all the same.
+#: An attribution must come from this set, and the gate measures whether the
+#: named producer resolves on the branch instead of taking the claim on faith.
+#: Once #16029 lands the disclosure flips to True with no call site changed, and
+#: a follow-up can then promote "named but absent" into a violation.
+KAPPA_CV_PRODUCERS: Final[tuple[str, ...]] = ("cf_cp_uncertainty_ledger",)
 _REGISTERED_WORK_DENOMINATOR_J: Final[float] = registered_maximum(
     CF_CP_BUDGET, "work_denominator_floor_j"
 )
@@ -76,6 +87,7 @@ __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
     "CF_CP_BUDGET",
     "KAPPA_CV_DEFINITION",
+    "KAPPA_CV_PRODUCERS",
     "VALID_SWEEP_PHASES",
     "WP2_CLOSURE_RELATIVE_RESIDUAL",
     "WP2_WORK_FLOOR_J",
@@ -364,6 +376,23 @@ _DEFAULT_PHASE_CONDITIONS: Final[dict[str, PhaseLockCondition]] = {
 }
 
 
+def _kappa_cv_producer_importable(producer: str) -> bool:
+    """Whether the named producer actually resolves on this branch.
+
+    Measured through the import system rather than read back from the claim, so
+    a payload cannot certify its own provenance. ``find_spec`` raises instead of
+    returning None when a parent package is missing, which still means "no
+    producer here".
+    """
+    try:
+        return (
+            importlib.util.find_spec(f"src.shared.python.biomechanics.{producer}")
+            is not None
+        )
+    except (ImportError, ValueError):
+        return False
+
+
 def evaluate_wp2_qualification_gate(
     q_input: QualificationInput, bounds: QualificationBounds | None = None
 ) -> QualificationGateResult:
@@ -414,12 +443,21 @@ def evaluate_wp2_qualification_gate(
                     f"{WP2_CLOSURE_RELATIVE_RESIDUAL:g} relative)"
                 )
 
-    if not q_input.kappa_cv_source.strip():
+    source = q_input.kappa_cv_source.strip()
+    producer_importable = False
+    if not source:
         violations.append(
             "kappa_cv is unattributed: no producer exists on this branch "
             "(cf_cp_uncertainty_ledger arrives with #16029), so a bare ratio "
             "typed at the call site is not WP-2 evidence"
         )
+    elif source not in KAPPA_CV_PRODUCERS:
+        violations.append(
+            f"kappa_cv_source {q_input.kappa_cv_source!r} names no registered "
+            f"producer; accepted: {', '.join(KAPPA_CV_PRODUCERS)}"
+        )
+    else:
+        producer_importable = _kappa_cv_producer_importable(source)
 
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
@@ -440,6 +478,7 @@ def evaluate_wp2_qualification_gate(
             "attrition_rate": _json_safe(q_input.attrition_rate),
             "kappa_cv": _json_safe(q_input.kappa_cv),
             "kappa_cv_source": q_input.kappa_cv_source,
+            "kappa_cv_producer_importable": producer_importable,
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,
         },
@@ -462,7 +501,16 @@ def _simulate_phase_lock_sample(
     base_r = condition.baseline_radius_m
     eff_r = base_r * (1.0 - condition.contraction_ratio * eff_strength)
     base_v = condition.baseline_clubhead_speed_mps
-    pert_v = base_v * ((eff_r / base_r) ** condition.speed_exponent)
+    try:
+        pert_v = base_v * ((eff_r / base_r) ** condition.speed_exponent)
+    except OverflowError as exc:
+        # The exponent is only required to be finite and the radius ratio is
+        # below one, so a large negative exponent overflows here rather than
+        # failing this module's own ValueError contract.
+        raise ValueError(
+            f"phase_lock speed_exponent {condition.speed_exponent:g} overflows "
+            f"for radius ratio {eff_r / base_r:.6g} (#16014)"
+        ) from exc
     return H2PhaseSweepSample(
         phase_name=condition.phase_name,
         lock_strength=strength,

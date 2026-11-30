@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 
@@ -10,6 +11,7 @@ import pytest
 from src.config.parity_tolerances_loader import ParityToleranceError
 from src.shared.python.biomechanics.cf_cp_perturbation import (
     KAPPA_CV_DEFINITION,
+    KAPPA_CV_PRODUCERS,
     MODEL_SCENARIO_PROVENANCE,
     H2PerturbationSweepReport,
     H2PhaseSweepSample,
@@ -24,10 +26,11 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
 
 pytestmark = pytest.mark.unit
 
-#: Stand-in for the reading ``cf_cp_uncertainty_ledger`` will produce once
-#: #16029 merges. Attribution is what the gate asks for; the value it carries
-#: is still the fixture's own arithmetic.
-_KAPPA_SOURCE = "test stand-in: WP-2 kappa_h summary (std 0.2 / mean 2.0)"
+#: The gate credits a reading only when it names a registered producer, so the
+#: stand-in declares the one #16029 will supply instead of describing it in
+#: prose; the payload then states that no such module resolves on this branch.
+#: The value itself is still the fixture's own arithmetic.
+_KAPPA_SOURCE = KAPPA_CV_PRODUCERS[0]
 
 
 def _qualified_input() -> QualificationInput:
@@ -328,4 +331,74 @@ def test_sweep_axes_are_validated_before_the_gate() -> None:
     with pytest.raises(ValueError, match="lock_strength"):
         run_gated_h2_radius_lock_sweep(
             blocked, phases=("mid_downswing",), lock_strengths=(1.4,)
+        )
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "trust me",
+        "Cohen's kappa from WP-3",
+        "test stand-in: WP-2 kappa_h summary (std 0.2 / mean 2.0)",
+        "cf_cp_uncertainty_ledger (std 0.2 / mean 2.0)",
+    ],
+)
+def test_a_kappa_attribution_must_name_a_registered_producer(claim: str) -> None:
+    """Prose is not provenance; the origin has to come from the registry.
+
+    Requiring only "non-blank" left the control decorative: any sentence at all
+    credited the reading, including WP-3's Cohen's kappa — the referent the
+    module docstring says silently judges a different quantity.
+    """
+    gate = evaluate_wp2_qualification_gate(
+        QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved", kappa_cv_source=claim),
+        QualificationBounds(),
+    )
+    assert gate.passed is False
+    assert any("registered producer" in item for item in gate.violations)
+
+
+def test_kappa_producer_availability_is_measured_not_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The disclosure comes from the import system, so a caller cannot fake it."""
+    off_branch = evaluate_wp2_qualification_gate(
+        _qualified_input(), QualificationBounds()
+    ).to_dict()
+    assert off_branch["evaluated_inputs"]["kappa_cv_source"] == _KAPPA_SOURCE
+    assert off_branch["evaluated_inputs"]["kappa_cv_producer_importable"] is False
+    assert (
+        importlib.util.find_spec(
+            f"src.shared.python.biomechanics.{KAPPA_CV_PRODUCERS[0]}"
+        )
+        is None
+    )
+    # What #16029 merging will look like: the claim at the call site is
+    # unchanged, only the measured availability moves.
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: True if name.endswith(KAPPA_CV_PRODUCERS[0]) else None,
+    )
+    on_branch = evaluate_wp2_qualification_gate(
+        _qualified_input(), QualificationBounds()
+    ).to_dict()
+    assert on_branch["evaluated_inputs"]["kappa_cv_producer_importable"] is True
+
+
+def test_extreme_speed_exponent_is_a_contract_error_not_an_overflow() -> None:
+    """A finite exponent must fail this module's contract, not leak OverflowError.
+
+    ``PhaseLockCondition`` only requires the exponent to be finite while the
+    sweep raises the (sub-one) radius ratio to it, so a large negative exponent
+    overflows. Every other rejected input raises ValueError; this was the one
+    path where raw arithmetic escaped the public sweep.
+    """
+    condition = PhaseLockCondition("mid_downswing", 1.0, 35.0, 0.82, 0.08, -9000.0, 5.5)
+    with pytest.raises(ValueError, match="speed_exponent"):
+        run_gated_h2_radius_lock_sweep(
+            _qualified_input(),
+            phases=("mid_downswing",),
+            lock_strengths=(1.0,),
+            phase_conditions={"mid_downswing": condition},
         )
