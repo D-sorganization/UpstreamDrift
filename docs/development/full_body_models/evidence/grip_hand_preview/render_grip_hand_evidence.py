@@ -135,27 +135,33 @@ def _render_grip_region(out: Path, *, legacy_camera: bool) -> dict[str, object]:
     fig.savefig(out, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     x, y, z = axis_half_widths(ax)
-    return {"half_x_m": x, "half_y_m": y, "half_z_m": z, "equal_aspect": x == y == z}
+    return {
+        "half_x_m": x,
+        "half_y_m": y,
+        "half_z_m": z,
+        "equal_aspect": abs(x - y) < 1e-9 and abs(y - z) < 1e-9,
+    }
 
 
 def render_all(out_dir: Path, *, legacy_camera: bool) -> dict[str, object]:
     """Render every grip-hand evidence view."""
     tag = "before" if legacy_camera else "after"
-    receipt: dict[str, object] = {
-        "tag": tag,
-        "legacy_camera": legacy_camera,
-        "stills": {},
-    }
+    stills: dict[str, object] = {}
     for hand in (Hand.LEAD, Hand.TRAIL):
         for view in _VIEWS:
             name = f"{tag}_{hand.value}_{view}.png"
             path = out_dir / name
             meta = _render_hand_view(hand, view, path, legacy_camera=legacy_camera)
-            receipt["stills"][name] = meta
+            stills[name] = meta
     grip_name = f"{tag}_grip_region.png"
-    receipt["stills"][grip_name] = _render_grip_region(
+    stills[grip_name] = _render_grip_region(
         out_dir / grip_name, legacy_camera=legacy_camera
     )
+    receipt: dict[str, object] = {
+        "tag": tag,
+        "legacy_camera": legacy_camera,
+        "stills": stills,
+    }
     if not legacy_camera:
         receipt["acceptance_views"] = _render_acceptance_views(out_dir)
     return receipt
