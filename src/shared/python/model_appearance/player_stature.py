@@ -110,7 +110,7 @@ def build_stature_calibrated(
             trunk_scale=scale,
             thigh_length_m=lengths["thigh"],
             shank_length_m=lengths["shank"],
-            club_spec=club_spec,
+            **({"club_spec": club_spec} if club_spec is not None else {}),
         )
 
     def residual(scale: float) -> float:

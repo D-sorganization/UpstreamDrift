@@ -71,6 +71,7 @@ class ClubSpec:
 
     @property
     def total_mass_kg(self) -> float:
+        """``head + shaft + grip`` (kg); the sum the component masses make."""
         return self.head_mass_kg + self.shaft_mass_kg + self.grip_mass_kg
 
     @property
@@ -476,6 +477,7 @@ def apply_club(document: Mapping[str, Any], club: ClubSpec) -> dict[str, Any]:
 
 
 def json_copy(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Deep-copy a document through JSON so tuples and enums become plain data."""
     import json
 
     return json.loads(json.dumps(document))

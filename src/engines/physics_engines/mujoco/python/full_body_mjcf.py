@@ -295,6 +295,46 @@ def _mjcf_root(spec: dict[str, Any]) -> ET.Element:
     return root
 
 
+def _grip_manifest(spec: Mapping[str, Any], model_sha: str) -> dict[str, Any]:
+    """The composed-club grip binding manifest this model hash certifies.
+
+    Called for its side effect when a consumer requires the binding, and again
+    when the spec actually carries a composed club.
+    """
+    from src.shared.python.grip_contact.binding_manifest import (
+        build_spec_grip_binding_manifest,
+    )
+
+    return build_spec_grip_binding_manifest(
+        spec,
+        model_id="full_body_v1_spec_export",
+        model_hash=f"sha256:{model_sha}",
+        source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
+        consumer="mujoco.full_body_mjcf",
+    )
+
+
+def _export_receipt(
+    spec: Mapping[str, Any],
+    xml: str,
+    model_sha: str,
+    extra: dict[str, Any],
+    frame_sites: Mapping[str, Any],
+    contact_sites: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The export receipt: identity hashes, coordinate order and site inventory."""
+    return {
+        **extra,
+        "representation": "native-full-body-mjcf-v1",
+        "model_sha256": model_sha,
+        "mjcf_sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+        "coordinate_order": spec["coordinate_order"],
+        "frame_sites": frame_sites,
+        "contact_sites": contact_sites,
+        "execution": "explicit-rigid-closure-and-contact; stock mj_step unqualified",
+    }
+
+
 def export_full_body_mjcf(
     model_bytes: bytes,
     *,
@@ -335,21 +375,12 @@ def export_full_body_mjcf(
     byte-identical; ``_club_hand_split`` refuses a spec whose club record
     contradicts its own solids.
     """
-    from src.shared.python.grip_contact.binding_manifest import (
-        build_spec_grip_binding_manifest,
-        has_composed_club_spec,
-    )
+    from src.shared.python.grip_contact.binding_manifest import has_composed_club_spec
 
     spec = json.loads(model_bytes)
     model_sha = hashlib.sha256(model_bytes).hexdigest()
     if require_grip_binding:
-        build_spec_grip_binding_manifest(
-            spec,
-            model_id="full_body_v1_spec_export",
-            model_hash=f"sha256:{model_sha}",
-            source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
-            consumer="mujoco.full_body_mjcf",
-        )
+        _grip_manifest(spec, model_sha)
     # Both schemas carry the visual layer: in full-body-v2 the pelvis,
     # trunk_lumbar and thorax each draw their own solid's visuals (HRG-D3).
     require_full_body_schema(spec, consumer="MJCF export")
@@ -386,20 +417,5 @@ def export_full_body_mjcf(
     if club_hand_partition:
         extra["club_hand_partition"] = _partition_receipt(split)
     if has_composed_club_spec(spec):
-        extra["grip_binding"] = build_spec_grip_binding_manifest(
-            spec,
-            model_id="full_body_v1_spec_export",
-            model_hash=f"sha256:{model_sha}",
-            source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
-            consumer="mujoco.full_body_mjcf",
-        )
-    return xml, {
-        **extra,
-        "representation": "native-full-body-mjcf-v1",
-        "model_sha256": model_sha,
-        "mjcf_sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
-        "coordinate_order": spec["coordinate_order"],
-        "frame_sites": frame_sites,
-        "contact_sites": contact_sites,
-        "execution": "explicit-rigid-closure-and-contact; stock mj_step unqualified",
-    }
+        extra["grip_binding"] = _grip_manifest(spec, model_sha)
+    return xml, _export_receipt(spec, xml, model_sha, extra, frame_sites, contact_sites)

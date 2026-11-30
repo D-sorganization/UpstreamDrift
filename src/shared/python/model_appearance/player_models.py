@@ -127,7 +127,9 @@ def build_player_spec(
         profile["mass_kg"],
         club,
         frame_build=frame_prior(profile)["value"],
-        club_spec=club_spec,
+        # Passed only when set, so wrappers and test doubles written against the
+        # established signature keep working (#16097).
+        **({"club_spec": club_spec} if club_spec is not None else {}),
     )
     spec["subject"]["neutral_visual_calibration"] = calibration
     return spec
@@ -191,7 +193,11 @@ def export_player(
         overridden = replace(doc, head=replace(doc.head, **head_changes))
         doc = document_from_dict(document_to_dict(overridden))
     spec = (
-        build_player_spec(player, club, club_spec=club_spec)
+        build_player_spec(
+            player,
+            club,
+            **({"club_spec": club_spec} if club_spec is not None else {}),
+        )
         if base_spec is None
         else json.loads(Path(base_spec).read_text(encoding="utf-8"))
     )
@@ -203,9 +209,12 @@ def export_player(
     (output / "model.visual.json").write_text(
         json.dumps({**spec, "appearance": document_to_dict(doc)}, indent=2) + "\n"
     )
-    xml, metadata = export_full_body_mjcf(
-        raw, appearance=doc, club_hand_partition=club_hand_partition
+    # Passed only when requested, so the default call keeps its established
+    # shape for consumers that wrap or monkeypatch the exporter (#16097).
+    compile_options: dict[str, Any] = (
+        {"club_hand_partition": True} if club_hand_partition else {}
     )
+    xml, metadata = export_full_body_mjcf(raw, appearance=doc, **compile_options)
     target = output / "model.xml"
     target.write_text(xml, encoding="utf-8")
     receipt = {
