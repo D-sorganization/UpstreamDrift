@@ -105,6 +105,29 @@ def test_an_unknown_objective_is_refused(objective: str) -> None:
         nullspace_wrenches(LEFT, RIGHT, FORCE, MOMENT, objective=objective)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"load_kind": "club"}, "load_kind"),
+        ({"objective": "min_peak_force"}, "objective"),
+    ],
+)
+def test_the_feed_refuses_bad_selection_before_reading_the_rollout(
+    kwargs: dict, match: str
+) -> None:
+    # The bundle below has no efforts, so any check that ran after _stream()
+    # would raise "efforts" instead of the selection error: this pins the
+    # preconditions of least_cancellation_arrows to fire first, whichever
+    # module-level helper carries them.
+    from src.tools.native_viewer_export.hand_nullspace_feed import (
+        least_cancellation_arrows,
+    )
+
+    bundle = SimpleNamespace(efforts=np.zeros((3, 4)), spec_bytes=b"{}")
+    with pytest.raises(ValueError, match=match):
+        least_cancellation_arrows(SimpleNamespace(bundle=bundle), STYLE, **kwargs)
+
+
 def test_the_arrows_carry_both_hands_for_the_legend() -> None:
     arrows = nullspace_arrows(
         LEFT, RIGHT, FORCE, MOMENT, STYLE, reference_point_m=(0, 0, 0)

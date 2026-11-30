@@ -63,6 +63,18 @@ def _triple(value: Vec, name: str) -> tuple[float, float, float]:
     return (float(arr[0]), float(arr[1]), float(arr[2]))
 
 
+def _check_selection(load_kind: str, objective: str) -> None:
+    """Reject a load kind or objective outside the strict enumerations."""
+    if load_kind not in NULLSPACE_LOADS:
+        raise ValueError(
+            f"load_kind must be one of {NULLSPACE_LOADS}, got {load_kind!r}"
+        )
+    if objective not in NULLSPACE_OBJECTIVES:
+        raise ValueError(
+            f"objective must be one of {NULLSPACE_OBJECTIVES}, got {objective!r}"
+        )
+
+
 def nullspace_wrenches(
     p_l: Sequence[float],
     p_r: Sequence[float],
@@ -88,14 +100,7 @@ def nullspace_wrenches(
             objective is unknown, or the solver reports the split
             inadmissible (never zero-filled in its place).
     """
-    if load_kind not in NULLSPACE_LOADS:
-        raise ValueError(
-            f"load_kind must be one of {NULLSPACE_LOADS}, got {load_kind!r}"
-        )
-    if objective not in NULLSPACE_OBJECTIVES:
-        raise ValueError(
-            f"objective must be one of {NULLSPACE_OBJECTIVES}, got {objective!r}"
-        )
+    _check_selection(load_kind, objective)
     left, right = _triple(p_l, "p_l"), _triple(p_r, "p_r")
     solution = solve(
         HandLoadProblem(
@@ -237,14 +242,7 @@ def least_cancellation_arrows(
     Each state is solved once and cached, so a repeated view of one frame
     cannot disagree with the first.
     """
-    if load_kind not in NULLSPACE_LOADS:
-        raise ValueError(
-            f"load_kind must be one of {NULLSPACE_LOADS}, got {load_kind!r}"
-        )
-    if objective not in NULLSPACE_OBJECTIVES:
-        raise ValueError(
-            f"objective must be one of {NULLSPACE_OBJECTIVES}, got {objective!r}"
-        )
+    _check_selection(load_kind, objective)
     provider, q, v, tau = _stream(swing)
     rows = int(q.shape[0])
     dt_s = float(swing.bundle.dt_s)
