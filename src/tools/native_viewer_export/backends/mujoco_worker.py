@@ -183,6 +183,7 @@ def main(job_path: str) -> None:
     adr = [model.joint(n).qposadr[0] for n in bundle.coordinate_order]
     glyph_sets = job.load_glyph_sets()
     history = job.load_history()
+    isp_overlay = job.load_isp_overlay()
     if axial_frames is not None and shading is not None:
         log_coverage("mujoco", *mujoco_scene_coverage(model, axial_frames))
     cams = {v: make_camera(mujoco, v, job) for v in job.views}
@@ -208,6 +209,7 @@ def main(job_path: str) -> None:
                     shading,
                     glyph_sets,
                     keep_geoms=skin.keep_geoms,
+                    isp_overlay=isp_overlay,
                 )
                 if history is not None:
                     append_club_history(renderer.scene, pos, history, job.history)

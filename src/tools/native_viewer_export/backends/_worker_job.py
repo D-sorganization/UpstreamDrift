@@ -52,6 +52,8 @@ class WorkerJob:
     #: world ball centre per position once the modelled flight is on, ``None``
     #: where the ball is not flying (visible 3D launch, #16082 D1)
     ball_flight: list[list[float] | None] | None = None
+    #: optional staged 3D ISP/FSP/MacKenzie overlay JSON path aligned to indices
+    isp_overlay_path: str | None = None
 
     def lookat_for(self, view: str, position: int) -> list[float]:
         """Look-at point of ``view`` at ``position`` (static ``lookat_m`` if unset)."""
@@ -108,3 +110,18 @@ class WorkerJob:
             return None
         with np.load(self.history_path) as data:
             return {key: data[key] for key in data.files}
+
+    def load_isp_overlay(self) -> Any:
+        """Staged 3D ISP/FSP/MacKenzie overlay aligned to ``indices``, or ``None``."""
+        if not self.isp_overlay_path:
+            return None
+        from src.tools.native_viewer_export.isp_3d_overlay import Isp3dOverlaySequence
+
+        seq = Isp3dOverlaySequence.from_dict(
+            json.loads(Path(self.isp_overlay_path).read_text(encoding="utf-8"))
+        )
+        if len(seq.frames) != len(self.indices):
+            raise ValueError(
+                f"isp_overlay frames ({len(seq.frames)}) != indices ({len(self.indices)})"
+            )
+        return seq

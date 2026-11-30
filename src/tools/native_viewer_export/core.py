@@ -225,6 +225,8 @@ class ExportSettings:
     swing_planes: Any = None
     #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
     mocap_overlay: str | None = None
+    isp_overlay: bool = False
+    mackenzie_forces: bool = False
 
     @property
     def shading_enabled(self) -> bool:

@@ -162,6 +162,7 @@ def main(job_path: str) -> None:
     option = mj_renderer._scene_option  # noqa: SLF001
     glyph_sets = job.load_glyph_sets()
     history = job.load_history()
+    isp_overlay = job.load_isp_overlay()
     axial_frames, shading = job.load_axial_frames(), job.load_shading()
     if axial_frames is not None and shading is not None:
         log_coverage("myosuite", *mujoco_scene_coverage(model, axial_frames))
@@ -173,7 +174,13 @@ def main(job_path: str) -> None:
             cams[view].lookat[:] = job.lookat_for(view, pos)
             renderer.update_scene(data, camera=cams[view], scene_option=option)
             apply_scene_overlays(
-                model, renderer.scene, pos, axial_frames, shading, glyph_sets
+                model,
+                renderer.scene,
+                pos,
+                axial_frames,
+                shading,
+                glyph_sets,
+                isp_overlay=isp_overlay,
             )
             if history is not None:
                 append_club_history(renderer.scene, pos, history, job.history)

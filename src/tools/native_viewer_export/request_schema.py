@@ -42,8 +42,12 @@ def extract_isp_overlay_options(request: dict[str, Any] | None) -> IspOverlayOpt
     if not isinstance(options, dict):
         return IspOverlayOptions()
     return IspOverlayOptions(
-        show_isp_planes=bool(options.get("show_isp_planes", False)),
-        show_mackenzie_forces=bool(options.get("show_mackenzie_forces", False)),
+        show_isp_planes=bool(
+            options.get("isp_overlay", options.get("show_isp_planes", False))
+        ),
+        show_mackenzie_forces=bool(
+            options.get("mackenzie_forces", options.get("show_mackenzie_forces", False))
+        ),
     )
 
 

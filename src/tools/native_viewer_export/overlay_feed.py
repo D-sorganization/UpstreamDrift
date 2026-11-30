@@ -136,6 +136,8 @@ class OverlayFeed:
     smooth: bool = True
     #: Optional override for flicker suppression parameters (#15788)
     flicker_config: FlickerSuppressionConfig | None = None
+    #: Optional 3D ISP/FSP/MacKenzie overlay sequence (#16057)
+    isp_overlay: Any = None
     _frames: dict[int, Any] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )

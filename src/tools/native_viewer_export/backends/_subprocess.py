@@ -95,6 +95,14 @@ def stage_job(
         axial_path = work / "axial.json"
         frames_to_json([overlay.axial_at(k) for k in indices], axial_path)
         shading = settings.shading.to_dict()
+    isp_overlay_path = None
+    isp_seq = getattr(overlay, "isp_overlay", None) if overlay is not None else None
+    if isp_seq is not None:
+        sliced = isp_seq.slice_indices(indices)
+        if len(sliced.frames) != len(indices):
+            raise ValueError("isp_overlay slice length mismatch")
+        isp_overlay_path = work / "isp_overlay.json"
+        isp_overlay_path.write_text(json.dumps(sliced.to_dict()), encoding="utf-8")
     frames = work / "frames"
     frames.mkdir()
     visible = ball_visibility(swing, indices)
@@ -144,6 +152,7 @@ def stage_job(
         history_path=history_path,
         history=history,
         ball_flight=ball_flight,
+        isp_overlay_path=str(isp_overlay_path) if isp_overlay_path else None,
     )
 
 
