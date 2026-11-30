@@ -126,9 +126,12 @@ class Job:
     speed: float
     args: Mapping[str, Any] = field(default_factory=dict)
     needs: tuple[str, ...] = ()
+    #: input files of a video job (its bundle), stamped by the caller (#15724)
+    inputs: tuple[Path, ...] = ()
 
     @property
     def key(self) -> str:
+        """Manifest identity of this job: ``item@view@speed``."""
         return f"{self.item}@{self.view}@{self.speed:g}x"
 
     def exporter_argv(self) -> list[str]:
