@@ -183,19 +183,21 @@ def resolve_single_impact(
 
     slip = face_point_velocity - float(face_point_velocity @ normal) * normal
     slip_speed = float(np.linalg.norm(slip))
-    if slip_speed <= 1e-12:
-        tangent, friction_state = np.zeros(3), "stick"
-    else:
+    tangent: Array = np.zeros(3)
+    friction_state = "stick"
+    if slip_speed > 1e-12:
         stick = slip_speed / (
             1.0 / m_ball + float(lever_ball @ lever_ball) / i_ball + 1.0 / m_eff
         )
         cone = params.friction_coefficient * j_normal
-        tangent = (slip / slip_speed) * min(cone, stick)
+        tangent = np.asarray((slip / slip_speed) * min(cone, stick), dtype=float)
         friction_state = "slide" if cone < stick else "stick"
 
     impulse_on_ball = j_normal * normal + tangent
     ball_velocity_after = impulse_on_ball / m_ball
-    ball_spin_after = np.cross(lever_ball, impulse_on_ball) / i_ball
+    ball_spin_after: Array = np.asarray(
+        np.cross(lever_ball, impulse_on_ball) / i_ball, dtype=float
+    )
     club_velocity_after = club_velocity - impulse_on_ball / m_eff
     club_spin_after = club_spin - np.cross(lever_club, impulse_on_ball) / i_club
     return ResolvedImpact(
