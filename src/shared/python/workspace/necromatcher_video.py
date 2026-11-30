@@ -7,6 +7,13 @@ attachment offsets and observations are omitted rather than reconstructed here.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - import stays light for the facade
+    from src.shared.python.workspace.necromatcher_fit_visual import (
+        FitVisualPackage,
+    )
+
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 import hashlib
@@ -70,6 +77,7 @@ class ShaftVideoOverlay:
     assessment: ShaftAxisAssessment
 
     def to_record(self) -> dict[str, Any]:
+        """Serialise the freshly bound shaft evidence and authored axis for a manifest."""
         evidence = self.bound.evidence
         record = {
             "schema": "necromatcher/shaft-video-overlay/1",
@@ -92,6 +100,7 @@ class VideoOverlayLayers:
     shaft: ShaftVideoOverlay | None = None
     shapes: NativeShapeOverlay | None = None
     captions: CaptionOverlayOptions | None = None
+    visual: FitVisualPackage | None = None
 
 
 def validate_video_shaft_domain(
@@ -583,6 +592,7 @@ def export_fit_video(
     caption_overlay: CaptionOverlayOptions | None = None,
     force_layer: ForceLayer | None = None,
     force_sampler_factory: ForceSamplerFactory | None = None,
+    visual_package: FitVisualPackage | None = None,
 ) -> dict[str, Any]:
     """Publish a new MP4/PNG/manifest directory only after complete codec verification.
 
@@ -607,7 +617,7 @@ def export_fit_video(
     if any(type(index) is not int or index not in indices for index in selected_frames):
         raise ValueError("Selected PNG frames must belong to the bound fit")
     anatomy, missing, overlays = _prepare_export_layers(
-        library, binding, shaft_evidence, shape_overlay, caption_overlay
+        library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
@@ -646,6 +656,7 @@ def export_fit_stills(
     shaft_evidence: ShaftAxisEvidence | None = None,
     shape_overlay: ShapeOverlayOptions | None = None,
     caption_overlay: CaptionOverlayOptions | None = None,
+    visual_package: FitVisualPackage | None = None,
 ) -> dict[str, Any]:
     """Publish selected source-sized PNGs using canonical video composition.
 
@@ -670,7 +681,7 @@ def export_fit_stills(
     if any(index not in binding.fit["frame_indices"] for index in selected):
         raise ValueError("Selected still frames must belong to the bound fit")
     anatomy, missing, overlays = _prepare_export_layers(
-        library, binding, shaft_evidence, shape_overlay, caption_overlay
+        library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
@@ -904,6 +915,11 @@ def _export_manifest(
         **({"video": media["video"]} if "video" in media else {}),
     }
     manifest.update(video_scope_provenance(binding.fit))
+    manifest["visual_package"] = (
+        None
+        if overlays is None or overlays.visual is None
+        else overlays.visual.provenance()
+    )
     if shapes is not None:
         manifest["shape_overlay"] = shapes.provenance
         manifest["club_representation"] = (
@@ -966,7 +982,15 @@ def _prepare_export_layers(
     shaft_evidence: ShaftAxisEvidence | None,
     shape_overlay: ShapeOverlayOptions | None,
     caption_overlay: CaptionOverlayOptions | None,
+    visual_package: FitVisualPackage | None = None,
 ) -> tuple[dict[str, Any], list[str], VideoOverlayLayers]:
+    # Imported lazily: the stills/video facade must load without MuJoCo.
+    from src.shared.python.workspace.necromatcher_fit_visual import (
+        resolve_fit_visual_package,
+    )
+
+    # Resolve before staging so a rejected package publishes no partial export.
+    visual = resolve_fit_visual_package(binding, visual_package)
     anatomy, missing = _anatomical_attachments(binding)
     shaft = (
         prepare_shaft_overlay(library, binding, shaft_evidence)
@@ -974,8 +998,12 @@ def _prepare_export_layers(
         else None
     )
     shapes = (
-        NativeShapeOverlay.prepare(binding, shape_overlay)
+        NativeShapeOverlay.prepare(
+            binding,
+            shape_overlay,
+            appearance=None if visual is None else visual.colors,
+        )
         if shape_overlay is not None
         else None
     )
-    return anatomy, missing, VideoOverlayLayers(shaft, shapes, caption_overlay)
+    return anatomy, missing, VideoOverlayLayers(shaft, shapes, caption_overlay, visual)

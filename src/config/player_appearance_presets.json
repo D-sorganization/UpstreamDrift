@@ -287,13 +287,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": -0.03,
-            "jaw": 0.0,
-            "nose": 0.08,
-            "mouth": -0.02,
-            "eyes": 0.0
-          }
+          "morph": {"width": 0.04, "jaw": 0.06, "nose": 0.08, "mouth": -0.02, "eyes": 0.0, "cheeks": 0.04, "nose_length": 0.03},
+          "detail": {"nose_curve": -0.2, "cheek_bones": -0.35}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -327,10 +322,11 @@
       "limitations": [
         "Listed dimensions are historical roster values; segment proportions and inertias are estimated rather than individually measured.",
         "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
-        "The broad-brimmed light hat is illustrative, not an exact garment reconstruction."
+        "The cap-free look follows the guide portrait; an optional broad-brimmed hat is illustrative, not an exact garment reconstruction."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": -0.12,
         "name": "greg_norman_1986_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -372,21 +368,16 @@
           "headwear": "hair",
           "headwear_material": "hair_blond",
           "model": "cc0_mesh",
-          "hair_style": "short_crop",
+          "hair_style": "swept_back",
           "hair_part": "left",
           "eye_color": "brown",
-          "cap_style": "straw_hat",
+          "cap_style": "none",
           "cap_material": "cap_white",
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": 0.02,
-            "jaw": 0.07,
-            "nose": 0.05,
-            "mouth": 0.0,
-            "eyes": -0.02
-          }
+          "morph": {"width": 0.03, "jaw": 0.08, "nose": 0.05, "mouth": 0.0, "eyes": -0.02, "brow": 0.07, "nose_width": 0.04, "nose_length": 0.03, "face_length": 0.04},
+          "detail": {"nose_curve": 0.2, "cheek_bones": 0.1}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -412,6 +403,11 @@
           "era": "1971 TOUR guide; video date/identity are uploader-attributed; roster listing is not a verified frame-specific measurement."
         },
         {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+          "values": "Period guide portrait used as a general appearance reference.",
+          "era": "1973 guide; grayscale portrait does not establish color."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=rAMUYnFe-W8",
           "values": "Public golf footage for appearance and motion reference.",
           "era": "1971 TOUR guide; video date/identity are uploader-attributed; presentation timing is not a calibrated capture clock."
@@ -424,6 +420,7 @@
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": -0.25,
         "name": "george_knudson_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -473,13 +470,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": -0.04,
-            "jaw": -0.03,
-            "nose": 0.1,
-            "mouth": -0.03,
-            "eyes": 0.01
-          }
+          "morph": {"width": -0.04, "jaw": -0.05, "nose": 0.1, "mouth": -0.03, "eyes": 0.01, "brow": 0.07, "nose_length": 0.06, "face_length": 0.06},
+          "detail": {"nose_curve": 0.15, "cheek_bones": 0.25}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -505,6 +497,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap; hair is obscured.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=JfKSVRV1vTA",
           "values": "Selected frames show a white cap and dark navy polo with a visible stripe pattern.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -514,7 +511,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass."
+        "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; the visible cap may not match a particular swing-footage era, and its logo is not reconstructed."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -563,7 +561,7 @@
           "hair_style": "side_swept",
           "hair_part": "none",
           "eye_color": "brown",
-          "cap_style": "none",
+          "cap_style": "baseball_cap",
           "cap_material": "cap_white",
           "cap_brim": 0.3,
           "sizing": "stature",
@@ -600,6 +598,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap and a full dark beard.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=xNXF3u7fuVI",
           "values": "Selected frames show a white cap and pale blue-gray polo.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -610,7 +613,8 @@
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
         "The pale blue-gray palette and +0.25 body_build are illustrative appearance settings from a single edited outfit reference; neither claims portrait likeness or is derived from roster mass.",
-        "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903."
+        "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903.",
+        "The official profile portrait is undated; its visible cap and grooming may not match a particular swing-footage era. The portrait beard is not used because the current beard shell reads as an abrupt, oversized mask in native preview."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -659,7 +663,7 @@
           "hair_style": "short_crop",
           "hair_part": "none",
           "eye_color": "brown",
-          "cap_style": "none",
+          "cap_style": "baseball_cap",
           "cap_material": "cap_white",
           "cap_brim": 0.3,
           "sizing": "stature",
@@ -696,6 +700,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+          "values": "Official PGA TOUR profile portrait shows short brown hair with a high, receding hairline and close-cropped facial hair.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=G_3NcKrZNdk",
           "values": "Selected rear-view frames show a white cap and dark navy polo; the source does not show his face clearly.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -705,7 +714,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass."
+        "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used because the current beard shell reads as a hard mask; receding_crop and hair_brown are a limited hair-contour approximation."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -749,9 +759,9 @@
         "head": {
           "enabled": true,
           "headwear": "hair",
-          "headwear_material": "hair_dark_brown",
+          "headwear_material": "hair_brown",
           "model": "cc0_mesh",
-          "hair_style": "short_crop",
+          "hair_style": "receding_crop",
           "hair_part": "none",
           "eye_color": "brown",
           "cap_style": "none",
@@ -791,6 +801,11 @@
           "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
         },
         {
+          "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+          "values": "Official PGA TOUR profile portrait shows very short dark hair with a receding hairline and light stubble.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
           "url": "https://www.youtube.com/watch?v=e2Bojr03bOQ",
           "values": "Selected frames show a dark cap and maroon polo with a visible stripe pattern.",
           "era": "Published edited footage; capture date for the selected outfit is not established."
@@ -800,7 +815,8 @@
         "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
         "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
         "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
-        "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass."
+        "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used and the receding hairline remains unmodeled: current beard and recession geometry were visually rejected, so the existing short crop is retained."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
@@ -898,6 +914,7 @@
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": 0.0,
         "name": "moe_norman_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -947,13 +964,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": 0.12,
-            "jaw": 0.08,
-            "nose": 0.08,
-            "mouth": 0.01,
-            "eyes": 0.0
-          }
+          "morph": {"width": 0.12, "jaw": 0.08, "nose": 0.08, "mouth": 0.01, "eyes": 0.0, "chin": 0.03, "brow": 0.03},
+          "detail": {"cheek_bones": -0.2}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -975,8 +987,13 @@
       "sources": [
         {
           "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
-          "values": "6 ft 3 in; 170 lb",
+          "values": "6 ft 3 in; 170 lb; guide portrait informs the stylized tousled hair.",
           "era": "1973 guide; instructional video identity/date rely on uploader."
+        },
+        {
+          "url": "https://www.pgatour.com/article/news/latest/2025/06/10/meet-the-man-who-almost-spoiled-johnny-millers-legendary-u-s-open-at-oakmont-john-schlee",
+          "values": "Retrospective includes attributed 1973 Oakmont press-conference photographs.",
+          "era": "1973 facial silhouette reference; visor obscures hairline."
         },
         {
           "url": "https://www.youtube.com/watch?v=Ccay_dm2jEk",
@@ -987,10 +1004,11 @@
       "limitations": [
         "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock.",
-        "The instructional clip is uploader-attributed; Schlee was not visually confirmed in the sampled 1973 USGA highlights. Curly hair remains a pending shared appearance feature."
+        "The instructional clip is uploader-attributed. Hair style is an approximation; the 1973 press-conference portrait obscures the hairline with a visor."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": -0.55,
         "name": "john_schlee_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -1032,7 +1050,7 @@
           "headwear": "hair",
           "headwear_material": "hair_dark_brown",
           "model": "cc0_mesh",
-          "hair_style": "swept_back",
+          "hair_style": "tousled_wave",
           "hair_part": "left",
           "eye_color": "brown",
           "cap_style": "none",
@@ -1040,13 +1058,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": -0.08,
-            "jaw": -0.05,
-            "nose": 0.08,
-            "mouth": -0.02,
-            "eyes": 0.0
-          }
+          "morph": {"width": 0.02, "jaw": 0.04, "nose": 0.08, "mouth": -0.02, "eyes": 0.0, "cheeks": 0.02, "brow": 0.06, "nose_width": 0.03, "nose_bridge": 0.04, "nose_length": 0.06, "eye_opening": -0.02, "face_length": 0.04},
+          "detail": {"nose_curve": 0.15, "cheek_bones": 0.35}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -1083,6 +1096,7 @@
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": -0.4,
         "name": "johnny_miller_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -1132,13 +1146,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": -0.04,
-            "jaw": -0.02,
-            "nose": 0.07,
-            "mouth": -0.02,
-            "eyes": 0.01
-          }
+          "morph": {"width": -0.04, "jaw": -0.03, "nose": 0.07, "mouth": -0.02, "eyes": 0.01, "chin": 0.05, "nose_length": 0.04, "face_length": 0.06},
+          "detail": {"nose_curve": -0.2, "cheek_bones": 0.4}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -1180,6 +1189,7 @@
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": 0.25,
         "name": "lee_trevino_stylized",
         "skin_tone": "skin_3",
         "clothing": "golf_polo_trousers",
@@ -1229,13 +1239,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": 0.08,
-            "jaw": 0.1,
-            "nose": 0.06,
-            "mouth": 0.03,
-            "eyes": 0.0
-          }
+          "morph": {"width": 0.08, "jaw": 0.1, "nose": 0.06, "mouth": 0.06, "eyes": 0.0, "cheeks": 0.08, "nose_width": 0.04},
+          "detail": {"nose_curve": -0.15, "cheek_bones": -0.2}
         },
         "body_model": "ellipsoid",
         "ball": {
@@ -1282,12 +1287,14 @@
         }
       ],
       "limitations": [
+        "Stylized facial proportions and body build are artistic candidates, not measured likeness or physical frame estimates.",
         "Selected dimensions convert the 1986 PGA TOUR Guide listing of 6 ft and 165 lb; an earlier 1984 PGA TOUR Guide lists 6 ft and 170 lb. Neither source ties those values to the exact 1986 photo date.",
         "The inspected 1984 PGA TOUR Guide portrait is a black-and-white head-and-shoulders photograph. It supports thick tousled curls, a long narrow face and nose, narrow chin, strong brow and thin lips; hair color, exact facial proportions and 1986 clothing are uncertain. The St Andrews catalog confirms an archival 1986 Masters photograph, but its viewer was inaccessible here.",
         "The muted light polo and dark trousers are neutral illustrative styling, not an asserted 1986 outfit. Hair color, skin swatch, face morph and body proportions remain artistic approximations rather than measured likeness."
       ],
       "appearance": {
         "schema_version": "appearance-v1",
+        "body_build": -0.45,
         "name": "mac_ogrady_stylized",
         "skin_tone": "skin_2",
         "clothing": "golf_polo_trousers",
@@ -1344,7 +1351,7 @@
           "headwear": "hair",
           "headwear_material": "hair_dark_brown",
           "model": "cc0_mesh",
-          "hair_style": "swept_back",
+          "hair_style": "short_curls",
           "hair_part": "none",
           "eye_color": "brown",
           "cap_style": "none",
@@ -1352,21 +1359,8 @@
           "cap_brim": 0.3,
           "sizing": "stature",
           "height_over_stature": 0.132,
-          "morph": {
-            "width": -0.06,
-            "jaw": -0.05,
-            "nose": 0.06,
-            "mouth": -0.06,
-            "eyes": -0.03,
-            "cheeks": -0.02,
-            "chin": 0.05,
-            "brow": 0.05,
-            "nose_width": -0.03,
-            "nose_bridge": 0.03,
-            "nose_length": 0.06,
-            "eye_opening": -0.02,
-            "face_length": 0.1
-          }
+          "morph": {"width": -0.08, "jaw": -0.07, "nose": 0.06, "mouth": -0.06, "eyes": -0.03, "cheeks": -0.02, "chin": 0.05, "brow": 0.08, "nose_width": -0.08, "nose_bridge": 0.1, "nose_length": 0.08, "eye_opening": -0.05, "face_length": 0.1},
+          "detail": {"nose_curve": 0.35, "cheek_bones": 0.5}
         },
         "body_model": "ellipsoid",
         "ball": {

@@ -14,13 +14,21 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_MULTI_MUSCLE = REPO_ROOT / "src/shared/python/biomechanics/multi_muscle.py"
+_MYOSUITE_ADAPTER = REPO_ROOT / "src/shared/python/biomechanics/myosuite_adapter.py"
+_HELP_SYSTEM = REPO_ROOT / "src/shared/python/gui_pkg/help_system.py"
+_LAUNCHER_UTILS = REPO_ROOT / "src/shared/python/gui_pkg/launcher_utils.py"
+
 
 class TestAntagonistPairMuscleNames:
     """AntagonistPair must expose muscle_names to avoid 3-level chain traversal."""
 
     def test_muscle_names_property_exists(self) -> None:
         """AntagonistPair must have a muscle_names property."""
-        source = Path("src/shared/python/biomechanics/multi_muscle.py").read_text()
+        source = _MULTI_MUSCLE.read_text()
         tree = ast.parse(source)
         pair_class = next(
             n
@@ -39,7 +47,7 @@ class TestAntagonistPairMuscleNames:
 
     def test_myosuite_adapter_uses_muscle_names(self) -> None:
         """_get_muscle_names in myosuite_adapter.py must not use .agonist.muscles chain."""
-        source = Path("src/shared/python/biomechanics/myosuite_adapter.py").read_text()
+        source = _MYOSUITE_ADAPTER.read_text()
         lines = source.splitlines()
         violations = [
             line
@@ -57,7 +65,7 @@ class TestHelpSystemPathLOD:
 
     def test_help_system_no_four_level_parent_chain(self) -> None:
         """help_system.py must import SUITE_ROOT instead of chaining 4x .parent."""
-        source = Path("src/shared/python/gui_pkg/help_system.py").read_text()
+        source = _HELP_SYSTEM.read_text()
         lines = source.splitlines()
         violations = [
             line
@@ -72,7 +80,7 @@ class TestHelpSystemPathLOD:
 
     def test_help_system_imports_suite_root(self) -> None:
         """help_system.py must import SUITE_ROOT from src.shared.python."""
-        source = Path("src/shared/python/gui_pkg/help_system.py").read_text()
+        source = _HELP_SYSTEM.read_text()
         assert "SUITE_ROOT" in source, (
             "help_system.py must import and use SUITE_ROOT from src.shared.python "
             "instead of re-computing 4-level parent chain."
@@ -84,7 +92,7 @@ class TestLauncherUtilsPathLOD:
 
     def test_launcher_utils_no_four_level_parent_chain(self) -> None:
         """launcher_utils.py must not chain 4x .parent to find repo root."""
-        source = Path("src/shared/python/gui_pkg/launcher_utils.py").read_text()
+        source = _LAUNCHER_UTILS.read_text()
         lines = source.splitlines()
         violations = [
             line
@@ -99,7 +107,7 @@ class TestLauncherUtilsPathLOD:
 
     def test_launcher_utils_imports_suite_root(self) -> None:
         """launcher_utils.py must import SUITE_ROOT from src.shared.python."""
-        source = Path("src/shared/python/gui_pkg/launcher_utils.py").read_text()
+        source = _LAUNCHER_UTILS.read_text()
         assert "SUITE_ROOT" in source, (
             "launcher_utils.py must import and use SUITE_ROOT from src.shared.python "
             "instead of re-computing 4-level parent chain."

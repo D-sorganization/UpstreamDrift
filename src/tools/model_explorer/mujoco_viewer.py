@@ -350,31 +350,42 @@ class MuJoCoViewerWidget(QWidget):
         return errors
 
     def _update_render(self) -> None:
-        """Update the rendered image."""
+        """Update the rendered image.
+
+        Design by Contract
+        ------------------
+        Post: every viewport touch is adjacent to its own liveness check; a
+        teardown landing while ``render()`` is in flight ends the slot
+        silently instead of raising into the Qt event loop (merge-group run
+        46265745529 evicted queue group pr-16041 through this gap).
+        """
         if not self._renderer or sip.isdeleted(self._viewport):
             return
 
+        viewport_size = self._viewport.size()
         image = self._renderer.render()
-        if image is not None:
-            # Convert numpy array to QImage
-            h, w, c = image.shape
-            bytes_per_line = c * w
-            q_image = QImage(
-                image.data,
-                w,
-                h,
-                bytes_per_line,
-                QImage.Format.Format_RGB888,
-            )
-            pixmap = QPixmap.fromImage(q_image)
+        if image is None or sip.isdeleted(self._viewport):
+            return
 
-            # Scale to fit viewport
-            scaled = pixmap.scaled(
-                self._viewport.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._viewport.setPixmap(scaled)
+        # Convert numpy array to QImage
+        h, w, c = image.shape
+        bytes_per_line = c * w
+        q_image = QImage(
+            image.data,
+            w,
+            h,
+            bytes_per_line,
+            QImage.Format.Format_RGB888,
+        )
+        pixmap = QPixmap.fromImage(q_image)
+
+        # Scale to fit the size captured before the render call
+        scaled = pixmap.scaled(
+            viewport_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._viewport.setPixmap(scaled)
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:
         """Handle mouse press for camera control."""

@@ -52,6 +52,68 @@ def _pin_hash(obj: object, attr: str, payload: dict[str, Any]) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class FacingAlignmentResult:
+    """Outcome of checking and correcting golfer facing yaw against target."""
+
+    raw_dot: float
+    corrected_dot: float
+    correction_rad: float
+    was_reversed: bool
+    aligned_forward: tuple[float, float, float]
+
+
+def _unit_xy(vec: Sequence[float], name: str) -> tuple[float, float, float]:
+    """Validate 3D finite vector and return unit XY components plus Z."""
+    if len(vec) != 3:
+        raise ValueError(f"{name} must have 3 elements, got {len(vec)}")
+    fx, fy, fz = (val.check_float(v, name) for v in vec)
+    norm = math.hypot(fx, fy)
+    if norm <= 1e-9:
+        raise ValueError(f"{name} must have non-zero horizontal XY norm")
+    return fx / norm, fy / norm, fz
+
+
+def _rotate_z(vec: Sequence[float], yaw_rad: float) -> tuple[float, float, float]:
+    """Rotate a 3D vector around the vertical +Z axis by yaw_rad radians."""
+    x, y, z = (val.check_float(v, "vec") for v in vec)
+    c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+    return (c * x - s * y, s * x + c * y, z)
+
+
+def compute_facing_yaw_correction_rad(
+    model_forward: Sequence[float], target_facing: Sequence[float]
+) -> float:
+    """Compute signed Z-yaw correction in [-pi, pi] aligning model to target."""
+    mx, my, _ = _unit_xy(model_forward, "model_forward")
+    tx, ty, _ = _unit_xy(target_facing, "target_facing")
+    return math.atan2(mx * ty - my * tx, mx * tx + my * ty)
+
+
+def align_golfer_facing_yaw(
+    model_forward: Sequence[float],
+    target_facing: Sequence[float],
+    *,
+    yaw_offset_rad: float = 0.0,
+) -> FacingAlignmentResult:
+    """Apply yaw_offset_rad and compute remaining facing alignment correction."""
+    val.check_float(yaw_offset_rad, "yaw_offset_rad")
+    rotated = _rotate_z(model_forward, yaw_offset_rad)
+    mx, my, _ = _unit_xy(rotated, "model_forward")
+    tx, ty, _ = _unit_xy(target_facing, "target_facing")
+    raw_dot = mx * tx + my * ty
+    corr = math.atan2(mx * ty - my * tx, raw_dot)
+    aligned = _rotate_z(rotated, corr)
+    ax, ay, _ = _unit_xy(aligned, "aligned_forward")
+    return FacingAlignmentResult(
+        raw_dot=raw_dot,
+        corrected_dot=ax * tx + ay * ty,
+        correction_rad=corr,
+        was_reversed=raw_dot < 0.0,
+        aligned_forward=aligned,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class SlidingWindowFitterConfig:
     """Immutable solver configuration with ADR-0059 coupled trunk default."""
 
@@ -67,12 +129,16 @@ class SlidingWindowFitterConfig:
     max_nfev: int = 40
     lumbar_split_ratios: tuple[float, float, float] = BRUNO_LUMBAR
     thoracic_split_ratios: tuple[float, float, float] = BRUNO_THORACIC
+    facing_yaw_offset_rad: float = math.pi
+    enforce_facing_alignment: bool = True
     config_sha256: str = ""
 
     def __post_init__(self) -> None:
         """Validate solver parameters and pin deterministic config SHA-256."""
         val.check_bool(self.trunk_coupled, "trunk_coupled")
+        val.check_bool(self.enforce_facing_alignment, "enforce_facing_alignment")
         val.check_str(self.model_id, "model_id")
+        val.check_float(self.facing_yaw_offset_rad, "facing_yaw_offset_rad")
         for fn in ("window_size", "stride", "max_nfev"):
             val.check_pos_int(getattr(self, fn), fn)
         for fn in ("grip_tol_m", "foot_slip_tol_m", "reprojection_gate"):
@@ -85,6 +151,9 @@ class SlidingWindowFitterConfig:
         d = asdict(self)
         d.pop("config_sha256", None)
         _pin_hash(self, "config_sha256", d)
+
+
+TigerFitConfig = SlidingWindowFitterConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,10 +373,22 @@ def _solve(
 
 
 def fit_tiger_trajectory(
-    obs: FitterObservationInput, config: SlidingWindowFitterConfig | None = None
+    obs: FitterObservationInput,
+    config: SlidingWindowFitterConfig | None = None,
+    *,
+    model_forward: Sequence[float] | None = None,
+    target_facing: Sequence[float] | None = None,
 ) -> TigerFitResult:
     """Run sliding-window kinematic fit and return hash-pinned TigerFitResult."""
     cfg = config or SlidingWindowFitterConfig()
+    if model_forward is not None and target_facing is not None:
+        facing = align_golfer_facing_yaw(
+            model_forward, target_facing, yaw_offset_rad=cfg.facing_yaw_offset_rad
+        )
+        if cfg.enforce_facing_alignment and facing.raw_dot <= 0.0:
+            raise ValueError(
+                "Golfer facing is reversed (dot <= 0); apply 180-degree yaw correction"
+            )
     tgt = np.asarray(obs.target_joints, dtype=np.float64)
     wts = np.asarray(obs.observation_weights, dtype=np.float64)
     q_fit = _solve(tgt, wts, obs.phases, cfg)
