@@ -10,16 +10,26 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from src.config.parity_tolerances_loader import require_within_registered_budget
 from src.shared.python.loop_nullspace.evidence import check_shape, readonly_float
 
 Array = NDArray[np.float64]
 
 MAX_PLAYBACK_DT_S: float = 1.0 / 60.0
-DEFAULT_POS_TOL_M: float = 5e-3
+# Held to the registered grip_flexible_shaft.loop_closure_mm budget (1.0 mm): a
+# shipped default looser than the governed budget fails closed at import.
+DEFAULT_POS_TOL_M: float = require_within_registered_budget(
+    1.0e-3,
+    "grip_flexible_shaft",
+    "loop_closure_mm",
+    unit_scale=1.0e-3,
+    parameter="DEFAULT_POS_TOL_M",
+)
 DEFAULT_ORI_TOL_RAD: float = 5e-3
 DEFAULT_VEL_TOL_MPS: float = 1e-6
 DEFAULT_ACC_TOL_MPS2: float = 1e-6
 DEFAULT_PROJ_TOL: float = 1e-10
+DEFAULT_MAX_STEP_RAD: float = 0.5
 DEFAULT_CLOSURE_SITE_A: str = "native_closure_a"
 DEFAULT_CLOSURE_SITE_B: str = "native_closure_b"
 DEFAULT_RIGHT_ARM_DOFS: tuple[str, ...] = tuple(
@@ -50,6 +60,12 @@ class GripClosureResidual:
         pe, oe = float(self.pos_error_m), float(self.ori_error_rad)
         if not np.isfinite(pe) or pe < 0.0 or not np.isfinite(oe) or oe < 0.0:
             raise ValueError("pos_error_m and ori_error_rad must be finite and >= 0")
+        for vec, scalar, name in ((pv, pe, "pos_error_m"), (ov, oe, "ori_error_rad")):
+            magnitude = float(np.linalg.norm(vec))
+            if abs(magnitude - scalar) > 1.0e-9 * max(1.0, magnitude):
+                raise ValueError(
+                    f"{name} must equal the 2-norm of its vector component"
+                )
         _freeze(
             self,
             pos_error_vec_m=pv,
@@ -61,17 +77,41 @@ class GripClosureResidual:
 
 @dataclass(frozen=True)
 class GripProjectionConfig:
-    """Solver tolerances and damping settings for closed-loop grip projection."""
+    """Solver tolerances and damping settings for closed-loop grip projection.
+
+    No tolerance may be looser than the module default; ``pos_tol_m`` is additionally
+    bound by the registered ``grip_flexible_shaft.loop_closure_mm`` budget, so a
+    loosened config raises instead of certifying an open grip as closed.
+    """
 
     pos_tol_m: float = DEFAULT_POS_TOL_M
     ori_tol_rad: float = DEFAULT_ORI_TOL_RAD
     max_iters: int = 50
     damping: float = 1e-4
-    max_step_rad: float = 0.5
+    max_step_rad: float = DEFAULT_MAX_STEP_RAD
 
     def __post_init__(self) -> None:
-        if self.max_iters < 1 or self.damping <= 0.0 or not np.isfinite(self.damping):
+        if self.max_iters < 1:
+            raise ValueError("max_iters must be >= 1")
+        if self.damping <= 0.0 or not np.isfinite(self.damping):
             raise ValueError("max_iters >= 1 and positive finite damping required")
+        for name, ceiling in (
+            ("ori_tol_rad", DEFAULT_ORI_TOL_RAD),
+            ("max_step_rad", DEFAULT_MAX_STEP_RAD),
+        ):
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or value <= 0.0 or value > ceiling:
+                raise ValueError(f"{name}={value!r} must be in (0, {ceiling}]")
+        _freeze(
+            self,
+            pos_tol_m=require_within_registered_budget(
+                self.pos_tol_m,
+                "grip_flexible_shaft",
+                "loop_closure_mm",
+                unit_scale=1.0e-3,
+                parameter="GripProjectionConfig.pos_tol_m",
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -159,7 +199,12 @@ def compute_closure_jacobian(
     site_a: str = DEFAULT_CLOSURE_SITE_A,
     site_b: str = DEFAULT_CLOSURE_SITE_B,
 ) -> tuple[Array, Array]:
-    """Compute world-frame 6 x nv closure Jacobian ``J_c`` and ``J_dot_c``."""
+    """Compute world-frame 6 x nv closure Jacobian ``J_c`` and ``J_dot_c``.
+
+    ``mj_data`` must already carry advanced kinematics (``mj_forward``); a buffer
+    that does not yields a zero ``J_c``, which :func:`compute_velocity_projector`
+    rejects rather than certifying.
+    """
     import mujoco
 
     nv = int(mj_model.nv)
@@ -190,7 +235,12 @@ def project_grip_pose(
     site_b: str = DEFAULT_CLOSURE_SITE_B,
     config: GripProjectionConfig | None = None,
 ) -> ProjectedSwingPose:
-    """Project ``qpos`` onto the dual-grip weld manifold BEFORE ``mj_forward``."""
+    """Project ``qpos`` onto the dual-grip weld manifold without ``mj_forward``.
+
+    The caller needs no pre-advanced ``mj_data``: each iteration runs the
+    ``mj_kinematics`` + ``mj_comPos`` pair that ``mj_jacSite`` reads, which keeps
+    one full ``mj_forward`` per projected frame for the playback budget.
+    """
     import mujoco
 
     cfg = config or GripProjectionConfig()
@@ -208,6 +258,7 @@ def project_grip_pose(
     for it in range(cfg.max_iters):
         mj_data.qpos[:] = q_work
         mujoco.mj_kinematics(mj_model, mj_data)
+        mujoco.mj_comPos(mj_model, mj_data)
         pv, ov = _site_error_6d(mj_data, id_a, id_b)
         if (
             np.linalg.norm(pv) <= cfg.pos_tol_m
@@ -217,6 +268,11 @@ def project_grip_pose(
         mujoco.mj_jacSite(mj_model, mj_data, jac_a[:3], jac_a[3:], id_a)
         mujoco.mj_jacSite(mj_model, mj_data, jac_b[:3], jac_b[3:], id_b)
         j_sub = (jac_a - jac_b)[:, v_idx]
+        if not j_sub.any():
+            raise ValueError(
+                "closure Jacobian is degenerate: the active DOFs cannot move the"
+                " gripper-club sites, so projecting would be a silent no-op"
+            )
         dq = -j_sub.T @ np.linalg.solve(j_sub @ j_sub.T + reg, np.concatenate((pv, ov)))
         step = float(np.max(np.abs(dq)))
         if step > cfg.max_step_rad:
@@ -237,10 +293,26 @@ def project_grip_pose(
 def compute_velocity_projector(
     J_c: Array, *, proj_tol: float = DEFAULT_PROJ_TOL, rcond: float = 1e-10
 ) -> Array:
-    """Compute velocity null-space projector ``N = I - J_c^+ J_c``."""
+    """Compute velocity null-space projector ``N = I - J_c^+ J_c``.
+
+    Precondition: ``J_c`` has full row rank. A zero or rank-deficient ``J_c`` means
+    the closure constraint was never evaluated, and it used to yield the identity
+    matrix -- which passes every downstream ``||J_c v|| <= tol`` check vacuously.
+    """
     j_arr = np.asarray(J_c, dtype=float)
     if j_arr.ndim != 2 or not np.isfinite(j_arr).all():
         raise ValueError("J_c must be a finite 2-D matrix")
+    if not np.isfinite(proj_tol) or proj_tol <= 0.0:
+        raise ValueError(f"proj_tol={proj_tol!r} must be finite and > 0")
+    sigma_max = float(np.linalg.norm(j_arr, 2))
+    required_rank = min(j_arr.shape)
+    rank = int(np.linalg.matrix_rank(j_arr, tol=sigma_max * max(j_arr.shape) * rcond))
+    if rank < required_rank:
+        raise ValueError(
+            f"closure Jacobian is degenerate: rank {rank}/{required_rank}, "
+            f"sigma_max={sigma_max:.3e} -- J_c was evaluated on a configuration "
+            "whose kinematics were not advanced, or the constraint is redundant"
+        )
     n_mat = np.eye(j_arr.shape[1]) - np.linalg.pinv(j_arr, rcond=rcond) @ j_arr
     err_null = float(np.linalg.norm(j_arr @ n_mat))
     err_idem = float(np.linalg.norm(n_mat @ n_mat - n_mat))

@@ -11,6 +11,10 @@ import pytest
 
 mujoco = pytest.importorskip("mujoco")
 
+from src.config.parity_tolerances_loader import (  # noqa: E402
+    ParityToleranceError,
+    registered_maximum,
+)
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (  # noqa: E402
     export_full_body_mjcf,
 )
@@ -21,6 +25,8 @@ BUNDLE_PATH = (
     Path(__file__).resolve().parents[4]
     / "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
 )
+# grip_flexible_shaft.loop_closure_mm expressed in metres.
+REGISTERED_CLOSURE_BUDGET_M = 1.0e-3
 
 
 @pytest.fixture(scope="module")
@@ -48,10 +54,24 @@ def _to_mj_qpos(m: Any, qidx: np.ndarray, qb: np.ndarray) -> np.ndarray:
     return qpos
 
 
+def _detached_address(driver_bundle: dict[str, Any]) -> np.ndarray:
+    """Address pose with the right arm dragged away from its native closure."""
+    m = driver_bundle["m"]
+    q_det = _to_mj_qpos(m, driver_bundle["qidx"], driver_bundle["q0"])
+    for dof, delta in (
+        ("RSInputX", 0.15),
+        ("RSInputY", -0.12),
+        ("REInput", 0.22),
+        ("RWInputX", -0.18),
+    ):
+        q_det[m.joint(dof).qposadr[0]] += delta
+    return q_det
+
+
 def test_interface_freeze_constants_and_dtos() -> None:
     """Verify Interface Freeze constants and frozen DbC DTO invariants."""
     assert pytest.approx(1.0 / 60.0) == gp.MAX_PLAYBACK_DT_S
-    assert gp.DEFAULT_POS_TOL_M == 5e-3
+    assert gp.DEFAULT_POS_TOL_M == 1e-3
     assert 0.0 < gp.DEFAULT_ORI_TOL_RAD <= 0.02
     assert 0.0 < gp.DEFAULT_VEL_TOL_MPS <= 1e-4
     assert 0.0 < gp.DEFAULT_ACC_TOL_MPS2 <= 1e-4
@@ -69,15 +89,8 @@ def test_address_detached_right_wrist_closed_by_projection(
     driver_bundle: dict[str, Any],
 ) -> None:
     """Detached right wrist at address (native_closure_a vs native_closure_b) closes."""
-    m, d, qidx = driver_bundle["m"], driver_bundle["d"], driver_bundle["qidx"]
-    q_det = _to_mj_qpos(m, qidx, driver_bundle["q0"])
-    for dof, delta in (
-        ("RSInputX", 0.15),
-        ("RSInputY", -0.12),
-        ("REInput", 0.22),
-        ("RWInputX", -0.18),
-    ):
-        q_det[m.joint(dof).qposadr[0]] += delta
+    m, d = driver_bundle["m"], driver_bundle["d"]
+    q_det = _detached_address(driver_bundle)
     before = gp.measure_grip_closure_residual(m, d, q_det)
     assert before.pos_error_m > 0.05 and before.ori_error_rad > 0.10
     proj = gp.project_grip_pose(m, d, q_det, active_dof_names=gp.DEFAULT_RIGHT_ARM_DOFS)
@@ -160,3 +173,124 @@ def test_full_swing_perturbed_frames_close_cleanly(
         ap, ao = max(ap, p.residual.pos_error_m), max(ao, p.residual.ori_error_rad)
     assert bp > 0.04 and bo > 0.10
     assert ap <= gp.DEFAULT_POS_TOL_M and ao <= gp.DEFAULT_ORI_TOL_RAD
+
+
+# --- FIX-NEEDED remediation ------------------------------------------------
+
+
+def test_projection_is_independent_of_mj_data_warm_state(
+    driver_bundle: dict[str, Any],
+) -> None:
+    """B1: projecting from a virgin MjData must reach the same grip.
+
+    ``mj_jacSite`` needs the ``mj_comPos`` stage; with ``mj_kinematics`` alone the
+    solver iterated on an all-zero Jacobian and returned the input untouched.
+    """
+    m = driver_bundle["m"]
+    q_det = _detached_address(driver_bundle)
+
+    warmed = mujoco.MjData(m)
+    gp.measure_grip_closure_residual(m, warmed, q_det)
+    cold = mujoco.MjData(m)
+
+    res_warm = gp.project_grip_pose(m, warmed, q_det)
+    res_cold = gp.project_grip_pose(m, cold, q_det)
+
+    assert res_cold.converged and res_cold.iterations < 50
+    assert res_cold.residual.pos_error_m <= gp.DEFAULT_POS_TOL_M
+    assert res_cold.residual.ori_error_rad <= gp.DEFAULT_ORI_TOL_RAD
+    np.testing.assert_allclose(res_cold.qpos, res_warm.qpos, atol=1e-12)
+    assert float(np.max(np.abs(res_cold.qpos - q_det))) > 1e-3
+
+
+def test_cold_trajectory_projects_its_first_substep(
+    driver_bundle: dict[str, Any],
+) -> None:
+    """B1: the 60 fps path may not lean on a buffer a previous call warmed."""
+    m = driver_bundle["m"]
+    key_q = np.array(
+        [
+            _detached_address(driver_bundle),
+            _to_mj_qpos(m, driver_bundle["qidx"], driver_bundle["q0"]),
+        ]
+    )
+    traj = gp.project_trajectory_60fps(
+        m, mujoco.MjData(m), np.array([0.0, 0.05]), key_q
+    )
+    assert traj.all_converged
+    assert traj.max_pos_error_m <= gp.DEFAULT_POS_TOL_M
+
+
+def test_degenerate_closure_jacobian_fails_closed(
+    driver_bundle: dict[str, Any],
+) -> None:
+    """B2: a zero or rank-deficient J_c is a broken constraint, not a satisfied one.
+
+    An all-zero ``J_c`` used to yield the identity projector, so every closure
+    check reported ``0 <= tol`` and certified an unconstrained body as welded.
+    """
+    m = driver_bundle["m"]
+    nv = int(m.nv)
+    zero = np.zeros((6, nv))
+    with pytest.raises(ValueError, match="rank"):
+        gp.compute_velocity_projector(zero)
+    rank_one = np.zeros((6, nv))
+    rank_one[:2, 0] = 1.0
+    with pytest.raises(ValueError, match="rank"):
+        gp.compute_velocity_projector(rank_one)
+    with pytest.raises(ValueError, match="rank"):
+        gp.project_velocity_closure(zero, np.ones(nv))
+    with pytest.raises(ValueError, match="rank"):
+        gp.project_acceleration_closure(
+            zero, np.zeros((6, nv)), np.zeros(nv), np.ones(nv)
+        )
+    with pytest.raises(ValueError, match="proj_tol"):
+        gp.compute_velocity_projector(np.eye(6, nv), proj_tol=0.0)
+
+    # The CI blind spot: a virgin MjData yields a structurally zero J_c.
+    cold_j_c, _ = gp.compute_closure_jacobian(m, mujoco.MjData(m))
+    with pytest.raises(ValueError, match="rank"):
+        gp.compute_velocity_projector(cold_j_c)
+
+
+def test_position_tolerance_is_bound_by_the_registered_closure_budget() -> None:
+    """B3 + N1: the shipped tolerance may not be looser than the governed budget."""
+    registered_mm = registered_maximum("grip_flexible_shaft", "loop_closure_mm")
+    assert registered_mm * 1.0e-3 == REGISTERED_CLOSURE_BUDGET_M
+    assert gp.DEFAULT_POS_TOL_M == REGISTERED_CLOSURE_BUDGET_M
+    with pytest.raises(ParityToleranceError):
+        gp.GripProjectionConfig(pos_tol_m=5.0e-3)
+    with pytest.raises(ParityToleranceError):
+        gp.GripProjectionConfig(pos_tol_m=1e9)
+    for bad in (float("nan"), float("inf"), 0.0, -1.0):
+        with pytest.raises(ValueError):
+            gp.GripProjectionConfig(pos_tol_m=bad)
+    for bad in (float("nan"), float("inf"), 0.0, -1.0, 1e9):
+        with pytest.raises(ValueError):
+            gp.GripProjectionConfig(ori_tol_rad=bad)
+        with pytest.raises(ValueError):
+            gp.GripProjectionConfig(max_step_rad=bad)
+
+
+def test_closure_residual_scalar_must_match_its_vector_component() -> None:
+    """N4: a DTO whose scalar contradicted its vector used to be accepted."""
+    with pytest.raises(ValueError):
+        gp.GripClosureResidual(np.array([1e-4, 0.0, 0.0]), np.zeros(3), 5e-2, 0.0)
+    with pytest.raises(ValueError):
+        gp.GripClosureResidual(np.zeros(3), np.array([0.0, 1e-4, 0.0]), 0.0, 5e-2)
+    ok = gp.GripClosureResidual(np.array([3e-4, 4e-4, 0.0]), np.zeros(3), 5e-4, 0.0)
+    assert ok.pos_error_m == pytest.approx(5e-4)
+
+
+def test_default_arm_dof_tuple_does_not_diverge_from_the_governed_constant() -> None:
+    """N3: drift guard.
+
+    Re-exporting ``TRAIL_ARM_WELD_COORDINATES`` here would drag ~1300 extra
+    modules into this audit kernel through ``motion_matching.pipeline``, so the
+    single source of truth is bound by assertion instead of by import.
+    """
+    from src.shared.python.motion_matching.pipeline.constants import (
+        TRAIL_ARM_WELD_COORDINATES,
+    )
+
+    assert tuple(TRAIL_ARM_WELD_COORDINATES) == gp.DEFAULT_RIGHT_ARM_DOFS
