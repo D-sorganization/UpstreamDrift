@@ -236,8 +236,12 @@ def test_gate_publishes_the_bounds_and_telemetry_it_applied() -> None:
     assert bought.passed and strict.passed
     assert bought.applied_bounds["max_power_residual_j"] == 5.0
     assert strict.applied_bounds["max_power_residual_j"] == 15.0
+    # This wrapped a qualified gate in an empty report to reach the exporter,
+    # which is the shape that claimed a sweep ran and produced nothing. Driving
+    # the sweep under the same tightened bounds exports the same gate and says
+    # something true.
     exported = export_model_scenario_dict(
-        H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, bought, ())
+        run_gated_h2_radius_lock_sweep(_qualified_input(), tight)
     )
     assert exported["gate"]["applied_bounds"]["max_kappa_cv"] == 0.10
     assert exported["gate"]["evaluated_inputs"]["work_ledger_status"] == "resolved"
@@ -282,7 +286,7 @@ def test_gate_payload_carries_the_provenance_the_docstring_promises() -> None:
     json.dumps(payload, allow_nan=False)
 
     exported = export_model_scenario_dict(
-        H2PerturbationSweepReport(MODEL_SCENARIO_PROVENANCE, gate, ())
+        run_gated_h2_radius_lock_sweep(_qualified_input(), QualificationBounds())
     )
     assert exported["gate"]["provenance_tag"] == MODEL_SCENARIO_PROVENANCE
     json.dumps(exported, allow_nan=False)

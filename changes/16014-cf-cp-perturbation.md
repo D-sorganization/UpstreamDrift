@@ -121,3 +121,74 @@ Verification: 84 passed across the three WP-4 files on py 3.12 (82 before the ch
 whole `tests/unit/biomechanics` suite is green at 682 passed / 3 skipped / 0 failed in 95 s;
 `ruff check` and `ruff format --check` clean on all three touched files; `mypy` replayed through
 `pre-commit run mypy --hook-stage pre-push` passes.
+
+## A Verdict Must Attest to the Record It Names, Not Merely Cite It (#16014)
+
+The section above made every verdict publish thresholds and a record name. Driving the shipped class
+at `f6875f472f` showed that the control checks the _presence_ of provenance and never its _content_,
+so four routes to a qualification that consulted nothing were still open, each measured by
+constructing the exported object:
+
+- `applied_bounds = {power 1e18, attrition 1.0, kappa 1e18, floor 1e-9}` with
+  `bounds_source["record"] = "parity_tolerances.yaml"` constructed and exported `passed: true`.
+  Those are the exact numbers the review bought and #16049 refused on `QualificationBounds`; the
+  verdict carried them unchecked, so naming a record the payload never read was enough.
+- `applied_bounds = {"whatever": 1.0}` satisfied "must name the thresholds", so all four governed
+  numbers could be omitted while the payload still claimed provenance.
+- `passed=True` published beside `kappa_cv` 5.0 and its own `max_kappa_cv` 0.25, beside
+  `work_ledger_status="closure_violation"`, beside `kappa_cv_source="Cohen's kappa"`, and beside
+  `kappa_cv_producer_importable=True` on a branch where `find_spec` says the producer is absent. The
+  availability flag was measured rather than declared at the gate, and self-certifiable again one
+  object downstream.
+- `H2PerturbationSweepReport("model_scenario", qualified_gate, ())` exported
+  `sweep_executed: true, samples: []` - a sweep that ran and produced nothing to read.
+
+No threshold value moved and `src/config/parity_tolerances.yaml` is untouched (still blob
+`57726384d6f0`, byte-identical with the sibling #16030).
+
+- The input-to-threshold pairing now lives in one table (`_GOVERNED_CEILINGS`,
+  `_WORK_DENOMINATOR_CRITERION`, `_MIRRORED_WP2_CONTRACT`) read by the evaluator that decides _and_
+  the verdict that reports the decision, so a criterion added to one cannot be left unbound in the
+  exported payload. `evaluate_wp2_qualification_gate` builds its ceiling loop from the same table;
+  its violation messages and their order are unchanged.
+- `QualificationGateResult.__post_init__` rebuilds a `QualificationBounds` from the numbers the
+  verdict itself publishes. That class is the single authority on what the record permits, so
+  loosened, missing and foreign keys are refused by reusing the existing rule instead of restating it
+  - and `ParityToleranceError` is a `ValueError`, so the refusal stays inside the module's contract.
+    `rate 1e18` is refused by the range check before the record comparison runs, which is the other
+    message a caller sees; the test names both paths rather than asserting one that cannot occur.
+- The two mirrored WP-2 numbers must equal the constants the gate applies, so a payload cannot widen
+  the closure contract it claims to have satisfied.
+- A `passed=True` verdict is re-derived against its own `evaluated_inputs`: no published reading may
+  breach its published ceiling or fall under its published floor, the ledger status must be
+  `"resolved"`, the kappa attribution must be in the registry, and the availability flag must match
+  what the import system measures. The rule is directional on purpose - blocked verdicts exist to
+  publish telemetry that breaches their bounds - and it is the same principle this branch already
+  applies to WP-2, where a hand-typed `"resolved"` is re-checked instead of accepted on assertion.
+- `H2PerturbationSweepReport` refuses a qualified report carrying no samples; a verdict on its own is
+  exported through `QualificationGateResult.to_dict`, which already carries the tags. Two fixtures
+  had been using the empty shape to reach the exporter, so they now drive the real sweep.
+- Red-first: 17 of the 21 new cases fail at the unmodified head and only the 4 accepted-boundary
+  cases pass, so the additions demonstrate an absent control rather than a renamed one.
+- Mutation sweep on the final code, to show the new guards bind rather than merely pass: removing the
+  record attestation fails 8 tests, removing the pass-claim re-derivation fails 8, allowing a
+  qualified empty report fails 1, dropping `kappa_cv` from the shared pairing table fails 7 (the
+  single table is load-bearing on both sides), un-checking the mirrored WP-2 value fails 1,
+  inverting the floor direction fails 33, and removing the producer-registry and availability checks
+  each fail 1. Eight of eight caught against a green baseline.
+
+Deliberately not taken: the report-level cross-row geometry rule (rows sharing a phase must share one
+baseline and contract monotonically with lock strength), which is the half of review finding 3 that
+needs the empirical `eff_r` anchor and stays under epic #16010; promoting "named but absent" in
+`kappa_cv_producer_importable` from disclosure to violation, which belongs with the `cf_cp_uncertainty_ledger`
+import once #16029 lands; and the floor-aware shared drift check, which belongs to #15794's validator.
+Still open from the sections above: the real `kappa_cv` producer and the `speed_delta_mps` identity
+needing WP-1 geometry.
+
+Verification: 105 passed / 0 failed across the four WP-4 files on py 3.12 (84 before the change, 21
+added); `tests/unit/biomechanics` ran to 100 % with 703 passed, 0 failed and 0 errors; `ruff check`
+and `ruff format --check` clean on all touched files; `mypy` replayed through
+`pre-commit run mypy --hook-stage pre-push` passes; `check_module_size_budget.py` and
+`scripts/ci/check_architecture_budget.py` report both changed files within budget;
+`scripts/ci/run_code_quality_check.py` reports zero findings on them. No consumer outside this PR
+imports the module, so the tightened invariants break no existing caller.

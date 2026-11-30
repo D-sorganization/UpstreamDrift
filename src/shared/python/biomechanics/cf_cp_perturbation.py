@@ -84,6 +84,28 @@ WP2_WORK_STATUSES: Final[tuple[str, ...]] = (
 #: ``"resolved"`` from, re-checked here instead of accepted on assertion.
 WP2_CLOSURE_RELATIVE_RESIDUAL: Final[float] = 0.02
 WP2_WORK_FLOOR_J: Final[float] = 1.0
+#: Which published telemetry each governed threshold judges. One table for the
+#: pairing, read both by the evaluator that decides and by the verdict that
+#: reports the decision, so a criterion added to one cannot be left unbound in
+#: the exported payload.
+_GOVERNED_CEILINGS: Final[tuple[tuple[str, str], ...]] = (
+    ("power_balance_residual_j", "max_power_residual_j"),
+    ("attrition_rate", "max_attrition_rate"),
+    ("kappa_cv", "max_kappa_cv"),
+)
+#: Opposite direction: a lower value is the loosening here. The record stores it
+#: under ``max``, which is why ``QualificationBounds`` compares it separately.
+_WORK_DENOMINATOR_CRITERION: Final[tuple[str, str]] = (
+    "work_denominator_j",
+    "min_work_denominator_j",
+)
+#: WP-2's closure contract, mirrored because #16029 is unmerged. Not
+#: caller-adjustable anywhere on this branch, so a verdict has to publish
+#: exactly these numbers rather than any width it prefers.
+_MIRRORED_WP2_CONTRACT: Final[tuple[tuple[str, float], ...]] = (
+    ("closure_relative_residual", WP2_CLOSURE_RELATIVE_RESIDUAL),
+    ("work_floor_j", WP2_WORK_FLOOR_J),
+)
 
 __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
@@ -138,6 +160,18 @@ def _json_safe(value: float) -> float | str:
     """
     numeric = float(value)
     return numeric if math.isfinite(numeric) else repr(numeric)
+
+
+def _json_number(value: object) -> float | None:
+    """Return the published value as a number, or None when it never was one.
+
+    Used to re-check a payload against its own fields, where a coerced
+    ``"4.5"`` or an absent key is a claim the verdict cannot support rather than
+    a number to compare.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
 def _validate_phase_and_lock(phase_name: str, lock_strength: float) -> float:
@@ -266,6 +300,88 @@ class QualificationGateResult:
             raise ValueError(
                 "a qualification verdict must name the thresholds that judged it "
                 f"and the record they came from ({_BOUNDS_RECORD})"
+            )
+        self._attest_to_the_record()
+        if self.passed:
+            self._pass_claim_matches_its_payload()
+
+    def _attest_to_the_record(self) -> None:
+        """Re-check the thresholds this verdict publishes against their authority.
+
+        Presence was the rule, so content was never judged: a verdict could
+        publish the review's bought ``1e18`` ceilings beside a
+        ``bounds_source["record"]`` naming the file it did not consult, or
+        satisfy "name the thresholds" with one unrelated key.
+        ``QualificationBounds`` is the single authority on what
+        ``parity_tolerances.yaml`` permits, so the verdict is checked by
+        rebuilding that object from its own numbers rather than by restating the
+        comparison here.
+        """
+        governed: dict[str, float] = {}
+        for _, bound_key in _GOVERNED_CEILINGS + (_WORK_DENOMINATOR_CRITERION,):
+            published = _json_number(self.applied_bounds.get(bound_key))
+            if published is None:
+                raise ValueError(
+                    f"a qualification verdict must publish {bound_key} as the number "
+                    f"that judged it, not {self.applied_bounds.get(bound_key)!r}"
+                )
+            governed[bound_key] = published
+        QualificationBounds(**governed)
+        for bound_key, authority in _MIRRORED_WP2_CONTRACT:
+            published = _json_number(self.applied_bounds.get(bound_key))
+            if published is None or published != authority:
+                raise ValueError(
+                    f"{bound_key} {self.applied_bounds.get(bound_key)!r} is not the "
+                    f"WP-2 contract value this gate applies ({authority:g})"
+                )
+
+    def _pass_claim_matches_its_payload(self) -> None:
+        """Refuse a pass that contradicts the telemetry travelling with it.
+
+        Directional on purpose: a blocked verdict exists to publish readings
+        that breach its bounds, so only ``passed=True`` is re-derived here. The
+        rule is the one this branch already applies to WP-2 itself — a
+        hand-typed ``"resolved"`` is re-checked against the pair that produces
+        it — pushed one object downstream to where the qualification is read.
+        """
+        breaches: list[str] = []
+        for field_name, bound_key in _GOVERNED_CEILINGS:
+            value = _json_number(self.evaluated_inputs.get(field_name))
+            limit = self.applied_bounds[bound_key]
+            if value is None or value > limit:
+                breaches.append(
+                    f"{field_name} {self.evaluated_inputs.get(field_name)!r} "
+                    f"over {bound_key} {limit:g}"
+                )
+        floor_name, floor_key = _WORK_DENOMINATOR_CRITERION
+        denominator = _json_number(self.evaluated_inputs.get(floor_name))
+        floor = self.applied_bounds[floor_key]
+        if denominator is None or denominator < floor:
+            breaches.append(
+                f"{floor_name} {self.evaluated_inputs.get(floor_name)!r} "
+                f"under {floor_key} {floor:g}"
+            )
+        status = self.evaluated_inputs.get("work_ledger_status")
+        if status != "resolved":
+            breaches.append(f"work_ledger_status {status!r} is not 'resolved'")
+        source = self.evaluated_inputs.get("kappa_cv_source")
+        if not isinstance(source, str) or source not in KAPPA_CV_PRODUCERS:
+            breaches.append(
+                f"kappa_cv_source {source!r} names no registered producer "
+                f"({', '.join(KAPPA_CV_PRODUCERS)})"
+            )
+        elif self.evaluated_inputs.get("kappa_cv_producer_importable") is not (
+            _kappa_cv_producer_importable(source)
+        ):
+            breaches.append(
+                "kappa_cv_producer_importable "
+                f"{self.evaluated_inputs.get('kappa_cv_producer_importable')!r} "
+                "was not measured by the import system"
+            )
+        if breaches:
+            raise ValueError(
+                "a qualified verdict cannot contradict its own payload: "
+                + "; ".join(breaches)
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -399,11 +515,22 @@ class H2PerturbationSweepReport:
     samples: tuple[H2PhaseSweepSample, ...] = ()
 
     def __post_init__(self) -> None:
-        """Enforce model_scenario provenance and blocked-sweep emptiness."""
+        """Enforce model_scenario provenance and that the rows match the claim.
+
+        ``export_model_scenario_dict`` derives ``sweep_executed`` from the pass
+        flag, so a qualified report with no rows told a reader the sweep ran when
+        it produced nothing to read. A verdict on its own serialises through
+        ``QualificationGateResult.to_dict``, which carries the same tags.
+        """
         if self.provenance_tag != MODEL_SCENARIO_PROVENANCE:
             raise ValueError(f"provenance_tag must be {MODEL_SCENARIO_PROVENANCE!r}")
         if not self.gate.passed and self.samples:
             raise ValueError("blocked sweep report must not contain samples")
+        if self.gate.passed and not self.samples:
+            raise ValueError(
+                "qualified sweep report must contain the samples it claims to have "
+                "swept; export a verdict alone with QualificationGateResult.to_dict"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Export the report using strict model-scenario provenance tagging."""
@@ -443,14 +570,9 @@ def evaluate_wp2_qualification_gate(
     """Evaluate WP-2 qualification criteria fail-closed."""
     active = bounds if bounds is not None else QualificationBounds()
     violations: list[str] = []
-    checks = (
-        (
-            "power_balance_residual_j",
-            q_input.power_balance_residual_j,
-            active.max_power_residual_j,
-        ),
-        ("attrition_rate", q_input.attrition_rate, active.max_attrition_rate),
-        ("kappa_cv", q_input.kappa_cv, active.max_kappa_cv),
+    checks = tuple(
+        (field_name, getattr(q_input, field_name), getattr(active, bound_key))
+        for field_name, bound_key in _GOVERNED_CEILINGS
     )
     for name, raw_val, max_val in checks:
         val = float(raw_val)
