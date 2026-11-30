@@ -8,6 +8,7 @@ import pytest
 from src.shared.python.biomechanics.load_audit import (
     ClubMomentumState,
     ConstrainedDynamicsSystem,
+    _skew,
     audit_least_cancellation_loads,
     audit_velocity_vs_grasp_kernel,
     audit_wrench_reconstruction,
@@ -60,32 +61,28 @@ def test_velocity_nullspace_vs_grasp_map_kernel_projectors() -> None:
     j_c = np.array([[1.0, 0.0, 0.5, 0.0, 0.0], [0.0, 1.0, 0.0, -0.5, 0.2]], dtype=float)
     p_l, p_r = np.array([0.0, 0.0, -0.1]), np.array([0.0, 0.0, 0.1])
     mid = 0.5 * (p_l + p_r)
-
-    def _skew(v: np.ndarray) -> np.ndarray:
-        return np.array(
-            [[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]], dtype=float
-        )
-
     grasp = np.zeros((6, 12), dtype=float)
     grasp[0:3, 0:3] = grasp[0:3, 6:9] = grasp[3:6, 3:6] = grasp[3:6, 9:12] = np.eye(3)
     grasp[3:6, 0:3], grasp[3:6, 6:9] = _skew(p_l - mid), _skew(p_r - mid)
 
     res = audit_velocity_vs_grasp_kernel(j_c, grasp, tol=1e-10)
     assert res.passed
-    assert (
-        max(
-            res.jc_n_residual,
-            res.n_idempotence_residual,
-            res.g_kg_residual,
-            res.kg_idempotence_residual,
-        )
-        < 1e-12
-    )
-    assert (
-        res.velocity_nullspace_dim == 3
-        and res.grasp_kernel_dim == 6
-        and res.distinct_spaces
-    )
+    assert max(res.jc_n_residual, res.n_idempotence_residual) < 1e-12
+    assert max(res.g_kg_residual, res.kg_idempotence_residual) < 1e-12
+    assert res.velocity_nullspace_dim == 3 and res.grasp_kernel_dim == 6
+    assert res.distinct_spaces
+
+
+def test_projector_nullity_is_invariant_under_scalar_rescaling() -> None:
+    """Review fix #16094: certified nullity must track the pinv SVD cutoff."""
+    j_c, g = np.array([[1.0, 0.0]]), np.array([[1.0, 0.0, 0.0]])
+    for j_scale, g_scale in ((1e-14, 1.0), (1.0, 1e-14), (3.7, 1e6)):
+        res = audit_velocity_vs_grasp_kernel(j_scale * j_c, g_scale * g, tol=1e-10)
+        assert res.passed
+        assert res.velocity_nullspace_dim == 1
+        assert res.grasp_kernel_dim == 2
+    zero = audit_velocity_vs_grasp_kernel(np.zeros((1, 2)), np.zeros((1, 3)))
+    assert zero.velocity_nullspace_dim == 2 and zero.grasp_kernel_dim == 3
 
 
 def test_least_cancellation_bilateral_hand_load_audit() -> None:
@@ -112,23 +109,39 @@ def test_ztcf_zvcf_constrained_kkt_superposition_and_corruption_fail() -> None:
     """Validate KKT constrained ZTCF/ZVCF superposition and fail on corrupted splits."""
     m = np.array([[2.0, 0.3, 0.1], [0.3, 1.5, 0.2], [0.1, 0.2, 1.2]], dtype=float)
     j_c = np.array([[1.0, -0.5, 0.25]], dtype=float)
-    tau, c_v, g = (
-        np.array([12.0, -4.0, 6.0]),
-        np.array([1.5, -2.0, 0.8]),
-        np.array([0.0, 0.0, 9.81]),
-    )
+    tau = np.array([12.0, -4.0, 6.0])
+    c_v = np.array([1.5, -2.0, 0.8])
+    g = np.array([0.0, 0.0, 9.81])
     j_dot_v = np.array([0.4])
     system = ConstrainedDynamicsSystem(m, c_v, g, tau, j_c, j_dot_v)
 
     ok = audit_ztcf_zvcf_constrained(system, tol=1e-8)
     assert ok.passed
     assert max(ok.acc_superposition_residual, ok.lambda_superposition_residual) < 1e-11
-    assert (
-        max(ok.kkt_total_residual, ok.kkt_ztcf_residual, ok.kkt_zvcf_residual) < 1e-11
-    )
+    assert max(ok.kkt_total_residual, ok.kkt_ztcf_residual) < 1e-11
+    assert ok.kkt_zvcf_residual < 1e-11
 
     bad = audit_ztcf_zvcf_constrained(
         system, reported_ztcf_acc=np.linalg.solve(m, -c_v - g), tol=1e-8
     )
     assert not bad.passed
     assert bad.reported_discrepancy is not None and bad.reported_discrepancy > 1e-2
+
+
+def test_kkt_audit_solves_redundant_consistent_rows_in_min_norm_gauge() -> None:
+    """Review fix #16094: dependent closure rows must not crash the KKT audit."""
+    j_rd = np.array([[1.0, 0.0], [2.0, 0.0]])
+    red = ConstrainedDynamicsSystem(
+        np.eye(2), np.zeros(2), np.zeros(2), np.array([1.0, 2.0]), j_rd, np.zeros(2)
+    )
+    ok = audit_ztcf_zvcf_constrained(red, reported_zvcf_lambda=[-0.2, -0.4], tol=1e-9)
+    assert ok.passed and ok.reported_discrepancy is not None
+    assert ok.reported_discrepancy < 1e-10
+    skewed = audit_ztcf_zvcf_constrained(
+        red, reported_zvcf_lambda=[0.8, -0.9], tol=1e-9
+    )
+    assert not skewed.passed and skewed.reported_discrepancy > 1e-1
+    inconsistent = ConstrainedDynamicsSystem(
+        np.eye(2), np.zeros(2), np.zeros(2), np.array([1.0, 2.0]), j_rd, [0.0, 1.0]
+    )
+    assert not audit_ztcf_zvcf_constrained(inconsistent, tol=1e-9).passed

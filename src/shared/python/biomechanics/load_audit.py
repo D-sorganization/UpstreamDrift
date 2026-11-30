@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -76,17 +76,9 @@ class ClubMomentumState:
             and bool(np.allclose(inertia, inertia.T, atol=1e-10)),
             "invalid inertia",
         )
-        for name in (
-            "r_com_m",
-            "r_hub_m",
-            "a_com_mps2",
-            "g_mps2",
-            "omega_rad_s",
-            "alpha_rad_s2",
-            "external_force_n",
-            "external_moment_hub_nm",
-        ):
-            _vec(getattr(self, name), 3, name)
+        for field in fields(self):
+            if field.name not in ("mass_kg", "inertia_com_kg_m2"):
+                _vec(getattr(self, field.name), 3, field.name)
 
 
 @dataclass(frozen=True)
@@ -160,10 +152,8 @@ def reconstruct_club_net_wrench(
     _pre(isinstance(state, ClubMomentumState), "state must be a ClubMomentumState")
     r_rel = _vec(state.r_com_m, 3, "r_com_m") - _vec(state.r_hub_m, 3, "r_hub_m")
     a_eff = _vec(state.a_com_mps2, 3, "a_com_mps2") - _vec(state.g_mps2, 3, "g_mps2")
-    omega, alpha = (
-        _vec(state.omega_rad_s, 3, "omega_rad_s"),
-        _vec(state.alpha_rad_s2, 3, "alpha_rad_s2"),
-    )
+    omega = _vec(state.omega_rad_s, 3, "omega_rad_s")
+    alpha = _vec(state.alpha_rad_s2, 3, "alpha_rad_s2")
     inertia = np.asarray(state.inertia_com_kg_m2, dtype=np.float64)
     f_net = state.mass_kg * a_eff - _vec(state.external_force_n, 3, "external_force_n")
     m_net = (
@@ -184,10 +174,10 @@ def audit_wrench_reconstruction(
     """Verify a reported grip-hub wrench matches independent club momentum balance."""
     _pre(math.isfinite(tol) and tol > 0.0, "tol must be positive")
     f_exp, m_exp = reconstruct_club_net_wrench(state)
-    f_res = float(np.linalg.norm(_vec(reported_force_n, 3, "reported_force_n") - f_exp))
-    m_res = float(
-        np.linalg.norm(_vec(reported_moment_nm, 3, "reported_moment_nm") - m_exp)
-    )
+    rep_f = _vec(reported_force_n, 3, "reported_force_n")
+    rep_m = _vec(reported_moment_nm, 3, "reported_moment_nm")
+    f_res = float(np.linalg.norm(rep_f - f_exp))
+    m_res = float(np.linalg.norm(rep_m - m_exp))
     return WrenchAuditResult(
         f_res <= tol and m_res <= tol,
         _tup3(f_exp),
@@ -199,10 +189,10 @@ def audit_wrench_reconstruction(
 
 
 def _null_projector(mat: np.ndarray, rcond: float = 1e-12) -> tuple[np.ndarray, int]:
-    proj = (
-        np.eye(mat.shape[1], dtype=np.float64) - np.linalg.pinv(mat, rcond=rcond) @ mat
-    )
-    return proj, mat.shape[1] - int(np.linalg.matrix_rank(mat, tol=rcond))
+    _, svals, vt = np.linalg.svd(mat, full_matrices=False)
+    vt_r = vt[svals > rcond * svals.max()]  # same relative cutoff as np.linalg.pinv
+    proj = np.eye(mat.shape[1], dtype=np.float64) - vt_r.T @ vt_r
+    return proj, mat.shape[1] - int(vt_r.shape[0])
 
 
 def audit_velocity_vs_grasp_kernel(
@@ -214,26 +204,16 @@ def audit_velocity_vs_grasp_kernel(
     _pre(min(j_c.shape) > 0 and min(grasp.shape) > 0, "matrices must be non-empty")
     proj_n, dim_n = _null_projector(j_c)
     proj_kg, dim_kg = _null_projector(grasp)
-    jc_n, n_idem = (
-        float(np.linalg.norm(j_c @ proj_n)),
-        float(np.linalg.norm(proj_n @ proj_n - proj_n)),
-    )
-    g_kg, kg_idem = (
-        float(np.linalg.norm(grasp @ proj_kg)),
-        float(np.linalg.norm(proj_kg @ proj_kg - proj_kg)),
-    )
+    jc_n = float(np.linalg.norm(j_c @ proj_n))
+    n_idem = float(np.linalg.norm(proj_n @ proj_n - proj_n))
+    g_kg = float(np.linalg.norm(grasp @ proj_kg))
+    kg_idem = float(np.linalg.norm(proj_kg @ proj_kg - proj_kg))
     distinct = proj_n.shape != proj_kg.shape or not bool(
         np.allclose(proj_n, proj_kg, atol=tol)
     )
+    ok = max(jc_n, n_idem, g_kg, kg_idem) <= tol and distinct
     return ProjectorAuditResult(
-        max(jc_n, n_idem, g_kg, kg_idem) <= tol and distinct,
-        jc_n,
-        n_idem,
-        g_kg,
-        kg_idem,
-        dim_n,
-        dim_kg,
-        distinct,
+        ok, jc_n, n_idem, g_kg, kg_idem, dim_n, dim_kg, distinct
     )
 
 
@@ -268,21 +248,19 @@ def audit_least_cancellation_loads(
     w_net = np.concatenate([sol.net_force_n, sol.midhands_moment_nm])
     grasp_res = float(np.linalg.norm(grasp @ w_vec - w_net))
     f_l, f_r = np.asarray(sol.f_l_n), np.asarray(sol.f_r_n)
-    cancel = float(
-        np.linalg.norm(f_l) + np.linalg.norm(f_r) - np.linalg.norm(sol.net_force_n)
-    )
+    net_n = float(np.linalg.norm(sol.net_force_n))
+    cancel = float(np.linalg.norm(f_l) + np.linalg.norm(f_r) - net_n)
     cancel_match = abs(cancel - float(sol.opposing_force_cancellation or 0.0))
     scale = 2.0
+    cb, mf = prob.couple_bound_nm, prob.max_force_n
     s_prob = replace(
         prob,
         force_n=_tup3(scale * np.asarray(prob.force_n)),
         moment_nm=_tup3(scale * np.asarray(prob.moment_nm)),
         m_l_nm=_tup3(scale * np.asarray(prob.m_l_nm)),
         m_r_nm=_tup3(scale * np.asarray(prob.m_r_nm)),
-        couple_bound_nm=None
-        if prob.couple_bound_nm is None
-        else scale * prob.couple_bound_nm,
-        max_force_n=None if prob.max_force_n is None else scale * prob.max_force_n,
+        couple_bound_nm=None if cb is None else scale * cb,
+        max_force_n=None if mf is None else scale * mf,
     )
     s_sol = solve(s_prob)
     scale_res = float("inf")
@@ -305,7 +283,10 @@ def _solve_kkt(
     kkt_mat: np.ndarray, dyn_rhs: np.ndarray, kin_rhs: np.ndarray, n_dof: int
 ) -> tuple[np.ndarray, np.ndarray, float]:
     rhs = np.concatenate([dyn_rhs, kin_rhs])
-    sol = np.linalg.solve(kkt_mat, rhs)
+    # Minimum-norm least squares matches loop_nullspace.constrained_dynamics:
+    # exact unique a for consistent rank-deficient J_c; the residual then
+    # flags an inconsistent closure instead of raising LinAlgError.
+    sol = np.linalg.lstsq(kkt_mat, rhs, rcond=None)[0]
     return sol[:n_dof], sol[n_dof:], float(np.linalg.norm(kkt_mat @ sol - rhs))
 
 
@@ -317,7 +298,8 @@ def audit_ztcf_zvcf_constrained(
     reported_zvcf_lambda: ArrayLike | None = None,
     tol: float = 1e-7,
 ) -> ZtcfZvcfAuditResult:
-    """Validate constrained ZTCF/ZVCF superposition via independent KKT solves."""
+    """Validate constrained ZTCF/ZVCF superposition via independent KKT solves;
+    rank-deficient ``J_c`` reactions are audited in the provider min-norm gauge."""
     _pre(isinstance(system, ConstrainedDynamicsSystem), "bad system")
     _pre(math.isfinite(tol) and tol > 0.0, "tol must be positive")
     m_mat, j_c = _mat(system.mass_matrix, "M"), _mat(system.jacobian_c, "J_c")
@@ -328,26 +310,23 @@ def audit_ztcf_zvcf_constrained(
     c_v = _vec(system.coriolis_v, n_dof, "coriolis_v")
     g_v = _vec(system.gravity_g, n_dof, "gravity_g")
     jdv = _vec(system.j_dot_v, n_con, "j_dot_v")
-    kkt_mat = np.zeros((n_dof + n_con, n_dof + n_con), dtype=np.float64)
-    kkt_mat[:n_dof, :n_dof], kkt_mat[:n_dof, n_dof:], kkt_mat[n_dof:, :n_dof] = (
-        m_mat,
-        -j_c.T,
-        j_c,
-    )
+    kkt_mat = np.zeros((n_dof + n_con,) * 2, dtype=np.float64)
+    kkt_mat[:n_dof, :n_dof] = m_mat
+    kkt_mat[:n_dof, n_dof:] = -j_c.T
+    kkt_mat[n_dof:, :n_dof] = j_c
     a_tot, lam_tot, res_tot = _solve_kkt(kkt_mat, tau_v - c_v - g_v, -jdv, n_dof)
     a_ztcf, lam_ztcf, res_ztcf = _solve_kkt(kkt_mat, -c_v - g_v, -jdv, n_dof)
     a_zvcf, lam_zvcf, res_zvcf = _solve_kkt(kkt_mat, tau_v, np.zeros(n_con), n_dof)
     acc_sup = float(np.linalg.norm(a_tot - (a_ztcf + a_zvcf)))
     lam_sup = float(np.linalg.norm(lam_tot - (lam_ztcf + lam_zvcf)))
-    pairs = (
-        (reported_ztcf_acc, a_ztcf, n_dof),
-        (reported_zvcf_acc, a_zvcf, n_dof),
-        (reported_ztcf_lambda, lam_ztcf, n_con),
-        (reported_zvcf_lambda, lam_zvcf, n_con),
-    )
     diffs = [
-        float(np.linalg.norm(_vec(r, d, "reported") - e))
-        for r, e, d in pairs
+        float(np.linalg.norm(_vec(r, len(e), "reported") - e))
+        for r, e in (
+            (reported_ztcf_acc, a_ztcf),
+            (reported_zvcf_acc, a_zvcf),
+            (reported_ztcf_lambda, lam_ztcf),
+            (reported_zvcf_lambda, lam_zvcf),
+        )
         if r is not None
     ]
     rep_disc = max(diffs) if diffs else None
