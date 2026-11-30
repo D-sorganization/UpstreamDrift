@@ -165,10 +165,18 @@ class OverlayFeed:
             source, source_index, swing, self.flicker_config, use_smooth
         )
         ea = resolve_extra_arrows_fn(arrows_at, source_index, swing, cfg, use_smooth)
+        isp = (
+            self.isp_overlay.slice_indices(
+                [source_index(i) for i in range(swing.n_states)]
+            )
+            if self.isp_overlay is not None
+            else None
+        )
         feed = replace(
             self,
             frame_at=frame_fn,
             extra_arrows=ea,
+            isp_overlay=isp,
             smooth=use_smooth,
             flicker_config=cfg,
         )
@@ -191,6 +199,11 @@ class OverlayFeed:
             """Clamp index ``i`` to at most ``last``."""
             return None if fn is None else (lambda i: fn(min(int(i), last)))
 
+        isp = (
+            replace(self.isp_overlay, clamp_last=last)
+            if self.isp_overlay is not None
+            else None
+        )
         return replace(
             self,
             frame_at=clamp(self.frame_at),
@@ -198,6 +211,7 @@ class OverlayFeed:
             hand_hud_lines=clamp(self.hand_hud_lines),
             hand_panel_rows=clamp(self.hand_panel_rows),
             extra_arrows=clamp(self.extra_arrows),
+            isp_overlay=isp,
         )
 
     def _raw_glyphs_at(self, index: int, style: ForceGlyphStyle) -> GlyphSet:

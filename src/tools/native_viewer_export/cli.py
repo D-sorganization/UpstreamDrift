@@ -993,6 +993,8 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         club_history=_club_history_for(args),
         swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
         mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        isp_overlay=bool(getattr(args, "isp_overlay", False)),
+        mackenzie_forces=bool(getattr(args, "mackenzie_forces", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,

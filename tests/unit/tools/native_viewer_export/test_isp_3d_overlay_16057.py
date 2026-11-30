@@ -271,3 +271,121 @@ def test_mujoco_worker_end_to_end_renders_isp_fsp_mackenzie_geoms(
         b == 1 and cy == 1 and ca >= 2 and ar == 3 for b, cy, ca, ar in counts
     )
     assert job.frame_path("face_on", 2).is_file()
+
+
+def test_cli_build_settings_wires_isp_and_mackenzie_flags() -> None:
+    from src.tools.native_viewer_export.cli import build_parser, build_settings
+
+    args = build_parser().parse_args(
+        [
+            "--bundle",
+            "b.npz",
+            "--out",
+            "o",
+            "--swing",
+            "s",
+            "--isp-overlay",
+            "--mackenzie-forces",
+        ]
+    )
+    settings = build_settings(args)
+    assert settings.isp_overlay is True
+    assert settings.mackenzie_forces is True
+
+
+def test_export_swing_attaches_isp_overlay_and_stages_worker_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.tools.native_viewer_export import club_history
+    from src.tools.native_viewer_export.core import export_swing
+
+    n = 10
+    t, hub, head, frc = _swing(n)
+    q = np.zeros((n, 1), dtype=np.float64)
+    dt = float(t[1] - t[0])
+    bundle = InputBundle(
+        b'{"coordinate_order": ["j"]}', ("j",), dt, q[0], q[0], q[:-1], q, q, "mujoco"
+    )
+    swing = SwingInput(
+        bundle=bundle, q=q, swing="s", club="driver", rollout_engine="mujoco"
+    )
+    monkeypatch.setattr(club_history, "_pose_model", lambda _spec: object())
+    monkeypatch.setattr(
+        club_history,
+        "build_track",
+        lambda _pose, _order, _rows, times: club_history.ClubTrack(
+            times_s=times, head_m=head, grip_m=hub
+        ),
+    )
+
+    feed = OverlayFeed(
+        frame_at=lambda _i: ForceTorqueFrame(time_s=0.0, engine="mujoco", wrenches=()),
+        grip_analyses=lambda idxs: [
+            SimpleNamespace(net_force_n=tuple(float(x) for x in frc[int(i)]))
+            for i in idxs
+        ],
+    )
+    captured: list[tuple[SwingInput, list[int], OverlayFeed | None]] = []
+
+    class _FakeBackend:
+        engine = "mujoco"
+
+        def unavailable_reason(self) -> str | None:
+            return None
+
+        def render(
+            self,
+            shown: SwingInput,
+            settings: ExportSettings,
+            indices: list[int],
+            overlay: OverlayFeed | None,
+        ):
+            captured.append((shown, list(indices), overlay))
+            for _ in indices:
+                yield {"face_on": np.zeros((32, 32, 3), dtype=np.uint8)}
+
+    class _FakeWriter:
+        def append_data(self, _frame: np.ndarray) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    st = ExportSettings(
+        views=("face_on",),
+        width=32,
+        height=32,
+        fps=30,
+        speeds=(1.0,),
+        multiview=False,
+        ball=False,
+        hud=False,
+        impact_card=False,
+        model_card_panel=False,
+        isp_overlay=True,
+        mackenzie_forces=True,
+    )
+    export_swing(
+        _FakeBackend(),  # type: ignore[arg-type]
+        swing,
+        st,
+        tmp_path / "out",
+        overlay=feed,
+        writer_factory=lambda _p, _fps: _FakeWriter(),
+    )
+    assert len(captured) == 1
+    shown, indices, shown_feed = captured[0]
+    assert shown_feed is not None
+    assert isinstance(shown_feed.isp_overlay, Isp3dOverlaySequence)
+    assert len(shown_feed.isp_overlay.frames) == len(indices)
+    assert shown_feed.isp_overlay.show_isp_planes is True
+    assert shown_feed.isp_overlay.show_mackenzie_forces is True
+    assert shown_feed.isp_overlay.frames[0].mackenzie_force is not None
+
+    work = tmp_path / "work"
+    work.mkdir()
+    job = stage_job(shown, st, indices, shown_feed, work)
+    assert job.isp_overlay_path is not None
+    loaded = job.load_isp_overlay()
+    assert isinstance(loaded, Isp3dOverlaySequence)
+    assert len(loaded.frames) == len(indices)

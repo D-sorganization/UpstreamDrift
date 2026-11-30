@@ -29,6 +29,7 @@ __all__ = [
     "Isp3dOverlayFrame",
     "Isp3dOverlaySequence",
     "append_isp_overlays_to_mujoco_scene",
+    "attach_isp_overlay",
     "build_isp_3d_overlay_sequence",
 ]
 
@@ -147,10 +148,22 @@ class Isp3dOverlaySequence:
     force_scale_m_per_n: float = 0.002
     show_isp_planes: bool = True
     show_mackenzie_forces: bool = True
+    clamp_last: int | None = None
 
     def slice_indices(self, indices: Sequence[int]) -> Isp3dOverlaySequence:
         """Return a new sequence whose ``frames`` are pre-sliced to ``indices``."""
-        return replace(self, frames=tuple(self.frames[int(i)] for i in indices))
+        return replace(
+            self,
+            frames=tuple(
+                self.frames[
+                    min(int(i), self.clamp_last)
+                    if self.clamp_last is not None
+                    else int(i)
+                ]
+                for i in indices
+            ),
+            clamp_last=None,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize sequence to JSON-safe dictionary."""
@@ -380,3 +393,70 @@ def append_isp_overlays_to_mujoco_scene(
         a_m, d_m = _conns(scene, int(mujoco.mjtGeom.mjGEOM_ARROW), 0.016, arrs)
         added, dropped = added + a_m, dropped + d_m
     return SceneGlyphReceipt(added=added, dropped=dropped)
+
+
+def _net_club_forces_from_feed(feed: Any, n_frames: int) -> list[Vec3] | None:
+    """Extract per-frame net club forces (N) from ``feed.grip_analyses`` if present."""
+    grip_analyses = getattr(feed, "grip_analyses", None) if feed is not None else None
+    if grip_analyses is None or n_frames <= 0:
+        return None
+    analyses = grip_analyses(list(range(n_frames)))
+    if len(analyses) != n_frames:
+        return None
+    forces: list[Vec3] = []
+    any_valid = False
+    for analysis in analyses:
+        f = getattr(analysis, "net_force_n", None)
+        if f is not None and len(f) == 3 and all(math.isfinite(float(x)) for x in f):
+            forces.append((float(f[0]), float(f[1]), float(f[2])))
+            any_valid = True
+        else:
+            forces.append((math.nan, math.nan, math.nan))
+    return forces if any_valid else None
+
+
+def attach_isp_overlay(feed: Any, swing: Any, settings: Any) -> Any:
+    """Attach :class:`Isp3dOverlaySequence` to ``feed`` when ISP/MacKenzie is enabled."""
+    show_planes = bool(getattr(settings, "isp_overlay", False))
+    show_forces = bool(getattr(settings, "mackenzie_forces", False))
+    if not (show_planes or show_forces):
+        return feed
+    if feed is not None and getattr(feed, "isp_overlay", None) is not None:
+        return feed
+    from src.shared.python.force_overlay.glyphs import ForceTorqueFrame
+    from src.tools.native_viewer_export import club_history
+    from src.tools.native_viewer_export.overlay_feed import OverlayFeed
+
+    times_s = swing.source_times_s
+    pose = club_history._pose_model(swing.bundle.spec_bytes)
+    track = club_history.build_track(
+        pose,
+        tuple(swing.bundle.coordinate_order),
+        np.asarray(swing.q, dtype=float),
+        times_s,
+    )
+    net_forces = _net_club_forces_from_feed(feed, len(times_s)) if show_forces else None
+    impact_s = (
+        settings.impact_time_s
+        if getattr(settings, "impact_time_s", None) is not None
+        else (swing.impact_time_s if swing.has_impact_provenance else None)
+    )
+    seq = build_isp_3d_overlay_sequence(
+        times_s,
+        track.grip_m,
+        track.head_m,
+        net_club_forces_n=net_forces,
+        impact_time_s=impact_s,
+        show_isp_planes=show_planes,
+        show_mackenzie_forces=show_forces,
+    )
+    if feed is None:
+        return OverlayFeed(
+            frame_at=lambda i: ForceTorqueFrame(
+                time_s=float(times_s[min(int(i), len(times_s) - 1)]),
+                engine=swing.rollout_engine,
+                wrenches=(),
+            ),
+            isp_overlay=seq,
+        )
+    return replace(feed, isp_overlay=seq)

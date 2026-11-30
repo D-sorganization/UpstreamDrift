@@ -57,6 +57,7 @@ from src.tools.native_viewer_export import shaft_loads as shaft_load_look
 from src.tools.native_viewer_export import ellipsoid_panel as ellipsoid_hud
 from src.tools.native_viewer_export import dispersion_traces, flight_inset, hole_view
 from src.tools.native_viewer_export.frame_times import write_frame_times
+from src.tools.native_viewer_export.isp_3d_overlay import attach_isp_overlay
 from src.tools.native_viewer_export.behind_camera import look_map, view_lookat
 from src.tools.native_viewer_export import impact_factors as factors_panel
 from src.tools.native_viewer_export.impact_card import impact_card_for
@@ -1137,6 +1138,7 @@ def export_swing(
     out_dir.mkdir(parents=True, exist_ok=True)
     factory = writer_factory or functools.partial(imageio_writer, crf=settings.crf)
     feed = overlay if settings.overlays else None
+    feed = attach_isp_overlay(feed, swing, settings)
     paths: dict[str, Path] = {}
     counts: dict[str, int] = {}
     glyph_counts: list[int] = []
