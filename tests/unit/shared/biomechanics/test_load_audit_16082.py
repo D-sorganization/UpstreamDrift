@@ -16,6 +16,8 @@ from src.shared.python.biomechanics.load_audit import (
 )
 from src.shared.python.hand_load_nullspace.solver import HandLoadProblem
 
+pytestmark = [pytest.mark.unit]
+
 
 def test_club_net_wrench_reconstruction_and_audit_passes_and_fails() -> None:
     """Reconstruct club net wrench at grip hub and fail on discrepancies."""
