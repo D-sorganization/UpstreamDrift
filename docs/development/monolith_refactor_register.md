@@ -196,6 +196,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 869 | `src/tools/native_viewer_export/overlay.py` |
 | 869 | `src/tools/simulation_backends_launcher/gui.py` |
 | 868 | `src/api/routes/bunker_workbench.py` |
+| 868 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 868 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
 | 867 | `src/api/services/chat_service.py` |
 | 867 | `src/tools/training_controller/gui.py` |
