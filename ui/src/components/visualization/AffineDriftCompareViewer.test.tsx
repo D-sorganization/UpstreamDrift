@@ -15,6 +15,40 @@ function expectRejected(data: unknown, matcher: RegExp) {
   }
 }
 
+function viewportOf(testId: string): { x: number; y: number; w: number; h: number } {
+  const raw = screen.getByTestId(testId).getAttribute('viewBox');
+  expect(raw).not.toBeNull();
+  const [x, y, w, h] = (raw as string).trim().split(/[\s,]+/).map(Number);
+  return { x, y, w, h };
+}
+
+/** The overlay negates model y, so a joint is on canvas only when its negated
+ * coordinate still lands inside the viewport box. */
+function expectEveryJointOnCanvas(data: AffineDriftCompareData) {
+  const { x, y, w, h } = viewportOf('skeleton-overlay-svg');
+  expect(Number.isNaN(x + y + w + h)).toBe(false);
+  for (const run of data.runs) {
+    for (const frame of run.frames) {
+      for (const [jointX, jointY] of Object.values(frame)) {
+        expect(jointX).toBeGreaterThanOrEqual(x);
+        expect(jointX).toBeLessThanOrEqual(x + w);
+        expect(-jointY).toBeGreaterThanOrEqual(y);
+        expect(-jointY).toBeLessThanOrEqual(y + h);
+      }
+    }
+  }
+}
+
+function scaleJointPositions(data: AffineDriftCompareData, factor: number, offset = 0) {
+  for (const run of data.runs) {
+    for (const frame of run.frames) {
+      for (const joint of Object.keys(frame)) {
+        frame[joint] = [frame[joint][0] * factor, frame[joint][1] * factor + offset];
+      }
+    }
+  }
+}
+
 describe('AffineDriftCompareViewer', () => {
   it('parses the versioned affinedrift_compare.v1 fixture and renders run labels and units', () => {
     expect(fixtureData.schema_version).toBe('affinedrift_compare.v1');
@@ -145,5 +179,107 @@ describe('AffineDriftCompareViewer', () => {
     expect(screen.getByTestId('active-time-readout')).toHaveTextContent(
       `${fixtureData.time_s[1].toFixed(2)} s`,
     );
+  });
+
+  it('frames the shipped pilot fixture without clipping or dead margin', () => {
+    render(<AffineDriftCompareViewer />);
+    expectEveryJointOnCanvas(fixtureData);
+    const { w, h } = viewportOf('skeleton-overlay-svg');
+    // The derived box must stay near the one the pilot was approved in, so the
+    // camera change is provably a correctness fix and not a relayout.
+    expect(w).toBeGreaterThan(1.2);
+    expect(w).toBeLessThan(1.75);
+    expect(h).toBeGreaterThan(1.7);
+    expect(h).toBeLessThan(2.2);
+  });
+
+  it('keeps every joint on canvas when a joint travels past the pilot viewport', () => {
+    const wide = cloneFixture();
+    wide.runs[1].frames[1].club_head = [1.62, 1.46];
+    render(<AffineDriftCompareViewer data={wide} />);
+    expectEveryJointOnCanvas(wide);
+  });
+
+  it('sizes the skeleton viewport from the fixture units, not a hand-tuned metre box', () => {
+    const centimetres = cloneFixture();
+    centimetres.units.position = 'cm';
+    scaleJointPositions(centimetres, 100);
+    render(<AffineDriftCompareViewer data={centimetres} />);
+    expectEveryJointOnCanvas(centimetres);
+  });
+
+  it('anchors the ground reference at the lowest sampled joint', () => {
+    const raised = cloneFixture();
+    scaleJointPositions(raised, 1, 0.5);
+    render(<AffineDriftCompareViewer data={raised} />);
+    let lowestJointY = Infinity;
+    for (const run of raised.runs) {
+      for (const frame of run.frames) {
+        for (const [, jointY] of Object.values(frame)) {
+          lowestJointY = Math.min(lowestJointY, jointY);
+        }
+      }
+    }
+    const ground = screen.getByTestId('skeleton-ground-line');
+    expect(Number(ground.getAttribute('y1'))).toBeCloseTo(-lowestJointY, 6);
+    expect(Number(ground.getAttribute('y2'))).toBeCloseTo(-lowestJointY, 6);
+  });
+
+  it('renders a usable viewport for a collapsed fixture where every joint shares one point', () => {
+    const collapsed = cloneFixture();
+    for (const run of collapsed.runs) {
+      for (const frame of run.frames) {
+        for (const joint of Object.keys(frame)) {
+          frame[joint] = [0.1, 0.9];
+        }
+      }
+    }
+    render(<AffineDriftCompareViewer data={collapsed} />);
+    const { w, h } = viewportOf('skeleton-overlay-svg');
+    expect(w).toBeGreaterThan(0);
+    expect(h).toBeGreaterThan(0);
+    expectEveryJointOnCanvas(collapsed);
+  });
+
+  it.each([
+    ['a fractional index', 2.5],
+    ['an index past the last frame', 99],
+    ['a negative index', -1],
+    ['a non-finite index', Number.NaN],
+  ])('rejects initialFrameIndex that names no frame (%s)', (_label, index) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() =>
+        render(<AffineDriftCompareViewer data={fixtureData} initialFrameIndex={index} />),
+      ).toThrow(/initialFrameIndex/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('selects the frame a valid initialFrameIndex names', () => {
+    render(
+      <AffineDriftCompareViewer
+        initialFrameIndex={fixtureData.markers.top_of_swing.frame_index}
+      />,
+    );
+    expect(screen.getByRole('slider', { name: /frame scrub/i })).toHaveValue(
+      String(fixtureData.markers.top_of_swing.frame_index),
+    );
+    expect(screen.getByTestId('active-time-readout')).toHaveTextContent(
+      fixtureData.time_s[fixtureData.markers.top_of_swing.frame_index].toFixed(2),
+    );
+  });
+
+  it('rejects a skeleton_bones list that states one bone twice', () => {
+    const doubled = cloneFixture();
+    doubled.skeleton_bones = [...doubled.skeleton_bones, ['pelvis', 'torso']];
+    expectRejected(doubled, /skeleton_bones/);
+  });
+
+  it('rejects the same bone stated in the opposite direction', () => {
+    const reversed = cloneFixture();
+    reversed.skeleton_bones = [...reversed.skeleton_bones, ['torso', 'pelvis']];
+    expectRejected(reversed, /skeleton_bones/);
   });
 });

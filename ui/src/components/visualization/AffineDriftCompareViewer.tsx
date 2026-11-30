@@ -79,6 +79,70 @@ const nearestSampleIndex = (frameTimes: number[], instant: number): number => {
   return best;
 };
 
+/** DbC: the frame the caller asks to open on must name a frame. Out-of-range
+ * used to clamp silently, so a stale index showed the last frame of a capture
+ * while the reader believed their own selection, and a fractional index fell
+ * through to `frames[2.5]` — a TypeError on undefined, not an error message. */
+function needInitialFrame(value: number, frameCount: number): number {
+  if (!Number.isInteger(value) || value < 0 || value >= frameCount) {
+    throw new Error(
+      `Invalid AffineDrift viewer prop: initialFrameIndex ${value} names no frame of the ${frameCount}-frame fixture`,
+    );
+  }
+  return value;
+}
+
+/** Round a viewport edge away from the subject so the emitted viewBox stays short. */
+const roundOutward = (value: number, direction: -1 | 1): number =>
+  direction === -1 ? Math.floor(value * 1e4) / 1e4 : Math.ceil(value * 1e4) / 1e4;
+
+/** Frame the 2D overlay from the fixture's own joint coordinates.
+ *
+ * The literal this replaces was an undeclared camera: it only ever fitted the
+ * pilot fixture, so a fixture exported in centimetres drew its whole skeleton
+ * off-canvas and any reach past x = ±0.85 clipped — while every numeric panel
+ * kept reporting normally, so nothing told the reader the picture was empty.
+ */
+function skeletonViewport(runs: readonly AffineDriftRun[]) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const run of runs) {
+    for (const frame of run.frames) {
+      for (const [x, y] of Object.values(frame)) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    // A fixture with no joints at all still needs a drawable box.
+    minX = -0.5;
+    maxX = 0.5;
+    minY = 0;
+    maxY = 1.8;
+  }
+  const span = Math.max(maxX - minX, maxY - minY);
+  const pad = span > 0 ? span * 0.06 : Math.max(Math.abs(maxY) * 0.1, 0.25);
+  const left = roundOutward(minX - pad, -1);
+  const right = roundOutward(maxX + pad, 1);
+  // The overlay negates model y, so the tallest joint sits on the top edge.
+  const top = roundOutward(-(maxY + pad), -1);
+  const bottom = roundOutward(-(minY - pad), 1);
+  return {
+    left,
+    right,
+    width: right - left,
+    viewBox: `${left} ${top} ${right - left} ${bottom - top}`,
+    // The reference plane is where the swing's lowest point actually lands, not
+    // wherever the fixture happens to have put its origin.
+    groundY: -minY,
+  };
+}
+
 function parseFrame(raw: unknown, runId: string, index: number): SkeletonFrame {
   if (!isRecord(raw)) {
     throw new Error(`Invalid AffineDrift fixture: ${runId}.frames[${index}] must be an object`);
@@ -208,6 +272,18 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
       needNonEmptyString(bone[1], `skeleton_bones[${i}][1]`),
     ];
   });
+  // A bone stated twice draws twice (doubling its stroke opacity) and repeats
+  // the React key of its own line; direction carries no meaning for a segment.
+  const seenBones = new Set<string>();
+  for (const [from, to] of skeleton_bones) {
+    const key = JSON.stringify([from, to].sort());
+    if (seenBones.has(key)) {
+      throw new Error(
+        `Invalid AffineDrift fixture: skeleton_bones states the ${from} <-> ${to} bone more than once`,
+      );
+    }
+    seenBones.add(key);
+  }
   if (!isRecord(raw.markers)) {
     throw new Error('Invalid AffineDrift fixture: markers must be an object');
   }
@@ -246,20 +322,21 @@ export function AffineDriftCompareViewer({
   initialFrameIndex,
 }: AffineDriftCompareViewerProps) {
   const parsed = useMemo(() => parseAffineDriftCompareData(data), [data]);
+  const initialFrame =
+    initialFrameIndex === undefined
+      ? parsed.markers.impact.frame_index
+      : needInitialFrame(initialFrameIndex, parsed.time_s.length);
   const [frameState, setFrameState] = useState<{
     source: AffineDriftCompareData;
     index: number;
-  }>(() => ({ source: parsed, index: initialFrameIndex ?? parsed.markers.impact.frame_index }));
+  }>(() => ({ source: parsed, index: initialFrame }));
   if (frameState.source !== parsed) {
     // Frame index is data-relative; reset it when a new fixture arrives so a
     // stale index cannot silently clamp to the wrong frame.
-    setFrameState({ source: parsed, index: initialFrameIndex ?? parsed.markers.impact.frame_index });
+    setFrameState({ source: parsed, index: initialFrame });
   }
   const setActiveFrameIndex = (index: number) => setFrameState({ source: parsed, index });
-  const activeFrameIndex =
-    frameState.source === parsed
-      ? frameState.index
-      : initialFrameIndex ?? parsed.markers.impact.frame_index;
+  const activeFrameIndex = frameState.source === parsed ? frameState.index : initialFrame;
 
   const frameCount = parsed.time_s.length;
   const clampedFrame = Math.max(0, Math.min(frameCount - 1, activeFrameIndex));
@@ -276,6 +353,8 @@ export function AffineDriftCompareViewer({
     const largerRun = angleA >= angleB ? runA : runB;
     return { angleA, angleB, diff, largerRun };
   }, [runA, runB, impactIdx]);
+
+  const skeletonView = useMemo(() => skeletonViewport(parsed.runs), [parsed.runs]);
 
   const traceBounds = useMemo(() => {
     const tMin = parsed.time_s[0];
@@ -384,12 +463,23 @@ export function AffineDriftCompareViewer({
           </div>
           <svg
             data-testid="skeleton-overlay-svg"
-            viewBox="-0.85 -1.9 1.7 2.05"
+            viewBox={skeletonView.viewBox}
             className="h-64 w-full"
             role="img"
             aria-label="Synchronized 2D skeleton comparison"
           >
-            <line x1="-0.8" y1="0" x2="0.8" y2="0" stroke="currentColor" strokeOpacity="0.25" strokeWidth="0.01" />
+            {/* Widths are model units, so they follow the viewport or a fixture
+                in larger units would draw hairlines. */}
+            <line
+              data-testid="skeleton-ground-line"
+              x1={skeletonView.left}
+              y1={skeletonView.groundY}
+              x2={skeletonView.right}
+              y2={skeletonView.groundY}
+              stroke="currentColor"
+              strokeOpacity="0.25"
+              strokeWidth={skeletonView.width * 0.007}
+            />
             {parsed.runs.map((run, idx) => {
               const frame = run.frames[clampedFrame];
               const style = RUN_STYLES[idx] ?? RUN_STYLES[0];
@@ -400,7 +490,7 @@ export function AffineDriftCompareViewer({
                   stroke={style.stroke}
                   strokeOpacity={style.opacity}
                   strokeDasharray={style.dashArray}
-                  strokeWidth="0.025"
+                  strokeWidth={skeletonView.width * 0.018}
                   strokeLinecap="round"
                 >
                   {parsed.skeleton_bones.map(([a, b]) => {
@@ -411,7 +501,14 @@ export function AffineDriftCompareViewer({
                     return <line key={`${a}-${b}`} x1={pA[0]} y1={-pA[1]} x2={pB[0]} y2={-pB[1]} />;
                   })}
                   {Object.entries(frame).map(([joint, [jx, jy]]) => (
-                    <circle key={joint} cx={jx} cy={-jy} r="0.025" fill={style.stroke} fillOpacity={style.opacity} />
+                    <circle
+                      key={joint}
+                      cx={jx}
+                      cy={-jy}
+                      r={skeletonView.width * 0.017}
+                      fill={style.stroke}
+                      fillOpacity={style.opacity}
+                    />
                   ))}
                 </g>
               );
