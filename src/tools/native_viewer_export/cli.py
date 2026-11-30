@@ -566,6 +566,7 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for native viewer exports."""
     p = argparse.ArgumentParser(
         prog="python -m src.tools.native_viewer_export",
         description=(
@@ -757,6 +758,7 @@ def build_appearance(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def parse_size(text: str) -> tuple[int, int]:
+    """Parse a ``WIDTHxHEIGHT`` string into integer pixel dimensions."""
     try:
         w, h = (int(part) for part in text.lower().split("x"))
     except ValueError:
@@ -765,6 +767,7 @@ def parse_size(text: str) -> tuple[int, int]:
 
 
 def parse_speeds(text: str) -> tuple[float, ...]:
+    """Parse a comma-separated string of playback speed multipliers."""
     try:
         return tuple(float(part) for part in text.split(",") if part.strip())
     except ValueError:

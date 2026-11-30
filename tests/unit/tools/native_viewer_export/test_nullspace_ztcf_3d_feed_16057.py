@@ -85,14 +85,12 @@ def test_require_pinocchio_rnea_fails_closed(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises((ImportError, RuntimeError), match="pinocchio"):
         require_pinocchio_rnea()
     _install_fake_pinocchio(monkeypatch, with_rnea=False)
-    for fn in (
-        require_pinocchio_rnea,
-        lambda: build_nullspace_ztcf_3d_overlay_feed(
+    with pytest.raises(RuntimeError, match="rnea"):
+        require_pinocchio_rnea()
+    with pytest.raises(RuntimeError, match="rnea"):
+        build_nullspace_ztcf_3d_overlay_feed(
             _fake_swing(), STYLE, provider=_fake_split_provider()
-        ),
-    ):
-        with pytest.raises(RuntimeError, match="rnea"):
-            fn()
+        )
 
 
 def test_solve_least_cancellation_conserves_wrench_and_reduces_cancellation() -> None:
