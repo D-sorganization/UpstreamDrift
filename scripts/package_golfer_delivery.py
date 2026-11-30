@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Package a verified golfer delivery export into a portable bundle (#15894/#15899).
+
+The bundle is an integrity-gated archive of an export already verified by
+``prepare_golfer_delivery.py`` / ``finalize_golfer_delivery.py``. This script
+re-checks the recorded checksums, carries the per-player source attribution,
+and refuses to overstate: delivery stays ``scratch_preliminary_not_final``
+until the operator-reviewed final digest exists, and no bundle claims a
+fitted historical motion or photorealism.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from typing import Any
+import zipfile
+
+from scripts.finalize_golfer_delivery import EXPECTED_PLAYERS, MODES
+
+SCHEMA = "golfer-delivery-bundle/1"
+BUNDLE_DIRS = {"sized_candidate": "sized", "appearance_only": "reference-skins"}
+CORE_FILES = (
+    "model.json",
+    "model.appearance.json",
+    "model.visual.json",
+    "model.xml",
+    "receipt.json",
+)
+DEFAULT_LICENSES = (
+    "assets/body_skin_cc0/PROVENANCE.json",
+    "assets/hand_cc0/LICENSE.CC0.txt",
+    "assets/hand_cc0/PROVENANCE.json",
+    "assets/hand_cc0/SOURCE_LICENSE_STATEMENT.txt",
+    "assets/head_cc0/LICENSE.CC0.txt",
+    "assets/head_cc0/PROVENANCE.json",
+    "assets/head_cc0/SOURCE_LICENSE_STATEMENT.txt",
+)
+INDEX_NAMES = {"SHA256SUMS", "delivery-manifest.sha256"}
+_NONCLAIMS = (
+    "Stylized appearance candidates, not photorealistic likenesses.",
+    "No historical motion is fitted; review poses are not a fitted swing.",
+    "Published dimensions are sourced priors, not measured anatomy.",
+    "Reference skins retain the baseline fitted physics.",
+)
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_ENTRY = re.compile(r"^([0-9a-f]{64})  (.+)$")
+_FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_manifest(source: Path) -> dict[str, Any]:
+    """Require a complete, import-verified twelve-player delivery manifest."""
+    manifest = json.loads((source / "delivery-manifest.json").read_text("utf-8"))
+    if manifest.get("status") not in {
+        "scratch_preliminary_not_final",
+        "final_candidate",
+    }:
+        raise ValueError("Bundle requires a scratch or final-candidate manifest")
+    if manifest.get("library_import") != "verified":
+        raise ValueError("Bundle requires a verified Necromatcher library import")
+    if manifest.get("players") != list(EXPECTED_PLAYERS):
+        raise ValueError("Bundle requires the exact twelve-player roster")
+    warnings = manifest.get("warnings")
+    if not isinstance(warnings, list) or not warnings:
+        raise ValueError("Bundle requires the delivery warning list")
+    rows = manifest.get("models")
+    if not isinstance(rows, list) or {r.get("player_id") for r in rows} != set(
+        EXPECTED_PLAYERS
+    ):
+        raise ValueError("Bundle requires a manifest row for every roster player")
+    for row in rows:
+        modes = [v.get("mode") for v in row.get("variants", [])]
+        if modes != list(MODES) or not all(
+            (v.get("import") or {}).get("native_binding_verified") is True
+            for v in row.get("variants", [])
+        ):
+            raise ValueError(f"Binding verified for both modes required: {row}")
+    if manifest["status"] == "final_candidate" and not _SHA256.fullmatch(
+        str(manifest.get("reviewed_catalog_receipt_sha256", ""))
+    ):
+        raise ValueError("final_candidate delivery must bind a reviewed digest")
+    return manifest
+
+
+def verified_files(source: Path) -> dict[str, bytes]:
+    """Return every bundle-input file after proving the recorded checksums hold.
+
+    Scratch exports index every file except ``delivery-manifest.json`` (the
+    manifest is written after ``SHA256SUMS``); final exports also index the
+    manifest. Both are bound by ``delivery-manifest.sha256``, which is
+    checked in either case.
+    """
+    source = Path(source)
+    index = (source / "SHA256SUMS").read_text("utf-8").splitlines()
+    listed: dict[str, str] = {}
+    for line in index:
+        if match := _ENTRY.fullmatch(line):
+            # Trees exported on Windows carry backslash separators here.
+            listed[match.group(2).replace("\\", "/")] = match.group(1)
+    if len(listed) != len(index):
+        raise ValueError("SHA256SUMS index is malformed")
+    data: dict[str, bytes] = {}
+    for rel, digest in listed.items():
+        path = source / rel
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"not a regular bundle file: {path}")
+        raw = path.read_bytes()
+        if _sha(raw) != digest:
+            raise ValueError(f"checksum mismatch against SHA256SUMS: {rel}")
+        data[rel] = raw
+    manifest_bytes = (source / "delivery-manifest.json").read_bytes()
+    bound = _ENTRY.fullmatch(
+        (source / "delivery-manifest.sha256").read_text("utf-8").splitlines()[0]
+    )
+    if bound is None or _sha(manifest_bytes) != bound.group(1):
+        raise ValueError("delivery-manifest.sha256 does not bind the manifest")
+    data.setdefault("delivery-manifest.json", manifest_bytes)
+    allowed = INDEX_NAMES | {"delivery-manifest.json"}
+    for current, directories, files in os.walk(source, followlinks=False):
+        here = Path(current)
+        if any((here / name).is_symlink() for name in directories):
+            raise ValueError("Delivery tree contains a symlinked directory")
+        for name in files:
+            rel = (here / name).relative_to(source).as_posix()
+            if rel in allowed or rel in listed:
+                continue
+            raise ValueError(f"file is not covered by SHA256SUMS: {rel}")
+    return data
+
+
+def _member_name(rel: str) -> str | None:
+    parts = Path(rel).parts
+    if parts[:1] != ("models",) or len(parts) < 4:
+        return None
+    mode = parts[1]
+    if mode not in BUNDLE_DIRS:
+        return None
+    return "/".join((BUNDLE_DIRS[mode], *parts[2:]))
+
+
+def _source_line(entry: Any) -> str:
+    if isinstance(entry, dict):
+        url = str(entry.get("url", ""))
+        label = str(entry.get("label") or entry.get("citation") or url)
+        return f"- {label} - {url}" if url and label != url else f"- {label}"
+    return f"- {entry}"
+
+
+def bundle_readme(manifest: dict[str, Any]) -> str:
+    """Render the attribution README carried inside the bundle."""
+    lines = [
+        "# Golfer Delivery Bundle",
+        "",
+    ]
+    if manifest["status"] == "scratch_preliminary_not_final":
+        lines += [
+            "Status: PRELIMINARY scratch export digest, not a final delivery.",
+            "",
+        ]
+    else:
+        lines += [
+            "Status: final candidate bound to the operator-reviewed digest "
+            f"`{manifest['reviewed_catalog_receipt_sha256']}`.",
+            "",
+        ]
+    lines += [
+        f"Source commit: `{manifest['source_commit']}`.",
+        "This bundle is stylized interpretation output: it is not a fitted"
+        " historical motion and not a photorealistic likeness.",
+        "",
+        "## Non-Claims",
+        "",
+        *(f"- {claim}" for claim in _NONCLAIMS),
+        "",
+        "## Player Attribution",
+        "",
+    ]
+    for row in sorted(manifest["models"], key=lambda r: str(r["player_id"])):
+        lines += [
+            f"### {row['display_name']} (`{row['player_id']}`)",
+            "",
+            f"- Stature prior: {row['stature_m']} m; mass prior: {row['mass_kg']} kg",
+            f"- Bundles: `sized/{row['player_id']}`,"
+            f" `reference-skins/{row['player_id']}`",
+            "- Sources:",
+            *(_source_line(s) for s in row.get("sources", [])),
+            "- Uncertainties:",
+            *(f"- {item}" for item in row.get("uncertainties", [])),
+            "",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _verification_doc(
+    manifest: dict[str, Any], members: dict[str, bytes]
+) -> dict[str, Any]:
+    models: dict[str, dict[str, Any]] = {}
+    for row in manifest["models"]:
+        for variant in row["variants"]:
+            folder = f"{BUNDLE_DIRS[variant['mode']]}/{row['player_id']}"
+            models[folder] = {
+                "xml_sha256": _sha(members[f"{folder}/model.xml"]),
+                "physics_sha256": variant["physics_sha256"],
+                "dataset_id": variant["import"]["dataset_id"],
+                "native_binding_verified": True,
+            }
+    return {
+        "schema": "golfer-delivery-verification/1",
+        "status": manifest["status"],
+        "passed": True,
+        "checks": ["sha256sums", "roster", "binding", "provenance"],
+        "models": models,
+    }
+
+
+def build(source: Path, dest: Path, repo: Path) -> dict[str, Any]:
+    """Archive a checksum-verified export with attribution into a new zip."""
+    source = Path(source)
+    dest = Path(dest)
+    if dest.suffix != ".zip":
+        raise ValueError("bundle destination must end with .zip")
+    if dest.exists():
+        raise FileExistsError(f"Refusing to overwrite bundle: {dest}")
+    if not source.is_dir():
+        raise ValueError("Delivery export directory is missing")
+    manifest = load_manifest(source)
+    members: dict[str, bytes] = {}
+    for rel, raw in verified_files(source).items():
+        if rel == "delivery-manifest.json":
+            members[rel] = raw
+            continue
+        renamed = _member_name(rel)
+        if renamed is None:
+            raise ValueError(f"unplaced delivery file: {rel}")
+        members[renamed] = raw
+    for relative in DEFAULT_LICENSES:
+        track = Path(repo) / relative
+        if not track.is_file():
+            raise ValueError(f"required asset license is missing: {relative}")
+        members[f"licenses/{relative}"] = track.read_bytes()
+    for folder in BUNDLE_DIRS.values():
+        for player in EXPECTED_PLAYERS:
+            receipt = json.loads(members[f"{folder}/{player}/receipt.json"])
+            if receipt.get("player") != player:
+                raise ValueError(f"receipt identity mismatch: {folder}/{player}")
+    members["README.md"] = bundle_readme(manifest).encode("utf-8")
+    verification = _verification_doc(manifest, members)
+    members["delivery-verification.json"] = (
+        json.dumps(verification, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    bundle_manifest = {
+        "schema": SCHEMA,
+        "status": manifest["status"],
+        "source_commit": manifest["source_commit"],
+        "delivery_manifest_sha256": _sha(members["delivery-manifest.json"]),
+        "reviewed_catalog_receipt_sha256": manifest.get(
+            "reviewed_catalog_receipt_sha256"
+        ),
+        "players": list(EXPECTED_PLAYERS),
+        "files": {name: _sha(members[name]) for name in sorted(members)},
+    }
+    members["manifest.json"] = (
+        json.dumps(bundle_manifest, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            info.create_system = 3
+            archive.writestr(info, members[name])
+    raw = dest.read_bytes()
+    return {
+        "bundle": str(dest),
+        "sha256": _sha(raw),
+        "members": len(members),
+        "status": manifest["status"],
+    }
+
+
+def verify(dest: Path) -> dict[str, Any]:
+    """Re-check a bundle archive stand-alone against its own index."""
+    with zipfile.ZipFile(Path(dest)) as archive:
+        names = set(archive.namelist())
+        bundle_manifest = json.loads(archive.read("manifest.json"))
+        for name, digest in bundle_manifest["files"].items():
+            if name not in names:
+                raise ValueError(f"bundle member is missing: {name}")
+            if _sha(archive.read(name)) != digest:
+                raise ValueError(f"checksum mismatch against bundle index: {name}")
+        extra = names - set(bundle_manifest["files"]) - {"manifest.json"}
+        if extra:
+            raise ValueError(f"bundle member is not indexed: {sorted(extra)[0]}")
+    if bundle_manifest["players"] != list(EXPECTED_PLAYERS):
+        raise ValueError("bundle roster differs from the delivery roster")
+    if not {"README.md", "delivery-verification.json", "delivery-manifest.json"} <= (
+        names
+    ):
+        raise ValueError("bundle is missing a provenance member")
+    return {
+        "passed": True,
+        "bundle": str(dest),
+        "schema": bundle_manifest["schema"],
+        "status": bundle_manifest["status"],
+        "players": bundle_manifest["players"],
+        "members": len(names),
+    }
+
+
+def main() -> int:
+    """Build or verify one portable golfer delivery bundle."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, help="verified delivery export")
+    parser.add_argument("--output", type=Path, help="bundle zip to create")
+    parser.add_argument("--repo", type=Path, default=Path.cwd())
+    parser.add_argument("--verify", type=Path, help="verify an existing bundle")
+    args = parser.parse_args()
+    if args.verify:
+        result: dict[str, Any] = verify(args.verify)
+    else:
+        if not args.source or not args.output:
+            parser.error("--source and --output are required to build")
+        result = build(args.source, args.output, args.repo)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

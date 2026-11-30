@@ -20,3 +20,29 @@ and every file in the scratch tree. It supports reproducibility, not likeness.
 The determinism regression runs two independent one-player exports for speed
 and compares their complete digest input records. Those partial exports are
 not eligible for the twelve-player digest command.
+
+## Portable Delivery Bundle
+
+Package a verified export into a single distributable archive that carries
+the per-player source attribution, the asset license provenance and its own
+integrity index:
+
+```bash
+python scripts/package_golfer_delivery.py --repo "$PWD" \
+  --source /tmp/golfer-delivery-review --output /tmp/golfer-delivery.zip
+python scripts/package_golfer_delivery.py --verify /tmp/golfer-delivery.zip
+```
+
+`build` refuses an export whose `SHA256SUMS` or `delivery-manifest.sha256`
+does not match the bytes on disk, whose roster or per-mode binding receipts
+are incomplete, whose `library_import` is not `verified`, or whose
+`final_candidate` status lacks the operator-reviewed digest. The archive
+keeps the established `sized/<player>/` and `reference-skins/<player>/`
+layout, embeds `manifest.json` (schema `golfer-delivery-bundle/1`),
+`delivery-verification.json` and an attribution `README.md`, and is
+byte-deterministic for one verified input tree. `verify` re-checks the
+archive stand-alone, without the export directory.
+
+The bundle transfers digests, not truth: a preliminary export stays marked
+`PRELIMINARY`, media reuse rights stay unreviewed, and no bundle asserts a
+likeness, a fitted historical motion or measured anatomy.
