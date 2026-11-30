@@ -18,8 +18,9 @@ in each `receipt.json` and `src/config/player_appearance_presets.json`. Exact SI
 conversion does not make a historical estimate an exact measurement. Height is
 calibrated from neutral head skin to lowest shoe sole: it includes shoes and
 excludes hair and headwear. Segment anatomy is estimated from the shared priors.
-Period facial hair, collars and garment cuts are not reconstructed; the profile
-receipts distinguish inspected source features from the simplified interpretation.
+Faces and hair were revised against close-up references on 2026-11-27. Era and
+feature choices are recorded in the receipts. These remain stylized; fine skin
+texture, wrinkles, collars and garment cuts are not reconstructed.
 
 ## Use the Models
 
@@ -33,6 +34,9 @@ name when filling native `qpos` and `qvel` buffers.
 `sized/` models intentionally change geometry and inertia and need a new motion
 fit. `reference-skins/` preserves the current reference physics. To skin an
 existing fitted model, export with `--base-spec existing_match.json`.
+Every physical `model.json` is byte-identical to the previous delivery. Native
+before/after checks cover joints, collision shapes, mass, inertia, three motion
+states and stature; appearance changes do not refit historical motion.
 Native validation results and hashes are in `delivery-verification.json` and
 `manifest.json`. The archive includes previews and CC0 asset provenance.
 
@@ -47,12 +51,30 @@ python3 scripts/export_player_models.py --player sam_snead --output output/skins
 python3 scripts/export_player_models.py --player all --output output/all_players
 ```
 
+To refresh an extracted variant while retaining the exact physical specification:
+
+```bash
+python3 -m scripts.refresh_player_skins --root output/legends/sized
+```
+
+This preserves pose coordinates and cap choices while rebinding the XML hash.
+See the editable reference `docs/development/legend-portrait-revision.tex`.
+
 `--player both` still selects Tiger Woods and Ben Hogan. For hash-bound address
 previews, use `--render-existing --pose-root output/legends` with the archived
 per-player `review_pose.json` files and unchanged model files. Default exports
 use zero joint coordinates. Review poses are authored inspections, not captured
 swings; grip closure does not establish cuff alignment, contact or balance.
 Preview grounding places the lowest sole at zero, not both feet on the ground.
+
+## Period Hat Options
+
+`hat-options/flat_cap/` contains Hogan and Snead with a short snapped peak;
+`hat-options/newsboy_cap/` contains Nelson with a fuller crown. Each has sized
+and reference-physics versions. Snead's default straw hat has a flatter crown.
+Use `--cap-style flat_cap` or `--cap-style newsboy_cap` with the player exporter;
+add `--base-spec existing_match.json` to preserve a fitted model's physics.
+The override selects a short peak and cloth material for these period caps.
 
 ## Reference Footage
 
