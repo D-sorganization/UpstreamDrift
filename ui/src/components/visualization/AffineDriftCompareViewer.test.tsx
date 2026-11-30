@@ -182,8 +182,9 @@ describe('AffineDriftCompareViewer', () => {
   });
 
   it('frames the shipped pilot fixture without clipping or dead margin', () => {
-    render(<AffineDriftCompareViewer />);
-    expectEveryJointOnCanvas(fixtureData);
+    const pilot = cloneFixture();
+    render(<AffineDriftCompareViewer data={pilot} />);
+    expectEveryJointOnCanvas(pilot);
     const { w, h } = viewportOf('skeleton-overlay-svg');
     // The derived box must stay near the one the pilot was approved in, so the
     // camera change is provably a correctness fix and not a relayout.
