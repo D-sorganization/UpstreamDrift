@@ -52,8 +52,8 @@ def _output(path: Path | None) -> Path:
     tmp = Path(tempfile.gettempdir()).resolve()
     if path is None:
         return Path(tempfile.mkdtemp(prefix="golfer-delivery-scratch-", dir=tmp))
-    target = path.expanduser().absolute()
-    parent = target.parent.resolve()
+    target = path.expanduser().resolve()
+    parent = target.parent
     if not parent.is_relative_to(tmp):
         raise ValueError("Scratch output must be under the system temp directory")
     if target.exists():
@@ -433,6 +433,7 @@ def main() -> int:
     os.environ.setdefault("MUJOCO_GL", "egl")
     output = _output(args.output)
     manifest = run(repo, output, selected, importer)
+    print(f"Scratch output: {output} ({manifest['status']})")
     return 0
 
 

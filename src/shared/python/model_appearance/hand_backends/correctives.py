@@ -427,3 +427,156 @@ def sharpening(rest: Array, faces: IntArray, max_added_fold_deg: float) -> Folde
         return np.unique(pair[now - before > max_added_fold_deg]).astype(np.int64)
 
     return found
+
+
+@dataclass(frozen=True)
+class SoftPadBulgeConfig:
+    """Configuration for soft-pad flattening and lateral bulge on the grip."""
+
+    squeeze_depth_m: float = 0.0
+    bulge_gain: float = 0.35
+    smoothing_passes: int = 2
+    radial_spread_sigma_m: float = 0.012
+
+    def __post_init__(self) -> None:
+        """Validate that soft-pad bulge parameters are finite and in range."""
+        if not np.isfinite(self.squeeze_depth_m) or self.squeeze_depth_m < 0.0:
+            raise ValueError("squeeze_depth_m must be finite and non-negative")
+        if not np.isfinite(self.bulge_gain) or self.bulge_gain < 0.0:
+            raise ValueError("bulge_gain must be finite and non-negative")
+        if self.smoothing_passes < 0:
+            raise ValueError("smoothing_passes must be non-negative")
+        if (
+            not np.isfinite(self.radial_spread_sigma_m)
+            or self.radial_spread_sigma_m <= 0.0
+        ):
+            raise ValueError("radial_spread_sigma_m must be finite and positive")
+
+
+@dataclass(frozen=True)
+class SoftPadBulgeMetrics:
+    """Diagnostic metrics returned by :func:`apply_soft_pad_flatten_and_bulge`."""
+
+    pressed_vertex_count: int
+    bulged_vertex_count: int
+    max_penetration_m: float
+    max_bulge_m: float
+    displaced_depth_sum_m: float
+    bulge_displacement_sum_m: float
+
+
+def _cylindrical_radial_dirs(points: Array) -> tuple[Array, Array]:
+    """Return cylindrical radii in XY and outward unit radial vectors."""
+    radii = np.hypot(points[:, 0], points[:, 1])
+    safe_radii = np.where(radii > 1e-12, radii, 1.0)
+    radial_dir = np.column_stack(
+        [
+            np.where(radii > 1e-12, points[:, 0] / safe_radii, 1.0),
+            np.where(radii > 1e-12, points[:, 1] / safe_radii, 0.0),
+            np.zeros(len(points), dtype=np.float64),
+        ]
+    )
+    return radii, radial_dir
+
+
+def _compute_bulge_magnitudes(
+    out: Array,
+    faces: IntArray,
+    pressed_mask: NDArray[np.bool_],
+    pressed_depths: Array,
+    config: SoftPadBulgeConfig,
+) -> Array:
+    """Distribute displaced radial depth to neighboring vertices and smooth."""
+    bulge_mag = np.zeros(len(out), dtype=np.float64)
+    non_pressed_ids = np.flatnonzero(~pressed_mask)
+    if config.bulge_gain == 0.0 or len(non_pressed_ids) == 0:
+        return bulge_mag
+
+    from scipy.spatial import cKDTree
+
+    sigma = config.radial_spread_sigma_m
+    cutoff = 3.0 * sigma
+    tree = cKDTree(out[non_pressed_ids])
+    pressed_pts = out[pressed_mask]
+    neighbor_lists = tree.query_ball_point(pressed_pts, r=cutoff)
+    for idx, nbrs in enumerate(neighbor_lists):
+        if not nbrs:
+            continue
+        nbr_arr = np.asarray(nbrs, dtype=np.int64)
+        dists = np.linalg.norm(out[non_pressed_ids[nbr_arr]] - pressed_pts[idx], axis=1)
+        weights = np.exp(-0.5 * (dists / sigma) ** 2)
+        weight_sum = float(weights.sum())
+        if weight_sum > 0.0:
+            bulge_mag[non_pressed_ids[nbr_arr]] += (
+                config.bulge_gain * pressed_depths[idx] * (weights / weight_sum)
+            )
+
+    if config.smoothing_passes > 0 and bulge_mag.any():
+        neighbours = vertex_neighbours(faces, len(out))
+        active_ids = np.flatnonzero(bulge_mag > 0.0)
+        for _ in range(config.smoothing_passes):
+            grown = _grown(active_ids, neighbours, 1)
+            active_ids = grown[~pressed_mask[grown]]
+            if len(active_ids) == 0:
+                break
+            bulge_mag[active_ids] = 0.5 * (
+                bulge_mag[active_ids]
+                + _neighbour_mean(bulge_mag, neighbours, active_ids)
+            )
+            bulge_mag[pressed_mask] = 0.0
+    return bulge_mag
+
+
+def apply_soft_pad_flatten_and_bulge(
+    vertices: Array,
+    faces: IntArray,
+    *,
+    grip_radius_m: float,
+    config: SoftPadBulgeConfig,
+) -> tuple[Array, SoftPadBulgeMetrics]:
+    """Flatten pressed pad vertices onto ``grip_radius_m`` and bulge neighbors.
+
+    When ``config.squeeze_depth_m == 0.0``, returns an exact copy of ``vertices``
+    unchanged with zero metrics.
+    """
+    if not np.isfinite(grip_radius_m) or grip_radius_m <= 0.0:
+        raise ValueError("grip_radius_m must be finite and positive")
+
+    out = np.array(vertices, dtype=np.float64, copy=True)
+    zero_metrics = SoftPadBulgeMetrics(
+        pressed_vertex_count=0,
+        bulged_vertex_count=0,
+        max_penetration_m=0.0,
+        max_bulge_m=0.0,
+        displaced_depth_sum_m=0.0,
+        bulge_displacement_sum_m=0.0,
+    )
+    if config.squeeze_depth_m == 0.0 or len(out) == 0:
+        return out, zero_metrics
+
+    radii, radial_dir = _cylindrical_radial_dirs(out)
+    penetration = grip_radius_m - radii
+    pressed_mask = (penetration > 0.0) & (penetration <= config.squeeze_depth_m)
+    if not pressed_mask.any():
+        return out, zero_metrics
+
+    pressed_depths = penetration[pressed_mask]
+    out[pressed_mask] += pressed_depths[:, None] * radial_dir[pressed_mask]
+
+    faces_arr = np.asarray(faces, dtype=np.int64)
+    bulge_mag = _compute_bulge_magnitudes(
+        out, faces_arr, pressed_mask, pressed_depths, config
+    )
+    bulged_mask = (~pressed_mask) & (bulge_mag > 0.0)
+    if bulged_mask.any():
+        out[bulged_mask] += bulge_mag[bulged_mask, None] * radial_dir[bulged_mask]
+
+    metrics = SoftPadBulgeMetrics(
+        pressed_vertex_count=int(pressed_mask.sum()),
+        bulged_vertex_count=int(bulged_mask.sum()),
+        max_penetration_m=float(pressed_depths.max()),
+        max_bulge_m=float(bulge_mag[bulged_mask].max()) if bulged_mask.any() else 0.0,
+        displaced_depth_sum_m=float(pressed_depths.sum()),
+        bulge_displacement_sum_m=float(bulge_mag[bulged_mask].sum()),
+    )
+    return out, metrics

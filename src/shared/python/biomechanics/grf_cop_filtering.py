@@ -1,0 +1,327 @@
+# fmt: off
+"""GRF contact hysteresis, zero-phase Butterworth wrench filtering, and BoS validity (#15776 WP-3)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import math
+from typing import TypeAlias
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy import signal
+from scipy.spatial import ConvexHull, QhullError
+
+from src.shared.python.biomechanics.cop_grf_replay_harness import (
+    ContactPointRecord, compute_pressure_centroid, compute_wrench_cop, signed_distance_to_polygon_2d,
+)
+from src.shared.python.biomechanics.ground_reaction import center_of_pressure
+
+__all__ = [
+    "FilterProvenance", "FilteredGrfCopStream", "GrfHysteresisConfig", "HysteresisGateResult",
+    "compute_raw_fz_hysteresis", "process_grf_cop_stream", "zero_phase_filter_wrench_6d",
+]
+
+Array: TypeAlias = NDArray[np.float64]
+Vec3: TypeAlias = tuple[float, float, float]
+Point2D: TypeAlias = tuple[float, float]
+
+
+def _finite_nonneg(value: float, name: str) -> float:
+    """Validate that ``value`` is finite and non-negative."""
+    if isinstance(value, bool) or not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return float(value)
+
+
+def _validate_times(times_s: ArrayLike) -> Array:
+    """Validate a 1D finite, strictly increasing timestamp array."""
+    t = np.asarray(times_s, dtype=np.float64)
+    if t.ndim != 1 or t.size == 0 or not np.all(np.isfinite(t)):
+        raise ValueError("times_s must be non-empty finite 1D")
+    if t.size > 1 and np.any(np.diff(t) <= 0.0):
+        raise ValueError("times_s must be strictly increasing")
+    return t
+
+
+def _as_1d_finite(values: ArrayLike, n: int, name: str) -> Array:
+    """Convert ``values`` to finite float64 array of length ``n``."""
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.shape != (n,) or not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite with shape ({n},)")
+    return arr
+
+
+@dataclass(frozen=True)
+class GrfHysteresisConfig:
+    """Body-weight-scaled raw-Fz hysteresis gating and dwell configuration."""
+
+    body_weight_n: float = 0.0
+    engage_floor_n: float = 20.0
+    release_floor_n: float = 10.0
+    engage_bw_fraction: float = 0.03
+    release_bw_fraction: float = 0.015
+    dwell_s: float = 0.015
+    engage_threshold_n: float | None = None
+    release_threshold_n: float | None = None
+
+    def __post_init__(self) -> None:
+        """Validate hysteresis thresholds, fractions, and dwell duration."""
+        for idx, val in enumerate((
+            self.body_weight_n, self.engage_floor_n, self.release_floor_n,
+            self.engage_bw_fraction, self.release_bw_fraction, self.dwell_s,
+        )):
+            _finite_nonneg(val, f"param_{idx}")
+        if self.release_n <= 0.0 or self.engage_n < self.release_n:
+            raise ValueError("engage_n must be >= release_n > 0")
+
+    def _threshold(self, explicit: float | None, floor: float, frac: float, name: str) -> float:
+        """Resolve an effective threshold [N] from explicit override or BW scaling."""
+        return _finite_nonneg(explicit, name) if explicit is not None else max(floor, frac * self.body_weight_n)
+
+    @property
+    def engage_n(self) -> float:
+        """Effective engage threshold [N]: max(floor, fraction * body_weight_n)."""
+        return self._threshold(self.engage_threshold_n, self.engage_floor_n, self.engage_bw_fraction, "engage_threshold_n")
+
+    @property
+    def release_n(self) -> float:
+        """Effective release threshold [N]: max(floor, fraction * body_weight_n)."""
+        return self._threshold(self.release_threshold_n, self.release_floor_n, self.release_bw_fraction, "release_threshold_n")
+
+
+@dataclass(frozen=True)
+class HysteresisGateResult:
+    """Outputs of raw-Fz hysteresis gating across a time series."""
+
+    in_contact: tuple[bool, ...]
+    gate_alpha: tuple[float, ...]
+    cop_segment_id: tuple[int, ...]
+    contact_state: tuple[str, ...]
+    engage_threshold_n: float
+    release_threshold_n: float
+    transitions: tuple[tuple[int, float, str], ...]
+
+
+@dataclass(frozen=True)
+class FilterProvenance:
+    """Provenance record for dual-pass Butterworth wrench filtering or raw fallback."""
+
+    mode: str
+    applied: bool
+    effective_cutoff_hz: float
+    design_cutoff_hz: float
+    filter_order: int
+    passes: int
+    sample_rate_hz: float
+    n_samples: int
+    fallback_reason: str = ""
+
+    @property
+    def label(self) -> str:
+        """Short provenance tag compatible with SimulationOutput.filter_provenance."""
+        return "zero_phase_butterworth" if self.applied else "raw_fallback"
+
+
+@dataclass(frozen=True)
+class FilteredGrfCopStream:
+    """Full raw + zero-phase-filtered GRF/CoP stream with gating and BoS diagnostics."""
+
+    times_s: tuple[float, ...]
+    origin: Vec3
+    ground_z: float
+    raw_wrench_o: tuple[tuple[Vec3, Vec3], ...]
+    filtered_wrench_o: tuple[tuple[Vec3, Vec3], ...]
+    raw_cop_m: tuple[Vec3 | None, ...]
+    filtered_cop_m: tuple[Vec3 | None, ...]
+    pressure_centroid_m: tuple[Vec3 | None, ...]
+    in_contact: tuple[bool, ...]
+    gate_alpha: tuple[float, ...]
+    cop_segment_id: tuple[int, ...]
+    contact_state: tuple[str, ...]
+    bos_valid: tuple[bool, ...]
+    bos_margin_m: tuple[float, ...]
+    filter_provenance: FilterProvenance
+    config: GrfHysteresisConfig
+
+
+def _gate_alpha(in_contact: bool, fz: float, rel: float, eng: float) -> float:
+    """Compute continuous [0, 1] gate alpha from contact state and raw Fz."""
+    if not in_contact or fz <= rel:
+        return 0.0
+    if fz >= eng or eng <= rel:
+        return 1.0
+    return (fz - rel) / (eng - rel)
+
+
+def compute_raw_fz_hysteresis(
+    times_s: ArrayLike,
+    raw_fz_n: ArrayLike,
+    config: GrfHysteresisConfig | None = None,
+    *,
+    initial_in_contact: bool | None = None,
+    filtered_fz_n: ArrayLike | None = None,
+) -> HysteresisGateResult:
+    """Compute raw-Fz hysteresis state, gate alpha, and broken CoP segment IDs."""
+    t = _validate_times(times_s)
+    fz = _as_1d_finite(raw_fz_n, t.size, "raw_fz_n")
+    filt_fz = fz if filtered_fz_n is None else _as_1d_finite(filtered_fz_n, t.size, "filtered_fz_n")
+    cfg = config or GrfHysteresisConfig()
+    eng, rel, dwell = cfg.engage_n, cfg.release_n, cfg.dwell_s
+    in_c = bool(fz[0] >= eng) if initial_in_contact is None else bool(initial_in_contact)
+    pending: bool | None = None
+    pending_t, seg, prev_ok = float(t[0]), 0, False
+    c_out, a_out, s_out, st_out, trans = [], [], [], [], []
+
+    for idx in range(t.size):
+        ti, r_val, f_val = float(t[idx]), float(fz[idx]), float(filt_fz[idx])
+        cand = True if r_val >= eng else (False if r_val < rel else None)
+        if cand is not None and cand != in_c:
+            if pending is not cand:
+                pending, pending_t = cand, ti
+            if ti - pending_t >= dwell:
+                trans.append((idx, ti, "flight->stance" if cand else "stance->flight"))
+                in_c, pending = cand, None
+        elif cand == in_c:
+            pending = None
+
+        curr_ok = in_c and r_val >= rel and f_val >= rel
+        seg += int(prev_ok and not curr_ok)
+        prev_ok = curr_ok
+        c_out.append(in_c)
+        a_out.append(_gate_alpha(in_c, r_val, rel, eng))
+        s_out.append(seg)
+        st_out.append("stance" if in_c else "flight")
+
+    res = (tuple(c_out), tuple(a_out), tuple(s_out), tuple(st_out), eng, rel, tuple(trans))
+    return HysteresisGateResult(*res)
+
+
+def zero_phase_filter_wrench_6d(
+    times_s: ArrayLike,
+    wrench_6d: ArrayLike,
+    *,
+    effective_cutoff_hz: float = 18.0,
+    order: int = 2,
+) -> tuple[Array, FilterProvenance]:
+    """Apply dual-pass 2nd-order zero-phase Butterworth filter to 6D wrench (Fx..Mz)."""
+    t = _validate_times(times_s)
+    w = np.asarray(wrench_6d, dtype=np.float64)
+    if w.shape != (t.size, 6) or not np.all(np.isfinite(w)):
+        raise ValueError(f"wrench_6d must be finite with shape ({t.size}, 6)")
+    if effective_cutoff_hz <= 0.0 or not math.isfinite(effective_cutoff_hz) or order < 1:
+        raise ValueError("effective_cutoff_hz must be > 0 and order >= 1")
+
+    design_hz = float(effective_cutoff_hz) / ((math.sqrt(2.0) - 1.0) ** (1.0 / (2.0 * order)))
+    fs = float(t.size - 1) / float(t[-1] - t[0]) if t.size >= 2 else 0.0
+    nyq = 0.5 * fs
+    reason = "short_span_below_padlen" if t.size < 10 else ("nyquist_below_design_cutoff" if nyq <= 0.0 or design_hz >= 0.99 * nyq else "")
+
+    mode = "raw_fallback" if reason else "zero_phase_butterworth_2nd_dual_pass"
+    prov = FilterProvenance(mode, not reason, float(effective_cutoff_hz), design_hz, order, 2, fs, int(t.size), reason)
+    if reason:
+        return w.copy(), prov
+    sos = signal.butter(order, design_hz, fs=fs, btype="low", output="sos")
+    return np.asarray(signal.sosfiltfilt(sos, w, axis=0), dtype=np.float64), prov
+
+
+def _active_feet(
+    contacts: Sequence[ContactPointRecord], rel: float, hulls: Mapping[str, Sequence[Point2D]] | None
+) -> set[str]:
+    """Return foot labels whose aggregated normal force meets ``rel``."""
+    fz_by_foot: dict[str, float] = {}
+    for c in contacts:
+        if hulls is None or c.foot in hulls:
+            fz_by_foot[c.foot] = fz_by_foot.get(c.foot, 0.0) + float(c.force_n[2])
+    return {foot for foot, fz in fz_by_foot.items() if fz >= rel}
+
+
+def _combined_active_hull(active: set[str], hulls: Mapping[str, Sequence[Point2D]]) -> list[Point2D]:
+    """Build combined 2D convex hull polygon across active feet."""
+    target = active or set(hulls.keys())
+    if len(target) == 1:
+        return list(hulls[next(iter(target))])
+    pts = list(dict.fromkeys(pt for foot in sorted(target) for pt in hulls[foot]))
+    if len(pts) < 3:
+        return pts
+    try:
+        hull = ConvexHull(np.asarray(pts, dtype=np.float64))
+        return [pts[int(i)] for i in hull.vertices]
+    except QhullError:
+        return pts
+
+
+def _evaluate_frame_bos(
+    contacts: Sequence[ContactPointRecord], cop: Vec3 | None, in_c: bool,
+    hulls: Mapping[str, Sequence[Point2D]] | None, rel: float,
+) -> tuple[bool, float, str]:
+    """Evaluate BoS validity, signed margin, and contact state without clamping CoP."""
+    active = _active_feet(contacts, rel, hulls)
+    if not in_c:
+        state = "flight"
+    elif {"left", "right"}.issubset(active):
+        state = "double_support"
+    elif active in ({"left"}, {"right"}):
+        state = f"{next(iter(active))}_only"
+    else:
+        state = "stance"
+    if not hulls:
+        return bool(in_c and cop is not None), 0.0, state
+    if not in_c or cop is None:
+        return False, 0.0, state
+    margin = signed_distance_to_polygon_2d((cop[0], cop[1]), _combined_active_hull(active, hulls))
+    return (margin >= 0.0), float(margin), state
+
+
+def _to_wrench_pairs(w: Array) -> tuple[tuple[Vec3, Vec3], ...]:
+    """Convert an (N, 6) wrench array into immutable ((Fx,Fy,Fz), (Mx,My,Mz)) tuples."""
+    return tuple(((float(r[0]), float(r[1]), float(r[2])), (float(r[3]), float(r[4]), float(r[5]))) for r in w)
+
+
+def process_grf_cop_stream(
+    times_s: ArrayLike,
+    contacts_by_frame: Sequence[Sequence[ContactPointRecord]],
+    *,
+    foot_hulls: Mapping[str, Sequence[Point2D]] | None = None,
+    config: GrfHysteresisConfig | None = None,
+    origin: Vec3 = (0.0, 0.0, 0.0),
+    ground_z: float = 0.0,
+    cutoff_hz: float = 18.0,
+) -> FilteredGrfCopStream:
+    """Filter 6D contact wrenches before CoP derivation and evaluate hysteresis + BoS."""
+    t = _validate_times(times_s)
+    if len(contacts_by_frame) != t.size:
+        raise ValueError("contacts_by_frame length must match times_s")
+    cfg = config or GrfHysteresisConfig()
+    rel, orig_arr = cfg.release_n, np.asarray(origin, dtype=np.float64)
+
+    raw_w = np.zeros((t.size, 6), dtype=np.float64)
+    raw_cops, centroids = [], []
+    for idx, fc in enumerate(contacts_by_frame):
+        nf, nm, r_cop = compute_wrench_cop(fc, origin=origin, ground_z=ground_z, min_fz=rel)
+        raw_w[idx, :3], raw_w[idx, 3:] = nf, nm
+        raw_cops.append(r_cop)
+        centroids.append(compute_pressure_centroid(fc, ground_z=ground_z))
+
+    filt_w, prov = zero_phase_filter_wrench_6d(t, raw_w, effective_cutoff_hz=cutoff_hz)
+    gate = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
+    g_raw_cops, filt_cops, bos_v, bos_m, states = [], [], [], [], []
+    for idx, fc in enumerate(contacts_by_frame):
+        ok = gate.in_contact[idx] and float(raw_w[idx, 2]) >= rel
+        ff, fm = filt_w[idx, :3], filt_w[idx, 3:]
+        cop_arr = center_of_pressure(ff, fm + np.cross(orig_arr, ff), ground_height_m=ground_z, min_fz=rel) if ok else None
+        f_cop = None if cop_arr is None else (float(cop_arr[0]), float(cop_arr[1]), float(cop_arr[2]))
+        g_raw_cops.append(raw_cops[idx] if ok else None)
+        filt_cops.append(f_cop)
+        valid, margin, state = _evaluate_frame_bos(fc, f_cop, gate.in_contact[idx], foot_hulls, rel)
+        bos_v.append(valid)
+        bos_m.append(margin)
+        states.append(state)
+
+    return FilteredGrfCopStream(
+        tuple(float(v) for v in t), origin, float(ground_z), _to_wrench_pairs(raw_w), _to_wrench_pairs(filt_w),
+        tuple(g_raw_cops), tuple(filt_cops), tuple(centroids), gate.in_contact, gate.gate_alpha,
+        gate.cop_segment_id, tuple(states), tuple(bos_v), tuple(bos_m), prov, cfg,
+    )
+# fmt: on

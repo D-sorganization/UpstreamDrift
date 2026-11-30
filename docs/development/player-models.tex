@@ -43,6 +43,29 @@ reports 5 ft 8 in; an 80 kg mass is an unmeasured provisional modeling estimate,
 not a sourced weight. His build and the other players' faces, hair and clothing
 are artistic candidates. The underlying body and inertia priors, coordinate
 frames and validation limits are described below.
+Watson's 1980 candidate uses a medium-blue top, dark trousers
+and visual \texttt{body\_build} $-0.25$, informed by the dated St Andrews
+photograph in the catalog. The reference shows a long-sleeved sweater; the
+model has short sleeves; shoes are obscured in the photograph and retain their
+illustrative dark color. Color and silhouette are artistic approximations,
+not measurements; the physical frame prior remains independent. Reproduce the
+desktop and phone comparison with \texttt{scripts/render\_watson\_1980.py}.
+The eight historical portrait candidates adjust visual body build, hair and
+bounded face controls using the cited TOUR guides and source records in the
+catalog. The 1984 guide is a later reference for Watson's 1980 candidate; the
+1973 Schlee guide portrait informs the stylized tousled hair; the separate
+press-conference images obscure his hairline. Greg Norman's
+cap-free guide-portrait variant can use the separately available hat option.
+These settings are subjective, stylized approximations; grayscale sources do
+not establish colors, and the common eyes, neutral mouth and shell hair limit
+likeness. Visual build does not alter the independent frame or inertia prior;
+no face geometry represents an anatomical measurement or verified identity.
+For native neutral-pose comparisons, obtain the baseline catalog from main at
+\texttt{fbfafbc379d17ec00e8e1eb0d4dc099a77281c3b}, then run:
+\begin{verbatim}
+git show fbfafbc379d17ec00e8e1eb0d4dc099a77281c3b:src/config/player_appearance_presets.json > /tmp/historical-before.json
+MUJOCO_GL=egl python scripts/render_historical_portraits.py --baseline /tmp/historical-before.json --out output/historical-comparisons
+\end{verbatim}
 \begin{verbatim}
 python scripts/export_player_models.py --player moe_norman john_schlee \
   johnny_miller lee_trevino --output output/historic
@@ -55,7 +78,7 @@ Watson uses the 1984 PGA TOUR guide prior of 5 ft 9 in and 160 lb, near the
 1982 Open footage; later profiles list 175 lb. Norman's 1986 guide lists 6 ft
 1 in and 185 lb; Knudson's 1971 guide lists 5 ft 10 in and 160 lb. Sources
 are historical roster values, not frame-specific measurements. Heads, clothing
-and Norman's light broad-brimmed hat are stylized; colors and garment details
+and Norman's optional broad-brimmed hat are stylized; colors and garment details
 are not exact reproductions. Shared head frames, stature calibration, segment
 priors and validation limitations in this reference apply to these candidates.
 \begin{verbatim}
@@ -185,6 +208,8 @@ and subject-specific inertias are unmeasured. Bounds and alternatives such as
 $b\pm0.25$ are illustrative sensitivity cases, not confidence intervals.
 The tapered visual shape and uniform transverse inertia transforms have
 different geometry even when their parameters happen to be equal.
+Optional CC0 local face-detail controls and their source provenance are
+documented in \texttt{docs/research/cc0\_face\_detail/cc0\_face\_detail.tex}.
 For the historical candidates, O'Grady, Watson, Greg Norman, Knudson,
 Schlee, Miller and Trevino opt in using the selected dated roster source in
 their profile. The 1984 O'Grady and 1971 Trevino alternatives remain recorded

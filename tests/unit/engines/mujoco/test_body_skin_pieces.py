@@ -29,7 +29,7 @@ SPEC = Path(__file__).resolve().parents[4] / (
 )
 # The drawn surface is compared in MuJoCo's float32 scene: 1e-6 of a metre (and
 # of the strip's unit) is above its rounding and far below anything visible.
-SURFACE_TOL, AREA_RTOL, NEAREST = 1e-6, 1e-6, 24
+SURFACE_TOL, AREA_RTOL = 1e-6, 1e-6
 # Measured 2026-11-20 on the skinned golfer (12 closed borders over 3 skins):
 # neighbour_majority turns 487.2 rad over 8.59 m of border, iso_line 152.7 rad
 # over 5.68 m; twelve flat closed loops cannot turn less than 75.4 rad.
@@ -119,21 +119,30 @@ def _off_surface(cut: np.ndarray, whole: np.ndarray) -> float:
     """Farthest any corner or centre of the ``cut`` triangles is off ``whole``.
 
     With equal total areas, zero means the two draw the same surface. A point
-    is on a triangle when its foot in the triangle's plane is inside it; the
-    ``NEAREST`` triangles by centre are tried.
+    is on a triangle when its foot in the triangle's plane is inside it, and
+    every triangle is tried: the face a point lies in can have its centre a
+    long way from that point, so no nearest-centre window is safe. Points are
+    taken in runs so the ``(points, triangles)`` slab stays small.
     """
     points = np.concatenate([cut.reshape(-1, 3), cut.mean(axis=1)])
-    _, near = cKDTree(whole.mean(axis=1)).query(points, k=min(NEAREST, len(whole)))
-    a, b, c = (whole[near][:, :, k] for k in range(3))
+    a, b, c = (whole[:, k] for k in range(3))
     normal = np.cross(b - a, c - a)
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
-    height = ((points[:, None] - a) * normal).sum(axis=-1)
-    foot = points[:, None] - height[..., None] * normal
-    inside = np.ones(height.shape, bool)
-    for start, end in ((a, b), (b, c), (c, a)):
-        side = (np.cross(end - start, foot - start) * normal).sum(axis=-1)
-        inside &= side >= -SURFACE_TOL * np.linalg.norm(end - start, axis=-1)
-    return float(np.where(inside, np.abs(height), np.inf).min(axis=1).max())
+    worst = 0.0
+    for start in range(0, len(points), 512):
+        here = points[start : start + 512]
+        height = ((here[:, None] - a[None]) * normal[None]).sum(axis=-1)
+        foot = here[:, None] - height[..., None] * normal[None]
+        inside = np.ones(height.shape, bool)
+        for first, second in ((a, b), (b, c), (c, a)):
+            side = (
+                np.cross(second[None] - first[None], foot - first[None]) * normal[None]
+            ).sum(axis=-1)
+            inside &= side >= -SURFACE_TOL * np.linalg.norm(second - first, axis=-1)
+        worst = max(
+            worst, float(np.where(inside, np.abs(height), np.inf).min(axis=1).max())
+        )
+    return worst
 
 
 def _borders(xml: str, settings) -> tuple[float, float, int]:
@@ -391,6 +400,36 @@ def test_the_golfers_borders_are_much_less_ragged_along_the_iso_line(golfer):
     assert old_corners > 0 and corners > 0
     assert turn < TURNING_RATIO * old_turn, (turn, old_turn)
     assert length < LENGTH_RATIO * old_length, (length, old_length)
+
+
+def test_a_point_is_found_on_the_face_it_lies_in_however_far_that_centre_is():
+    """``_off_surface`` tries every triangle, not a nearest-centre window.
+
+    The collar ramp of #16046 leaves 6 mm slivers at the corner of a face 3.8x
+    the median area: the sliver's points lie on that face to 1e-9 m, but its
+    centre ranks behind the crowd of small faces packed around the corner, so a
+    window of the 24 nearest centres calls an intact surface a hole.
+    """
+    wide = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    sliver = np.array([[0.0, 0.0, 0.0], [0.02, 0.0, 0.0], [0.0, 0.02, 0.0]])
+    crowd = []
+    for step in range(30):  # small faces in the same plane, none holding the point
+        angle = step * (2 * np.pi / 30)
+        centre = np.array(
+            [0.013 + 0.08 * np.cos(angle), 0.013 + 0.08 * np.sin(angle), 0.0]
+        )
+        crowd.append(
+            [
+                centre + [-0.002, 0.0, 0.0],
+                centre + [0.002, 0.0, 0.0],
+                centre + [0.0, 0.002, 0.0],
+            ]
+        )
+    whole = np.concatenate([wide[None], np.array(crowd)])
+    assert _off_surface(sliver[None], whole) <= SURFACE_TOL
+    # a real break is still a break: 5 mm off the plane of every face here
+    lifted = sliver + np.array([0.0, 0.0, 0.005])
+    assert _off_surface(lifted[None], whole) > SURFACE_TOL
 
 
 @pytest.mark.parametrize("bend", [0.0, BEND_RAD])

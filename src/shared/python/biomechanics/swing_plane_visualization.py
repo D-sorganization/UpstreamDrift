@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from src.shared.python.biomechanics.isp_scene_schema import IspSceneV1
 from src.shared.python.biomechanics.swing_plane_analysis import (
     SwingPlaneAnalyzer,
     SwingPlaneMetrics,
@@ -479,6 +480,20 @@ class SwingPlaneVisualizer:
             json.dump(scene_data, f, indent=2)
 
         LOGGER.info(f"Exported swing plane scene to {output_path}")
+
+    def export_isp_scene_json(
+        self,
+        output_path: Path | str,
+        isp_scene: IspSceneV1,
+    ) -> Path:
+        """Export a validated versioned ``isp_scene.v1`` scene to JSON."""
+        if output_path is None:
+            raise ValueError("output_path must be provided")
+        if not isinstance(isp_scene, IspSceneV1):
+            raise TypeError("isp_scene must be an IspSceneV1 instance")
+        path = isp_scene.write_json(output_path)
+        LOGGER.info(f"Exported isp_scene.v1 scene to {path}")
+        return path
 
     def reset(self) -> None:
         """Reset the visualizer state."""

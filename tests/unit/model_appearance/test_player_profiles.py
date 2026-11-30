@@ -117,7 +117,7 @@ def test_mac_ogrady_profile_uses_period_dimensions_and_cautious_visuals():
     assert any("1984_pgatour.pdf" in source["url"] for source in profile["sources"])
     assert any("viewer was inaccessible" in note for note in profile["limitations"])
     head = player_appearance("mac_ogrady").head
-    assert head.hair_style == "swept_back"
+    assert head.hair_style == "short_curls"
     assert head.cap_style == "none"
     assert head.morph.face_length == 0.10
     assert head.morph.jaw < 0 and head.morph.nose_length > 0
