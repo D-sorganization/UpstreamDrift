@@ -323,6 +323,22 @@ def strike_contact_s(record: dict[str, Any] | None) -> float | None:
     return float(contact)
 
 
+def with_strike_contact(
+    settings: ExportSettings, swing: SwingInput, record: dict[str, Any] | None
+) -> ExportSettings:
+    """``settings`` timed from the strike when no impact time exists (#16055).
+
+    Without an impact time anywhere, a strike placement the face really
+    reached becomes the contact instant, so the card, the strip cursor, the
+    frame hold and the flight all count from it; a tee-held pass (a miss)
+    claims no contact and the panels keep their closest-approach fallback.
+    """
+    if settings.impact_time_s is not None or swing.has_impact_provenance:
+        return settings
+    contact = strike_contact_s(record)
+    return settings if contact is None else replace(settings, impact_time_s=contact)
+
+
 def attach_ball(
     swing: SwingInput, settings: ExportSettings, limitation: str | None = None
 ) -> tuple[SwingInput, dict[str, Any] | None]:
