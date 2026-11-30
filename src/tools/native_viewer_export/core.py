@@ -961,6 +961,31 @@ def _draw_keys(
     return model_card_panel.draw_all(overlays, hud, outputs)
 
 
+def _staged_flight(
+    overlays: ClipOverlays | None,
+    shown: SwingInput,
+    shown_feed: OverlayFeed | None,
+    settings: ExportSettings,
+    plan: ClipPlan,
+) -> tuple[flight_tracer.FlightPlayback | None, SwingInput, OverlayFeed | None]:
+    """Clip frames held until the modelled flight lands, with the staged 3D
+    ball centres written onto the swing (all unchanged without a flight)."""
+    flight = overlays.flight if overlays is not None else None
+    if flight is not None and plan.window is None:  # hold until the ball lands
+        step_s = plan.speed / settings.fps
+        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    if flight is not None and settings.ball_flight is not None:
+        # the 3D ball of the MuJoCo-family workers follows the same modelled
+        # flight as the 2D tracer, so the launch is visible in the scene
+        shown = replace(
+            shown,
+            flight_ball_m=club_history_mod.flight_ball_positions(
+                flight.flown, [shown.time_s(k) for k in range(shown.n_states)]
+            ),
+        )
+    return flight, shown, shown_feed
+
+
 def _export_clip(
     backend: NativeBackend,
     swing: SwingInput,
@@ -976,20 +1001,10 @@ def _export_clip(
     factors = overlays.factors if overlays is not None else None
     engine = backend.engine
     shown, shown_feed = _resampled(swing, feed, settings, plan)
-    flight = overlays.flight if overlays is not None else None
-    if flight is not None and plan.window is None:  # hold until the ball lands
-        step_s = plan.speed / settings.fps
-        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    flight, shown, shown_feed = _staged_flight(
+        overlays, shown, shown_feed, settings, plan
+    )
     indices = list(range(shown.n_states))
-    if flight is not None and settings.ball_flight is not None:
-        # the 3D ball of the MuJoCo-family workers follows the same modelled
-        # flight as the 2D tracer, so the launch is visible in the scene
-        shown = replace(
-            shown,
-            flight_ball_m=club_history_mod.flight_ball_positions(
-                flight.flown, [shown.time_s(k) for k in indices]
-            ),
-        )
     names = [*settings.views, *([GRID_VIEW] if settings.multiview else [])]
     paths = {
         f"{n}{plan.suffix}": out_dir / clip_name(swing, engine, n, plan.suffix)
