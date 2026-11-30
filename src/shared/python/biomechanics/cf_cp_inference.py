@@ -89,6 +89,22 @@ def _registered(name: str, value: float | None) -> float:
     return expected
 
 
+def _require_current_plan(owner: str, plan_digest: str) -> None:
+    """Refuse a record restamped against a plan other than the live one.
+
+    ``WP3_PLAN_DIGEST`` travels on every WP-3 result so a published verdict
+    provably came from ``PREREGISTERED_WP3_DECISIONS`` and not an edited copy —
+    but a default that nobody checks is not a check. Restamping a screen record
+    from a retired plan with the current budgets, or a current one with a retired
+    digest, read as a live WP-3 statement either way (#16013).
+    """
+    if plan_digest != WP3_PLAN_DIGEST:
+        raise ValueError(
+            f"{owner} was recorded against a different WP-3 plan; its digest "
+            f"{plan_digest!r} is not the live {WP3_PLAN_DIGEST!r}"
+        )
+
+
 def _missing_registered_screens(names: Iterable[str]) -> tuple[str, ...]:
     """Registered WP-3 screens that a submitted verdict leaves out.
 
@@ -125,6 +141,21 @@ class GmmBicScreenResult:
     max_iter: int = 100
     plan_digest: str = WP3_PLAN_DIGEST
 
+    def __post_init__(self) -> None:
+        """Bind the plan and refuse a verdict its own BIC comparison denies."""
+        _require_current_plan(type(self).__name__, self.plan_digest)
+        separation = self.bic_h0 - self.bic_h1
+        if not math.isclose(self.delta_bic, separation, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(
+                f"delta_bic must be bic_h0 - bic_h1 = {separation}, "
+                f"got {self.delta_bic}"
+            )
+        if self.bic_favors_h1 != (self.delta_bic > 0.0):
+            raise ValueError(
+                "bic_favors_h1 must recompute from delta_bic: expected "
+                f"{self.delta_bic > 0.0}, got {self.bic_favors_h1}"
+            )
+
 
 @dataclass(frozen=True)
 class HartiganDipResult:
@@ -152,6 +183,32 @@ class HartiganDipResult:
     )
     plan_digest: str = WP3_PLAN_DIGEST
 
+    def __post_init__(self) -> None:
+        """Bind the level, the verdict bit and the Monte Carlo p-value floor.
+
+        The run count is disclosed rather than pinned because coarsening it
+        *raises* the smallest reportable p, so it cannot buy a rejection; that
+        same bound makes a p below ``1 / (n_permutations + 1)`` unreachable from
+        the draws that were actually taken, and reporting one would claim a
+        sharper significance than the reference family can produce (#16013).
+        """
+        _require_current_plan(type(self).__name__, self.plan_digest)
+        _registered("alpha", self.alpha)
+        if self.rejects_unimodal != (self.p_value < self.alpha):
+            raise ValueError(
+                "rejects_unimodal must recompute from p_value < alpha: expected "
+                f"{self.p_value < self.alpha}, got {self.rejects_unimodal}"
+            )
+        if self.n_permutations < 1:
+            raise ValueError("n_permutations must be >= 1.")
+        floor = 1.0 / (self.n_permutations + 1)
+        if self.p_value < floor - 1e-12:
+            raise ValueError(
+                f"p_value {self.p_value:g} is below the Monte Carlo floor "
+                f"1/(n_permutations + 1) = {floor:g} for "
+                f"{self.n_permutations} reference draws"
+            )
+
 
 @dataclass(frozen=True)
 class ClusterPowerEstimate:
@@ -169,6 +226,18 @@ class ClusterPowerEstimate:
     alpha: float
     power_target: float = 0.80
     plan_digest: str = WP3_PLAN_DIGEST
+
+    def __post_init__(self) -> None:
+        """Bind the budgets ``delta_min`` was solved against.
+
+        ``power_target`` left an inline literal and became a recorded budget, so
+        an estimate restamped at 0.999 advertises a design the plan never priced.
+        The bound has to sit on the published estimate, not only on the function
+        that built it (#16013).
+        """
+        _require_current_plan(type(self).__name__, self.plan_digest)
+        _registered("alpha", self.alpha)
+        _registered("power_target", self.power_target)
 
 
 @dataclass(frozen=True)
@@ -188,6 +257,41 @@ class HeldOutElpdResult:
     alpha: float = 0.05
     plan_digest: str = WP3_PLAN_DIGEST
 
+    def __post_init__(self) -> None:
+        """Bind the recorded budgets and recompute the replication claim.
+
+        The review measured this verdict flipping on ``n_boot`` alone, and the
+        factory pins both knobs; the record is what a report publishes, so the
+        same refusal plus the arithmetic that produced ``replicates_h1`` has to
+        live here too, otherwise one flipped bit turns a failed replication into
+        a held-out success (#16013).
+        """
+        _require_current_plan(type(self).__name__, self.plan_digest)
+        _registered("alpha", self.alpha)
+        _registered("n_boot", float(self.n_boot))
+        delta = self.elpd_h1 - self.elpd_h0
+        if not math.isclose(self.delta_elpd, delta, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(
+                f"delta_elpd must be elpd_h1 - elpd_h0 = {delta}, got {self.delta_elpd}"
+            )
+        expected_z = self.delta_elpd / self.cluster_se if self.cluster_se > 0.0 else 0.0
+        if not math.isclose(self.z_score, expected_z, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                f"z_score must be delta_elpd / cluster_se = {expected_z}, "
+                f"got {self.z_score}"
+            )
+        critical = float(norm.ppf(1.0 - self.alpha / 2.0))
+        replicated = (
+            self.n_golfers >= 2
+            and self.delta_elpd > 0.0
+            and self.delta_elpd > critical * self.cluster_se
+        )
+        if self.replicates_h1 != replicated:
+            raise ValueError(
+                "replicates_h1 must recompute from delta_elpd, cluster_se and the "
+                f"recorded alpha: expected {replicated}, got {self.replicates_h1}"
+            )
+
 
 @dataclass(frozen=True)
 class CoachConcordanceResult:
@@ -200,8 +304,61 @@ class CoachConcordanceResult:
     fp: int
     fn: int
     tn: int
-    lock_ref: str = ""
+    lock_ref: str
     plan_digest: str = WP3_PLAN_DIGEST
+
+    def __post_init__(self) -> None:
+        """Require the lock this metric is named after and recompute its kappa.
+
+        Review item 5 removed the self-asserted ``analysis_locked`` bool from the
+        signature in favour of a :class:`Wp3AnalysisLock`; a record still able to
+        carry a blank ``lock_ref`` put that assertion back within reach through
+        the artifact instead of the call. ``cohens_kappa`` is recomputed for the
+        same reason the factory returns ``None`` on a degenerate expected
+        agreement: scoring a zero-information predictor as perfect concordance
+        (#16013).
+        """
+        _require_current_plan(type(self).__name__, self.plan_digest)
+        if not isinstance(self.lock_ref, str) or not self.lock_ref.strip():
+            raise ValueError(
+                "post-lock concordance must name the lock it was computed under, "
+                f"got lock_ref={self.lock_ref!r}"
+            )
+        counts = (self.tp, self.fp, self.fn, self.tn)
+        if min(counts) < 0 or self.n_samples < 1 or sum(counts) != self.n_samples:
+            raise ValueError(
+                "confusion counts must be non-negative and sum to n_samples "
+                f"{self.n_samples}, got {counts}"
+            )
+        expected_rate = (self.tp + self.tn) / self.n_samples
+        if not math.isclose(
+            self.agreement_rate, expected_rate, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError(
+                "agreement_rate must be (tp + tn) / n_samples = "
+                f"{expected_rate}, got {self.agreement_rate}"
+            )
+        n = float(self.n_samples)
+        pe = (
+            (self.tp + self.fp) * (self.tp + self.fn)
+            + (self.tn + self.fn) * (self.tn + self.fp)
+        ) / (n * n)
+        expected_kappa = (
+            None if 1.0 - pe <= 1e-15 else (expected_rate - pe) / (1.0 - pe)
+        )
+        both_none = self.cohens_kappa is None and expected_kappa is None
+        agree = (
+            self.cohens_kappa is not None
+            and expected_kappa is not None
+            and math.isclose(
+                self.cohens_kappa, expected_kappa, rel_tol=1e-9, abs_tol=1e-12
+            )
+        )
+        if not (both_none or agree):
+            raise ValueError(
+                "cohens_kappa must recompute from the contingency counts: "
+                f"expected {expected_kappa}, got {self.cohens_kappa}"
+            )
 
 
 @dataclass(frozen=True)
@@ -229,11 +386,7 @@ class Wp3AnalysisLock:
             raise ValueError(
                 f"locked_at must record when the lock was taken, got {self.locked_at!r}"
             )
-        if self.plan_digest != WP3_PLAN_DIGEST:
-            raise ValueError(
-                "lock was recorded against a different WP-3 plan; its digest "
-                f"{self.plan_digest!r} is not the live {WP3_PLAN_DIGEST!r}"
-            )
+        _require_current_plan(type(self).__name__, self.plan_digest)
 
 
 @dataclass(frozen=True)
@@ -262,11 +415,7 @@ class HolmFamilyVerdict:
         object.__setattr__(self, "adjusted_p", MappingProxyType(dict(self.adjusted_p)))
         object.__setattr__(self, "rejected", tuple(self.rejected))
         _registered("alpha", self.alpha)
-        if self.plan_digest != WP3_PLAN_DIGEST:
-            raise ValueError(
-                "Holm verdict was recorded against a different WP-3 plan; its "
-                f"digest {self.plan_digest!r} is not the live {WP3_PLAN_DIGEST!r}"
-            )
+        _require_current_plan(type(self).__name__, self.plan_digest)
         if self.family_size != len(self.adjusted_p):
             raise ValueError("family_size must equal the number of adjusted p-values")
         ordered = sorted(self.adjusted_p.items(), key=lambda kv: (kv[1], kv[0]))

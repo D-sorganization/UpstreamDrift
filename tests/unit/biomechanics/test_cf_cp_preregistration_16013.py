@@ -12,6 +12,7 @@ screen at its own nominal 5 %.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 
@@ -268,3 +269,166 @@ def test_results_from_both_screens_share_one_digest() -> None:
     held = _bimodal(seed=37, n_each=50, sep=3.0)
     elpd = cfi.evaluate_heldout_elpd(bi, disc_gids, held, _gids("g", len(held)), seed=3)
     assert dip.plan_digest == elpd.plan_digest == cfi.WP3_PLAN_DIGEST
+
+
+def _elpd_replicating() -> cfi.HeldOutElpdResult:
+    """Factory output for a genuine held-out replication."""
+    disc = _bimodal(seed=31, n_each=90, sep=3.0)
+    held = _bimodal(seed=37, n_each=50, sep=3.0)
+    return cfi.evaluate_heldout_elpd(
+        disc, _gids("d", len(disc)), held, _gids("g", len(held)), seed=42
+    )
+
+
+def _elpd_failing() -> cfi.HeldOutElpdResult:
+    """Factory output for a held-out cohort that does not replicate H1."""
+    disc = _bimodal(seed=31, n_each=90, sep=3.0)
+    uni = np.random.default_rng(41).normal(0.0, 2.5, size=100)
+    return cfi.evaluate_heldout_elpd(
+        disc, _gids("d", len(disc)), uni, _gids("g", len(uni)), seed=42
+    )
+
+
+def _dip_pair() -> tuple[cfi.HartiganDipResult, cfi.HartiganDipResult]:
+    """Retained (unimodal) and rejecting (bimodal) dip records from the factory."""
+    uni = np.random.default_rng(19).normal(0.0, 1.0, size=180)
+    bi = _bimodal(seed=23, n_each=90, sep=3.0)
+    return (
+        cfi.hartigan_dip_screen(uni, n_permutations=120, seed=42),
+        cfi.hartigan_dip_screen(bi, n_permutations=120, seed=42),
+    )
+
+
+def test_screen_records_cannot_be_hand_built_on_a_superseded_plan() -> None:
+    """The digest is carried on every result, so every result must check it.
+
+    ``WP3_PLAN_DIGEST`` is documented as proof that "a verdict provably came from
+    this record and not an edited copy", but only :class:`Wp3AnalysisLock` and
+    :class:`HolmFamilyVerdict` enforced it. A screen record restamped with a
+    retired plan still read as a live WP-3 statement, so the claim held for the
+    family verdict and failed for the four per-screen verdicts it is built from.
+    """
+    probs = np.array([0.9, 0.8, 0.7, 0.2, 0.1, 0.9, 0.3, 0.2])
+    labels = [1, 1, 0, 0, 0, 1, 1, 0]
+    lock = cfi.Wp3AnalysisLock("issue-16010-lock", "2026-11-29T00:00:00Z")
+    bi = _bimodal(seed=13, n_each=80, sep=3.0)
+    records = [
+        cfi.screen_h0_vs_h1_gmm_bic(bi, seed=42),
+        _dip_pair()[0],
+        cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5),
+        _elpd_replicating(),
+        cfi.compute_post_lock_concordance(probs, labels, lock=lock),
+    ]
+    for record in records:
+        assert record.plan_digest == cfi.WP3_PLAN_DIGEST
+        with pytest.raises(ValueError, match="plan"):
+            dataclasses.replace(record, plan_digest="0" * 64)
+
+
+def test_elpd_result_cannot_be_hand_built_against_its_own_bootstrap() -> None:
+    """DbC: the published replication claim has to recompute from its own record.
+
+    ``evaluate_heldout_elpd`` refuses a shopped ``n_boot``/``alpha`` and derives
+    ``replicates_h1`` from the cluster SE, but the object it returns is the
+    artifact a report publishes and it was a bare frozen dataclass. Flipping that
+    one bit on a failing cohort still asserts a replication, which is the same
+    bypass route the family verdict was closed for one layer up: the guard lived
+    on the factory, not on the verdict (#16013 review finding 1, same class).
+    """
+    honest = _elpd_replicating()
+    assert honest.replicates_h1 and honest.delta_elpd > 0.0
+    failing = _elpd_failing()
+    assert not failing.replicates_h1
+
+    with pytest.raises(ValueError, match="replicates_h1 must recompute"):
+        dataclasses.replace(failing, replicates_h1=True)
+    # Each perturbation leaves the other guards satisfied, so the refusal below
+    # can only come from the one bound named in it.
+    with pytest.raises(ValueError, match="delta_elpd must be"):
+        dataclasses.replace(honest, elpd_h0=honest.elpd_h0 - 1.0)
+    with pytest.raises(ValueError, match="z_score must be"):
+        dataclasses.replace(honest, z_score=9.0)
+    with pytest.raises(ValueError, match="preregistered"):
+        dataclasses.replace(honest, alpha=0.40)
+    with pytest.raises(ValueError, match="preregistered"):
+        dataclasses.replace(honest, n_boot=2000)
+
+
+def test_dip_result_cannot_be_hand_built_at_a_shopped_level() -> None:
+    """A retained null cannot be republished as a rejection after the fact.
+
+    Two separate over-claims are reachable on the record: the verdict bit
+    disagreeing with its own ``p_value``/``alpha``, and a ``p_value`` below the
+    Monte Carlo floor ``1 / (n_permutations + 1)`` that the reference draws
+    cannot produce. The floor is the reason the run count is disclosed rather
+    than pinned, so pinning the statistic to it is what stops a coarse run
+    being reported as an arbitrarily sharp p.
+    """
+    retained, rejecting = _dip_pair()
+    assert not retained.rejects_unimodal and rejecting.rejects_unimodal
+
+    with pytest.raises(ValueError, match="rejects_unimodal must recompute"):
+        dataclasses.replace(retained, rejects_unimodal=True)
+    with pytest.raises(ValueError, match="preregistered"):
+        dataclasses.replace(rejecting, alpha=0.40)
+    # Consistent at the recorded level, but unreachable from 120 draws.
+    with pytest.raises(ValueError, match="below the Monte Carlo floor"):
+        dataclasses.replace(rejecting, p_value=1e-9)
+
+
+def test_gmm_result_cannot_be_hand_built_against_its_own_bic() -> None:
+    """DbC: ``bic_favors_h1`` is an arithmetic consequence, not a free field."""
+    record = cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0))
+    assert record.bic_favors_h1 and record.delta_bic > 0.0
+
+    with pytest.raises(ValueError, match="delta_bic must be"):
+        dataclasses.replace(record, bic_h0=record.bic_h0 + 1.0)
+    with pytest.raises(ValueError, match="bic_favors_h1 must recompute"):
+        dataclasses.replace(record, bic_favors_h1=False)
+
+
+def test_power_estimate_cannot_be_hand_built_at_a_shopped_target() -> None:
+    """``power_target`` left the inline literal and became a recorded budget.
+
+    Recording it only means something if the published estimate cannot carry a
+    different one: ``delta_min`` is solved against ``power_target``, so an
+    estimate restamped at 0.999 advertises a design that was never priced.
+    """
+    est = cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5)
+    assert (est.alpha, est.power_target) == (
+        pytest.approx(0.05),
+        pytest.approx(0.80),
+    )
+    with pytest.raises(ValueError, match="preregistered"):
+        dataclasses.replace(est, power_target=0.999)
+    with pytest.raises(ValueError, match="preregistered"):
+        dataclasses.replace(est, alpha=0.40)
+
+
+def test_concordance_result_requires_a_lock_and_a_recomputable_kappa() -> None:
+    """Post-lock concordance must name its lock and re-derive its own kappa.
+
+    :class:`Wp3AnalysisLock` refuses an empty ``lock_ref`` and
+    ``compute_post_lock_concordance`` returns ``None`` kappa for a degenerate
+    expected agreement, yet the result both flow into accepted either. A
+    concordance record could therefore be published with no lock behind it --
+    the exact self-asserted flag review item 5 removed from the signature -- or
+    with the zero-information ``1.00`` the ``None`` was introduced to avoid.
+    """
+    probs = np.array([0.9, 0.8, 0.7, 0.2, 0.1, 0.9, 0.3, 0.2])
+    labels = [1, 1, 0, 0, 0, 1, 1, 0]
+    lock = cfi.Wp3AnalysisLock("issue-16010-lock", "2026-11-29T00:00:00Z")
+    record = cfi.compute_post_lock_concordance(probs, labels, lock=lock)
+    assert record.lock_ref == "issue-16010-lock"
+    assert record.cohens_kappa == pytest.approx(0.50)
+
+    with pytest.raises(ValueError, match="lock_ref"):
+        dataclasses.replace(record, lock_ref="")
+    with pytest.raises(ValueError, match="cohens_kappa must recompute"):
+        dataclasses.replace(record, cohens_kappa=0.99)
+    # Sum mismatch only: (tp + tn) / n_samples still reproduces the recorded
+    # agreement rate, so this refusal can only come from the counts bound.
+    with pytest.raises(ValueError, match="non-negative and sum"):
+        dataclasses.replace(record, fp=2)
+    with pytest.raises(ValueError, match="agreement_rate must be"):
+        dataclasses.replace(record, agreement_rate=0.5)
