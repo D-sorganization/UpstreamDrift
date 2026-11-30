@@ -58,6 +58,8 @@ _DT_SLACK_S = 1e-12
 
 __all__ = [
     "CLUB_FRAME",
+    "ClubKinematics",
+    "ClubWrench",
     "ISP_FRAME",
     "MAX_DT_S",
     "QUANTITIES",
@@ -257,39 +259,53 @@ def _torque_about_hub(force: Arr, torque: Arr, point: Arr, hub: Arr) -> Arr:
     return out
 
 
+@dataclass(frozen=True)
+class ClubKinematics:
+    """World-frame club kinematics sampled on one timestamp grid (SI units)."""
+
+    times_s: ArrayLike
+    grip_hub_m: ArrayLike
+    clubhead_m: ArrayLike
+    clubhead_velocity_m_s: ArrayLike
+    clubhead_acceleration_m_s2: ArrayLike
+    shaft_axis: ArrayLike
+    face_normal: ArrayLike
+
+
+@dataclass(frozen=True)
+class ClubWrench:
+    """Net wrench on the club: force and free torque about ``point_m`` (world)."""
+
+    force_n: ArrayLike
+    torque_nm: ArrayLike
+    point_m: ArrayLike
+
+
 def compute_reference_frames(
+    kinematics: ClubKinematics,
+    wrench: ClubWrench,
     *,
-    times_s: ArrayLike,
-    grip_hub_m: ArrayLike,
-    clubhead_m: ArrayLike,
-    clubhead_velocity_m_s: ArrayLike,
-    clubhead_acceleration_m_s2: ArrayLike,
-    shaft_axis: ArrayLike,
-    face_normal: ArrayLike,
-    force_n: ArrayLike,
-    torque_nm: ArrayLike,
-    wrench_point_m: ArrayLike,
     fsp_mask: ArrayLike | None = None,
     isp_eps: float = 1e-6,
 ) -> ReferenceFrameDTO:
     """Express the club wrench (about ``O_h``) and clubhead kinematics in both frames.
 
-    ``torque_nm`` is the free torque about ``wrench_point_m``; it is moved to
-    the grip hub ``grip_hub_m`` exactly.  ``fsp_mask`` selects the downswing
-    samples for the global FSP fit (default: all samples).
+    ``wrench.torque_nm`` is the free torque about ``wrench.point_m``; it is
+    moved exactly to the grip hub ``kinematics.grip_hub_m``.  ``fsp_mask``
+    selects the downswing samples for the global FSP fit (default: all).
     """
-    times = _check_times(times_s)
+    times = _check_times(kinematics.times_s)
     n = times.size
     s: dict[str, Any] = {
         key: _as_series(val, key, n)
         for key, val in (
-            ("grip_hub_m", grip_hub_m),
-            ("clubhead_m", clubhead_m),
-            ("velocity_m_s", clubhead_velocity_m_s),
-            ("acceleration_m_s2", clubhead_acceleration_m_s2),
-            ("force_n", force_n),
-            ("torque_nm", torque_nm),
-            ("wrench_point_m", wrench_point_m),
+            ("grip_hub_m", kinematics.grip_hub_m),
+            ("clubhead_m", kinematics.clubhead_m),
+            ("velocity_m_s", kinematics.clubhead_velocity_m_s),
+            ("acceleration_m_s2", kinematics.clubhead_acceleration_m_s2),
+            ("force_n", wrench.force_n),
+            ("torque_nm", wrench.torque_nm),
+            ("wrench_point_m", wrench.point_m),
         )
     }
     mask = np.ones(n, bool) if fsp_mask is None else np.asarray(fsp_mask, bool)
@@ -301,7 +317,7 @@ def compute_reference_frames(
     )
     frames = (
         build_isp_frame(s["velocity_m_s"], s["acceleration_m_s2"], eps=isp_eps),
-        build_club_frame(shaft_axis, face_normal),
+        build_club_frame(kinematics.shaft_axis, kinematics.face_normal),
     )
     if frames[1].rotations.shape[0] != n:
         raise ValueError(f"shaft_axis/face_normal must have shape ({n}, 3)")

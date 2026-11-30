@@ -15,6 +15,8 @@ import pytest
 from src.shared.python.biomechanics.frames import (
     CLUB_FRAME,
     ISP_FRAME,
+    ClubKinematics,
+    ClubWrench,
     FrameSeries,
     build_club_frame,
     build_isp_frame,
@@ -141,10 +143,17 @@ def _inputs(s: dict, **overrides: object) -> dict:
     return kwargs
 
 
+def _compute(kw: dict, **opts: object):
+    wrench = ClubWrench(
+        kw.pop("force_n"), kw.pop("torque_nm"), kw.pop("wrench_point_m")
+    )
+    return compute_reference_frames(ClubKinematics(**kw), wrench, **opts)
+
+
 def test_wrench_is_transported_exactly_to_grip_hub_origin() -> None:
     s = _circle_swing()
     kw = _inputs(s)
-    dto = compute_reference_frames(**kw)
+    dto = _compute(dict(kw))
     arm = kw["wrench_point_m"] - s["hub"]
     expected = kw["torque_nm"] + np.cross(arm, kw["force_n"])
     assert np.max(np.abs(dto.origin_torque_world_nm - expected)) <= 1e-12
@@ -160,8 +169,8 @@ def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
     acc = s["acc"].copy()
     vel[:4] = 0.0  # stationary address
     acc[:4] = 0.0
-    dto = compute_reference_frames(
-        **_inputs(s, clubhead_velocity_m_s=vel, clubhead_acceleration_m_s2=acc)
+    dto = _compute(
+        _inputs(s, clubhead_velocity_m_s=vel, clubhead_acceleration_m_s2=acc)
     )
     assert dto.frame_names == (ISP_FRAME, CLUB_FRAME)
     assert not dto.isp_valid[:4].any()
@@ -179,7 +188,7 @@ def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
 
 def test_fsp_is_global_plane_separate_from_isp() -> None:
     s = _circle_swing()
-    dto = compute_reference_frames(**_inputs(s))
+    dto = _compute(_inputs(s))
     assert dto.fsp_normal.shape == (3,)
     assert abs(abs(float(dto.fsp_normal @ s["normal"])) - 1.0) <= 1e-9
     assert np.allclose(dto.fsp_centroid_m, s["head"].mean(axis=0))
@@ -187,7 +196,7 @@ def test_fsp_is_global_plane_separate_from_isp() -> None:
 
 def test_dto_is_read_only_and_rejects_unknown_keys() -> None:
     s = _circle_swing()
-    dto = compute_reference_frames(**_inputs(s))
+    dto = _compute(_inputs(s))
     arr = dto.series(ISP_FRAME, "force_n")
     with pytest.raises(ValueError):
         arr[0, 0] = 1.0
@@ -200,10 +209,18 @@ def test_dto_is_read_only_and_rejects_unknown_keys() -> None:
 def test_timestep_contract_requires_at_least_60_fps() -> None:
     s = _circle_swing()
     with pytest.raises(ValueError, match="1/60"):
-        compute_reference_frames(**_inputs(s, times_s=s["t"] * 3.0))
+        _compute(_inputs(s, times_s=s["t"] * 3.0))
 
 
 def test_shape_contract_rejects_mismatched_lengths() -> None:
     s = _circle_swing()
     with pytest.raises(ValueError, match="shape"):
-        compute_reference_frames(**_inputs(s, force_n=np.zeros((3, 3))))
+        _compute(_inputs(s, force_n=np.zeros((3, 3))))
+
+
+def test_fsp_mask_contract_requires_three_downswing_samples() -> None:
+    s = _circle_swing()
+    mask = np.zeros(len(s["t"]), dtype=bool)
+    mask[:2] = True
+    with pytest.raises(ValueError, match="fsp_mask"):
+        _compute(_inputs(s), fsp_mask=mask)
