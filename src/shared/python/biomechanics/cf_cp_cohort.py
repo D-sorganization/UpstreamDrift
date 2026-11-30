@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -13,11 +14,20 @@ import numpy as np
 import numpy.typing as npt
 
 FloatArray: TypeAlias = npt.NDArray[np.float64]
+BoolArray: TypeAlias = npt.NDArray[np.bool_]
 
-#: Hub speed below which the hub counts as stationary. Preregistered for #16011
-#: so the "is the hub moving" floor is a recorded budget, not a call-site literal.
+#: Hub speed below which the hub counts as stationary, in m/s. Preregistered for
+#: #16011 so the "is the hub moving" floor is a recorded budget, not a call-site
+#: literal. This is the only budget the public ``epsilon`` argument moves.
 HUB_SPEED_FLOOR_MPS = 1e-8
-_EPS = HUB_SPEED_FLOOR_MPS
+#: Hub curvature below which the path counts as straight, in 1/m. Kept separate
+#: from the speed floor: curvature is an inverse metre, so sharing one literal
+#: made ``RADIUS_CEILING_M`` the reciprocal of a speed instead of the reciprocal
+#: of a curvature (#16011 diagnostic R4).
+KAPPA_FLOOR_PER_M = 1e-8
+#: Shaft vector below this length, in metres, is degenerate. Separate again:
+#: metres, and it guards a different quantity from either rate or curvature.
+SHAFT_MIN_LENGTH_M = 1e-8
 #: Registrar-held blinding salt must be at least this long, so hashing the
 #: two-value regime space cannot recover a label without the secret.
 _MIN_SALT_CHARS = 16
@@ -28,6 +38,14 @@ COACH_REGIMES: tuple[str, ...] = ("CF", "CP")
 #: tau_s/duration_s: max relative kappa error 0.0032 at dt=tau/20, 0.0050 at
 #: dt=tau/16, 0.0128 at dt=tau/10, 0.0757 at dt=tau/4.
 CP_KAPPA_RTOL = 5e-3
+#: Absolute companion for the CP hub-angle channel, in radians. kappa and an
+#: arccos do not share an error law: at the coarsest admitted grid the CP psi
+#: channel measures max relative error 8.16e-3 (1.63x CP_KAPPA_RTOL) for a worst
+#: absolute error of only 3.43e-4 rad, because the samples that fail are the
+#: near-zero angles where the arccos argument is ill-conditioned. Measured
+#: 2026-11-30 at n=101; a relative bound alone either rejects valid accuracy or,
+#: left out entirely, leaves the channel unvalidated (diagnostic R3).
+CP_ANGLE_ATOL_RAD = 1e-3
 #: Minimum grid samples per ``tau_s`` that keeps CP_KAPPA_RTOL valid; sparser
 #: grids silently stop matching the analytic expectation, which is exactly the
 #: sampling a sparse capture pipeline produces.
@@ -72,6 +90,11 @@ def _non_empty(name: str, value: str) -> str:
     return cleaned
 
 
+def _is_hex64(value: str) -> bool:
+    """Return True when a string is exactly one SHA-256 hex digest."""
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value.lower())
+
+
 def _in_range(name: str, value: float, low: float, high: float = math.inf) -> float:
     """Validate that a scalar float is finite and within [low, high]."""
     val = float(value)
@@ -93,7 +116,6 @@ def _validate_traj(
     times_s: npt.ArrayLike,
     hub_pos_m: npt.ArrayLike,
     head_pos_m: npt.ArrayLike,
-    eps: float,
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Validate strictly increasing time and non-degenerate 3D trajectories."""
     t = _ro_arr("times_s", times_s, 1)
@@ -102,7 +124,7 @@ def _validate_traj(
         raise ValueError("times_s must contain >= 3 strictly increasing samples")
     if hub.shape != (t.size, 3) or head.shape != (t.size, 3):
         raise ValueError("hub_pos_m and head_pos_m must have shape (N, 3)")
-    if np.any(np.linalg.norm(head - hub, axis=1) <= eps):
+    if np.any(np.linalg.norm(head - hub, axis=1) <= SHAFT_MIN_LENGTH_M):
         raise ValueError("Degenerate shaft vector: ||head - hub|| <= epsilon")
     return t, hub, head
 
@@ -119,18 +141,28 @@ def _uniform_grid(duration_s: float, n_samples: int) -> FloatArray:
 #: radius. WP-1 defines the release contract, so it fixes the representation
 #: here: the radius is capped at this finite ceiling and flagged, rather than
 #: emitting ``inf`` into a payload that JSON must serialize with
-#: ``allow_nan=False`` (address and top-of-backswing both hit this).
-RADIUS_CEILING_M = 1.0 / HUB_SPEED_FLOOR_MPS
+#: ``allow_nan=False`` (address and top-of-backswing both hit this). It is the
+#: reciprocal of the registered curvature floor, so it is a numeric guard against
+#: a divide by (near) zero -- not a claim that 1e8 m is a plausible hub radius.
+#: Consumers must read ``ReleaseObservables.radius_is_capped`` rather than treat
+#: every published radius as a measurement.
+RADIUS_CEILING_M = 1.0 / KAPPA_FLOOR_PER_M
 
 
-def _safe_radius(kappa: FloatArray, eps: float = _EPS) -> FloatArray:
+def _safe_radius(
+    kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
+) -> FloatArray:
     """Convert hub curvature kappa_H to radius, capped at the registered ceiling."""
-    return np.where(kappa > eps, 1.0 / np.maximum(kappa, eps), RADIUS_CEILING_M)
+    return np.where(
+        kappa > floor_per_m, 1.0 / np.maximum(kappa, floor_per_m), RADIUS_CEILING_M
+    )
 
 
-def radius_is_capped(kappa: FloatArray, eps: float = _EPS) -> npt.NDArray[np.bool_]:
+def radius_is_capped(
+    kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
+) -> BoolArray:
     """Mark the samples whose radius is the ceiling, not a measured curvature."""
-    return np.asarray(kappa, dtype=float) <= eps
+    return np.asarray(kappa, dtype=float) <= floor_per_m
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,24 +189,39 @@ class GolferCovariates:
             s(self, "club_type", _non_empty("club_type", self.club_type))
 
 
+def _lock_attestation(salt: str, manifest_digest: str) -> str:
+    """Return the registrar HMAC-SHA256 binding one salt to a manifest digest."""
+    if len(salt) < _MIN_SALT_CHARS:
+        raise ValueError(
+            f"the cohort lock salt must be a registrar-held secret of at least "
+            f"{_MIN_SALT_CHARS} characters; a lock anyone can name is not a gate"
+        )
+    return hmac.new(salt.encode(), manifest_digest.encode(), hashlib.sha256).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class CohortLock:
     """Registrar-issued attestation over one exact sealed manifest.
 
     ``entries`` are the ``"<trial_id>:<digest_label>"`` rows that were sealed,
-    and ``manifest_digest`` is their SHA-256. Binding the lock to the digests
-    and not merely the trial ids is what stops a lock authorising a cohort
-    that was re-sealed under different regime assignments.
+    ``manifest_digest`` is their SHA-256 and ``attestation`` is an HMAC of that
+    digest under the registrar salt. Two properties are enforced rather than
+    asserted: the digest is recomputed over ``entries``, so it cannot describe a
+    different manifest than the one it ships with (which is what stops a lock
+    authorising a cohort re-sealed under different regime assignments), and the
+    attestation can only be produced by a holder of the salt, so the analyst who
+    already has the sealed digests cannot mint the artifact that gates
+    ``unblind``. Whoever holds the salt can still mint locks -- that holder is the
+    registrar, and blinding therefore rests on the secret, not on this class.
     """
 
     manifest_digest: str
     entries: tuple[str, ...]
+    attestation: str
 
     def __post_init__(self) -> None:
-        """Require a hex digest over unique, well-formed sealed rows."""
-        if len(self.manifest_digest) != 64 or any(
-            c not in "0123456789abcdef" for c in self.manifest_digest.lower()
-        ):
+        """Require a digest that covers unique, well-formed rows, plus an HMAC."""
+        if not _is_hex64(self.manifest_digest):
             raise ValueError("manifest_digest must be a 64-character hex digest")
         rows = tuple(self.entries)
         if not rows:
@@ -183,19 +230,26 @@ class CohortLock:
             raise ValueError("entries must be unique")
         for row in rows:
             tid, _, digest = row.rpartition(":")
-            if (
-                not tid.strip()
-                or len(digest) != 64
-                or any(c not in "0123456789abcdef" for c in digest.lower())
-            ):
+            if not tid.strip() or not _is_hex64(digest):
                 raise ValueError(
                     f"entry must be '<trial_id>:<64-hex-digest>' got {row!r}"
                 )
-        object.__setattr__(self, "entries", tuple(sorted(rows)))
+        rows = tuple(sorted(rows))
+        recomputed = hashlib.sha256("\n".join(rows).encode()).hexdigest()
+        if not hmac.compare_digest(recomputed, self.manifest_digest.lower()):
+            raise ValueError("manifest_digest does not cover the entries in this lock")
+        if not _is_hex64(self.attestation):
+            raise ValueError("attestation must be a 64-character hex digest")
+        object.__setattr__(self, "entries", rows)
 
     @classmethod
-    def from_tags(cls, tags: Sequence[BlindedCoachTag]) -> CohortLock:
-        """Attest the lock over the exact manifest these sealed tags form."""
+    def from_tags(cls, tags: Sequence[BlindedCoachTag], *, salt: str) -> CohortLock:
+        """Attest the lock over the exact manifest these sealed tags form.
+
+        ``salt`` is the registrar-held secret used for :meth:`BlindedCoachTag.seal`.
+        Issuing a lock is a registrar operation: without it there is nothing to
+        tell an analyst-authored lock from an approved one.
+        """
         if not tags:
             raise ValueError("a lock needs at least one sealed tag")
         ids = [tag.trial_id for tag in tags]
@@ -203,11 +257,17 @@ class CohortLock:
             raise ValueError("sealed manifest trial ids must be unique")
         rows = tuple(sorted(f"{tag.trial_id}:{tag.digest_label}" for tag in tags))
         digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()
-        return cls(digest, rows)
+        return cls(digest, rows, _lock_attestation(salt, digest))
 
     def attests(self, tag: BlindedCoachTag) -> bool:
         """Return True when this lock seals exactly ``tag``'s id and digest."""
         return f"{tag.trial_id}:{tag.digest_label}" in self.entries
+
+    def verifies_under(self, salt: str) -> bool:
+        """Return True when this lock was issued under the registrar salt."""
+        return hmac.compare_digest(
+            self.attestation, _lock_attestation(salt, self.manifest_digest)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +289,8 @@ class BlindedCoachTag:
 
     The analyst-facing object holds no label attribute at all: the regime is
     recovered only by presenting the registrar's salt together with a
-    :class:`CohortLock` that attests this trial's sealed manifest.
+    :class:`CohortLock` that both attests this trial's sealed manifest and
+    verifies under that same salt.
     """
 
     trial_id: str
@@ -239,9 +300,7 @@ class BlindedCoachTag:
         """Enforce non-empty identifiers and a hex digest label."""
         s = object.__setattr__
         s(self, "trial_id", _non_empty("trial_id", self.trial_id))
-        if len(self.digest_label) != 64 or any(
-            c not in "0123456789abcdef" for c in self.digest_label.lower()
-        ):
+        if not _is_hex64(self.digest_label):
             raise ValueError("digest_label must be a 64-character hex digest")
 
     @staticmethod
@@ -275,6 +334,11 @@ class BlindedCoachTag:
             )
         if len(salt) < _MIN_SALT_CHARS:
             raise RuntimeError("unblinding requires the registrar-held salt")
+        if not lock.verifies_under(salt):
+            raise RuntimeError(
+                f"cohort lock was not issued under the registrar salt "
+                f"(manifest {lock.manifest_digest[:12]})"
+            )
         for candidate in COACH_REGIMES:
             if self._digest(self.trial_id, candidate, salt) == self.digest_label:
                 return RevealedCoachTag(self.trial_id, candidate)
@@ -310,7 +374,13 @@ def hub_position_m(
 
 @dataclass(frozen=True, slots=True)
 class SwingTrialRecord:
-    """Validated swing trial record with blinded tag and trajectories."""
+    """Validated swing trial record with blinded tag and trajectories.
+
+    Both wrist tracks are required. ``hub_landmark`` is the contrast variable the
+    CF/CP cohort turns on, and a volunteered hub cannot be checked against it, so
+    the record re-derives the hub from the tracks the landmark names and refuses a
+    mismatch or a missing pair (#16011 diagnostic R1).
+    """
 
     trial_id: str
     golfer_id: str
@@ -330,19 +400,19 @@ class SwingTrialRecord:
         if self.coach_tag.trial_id != tid:
             raise ValueError("coach_tag.trial_id must match trial_id")
         lm = AnatomicalHubLandmark.validate(self.hub_landmark)
-        t, hub, head = _validate_traj(
-            self.times_s, self.hub_pos_m, self.head_pos_m, _EPS
-        )
+        t, hub, head = _validate_traj(self.times_s, self.hub_pos_m, self.head_pos_m)
         left_w, right_w = self.left_wrist_m, self.right_wrist_m
-        if (left_w is None) != (right_w is None):
-            raise ValueError("wrist tracks must be supplied as a pair")
-        if left_w is not None and right_w is not None:
-            selected = hub_position_m(lm, left_w, right_w)
-            if not np.array_equal(selected, hub):
-                raise ValueError(
-                    f"hub_pos_m does not match the {lm.value} hub track derived "
-                    f"from the supplied wrist tracks"
-                )
+        if left_w is None or right_w is None:
+            raise ValueError(
+                "wrist tracks must both be recorded: hub_pos_m is only verifiable "
+                "against the tracks the declared hub landmark is defined from"
+            )
+        selected = hub_position_m(lm, left_w, right_w)
+        if not np.array_equal(selected, hub):
+            raise ValueError(
+                f"hub_pos_m does not match the {lm.value} hub track derived "
+                f"from the supplied wrist tracks"
+            )
         updates = {
             "trial_id": tid,
             "golfer_id": gid,
@@ -422,9 +492,25 @@ def split_cohort_by_golfer(
     return CohortSplit(disc, held, seed, held_out_fraction)
 
 
+#: The measured float channels of one release-observable bundle.
+_OBS_CHANNELS: tuple[str, ...] = (
+    "kappa_h_inv_m",
+    "psi_hub_rad",
+    "shaft_rotation_rate_rad_s",
+    "hub_rotation_rate_rad_s",
+    "radius_of_curvature_m",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ReleaseObservables:
-    """Coordinate-invariant SE(3) kinematic observables along a swing."""
+    """Coordinate-invariant SE(3) kinematic observables along a swing.
+
+    ``radius_is_capped`` travels with the radii instead of being re-derived by
+    each consumer: a serialized payload is JSON-safe either way, so without the
+    flag a reader cannot tell a measured radius from the numeric ceiling
+    (#16011 diagnostic R4).
+    """
 
     times_s: FloatArray
     kappa_h_inv_m: FloatArray
@@ -432,6 +518,27 @@ class ReleaseObservables:
     shaft_rotation_rate_rad_s: FloatArray
     hub_rotation_rate_rad_s: FloatArray
     radius_of_curvature_m: FloatArray
+    radius_is_capped: BoolArray
+
+    def __post_init__(self) -> None:
+        """Require one sample axis, finite channels, and a flag bound to its rows."""
+        n = np.asarray(self.times_s, dtype=float).size
+        if n < 3:
+            raise ValueError("observables need at least 3 samples")
+        for name in (*_OBS_CHANNELS, "radius_is_capped"):
+            if np.asarray(getattr(self, name)).shape != (n,):
+                raise ValueError(f"{name} must be a length-{n} array matching times_s")
+        for name in _OBS_CHANNELS:
+            if not np.isfinite(np.asarray(getattr(self, name), dtype=float)).all():
+                raise ValueError(f"{name} must be finite")
+        capped = np.asarray(self.radius_is_capped, dtype=bool)
+        radii = np.asarray(self.radius_of_curvature_m, dtype=float)
+        if not np.array_equal(capped, radii == RADIUS_CEILING_M):
+            raise ValueError(
+                "radius_is_capped must mark exactly the samples published at the "
+                "registered ceiling, so a payload cannot present 1e8 m as a "
+                "measured radius by clearing the flag"
+            )
 
 
 def compute_release_observables(
@@ -439,11 +546,15 @@ def compute_release_observables(
     hub_pos_m: npt.ArrayLike,
     head_pos_m: npt.ArrayLike,
     *,
-    epsilon: float = _EPS,
+    epsilon: float = HUB_SPEED_FLOOR_MPS,
 ) -> ReleaseObservables:
-    """Compute SE(3)-invariant hub curvature, shaft angle, and rotation rates."""
+    """Compute SE(3)-invariant hub curvature, shaft angle, and rotation rates.
+
+    ``epsilon`` is the hub-speed floor in m/s and nothing else; the curvature and
+    shaft budgets are the module constants that carry those units.
+    """
     eps = _in_range("epsilon", epsilon, 1e-15)
-    t, hub, head = _validate_traj(times_s, hub_pos_m, head_pos_m, eps)
+    t, hub, head = _validate_traj(times_s, hub_pos_m, head_pos_m)
     shaft = head - hub
     s_hat = shaft / np.linalg.norm(shaft, axis=1, keepdims=True)
     shaft_rate = np.linalg.norm(np.gradient(s_hat, t, axis=0, edge_order=2), axis=1)
@@ -458,8 +569,9 @@ def compute_release_observables(
     v_hat = np.where(moving[:, None], v_h / safe_v[:, None], 0.0)
     dot = np.clip(np.sum(v_hat * s_hat, axis=1), -1.0, 1.0)
     psi = np.where(moving, np.arccos(dot), 0.0)
-    rad = _safe_radius(kappa, eps)
-    return ReleaseObservables(t, kappa, psi, shaft_rate, hub_rate, rad)
+    capped = radius_is_capped(kappa)
+    rad = _safe_radius(kappa)
+    return ReleaseObservables(t, kappa, psi, shaft_rate, hub_rate, rad, capped)
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,7 +600,9 @@ def build_analytic_circular_cf_fixture(
     er = np.column_stack((np.cos(w * t), np.sin(w * t), np.zeros_like(t)))
     ones = np.ones(n_samples, dtype=np.float64)
     k_arr, p_arr = (1.0 / r) * ones, (0.5 * math.pi) * ones
-    exp = ReleaseObservables(t, k_arr, p_arr, w * ones, w * ones, r * ones)
+    exp = ReleaseObservables(
+        t, k_arr, p_arr, w * ones, w * ones, r * ones, radius_is_capped(k_arr)
+    )
     return AnalyticTrajectoryFixture("cf", t, r * er, (r + length) * er, exp)
 
 
@@ -528,5 +642,7 @@ def build_analytic_tight_cp_fixture(
     psi = np.arccos(dot)
     s_rate = np.full(n_samples, abs(shaft_omega_rad_s))
     h_rate = cross_z / (speed**2)
-    exp = ReleaseObservables(t, kappa, psi, s_rate, h_rate, _safe_radius(kappa))
+    exp = ReleaseObservables(
+        t, kappa, psi, s_rate, h_rate, _safe_radius(kappa), radius_is_capped(kappa)
+    )
     return AnalyticTrajectoryFixture("cp", t, hub, hub + length * s_hat, exp)

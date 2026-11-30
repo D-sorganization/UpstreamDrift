@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.cf_cp_cohort import (
+    CP_ANGLE_ATOL_RAD,
     CP_KAPPA_RTOL,
     CP_MIN_SAMPLES_PER_TAU,
     AnatomicalHubLandmark,
@@ -41,8 +42,18 @@ def _trial(tid: str, gid: str) -> SwingTrialRecord:
     tag = BlindedCoachTag.seal(tid, "CF", salt="lane-fixture-salt-16011")
     cov = GolferCovariates(4.2, 46.0, 1.80, "scratch", "driver")
     lm = AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER
+    right = fx.hub_pos_m + np.array([0.0, 0.04, 0.0])
     return SwingTrialRecord(
-        tid, gid, lm, cov, tag, fx.times_s, fx.hub_pos_m, fx.head_pos_m
+        tid,
+        gid,
+        lm,
+        cov,
+        tag,
+        fx.times_s,
+        fx.hub_pos_m,
+        fx.head_pos_m,
+        fx.hub_pos_m,
+        right,
     )
 
 
@@ -67,7 +78,7 @@ def test_cp_fixture_refuses_grids_too_sparse_for_its_registered_rtol() -> None:
 
 
 def test_cp_fixture_at_the_floor_still_matches_the_closed_form() -> None:
-    """The coarsest admitted grid still honors CP_KAPPA_RTOL end to end."""
+    """The coarsest admitted grid still honors CP_KAPPA_RTOL on all four channels."""
     fx = build_analytic_tight_cp_fixture(n_samples=101)
     obs = compute_release_observables(fx.times_s, fx.hub_pos_m, fx.head_pos_m)
     sl = slice(3, -3)
@@ -78,6 +89,35 @@ def test_cp_fixture_at_the_floor_still_matches_the_closed_form() -> None:
     ):
         np.testing.assert_allclose(
             getattr(obs, name)[sl], getattr(fx.expected, name)[sl], rtol=CP_KAPPA_RTOL
+        )
+    # psi_hub_rad is an angle whose CP values reach down to 1.8e-3 rad, where a
+    # pure relative bound is dominated by the small-angle denominator of the
+    # arccos argument rather than by lost accuracy. Measured 2026-11-30 at the
+    # n=101 floor: max relative psi error 8.16e-3 (1.63x CP_KAPPA_RTOL) against
+    # a worst absolute error of only 3.43e-4 rad, so an angle-appropriate atol
+    # validates the channel without widening the kappa budget. Asserting rtol
+    # alone here fails, and asserting nothing at all is how this channel
+    # escaped the fixture's accuracy condition.
+    np.testing.assert_allclose(
+        obs.psi_hub_rad[sl],
+        fx.expected.psi_hub_rad[sl],
+        rtol=CP_KAPPA_RTOL,
+        atol=CP_ANGLE_ATOL_RAD,
+    )
+
+
+def test_cp_psi_channel_is_actually_asserted_against_the_closed_form() -> None:
+    """The psi bound is load-bearing: a 10x-atol angle bias must fail it."""
+    fx = build_analytic_tight_cp_fixture(n_samples=101)
+    obs = compute_release_observables(fx.times_s, fx.hub_pos_m, fx.head_pos_m)
+    sl = slice(3, -3)
+    biased = obs.psi_hub_rad[sl] + 10.0 * CP_ANGLE_ATOL_RAD
+    with pytest.raises(AssertionError):
+        np.testing.assert_allclose(
+            biased,
+            fx.expected.psi_hub_rad[sl],
+            rtol=CP_KAPPA_RTOL,
+            atol=CP_ANGLE_ATOL_RAD,
         )
 
 

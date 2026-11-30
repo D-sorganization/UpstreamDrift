@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.cf_cp_cohort import (
+    CP_ANGLE_ATOL_RAD,
     CP_KAPPA_RTOL,
     AnatomicalHubLandmark,
     BlindedCoachTag,
@@ -47,8 +48,18 @@ def _trial(tid: str, gid: str, offset: float) -> SwingTrialRecord:
         tid, "CF" if int(offset) % 2 == 0 else "CP", salt="lane-fixture-salt-16011"
     )
     lm = AnatomicalHubLandmark.LEFT_WRIST_JOINT_CENTER
+    right = fx.hub_pos_m + np.array([0.0, 0.04, 0.0])
     return SwingTrialRecord(
-        tid, gid, lm, cov, tag, fx.times_s, fx.hub_pos_m, fx.head_pos_m
+        tid,
+        gid,
+        lm,
+        cov,
+        tag,
+        fx.times_s,
+        fx.hub_pos_m,
+        fx.head_pos_m,
+        fx.hub_pos_m,
+        right,
     )
 
 
@@ -66,7 +77,7 @@ def test_landmarks_covariates_and_blinded_tags_fail_closed() -> None:
     tag = BlindedCoachTag.seal("trial_001", "CF", salt="panel-16010-secret-salt")
     assert "CF" not in repr(tag)
     assert not hasattr(tag, "label")
-    lock = CohortLock.from_tags([tag])
+    lock = CohortLock.from_tags([tag], salt="panel-16010-secret-salt")
     revealed = tag.unblind(salt="panel-16010-secret-salt", lock=lock)
     assert revealed.label == "CF"
 
@@ -100,6 +111,7 @@ def test_release_observables_are_se3_invariant() -> None:
         np.testing.assert_allclose(
             getattr(moved, name), getattr(base, name), rtol=1e-9, atol=1e-9
         )
+    assert np.array_equal(moved.radius_is_capped, base.radius_is_capped)
 
 
 def test_analytic_cf_and_cp_fixtures_match_closed_form_expectations() -> None:
@@ -129,6 +141,14 @@ def test_analytic_cf_and_cp_fixtures_match_closed_form_expectations() -> None:
             getattr(cp.expected, name)[sl],
             rtol=CP_KAPPA_RTOL,
         )
+    # psi_hub_rad needs the angle-appropriate absolute bound as well; see the
+    # measurement recorded in test_cf_cp_grid_split_contract_16011.
+    np.testing.assert_allclose(
+        cp_obs.psi_hub_rad[sl],
+        cp.expected.psi_hub_rad[sl],
+        rtol=CP_KAPPA_RTOL,
+        atol=CP_ANGLE_ATOL_RAD,
+    )
 
 
 def test_release_observables_fail_closed_on_bad_inputs() -> None:
