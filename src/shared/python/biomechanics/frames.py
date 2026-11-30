@@ -1,31 +1,19 @@
 """Grip-hub reference-frame engine (#16082 PR-B2, panel th_f5086f9eb4f5).
 
-One orthonormal frame engine expresses every force, torque and kinematic
-series about a single grip-hub moment origin ``O_h`` in two frames:
+Forces, torques and clubhead kinematics are expressed about one grip-hub
+origin ``O_h`` in two orthonormal frames (columns of ``R`` are the axes in
+world; ``R^T R = I``, ``det R = +1`` to 1e-10; SI units; ``dt <= 1/60 s``):
 
-* ``ISP_FRAME`` -- MacKenzie & Nesbit "in, out, and about" instantaneous swing
-  plane (the osculating plane of the clubhead path).  Axes are
-  ``in_path_tangent`` (``v/|v|``), ``in_plane_inward`` (toward the centre of
-  curvature) and ``out_of_plane`` (``(v x a)/|v x a|``); a torque component
-  on ``out_of_plane`` is the moment "about" the plane normal.
-* ``CLUB_FRAME`` -- club-based frame: ``shaft_axis`` (grip to head),
-  ``toe_heel`` (``face_normal x shaft_axis``) and ``face_normal``
-  (orthogonalised against the shaft).
+* ``ISP_FRAME``: MacKenzie & Nesbit "in, out, and about" instantaneous swing
+  plane (osculating plane of the clubhead path): ``in_path_tangent`` ``v/|v|``,
+  ``in_plane_inward`` and ``out_of_plane`` ``(v x a)/|v x a|``.
+* ``CLUB_FRAME``: ``shaft_axis`` (grip to head), ``toe_heel`` and
+  ``face_normal`` (orthogonalised against the shaft).
 
-Conventions (shared interface freeze): SI units, world-frame inputs,
-``dt <= 1/60 s``, rotation matrices whose columns are the frame axes in world
-coordinates with ``R^T R = I`` and ``det R = +1`` to ``1e-10``.
-
-The global functional swing plane (FSP, a single best-fit plane of the
-clubhead trace) is kept strictly separate from the per-sample ISP.  Where the
-ISP is undefined -- stationary address or near-zero curvature
-``||v x a|| < eps`` -- ``isp_valid`` is ``False`` and every ISP quantity is
-NaN; no vector is fabricated.  The club frame, FSP and world clubhead trace
-are unaffected.
-
-Wrench transport to ``O_h`` is delegated to
-:func:`force_overlay.conversions.move_wrench_point` (``tau_h = tau_P +
-(p_P - O_h) x F``); no second transport routine lives here.
+The global FSP (one best-fit plane) is separate from the per-sample ISP.  At
+address or near-zero curvature (``||v x a|| < eps``) ``isp_valid`` is False and
+ISP values are NaN, never fabricated; club frame, FSP and trace are unaffected.
+Wrench transport uses :func:`force_overlay.conversions.move_wrench_point`.
 """
 
 from __future__ import annotations
@@ -46,23 +34,18 @@ Arr = NDArray[np.float64]
 
 ISP_FRAME = "mackenzie_nesbit_isp"
 CLUB_FRAME = "club"
-QUANTITIES: tuple[str, ...] = (
-    "force_n",
-    "torque_nm",
-    "velocity_m_s",
-    "acceleration_m_s2",
-)
+QUANTITIES = ("force_n", "torque_nm", "velocity_m_s", "acceleration_m_s2")
 MAX_DT_S = 1.0 / 60.0
 ORTHONORMAL_TOL = 1e-10
 _DT_SLACK_S = 1e-12
 
 __all__ = [
     "CLUB_FRAME",
-    "ClubKinematics",
-    "ClubWrench",
     "ISP_FRAME",
     "MAX_DT_S",
     "QUANTITIES",
+    "ClubKinematics",
+    "ClubWrench",
     "FrameSeries",
     "ReferenceFrameDTO",
     "build_club_frame",
@@ -118,11 +101,9 @@ class FrameSeries:
         if not np.all(np.isfinite(good)):
             raise ValueError("valid rotations must be finite")
         gram = np.einsum("nji,njk->nik", good, good) - np.eye(3)
-        if good.size and float(np.max(np.abs(gram))) > ORTHONORMAL_TOL:
+        if np.any(np.abs(gram) > ORTHONORMAL_TOL):
             raise ValueError("rotations are not orthonormal (R^T R != I)")
-        if good.size and float(np.max(np.abs(np.linalg.det(good) - 1.0))) > (
-            ORTHONORMAL_TOL
-        ):
+        if np.any(np.abs(np.linalg.det(good) - 1.0) > ORTHONORMAL_TOL):
             raise ValueError("rotations must be right-handed (det R = +1)")
         object.__setattr__(self, "rotations", _frozen(rot))
         object.__setattr__(self, "valid", _frozen(valid))
@@ -210,8 +191,7 @@ class ReferenceFrameDTO:
     _series: Mapping[str, Mapping[str, Arr]]
 
     @property
-    def frame_names(self) -> tuple[str, ...]:
-        """Frames available, ISP first."""
+    def frame_names(self) -> tuple[str, ...]:  # noqa: D102 - ISP first
         return tuple(self._series)
 
     def axis_labels(self, frame: str) -> tuple[str, str, str]:
@@ -317,10 +297,10 @@ def compute_reference_frames(
     )
     frames = (
         build_isp_frame(s["velocity_m_s"], s["acceleration_m_s2"], eps=isp_eps),
-        build_club_frame(kinematics.shaft_axis, kinematics.face_normal),
+        build_club_frame(
+            _as_series(kinematics.shaft_axis, "shaft_axis", n), kinematics.face_normal
+        ),
     )
-    if frames[1].rotations.shape[0] != n:
-        raise ValueError(f"shaft_axis/face_normal must have shape ({n}, 3)")
     series = {
         f.name: MappingProxyType({q: f.express(s[q]) for q in QUANTITIES})
         for f in frames

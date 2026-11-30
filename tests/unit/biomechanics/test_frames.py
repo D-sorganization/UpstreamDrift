@@ -1,8 +1,7 @@
-"""Contracts for the grip-hub reference-frame engine (#16082 PR-B2, th_f5086f9eb4f5).
+"""Grip-hub reference-frame engine contracts (#16082 PR-B2, th_f5086f9eb4f5).
 
-Shared interface freeze: dt <= 1/60 s, SI units, single grip-hub moment origin
-O_h with exact wrench transport, orthonormal frames (R^T R = I, det R = +1,
-round trip <= 1e-10) and an explicit ``isp_valid`` mask.
+Interface freeze: dt <= 1/60 s, SI units, grip-hub origin O_h with exact wrench
+transport, R^T R = I, det R = +1, round trip <= 1e-10, explicit ``isp_valid``.
 """
 
 from __future__ import annotations
@@ -25,109 +24,41 @@ from src.shared.python.biomechanics.frames import (
 
 pytestmark = pytest.mark.unit
 
-_DT = 1.0 / 120.0
 _TOL = 1e-10
 
 
-def _circle_swing(n: int = 61, radius: float = 1.5, omega: float = 20.0) -> dict:
-    """Clubhead on a tilted circle about the grip hub: planar, curved motion."""
-    t = np.arange(n) * _DT
-    tilt = math.radians(60.0)
+def _swing(n: int = 61, radius: float = 1.5, omega: float = 20.0) -> dict:
+    """Clubhead on a tilted circle about the grip hub (planar, curved), 120 fps."""
+    t = np.arange(n) / 120.0
     u = np.array([1.0, 0.0, 0.0])
-    w = np.array([0.0, math.cos(tilt), math.sin(tilt)])
+    w = np.array([0.0, math.cos(math.radians(60.0)), math.sin(math.radians(60.0))])
     hub = np.tile([0.0, 0.0, 1.0], (n, 1))
-    ang = omega * t
-    radial = np.outer(np.cos(ang), u) + np.outer(np.sin(ang), w)
-    head = hub + radius * radial
-    vel = radius * omega * (-np.outer(np.sin(ang), u) + np.outer(np.cos(ang), w))
-    acc = -(omega**2) * radius * radial
+    radial = np.outer(np.cos(omega * t), u) + np.outer(np.sin(omega * t), w)
+    tang = -np.outer(np.sin(omega * t), u) + np.outer(np.cos(omega * t), w)
     normal = np.cross(u, w)
-    face = np.cross(radial, np.tile(normal, (n, 1)))
     return {
         "t": t,
         "hub": hub,
-        "head": head,
-        "vel": vel,
-        "acc": acc,
+        "head": hub + radius * radial,
+        "vel": radius * omega * tang,
+        "acc": -(omega**2) * radius * radial,
         "shaft": radial,
-        "face": face,
+        "face": np.cross(radial, np.tile(normal, (n, 1))),
         "normal": normal,
     }
 
 
 def _assert_orthonormal(frame: FrameSeries) -> None:
     rot = frame.rotations[frame.valid]
-    eye = np.einsum("nji,njk->nik", rot, rot)
-    assert np.max(np.abs(eye - np.eye(3))) <= _TOL
+    gram = np.einsum("nji,njk->nik", rot, rot)
+    assert np.max(np.abs(gram - np.eye(3))) <= _TOL
     assert np.max(np.abs(np.linalg.det(rot) - 1.0)) <= _TOL
 
 
-def test_club_frame_is_orthonormal_right_handed_and_round_trips() -> None:
-    s = _circle_swing()
-    frame = build_club_frame(s["shaft"], s["face"])
-    _assert_orthonormal(frame)
-    assert frame.axis_labels == ("shaft_axis", "toe_heel", "face_normal")
-    vec = np.random.default_rng(3).normal(size=(len(s["t"]), 3))
-    back = frame.to_world(frame.express(vec))
-    assert np.max(np.abs(back - vec)) <= _TOL
-
-
-def test_club_frame_orthogonalises_a_lofted_face_normal() -> None:
-    s = _circle_swing()
-    lofted = s["face"] + 0.3 * s["shaft"]
-    frame = build_club_frame(s["shaft"], lofted)
-    _assert_orthonormal(frame)
-    local_shaft = frame.express(s["shaft"])
-    assert np.allclose(local_shaft, [[1.0, 0.0, 0.0]] * len(s["t"]), atol=_TOL)
-
-
-def test_club_frame_rejects_face_normal_parallel_to_shaft() -> None:
-    s = _circle_swing(n=3)
-    with pytest.raises(ValueError, match="parallel"):
-        build_club_frame(s["shaft"], s["shaft"])
-
-
-def test_isp_frame_matches_osculating_plane_of_circular_path() -> None:
-    s = _circle_swing()
-    isp = build_isp_frame(s["vel"], s["acc"])
-    assert isp.valid.all()
-    _assert_orthonormal(isp)
-    assert isp.axis_labels == ("in_path_tangent", "in_plane_inward", "out_of_plane")
-    out_axis = isp.rotations[:, :, 2]
-    assert np.allclose(np.abs(out_axis @ s["normal"]), 1.0, atol=1e-12)
-    # Centripetal acceleration is purely "in" (inward), never "out".
-    acc_local = isp.express(s["acc"])
-    assert np.allclose(acc_local[:, [0, 2]], 0.0, atol=1e-9)
-    assert np.all(acc_local[:, 1] > 0.0)
-
-
-def test_isp_invalid_at_stationary_address_and_straight_line_gives_nan_gaps() -> None:
-    n = 10
-    vel = np.zeros((n, 3))
-    acc = np.zeros((n, 3))
-    vel[5:] = [1.0, 0.0, 0.0]  # straight-line motion: ||v x a|| = 0
-    acc[5:] = [2.0, 0.0, 0.0]
-    isp = build_isp_frame(vel, acc)
-    assert not isp.valid.any()
-    assert np.isnan(isp.rotations).all()
-    assert np.isnan(isp.express(np.ones((n, 3)))).all()
-
-
-def test_isp_eps_contract_rejects_non_positive_threshold() -> None:
-    with pytest.raises(ValueError, match="eps"):
-        build_isp_frame(np.ones((2, 3)), np.ones((2, 3)), eps=0.0)
-
-
-def test_frame_series_rejects_non_orthonormal_rotations() -> None:
-    bad = np.tile(np.diag([1.0, 1.0, -1.0]), (2, 1, 1))
-    with pytest.raises(ValueError, match="det"):
-        FrameSeries("bad", ("a", "b", "c"), bad, np.ones(2, dtype=bool))
-
-
-def _inputs(s: dict, **overrides: object) -> dict:
+def _compute(s: dict, fsp_mask: np.ndarray | None = None, **over: np.ndarray):
     n = len(s["t"])
     rng = np.random.default_rng(7)
-    kwargs = {
+    kw = {
         "times_s": s["t"],
         "grip_hub_m": s["hub"],
         "clubhead_m": s["head"],
@@ -135,92 +66,105 @@ def _inputs(s: dict, **overrides: object) -> dict:
         "clubhead_acceleration_m_s2": s["acc"],
         "shaft_axis": s["shaft"],
         "face_normal": s["face"],
+    }
+    wr = {
         "force_n": rng.normal(size=(n, 3)) * 50.0,
         "torque_nm": rng.normal(size=(n, 3)) * 5.0,
-        "wrench_point_m": s["hub"] + np.array([0.0, 0.05, -0.1]),
+        "point_m": s["hub"] + np.array([0.0, 0.05, -0.1]),
     }
-    kwargs.update(overrides)
-    return kwargs
-
-
-def _compute(kw: dict, **opts: object):
-    wrench = ClubWrench(
-        kw.pop("force_n"), kw.pop("torque_nm"), kw.pop("wrench_point_m")
+    kw.update({k: v for k, v in over.items() if k in kw})
+    wr.update({k: v for k, v in over.items() if k in wr})
+    out = compute_reference_frames(
+        ClubKinematics(**kw), ClubWrench(**wr), fsp_mask=fsp_mask
     )
-    return compute_reference_frames(ClubKinematics(**kw), wrench, **opts)
+    return out, wr
 
 
-def test_wrench_is_transported_exactly_to_grip_hub_origin() -> None:
-    s = _circle_swing()
-    kw = _inputs(s)
-    dto = _compute(dict(kw))
-    arm = kw["wrench_point_m"] - s["hub"]
-    expected = kw["torque_nm"] + np.cross(arm, kw["force_n"])
+def test_club_frame_is_orthonormal_round_trips_and_orthogonalises_loft() -> None:
+    s = _swing()
+    frame = build_club_frame(s["shaft"], s["face"] + 0.3 * s["shaft"])
+    _assert_orthonormal(frame)
+    assert frame.axis_labels == ("shaft_axis", "toe_heel", "face_normal")
+    assert np.allclose(frame.express(s["shaft"]), [1.0, 0.0, 0.0], atol=_TOL)
+    vec = np.random.default_rng(3).normal(size=(len(s["t"]), 3))
+    assert np.max(np.abs(frame.to_world(frame.express(vec)) - vec)) <= _TOL
+    with pytest.raises(ValueError, match="parallel"):
+        build_club_frame(s["shaft"], s["shaft"])
+
+
+def test_isp_frame_is_the_osculating_plane_of_a_circular_path() -> None:
+    s = _swing()
+    isp = build_isp_frame(s["vel"], s["acc"])
+    assert isp.valid.all()
+    _assert_orthonormal(isp)
+    assert isp.axis_labels == ("in_path_tangent", "in_plane_inward", "out_of_plane")
+    assert np.allclose(np.abs(isp.rotations[:, :, 2] @ s["normal"]), 1.0, atol=1e-12)
+    acc_local = isp.express(s["acc"])  # centripetal: purely "in", inward, no "out"
+    assert np.allclose(acc_local[:, [0, 2]], 0.0, atol=1e-9)
+    assert np.all(acc_local[:, 1] > 0.0)
+
+
+def test_isp_singularities_give_nan_gaps_never_fabricated_vectors() -> None:
+    vel, acc = np.zeros((10, 3)), np.zeros((10, 3))
+    vel[5:], acc[5:] = [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]  # address, then straight
+    isp = build_isp_frame(vel, acc)
+    assert not isp.valid.any()
+    assert np.isnan(isp.rotations).all()
+    assert np.isnan(isp.express(np.ones((10, 3)))).all()
+    with pytest.raises(ValueError, match="eps"):
+        build_isp_frame(vel, acc, eps=0.0)
+    with pytest.raises(ValueError, match="det"):
+        FrameSeries(
+            "bad",
+            ("a", "b", "c"),
+            np.tile(np.diag([1.0, 1.0, -1.0]), (2, 1, 1)),
+            np.ones(2, bool),
+        )
+
+
+def test_wrench_transport_to_grip_hub_is_exact_and_dto_read_only() -> None:
+    s = _swing()
+    dto, wr = _compute(s)
+    expected = wr["torque_nm"] + np.cross(wr["point_m"] - s["hub"], wr["force_n"])
     assert np.max(np.abs(dto.origin_torque_world_nm - expected)) <= 1e-12
     assert np.array_equal(dto.origin_m, s["hub"])
-    # Expressed torque in each frame equals the hub torque rotated.
     club = build_club_frame(s["shaft"], s["face"])
     assert np.allclose(dto.series(CLUB_FRAME, "torque_nm"), club.express(expected))
-
-
-def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
-    s = _circle_swing()
-    vel = s["vel"].copy()
-    acc = s["acc"].copy()
-    vel[:4] = 0.0  # stationary address
-    acc[:4] = 0.0
-    dto = _compute(
-        _inputs(s, clubhead_velocity_m_s=vel, clubhead_acceleration_m_s2=acc)
-    )
-    assert dto.frame_names == (ISP_FRAME, CLUB_FRAME)
-    assert not dto.isp_valid[:4].any()
-    assert dto.isp_valid[4:].all()
-    for qty in ("force_n", "torque_nm", "velocity_m_s", "acceleration_m_s2"):
-        isp = dto.series(ISP_FRAME, qty)
-        club = dto.series(CLUB_FRAME, qty)
-        assert np.isnan(isp[:4]).all()
-        assert np.isfinite(isp[4:]).all()
-        assert np.isfinite(club).all()
-    assert np.isfinite(dto.clubhead_world_m).all()
-    assert np.isfinite(dto.fsp_normal).all()
-    assert dto.axis_labels(CLUB_FRAME) == ("shaft_axis", "toe_heel", "face_normal")
-
-
-def test_fsp_is_global_plane_separate_from_isp() -> None:
-    s = _circle_swing()
-    dto = _compute(_inputs(s))
-    assert dto.fsp_normal.shape == (3,)
-    assert abs(abs(float(dto.fsp_normal @ s["normal"])) - 1.0) <= 1e-9
-    assert np.allclose(dto.fsp_centroid_m, s["head"].mean(axis=0))
-
-
-def test_dto_is_read_only_and_rejects_unknown_keys() -> None:
-    s = _circle_swing()
-    dto = _compute(_inputs(s))
-    arr = dto.series(ISP_FRAME, "force_n")
     with pytest.raises(ValueError):
-        arr[0, 0] = 1.0
+        dto.series(ISP_FRAME, "force_n")[0, 0] = 1.0
     with pytest.raises(KeyError):
         dto.series("world", "force_n")
     with pytest.raises(KeyError):
         dto.series(ISP_FRAME, "power_w")
 
 
-def test_timestep_contract_requires_at_least_60_fps() -> None:
-    s = _circle_swing()
-    with pytest.raises(ValueError, match="1/60"):
-        _compute(_inputs(s, times_s=s["t"] * 3.0))
+def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
+    s = _swing()
+    vel, acc = s["vel"].copy(), s["acc"].copy()
+    vel[:4] = acc[:4] = 0.0  # stationary address
+    dto, _ = _compute(s, clubhead_velocity_m_s=vel, clubhead_acceleration_m_s2=acc)
+    assert dto.frame_names == (ISP_FRAME, CLUB_FRAME)
+    assert not dto.isp_valid[:4].any() and dto.isp_valid[4:].all()
+    for qty in ("force_n", "torque_nm", "velocity_m_s", "acceleration_m_s2"):
+        isp = dto.series(ISP_FRAME, qty)
+        assert np.isnan(isp[:4]).all() and np.isfinite(isp[4:]).all()
+        assert np.isfinite(dto.series(CLUB_FRAME, qty)).all()
+    assert np.isfinite(dto.clubhead_world_m).all()
+    assert dto.axis_labels(CLUB_FRAME) == ("shaft_axis", "toe_heel", "face_normal")
+    # The global FSP is one plane, intact through the ISP gap.
+    assert dto.fsp_normal.shape == (3,)
+    assert abs(abs(float(dto.fsp_normal @ s["normal"])) - 1.0) <= 1e-9
+    assert np.allclose(dto.fsp_centroid_m, s["head"].mean(axis=0))
 
 
-def test_shape_contract_rejects_mismatched_lengths() -> None:
-    s = _circle_swing()
-    with pytest.raises(ValueError, match="shape"):
-        _compute(_inputs(s, force_n=np.zeros((3, 3))))
-
-
-def test_fsp_mask_contract_requires_three_downswing_samples() -> None:
-    s = _circle_swing()
-    mask = np.zeros(len(s["t"]), dtype=bool)
-    mask[:2] = True
-    with pytest.raises(ValueError, match="fsp_mask"):
-        _compute(_inputs(s), fsp_mask=mask)
+@pytest.mark.parametrize(
+    ("over", "mask", "match"),
+    [
+        ({"times_s": np.arange(61) / 20.0}, None, "1/60"),
+        ({"force_n": np.zeros((3, 3))}, None, "shape"),
+        ({}, np.arange(61) < 2, "fsp_mask"),
+    ],
+)
+def test_input_contracts(over: dict, mask: np.ndarray | None, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        _compute(_swing(), fsp_mask=mask, **over)
