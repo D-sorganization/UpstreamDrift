@@ -62,6 +62,8 @@ class OverlayOptions:
     forces_requested: bool = False
     #: tip-to-tail ZTCF drift + ZVCF control hand-on-club force (#15685)
     ztcf_zvcf_hand_force: bool = False
+    #: strict Pinocchio ZTCF/ZVCF + min_cancellation nullspace hand loads (#16057)
+    nullspace_ztcf: bool = False
     #: length gain for the tip-to-tail hand-force arrows only (#15685)
     ztcf_arrow_gain: float = 1.0
     #: which view of the split, force or torque, and which hands (#15150 Z3b)
@@ -563,7 +565,7 @@ def build_overlay_feed(
         hand_panel_rows=panel_rows_fn,
         ellipsoids_for=ellipsoids_for,
     )
-    if opts.ztcf_zvcf_hand_force:
+    if opts.ztcf_zvcf_hand_force or opts.nullspace_ztcf:
         feed = _with_ztcf_zvcf(feed, swing, style, opts)
     if splits is not None and opts.force_part != "recorded":
         feed = with_force_part(feed, splits, style, opts.force_part)
@@ -638,6 +640,24 @@ def _with_ztcf_zvcf(
     feed: OverlayFeed, swing: SwingInput, style: Any, opts: OverlayOptions
 ) -> OverlayFeed:
     """``feed`` with the ZTCF/ZVCF hand arrows, their legend and colour key."""
+    if opts.nullspace_ztcf:
+        from src.tools.native_viewer_export.nullspace_ztcf_3d_feed import (
+            build_nullspace_ztcf_3d_overlay_feed,
+        )
+
+        ns_feed = build_nullspace_ztcf_3d_overlay_feed(
+            swing,
+            style,
+            base_frame_at=feed.frame_at,
+            view=opts.ztcf_view,
+            gain=opts.ztcf_arrow_gain,
+        )
+        return replace(
+            feed,
+            extra_arrows=ns_feed.extra_arrows,
+            extra_legend=ns_feed.extra_legend,
+            colour_key=ns_feed.colour_key,
+        )
     from src.tools.native_viewer_export.ztcf_feed import (
         gained_style,
         hands_colour_key,

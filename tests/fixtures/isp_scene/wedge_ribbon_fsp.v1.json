@@ -1,0 +1,154 @@
+{
+  "schema_version": "isp_scene.v1",
+  "coordinate_frame": "world_z_up",
+  "units": {
+    "length": "m",
+    "time": "s",
+    "force": "N",
+    "angle": "deg",
+    "angular_velocity": "rad/s"
+  },
+  "frames": [
+    {
+      "t_s": -0.1,
+      "hub_m": [0.1, -0.14, 0.1],
+      "head_m": [0.3, 0.18, 0.06],
+      "shaft_s": [0.8, 0.6, 0.0],
+      "tangent_t": [-0.6, 0.8, 0.0],
+      "normal_n": [0.0, 0.0, 1.0],
+      "valid": true,
+      "degeneracy_flags": [],
+      "mackenzie_force": {
+        "f_shaft_n": 95.5,
+        "f_tangent_n": 60.25,
+        "f_normal_n": -30.5,
+        "elevation_deg": 52.75
+      },
+      "omega_plane_rad_s": [0.0, 0.0, 20.15],
+      "inclination_rate_deg_s": 24.5,
+      "wedge_lo_deg": -30.25,
+      "wedge_hi_deg": 33.75,
+      "ribbon_edge_a_xyz": [0.06, 0.2, 0.14],
+      "ribbon_edge_b_xyz": [-0.04, 0.16, -0.02]
+    },
+    {
+      "t_s": -0.05,
+      "hub_m": [0.02, -0.1, 0.05],
+      "head_m": [0.22, 0.25, 0.09],
+      "shaft_s": [0.8, 0.6, 0.0],
+      "tangent_t": [-0.6, 0.8, 0.0],
+      "normal_n": [0.0, 0.0, 1.0],
+      "valid": true,
+      "degeneracy_flags": [],
+      "mackenzie_force": {
+        "f_shaft_n": 118.5,
+        "f_tangent_n": 52.25,
+        "f_normal_n": -9.75,
+        "elevation_deg": 47.5
+      },
+      "omega_plane_rad_s": [0.0, 0.0, 24.4],
+      "inclination_rate_deg_s": 18.3,
+      "wedge_lo_deg": -25.0,
+      "wedge_hi_deg": 28.5,
+      "ribbon_edge_a_xyz": [0.05, 0.25, 0.15],
+      "ribbon_edge_b_xyz": [-0.05, 0.25, -0.11]
+    },
+    {
+      "t_s": 0.0,
+      "hub_m": [0.0, -0.1, 0.05],
+      "head_m": [0.05, 0.35, 0.05],
+      "shaft_s": [0.0, 1.0, 0.0],
+      "tangent_t": [-1.0, 0.0, 0.0],
+      "normal_n": [0.0, 0.0, 1.0],
+      "valid": true,
+      "degeneracy_flags": [],
+      "mackenzie_force": {
+        "f_shaft_n": 132.75,
+        "f_tangent_n": 44.5,
+        "f_normal_n": -12.25,
+        "elevation_deg": 44.0
+      },
+      "omega_plane_rad_s": [0.0, 0.0, 26.18],
+      "inclination_rate_deg_s": 6.75,
+      "wedge_lo_deg": -20.5,
+      "wedge_hi_deg": 24.25,
+      "ribbon_edge_a_xyz": [0.04, 0.4, 0.1],
+      "ribbon_edge_b_xyz": [-0.04, 0.4, 0.0]
+    },
+    {
+      "t_s": 0.05,
+      "hub_m": [-0.02, -0.08, 0.06],
+      "head_m": [-0.15, 0.3, 0.07],
+      "shaft_s": [-0.8, 0.6, 0.0],
+      "tangent_t": [-0.6, -0.8, 0.0],
+      "normal_n": [0.0, 0.0, 1.0],
+      "valid": true,
+      "degeneracy_flags": [],
+      "mackenzie_force": {
+        "f_shaft_n": 96.5,
+        "f_tangent_n": 38.75,
+        "f_normal_n": -20.0,
+        "elevation_deg": 39.25
+      },
+      "omega_plane_rad_s": [0.0, 0.0, 19.6],
+      "inclination_rate_deg_s": -4.5,
+      "wedge_lo_deg": -18.75,
+      "wedge_hi_deg": 22.0,
+      "ribbon_edge_a_xyz": [-0.02, 0.34, 0.12],
+      "ribbon_edge_b_xyz": [-0.1, 0.26, 0.02]
+    },
+    {
+      "t_s": 0.1,
+      "hub_m": [-0.08, -0.02, 0.1],
+      "head_m": [-0.28, 0.22, 0.08],
+      "shaft_s": [-0.8, 0.6, 0.0],
+      "tangent_t": [-0.6, -0.8, 0.0],
+      "normal_n": [0.0, 0.0, 1.0],
+      "valid": true,
+      "degeneracy_flags": [],
+      "mackenzie_force": {
+        "f_shaft_n": 70.25,
+        "f_tangent_n": 30.5,
+        "f_normal_n": -25.75,
+        "elevation_deg": 33.0
+      },
+      "omega_plane_rad_s": [0.0, 0.0, 15.4],
+      "inclination_rate_deg_s": -8.25,
+      "wedge_lo_deg": -15.5,
+      "wedge_hi_deg": 19.0,
+      "ribbon_edge_a_xyz": [-0.01, 0.3, 0.11],
+      "ribbon_edge_b_xyz": [-0.12, 0.2, 0.03]
+    },
+    {
+      "t_s": 0.15,
+      "hub_m": [-0.15, 0.04, 0.12],
+      "head_m": [-0.3, 0.1, 0.09],
+      "shaft_s": [0.0, 0.0, -1.0],
+      "tangent_t": [0.0, 0.0, 0.0],
+      "normal_n": [0.0, 0.0, 0.0],
+      "valid": false,
+      "degeneracy_flags": ["low_tip"],
+      "mackenzie_force": null,
+      "omega_plane_rad_s": null,
+      "inclination_rate_deg_s": null,
+      "wedge_lo_deg": null,
+      "wedge_hi_deg": null,
+      "ribbon_edge_a_xyz": null,
+      "ribbon_edge_b_xyz": null
+    }
+  ],
+  "fsp": {
+    "origin_m": [0.0, 0.0, 0.05],
+    "normal_n": [0.0, 0.0, 1.0],
+    "in_plane_x": [1.0, 0.0, 0.0],
+    "in_plane_y": [0.0, 1.0, 0.0],
+    "rmse_m": 0.00125,
+    "md_s": -0.032,
+    "mf_s": 0.041
+  },
+  "metadata": {
+    "fixture": "wedge_ribbon_fsp",
+    "generator": "hand-authored for #16018",
+    "source_pr": "D-sorganization/UpstreamDrift#16018"
+  }
+}
