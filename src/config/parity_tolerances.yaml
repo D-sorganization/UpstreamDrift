@@ -54,6 +54,10 @@ regimes:
       The floors and the grid ratio follow the torque_floor_nm precedent: a
       higher stationary or curvature floor zeroes more samples and a coarser
       dt/tau invalidates the kappa bound, so each is an upper bound.
+      radius_reciprocal_rtol bounds the round-off a published radius may show
+      from 1/kappa on uncapped rows (measured 2026-11-30: 1/(1/r) drifts at most
+      2.22e-16 relative over a 400k sweep); a wider value would stop the
+      ReleaseObservables reciprocal binding from refusing fabricated radii.
     issues: [16011]
     bounds:
       hub_speed_floor_mps:
@@ -66,3 +70,5 @@ regimes:
         max: 1.0e-3
       cp_grid_dt_over_tau:
         max: 0.05
+      radius_reciprocal_rtol:
+        max: 1.0e-12

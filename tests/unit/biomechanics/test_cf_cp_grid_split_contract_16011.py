@@ -23,6 +23,7 @@ from src.shared.python.biomechanics.cf_cp_cohort import (
     CP_MIN_SAMPLES_PER_TAU,
     HUB_SPEED_FLOOR_MPS,
     KAPPA_FLOOR_PER_M,
+    RADIUS_RECIP_RTOL,
     AnatomicalHubLandmark,
     BlindedCoachTag,
     CohortSplit,
@@ -102,6 +103,9 @@ def test_wp1_budgets_are_recorded_in_the_parity_tolerances_registry() -> None:
     assert registered_maximum("cf_cp_cohort", "cp_grid_dt_over_tau") == pytest.approx(
         1.0 / CP_MIN_SAMPLES_PER_TAU
     )
+    assert registered_maximum(
+        "cf_cp_cohort", "radius_reciprocal_rtol"
+    ) == pytest.approx(RADIUS_RECIP_RTOL)
 
 
 def test_epsilon_cannot_be_widened_past_the_recorded_speed_floor() -> None:

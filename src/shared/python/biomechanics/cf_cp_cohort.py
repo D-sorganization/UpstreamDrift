@@ -56,6 +56,16 @@ CP_ANGLE_ATOL_RAD = 1e-3
 #: sampling a sparse capture pipeline produces. Recorded in the registry's
 #: max-only arithmetic as ``cf_cp_cohort.cp_grid_dt_over_tau`` = 1/20.
 CP_MIN_SAMPLES_PER_TAU = 20
+#: Round-off allowance for the reciprocal binding that ties
+#: ``radius_of_curvature_m`` to ``kappa_h_inv_m`` on uncapped rows. A bit-exact
+#: equality would reject honest producers: ``1/(1/r)`` is one ulp off ``r`` for
+#: many radii (measured 2026-11-30: 56,166 of a 400k log-uniform sweep drift by
+#: at most 2.22e-16 relative, and the CF fixture's own default ``radius_m`` of
+#: 0.45 is one of them). 1e-12 clears that noise ~4500x while every fabricated
+#: radius measured at head 7e419a03cb sits four or more orders of magnitude
+#: away. Recorded as ``cf_cp_cohort.radius_reciprocal_rtol`` so widening it is
+#: a registry change, not a silent constant edit (#16011 diagnostic F5).
+RADIUS_RECIP_RTOL = 1e-12
 
 
 class AnatomicalHubLandmark(str, Enum):
@@ -585,18 +595,28 @@ class ReleaseObservables:
     radius_is_capped: BoolArray
 
     def __post_init__(self) -> None:
-        """Require one sample axis, finite channels, and a flag bound to its rows."""
-        n = np.asarray(self.times_s, dtype=float).size
+        """Require one sample axis, finite read-only channels, and a radius
+        that is the reciprocal of the curvature it ships beside.
+
+        The channels are stored as read-only copies exactly like
+        :attr:`SwingTrialRecord.left_wrist_m`: the bundle is the released
+        artifact, so a caller who still holds the list or array it passed in
+        must not be able to edit the evidence after the validation ran.
+        """
+        t = _ro_arr("times_s", self.times_s, 1)
+        n = t.size
         if n < 3:
             raise ValueError("observables need at least 3 samples")
-        for name in (*_OBS_CHANNELS, "radius_is_capped"):
-            if np.asarray(getattr(self, name)).shape != (n,):
+        channels = {
+            name: _ro_arr(name, getattr(self, name), 1) for name in _OBS_CHANNELS
+        }
+        capped = np.asarray(self.radius_is_capped, dtype=bool).copy()
+        capped.setflags(write=False)
+        for name, arr in (*channels.items(), ("radius_is_capped", capped)):
+            if arr.shape != (n,):
                 raise ValueError(f"{name} must be a length-{n} array matching times_s")
-        for name in _OBS_CHANNELS:
-            if not np.isfinite(np.asarray(getattr(self, name), dtype=float)).all():
-                raise ValueError(f"{name} must be finite")
-        capped = np.asarray(self.radius_is_capped, dtype=bool)
-        radii = np.asarray(self.radius_of_curvature_m, dtype=float)
+        kappa = channels["kappa_h_inv_m"]
+        radii = channels["radius_of_curvature_m"]
         if np.any(radii > RADIUS_CEILING_M):
             raise ValueError(
                 f"radius_of_curvature_m must stay at or below the registered ceiling "
@@ -609,6 +629,28 @@ class ReleaseObservables:
                 "registered ceiling, so a payload cannot present 1e8 m as a "
                 "measured radius by clearing the flag"
             )
+        expected_capped = radius_is_capped(kappa)
+        if not np.array_equal(capped, expected_capped):
+            raise ValueError(
+                "radius_is_capped must be the ceiling predicate of the "
+                "kappa_h_inv_m this bundle ships; a flag set over a measurable "
+                "curvature hides a real radius as a ceiling"
+            )
+        measured = ~expected_capped
+        if not np.allclose(
+            radii[measured], 1.0 / kappa[measured], rtol=RADIUS_RECIP_RTOL, atol=0.0
+        ):
+            raise ValueError(
+                "radius_of_curvature_m must be the reciprocal of the curvature on "
+                f"the same row within rtol {RADIUS_RECIP_RTOL:g}; a radius unbound "
+                "from kappa_h_inv_m is not the release observable WP-1 certifies"
+            )
+        for name, arr in (
+            ("times_s", t),
+            *channels.items(),
+            ("radius_is_capped", capped),
+        ):
+            object.__setattr__(self, name, arr)
 
 
 def compute_release_observables(

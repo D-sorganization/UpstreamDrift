@@ -478,6 +478,142 @@ def test_seal_refuses_a_label_outside_the_registered_regime_alphabet() -> None:
         assert tag.unblind(salt=SALT, lock=lock).label == regime
 
 
+def test_radius_channel_must_be_reciprocal_of_the_shipped_curvature() -> None:
+    """An uncapped row publishes the radius of the curvature it ships beside it.
+
+    The ceiling repair (F4) bound the capped direction and the over-ceiling
+    direction, but nothing bound the radius channel to ``kappa_h_inv_m`` at all:
+    measured 2026-11-30 at head 7e419a03cb, a bundle with kappa = 5.0 1/m
+    (radius 0.2 m) and radii = 5e7 m, flag cleared, constructed cleanly -- both
+    checks passed because ``False == (5e7 == 1e8)`` is consistent. A consumer
+    reading the radius channel then gets a number sixteen orders of magnitude
+    away from the curvature in the same payload, which is the same silence
+    diagnostic R4 described, just under the ceiling instead of over it.
+    """
+    n = 5
+    t = np.linspace(0.0, 1.0, n)
+    zero = np.zeros(n)
+    kappa = np.full(n, 5.0)
+    with pytest.raises(ValueError, match="reciprocal of the curvature"):
+        ReleaseObservables(
+            t,
+            kappa,
+            zero,
+            zero,
+            zero,
+            np.full(n, 5.0e7),
+            np.zeros(n, dtype=bool),
+        )
+    with pytest.raises(ValueError, match="reciprocal of the curvature"):
+        ReleaseObservables(
+            t,
+            kappa,
+            zero,
+            zero,
+            zero,
+            np.full(n, 0.2 * (1.0 + 1e-3)),
+            np.zeros(n, dtype=bool),
+        )
+    with pytest.raises(ValueError, match="ceiling predicate"):
+        ReleaseObservables(
+            t,
+            kappa,
+            zero,
+            zero,
+            zero,
+            np.full(n, RADIUS_CEILING_M),
+            np.ones(n, dtype=bool),
+        )
+    # A sub-floor curvature published as a measurement under a sub-ceiling radius
+    # is unique to the re-derived flag: the radii are under the ceiling, the
+    # flag agrees with "no row sits at the ceiling", and the measured set is
+    # empty so the reciprocal allclose passes vacuously.
+    with pytest.raises(ValueError, match="ceiling predicate"):
+        ReleaseObservables(
+            t,
+            np.full(n, 5e-9),
+            zero,
+            zero,
+            zero,
+            np.full(n, 5.0e7),
+            np.zeros(n, dtype=bool),
+        )
+
+
+def test_honest_reciprocal_channels_survive_the_binding() -> None:
+    """The reciprocal binding refuses fabrications, not float round trips.
+
+    ``1/(1/r)`` is exact for some radii and one ulp off for others (measured
+    2026-11-30: 56,166 of a 400k log-uniform sweep, drift <= 2.22e-16 relative;
+    the CF fixture's own default ``radius_m=0.45`` is one of them). A bit-exact
+    reciprocal check would therefore reject the module's honest analytic
+    fixtures, so the bound is the recorded round-time rtol, and the fixtures
+    plus a reciprocal-exact sweep must keep constructing under it.
+    """
+    for radius_m in (0.45, 0.5, 0.28, 1.05):
+        fx = build_analytic_circular_cf_fixture(radius_m=radius_m, n_samples=31)
+        assert np.all(fx.expected.radius_of_curvature_m == radius_m)
+    kappa = np.concatenate(
+        (
+            np.geomspace(np.nextafter(KAPPA_FLOOR_PER_M, np.inf), 1e3, 300),
+            [np.nextafter(KAPPA_FLOOR_PER_M, np.inf)],
+        )
+    )
+    n = kappa.size
+    t = np.linspace(0.0, 1.0, n)
+    zero = np.zeros(n)
+    obs = ReleaseObservables(
+        t,
+        kappa,
+        zero,
+        zero,
+        zero,
+        _safe_radius(kappa),
+        radius_is_capped(kappa),
+    )
+    assert not obs.radius_is_capped.any()
+    np.testing.assert_array_equal(obs.radius_of_curvature_m, 1.0 / kappa)
+
+
+def test_release_observables_store_read_only_copies_of_their_channels() -> None:
+    """A frozen bundle may not keep pointing at the caller's evidence.
+
+    ``SwingTrialRecord`` freezes its tracks because "an attestation is worthless
+    if the caller can edit the evidence behind it after construction" (W1), yet
+    the released artifact itself -- ``ReleaseObservables`` -- stored whatever the
+    caller handed it. Measured 2026-11-30 at head 7e419a03cb: built from lists,
+    mutating ``times[0]`` afterwards rewrote the bundle in place, and built from
+    arrays the stored channels stayed writable, so a payload that had passed the
+    full curvature/radius validation could be edited into an invalid one after
+    the fact while the dataclass still reported frozen.
+    """
+    n = 11
+    times = list(np.linspace(0.0, 1.0, n))
+    kappa = list(np.full(n, 5.0))
+    radii = [0.2] * n
+    zero = [0.0] * n
+    obs = ReleaseObservables(times, kappa, zero, zero, zero, radii, [False] * n)
+    for name in (
+        "times_s",
+        "kappa_h_inv_m",
+        "psi_hub_rad",
+        "shaft_rotation_rate_rad_s",
+        "hub_rotation_rate_rad_s",
+        "radius_of_curvature_m",
+        "radius_is_capped",
+    ):
+        chan = getattr(obs, name)
+        assert isinstance(chan, np.ndarray), name
+        assert chan.flags.writeable is False, name
+    assert obs.psi_hub_rad is not obs.shaft_rotation_rate_rad_s
+    times[0] = 999.0
+    kappa[0] = 1e-9
+    radii[0] = 7.0
+    assert obs.times_s[0] == 0.0
+    assert obs.kappa_h_inv_m[0] == 5.0
+    assert obs.radius_of_curvature_m[0] == 0.2
+
+
 def test_revealed_tag_stores_the_normalized_identity_and_a_registered_regime() -> None:
     """The released side agrees with the sealed side about what a label is.
 
