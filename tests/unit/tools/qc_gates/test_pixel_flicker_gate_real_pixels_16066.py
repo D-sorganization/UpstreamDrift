@@ -219,6 +219,38 @@ def test_zero_crossing_certifies_cleanly_on_the_mujoco_render() -> None:
     assert result.passed is True, result.summary
 
 
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_direction_preserving_trough_needs_the_peak_fade_reference(golden: str) -> None:
+    """The only test that pins ``max(counts)`` as the fade reference.
+
+    Every committed crossing case reverses direction, so the antiparallel-neighbour
+    rule excuses it and ``fade_ratio`` never decides. A trough that keeps its direction
+    has parallel neighbours, which leaves the choice between the clip peak and a central
+    statistic as the sole thing separating a legitimate magnitude trough from a
+    one-frame dropout. Measured on real pixels at scale 0.5: counts [67, 34, 0, 34, 67]
+    (mujoco) and [166, 38, 0, 38, 166] (opencv) pass on the peak, because the neighbour
+    ratio stays under ``fade_ratio`` 0.6, and both raise ``coverage_dropout`` once the
+    reference becomes the median, where 0.6 * 34 = 20.4 no longer excuses the 34 px
+    neighbours.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    trough = [
+        _morph(img, glyph, fill, scale, anchor) for scale in (1.0, 0.5, 0.0, 0.5, 1.0)
+    ]
+    result = _audit(trough, roi)
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+    # The exemption is bounded, not a veto: the same blank frame flanked by full-size
+    # neighbours is still a dropout and must still fail.
+    flicker = [
+        _morph(img, glyph, fill, scale, anchor) for scale in (1.0, 1.0, 0.0, 1.0, 1.0)
+    ]
+    failed = _audit(flicker, roi)
+    assert failed.passed is False, failed.summary
+    assert "coverage_dropout" in _kinds(failed), failed.summary
+
+
 def test_scene_differencing_without_a_key_cannot_certify() -> None:
     """The fail-closed core: no key means no verdict, never a silent pass.
 
