@@ -150,6 +150,46 @@ def test_holm_refuses_unregistered_members_and_bad_inputs() -> None:
         cfi.holm_reject_family({"dip": 0.01}, alpha=0.10)
 
 
+def test_holm_refuses_a_partial_family_that_buys_an_extra_rejection() -> None:
+    """DbC: leaving a weak screen out must not loosen the step-down correction.
+
+    The registered family is four screens on the same residuals. With all four,
+    Holm pushes p_(2)=0.02 up to an adjusted 0.06 and only ``dip`` rejects;
+    submitting the same two numbers alone makes m=2, that p stays at 0.02, and
+    the verdict gains a rejection the recorded plan does not support. Omitting a
+    screen is therefore as shoppable as renaming one, so membership is checked in
+    both directions (#16013 review finding 1).
+    """
+    full = {
+        "dip": 0.001,
+        "heldout_elpd": 0.02,
+        "gmm_bic": 0.30,
+        "concordance": 0.44,
+    }
+    verdict = cfi.holm_reject_family(full)
+    assert verdict.rejected == ("dip",)
+    assert dict(verdict.adjusted_p)["heldout_elpd"] == pytest.approx(0.06)
+    with pytest.raises(ValueError, match="missing"):
+        cfi.holm_reject_family({"dip": 0.001, "heldout_elpd": 0.02})
+
+
+def test_holm_verdict_cannot_be_hand_built_on_a_partial_family() -> None:
+    """The bound lives on the verdict, not only on the function that builds it.
+
+    These adjusted p-values are internally consistent, so the recompute guard
+    alone lets the pair through; only requiring the registered family blocks a
+    caller who skips ``holm_reject_family`` and constructs the verdict directly.
+    """
+    with pytest.raises(ValueError, match="missing"):
+        cfi.HolmFamilyVerdict(
+            rejected=("dip", "heldout_elpd"),
+            adjusted_p={"dip": 0.002, "heldout_elpd": 0.02},
+            alpha=0.05,
+            family_size=2,
+            plan_digest=cfi.WP3_PLAN_DIGEST,
+        )
+
+
 def test_holm_verdict_cannot_be_self_asserted() -> None:
     """DbC: a hand-built verdict must recompute from its own adjusted p-values."""
     with pytest.raises(ValueError, match="recomput"):

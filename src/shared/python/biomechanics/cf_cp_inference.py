@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -87,6 +87,19 @@ def _registered(name: str, value: float | None) -> float:
             f"{name} must stay at the preregistered value {expected:g}, got {value}"
         )
     return expected
+
+
+def _missing_registered_screens(names: Iterable[str]) -> tuple[str, ...]:
+    """Registered WP-3 screens that a submitted verdict leaves out.
+
+    Holm's step-down bound is ``(m - rank) * p``, so ``m`` is the family size and
+    a caller who withholds the screens with the weakest p-values shrinks ``m`` and
+    loosens every remaining threshold. Omitting a member is therefore exactly as
+    shoppable as inventing one, and the plan was priced against the whole family:
+    a partial submission is refused, never silently re-normalised (#16013).
+    """
+    present = set(names)
+    return tuple(name for name in WP3_SCREEN_FAMILY if name not in present)
 
 
 @dataclass(frozen=True)
@@ -217,7 +230,8 @@ class HolmFamilyVerdict:
 
     ``rejected`` is recomputed from ``adjusted_p`` in ``__post_init__``, so a
     hand-built verdict cannot claim a rejection its own adjusted p-values do
-    not support.
+    not support, and ``adjusted_p`` must name every registered screen, so the
+    step-down cannot be tightened or loosened by choosing who is in the family.
     """
 
     rejected: tuple[str, ...]
@@ -238,6 +252,12 @@ class HolmFamilyVerdict:
             raise ValueError(
                 f"rejected set must recompute from adjusted_p at alpha "
                 f"{self.alpha:g}: expected {expected}, got {self.rejected}"
+            )
+        missing = _missing_registered_screens(self.adjusted_p)
+        if missing:
+            raise ValueError(
+                "Holm verdict must cover the registered WP-3 screen family; "
+                f"missing: {', '.join(missing)}"
             )
 
 
@@ -608,7 +628,9 @@ def holm_reject_family(
     percent per screen is not five percent for the family. ``rejected`` is the
     prefix passing the monotone Holm-adjusted p-values at the preregistered
     level; a per-screen boolean is nominal until this function has judged the
-    family it belongs to.
+    family it belongs to. The submission must carry all four registered screens
+    under those names: a subset would be corrected against a smaller ``m`` and
+    hand back a rejection the full record does not support.
     """
     lvl = _registered("alpha", alpha)
     if not p_values:
@@ -626,6 +648,12 @@ def holm_reject_family(
         if bad:
             raise ValueError(f"{name} p-value must be in [0, 1], got {raw!r}")
         pairs.append((float(raw), name))
+    missing = _missing_registered_screens(p_values)
+    if missing:
+        raise ValueError(
+            "holm_reject_family must judge the registered WP-3 screen family; "
+            f"missing: {', '.join(missing)}"
+        )
     pairs.sort()
     m = len(pairs)
     adjusted: dict[str, float] = {}
