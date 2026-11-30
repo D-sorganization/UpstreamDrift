@@ -98,6 +98,27 @@ def stage_job(
     frames = work / "frames"
     frames.mkdir()
     visible = ball_visibility(swing, indices)
+    history_path = None
+    history: dict[str, Any] | None = None
+    if (
+        settings.club_history is not None
+        or settings.swing_planes is not None
+        or settings.mocap_overlay is not None
+    ):
+        from src.tools.native_viewer_export import club_history
+
+        arrays, history = club_history.history_arrays(
+            swing,
+            settings.club_history,
+            settings.swing_planes,
+            settings.mocap_overlay,
+            indices,
+            impact_time_s=settings.impact_time_s,
+        )
+        history_npz = work / "history.npz"
+        np.savez(history_npz, **arrays)  # type: ignore[arg-type]  # savez stub kwargs
+        history_path = str(history_npz)
+    ball_flight = list(swing.flight_ball_m) if swing.flight_ball_m else None
     return WorkerJob(
         bundle_path=str(bundle_path),
         q_path=str(q_path),
@@ -120,6 +141,9 @@ def stage_job(
         shading=shading,
         depth_positions=depth_request(swing, settings, indices),
         lighting=settings.lighting.to_dict() if settings.lighting else None,
+        history_path=history_path,
+        history=history,
+        ball_flight=ball_flight,
     )
 
 

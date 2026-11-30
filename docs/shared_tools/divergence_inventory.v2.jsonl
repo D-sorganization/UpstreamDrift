@@ -3866,6 +3866,7 @@
 {"path": "workspace/necromatcher_fit_metrics.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_records.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_telemetry.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
+{"path": "workspace/necromatcher_fit_visual.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_worker.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_golf.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_hypothesis.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
