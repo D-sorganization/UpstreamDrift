@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.shared.python.contracts import ensure, require
 from src.shared.python.core.handedness import (
@@ -39,6 +39,9 @@ from src.shared.python.grip_spec.validation import (
     require_fields_in_range,
     validate_grip_style_fields,
 )
+
+if TYPE_CHECKING:
+    from src.shared.python.grip_spec.landmarks import GripLandmarks
 
 
 def _default_hand_breadth_m() -> float:
@@ -190,6 +193,24 @@ class GripSpec:
         if self.handedness == "left":
             return -raw
         return raw
+
+    def grip_landmarks(self) -> GripLandmarks:
+        """Named anatomical landmarks and seating lines for this spec's hand size.
+
+        Derived from :attr:`hand_size`, so the same description drives every engine
+        and scales with the subject (#16113). It is deliberately *not* a hashed
+        field: the landmark scaffold is geometry, not authoring input, and PR-1 must
+        leave :attr:`spec_sha256` untouched.
+        """
+        from src.shared.python.grip_spec.landmarks import (
+            grip_landmarks,
+            stature_from_hand_length,
+        )
+
+        return grip_landmarks(
+            stature_from_hand_length(self.hand_size.length_m),
+            hand_length_m=self.hand_size.length_m,
+        )
 
     def to_grip_pose(self):
         from src.shared.python.grip_spec.projection import grip_pose_from_authoring_spec
