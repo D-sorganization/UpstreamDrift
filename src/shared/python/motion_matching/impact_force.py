@@ -179,7 +179,7 @@ class ImpactForce:
         The passage point is the address face centre and the ball the shared
         :func:`model_appearance.ball.teed_ball_at_address`, centred at the
         face-centre height on the lane's ground. Raises ``ValueError`` when
-        that ball would be buried (#16120).
+        that ball would be buried or above a legal 4 in tee (#16120).
         """
         from src.shared.python.model_appearance.ball import teed_ball_at_address
 

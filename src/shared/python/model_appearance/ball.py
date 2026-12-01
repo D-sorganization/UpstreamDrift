@@ -15,6 +15,9 @@ from numpy.typing import NDArray
 
 # Regulation ball diameter 42.67 mm (R&A / USGA minimum), radius 21.335 mm.
 BALL_RADIUS_M: float = 0.021335
+#: Rules of Golf (Equipment Rules, tees): a tee is at most 4 in (101.6 mm)
+#: long, so a teed ball's bottom sits at most that far above the ground.
+MAX_TEE_HEIGHT_M: float = 4 * 0.0254
 
 
 def teed_ball_at_address(
@@ -27,8 +30,9 @@ def teed_ball_at_address(
     """Ball centred at the address face-centre height on the real ground (#16120).
 
     The tee height is face-centre z minus ``radius_m`` minus ``ground_height_m``.
-    Precondition: it is not negative; otherwise ``ValueError`` names it,
-    because the ball would be in the ground. The ball is never moved to fit.
+    Precondition: it lies in ``[0, MAX_TEE_HEIGHT_M]``; otherwise ``ValueError``
+    names it, because the ball would be in the ground or above any legal tee.
+    The ball is never moved to fit.
     Postcondition: as :func:`ball_position_at_address` with the ball bottom on
     the tee.
     """
@@ -43,6 +47,11 @@ def teed_ball_at_address(
         raise ValueError(
             f"address face centre puts the ball {-tee_m * 1e3:.1f} mm below the "
             "ground; the club address pose is in the ground"
+        )
+    if tee_m > MAX_TEE_HEIGHT_M:
+        raise ValueError(
+            f"address face centre needs a {tee_m * 1e3:.1f} mm tee, above the "
+            f"{MAX_TEE_HEIGHT_M * 1e3:.1f} mm Rules of Golf maximum"
         )
     return ball_position_at_address(
         centre,
