@@ -248,7 +248,9 @@ def replay(
     v0 = sim.consistent_velocity(q0, np.gradient(q_track, lane.times, axis=0)[0])
     impact = getattr(lane, "ball_impact", None)
     if impact is not None:
-        impact = impact.at_address(q0, sim.frame_poses)
+        impact = impact.at_address(
+            q0, sim.frame_poses, ground_height_m=lane.ground.height_m
+        )
     split = getattr(lane, "impact_time_s", None) if tracking_backend == "kkt" else None
     controller = build_tracking_controller(
         sim,

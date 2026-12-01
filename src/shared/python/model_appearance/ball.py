@@ -17,6 +17,41 @@ from numpy.typing import NDArray
 BALL_RADIUS_M: float = 0.021335
 
 
+def teed_ball_at_address(
+    face_centre_m: Sequence[float] | NDArray[np.float64],
+    face_normal: Sequence[float] | NDArray[np.float64],
+    *,
+    ground_height_m: float,
+    radius_m: float = BALL_RADIUS_M,
+) -> NDArray[np.float64]:
+    """Ball centred at the address face-centre height on the real ground (#16120).
+
+    The tee height is face-centre z minus ``radius_m`` minus ``ground_height_m``.
+    Precondition: it is not negative; otherwise ``ValueError`` names it,
+    because the ball would be in the ground. The ball is never moved to fit.
+    Postcondition: as :func:`ball_position_at_address` with the ball bottom on
+    the tee.
+    """
+    centre = np.asarray(face_centre_m, dtype=float)
+    if centre.shape != (3,) or not np.isfinite(centre).all():
+        raise ValueError("face centre must be a finite 3-vector")
+    if not np.isfinite(ground_height_m):
+        raise ValueError("ground_height_m must be finite")
+    resting_z = float(ground_height_m) + radius_m  # ball on the ground: tee 0
+    tee_m = float(centre[2]) - resting_z
+    if float(centre[2]) < resting_z:
+        raise ValueError(
+            f"address face centre puts the ball {-tee_m * 1e3:.1f} mm below the "
+            "ground; the club address pose is in the ground"
+        )
+    return ball_position_at_address(
+        centre,
+        face_normal,
+        ground_height_m=float(centre[2]) - radius_m,
+        radius_m=radius_m,
+    )
+
+
 def ball_position_at_address(
     face_centre_m: Sequence[float] | NDArray[np.float64],
     face_normal: Sequence[float] | NDArray[np.float64],
