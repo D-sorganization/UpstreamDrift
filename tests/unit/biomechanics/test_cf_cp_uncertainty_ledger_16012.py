@@ -136,12 +136,8 @@ def test_attrition_audit_summary_and_fail_closed() -> None:
     assert rep.per_golfer_attrition == {"g1": 0.0, "g2": 1.0, "g3": 0.5}
     assert rep.max_golfer_imbalance == pytest.approx(1.0)
 
-    for bad, match in [
-        ([], "empty"),
-        ([TrialOutcomeRecord("t1", "g1", True, "unexpected")], "failure_reason"),
-    ]:
-        with pytest.raises(ValueError, match=match):
-            audit_failed_attrition(bad)
+    with pytest.raises(ValueError, match="empty"):
+        audit_failed_attrition([])
     with pytest.raises(ValueError, match="trial_id"):
         TrialOutcomeRecord("", "g1", False, "dropout")
 
@@ -163,3 +159,39 @@ def test_trial_outcome_record_refuses_non_string_fields() -> None:
         fields.update(override)
         with pytest.raises(ValueError, match=match):
             TrialOutcomeRecord(**fields)  # type: ignore[arg-type]
+
+
+def test_trial_outcome_record_refuses_reason_on_passed_trial() -> None:
+    """A passed trial carrying a failure reason is refused by the record itself.
+
+    ``audit_failed_attrition`` rejected this pair, but the guard lived only in
+    that one caller: constructing the record directly published a trial that
+    both passed and failed for a stated reason, which is the builder-only
+    invariant hole the other WP-2 records close for every guarded field.
+    """
+    with pytest.raises(ValueError, match="failure_reason"):
+        TrialOutcomeRecord("t1", "g1", True, "unexpected")
+    # Both legal shapes still construct.
+    assert TrialOutcomeRecord("t1", "g1", True, None).failure_reason is None
+    assert TrialOutcomeRecord("t2", "g1", False, "marker_dropout").passed is False
+
+
+def test_non_real_numbers_refuse_with_value_error() -> None:
+    """Every numeric boundary refuses a non-number with ValueError, not TypeError.
+
+    ``_finite`` already carried this contract; ``_validate_finite`` handed the
+    value straight to ``np.isfinite``, so a string or ``None`` escaped as a
+    numpy ``TypeError`` instead.
+    """
+    times = np.linspace(0.0, 1.0, 3)
+    for bad in ("0.1", None, [0.1], object()):
+        with pytest.raises(ValueError, match="so3_sigma_rad"):
+            UncertaintyNoiseConfig(so3_sigma_rad=bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="work_floor_j"):
+            audit_inverse_dynamics_work_ledger(
+                times,
+                np.full(3, 60.0),
+                np.full(3, 40.0),
+                np.full(3, 100.0),
+                work_floor_j=bad,  # type: ignore[arg-type]
+            )

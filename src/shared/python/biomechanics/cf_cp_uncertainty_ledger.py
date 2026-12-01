@@ -94,11 +94,17 @@ def _registered(name: str, value: float, *, positive: bool = True) -> float:
 
 
 def _validate_finite(name: str, value: float, *, positive: bool = False) -> float:
-    """Validate that a numeric parameter is finite and satisfies lower bound."""
-    bad = isinstance(value, bool) or not np.isfinite(value)
-    if bad or (value <= 0.0 if positive else value < 0.0):
+    """Validate that a numeric parameter is finite and satisfies lower bound.
+
+    Coerces through ``_finite`` so a non-number is refused with ``ValueError``
+    like every other boundary in this module; handing the raw value to
+    ``np.isfinite`` let a string or ``None`` escape as a numpy ``TypeError``.
+    """
+    number = _finite(name, value)
+    below = number <= 0.0 if positive else number < 0.0
+    if below:
         raise ValueError(f"{name} must be finite and {'>' if positive else '>='} 0")
-    return float(value)
+    return number
 
 
 def _validate_time_axis(times_s: Any, min_samples: int) -> FloatArray:
@@ -417,7 +423,13 @@ def audit_inverse_dynamics_work_ledger(
 
 @dataclass(frozen=True)
 class TrialOutcomeRecord:
-    """Single trial outcome record for FAILED attrition auditing."""
+    """Single trial outcome record for FAILED attrition auditing.
+
+    A record that both passed and names a failure reason describes an outcome
+    that cannot have happened, so the pair is refused here rather than by one
+    caller: ``audit_failed_attrition`` was the only path that checked, leaving
+    every hand-built record free to carry it.
+    """
 
     trial_id: str
     golfer_id: str
@@ -436,6 +448,11 @@ class TrialOutcomeRecord:
             not isinstance(self.failure_reason, str) or not self.failure_reason.strip()
         ):
             raise ValueError("failure_reason must be non-empty when provided")
+        if self.passed and self.failure_reason is not None:
+            raise ValueError(
+                f"trial {self.trial_id!r} passed, so failure_reason must be None, "
+                f"got {self.failure_reason!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -684,10 +701,6 @@ def audit_failed_attrition(
                 "the per-golfer rates the imbalance verdict reads"
             )
         seen.add(rec.trial_id)
-        if rec.passed and rec.failure_reason is not None:
-            raise ValueError(
-                f"Passed trial {rec.trial_id!r} cannot specify failure_reason"
-            )
         totals[rec.golfer_id] += 1
         if rec.passed:
             passed_count += 1
