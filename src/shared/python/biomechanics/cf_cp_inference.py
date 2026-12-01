@@ -134,6 +134,57 @@ def _missing_registered_screens(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(name for name in WP3_SCREEN_FAMILY if name not in present)
 
 
+def _unregistered_screens(names: Iterable[str]) -> tuple[str, ...]:
+    """Names a submitted verdict carries that the plan never registered.
+
+    The mirror of :func:`_missing_registered_screens`. ``holm_reject_family``
+    refuses such a name on the way in, but the verdict object is what a report
+    publishes, so the refusal has to sit there too: a hand-built family otherwise
+    claims multiplicity control over a screen no WP-3 residual produced and reports
+    it among the rejections, with ``family_size`` no longer meaning the registered
+    four (#16013).
+    """
+    registered = set(WP3_SCREEN_FAMILY)
+    return tuple(sorted(set(names) - registered))
+
+
+def _is_probability(value: float) -> bool:
+    """Whether a submitted p-value is a finite probability and not a token.
+
+    The bound :func:`holm_reject_family` puts on a caller's p-values and the bound
+    the verdict it returns must put on its adjusted ones are the same statement --
+    a proportion of reference draws, capped at 1.0 by the step-down -- so it is
+    written once here rather than living on the consumer alone (#16013).
+    """
+    if isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return bool(math.isfinite(number) and 0.0 <= number <= 1.0)
+
+
+def _require_finite_numbers(owner: str, **premises: float) -> None:
+    """Refuse a record that publishes a number its producer cannot return.
+
+    Every screen validates its residuals through :func:`_finite_1d`, so the BICs,
+    fitted components and ELPD totals it emits are finite floats by construction.
+    ``math.isclose`` reports ``inf`` equal to ``inf``, so an infinite premise walks
+    straight through the recompute guards this module depends on and certifies the
+    verdict bit beside it, and an infinite trial count reaches :func:`round` and
+    escapes as ``OverflowError`` instead of the refusal every other premise gets.
+    This bounds the reachable domain, never the value inside it, which is what the
+    dip p-value and cluster-SE rounds did one field earlier (#16013).
+    """
+    for name, value in premises.items():
+        if not math.isfinite(float(value)):
+            raise ValueError(
+                f"{owner}.{name} must be a finite number the screen could actually "
+                f"compute, got {value!r}"
+            )
+
+
 def _require_registered_reference(owner: str, family: str, note: str) -> None:
     """Refuse a calibration claim this module could not have produced.
 
@@ -187,6 +238,12 @@ class GmmBicScreenResult:
     def __post_init__(self) -> None:
         """Bind the plan, re-derive the BIC verdict and the fitted separation."""
         _require_current_plan(type(self).__name__, self.plan_digest)
+        # Before the difference: an infinite BIC reproduces its own delta under
+        # ``math.isclose``, so the verdict bit below would be certified on a
+        # comparison the screen cannot evaluate.
+        _require_finite_numbers(
+            type(self).__name__, bic_h0=self.bic_h0, bic_h1=self.bic_h1
+        )
         separation = self.bic_h0 - self.bic_h1
         if not math.isclose(self.delta_bic, separation, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError(
@@ -204,10 +261,21 @@ class GmmBicScreenResult:
                 f"component_means={self.component_means}, "
                 f"component_stds={self.component_stds}"
             )
-        if min(self.component_stds) <= 0.0:
+        # Ahead of the separation: |inf - mu| / pooled_sd is inf, and the recompute
+        # below agrees with an ``effect_size_d`` of inf, so an infinite location
+        # would otherwise be published as an infinite fitted separation.
+        if not all(math.isfinite(mu) for mu in self.component_means):
             raise ValueError(
-                "component_stds must be positive scale parameters -- the fit "
-                f"only ever emits sqrt(variance) -- got {self.component_stds}"
+                "component_means must be finite fitted locations -- the EM takes "
+                "both from the residual array -- got "
+                f"{self.component_means}"
+            )
+        if min(self.component_stds) <= 0.0 or not all(
+            math.isfinite(sd) for sd in self.component_stds
+        ):
+            raise ValueError(
+                "component_stds must be positive, finite scale parameters -- the "
+                f"fit only ever emits sqrt(variance) -- got {self.component_stds}"
             )
         # Squaring cannot see a sign, so the positivity refusal has to sit ahead
         # of this one instead of being inferred from the separation.
@@ -368,6 +436,7 @@ class ClusterPowerEstimate:
         _registered("power_target", self.power_target)
         bad_design = (
             self.n_golfers < 2
+            or not math.isfinite(self.trials_per_golfer)
             or self.trials_per_golfer < 1.0
             or not 0.0 <= self.icc <= 1.0
             or not math.isfinite(self.noncentrality)
@@ -375,9 +444,10 @@ class ClusterPowerEstimate:
         )
         if bad_design:
             raise ValueError(
-                "Invalid cluster design or effect size: at least two golfers, one "
-                "trial each, an ICC in [0, 1] and a finite non-negative "
-                f"non-centrality, got n_golfers={self.n_golfers}, "
+                "Invalid cluster design or effect size: at least two golfers, a "
+                "finite trial count of at least one each, an ICC in [0, 1] and a "
+                "finite non-negative non-centrality, got "
+                f"n_golfers={self.n_golfers}, "
                 f"trials_per_golfer={self.trials_per_golfer}, icc={self.icc}, "
                 f"noncentrality={self.noncentrality}"
             )
@@ -447,6 +517,13 @@ class HeldOutElpdResult:
         _require_current_plan(type(self).__name__, self.plan_digest)
         _registered("alpha", self.alpha)
         _registered("n_boot", float(self.n_boot))
+        # The two totals before anything derived from them: an infinite one makes
+        # both the delta and the z recompute self-consistent at infinity, so the
+        # replication bit below would be certified against a log-density sum the
+        # screen cannot produce.
+        _require_finite_numbers(
+            type(self).__name__, elpd_h0=self.elpd_h0, elpd_h1=self.elpd_h1
+        )
         # The cluster SE is the divisor of the claim this record publishes, so its
         # domain has to be bound before any arithmetic that branches on it. The
         # screen takes it from ``np.std(..., ddof=1)``, which is never negative, and
@@ -635,6 +712,28 @@ class HolmFamilyVerdict:
             raise ValueError(
                 "Holm verdict must cover the registered WP-3 screen family; "
                 f"missing: {', '.join(missing)}"
+            )
+        # Last, so every earlier refusal still fires on its own input. The other
+        # half of membership and the probability domain live only on the factory:
+        # it refuses an unknown name on the way in and caps every value with
+        # ``min(1.0, running)``, so a verdict carrying either was never produced
+        # there -- and a negative value simply re-derives as a rejection the plan
+        # prices at 0.06, while a NaN drops its screen out of ``rejected`` without
+        # ever being stated (#16013).
+        stray = _unregistered_screens(self.adjusted_p)
+        if stray:
+            raise ValueError(
+                "Holm verdict reports screen(s) not in WP3_SCREEN_FAMILY: "
+                f"{', '.join(stray)}"
+            )
+        unbounded = sorted(
+            name for name, adj in self.adjusted_p.items() if not _is_probability(adj)
+        )
+        if unbounded:
+            raise ValueError(
+                "Holm verdict adjusted_p must be a probability in [0, 1] for every "
+                "registered screen, the way the step-down caps it; out of range: "
+                f"{', '.join(unbounded)}"
             )
 
 
@@ -873,7 +972,12 @@ def estimate_golfer_cluster_power(
     the recorded ``power_target`` carried out on the result.
     """
     lvl = _registered("alpha", alpha)
-    bad_n = n_golfers < 2 or trials_per_golfer < 1.0 or not (0.0 <= icc <= 1.0)
+    bad_n = (
+        n_golfers < 2
+        or not math.isfinite(trials_per_golfer)
+        or trials_per_golfer < 1.0
+        or not (0.0 <= icc <= 1.0)
+    )
     bad_eff = not math.isfinite(effect_size) or effect_size < 0.0
     if bad_n or bad_eff:
         raise ValueError("Invalid cluster design or effect size.")
@@ -1043,17 +1147,12 @@ def holm_reject_family(
     lvl = _registered("alpha", alpha)
     if not p_values:
         raise ValueError("p_values must not be empty.")
-    unknown = sorted(set(p_values) - set(WP3_SCREEN_FAMILY))
+    unknown = _unregistered_screens(p_values)
     if unknown:
         raise ValueError(f"screen(s) not in WP3_SCREEN_FAMILY: {', '.join(unknown)}")
     pairs: list[tuple[float, str]] = []
     for name, raw in p_values.items():
-        bad = (
-            isinstance(raw, bool)
-            or not math.isfinite(float(raw))
-            or not 0.0 <= float(raw) <= 1.0
-        )
-        if bad:
+        if not _is_probability(raw):
             raise ValueError(f"{name} p-value must be in [0, 1], got {raw!r}")
         pairs.append((float(raw), name))
     missing = _missing_registered_screens(p_values)

@@ -662,3 +662,172 @@ def test_concordance_result_requires_a_lock_and_a_recomputable_kappa() -> None:
         dataclasses.replace(record, fp=2)
     with pytest.raises(ValueError, match="agreement_rate must be"):
         dataclasses.replace(record, agreement_rate=0.5)
+
+
+def _holm(
+    adjusted: dict[str, float], rejected: tuple[str, ...]
+) -> cfi.HolmFamilyVerdict:
+    """Hand-build a family verdict exactly as a caller who skips the factory would."""
+    return cfi.HolmFamilyVerdict(
+        rejected=rejected,
+        adjusted_p=adjusted,
+        alpha=0.05,
+        family_size=len(adjusted),
+        plan_digest=cfi.WP3_PLAN_DIGEST,
+    )
+
+
+def test_holm_verdict_cannot_publish_a_non_probability_adjusted_p() -> None:
+    """DbC: the family verdict is the artifact the multiplicity control ships.
+
+    :func:`holm_reject_family` refuses a submitted p outside ``[0, 1]`` and caps
+    every adjusted value with ``min(1.0, running)``, so the verdict it returns can
+    only ever hold probabilities -- yet nothing on the record read them. Measured at
+    this head on the review's own four numbers: replaying the registered names at
+    ``-0.5``/``-0.2`` published ``rejected=('dip', 'heldout_elpd')``, a second
+    rejection the plan prices at an adjusted ``0.06``, because re-deriving the set is
+    self-consistent at any value however impossible. ``3.0`` was accepted beside it,
+    and a ``nan`` silently dropped its screen from ``rejected`` rather than being
+    refused. This is the consumer-versus-artifact gap the dip record closed for its
+    own p-value one round earlier, on the one artifact that carries the family claim
+    (#16013).
+    """
+    truth = cfi.holm_reject_family(
+        {
+            "dip": 0.001,
+            "heldout_elpd": 0.02,
+            "gmm_bic": 0.30,
+            "concordance": 0.44,
+        }
+    )
+    assert truth.rejected == ("dip",)
+    assert all(0.0 <= adj <= 1.0 for adj in truth.adjusted_p.values())
+
+    with pytest.raises(ValueError, match="adjusted_p must be"):
+        _holm(
+            {"dip": -0.5, "heldout_elpd": -0.2, "gmm_bic": 0.3, "concordance": 0.44},
+            ("dip", "heldout_elpd"),
+        )
+    with pytest.raises(ValueError, match="adjusted_p must be"):
+        _holm(
+            {"dip": 0.004, "heldout_elpd": 3.0, "gmm_bic": 6.0, "concordance": 9.0},
+            ("dip",),
+        )
+    # The nan case leaves the recompute honest (nan <= alpha is False, so the
+    # screen is simply absent from `rejected`), which is how it was accepted: only
+    # a domain bound refuses it.
+    with pytest.raises(ValueError, match="adjusted_p must be"):
+        _holm(
+            {
+                "dip": float("nan"),
+                "heldout_elpd": 0.06,
+                "gmm_bic": 0.6,
+                "concordance": 0.6,
+            },
+            (),
+        )
+    # Non-vacuous: the factory's own verdict still builds unchanged under the bound.
+    assert _holm(dict(truth.adjusted_p), truth.rejected) == truth
+
+
+def test_holm_verdict_cannot_widen_the_registered_family() -> None:
+    """Membership was closed in one direction only, and on the way in.
+
+    ``_missing_registered_screens`` refuses a withheld screen because the Holm bound
+    ``(m - rank) * p`` shrinks with ``m``, but the record never refused the reverse:
+    measured here a fifth name was accepted at ``family_size=5`` and led the
+    published ``rejected`` tuple. A verdict could therefore claim multiplicity
+    control over a family the plan never registered and publish a rejection for a
+    screen no WP-3 residual produced, while ``family_size`` stopped meaning the
+    registered four. :func:`holm_reject_family` refuses that same name with "not in
+    WP3_SCREEN_FAMILY"; the artifact a report publishes sits upstream of it, which is
+    the route the level and digest rounds sealed (#16013).
+    """
+    with pytest.raises(ValueError, match="not in"):
+        _holm(
+            {
+                "dip": 0.004,
+                "heldout_elpd": 0.06,
+                "gmm_bic": 0.6,
+                "concordance": 0.6,
+                "posthoc_look": 0.001,
+            },
+            ("posthoc_look", "dip"),
+        )
+    # Non-vacuous: the same numbers over only registered screens still build.
+    assert (
+        cfi.holm_reject_family(
+            {
+                "dip": 0.001,
+                "heldout_elpd": 0.02,
+                "gmm_bic": 0.30,
+                "concordance": 0.44,
+            }
+        ).family_size
+        == 4
+    )
+
+
+def test_screen_records_cannot_publish_a_non_finite_premise() -> None:
+    """DbC: every figure these screens print is finite arithmetic on finite input.
+
+    ``_finite_1d`` refuses a non-finite residual array and every emitted figure is a
+    finite float, so ``inf`` here is not an extreme value but one the producing code
+    cannot return -- and no record bounded it. Measured on this suite's own fixtures:
+    ``component_means=(0.0, inf)`` published ``effect_size_d=inf``, the figure
+    :func:`estimate_screen_cluster_power` turns into a power statement;
+    ``component_stds=(inf, inf)`` was accepted beside the BIC difference those
+    densities scored; ``bic_h0=inf`` certified ``bic_favors_h1=True`` on
+    ``inf - 414.34``, which its own recompute cannot see; ``elpd_h1=inf`` published
+    ``replicates_h1=True`` at ``z_score=inf``; and an infinite ``trials_per_golfer``
+    reached :func:`round` and escaped the power record as ``OverflowError`` rather
+    than the refusal every other premise gets (#16013).
+    """
+    gmm = cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0))
+    assert math.isfinite(gmm.bic_h0) and math.isfinite(gmm.effect_size_d)
+
+    with pytest.raises(ValueError, match="bic_h0 must be a finite"):
+        dataclasses.replace(
+            gmm, bic_h0=float("inf"), delta_bic=float("inf"), bic_favors_h1=True
+        )
+    with pytest.raises(ValueError, match="bic_h1 must be a finite"):
+        dataclasses.replace(
+            gmm, bic_h1=float("inf"), delta_bic=float("-inf"), bic_favors_h1=False
+        )
+    with pytest.raises(ValueError, match="component_means"):
+        dataclasses.replace(
+            gmm, component_means=(0.0, float("inf")), effect_size_d=float("inf")
+        )
+    with pytest.raises(ValueError, match="component_stds"):
+        dataclasses.replace(
+            gmm, component_stds=(float("inf"), float("inf")), effect_size_d=0.0
+        )
+    # Non-vacuous: the screen's own fit satisfies every bound above.
+    assert cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0)) == gmm
+
+    elpd = _elpd_replicating()
+    assert elpd.replicates_h1 and math.isfinite(elpd.delta_elpd)
+    with pytest.raises(ValueError, match="elpd_h1 must be a finite"):
+        dataclasses.replace(
+            elpd,
+            elpd_h1=float("inf"),
+            delta_elpd=float("inf"),
+            z_score=float("inf"),
+            replicates_h1=True,
+        )
+    with pytest.raises(ValueError, match="elpd_h0 must be a finite"):
+        dataclasses.replace(
+            elpd,
+            elpd_h0=float("-inf"),
+            delta_elpd=float("inf"),
+            z_score=float("inf"),
+            replicates_h1=True,
+        )
+
+    est = cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5)
+    with pytest.raises(ValueError, match="cluster design"):
+        dataclasses.replace(est, trials_per_golfer=float("inf"))
+    with pytest.raises(ValueError, match="cluster design"):
+        cfi.estimate_golfer_cluster_power(20, float("inf"), 0.25, 0.5)
+    # Non-vacuous: the finite trial count the factory used still builds both ways.
+    assert cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5) == est
