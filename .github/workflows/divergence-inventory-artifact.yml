@@ -1,0 +1,58 @@
+name: Divergence Inventory Artifact (Pilot)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: divergence-inventory-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish-inventory-artifact:
+    name: Generate and upload divergence inventory artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository with pinned Tools submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate divergence inventory to untracked path and verify parity
+        run: |
+          out_dir="${{ runner.temp }}/divergence-inventory"
+          mkdir -p "$out_dir/fragments"
+          python3 -m scripts.shared_tools.divergence_inventory \
+            --write \
+            --json "$out_dir/divergence_inventory.v2.jsonl" \
+            --fragments-dir "$out_dir/fragments" \
+            --no-authorship
+          python3 -m scripts.shared_tools.divergence_inventory \
+            --check \
+            --json "$out_dir/divergence_inventory.v2.jsonl" \
+            --fragments-dir "$out_dir/fragments"
+          python3 -m scripts.shared_tools.divergence_inventory \
+            --report \
+            --no-authorship > "$out_dir/divergence_inventory_report.md"
+
+      - name: Verify working tree stays clean (artifact-only, never committed to main)
+        run: |
+          test -z "$(git status --porcelain)"
+
+      - name: Upload divergence inventory artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: divergence-inventory-v2
+          path: ${{ runner.temp }}/divergence-inventory
+          retention-days: 14

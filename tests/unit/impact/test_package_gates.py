@@ -35,9 +35,12 @@ def test_code_quality_checker_accepts_the_module(module: Path) -> None:
 
 
 def test_every_module_is_registered_in_the_divergence_inventory() -> None:
-    """A new shared path must be inventoried or ``unit-test-gate`` fails."""
-    _, records = inv.load_committed(_REPO_ROOT / inv.DEFAULT_JSON)
-    registered = {str(record["path"]) for record in records}
+    """#16118 pilot: verify live generated inventory coverage without committed-JSONL drift blocks."""
+    from tests.helpers.seam_guards import require_vendor_path
+
+    require_vendor_path(_REPO_ROOT / inv.DEFAULT_TOOLS_ROOT)
+    inventory = inv.build_inventory(_REPO_ROOT, with_authorship=False)
+    registered = {record.path for record in inventory.files}
     expected = {
         path.relative_to(_REPO_ROOT / "src" / "shared" / "python").as_posix()
         for path in _modules()

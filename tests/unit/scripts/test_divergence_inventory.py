@@ -128,15 +128,32 @@ def test_authorship_without_git_repo_is_none(fake_repo: Path) -> None:
     assert entry.ud.commit is None or isinstance(entry.ud.commit, str)
 
 
-def test_committed_inventory_is_current_when_vendor_present() -> None:
-    """Fail closed unless opted out via SEAM_TESTS_ALLOW_SKIP=1."""
+def test_generated_inventory_parity_when_vendor_present(tmp_path: Path) -> None:
+    """#16118 pilot: verify generator/schema parity without requiring committed JSONL writes."""
     from tests.helpers.seam_guards import require_vendor_path
 
     repo_root = Path(__file__).resolve().parents[3]
     vendor_root = repo_root / inv.DEFAULT_TOOLS_ROOT
     require_vendor_path(vendor_root)
 
-    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
+    out_json = tmp_path / "divergence_inventory.v2.jsonl"
+    out_frags = tmp_path / "fragments"
+    assert (
+        inv.main(
+            [
+                "--repo-root",
+                str(repo_root),
+                "--write",
+                "--json",
+                str(out_json),
+                "--fragments-dir",
+                str(out_frags),
+                "--no-authorship",
+            ]
+        )
+        == 0
+    )
+    errors = inv.check_inventory(repo_root, out_json, out_frags)
     assert errors == [], "\n".join(errors[:20])
 
 
