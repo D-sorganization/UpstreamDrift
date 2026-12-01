@@ -36,6 +36,7 @@ from src.tools.native_viewer_export.overlay import (
     build_overlay_feed,
     detect_impact_time_s,
 )
+from src.tools.qc_gates.export_wiring import ExporterWiring, verify_export_wiring
 
 logger = logging.getLogger(__name__)
 GRIP_PLOT_STRIDE = 4  # one grip sample per 4 bundle steps in the plot payload
@@ -109,14 +110,21 @@ def run_export(
     overlay_factory: OverlayFactory = build_overlay_feed,
     writer_factory: WriterFactory | None = None,
     impact_detector: Callable[[SwingInput], float] = detect_impact_time_s,
+    wiring: ExporterWiring | None = None,
 ) -> list[ExportResult]:
-    """Render every requested engine; unavailable backends are skipped, not fatal."""
+    """Render every requested engine; unavailable backends are skipped, not fatal.
+
+    ``wiring`` resolves the strict exporter gate (#16109): the bundle's own spec
+    and ``settings.swing_planes`` are observed here, so a legacy grip or a
+    ``norm_share`` hand-load fallback aborts the run before anything renders.
+    """
     for engine in job.engines:
         if engine not in ENGINES:
             raise ValueError(
                 f"unknown engine {engine!r}; expected one of {list(ENGINES)}"
             )
     bundle = InputBundle.load(job.bundle_path)
+    verify_export_wiring(settings, bundle.spec_bytes, wiring)
     results: list[ExportResult] = []
     for engine in job.engines:
         backend = backend_factory(engine)
