@@ -158,6 +158,7 @@ class ImpactForce:
 
     @property
     def is_latched(self) -> bool:
+        """Whether the contact force is fixed (plan latched at contact start)."""
         return self.force_world is not None
 
     @property
@@ -225,6 +226,7 @@ class ImpactForce:
 
     @property
     def t_end_s(self) -> float:
+        """Contact-window end on the plan clock (``t_start_s + duration_s``)."""
         return float(self.t_start_s) + float(self.duration_s)
 
     def with_force(self, force_world: Any) -> ImpactForce:
