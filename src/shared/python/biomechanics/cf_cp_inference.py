@@ -223,6 +223,38 @@ class GmmBicScreenResult:
                 f"|mu_1 - mu_0| / pooled_sd = {expected_d}, "
                 f"got {self.effect_size_d}"
             )
+        # Last, so every earlier refusal still fires on its own input. These are
+        # the premises the screen imposes on the way in and this record is the only
+        # surviving statement of them: ``_finite_1d`` refuses a fit on fewer than
+        # four residuals, ``screen_h0_vs_h1_gmm_bic`` raises on an EM budget below
+        # one, and ``_run_em`` clips every weight into [1e-6, 1 - 1e-6] before
+        # renormalising the pair to 1.0 -- so a weight tuple outside that domain is
+        # not the mixture whose log-likelihood produced ``bic_h1``, and the BIC
+        # difference the record certifies would be scored on a density this module
+        # cannot evaluate (#16013).
+        if self.n_samples < 4:
+            raise ValueError(
+                "n_samples must be at least the four residuals the screen refuses "
+                f"a fit below, got {self.n_samples}"
+            )
+        if self.max_iter < 1:
+            raise ValueError(
+                "max_iter must be at least one EM pass, the budget the factory "
+                f"raises below, got {self.max_iter}"
+            )
+        unweighted = (
+            len(self.component_weights) != 2
+            or not all(math.isfinite(w) and w > 0.0 for w in self.component_weights)
+            or not math.isclose(
+                float(sum(self.component_weights)), 1.0, rel_tol=1e-9, abs_tol=1e-12
+            )
+        )
+        if unweighted:
+            raise ValueError(
+                "component_weights must be the two positive mixture weights the EM "
+                "renormalises to 1; anything else is not the mixture H1 was scored "
+                f"on, got {self.component_weights}"
+            )
 
 
 @dataclass(frozen=True)
@@ -260,6 +292,28 @@ class HartiganDipResult:
         """
         _require_current_plan(type(self).__name__, self.plan_digest)
         _registered("alpha", self.alpha)
+        # The p-value is a probability and the statistic is a supremum of
+        # ECDF-minus-hull gaps, so neither leaves the domain the draws produce:
+        # ``_dip_stat`` is non-negative and finite on any array the screen accepts
+        # and 0.0 below four residuals, which is the input minimum
+        # ``_finite_1d`` enforces. ``holm_reject_family`` already refuses a
+        # submitted p outside [0, 1]; the record a report publishes is upstream of
+        # that family, so the bound has to sit here as well and not only on the
+        # consumer (#16013).
+        if not 0.0 <= self.p_value <= 1.0:
+            raise ValueError(
+                f"p_value must be a probability in [0, 1], got {self.p_value}"
+            )
+        if not math.isfinite(self.dip_statistic) or self.dip_statistic < 0.0:
+            raise ValueError(
+                "dip_statistic must be a finite, non-negative supremum of the ECDF "
+                f"gaps the hull search maximises, got {self.dip_statistic}"
+            )
+        if self.n_samples < 4:
+            raise ValueError(
+                "n_samples must be at least the four residuals the screen refuses a "
+                f"dip below, got {self.n_samples}"
+            )
         if self.rejects_unimodal != (self.p_value < self.alpha):
             raise ValueError(
                 "rejects_unimodal must recompute from p_value < alpha: expected "
@@ -393,6 +447,26 @@ class HeldOutElpdResult:
         _require_current_plan(type(self).__name__, self.plan_digest)
         _registered("alpha", self.alpha)
         _registered("n_boot", float(self.n_boot))
+        # The cluster SE is the divisor of the claim this record publishes, so its
+        # domain has to be bound before any arithmetic that branches on it. The
+        # screen takes it from ``np.std(..., ddof=1)``, which is never negative, and
+        # the z recompute below turns a non-positive SE into ``z_score = 0.0``
+        # instead of refusing it -- so without this bound a record can carry a
+        # replication whose significance test had no spread left to clear. The
+        # cohort counts travel with it: ``heldout_residuals`` needs at least two
+        # samples and distinct golfer ids cannot outnumber them.
+        if not math.isfinite(self.cluster_se) or self.cluster_se < 0.0:
+            raise ValueError(
+                "cluster_se must be a finite, non-negative bootstrap dispersion -- "
+                "the screen takes it from np.std(..., ddof=1), so a negative one is "
+                f"not a value this module can emit -- got {self.cluster_se}"
+            )
+        if self.n_heldout < 2 or not 1 <= self.n_golfers <= self.n_heldout:
+            raise ValueError(
+                "the held-out cohort must be at least two samples grouped into at "
+                f"least one and at most n_heldout golfers, got n_heldout="
+                f"{self.n_heldout}, n_golfers={self.n_golfers}"
+            )
         delta = self.elpd_h1 - self.elpd_h0
         if not math.isclose(self.delta_elpd, delta, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError(
@@ -405,6 +479,13 @@ class HeldOutElpdResult:
                 f"got {self.z_score}"
             )
         critical = float(norm.ppf(1.0 - self.alpha / 2.0))
+        if self.replicates_h1 and self.cluster_se <= 0.0:
+            raise ValueError(
+                "replicates_h1 requires a positive cluster_se: at or below zero the "
+                "comparison degenerates to delta_elpd > 0, so the bit would report a "
+                f"held-out replication measured against no spread at all "
+                f"(cluster_se={self.cluster_se}, delta_elpd={self.delta_elpd})"
+            )
         replicated = (
             self.n_golfers >= 2
             and self.delta_elpd > 0.0

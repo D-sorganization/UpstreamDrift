@@ -355,6 +355,53 @@ def test_elpd_result_cannot_be_hand_built_against_its_own_bootstrap() -> None:
         dataclasses.replace(honest, n_boot=2000)
 
 
+def test_elpd_result_cannot_claim_a_replication_without_a_standard_error() -> None:
+    """DbC: the divisor of the significance test is not a free field either.
+
+    ``replicates_h1`` is ``delta_elpd > critical * cluster_se``, so the SE is the
+    premise that claim stands on -- and the record never read it, while
+    :func:`evaluate_heldout_elpd` sets it from ``np.std(..., ddof=1)``, which is
+    never negative. Its own z-guard already collapses a non-positive SE to
+    ``z_score = 0.0`` rather than refusing it, so the two together let a record
+    publish a held-out replication with no uncertainty measured against it.
+    Measured here: the honest replication is ``delta 84.939768`` against
+    ``crit*se 28.476431``; restate the improvement as ``8.494e-05`` (which fails
+    that comparison) and it still becomes a success the moment the SE is set to
+    ``-14.529058`` or to ``0.0`` -- the same n_boot-driven flip the round above
+    names, bought one field over (#16013).
+    """
+    honest = _elpd_replicating()
+    assert honest.replicates_h1 and honest.cluster_se > 0.0
+
+    # A real improvement that its own cluster spread does not clear.
+    tiny = honest.delta_elpd * 1e-6
+    weak = dataclasses.replace(
+        honest,
+        elpd_h1=honest.elpd_h0 + tiny,
+        delta_elpd=tiny,
+        z_score=tiny / honest.cluster_se,
+        replicates_h1=False,
+    )
+    assert not weak.replicates_h1 and weak.delta_elpd > 0.0
+
+    with pytest.raises(ValueError, match="non-negative"):
+        dataclasses.replace(
+            weak, cluster_se=-abs(weak.cluster_se), z_score=0.0, replicates_h1=True
+        )
+    # Retaining the verdict bit is not enough to escape the bound: a negative SE is
+    # not a dispersion this module can emit whichever way the bit reads, and this
+    # case is refused only by the domain guard, not by the one below it.
+    with pytest.raises(ValueError, match="non-negative"):
+        dataclasses.replace(weak, cluster_se=-abs(weak.cluster_se), z_score=0.0)
+    with pytest.raises(ValueError, match="positive cluster_se"):
+        dataclasses.replace(weak, cluster_se=0.0, z_score=0.0, replicates_h1=True)
+    # A cohort cannot outnumber the held-out rows it was grouped out of.
+    with pytest.raises(ValueError, match="n_golfers"):
+        dataclasses.replace(weak, n_golfers=weak.n_heldout + 1)
+    # Non-vacuous: the identical claim carrying its real SE still builds.
+    assert dataclasses.replace(honest, replicates_h1=True).replicates_h1
+
+
 def test_dip_result_cannot_be_hand_built_at_a_shopped_level() -> None:
     """A retained null cannot be republished as a rejection after the fact.
 
@@ -375,6 +422,35 @@ def test_dip_result_cannot_be_hand_built_at_a_shopped_level() -> None:
     # Consistent at the recorded level, but unreachable from 120 draws.
     with pytest.raises(ValueError, match="below the Monte Carlo floor"):
         dataclasses.replace(rejecting, p_value=1e-9)
+
+
+def test_dip_result_cannot_publish_a_statistic_outside_its_own_domain() -> None:
+    """DbC: the family bounds a submitted p, and so must the record that feeds it.
+
+    :func:`holm_reject_family` refuses a p-value outside ``[0, 1]`` with the words
+    "must be in [0, 1]", yet the per-screen record it is built from accepted
+    ``p_value=5.0`` (measured) -- with ``rejects_unimodal`` left consistent, so the
+    only thing refusing it would be a bound on the record itself. The same record
+    took a negative and an infinite ``dip_statistic``, which :func:`_dip_stat`
+    cannot return (it is a maximum of ECDF-minus-hull gaps, and 0.0 on arrays
+    shorter than the four residuals the screen refuses), and ``n_samples=3`` below
+    that same input minimum. A rejection reported at p = 5 is not a conservative
+    claim, it is not a probability at all, and the bound living one layer up is the
+    factory-versus-artifact gap every round of this review has closed (#16013).
+    """
+    _, rejecting = _dip_pair()
+    assert 0.0 <= rejecting.p_value <= 1.0 and rejecting.n_samples >= 4
+
+    with pytest.raises(ValueError, match="p_value must be"):
+        dataclasses.replace(rejecting, p_value=5.0, rejects_unimodal=False)
+    with pytest.raises(ValueError, match="dip_statistic"):
+        dataclasses.replace(rejecting, dip_statistic=-1.0)
+    with pytest.raises(ValueError, match="dip_statistic"):
+        dataclasses.replace(rejecting, dip_statistic=float("inf"))
+    with pytest.raises(ValueError, match="n_samples"):
+        dataclasses.replace(rejecting, n_samples=3)
+    # Non-vacuous: rebuilding the honest record unchanged still passes.
+    assert dataclasses.replace(rejecting).p_value == pytest.approx(rejecting.p_value)
 
 
 def test_dip_result_cannot_claim_a_null_the_module_never_drew() -> None:
@@ -462,6 +538,43 @@ def test_gmm_result_cannot_publish_a_separation_it_did_not_fit() -> None:
         record, effect_size_d=abs(means[1] - means[0]) / pooled
     )
     assert honest.effect_size_d == pytest.approx(record.effect_size_d)
+
+
+def test_gmm_result_cannot_publish_a_mixture_the_fit_could_not_produce() -> None:
+    """DbC: the weight pair is a probability mixture, not three free floats.
+
+    ``delta_bic`` scores a five-parameter H1 against a two-parameter H0 through
+    :func:`_run_em`, which clips every weight into ``[1e-6, 1 - 1e-6]`` and
+    renormalises the pair to 1.0 -- the sibling suite asserts that sum on honest
+    output. Nothing on the record ever read it: measured on this fixture,
+    ``(2.0, -1.0)``, a one-element ``(0.5,)``, the three-element ``(0.5, 0.5, 0.5)``
+    and the unnormalised ``(0.3, 0.3)`` were each accepted, as were ``n_samples`` of
+    3 (below the four residuals the screen refuses) and ``max_iter=0``, which the
+    factory raises on. The record could therefore certify a BIC difference for a
+    density this module cannot evaluate, exactly as the negative ``component_stds``
+    round did one field earlier.
+    """
+    record = cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0))
+    assert sum(record.component_weights) == pytest.approx(1.0)
+
+    with pytest.raises(ValueError, match="component_weights"):
+        dataclasses.replace(record, component_weights=(2.0, -1.0))
+    # Three weights that are positive and already sum to 1.0, so only the arity
+    # clause can refuse them -- the screen fits a two-component H1 and scores its
+    # BIC penalty on exactly that parameter count.
+    with pytest.raises(ValueError, match="component_weights"):
+        dataclasses.replace(record, component_weights=(0.4, 0.4, 0.2))
+    # Two positive weights that do not sum to 1: only normalisation refuses this.
+    with pytest.raises(ValueError, match="component_weights"):
+        dataclasses.replace(record, component_weights=(0.3, 0.3))
+    with pytest.raises(ValueError, match="n_samples"):
+        dataclasses.replace(record, n_samples=3)
+    with pytest.raises(ValueError, match="max_iter"):
+        dataclasses.replace(record, max_iter=0)
+    # Non-vacuous: a legal mixture at the screen's own input minimum is accepted.
+    assert dataclasses.replace(
+        record, component_weights=(0.5, 0.5)
+    ).component_weights == (0.5, 0.5)
 
 
 def test_power_estimate_cannot_be_hand_built_at_a_shopped_target() -> None:
