@@ -101,6 +101,7 @@ def test_strict_wiring_rejects_disabled_isp_scene_or_overlay() -> None:
         verify_strict_wiring(
             cfg,
             spec=_modern_spec(),
+            hand_load_objective="min_cancellation",
             isp_scene=False,
             isp_3d_overlay=True,
             rnea_checker=_fake_pinocchio_ok,
@@ -109,6 +110,7 @@ def test_strict_wiring_rejects_disabled_isp_scene_or_overlay() -> None:
         verify_strict_wiring(
             cfg,
             spec=_modern_spec(),
+            hand_load_objective="min_cancellation",
             isp_scene=True,
             isp_3d_overlay=False,
             rnea_checker=_fake_pinocchio_ok,
@@ -121,6 +123,9 @@ def test_strict_wiring_rejects_missing_pinocchio_rnea() -> None:
         verify_strict_wiring(
             cfg,
             spec=_modern_spec(),
+            hand_load_objective="min_cancellation",
+            isp_scene={"schema_version": "isp_scene.v1"},
+            isp_3d_overlay=True,
             rnea_checker=_fake_pinocchio_missing,
         )
 
@@ -150,6 +155,9 @@ def test_frame_telemetry_record_validation_and_sidecar_write(tmp_path: Path) -> 
     report = verify_strict_wiring(
         cfg,
         spec=_modern_spec(),
+        hand_load_objective="min_cancellation",
+        isp_scene={"schema_version": "isp_scene.v1"},
+        isp_3d_overlay=True,
         rnea_checker=_fake_pinocchio_ok,
     )
     flags = cfg.to_flags()
