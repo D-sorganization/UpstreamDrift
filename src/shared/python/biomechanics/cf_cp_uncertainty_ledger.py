@@ -326,24 +326,32 @@ class InverseDynamicsWorkAudit:
         # The closure verdict reads residual_fraction, so that fraction must come
         # from the work primitives rather than the caller's own summary; a small
         # declared residual used to launder any ledger into "resolved".
+        derived_residual = abs(
+            (self.w_hub_j + self.w_wrist_j) - self.delta_kinetic_energy_j
+        )
+        derived_denominator = abs(self.w_hub_j) + abs(self.w_wrist_j)
         _require_derived(
             "power_balance_residual_j",
             self.power_balance_residual_j,
-            abs((self.w_hub_j + self.w_wrist_j) - self.delta_kinetic_energy_j),
+            derived_residual,
         )
         _require_derived(
             "denominator_j",
             self.denominator_j,
-            abs(self.w_hub_j) + abs(self.w_wrist_j),
+            derived_denominator,
         )
-        expected = _work_status(
-            self.denominator_j, self.residual_fraction, _WORK_FLOOR_J
+        # The verdict uses that derived pair rather than the stored summaries: a
+        # declaration only has to agree with the derived value to
+        # ``_DERIVATION_RTOL``, which is enough to straddle the resolution floor.
+        fraction = (
+            derived_residual / derived_denominator if derived_denominator > 0.0 else 1.0
         )
+        expected = _work_status(derived_denominator, fraction, _WORK_FLOOR_J)
         if self.status != expected:
             raise ValueError(
                 f"audit status must be {expected!r} for a ledger closing at "
-                f"fraction {self.residual_fraction:g} on a denominator of "
-                f"{self.denominator_j:g} J, not {self.status!r}"
+                f"fraction {fraction:g} on a denominator of "
+                f"{derived_denominator:g} J, not {self.status!r}"
             )
         if self.status == "below_resolution_floor":
             if self.work_share_hub is not None:
@@ -357,9 +365,10 @@ class InverseDynamicsWorkAudit:
 
     def _derived_work_share_hub(self) -> float:
         """Hub share of total |work|; 0.0 when the ledger carries no work."""
-        if self.denominator_j <= 0.0:
+        denominator = abs(self.w_hub_j) + abs(self.w_wrist_j)
+        if denominator <= 0.0:
             return 0.0
-        return float(self.w_hub_j / self.denominator_j)
+        return float(self.w_hub_j / denominator)
 
     @property
     def residual_fraction(self) -> float:
@@ -448,8 +457,11 @@ class FailedAttritionReport:
 
     def __post_init__(self) -> None:
         """Freeze mapping fields and refuse a verdict the rates do not support."""
-        for attr in ("reason_counts", "per_golfer_attrition"):
-            object.__setattr__(self, attr, MappingProxyType(dict(getattr(self, attr))))
+        object.__setattr__(
+            self,
+            "per_golfer_attrition",
+            MappingProxyType(dict(self.per_golfer_attrition)),
+        )
         if (
             self.total_trials <= 0
             or self.passed_trials < 0
@@ -472,6 +484,13 @@ class FailedAttritionReport:
             "max_golfer_imbalance",
             self.max_golfer_imbalance,
             _imbalance_of(self.per_golfer_attrition),
+        )
+        object.__setattr__(
+            self,
+            "reason_counts",
+            MappingProxyType(
+                _reason_partition_of(self.reason_counts, self.failed_trials)
+            ),
         )
         expected = _attrition_status(self.attrition_rate, self.max_golfer_imbalance)
         if self.status != expected:
@@ -507,6 +526,37 @@ def _imbalance_of(per_golfer_attrition: Mapping[str, float]) -> float:
     return float(max(rates) - min(rates))
 
 
+def _reason_partition_of(
+    reason_counts: Mapping[str, int], failed_trials: int
+) -> dict[str, int]:
+    """Return the reason ledger, refusing one that is not a partition.
+
+    ``qualifies`` does not read these counts, but the report publishes them and
+    the wave's downstream gate displays them, so a record claiming causes the
+    cohort never recorded is still a false record: a qualified report used to be
+    able to state 500 invented failures beside ``failed_trials=0``. Shared by the
+    builder and the record's guard, following ``_imbalance_of``.
+    """
+    total = 0
+    partition: dict[str, int] = {}
+    for reason, count in reason_counts.items():
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason_counts keys must be non-empty strings")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError(
+                f"reason_counts[{reason!r}] must be a non-negative integer count, "
+                f"got {count!r}"
+            )
+        partition[reason] = count
+        total += count
+    if total != failed_trials:
+        raise ValueError(
+            f"reason_counts must partition failed_trials, expected {failed_trials} "
+            f"attributed failures, got {total}"
+        )
+    return partition
+
+
 def _attrition_status(rate: float, imbalance: float) -> str:
     """Return the preregistered attrition verdict for these observed rates."""
     if rate > PREREGISTERED_CF_CP_TOLERANCES["max_attrition_rate"]:
@@ -526,7 +576,15 @@ def audit_failed_attrition(
     totals: Counter[str] = Counter()
     failures: Counter[str] = Counter()
     passed_count = 0
+    seen: set[str] = set()
     for rec in outcomes:
+        if rec.trial_id in seen:
+            raise ValueError(
+                f"Duplicate trial_id {rec.trial_id!r}: the cohort already counts "
+                "this trial, and repeating it dilutes both the attrition rate and "
+                "the per-golfer rates the imbalance verdict reads"
+            )
+        seen.add(rec.trial_id)
         if rec.passed and rec.failure_reason is not None:
             raise ValueError(
                 f"Passed trial {rec.trial_id!r} cannot specify failure_reason"

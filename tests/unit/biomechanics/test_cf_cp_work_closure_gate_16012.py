@@ -522,3 +522,150 @@ def test_unit_interval_golfer_rates_are_still_accepted() -> None:
     )
     assert rep.qualifies is False
     assert rep.max_golfer_imbalance == pytest.approx(1.0)
+
+
+def _cohort() -> list[TrialOutcomeRecord]:
+    """Fifteen real trials: g1 fails five of ten, g2 passes all five."""
+    return (
+        _records([(f"g1f{i}", "g1", False) for i in range(5)])
+        + _records([(f"g1p{i}", "g1", True) for i in range(5)])
+        + _records([(f"g2p{i}", "g2", True) for i in range(5)])
+    )
+
+
+def test_repeated_trial_ids_cannot_dilute_the_attrition_verdict() -> None:
+    """DbC: a cohort is a set of trials, so a repeated trial_id is refused.
+
+    ``audit_failed_attrition`` counted every record it was handed, so repeating
+    a passed-trial id inflated both the aggregate denominator and the per-golfer
+    denominators that produce the imbalance. Measured at head 08a9e91a34 on the
+    same fifteen real trials: ``attrition_exceeds_budget`` (rate 0.333,
+    imbalance 0.5) unpadded, ``qualified`` (rate 0.0435, imbalance 0.0455) after
+    g1's five passed ids were repeated a hundred times. The qualification gate
+    therefore turned inside out on itself through the documented public builder
+    — review finding 4's "counts what it is told rather than observing
+    failures", which rounds 19-20 closed for the records but not for the cohort.
+    """
+    assert audit_failed_attrition(_cohort()).qualifies is False
+    padded = _cohort() + _records([(f"g1p{i % 5}", "g1", True) for i in range(100)])
+    assert len({rec.trial_id for rec in padded}) == 15
+    with pytest.raises(ValueError, match="Duplicate trial_id"):
+        audit_failed_attrition(padded)
+
+
+@pytest.mark.parametrize(
+    ("reason_counts", "failed"),
+    [
+        ({"marker_dropout": 9}, 0),
+        ({"marker_dropout": 4, "solver_diverged": 4}, 3),
+        ({}, 3),
+    ],
+    ids=["invented", "over-partitioned", "unattributed"],
+)
+def test_reason_counts_must_partition_the_failed_trials(
+    reason_counts: dict[str, int], failed: int
+) -> None:
+    """The reason ledger is a partition of the failures, not free annotation.
+
+    ``qualifies`` never reads ``reason_counts``, which is why an earlier pass
+    called it cosmetic: it is still the field the wave reports, and a qualified
+    record used to be able to state 500 invented failures beside
+    ``failed_trials=0``.
+    """
+    with pytest.raises(ValueError, match="reason_counts"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=10 - failed,
+            failed_trials=failed,
+            attrition_rate=failed / 10,
+            reason_counts=reason_counts,
+            per_golfer_attrition={"g1": failed / 10},
+            max_golfer_imbalance=0.0,
+            status="qualified" if failed / 10 <= 0.15 else "attrition_exceeds_budget",
+        )
+
+
+@pytest.mark.parametrize(
+    "reason_counts",
+    [
+        {"marker_dropout": -1, "solver_diverged": 4},
+        {"marker_dropout": 2.5},
+        {"marker_dropout": True},
+        {7: 3},
+        {"  ": 3},
+    ],
+    ids=["negative", "fractional", "boolean", "non-str key", "blank key"],
+)
+def test_malformed_reason_entries_are_refused(
+    reason_counts: dict[object, object],
+) -> None:
+    """Counts are cardinalities and keys are labels the report is read by."""
+    with pytest.raises(ValueError, match="reason_counts"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=7,
+            failed_trials=3,
+            attrition_rate=0.3,
+            reason_counts=reason_counts,  # type: ignore[arg-type]
+            per_golfer_attrition={"g1": 0.3},
+            max_golfer_imbalance=0.0,
+            status="attrition_exceeds_budget",
+        )
+
+
+def test_exact_reason_partition_is_still_accepted() -> None:
+    """Accepted-boundary half: the partition guard must stay failable.
+
+    A guard that refused every hand-built reason ledger would be as useless as
+    the unreachable ``-1 <= share <= 1`` clip removed in finding 3.
+    """
+    rep = FailedAttritionReport(
+        total_trials=10,
+        passed_trials=7,
+        failed_trials=3,
+        attrition_rate=0.3,
+        reason_counts={"marker_dropout": 2, "solver_diverged": 1},
+        per_golfer_attrition={"g1": 0.5, "g2": 0.1},
+        max_golfer_imbalance=0.4,
+        status="attrition_exceeds_budget",
+    )
+    assert rep.qualifies is False
+    assert sum(rep.reason_counts.values()) == rep.failed_trials
+
+
+def test_zero_failure_cohorts_may_not_claim_a_cause() -> None:
+    """A clean cohort has no failures to attribute, so the ledger stays empty."""
+    rep = FailedAttritionReport(
+        total_trials=6,
+        passed_trials=6,
+        failed_trials=0,
+        attrition_rate=0.0,
+        reason_counts={},
+        per_golfer_attrition={"g1": 0.0},
+        max_golfer_imbalance=0.0,
+        status="qualified",
+    )
+    assert rep.qualifies is True
+
+
+def test_status_binds_the_derived_denominator_not_the_tolerated_one() -> None:
+    """The verdict must read derived primitives, not the declared summary.
+
+    ``_require_derived`` accepts a declaration within ``_DERIVATION_RTOL`` of the
+    derived value, and the floor comparison then read that *declared* number, so
+    a ledger whose real denominator is 0.99999999995 J — under the 1.0 J
+    resolution floor — could still be filed ``resolved`` by declaring
+    1.00000000005 J. Harmless in joules, but it is the exact seam the
+    recomputation guards exist to close, and the stored-field read contradicted
+    the module's own docstring.
+    """
+    with pytest.raises(ValueError, match="below_resolution_floor"):
+        InverseDynamicsWorkAudit(
+            w_hub_j=0.99999999995,
+            w_wrist_j=0.0,
+            delta_kinetic_energy_j=0.99999999995,
+            power_balance_residual_j=0.0,
+            denominator_j=1.00000000005,
+            work_share_hub=0.9999999999,
+            status="resolved",
+        )
