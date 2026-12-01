@@ -5,6 +5,10 @@ strictly gated by WP-2 qualification criteria. Every exported payload carries
 ``provenance_tag="model_scenario"`` and ``observational_claim=False``, and every
 sweep row publishes the baseline and modelled locked radii its deltas were
 derived from, so its arithmetic can be re-run without this module.
+
+The rows are a closed-form sensitivity illustration, not a swept measurement:
+what that means, and which constants it rests on, are published with the payload
+as ``SWEEP_DERIVATION`` and ``PHASE_CONDITION_PROVENANCE``.
 """
 
 from __future__ import annotations
@@ -61,6 +65,24 @@ KAPPA_CV_DEFINITION: Final[str] = (
 #: Once #16029 lands the disclosure flips to True with no call site changed, and
 #: a follow-up can then promote "named but absent" into a violation.
 KAPPA_CV_PRODUCERS: Final[tuple[str, ...]] = ("cf_cp_uncertainty_ledger",)
+#: How every row of this sweep was produced, published with the payload so a
+#: consumer of the export can tell a closed-form illustration from a run whose
+#: measured input was merely omitted. ``provenance_tag`` already refuses to call
+#: the numbers observational, but it does not say why they are not.
+SWEEP_DERIVATION: Final[str] = (
+    "closed-form sensitivity illustration: each row follows from one modelled "
+    "eff_r per phase, so the sweep carries one free parameter per phase rather "
+    "than one observation per row, and no measured radius is read here"
+)
+#: Which numbers that derivation rests on, and where they came from. Naming them
+#: is the review's alternative to anchoring the sweep empirically (#16014
+#: finding 3): until a capture supplies the radii these are modelling choices,
+#: and the payload has to say so instead of leaving it to a source audit.
+PHASE_CONDITION_PROVENANCE: Final[str] = (
+    "model-internal assumption, no empirical or literature source: the "
+    "_DEFAULT_PHASE_CONDITIONS table and its contraction_ratio and "
+    "release_lag_gain_deg columns are chosen for the illustration, not measured"
+)
 _REGISTERED_WORK_DENOMINATOR_J: Final[float] = registered_maximum(
     CF_CP_BUDGET, "work_denominator_floor_j"
 )
@@ -112,6 +134,8 @@ __all__ = [
     "CF_CP_BUDGET",
     "KAPPA_CV_DEFINITION",
     "KAPPA_CV_PRODUCERS",
+    "SWEEP_DERIVATION",
+    "PHASE_CONDITION_PROVENANCE",
     "VALID_SWEEP_PHASES",
     "WP2_CLOSURE_RELATIVE_RESIDUAL",
     "WP2_WORK_FLOOR_J",
@@ -537,6 +561,10 @@ class H2PerturbationSweepReport:
         return export_model_scenario_dict(self)
 
 
+#: Phase baselines for the default sweep. Model-internal assumptions with no
+#: capture or literature anchor — stated here and published as
+#: ``PHASE_CONDITION_PROVENANCE`` so neither a reader of this file nor of an
+#: exported scenario has to infer it from the absence of a source.
 _DEFAULT_PHASE_CONDITIONS: Final[dict[str, PhaseLockCondition]] = {
     name: PhaseLockCondition(name, 1.0, spd, rad, ratio, exp, lag)
     for name, spd, rad, ratio, exp, lag in (
@@ -749,7 +777,13 @@ def run_gated_h2_radius_lock_sweep(
 
 
 def export_model_scenario_dict(report: H2PerturbationSweepReport) -> dict[str, Any]:
-    """Serialize an H2 perturbation sweep report with strict non-observational tags."""
+    """Serialize an H2 perturbation sweep report with strict non-observational tags.
+
+    The derivation statements travel with the payload rather than living only in
+    the change fragment: a reader of the JSON is the one who would otherwise
+    mistake nine rows for nine measurements, and would have to open this file to
+    learn they are one closed form sampled three times.
+    """
     if not isinstance(report, H2PerturbationSweepReport):
         raise TypeError("report must be an H2PerturbationSweepReport")
     if report.provenance_tag != MODEL_SCENARIO_PROVENANCE:
@@ -758,6 +792,8 @@ def export_model_scenario_dict(report: H2PerturbationSweepReport) -> dict[str, A
         "provenance_tag": MODEL_SCENARIO_PROVENANCE,
         "observational_claim": False,
         "sweep_executed": report.gate.passed,
+        "sweep_derivation": SWEEP_DERIVATION,
+        "phase_condition_provenance": PHASE_CONDITION_PROVENANCE,
         "gate": report.gate.to_dict(),
         "samples": [sample.to_dict() for sample in report.samples],
     }

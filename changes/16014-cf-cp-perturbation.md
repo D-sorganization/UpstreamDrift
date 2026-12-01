@@ -192,3 +192,44 @@ and `ruff format --check` clean on all touched files; `mypy` replayed through
 `scripts/ci/check_architecture_budget.py` report both changed files within budget;
 `scripts/ci/run_code_quality_check.py` reports zero findings on them. No consumer outside this PR
 imports the module, so the tightened invariants break no existing caller.
+
+## The Payload Says the Sweep Is Closed-Form (#16014)
+
+Finding 3 of the exact-head review offered a choice: compute the sweep from something independent of
+the closed-form `eff_r` chain, **or say that it is a closed-form sensitivity illustration and cite the
+source of the phase table and the two physical constants**. The first half stays blocked — a real anchor
+needs WP-1 geometry and measured radii, and inventing one is the fudge this wave exists to prevent. The
+second half was still unmet at `7b6cbdad0b`: the sections above name the open items, but never in those
+words, and nothing in the module said where `_DEFAULT_PHASE_CONDITIONS`, `contraction_ratio` or
+`release_lag_gain_deg` came from. What shipped:
+
+- `SWEEP_DERIVATION` states that each row follows from one modelled `eff_r` per phase, so nine rows
+  carry one free parameter per phase rather than nine observations.
+- `PHASE_CONDITION_PROVENANCE` names the table and both constants and records them as model-internal
+  assumptions with no empirical or literature source. That is the honest form of "cite the source":
+  there is no source to cite, so the payload says so instead of leaving the gap to be noticed later.
+- Both are emitted by `export_model_scenario_dict`, so the claim reaches whoever reads the JSON.
+  `provenance_tag="model_scenario"` already refused to call the rows observational, but a tag says
+  _not measured_, not _why not_ — which is how an analytical illustration ends up quoted as a
+  simulation whose capture input merely went unmentioned.
+- The same statement sits above the table at its definition, so it is at the numbers as well as in the
+  export, and both constants are in `__all__` next to `KAPPA_CV_DEFINITION`, which they mirror.
+- `test_disclosure_does_not_overclaim_an_empirical_input` scans the module for loader call forms
+  (`np.load(`, `read_csv(`, `open(` and friends) and fails if one appears. The disclosure cannot run
+  ahead of the code: wiring a measured anchor later means editing the claim, not contradicting it in
+  silence. Only call forms are matched, never the word, because the module's own comments discuss
+  measurements while reading none.
+
+Deliberately unchanged: no bound, no threshold and no physical constant was altered, and the closed-form
+chain itself still needs the empirical anchor described above before any of these rows can be read as
+anything but an illustration.
+
+Verification for this round: red-first, 5 of the 6 new cases fail at `7b6cbdad0b` (`KeyError` on each new
+key, the `__all__` membership assertion and the serialised-payload assertion) while the loader guard
+passes; injecting an `open("capture.csv")` call into the module flips exactly that guard to red and
+nothing else, which is the proof it binds. 111 passed / 0 failed across the five WP-4 files, and
+`tests/unit/biomechanics` reaches 100 % apart from three `test_rust_muscle.py` parity failures measured
+identical with this change reverted — a local rust-extension artefact, not this diff. `ruff check`,
+`ruff format --check`, `mypy` replayed through `pre-commit run mypy --hook-stage pre-push`, `prettier`,
+`check_module_size_budget.py` and `scripts/ci/check_architecture_budget.py` are clean on the touched
+files. Adding two payload keys breaks no caller: the only consumers of this module are inside this PR.
