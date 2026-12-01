@@ -481,7 +481,7 @@ def shooting_fit(
             axis_targets_per_frame=lane_axis_targets(lane),
             marker_weights=lane_split_weights(lane),
         )
-        q_track = smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ)
+        q_track = smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ, sim=sim)
     zmp = lane_reference_zmp(sim, lane, best_q)
     report = {
         "locked": list(SHOOTING_LOCKED),
@@ -558,7 +558,7 @@ def zmp_filter(
             axis_targets_per_frame=lane_axis_targets(lane),
             marker_weights=lane_split_weights(lane),
         )
-        q_track = smooth_lane(q_new, lane, TRACKING_CUTOFF_HZ)
+        q_track = smooth_lane(q_new, lane, TRACKING_CUTOFF_HZ, sim=sim)
         zmp = lane_reference_zmp(sim, lane, q_track)
         errors = marker_errors(kin, q_track, lane.points)
         passes.append(

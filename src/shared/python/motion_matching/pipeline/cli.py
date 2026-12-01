@@ -1280,7 +1280,7 @@ def _simulate_and_receipt(
     """Execute forward dynamics tracking replay, renders, and receipt generation."""
     args = ctx.args
     tracking = getattr(args, "tracking", "kkt")
-    q_track = smooth_lane(q_ref, lane, TRACKING_CUTOFF_HZ)
+    q_track = smooth_lane(q_ref, lane, TRACKING_CUTOFF_HZ, sim=sim)
     zmp = lane_reference_zmp(sim, lane, q_track)
     q_track, zmp, zmp_filter_report, centroidal_report = _feasibility_filters(
         args, (lane, kin, sim, ctx.log), q_track, zmp
