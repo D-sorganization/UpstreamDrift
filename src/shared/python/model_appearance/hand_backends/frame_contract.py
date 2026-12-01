@@ -26,7 +26,13 @@ if TYPE_CHECKING:
     from src.shared.python.grip_spec.types import GripSpec
 
 SCHEMA_VERSION = "grip-hand-frame-v1"
-CANONICAL_AXES = ("+x_face_normal", "+y_cross_grip", "+z_to_butt")
+
+# Each label names the club-body-frame direction that local axis maps to, as
+# ``grip_hands.grip_hand_frame`` actually builds it: column 2 is ``_GRIP_AXIS``
+# (butt -> head) and ``face_square_axes`` returns the toe axis and ``-normal``.
+# Pinned against that geometry, not against this tuple, by
+# ``test_hand_backend_frame_conformance_15445.py`` (#16033 review, finding P2).
+CANONICAL_AXES = ("+x_toe_axis", "+y_minus_face_normal", "+z_to_head")
 _BASIS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
 #: Shaft roll is a double-precision rigid rotation, so a correctly rolled mesh

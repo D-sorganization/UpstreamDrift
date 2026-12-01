@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,6 +18,9 @@ from src.shared.python.grip_spec.shaft_roll import (
     apply_shaft_roll,
     resolved_shaft_roll_deg,
 )
+from src.shared.python.model_appearance import club_assembly as ca
+from src.shared.python.model_appearance import grip_hands as gh
+from src.shared.python.model_appearance.grip_pose import DEFAULT_GRIP_POSE, Hand
 from src.shared.python.model_appearance.geometry import Mesh
 from src.shared.python.model_appearance.hand_backends import (
     HandSide,
@@ -23,6 +29,7 @@ from src.shared.python.model_appearance.hand_backends import (
     list_hand_visual_backends,
 )
 from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    CANONICAL_AXES,
     SCHEMA_VERSION,
     SINGLE_APPLICATION_ATOL_M,
     GripHandFrameSpec,
@@ -165,13 +172,13 @@ def test_frame_spec_defaults_and_validation() -> None:
     spec = GripHandFrameSpec(handedness="right")
     assert spec.schema_version == SCHEMA_VERSION == "grip-hand-frame-v1"
     assert spec.origin == "grip_center_at_z0" and spec.units == "m"
-    assert spec.axes == ("+x_face_normal", "+y_cross_grip", "+z_to_butt")
+    assert spec.axes == ("+x_toe_axis", "+y_minus_face_normal", "+z_to_head")
     assert spec.roll_ownership == "single_application_per_hand"
     assert GripHandFrameSpec(handedness="left").handedness == "left"
     with pytest.raises(ValueError, match="handedness"):
         GripHandFrameSpec(handedness="ambidextrous")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="right-handed"):
-        GripHandFrameSpec(axes=("-x_face_normal", "+y_cross_grip", "+z_to_butt"))
+        GripHandFrameSpec(axes=("-x_toe_axis", "+y_minus_face_normal", "+z_to_head"))
     with pytest.raises(ValueError, match="schema_version"):
         GripHandFrameSpec(schema_version="grip-hand-frame-v0")
 
@@ -182,9 +189,119 @@ def test_frame_axes_is_a_closed_constant_not_a_handedness_declaration() -> None:
     The determinant rejects a left-handed triple; this pins the other half, so
     the frame cannot silently loosen to any right-handed basis (#16033 review).
     """
-    right_handed_other_basis = ("+y_cross_grip", "+x_face_normal", "-z_to_butt")
+    right_handed_other_basis = ("+y_minus_face_normal", "+z_to_head", "+x_toe_axis")
     with pytest.raises(ValueError, match="axes must be"):
         GripHandFrameSpec(axes=right_handed_other_basis)
+
+
+# --- The declared axes must describe the frame the shipping code builds ------
+
+#: Repo root; this file sits four directories below it.
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+@lru_cache(maxsize=4)
+def _club_fixture(key: str) -> ca.ClubAssembly:
+    """Load a real club assembly; the contract is about production geometry."""
+    name = f"full_body_spec_anthro_{key}.json"
+    path = REPO_ROOT / "docs" / "development" / "full_body_models" / name
+    club = ca.assembly_from_spec(json.loads(path.read_text(encoding="utf-8")))
+    assert club is not None, f"{key} did not build a club assembly"
+    return club
+
+
+def _club_butt_m(club: ca.ClubAssembly) -> np.ndarray:
+    """Grip butt point in the club-body frame, as ``grip_hands`` places it."""
+    return np.array([0.0, -club.length_m, club.axis_offset_m])
+
+
+def _direction_promised_by(label: str, club: ca.ClubAssembly) -> np.ndarray:
+    """Club-frame direction ``label`` promises: its sign times its named meaning.
+
+    Every vector is measured through production APIs, never copied from
+    ``CANONICAL_AXES``. A malformed or unknown suffix fails, so a relabelled
+    axis cannot pass by aliasing its neighbour (#16033 review, finding P2).
+    """
+    sign_axis, separator, meaning = label.partition("_")
+    if not separator or len(sign_axis) != 2 or sign_axis[0] not in "+-":
+        raise AssertionError(f"axis label {label!r} is not '<sign><axis>_<meaning>'")
+    x_axis, y_axis = gh.face_square_axes(club)
+    vectors = {
+        "toe_axis": x_axis,
+        "minus_face_normal": y_axis,
+        "to_head": np.cross(x_axis, y_axis),
+    }
+    if meaning not in vectors:
+        raise AssertionError(f"axis label {label!r} names no production direction")
+    return (1.0 if sign_axis[0] == "+" else -1.0) * vectors[meaning]
+
+
+@pytest.mark.parametrize("key", ("driver", "iron7"))
+@pytest.mark.parametrize("hand", list(Hand))
+def test_canonical_axes_are_the_columns_grip_hand_frame_returns(key, hand) -> None:
+    """The public contract labels the same axes ``grip_hands`` actually builds."""
+    club = _club_fixture(key)
+    rotation = gh.grip_hand_frame(club, hand)[:3, :3]
+    for index, label in enumerate(CANONICAL_AXES):
+        assert label[1] == "xyz"[index], f"{label!r} is not column {index}"
+        np.testing.assert_allclose(
+            rotation[:, index],
+            _direction_promised_by(label, club),
+            atol=1e-9,
+            err_msg=f"{label!r} does not describe column {index} of the frame",
+        )
+
+
+@pytest.mark.parametrize("key", ("driver", "iron7"))
+def test_canonical_axis_names_hold_as_club_frame_geometry(key) -> None:
+    """Each suffix is a measurable dot fact, not a name matched to itself.
+
+    Pins the three claims the old labels reversed: +x is perpendicular to the
+    face normal rather than being it, +y opposes the normal, and +z runs from
+    the butt toward the head (#16033 review, finding P2).
+    """
+    club = _club_fixture(key)
+    normal = ca.clubface_vector(club)
+    toward_head = ca.clubface_centre(club) - _club_butt_m(club)
+    declared = {label: _direction_promised_by(label, club) for label in CANONICAL_AXES}
+    assert abs(float(declared["+x_toe_axis"] @ normal)) < 1e-12
+    assert float(declared["+y_minus_face_normal"] @ normal) < 0.0
+    assert float(declared["+z_to_head"] @ toward_head) > 0.0
+
+
+def test_declared_z_axis_is_the_axis_the_roll_transform_turns_about() -> None:
+    """``roll_ownership`` turns about local +z, so that label fixes the roll sign.
+
+    A contract naming +z toward the butt would invert every consumer's roll.
+    Both the wrong axis and the wrong sign are asserted to fail, so this cannot
+    pass on a symmetric accident (#16033 review, finding P2).
+    """
+    club = _club_fixture("driver")
+    zero = gh.grip_hand_frame(club, Hand.LEAD)[:3, :3]
+    pose = replace(
+        DEFAULT_GRIP_POSE,
+        lead_shaft_roll_deg=SHAFT_ROLL_DEG,
+        trail_shaft_roll_deg=SHAFT_ROLL_DEG,
+    )
+    rolled = gh.grip_hand_frame(club, Hand.LEAD, pose)[:3, :3]
+    toward_head = ca.clubface_centre(club) - _club_butt_m(club)
+
+    def turn(axis: np.ndarray, deg: float) -> np.ndarray:
+        return zero @ apply_shaft_roll(np.eye(3), axis, deg)[:3, :3]
+
+    np.testing.assert_allclose(
+        rolled, turn(APPEARANCE_GRIP_SHAFT_AXIS, SHAFT_ROLL_DEG), atol=1e-12
+    )
+    reversed_axis = turn(-APPEARANCE_GRIP_SHAFT_AXIS, SHAFT_ROLL_DEG)
+    reversed_sign = turn(APPEARANCE_GRIP_SHAFT_AXIS, -SHAFT_ROLL_DEG)
+    assert not np.allclose(rolled, reversed_axis, atol=1e-6)
+    assert not np.allclose(rolled, reversed_sign, atol=1e-6)
+
+    z_label = CANONICAL_AXES[2]
+    assert z_label[1] == "z", f"third canonical axis must be the z column: {z_label!r}"
+    declared_z = _direction_promised_by(z_label, club)
+    np.testing.assert_allclose(declared_z, zero[:, 2], atol=1e-12)
+    assert float(declared_z @ toward_head) > 0.0
 
 
 def test_freeze_rest_buffers_makes_readonly_and_fails_closed() -> None:
