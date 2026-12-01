@@ -186,6 +186,7 @@ def _write_capture(
     rot: np.ndarray,
     shift: np.ndarray,
     invalid: str = "",
+    model_sha256: str | None = _sha(b"<mujoco/>"),
 ) -> None:
     """Sidecar whose reference series is a rigid offset of its model series."""
     valid = np.ones((times.size, len(names)), dtype=bool)
@@ -197,7 +198,10 @@ def _write_capture(
         target_markers_m=model @ rot.T + shift,
         model_markers_m=model,
         marker_validity=valid,
-        manifest_json=json.dumps({"marker_names": names}),
+        manifest_json=json.dumps(
+            {"marker_names": names}
+            | ({} if model_sha256 is None else {"model_sha256": model_sha256})
+        ),
     )
 
 
@@ -224,6 +228,7 @@ def test_cli_emits_synced_overlay_transform_and_rmse(tmp_path, monkeypatch) -> N
         rot,
         shift,
         invalid=names[-1],
+        model_sha256=_PIN["model_xml_sha256"],
     )
     code = epm.main(
         ["--tiger-2000", "--output", str(tmp_path), "--overlay-capture", str(capture)]
@@ -242,6 +247,30 @@ def test_cli_emits_synced_overlay_transform_and_rmse(tmp_path, monkeypatch) -> N
     assert names[-1] not in record["markers"]  # gaps never reach the rigid fit
     assert "LAnkleOut" not in record["markers"]  # unpublished offsets refused
     assert record["model_xml_sha256"] == _PIN["model_xml_sha256"]
+    assert record["capture_model_sha256"] == _PIN["model_xml_sha256"]
+
+
+@pytest.mark.parametrize("model_sha256", ["0" * 64, None])
+def test_capture_from_another_model_never_yields_a_synced_record(
+    tmp_path, model_sha256
+) -> None:
+    """Shared marker names do not prove the trajectories came from this model."""
+    names, base = _pinned_marker_names(limit=3)
+    capture = tmp_path / "foreign.npz"
+    _write_capture(
+        capture,
+        names,
+        np.arange(5) / 240.0,
+        np.tile(base, (5, 1, 1)),
+        _rotation(0.0),
+        np.zeros(3),
+        model_sha256=model_sha256,
+    )
+    (tmp_path / "model.xml").write_bytes(b"<mujoco/>")
+    spec = {"marker_attachments": {n: {"offset_m": [0.0, 0.0, 0.0]} for n in names}}
+    with pytest.raises(epm.Tiger2000Error, match="model_sha256"):
+        epm.export_overlay_alignment(tmp_path, spec, capture)
+    assert not (tmp_path / epm.OVERLAY_RECORD).exists()
 
 
 def test_export_records_no_overlay_claim_without_a_capture(tmp_path) -> None:

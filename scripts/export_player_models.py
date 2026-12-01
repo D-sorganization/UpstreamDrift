@@ -268,11 +268,16 @@ def align_overlay(
     }
 
 
-def _capture_series(capture: Path, resolved: list[str]) -> dict[str, Any]:
+def _capture_series(
+    capture: Path, resolved: list[str], identities: set[str]
+) -> dict[str, Any]:
     """Overlay transform + RMSE of a ``matched-swing-candidate-v1`` capture npz.
 
-    Only markers the exported spec resolves *and* that are valid on every sample
-    enter the fit; interpolating a marker across its own gap would fake the RMSE.
+    The capture's ``model_sha256`` must be one of ``identities`` (the exported
+    model files): shared marker names alone do not prove its model markers came
+    from this model. Only markers the exported spec resolves *and* that are
+    valid on every sample enter the fit; interpolating a marker across its own
+    gap would fake the RMSE.
     """
     import numpy as np
 
@@ -280,7 +285,14 @@ def _capture_series(capture: Path, resolved: list[str]) -> dict[str, Any]:
         missing = [key for key in _CAPTURE_KEYS if key not in blob.files]
         if missing:
             raise Tiger2000Error(f"capture holds no {missing}")
-        names = json.loads(str(blob["manifest_json"]))["marker_names"]
+        manifest = json.loads(str(blob["manifest_json"]))
+        claimed = manifest.get("model_sha256")
+        if claimed not in identities:
+            raise Tiger2000Error(
+                f"capture model_sha256 {claimed!r} is not the exported model "
+                "(model.xml / model.json); its markers cannot align this model"
+            )
+        names = manifest["marker_names"]
         times = np.asarray(blob["time_s"], dtype=float)
         valid = np.asarray(blob["marker_validity"], dtype=bool)
         if valid.shape != (times.size, len(names)):
@@ -300,6 +312,7 @@ def _capture_series(capture: Path, resolved: list[str]) -> dict[str, Any]:
     return {
         **align_overlay(times, pair[0], times, pair[1]),
         "markers": [names[i] for i in usable],
+        "capture_model_sha256": claimed,
     }
 
 
@@ -323,13 +336,18 @@ def export_overlay_alignment(
             for name, mark in spec["marker_attachments"].items()
             if mark.get("offset_m")
         )
+        identities = {
+            hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (folder / "model.xml", folder / "model.json")
+            if path.is_file()
+        }
         record = {
             "status": "synced",
             "capture_sha256": hashlib.sha256(capture.read_bytes()).hexdigest(),
             "model_xml_sha256": hashlib.sha256(
                 (folder / "model.xml").read_bytes()
             ).hexdigest(),
-            **_capture_series(capture, resolved),
+            **_capture_series(capture, resolved, identities),
         }
     (folder / OVERLAY_RECORD).write_text(
         json.dumps(record, indent=2) + "\n", encoding="utf-8"
