@@ -144,6 +144,7 @@ def stage_job(
         history_path=history_path,
         history=history,
         ball_flight=ball_flight,
+        closed_loop_grip=settings.closed_loop_grip,
     )
 
 

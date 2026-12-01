@@ -80,8 +80,11 @@ def smooth_reference(
     spread over the whole kernel and the head starts braking some 25 ms
     before the ball (GCV-20, #11767). With ``impact_index`` (the last
     pre-contact sample) the pre-contact samples ``[0, impact_index]`` and the
-    post-contact samples are filtered separately, each with the usual odd
-    edge padding, so the step stays at impact.
+    post-contact samples ``[impact_index, N)`` are filtered separately, each
+    with the usual odd edge padding, so the step stays at impact. Both halves
+    start on the impact sample (the collision steps velocity, not position),
+    so the seam carries no unfiltered capture noise; the duplicate sample is
+    dropped from the post half.
 
     Args:
         q: (N, nq) array of coordinate trajectories.
@@ -136,7 +139,10 @@ def smooth_reference(
         return np.vstack(
             [
                 _lowpass(q[: split + 1], pre_cutoff / nyquist),
-                _lowpass(q[split + 1 :], cutoff_hz / nyquist),
+                # The post half also starts on the impact sample (position is
+                # continuous through the collision), so the seam step follows
+                # the filtered slopes instead of two raw noisy samples (#16082).
+                _lowpass(q[split:], cutoff_hz / nyquist)[1:],
             ]
         )
     if q.shape[0] < 2:

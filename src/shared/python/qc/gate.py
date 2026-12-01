@@ -135,6 +135,7 @@ def _check_arrows(obs: KeyframeObservation, tol: QcTolerances) -> CheckOutcome:
 def _check_trace(obs: KeyframeObservation, tol: QcTolerances) -> CheckOutcome:
     ts = obs.trace_timestamps_s
     gap: float | None = None
+    gap_budget = tol.max_frame_dt_s
     extra: tuple[str, ...] = ()
     if ts is None:
         extra = ("trace timestamps not reported",)
@@ -148,12 +149,18 @@ def _check_trace(obs: KeyframeObservation, tol: QcTolerances) -> CheckOutcome:
             extra = ("trace timestamps must increase strictly",)
         else:
             gap = max(gaps)
+            # A gap is a float64 difference of float64 stamps, so an exact 60 fps
+            # clip rounds to a few ulp *over* the nominal period (47 of the 199
+            # gaps of k/60 exceed 1/60). Forgive that representation error only:
+            # at most 2 ulp of the largest stamp, which is ~1e13 times smaller
+            # than the whole extra period a dropped frame adds. Budget stays 1/60.
+            gap_budget = tol.max_frame_dt_s + 2.0 * math.ulp(max(ts))
     return _specs(
         obs,
         "trace",
         (
             ("frame dt s", obs.dt_s, tol.max_frame_dt_s),
-            ("gap s", gap, tol.max_frame_dt_s),
+            ("gap s", gap, gap_budget),
         ),
         extra,
     )
