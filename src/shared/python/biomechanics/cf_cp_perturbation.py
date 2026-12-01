@@ -128,6 +128,17 @@ _MIRRORED_WP2_CONTRACT: Final[tuple[tuple[str, float], ...]] = (
     ("closure_relative_residual", WP2_CLOSURE_RELATIVE_RESIDUAL),
     ("work_floor_j", WP2_WORK_FLOOR_J),
 )
+#: Which provenance every verdict has to publish, and what it has to say. The
+#: gate fills all three in, so this only binds hand-built payloads — which is
+#: the whole point of the class. Checking ``record`` alone left the other two
+#: decorative: a verdict could omit them, or name a sibling budget whose numbers
+#: never judged the ceilings beside it, and the export would still read as a
+#: qualification from ``parity_tolerances.yaml``.
+_REQUIRED_PROVENANCE: Final[tuple[tuple[str, str], ...]] = (
+    ("record", _BOUNDS_RECORD),
+    ("budget", CF_CP_BUDGET),
+    ("kappa_cv_definition", KAPPA_CV_DEFINITION),
+)
 
 __all__ = [
     "MODEL_SCENARIO_PROVENANCE",
@@ -319,12 +330,19 @@ class QualificationGateResult:
             raise ValueError("qualified gate cannot carry violations")
         if not self.passed and not self.violations:
             raise ValueError("blocked_unqualified gate must record violations")
-        record_named = self.bounds_source.get("record") == _BOUNDS_RECORD
-        if not self.applied_bounds or not record_named:
+        if not self.applied_bounds:
             raise ValueError(
                 "a qualification verdict must name the thresholds that judged it "
                 f"and the record they came from ({_BOUNDS_RECORD})"
             )
+        for key, authority in _REQUIRED_PROVENANCE:
+            published = self.bounds_source.get(key)
+            if published != authority:
+                raise ValueError(
+                    "a qualification verdict must name the thresholds that judged "
+                    f"it and where they came from: bounds_source[{key!r}] has to be "
+                    f"{authority!r}, not {published!r}"
+                )
         self._attest_to_the_record()
         if self.passed:
             self._pass_claim_matches_its_payload()
@@ -363,19 +381,22 @@ class QualificationGateResult:
         """Refuse a pass that contradicts the telemetry travelling with it.
 
         Directional on purpose: a blocked verdict exists to publish readings
-        that breach its bounds, so only ``passed=True`` is re-derived here. The
-        rule is the one this branch already applies to WP-2 itself — a
-        hand-typed ``"resolved"`` is re-checked against the pair that produces
-        it — pushed one object downstream to where the qualification is read.
+        that breach its bounds, so only ``passed=True`` is re-derived here.
+        Every rule the evaluator applies to a ``"resolved"`` qualification is
+        re-derived, not the subset that happens to be a threshold comparison —
+        each governed reading inside ``0..ceiling``, the denominator floor, and
+        the closure pair that produces the status string. Re-reading only the
+        label let a payload certify 14 J of residual on a 120 J denominator,
+        which the gate on this same branch refuses.
         """
         breaches: list[str] = []
         for field_name, bound_key in _GOVERNED_CEILINGS:
             value = _json_number(self.evaluated_inputs.get(field_name))
             limit = self.applied_bounds[bound_key]
-            if value is None or value > limit:
+            if value is None or value < 0.0 or value > limit:
                 breaches.append(
-                    f"{field_name} {self.evaluated_inputs.get(field_name)!r} "
-                    f"over {bound_key} {limit:g}"
+                    f"{field_name} {self.evaluated_inputs.get(field_name)!r} is not "
+                    f"inside 0..{bound_key} {limit:g}"
                 )
         floor_name, floor_key = _WORK_DENOMINATOR_CRITERION
         denominator = _json_number(self.evaluated_inputs.get(floor_name))
@@ -385,9 +406,27 @@ class QualificationGateResult:
                 f"{floor_name} {self.evaluated_inputs.get(floor_name)!r} "
                 f"under {floor_key} {floor:g}"
             )
+        residual = _json_number(self.evaluated_inputs.get("power_balance_residual_j"))
         status = self.evaluated_inputs.get("work_ledger_status")
         if status != "resolved":
             breaches.append(f"work_ledger_status {status!r} is not 'resolved'")
+        elif residual is not None and denominator is not None and denominator > 0.0:
+            # WP-2 derives "resolved" from this pair, so a pass has to re-derive
+            # it rather than re-read the label. Re-checking the published numbers
+            # instead of the WP-2 constants keeps the payload the authority and
+            # adds no second copy of the contract: _attest_to_the_record already
+            # refused any verdict that spoofed them. 14 J on 120 J is a 0.117
+            # relative residual, which the evaluator blocks and this payload used
+            # to certify.
+            budget = self.applied_bounds["closure_relative_residual"]
+            ledger_floor = self.applied_bounds["work_floor_j"]
+            if denominator < ledger_floor or abs(residual) / denominator > budget:
+                breaches.append(
+                    f"work_ledger_status 'resolved' contradicts the WP-2 closure "
+                    f"contract published with it: residual {residual:g} on "
+                    f"denominator {denominator:g} (floor {ledger_floor:g} J, budget "
+                    f"{budget:g} relative)"
+                )
         source = self.evaluated_inputs.get("kappa_cv_source")
         if not isinstance(source, str) or source not in KAPPA_CV_PRODUCERS:
             breaches.append(

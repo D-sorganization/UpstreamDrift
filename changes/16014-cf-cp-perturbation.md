@@ -233,3 +233,57 @@ identical with this change reverted — a local rust-extension artefact, not thi
 `ruff format --check`, `mypy` replayed through `pre-commit run mypy --hook-stage pre-push`, `prettier`,
 `check_module_size_budget.py` and `scripts/ci/check_architecture_budget.py` are clean on the touched
 files. Adding two payload keys breaks no caller: the only consumers of this module are inside this PR.
+
+## The Verdict Re-Derives Every Rule the Gate Applies (#16014)
+
+The section above records the pass rule as "the ledger status must be `"resolved"`", on the principle
+that "a hand-typed `"resolved"` is re-checked instead of accepted on assertion". Measured at
+`4063ac0f457` by rebuilding the exported verdict from a real gate run and replacing one field at a
+time, the verdict re-read the assertion and never re-checked the pair that produces it, and two further
+rules the evaluator applies were not re-derived at all:
+
+- The **closure pair**. `evaluate_wp2_qualification_gate` blocks 14 J of residual on a 120 J
+  denominator with `work_ledger_status 'resolved' contradicts the WP-2 closure contract` — a 0.117
+  relative residual against the 0.02 budget the verdict itself publishes. Hand-built with
+  `passed=True`, the identical payload attested, because `_pass_claim_matches_its_payload` re-read
+  the `"resolved"` _label_ and never re-derived the pair that produces it. The same row at 2 J on
+  20 J (0.10 relative) certified too. Neither breaches a ceiling, so no existing rule could see it.
+- **Non-negativity**. The gate records `attrition_rate is negative: -1.0` as a violation; a verdict
+  publishing that reading as qualified passed, because `-1.0 > 0.15` is false. A one-sided ceiling
+  comparison silently turns every governed threshold into a two-sided one in the opposite direction.
+- The **provenance the verdict claims**. Only `bounds_source["record"]` was checked, so a payload
+  could omit `budget` and `kappa_cv_definition` entirely, or publish `budget: "cf_cp_inference"` — a
+  real sibling regime in the same record, with different numbers that never judged these ceilings —
+  and `kappa_cv_definition: "Cohen's kappa agreement between raters"`, the one referent
+  `KAPPA_CV_DEFINITION` exists to rule out. The ceilings stay registered and correct throughout, so
+  the defect is invisible to any numeric check and lands in the export as a qualified sweep with a
+  false account of what qualified it.
+
+What shipped, with no bound, threshold or physical constant altered and `parity_tolerances.yaml`
+untouched (still blob `57726384d6f0`, byte-identical with the sibling #16030):
+
+- The governed-reading loop now requires each value inside `0..ceiling` rather than merely at or
+  under the ceiling, which is the rule the gate already applies.
+- A `passed=True` verdict re-derives the closure pair from the numbers travelling in its own
+  `applied_bounds`, not from a second copy of the WP-2 constants: `_attest_to_the_record` has already
+  refused any verdict that spoofed those two values, so the payload stays the single authority and no
+  contract is restated here.
+- `_REQUIRED_PROVENANCE` is the third pairing table in the same place as `_GOVERNED_CEILINGS` and
+  `_MIRRORED_WP2_CONTRACT`, and `__post_init__` holds every verdict — pass _or_ block — to it, since a
+  refusal misattributes just as loudly and serialises through the same `to_dict`.
+- The overclaiming docstring is replaced by the list of what is actually re-derived, so the next
+  round cannot read coverage out of a slogan. This is the fourth time on this issue that a section's
+  own summary of its guard was wider than the guard.
+
+Verification for this round: red-first, 11 of the 17 new cases fail at the unmodified head and the 6
+that pass are the accepted-boundary half — a genuine gate verdict round-tripping, the nine-row sweep
+still exporting under `allow_nan=False`, and a blocked verdict still publishing the telemetry it
+rejected. The gate is the oracle in the parametrised cases rather than a hand-written expectation, so
+the control cannot go red for being tighter than the evaluator without those boundary rows firing.
+128 passed / 0 failed across the six WP-4 files; `tests/unit/biomechanics` is 819 passed / 1 skipped /
+3 failed, the three being the same `test_rust_muscle.py` local-extension artifact recorded in the
+section above, in a file this diff does not import and which CI runs green at this head. `ruff check`,
+`ruff format --check` and `mypy` replayed through `pre-commit run mypy --hook-stage pre-push` are
+clean, as are `scripts/ci/check_file_size_budget.py` and `scripts/ci/check_architecture_budget.py`.
+No new payload key and no changed value, so no consumer is affected; the module still publishes the
+same six bounds and three provenance fields it already did.
