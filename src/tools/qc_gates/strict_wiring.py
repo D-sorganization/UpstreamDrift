@@ -70,6 +70,22 @@ class StrictWiringReport:
         data["fallback_warnings"] = list(self.fallback_warnings)
         return data
 
+    def to_flags(self) -> dict[str, bool | str]:
+        """JSON-safe wiring flags for per-frame telemetry records (#16109).
+
+        Mirrors :meth:`StrictWiringConfig.to_flags` but reports what this
+        export actually observed, never the declared configuration defaults.
+        """
+        return {
+            "strict_wiring": self.strict_wiring,
+            "hand_backend": self.hand_backend,
+            "spec_revision_configuration": self.spec_revision_configuration,
+            "hand_load_objective": self.hand_load_objective,
+            "isp_scene_enabled": self.isp_scene_enabled,
+            "isp_3d_overlay_enabled": self.isp_3d_overlay_enabled,
+            "pinocchio_rnea_available": self.pinocchio_rnea_available,
+        }
+
 
 @dataclass(frozen=True)
 class FrameTelemetryRecord:

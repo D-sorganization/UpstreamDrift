@@ -226,6 +226,13 @@ class ExportSettings:
     #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
     mocap_overlay: str | None = None
     closed_loop_grip: bool = False
+    #: sidecar path for the per-frame QC telemetry of a strict export (#16109);
+    #: the runner sets it only for the MuJoCo engine, and only the first (base
+    #: speed) clip plan renders with it, so one export run records one sidecar
+    telemetry_path: str | Path | None = None
+    #: observed strict-wiring flags (``StrictWiringReport.to_flags()``) stamped
+    #: into every telemetry frame (#16109); ``None`` = no strict gate ran
+    strict_wiring_flags: Mapping[str, bool | str] | None = None
 
     @property
     def shading_enabled(self) -> bool:
@@ -336,6 +343,14 @@ class ExportSettings:
         ):
             raise ValueError("mobility_condition_cutoff must be positive")
         require_ellipsoid_color_mode(self.ellipsoid_color_by)
+        if self.telemetry_path is not None and not isinstance(
+            self.telemetry_path, (str, Path)
+        ):
+            raise TypeError("telemetry_path must be a path or None")
+        if self.strict_wiring_flags is not None and not isinstance(
+            self.strict_wiring_flags, Mapping
+        ):
+            raise TypeError("strict_wiring_flags must be a mapping or None")
         self._validate_club_history()
 
     def _validate_club_history(self) -> None:
@@ -1173,6 +1188,9 @@ def export_swing(
         clip_paths, frames, glyphs = _export_clip(
             backend, swing, settings, plan, out_dir, feed, factory, clip
         )
+        if settings.telemetry_path is not None:
+            # one sidecar per export run: only the base clip plan records it
+            settings = replace(settings, telemetry_path=None, strict_wiring_flags=None)
         paths.update(clip_paths)
         counts[plan.suffix] = frames
         glyph_counts.extend(glyphs)
