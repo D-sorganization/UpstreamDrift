@@ -440,27 +440,37 @@ class TrialOutcomeRecord:
 
 @dataclass(frozen=True)
 class FailedAttritionReport:
-    """Cohort-level FAILED trial attrition breakdown and golfer imbalance."""
+    """Cohort-level FAILED trial attrition breakdown and golfer imbalance.
+
+    The per-golfer allocation is carried as integer trial and failure counts. The
+    rates the imbalance verdict reads are derived from those counts, never handed
+    over as a map, so a report cannot publish a distribution that contradicts the
+    totals on the same record.
+    """
 
     total_trials: int
     passed_trials: int
     failed_trials: int
     attrition_rate: float
+    per_golfer_trials: Mapping[str, int]
+    per_golfer_failures: Mapping[str, int]
     reason_counts: Mapping[str, int] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    per_golfer_attrition: Mapping[str, float] = field(
         default_factory=lambda: MappingProxyType({})
     )
     max_golfer_imbalance: float = 0.0
     status: str = _ATTRITION_BUDGET_STATUS
 
     def __post_init__(self) -> None:
-        """Freeze mapping fields and refuse a verdict the rates do not support."""
+        """Freeze mapping fields and refuse a verdict the counts do not support."""
         object.__setattr__(
             self,
-            "per_golfer_attrition",
-            MappingProxyType(dict(self.per_golfer_attrition)),
+            "per_golfer_trials",
+            MappingProxyType(dict(self.per_golfer_trials)),
+        )
+        object.__setattr__(
+            self,
+            "per_golfer_failures",
+            MappingProxyType(dict(self.per_golfer_failures)),
         )
         if (
             self.total_trials <= 0
@@ -472,18 +482,22 @@ class FailedAttritionReport:
                 "attrition counts must be a non-negative passed/failed split of "
                 f"{self.total_trials} trials"
             )
+        derived_rates = _per_golfer_allocation_of(
+            self.per_golfer_trials,
+            self.per_golfer_failures,
+            self.total_trials,
+            self.failed_trials,
+        )
         # _attrition_status is computed from these two, so trusting a caller's
         # declaration of them made that guard circular: a rate of 0.0 beside 9
         # failed trials of 10 still produced a "qualified" report.
-        _require_derived(
-            "attrition_rate",
-            self.attrition_rate,
-            self.failed_trials / self.total_trials,
-        )
+        derived_rate = self.failed_trials / self.total_trials
+        derived_imbalance = _imbalance_of(derived_rates)
+        _require_derived("attrition_rate", self.attrition_rate, derived_rate)
         _require_derived(
             "max_golfer_imbalance",
             self.max_golfer_imbalance,
-            _imbalance_of(self.per_golfer_attrition),
+            derived_imbalance,
         )
         object.__setattr__(
             self,
@@ -492,13 +506,26 @@ class FailedAttritionReport:
                 _reason_partition_of(self.reason_counts, self.failed_trials)
             ),
         )
-        expected = _attrition_status(self.attrition_rate, self.max_golfer_imbalance)
+        # The verdict reads that derived pair rather than the stored summaries: a
+        # declaration only has to agree with the derived value to
+        # ``_DERIVATION_RTOL``, which is enough to straddle the imbalance budget.
+        expected = _attrition_status(derived_rate, derived_imbalance)
         if self.status != expected:
             raise ValueError(
                 f"attrition status must be {expected!r} for rate "
-                f"{self.attrition_rate:g} and imbalance "
-                f"{self.max_golfer_imbalance:g}, not {self.status!r}"
+                f"{derived_rate:g} and imbalance "
+                f"{derived_imbalance:g}, not {self.status!r}"
             )
+
+    @property
+    def per_golfer_attrition(self) -> Mapping[str, float]:
+        """Each golfer's failed-trial fraction, derived from the stored counts."""
+        return MappingProxyType(
+            {
+                golfer: self.per_golfer_failures[golfer] / trials
+                for golfer, trials in self.per_golfer_trials.items()
+            }
+        )
 
     @property
     def qualifies(self) -> bool:
@@ -510,20 +537,92 @@ def _imbalance_of(per_golfer_attrition: Mapping[str, float]) -> float:
     """Spread between the best and worst golfer attrition rate.
 
     Shared by the builder and the record's guard so the two cannot drift into
-    two different definitions of the audited quantity.
+    two different definitions of the audited quantity. Its input is always the
+    output of ``_per_golfer_allocation_of``, whose ``0 <= failures <= trials``
+    bounds already confine every rate to the unit interval, so no separate range
+    check lives here. An empty allocation is refused by ``max`` itself, keeping
+    the helper fail-closed if that precondition is ever broken.
     """
-    rates: list[float] = []
-    for golfer, value in per_golfer_attrition.items():
-        rate = _finite(golfer, value)
-        if not 0.0 <= rate <= 1.0:
-            raise ValueError(
-                f"per-golfer attrition rate for {golfer!r} must lie in [0, 1], "
-                f"got {rate:g}"
-            )
-        rates.append(rate)
-    if not rates:
-        return 0.0
+    rates = [_finite(golfer, value) for golfer, value in per_golfer_attrition.items()]
     return float(max(rates) - min(rates))
+
+
+def _count(name: str, value: object) -> int:
+    """Return an integer count, refusing bools, fractions and non-numbers.
+
+    A float count means the allocation was back-computed from a rate, which is
+    precisely the path that let a declared rate map carry its own verdict.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | np.integer):
+        raise ValueError(f"{name} must be a non-negative integer count, got {value!r}")
+    number = int(value)
+    if number < 0:
+        raise ValueError(f"{name} must be a non-negative integer count, got {number}")
+    return number
+
+
+def _golfer_counts(name: str, mapping: Mapping[str, int]) -> dict[str, int]:
+    """Return ``mapping`` as validated per-golfer integer counts.
+
+    An empty mapping is not special-cased here: the caller's sum and key-set
+    guards already refuse it, and a guard whose removal changes no verdict would
+    be the unfailable assertion review finding 3 objects to.
+    """
+    counts: dict[str, int] = {}
+    for golfer, value in mapping.items():
+        if not isinstance(golfer, str) or not golfer.strip():
+            raise ValueError(f"{name} keys must be non-empty golfer identifiers")
+        counts[golfer] = _count(f"{name}[{golfer!r}]", value)
+    return counts
+
+
+def _per_golfer_allocation_of(
+    per_golfer_trials: Mapping[str, int],
+    per_golfer_failures: Mapping[str, int],
+    total_trials: int,
+    failed_trials: int,
+) -> dict[str, float]:
+    """Return each golfer's attrition rate from the counts that produced it.
+
+    Shared by the builder and the record's guard, following ``_imbalance_of``.
+    ``max_golfer_imbalance`` is the spread of these rates, so taking the map on
+    trust left the imbalance verdict self-referential: a hand-built report stated
+    five failed trials beside a 0.0 rate for every golfer and still read
+    ``qualified`` where the builder reported ``golfer_imbalance_exceeds_budget``
+    (#16029 repair round).
+    """
+    trials = _golfer_counts("per_golfer_trials", per_golfer_trials)
+    failures = _golfer_counts("per_golfer_failures", per_golfer_failures)
+    if set(trials) != set(failures):
+        raise ValueError(
+            "per_golfer_trials and per_golfer_failures must describe the same "
+            f"golfers, got {sorted(trials)} and {sorted(failures)}"
+        )
+    if sum(trials.values()) != total_trials:
+        raise ValueError(
+            f"per_golfer_trials must sum to total_trials {total_trials}, "
+            f"got {sum(trials.values())}"
+        )
+    if sum(failures.values()) != failed_trials:
+        raise ValueError(
+            f"per_golfer_failures must sum to failed_trials {failed_trials}, "
+            f"got {sum(failures.values())}"
+        )
+    rates: dict[str, float] = {}
+    for golfer, n in trials.items():
+        if n <= 0:
+            raise ValueError(
+                f"per_golfer_trials[{golfer!r}] must hold at least one trial for a "
+                "golfer the report allocates outcomes to"
+            )
+        bad = failures[golfer]
+        if bad > n:
+            raise ValueError(
+                f"per_golfer_failures[{golfer!r}] cannot exceed that golfer's "
+                f"{n} trials, got {bad}"
+            )
+        rates[golfer] = bad / n
+    return rates
 
 
 def _reason_partition_of(
@@ -597,16 +696,19 @@ def audit_failed_attrition(
             reasons[rec.failure_reason or "unspecified"] += 1
     n, ok = len(outcomes), passed_count
     bad = n - ok
-    per_g = {g: failures[g] / cnt for g, cnt in sorted(totals.items())}
-    imb = _imbalance_of(per_g)
+    trial_counts = dict(sorted(totals.items()))
+    failure_counts = {golfer: failures.get(golfer, 0) for golfer in trial_counts}
+    rates = _per_golfer_allocation_of(trial_counts, failure_counts, n, bad)
+    imb = _imbalance_of(rates)
     rate = bad / n
     return FailedAttritionReport(
-        n,
-        ok,
-        bad,
-        rate,
-        dict(sorted(reasons.items())),
-        per_g,
-        imb,
-        _attrition_status(rate, imb),
+        total_trials=n,
+        passed_trials=ok,
+        failed_trials=bad,
+        attrition_rate=rate,
+        per_golfer_trials=trial_counts,
+        per_golfer_failures=failure_counts,
+        reason_counts=dict(sorted(reasons.items())),
+        max_golfer_imbalance=imb,
+        status=_attrition_status(rate, imb),
     )

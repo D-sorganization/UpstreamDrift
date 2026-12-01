@@ -214,8 +214,9 @@ def test_attrition_status_cannot_be_self_asserted() -> None:
             passed_trials=1,
             failed_trials=9,
             attrition_rate=0.9,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": 9},
             reason_counts={"marker_dropout": 9},
-            per_golfer_attrition={"g1": 0.9},
             max_golfer_imbalance=0.0,
             status="qualified",
         )
@@ -273,8 +274,9 @@ def test_attrition_summaries_cannot_be_fabricated() -> None:
             passed_trials=1,
             failed_trials=9,
             attrition_rate=0.0,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": 9},
             reason_counts={"marker_dropout": 9},
-            per_golfer_attrition={"g1": 0.9},
             max_golfer_imbalance=0.0,
             status="qualified",
         )
@@ -284,8 +286,9 @@ def test_attrition_summaries_cannot_be_fabricated() -> None:
             passed_trials=8,
             failed_trials=2,
             attrition_rate=0.2,
+            per_golfer_trials={"g1": 2, "g2": 8},
+            per_golfer_failures={"g1": 2, "g2": 0},
             reason_counts={"marker_dropout": 2},
-            per_golfer_attrition={"g1": 1.0, "g2": 0.0},
             max_golfer_imbalance=0.0,
             status="attrition_exceeds_budget",
         )
@@ -314,8 +317,9 @@ def test_consistent_summaries_are_still_accepted() -> None:
         passed_trials=8,
         failed_trials=2,
         attrition_rate=0.2,
+        per_golfer_trials={"g1": 5, "g2": 5},
+        per_golfer_failures={"g1": 2, "g2": 0},
         reason_counts={"marker_dropout": 2},
-        per_golfer_attrition={"g1": 0.4, "g2": 0.0},
         max_golfer_imbalance=0.4,
         status="attrition_exceeds_budget",
     )
@@ -344,8 +348,9 @@ def test_numpy_scalars_still_satisfy_the_derivation_guard() -> None:
         passed_trials=8,
         failed_trials=2,
         attrition_rate=np.float64(0.2),
+        per_golfer_trials={"g1": np.int64(5), "g2": np.int32(5)},
+        per_golfer_failures={"g1": np.int64(2), "g2": np.int32(0)},
         reason_counts={"marker_dropout": 2},
-        per_golfer_attrition={"g1": np.float64(0.4), "g2": np.float32(0.0)},
         max_golfer_imbalance=np.float64(0.4),
         status="attrition_exceeds_budget",
     )
@@ -486,23 +491,30 @@ def test_negative_trial_counts_are_refused(passed: int, failed: int) -> None:
             passed_trials=passed,
             failed_trials=failed,
             attrition_rate=failed / 10,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": 0},
             reason_counts={},
-            per_golfer_attrition={},
             max_golfer_imbalance=0.0,
             status="qualified",
         )
 
 
-def test_out_of_range_golfer_attrition_rate_is_refused() -> None:
-    """Per-golfer rates feed the imbalance verdict, so they live in [0, 1]."""
-    with pytest.raises(ValueError, match="per-golfer attrition rate"):
+def test_golfer_failure_count_beyond_its_trials_is_refused() -> None:
+    """A golfer cannot fail more trials than it took.
+
+    The unit interval used to be a check on a caller-supplied rate map. It is now
+    an arithmetic consequence of ``0 <= failures <= trials``, which makes the
+    count bound the reachable guard instead of a range test on a declaration.
+    """
+    with pytest.raises(ValueError, match="cannot exceed"):
         FailedAttritionReport(
-            total_trials=10,
-            passed_trials=9,
-            failed_trials=1,
-            attrition_rate=0.1,
-            reason_counts={"marker_dropout": 1},
-            per_golfer_attrition={"g1": -3.0, "g2": -3.0},
+            total_trials=105,
+            passed_trials=99,
+            failed_trials=6,
+            attrition_rate=6 / 105,
+            per_golfer_trials={"A": 5, "B": 100},
+            per_golfer_failures={"A": 6, "B": 0},
+            reason_counts={"marker_dropout": 6},
             max_golfer_imbalance=0.0,
             status="qualified",
         )
@@ -515,8 +527,9 @@ def test_unit_interval_golfer_rates_are_still_accepted() -> None:
         passed_trials=2,
         failed_trials=2,
         attrition_rate=0.5,
+        per_golfer_trials={"g1": 2, "g2": 2},
+        per_golfer_failures={"g1": 2, "g2": 0},
         reason_counts={"marker_dropout": 2},
-        per_golfer_attrition={"g1": 1.0, "g2": 0.0},
         max_golfer_imbalance=1.0,
         status="attrition_exceeds_budget",
     )
@@ -578,8 +591,9 @@ def test_reason_counts_must_partition_the_failed_trials(
             passed_trials=10 - failed,
             failed_trials=failed,
             attrition_rate=failed / 10,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": failed},
             reason_counts=reason_counts,
-            per_golfer_attrition={"g1": failed / 10},
             max_golfer_imbalance=0.0,
             status="qualified" if failed / 10 <= 0.15 else "attrition_exceeds_budget",
         )
@@ -606,8 +620,9 @@ def test_malformed_reason_entries_are_refused(
             passed_trials=7,
             failed_trials=3,
             attrition_rate=0.3,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": 3},
             reason_counts=reason_counts,  # type: ignore[arg-type]
-            per_golfer_attrition={"g1": 0.3},
             max_golfer_imbalance=0.0,
             status="attrition_exceeds_budget",
         )
@@ -624,9 +639,10 @@ def test_exact_reason_partition_is_still_accepted() -> None:
         passed_trials=7,
         failed_trials=3,
         attrition_rate=0.3,
+        per_golfer_trials={"g1": 4, "g2": 6},
+        per_golfer_failures={"g1": 3, "g2": 0},
         reason_counts={"marker_dropout": 2, "solver_diverged": 1},
-        per_golfer_attrition={"g1": 0.5, "g2": 0.1},
-        max_golfer_imbalance=0.4,
+        max_golfer_imbalance=0.75,
         status="attrition_exceeds_budget",
     )
     assert rep.qualifies is False
@@ -640,8 +656,9 @@ def test_zero_failure_cohorts_may_not_claim_a_cause() -> None:
         passed_trials=6,
         failed_trials=0,
         attrition_rate=0.0,
+        per_golfer_trials={"g1": 6},
+        per_golfer_failures={"g1": 0},
         reason_counts={},
-        per_golfer_attrition={"g1": 0.0},
         max_golfer_imbalance=0.0,
         status="qualified",
     )
@@ -668,4 +685,269 @@ def test_status_binds_the_derived_denominator_not_the_tolerated_one() -> None:
             denominator_j=1.00000000005,
             work_share_hub=0.9999999999,
             status="resolved",
+        )
+
+
+def _lopsided_cohort() -> list[TrialOutcomeRecord]:
+    """One hundred five real trials: golfer A fails all five, golfer B is clean."""
+    return _records([(f"a{i}", "A", False) for i in range(5)]) + _records(
+        [(f"b{i}", "B", True) for i in range(100)]
+    )
+
+
+def test_rate_map_is_no_longer_a_constructor_input() -> None:
+    """The imbalance verdict's input may not be handed over as a rate map.
+
+    Measured at head 25f2006cfde: ``audit_failed_attrition`` returned
+    ``golfer_imbalance_exceeds_budget`` (imbalance 1.0) for this cohort, while a
+    hand-built report on the same truthful aggregates returned ``qualified``. A
+    report stating five failed trials beside a 0.0 attrition rate for every
+    golfer was accepted, because nothing tied ``per_golfer_attrition`` to the
+    counts the same record publishes.
+    """
+    with pytest.raises(TypeError, match="per_golfer_attrition"):
+        FailedAttritionReport(  # type: ignore[call-arg]
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_attrition={"A": 0.0, "B": 0.0},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_allocation_must_account_for_every_failed_trial() -> None:
+    """DbC: the per-golfer failures are a partition of the published failures."""
+    with pytest.raises(ValueError, match="per_golfer_failures"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials={"A": 5, "B": 100},
+            per_golfer_failures={"A": 0, "B": 0},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_allocation_denominators_must_sum_to_the_cohort() -> None:
+    """The per-golfer denominators are the cohort, not a free annotation."""
+    with pytest.raises(ValueError, match="per_golfer_trials"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=99,
+            failed_trials=6,
+            attrition_rate=6 / 105,
+            per_golfer_trials={"A": 5, "B": 10},
+            per_golfer_failures={"A": 5, "B": 1},
+            reason_counts={"marker_dropout": 6},
+            max_golfer_imbalance=1.0,
+            status="golfer_imbalance_exceeds_budget",
+        )
+
+
+@pytest.mark.parametrize(
+    ("trials", "failures"),
+    [
+        ({"A": 5, "B": 100}, {"A": -1, "B": 6}),
+        ({"A": 5, "B": 100}, {"A": 2.5, "B": 2.5}),
+        ({"A": 5, "B": 100}, {"A": True, "B": 4}),
+        ({"A": 0, "B": 105}, {"A": 0, "B": 5}),
+        ({"A": 5, "B": 100}, {"A": 5, "C": 0}),
+        ({"A": 5, "  ": 100}, {"A": 5, "  ": 0}),
+    ],
+    ids=[
+        "negative",
+        "fractional",
+        "boolean",
+        "zero-denominator",
+        "unknown-golfer",
+        "blank-key",
+    ],
+)
+def test_malformed_allocations_are_refused(
+    trials: dict[str, object], failures: dict[str, object]
+) -> None:
+    """Counts are cardinalities bounded by their own golfer's trial count."""
+    with pytest.raises(ValueError, match="per_golfer"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials=trials,  # type: ignore[arg-type]
+            per_golfer_failures=failures,  # type: ignore[arg-type]
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_honest_integer_allocation_is_still_accepted() -> None:
+    """Accepted-boundary half: a consistent allocation must still construct.
+
+    A guard that refused every allocation would be as useless as the
+    tautological ``-1 <= share <= 1`` assertion removed in finding 3. This one is
+    also the residual the record cannot see: spreading A's five failures onto B
+    is integer-feasible and qualifies, so the allocation is only as honest as the
+    cohort handed to ``audit_failed_attrition``.
+    """
+    rep = FailedAttritionReport(
+        total_trials=105,
+        passed_trials=100,
+        failed_trials=5,
+        attrition_rate=5 / 105,
+        per_golfer_trials={"A": 5, "B": 100},
+        per_golfer_failures={"A": 0, "B": 5},
+        reason_counts={"marker_dropout": 5},
+        max_golfer_imbalance=0.05,
+        status="qualified",
+    )
+    assert rep.qualifies is True
+    assert dict(rep.per_golfer_attrition) == {"A": 0.0, "B": 0.05}
+
+
+def test_declared_imbalance_must_match_the_count_derived_spread() -> None:
+    """The spread is derived from the counts, so it cannot be declared away."""
+    with pytest.raises(ValueError, match="max_golfer_imbalance"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials={"A": 5, "B": 100},
+            per_golfer_failures={"A": 5, "B": 0},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="golfer_imbalance_exceeds_budget",
+        )
+
+
+def test_verdict_reads_the_derived_spread_not_the_tolerated_declaration() -> None:
+    """``_DERIVATION_RTOL`` slack must not be a laundering seam.
+
+    A declaration only has to agree with the derived value to ``1e-9`` relative,
+    and the imbalance budget sits where that slack straddles it: two golfers at
+    2/5 and 10/100 give a spread of 0.30000000000000004, which is over the 0.3
+    budget, while a declared 0.3 is under it and still passes the agreement
+    check. Reading the declaration therefore turned a rejected cohort into
+    ``qualified`` — the same seam closed for the work ledger in the previous
+    round (#16029 review finding 4's class).
+    """
+    with pytest.raises(ValueError, match="attrition status"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=93,
+            failed_trials=12,
+            attrition_rate=12 / 105,
+            per_golfer_trials={"A": 5, "B": 100},
+            per_golfer_failures={"A": 2, "B": 10},
+            reason_counts={"marker_dropout": 12},
+            max_golfer_imbalance=0.3,
+            status="qualified",
+        )
+
+
+def test_rate_exactly_on_the_budget_is_not_refused() -> None:
+    """Accepted-boundary half for reading derived values.
+
+    Fifteen failed trials of a hundred sits exactly on the registered attrition
+    budget, which the gate treats as inside it. Deriving the verdict must not
+    shift that boundary, so a record declaring the next float up still qualifies
+    on the counts it actually carries.
+    """
+    rep = FailedAttritionReport(
+        total_trials=100,
+        passed_trials=85,
+        failed_trials=15,
+        attrition_rate=np.float64(0.15000000000000002),
+        per_golfer_trials={"A": 50, "B": 50},
+        per_golfer_failures={"A": 15, "B": 0},
+        reason_counts={"marker_dropout": 15},
+        max_golfer_imbalance=0.3,
+        status="qualified",
+    )
+    assert rep.qualifies is True
+    assert rep.attrition_rate == pytest.approx(0.15)
+
+
+def test_empty_allocation_cannot_certify_a_cohort() -> None:
+    """A report must say who the failures belong to, not only how many.
+
+    The sum and key-set guards already refuse an empty allocation, so this pins
+    the behaviour rather than a dedicated branch — the mutation sweep showed such
+    a branch never changes a verdict.
+    """
+    with pytest.raises(ValueError, match="per_golfer_trials must sum"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials={},
+            per_golfer_failures={},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+    with pytest.raises(ValueError, match="same golfers"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials={"A": 5, "B": 100},
+            per_golfer_failures={},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=0.0,
+            status="qualified",
+        )
+
+
+def test_builder_publishes_the_allocation_it_counted() -> None:
+    """The shipped path records the denominators it used, and derives its rates."""
+    rep = audit_failed_attrition(_lopsided_cohort())
+    assert dict(rep.per_golfer_trials) == {"A": 5, "B": 100}
+    assert dict(rep.per_golfer_failures) == {"A": 5, "B": 0}
+    assert dict(rep.per_golfer_attrition) == {"A": 1.0, "B": 0.0}
+    assert rep.max_golfer_imbalance == pytest.approx(1.0)
+    assert rep.qualifies is False
+    assert rep.status == "golfer_imbalance_exceeds_budget"
+
+
+def test_numpy_integer_counts_are_accepted_and_floats_are_not() -> None:
+    """Counts arrive from NumPy reducers, so integer scalars must pass.
+
+    A float count means the caller back-computed the allocation from a rate,
+    which is the laundering path this round closes, so it is refused even when it
+    happens to be integral.
+    """
+    rep = FailedAttritionReport(
+        total_trials=105,
+        passed_trials=100,
+        failed_trials=5,
+        attrition_rate=np.float64(5 / 105),
+        per_golfer_trials={"A": np.int64(5), "B": np.int32(100)},
+        per_golfer_failures={"A": np.int64(5), "B": np.int32(0)},
+        reason_counts={"marker_dropout": 5},
+        max_golfer_imbalance=np.float32(1.0),
+        status="golfer_imbalance_exceeds_budget",
+    )
+    assert dict(rep.per_golfer_attrition) == {"A": 1.0, "B": 0.0}
+
+    with pytest.raises(ValueError, match="per_golfer_trials"):
+        FailedAttritionReport(
+            total_trials=105,
+            passed_trials=100,
+            failed_trials=5,
+            attrition_rate=5 / 105,
+            per_golfer_trials={"A": 5.0, "B": 100.0},
+            per_golfer_failures={"A": 5, "B": 0},
+            reason_counts={"marker_dropout": 5},
+            max_golfer_imbalance=1.0,
+            status="golfer_imbalance_exceeds_budget",
         )
