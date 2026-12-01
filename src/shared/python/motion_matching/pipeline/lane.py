@@ -337,6 +337,10 @@ GIRDLE_RANGE_MAX_DEG: float = 20.0
 class Lane:
     """Capture, ground, stance and bounds shared by every stage."""
 
+    #: How the tracking reference crossed impact (#16082 Option B); set by
+    #: ``smooth_lane``.
+    impulse_ramp_report: dict[str, Any] | None = None
+
     def __init__(
         self,
         labels: tuple[str, ...] | None = None,
@@ -428,8 +432,6 @@ class Lane:
         self.impact_split_reason = "not computed"
         self.ball_impact: Any = None  # ImpactForce plan (GCV-20)
         self.impact_time_s: float | None = None
-        #: How the tracking reference crossed impact (#16082 Option B).
-        self.impulse_ramp_report: dict[str, Any] | None = None
         #: Release-preserving pre-contact tracking cutoff (GCV-20); None keeps
         #: the base cutoff on both sides of impact.
         self.pre_contact_cutoff_hz: float | None = None
@@ -742,9 +744,8 @@ class Lane:
             report["time_s"] = float(self.times[self.impact_index] - self.times[0])
         if self.impact_time_s is not None:
             report["impact_time_s"] = float(self.impact_time_s)
-        ramp = getattr(self, "impulse_ramp_report", None)  # set by smooth_lane
-        if ramp is not None:
-            report["impulse_ramp"] = ramp
+        if self.impulse_ramp_report is not None:
+            report["impulse_ramp"] = self.impulse_ramp_report
         if self.pre_contact_cutoff_hz is not None:
             report["pre_contact_cutoff_hz"] = float(self.pre_contact_cutoff_hz)
         if self.release_cutoff is not None:
