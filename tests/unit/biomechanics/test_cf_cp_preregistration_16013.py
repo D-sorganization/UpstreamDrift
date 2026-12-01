@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 
 import numpy as np
 import pytest
@@ -427,6 +428,42 @@ def test_gmm_result_cannot_be_hand_built_against_its_own_bic() -> None:
         dataclasses.replace(record, bic_favors_h1=False)
 
 
+def test_gmm_result_cannot_publish_a_separation_it_did_not_fit() -> None:
+    """DbC: ``effect_size_d`` is a consequence of the fitted components, not a free float.
+
+    The previous round bound ``seed`` and ``max_iter`` to this record because the
+    width of the fitted separation is what they determine, and
+    :func:`estimate_screen_cluster_power` turns ``effect_size_d`` into a published
+    power statement -- yet nothing on the record ever read the field. Measured on
+    this fixture: the stored components give d = 14.6854, republishing the field at
+    its own default 0.0 moves the composed power from 1.000000 to 0.050000, and d =
+    99.0 re-saturates it for a separation no component pair holds. So the screen
+    could publish a sensitivity its own fit never supported, which is the level,
+    digest and reference-round defect one field further along (#16013).
+    """
+    record = cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0))
+    means, stds = record.component_means, record.component_stds
+    pooled = math.sqrt((stds[0] ** 2 + stds[1] ** 2) / 2.0)
+    assert record.effect_size_d == pytest.approx(abs(means[1] - means[0]) / pooled)
+
+    with pytest.raises(ValueError, match="effect_size_d must recompute"):
+        dataclasses.replace(record, effect_size_d=0.0)
+    with pytest.raises(ValueError, match="effect_size_d must recompute"):
+        dataclasses.replace(record, effect_size_d=99.0)
+    # Squaring removes the sign, so a negative scale survives the separation
+    # check above while naming a density this module cannot even evaluate
+    # (``_gauss_lpdf`` takes ``log(sd)``), and the factory only ever emits
+    # ``sqrt(variance)``.
+    with pytest.raises(ValueError, match="component_stds"):
+        dataclasses.replace(record, component_stds=(-stds[0], -stds[1]))
+    # Non-vacuous: the value re-derived from the record's own components is
+    # accepted, so the refusals above are the mismatch and not the magnitude.
+    honest = dataclasses.replace(
+        record, effect_size_d=abs(means[1] - means[0]) / pooled
+    )
+    assert honest.effect_size_d == pytest.approx(record.effect_size_d)
+
+
 def test_power_estimate_cannot_be_hand_built_at_a_shopped_target() -> None:
     """``power_target`` left the inline literal and became a recorded budget.
 
@@ -443,6 +480,46 @@ def test_power_estimate_cannot_be_hand_built_at_a_shopped_target() -> None:
         dataclasses.replace(est, power_target=0.999)
     with pytest.raises(ValueError, match="preregistered"):
         dataclasses.replace(est, alpha=0.40)
+
+
+def test_power_estimate_cannot_publish_numbers_its_design_denies() -> None:
+    """DbC: the budgets are only half of what this record has to re-derive.
+
+    Binding ``alpha`` and ``power_target`` still left every headline output of the
+    estimate free: ``power``, ``delta_min``, the effective sample size they are
+    solved on, and the design effect behind that. Measured on a 20-golfer,
+    10-trial, ICC 0.25 design at d = 0.5 -- whose own arithmetic gives 0.975139 --
+    a record republished at ``power=0.999`` was accepted, and is precisely the
+    number a report prints; ``n_effective=1e9`` rescales ``delta_min`` without
+    touching the cohort. An ICC of 5.0 reproduces its own design effect, so the
+    range is a premise of its own and not something the recompute can infer.
+    """
+    est = cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5)
+    assert est.power == pytest.approx(0.9751396343220246)
+    assert est.design_effect == pytest.approx(3.25)
+    assert est.n_effective == pytest.approx(200.0 / 3.25)
+
+    with pytest.raises(ValueError, match="power must recompute"):
+        dataclasses.replace(est, power=0.999)
+    with pytest.raises(ValueError, match="delta_min must recompute"):
+        dataclasses.replace(est, delta_min=10.0)
+    with pytest.raises(ValueError, match="n_effective must be"):
+        dataclasses.replace(est, n_effective=1e9)
+    with pytest.raises(ValueError, match="design_effect must be"):
+        dataclasses.replace(est, design_effect=0.001)
+    with pytest.raises(ValueError, match="n_total must be"):
+        dataclasses.replace(est, n_total=7)
+    # Each of these reproduces every downstream figure consistently, so only a
+    # premise check refuses them: an ICC is a correlation and a non-centrality
+    # built from a squared effect size cannot be negative.
+    with pytest.raises(ValueError, match="cluster design"):
+        dataclasses.replace(est, icc=5.0)
+    with pytest.raises(ValueError, match="cluster design"):
+        dataclasses.replace(est, noncentrality=-1.0)
+    with pytest.raises(ValueError, match="cluster design"):
+        dataclasses.replace(est, n_golfers=1)
+    # Non-vacuous: the factory's own record satisfies every bound above.
+    assert cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5) == est
 
 
 def test_concordance_result_requires_a_lock_and_a_recomputable_kappa() -> None:

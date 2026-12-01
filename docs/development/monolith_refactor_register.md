@@ -118,6 +118,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
 | 998 | `src/shared/python/motion_matching/multi_engine_torque_allocator.py` |
+| 996 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
@@ -161,7 +162,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 923 | `src/tools/bunker_shot_gui/export.py` |
 | 922 | `src/shared/python/shadow_tracker/service.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
-| 917 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 914 | `src/shared/python/workspace/necromatcher.py` |
 | 913 | `src/engines/physics_engines/opensim/python/tour_matching/native_diagnostic_contract.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |

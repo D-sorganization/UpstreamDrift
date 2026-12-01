@@ -185,7 +185,7 @@ class GmmBicScreenResult:
     plan_digest: str = WP3_PLAN_DIGEST
 
     def __post_init__(self) -> None:
-        """Bind the plan and refuse a verdict its own BIC comparison denies."""
+        """Bind the plan, re-derive the BIC verdict and the fitted separation."""
         _require_current_plan(type(self).__name__, self.plan_digest)
         separation = self.bic_h0 - self.bic_h1
         if not math.isclose(self.delta_bic, separation, rel_tol=1e-9, abs_tol=1e-9):
@@ -197,6 +197,31 @@ class GmmBicScreenResult:
             raise ValueError(
                 "bic_favors_h1 must recompute from delta_bic: expected "
                 f"{self.delta_bic > 0.0}, got {self.bic_favors_h1}"
+            )
+        if len(self.component_means) != 2 or len(self.component_stds) != 2:
+            raise ValueError(
+                "this screen fits a two-component H1, got "
+                f"component_means={self.component_means}, "
+                f"component_stds={self.component_stds}"
+            )
+        if min(self.component_stds) <= 0.0:
+            raise ValueError(
+                "component_stds must be positive scale parameters -- the fit "
+                f"only ever emits sqrt(variance) -- got {self.component_stds}"
+            )
+        # Squaring cannot see a sign, so the positivity refusal has to sit ahead
+        # of this one instead of being inferred from the separation.
+        pooled_sd = math.sqrt(
+            (self.component_stds[0] ** 2 + self.component_stds[1] ** 2) / 2.0
+        )
+        expected_d = abs(self.component_means[1] - self.component_means[0]) / pooled_sd
+        if not math.isclose(
+            self.effect_size_d, expected_d, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError(
+                "effect_size_d must recompute from the fitted components as "
+                f"|mu_1 - mu_0| / pooled_sd = {expected_d}, "
+                f"got {self.effect_size_d}"
             )
 
 
@@ -273,16 +298,70 @@ class ClusterPowerEstimate:
     plan_digest: str = WP3_PLAN_DIGEST
 
     def __post_init__(self) -> None:
-        """Bind the budgets ``delta_min`` was solved against.
+        """Re-derive the design and both figures the budgets determine.
 
         ``power_target`` left an inline literal and became a recorded budget, so
         an estimate restamped at 0.999 advertises a design the plan never priced.
         The bound has to sit on the published estimate, not only on the function
-        that built it (#16013).
+        that built it (#16013). Binding the two budgets was only half of that:
+        ``power``, ``delta_min`` and the effective sample size they are solved on
+        are the numbers a report prints, and each follows from the premises this
+        record already carries, so a free one is a self-consistent over-claim
+        rather than an arithmetical error.
         """
         _require_current_plan(type(self).__name__, self.plan_digest)
         _registered("alpha", self.alpha)
         _registered("power_target", self.power_target)
+        bad_design = (
+            self.n_golfers < 2
+            or self.trials_per_golfer < 1.0
+            or not 0.0 <= self.icc <= 1.0
+            or not math.isfinite(self.noncentrality)
+            or self.noncentrality < 0.0
+        )
+        if bad_design:
+            raise ValueError(
+                "Invalid cluster design or effect size: at least two golfers, one "
+                "trial each, an ICC in [0, 1] and a finite non-negative "
+                f"non-centrality, got n_golfers={self.n_golfers}, "
+                f"trials_per_golfer={self.trials_per_golfer}, icc={self.icc}, "
+                f"noncentrality={self.noncentrality}"
+            )
+        m = float(self.trials_per_golfer)
+        deff = 1.0 + (m - 1.0) * self.icc
+        if not math.isclose(self.design_effect, deff, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                f"design_effect must be 1 + (m - 1) * icc = {deff}, "
+                f"got {self.design_effect}"
+            )
+        n_total = round(self.n_golfers * m)
+        if self.n_total != n_total:
+            raise ValueError(
+                f"n_total must be n_golfers * trials_per_golfer = {n_total}, "
+                f"got {self.n_total}"
+            )
+        n_eff = (float(self.n_golfers) * m) / deff
+        if not math.isclose(self.n_effective, n_eff, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                f"n_effective must be n_golfers * m / design_effect = {n_eff}, "
+                f"got {self.n_effective}"
+            )
+        d_min = float(
+            (norm.ppf(1.0 - self.alpha / 2.0) + norm.ppf(self.power_target))
+            / math.sqrt(n_eff)
+        )
+        if not math.isclose(self.delta_min, d_min, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                "delta_min must recompute from the recorded alpha and "
+                f"power_target on this design: expected {d_min}, got {self.delta_min}"
+            )
+        critical = float(chi2.ppf(1.0 - self.alpha, df=1))
+        expected_power = float(1.0 - ncx2.cdf(critical, df=1, nc=self.noncentrality))
+        if not math.isclose(self.power, expected_power, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                "power must recompute from noncentrality and the recorded "
+                f"alpha: expected {expected_power}, got {self.power}"
+            )
 
 
 @dataclass(frozen=True)
