@@ -16,6 +16,14 @@ from numpy.typing import NDArray
 # Regulation ball diameter 42.67 mm (R&A / USGA minimum), radius 21.335 mm.
 BALL_RADIUS_M: float = 0.021335
 
+# Rules of Golf maximum tee length: 4 in = 101.6 mm (Equipment Rules, 1/2).
+# An address ball higher above the ground than this is held by no legal tee.
+MAX_TEE_HEIGHT_M: float = 0.1016
+
+#: Float-noise allowance on the tee bounds only (1 nm; no physical burial or
+#: float hides inside it, #16120).
+_TEE_BOUND_TOL_M = 1e-9
+
 
 def ball_position_at_address(
     face_centre_m: Sequence[float] | NDArray[np.float64],
@@ -50,6 +58,68 @@ def ball_position_at_address(
     ball = centre + radius_m * normal / length
     ball[2] = ground_height_m + radius_m
     return ball
+
+
+def address_tee_height_m(
+    face_centre_m: Sequence[float] | NDArray[np.float64],
+    ground_height_m: float,
+    *,
+    radius_m: float = BALL_RADIUS_M,
+) -> float:
+    """Clearance of the address ball's bottom above the lane ground (metres).
+
+    ``tee = face_centre_z - radius_m - ground_height_m``; positive is above
+    the ground. Preconditions: ``face_centre_m`` is a finite 3-vector,
+    ``ground_height_m`` is finite, ``radius_m`` is positive.
+    """
+    centre = np.asarray(face_centre_m, dtype=float)
+    if centre.shape != (3,) or not np.isfinite(centre).all():
+        raise ValueError("face centre must be a finite 3-vector")
+    if not np.isfinite(radius_m) or radius_m <= 0:
+        raise ValueError("radius_m must be positive")
+    if not np.isfinite(ground_height_m):
+        raise ValueError("ground_height_m must be finite")
+    return float(centre[2]) - float(radius_m) - float(ground_height_m)
+
+
+def teed_ball_at_address(
+    face_centre_m: Sequence[float] | NDArray[np.float64],
+    face_normal: Sequence[float] | NDArray[np.float64],
+    *,
+    ground_height_m: float,
+    radius_m: float = BALL_RADIUS_M,
+) -> NDArray[np.float64]:
+    """Address ball at the face-centre height, held by a legal tee (#16120).
+
+    The replay ball is centred at the address face-centre height (the
+    ``capture_impact`` convention), so its bottom sits
+    :func:`address_tee_height_m` above the lane's calibrated ground. Fail
+    closed outside ``[0, MAX_TEE_HEIGHT_M]``: below zero the ball is buried
+    in the ground, above it no legal tee holds it. The error names the
+    measured tee height; the ball is never moved to fit.
+
+    Postcondition: :func:`ball_position_at_address` with
+    ``ground_height_m = face_centre_z - radius_m``, i.e. the returned ``z``
+    equals the face-centre height.
+    """
+    tee_m = address_tee_height_m(face_centre_m, ground_height_m, radius_m=radius_m)
+    if tee_m < -_TEE_BOUND_TOL_M or tee_m > MAX_TEE_HEIGHT_M + _TEE_BOUND_TOL_M:
+        where = (
+            "the ball is buried below the lane ground"
+            if tee_m < 0.0
+            else "no legal tee holds the ball (floating)"
+        )
+        raise ValueError(
+            f"address ball tee height {tee_m * 1e3:+.1f} mm is outside "
+            f"[0, {MAX_TEE_HEIGHT_M * 1e3:.1f}] mm: {where}"
+        )
+    centre = np.asarray(face_centre_m, dtype=float)
+    return ball_position_at_address(
+        centre,
+        face_normal,
+        ground_height_m=float(centre[2]) - radius_m,
+        radius_m=radius_m,
+    )
 
 
 def address_ball_from_landmarks(
