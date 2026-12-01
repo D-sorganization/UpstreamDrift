@@ -742,8 +742,9 @@ class Lane:
             report["time_s"] = float(self.times[self.impact_index] - self.times[0])
         if self.impact_time_s is not None:
             report["impact_time_s"] = float(self.impact_time_s)
-        if self.impulse_ramp_report is not None:
-            report["impulse_ramp"] = self.impulse_ramp_report
+        ramp = getattr(self, "impulse_ramp_report", None)  # set by smooth_lane
+        if ramp is not None:
+            report["impulse_ramp"] = ramp
         if self.pre_contact_cutoff_hz is not None:
             report["pre_contact_cutoff_hz"] = float(self.pre_contact_cutoff_hz)
         if self.release_cutoff is not None:
