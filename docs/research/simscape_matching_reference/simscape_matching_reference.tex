@@ -6945,7 +6945,7 @@ mobility does not step at all. The low-pass is order-4 Butterworth
 \texttt{filtfilt}, the same as before. Its cutoff is the lane's selected
 release-preserving cutoff when one exists, otherwise the tracking cutoff.
 
-\paragraph{Fixed point.} $\Delta v$ is latched on the smoothed pre-contact
+\paragraph{Fixed Point.} $\Delta v$ is latched on the smoothed pre-contact
 state: position and velocity of $\mathrm{LP}(q - r)$ at $t_i$. That state
 itself depends on $\Delta v$, so the latch is iterated from $\Delta v = 0$
 until the change is at most $10\,\varepsilon/h \approx 2.2\times10^{-9}$ of
@@ -6955,7 +6955,7 @@ derived from that step, not tuned. The iteration is a contraction (ratio 0.19
 on the unit fixture) and is capped at 50 iterations. A missed cap raises an
 error.
 
-\paragraph{Fail-closed behaviour.} A lane with no ball-impact plan, or a
+\paragraph{Fail-Closed Behaviour.} A lane with no ball-impact plan, or a
 latch that the collision model rejects, gets no split and no ramp. The face
 may not be moving into the ball, have no normal mobility, or have its window
 outside the swing. The swing is smoothed in one continuous pass, and
@@ -6967,21 +6967,13 @@ low-pass.
 
 \paragraph{Evidence.}
 \texttt{tests/unit/motion\_matching/pipeline/test\_impulse\_ramp\_16082.py}
-covers the following on a linear stub plant:
-\begin{itemize}
-\item $\Delta v = P J^{\mathsf T}\mathbf p$ exactly;
-\item the per-coordinate step equals $\Delta v$, with zero step at zero
-  mobility;
-\item the fixed point holds;
-\item the finite-contact ramp is exact;
-\item the fallback is continuous and records its reason.
-\end{itemize}
-The full-model before and after numbers come from the canonical command:
-\begin{verbatim}
---static-seeds --fix-club-markers --engine drake
-\end{verbatim}
-They are posted on \#16082 and are not acceptance evidence for GCV-20 by
-themselves. No tolerance is changed.
+covers, on a linear stub plant: $\Delta v = P J^{\mathsf T}\mathbf p$ exactly;
+a per-coordinate step of exactly $\Delta v$ (zero at zero mobility); the fixed
+point; the exact finite-contact ramp; and a continuous fallback that records its
+reason. Full-model before and after numbers from the canonical command
+(\texttt{-{}-static-seeds -{}-fix-club-markers -{}-engine drake}) are posted on
+\#16082; they are not GCV-20 acceptance evidence by themselves. No tolerance is
+changed.
 
 \section{Shared Club in the Musculoskeletal OpenSim Models (OSV-9)}
 This section records a change to the Rajagopal-based OpenSim models

@@ -843,6 +843,7 @@ class Lane:
     def pit_targets_for(
         self, frames: Sequence[int], weight: float
     ) -> dict[str, tuple[Sequence[float], Sequence[float], float]]:
+        """Elbow-pit axis targets (``LS``/``RS``) for ``frames``; sides without a pit are omitted."""
         out: dict[str, tuple[Sequence[float], Sequence[float], float]] = {}
         for side in ("L", "R"):
             pit = self.marker_pit(side, frames)
@@ -886,6 +887,7 @@ class Lane:
         q_start: np.ndarray,
         frames: Sequence[int] | None = None,
     ) -> tuple[np.ndarray, list[Any]]:
+        """IK solve over ``frames`` (pit targets only), or every frame with full axis targets."""
         if frames is not None:
             pits = self.pit_targets_per_frame(0.01) if self.anthropometric else None
             return self._solve(kin, q_start, frames, pits)
@@ -920,6 +922,7 @@ class Lane:
     def pinned_rms(
         self, spec_bytes: bytes, attachments: dict, q_start: np.ndarray
     ) -> float:
+        """Marker RMS (m) of the calibration-frame solve for this spec and attachments."""
         from src.shared.python.motion_matching.pipeline.reference import marker_errors
 
         _, kin = self.kinematics(spec_bytes, attachments)

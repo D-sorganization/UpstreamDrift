@@ -160,6 +160,7 @@ class ImpactForce:
 
     @property
     def is_latched(self) -> bool:
+        """A world force has been fixed for this impact."""
         return self.force_world is not None
 
     @property
@@ -227,6 +228,7 @@ class ImpactForce:
 
     @property
     def t_end_s(self) -> float:
+        """Contact end time: start plus duration, in seconds."""
         return float(self.t_start_s) + float(self.duration_s)
 
     def with_force(self, force_world: Any) -> ImpactForce:

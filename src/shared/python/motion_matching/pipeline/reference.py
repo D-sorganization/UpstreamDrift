@@ -216,6 +216,7 @@ class ImpulseRamp:
         return g[:, None] * self.dv[None, :]
 
     def record(self) -> dict[str, Any]:
+        """JSON receipt fields: ramp time, duration, dv and the collision summary."""
         hit = self.collision
         return {
             "time_s": float(self.time_s),
