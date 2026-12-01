@@ -103,6 +103,18 @@ def _endpoint_delta(values: NDArray[np.float64]) -> float:
     return float(values[-1] - values[0])
 
 
+def _sustained_peak_delta(values: NDArray[np.float64]) -> float:
+    """Largest value that ``values`` holds across two consecutive samples.
+
+    ``max(values)`` hands a single anomalous sample full credit for the peak, so
+    one noisy altitude record buys the whole airborne claim; requiring the height
+    to be shared by consecutive samples is the flight-continuity form of the same
+    rule that made the force-plate trends median-based. It never reports more
+    ascent than the untrimmed peak does, so it can only make a verdict stricter.
+    """
+    return float(np.max(np.minimum(values[:-1], values[1:])))
+
+
 def _threshold_failure(
     *, strictly_positive: Sequence[str] = (), **thresholds: float
 ) -> str | None:
@@ -122,13 +134,22 @@ def _threshold_failure(
     testing it. Signed metrics such as the CoP trend are deliberately excluded: a
     zero bound there still enforces "must not move the wrong way", which is the
     sign check this gate exists to make.
+
+    A bound that carries no number at all is reported the same way. A blank cell in
+    a YAML config decodes to ``None`` rather than NaN, and passing it to
+    ``math.isfinite`` raises, so the gate would abort instead of returning the
+    refusal its callers are written to inspect.
     """
     for name, value in thresholds.items():
-        if not math.isfinite(value) or value < 0.0:
+        try:
+            bound = float(value)
+        except (TypeError, ValueError):
             return f"{name} must be a finite non-negative number, got {value}"
-        if name in strictly_positive and value <= 0.0:
+        if not math.isfinite(bound) or bound < 0.0:
+            return f"{name} must be a finite non-negative number, got {bound}"
+        if name in strictly_positive and bound <= 0.0:
             return (
-                f"{name} must be greater than zero, got {value}: the metric it bounds "
+                f"{name} must be greater than zero, got {bound}: the metric it bounds "
                 "is non-negative by construction, so a zero bound can never be "
                 "violated and the check would certify motion it never examined"
             )
@@ -399,6 +420,11 @@ def check_post_impact_ballistics(
     non-negative, and the two motion bounds must be strictly positive: displacement
     is a norm and apex rise is measured against a sample included in the maximum, so
     neither can go negative and a zero bound on either could never be violated.
+
+    The apex verdict is the rise the record holds across two consecutive samples,
+    not ``max(z) - z[0]``, because an extremum lets one anomalous altitude sample
+    certify flight that never happened. ``apex_rise_m`` stays in ``metrics`` as the
+    untrimmed peak and ``apex_rise_sustained_m`` records what was judged.
     """
     name = "post_impact_ballistics"
     if not math.isfinite(ball_mass_kg) or ball_mass_kg <= 0.0:
@@ -427,11 +453,13 @@ def check_post_impact_ballistics(
 
     displacement_m = float(np.linalg.norm(pos[-1] - pos[0]))
     apex_rise_m = float(np.max(pos[:, 2]) - pos[0, 2])
+    sustained_apex_rise_m = _sustained_peak_delta(pos[:, 2]) - float(pos[0, 2])
     momentum_delta_ns = ball_mass_kg * (v_after - v_before)
     impulse_residual_ns = float(np.linalg.norm(momentum_delta_ns - impulse))
     metrics = {
         "displacement_m": displacement_m,
         "apex_rise_m": apex_rise_m,
+        "apex_rise_sustained_m": sustained_apex_rise_m,
         "impulse_residual_ns": impulse_residual_ns,
         "impulse_tol_ns": impulse_tol_ns,
     }
@@ -441,8 +469,11 @@ def check_post_impact_ballistics(
         failures.append(
             f"displacement_m={displacement_m:.4f} m < {min_displacement_m:.4f} m"
         )
-    if apex_rise_m < min_apex_rise_m:
-        failures.append(f"apex_rise_m={apex_rise_m:.4f} m < {min_apex_rise_m:.4f} m")
+    if sustained_apex_rise_m < min_apex_rise_m:
+        failures.append(
+            f"apex_rise_m={sustained_apex_rise_m:.4f} m "
+            f"(peak {apex_rise_m:.4f} m) < {min_apex_rise_m:.4f} m"
+        )
     if impulse_residual_ns > impulse_tol_ns:
         failures.append(
             f"impulse_residual_ns={impulse_residual_ns:.4f} N*s > {impulse_tol_ns:.4f} N*s"

@@ -684,3 +684,107 @@ class TestPostImpactBallistics:
         assert result.passed is False
         assert "displacement_m=0.0000 m" in result.reason
         assert "must be" not in result.reason
+
+    def test_single_altitude_spike_cannot_certify_airborne_motion(self) -> None:
+        # The verdict statistics for the CoP and lead-foot trends were made
+        # outlier-proof in the first review round; the apex was left as
+        # ``max(z) - z[0]``, which is an extremum and therefore hands one bad
+        # altitude sample full credit for the peak. Displacement clears here and
+        # the impulse report is made self-consistent on purpose, so the apex
+        # criterion is the only thing standing between this flat roll and
+        # "Post-impact airborne motion verified".
+        ball_pos = np.array(
+            [
+                [0.0, 0.0, 0.02],
+                [0.6, 0.0, 0.02],
+                [1.2, 0.0, 0.19],
+                [1.8, 0.0, 0.02],
+                [2.4, 0.0, 0.02],
+                [3.0, 0.0, 0.02],
+            ]
+        )
+        v_before = np.zeros(3)
+        v_after = np.array([50.0, 0.0, 0.0])
+        impulse = GOLF_BALL_MASS_KG * (v_after - v_before)
+
+        result = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, impulse_tol_ns=1e-3
+        )
+
+        assert result.passed is False
+        assert "apex_rise_m" in result.reason
+        assert result.metrics["apex_rise_m"] == pytest.approx(0.17)
+        assert result.metrics["apex_rise_sustained_m"] == pytest.approx(0.0)
+
+    def test_sustained_apex_still_certifies_a_sampled_arc(self) -> None:
+        # The robust statistic must not reject genuine flight: an arc sampled so
+        # that consecutive records share the peak height is airborne, and the
+        # untrimmed peak stays in ``metrics`` as a diagnostic of what was recorded.
+        ball_pos = np.array(
+            [
+                [0.0, 0.0, 0.02],
+                [6.0, 0.0, 1.80],
+                [12.0, 0.0, 3.10],
+                [18.0, 0.0, 3.05],
+                [24.0, 0.0, 1.70],
+            ]
+        )
+        v_before = np.zeros(3)
+        v_after = np.array([45.0, 0.0, 12.0])
+        impulse = GOLF_BALL_MASS_KG * (v_after - v_before)
+
+        result = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, impulse, impulse_tol_ns=1e-3
+        )
+
+        assert result.passed is True
+        assert result.metrics["apex_rise_m"] == pytest.approx(3.08)
+        assert result.metrics["apex_rise_sustained_m"] == pytest.approx(3.03)
+
+
+class TestThresholdTypeContract:
+    """Bounds that are not numbers are refused as verdicts, never raised."""
+
+    def test_blank_bound_is_refused_by_the_force_plate_gate(self) -> None:
+        times = np.linspace(0.0, 0.25, 11)
+        cop = np.linspace(-0.04, 0.05, 11)
+        lead_fz = np.linspace(220.0, 520.0, 11)
+        trail_fz = np.linspace(500.0, 200.0, 11)
+
+        result = check_lead_cop_and_grf_shift(
+            times,
+            cop,
+            lead_fz,
+            trail_fz,
+            window_start_s=0.0,
+            window_end_s=0.25,
+            min_cop_shift_m=None,  # type: ignore[arg-type]
+        )
+
+        assert result.passed is False
+        assert "min_cop_shift_m must be a finite non-negative number" in result.reason
+
+    def test_blank_bound_is_refused_by_the_contact_gate(self) -> None:
+        result = check_clubface_ball_contact(
+            np.array([[0.0, 0.0, 0.0]]),
+            np.array([[0.045, 0.0, 0.0]]),
+            max_interpenetration_m=0.001,
+            max_surface_gap_m=None,  # type: ignore[arg-type]
+        )
+
+        assert result.passed is False
+        assert "max_surface_gap_m must be a finite non-negative number" in result.reason
+
+    def test_blank_bound_is_refused_by_the_ballistics_gate(self) -> None:
+        result = check_post_impact_ballistics(
+            np.array([[0.0, 0.0, 0.02], [2.0, 0.0, 1.00], [4.0, 0.0, 0.90]]),
+            np.zeros(3),
+            np.array([40.0, 0.0, 10.0]),
+            GOLF_BALL_MASS_KG * np.array([40.0, 0.0, 10.0]),
+            min_displacement_m=None,  # type: ignore[arg-type]
+        )
+
+        assert result.passed is False
+        assert "min_displacement_m must be a finite non-negative number" in (
+            result.reason
+        )

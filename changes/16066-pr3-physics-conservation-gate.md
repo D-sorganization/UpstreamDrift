@@ -1,6 +1,6 @@
 ---
 issue: 16066
-summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, trend verdicts use distributed statistics, and every threshold bound must be finite, non-negative, and strictly positive wherever the metric cannot go negative"
+summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, and every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative"
 dl_state: "in_review"
 next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
 branch: "ag/16066-pr3-physics-conservation-gate"
@@ -62,3 +62,32 @@ fail a zero bound; both motion bounds must now be strictly positive. The two sig
 trend bounds deliberately keep accepting `0.0`, because there a zero bound still means
 "must not move the wrong way", which is the sign check this gate is for. No default
 changes, so a valid caller sees identical verdicts and identical reason text.
+
+A fourth fail-open of the same family survived all three bound repairs, because it is
+in the verdict _statistic_ rather than in its bound: `check_post_impact_ballistics`
+judged `apex_rise_m = max(z) - z[0]`, an extremum, so one anomalous altitude sample was
+enough to reach the required rise. Measured on `d83ec6c7bf`, a flat 3 m roll at constant
+height whose third sample carried a single 0.17 m glitch returned `passed=True` with
+"Post-impact airborne motion verified" while clearing displacement and the residual by
+construction. Flight is continuous, so a height present at exactly one instant and absent
+at both neighbours is a spike, not an apex; the verdict now uses the largest rise the
+record holds across two consecutive samples, which can only ever be lower than the
+untrimmed peak. `apex_rise_m` stays published unchanged as the peak diagnostic and
+`apex_rise_sustained_m` records what was judged, mirroring how the force-plate trends
+already publish `cop_shift_endpoint_m` beside the median-based verdict. No bound or
+default moved.
+
+The bound guard also refused to run on the failure mode it names. Its stated source of a
+bad threshold is "a missing cell in a config or an export", which for YAML decodes to
+`None`, not NaN; `math.isfinite(None)` raised `TypeError` straight out of all three gates
+instead of returning the `PhysicsGateResult` their callers inspect. A non-numeric bound is
+now reported with the same wording as a non-finite one.
+
+Two measured fail-opens are left deliberately open and need the epic owner, not
+a lane: `max_surface_gap_m` and `impulse_tol_ns` are validated but uncapped, so
+`max_surface_gap_m=1e6` still reports contact at a 978.7 mm face-ball gap and
+`impulse_tol_ns=1e9` still agrees with a 1000 newton-second impulse error; and a corrupt
+first altitude sample inflates the rise baseline, which no statistic can
+separate from launch height without the sample interval this function is not
+given. Capping those needs a budget registered in
+`src/config/parity_tolerances.yaml`, not a number invented here.
