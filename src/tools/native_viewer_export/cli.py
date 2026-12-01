@@ -608,6 +608,12 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "hands_closeup",
     )
     p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+    )
+    p.add_argument(
         "--no-ball",
         action="store_true",
         help="do not draw the decorative golf ball (shown until impact)",
@@ -1040,6 +1046,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         club_history=_club_history_for(args),
         swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
         mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        closed_loop_grip=bool(getattr(args, "closed_loop_grip", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,

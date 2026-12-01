@@ -43,6 +43,9 @@ from src.tools.native_viewer_export.backends._skin_shading import (
 )
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
 from src.tools.native_viewer_export.backends.myosuite_worker import make_camera
+from src.tools.native_viewer_export.closed_loop_grip import (
+    project_bundle_q_for_worker,
+)
 from src.tools.native_viewer_export.modern_grip import ensure_modern_grip_spec
 from src.tools.native_viewer_export.shading import (
     log_coverage,
@@ -193,7 +196,12 @@ def main(job_path: str) -> None:
             # as driver_v2_bundle.npz when falling back to include_skinned_body=False)
             # are replayed directly without per-frame skinned_arm_refit.refit_arms_to_club
             # so rendering stays deterministic and avoids per-frame IK overhead.
-            data.qpos[adr] = q[k]
+            q_frame = (
+                project_bundle_q_for_worker(model, data, q[k], bundle.coordinate_order)
+                if job.closed_loop_grip
+                else q[k]
+            )
+            data.qpos[adr] = q_frame
             mujoco.mj_forward(model, data)
             if axial_frames is not None and shading is not None:
                 skin.colour(model, axial_frames[pos], shading)
