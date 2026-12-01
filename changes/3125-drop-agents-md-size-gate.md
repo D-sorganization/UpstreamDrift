@@ -18,3 +18,9 @@ itself is preserved; only the dead file reference in its Maintaining This
 File section is dropped. No other source, docs page, or workflow references
 the deleted test; the prior fragment `3125-agents-md-4k-trim.md` stays as the
 historical record of #16135.
+
+The deleted-test guard records this intentional retirement in
+`scripts/config/reviewed_test_deletions.json`, referencing PR #16137 and the
+panel rationale. The guard does not consume the PR's deletion-acknowledgment
+label. Local validation reproduces the guard failure before the manifest
+entry and passes with an empty unreviewed-deletions output after the entry.
