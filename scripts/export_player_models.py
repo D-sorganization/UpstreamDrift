@@ -226,9 +226,16 @@ def align_overlay(
     Both ``(T, K, 3)`` series are linearly resampled onto one grid with step
     ``dt_s <= 1/60 s`` over their overlap; one Kabsch transform maps model to
     reference.  Returns the grid, the 4x4 transform and per-sample/overall RMSE.
+
+    Each time axis must be finite and strictly increasing.  ``np.interp`` never
+    validates ``xp``, so a rewound or duplicated axis is resampled into a
+    plausible transform and a misleadingly low RMSE rather than failing.
     """
     import numpy as np
 
+    from src.shared.python.body_part_viz.series_validation import (
+        validate_strictly_increasing_times,
+    )
     from src.shared.python.model_appearance.hand_backends.registration import (
         kabsch_rigid_transform,
     )
@@ -236,10 +243,17 @@ def align_overlay(
     if not 0.0 < dt_s <= MAX_OVERLAY_DT_S + 1e-12:
         raise ValueError(f"dt_s must be in (0, 1/60] s, got {dt_s!r}")
     series = []
-    for t, pts in ((reference_t, reference_points), (model_t, model_points)):
+    for label, (t, pts) in (
+        ("reference", (reference_t, reference_points)),
+        ("model", (model_t, model_points)),
+    ):
         t, pts = np.asarray(t, float), np.asarray(pts, float)
         if pts.ndim != 3 or pts.shape[2] != 3 or pts.shape[0] != t.size:
             raise ValueError("points must be (T, K, 3) matching their times")
+        try:
+            validate_strictly_increasing_times(t.tolist())
+        except ValueError as exc:
+            raise Tiger2000Error(f"{label} time axis: {exc}") from exc
         series.append((t, pts))
     if series[0][1].shape[1] != series[1][1].shape[1]:
         raise ValueError("reference and model must have the same markers")

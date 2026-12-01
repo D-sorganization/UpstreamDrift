@@ -146,6 +146,43 @@ def test_overlay_alignment_contracts() -> None:
         epm.align_overlay(t, _linear_markers(t), t + 5.0, _linear_markers(t))
 
 
+# Shapes the reviewer probe accepted at head 5d5de484 with RMSE ~2e-16: np.interp
+# never validates xp, so a rewound or duplicated axis yields a plausible wrong fit.
+_BROKEN_AXES: tuple[tuple[tuple[float, ...], str], ...] = (
+    ((0.0, 0.03, 0.01, 0.04), "strictly increasing"),
+    ((0.0, 0.01, 0.01, 0.04), "strictly increasing"),
+    ((0.0, float("nan"), 0.02, 0.03), "finite"),
+    ((0.0, 0.01, 0.02, float("inf")), "finite"),
+)
+
+
+@pytest.mark.parametrize(("times", "reason"), _BROKEN_AXES)
+def test_align_overlay_refuses_an_axis_np_interp_cannot_use(
+    times: tuple[float, ...], reason: str
+) -> None:
+    t = np.asarray(times)
+    with pytest.raises(ValueError, match=reason):
+        epm.align_overlay(t, _linear_markers(t), t, _linear_markers(t))
+
+
+def test_align_overlay_still_accepts_an_increasing_non_uniform_axis() -> None:
+    """The guard binds sample order, never a fixed frame rate."""
+    t = np.array([0.0, 0.01, 0.031, 0.08])
+    result = epm.align_overlay(t, _linear_markers(t), t, _linear_markers(t))
+    assert result["alignment_rmse_m"] < 1e-9
+
+
+def test_align_overlay_validates_the_model_axis_separately() -> None:
+    """A clean reference axis must not vouch for a rewound model axis."""
+    ref_t = np.linspace(0.0, 1.0, 11)
+    model_t = ref_t.copy()
+    model_t[4] = model_t[3]
+    with pytest.raises(ValueError, match="model time axis"):
+        epm.align_overlay(
+            ref_t, _linear_markers(ref_t), model_t, _linear_markers(model_t)
+        )
+
+
 def _stub_render(
     _xml: Path, out: Path, _spec: dict, _coords: object, _dist: float
 ) -> dict:
@@ -269,6 +306,29 @@ def test_capture_from_another_model_never_yields_a_synced_record(
     (tmp_path / "model.xml").write_bytes(b"<mujoco/>")
     spec = {"marker_attachments": {n: {"offset_m": [0.0, 0.0, 0.0]} for n in names}}
     with pytest.raises(epm.Tiger2000Error, match="model_sha256"):
+        epm.export_overlay_alignment(tmp_path, spec, capture)
+    assert not (tmp_path / epm.OVERLAY_RECORD).exists()
+
+
+@pytest.mark.parametrize(("times", "reason"), _BROKEN_AXES[:3])
+def test_capture_with_a_broken_timebase_never_yields_a_synced_record(
+    tmp_path, times: tuple[float, ...], reason: str
+) -> None:
+    """A matching model hash does not make a rewound axis usable."""
+    names, base = _pinned_marker_names(limit=3)
+    axis = np.asarray(times)
+    capture = tmp_path / "broken_time.npz"
+    _write_capture(
+        capture,
+        names,
+        axis,
+        np.tile(base, (axis.size, 1, 1)),
+        _rotation(0.0),
+        np.zeros(3),
+    )
+    (tmp_path / "model.xml").write_bytes(b"<mujoco/>")
+    spec = {"marker_attachments": {n: {"offset_m": [0.0, 0.0, 0.0]} for n in names}}
+    with pytest.raises(epm.Tiger2000Error, match=reason):
         epm.export_overlay_alignment(tmp_path, spec, capture)
     assert not (tmp_path / epm.OVERLAY_RECORD).exists()
 
