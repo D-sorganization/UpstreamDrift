@@ -552,10 +552,11 @@ def fit_tiger_trajectory(
         facing = align_golfer_facing_yaw(
             model_forward, target_facing, yaw_offset_rad=cfg.facing_yaw_offset_rad
         )
-        if cfg.enforce_facing_alignment and facing.was_reversed:
+        if cfg.enforce_facing_alignment and facing.raw_dot <= 0.0:
             raise ValueError(
-                "Golfer facing is reversed (measured dot <= 0); rotate the pose/camera "
-                f"by {facing.total_yaw_rad:.6f} rad instead of mirroring pixels"
+                "Golfer facing is reversed or indeterminate (measured dot <= 0); "
+                f"rotate the pose/camera by {facing.total_yaw_rad:.6f} rad "
+                "instead of mirroring pixels"
             )
     tgt = np.asarray(obs.target_joints, dtype=np.float64)
     wts = np.asarray(obs.observation_weights, dtype=np.float64)

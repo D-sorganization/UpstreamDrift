@@ -103,6 +103,20 @@ def test_execute_multiplex_dag_isolates_failure_and_resumes(tmp_path: Path) -> N
     assert mv.verify_manifest(r2.manifest, tmp_path).ok
 
 
+def test_multiplex_marks_executorless_kinds_unavailable(tmp_path: Path) -> None:
+    """A chart_set job never reaches the composite branch; it is unavailable
+    in the report, matching the serial SRP-5 preflight (parity of statuses)."""
+    jobs = _jobs("case_total", "report_charts")
+    calls: list[Any] = []
+    report = _run_dag(jobs, tmp_path, calls)
+    by = {o.key: o for o in report.outcomes}
+    assert by["report_charts@face_on@0.25x"].status == "unavailable"
+    assert by["report_charts@down_the_line@0.25x"].status == "unavailable"
+    assert "chart_set" in by["report_charts@face_on@0.25x"].error
+    assert by["case_total@face_on@0.25x"].status == "done"
+    assert not (tmp_path / "report_charts").exists()
+
+
 def test_multiplex_matches_serial_srp5(tmp_path: Path, monkeypatch: Any) -> None:
     """Outputs and hashes match serial SRP-5 and pass manifest verification."""
     jobs = _jobs("case_grid", "phase_sheet")
