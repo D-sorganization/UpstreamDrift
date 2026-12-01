@@ -27,6 +27,7 @@ import numpy.typing as npt
 from src.shared.python import hand_size
 from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 from src.shared.python.contracts import require
+from src.shared.python.grip_spec.vectors import unit_vector
 
 #: Stature band the scaffold is defined over, as in :mod:`hand_size`.
 STATURE_RANGE_M = (1.35, 2.20)
@@ -130,17 +131,6 @@ def _require_stature(stature_m: float) -> float:
     require(math.isfinite(value), f"stature_m must be finite, got {value}")
     require(low <= value <= high, f"stature_m {value} outside [{low}, {high}] m")
     return value
-
-
-def _unit(axis: npt.ArrayLike, name: str = "axis") -> npt.NDArray[np.float64]:
-    """DbC: normalise a 3-vector, refusing a wrong shape or a zero vector."""
-    vector = np.asarray(axis, dtype=float)
-    require(
-        vector.shape == (3,), f"{name} must be a 3-vector, got shape {vector.shape}"
-    )
-    norm = float(np.linalg.norm(vector))
-    require(norm > 1e-12, f"{name} must not be a zero vector")
-    return vector / norm
 
 
 def _bearing(
@@ -307,7 +297,7 @@ def v_ray_azimuth_deg(
     sweeps toward the right eye. Only direction ratios enter, so one preset reads
     the same azimuth at any stature.
     """
-    axis = _unit(shaft_axis)
+    axis = unit_vector(shaft_axis)
     chin = _bearing(head.chin_m, axis)
     eye = _bearing(head.right_eye_m, axis)
     theta = math.radians(V_RAY_BASE_DEG + roll_deg)

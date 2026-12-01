@@ -26,6 +26,7 @@ import numpy as np
 import numpy.typing as npt
 
 from src.shared.python.contracts import require
+from src.shared.python.grip_spec.vectors import unit_vector
 
 #: Address shaft axis: ``+y`` down the shaft toward the clubhead.
 SHAFT_AXIS_UNIT: Final[tuple[float, float, float]] = (0.0, 1.0, 0.0)
@@ -56,17 +57,6 @@ def _real(value: float, name: str) -> float:
     return number
 
 
-def _unit(axis: npt.ArrayLike, name: str) -> npt.NDArray[np.float64]:
-    """DbC: normalise a 3-vector, refusing a wrong shape or a zero vector."""
-    vector = np.asarray(axis, dtype=float)
-    require(
-        vector.shape == (3,), f"{name} must be a 3-vector, got shape {vector.shape}"
-    )
-    norm = float(np.linalg.norm(vector))
-    require(norm > 1e-12, f"{name} must not be a zero vector")
-    return vector / norm
-
-
 def _require_rotation(rotation: npt.ArrayLike) -> npt.NDArray[np.float64]:
     """DbC: a proper 3x3 rotation matrix."""
     matrix = np.asarray(rotation, dtype=float)
@@ -86,7 +76,7 @@ def rotation_about_axis(
     axis: npt.ArrayLike, angle_deg: float
 ) -> npt.NDArray[np.float64]:
     """Rodrigues rotation of *angle_deg* about *axis* (any length)."""
-    unit = _unit(axis, "axis")
+    unit = unit_vector(axis, "axis")
     theta = math.radians(_real(angle_deg, "angle_deg"))
     cos_t, sin_t = math.cos(theta), math.sin(theta)
     kx, ky, kz = (float(component) for component in unit)
@@ -112,8 +102,8 @@ def require_transverse_wrist_axis(
     strength and would absorb any roll residual silently. That is the #13757
     convention, and it is rejected on construction rather than corrected in a fit.
     """
-    shaft = _unit(shaft_axis, "shaft_axis")
-    wrist = _unit(wrist_axis, "wrist_axis")
+    shaft = unit_vector(shaft_axis, "shaft_axis")
+    wrist = unit_vector(wrist_axis, "wrist_axis")
     # acos(|dot|) is 0 deg for parallel axes and 90 deg for transverse ones, so
     # transversality is a *lower* bound on that angle.
     transverse = math.degrees(math.acos(min(abs(float(np.dot(shaft, wrist))), 1.0)))
@@ -197,8 +187,10 @@ def measure_wrist_set_deg(
     """
     require_transverse_wrist_axis(shaft_axis=shaft_axis, wrist_axis=wrist_axis)
     matrix = _require_rotation(rotation)
-    shaft = _unit(shaft_axis, "shaft_axis")
-    sense = _unit(np.cross(shaft, _unit(wrist_axis, "wrist_axis")), "shaft x wrist")
+    shaft = unit_vector(shaft_axis, "shaft_axis")
+    sense = unit_vector(
+        np.cross(shaft, unit_vector(wrist_axis, "wrist_axis")), "shaft x wrist"
+    )
     # Pull the shaft back through the rotation: the roll component annihilates.
     tilted = matrix.T @ shaft
     return math.degrees(

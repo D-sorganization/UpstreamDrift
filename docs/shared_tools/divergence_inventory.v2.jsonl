@@ -1032,6 +1032,7 @@
 {"path": "grip_spec/shaft_roll.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/types.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/validation.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/vectors.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/wrist_set.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "ground_model/__init__.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
 {"path": "ground_model/consumer_gateway.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
