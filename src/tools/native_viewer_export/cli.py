@@ -47,6 +47,7 @@ from src.tools.native_viewer_export.backends._scene_lighting import (
     LightingSettings,
     load_lighting,
 )
+from src.tools.native_viewer_export.club_history import ClubHistorySettings
 from src.tools.native_viewer_export.core import (
     DEFAULT_SPEEDS,
     ELLIPSOID_KINDS,
@@ -55,6 +56,7 @@ from src.tools.native_viewer_export.core import (
     ExportSettings,
     parse_ellipsoid_scale,
 )
+from src.tools.native_viewer_export.swing_planes import PlaneOverlaySettings
 from src.tools.native_viewer_export.display_units import (
     DISTANCE_UNITS,
     SPEED_UNITS,
@@ -80,6 +82,10 @@ from src.tools.native_viewer_export.runner import ExportJob, run_export
 from src.tools.native_viewer_export.ztcf_axial import SHADING_PARTS
 from src.tools.native_viewer_export.ztcf_ground import FORCE_PARTS
 from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES
+from src.tools.native_viewer_export.hand_nullspace_feed import (
+    NULLSPACE_LOADS,
+    NULLSPACE_OBJECTIVES,
+)
 from src.tools.native_viewer_export import camera_framing, shot_setup
 
 logger = logging.getLogger(__name__)
@@ -180,6 +186,13 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         "needs a dynamics bundle with efforts (default: off) (#15685)",
     )
     p.add_argument(
+        "--nullspace-ztcf",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="use strict Pinocchio ZTCF/ZVCF + min_cancellation nullspace "
+        "hand loads for 3D glyphs (default: off) (#16057)",
+    )
+    p.add_argument(
         "--ztcf-arrow-gain",
         type=float,
         default=1.0,
@@ -241,6 +254,37 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_swing_plane_arguments(p: argparse.ArgumentParser) -> None:
+    """Add the 3D FSP/ISP/MacKenzie overlay and least-cancellation hand-split
+    options (#16057); kept out of :func:`_add_hand_force_arguments` for the
+    function-lines budget."""
+    p.add_argument(
+        "--swing-plane-3d",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the Kwon FSP quad, the per-state ISP disc and ribbon and the "
+        "MacKenzie net-force arrow onto the 3D MuJoCo golfer itself, not as a "
+        "side plot; needs MuJoCo for the clubhead path and Pinocchio for the "
+        "club's Newton-Euler state (default: off) (#16057)",
+    )
+    p.add_argument(
+        "--hand-nullspace",
+        choices=("off", *NULLSPACE_LOADS),
+        default="off",
+        help="draw the hand-on-club split that cancels the least opposing force, "
+        "solved from the strict Pinocchio ZTCF/ZVCF club load of the named part "
+        "(total, ztcf or zvcf); fails closed without Pinocchio (default: off) (#16057)",
+    )
+    p.add_argument(
+        "--hand-nullspace-objective",
+        choices=NULLSPACE_OBJECTIVES,
+        default="min_cancellation",
+        help="which member of the hand-load null space to draw: the one that "
+        "minimises the opposing-force cancellation, or the minimum squared "
+        "force (alpha = 0) (default: min_cancellation) (#16057)",
+    )
+
+
 def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
     """Add the overlay and segment-shading options."""
     p.add_argument(
@@ -263,6 +307,7 @@ def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
         "replay with zero efforts, where only this flag draws them)",
     )
     _add_hand_force_arguments(p)
+    _add_swing_plane_arguments(p)
     _add_ellipsoid_arguments(p)
     p.add_argument(
         "--axial-impact-blackout",
@@ -558,7 +603,72 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_club_history_arguments(p: argparse.ArgumentParser) -> None:
+    """Club trace, shaft stroboscope, swing planes and mocap overlay (#16082 D1).
+
+    The MuJoCo-family workers draw the continuous clubhead ribbon, the
+    user-tunable frozen-shaft history, the distinct FSP/ISP plane discs and a
+    reference capture synced to the clip's own frame times.
+    """
+    group = p.add_argument_group(
+        "club history",
+        "continuous clubhead trace, stroboscopic frozen shafts, FSP/ISP plane "
+        "discs and a synced mocap reference in the MuJoCo-family scene "
+        "(#16082 PR-D1)",
+    )
+    group.add_argument(
+        "--club-trace",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the zero-gap world-space clubhead ribbon and the "
+        "frozen-shaft stroboscope; a source that would tear the ribbon aborts "
+        "the export instead of drawing the gap (default off; #16082 PR-D1)",
+    )
+    group.add_argument(
+        "--shaft-strobe-hz",
+        type=float,
+        default=None,
+        metavar="HZ",
+        help="frozen-shaft capture frequency of --club-trace "
+        "(default: ClubHistorySettings.strobe_hz)",
+    )
+    group.add_argument(
+        "--shaft-strobe-hold-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="how long each frozen shaft pose persists while the club moves "
+        "(default: ClubHistorySettings.strobe_hold_s)",
+    )
+    group.add_argument(
+        "--club-trace-settings",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="JSON document of ClubHistorySettings fields (radii, colours, "
+        "v_max_m_s, ribbon window)",
+    )
+    group.add_argument(
+        "--swing-planes",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the functional (Kwon) swing plane and the instantaneous "
+        "shaft-and-hub plane as distinct coloured discs; degenerate frames "
+        "draw no ISP rather than an invented plane (default off; #16082 PR-D1)",
+    )
+    group.add_argument(
+        "--mocap-overlay",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="reference .npz ('q', optional 'times_s'; the Tiger 2000 export "
+        "of #16082 PR-B1 among them) FK'd through the club pose model and "
+        "resolved onto the clip's frame times, drawn beside the replay",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
+    """The single source of the exporter's command-line and REST options."""
     p = argparse.ArgumentParser(
         prog="python -m src.tools.native_viewer_export",
         description=(
@@ -651,6 +761,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_overlay_arguments(p)
     _add_grip_and_ball_arguments(p)
     _add_clip_overlay_arguments(p)
+    _add_club_history_arguments(p)
     _add_camera_arguments(p)
     p.add_argument("--no-grid", action="store_true", help="skip the 2x2 clip")
     add_appearance_arguments(p)
@@ -750,6 +861,7 @@ def build_appearance(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def parse_size(text: str) -> tuple[int, int]:
+    """``WxH`` frame size string to an integer ``(width, height)`` pair."""
     try:
         w, h = (int(part) for part in text.lower().split("x"))
     except ValueError:
@@ -758,6 +870,7 @@ def parse_size(text: str) -> tuple[int, int]:
 
 
 def parse_speeds(text: str) -> tuple[float, ...]:
+    """Comma-separated playback speeds, e.g. ``1,0.5,0.25`` (empty = none)."""
     try:
         return tuple(float(part) for part in text.split(",") if part.strip())
     except ValueError:
@@ -840,6 +953,32 @@ def _card_panel_flag(args: argparse.Namespace) -> bool:
     return default_card_panel() if flag is None else bool(flag)
 
 
+def _club_history_for(args: argparse.Namespace) -> ClubHistorySettings | None:
+    """Trace/strobe settings of the flags, or ``None`` when the trace is off.
+
+    Raises ``ValueError`` when strobe knobs are given without ``--club-trace``.
+    """
+    strobes = (args.shaft_strobe_hz, args.shaft_strobe_hold_s)
+    if not args.club_trace:
+        if any(value is not None for value in strobes):
+            raise ValueError("--shaft-strobe-* tunes the club trace: pass --club-trace")
+        return None
+    settings = ClubHistorySettings()
+    if args.club_trace_settings is not None:
+        try:
+            doc = json.loads(Path(args.club_trace_settings).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"cannot read --club-trace-settings {args.club_trace_settings}: {exc}"
+            ) from exc
+        settings = ClubHistorySettings.from_dict(doc)
+    if args.shaft_strobe_hz is not None:
+        settings = replace(settings, strobe_hz=args.shaft_strobe_hz)
+    if args.shaft_strobe_hold_s is not None:
+        settings = replace(settings, strobe_hold_s=args.shaft_strobe_hold_s)
+    return settings
+
+
 def build_settings(args: argparse.Namespace) -> ExportSettings:
     """``ExportSettings`` from parsed arguments (raises ``ValueError``)."""
     base = ExportSettings.preview() if args.preset == "preview" else ExportSettings()
@@ -870,6 +1009,9 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         base,
         **_camera_changes(args),
         ellipsoid_panel=_panel_for(args),
+        club_history=_club_history_for(args),
+        swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
+        mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,
@@ -968,6 +1110,7 @@ def main(
                     visibility=_visibility_of(args),
                     axial_impact_blackout=args.axial_impact_blackout,
                     ztcf_zvcf_hand_force=args.ztcf_zvcf_hand_force,
+                    nullspace_ztcf=args.nullspace_ztcf,
                     ztcf_arrow_gain=args.ztcf_arrow_gain,
                     ztcf_view=args.ztcf_zvcf_view,
                     ztcf_quantity=args.ztcf_zvcf_quantity,
@@ -977,6 +1120,9 @@ def main(
                     arrow_style=args.arrow_style,
                     shaft_loads=settings.shaft_loads,
                     shaft_loads_part=settings.shaft_loads_part,
+                    swing_plane_3d=args.swing_plane_3d,
+                    hand_nullspace=args.hand_nullspace,
+                    hand_nullspace_objective=args.hand_nullspace_objective,
                 ),
             ),
         )

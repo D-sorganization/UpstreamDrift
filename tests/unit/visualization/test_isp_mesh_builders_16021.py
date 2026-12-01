@@ -95,6 +95,7 @@ def test_builders_and_tab(qtbot: Any) -> None:
     h = imb.IspTabRenderHelper(fsp_config=FspRenderConfig(alpha=0.45))
     t_s, pos = _MockRecorder().get_time_series("club_head_position")
     sc = h.build_scene_from_trajectory(t_s, pos, np.zeros(3), [0, 0, 1])
+    sc_f = dict(sc, force_components_n={"s": 40.0, "t": 20.0, "n": 10.0})
     vp, ov = _MockViewport(), Ns(plane=Ns(normal=[0, 0, 1], centroid=[0, 0, 1]))
     assert h.render_fsp_overlay(vp, ov) and vp.added[0][3] == pytest.approx(0.45)
     assert h.clear_fsp_overlay(vp) is None and len(vp.removed) == 1
@@ -103,9 +104,12 @@ def test_builders_and_tab(qtbot: Any) -> None:
     assert tab.isp_visual_mode == imb.IspVisualMode.FSP_OVERLAY and tab.ax3d.collections
     for mode in imb.IspVisualMode:
         h.set_mode(mode.value)
-        assert (ms := h.build_meshes(sc)) and all(_ok(m) for m in ms.values())
+        src = sc_f if mode == imb.IspVisualMode.FORCE_ARROWS else sc
+        assert (ms := h.build_meshes(src)) and all(_ok(m) for m in ms.values())
         tab.set_isp_visual_mode(mode)
         assert tab.isp_visual_mode == mode and len(tab.ax3d.collections) > 0
-    tab.set_isp_scene_data(sc)
+    h.set_mode(imb.IspVisualMode.FORCE_ARROWS)
+    assert h.build_meshes(sc) == {}  # trajectory scenes carry no invented forces
+    tab.set_isp_scene_data(sc_f)
     tab.set_isp_visual_mode(imb.IspVisualMode.FORCE_ARROWS)
     assert len(tab.ax3d.collections) > 1
