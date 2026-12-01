@@ -55,6 +55,22 @@ WP3_SCREEN_FAMILY: Final[tuple[str, ...]] = (
     "heldout_elpd",
     "concordance",
 )
+#: The one reference null :func:`hartigan_dip_screen` draws, and the disclosure
+#: that must travel with it. The dip is only affine-invariant, so this decides
+#: which published critical values a statistic may be read against — measured at
+#: null p95 0.0219 (normal) against 0.0278 (uniform). The table holds only what
+#: the code can produce: a family nobody draws is not a reportable calibration,
+#: and pairing the note with it here is what stops either half being edited
+#: alone (#16013 review item 4).
+DIP_REFERENCE_FAMILY: Final[str] = "standard_normal"
+WP3_DIP_REFERENCE_NOTES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        DIP_REFERENCE_FAMILY: (
+            "Monte Carlo null drawn from N(0,1), not uniform; not comparable to "
+            "published uniform-calibrated Hartigan critical values."
+        ),
+    }
+)
 #: sha256 over the canonical JSON of the registry; carried on every result so
 #: a verdict provably came from this record and not an edited copy.
 WP3_PLAN_DIGEST: Final[str] = hashlib.sha256(
@@ -118,6 +134,33 @@ def _missing_registered_screens(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(name for name in WP3_SCREEN_FAMILY if name not in present)
 
 
+def _require_registered_reference(owner: str, family: str, note: str) -> None:
+    """Refuse a calibration claim this module could not have produced.
+
+    ``reference_family`` and ``reference_note`` are a dip record's only statement
+    of what its p-value is comparable against, yet both were free strings that
+    nothing read: the factory built positionally so the defaults always won, and a
+    hand-built record could claim the uniform null — measured ~35 % away at p95 —
+    while keeping the note that says N(0,1), or name the drawn null and describe
+    another. The family is therefore bounded to what the code draws and the note
+    to the entry registered under it, the same way the level and plan rounds
+    bound the fields their factories refuse to deviate from (#16013).
+    """
+    try:
+        registered = WP3_DIP_REFERENCE_NOTES[family]
+    except KeyError:
+        raise ValueError(
+            f"{owner} reports a reference family this module never draws: "
+            f"{family!r} is not one of {sorted(WP3_DIP_REFERENCE_NOTES)}"
+        ) from None
+    if note != registered:
+        raise ValueError(
+            f"{owner}.reference_note must be the disclosure registered for "
+            f"{family!r}; the pair is what makes the statistic comparable, so "
+            "neither half travels alone"
+        )
+
+
 @dataclass(frozen=True)
 class GmmBicScreenResult:
     """Result of comparing 1-component H0 vs. 2-component GMM H1 via BIC."""
@@ -171,20 +214,18 @@ class HartiganDipResult:
     #: on the record, but the count of draws means nothing for reproduction
     #: without the draws themselves; the ELPD result keeps both (#16013).
     seed: int = 42
-    #: The dip is only affine-invariant, so the reference family changes the
-    #: null: the review measured null p95 0.0219 (normal) against 0.0278
-    #: (uniform), ~35 % apart from Hartigan's standard uniform calibration. A
-    #: bare statistic invites comparison against published critical values it
-    #: was not produced under, so the family travels with the number (#16013).
-    reference_family: str = "standard_normal"
-    reference_note: str = (
-        "Monte Carlo null drawn from N(0,1), not uniform; not comparable to "
-        "published uniform-calibrated Hartigan critical values."
-    )
+    #: The null the p-value was measured under and the disclosure registered for
+    #: it. Both defaults come from ``WP3_DIP_REFERENCE_NOTES``, so the pair the
+    #: factory produces and the pair a report reads cannot drift apart, and
+    #: ``__post_init__`` refuses either half being edited alone (#16013 review
+    #: item 4: the dip is only affine-invariant, so the family decides which
+    #: published critical values the statistic is comparable against).
+    reference_family: str = DIP_REFERENCE_FAMILY
+    reference_note: str = WP3_DIP_REFERENCE_NOTES[DIP_REFERENCE_FAMILY]
     plan_digest: str = WP3_PLAN_DIGEST
 
     def __post_init__(self) -> None:
-        """Bind the level, the verdict bit and the Monte Carlo p-value floor.
+        """Bind the level, the verdict bit, the Monte Carlo floor and the null.
 
         The run count is disclosed rather than pinned because coarsening it
         *raises* the smallest reportable p, so it cannot buy a rejection; that
@@ -208,6 +249,10 @@ class HartiganDipResult:
                 f"1/(n_permutations + 1) = {floor:g} for "
                 f"{self.n_permutations} reference draws"
             )
+        # Last, so every earlier refusal still fires on its own input.
+        _require_registered_reference(
+            type(self).__name__, self.reference_family, self.reference_note
+        )
 
 
 @dataclass(frozen=True)
@@ -626,6 +671,8 @@ def hartigan_dip_screen(
     lvl = _registered("alpha", alpha)
     xs = np.sort(x)
     dip, rng, n = _dip_stat(xs), np.random.default_rng(seed), int(xs.size)
+    # This draw is what DIP_REFERENCE_FAMILY names; switching the null means
+    # registering the family it becomes, not editing a report.
     ge = sum(
         1
         for _ in range(n_permutations)
@@ -640,6 +687,8 @@ def hartigan_dip_screen(
         pval < lvl,
         lvl,
         seed=seed,
+        reference_family=DIP_REFERENCE_FAMILY,
+        reference_note=WP3_DIP_REFERENCE_NOTES[DIP_REFERENCE_FAMILY],
         plan_digest=WP3_PLAN_DIGEST,
     )
 

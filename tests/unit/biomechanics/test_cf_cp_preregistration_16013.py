@@ -376,6 +376,46 @@ def test_dip_result_cannot_be_hand_built_at_a_shopped_level() -> None:
         dataclasses.replace(rejecting, p_value=1e-9)
 
 
+def test_dip_result_cannot_claim_a_null_the_module_never_drew() -> None:
+    """DbC: the calibration a record names must be one this code can produce.
+
+    ``reference_family`` exists because the dip is only affine-invariant, so a
+    bare statistic invites comparison against published critical values it was
+    not produced under (#16013 review item 4). Nothing read the field: the
+    factory builds positionally, so the default always won, and a hand-built
+    record could name any family at all — ``uniform`` among them, whose null the
+    review measured at p95 0.0278 against 0.0219 for the normal one, ~35 %
+    apart. A claim no check backs is the defect the level and digest rounds
+    closed, one field over.
+    """
+    retained, rejecting = _dip_pair()
+    assert retained.reference_family == "standard_normal"
+
+    with pytest.raises(ValueError, match="never draws"):
+        dataclasses.replace(rejecting, reference_family="uniform")
+    with pytest.raises(ValueError, match="never draws"):
+        dataclasses.replace(rejecting, reference_family="")
+
+
+def test_dip_result_cannot_pair_a_foreign_note_with_its_family() -> None:
+    """The note is a consequence of the family it labels, not free text.
+
+    The disclosure is what makes the family usable, so a record that names the
+    null it drew and describes another is worse than one that says nothing: it
+    reports N(0,1) calibration while steering the reader away from uniform
+    critical values, or the reverse. The pair is registered together, so neither
+    half can move alone.
+    """
+    _, rejecting = _dip_pair()
+    assert "n(0,1)" in rejecting.reference_note.lower()
+
+    with pytest.raises(ValueError, match="reference_note must be"):
+        dataclasses.replace(
+            rejecting,
+            reference_note="Calibrated against Hartigan's uniform null.",
+        )
+
+
 def test_gmm_result_cannot_be_hand_built_against_its_own_bic() -> None:
     """DbC: ``bic_favors_h1`` is an arithmetic consequence, not a free field."""
     record = cfi.screen_h0_vs_h1_gmm_bic(_bimodal(seed=13, n_each=80, sep=3.0))

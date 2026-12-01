@@ -161,6 +161,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 923 | `src/tools/bunker_shot_gui/export.py` |
 | 922 | `src/shared/python/shadow_tracker/service.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
+| 917 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 914 | `src/shared/python/workspace/necromatcher.py` |
 | 913 | `src/engines/physics_engines/opensim/python/tour_matching/native_diagnostic_contract.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |
@@ -196,7 +197,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 869 | `src/tools/native_viewer_export/overlay.py` |
 | 869 | `src/tools/simulation_backends_launcher/gui.py` |
 | 868 | `src/api/routes/bunker_workbench.py` |
-| 868 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 868 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
 | 867 | `src/api/services/chat_service.py` |
 | 867 | `src/tools/training_controller/gui.py` |
