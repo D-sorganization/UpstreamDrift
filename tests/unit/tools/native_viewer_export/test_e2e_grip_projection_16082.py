@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -171,12 +172,8 @@ def test_project_bundle_q_for_worker_fails_closed_on_nonconvergence(
         )
 
 
-def test_mujoco_worker_projects_before_mj_forward_when_enabled(
-    driver_fixture: dict[str, Any],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """mujoco_worker projects q[k] before mj_forward when job.closed_loop_grip=True."""
+def _stage_closed_loop_job(driver_fixture: dict[str, Any], tmp_path: Path) -> str:
+    """Persist bundle + one detached frame; return the worker job path."""
     co = driver_fixture["coord_order"]
     q_det = _detached_bundle_q(co, driver_fixture["q0"])
     bundle: InputBundle = driver_fixture["bundle"]
@@ -202,7 +199,16 @@ def test_mujoco_worker_projects_before_mj_forward_when_enabled(
     )
     job_path = tmp_path / "job.json"
     job.dump(job_path)
+    return str(job_path)
 
+
+def _patch_dummy_renderer(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Make the worker build a capture-only renderer; return its capture dict.
+
+    The real ``mujoco.Renderer`` running despite this patch is the #16133
+    order-dependence signal: the patch then missed the module object the
+    worker resolves in its late ``import mujoco``.
+    """
     captured: dict[str, Any] = {}
 
     class _DummyRenderer:
@@ -211,8 +217,10 @@ def test_mujoco_worker_projects_before_mj_forward_when_enabled(
             self.scene = SimpleNamespace(ngeom=0, maxgeom=1000, geoms=[])
 
         def update_scene(self, data: Any, camera: Any = None) -> None:
-            captured["pos_err"], captured["ori_err"] = _residual_from_data(
-                self.model, data
+            res = gp.measure_grip_closure_residual(self.model, data)
+            captured["pos_err"], captured["ori_err"] = (
+                res.pos_error_m,
+                res.ori_error_rad,
             )
 
         def render(self) -> np.ndarray:
@@ -221,18 +229,49 @@ def test_mujoco_worker_projects_before_mj_forward_when_enabled(
         def close(self) -> None:
             pass
 
-    def _residual_from_data(model: Any, data: Any) -> tuple[float, float]:
-        res = gp.measure_grip_closure_residual(model, data)
-        return res.pos_error_m, res.ori_error_rad
-
     monkeypatch.setattr(mujoco, "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
         "make_camera",
         lambda mj, view, j: SimpleNamespace(lookat=np.zeros(3)),
     )
+    return captured
 
-    mujoco_worker.main(str(job_path))
+
+def test_mujoco_worker_projects_before_mj_forward_when_enabled(
+    driver_fixture: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mujoco_worker projects q[k] before mj_forward when job.closed_loop_grip=True."""
+    captured = _patch_dummy_renderer(monkeypatch)
+    mujoco_worker.main(_stage_closed_loop_job(driver_fixture, tmp_path))
+
+    assert captured["pos_err"] <= 5e-3
+    assert captured["ori_err"] <= 5e-3
+
+
+def test_renderer_patch_reaches_worker_after_stale_mujoco_swap(
+    driver_fixture: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for #16133: survive a leaked sys.modules["mujoco"] swap.
+
+    tests/engines/physics_engines/test_myosuite_engine.py pops
+    sys.modules["mujoco"] without restoring it, so on an xdist worker that
+    ran it first, the module object bound here at collection time is stale
+    and mujoco_worker.main's late ``import mujoco`` resolves a different
+    one. Swap in a pass-through stand-in to reproduce that order in-process.
+    """
+    stale = mujoco
+    swap = ModuleType("mujoco")
+    swap.__dict__.update(stale.__dict__)
+    assert swap is not stale
+    monkeypatch.setitem(sys.modules, "mujoco", swap)
+
+    captured = _patch_dummy_renderer(monkeypatch)
+    mujoco_worker.main(_stage_closed_loop_job(driver_fixture, tmp_path))
 
     assert captured["pos_err"] <= 5e-3
     assert captured["ori_err"] <= 5e-3
