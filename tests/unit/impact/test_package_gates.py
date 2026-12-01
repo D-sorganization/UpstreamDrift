@@ -3,9 +3,11 @@
 CI audits a changed product package in two places that no unit test of the
 physics itself exercises: ``code-quality`` runs
 ``src/tools/code_quality_check.py`` whole-file over each changed product
-file, and ``unit-test-gate`` requires every new ``src/shared/python`` path
-to be registered in the committed shared-tools divergence inventory. Both
-were red on the first head of this PR, so both are asserted here.
+file, and the coverage test below requires every ``src/shared/python``
+impact path to be registered in a live-generated shared-tools divergence
+inventory. Under the #16118 artifact-only pilot ``unit-test-gate`` no
+longer blocks on registration in the committed inventory JSONL. Both
+checks were red on the first head of #16082, so both are asserted here.
 """
 
 from __future__ import annotations
