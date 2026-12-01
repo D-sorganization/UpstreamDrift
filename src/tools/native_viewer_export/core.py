@@ -73,6 +73,7 @@ from src.tools.native_viewer_export.inset_strip import (
     grf_series,
     grip_series,
 )
+from src.tools.native_viewer_export.settings_guards import ExportSettingsGuards
 
 if TYPE_CHECKING:
     from src.tools.native_viewer_export.ball import BallPlacement
@@ -131,7 +132,7 @@ class BackendUnavailable(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ExportSettings:
+class ExportSettings(ExportSettingsGuards):
     """Rendering options shared by every backend.
 
     Playback is time-based: video frame ``j`` shows the swing at
@@ -296,16 +297,7 @@ class ExportSettings:
             raise ValueError("the 2x2 grid needs exactly four views")
         if self.shading is not None and not isinstance(self.shading, ForceColorScale):
             raise TypeError("shading must be a ForceColorScale or None")
-        for flag in (
-            "force_vectors",
-            "torque_vectors",
-            "palm_thumb_force",
-            "drift_arrow",
-            "event_captions",
-            "model_card_panel",
-        ):
-            if not isinstance(getattr(self, flag), bool):
-                raise TypeError(f"{flag} must be bool")
+        self.require_display_flags_bool()
         if self.palm_thumb_force and not self.overlays:
             raise ValueError("palm_thumb_force needs overlays (omit --no-overlay)")
         if not isinstance(self.interface_ellipsoids, (tuple, list)):
@@ -336,6 +328,7 @@ class ExportSettings:
         ):
             raise ValueError("mobility_condition_cutoff must be positive")
         require_ellipsoid_color_mode(self.ellipsoid_color_by)
+        self.validate_telemetry_seam()
         self._validate_club_history()
 
     def _validate_club_history(self) -> None:
@@ -1173,6 +1166,8 @@ def export_swing(
         clip_paths, frames, glyphs = _export_clip(
             backend, swing, settings, plan, out_dir, feed, factory, clip
         )
+        # one sidecar per export run: only the base clip plan records it
+        settings = settings.cleared_for_extra_clips()
         paths.update(clip_paths)
         counts[plan.suffix] = frames
         glyph_counts.extend(glyphs)
