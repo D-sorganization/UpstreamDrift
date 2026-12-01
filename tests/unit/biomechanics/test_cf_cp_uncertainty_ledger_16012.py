@@ -176,6 +176,133 @@ def test_trial_outcome_record_refuses_reason_on_passed_trial() -> None:
     assert TrialOutcomeRecord("t2", "g1", False, "marker_dropout").passed is False
 
 
+def test_uncertainty_summary_refuses_impossible_records() -> None:
+    """A published draw summary cannot state a value no sample set can produce.
+
+    Every other record in this module refuses a field its own primitives
+    contradict; ``ObservableUncertaintySummary`` was the last one with no guard
+    at all, so a hand-built report could publish ``NaN``, a negative spread, an
+    inverted quantile bracket or a summary of zero draws.
+    """
+    good = ObservableUncertaintySummary(1.0, 0.25, 0.5, 1.5, 40)
+    assert good.n_valid_draws == 40
+    cases = [
+        ({"mean": float("nan")}, "mean"),
+        ({"mean": float("inf")}, "mean"),
+        ({"mean": "1.0"}, "mean"),
+        ({"std": float("nan")}, "std"),
+        ({"std": -1.0}, "std"),
+        ({"draw_low_quantile": float("nan")}, "draw_low_quantile"),
+        ({"draw_low_quantile": 1.5, "draw_high_quantile": 0.5}, "draw_low_quantile"),
+        ({"n_valid_draws": 0}, "n_valid_draws"),
+        ({"n_valid_draws": -3}, "n_valid_draws"),
+        ({"n_valid_draws": 12.5}, "n_valid_draws"),
+        ({"n_valid_draws": "40"}, "n_valid_draws"),
+        ({"n_valid_draws": True}, "n_valid_draws"),
+    ]
+    for override, match in cases:
+        fields: dict[str, float | int | str] = {
+            "mean": 1.0,
+            "std": 0.25,
+            "draw_low_quantile": 0.5,
+            "draw_high_quantile": 1.5,
+            "n_valid_draws": 40,
+        }
+        fields.update(override)
+        with pytest.raises(ValueError, match=match):
+            ObservableUncertaintySummary(**fields)  # type: ignore[arg-type]
+
+
+def test_single_draw_summary_cannot_claim_a_spread() -> None:
+    """One valid draw has no spread and no interval width, by ``_summarize_samples``."""
+    for std, low, high in ((0.5, 0.5, 1.5), (0.0, 0.5, 1.5), (0.25, 1.0, 1.0)):
+        with pytest.raises(ValueError, match="single valid draw"):
+            ObservableUncertaintySummary(1.0, std, low, high, 1)
+    assert ObservableUncertaintySummary(1.0, 0.0, 1.0, 1.0, 1).std == 0.0
+
+
+def test_report_summaries_share_one_draw_count() -> None:
+    """The four observables come from one draw loop, so they share a draw count.
+
+    ``propagate_observable_uncertainty`` appends every accepted draw to all
+    four buckets, so a report whose observables disagree about how many draws
+    survived describes a run that cannot have happened.
+    """
+
+    def _summary(draws: int) -> ObservableUncertaintySummary:
+        """A legal summary carrying ``draws`` valid draws."""
+        return ObservableUncertaintySummary(1.0, 0.25, 0.5, 1.5, draws)
+
+    with pytest.raises(ValueError, match="n_valid_draws"):
+        PropagatedUncertaintyReport(
+            _summary(40), _summary(40), _summary(40), _summary(3)
+        )
+    report = PropagatedUncertaintyReport(*(_summary(40) for _ in range(4)))
+    assert report.shaft_rate.n_valid_draws == 40
+
+
+def test_propagate_builder_satisfies_the_summary_contract() -> None:
+    """The shipped propagation path still constructs under the new guards."""
+    t, hub, head = _make_swing(n=25)
+    rep = propagate_observable_uncertainty(
+        t, hub, head, UncertaintyNoiseConfig(so3_sigma_rad=0.35, n_draws=12, seed=5)
+    )
+    obs = (rep.kappa_h, rep.psi_hub, rep.shaft_rate, rep.hub_rate)
+    assert {o.n_valid_draws for o in obs} == {12}
+    assert all(o.std >= 0.0 and np.isfinite(o.mean) for o in obs)
+    assert all(o.draw_low_quantile <= o.draw_high_quantile for o in obs)
+
+
+def test_summary_normalises_numpy_scalars() -> None:
+    """A numpy-produced summary is stored as plain ``float``/``int``."""
+    arr = np.array([1.0, 1.2, 0.9, 1.1])
+    summary = ObservableUncertaintySummary(
+        np.float64(arr.mean()),
+        np.std(arr, ddof=1),
+        np.percentile(arr, 2.5),
+        np.percentile(arr, 97.5),
+        np.int64(arr.size),
+    )
+    assert type(summary.mean) is float
+    assert type(summary.std) is float
+    assert type(summary.n_valid_draws) is int
+    assert summary.n_valid_draws == 4
+
+
+def test_reason_counts_accept_a_numpy_integer_tally() -> None:
+    """``reason_counts`` follows the same integer rule as the per-golfer maps.
+
+    ``_count`` accepts ``np.integer`` for ``per_golfer_trials`` while the reason
+    ledger rejected it, so the natural producer of a tally (``np.bincount``)
+    raised on an honest record. Widening one path to the other invents nothing.
+    """
+    rep = FailedAttritionReport(
+        total_trials=10,
+        passed_trials=8,
+        failed_trials=2,
+        attrition_rate=0.2,
+        per_golfer_trials={"g1": 10},
+        per_golfer_failures={"g1": 2},
+        reason_counts={"marker_dropout": np.int64(2)},
+        max_golfer_imbalance=0.0,
+        status="attrition_exceeds_budget",
+    )
+    assert dict(rep.reason_counts) == {"marker_dropout": 2}
+    assert rep.qualifies is False
+    with pytest.raises(ValueError, match="reason_counts\\['bad'\\]"):
+        FailedAttritionReport(
+            total_trials=10,
+            passed_trials=8,
+            failed_trials=2,
+            attrition_rate=0.2,
+            per_golfer_trials={"g1": 10},
+            per_golfer_failures={"g1": 2},
+            reason_counts={"bad": True},
+            max_golfer_imbalance=0.0,
+            status="attrition_exceeds_budget",
+        )
+
+
 def test_non_real_numbers_refuse_with_value_error() -> None:
     """Every numeric boundary refuses a non-number with ValueError, not TypeError.
 

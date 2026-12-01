@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 from typing import Any, Final, TypeAlias
 
@@ -161,6 +161,44 @@ class ObservableUncertaintySummary:
     draw_high_quantile: float
     n_valid_draws: int
 
+    def __post_init__(self) -> None:
+        """Refuse a summary that ``_summarize_samples`` could not have produced.
+
+        No verdict on this record reads these fields, but the report publishes
+        them to the wave's plots and gates, so a negative spread, an inverted
+        quantile bracket or a mean over zero draws is still a false record — the
+        standard ``reason_counts`` and ``TrialOutcomeRecord`` are already held to.
+        This was the last published record in the module with no guard at all.
+        """
+        for attr in ("mean", "std", "draw_low_quantile", "draw_high_quantile"):
+            object.__setattr__(self, attr, _finite(attr, getattr(self, attr)))
+        draws = _count("n_valid_draws", self.n_valid_draws)
+        if draws < 1:
+            raise ValueError(
+                "n_valid_draws must report at least one valid draw; an empty "
+                "bucket has no mean, spread or quantile"
+            )
+        object.__setattr__(self, "n_valid_draws", draws)
+        if self.std < 0.0:
+            raise ValueError(
+                f"std is a spread over draws and cannot be negative, got {self.std!r}"
+            )
+        if self.draw_low_quantile > self.draw_high_quantile:
+            raise ValueError(
+                "draw_low_quantile must not exceed draw_high_quantile: the 2.5th "
+                "percentile of one sample set always sits below the 97.5th, got "
+                f"{self.draw_low_quantile!r} > {self.draw_high_quantile!r}"
+            )
+        if draws == 1 and (
+            self.std != 0.0 or self.draw_low_quantile != self.draw_high_quantile
+        ):
+            raise ValueError(
+                "a single valid draw has zero spread and a degenerate bracket, so "
+                "one n_valid_draws must carry std 0.0 with equal quantiles, got "
+                f"std={self.std!r} and [{self.draw_low_quantile!r}, "
+                f"{self.draw_high_quantile!r}]"
+            )
+
 
 @dataclass(frozen=True)
 class PropagatedUncertaintyReport:
@@ -170,6 +208,21 @@ class PropagatedUncertaintyReport:
     psi_hub: ObservableUncertaintySummary
     shaft_rate: ObservableUncertaintySummary
     hub_rate: ObservableUncertaintySummary
+
+    def __post_init__(self) -> None:
+        """Require the four observables to report the same surviving draw count.
+
+        ``propagate_observable_uncertainty`` appends one value per accepted draw
+        to every bucket, so the count belongs to the run rather than to the
+        observable; four different counts describe a run that cannot have
+        happened.
+        """
+        counts = {f.name: getattr(self, f.name).n_valid_draws for f in fields(self)}
+        if len(set(counts.values())) > 1:
+            raise ValueError(
+                "each observable must report the same n_valid_draws because one "
+                f"draw loop produces all four, got {counts}"
+            )
 
 
 def _rodrigues_matrix(rotvec: FloatArray) -> FloatArray:
@@ -658,13 +711,8 @@ def _reason_partition_of(
     for reason, count in reason_counts.items():
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason_counts keys must be non-empty strings")
-        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-            raise ValueError(
-                f"reason_counts[{reason!r}] must be a non-negative integer count, "
-                f"got {count!r}"
-            )
-        partition[reason] = count
-        total += count
+        partition[reason] = _count(f"reason_counts[{reason!r}]", count)
+        total += partition[reason]
     if total != failed_trials:
         raise ValueError(
             f"reason_counts must partition failed_trials, expected {failed_trials} "
