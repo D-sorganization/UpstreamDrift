@@ -161,3 +161,21 @@ def test_ramp_and_split_exclude_each_other() -> None:
             impact_index=360,
             impulse_ramp=ref.ImpulseRamp(time_s=T_I, dv=np.zeros(3)),
         )
+
+
+def test_tracking_smoothing_refreshes_the_receipt_impact_split() -> None:
+    """The receipt carries the ramp decided at tracking time, after IK."""
+    t = _times()
+    lane = SimpleNamespace(
+        rate_hz=RATE,
+        impact_index=360,
+        impact_time_s=T_I,
+        ball_impact=None,
+        pre_contact_cutoff_hz=None,
+    )
+    lane.impact_split_report = lambda: {"impulse_ramp": lane.impulse_ramp_report}
+    ik_report = {"impact_split": {"source": "built before tracking"}}
+    q = np.c_[np.sin(2 * t), np.cos(t), t]
+    out = ref.smooth_lane_into_receipt(q, lane, 12.0, sim=SIM, ik_report=ik_report)
+    np.testing.assert_allclose(out, ref.smooth_reference(q, RATE, 12.0))
+    assert ik_report["impact_split"]["impulse_ramp"]["applied"] is False

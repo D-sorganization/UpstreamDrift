@@ -327,6 +327,24 @@ def smooth_lane(
     return smooth_reference(q, lane.rate_hz, cut, impulse_ramp=ramp)
 
 
+def smooth_lane_into_receipt(
+    q: np.ndarray,
+    lane: Any,
+    cutoff_hz: float,
+    *,
+    sim: Any,
+    ik_report: dict[str, Any],
+) -> np.ndarray:
+    """:func:`smooth_lane` for the tracking reference, then refresh the
+    receipt's ``impact_split`` block: the IK stage builds it before the ramp
+    is decided, so without the refresh the ramp record never reaches the
+    receipt. Postcondition: ``ik_report["impact_split"]`` is the lane's
+    report after this smoothing."""
+    out = smooth_lane(q, lane, cutoff_hz, sim=sim)
+    ik_report["impact_split"] = lane.impact_split_report()
+    return out
+
+
 def smooth_reference_bayesian(
     q: np.ndarray,
     rate_hz: float,
