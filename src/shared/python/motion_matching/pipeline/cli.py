@@ -1430,6 +1430,32 @@ def _bundle_adjust(
     )
 
 
+def _with_address_lie_sole(
+    spec: dict[str, Any], plant: Any, lane: Lane
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """``spec`` with ``club.sole_point_m`` from the capture address lie when it
+    states none and the capture tracks the club (#15296, #16120); the record
+    is the receipt's provenance. A stated sole is kept untouched."""
+    from src.shared.python.motion_matching.club_models import document_sole_point_m
+    from src.shared.python.motion_matching.pipeline import address_club
+
+    if document_sole_point_m(spec) is not None or not (
+        address_club.lane_has_club_markers(lane.labels)
+    ):
+        return spec, None
+    record = address_club.address_lie_sole(
+        spec,
+        plant.create_ik({}),
+        lane.labels,
+        lane.points,
+        ground_normal=tuple(lane.ground.normal),
+    )
+    return {
+        **spec,
+        "club": {**spec["club"], "sole_point_m": record["sole_point_m"]},
+    }, record
+
+
 @precondition(lambda args: args is not None, "args must not be None")
 def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
     """Run the pipeline through the calibrated address (no trajectory or dynamics)."""
@@ -1465,8 +1491,11 @@ def calibrate_run(args: argparse.Namespace) -> CalibratedRun:
     lane.set_girdle_range(getattr(args, "ik_girdle_range_deg", None))
 
     lane.gaze_weight = float(getattr(args, "gaze_weight", 0.0))
+    base_spec, sole_record = _with_address_lie_sole(base_spec, plant, lane)
 
     cal_res = _calibrate_and_scale(ctx, lane, base_spec, upper_base, upper, labels)
+    if sole_record is not None:
+        cal_res.address_report["club_sole_derivation"] = sole_record
     if chosen.report():  # only a non-default selection: default receipts keep
         cal_res.address_report["marker_selection"] = chosen.report()
     cal_res = _bundle_adjust(args, lane, labels, cal_res)

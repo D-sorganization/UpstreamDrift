@@ -18,7 +18,7 @@ origin along z, hands near y = -(length - butt offset).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -161,6 +161,23 @@ def _address_ground_normal(shaft_elevation_deg: float, head_roll_deg: float) -> 
     elevation, roll = math.radians(shaft_elevation_deg), math.radians(head_roll_deg)
     level = math.cos(elevation)
     return (level * math.sin(roll), -math.sin(elevation), level * math.cos(roll))
+
+
+def address_lie_deg(ground_normal_in_club: Sequence[float]) -> tuple[float, float]:
+    """``(shaft_elevation_deg, head_roll_deg)`` of a club-body-frame ground normal.
+
+    Inverse of :func:`_address_ground_normal`; raises ``ValueError`` unless the
+    normal is a finite nonzero 3-vector whose shaft elevation is in (0, 90].
+    """
+    up = np.asarray(ground_normal_in_club, dtype=float)
+    norm = float(np.linalg.norm(up)) if up.shape == (3,) else 0.0
+    if not math.isfinite(norm) or norm == 0.0:
+        raise ValueError(f"ground normal must be a finite nonzero 3-vector: {up}")
+    x, y, z = up / norm
+    elevation = math.degrees(math.asin(-y))
+    if not 0.0 < elevation <= 90.0:
+        raise ValueError(f"shaft elevation {elevation:.2f} deg is not in (0, 90]")
+    return elevation, math.degrees(math.atan2(x, z))
 
 
 def sole_offset_m(

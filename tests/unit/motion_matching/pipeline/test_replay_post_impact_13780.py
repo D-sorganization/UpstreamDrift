@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from src.shared.python.model_appearance.ball import MAX_TEE_HEIGHT_M, TeeHeightWarning
 from src.shared.python.motion_matching.pipeline import replay_post_impact as rpi
 
 pytestmark = [pytest.mark.unit, pytest.mark.slow]
@@ -57,14 +59,8 @@ def test_assert_post_impact_acceptance_fails_when_post_dominates() -> None:
         rpi.assert_post_impact_acceptance(report)
 
 
-def test_capture_a_replay_refuses_the_floating_ball() -> None:
-    """The committed seeds receipt tees its ball 106.3 mm up (#16120).
-
-    Its address face centre sits 127.9 mm above the ground, above the Rules of
-    Golf 4 in tee, so the replay fails closed instead of striking a floating
-    ball. The replay phase bands return once the driver document states its
-    club sole and the receipt is regenerated.
-    """
+@pytest.fixture(scope="module")
+def capture_a_run() -> tuple[dict, list]:
     pytest.importorskip("mujoco")
     try:
         from src.motion_capture.capture_registry import resolve_capture
@@ -72,8 +68,65 @@ def test_capture_a_replay_refuses_the_floating_ball() -> None:
         resolve_capture("capture-A")
     except (OSError, ValueError, ModuleNotFoundError) as exc:
         pytest.skip(f"capture-A unavailable: {exc}")
-    with pytest.raises(ValueError, match=r"106\.\d mm tee.*Rules of Golf"):
-        rpi.capture_a_replay_report(seeds_dir=SEEDS)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", TeeHeightWarning)
+        report = rpi.capture_a_replay_report(seeds_dir=SEEDS)
+    return report, [w.message for w in caught if w.category is TeeHeightWarning]
+
+
+@pytest.fixture(scope="module")
+def capture_a_report(capture_a_run: tuple[dict, list]) -> dict:
+    return capture_a_run[0]
+
+
+def test_legacy_capture_a_warns_of_its_floating_ball(capture_a_run) -> None:
+    """#16120: the unsoled committed document tees the ball above 4 in; legacy
+    runs replay with a structured warning, soled runs refuse (see the contract)."""
+    warned = capture_a_run[1]  # one per replay of the committed address
+    assert warned, "no TeeHeightWarning for the legacy 106.3 mm tee"
+    for warning in warned:
+        assert warning.tee_height_m == pytest.approx(0.1063, abs=5e-4)
+        assert warning.max_tee_height_m == MAX_TEE_HEIGHT_M
+
+
+def test_capture_a_report_splits_at_detected_impact(capture_a_report: dict) -> None:
+    phases = capture_a_report["phases"]
+    assert phases["fd_rms_address_to_impact_m"] is not None
+    assert phases["fd_rms_after_impact_m"] is not None
+    assert phases["address_to_impact_frames"] > 0
+    assert phases["after_impact_frames"] > 0
+    three = phases["three_phase"]
+    assert three["top_time_s"] < three["impact_time_s"]
+    assert three["top_to_impact_frames"] > 0
+    assert capture_a_report["impact_time_s"] == pytest.approx(three["impact_time_s"])
+
+
+def test_capture_a_address_to_impact_within_documented_band(
+    capture_a_report: dict,
+) -> None:
+    pre = capture_a_report["phases"]["fd_rms_address_to_impact_m"]
+    assert pre <= rpi.ADDRESS_TO_IMPACT_DOCUMENTED_MAX_M
+
+
+def test_capture_a_perturbation_sweep_shows_post_impact_amplification(
+    capture_a_report: dict,
+) -> None:
+    sweep = capture_a_report["perturbation_sweep"]
+    sens = sweep["replay_sensitivity"]
+    assert sens["growth_rate_after_impact_per_s"] > 0
+    assert sens["amplification_after_impact"] > sens["amplification_address_to_impact"]
+    assert sweep["timestep"][0]["dt_scale"] == min(rpi.DT_SCALE_FACTORS)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Post-impact RMS exceeds 2x address-to-impact: follow-through reference "
+        "branching (#12042), not impact timing or integrator step alone"
+    ),
+)
+def test_capture_a_post_impact_acceptance(capture_a_report: dict) -> None:
+    rpi.assert_post_impact_acceptance(capture_a_report)
 
 
 def test_committed_capture_a_receipt_matches_structure() -> None:

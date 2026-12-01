@@ -8,6 +8,8 @@ rendering must both call :func:`ball_position_at_address`.
 
 from __future__ import annotations
 
+import warnings
+
 from collections.abc import Sequence
 
 import numpy as np
@@ -20,19 +22,39 @@ BALL_RADIUS_M: float = 0.021335
 MAX_TEE_HEIGHT_M: float = 4 * 0.0254
 
 
+class TeeHeightWarning(UserWarning):
+    """A legacy (unsoled) address needs a tee above ``MAX_TEE_HEIGHT_M`` (#16120).
+
+    Structured: ``tee_height_m`` is the measured tee, ``max_tee_height_m`` the
+    Rules of Golf cap. Soled documents refuse instead of warning.
+    """
+
+    def __init__(self, tee_height_m: float) -> None:
+        self.tee_height_m = float(tee_height_m)
+        self.max_tee_height_m = MAX_TEE_HEIGHT_M
+        super().__init__(
+            f"address face centre needs a {tee_height_m * 1e3:.1f} mm tee, above the "
+            f"{MAX_TEE_HEIGHT_M * 1e3:.1f} mm Rules of Golf maximum (legacy unsoled "
+            "document: replayed, not certifiable)"
+        )
+
+
 def teed_ball_at_address(
     face_centre_m: Sequence[float] | NDArray[np.float64],
     face_normal: Sequence[float] | NDArray[np.float64],
     *,
     ground_height_m: float,
     radius_m: float = BALL_RADIUS_M,
+    enforce_max_tee: bool = True,
 ) -> NDArray[np.float64]:
     """Ball centred at the address face-centre height on the real ground (#16120).
 
     The tee height is face-centre z minus ``radius_m`` minus ``ground_height_m``.
     Precondition: it lies in ``[0, MAX_TEE_HEIGHT_M]``; otherwise ``ValueError``
     names it, because the ball would be in the ground or above any legal tee.
-    The ball is never moved to fit.
+    With ``enforce_max_tee=False`` (a legacy document that states no club
+    sole) a tee above the cap emits :class:`TeeHeightWarning` instead; a buried
+    ball always fails. The ball is never moved to fit.
     Postcondition: as :func:`ball_position_at_address` with the ball bottom on
     the tee.
     """
@@ -48,11 +70,13 @@ def teed_ball_at_address(
             f"address face centre puts the ball {-tee_m * 1e3:.1f} mm below the "
             "ground; the club address pose is in the ground"
         )
-    if tee_m > MAX_TEE_HEIGHT_M:
+    if tee_m > MAX_TEE_HEIGHT_M and enforce_max_tee:
         raise ValueError(
             f"address face centre needs a {tee_m * 1e3:.1f} mm tee, above the "
             f"{MAX_TEE_HEIGHT_M * 1e3:.1f} mm Rules of Golf maximum"
         )
+    if tee_m > MAX_TEE_HEIGHT_M:
+        warnings.warn(TeeHeightWarning(tee_m), stacklevel=2)
     return ball_position_at_address(
         centre,
         face_normal,

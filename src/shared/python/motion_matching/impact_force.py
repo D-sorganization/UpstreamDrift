@@ -100,6 +100,9 @@ class ImpactForce:
     trigger: str = "time"
     passage_point_m: Array | None = None
     scheduled: bool = False
+    #: refuse a tee above 4 in (a soled document); False only for legacy
+    #: documents with no ``club.sole_point_m``, which warn instead (#16120)
+    enforce_max_tee: bool = field(default=True, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.frame, str) or not self.frame:
@@ -144,8 +147,12 @@ class ImpactForce:
         swing_span_s: tuple[float, float],
         ball_centre_m: Any = None,
     ) -> ImpactForce:
-        """Plan at the spec's rendered face centre along its face normal."""
+        """Plan at the spec's rendered face centre along its face normal.
+
+        The 4 in tee cap is enforced when the spec states ``club.sole_point_m``.
+        """
         from src.shared.python.motion_matching import club_face_target as cft
+        from src.shared.python.motion_matching.club_models import document_sole_point_m
 
         return cls(
             frame=cft.FACE_FRAME,
@@ -154,6 +161,7 @@ class ImpactForce:
             t_start_s=t_start_s,
             swing_span_s=swing_span_s,
             ball_centre_m=ball_centre_m,
+            enforce_max_tee=document_sole_point_m(spec) is not None,
         )
 
     @property
@@ -179,12 +187,18 @@ class ImpactForce:
         The passage point is the address face centre and the ball the shared
         :func:`model_appearance.ball.teed_ball_at_address`, centred at the
         face-centre height on the lane's ground. Raises ``ValueError`` when
-        that ball would be buried or above a legal 4 in tee (#16120).
+        that ball would be buried, or above a legal 4 in tee for a soled plan
+        (a legacy plan warns, ``enforce_max_tee``; #16120).
         """
         from src.shared.python.model_appearance.ball import teed_ball_at_address
 
         point, normal = self._point_and_normal(np.asarray(q0, dtype=float), poses)
-        ball = teed_ball_at_address(point, normal, ground_height_m=ground_height_m)
+        ball = teed_ball_at_address(
+            point,
+            normal,
+            ground_height_m=ground_height_m,
+            enforce_max_tee=self.enforce_max_tee,
+        )
         return replace(self.with_passage(point), ball_centre_m=ball)
 
     def rearmed(self, lead_s: float = PASSAGE_ARM_LEAD_S) -> ImpactForce:

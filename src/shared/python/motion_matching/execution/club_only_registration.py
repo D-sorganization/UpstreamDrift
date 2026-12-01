@@ -129,6 +129,15 @@ def _address_cluster(
     return address
 
 
+def address_cluster(
+    labels: Sequence[str],
+    points_m: np.ndarray,
+    settings: ClubOnlySettings | None = None,
+) -> np.ndarray:
+    """Mean address positions of ``labels`` after the input and rigidity checks."""
+    return _address_cluster(labels, points_m, settings or ClubOnlySettings())
+
+
 def derive_club_only_offsets(
     labels: Sequence[str],
     points_m: np.ndarray,
