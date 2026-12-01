@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -205,9 +206,11 @@ def _stage_closed_loop_job(driver_fixture: dict[str, Any], tmp_path: Path) -> st
 def _patch_dummy_renderer(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Make the worker build a capture-only renderer; return its capture dict.
 
-    The real ``mujoco.Renderer`` running despite this patch is the #16133
-    order-dependence signal: the patch then missed the module object the
-    worker resolves in its late ``import mujoco``.
+    #16133: sibling suites (test_myosuite_engine) pop sys.modules["mujoco"]
+    without restoring, so the object bound here at collection time can be
+    stale by the time mujoco_worker.main does its late ``import mujoco``.
+    Patch the module that import will actually resolve, not this file's
+    binding, or the real Renderer runs and the test order-depends on xdist.
     """
     captured: dict[str, Any] = {}
 
@@ -229,7 +232,7 @@ def _patch_dummy_renderer(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(mujoco, "Renderer", _DummyRenderer)
+    monkeypatch.setattr(importlib.import_module("mujoco"), "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
         "make_camera",
