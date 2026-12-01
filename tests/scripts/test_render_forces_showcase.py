@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
+from types import ModuleType
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,6 +18,20 @@ pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "docs/development/full_body_models/full_body_spec_anthro_driver.json"
+
+
+def _fake_pinocchio(monkeypatch: pytest.MonkeyPatch, *, with_rnea: bool = True) -> None:
+    """Put a synthetic ``pinocchio`` in ``sys.modules`` (no install needed in CI)."""
+    module = ModuleType("pinocchio")
+    if with_rnea:
+        module.rnea = lambda *_a: np.zeros(1)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pinocchio", module)
+
+
+@pytest.fixture(autouse=True)
+def _pinocchio_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The strict-audit clip is testable with or without a real Pinocchio install."""
+    _fake_pinocchio(monkeypatch)
 
 
 def _tiny_bundle(path: Path, steps: int = 40) -> Path:
@@ -288,3 +305,209 @@ def test_smoke_renders_a_tiny_clean_clip(tmp_path: Path) -> None:
     files = [out / f for f in clip["files"]]
     assert files and all(f.is_file() and f.stat().st_size > 0 for f in files)
     assert all(f.parent.name == "clean" for f in files)
+
+
+# --------------------------------------------------------------------------- #
+# #16117 — club_forces runs the strict Pinocchio ZTCF/ZVCF audit, the rest does not
+# --------------------------------------------------------------------------- #
+
+STRICT_PLAN_KINDS = ("clean", "grf", "club_forces")
+
+
+def _strict_plan(tmp_path: Path, kinds: tuple[str, ...] = STRICT_PLAN_KINDS) -> Any:
+    bundle = tmp_path / "b.npz"
+    bundle.write_bytes(b"x")
+    argv = [
+        "--swing",
+        f"driver={bundle}",
+        "--out",
+        str(tmp_path / "o"),
+        "--clips",
+        ",".join(kinds),
+    ]
+    return rfs.plan_from_args(rfs.build_parser().parse_args(argv))
+
+
+def _strict_clip_feed(options: Any) -> Any:
+    """The feed ``build_overlay_feed`` yields for ``options`` (#16057 wiring).
+
+    The strict branch replaces ``extra_arrows``/``extra_legend`` with the
+    null-space feed's own, so the legend is the observable marker.
+    """
+    from src.tools.native_viewer_export.nullspace_ztcf_3d_feed import LEGEND
+    from src.tools.native_viewer_export.overlay_feed import OverlayFeed
+
+    if options is not None and options.nullspace_ztcf:
+        return OverlayFeed(
+            frame_at=lambda _i: None,
+            extra_arrows=lambda _i: (),
+            extra_legend=f"{LEGEND} | gain 1.0",
+        )
+    return OverlayFeed(frame_at=lambda _i: None)
+
+
+class _Exporter:
+    """``run_export`` stand-in: builds the overlay feed, then reports one clip.
+
+    Mirrors the real runner, which renders the clip *without* overlays when the
+    factory raises ``BackendUnavailable`` (``runner.run_export``); the showcase
+    must notice that substitution instead of recording the clip as audited.
+    """
+
+    def __init__(self, feed_of: Any = _strict_clip_feed) -> None:
+        self.feed_of = feed_of
+        self.options: dict[str, Any] = {}
+        self.rendered: list[str] = []
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import src.tools.native_viewer_export.overlay as overlay
+
+        monkeypatch.setattr(overlay, "build_overlay_feed", self._build)
+
+    def _build(self, _swing: Any, _engine: str, **kw: Any) -> Any:
+        self.options.setdefault(self.rendered[-1], kw.get("options"))
+        return self.feed_of(kw.get("options")), (0.0, 0.0, 1.0)
+
+    def __call__(self, job: Any, settings: Any, **kw: Any) -> list[Any]:
+        from src.tools.native_viewer_export.core import BackendUnavailable, ExportResult
+
+        self.rendered.append(job.out_dir.name)
+        try:
+            if settings.overlays:
+                kw["overlay_factory"](object(), "mujoco")
+        except BackendUnavailable:
+            pass  # run_export: log a warning, render the clip without overlays
+        return [ExportResult("mujoco", {}, 3)]
+
+
+def test_only_club_forces_requests_the_strict_audit() -> None:
+    assert rfs.CLIP_KINDS["club_forces"].strict_audit is True
+    assert rfs.CLIP_KINDS["clean"].strict_audit is False
+    assert rfs.CLIP_KINDS["grf"].strict_audit is False
+
+
+def test_club_forces_requests_the_audit_and_the_manifest_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.tools.native_viewer_export.overlay import OverlayOptions
+
+    exporter = _Exporter()
+    exporter.install(monkeypatch)
+    plan = _strict_plan(tmp_path)
+    manifest = json.loads(rfs.run_showcase(plan, runner=exporter).read_text())
+
+    assert rfs.MANIFEST_SCHEMA == manifest["schema"] == "forces-showcase-manifest/v2"
+    # clean carries no overlays at all, grf keeps its previous (unrequested) feed
+    assert list(exporter.options) == ["grf", "club_forces"]
+    assert exporter.options["grf"] is None
+    asked = exporter.options["club_forces"]
+    assert isinstance(asked, OverlayOptions)
+    assert asked.nullspace_ztcf is True
+    assert asked.ztcf_zvcf_hand_force is False  # never the #15685 stand-in
+    by_kind = {c["kind"]: c for c in manifest["clips"]}
+    assert by_kind["club_forces"]["strict_audit"] is True
+    assert by_kind["grf"]["strict_audit"] is False
+    assert by_kind["clean"]["strict_audit"] is False
+
+
+def test_club_forces_without_the_audit_is_never_recorded_as_audited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A strict clip that rendered from a non-strict feed is refused, not recorded."""
+    from src.tools.native_viewer_export.overlay_feed import OverlayFeed
+
+    exporter = _Exporter(feed_of=lambda _options: OverlayFeed(frame_at=lambda _i: None))
+    exporter.install(monkeypatch)
+    with pytest.raises(rfs.StrictAuditError, match="strict Pinocchio"):
+        rfs.run_showcase(_strict_plan(tmp_path, ("club_forces",)), runner=exporter)
+    assert not (tmp_path / "o" / "manifest_capture-A.json").exists()
+
+
+def test_club_forces_without_the_overlay_feed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner's overlay-less fallback is not accepted for a strict clip."""
+
+    def raise_unavailable(_options: Any) -> Any:
+        from src.tools.native_viewer_export.core import BackendUnavailable
+
+        raise BackendUnavailable("no usable GL context for the overlay source")
+
+    exporter = _Exporter(feed_of=raise_unavailable)
+    exporter.install(monkeypatch)
+    with pytest.raises(rfs.StrictAuditError, match="no usable GL context"):
+        rfs.run_showcase(_strict_plan(tmp_path, ("club_forces",)), runner=exporter)
+
+
+def test_club_forces_refuses_a_kinematic_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The strict feed's own refusal reaches the caller; the run does not continue."""
+
+    def refuse(_options: Any) -> Any:
+        raise ValueError(
+            "Strict ZTCF/ZVCF requires a dynamics bundle with efforts; "
+            "kinematic replay is refused (run the kinetic match first)."
+        )
+
+    exporter = _Exporter(feed_of=refuse)
+    exporter.install(monkeypatch)
+    with pytest.raises(ValueError, match="kinetic match"):
+        rfs.run_showcase(_strict_plan(tmp_path, ("club_forces",)), runner=exporter)
+    assert not (tmp_path / "o" / "manifest_capture-A.json").exists()
+
+
+def test_run_stops_before_rendering_without_pinocchio_rnea(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_pinocchio(monkeypatch, with_rnea=False)
+    exporter = _Exporter()
+    with pytest.raises(rfs.StrictAuditError, match="rnea"):
+        rfs.run_showcase(_strict_plan(tmp_path), runner=exporter)
+    assert exporter.rendered == []  # nothing was even attempted
+
+
+def test_clean_and_grf_run_without_pinocchio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The audit is club_forces-only: the other clips stay renderable (#16117)."""
+    _fake_pinocchio(monkeypatch, with_rnea=False)
+    exporter = _Exporter()
+    exporter.install(monkeypatch)
+    plan = _strict_plan(tmp_path, ("clean", "grf"))
+    manifest = json.loads(rfs.run_showcase(plan, runner=exporter).read_text())
+    assert [c["strict_audit"] for c in manifest["clips"]] == [False, False]
+
+
+def test_skipped_engine_does_not_claim_the_audit(tmp_path: Path) -> None:
+    from src.tools.native_viewer_export.core import ExportResult
+
+    def skipped(job: Any, settings: Any, **_kw: Any) -> list[Any]:
+        return [ExportResult("mujoco", {}, 0, skipped_reason="gl missing")]
+
+    plan = _strict_plan(tmp_path, ("club_forces",))
+    manifest = json.loads(rfs.run_showcase(plan, runner=skipped).read_text())
+    clip = manifest["clips"][0]
+    assert clip["status"] == "unavailable" and clip["strict_audit"] is False
+
+
+def test_main_reports_a_missing_strict_audit_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fake_pinocchio(monkeypatch, with_rnea=False)
+    bundle = tmp_path / "b.npz"
+    bundle.write_bytes(b"x")
+    monkeypatch.setattr(rfs, "engine_unavailable_reason", lambda _e: None)
+    code = rfs.main(
+        [
+            "--swing",
+            f"driver={bundle}",
+            "--out",
+            str(tmp_path / "o"),
+            "--clips",
+            "club_forces",
+        ]
+    )
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "pinocchio" in err and "Traceback" not in err
