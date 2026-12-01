@@ -107,11 +107,15 @@ def frame_prior(profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def build_player_spec(player: str, club: str = "driver") -> dict[str, Any]:
+def build_player_spec(
+    player: str, club: str = "driver", *, club_spec: Any | None = None
+) -> dict[str, Any]:
     """Build a newly sized current-model candidate, including the flexible shaft.
 
     This intentionally changes physics. Existing C3D motion/torques require a
     new fit; callers wanting only a skin must use :func:`player_appearance`.
+    ``club_spec`` restates ``club`` with the player's own published club (#16097)
+    and is recorded in the calibration receipt.
     """
     from src.shared.python.model_appearance.player_stature import (
         build_stature_calibrated,
@@ -123,9 +127,26 @@ def build_player_spec(player: str, club: str = "driver") -> dict[str, Any]:
         profile["mass_kg"],
         club,
         frame_build=frame_prior(profile)["value"],
+        # Passed only when set, so wrappers and test doubles written against the
+        # established signature keep working (#16097).
+        **({"club_spec": club_spec} if club_spec is not None else {}),
     )
     spec["subject"]["neutral_visual_calibration"] = calibration
     return spec
+
+
+def build_tiger_2000_spec() -> dict[str, Any]:
+    """Tiger Woods's sized candidate built on his sourced 2000 driver (#16097).
+
+    The catalogue 45.5 in graphite driver is replaced by the Titleist Titanium
+    975D on a 43.5 in Dynamic Gold X100 steel shaft; compile it with
+    ``club_hand_partition=True`` for a club subtree that carries the club only.
+    Sizing is unchanged, so a historical motion fitted to the old club needs a
+    new fit.
+    """
+    from src.shared.python.motion_matching.club_models import TIGER_2000_975D_X100
+
+    return build_player_spec("tiger_woods", "driver", club_spec=TIGER_2000_975D_X100)
 
 
 def export_player(
@@ -135,13 +156,17 @@ def export_player(
     *,
     base_spec: Path | None = None,
     cap_style: str | None = None,
+    club_spec: Any | None = None,
+    club_hand_partition: bool = False,
 ) -> Path:
     """Write MJCF, spec, sidecar and receipt; a supplied base keeps all physics.
 
     Without ``base_spec`` this builds a separately sized anatomy candidate.
     Never applies published dimensions implicitly to an existing fitted spec.
     ``cap_style`` overrides only the visual head setting and is schema-validated
-    before the output directory or any export files are created.
+    before the output directory or any export files are created. ``club_spec``
+    restates ``club`` (ignored with a ``base_spec``, which carries its own);
+    ``club_hand_partition`` compiles the club without the welded hand mass.
     """
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
         export_full_body_mjcf,
@@ -168,7 +193,11 @@ def export_player(
         overridden = replace(doc, head=replace(doc.head, **head_changes))
         doc = document_from_dict(document_to_dict(overridden))
     spec = (
-        build_player_spec(player, club)
+        build_player_spec(
+            player,
+            club,
+            **({"club_spec": club_spec} if club_spec is not None else {}),
+        )
         if base_spec is None
         else json.loads(Path(base_spec).read_text(encoding="utf-8"))
     )
@@ -180,7 +209,12 @@ def export_player(
     (output / "model.visual.json").write_text(
         json.dumps({**spec, "appearance": document_to_dict(doc)}, indent=2) + "\n"
     )
-    xml, metadata = export_full_body_mjcf(raw, appearance=doc)
+    # Passed only when requested, so the default call keeps its established
+    # shape for consumers that wrap or monkeypatch the exporter (#16097).
+    compile_options: dict[str, Any] = (
+        {"club_hand_partition": True} if club_hand_partition else {}
+    )
+    xml, metadata = export_full_body_mjcf(raw, appearance=doc, **compile_options)
     target = output / "model.xml"
     target.write_text(xml, encoding="utf-8")
     receipt = {
