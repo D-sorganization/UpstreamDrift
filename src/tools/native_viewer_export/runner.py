@@ -124,7 +124,7 @@ def run_export(
                 f"unknown engine {engine!r}; expected one of {list(ENGINES)}"
             )
     bundle = InputBundle.load(job.bundle_path)
-    verify_export_wiring(settings, bundle.spec_bytes, wiring)
+    report = verify_export_wiring(settings, bundle.spec_bytes, wiring)
     results: list[ExportResult] = []
     for engine in job.engines:
         backend = backend_factory(engine)
@@ -156,6 +156,16 @@ def run_export(
         per_settings = replace(
             per_settings, lookat_m=resolve_lookat(per_settings.lookat_m, settings)
         )
+        if report is not None and engine == "mujoco":
+            # a strict run records its per-frame closure telemetry (#16109);
+            # the residual is a MuJoCo mjData quantity, so the sidecar belongs
+            # to the engine whose worker loop projects it
+            per_settings = replace(
+                per_settings,
+                telemetry_path=Path(job.out_dir)
+                / f"{job.swing}_{engine}_telemetry.json",
+                strict_wiring_flags=report.to_flags(),
+            )
         if not settings.lookat_explicit and behind_views(settings.views):
             per_settings = replace(per_settings, behind_anchor_m=address_anchor(swing))
         result = export_swing(
