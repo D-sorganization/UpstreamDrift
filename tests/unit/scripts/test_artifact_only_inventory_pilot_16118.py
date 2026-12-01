@@ -33,6 +33,8 @@ def test_post_merge_artifact_workflow_exists_and_never_commits_to_main() -> None
     assert "upload-artifact" in text
     assert "git commit" not in text
     assert "git push" not in text
+    assert "ubuntu-latest" not in text
+    assert "d-sorg-fleet-docker" in text
 
 
 def test_workflow_is_registered_in_workflow_inventory() -> None:
