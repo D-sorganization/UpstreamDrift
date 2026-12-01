@@ -295,6 +295,15 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
     parseRun(raw.runs[0], 0, time_s.length, skeleton_bones),
     parseRun(raw.runs[1], 1, time_s.length, skeleton_bones),
   ];
+  // The run id keys both the skeleton group and the trace group and names each
+  // trace path, so two runs sharing one id draw duplicate React keys: React
+  // drops or duplicates a child on the next re-render, which for a scrub is
+  // exactly when the two runs must stay distinguishable.
+  if (runs[0].id === runs[1].id) {
+    throw new Error(
+      `Invalid AffineDrift fixture: runs[1].id "${runs[1].id}" duplicates runs[0].id; the two runs must be addressable separately`,
+    );
+  }
   return {
     schema_version: 'affinedrift_compare.v1',
     title,

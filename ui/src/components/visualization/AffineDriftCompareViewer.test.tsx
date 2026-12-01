@@ -283,4 +283,17 @@ describe('AffineDriftCompareViewer', () => {
     reversed.skeleton_bones = [...reversed.skeleton_bones, ['torso', 'pelvis']];
     expectRejected(reversed, /skeleton_bones/);
   });
+
+  it('rejects two runs sharing one id instead of drawing duplicate React keys', () => {
+    const collided = cloneFixture();
+    collided.runs[1].id = collided.runs[0].id;
+    expectRejected(collided, /runs\[1\]\.id/);
+  });
+
+  it('keeps two runs whose ids differ only in case', () => {
+    const distinct = cloneFixture();
+    distinct.runs[1].id = distinct.runs[0].id.toUpperCase();
+    render(<AffineDriftCompareViewer data={distinct} />);
+    expect(screen.getAllByTestId(/^skeleton-run-/)).toHaveLength(2);
+  });
 });
