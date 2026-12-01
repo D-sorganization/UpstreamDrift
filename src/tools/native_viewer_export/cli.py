@@ -88,6 +88,8 @@ from src.tools.native_viewer_export.hand_nullspace_feed import (
     NULLSPACE_OBJECTIVES,
 )
 from src.tools.native_viewer_export import camera_framing, shot_setup
+from src.tools.qc_gates.export_wiring import ExporterWiring
+from src.tools.qc_gates.strict_wiring import StrictWiringConfig, StrictWiringError
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +285,15 @@ def _add_swing_plane_arguments(p: argparse.ArgumentParser) -> None:
         help="which member of the hand-load null space to draw: the one that "
         "minimises the opposing-force cancellation, or the minimum squared "
         "force (alpha = 0) (default: min_cancellation) (#16057)",
+    )
+    p.add_argument(
+        "--strict-wiring",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="abort before rendering unless the export really uses the skinned "
+        "human grip, the skinned_hand_wrists revision, min_cancellation hand "
+        "loads and the 3D swing-plane (ISP) overlay; nothing is inferred from "
+        "defaults (default: off) (#16109)",
     )
 
 
@@ -604,6 +615,12 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         help="chart column beside the render: grip wrench and clubhead speed in the "
         "MacKenzie-Nesbit and club frames (#16082); comma-separated series ids or "
         "'default'; needs --grip",
+    )
+    p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
     )
     p.add_argument(
         "--no-ball",
@@ -988,6 +1005,23 @@ def _club_history_for(args: argparse.Namespace) -> ClubHistorySettings | None:
     return settings
 
 
+def _strict_wiring_for(args: argparse.Namespace) -> ExporterWiring | None:
+    """Strict-wiring observation of these flags, or ``None`` when not requested.
+
+    Reports only what the caller resolved (the hand-load objective and the 3D
+    swing-plane overlay the feed is built with); the grip spec, its revision and
+    the ISP payload are observed from the export itself, never from a gate
+    default (#16109).
+    """
+    if not args.strict_wiring:
+        return None
+    return ExporterWiring(
+        config=StrictWiringConfig(strict_wiring=True),
+        hand_load_objective=args.hand_nullspace_objective,
+        isp_3d_overlay=args.swing_plane_3d,
+    )
+
+
 def build_settings(args: argparse.Namespace) -> ExportSettings:
     """``ExportSettings`` from parsed arguments (raises ``ValueError``)."""
     base = ExportSettings.preview() if args.preset == "preview" else ExportSettings()
@@ -1021,6 +1055,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         club_history=_club_history_for(args),
         swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
         mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        closed_loop_grip=bool(getattr(args, "closed_loop_grip", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,
@@ -1135,8 +1170,9 @@ def main(
                     hand_nullspace_objective=args.hand_nullspace_objective,
                 ),
             ),
+            wiring=_strict_wiring_for(args),
         )
-    except (ValueError, FileNotFoundError) as exc:
+    except (StrictWiringError, ValueError, FileNotFoundError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
     if on_results is not None:

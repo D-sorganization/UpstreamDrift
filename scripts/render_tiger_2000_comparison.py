@@ -25,7 +25,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Final
 
 import numpy as np
 
@@ -74,6 +74,17 @@ EDGES = [
     for s in ("left", "right")
     for a, b in (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "ankle"))
 ]
+# The visual QC delivery gate inspects exactly these five swing keyframes.
+VISUAL_QC_KEYFRAMES: Final[tuple[str, ...]] = (
+    "address",
+    "top",
+    "early_downswing",
+    "impact",
+    "follow_through",
+)
+# Early downswing is taken a quarter of the way from top to impact, the first
+# part of the descent rather than the acceleration through the ball.
+_EARLY_DOWNSWING_FRACTION: Final[float] = 0.25
 # joint name -> clip limit, in the shipped #15837 delta-from-address order
 _JOINTS = (
     ("HipInputX", 1.8),
@@ -165,12 +176,15 @@ def build_targets(rows: list[dict], facing: str) -> tuple[np.ndarray, np.ndarray
 
 
 def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
-    """Auto-derived wrist-height phase hints plus representative still frames.
+    """Auto-derived wrist-height phase hints plus the five visual-QC keyframes.
 
     Image y grows downward, so top is the smallest wrist-sum y within the
     first 60% of the clip (hands peak twice, top and finish) and impact is
     the largest wrist-sum y after it but before the 80% mark; these remain
-    programmatic hints, not reviewed annotations.
+    programmatic hints, not reviewed annotations. The still selection is the
+    set the visual QC gate inspects, so it must stay five distinct frames in
+    swing order -- a sheet that quietly repeats a frame certifies the count
+    and not the coverage (#16073 acceptance criteria).
     """
     hands_y = np.array(
         [_lm(r, "left_wrist")[1] + _lm(r, "right_wrist")[1] for r in rows]
@@ -178,6 +192,22 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
     n = len(rows)
     top = int(np.argmin(hands_y[: int(0.6 * n)]))
     impact = top + 3 + int(np.argmax(hands_y[top + 3 : int(0.8 * n)]))
+    early = top + max(1, round(_EARLY_DOWNSWING_FRACTION * (impact - top)))
+    stills = {
+        "address": 0,
+        "top": top,
+        "early_downswing": early,
+        "impact": impact,
+        "follow_through": n - 1,
+    }
+    picked = list(stills.values())
+    if any(
+        later <= earlier for earlier, later in zip(picked, picked[1:], strict=False)
+    ):
+        raise ValueError(
+            f"visual QC needs {len(picked)} distinct keyframes in swing order, "
+            f"derived {picked}"
+        )
     phases = [
         "top"
         if i == top
@@ -192,7 +222,7 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
         else "finish"
         for i in range(n)
     ]
-    return phases, {"address": 0, "top": top, "impact": impact, "finish": n - 1}
+    return phases, stills
 
 
 def pose_driver(model, data, review: dict):
@@ -462,16 +492,18 @@ def render_stills(
     cam0: float,
     model_facing: str,
 ) -> dict:
-    """Write aligned-overlay and side-by-side stills per phase; return fits.
+    """Write overlay and side-by-side stills per visual-QC keyframe; return fits.
 
-    Each representative frame projects the skeleton through the live camera,
-    aligns it onto the broadcast landmarks with a measured similarity fit and
-    reports the per-phase residuals in the caption and alignment record. The
-    overlay itself is composited through the shared mirror-free compositor
+    Each keyframe projects the skeleton through the live camera, aligns it
+    onto the broadcast landmarks with a measured similarity fit and reports
+    the residuals in the caption and alignment record. Files are named by
+    keyframe, not by the auto-derived phase label, so the five frames the
+    delivery gate inspects are addressable. The overlay itself is composited
+    through the shared mirror-free compositor
     ``tor.composite_aligned_broadcast_overlay`` (#16073 blocker 4).
     """
     align: dict = {}
-    for i in swing.stills.values():
+    for name, i in swing.stills.items():
         apply_frame(scene, swing, i)
         src = cv2.imread(str(capture / rows[i]["image"]))
         scene.renderer.update_scene(scene.data, camera=scene.cam)
@@ -506,22 +538,23 @@ def render_stills(
             ),
         )
         tag = (
-            f"{swing.fids[i]} {swing.phases[i]} | aligned overlay | facing gate "
+            f"{swing.fids[i]} {name} ({swing.phases[i]}) | aligned overlay | "
+            f"facing gate "
             f"{cam0:.0f}->{scene.cam.azimuth:.0f} (model was {model_facing}, "
             f"source {swing.facing}) | residual mean/max "
             f"{sim.mean_residual_px:.1f}/{sim.max_residual_px:.1f} px"
         )
-        phase = swing.phases[i]
         cv2.imwrite(
-            str(out / f"tiger_2000_overlay_{phase}.png"),
+            str(out / f"tiger_2000_overlay_{name}.png"),
             np.vstack([overlay, label(tag, WIDTH)]),
         )
         cv2.imwrite(
-            str(out / f"tiger_2000_side_by_side_{phase}.png"),
+            str(out / f"tiger_2000_side_by_side_{name}.png"),
             np.vstack([np.hstack([src, img]), label(tag, 2 * WIDTH)]),
         )
-        align[phase] = {
+        align[name] = {
             "frame_id": swing.fids[i],
+            "phase_label": swing.phases[i],
             "scale": sim.transform.scale,
             "tx": sim.transform.tx,
             "ty": sim.transform.ty,
@@ -551,6 +584,7 @@ def build_receipt(
             f"| model {args.model_zip.name}:{ZIP_ENTRY}"
         ),
         "source_facing": swing.facing,
+        "visual_qc_keyframes": list(VISUAL_QC_KEYFRAMES),
         "model_facing_at_requested_azimuth": model_facing,
         "azimuth_requested_deg": float(cam0),
         "azimuth_resolved_deg": float(scene.cam.azimuth),
@@ -575,7 +609,8 @@ def build_receipt(
             "zero lateral/axial (unobservable in this near-profile view); not "
             "byte-identical to the deleted lane derivation",
             "phases": "auto-derived hints from wrist height, not reviewed "
-            "human annotations",
+            "human annotations; the early-downswing keyframe is the frame a "
+            "quarter of the way from top to impact, not a measured transition",
             "timebase": "unverified; image-observations-only qualification",
             "overlay": "skeleton aligned by measured similarity fit; residuals "
             "reported per phase, never assumed",
@@ -612,7 +647,7 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
                 "azimuth": [cam0, float(scene.cam.azimuth)],
                 "facing_evidence": evidence,
                 "rmse": card["mean_2d_reprojection_rmse"],
-                "phases": sorted(align),
+                "keyframes": sorted(align),
             },
             indent=1,
         )

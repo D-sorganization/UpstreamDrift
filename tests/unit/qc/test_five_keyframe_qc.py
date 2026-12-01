@@ -11,6 +11,7 @@ import pytest
 from src.shared.python.qc import (
     KEYFRAME_ORDER,
     REPORT_SCHEMA,
+    CheckOutcome,
     KeyframeObservation,
     QcGateResult,
     QcStatus,
@@ -107,6 +108,65 @@ def test_single_defect_fails_only_its_check(keyframe, field, value, check):
     assert row.status is QcStatus.FAIL
     assert not result.certifies
     assert all(o.status is QcStatus.PASS for o in result.outcomes if o is not row)
+
+
+# --- #16116: the trace budget vs float64 representation error ----------------
+
+# ffprobe reports a 60 fps clip as k/60 s; the sequence itself is exact.
+FPS60 = tuple(k / 60 for k in range(200))
+
+
+def _top_frames(**fields: object) -> list[KeyframeObservation]:
+    """Five green frames with several TOP fields replaced at once."""
+    frames = _five_frames()
+    index = KEYFRAME_ORDER.index(K.TOP)
+    frames[index] = dataclasses.replace(frames[index], **fields)
+    return frames
+
+
+def _trace_row(**fields: object) -> CheckOutcome:
+    return _outcome(run_five_keyframe_qc(_top_frames(**fields), TOL), K.TOP, "trace")
+
+
+def test_exact_60fps_trace_is_not_a_spurious_break():
+    """A 60 fps clip is continuous: 47 of its 199 float gaps land a few ulp
+    above 1/60 by binary rounding alone and must not read as a dropped frame."""
+    assert max(b - a for a, b in zip(FPS60, FPS60[1:], strict=False)) > 1 / 60
+    assert _trace_row(trace_timestamps_s=FPS60, dt_s=1 / 60).status is QcStatus.PASS
+
+
+def test_dropped_frame_still_breaks_the_trace():
+    """The same clip with one sample missing is a real break, 1/60 s wide."""
+    dropped = FPS60[:100] + FPS60[101:]
+    assert _trace_row(trace_timestamps_s=dropped, dt_s=1 / 60).status is QcStatus.FAIL
+
+
+@pytest.mark.parametrize(
+    ("ulp_steps", "status"),
+    [
+        (0, QcStatus.PASS),
+        (1, QcStatus.PASS),
+        (2, QcStatus.PASS),
+        (3, QcStatus.FAIL),
+        (40, QcStatus.FAIL),
+    ],
+)
+def test_allowance_is_two_ulp_and_nothing_more(ulp_steps, status):
+    """The budget stays 1/60 s: only the representation error of the reported
+    timestamps is forgiven, so a third ulp over it still fails the gate."""
+    gap = 1 / 60
+    for _ in range(ulp_steps):
+        gap = math.nextafter(gap, math.inf)
+    assert gap < 2 / 60  # well short of a dropped frame
+    assert _trace_row(trace_timestamps_s=(0.0, gap), dt_s=1 / 60).status is status
+
+
+def test_reported_dt_budget_stays_exact():
+    """The allowance pays for differences this check computes itself, not for
+    the declared nominal frame period, which keeps a hard 1/60 budget."""
+    row = _trace_row(dt_s=math.nextafter(1 / 60, math.inf))
+    assert row.status is QcStatus.FAIL
+    assert "frame dt s" in row.detail
 
 
 def test_missing_audit_and_unset_budget_statuses():
