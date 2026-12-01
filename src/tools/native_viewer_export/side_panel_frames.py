@@ -6,8 +6,10 @@ render is untouched: the panel is a column beside it, and every value it draws
 is a component this module copies out of the engine's
 :class:`~src.shared.python.biomechanics.frames.ReferenceFrameDTO`.
 
-Sources, all on the swing's own source samples (stride-thinned to the panel's
-sample cap, so ``dt`` stays far below 1/60 s):
+Sources, on the swing's own source samples. The engine needs ``dt <= 1/60 s``,
+so its grid is a uniform source stride no coarser than that (a source slower
+than 60 fps is reported unavailable, never resampled); the chart rows are then
+thinned to the panel's sample cap.
 
 * club kinematics from MuJoCo forward kinematics of the spec club
   (:class:`~src.tools.native_viewer_export.club_pose.ClubPoseModel`): grip-hub
@@ -27,6 +29,12 @@ Catalog axes map to the engine's report order: ``in`` / ``out`` / ``about`` to
 ``in_path_tangent`` / ``in_plane_inward`` / ``out_of_plane`` (the torque along
 the binormal is the "about" component, spec ``sec:isp``), and ``shaft`` /
 ``toe_heel`` / ``face`` to ``shaft_axis`` / ``toe_heel`` / ``face_normal``.
+
+Published convention (the reference requires callers to state it, see
+``docs/research/grip_hub_reference_frames``): hub ``O_h`` =
+``ClubPoseModel.grip_midpoint_world``; shaft = hub to face centre; normal =
+``face_world().normal``. Since ``FaceWorld`` has ``toe x normal = grip``, the
+engine's ``e2 = e3 x e1`` is the model's ``+toe``: ``toe_heel > 0`` is toeward.
 """
 
 from __future__ import annotations
@@ -45,8 +53,9 @@ from src.shared.python.biomechanics.frames import (
     ClubWrench,
     ReferenceFrameDTO,
     compute_reference_frames,
+    meets_frame_rate,
 )
-from src.tools.native_viewer_export.inset_strip import _source_indices
+from src.tools.native_viewer_export.inset_strip import MAX_SAMPLES, _source_indices
 from src.tools.native_viewer_export.side_panel_compositor import (
     SidePanelCompositor,
     SidePanelConfig,
@@ -54,6 +63,8 @@ from src.tools.native_viewer_export.side_panel_compositor import (
 
 __all__ = [
     "AXIS_COLUMNS",
+    "MAX_SAMPLES",
+    "engine_rows",
     "club_kinematics",
     "draw_all",
     "frame_records",
@@ -77,6 +88,7 @@ _QUANTITY = MappingProxyType(
 )
 _WRENCH_QUANTITIES = frozenset({"force", "torque"})
 NO_GRIP = "side panel unavailable: the grip overlay is not enabled"
+SLOW_SOURCE = "side panel unavailable: source samples are slower than 60 fps"
 
 
 def side_panel_config(text: str | None) -> SidePanelConfig | None:
@@ -184,8 +196,25 @@ def _fsp_mask(kin: ClubKinematics, impact_s: float | None) -> NDArray[np.bool_]:
     except ValueError:
         top = 0
     end = times[-1] if impact_s is None else impact_s
-    mask = (np.arange(times.size) >= top) & (times <= end)
-    return mask if mask.sum() >= 3 else np.ones(times.size, bool)
+    before = times <= end
+    mask = (np.arange(times.size) >= top) & before
+    if mask.sum() >= 3:
+        return mask
+    return before if before.sum() >= 3 else np.ones(times.size, bool)
+
+
+def engine_rows(times_s: NDArray[np.float64]) -> NDArray[np.int64] | None:
+    """Uniform-stride source rows meeting the engine rate, near the chart cap.
+
+    The stride is the coarsest that reaches ``MAX_SAMPLES`` rows without a
+    gap above ``MAX_DT_S``; ``None`` when even every source row is too sparse.
+    """
+    n = times_s.size
+    for stride in range(max(1, -(-(n - 1) // (MAX_SAMPLES - 1))), 0, -1):
+        rows = np.unique(np.r_[np.arange(0, n, stride), n - 1])
+        if meets_frame_rate(times_s[rows]):
+            return rows
+    return None
 
 
 def side_panel_dto(
@@ -199,13 +228,16 @@ def side_panel_dto(
         from src.tools.native_viewer_export.club_pose import ClubPoseModel
 
         model = ClubPoseModel(swing.bundle.spec_bytes)
-    rows = _source_indices(int(swing.n_states))
+    rows = engine_rows(np.asarray(swing.source_times_s, dtype=float))
+    if rows is None:
+        return SLOW_SOURCE
     kin = club_kinematics(model, swing, rows)
     wrench, valid = grip_wrench(
         analyses_of([int(i) for i in rows]), np.asarray(kin.grip_hub_m)
     )
     dto = compute_reference_frames(kin, wrench, fsp_mask=_fsp_mask(kin, impact_s))
-    return frame_records(dto, valid)
+    records = frame_records(dto, valid)
+    return [records[i] for i in _source_indices(len(records))]
 
 
 def with_panel(overlays: Any, swing: Any, settings: Any, feed: Any) -> Any:

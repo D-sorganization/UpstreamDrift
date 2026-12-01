@@ -179,3 +179,98 @@ def test_cli_side_panel_flag_builds_the_config() -> None:
     ]
     args = cli.build_parser().parse_args(argv)
     assert args.side_panel == "default"
+
+
+HUB = np.array([0.0, 0.0, 0.5])  # off the world origin, so a zeroed hub fails
+
+
+class _CircleClub:
+    """Closed-form FK: head circles the hub; toe along the path, normal +z."""
+
+    def _radial(self, c):
+        p = OMEGA * c["t"]
+        return np.array([np.cos(p), np.sin(p), 0.0]), np.array(
+            [-np.sin(p), np.cos(p), 0.0]
+        )
+
+    def grip_midpoint_world(self, c):
+        return HUB.copy()
+
+    def face_world(self, c):
+        r, tan = self._radial(c)
+        return SimpleNamespace(
+            centre_m=HUB + R * r, normal=np.array([0.0, 0.0, 1.0]), toe=tan, grip=r
+        )
+
+
+def _circle_swing(rate_hz: float, n: int):
+    t = np.arange(n) / rate_hz
+    bundle = SimpleNamespace(coordinate_order=("t",))
+    return SimpleNamespace(bundle=bundle, q=t[:, None], source_times_s=t, n_states=n)
+
+
+_FEED = SimpleNamespace(
+    grip_analyses=lambda rows: [_analysis(FORCE, np.zeros(3), HUB) for _ in rows]
+)
+
+
+def test_club_kinematics_derives_hub_shaft_and_dt_scaled_rates() -> None:
+    swing = _circle_swing(1000.0, 400)
+    kin = spf.club_kinematics(_CircleClub(), swing, np.arange(400))
+    phase = OMEGA * swing.source_times_s[1:-1]
+    radial = np.c_[np.cos(phase), np.sin(phase), np.zeros(phase.size)]
+    tangent = np.c_[-np.sin(phase), np.cos(phase), np.zeros(phase.size)]
+    np.testing.assert_allclose(kin.grip_hub_m, np.tile(HUB, (400, 1)))
+    shaft = np.asarray(kin.shaft_axis)[1:-1]
+    np.testing.assert_allclose(
+        shaft / np.linalg.norm(shaft, axis=1)[:, None], radial, atol=1e-12
+    )
+    np.testing.assert_allclose(
+        np.asarray(kin.clubhead_velocity_m_s)[1:-1], R * OMEGA * tangent, atol=1e-4
+    )
+    acc = np.asarray(kin.clubhead_acceleration_m_s2)[2:-2]
+    np.testing.assert_allclose(acc, -R * OMEGA**2 * radial[1:-1], atol=1e-3)
+
+
+def test_fsp_mask_stops_at_impact() -> None:
+    kin = _circle()
+    mask = spf._fsp_mask(kin, impact_s=0.2)
+    assert mask.sum() >= 3
+    assert float(np.asarray(kin.times_s)[mask].max()) <= 0.2
+
+
+def test_club_frame_toe_heel_is_the_models_own_toe_axis() -> None:
+    records = spf.side_panel_dto(_circle_swing(1000.0, 400), _FEED, None, _CircleClub())
+    c = records[len(records) // 2]["components"]
+    phase = OMEGA * records[len(records) // 2]["time_s"]
+    toe = np.array([-np.sin(phase), np.cos(phase), 0.0])
+    assert c["velocity_club_toe_heel"] == pytest.approx(R * OMEGA, abs=1e-4)
+    assert c["force_club_toe_heel"] == pytest.approx(FORCE @ toe, abs=1e-9)
+    radial = np.array([np.cos(phase), np.sin(phase), 0.0])  # hub to face centre
+    assert c["force_club_shaft"] == pytest.approx(FORCE @ radial, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("rate_hz", "n"),
+    [
+        (60.0, 600),
+        (60.0, 601),
+        (100.0, 600),
+        (100.0, 601),
+        (240.0, 2397),
+        (240.0, 2398),
+        (1000.0, 1401),
+    ],
+)
+def test_panel_grid_keeps_the_frame_engine_rate_at_any_length(rate_hz, n) -> None:
+    records = spf.side_panel_dto(_circle_swing(rate_hz, n), _FEED, None, _CircleClub())
+    assert not isinstance(records, str), records
+    times = [r["time_s"] for r in records]
+    assert 3 <= len(records) <= spf.MAX_SAMPLES
+    assert times[0] == 0.0 and times[-1] == pytest.approx((n - 1) / rate_hz)
+
+
+@pytest.mark.parametrize(("rate_hz", "n"), [(20.0, 101), (20.0, 251), (50.0, 201)])
+def test_source_slower_than_60_fps_is_unavailable_not_an_abort(rate_hz, n) -> None:
+    reason = spf.side_panel_dto(_circle_swing(rate_hz, n), _FEED, None, _CircleClub())
+    assert isinstance(reason, str) and "60 fps" in reason

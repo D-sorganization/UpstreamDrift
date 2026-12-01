@@ -17,6 +17,10 @@ and validity gates, and the limits of what the ten unit tests establish.
 | Scientific qualification | None; the only evidence is a synthetic tilted-circle fixture |
 | External validation | Not performed; no capture, force-plate or model result is claimed |
 
+## Published Caller Conventions
+
+- `src/tools/native_viewer_export/side_panel_frames.py` (#16082 side panel): hub = `ClubPoseModel.grip_midpoint_world`, shaft = hub to face centre, normal = `face_world().normal`; `+toe_heel` is the model's `+toe` (tested against `FaceWorld.toe`).
+
 ## Build and Reproduce
 
 ```bash
