@@ -128,6 +128,9 @@ class OverlayFeed:
     shading_note: str = ""
     #: extra arrows (and torque arcs, #15720) by source state (ZTCF/ZVCF, #15685)
     extra_arrows: Callable[[int], tuple[Any, ...]] | None = None
+    #: ``state index -> swing_plane_feed.FrameOverlay``: the FSP quad, the ISP
+    #: disc and ribbon and the MacKenzie net-force arrow, drawn in the scene (#16057)
+    plane_overlay: Callable[[int], Any] | None = None
     #: legend text appended when ``extra_arrows`` draws anything
     extra_legend: str = ""
     #: ``(text, RGB)`` naming each extra arrow colour (#15150 Track Z, Z3b)
@@ -159,14 +162,17 @@ class OverlayFeed:
         """This feed for frames of ``swing``, a resampling of its source (#15150)."""
         use_smooth = self.smooth if smooth is None else bool(smooth)
         source, arrows_at = self.frame_at, self.extra_arrows
+        plane_at = self.plane_overlay
         frame_fn, cfg = resolve_following_fn(
             source, source_index, swing, self.flicker_config, use_smooth
         )
         ea = resolve_extra_arrows_fn(arrows_at, source_index, swing, cfg, use_smooth)
+        pa = None if plane_at is None else (lambda i: plane_at(source_index(int(i))))
         feed = replace(
             self,
             frame_at=frame_fn,
             extra_arrows=ea,
+            plane_overlay=pa,
             smooth=use_smooth,
             flicker_config=cfg,
         )
@@ -196,6 +202,7 @@ class OverlayFeed:
             hand_hud_lines=clamp(self.hand_hud_lines),
             hand_panel_rows=clamp(self.hand_panel_rows),
             extra_arrows=clamp(self.extra_arrows),
+            plane_overlay=clamp(self.plane_overlay),
         )
 
     def _raw_glyphs_at(self, index: int, style: ForceGlyphStyle) -> GlyphSet:
@@ -238,6 +245,8 @@ class OverlayFeed:
             extra_e = self.hand_ellipsoids(index)
             if extra_e:
                 gs = replace(gs, ellipsoids=(*gs.ellipsoids, *extra_e))
+        if self.plane_overlay is not None:
+            gs = _merge_plane_overlay(gs, self.plane_overlay(index))
         return gs
 
     def glyphs_at(self, index: int) -> GlyphSet:
@@ -299,3 +308,15 @@ class OverlayFeed:
             else:
                 text += " | Hand-hand contact force: allocated (not measured)"
         return text
+
+
+def _merge_plane_overlay(gs: GlyphSet, overlay: Any) -> GlyphSet:
+    """``gs`` with one frame's swing-plane quad, discs, ribbon and arrow (#16057)."""
+    if not (overlay.wires or overlay.discs or overlay.arrows):
+        return gs
+    return replace(
+        gs,
+        wires=(*gs.wires, *overlay.wires),
+        ellipsoids=(*gs.ellipsoids, *overlay.discs),
+        arrows=(*gs.arrows, *overlay.arrows),
+    )

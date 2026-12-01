@@ -1,0 +1,45 @@
+{
+  "schema_version": "tiger-2000-driver-spec/1.0.0",
+  "epic_issue": 16082,
+  "panel_thread": "th_f5086f9eb4f5",
+  "head": {
+    "model": "Titleist Titanium 975D",
+    "loft_deg": 7.5,
+    "volume_cc": 260,
+    "mass_kg": null,
+    "mass_status": "unpublished: no 975D head mass was found in a primary source, so no head-mass assertion is made"
+  },
+  "shaft": {
+    "model": "True Temper Dynamic Gold X100",
+    "material": "steel",
+    "raw_mass_kg": 0.13,
+    "raw_length_m": 1.016,
+    "linear_density_tolerance": 0.1,
+    "note": "Steel check: shaft linear mass density within +/-10% of the published raw X100 mass over its raw 40.0 in length (taper and tip trimming)."
+  },
+  "length_m": 1.1049,
+  "length_tolerance_m": 0.00635,
+  "metadata_mass_tolerance_kg": 0.005,
+  "swing_weight": {
+    "value": null,
+    "status": "D4 is documented for 1997 only; no 2000 driver swing weight was found"
+  },
+  "sources": [
+    {
+      "url": "https://golf.com/gear/drivers/tiger-woods-driver-2000-season",
+      "values": "Titleist 975D, 7.5 deg, 43.5 in Dynamic Gold X100 steel shaft (2000 season)"
+    },
+    {
+      "url": "https://pgatour.com/article/news/equipment-report/2019/06/11/tiger-woods-equipment-us-open-pebble-beach-2000-2019-nike-taylormade-titleist-putter-driver-irons-balls",
+      "values": "2000 U.S. Open at Pebble Beach: Titleist 975D 7.5 deg, True Temper Dynamic Gold X100"
+    },
+    {
+      "url": "https://www.titleist.com/golf-clubs/drivers/1998-titanium-975d",
+      "values": "Titanium 975D catalog page (lofts, lie)"
+    },
+    {
+      "url": "https://www.truetemper.com/dynamic-gold-shaft.html",
+      "values": "Dynamic Gold X100 raw weight about 130 g at 40.0 in raw length"
+    }
+  ]
+}

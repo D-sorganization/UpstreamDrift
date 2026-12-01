@@ -784,6 +784,7 @@
 {"path": "force_overlay/renderers/qpainter_glyphs.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/segment_axes.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/series.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
+{"path": "force_overlay/swing_plane_glyphs.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/tip_to_tail.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_plates/__init__.py", "classification": "ud-only", "package": "force_plates", "spelling_only": false}
 {"path": "force_plates/alignment.py", "classification": "ud-only", "package": "force_plates", "spelling_only": false}
@@ -1024,12 +1025,16 @@
 {"path": "grip_spec/__init__.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/config.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/defaults.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/landmarks.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/overlap.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/projection.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/providers.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/serialization.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/shaft_roll.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/types.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/validation.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/vectors.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/wrist_set.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "ground_model/__init__.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
 {"path": "ground_model/consumer_gateway.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
 {"path": "gui_launcher/__init__.py", "classification": "identical", "package": "gui_launcher", "spelling_only": false}

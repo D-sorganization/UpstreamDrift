@@ -25,7 +25,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Final
 
 import numpy as np
 
@@ -37,6 +37,7 @@ import cv2  # noqa: E402
 import mujoco  # noqa: E402
 
 from src.shared.python.shadow_tracker import tiger_broadcast_facing as tbf  # noqa: E402
+from src.shared.python.shadow_tracker import tiger_overlay_render as tor  # noqa: E402
 from src.shared.python.shadow_tracker import tiger_trajectory_fitter as ttf  # noqa: E402
 from src.shared.python.shadow_tracker.projection import (  # noqa: E402
     project_point_to_pixel,
@@ -73,6 +74,17 @@ EDGES = [
     for s in ("left", "right")
     for a, b in (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "ankle"))
 ]
+# The visual QC delivery gate inspects exactly these five swing keyframes.
+VISUAL_QC_KEYFRAMES: Final[tuple[str, ...]] = (
+    "address",
+    "top",
+    "early_downswing",
+    "impact",
+    "follow_through",
+)
+# Early downswing is taken a quarter of the way from top to impact, the first
+# part of the descent rather than the acceleration through the ball.
+_EARLY_DOWNSWING_FRACTION: Final[float] = 0.25
 # joint name -> clip limit, in the shipped #15837 delta-from-address order
 _JOINTS = (
     ("HipInputX", 1.8),
@@ -164,12 +176,15 @@ def build_targets(rows: list[dict], facing: str) -> tuple[np.ndarray, np.ndarray
 
 
 def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
-    """Auto-derived wrist-height phase hints plus representative still frames.
+    """Auto-derived wrist-height phase hints plus the five visual-QC keyframes.
 
     Image y grows downward, so top is the smallest wrist-sum y within the
     first 60% of the clip (hands peak twice, top and finish) and impact is
     the largest wrist-sum y after it but before the 80% mark; these remain
-    programmatic hints, not reviewed annotations.
+    programmatic hints, not reviewed annotations. The still selection is the
+    set the visual QC gate inspects, so it must stay five distinct frames in
+    swing order -- a sheet that quietly repeats a frame certifies the count
+    and not the coverage (#16073 acceptance criteria).
     """
     hands_y = np.array(
         [_lm(r, "left_wrist")[1] + _lm(r, "right_wrist")[1] for r in rows]
@@ -177,6 +192,22 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
     n = len(rows)
     top = int(np.argmin(hands_y[: int(0.6 * n)]))
     impact = top + 3 + int(np.argmax(hands_y[top + 3 : int(0.8 * n)]))
+    early = top + max(1, round(_EARLY_DOWNSWING_FRACTION * (impact - top)))
+    stills = {
+        "address": 0,
+        "top": top,
+        "early_downswing": early,
+        "impact": impact,
+        "follow_through": n - 1,
+    }
+    picked = list(stills.values())
+    if any(
+        later <= earlier for earlier, later in zip(picked, picked[1:], strict=False)
+    ):
+        raise ValueError(
+            f"visual QC needs {len(picked)} distinct keyframes in swing order, "
+            f"derived {picked}"
+        )
     phases = [
         "top"
         if i == top
@@ -191,7 +222,7 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
         else "finish"
         for i in range(n)
     ]
-    return phases, {"address": 0, "top": top, "impact": impact, "finish": n - 1}
+    return phases, stills
 
 
 def pose_driver(model, data, review: dict):
@@ -416,11 +447,14 @@ def apply_frame(scene: Scene, swing: Swing, i: int) -> None:
     scene.apply_pose(i, swing.q_fit, swing.knee, swing.hip)
 
 
-def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
+def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str, dict]:
     """Measure model facing at the requested azimuth; flip 180 degrees if wrong.
 
-    Returns the requested azimuth and the measured model facing; the camera
-    is left at the resolved azimuth so the gate is applied once (#16056).
+    Returns the requested azimuth, the pre-flip model facing witness and the
+    ``gate_facing_evidence`` record, which re-measures facing through the
+    resolved camera after the flip: a gate that never checks its own output
+    certifies intent, not the render (#16073 relay). The camera is left at the
+    resolved azimuth so the gate is applied once (#16056).
     """
     apply_frame(scene, swing, 0)
     cam0 = float(scene.cam.azimuth)
@@ -433,7 +467,20 @@ def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
     scene.cam.azimuth = tbf.resolve_profile_azimuth(
         scene.cam.azimuth, model_facing, swing.facing
     )
-    return cam0, model_facing
+    cam_px1 = pinhole(scene)
+    pts1 = skeleton_world(scene.model, scene.data)
+    after = tbf.model_facing_from_pixels(
+        project_point_to_pixel(tuple(pts1["nose"]), cam_px1)[:2],
+        project_point_to_pixel(tuple(pts1["hip_mid"]), cam_px1)[:2],
+    )
+    evidence = tbf.gate_facing_evidence(
+        source_facing=swing.facing,
+        model_facing_at_request=model_facing,
+        azimuth_requested_deg=cam0,
+        azimuth_resolved_deg=float(scene.cam.azimuth),
+        model_facing_after_gate=after,
+    )
+    return cam0, model_facing, evidence
 
 
 def render_stills(
@@ -445,14 +492,18 @@ def render_stills(
     cam0: float,
     model_facing: str,
 ) -> dict:
-    """Write aligned-overlay and side-by-side stills per phase; return fits.
+    """Write overlay and side-by-side stills per visual-QC keyframe; return fits.
 
-    Each representative frame projects the skeleton through the live camera,
-    aligns it onto the broadcast landmarks with a measured similarity fit and
-    reports the per-phase residuals in the caption and alignment record.
+    Each keyframe projects the skeleton through the live camera, aligns it
+    onto the broadcast landmarks with a measured similarity fit and reports
+    the residuals in the caption and alignment record. Files are named by
+    keyframe, not by the auto-derived phase label, so the five frames the
+    delivery gate inspects are addressable. The overlay itself is composited
+    through the shared mirror-free compositor
+    ``tor.composite_aligned_broadcast_overlay`` (#16073 blocker 4).
     """
     align: dict = {}
-    for i in swing.stills.values():
+    for name, i in swing.stills.items():
         apply_frame(scene, swing, i)
         src = cv2.imread(str(capture / rows[i]["image"]))
         scene.renderer.update_scene(scene.data, camera=scene.cam)
@@ -466,36 +517,44 @@ def render_stills(
             for k in px
             if not math.isnan(px[k][0])
         }
-        overlay = src.copy()
-        for a, b in EDGES:
-            if a in proj and b in proj:
-                cv2.line(
-                    overlay,
-                    tuple(map(int, proj[a])),
-                    tuple(map(int, proj[b])),
-                    (255, 255, 0),
-                    2,
-                )
-        for k in FIT_COLS:
-            if k in proj:
-                cv2.circle(overlay, tuple(map(int, proj[k])), 4, (0, 255, 255), -1)
+        overlay = tor.composite_aligned_broadcast_overlay(
+            src,
+            np.zeros_like(src),
+            skeleton_segments=[
+                (tuple(proj[a]), tuple(proj[b]))
+                for a, b in EDGES
+                if a in proj and b in proj
+            ],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(255, 255, 0), skeleton_thickness_px=2
+            ),
+        )
+        overlay = tor.composite_aligned_broadcast_overlay(
+            overlay,
+            np.zeros_like(src),
+            skeleton_segments=[(proj[k], proj[k]) for k in FIT_COLS if k in proj],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(0, 255, 255), skeleton_thickness_px=9
+            ),
+        )
         tag = (
-            f"{swing.fids[i]} {swing.phases[i]} | aligned overlay | facing gate "
+            f"{swing.fids[i]} {name} ({swing.phases[i]}) | aligned overlay | "
+            f"facing gate "
             f"{cam0:.0f}->{scene.cam.azimuth:.0f} (model was {model_facing}, "
             f"source {swing.facing}) | residual mean/max "
             f"{sim.mean_residual_px:.1f}/{sim.max_residual_px:.1f} px"
         )
-        phase = swing.phases[i]
         cv2.imwrite(
-            str(out / f"tiger_2000_overlay_{phase}.png"),
+            str(out / f"tiger_2000_overlay_{name}.png"),
             np.vstack([overlay, label(tag, WIDTH)]),
         )
         cv2.imwrite(
-            str(out / f"tiger_2000_side_by_side_{phase}.png"),
+            str(out / f"tiger_2000_side_by_side_{name}.png"),
             np.vstack([np.hstack([src, img]), label(tag, 2 * WIDTH)]),
         )
-        align[phase] = {
+        align[name] = {
             "frame_id": swing.fids[i],
+            "phase_label": swing.phases[i],
             "scale": sim.transform.scale,
             "tx": sim.transform.tx,
             "ty": sim.transform.ty,
@@ -512,6 +571,7 @@ def build_receipt(
     cam0: float,
     model_facing: str,
     align: dict,
+    evidence: dict,
 ) -> dict:
     """Receipt: provenance, facing-gate numbers, scorecard and disclosures."""
     card = swing.res.to_scorecard_dict()
@@ -524,9 +584,11 @@ def build_receipt(
             f"| model {args.model_zip.name}:{ZIP_ENTRY}"
         ),
         "source_facing": swing.facing,
+        "visual_qc_keyframes": list(VISUAL_QC_KEYFRAMES),
         "model_facing_at_requested_azimuth": model_facing,
         "azimuth_requested_deg": float(cam0),
         "azimuth_resolved_deg": float(scene.cam.azimuth),
+        "facing_evidence": evidence,
         "unmapped_joints": scene.missing,
         "fit": {
             k: card.get(k)
@@ -547,10 +609,13 @@ def build_receipt(
             "zero lateral/axial (unobservable in this near-profile view); not "
             "byte-identical to the deleted lane derivation",
             "phases": "auto-derived hints from wrist height, not reviewed "
-            "human annotations",
+            "human annotations; the early-downswing keyframe is the frame a "
+            "quarter of the way from top to impact, not a measured transition",
             "timebase": "unverified; image-observations-only qualification",
             "overlay": "skeleton aligned by measured similarity fit; residuals "
             "reported per phase, never assumed",
+            "facing": "image-horizontal-frame gate evidence re-measured after "
+            "the flip; the compositor never mirrors pixels",
         },
     }
 
@@ -559,11 +624,18 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
     """Facing gate, phase stills, side-by-sides and receipt for one capture."""
     swing = fit_swing(rows)
     scene = open_scene(tdp, args.model_zip, args.azimuth)
-    cam0, model_facing = apply_facing_gate(scene, swing)
+    cam0, model_facing, evidence = apply_facing_gate(scene, swing)
+    if not (evidence["gate_consistent"] and evidence["post_gate_verified"]):
+        raise RuntimeError(
+            f"facing gate failed its own verification: required "
+            f"{evidence['required_flip_deg']} deg, applied "
+            f"{evidence['applied_flip_deg']} deg, post-gate dot "
+            f"{evidence['post_gate_dot']}"
+        )
     align = render_stills(
         scene, swing, rows, args.capture, args.out, cam0, model_facing
     )
-    receipt = build_receipt(args, swing, scene, cam0, model_facing, align)
+    receipt = build_receipt(args, swing, scene, cam0, model_facing, align, evidence)
     (args.out / "tiger_2000_facing_overlay_receipt.json").write_text(
         json.dumps(receipt, indent=1), "utf-8"
     )
@@ -573,8 +645,9 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
             {
                 "source_facing": swing.facing,
                 "azimuth": [cam0, float(scene.cam.azimuth)],
+                "facing_evidence": evidence,
                 "rmse": card["mean_2d_reprojection_rmse"],
-                "phases": sorted(align),
+                "keyframes": sorted(align),
             },
             indent=1,
         )
