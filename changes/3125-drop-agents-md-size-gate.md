@@ -25,14 +25,19 @@ panel rationale. The guard does not consume the PR's deletion-acknowledgment
 label. Local validation reproduces the guard failure before the manifest
 entry and passes with an empty unreviewed-deletions output after the entry.
 
-Merging `origin/main` (9c733ca91e) brings in the #16109 telemetry sidecar
+Merging `origin/main` (9c733ca91e) brought in the #16109 telemetry sidecar
 frame loop; its acceptance test carried the same stale-module isolation bug
 as #16133: it patched `Renderer` onto the module object bound at collection
 time, while `mujoco_worker.main` does a late `import mujoco` that resolves
 the current `sys.modules["mujoco"]`, so a worker that ran
 `test_myosuite_engine.py` first left the real renderer meeting the
-SimpleNamespace camera and unit-test-gate (2/3) failed. This PR retargets
-`_run_worker` to the module the worker resolves, following the #16134
-pattern, and adds `test_worker_renderer_patch_survives_stale_mujoco_swap`
-(red before the retarget, green after) so shard placement no longer decides
-the outcome.
+SimpleNamespace camera and unit-test-gate (2/3) failed. An earlier head of
+this branch carried that retarget; it is **no longer part of this diff**.
+Main shipped the same repair independently — `d4dc601903f` (#16145/#16146)
+retargets the patch the same way and adds its own stale-swap regression
+test, and `5bcb1a52efc` (#16148/#16149) restores the real module in the
+polluter. Merging `origin/main` (874c01c2e0f) therefore resolves
+`tests/unit/tools/native_viewer_export/test_telemetry_sidecar_16109.py`
+to main's version, leaving this PR scoped to the hygiene removal alone.
+Verified on the merge: `myosuite` then `telemetry_sidecar` in one process
+is 66 passed, and the deletion guard reports the retirement as reviewed.
