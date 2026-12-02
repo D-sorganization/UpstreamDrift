@@ -6970,10 +6970,11 @@ low-pass.
 covers, on a linear stub plant: $\Delta v = P J^{\mathsf T}\mathbf p$ exactly;
 a per-coordinate step of exactly $\Delta v$ (zero at zero mobility); the fixed
 point; the exact finite-contact ramp; and a continuous fallback that records its
-reason. Full-model before and after numbers from the canonical command
+reason. Full-model numbers from the canonical command
 (\texttt{-{}-static-seeds -{}-fix-club-markers -{}-engine drake}) are posted on
-\#16082; they are not GCV-20 acceptance evidence by themselves. No tolerance is
-changed.
+\#16082 as integration evidence (main \texttt{423e675863} against a branch that
+also carries the seam fix and the strict ZTCF change), so they do not isolate
+this change and are not GCV-20 acceptance evidence. No tolerance is changed.
 
 \section{Shared Club in the Musculoskeletal OpenSim Models (OSV-9)}
 This section records a change to the Rajagopal-based OpenSim models
