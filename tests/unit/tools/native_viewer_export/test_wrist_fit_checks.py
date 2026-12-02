@@ -11,61 +11,30 @@ from src.tools.native_viewer_export import wrist_fit
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
-LIMITS = wrist_fit.WristFitLimits(
-    end_to_cuff_m=2e-3, tilt_deg=10.0, length_tolerance=0.02, joint_gap_m=2e-3
-)
+LIMITS = wrist_fit.WristFitLimits(2e-3, 10.0, 0.02, 2e-3)
 ELBOW, WRIST = np.zeros(3), np.array([0.0, 0.0, 0.29])
 
 
-def _ring(z: float, n: int = 24, radius: float = 0.025) -> np.ndarray:
-    t = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
-    return np.stack([radius * np.cos(t), radius * np.sin(t), np.full(n, z)], axis=1)
-
-
-def _forearm(stretch: float = 1.0) -> np.ndarray:
-    """A loft forearm along +z: elbow ring, end ring 1.5 mm below its cap apex."""
-    end = WRIST[2] * stretch
-    apex = np.array([[0.0, 0.0, end]])
-    return np.concatenate([_ring(0.0), _ring(end - 1.5e-3), apex])
-
-
-def _hand() -> wrist_fit.HandRest:
-    """A hand whose cuff rim sits on the forearm's end ring at rest."""
-    rim = _ring(WRIST[2] - 1.5e-3, radius=0.024)
-    fingers = np.array([[0.01, 0.0, 0.40], [0.0, 0.02, 0.38], [-0.01, 0.0, 0.42]])
-    vertices = np.concatenate([rim, fingers])
-    return wrist_fit.HandRest(
-        vertices,
-        wrist_m=WRIST.copy(),
-        along=np.array([0.0, 0.0, -1.0]),
-        rim=np.arange(len(rim)),
-    )
-
-
-def _turn(degrees: float) -> np.ndarray:
-    a = math.radians(degrees)
-    return np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, math.cos(a), -math.sin(a)],
-            [0.0, math.sin(a), math.cos(a)],
-        ]
-    )
+def _ring(z: float, radius: float = 0.025) -> np.ndarray:
+    t = np.linspace(0.0, 2.0 * math.pi, 24, endpoint=False)
+    return np.stack([radius * np.cos(t), radius * np.sin(t), np.full(24, z)], axis=1)
 
 
 def _fit(
-    shift: np.ndarray | None = None,
-    tilt: float = 0.0,
-    stretch: float = 1.0,
-    wrist: np.ndarray | None = None,
+    shift=(0.0, 0.0, 0.0), tilt=0.0, stretch=1.0, wrist=WRIST
 ) -> wrist_fit.WristFit:
-    rest = _hand()
-    pivot = rest.vertices[rest.rim].mean(axis=0)
-    drawn = (rest.vertices - pivot) @ _turn(tilt).T + pivot
-    drawn = drawn + (np.zeros(3) if shift is None else shift)
-    return wrist_fit.fit_wrist(
-        rest, drawn, _forearm(stretch), ELBOW, WRIST if wrist is None else wrist
-    )
+    """A loft forearm along +z (end ring 1.5 mm below its apex) and a hand whose
+    cuff rim sits on that ring at rest, broken as asked."""
+    end = WRIST[2] * stretch
+    forearm = np.concatenate([_ring(0.0), _ring(end - 1.5e-3), [[0.0, 0.0, end]]])
+    rim = _ring(WRIST[2] - 1.5e-3, radius=0.024)
+    rest = np.concatenate([rim, [[0.01, 0.0, 0.40], [0.0, 0.02, 0.38]]])
+    hand = wrist_fit.HandRest(rest, WRIST, np.array([0.0, 0.0, -1.0]), np.arange(24))
+    c, s = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
+    turn = np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    pivot = rim.mean(axis=0)
+    drawn = (rest - pivot) @ turn.T + pivot + np.asarray(shift)
+    return wrist_fit.fit_wrist(hand, drawn, forearm, ELBOW, np.asarray(wrist))
 
 
 def test_a_connected_wrist_passes_every_check() -> None:
@@ -75,10 +44,10 @@ def test_a_connected_wrist_passes_every_check() -> None:
 @pytest.mark.parametrize(
     ("broken", "check"),
     [
-        ({"shift": np.array([0.03, 0.0, 0.0])}, "end_to_cuff"),
+        ({"shift": (0.03, 0.0, 0.0)}, "end_to_cuff"),
         ({"tilt": 30.0}, "tilt"),
         ({"stretch": 1.05}, "forearm_length"),
-        ({"wrist": WRIST + np.array([0.0, 0.0477, 0.0])}, "joint_gap"),
+        ({"wrist": WRIST + (0.0, 0.0477, 0.0)}, "joint_gap"),
     ],
 )
 def test_each_check_fails_on_its_broken_wrist(broken: dict, check: str) -> None:
@@ -87,17 +56,12 @@ def test_each_check_fails_on_its_broken_wrist(broken: dict, check: str) -> None:
 
 def test_a_non_finite_measurement_fails_every_check() -> None:
     fit = wrist_fit.WristFit(math.nan, 0.0, 1.0, 0.0)
-    assert fit.failures(LIMITS) == [
-        "end_to_cuff",
-        "tilt",
-        "forearm_length",
-        "joint_gap",
-    ]
+    names = ["end_to_cuff", "tilt", "forearm_length", "joint_gap"]
+    assert fit.failures(LIMITS) == names
 
 
 def test_cases_fail_closed_when_short_or_unmeasured() -> None:
-    good = _fit()
-    cases = {("hands", "impact", "lead"): good, ("hands", "impact", "trail"): None}
+    cases = {("hands", "impact", "lead"): _fit(), ("hands", "impact", "trail"): None}
     failures = wrist_fit.failed_cases(cases, 40, LIMITS)
     assert "expected 40 cases, measured 2" in failures
     assert "hands/impact/trail: not measured" in failures

@@ -207,10 +207,8 @@ def main(job_path: str) -> None:
     telemetry: list[FrameTelemetryRecord] | None = [] if job.telemetry_path else None
     try:
         for pos, k in enumerate(job.indices):
-            # Pre-fitted InputBundle trajectories (e.g. driver_v2_bundle.npz) are
-            # replayed without skinned_arm_refit; every export seats the trail
-            # hand on the club here, after the hands are posed (panel
-            # th_c1d77e90703a), so no export draws a detached trail wrist.
+            # Pre-fitted bundles replay without arm refit: every export seats the
+            # trail hand on the club here (panel th_c1d77e90703a).
             q_frame = seat_grip_closure(model, data, q[k], bundle.coordinate_order)
             data.qpos[adr] = q_frame
             mujoco.mj_forward(model, data)
