@@ -12,7 +12,7 @@ import importlib
 import sys
 import types
 from collections.abc import Iterator
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -265,13 +265,10 @@ class TestDynamicsMixin:
     ) -> None:
         mj = types.ModuleType("mujoco")
         mj.mj_fullM = MagicMock(side_effect=TypeError("fallback"))
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_mass_matrix()
             assert out.shape == (2, 2)
             assert np.allclose(out, np.eye(2))
-        finally:
-            sys.modules.pop("mujoco", None)
 
     def test_compute_bias_forces(self, loaded_engine: MyoSuitePhysicsEngine) -> None:
         loaded_engine.sim.data.qfrc_bias = np.array([1.0, 2.0])
@@ -307,25 +304,19 @@ class TestDynamicsMixin:
         mj = types.ModuleType("mujoco")
         mj.mjtObj = types.SimpleNamespace(mjOBJ_BODY=1)
         mj.mj_name2id = MagicMock(return_value=-1)
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_jacobian("missing")
             assert out is None
-        finally:
-            sys.modules.pop("mujoco", None)
 
     def test_compute_jacobian_valid(self, loaded_engine: MyoSuitePhysicsEngine) -> None:
         mj = types.ModuleType("mujoco")
         mj.mjtObj = types.SimpleNamespace(mjOBJ_BODY=1)
         mj.mj_name2id = MagicMock(return_value=2)
         mj.mj_jacBody = MagicMock()
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_jacobian("link")
             assert set(out.keys()) == {"linear", "angular", "spatial"}
             assert out["spatial"].shape == (6, 2)
-        finally:
-            sys.modules.pop("mujoco", None)
 
 
 class TestDriftControlMixin:
