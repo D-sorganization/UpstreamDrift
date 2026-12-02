@@ -38,6 +38,7 @@ import enum
 import functools
 import inspect
 import logging
+import math
 import os
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
@@ -441,7 +442,7 @@ def _check_class_invariant(
     message: str,
     context: str,
 ) -> None:
-    """Evaluate a class invariant and raise on failure.
+    """Evaluate a class invariant at the configured enforcement level.
 
     Args:
         instance: The object whose invariant is being checked.
@@ -450,17 +451,22 @@ def _check_class_invariant(
         context: Where the check happened (e.g. ``"after __init__"``).
 
     Raises:
-        InvariantError: If the condition fails or raises.
+        InvariantError: In ENFORCE mode, if the condition fails or raises.
     """
     try:
-        if not condition(instance):
-            raise InvariantError(f"{message} ({context})")
-    except InvariantError:
-        raise
+        valid = bool(condition(instance))
+    except InvariantError as exc:
+        if _current_contract_level() == ContractLevel.ENFORCE:
+            raise
+        _handle_violation("invariant", exc.message, exc.value)
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
-        raise InvariantError(
-            f"Error checking invariant '{message}' {context}: {exc}"
-        ) from exc
+        detail = f"Error checking invariant '{message}' {context}: {exc}"
+        if _current_contract_level() == ContractLevel.ENFORCE:
+            raise InvariantError(detail) from exc
+        _handle_violation("invariant", detail)
+    else:
+        if not valid:
+            _handle_violation("invariant", f"{message} ({context})")
 
 
 def _wrap_method_with_invariant(
@@ -654,55 +660,59 @@ def _numpy() -> Any:
 
 
 def require_positive(value: float, name: str = "value") -> None:
-    """Require that *value* is strictly positive.
+    """Require that *value* is finite and strictly positive.
 
     Raises:
-        PreconditionError: If *value* ``<= 0``.
+        PreconditionError: In ENFORCE mode, if *value* is non-finite or non-positive.
     """
     if not _contracts_enabled():
         return
-    if value <= 0:
-        raise PreconditionError(f"{name} must be positive (got {value})")
+    if not math.isfinite(value) or value <= 0:
+        _handle_violation(
+            "pre-condition", f"{name} must be positive and finite (got {value})"
+        )
 
 
 def require_finite(array: Any, name: str = "array") -> None:
     """Require all elements of *array* to be finite (no NaN / Inf).
 
     Raises:
-        PreconditionError: If any element is NaN or Inf.
+        PreconditionError: In ENFORCE mode, if any element is NaN or Inf.
     """
     if not _contracts_enabled():
         return
     np = _numpy()
     if not np.all(np.isfinite(array)):
-        raise PreconditionError(f"{name} contains NaN or Inf values")
+        _handle_violation("pre-condition", f"{name} contains NaN or Inf values")
 
 
 def require_unit_vector(vector: Any, name: str = "vector", tol: float = 1e-6) -> None:
     """Require *vector* to have unit length.
 
     Raises:
-        PreconditionError: If the norm deviates from 1.0 by more than *tol*.
+        PreconditionError: In ENFORCE mode, if the norm is non-finite or outside tolerance.
     """
     if not _contracts_enabled():
         return
     np = _numpy()
     norm = np.linalg.norm(vector)
-    if abs(norm - 1.0) > tol:
-        raise PreconditionError(f"{name} must be a unit vector (norm = {norm})")
+    if not (np.isfinite(norm) and abs(norm - 1.0) <= tol):
+        _handle_violation(
+            "pre-condition", f"{name} must be a unit vector (norm = {norm})"
+        )
 
 
 def ensure_valid_result(result: Any) -> None:
     """Ensure a ``ValidationResult``-like object is valid.
 
     Raises:
-        PostconditionError: If ``result.is_valid`` is falsy.
+        PostconditionError: In ENFORCE mode, if ``result.is_valid`` is falsy.
     """
     if not _contracts_enabled():
         return
     if not result.is_valid:
         errors = "; ".join(result.get_error_messages())
-        raise PostconditionError(f"Validation failed: {errors}")
+        _handle_violation("post-condition", f"Validation failed: {errors}")
 
 
 # ─── Reusable Condition Predicates ────────────────────────────
