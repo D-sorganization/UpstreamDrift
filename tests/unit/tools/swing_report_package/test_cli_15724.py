@@ -57,6 +57,50 @@ def test_a_dry_run_prints_the_plan_and_writes_nothing(capsys, bundle, extra, ite
     assert not (bundle.parent / "o").exists()
 
 
+@pytest.mark.parametrize(
+    ("extend", "trim"), [("--include", "--exclude"), ("--add", "--drop")]
+)
+def test_both_selection_flag_names_work(capsys, bundle, extend, trim):
+    """#15723 names the flags --include/--exclude; --add/--drop keep working."""
+    manifest = _dry_run(capsys, bundle, extend, "midhands_grid", trim, "tip_to_tail")
+    items = {j["item"] for j in manifest["jobs"]}
+    assert "midhands_grid" in items and "tip_to_tail" not in items
+    assert {j["status"] for j in manifest["jobs"]} == {"planned"}
+
+
+def test_a_dry_run_lists_output_names(capsys, bundle) -> None:
+    manifest = _dry_run(capsys, bundle, "--package", "midhands")
+    assert all(j["outputs"] for j in manifest["jobs"])
+
+
+def test_a_bad_override_option_is_an_argument_error(capsys, bundle) -> None:
+    config = bundle.parent / "bad.json"
+    config.write_text(
+        json.dumps(
+            {
+                "default": False,
+                "include": ["case_total"],
+                "render_overrides": {"szie": "64x48"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as stop:
+        cli.main(
+            [
+                "--bundle",
+                str(bundle),
+                "--out",
+                "o",
+                "--dry-run",
+                "--config",
+                str(config),
+            ]
+        )
+    assert stop.value.code == 2
+    assert "szie" in capsys.readouterr().err
+
+
 def test_a_custom_config(capsys, bundle, tmp_path) -> None:
     config = tmp_path / "custom.json"
     doc = {"default": False, "include": ["case_total"], "views": ["face_on"]}
