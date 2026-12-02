@@ -10,10 +10,12 @@ asks for it. The acceptance test runs the real worker entry point
 
 from __future__ import annotations
 
+import importlib
 import json
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -136,7 +138,10 @@ def _run_worker(
     )
     job_path = tmp_path / "job.json"
     job.dump(job_path)
-    monkeypatch.setattr(mujoco, "Renderer", _DummyRenderer)
+    # Patch the module the worker's late ``import mujoco`` will resolve, not
+    # this file's collection-time binding, which a leaked sys.modules swap
+    # (test_myosuite_engine, #16133) can leave stale on a shared xdist worker.
+    monkeypatch.setattr(importlib.import_module("mujoco"), "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
         "make_camera",
@@ -194,6 +199,40 @@ def test_non_strict_export_writes_no_telemetry_sidecar(
     )
     assert out is None
     assert not list(tmp_path.glob("*telemetry*.json"))
+
+
+@pytest.mark.timeout(180)  # same live fixture; see the acceptance test note
+def test_worker_renderer_patch_survives_stale_mujoco_swap(
+    driver_ctx: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression (#16133 class): patch the module ``main`` imports late.
+
+    tests/engines/physics_engines/test_myosuite_engine.py pops
+    sys.modules["mujoco"] without restoring, so on an xdist worker that ran
+    it first, the module object bound here at collection time is stale and
+    mujoco_worker.main's late ``import mujoco`` resolves a different one.
+    Swap in a pass-through stand-in to reproduce that order in-process: the
+    renderer stub must still reach the worker, or a real Renderer meets the
+    SimpleNamespace camera (unit-test-gate 2/3 failure on #16137).
+    """
+    stale = mujoco
+    swap = ModuleType("mujoco")
+    swap.__dict__.update(stale.__dict__)
+    assert swap is not stale
+    monkeypatch.setitem(sys.modules, "mujoco", swap)
+    sidecar = tmp_path / "swap_telemetry.json"
+    payload = _run_worker(
+        driver_ctx,
+        tmp_path,
+        monkeypatch,
+        telemetry_path=sidecar,
+        flags={"strict_wiring": True, "hand_backend": "skinned_human"},
+    )
+    assert payload is not None
+    assert payload["schema_version"] == "qc_telemetry.v1"
+    assert payload["frame_count"] == 3
 
 
 def test_stage_job_stages_the_telemetry_seam(tmp_path: Path) -> None:

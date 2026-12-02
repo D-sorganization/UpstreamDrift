@@ -24,3 +24,15 @@ The deleted-test guard records this intentional retirement in
 panel rationale. The guard does not consume the PR's deletion-acknowledgment
 label. Local validation reproduces the guard failure before the manifest
 entry and passes with an empty unreviewed-deletions output after the entry.
+
+Merging `origin/main` (9c733ca91e) brings in the #16109 telemetry sidecar
+frame loop; its acceptance test carried the same stale-module isolation bug
+as #16133: it patched `Renderer` onto the module object bound at collection
+time, while `mujoco_worker.main` does a late `import mujoco` that resolves
+the current `sys.modules["mujoco"]`, so a worker that ran
+`test_myosuite_engine.py` first left the real renderer meeting the
+SimpleNamespace camera and unit-test-gate (2/3) failed. This PR retargets
+`_run_worker` to the module the worker resolves, following the #16134
+pattern, and adds `test_worker_renderer_patch_survives_stale_mujoco_swap`
+(red before the retarget, green after) so shard placement no longer decides
+the outcome.
