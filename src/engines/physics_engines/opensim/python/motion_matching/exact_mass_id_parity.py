@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 from defusedxml import ElementTree as SafeET
 
+from src.config.parity_tolerances_loader import require_within_registered_budget
 from src.engines.physics_engines.opensim.python.motion_matching.skeleton_dimension_audit import (
     OsimSkeletonAuditReport,
     audit_osim_skeleton_dimensions,
@@ -326,9 +327,18 @@ def evaluate_inverse_dynamics_parity(
     floor_nm: float = DEFAULT_TORQUE_FLOOR_NM,
 ) -> InverseDynamicsParityReport:
     """Gate OpenSim gravity loads and instantaneous ID torques against MuJoCo."""
-    tol, floor = float(relative_l2_tol), float(floor_nm)
-    if not math.isfinite(tol) or tol <= 0.0 or not math.isfinite(floor) or floor <= 0.0:
-        raise ValueError("relative_l2_tol and floor_nm must be finite and > 0")
+    tol = require_within_registered_budget(
+        relative_l2_tol,
+        "instantaneous_dynamics",
+        "relative_l2",
+        parameter="relative_l2_tol",
+    )
+    floor = require_within_registered_budget(
+        floor_nm,
+        "instantaneous_dynamics",
+        "torque_floor_nm",
+        parameter="floor_nm",
+    )
     mj_g, os_g, err_g = _align_pair(mujoco_gravity_nm, opensim_gravity_nm, "gravity")
     mj_i, os_i, err_i = _align_pair(
         mujoco_id_torques_nm, opensim_id_torques_nm, "inverse_dynamics"

@@ -41,6 +41,12 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _render_backend() -> str:
+    # MuJoCo accepts egl only on Linux; on other hosts the default would kill
+    # every preview render, so scratch runs stay reproducible per platform.
+    return "egl" if sys.platform == "linux" else "glfw"
+
+
 def _object(path: Path) -> dict[str, Any]:
     result = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict):
@@ -52,8 +58,8 @@ def _output(path: Path | None) -> Path:
     tmp = Path(tempfile.gettempdir()).resolve()
     if path is None:
         return Path(tempfile.mkdtemp(prefix="golfer-delivery-scratch-", dir=tmp))
-    target = path.expanduser().absolute()
-    parent = target.parent.resolve()
+    target = path.expanduser().resolve()
+    parent = target.parent
     if not parent.is_relative_to(tmp):
         raise ValueError("Scratch output must be under the system temp directory")
     if target.exists():
@@ -171,6 +177,11 @@ def _import_api(required: bool) -> Callable[..., Any] | None:
     return api
 
 
+def _import_status(importer: Callable[..., Any] | None) -> str:
+    """Manifest label for the optional verification: verified or not_run."""
+    return "verified" if importer else "not_run"
+
+
 def _export(repo: Path, output: Path, players: tuple[str, ...], base: bytes) -> None:
     with tempfile.TemporaryDirectory(prefix="golfer-delivery-reference-") as tmp:
         baseline = Path(tmp) / "reference-model.json"
@@ -184,7 +195,7 @@ def _export(repo: Path, output: Path, players: tuple[str, ...], base: bytes) -> 
                 env.get("PYTHONPATH", ""),
             )
         )
-        env.setdefault("MUJOCO_GL", "egl")
+        env.setdefault("MUJOCO_GL", _render_backend())
         for mode, spec in (("sized_candidate", None), ("appearance_only", baseline)):
             command = [
                 sys.executable,
@@ -247,6 +258,18 @@ def _import_binding(
     }
 
 
+def _import_record(
+    context: dict[str, Any], player: str, folder: Path, mode: str
+) -> dict[str, Any]:
+    """Label each variant's optional verification instead of omitting it."""
+    if not context["importer"] or not context["library"]:
+        return {"status": "not_run"}
+    binding = _import_binding(
+        context["importer"], context["library"], player, folder, mode, context["bytes"]
+    )
+    return {"status": "verified", **binding}
+
+
 def _variant(
     output: Path,
     player: str,
@@ -286,18 +309,7 @@ def _variant(
         rendered_delta_m=delta,
         rendered_tolerance_m=HEIGHT_TOL_M,
     )
-    imported = (
-        _import_binding(
-            context["importer"],
-            context["library"],
-            player,
-            folder,
-            mode,
-            context["bytes"],
-        )
-        if context["importer"] and context["library"]
-        else None
-    )
+    imported = _import_record(context, player, folder, mode)
     return {
         "mode": mode,
         "height_basis": "catalog anatomy" if mode == "sized_candidate" else BASELINE_ID,
@@ -373,9 +385,7 @@ def run(
             "member_sha256": _sha(base),
             "physics_sha256": physics_spec_sha256(base_spec),
         },
-        "library_import": "verified"
-        if importer
-        else "omitted_by_explicit_scratch_mode",
+        "library_import": _import_status(importer),
         "models": [],
         "warnings": [
             "No historical motion is fitted.",
@@ -430,7 +440,7 @@ def main() -> int:
     importer = _import_api(required=not args.skip_library_import)
     if args.skip_library_import:
         importer = None
-    os.environ.setdefault("MUJOCO_GL", "egl")
+    os.environ.setdefault("MUJOCO_GL", _render_backend())
     output = _output(args.output)
     manifest = run(repo, output, selected, importer)
     print(f"Scratch output: {output} ({manifest['status']})")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import string
 import subprocess  # nosec B404 - fixed git invocations, no shell
 from pathlib import Path
 
@@ -295,3 +296,193 @@ def test_report_carries_the_volatile_data(
     assert "# Shared Tools Divergence Inventory" in out
     assert "Δ bytes" in out and "| **Total** |" in out
     assert "ai/gui/panel.py" in out
+
+
+# --------------------------------------------------------------------------
+# UD #16065: per-entry fragments, so two PRs never share a line to conflict on
+# --------------------------------------------------------------------------
+
+
+def _fragments(repo: Path) -> Path:
+    return repo / inv.DEFAULT_FRAGMENTS_DIR
+
+
+def _shard(repo: Path) -> list[Path]:
+    """Run ``--shard`` through the CLI; return the fragments left in the tree."""
+    assert inv.main(["--repo-root", str(repo), "--shard"]) == 0
+    return sorted(_fragments(repo).rglob("*.json"))
+
+
+def _shard_writes(repo: Path) -> list[Path]:
+    """Return only the fragments this run had to create or update."""
+    return inv.shard_inventory(repo, repo / inv.DEFAULT_JSON, _fragments(repo))
+
+
+def _merged_by_path(repo: Path) -> dict[str, dict[str, object]]:
+    _, records = inv.load_merged(repo / inv.DEFAULT_JSON, _fragments(repo))
+    return {str(record["path"]): record for record in records}
+
+
+_SAFE_FRAGMENT_CHARS = string.ascii_letters + string.digits + "._-"
+
+
+def test_fragment_filename_is_deterministic_path_safe_and_unique() -> None:
+    name = inv.fragment_filename("ai/gui/panel.py")
+    assert name == inv.fragment_filename("ai/gui/panel.py")
+    assert name.startswith("ai_gui_panel.py-") and name.endswith(".json")
+    assert not set(name) - set(_SAFE_FRAGMENT_CHARS)
+    assert name != inv.fragment_filename("ai/gui/pane-l.py")
+    assert name != inv.fragment_filename("ai/gui/panel.PY")
+
+
+def test_shard_leaves_the_base_file_untouched(git_repo: Path) -> None:
+    """Back-compat: no fragments means merged == base; a new entry == one file."""
+    base = git_repo / inv.DEFAULT_JSON
+    before = base.read_bytes()
+    assert inv.load_merged(base, _fragments(git_repo)) == inv.load_committed(base)
+    assert inv.load_merged(base, None) == inv.load_committed(base)
+    assert _shard(git_repo) == [], "an up-to-date base must not gain fragments"
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    assert [path.name for path in _shard(git_repo)] == [
+        inv.fragment_filename("pkg03/new.py")
+    ]
+    assert base.read_bytes() == before, "--shard must never rewrite the base file"
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_shard_is_idempotent_and_rewrites_only_the_changed_entry(
+    git_repo: Path,
+) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _shard(git_repo)
+    assert _shard_writes(git_repo) == [], "--shard must not rewrite an unchanged entry"
+    # Converging pkg06 (diverged in the base) yields exactly one fragment for it.
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg06/mod.py", "v = 600\n")
+    written = _shard_writes(git_repo)
+    assert [path.name for path in written] == [inv.fragment_filename("pkg06/mod.py")]
+    assert json.loads(written[0].read_text(encoding="utf-8")) == {
+        "schema_version": inv.SCHEMA_VERSION,
+        "path": "pkg06/mod.py",
+        "record": {
+            "path": "pkg06/mod.py",
+            "classification": "identical",
+            "package": "pkg06",
+            "spelling_only": False,
+        },
+    }
+    assert _merged_by_path(git_repo)["pkg06/mod.py"]["classification"] == "identical"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_shard_tombstones_a_removed_path(git_repo: Path) -> None:
+    (git_repo / inv.DEFAULT_UD_ROOT / "pkg03/mod.py").unlink()
+    written = _shard(git_repo)
+    assert [path.name for path in written] == [inv.fragment_filename("pkg03/mod.py")]
+    assert json.loads(written[0].read_text(encoding="utf-8")) == {
+        "schema_version": inv.SCHEMA_VERSION,
+        "path": "pkg03/mod.py",
+        "removed": True,
+    }
+    assert "pkg03/mod.py" not in _merged_by_path(git_repo)
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_write_compacts_the_fragment_directory(git_repo: Path) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    fragment = _shard(git_repo)[0]
+    assert inv.main(["--repo-root", str(git_repo), "--write"]) == 0
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert not fragment.exists(), "--write folds fragments into the base"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_load_fragments_rejects_a_broken_document(tmp_path: Path) -> None:
+    """Schema validation: every one of these must be refused by the reader."""
+    bodies = [
+        "not json",
+        '["schema_version", 2]',
+        '{"schema_version": 1, "path": "a.py", "removed": true}',
+        '{"schema_version": 2, "record": {}}',
+        '{"schema_version": 2, "path": "a.py"}',
+        '{"schema_version": 2, "path": "a.py", "removed": true, "record": {}}',
+        '{"schema_version": 2, "path": "a.py", "removed": false}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py"}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py", '
+        '"classification": "bogus", "package": "p", "spelling_only": false}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py", '
+        '"classification": "identical", "package": "p", "spelling_only": 1}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "sub/x.py", '
+        '"classification": "identical", "package": "p", "spelling_only": false}}',
+    ]
+    for index, body in enumerate(bodies):
+        folder = tmp_path / f"case{index}"
+        _write(folder / "fragment.json", body)
+        with pytest.raises(inv.InventoryFormatError):
+            inv.load_fragments(folder)
+
+
+def test_load_fragments_rejects_a_foreign_entry_id(tmp_path: Path) -> None:
+    """A fragment carries its own id in its name, and one id is claimed once."""
+    body = (
+        '{"schema_version": 2, "path": "theme/colors.py", "record": '
+        '{"path": "theme/colors.py", "classification": "identical", '
+        '"package": "theme", "spelling_only": false}}'
+    )
+    wrong = _write(tmp_path / "theme_colors.json", body)
+    with pytest.raises(inv.InventoryFormatError, match="theme_colors.py-"):
+        inv.load_fragments(tmp_path)
+    correct = tmp_path / inv.fragment_filename("theme/colors.py")
+    wrong.rename(correct)
+    _write(tmp_path / "copy" / correct.name, body)
+    with pytest.raises(inv.InventoryFormatError, match="duplicate"):
+        inv.load_fragments(tmp_path)
+
+
+def test_check_reports_a_broken_fragment_instead_of_raising(git_repo: Path) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    fragment = _shard(git_repo)[0]
+    fragment.write_text("{}", encoding="utf-8")
+    errors = inv.check_inventory(git_repo, git_repo / inv.DEFAULT_JSON)
+    assert errors and "unreadable" in errors[0]
+
+
+def test_sharded_branches_adding_adjacent_entries_merge_cleanly(
+    git_repo: Path,
+) -> None:
+    """The #16065 payoff: adjacent inserts conflict with --write, not --shard."""
+
+    def _branch(branch: str, relative: str, mode: str) -> None:
+        _git(git_repo, "checkout", "-q", "-b", branch, "main")
+        _write(git_repo / inv.DEFAULT_UD_ROOT / relative, "n = 1\n")
+        assert inv.main(["--repo-root", str(git_repo), mode]) == 0
+        _git(git_repo, "add", "-A")
+        _git(git_repo, "commit", "-q", "-m", f"{mode} {relative}")
+        _git(git_repo, "checkout", "-q", "main")
+
+    def _merge(first: str, second: str) -> str:
+        out = _git(git_repo, "merge-tree", "--write-tree", first, second, check=False)
+        return out.stdout + out.stderr
+
+    _branch("legacy-a", "pkg03/aaa.py", "--write")
+    _branch("legacy-b", "pkg03/aab.py", "--write")
+    assert "CONFLICT" in _merge("legacy-a", "legacy-b"), (
+        "the shared-line edit #16065 removes is the reported 40 % hotspot"
+    )
+    _branch("feat-a", "pkg03/aaa.py", "--shard")
+    _branch("feat-b", "pkg03/aab.py", "--shard")
+    assert "CONFLICT" not in _merge("feat-a", "feat-b")
+
+
+def test_module_stays_clean_under_the_ci_code_quality_gate() -> None:
+    """The gate audits a changed file in full, so inherited gaps block this PR.
+
+    From the code-quality failure on #16072: five public functions that predate
+    the fragment layer had no docstring, and touching the file turned that
+    legacy debt into a required check. The gate's own checker is the oracle, so
+    this test cannot drift from the rule it guards.
+    """
+    from src.tools.code_quality_check import check_file
+
+    findings = check_file(Path(inv.__file__))
+    assert findings == [], f"code-quality findings: {findings}"
