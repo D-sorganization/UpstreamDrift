@@ -18,7 +18,7 @@ import pytest
 from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
     constraint_operators,
 )
-from src.shared.python.simulation_backends.ztcf_zvcf import (
+from src.shared.python.simulation_backends.zvcf_v2 import (
     DRIFT_COMPONENTS,
     AdapterCapability,
     AffinePlantState,
