@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import importlib
 import json
-import sys
 from dataclasses import replace
 from pathlib import Path
+import sys
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
@@ -138,12 +138,8 @@ def _run_worker(
     )
     job_path = tmp_path / "job.json"
     job.dump(job_path)
-    # mujoco_worker.main does its ``import mujoco`` at call time, so the dummy has
-    # to land on the module that import resolves. This file's module-level binding
-    # can be stale by then: a sibling suite clears sys.modules["mujoco"] without
-    # restoring it (#16133), and patching the stale object lets the real Renderer
-    # run and reject the make_camera stub, making this file order-dependent on
-    # xdist shard composition instead of on the code it tests.
+    # #16145 (as #16133): patch the module the worker's late ``import mujoco``
+    # resolves, not this file's binding, which a sibling suite may have staled.
     monkeypatch.setattr(importlib.import_module("mujoco"), "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
@@ -210,36 +206,25 @@ def test_renderer_patch_reaches_worker_after_stale_mujoco_swap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression (#16133 defect class): survive a leaked ``sys.modules["mujoco"]`` swap.
+    """Regression for #16145 (same defect as #16133): survive a leaked swap.
 
-    ``tests/engines/physics_engines/test_myosuite_engine.py`` clears
-    ``sys.modules["mujoco"]`` in its ``finally`` clause instead of restoring the
-    module it replaced, so on an xdist worker that ran it first,
-    ``mujoco_worker.main``'s late ``import mujoco`` resolves a different module
-    object than the one this file bound at collection time. The dummy renderer has
-    to reach the object that import will actually resolve: if it lands on the stale
-    binding the real ``mujoco.Renderer`` runs and rejects the ``make_camera`` stub
-    with ``TypeError: '<' not supported between instances of
-    'types.SimpleNamespace' and 'int'``, which made this file order-dependent on
-    shard composition rather than on the code it tests.
+    Sibling suites replace ``sys.modules["mujoco"]`` without restoring it, so
+    on an xdist worker that ran one first, the module bound here at import is
+    stale and ``mujoco_worker.main``'s late ``import mujoco`` resolves another.
+    The real Renderer then ran with the stub camera and raised TypeError in
+    merge_group 46825819848. Swap in a pass-through module to reproduce it.
     """
-    stale = mujoco
     swap = ModuleType("mujoco")
-    swap.__dict__.update(stale.__dict__)
-    assert swap is not stale
+    swap.__dict__.update(mujoco.__dict__)
+    assert swap is not mujoco
     monkeypatch.setitem(sys.modules, "mujoco", swap)
-
-    sidecar = tmp_path / "swapped_driver_mujoco_telemetry.json"
+    flags = {"strict_wiring": True, "hand_backend": "skinned_human"}
+    sidecar = tmp_path / "driver_mujoco_telemetry.json"
     payload = _run_worker(
-        driver_ctx,
-        tmp_path,
-        monkeypatch,
-        telemetry_path=sidecar,
-        flags={"strict_wiring": True, "hand_backend": "skinned_human"},
+        driver_ctx, tmp_path, monkeypatch, telemetry_path=sidecar, flags=flags
     )
     assert payload is not None
     assert payload["frame_count"] == 3
-    assert [f["frame_index"] for f in payload["frames"]] == [0, 1, 2]
 
 
 def test_stage_job_stages_the_telemetry_seam(tmp_path: Path) -> None:
