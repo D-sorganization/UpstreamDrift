@@ -98,6 +98,7 @@ _QUANTITY = MappingProxyType(
 _WRENCH_QUANTITIES = frozenset({"force", "torque"})
 NO_GRIP = "side panel unavailable: the grip overlay is not enabled"
 SLOW_SOURCE = "side panel unavailable: source samples are slower than 60 fps"
+SHORT_SOURCE = "side panel unavailable: the clip has fewer than 3 source samples"
 
 
 def side_panel_config(text: str | None) -> SidePanelConfig | None:
@@ -237,7 +238,10 @@ def side_panel_dto(
         from src.tools.native_viewer_export.club_pose import ClubPoseModel
 
         model = ClubPoseModel(swing.bundle.spec_bytes)
-    rows = engine_rows(np.asarray(swing.source_times_s, dtype=float))
+    times = np.asarray(swing.source_times_s, dtype=float)
+    if times.size < 3:  # the frame engine needs 3 samples for a derivative
+        return SHORT_SOURCE
+    rows = engine_rows(times)
     if rows is None:
         return SLOW_SOURCE
     kin = club_kinematics(model, swing, rows)

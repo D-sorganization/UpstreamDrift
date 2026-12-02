@@ -384,3 +384,9 @@ def test_panel_grid_keeps_the_frame_engine_rate_at_any_length(rate_hz, n) -> Non
 def test_source_slower_than_60_fps_is_unavailable_not_an_abort(rate_hz, n) -> None:
     reason = spf.side_panel_dto(_circle_swing(rate_hz, n), _FEED, None, _CircleClub())
     assert isinstance(reason, str) and "60 fps" in reason
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_clip_shorter_than_three_samples_is_unavailable_not_an_abort(n) -> None:
+    reason = spf.side_panel_dto(_circle_swing(240.0, n), _FEED, None, _CircleClub())
+    assert reason == spf.SHORT_SOURCE
