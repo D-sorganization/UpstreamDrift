@@ -333,7 +333,10 @@ def scan_tests_for_mock_only_qc(
         except SyntaxError as exc:
             violations.append(MockOnlyQcViolation(path, f"SyntaxError: {exc}"))
             continue
-        pt_ns, mk_ns, mj_ns, mj_fns = set(), set(), set(), set()
+        pt_ns: set[str] = set()
+        mk_ns: set[str] = set()
+        mj_ns: set[str] = set()
+        mj_fns: set[str] = set()
         for n in ast.walk(tree):
             if isinstance(n, ast.Import):
                 for a in n.names:
