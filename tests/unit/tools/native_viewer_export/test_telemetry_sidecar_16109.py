@@ -138,7 +138,9 @@ def _run_worker(
     )
     job_path = tmp_path / "job.json"
     job.dump(job_path)
-    monkeypatch.setattr(mujoco, "Renderer", _DummyRenderer)
+    # #16145 (as #16133): patch the module the worker's late ``import mujoco``
+    # resolves, not this file's binding, which a sibling suite may have staled.
+    monkeypatch.setattr(importlib.import_module("mujoco"), "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
         "make_camera",
