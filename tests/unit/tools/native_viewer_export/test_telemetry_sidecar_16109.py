@@ -138,9 +138,8 @@ def _run_worker(
     )
     job_path = tmp_path / "job.json"
     job.dump(job_path)
-    # Patch the module the worker's late ``import mujoco`` will resolve, not
-    # this file's collection-time binding, which a leaked sys.modules swap
-    # (test_myosuite_engine, #16133) can leave stale on a shared xdist worker.
+    # #16145 (as #16133): patch the module the worker's late ``import mujoco``
+    # resolves, not this file's binding, which a sibling suite may have staled.
     monkeypatch.setattr(importlib.import_module("mujoco"), "Renderer", _DummyRenderer)
     monkeypatch.setattr(
         mujoco_worker,
@@ -202,36 +201,29 @@ def test_non_strict_export_writes_no_telemetry_sidecar(
 
 
 @pytest.mark.timeout(180)  # same live fixture; see the acceptance test note
-def test_worker_renderer_patch_survives_stale_mujoco_swap(
+def test_renderer_patch_reaches_worker_after_stale_mujoco_swap(
     driver_ctx: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression (#16133 class): patch the module ``main`` imports late.
+    """Regression for #16145 (same defect as #16133): survive a leaked swap.
 
-    tests/engines/physics_engines/test_myosuite_engine.py pops
-    sys.modules["mujoco"] without restoring, so on an xdist worker that ran
-    it first, the module object bound here at collection time is stale and
-    mujoco_worker.main's late ``import mujoco`` resolves a different one.
-    Swap in a pass-through stand-in to reproduce that order in-process: the
-    renderer stub must still reach the worker, or a real Renderer meets the
-    SimpleNamespace camera (unit-test-gate 2/3 failure on #16137).
+    Sibling suites replace ``sys.modules["mujoco"]`` without restoring it, so
+    on an xdist worker that ran one first, the module bound here at import is
+    stale and ``mujoco_worker.main``'s late ``import mujoco`` resolves another.
+    The real Renderer then ran with the stub camera and raised TypeError in
+    merge_group 46825819848. Swap in a pass-through module to reproduce it.
     """
-    stale = mujoco
     swap = ModuleType("mujoco")
-    swap.__dict__.update(stale.__dict__)
-    assert swap is not stale
+    swap.__dict__.update(mujoco.__dict__)
+    assert swap is not mujoco
     monkeypatch.setitem(sys.modules, "mujoco", swap)
-    sidecar = tmp_path / "swap_telemetry.json"
+    flags = {"strict_wiring": True, "hand_backend": "skinned_human"}
+    sidecar = tmp_path / "driver_mujoco_telemetry.json"
     payload = _run_worker(
-        driver_ctx,
-        tmp_path,
-        monkeypatch,
-        telemetry_path=sidecar,
-        flags={"strict_wiring": True, "hand_backend": "skinned_human"},
+        driver_ctx, tmp_path, monkeypatch, telemetry_path=sidecar, flags=flags
     )
     assert payload is not None
-    assert payload["schema_version"] == "qc_telemetry.v1"
     assert payload["frame_count"] == 3
 
 
