@@ -1,8 +1,4 @@
-"""ADR-0062 canonical split ``zvcf/2 = H B tau``, versioned ids, capabilities.
-
-Kept apart from :mod:`ztcf_zvcf`, whose legacy ``zvcf/1`` evidence is
-hash-pinned: ``zvcf/2`` is a new versioned surface, never an edit of ``zvcf/1``.
-"""
+"""ADR-0062 ``zvcf/2 = H B tau`` and ids, apart from hash-pinned ``zvcf/1``."""
 
 from __future__ import annotations
 
