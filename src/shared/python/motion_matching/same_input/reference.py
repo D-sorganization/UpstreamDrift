@@ -91,6 +91,25 @@ def _tracking_setup(
     return controller, q0, v0, int(round(span / DT_S))
 
 
+def _spec_ground_height_m(document: Any) -> float:
+    """The calibrated ground plane of a run spec document (metres, #16120).
+
+    ``contact.ground.height_m`` is the plane the capture's ground was
+    calibrated onto. A spec without that calibration cannot certify where the
+    ground is, so a re-address needing it fails closed rather than assuming
+    zero.
+    """
+    ground = (document.get("contact") or {}).get("ground") or {}
+    height = ground.get("height_m")
+    if height is None or not np.isfinite(float(height)):
+        raise ValueError(
+            "the run spec has no calibrated ground plane (contact.ground."
+            "height_m is null or non-finite); the replay ball cannot be "
+            "checked against the ground (#16120)"
+        )
+    return float(height)
+
+
 def closed_loop(
     engine: str,
     spec_bytes: bytes,
@@ -106,7 +125,8 @@ def closed_loop(
 
     ``impact`` is the ball force plan on the bundle clock (time zero at
     ``track_time_s[0]``); an unscheduled passage plan is re-addressed to this
-    run's start pose and latched from this engine's own state.
+    run's start pose against the spec's calibrated ground (#16120) and
+    latched from this engine's own state.
     ``split_time_s`` (same clock) splits the controller's reference rates at
     the reference's impact.  ``policy`` sets the effort hold (a bundle's
     ``step_policy()`` for a like-for-like comparison).
@@ -117,7 +137,11 @@ def closed_loop(
     plant = VectorPlant(engine, spec_bytes)
     start = project_to_closure(plant, q0, v0)
     if impact is not None and impact.trigger == "passage" and not impact.scheduled:
-        impact = impact.at_address(start.q, plant.kinematic_frames)
+        impact = impact.at_address(
+            start.q,
+            plant.kinematic_frames,
+            ground_height_m=_spec_ground_height_m(json.loads(spec_bytes)),
+        )
     return integrate(
         plant,
         start.q,

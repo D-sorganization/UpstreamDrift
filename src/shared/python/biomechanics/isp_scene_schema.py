@@ -114,9 +114,13 @@ class IspSceneFrameV1:
     mackenzie_force: MacKenzieForceV1 | None = None
     omega_plane_rad_s: Vec3 | None = None
     inclination_rate_deg_s: float | None = None
+    wedge_lo_deg: float | None = None
+    wedge_hi_deg: float | None = None
+    ribbon_edge_a_xyz: Vec3 | None = None
+    ribbon_edge_b_xyz: Vec3 | None = None
 
     def __post_init__(self) -> None:
-        """Validate frame geometry, finiteness, and basis orthonormality."""
+        """Validate frame geometry, AC overlays, and basis orthonormality."""
         if not isinstance(self.valid, bool):
             raise ValueError("valid must be a boolean")
         _as_float(self.t_s, "t_s")
@@ -129,6 +133,26 @@ class IspSceneFrameV1:
         if self.valid:
             basis = (self.shaft_s, self.tangent_t, self.normal_n)
             _validate_basis(basis, ("shaft_s", "tangent_t", "normal_n"))
+        self._validate_wedge_and_ribbon()
+
+    def _validate_wedge_and_ribbon(self) -> None:
+        """Enforce the wedge-bound and ribbon-edge pair invariants."""
+        if (self.wedge_lo_deg is None) != (self.wedge_hi_deg is None):
+            raise ValueError("wedge bounds require both wedge_lo_deg and wedge_hi_deg")
+        if self.wedge_lo_deg is not None and self.wedge_hi_deg is not None:
+            lo = _as_float(self.wedge_lo_deg, "wedge_lo_deg", self.valid)
+            hi = _as_float(self.wedge_hi_deg, "wedge_hi_deg", self.valid)
+            if not all(-360.0 <= v <= 360.0 for v in (lo, hi)):
+                raise ValueError("wedge bounds must stay within one full turn")
+            if lo >= hi:
+                raise ValueError("wedge_lo_deg must be strictly below wedge_hi_deg")
+        if (self.ribbon_edge_a_xyz is None) != (self.ribbon_edge_b_xyz is None):
+            raise ValueError(
+                "ribbon edges require both ribbon_edge_a_xyz and ribbon_edge_b_xyz"
+            )
+        if self.ribbon_edge_a_xyz is not None:
+            _as_vec3(self.ribbon_edge_a_xyz, "ribbon_edge_a_xyz", self.valid)
+            _as_vec3(self.ribbon_edge_b_xyz, "ribbon_edge_b_xyz", self.valid)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize frame to a JSON-compatible dictionary."""
@@ -146,6 +170,11 @@ class IspSceneFrameV1:
             data.get("inclination_rate_deg_s"),
         )
         vecs = {k: _as_vec3(data[k], k, valid) for k in _FRAME_VEC3_KEYS}
+        rwl, rwh = data.get("wedge_lo_deg"), data.get("wedge_hi_deg")
+        rra, rrb = (
+            data.get("ribbon_edge_a_xyz"),
+            data.get("ribbon_edge_b_xyz"),
+        )
         flags = tuple(str(f) for f in data.get("degeneracy_flags", ()))
         return cls(
             t_s=_as_float(data["t_s"], "t_s"),
@@ -155,6 +184,18 @@ class IspSceneFrameV1:
             omega_plane_rad_s=_as_vec3(ro, "omega", valid) if ro is not None else None,
             inclination_rate_deg_s=(
                 _as_float(ri, "inc", valid) if ri is not None else None
+            ),
+            wedge_lo_deg=(
+                _as_float(rwl, "wedge_lo_deg", valid) if rwl is not None else None
+            ),
+            wedge_hi_deg=(
+                _as_float(rwh, "wedge_hi_deg", valid) if rwh is not None else None
+            ),
+            ribbon_edge_a_xyz=(
+                _as_vec3(rra, "ribbon_edge_a_xyz", valid) if rra is not None else None
+            ),
+            ribbon_edge_b_xyz=(
+                _as_vec3(rrb, "ribbon_edge_b_xyz", valid) if rrb is not None else None
             ),
             **vecs,
         )
@@ -169,6 +210,8 @@ class FspOverlayV1:
     in_plane_x: Vec3
     in_plane_y: Vec3
     rmse_m: float
+    md_s: float | None = None
+    mf_s: float | None = None
 
     def __post_init__(self) -> None:
         """Validate FSP vectors, orthonormal basis, and non-negative RMSE."""
@@ -180,6 +223,15 @@ class FspOverlayV1:
             (self.in_plane_x, self.in_plane_y, self.normal_n),
             ("in_plane_x", "in_plane_y", "normal_n"),
         )
+        if (self.md_s is None) != (self.mf_s is None):
+            raise ValueError("md/mf window requires both md_s and mf_s")
+        if self.md_s is not None:
+            md = _as_float(self.md_s, "md/mf window md_s")
+            mf = _as_float(self.mf_s, "md/mf window mf_s")
+            if md >= mf:
+                raise ValueError(
+                    "md_s must be strictly before mf_s in the md/mf window"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize FSP overlay to a JSON-compatible dictionary."""
@@ -189,7 +241,13 @@ class FspOverlayV1:
     def from_dict(cls, data: Mapping[str, Any]) -> FspOverlayV1:
         """Construct a validated FspOverlayV1 from a mapping."""
         vecs = {key: _as_vec3(data[key], key) for key in _FSP_VEC3_KEYS}
-        return cls(rmse_m=_as_float(data["rmse_m"], "rmse_m"), **vecs)
+        rmd, rmf = data.get("md_s"), data.get("mf_s")
+        return cls(
+            rmse_m=_as_float(data["rmse_m"], "rmse_m"),
+            md_s=_as_float(rmd, "md/mf window md_s") if rmd is not None else None,
+            mf_s=_as_float(rmf, "md/mf window mf_s") if rmf is not None else None,
+            **vecs,
+        )
 
 
 @dataclass(frozen=True)

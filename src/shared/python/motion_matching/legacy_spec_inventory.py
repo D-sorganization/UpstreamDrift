@@ -1,9 +1,10 @@
-"""Inventory and dry-run deduplication planner for legacy full-body specs (#15671)."""
+"""Inventory and content-hash dedupe verdict for legacy full-body specs (#15671)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
@@ -14,11 +15,38 @@ SCHEMA_VERSION = "legacy-spec-inventory-v1"
 INVENTORY_FILENAME = "legacy_spec_inventory.json"
 SpecCategory = Literal["hipcal_evidence", "hipcal_fixture", "reference_spec"]
 HashKind = Literal["raw_sha256", "canonical_sha256"]
+PinState = Literal["pinned_bundle", "reclaimable"]
 
 _DEPRECATED_HAND_BACKENDS = frozenset({"capsule"})
 _DEPRECATED_BODY_BACKENDS = frozenset({"loft"})
 _SKINNED_WRIST_CONFIG = "skinned_hand_wrists"
 _SCAN_ROOTS = ("docs/development/full_body_models", "tests/fixtures")
+
+#: A run bundle keeps its own specification, so a copy inside one cannot be
+#: removed without breaking the consumers that resolve ``<bundle>/<spec>``.
+_BUNDLE_RECEIPT = "receipt.json"
+_BUNDLE_RECORD_SUFFIX = ".npz"
+_UNSCANNED_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".qwen",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+        "build",
+        "dist",
+        "node_modules",
+        "vendor",
+        "venv",
+        "wt",
+    }
+)
+
+
+class PinnedSpecError(RuntimeError):
+    """A dedupe removal was requested for a spec its run bundle depends on."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +125,42 @@ class DedupeAction:
 
 
 @dataclass(frozen=True)
+class DedupeTarget:
+    """Dedupe verdict for one duplicate spec copy: removable, and why not."""
+
+    duplicate_path: str
+    canonical_path: str
+    hash_kind: HashKind
+    digest: str
+    byte_size: int
+    pin_state: PinState
+    pin_reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DedupeSummary:
+    """Totals of a dedupe verdict split by whether a bundle pins the copy."""
+
+    pinned_count: int = 0
+    reclaimable_count: int = 0
+    pinned_bytes: int = 0
+    reclaimable_bytes: int = 0
+
+    @property
+    def total_bytes(self) -> int:
+        """Bytes held by every duplicate the verdict covers."""
+        return self.pinned_bytes + self.reclaimable_bytes
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return {**asdict(self), "total_bytes": self.total_bytes}
+
+
+@dataclass(frozen=True)
 class LegacySpecInventory:
     """Committed inventory of legacy full-body specs, duplicates, and deprecations."""
 
@@ -133,6 +197,20 @@ def _classify_category(relative_path: str) -> SpecCategory:
     return "reference_spec"
 
 
+def _is_spec_filename(name: str) -> bool:
+    """Return True if *name* is a legacy spec or hipcal JSON document."""
+    return (
+        name != INVENTORY_FILENAME
+        and name.endswith(".json")
+        and ("full_body_spec" in name or "hipcal" in name)
+    )
+
+
+def _under_scan_root(relative_path: str) -> bool:
+    """Return True if *relative_path* sits inside one of the configured roots."""
+    return any(relative_path.startswith(f"{root}/") for root in _SCAN_ROOTS)
+
+
 def _iter_spec_paths(repo_root: Path) -> list[Path]:
     """Return sorted candidate spec paths across the configured scan roots."""
     found: list[Path] = []
@@ -141,12 +219,7 @@ def _iter_spec_paths(repo_root: Path) -> list[Path]:
         if not scan_dir.is_dir():
             continue
         for path in scan_dir.rglob("*.json"):
-            name = path.name
-            if (
-                path.is_file()
-                and name != INVENTORY_FILENAME
-                and ("full_body_spec" in name or "hipcal" in name)
-            ):
+            if path.is_file() and _is_spec_filename(path.name):
                 found.append(path)
     return sorted(found, key=lambda p: p.relative_to(repo_root).as_posix())
 
@@ -259,6 +332,106 @@ def plan_safe_dedupe(
                 )
             )
     return actions
+
+
+def bundle_marker(repo_root: Path, relative_path: str) -> str | None:
+    """Return the bundle member that pins *relative_path*, or None if unpinned.
+
+    A spec copy is pinned when its own directory also holds ``receipt.json`` or
+    a record archive, because consumers resolve the specification relative to
+    that directory and would lose the bundle's input document.
+    """
+    holder = (repo_root / relative_path).parent
+    if not holder.is_dir():
+        return None
+    if (holder / _BUNDLE_RECEIPT).is_file():
+        return _BUNDLE_RECEIPT
+    for sibling in sorted(holder.iterdir(), key=lambda p: p.name):
+        if sibling.suffix == _BUNDLE_RECORD_SUFFIX and sibling.is_file():
+            return sibling.name
+    return None
+
+
+def plan_dedupe_targets(
+    inventory: LegacySpecInventory, repo_root: Path
+) -> list[DedupeTarget]:
+    """Classify each planned duplicate as bundle-pinned or reclaimable."""
+    root = repo_root.resolve()
+    targets: list[DedupeTarget] = []
+    for action in plan_safe_dedupe(inventory, dry_run=True):
+        marker = bundle_marker(root, action.duplicate_path)
+        if marker is None:
+            state: PinState = "reclaimable"
+            reason = f"no {_BUNDLE_RECEIPT} or {_BUNDLE_RECORD_SUFFIX} bundle member beside it"
+        else:
+            state = "pinned_bundle"
+            reason = f"run bundle keeps its own spec (sibling {marker})"
+        targets.append(
+            DedupeTarget(
+                duplicate_path=action.duplicate_path,
+                canonical_path=action.canonical_path,
+                hash_kind=action.hash_kind,
+                digest=action.digest,
+                byte_size=action.reclaimable_bytes,
+                pin_state=state,
+                pin_reason=reason,
+            )
+        )
+    return targets
+
+
+def dedupe_summary(targets: Iterable[DedupeTarget]) -> DedupeSummary:
+    """Aggregate *targets* into pinned and reclaimable counts and byte totals."""
+    items = list(targets)
+    pinned = [t for t in items if t.pin_state == "pinned_bundle"]
+    free = [t for t in items if t.pin_state == "reclaimable"]
+    return DedupeSummary(
+        pinned_count=len(pinned),
+        reclaimable_count=len(free),
+        pinned_bytes=sum(t.byte_size for t in pinned),
+        reclaimable_bytes=sum(t.byte_size for t in free),
+    )
+
+
+def assert_removal_safe(repo_root: Path, relative_paths: Iterable[str]) -> None:
+    """Raise :class:`PinnedSpecError` naming every bundle-pinned path to delete.
+
+    Postcondition: a clean return means no listed path sits inside a run bundle,
+    so removing it cannot strand a receipt or record archive from its input.
+    """
+    root = repo_root.resolve()
+    blocked: list[str] = []
+    for relative_path in sorted(set(relative_paths)):
+        marker = bundle_marker(root, relative_path)
+        if marker is not None:
+            blocked.append(f"{relative_path} (sibling {marker})")
+    if blocked:
+        raise PinnedSpecError(
+            "Refusing to remove spec copies their run bundle depends on: "
+            + "; ".join(blocked)
+        )
+
+
+def find_unscanned_spec_paths(repo_root: Path) -> list[str]:
+    """Return legacy spec copies that live outside the configured scan roots.
+
+    A non-empty result means :func:`scan_legacy_specs` under-reports duplicates,
+    so an inventory claim of completeness would be unsafe.
+    """
+    root = repo_root.resolve()
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _UNSCANNED_SKIP_DIRS]
+        relative_dir = Path(dirpath).relative_to(root).as_posix()
+        if relative_dir == ".":
+            continue
+        for name in filenames:
+            if not _is_spec_filename(name):
+                continue
+            relative_path = f"{relative_dir}/{name}"
+            if not _under_scan_root(relative_path):
+                found.append(relative_path)
+    return sorted(found)
 
 
 def write_inventory_json(inventory: LegacySpecInventory, output_path: Path) -> Path:

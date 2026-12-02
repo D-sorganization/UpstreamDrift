@@ -158,6 +158,7 @@ class ImpactForce:
 
     @property
     def is_latched(self) -> bool:
+        """Whether the contact force is fixed (plan latched at contact start)."""
         return self.force_world is not None
 
     @property
@@ -171,22 +172,22 @@ class ImpactForce:
             self, trigger="passage", passage_point_m=point_m, scheduled=False
         )
 
-    def at_address(self, q0: Array, poses: PoseFn) -> ImpactForce:
+    def at_address(
+        self, q0: Array, poses: PoseFn, *, ground_height_m: float
+    ) -> ImpactForce:
         """Passage plan whose ball is at this run's address face (``q0``).
 
         The passage point is the address face centre and the ball centre the
-        shared :func:`model_appearance.ball.ball_position_at_address`, centred
-        at the face-centre height (the ``capture_impact`` convention).
+        shared :func:`model_appearance.ball.teed_ball_at_address`, centred at
+        the face-centre height (the ``capture_impact`` convention).
+        ``ground_height_m`` is the lane's calibrated ground plane (Z up,
+        metres); it fails ``ValueError`` naming the measured tee height when
+        the ball would be buried or floating (#16120).
         """
-        from src.shared.python.model_appearance.ball import (
-            BALL_RADIUS_M,
-            ball_position_at_address,
-        )
+        from src.shared.python.model_appearance.ball import teed_ball_at_address
 
         point, normal = self._point_and_normal(np.asarray(q0, dtype=float), poses)
-        ball = ball_position_at_address(
-            point, normal, ground_height_m=float(point[2]) - BALL_RADIUS_M
-        )
+        ball = teed_ball_at_address(point, normal, ground_height_m=ground_height_m)
         return replace(self.with_passage(point), ball_centre_m=ball)
 
     def rearmed(self, lead_s: float = PASSAGE_ARM_LEAD_S) -> ImpactForce:
@@ -225,6 +226,7 @@ class ImpactForce:
 
     @property
     def t_end_s(self) -> float:
+        """Contact-window end on the plan clock (``t_start_s + duration_s``)."""
         return float(self.t_start_s) + float(self.duration_s)
 
     def with_force(self, force_world: Any) -> ImpactForce:
