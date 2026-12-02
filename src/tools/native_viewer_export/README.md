@@ -70,10 +70,14 @@ python3 -m src.tools.native_viewer_export \
   `model_appearance.ball.ball_position_at_address`, source `address_geometry`).
   With the `strike` placement of `model_appearance/ball_strike_settings.json`
   (#15150, the default) that ball is then moved to where the face centre passes
-  nearest it around impact (source `strike_geometry`, record key `strike`). It
-  is a display placement: no joint angle or club dimension changes, and the
-  face is not squared. A swing that misses by more than `max_shift_m` keeps the
-  address ball and records why.
+  nearest it around impact (source `strike_geometry`, record key `strike`).
+  When the swing records no impact time that search runs from the top of the
+  backswing, the shared post-top rule of the impact panel, instead of a window
+  around the last sample (#16055). A strike the face really reached becomes
+  the export's contact instant; a pass held above the ball by the tee limit is
+  a miss record and claims no contact. It is a display placement: no joint
+  angle or club dimension changes, and the face is not squared. A swing that
+  misses by more than `max_shift_m` keeps the address ball and records why.
   A ball that rests more than `min_gap_m` above the ground (a driver ball) gets a
   tee (#15150): a peg from the ground to a cup under the ball, drawn from
   `model_appearance/ball_tee.py` and `ball_tee_settings.json` (`enabled`,
@@ -156,6 +160,54 @@ The OpenSim backend only ever runs under `xvfb-run` and refuses to start when
   `--lighting-settings PATH`) replaces the scene lights and the sun with the
   directional lights, headlight, shadow map and ground tone of
   `backends/showpiece_lighting_settings.json`. Display only; default `studio`.
+
+## Club Trace, Shaft Stroboscope, Swing Planes and Mocap Overlay
+
+The expert-panel display lane of epic #16082 (PR-D1, panel thread
+`th_f5086f9eb4f5`). The scene displays are opt-in, computed from the swing's
+own club pose model, and drawn in the MuJoCo-family scene (MuJoCo and MyoSuite).
+
+```bash
+python3 -m src.tools.native_viewer_export --bundle driver.npz --swing driver \
+  --out out/ --engines mujoco \
+  --club-trace --shaft-strobe-hz 12 --shaft-strobe-hold-s 0.8 \
+  --swing-planes --mocap-overlay tiger_ref.npz --arrow-style bold
+```
+
+- **Playback smoothness (#16082 D1).** The default export shows at most
+  `1/60 s` of the swing per video frame (`video_timing.DEFAULT_FPS`). A
+  coarser `--fps` with a fast speed still exports, but the run logs a
+  jumpy-playback warning naming the clip (`core.playback_warnings`).
+- **Zero-gap clubhead ribbon (`--club-trace`).**
+  `club_history.ClubTrack` FKs the club head per frame; the ribbon drawn at
+  each position is a chain of capsules whose consecutive vertices share
+  endpoints, and staging refuses the export (`ValueError`, "trace gap") when
+  a frame would move the head further than `v_max_m_s * dt` (default 75 m/s,
+  `--club-trace-settings` JSON to tune).
+- **Stroboscopic frozen shafts (`--shaft-strobe-hz`, `--shaft-strobe-hold-s`).**
+  The shaft (grip midpoint to club head) is captured every `1/strobe_hz`
+  seconds and each frozen pose persists, fading linearly, until it is older
+  than `strobe_hold_s` — past shaft poses stay visible while the live club
+  keeps moving. `strobe_enabled: false` in the settings document removes them.
+- **Distinct FSP and ISP discs (`--swing-planes`).** `swing_planes.py` fits
+  the functional (Kwon) plane over the impact neighbourhood — a large amber
+  disc, once per clip — while the instantaneous shaft-and-hub plane from the
+  shared `SwingPlaneAnalyzer` rides the club as a small magenta disc.
+  Degenerate frames carry `isp_valid = 0` and draw no plane (no invented
+  normals); collinear head points yield no FSP at all.
+- **Synced mocap overlay (`--mocap-overlay PATH`).** A reference `.npz`
+  (`q` rows in the bundle's coordinate order, optional `times_s`; the Tiger
+  2000 export of #16082 PR-B1 among them) is FK'd through the same club pose
+  model and linearly resolved onto the clip's own frame times, so the green
+  reference shaft and head can never drift off-beat; times outside the
+  capture abort staging instead of extrapolating.
+- **Bold high-contrast arrows (`--arrow-style bold`).**
+  `arrow_style_settings.json` gains the `bold` look: an 80 % thicker shaft
+  and an opaque saturated kind palette for the 3D force/torque glyphs.
+- **Visible ball flight (3D).** With `--ball-flight` the staged
+  `FlightPlayback` also moves the scene ball itself along the modelled
+  flight (per-position `WorkerJob.ball_flight`), not only the 2D tracer
+  overlay; the tee stays standing.
 
 ## Appearance Flags
 
@@ -253,9 +305,9 @@ the compiled model is unchanged (HRG-H1, #13189).
 
 ## Swing Planes and Least-Cancellation Hand Loads
 
-`--swing-planes` (off by default, #16057) draws the reference planes directly
+`--swing-plane-panels` (off by default, #16057) draws the reference planes directly
 into the 3D MuJoCo scene: Kwon's FSP as a translucent quad fitted to the
-face-centre path (`swing_plane_feed.py`, green/orange/blue by the late-arc
+face-centre path (`swing_plane_panels.py`, green/orange/blue by the late-arc
 mean deviation), the instantaneous swing plane as a flat disc with a fading
 history of the last states, and the MacKenzie net-force vector at the clubhead
 with its (shaft, tangent, normal) components. Every geometry comes from MuJoCo
@@ -410,6 +462,18 @@ grip overlay off, no grip wrench) no strip is drawn and `ExportResult.inset_stri
 (and the showcase manifest) holds the reason; otherwise it holds the panels and
 per-curve sample counts. The values are model outputs of the shared contact law and
 grip extraction, not measurements.
+
+Placement (#16082 visual QC): the strip's bottom edge sits `HUD_GAP_PX` above the
+first row of the HUD block that the frame actually draws (`compositor.hud_top_px`),
+so no HUD row is covered whatever its line count. With `hud=False` no rows are drawn,
+nothing is reserved, and the strip keeps the HUD edge margin at the bottom of the
+frame. Panels share the two sides of a transparent central corridor (`CORRIDOR_FRAC`)
+where the camera frames the golfer, so the feet, the ground-reaction arrows and the
+teed ball stay visible; one panel cannot be split across that corridor, so a
+single-panel strip keeps the full strip width with the corridor left transparent
+through it. A frame whose HUD leaves no band tall enough for the strip (a small frame
+with a wrapped HUD) drops the inset for that frame rather than covering a HUD row or
+aborting an export that is already under way.
 
 ## Impact Parameter Card
 

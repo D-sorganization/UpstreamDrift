@@ -29,6 +29,9 @@ from src.shared.python.motion_matching.same_input import InputBundle
 from src.shared.python.motion_matching.visual_skeleton import derive_visual_skeleton
 from src.tools.native_viewer_export.backends._ball import draw_job_ball
 from src.tools.native_viewer_export.backends._body import appearance_for
+from src.tools.native_viewer_export.backends._club_history import (
+    append_club_history,
+)
 from src.tools.native_viewer_export.backends._scene_overlays import (
     apply_scene_overlays,
 )
@@ -136,6 +139,7 @@ def make_camera(mujoco: Any, view: str, job: WorkerJob) -> Any:
 
 
 def main(job_path: str) -> None:
+    """Render one staged job's frames through MyoSuite's arena renderer."""
     os.environ.setdefault("MUJOCO_GL", "egl")
     import mujoco
 
@@ -157,6 +161,7 @@ def main(job_path: str) -> None:
     renderer = mj_renderer._renderer  # noqa: SLF001 - MJRenderer's mujoco.Renderer
     option = mj_renderer._scene_option  # noqa: SLF001
     glyph_sets = job.load_glyph_sets()
+    history = job.load_history()
     axial_frames, shading = job.load_axial_frames(), job.load_shading()
     if axial_frames is not None and shading is not None:
         log_coverage("myosuite", *mujoco_scene_coverage(model, axial_frames))
@@ -170,6 +175,8 @@ def main(job_path: str) -> None:
             apply_scene_overlays(
                 model, renderer.scene, pos, axial_frames, shading, glyph_sets
             )
+            if history is not None:
+                append_club_history(renderer.scene, pos, history, job.history)
             draw_job_ball(renderer.scene, job, pos)
             np.save(job.frame_path(view, pos), renderer.render().copy())
 

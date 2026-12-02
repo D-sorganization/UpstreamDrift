@@ -1,292 +1,306 @@
-"""FSP quad, ISP discs and MacKenzie arrows in the native 3D MuJoCo scene (#16057).
+"""Swing-plane overlays driven by the exported swing, for the 3D scene (#16057).
 
-No new physics lives here: Kwon's FSP comes from
-``biomechanics.swing_planes_quiver.fit_kwon_fsp_plane``, the instantaneous
-planes from ``spatial_algebra.reference_frames.compute_isp_sequence`` and the
-force decomposition from ``biomechanics.isp_force_metrics.decompose_mackenzie_force``.
-The clubhead path is the same face-centre forward kinematics the impact
-detector uses, and the point velocities are MuJoCo's exact body point
-Jacobians applied to ``(q, v)`` — never finite differences. A frame whose
-plane is degenerate contributes no glyph, and the MacKenzie force is the
-provider's own grip resultant: an unavailable frame draws nothing, it is
-never estimated.
+The Functional Swing Plane (Kwon), the per-state Instantaneous Swing Plane and
+MacKenzie's net force on the club are drawn *in* the MuJoCo render — the FSP as
+a quad outline, the ISP as a disc with a ribbon through time, the net force as
+an arrow at the clubhead. Nothing is plotted beside the picture.
+
+The clubhead path is the export's own face-centre trajectory, the grip point is
+the closure frame origin and the net force is mass times the centre-of-mass
+acceleration of the bare club at the closed-loop acceleration. All three need
+the strict engines, so a swing that cannot supply them raises rather than
+drawing a stand-in.
 """
 
 from __future__ import annotations
 
-import json
+import math
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from src.shared.python.biomechanics.isp_force_metrics import decompose_mackenzie_force
 from src.shared.python.biomechanics.swing_planes_quiver import (
     SwingPlaneResult,
+    compute_trackman_swing_plane,
     fit_kwon_fsp_plane,
 )
-from src.shared.python.force_overlay.contracts import WrenchKind
+from src.shared.python.force_overlay.capacity_glyphs import LineSegmentGlyph
+from src.shared.python.force_overlay.contracts import (
+    ForceTorqueFrame,
+    OverlayWrench,
+    WrenchKind,
+)
 from src.shared.python.force_overlay.glyphs import (
-    ArrowGlyph,
     EllipsoidGlyph,
     ForceGlyphStyle,
-    PanelGlyph,
+    build_glyphs,
 )
-from src.shared.python.spatial_algebra.reference_frames import (
-    InstantaneousSwingPlaneState,
-    compute_isp_sequence,
+from src.shared.python.force_overlay.swing_plane_glyphs import (
+    SwingPlaneLook,
+    plane_disc,
+    plane_quad_segments,
+    plane_ribbon,
 )
-from src.shared.python.visualization.fsp_renderer import FspRenderConfig
 
-__all__ = ["fsp_panel", "isp_discs", "mackenzie_arrows", "swing_plane_glyphs"]
+__all__ = [
+    "NET_FORCE_LABEL",
+    "PlaneSeries",
+    "club_head_velocity",
+    "fsp_plane_of",
+    "isp_planes_of",
+    "mackenzie_net_force_n",
+    "plane_series",
+    "swing_plane_overlay",
+]
 
-#: the scene renderer's default panel thickness; the quad reads as a plane
-DISC_THICKNESS_M = 0.003
-DISC_RADIUS_M = 0.16
-DISC_RGB = (0.95, 0.60, 0.12)
-_ZERO_N = 1e-9
-#: the shared (shaft, tangent, normal) arrow colours of the MacKenzie triad
-AXIS_RGB: dict[str, tuple[float, float, float]] = {
-    "shaft": (0.9, 0.2, 0.2),
-    "tangent": (0.2, 0.8, 0.3),
-    "normal": (0.2, 0.5, 0.9),
-    "net": (1.0, 0.8, 0.2),
-}
-_Vec3 = tuple[float, float, float]
-
-
-def _t3(v: Any) -> _Vec3:
-    a = np.asarray(v, dtype=float)
-    return (float(a[0]), float(a[1]), float(a[2]))
+NET_FORCE_LABEL = "swing_plane:mackenzie_net"
+_NET_SOURCE = "pinocchio:club_newton_euler"
+_EPS = 1e-9
+FSP_WINDOW_MS = 100.0
+#: a 1-D vector from either a sequence or an array
+Vec = Sequence[float] | np.ndarray
 
 
-def _rows(m: Any) -> tuple[tuple[float, float, float], ...]:
-    return tuple((float(r[0]), float(r[1]), float(r[2])) for r in np.asarray(m, float))
+def _triple(values: Any) -> tuple[float, float, float]:
+    """A fixed-length float triple from any length-3 vector."""
+    arr = np.asarray(values, dtype=float)
+    return (float(arr[0]), float(arr[1]), float(arr[2]))
 
 
-def _rgb255(rgba: Any) -> tuple[int, int, int]:
-    r, g, b = (round(255 * float(c)) for c in tuple(rgba)[:3])
-    return (r, g, b)
+def _path(value: Any, name: str) -> np.ndarray:
+    """``value`` as a finite ``(n, 3)`` path."""
+    arr = np.atleast_2d(np.asarray(value, dtype=float))
+    if arr.ndim != 2 or arr.shape[1] != 3 or not bool(np.all(np.isfinite(arr))):
+        raise ValueError(f"{name} must be a finite (n, 3) path")
+    return arr
 
 
-def fsp_panel(
-    clubhead_positions_m: Any,
+def _times(value: Any, rows: int) -> np.ndarray:
+    """Finite strictly increasing sample times matching a path's row count."""
+    arr = np.asarray(value, dtype=float).reshape(-1)
+    if arr.size != rows:
+        raise ValueError(f"times must have {rows} entries, got {arr.size}")
+    if not bool(np.all(np.isfinite(arr))) or bool(np.any(np.diff(arr) <= 0.0)):
+        raise ValueError("times must be finite and strictly increasing")
+    return arr
+
+
+def club_head_velocity(times: Vec, head: Any) -> np.ndarray:
+    """Rate of the recorded clubhead path: central differences, one-sided ends."""
+    path = _path(head, "head")
+    return np.gradient(path, _times(times, path.shape[0]), axis=0)
+
+
+def fsp_plane_of(
+    head: Any,
+    times: Vec | None = None,
     *,
-    mean_deviation_m: float | None = None,
-    config: FspRenderConfig | None = None,
-    fit: SwingPlaneResult | None = None,
-) -> PanelGlyph:
-    """The Kwon FSP quad fitted to the clubhead path (``ValueError`` if degenerate).
+    impact_s: float | None = None,
+    window_ms: float = FSP_WINDOW_MS,
+) -> SwingPlaneResult:
+    """Kwon's Functional Swing Plane of a clubhead path.
 
-    Half side = the largest distance of the arc to the fit's centroid; the
-    default colour rule takes the mean signed deviation of the later half of
-    the arc (a centroid fit always averages zero over the whole arc). ``fit``
-    is the caller's plane fit when both the panel and its metrics are wanted.
+    ``impact_s`` selects the fitting window around impact (``window_ms`` wide);
+    without it the whole recorded path is fitted, which is the plane of the
+    swing the clip actually shows.
+
+    Raises:
+        ValueError: fewer than three points in the window, or a path too
+            straight to define a plane.
     """
-    pts = np.asarray(clubhead_positions_m, dtype=float)
-    fit = fit_kwon_fsp_plane(pts) if fit is None else fit
-    look = config or FspRenderConfig()
-    centre = np.asarray(fit.origin_m, dtype=float)
-    dev = (pts - centre) @ np.asarray(fit.normal, dtype=float)
-    if mean_deviation_m is None:
-        mean_deviation_m = float(np.mean(dev[len(dev) // 2 :]))
-    if abs(mean_deviation_m) <= look.on_plane_threshold:
-        rgb = look.on_plane_color
-    else:
-        rgb = look.steep_color if mean_deviation_m > 0.0 else look.shallow_color
-    radius = float(np.max(np.linalg.norm(pts - centre, axis=1)))
-    axes = np.column_stack(
-        [np.asarray(fit.in_plane_x), np.asarray(fit.in_plane_y), np.asarray(fit.normal)]
-    )
-    return PanelGlyph(
-        _t3(centre),
-        _rows(axes),
-        (radius, radius),
-        (float(rgb[0]), float(rgb[1]), float(rgb[2]), float(look.alpha)),
-        "plane:kwon_fsp",
-    )
-
-
-def isp_discs(
-    states: Sequence[InstantaneousSwingPlaneState],
-    *,
-    radius_m: float = DISC_RADIUS_M,
-    thickness_m: float = DISC_THICKNESS_M,
-    trail: int = 4,
-    stride: int = 4,
-    alpha: float = 0.45,
-    fade: float = 0.5,
-) -> list[tuple[EllipsoidGlyph, ...]]:
-    """Flat ISP discs with a fading history per state; nothing on degenerate states.
-
-    The current state's disc is opaque ``alpha``; earlier valid states at
-    ``stride`` steps back fade by ``fade`` per step, showing how the
-    instantaneous plane evolved through the swing (#16057).
-    """
-
-    def disc(state: InstantaneousSwingPlaneState, a: float) -> EllipsoidGlyph:
-        axes = np.column_stack(
-            [state.shaft_axis_s, state.sweep_tangent_t, state.normal_n]
-        )
-        return EllipsoidGlyph(
-            _t3(state.hub_position_m),
-            _rows(axes),
-            (radius_m, radius_m, thickness_m / 2.0),
-            (*DISC_RGB, a),
-            "plane:isp",
-        )
-
-    out: list[tuple[EllipsoidGlyph, ...]] = []
-    for i, st in enumerate(states):
-        if not st.valid:
-            out.append(())
-            continue
-        glyphs = [disc(st, alpha)]
-        for rank, j in enumerate(
-            range(i - stride, i - stride * (trail + 1), -stride), start=1
-        ):
-            if j < 0:
-                break
-            if states[j].valid:
-                glyphs.append(disc(states[j], alpha * fade**rank))
-        out.append(tuple(glyphs))
-    return out
-
-
-def mackenzie_arrows(
-    hub_m: Any,
-    shaft_s: Any,
-    tangent_t: Any,
-    normal_n: Any,
-    net_force_n: Any,
-    style: ForceGlyphStyle,
-    *,
-    gain: float = 1.0,
-) -> tuple[ArrowGlyph, ...]:
-    """The net hand-on-club force at the clubhead and its (s, t, n) components.
-
-    Lengths are ``style.force_scale_for(EXTERNAL) * gain`` metres per newton
-    with the style's ceiling as the only clamp, so the three component arrows
-    still sum to the net arrow when nothing is clamped. A zero component or an
-    invalid decomposition draws no arrow (``ValueError`` for a non-unit triad).
-    """
-    dec = decompose_mackenzie_force(net_force_n, shaft_s, tangent_t, normal_n)
-    if not dec.valid:
-        return ()
-    tail = np.asarray(hub_m, dtype=float)
-    scale = style.force_scale_for(WrenchKind.EXTERNAL) * float(gain)
-    vectors = (
-        ("net", np.asarray(net_force_n, dtype=float)),
-        ("shaft", dec.f_shaft_n * np.asarray(shaft_s, dtype=float)),
-        ("tangent", dec.f_tangent_n * np.asarray(tangent_t, dtype=float)),
-        ("normal", dec.f_normal_n * np.asarray(normal_n, dtype=float)),
-    )
-    out: list[ArrowGlyph] = []
-    for key, vec in vectors:
-        mag = float(np.linalg.norm(vec))
-        if mag <= _ZERO_N:
-            continue
-        step = min(scale, style.max_length_m / mag)
-        tip = tail + vec * step
-        length = float(np.linalg.norm(tip - tail))
-        out.append(
-            ArrowGlyph(
-                label=f"plane:mackenzie_{key}",
-                kind=WrenchKind.EXTERNAL,
-                tail_m=_t3(tail),
-                tip_m=_t3(tip),
-                head_base_m=_t3(
-                    tip
-                    - (tip - tail)
-                    / max(length, 1e-12)
-                    * (style.head_length_ratio * length)
-                ),
-                shaft_radius_m=style.shaft_radius_m,
-                head_radius_m=style.shaft_radius_m * style.head_radius_ratio,
-                rgba=(*AXIS_RGB[key], 1.0),
-                magnitude=mag,
-                units="N",
-                clamped=scale * mag > style.max_length_m,
+    path = _path(head, "head")
+    if impact_s is not None and times is not None:
+        stamps = _times(times, path.shape[0])
+        half = float(window_ms) / 2000.0
+        near = (stamps >= float(impact_s) - half) & (stamps <= float(impact_s) + half)
+        if int(near.sum()) < 3:
+            raise ValueError(
+                f"the FSP window holds {int(near.sum())} states; need at least 3"
             )
-        )
+        path = path[near]
+    return fit_kwon_fsp_plane(path)
+
+
+def isp_planes_of(head: Any, grip: Any, times: Vec) -> tuple[Any, ...]:
+    """One instantaneous plane per state, or ``None`` where it is degenerate.
+
+    The plane spans the club shaft and the clubhead velocity (the TrackMan
+    convention the repo already fits). A state whose head barely moves, or
+    moves along the shaft, defines no plane: it yields ``None`` and draws
+    nothing rather than a guessed orientation.
+    """
+    path, points = _path(head, "head"), _path(grip, "grip")
+    if path.shape != points.shape:
+        raise ValueError("head and grip paths must have the same number of states")
+    speed = club_head_velocity(times, path)
+    out: list[Any] = []
+    for place, rate, hold in zip(path, speed, points, strict=True):
+        if float(np.linalg.norm(rate)) <= _EPS:
+            out.append(None)
+            continue
+        try:
+            out.append(compute_trackman_swing_plane(rate, hold, place))
+        except ValueError:
+            out.append(None)
     return tuple(out)
 
 
-def swing_plane_glyphs(
-    swing: Any,
-    source: Any,
+def mackenzie_net_force_n(mass_kg: float, com_acceleration_m_s2: Any) -> np.ndarray:
+    """Net force on the club (newtons): its mass times its CoM acceleration."""
+    mass = float(mass_kg)
+    accel = np.asarray(com_acceleration_m_s2, dtype=float)
+    if not math.isfinite(mass) or mass <= 0.0:
+        raise ValueError(f"mass_kg must be finite and positive, got {mass_kg!r}")
+    if accel.shape == (3,):
+        accel = accel.reshape(1, 3)
+    if accel.ndim != 2 or accel.shape[1] != 3 or not bool(np.all(np.isfinite(accel))):
+        raise ValueError("com_acceleration_m_s2 must be a finite (n, 3) array")
+    return mass * accel
+
+
+@dataclass(frozen=True)
+class FrameOverlay:
+    """What one rendered frame adds to the scene: wires, discs and arrows."""
+
+    wires: tuple[LineSegmentGlyph, ...] = ()
+    discs: tuple[EllipsoidGlyph, ...] = ()
+    arrows: tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class PlaneSeries:
+    """The swing-plane overlays of a whole rollout, addressed by state."""
+
+    fsp: SwingPlaneResult
+    isps: tuple[Any, ...]
+    style: ForceGlyphStyle
+    look: SwingPlaneLook
+    times_s: np.ndarray
+    net_force_n: np.ndarray
+    head_m: np.ndarray
+
+    def _net_arrow(self, index: int) -> tuple[Any, ...]:
+        force = self.net_force_n[index]
+        if float(np.linalg.norm(force)) <= _EPS:
+            return ()
+        wrench = OverlayWrench(
+            WrenchKind.EXTERNAL,
+            NET_FORCE_LABEL,
+            "clubhead",
+            _triple(self.head_m[index]),
+            _triple(force),
+            source=_NET_SOURCE,
+        )
+        set_ = build_glyphs(
+            ForceTorqueFrame(float(self.times_s[index]), "pinocchio", (wrench,)),
+            self.style,
+        )
+        return set_.arrows
+
+    def at(self, index: int) -> FrameOverlay:
+        """The overlay of state ``index``: the FSP quad, this ISP and its rail."""
+        k = min(max(int(index), 0), len(self.isps) - 1)
+        plane, nxt = self.isps[k], _next_plane(self.isps, k)
+        quad = plane_quad_segments(self.fsp, self.look.fsp_rgba, self.look)
+        rails = (
+            ()
+            if plane is None or nxt is None
+            else plane_ribbon([plane, nxt], self.look.ribbon_rgba, self.look)
+        )
+        discs = (
+            () if plane is None else (plane_disc(plane, self.look.isp_rgba, self.look),)
+        )
+        return FrameOverlay((*quad, *rails), discs, self._net_arrow(k))
+
+
+def _next_plane(isps: Sequence[Any], index: int) -> Any:
+    """The next ISP after ``index`` that has a plane, or ``None``."""
+    for later in isps[index + 1 :]:
+        if later is not None:
+            return later
+    return None
+
+
+def plane_series(
+    head: Any,
+    grip: Any,
+    net_force_n: Any,
+    times: Vec,
+    look: SwingPlaneLook,
     style: ForceGlyphStyle,
     *,
-    net_at: Callable[[int], Any] | None = None,
-) -> tuple[
-    Callable[[int], tuple[Any, ...]], str, tuple[tuple[str, tuple[int, int, int]], ...]
-]:
-    """``(glyphs_at_source_state, legend, colour_key)`` of the planes of ``swing``.
+    impact_s: float | None = None,
+) -> PlaneSeries:
+    """The overlays of a rollout from its clubhead path, grip path and net force.
 
-    ``source`` is a ``MujocoOverlaySource`` of the bundle specification; the
-    clubhead and grip paths and their exact FK velocities drive the FSP fit,
-    the ISP sequence and the MacKenzie arrows. ``net_at(k)`` gives state
-    ``k``'s net hand-on-club force (``None`` when unavailable, which draws no
-    force arrows). Raises ``ValueError`` when the specification has no club
-    face target.
+    ``impact_s`` confines the FSP fit to Kwon's window around impact; without it
+    the plane is fitted to the whole recorded path.
     """
-    from src.shared.python.motion_matching.club_face_target import (
-        FACE_FRAME,
-        face_centre_in_frame,
-        face_centre_path,
+    path, points = _path(head, "head"), _path(grip, "grip")
+    forces = _path(net_force_n, "net_force_n")
+    stamps = _times(times, path.shape[0])
+    if forces.shape != path.shape or points.shape != path.shape:
+        raise ValueError("head, grip and net force must share one state count")
+    return PlaneSeries(
+        fsp=fsp_plane_of(path, stamps, impact_s=impact_s),
+        isps=isp_planes_of(path, points, stamps),
+        style=style,
+        look=look,
+        times_s=stamps,
+        net_force_n=forces,
+        head_m=path,
     )
-    from src.tools.native_viewer_export.ztcf_feed import _states
 
-    spec = json.loads(swing.bundle.spec_bytes)
-    centre_local = face_centre_in_frame(spec)
-    names = tuple(swing.bundle.coordinate_order)
-    q, v, _tau = _states(swing)
-    n = int(q.shape[0])
-    head = np.zeros((n, 3))
-    head_v = np.zeros((n, 3))
-    hub = np.zeros((n, 3))
-    hub_v = np.zeros((n, 3))
-    for k in range(n):
-        coords = dict(zip(names, map(float, q[k]), strict=True))
-        rates = dict(zip(names, map(float, v[k]), strict=True))
-        pose = source.frame_poses(coords)[FACE_FRAME]
-        hp = face_centre_path(pose[None, :3, :3], pose[None, :3, 3], centre_local)[0]
-        head[k] = hp
-        head_v[k] = source.site_point_velocity_m_s(FACE_FRAME, hp, coords, rates)
-        hub[k], hub_v[k] = source.grip_site_state(coords, rates)
-    fit = fit_kwon_fsp_plane(head)
-    panel = fsp_panel(head, fit=fit)
-    states = compute_isp_sequence(hub, head, hub_v, head_v)
-    discs = isp_discs(states)
 
-    def at(index: int) -> tuple[Any, ...]:
-        k = min(max(int(index), 0), n - 1)
-        st = states[k]
-        arrows: tuple[ArrowGlyph, ...] = ()
-        if net_at is not None and st.valid:
-            force = net_at(k)
-            if force is not None:
-                arrows = mackenzie_arrows(
-                    st.head_position_m,
-                    st.shaft_axis_s,
-                    st.sweep_tangent_t,
-                    st.normal_n,
-                    force,
-                    style,
-                )
-        return (panel, *discs[k], *arrows)
+def swing_plane_overlay(
+    swing: Any,
+    style: ForceGlyphStyle,
+    look: SwingPlaneLook | None = None,
+) -> Callable[[int], FrameOverlay]:
+    """``state index -> FrameOverlay`` for the exported ``swing``.
 
-    legend = (
-        f"swing planes: Kwon FSP {fit.slope_deg:.1f} deg "
-        f"(RMSE {1000.0 * fit.plane_rmse_m:.0f} mm), ISP disc with fading "
-        "history, MacKenzie net-force arrows (MuJoCo FK, no window fit)"
+    Raises:
+        BackendUnavailable: MuJoCo (the face-centre path) or Pinocchio (the
+            club's Newton-Euler state) is missing; no proxy is drawn.
+        ValueError: the specification has no club, or its states are unusable.
+    """
+    from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
+        constrained_acceleration_at,
     )
-    key = (
-        (f"FSP quad {fit.slope_deg:.0f} deg", _rgb255(panel.rgba)),
-        ("ISP disc", _rgb255((*DISC_RGB, 1.0))),
-        *(
-            (f"MacKenzie {name} force", _rgb255((*rgb, 1.0)))
-            for name, rgb in AXIS_RGB.items()
-        ),
+    from src.tools.native_viewer_export.hand_nullspace_feed import _stream
+    from src.tools.native_viewer_export.overlay import (
+        _impact_or_none,
+        face_centre_trajectory,
     )
-    return at, legend, key
+
+    stamps, head = face_centre_trajectory(swing)
+    provider, q, velocity, tau = _stream(swing)
+    if provider.club_newton_euler is None:
+        raise ValueError("the specification has no club body to take a net force from")
+    grip, force = [], []
+    for k in range(q.shape[0]):
+        grip.append(np.asarray(provider.frame_at(q[k])[1], dtype=float))
+        closed, _lambda = constrained_acceleration_at(
+            provider.provider, q[k], velocity[k], tau[k]
+        )
+        club = provider.club_newton_euler(q[k], velocity[k], closed)
+        force.append(
+            mackenzie_net_force_n(club["mass_kg"], club["com_acceleration_m_s2"])
+        )
+    series = plane_series(
+        head,
+        np.vstack(grip),
+        np.vstack(force),
+        stamps,
+        look or SwingPlaneLook(),
+        style,
+        impact_s=_impact_or_none(swing),
+    )
+    last = q.shape[0] - 1
+
+    def overlay(index: int) -> FrameOverlay:
+        return series.at(min(max(int(index), 0), last))
+
+    return overlay

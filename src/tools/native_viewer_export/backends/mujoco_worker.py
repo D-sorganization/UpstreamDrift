@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -26,10 +27,16 @@ import numpy as np
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
+from src.shared.python.loop_nullspace.grip_projection import (
+    measure_grip_closure_residual,
+)
 from src.shared.python.model_appearance import document_from_dict
 from src.shared.python.model_appearance.defaults import default_document_dict
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.tools.native_viewer_export.backends._ball import draw_job_ball
+from src.tools.native_viewer_export.backends._club_history import (
+    append_club_history,
+)
 from src.tools.native_viewer_export.backends._scene_overlays import (
     apply_scene_overlays,
 )
@@ -39,9 +46,17 @@ from src.tools.native_viewer_export.backends._skin_shading import (
 )
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
 from src.tools.native_viewer_export.backends.myosuite_worker import make_camera
+from src.tools.native_viewer_export.closed_loop_grip import (
+    project_bundle_q_for_worker,
+)
+from src.tools.native_viewer_export.modern_grip import ensure_modern_grip_spec
 from src.tools.native_viewer_export.shading import (
     log_coverage,
     mujoco_scene_coverage,
+)
+from src.tools.qc_gates.strict_wiring import (
+    FrameTelemetryRecord,
+    write_telemetry_sidecar,
 )
 
 #: The exporter's own decorative ball is off: it is placed from the static
@@ -55,23 +70,52 @@ def build_scene_xml(
     spec_bytes: bytes,
     appearance: Mapping[str, Any] | None = None,
     show_contact_spheres: bool = False,
+    *,
+    modern_grip: bool = False,
+    allow_legacy_grip: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Full-body MJCF with the appearance document (body, club, scene).
 
     ``appearance`` is the resolved document of the job (``None``: the contract
     default); the exporter's own ball stays off either way. Contact spheres
     stay out of the drawing unless ``show_contact_spheres`` is true.
+    When ``modern_grip`` is true, unrevised specs are upgraded to the modern
+    skinned grip unless ``allow_legacy_grip`` is true.
 
     Postcondition: the returned summary's ``visual_layer`` records the mesh
     count and whether the club assembly was attached.
     """
     document = {**(APPEARANCE if appearance is None else appearance)}
     document["ball"] = {"enabled": False}
-    return export_full_body_mjcf(
-        spec_bytes,
-        appearance=document_from_dict(document),
-        show_contact_spheres=show_contact_spheres,
+    appearance_doc = document_from_dict(document)
+    resolved_spec_bytes = (
+        ensure_modern_grip_spec(spec_bytes, allow_legacy=allow_legacy_grip)
+        if modern_grip
+        else spec_bytes
     )
+    try:
+        return export_full_body_mjcf(
+            resolved_spec_bytes,
+            appearance=appearance_doc,
+            show_contact_spheres=show_contact_spheres,
+        )
+    except ValueError as exc:
+        if modern_grip and not allow_legacy_grip and "missing body frame" in str(exc):
+            logging.getLogger(__name__).warning(
+                "Falling back to skinned_human hands without skinned_cc0 body: %s",
+                exc,
+            )
+            fallback_spec_bytes = ensure_modern_grip_spec(
+                spec_bytes,
+                allow_legacy=False,
+                include_skinned_body=False,
+            )
+            return export_full_body_mjcf(
+                fallback_spec_bytes,
+                appearance=appearance_doc,
+                show_contact_spheres=show_contact_spheres,
+            )
+        raise
 
 
 SCENE_EXTENT_PATH = Path(__file__).with_name("scene_extent_settings.json")
@@ -130,14 +174,23 @@ def write_depth(renderer: Any, job: WorkerJob, view: str, position: int) -> None
         renderer.disable_depth_rendering()
 
 
+def _isp_valid_at(history: Mapping[str, Any] | None, position: int) -> bool:
+    """ISP usability at ``position``; staged history without a mask is all-usable."""
+    mask = None if history is None else history.get("isp_valid")
+    if mask is None:
+        return True
+    return bool(float(np.asarray(mask)[position]) > 0.0)
+
+
 def main(job_path: str) -> None:
+    """Run the MuJoCo offscreen render worker for ``job_path``."""
     os.environ.setdefault("MUJOCO_GL", "egl")
     import mujoco
 
     job = WorkerJob.load(Path(job_path))
     bundle = InputBundle.load(Path(job.bundle_path))
     q = np.load(job.q_path)
-    xml, _ = build_scene_xml(bundle.spec_bytes, job.appearance)
+    xml, _ = build_scene_xml(bundle.spec_bytes, job.appearance, modern_grip=True)
     xml = light_scene(xml, job.lighting)  # studio lights and sun unless opted in
     axial_frames, shading = job.load_axial_frames(), job.load_shading()
     model, skin = compile_shaded_model(xml, axial_frames, shading)
@@ -147,14 +200,43 @@ def main(job_path: str) -> None:
     data = mujoco.MjData(model)
     adr = [model.joint(n).qposadr[0] for n in bundle.coordinate_order]
     glyph_sets = job.load_glyph_sets()
+    history = job.load_history()
     if axial_frames is not None and shading is not None:
         log_coverage("mujoco", *mujoco_scene_coverage(model, axial_frames))
     cams = {v: make_camera(mujoco, v, job) for v in job.views}
     renderer = mujoco.Renderer(model, job.height, job.width)
+    # strict exports record per-frame closure telemetry alongside their frames
+    telemetry: list[FrameTelemetryRecord] | None = [] if job.telemetry_path else None
     try:
         for pos, k in enumerate(job.indices):
-            data.qpos[adr] = q[k]
+            # Pre-fitted InputBundle trajectories (including legacy bundles such
+            # as driver_v2_bundle.npz when falling back to include_skinned_body=False)
+            # are replayed directly without per-frame skinned_arm_refit.refit_arms_to_club
+            # so rendering stays deterministic and avoids per-frame IK overhead.
+            q_frame = (
+                project_bundle_q_for_worker(model, data, q[k], bundle.coordinate_order)
+                if job.closed_loop_grip
+                else q[k]
+            )
+            data.qpos[adr] = q_frame
             mujoco.mj_forward(model, data)
+            if telemetry is not None:
+                residual = measure_grip_closure_residual(model, data)
+                t_s = (
+                    float(job.frame_times_s[pos])
+                    if job.frame_times_s
+                    else float(k) * float(bundle.dt_s)
+                )
+                telemetry.append(
+                    FrameTelemetryRecord(
+                        frame_index=pos,
+                        t_s=t_s,
+                        pos_error_m=residual.pos_error_m,
+                        ori_error_rad=residual.ori_error_rad,
+                        isp_valid=_isp_valid_at(history, pos),
+                        strict_wiring_flags=job.strict_wiring_flags or {},
+                    )
+                )
             if axial_frames is not None and shading is not None:
                 skin.colour(model, axial_frames[pos], shading)
             for view in job.views:
@@ -169,11 +251,16 @@ def main(job_path: str) -> None:
                     glyph_sets,
                     keep_geoms=skin.keep_geoms,
                 )
+                if history is not None:
+                    append_club_history(renderer.scene, pos, history, job.history)
                 draw_job_ball(renderer.scene, job, pos)
                 np.save(job.frame_path(view, pos), renderer.render().copy())
                 write_depth(renderer, job, view, pos)
     finally:
         renderer.close()
+    if telemetry is not None and job.telemetry_path:
+        # written once, after the loop, so a failed render leaves no sidecar
+        write_telemetry_sidecar(job.telemetry_path, telemetry)
 
 
 if __name__ == "__main__":

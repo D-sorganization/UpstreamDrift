@@ -211,6 +211,8 @@ class SplitProvider(NamedTuple):
     #: shaft joint points and axes, and per-link loads (``shaft_load_split``)
     stations: Callable[[Any], Any] | None = None
     link_loads: Callable[..., Any] | None = None
+    #: ``q, v, a ->`` the bare club's Newton-Euler state (NSX-01, #16057)
+    club_newton_euler: Callable[..., Any] | None = None
 
 
 def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
@@ -242,6 +244,7 @@ def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
             adapter.ground_wrench_points,
             adapter.shaft_stations,
             adapter.shaft_link_loads,
+            adapter.club_newton_euler,
         )
     take = np.array([order.index(n) for n in native])
 
@@ -259,6 +262,9 @@ def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
         lambda q: adapter.shaft_stations(native_of(q)),
         lambda q, v, a, gravity: adapter.shaft_link_loads(
             native_of(q), native_of(v), native_of(a), gravity
+        ),
+        lambda q, v, a: adapter.club_newton_euler(
+            native_of(q), native_of(v), native_of(a)
         ),
     )
 

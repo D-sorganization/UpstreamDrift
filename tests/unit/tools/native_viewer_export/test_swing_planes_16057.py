@@ -15,7 +15,7 @@ from src.shared.python.force_overlay.glyphs import ForceGlyphStyle
 from src.shared.python.spatial_algebra.reference_frames import compute_isp_sequence
 from src.tools.native_viewer_export import cli
 from src.tools.native_viewer_export.core import OverlayFeed
-from src.tools.native_viewer_export.swing_plane_feed import (
+from src.tools.native_viewer_export.swing_plane_panels import (
     fsp_panel,
     isp_discs,
     mackenzie_arrows,
@@ -112,9 +112,13 @@ def test_a_zero_component_draws_no_arrow() -> None:
 def test_the_flags_default_off_and_parse() -> None:
     parser = cli.build_parser()
     args = parser.parse_args(BASE)
-    assert args.swing_planes is False and args.hand_min_cancellation is False
-    on = parser.parse_args([*BASE, "--swing-planes", "--hand-min-cancellation"])
-    assert on.swing_planes and on.hand_min_cancellation
+    assert args.swing_plane_panels is False and args.hand_min_cancellation is False
+    on = parser.parse_args([*BASE, "--swing-plane-panels", "--hand-min-cancellation"])
+    assert on.swing_plane_panels and on.hand_min_cancellation
+    assert not on.swing_planes and not on.swing_plane_3d
+    existing = parser.parse_args([*BASE, "--swing-planes", "--swing-plane-3d"])
+    assert existing.swing_planes and existing.swing_plane_3d
+    assert not existing.swing_plane_panels
 
 
 def _frame(_index: int):

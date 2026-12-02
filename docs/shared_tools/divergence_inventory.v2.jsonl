@@ -260,12 +260,14 @@
 {"path": "biomechanics/__init__.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/activation_dynamics.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/biomechanics_data.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
+{"path": "biomechanics/cf_cp_cohort.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/club_inertia_partition.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/cop_grf_replay_harness.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/drift_control_transfer.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/dynamic_com.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/foot_membership.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/force_source_attribution.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
+{"path": "biomechanics/frames.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/fsp_integration.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/fsp_telemetry.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/golf_trajectory.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
@@ -284,6 +286,7 @@
 {"path": "biomechanics/isp_scene_schema.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/joint_conventions.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/kinematic_sequence.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
+{"path": "biomechanics/load_audit.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/metric_definitions/__init__.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/metric_definitions/event_time_normalisation.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
 {"path": "biomechanics/metric_definitions/grf_cop_observability.py", "classification": "ud-only", "package": "biomechanics", "spelling_only": false}
@@ -782,6 +785,7 @@
 {"path": "force_overlay/renderers/qpainter_glyphs.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/segment_axes.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/series.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
+{"path": "force_overlay/swing_plane_glyphs.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_overlay/tip_to_tail.py", "classification": "ud-only", "package": "force_overlay", "spelling_only": false}
 {"path": "force_plates/__init__.py", "classification": "ud-only", "package": "force_plates", "spelling_only": false}
 {"path": "force_plates/alignment.py", "classification": "ud-only", "package": "force_plates", "spelling_only": false}
@@ -1022,12 +1026,16 @@
 {"path": "grip_spec/__init__.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/config.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/defaults.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/landmarks.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/overlap.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/projection.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/providers.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/serialization.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/shaft_roll.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/types.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/validation.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/vectors.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
+{"path": "grip_spec/wrist_set.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "ground_model/__init__.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
 {"path": "ground_model/consumer_gateway.py", "classification": "ud-only", "package": "ground_model", "spelling_only": false}
 {"path": "gui_launcher/__init__.py", "classification": "identical", "package": "gui_launcher", "spelling_only": false}
@@ -1143,6 +1151,10 @@
 {"path": "humanoid_robotics/option_a/fixture.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/plant.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/trace_contract.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
+{"path": "impact/__init__.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/ball_launch.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/impulse_balance.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
+{"path": "impact/swept_contact.py", "classification": "ud-only", "package": "impact", "spelling_only": false}
 {"path": "impact_optimization/__init__.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/continuation_report.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
 {"path": "impact_optimization/full_body_ladder.py", "classification": "ud-only", "package": "impact_optimization", "spelling_only": false}
@@ -1309,6 +1321,7 @@
 {"path": "loop_nullspace/fixtures.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/functional_identifiability.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/global_sensitivity.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
+{"path": "loop_nullspace/grip_projection.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/grip_split.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/ground_contact.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/ground_envelopes.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
@@ -1450,6 +1463,7 @@
 {"path": "model_appearance/hand_backends/assets/myohand/NOTICE", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/capsule.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/comparison.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/contact_sheet_audit.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/contact_solver.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/contract.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/correctives.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
@@ -1626,6 +1640,7 @@
 {"path": "motion_matching/_series_interp.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/acceptance.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/address_knee.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/address_position_audit.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/align_to_simulation_grid.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/analytic_muscle_replay_spec.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/anatomical_meshes.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -1836,6 +1851,7 @@
 {"path": "motion_matching/ledger_schema.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/legacy_spec_inventory.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/legacy_spec_migration.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/limb_proportion_audit.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_body_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_club_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/loaders/__init__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -2613,6 +2629,10 @@
 {"path": "putting_validation/harness.py", "classification": "ud-only", "package": "putting_validation", "spelling_only": false}
 {"path": "putting_validation/reference_data.py", "classification": "ud-only", "package": "putting_validation", "spelling_only": false}
 {"path": "pyproject.toml", "classification": "ud-only", "package": "pyproject.toml", "spelling_only": false}
+{"path": "qc/__init__.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/gate.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/keyframes.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
+{"path": "qc/report.py", "classification": "ud-only", "package": "qc", "spelling_only": false}
 {"path": "qt_utils/wheel_event_filter.py", "classification": "ud-only", "package": "qt_utils", "spelling_only": false}
 {"path": "realtime/__init__.py", "classification": "diverged", "package": "realtime", "spelling_only": false}
 {"path": "realtime/api.py", "classification": "ud-only", "package": "realtime", "spelling_only": false}
@@ -2740,6 +2760,8 @@
 {"path": "shadow_tracker/segmentation.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/service.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/source_records.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/tiger_broadcast_facing.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/tiger_overlay_render.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/tiger_pd_controller.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/tiger_trajectory_fitter.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/track_a_pose_pipeline.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
@@ -3862,6 +3884,7 @@
 {"path": "workspace/necromatcher_fit_metrics.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_records.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_telemetry.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
+{"path": "workspace/necromatcher_fit_visual.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_fit_worker.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_golf.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
 {"path": "workspace/necromatcher_hypothesis.py", "classification": "ud-only", "package": "workspace", "spelling_only": false}
