@@ -1,9 +1,7 @@
 # Agent Handoff
 
-Current state only. History is not deleted: every per-slice section that used to live here is in
-[`docs/development/AGENT_HANDOFF_ARCHIVE.md`](docs/development/AGENT_HANDOFF_ARCHIVE.md) (moved verbatim by #12416).
-Keep this file at or under 150 lines (AGENTS.md policy). Add one line per active item, with its issue number, and move the
-detail of a finished slice to the archive instead of growing this file.
+Keep this index under 150 lines, with one line and issue number per active item.
+Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCHIVE.md), which preserves the history from #12416.
 
 ## Must-Read Pointers
 

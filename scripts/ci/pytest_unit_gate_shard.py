@@ -69,6 +69,7 @@ def shard_of(relative_path: str, total: int) -> int:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register the optional K/N module-shard selector."""
     parser.addoption(
         OPTION,
         default=None,
@@ -78,6 +79,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Validate the selected shard and store it for collection hooks."""
     spec = config.getoption(OPTION)
     if spec is None:
         return
