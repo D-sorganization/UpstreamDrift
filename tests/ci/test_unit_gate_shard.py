@@ -14,6 +14,7 @@ import os
 import zlib
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -192,9 +193,12 @@ def test_measured_three_shard_moves_reduce_estimated_critical_path() -> None:
 
 @pytest.mark.unit
 def test_three_shards_preserve_every_file_and_other_shard_counts() -> None:
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    roots = config["tool"]["pytest"]["ini_options"]["testpaths"]
     files = {
         path.relative_to(REPO_ROOT).as_posix()
-        for path in (REPO_ROOT / "tests").rglob("test_*.py")
+        for root in roots
+        for path in (REPO_ROOT / root).rglob("test_*.py")
     }
     buckets = [{p for p in files if shard_of(p, 3) == i} for i in (1, 2, 3)]
     assert set.union(*buckets) == files
