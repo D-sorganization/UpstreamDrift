@@ -82,6 +82,7 @@ class KeyPhase:
                 raise ValueError(f"{self.id}: residual must be finite and in [-1, 1]")
 
     def to_dict(self) -> dict[str, Any]:
+        """The phase as a manifest-ready dict (``KeyPhase(**d)`` rebuilds it)."""
         return asdict(self)
 
 
