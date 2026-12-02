@@ -27,6 +27,9 @@ import numpy as np
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
+from src.shared.python.loop_nullspace.grip_projection import (
+    measure_grip_closure_residual,
+)
 from src.shared.python.model_appearance import document_from_dict
 from src.shared.python.model_appearance.defaults import default_document_dict
 from src.shared.python.motion_matching.same_input import InputBundle
@@ -50,6 +53,10 @@ from src.tools.native_viewer_export.modern_grip import ensure_modern_grip_spec
 from src.tools.native_viewer_export.shading import (
     log_coverage,
     mujoco_scene_coverage,
+)
+from src.tools.qc_gates.strict_wiring import (
+    FrameTelemetryRecord,
+    write_telemetry_sidecar,
 )
 
 #: The exporter's own decorative ball is off: it is placed from the static
@@ -167,6 +174,14 @@ def write_depth(renderer: Any, job: WorkerJob, view: str, position: int) -> None
         renderer.disable_depth_rendering()
 
 
+def _isp_valid_at(history: Mapping[str, Any] | None, position: int) -> bool:
+    """ISP usability at ``position``; staged history without a mask is all-usable."""
+    mask = None if history is None else history.get("isp_valid")
+    if mask is None:
+        return True
+    return bool(float(np.asarray(mask)[position]) > 0.0)
+
+
 def main(job_path: str) -> None:
     """Run the MuJoCo offscreen render worker for ``job_path``."""
     os.environ.setdefault("MUJOCO_GL", "egl")
@@ -190,6 +205,8 @@ def main(job_path: str) -> None:
         log_coverage("mujoco", *mujoco_scene_coverage(model, axial_frames))
     cams = {v: make_camera(mujoco, v, job) for v in job.views}
     renderer = mujoco.Renderer(model, job.height, job.width)
+    # strict exports record per-frame closure telemetry alongside their frames
+    telemetry: list[FrameTelemetryRecord] | None = [] if job.telemetry_path else None
     try:
         for pos, k in enumerate(job.indices):
             # Pre-fitted InputBundle trajectories (including legacy bundles such
@@ -203,6 +220,23 @@ def main(job_path: str) -> None:
             )
             data.qpos[adr] = q_frame
             mujoco.mj_forward(model, data)
+            if telemetry is not None:
+                residual = measure_grip_closure_residual(model, data)
+                t_s = (
+                    float(job.frame_times_s[pos])
+                    if job.frame_times_s
+                    else float(k) * float(bundle.dt_s)
+                )
+                telemetry.append(
+                    FrameTelemetryRecord(
+                        frame_index=pos,
+                        t_s=t_s,
+                        pos_error_m=residual.pos_error_m,
+                        ori_error_rad=residual.ori_error_rad,
+                        isp_valid=_isp_valid_at(history, pos),
+                        strict_wiring_flags=job.strict_wiring_flags or {},
+                    )
+                )
             if axial_frames is not None and shading is not None:
                 skin.colour(model, axial_frames[pos], shading)
             for view in job.views:
@@ -224,6 +258,9 @@ def main(job_path: str) -> None:
                 write_depth(renderer, job, view, pos)
     finally:
         renderer.close()
+    if telemetry is not None and job.telemetry_path:
+        # written once, after the loop, so a failed render leaves no sidecar
+        write_telemetry_sidecar(job.telemetry_path, telemetry)
 
 
 if __name__ == "__main__":
