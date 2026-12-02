@@ -194,6 +194,62 @@ def test_frame_axes_is_a_closed_constant_not_a_handedness_declaration() -> None:
         GripHandFrameSpec(axes=right_handed_other_basis)
 
 
+def test_frame_axes_must_be_a_three_tuple_of_labels() -> None:
+    """The arity precondition must reject, not the canonical-equality below it.
+
+    A list of the three canonical labels still trips ``axes != CANONICAL_AXES``
+    with a different message once the guard is deleted, so only the guard's own
+    wording proves it ran; the canonical tuple is the accepted edge.
+    """
+    for bad_axes in (
+        list(CANONICAL_AXES),
+        CANONICAL_AXES[:2],
+        (*CANONICAL_AXES, "+x_toe_axis"),
+    ):
+        with pytest.raises(ValueError, match="axes must be a 3-tuple"):
+            GripHandFrameSpec(axes=bad_axes)  # type: ignore[arg-type]
+    assert GripHandFrameSpec(axes=CANONICAL_AXES).axes == CANONICAL_AXES
+
+
+def test_axis_label_syntax_is_checked_before_any_geometry() -> None:
+    """A label that is not ``<sign><axis>_<meaning>`` must fail as a bad label.
+
+    Without the format guard these inputs surface as an ``IndexError``, a
+    ``TypeError`` or the right-handedness message, so the suite stayed green
+    while the contract stopped rejecting malformed labels (#16033 replay).
+    """
+    for bad_label in ("x_toe_axis", "+q_toe_axis", "+", 1):
+        malformed = (bad_label, "+y_minus_face_normal", "+z_to_head")
+        with pytest.raises(ValueError, match="invalid axis label"):
+            GripHandFrameSpec(axes=malformed)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("field_name", "wrong_value"),
+    [
+        ("schema_version", "grip-hand-frame-v2"),
+        ("origin", "clubface_centre"),
+        ("units", "cm"),
+        ("roll_ownership", "shared_application"),
+    ],
+)
+def test_every_declared_frame_field_is_pinned_not_only_axes(
+    field_name: str, wrong_value: str
+) -> None:
+    """Each entry of the validation table must reject a competing value.
+
+    ``roll_ownership`` is the clause ``grip-hand-frame-v1`` is named for, yet
+    every existing case passed a correct value, so dropping any one of the four
+    from the table left the suite green. The documented default is the accepted
+    edge for each field (#16033 replay).
+    """
+    override: dict[str, str] = {field_name: wrong_value}
+    with pytest.raises(ValueError, match=field_name):
+        GripHandFrameSpec(handedness="right", **override)
+    default = GripHandFrameSpec(handedness="right")
+    assert getattr(default, field_name) != wrong_value
+
+
 # --- The declared axes must describe the frame the shipping code builds ------
 
 #: Repo root; this file sits four directories below it.
@@ -355,6 +411,61 @@ def test_face_index_limit_is_the_last_vertex_index() -> None:
         freeze_rest_buffers(tet.vertices, np.array([[0, 1, vertex_count]], np.int64))
 
 
+def test_vertex_dtype_guard_rejects_bool_and_object_payloads() -> None:
+    """Bool and text vertices must fail as a type error, not be coerced.
+
+    ``np.array(..., dtype=np.float64)`` converts ``True`` to ``1.0`` without
+    complaint, so deleting the dtype guard would let a selection mask be posed
+    as metre-scale geometry. The existing bad-input sweep only passes floats and
+    NaNs, which the later finiteness check already rejects. Integer vertices are
+    the accepted edge because they stay numeric.
+    """
+    faces = np.array([[0, 0, 0]], dtype=np.int64)
+    for bad_vertices in (
+        np.array([[True, False, True]]),
+        np.array([["a", "b", "c"]], dtype=object),
+    ):
+        with pytest.raises(ValueError, match="vertices must have numeric dtype"):
+            freeze_rest_buffers(bad_vertices, faces)
+    integer = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=np.int64)
+    assert not freeze_rest_buffers(integer, faces).vertices.flags.writeable
+
+
+def test_vertex_shape_guard_owns_the_three_column_bound() -> None:
+    """``(V, 2)`` and 1-D inputs must fail the vertex bound, not a later step.
+
+    With the guard deleted a 2x2 array survives coercion and either trips the
+    face-index bound or builds cleanly, which is why the existing empty-mesh
+    case kept the suite green through that deletion. One row is the accepted
+    edge, so the bound cannot simply be removed as "too strict".
+    """
+    for bad_vertices in (np.zeros((2, 2)), np.zeros(3)):
+        with pytest.raises(ValueError, match=r"vertices must have shape \(V, 3\)"):
+            freeze_rest_buffers(bad_vertices, np.array([[0, 0, 0]], np.int64))
+    assert not freeze_rest_buffers(
+        np.zeros((1, 3)), np.array([[0, 0, 0]], np.int64)
+    ).vertices.flags.writeable
+
+
+def test_face_shape_guard_rejects_non_triangles_and_an_empty_soup() -> None:
+    """Faces must be ``(F, 3)`` with at least one triangle, by that guard's words.
+
+    Deleting it lets a (1, 2) index pair through to construction, and turns the
+    empty case into a numpy reduction error rather than a contract violation, so
+    neither is distinguishable from a pass by the existing cases.
+    """
+    verts = _tet().vertices
+    for bad_faces in (
+        np.array([[0, 1]], dtype=np.int64),
+        np.empty((0, 3), dtype=np.int64),
+    ):
+        with pytest.raises(ValueError, match=r"faces must have shape \(F, 3\)"):
+            freeze_rest_buffers(verts, bad_faces)
+    assert not freeze_rest_buffers(
+        verts, np.array([[0, 1, 2]], np.int64)
+    ).faces.flags.writeable
+
+
 def test_validate_mesh_integrity_detects_winding_degenerates_and_inversion() -> None:
     """Verify MeshIntegrityReport checks finite vertices, indices, and winding."""
     tet = _tet()
@@ -387,6 +498,29 @@ def test_validate_mesh_integrity_thresholds_are_validated() -> None:
         ):
             validate_mesh_integrity(tet.vertices, tet.faces, **kwargs)
     assert validate_mesh_integrity(tet.vertices, tet.faces).is_valid
+
+
+def test_outward_normal_rule_is_independent_of_the_volume_rule() -> None:
+    """A correctly wound mesh can still fail the facing threshold alone.
+
+    Both existing invalid-mesh cases invert the winding, which breaks signed
+    volume at the same time, so deleting the ``mean_outward_dot`` check left the
+    suite green even though the report advertises outward facing as a property.
+    Raising the threshold separates the two rules; the documented default must
+    still accept the same mesh.
+    """
+    tet = _tet()
+    baseline = validate_mesh_integrity(tet.vertices, tet.faces)
+    assert baseline.is_valid and baseline.signed_volume > 0.0
+    strict = validate_mesh_integrity(
+        tet.vertices, tet.faces, min_outward_dot=baseline.mean_outward_dot + 1e-4
+    )
+    assert not strict.is_valid
+    assert any("outward normal dot" in v for v in strict.violations)
+    assert strict.signed_volume > 0.0, "the mesh stopped being positively wound"
+    assert not any("signed volume" in v for v in strict.violations), (
+        "the volume rule fired too, so this case does not isolate the facing check"
+    )
 
 
 def test_mesh_integrity_cannot_identify_anatomical_side() -> None:
@@ -454,6 +588,38 @@ def _rolled_about_shaft(verts: np.ndarray, roll_deg: float) -> np.ndarray:
     """Rotate ``verts`` once about the appearance shaft axis, as the backends do."""
     rot = apply_shaft_roll(np.eye(3), APPEARANCE_GRIP_SHAFT_AXIS, roll_deg)
     return verts @ rot[:3, :3].T
+
+
+def test_shape_mismatch_is_reported_by_the_roll_guard_itself() -> None:
+    """The guard must name the mismatch; a numpy broadcast error is not a verdict.
+
+    ``test_roll_ownership_rejects_an_unposed_rest_mesh`` matches the substring
+    "shape", which numpy's own broadcast message also carries, so the guard
+    could be deleted and that case would still pass on the library's error.
+    Matching the guard's wording pins it, and equal shapes must still pass.
+    """
+    verts = _tet().vertices
+    with pytest.raises(ValueError, match="vertex shape mismatch"):
+        assert_single_application_shaft_roll(verts[:-1], verts, SHAFT_ROLL_DEG)
+    assert_single_application_shaft_roll(verts, verts, 0.0, atol=ROLL_ATOL_M)
+
+
+def test_single_application_tolerance_is_pinned_to_a_metre_value() -> None:
+    """1e-6 m is load-bearing, so the number itself must be pinned.
+
+    Every roll assertion reaches the constant through ``ROLL_ATOL_M``, which
+    means loosening it moves the tests along with it and nothing fails: the
+    alias test alone cannot protect the bound. A 0.1 deg stray rotation displaces
+    this tetrahedron by ~1.0e-4 m, so it must fail at the pinned bound and
+    succeed at the 1e-2 bound it would silently become.
+    """
+    assert SINGLE_APPLICATION_ATOL_M == 1e-6
+    verts = _tet().vertices
+    once = _rolled_about_shaft(verts, SHAFT_ROLL_DEG)
+    stray = _rolled_about_shaft(once, 0.1)
+    with pytest.raises(AssertionError, match="shaft roll mismatch"):
+        assert_single_application_shaft_roll(once, stray, 0.0)
+    assert_single_application_shaft_roll(once, stray, 0.0, atol=1e-2)
 
 
 def test_declared_handedness_decides_the_roll_ownership_verdict() -> None:
@@ -569,6 +735,43 @@ def test_build_backend_frame_contract_validates_optional_vertex_normals() -> Non
         )
         with pytest.raises(ValueError, match="vertex_normals"):
             build_backend_frame_contract("b", broken)
+
+
+def test_blank_backend_name_is_refused_before_the_backend_is_compared() -> None:
+    """An empty backend name is a caller error even when the result agrees.
+
+    Every existing case passes two *different* names, so with the guard removed
+    an empty name still matches an empty ``result.backend`` and the contract
+    builds happily — the check was untested, not merely unreachable.
+    """
+    tet = _tet()
+    for blank in ("", "   "):
+        unnamed = HandVisualResult(blank, "lead", tet, (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+        with pytest.raises(ValueError, match="non-empty string"):
+            build_backend_frame_contract(blank, unnamed)
+    named = HandVisualResult("b", "lead", tet, (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+    assert build_backend_frame_contract("b", named).schema_version == SCHEMA_VERSION
+
+
+def test_contract_rejects_a_result_that_carries_no_mesh() -> None:
+    """``HandVisualResult`` validates ``side`` but not ``mesh``, so the seam must.
+
+    A backend that returns a result without geometry would otherwise reach the
+    integrity validator as an ``AttributeError``, which the suite would read as
+    an unrelated crash rather than a contract violation.
+    """
+    meshless = HandVisualResult(
+        "b",
+        "lead",
+        None,
+        (0.5, 0.5, 0.5),
+        GRIP_RADIUS_M,  # type: ignore[arg-type]
+    )
+    with pytest.raises(ValueError, match="result.mesh must be Mesh"):
+        build_backend_frame_contract("b", meshless)
+    with_mesh = HandVisualResult("b", "lead", _tet(), (0.5, 0.5, 0.5), GRIP_RADIUS_M)
+    declared = build_backend_frame_contract("b", with_mesh)
+    assert declared.schema_version == SCHEMA_VERSION
 
 
 def test_procedural_skin_ships_results_through_the_frame_contract(
