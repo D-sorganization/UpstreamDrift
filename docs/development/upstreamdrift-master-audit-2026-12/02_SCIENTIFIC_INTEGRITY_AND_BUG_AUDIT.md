@@ -18,7 +18,7 @@ No CRITICAL finding is asserted. The following findings have concrete source pat
 | F06 [HIGH] | src/engines/physics_engines/opensim/python/perturbation/analyzer.py:393 | ForceSet entry is not controllable through setControls or that call raises; loop catches and passes at line 398. | Requested polynomial controls can be silently omitted while run is still packed as an ordinary OpenSimSimResult at line 497. ForceSet indexing is not proof of an actuator mapping. | Resolve and validate actuator names/types before stepping; fail on an unapplied required control and store actual applied-control trace. | Static exception-path verification; native actuator behavior unverified in container. |
 | F07 [MEDIUM] | src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py:123 | _require_vector receives correctly sized [NaN]; set_control delegates at line 413. step accepts NaN or +Inf dt because line 236 only checks <=0. | NaN controls and nonfinite timesteps cross the public simulation boundary and can poison engine state before a downstream postcondition catches output. | Require np.isfinite for controls, q/v/qacc and dt; enforce valid configuration/quaternion through the engine manifold contract. Add input tests, not SDK mocks claiming scientific validity. | Exact _require_vector body accepted [NaN]. Native Pinocchio unavailable; timestep bypass statically verified. |
 | F08 [MEDIUM] | src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py:459 | Query contacts without injected ContactSample records; API endpoint directly serializes result at src/api/routes/physics.py:322. | Unsupported contact data becomes [0,0,0] in the response. Engine correctly declares CapabilityLevel.NONE at line 155, but the API path does not use it before publishing contact values. | Return explicit unavailable contact metadata/null and make API/recorders honor capabilities; reserve numeric zero for a valid solver result. | Static end-to-end source path; native API request unverified. |
-| F09 [MEDIUM] | src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/hand_assets/shadow_hand/scene_both.xml:2 | mujoco.MjModel.from_xml_path(scene_both.xml) includes right_hand.xml and left_hand.xml. | Native loader raises repeated default class name. Both included models declare wrist/thumb classes (left_hand.xml:12 and right_hand.xml:12); bilateral scene cannot load. | Namespace bilateral include defaults and references, or compose through one qualified generator. Compile both scene variants in a native asset test. | Native MuJoCo reproduction. HOLD: hand-model worktrees; report only, coordinate before implementation. |
+| F09 [MEDIUM → interoperability caveat] | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/hand_assets/shadow_hand/scene_both.xml:2` | Loading raw bilateral XML directly raises duplicate default-class error. | **Corrected by Astra:** product grip-lab adapter preprocesses/namespaces this scene (`src/engines/physics_engines/mujoco/python/grip_lab_adapter.py:295`); native public builder compiles and steps. This is not a broken bilateral lab. | Preserve working preprocessing; improve raw-asset contract only if direct third-party loading is supported. Do not dispatch a hand-model repair from this raw-file probe alone. | Native raw failure and successful public prepared-scene load both reproduced; hand-model hold remains. |
 | F10 [MEDIUM] | tests/conftest.py:246 | Run selected GUI glyph tests with Qt absent: root conftest installs MagicMock Qt; tests execute pixel/type assertions against mocks. | Broad audit run produced five failures (882 passed) rather than clean optional skips. Mock-based imports conceal SDK absence and create misleading graphics assertions. | At real-render test boundaries require actual Qt classes or explicit skip; keep protocol mocks confined to tests which assert mocked behavior. | Observed failing test IDs and outcomes in dossier 04; rerun with real Qt separately. |
 
 ## Reproduction Details and Scope
@@ -80,6 +80,239 @@ print('3D reaction force slice:', ZTCFReaction(wrench=np.array([[1.,2.,3.,4.,5.,
 for name in ['mujoco','pinocchio','pydrake','opensim','myosuite','jaxsim','PyQt6']:
  print('SDK',name,'present' if importlib.util.find_spec(name) else 'unavailable: unverified in container')
 ```
+
+## Independent Native Engine and Recorder Review
+
+Audited production source SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only review; no source, tests, model assets, Git state or GitHub state changed by this reviewer. Notes written only under `/tmp`. Current docs commits may have advanced HEAD while the production source remains at this audited SHA.
+
+### Main Conclusion
+
+The first pass established that MuJoCo loads and renders, but missed a core **working-model → recorder → scientific-analysis** failure. The native model can be executable while its generic analysis path is unusable or scientifically wrong. The highest priority is a typed separation between actuator commands (`nu`), generalized forces (`nv`) and configurations (`nq`), together with a side-effect-free analysis contract. Existing GRF fixes alone would leave these defects intact.
+
+### Executed Native Evidence
+
+Exact command, cwd `/workspace/UpstreamDrift`:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src MUJOCO_GL=egl XDG_CACHE_HOME=/workspace/cache MPLCONFIGDIR=/tmp/upstream-engine-mpl /workspace/venvs/upstream/bin/python /tmp/upstream_engine_native_review.py > /tmp/upstream_engine_native_review.log 2>&1
+```
+
+Exit **0**; script assertions confirm the observed current faulty behavior, not desired behavior. No SDK mocks or AST method extraction; actual `MuJoCoPhysicsEngine`, MuJoCo SDK, `GenericPhysicsRecorder`, and `extract_grf_from_contacts`. Script and log are available to the parent for embedding into dossiers.
+
+```text
+NATIVE_DIMENSIONS 50 49 43
+POSTHOC_DIMENSION_FAILURE Control vector size mismatch: got 49, expected 43
+RECORDING_DIMENSION_FAILURE could not broadcast input array from shape (43,) into shape (49,)
+NATIVE_ACTUATION [1.0] [5.0] true_control_acceleration [14.468835484819024] recorder_zvcf [2.893767096963805]
+F01_NATIVE_GRAVITY_TORQUE [4.905] legacy_reported_grf [0.0, 0.0, 4.905] estimated True
+F02_NATIVE_AIRBORNE native_contacts 0 solver_force [0.0, 0.0, 0.0] legacy_force [0.0, 0.0, 9.81] estimated True
+NATIVE_STATIC_GROUND nested False contacts 1 native_normal_n 9.810000001625012 wrapper_grf [0.0, 0.0, 9.810000001625012]
+NATIVE_STATIC_GROUND nested True contacts 1 native_normal_n 9.810000001625012 wrapper_grf [0.0, 0.0, 0.0]
+PROBE_COMPLETE
+```
+
+Second exact command, same cwd:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src MUJOCO_GL=egl XDG_CACHE_HOME=/workspace/cache MPLCONFIGDIR=/tmp/upstream-engine-mpl /workspace/venvs/upstream/bin/python /tmp/upstream_engine_posthoc_review.py > /tmp/upstream_engine_posthoc_review.log 2>&1
+```
+
+Exit **0**; actual native damped 1-DOF model, gear=1, no transmission-dimension issue in this separate probe:
+
+```text
+NATIVE_GRAVITY_ONLY [-6.804931389624552] DRIFT [-10.856205325373882] POSTHOC_REPORTED_GRAVITY [[-10.856205325373882]]
+NATIVE_STATE_BEFORE_POSTHOC [[0.9], [0.8], [0.6]] AFTER [[0.5], [0.7], [1.0]]
+PROBE_COMPLETE
+```
+
+### New Verified Findings
+
+#### E01 [HIGH] Generic Recorder Cannot Record Valid Actuator Commands on Current Golfer
+
+- Production source: `src/shared/python/dashboard/recorder.py:215` allocates `joint_torques` with `nv` columns. There is a parallel inherited implementation at `src/shared/python/dashboard/_recorder_buffers.py:141`; concrete class implementation is effective for this method.
+- Entry/caller: API simulation accepts actuator inputs then calls `engine.set_control(torques)` at `src/api/services/simulation_service.py:569`, `engine.step(dt_step)` at line 571, `recorder.record_step(control_input=torques)` at line 572.
+- Recorder ingestion: `src/shared/python/dashboard/_recorder_recording.py:40` treats the command as `tau`; `_store_basic_data` writes it into the nv-column buffer at line 177.
+- Native model: `src/engines/physics_engines/mujoco/models/generated/golfer.xml:1`, nq=50, nv=49, nu=43.
+- Trigger/reproduction: load that actual model, start recorder, `record_step(control_input=np.zeros(engine.model.nu))`.
+- Observed: `ValueError: could not broadcast input array from shape (43,) into shape (49,)`.
+- Complementary failure: recording without explicit control creates nv-sized zero commands (`_recorder_recording.py:40`), then `compute_analysis_post_hoc` calls `set_control(tau)` (`_recorder_analysis.py:43`), which correctly validates nu in native engine (`physics_engine.py:323`). Observed `Control vector size mismatch: got 49, expected 43`.
+- Impact: current model is natively runnable but generic recording of legal actuator controls is broken; default recorded motion cannot be post-hoc analyzed by this route. Small fully actuated equal-dimension mocks hide the mismatch.
+- Surgical fix: separate `actuator_controls` (nu) from `generalized_forces` (nv), record both explicitly, use engine transmission mapping/native actuator-force outputs at each state rather than padding/truncating. Playback/state restoration must retain command vector separately.
+- Acceptance: native current golfer (50/49/43) record/passive and controlled loops, serialize/reload, compute ZTCF/ZVCF; explicit dimension schema enforced across API and desktop. Do not “fix” by assuming a six-coordinate offset; tendon/muscle/underactuated mappings are not index padding.
+
+#### E02 [HIGH] Even Equal-Dimension Models Have Incorrect Scientific ZVCF Under Nonunit Transmission
+
+- Source path: `src/shared/python/dashboard/_recorder_recording.py:40` assigns actuator input to `tau`; `_recorder_analysis.py:50` passes stored input as generalized force to `compute_control_acceleration_at_state`; `_recorder_analysis.py:56` does same for control acceleration.
+- Native engine contract: `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:713` defines tau as generalized force (nv); main method applies it through `qfrc_applied` at line 747, bypassing actuator gear. This is correct for its declared generalized-force input, incorrect for the recorder's actuator-command input.
+- Trigger: a legitimate one-joint native MuJoCo motor with `gear="5"`, ctrl=[1].
+- Observed: SDK qfrc_actuator=[5]; native actual acceleration increment =14.468835484819024. Recorder alleged ZVCF/control =2.893767096963805, exactly **five times too small**. nu=nv=1, so dimension-only validation cannot detect it.
+- Related public method: `physics_engine.py:341` calls `data.ctrl` “applied joint torques”; motor gear/gain/tendon/muscle transmission means this name is not generally true.
+- Impact: scientifically wrong force attribution and downstream plots without any exception, even in models that appear fully supported.
+- Fix: same typed boundary as E01, but acceptance must independently verify transmission physics. Compute actual generalized actuator force at the recorded activation/control state. A nonlinear actuator also needs activation state and force-length/velocity effects; do not assume `tau = ctrl`.
+- Acceptance: native gear=1,5 and tendon/nonlinear actuator fixtures; recorded generalized forces match native qfrc_actuator; additive pointwise acceleration reconstruction holds under declared external/contact terms. Preserve distinction between joint-space effort and actuator command.
+
+#### E03 [HIGH] MuJoCo GRF Query Silently Drops Contact With Anchored Nonworld Body
+
+- Source: `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:848` and line 851 recognize ground only if geom body id exactly 0.
+- Trigger: put otherwise identical native plane geometry under `<body name="static_ground">` with no joint. It is immovable/welded to world but receives a nonzero body id.
+- Observed: after 1,000 native steps, both variants have one contact and raw native contact normal 9.810000001625012 N for a 1kg sphere. World-attached plane reports [0,0,9.81]; anchored-body plane reports [0,0,0].
+- Impact: imported/bundled static ground represented as an ordinary anchored body loses GRF; generic API/recording reads wrong zero. This compounds F02: richer solver results may be misclassified as missing and replaced by fabricated static weight.
+- Fix: qualify the anchored-body set and boundary of the analyzed system; include contacts across moving-system/anchored-ground boundary, preserve sign, exclude internal moving-body contacts. Account for mocap/kinematic support explicitly.
+- Acceptance: world-floor and welded-static-floor equivalence, both geom orderings, friction/shear, body-body self-contact exclusion, multi-foot decomposition; native sign and aggregate/reaction balance.
+- Cross-engine architecture clue: Drake richer provider already finds anchored bodies using `GetBodiesWeldedTo` (`src/engines/physics_engines/drake/python/drake_force_torque.py:298`), while its legacy aggregate sums all nonworld CONTACT wrenches (`drake_physics_engine.py:550`, `drake_force_torque.py:273`). Possible analogous cancellation with nonworld welded floor is a **static candidate**, not native-reproduced because Drake unavailable.
+
+#### E04 [HIGH] Post-Hoc “Gravity” Series Includes Velocity/Passive Drift
+
+- Source: `src/shared/python/dashboard/_recorder_analysis.py:53` computes drift at recorded (q,v); lines 65–67 assign that exact array to the `gravity` series; lines 69–71 publish it again as `drift`.
+- Capability gate compounds error: `src/shared/python/analysis/orchestrator.py:61` maps `gravity` to `compute_drift_acceleration` instead of gravity-only acceleration.
+- Native reproduction: real one-joint pendulum with damping=2, q=.5 rad, v=.7 rad/s. Native gravity-only acceleration −6.804931389624552; drift −10.856205325373882; published “gravity” equals drift −10.856205325373882.
+- Impact: gravity plots/induced-acceleration API confound velocity-dependent damping/Coriolis with gravity, defeating scientific attribution while numeric values remain finite.
+- Fix: compute declared gravity-only diagnostic per q using the existing `compute_gravity_only_acceleration` route with appropriate control/passive semantics, or rename unsupported legacy channel explicitly. Define whether passive elasticity is included; zero velocity alone does not isolate pure gravity in arbitrary musculoskeletal models.
+- Acceptance: damped pendulum with multiple velocities at fixed q has constant gravity channel, changing drift channel; gravity/velocity/passive/control decomposition reconstructs only quantities whose definition is guaranteed.
+
+#### E05 [MEDIUM] Post-Hoc Analysis Mutates the Caller’s Live Simulation State and Controls
+
+- Source: `src/shared/python/dashboard/_recorder_analysis.py:42` and line 43 overwrite engine state/control for each recorded frame; method ends at line 82 without snapshot/finally restore.
+- Actual GUI caller: `src/shared/python/dashboard/window.py:474` stops the simulation runner and invokes the same recorder at line 486. It does not clone or restore engine state. Stop-before-analysis avoids concurrent stepping but does not make resumption safe.
+- Native observed state before analysis q=.9,v=.8,ctrl=.6; after analysis q=.5,v=.7,ctrl=1 (the recorded frame). The native engine's counterfactual methods individually restore their temporary state; that does not restore the recorder's initial top-level mutation.
+- Impact: inspection changes later resumed dynamics, potentially mismatches current simulation time with replayed state; on an exception, caller can be left halfway through the recording.
+- Fix: use a private analysis engine/data clone or snapshot/full-state restoration in `finally`, including controls, external loads, activation states and time (not just q/v).
+- Acceptance: native state/control/time/activation equality before/after success and injected failure; repeated calls deterministic; recorded arrays unchanged. No UI “Stop” action is a substitute for this contract.
+
+### Strengthening Existing Findings
+
+F01 and F02 are now reproduced with actual native MuJoCo engine/model, not only a fake-engine stand-in:
+
+- F01 one-kilogram revolute pendulum at horizontal pose yields generalized gravity torque 4.905 N m, which extractor reports as 4.905 N vertical “GRF”; actual body weight is 9.81 N and there are no contact samples. Source `ground_reaction_forces.py:551` dimensional defect remains.
+- F02 one-kilogram free sphere above a floor has ncon=0 and solver contact [0,0,0]; extractor reports [0,0,9.81], estimated=True. Source `ground_reaction_forces.py:526` availability/value conflation remains.
+- Existing OpenSim perturbation fallback findings remain source-valid, but they concern a dedicated `perturbation/analyzer.py` path, not all OpenSim dynamics. Main `opensim_physics_engine.py` is a different adapter with real state/control/reaction functionality; avoid saying OpenSim as a whole is synthetic.
+
+### Deprecated / Stranded Engine Contract Seams
+
+#### E06 [MEDIUM] Drake and OpenSim Legacy `compute_zvcf` Overrides Miss Current Deprecation Contract
+
+- Normative base contract at `src/shared/python/engine_core/_dynamics_interface.py:301` explicitly says old `compute_zvcf(q)` is deprecated gravity-only, must emit `DeprecationWarning`, and new code must use control acceleration at state (line 313).
+- MuJoCo wrapper `physics_engine.py:991` and Pinocchio `pinocchio_physics_engine.py:667` delegate through shared deprecation helper.
+- Drake `drake_physics_engine.py:713` and OpenSim `opensim_physics_engine.py:1020` instead retain old ZVCF naming/docstrings and compute zero-velocity zero-control gravity/passive acceleration without a warning.
+- No production direct `.compute_zvcf(...)` call site was found by `rg -n '\.compute_zvcf\(' src`; modern recorder uses `compute_control_acceleration_at_state`. Therefore this is public/API/extension migration risk and contradictory supported interface, **not a reproduced current internal ZVCF plot bug**. Native conformance tests still explicitly call the old route (`tests/integration/cross_engine/test_opensim_engine_dynamics_parity.py:269`).
+- Fix: consistent deprecated shim + explicit gravity-only route + warnings tests; preserve numeric backward compatibility for one declared migration release.
+
+#### E07 [HIGH, Static Contract Mismatch / Native Unverified] OpenSim `set_control` Does Not Persist Through Generic Step
+
+- `src/engines/physics_engines/opensim/python/opensim_physics_engine.py:363` candidly documents that Manager recomputes controls from model controllers, so a set_control command does not persist across step unless model carries a reproducing controller.
+- Generic API loop unconditionally uses set_control followed by step (`simulation_service.py:569`/571), and OpenSim capability metadata declares `forward_sim=FULL` (`opensim_physics_engine.py:124`) without a machine-readable persistent-control constraint. Instantaneous force sampling can work while commanded rollout does not.
+- Existing integration test checks instantaneous state/control force equivalence (`tests/integration/cross_engine/test_opensim_engine_state_control_parity.py:95`), not preservation across integrated steps.
+- Native OpenSim unavailable, so **unverified in container**; this is verified documented source-level mismatch, not a claimed new native test failure.
+- Fix: an actual controller bridge for generic commands or capability gating that refuses unsupported commanded rollout. Acceptance must step with nonzero varying commands on a real model and compare trajectory/applied control trace; static `sample(state)` is insufficient.
+
+### What Works and Why the Architecture Is Easy to Misread
+
+| Layer | Working Evidence / Contract | Important Boundaries |
+|---|---|---|
+| Native MuJoCo wrapper | Real load, forward, step, contact force, pointwise control/dynamics exercised in probes | Working SDK/model does not imply generic recorder works; nu/nv and ground-boundary assumptions break downstream. |
+| Rich MuJoCo force/reaction provider | `physics_engine.py:394` caches source with scratch MjData; native counterfactual restores state in finally at `physics_engine.py:928` | Preserve this isolation; generic recorder currently defeats it at outer layer. |
+| Shared constrained counterfactual primitives | `src/shared/python/simulation_backends/constrained_ztcf_zvcf.py:143` solves drift/control separately at fixed state; avoids old norm-share shortcut | This scientific protocol path is separate from generic dashboard's actuator-command ingestion. Do not label the whole ZTCF implementation wrong because a UI adapter uses wrong inputs. |
+| Ground-reaction observability pipeline | Rich `biomechanics.ground_reaction` and per-engine overlay sources preserve per-foot contacts and unavailable CoP | Legacy `compute_contact_forces` aggregate and `extract_grf_from_contacts` still run alongside it and can disagree. Migrate consumers based on path trace, not deletion by filename. |
+| OpenSim main adapter | Real MatterSubsystem mass matrix, native inverse dynamics, state ordering, analytic Jacobians (`opensim_physics_engine.py:445`,503,527) | Native runtime unverified here; controls, passive muscle state and standalone perturbation helper semantics differ. |
+| Legacy engine counterfactual API | Base shim defines explicit migration from old gravity-only name to new control ZVCF | Two engine overrides have not completed warning/doc migration, and regression tests preserve old semantics. |
+
+### Roadmap Corrections
+
+1. Add a top-tier typed command/force schema initiative covering E01/E02 before adding more overlays or making generic simulator readiness claims. It is a multi-PR boundary change, not padding six floating-base values.
+2. Add E03 to existing GRF work: fixing the extractor will not correct wrong aggregate engine results with nested static ground.
+3. Add E04/E05 as bounded scientifically meaningful fixes in dashboard analysis, with actual native fixtures rather than size-only refactoring of dashboards.
+4. Add cross-engine “instantaneous sampling vs integrated commanded rollout vs prescribed replay” capability distinction, especially E07. Current scope labels such as runnable/full obscure this.
+5. Preserve current exact pointwise constrained solver and explicit unavailable shear/grip behavior; no false “missing everything” rewrite.
+
+### Verification Limits
+
+No OpenSim, Drake, Pinocchio, MyoSuite or Simscape native run executed by this reviewer. All comments about those SDK-specific runtime effects are explicitly static or unverified. No full test-suite execution claimed; targeted native probes are fully specified and their outputs preserved. Repro assertions deliberately encode current defects to prove observations; they are not recommended regression tests for desired behavior. No production files were modified.
+
+
+### Native Reproduction Sources Retained in This Dossier
+
+Exact `/tmp/upstream_engine_native_review.py` source (commands and exit codes above; primary reviewer independently reran the first and confirmed exit 0):
+
+```python
+"""Read-only native audit probes; assert observed current behavior, not desired behavior."""
+import numpy as np
+import mujoco
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+from src.shared.python.dashboard.recorder import GenericPhysicsRecorder
+from src.shared.python.physics.ground_reaction_forces import extract_grf_from_contacts
+
+def engine(xml):
+ e=MuJoCoPhysicsEngine();e.load_from_string(xml);return e
+
+# Distinct command/generalized-force dimensions in current flagship asset.
+e=MuJoCoPhysicsEngine();e.load_from_path('src/engines/physics_engines/mujoco/models/generated/golfer.xml')
+print('NATIVE_DIMENSIONS',e.model.nq,e.model.nv,e.model.nu)
+r=GenericPhysicsRecorder(e,max_samples=5,initial_capacity=2);r.start();r.record_step();r.stop()
+try:r.compute_analysis_post_hoc()
+except ValueError as x: print('POSTHOC_DIMENSION_FAILURE',str(x))
+else:raise AssertionError('Expected nv/nu mismatch no longer reproduced')
+r=GenericPhysicsRecorder(e,max_samples=5,initial_capacity=2);r.start()
+try:r.record_step(control_input=np.zeros(e.model.nu))
+except ValueError as x:print('RECORDING_DIMENSION_FAILURE',str(x))
+else:raise AssertionError('Expected broadcast mismatch no longer reproduced')
+
+# Same dimensions do not mean actuator command equals generalized force.
+xml='<mujoco><worldbody><body name="foot"><joint name="hinge" type="hinge" axis="0 1 0"/><geom type="capsule" fromto="0 0 0 0 0 -1" size="0.05" mass="1"/></body></worldbody><actuator><motor joint="hinge" gear="5"/></actuator></mujoco>'
+e=engine(xml);e.set_control(np.array([1.]));e.forward()
+actual=e.data.qacc.copy()-e.compute_drift_acceleration()
+r=GenericPhysicsRecorder(e,max_samples=5,initial_capacity=2);r.start();r.record_step(control_input=np.array([1.]));r.stop();r.compute_analysis_post_hoc()
+reported=r.data['counterfactuals']['zvcf'][1][0]
+print('NATIVE_ACTUATION',e.data.ctrl.tolist(),e.data.qfrc_actuator.tolist(),'true_control_acceleration',actual.tolist(),'recorder_zvcf',reported.tolist())
+np.testing.assert_allclose(actual,5*reported)
+
+# F01: native generalized revolute gravity torque is not world support weight.
+e.set_state(np.array([np.pi/2]),np.array([0.]));e.set_control(np.array([0.]));e.forward()
+g=e.compute_gravity_forces();grf=extract_grf_from_contacts(e,['foot'])
+print('F01_NATIVE_GRAVITY_TORQUE',g.tolist(),'legacy_reported_grf',grf.force.tolist(),'estimated',grf.estimated)
+assert e.model.nv==1 and e.model.body_mass.sum()==1
+np.testing.assert_allclose(abs(g[0]),4.905,atol=1e-7)
+np.testing.assert_allclose(grf.force,[0.,0.,4.905],atol=1e-7)
+
+# F02: airborne sphere has an available contact result of exactly zero.
+e=engine('<mujoco><worldbody><geom type="plane" size="2 2 .1"/><body name="foot" pos="0 0 2"><freejoint/><geom type="sphere" size=".1" mass="1"/></body></worldbody></mujoco>')
+assert e.data.ncon==0
+np.testing.assert_allclose(e.compute_contact_forces(),np.zeros(3))
+grf=extract_grf_from_contacts(e,['foot'])
+print('F02_NATIVE_AIRBORNE','native_contacts',e.data.ncon,'solver_force',e.compute_contact_forces().tolist(),'legacy_force',grf.force.tolist(),'estimated',grf.estimated)
+np.testing.assert_allclose(grf.force,[0.,0.,9.81],atol=1e-7)
+
+# Static ground geometry nested under an immovable body is a legal native model.
+for nested in [False,True]:
+ floor='<geom name="floor" type="plane" size="2 2 .1"/>'
+ if nested:floor='<body name="static_ground">'+floor+'</body>'
+ e=engine('<mujoco><option timestep="0.002"/><worldbody>'+floor+'<body name="ball" pos="0 0 .15"><freejoint/><geom type="sphere" size=".1" mass="1"/></body></worldbody></mujoco>')
+ for _ in range(1000):e.step()
+ raw=np.zeros(6);mujoco.mj_contactForce(e.model,e.data,0,raw)
+ print('NATIVE_STATIC_GROUND','nested',nested,'contacts',e.data.ncon,'native_normal_n',raw[0],'wrapper_grf',e.compute_contact_forces().tolist())
+ assert e.data.ncon==1
+ np.testing.assert_allclose(raw[0],9.81,atol=1e-6)
+ np.testing.assert_allclose(e.compute_contact_forces(),[0.,0.,0.] if nested else [0.,0.,9.81],atol=1e-6)
+print('PROBE_COMPLETE')
+```
+
+Exact `/tmp/upstream_engine_posthoc_review.py` source (commands and exit codes above; primary reviewer independently reran the first and confirmed exit 0):
+
+```python
+import numpy as np
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+from src.shared.python.dashboard.recorder import GenericPhysicsRecorder
+xml='<mujoco><worldbody><body><joint name="hinge" type="hinge" axis="0 1 0" damping="2"/><geom type="capsule" fromto="0 0 0 0 0 -1" size="0.05" mass="1"/></body></worldbody><actuator><motor joint="hinge"/></actuator></mujoco>'
+e=MuJoCoPhysicsEngine();e.load_from_string(xml);e.set_state(np.array([.5]),np.array([.7]));e.set_control(np.array([1.]));e.forward();gravity=e.compute_gravity_only_acceleration(np.array([.5]));drift=e.compute_drift_acceleration()
+r=GenericPhysicsRecorder(e,max_samples=5,initial_capacity=2);r.start();r.record_step(control_input=np.array([1.]));r.stop()
+e.set_state(np.array([.9]),np.array([.8]));e.set_control(np.array([.6]));before=(*e.get_state(),e.data.ctrl.copy());r.compute_analysis_post_hoc();after=(*e.get_state(),e.data.ctrl.copy())
+print('NATIVE_GRAVITY_ONLY',gravity.tolist(),'DRIFT',drift.tolist(),'POSTHOC_REPORTED_GRAVITY',r.data['induced_accelerations']['gravity'][1].tolist())
+print('NATIVE_STATE_BEFORE_POSTHOC',[x.tolist() for x in before],'AFTER',[x.tolist() for x in after])
+np.testing.assert_allclose(r.data['induced_accelerations']['gravity'][1][0],drift)
+assert not np.allclose(gravity,drift)
+assert not all(np.array_equal(x,y) for x,y in zip(before,after))
+print('PROBE_COMPLETE')
+```
+
 
 ## Whole-Source Triage Index (Unconfirmed)
 

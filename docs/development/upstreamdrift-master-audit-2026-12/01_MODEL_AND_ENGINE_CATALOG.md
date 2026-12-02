@@ -1185,7 +1185,7 @@ Output: advertised six formats; `mat`, `json`, `c3d` each raise `PreconditionErr
 - Minimal repair: derive exposed formats and requirements from the actual writer registry. If MAT/JSON/C3D are product requirements, implement distinct dataset-schema-aware writers, not an unrelated recording serializer graft. Remove unsupported UI fallback options until implementations and dependency checks are real.
 - Acceptance: for **each** advertised format create a valid small dataset, export through the public endpoint, reopen/roundtrip values/schema/provenance; missing optional dependency yields unavailable format reason rather than an unworkable selection. Existing API export test is CSV-only (`tests/unit/api/test_routes_dataset.py:159`).
 
-## What Already Works Structurally and Must Not Be Misreported As Broken
+## What Already Works Structurally and Must Not Be Misreported as Broken
 
 1. Launcher distinguishes route/native-window/unavailable: `ui/src/pages/Dashboard.tsx:66`–91 resolves action, navigates valid routes, reports blocked reason, otherwise POSTs native launch. `ui/src/api/launcherReachability.ts:20` encodes the three outcomes; `ui/src/routes.ts:8` enumerates valid routes. A desktop-only feature refusing remote-browser execution is intentional, not a stranded route.
 2. PINN tiles are deliberately library-only: `src/config/models.yaml:1188` and `:1202` advertise modes; dedicated `PhysicsInformedHandler` at `src/launchers/launcher_model_handlers.py:967` explicitly reports missing front-end (`:1000`) and returns no dockable UI (`:1006`). `src/launchers/task_launch_truthfulness.py:129`/`:142` ties these to measured-residual dataset blocker #11028. Installing JAX does **not** produce the absent front-end or residual dataset. Build a real task surface only after shipping-UI decision and scientific dataset admission; do not “fix” handler by reporting success.
@@ -1253,3 +1253,105 @@ Audited source SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only source
 | Pose Studio lightweight live kinematics | `pose_interchange/services/mujoco.py:264` returns native service if installed, otherwise named MockKinematicsService. Mock FK uses canonical landmark positions and identity rotation (`services/_mock.py:1`). | Intentional sketch/editor capability; not scientific full-body dynamics. Mock `.step` explicitly raises CapabilityError (:117). Do NOT classify this as a silent physics substitute without tracing a caller ignoring capabilities. Native MuJoCo service `.joint_limits` returns empty mapping (:258), an explicit unwired anatomical-limit source (#8887), not an engine validation guarantee. |
 | API simulation lifecycle | `src/api/services/simulation_service.py:928` offloads CPU work through anyio worker thread (:960); `_run_simulation_sync` reserves run state (:808), executes preparation/recording/analysis/persistence; `_execute_sync_pipeline` records actual timing/meta (:892), register_completed_run (:901), then returns response. Store cleanup isolates owned engine (`simulation_runs.py:224`). | This is materially implemented, not just a mock route. Existing async/isolation tests execute and pass, but the optional single-run containment admission has an atomicity gap (P01 below). Persistent successful run status is not equivalent to physics qualification. |
 | C3D playback versus scientific match | `src/api/routes/motion_capture.py:498` explicitly imports C3D into a playback-ready recording and optional pipeline config uses geometric/MuJoCo defaults (:490). | Marker recording/playback is a useful product feature even if a full-body dynamics fit is not accepted; distinguish recording availability from solver qualification in UI/roadmap. |
+
+### Second Pass — Installed UI Toolchain, Mounted Analysis Paths, and Polling Lifecycle
+
+Production source SHA remains `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`; audit-only documentation commits by the parent do not change these source citations.
+
+#### Existing UI Toolchain Validation
+
+`ui/package.json:11` defines `build = tsc -b && vite build`; `:22` defines `type-check = tsc -b --noEmit --force`; `:17` defines `test:run = vitest run`. Installed `ui/node_modules` was present, so no package installation, dependency declaration, or lockfile update was needed. Used the existing type-check rather than a build which would rewrite `ui/dist`. TypeScript build-info caches are configured under ignored `node_modules/.tmp` (`ui/tsconfig.app.json:4`, `ui/tsconfig.node.json:4`), not production source.
+
+Both commands ran in `/workspace/UpstreamDrift/ui`:
+
+```sh
+npm run type-check > /tmp/upstream-ui-typecheck.log 2>&1
+```
+
+Exit **0**. This type-checks the installed dependency graph; it is not a native Tauri bundle or real-browser scientific test.
+
+```sh
+npm run test:run -- src/api/launcherReachability.test.tsx src/api/useDatasetGenerator.test.ts src/pages/DatasetGenerator.test.tsx src/components/analysis/CounterfactualPanel.test.tsx src/components/analysis/LoopNullSpacePanel.test.tsx src/components/visualization/IspStaticScene.test.tsx > /tmp/upstream-ui-wiring-tests.log 2>&1
+```
+
+Exit **0**; **6 files / 61 tests passed**, 5.16 seconds. Network/render environments are mocked or jsdom in these existing suites. They establish those component/contract assertions; they do not establish actual API+browser+native-engine end-to-end operation or invalidate the missing-mount findings.
+
+#### Three Trace Results
+
+| Route / Feature | Production Entry → Component → Data Hook → Server | What Works / What Remains |
+|---|---|---|
+| Counterfactual analysis | `/tools/analysis` (`ui/src/routes.ts:21`) → `AnalysisToolsPage` imports at `ui/src/pages/AnalysisTools.tsx:14`, mounts `CounterfactualPanel` at `:189` → `useCounterfactual` (`ui/src/components/analysis/CounterfactualPanel.tsx:127`) → GET kinds at `ui/src/api/useCounterfactual.ts:95`, POST run at `:110`, poll `/api/simulate/status/...` at `:118` → actual server capability/run endpoints `src/api/routes/analysis.py:87` and `:112` | This feature **is mounted and connected**, unlike the OpenCap/report fragments. The hook checks `isMountedRef` after response and delay (`useCounterfactual.ts:114`, `:121`, `:133`), providing a useful lifecycle pattern. Optional engine/native numerical behavior remains separately qualified; unit tests passing is not cross-engine scientific proof. |
+| Loop-nullspace analysis | Same analysis page imports `LoopNullSpacePanel` at `ui/src/pages/AnalysisTools.tsx:18`, mounts at `:202` → `LoopNullSpacePanel.tsx:47` uses job hook; request assembled at `:112` and submitted at `:119` → `ui/src/api/useLoopNullspaceJob.ts:58` → concrete POST/GET/DELETE functions in `ui/src/api/loopNullSpace.ts:474`, `:486`, `:496` | Preset-driven launch, job polling and cancel are actually wired. Lifecycle unmount race W4 below is a concrete defect in this otherwise reachable feature. |
+| Dataset export | `/tools/dataset` (`ui/src/routes.ts:20`) → `DatasetGeneratorPage` consumes `useDatasetGenerator` → catalog fetch `ui/src/api/useDatasetGenerator.ts:176` → selector `ui/src/pages/DatasetGenerator.tsx:290` → page `handleExport` at `:77` → hook Blob GET `ui/src/api/useDatasetGenerator.ts:270` → `src/api/routes/dataset.py:790` export route and converter `:727` | Mounted and connected; download URL/object URL cleanup exists (`useDatasetGenerator.ts:271`–278). Concrete defect is the catalog/writer mismatch W3, not general absence of export wiring. Existing page tests manually construct JSON format objects (`ui/src/pages/DatasetGenerator.test.tsx:76`) and only assert export handler CSV arguments (`:159`), so passing tests do not validate every actual advertised server format. |
+
+#### W4 — [MEDIUM] Nullspace Polling Can Restart After Component Unmount
+
+- Source: `ui/src/api/useLoopNullspaceJob.ts:34` registers only `stopTimer` as effect cleanup. `stopTimer` at `:29` clears a pending timer but neither aborts a fetch nor increments `run.current`.
+- Trigger: a polling timeout callback has fired, and its `await getLoopNullspaceJob(jobId)` at `:39` is in flight when the user leaves the Analysis page. Cleanup runs, then the in-flight response resolves with a nonterminal job.
+- The token guard at `:40` still passes because unmount did not invalidate the generation. Callback writes state at `:41` and recursively schedules another timer at `:42`. Thus a detached panel continues polling until terminal/error; repeated navigation can retain background network work/state closures. This does not require a native engine, only an in-progress async job.
+- Minimal surgical repair: unmount cleanup invalidates `run.current`, clears timer and aborts in-flight request via AbortController passed through the existing `getLoopNullspaceJob(..., signal)` seam (`ui/src/api/loopNullSpace.ts:486`). Ensure a stale POST response cannot start polling after unmount either (`useLoopNullspaceJob.ts:58`–62). Preserve cancel/generation semantics for rapid successive runs.
+- Acceptance: real React `renderHook` with deferred POST and deferred poll response; start → unmount while each request is pending → resolve response → advance timers. Assert no post-unmount GETs or new timers, aborted request signal where supported, and remount/new run still polls correctly. Existing 61 tests passed without this scenario; no test was changed to add coverage in this audit.
+- Reproduction: `node /tmp/upstream-poll-unmount-probe.cjs`, repository working directory, exit **0**. It transpiles the **unchanged actual hook source** with the installed TypeScript package and executes it with an isolated hook/scheduler test double, captures the real registered effect cleanup, defers the real hook’s poll-await completion, then resolves it after cleanup. This is exact closure/lifecycle logic evidence, not a full browser or React-runtime reproduction. Output:
+
+```text
+timers just after unmount cleanup 0
+timers after in-flight response resolves 1 post-cleanup state writes 1
+```
+
+Exact probe source retained here for persistence:
+
+```javascript
+const fs = require('fs');
+const vm = require('vm');
+const ts = require('/workspace/UpstreamDrift/ui/node_modules/typescript');
+const source = fs.readFileSync('/workspace/UpstreamDrift/ui/src/api/useLoopNullspaceJob.ts', 'utf8');
+const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+let cleanup, resolvePoll, nextId = 0;
+const pending = new Map();
+let cleanupHasRun = false, lateStateWrites = 0;
+const react = {
+  useRef: x => ({ current: x }), useCallback: fn => fn,
+  useState: x => [x, () => { if (cleanupHasRun) lateStateWrites++; }],
+  useEffect: fn => { cleanup = fn(); },
+};
+const api = {
+  LOOP_NULLSPACE_POLL: { initialMs: 10 },
+  submitLoopNullspaceJob: async () => ({ job_id: 'job-1', status: 'running' }),
+  getLoopNullspaceJob: () => new Promise(r => resolvePoll = r),
+  isTerminalLoopNullspaceJob: x => x.status === 'completed',
+  nextLoopNullspaceDelay: x => x * 2,
+};
+const context = {
+  exports: {}, require: name => name === 'react' ? react : api,
+  setTimeout: fn => { const id = ++nextId; pending.set(id, fn); return id; },
+  clearTimeout: id => pending.delete(id),
+};
+vm.runInNewContext(output, context);
+(async () => {
+  const hook = context.exports.useLoopNullspaceJob();
+  await hook.start({ source_id: 'x', engine: 'mujoco' });
+  const [id, callback] = pending.entries().next().value;
+  pending.delete(id);
+  const inFlight = callback();
+  cleanup(); cleanupHasRun = true;
+  console.log('timers just after unmount cleanup', pending.size);
+  resolvePoll({ job_id: 'job-1', status: 'running' });
+  await inFlight;
+  console.log('timers after in-flight response resolves', pending.size, 'post-cleanup state writes', lateStateWrites);
+  if (pending.size !== 1 || lateStateWrites !== 1) process.exitCode = 1;
+})();
+```
+
+#### React ISP — Implemented Static Geometry, Stranded Product Scene, Dynamic Controls Still Pending
+
+- `ui/src/components/visualization/IspStaticScene.tsx:107` is a real Three.js/React component supporting disc, wedge, FSP and combined modes. It accepts already parsed `scene` and externally controlled `frameIndex`; mode selection exists at `:125` and mesh rendering at `:153`–167. It disposes old generated geometries in effects (`:121`–123), so there is no demonstrated geometry leak here.
+- Frame conversion **is already correct**: helper declares proper right-handed world-Z-up→Three-Y-up `(x,z,-y)` (`ui/src/types/ispScene.ts:40`) and actual geometry applies it to hub and bases (`IspStaticScene.tsx:28`, `:48`–51). A Y-up grid/camera alone is therefore not evidence of a frame bug. Tests assert determinant +1 (`ui/src/components/visualization/IspStaticScene.test.tsx:27`).
+- Runtime scene schema enforces expected `world_z_up` and monotonic timestamps (`ui/src/types/ispScene.ts:117`–124). Its type already carries `mackenzie_force`, `omega_plane_rad_s`, `inclination_rate_deg_s` (`:17`–24), but static component does not render force arrows or these readouts, nor a dynamic ribbon.
+- `rg -n 'IspStaticScene|isp_scene|IspScene' ui/src --glob '!*.test.*'` finds definitions/types/fixture plus the component itself, **no production page mount, scene loader API hook, or player feeding frameIndex**. This is implemented static work waiting for integration, not a broken native MuJoCo renderer.
+- #16020 WP-5 is therefore correctly directed at the missing dynamic/mounted layer. Reuse the current schema/geometry/conversion and add actual route host plus scene transport, timeline and ribbon/force/readout controls. Acceptance must navigate a real page, load a saved admitted scene, advance a frame, verify geometry and force/readouts update, verify invalid frame withholds values, and test depth/occlusion in actual browser WebGL. Jsdom’s mocked Canvas/OrbitControls is not enough for final visual qualification.
+
+## Deeper Native Readiness Correction
+
+The native MuJoCo generated golfer is runnable/renderable but its generic API/dashboard recording and analysis are **broken** for the actual `nq=50`, `nv=49`, `nu=43` shape: recorder accepts actuator commands into generalized-force buffers. Even `nu=nv` is not sufficient: a native gear-5 actuator yields fivefold wrong ZVCF attribution. Detailed real SDK repro, output and source are preserved as E01/E02 in dossier 02 (`src/shared/python/dashboard/recorder.py:215`, `src/shared/python/dashboard/_recorder_recording.py:40`, `src/shared/python/dashboard/_recorder_analysis.py:50`). Therefore “model runnable” does not mean its entire product workflow works.
+
+Astra also corrected raw bilateral Shadow-hand status: direct XML load fails, while the public namespacing builder at `src/engines/physics_engines/mujoco/python/grip_lab_adapter.py:295` succeeds natively. The supported grip lab is not labeled broken on raw-asset evidence.

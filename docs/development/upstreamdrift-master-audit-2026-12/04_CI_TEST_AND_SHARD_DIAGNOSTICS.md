@@ -266,3 +266,169 @@ Additional local mandatory-scope tests: `QT_QPA_PLATFORM=offscreen MPLBACKEND=Ag
 Whole-tree `ruff check .` exited 1 with 12 pre-existing errors; `ruff format --check .` exited 1 with 207 files needing formatting. All changed files are Markdown. `python -m scripts.pre_pr` exited 1 because UpstreamDrift has no such module; the copy in `vendor/ud-tools/scripts/pre_pr.py` targets its own Tools root and is not a valid replacement check for this repository. No hooks or quality gates were disabled; no unrelated source was reformatted. These are recorded baseline limitations, not passing checks.
 
 `python scripts/check_document_title_case.py docs/development/upstreamdrift-master-audit-2026-12/*.md` checked five documents and exited 0 before this review batch. The earlier directory-only argument reported one item and is not used as evidence of five-file validation. Final checks will rerun after integration.
+
+## Independent CI and Test-Reach Review
+
+Source baseline: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Reviewed the repository's AGENTS.md, CLAUDE.md, existing dossier 04, actual workflow/plugin/selector/marker/quarantine implementations, the saved GitHub jobs response, and issue snapshots for #16139 and #16066. This review changed no repository file or Git/GitHub state; scratch probes and reports are under `/tmp`.
+
+### Most Important Corrections and New Findings
+
+#### CI-R1 [HIGH] — Explicit Fast-Tier Test Arguments Bypass File Sharding and Duplicate Selected Tests Across Every Shard
+
+**Source chain:** `.github/workflows/ci-standard.yml:1326` enters fast-tier selection on PRs; `:1338`–`:1339` reads selected module paths; `:1358`–`:1359` appends them as explicit pytest positional arguments. `scripts/ci/pytest_unit_gate_shard.py:70`–`:88` implements ownership solely in `pytest_ignore_collect`. Pytest does not apply its ordinary directory ignore mechanism to explicitly requested initial test files. There is no later ownership filter in the plugin.
+
+**Reproduction:** `tests/ci/test_pytest_fast_tier_module_selection.py` hashes to shard **1/3**. Each of the three commands below nevertheless collected **10** tests and exited **0**:
+
+```sh
+QT_QPA_PLATFORM=offscreen PYTHONPATH=. /workspace/venvs/upstream/bin/python -m pytest tests/ci/test_pytest_fast_tier_module_selection.py -p scripts.ci.pytest_unit_gate_shard --unit-gate-shard=1/3 --collect-only -q
+QT_QPA_PLATFORM=offscreen PYTHONPATH=. /workspace/venvs/upstream/bin/python -m pytest tests/ci/test_pytest_fast_tier_module_selection.py -p scripts.ci.pytest_unit_gate_shard --unit-gate-shard=2/3 --collect-only -q
+QT_QPA_PLATFORM=offscreen PYTHONPATH=. /workspace/venvs/upstream/bin/python -m pytest tests/ci/test_pytest_fast_tier_module_selection.py -p scripts.ci.pytest_unit_gate_shard --unit-gate-shard=3/3 --collect-only -q
+```
+
+Working directory: `/workspace/UpstreamDrift`. Output for all three: `tests/ci/test_pytest_fast_tier_module_selection.py: 10`. Logs: `/tmp/upstream-ci-explicit-shard-{1,2,3}.log`. Collection uses real installed pytest and repository conftest; this is not an AST simulation or a mock of the shard hook.
+
+**Why existing tests miss it:** `tests/ci/test_unit_gate_shard.py:117` sets `_COLLECT_DIR = "tests/helpers"`; `:139` passes that directory, not explicit selected files. The real-collection test at `:156`–`:169` proves only directory traversal partitions at N=2. The CRC32 mathematical ownership and direct hook tests cannot prove explicit CLI arguments are filtered.
+
+**Impact:** On fast PRs where selection returns modules, all three matrix jobs can import and execute the entire selected set, multiplying test work and side-effect exposure. Full/unscoped directory traversal remains properly sharded; do not attribute this bug to every merge-group run. Adding more shards before fixing it can increase duplication rather than shorten the selected PR test workload.
+
+**Minimal correction:** Partition explicit selected module arguments against the exact same ownership function before passing them to pytest, or make the plugin enforce ownership on initial paths while preserving early directory filtering. Do not fix by dropping coverage, skipping selected files, or ignoring all exit-5 runs without a manifest. An expected empty owned partition must have a recorded reason and exact union proof.
+
+**Acceptance:** For explicit module paths, explicit node IDs, directory paths and mixed arguments, real collection/execution at N=3/4/5 must produce the identical unsharded selected node-ID union, pairwise disjoint nonempty ownership, and no duplicates. Verify an intentionally empty shard is distinguished from an unexpectedly empty entire selection. Include a production-like `pytest_targets` argument-array test rather than another direct-call hook test.
+
+#### CI-R2 [HIGH] — One Mapped Change Masks Other Unmapped Source Changes in Fast PR Selection
+
+**Source:** `scripts/ci/pytest_fast_tier_module_selection.py:155`–`:176` accumulates all mappings but checks only whether the final aggregate `modules` set is empty. Its module docstring `:7` promises unmapped source changes fall back to full. The implementation does not enforce this per changed source path.
+
+**Executed reproduction, exit 0:**
+
+```sh
+PYTHONPATH=. /workspace/venvs/upstream/bin/python - <<'PY'
+from scripts.ci.pytest_fast_tier_module_selection import select_modules
+print(select_modules(tier='fast', changed_files=['src/api/server.py']))
+print(select_modules(tier='fast', changed_files=[
+    'tests/unit/force_overlay/test_contracts.py', 'src/api/server.py']))
+PY
+```
+
+Actual results:
+
+```text
+SelectionDecision(mode='full', modules=(), reason='no_mapped_modules')
+SelectionDecision(mode='modules', modules=('tests/scripts/test_monolith_register.py', 'tests/unit/force_overlay/test_contracts.py'), reason='mapped')
+```
+
+`src/api/server.py` exists and has no same-stem mapping. Adding an unrelated mapped changed test converts a safe full run to just that test and a monolith-register guard; the server's behavioral consumers disappear. This is ordinary PR behavior because `scripts/ci/classify_event_tier.py:69`–`:71` classifies `pull_request` as fast and workflow `:1326` invokes this selector there.
+
+**Impact:** Scientifically/operationally relevant regressions can escape PR feedback because one changed test creates a misleading nonempty selection. Full merge-group selection can still catch them later; that does not make PR selection complete. Current passing selector contracts do not cover mixed mapped+unmapped diffs (`tests/ci/test_pytest_fast_tier_module_selection.py:22`–`:149`).
+
+**Minimal correction:** Track a decision for each executable/source/config change; any unsupported relevant path forces full. Use dependency-aware mapping or conservative fallback for downstream consumers rather than assuming same stem proves dependency closure. Preserve cheap mandatory contract guards separately from behavioral mapping so adding a guard cannot make an otherwise unmapped change appear covered.
+
+**Acceptance:** Mixed mapped-test + unmapped-source; mapped-source + unmapped-source; deletion/rename; new source with no test; shared-core/workflow/config changes must all fail toward full as appropriate. Existing mapped-only cases must retain their selected module contract. Compare the selected behavioral dependency closure, not just a nonempty file list.
+
+#### CI-R3 [MEDIUM] — “Reach” Checks Measure Potential Marker Classification, Not Actual Executed Test Reach
+
+**Source:** `tests/conftest.py:1433`–`:1440` defines selected_count as total items minus items carrying none of the recognized suite markers. Any `integration`, `slow`, `e2e`, etc. marker counts as classified, regardless of the unit gate's actual marker expression, optional availability, quarantine, or runtime outcome. The output helper labels the result `selected/total` (`tests/helpers/suite_marker_reach.py:143`–`:154`). It is a selectability/classification census, not proof of executed tests.
+
+The static audit further assumes all unmarked directory-inferred tests become marked (`scripts/ci/audit_suite_marker_reach.py:92`–`:105`). The runtime deliberately excludes many legacy baseline node IDs by default (`tests/helpers/suite_marker_reach.py:94`–`:100`, `:128`–`:133`) unless an include-baseline setting is enabled or the path is in a verified directory. `unit-test-gate` sets `UD_AUTO_MARK_BY_DIRECTORY=1` but not `UD_AUTO_MARK_INCLUDE_BASELINE` (`.github/workflows/ci-standard.yml:1320`). Therefore the static post-inference count is not the active gate's selection.
+
+**Executed isolated helper check, exit 0:** A synthetic unmarked item `tests/unit/test_example.py::test_value`, supplied in baseline_nodeids, has `infer_directory_suite_marker(...) == 'unit'`, but `apply_directory_suite_auto_markers([item], enabled=True, include_baseline=False, baseline_nodeids=frozenset([nodeid]))` returns `0` and adds no marker. This is intentional legacy-debt policy; the defect is presenting potential reach as actual reach.
+
+**Impact:** A 100% directory “reach” check or ≥85% classification target can remain green while many tests are not unit-selected, are optional-skipped, quarantined, or never executed. This is a material evidence gap when optimizing CI with a zero-coverage-loss requirement.
+
+**Minimal correction:** Keep potential marker classification as a distinctly named hygiene metric. Add a separate runtime manifest: discovered, deselected by expression, omitted at collection by optional dependency, quarantined, skipped, xfailed, passed, failed, and actual execution phase; retain each node ID and reason. Do not expand baseline opt-in solely to make a percentage look good.
+
+**Acceptance:** A fixture corpus containing unit/integration/slow/unmarked-baseline/optional/quarantined tests must report each bucket correctly; the sum must reconcile to discovery without counting skipped/deselected tests as passed. Full and fast gate manifests must be comparable at the same source SHA and environment identity.
+
+#### CI-R4 [MEDIUM] — Current Ordinary Gate Paths Do Not Establish a Measured Global Coverage Baseline
+
+**Source:** `.github/workflows/ci-standard.yml:1355` disables coverage for the unit gate. The `tests` matrix is only enabled for tier `full` at `:2101`; `scripts/ci/classify_event_tier.py:69` sends PR and push to fast. In the full core lane, default-branch runs explicitly reset coverage to `--no-cov` (`:2361`–`:2372`), source/dependency diff paths also reset it (`:2469`–`:2479`), and changed-test-only PR-scoped execution uses `--no-cov` (`:2485`). Per-package coverage enforcement is conditional on actual generated-coverage output flags (`:2657`–`:2682`). Aggregate text explicitly reports coverage not measured (`:1835`).
+
+**Diagnosis:** This is a deliberately narrowed dependency-light lane with an initial `--cov=src` fallback, not evidence that the global configured coverage floor is exercised on every normal PR/main/merge workflow. Do not claim the project has no coverage anywhere: other workflows and special branches can measure coverage, and pyproject coverage policy remains a declared contract. The audit must distinguish declaration from observed gate execution.
+
+**Minimal correction:** Inventory which required event/branch lanes actually produce coverage, at what source scope, from which tests and SDKs. Establish a separately measured baseline before claiming a coverage percentage is preserved. A CI speedup can preserve exact test reach even when no coverage percentage was measured; those are two different acceptance conditions.
+
+**Acceptance:** At least one documented required event produces a fresh coverage artifact with scope, selected node-ID manifest and enforced thresholds; stale/missing/no-cov artifacts cannot satisfy it. Preserve native and non-native test matrices separately. Do not infer coverage from a passing `quality-gate` name.
+
+### Corrections to Initial Dossier's Timing Inference
+
+The saved `/tmp/upstream-audit-jobs.json` contains exactly 33 jobs, matching total_count. Recomputed elapsed interval sum is **7,165 s = 119.4167 job-minutes**, confirming the arithmetic in dossier 04. Unit job intervals are **1,007 / 1,201 / 1,925 s**, all starting at 06:14:32Z. Their Green-Suite steps are **828 / 977 / 1,717 s**. Unit jobs are all `ubuntu-latest` in this sample (distinct runner instances). One job API interval still cannot establish per-test causality or CPU allocation.
+
+The dossier's claimed mathematical lower bound of `sum(unit job elapsed) / 3 = 1,377.7s`, and conclusion that three-shard rebalancing cannot achieve ≥40%, are **overstated**. Each job runs four xdist workers. Job elapsed includes serial setup, repeated imports, scheduling, worker idle tails, and runner-specific contention. Reassigning modules can change those terms and worker utilization; the sum of job wall-times is not invariant CPU work. The calculation is a useful **fixed-cost planning heuristic**, not an impossibility proof. A valid lower bound would need measured serial prerequisites, per-node work/fixture dependencies and worker-capacity assumptions. Nor does adding shards guarantee speedup: explicit-file duplication (CI-R1), queue capacity, repeated setup and artifact fan-out must first be addressed.
+
+The sample's workflow event must also be reported before using its 32m44 baseline to promise PR latency reduction: source makes fast PR selection and full merge-group selection materially different. The saved jobs object lacks the run's event. Parent independently verified `event=merge_group` via the run API (exit 0). Do not silently reuse a merge-group or manual/full sample as a fast-PR baseline.
+
+The artifact/log-host restriction remains an honest limitation: no global top-20 slowest test list can be derived from these job timings. The dossier's measured local top-20 subset should remain explicitly scoped as such.
+
+### What Is Working and Should Be Preserved
+
+- CRC32 ownership is stable across processes, and the directory-ignore hook's `tryfirst=True` is a real guard against the root conftest returning False before other plugins run (`scripts/ci/pytest_unit_gate_shard.py:70`). Do not discard early filtering while fixing initial-file args.
+- Directory collection integration tests exercise real subprocess collection, not only a synthetic hash calculation (`tests/ci/test_unit_gate_shard.py:120`–`:169`). Extend them rather than replacing them with more mocks.
+- Quarantine debt is a removal-only ledger with explicit ownership/reproduction clusters (`scripts/config/unit_gate_quarantine_clusters.json:1`, `scripts/ci/check_unit_gate_quarantine.py:166`), not silent pass conversion. Root hook adds skip markers (`tests/conftest.py:1389`–`:1394`). Missing/unreadable ledger applies no skips, so it fails toward retaining real failures.
+- The legacy unit-gate ledger and the newer marker quarantine are distinct. The latter skips markers on every event except merge_group (`tests/conftest.py:1397`–`:1415`), despite its docstring saying “PR fast tier.” The unit-gate ledger is still applied when UNIT_GATE_QUARANTINE=1 even in merge_group. Do not claim merge_group runs all quarantined tests.
+- Test-suite fixture code does try to remove collection SDK mocks when moving outside tests/unit and resets availability cache between unit tests (`tests/unit/conftest.py:116`–`:154`). This mitigates contamination but does not prove every imported module's retained class references are native.
+- The final upstream environment has actual Qt. Earlier absent-Qt pixel tests were incorrectly allowed to run against synthetic Qt because hard-coded optional GUI path rules did not cover every renderer. The existing fake-GUI skip mechanism is present (`tests/conftest.py:591`), so the minimal fix is to correct the boundary, not invent another global mock.
+
+### Current Issue Plan Assessment
+
+#### #16139 — Test Retirements at PR Time and Rebalance Three Unit Shards
+
+Read from parent-supplied open issue snapshot at review time. Body asks for deleted-test guard at PR time with explicit reviewed retirements, retained merged-result enforcement, measured three-shard rebalance, overlap documentation with tests(3.11)/(3.12)/always-on, and no lane demotion/auto-merge.
+
+**Good design:** PR-time retirement checks address a real timing gap: core `tests` job is full-only (`workflow:2101`), so its deleted-test guard at `:2403` is not normal fast-PR feedback. Retaining merged-result checks is correct. Measured runtimes and no lane demotion are appropriate constraints.
+
+**Missing acceptance prerequisites:**
+
+1. Fix CI-R1 explicit-file duplication before rebalance; otherwise a measured merge-group rebalance does not fix fast PR work.
+2. Fix CI-R2 per-change fallback safety before treating scoped green runs as complete affected-test coverage.
+3. Publish actual node-ID union/disjointness, selection mode, event, runner/Python/SDK identity and JUnit durations. Static module count equality is insufficient.
+4. Preserve genuine test retirements with reviewed reason and former acceptance owner; no “retirement” that merely removes a failing scientific invariant.
+5. Treat any speed target as measured A/B outcome at comparable event/runner shape, not guaranteed by shard count. Keep runner-minute and wall-clock objectives distinct.
+
+Suggested bounded decomposition: selector safety regression/fix; explicit-arg ownership regression/fix; independent retirement guard; then measured duration rebalance. Each can fit a narrowly scoped PR with no scientific behavior edits. Parent can link these as audit recommendations without filing or changing issues.
+
+#### #16066 — QC Overhaul and Real-Outcome Testing
+
+Body describes a held five-PR Expert Panel plan: fresh-process production harness/anti-mock ratchet, strict exporter telemetry, conservation/sign checks, decoded-pixel ROI flicker, and signed orientation/contact sheet. It explicitly holds dispatch until the listed active Stage A work completes.
+
+**Good design:** The fresh-process real-bundle harness addresses fixture SDK mocks failing to prove native rendering/physics. Per-frame telemetry plus decoded pixels guards both data and display layers; reference windows and zero-crossing calibration avoid superficial “arrow present” assertions. Signed camera-space facing checks are more meaningful than mere model load.
+
+**Necessary refinements:**
+
+- Make every acceptance route record real SDK/version/model/source hashes and exact command exit; known-missing optional environments must not silently skip while an overall showcase requirement passes.
+- The anti-mock ratchet should distinguish wrapper unit tests (legitimate mocks) from scientific/render acceptance (must be real). Do not delete broad useful unit coverage as “mock-only” to improve CI time.
+- Harness must be an actually invoked required gate for the relevant delivered artifact; an isolated local tool or nonrequired manual workflow is stranded acceptance.
+- Pin the same bundle/pin/quantity definitions used by the shipped launcher/exporter, and inject failures to verify strict mode genuinely rejects unavailable providers. Positive data-only mocks cannot qualify real outcome.
+- ROI flicker must track identity across projection changes, genuine zero crossings/occlusion and final decoded output. Runtime telemetry does not prove decoded pixels; decoded pixels do not prove scientific force values.
+- Preserve the hold and overlap coordination. Audit recommendations are not permission to bypass it.
+
+### Recommended Performance Experiment
+
+1. Establish separate baseline cohorts for fast PR (modules and conservative-full fallback), merge_group full, and docs-only/always-on. Report p50/p95 of required-check elapsed, queued time, summed job-minutes, selected/executed counts and test IDs.
+2. Fix CI-R1 and CI-R2 without reducing intended test reach.
+3. Record file/node durations including collection, fixture setup/teardown and worker idle times. Native engine tests need their own cohort.
+4. Compare duration-balanced three-shard assignment first, then four/five only if measured runner capacity permits. Keep exact dependency probes; reuse verified immutable wheels keyed by Python/platform/toolchain/lock/source hashes instead of shared mutable venvs.
+5. Demonstrate ≥40% reduction on comparable event cohorts, not a mix of faster docs PRs and slower full runs; preserve node-ID union, skip reasons/quarantine sets and independently measured coverage scope. A five-run sample is preliminary, not statistically robust p95 evidence.
+
+### Executed Validation Ledger
+
+All successful commands ran from `/workspace/UpstreamDrift` against unchanged production source. Parent may be committing docs concurrently; source references remain baseline c2ca26a.
+
+1. Direct selector/ownership/helper Python probes shown above: exit 0; observed results preserved here.
+2. Existing contract suites:
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl SDL_VIDEODRIVER=dummy XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/ci/test_pytest_fast_tier_module_selection.py tests/ci/test_unit_gate_quarantine_contract.py tests/ci/test_pytest_quarantine.py tests/unit/ci/test_suite_marker_reach_14947.py -q --durations=10 --junitxml=/tmp/upstream-ci-review-tests.xml
+```
+
+Exit **0**, JUnit **45 tests, 0 failures, 0 errors, 0 skips**, 12.103s suite elapsed. The passing contracts coexist with the newly reproduced missing-case defects; no assertion was modified. Slowest local contract: `test_audit_suite_marker_reach_repo_baseline`, 8.63s call, which scans current test source.
+
+3. The explicit-file collection commands in CI-R1 each exit 0 with ten selected tests. Separate real execution probes were also launched with `-m unit -o addopts= -q --junitxml=/tmp/upstream-ci-explicit-run-K.xml`; see final appended results below.
+4. An attempted external three-test reach probe using `-p tests.conftest /tmp/upstream-ci-probe/test_reach.py` failed during plugin import (`No module named tests.conftest`), exit 1, both with relative and absolute PYTHONPATH. This did not validate hook timing or production behavior and is not used as a finding. The reach assessment relies on the real code paths and the separately successful isolated helper check. The probe files live only under /tmp.
+
+No GitHub API request was made by this reviewer; issue/job data were local snapshots supplied by parent. Native-physics validity and whole-suite order-flakiness were not claimed from these CI-contract checks.
+
+#### Explicit-File Execution Results
+
+- Shard 1/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.
+- Shard 2/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.
+- Shard 3/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.

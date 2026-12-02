@@ -240,7 +240,7 @@ PY
 
 Observed: `Both admissions: ['audit-0', 'audit-1']`; both store statuses `running`.
 
-Impact: the documented optional containment mode cannot guarantee busy/409 for simultaneous starts, allowing overlapping work/resource use despite operator selecting single-run containment. Shared compatibility fields `_stats`/`_begin_last_run` are also written by both; run-specific engine isolation is a separate existing defense and is not disproven by this test.
+Impact: the documented optional containment mode cannot guarantee busy/409 for simultaneous starts, creating two running records despite operator selecting single-run containment. **Review correction:** `_prepare_engine` performs another busy check at `src/api/services/simulation_service.py:443`; the admission probe replaces the downstream execution method, so it does not establish simultaneous native stepping. The actual outcome may instead be failed/busy requests. Native overlapping stepping remains unverified. Shared compatibility fields `_stats`/`_begin_last_run` are also written by both; run-specific engine isolation is a separate existing defense and is not disproven by this test.
 
 Minimal fix: add a store-level atomic try-admit operation under one lock, both checking and creating a running record. Return busy on second caller; keep cleanup/failure paths idempotent and registration atomic. Acceptance: deterministic two-thread barrier test requires one accepted/one busy; existing independent multi-run mode tests still pass. Current busy test at `tests/unit/api/test_simulation_isolation.py:187` only pre-populates an already-running record; it does not exercise simultaneous admission.
 
@@ -276,3 +276,223 @@ Working directory `/workspace/UpstreamDrift`; offscreen/headless environment pre
 - Two-thread admission probe above: **exit 0**, both requests admitted; expected containment invariant violated.
 
 No issue-state verification was attempted by this reviewer; parent owns read-only live issue comparison. Current-plan design needs an explicit CIR-vs-MatchingPlant migration map, not just generalized “modularize large modules” work. Keep capability-limited preview/ingestion features, retired scientific solvers and native accepted pipelines separately labeled.
+
+## Deprecated, Stranded, and Duplicated Code — Independent Deep Review
+
+Source baseline: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. All file:line references below describe production/source files at that SHA, even though the parent may commit documentation during this review. Review performed read-only; no repository or GitHub writes by this reviewer. Exact reproducible probe script and output: `/tmp/upstream-terrain-deprecation-repro.py` and `/tmp/upstream-terrain-deprecation-repro.log`.
+
+### Most Important Correction to Existing Dossier 03
+
+The current dossier says the Unreal “Factory uses underscored implementation while another tree retains matching methods.” That is incomplete and potentially reverses which tree is public:
+
+- `src/unreal_integration/__init__.py:122` imports from the **non-underscored** `viewer_backends` package.
+- `src/unreal_integration/viewer_backends/__init__.py:3` imports `.factory.create_viewer`, and `factory.py:1` imports its own canonical `.base/.config/.meshcat_backend/...` classes.
+- The older `src/unreal_integration/_viewer_factory.py:3` imports a second `_viewer_base` class/type family, used directly by `tests/unreal_integration/wave6_unreal/test_viewer_backends.py:16`–17.
+- Therefore there are **two reachable and separately tested trees**, not evidence that the current public factory selects the old tree. A migration must preserve old public/private paths or explicitly retire them; merely changing the newer factory cannot remove old tests' class dependencies.
+
+### Verified New Findings
+
+#### D01 — [HIGH] Terrain Physics Fixes Are Stranded in the Older Monolith; the Canonical Package Still Loses Material Parameters
+
+**Current canonical path:** `src/shared/python/physics/terrain/__init__.py:5` exports `TerrainPatch/TerrainRegion` from `.regions`. The terrain engine imports this package at `src/shared/python/physics/terrain_engine.py:42`; the API imports it at `src/api/routes/terrain.py:24`; the Terrain Explorer imports it at `src/tools/terrain_engine/gui.py:30`.
+
+**Lossy serialization:**
+
+- Canonical `TerrainPatch.to_dict` at `src/shared/python/physics/terrain/regions.py:40` serializes only name, friction, rolling resistance, restitution, hardness and grass height. It omits `compressibility`, `compression_damping`, `turf_density`, `moisture_content`.
+- Canonical `TerrainRegion.to_dict` at `src/shared/python/physics/terrain/regions.py:164` serializes only name, friction and restitution. `from_dict` at `:180` constructs `SurfaceMaterial` using only these fields and silently defaults every other physical property.
+- Those material fields control effective stiffness (`src/shared/python/physics/terrain/materials.py:58`), compression depth (`:62`), progressive contact stiffness (`src/shared/python/physics/_terrain_physics.py:293`), damping (`:349`) and grass resistance (`:362`). This is scientific state loss, not cosmetic metadata loss.
+
+**Stranded correct implementation:** `src/shared/python/physics/terrain_representation.py:669` preserves all fields for patches; `:807` and `:830` preserve and reconstruct all fields for regions. Existing test `tests/unit/physics/test_terrain_representation.py:186` tests this **old monolith**, using `tr` imported from it at `:19`, so the correct test passes while the actual package façade still loses the properties.
+
+**Direct runtime repro, exit 0:** custom material `(compressibility=.8, damping=.9, density=300., moisture=.9)` round-trips through canonical patch **and** region as `(0., .3, 0., .3)`. Effective material stiffness changes from approximately **28,000 N/m to 100,000 N/m**. Running the identical construction through the older monolith preserves all four fields and stiffness. No engine SDK or mocks were needed.
+
+**Scope:** Verified public serializer contract failure. This review does not claim every current GUI action performs this round-trip; current UI/API imports establish canonical class authority, while the serializer itself is independently callable and documented.
+
+**Minimal surgical fix:** Move/preserve the complete serialization contract in the canonical terrain package; add schema-version compatibility for old region dictionaries using `friction` versus the newer `friction_coefficient`; exercise all public class serialization methods. Once public types and behavior are unified, replace the old monolith with a compatibility façade and move tests to canonical imports while retaining alias-identity tests.
+
+**Acceptance:** Full `dataclasses.asdict(SurfaceMaterial)` equality before/after patch/region and TerrainConfig persistence; same derived compression/stiffness/damping/contact results; old-format region load accepted; no new rough-material fallback caused by mixed enums.
+
+#### D02 — [MEDIUM] Duplicate Terrain Enum Families Can Silently Turn Bunker Into Rough
+
+`TerrainType` is independently declared in canonical `src/shared/python/physics/terrain/materials.py:5` and legacy `src/shared/python/physics/terrain_representation.py:52`. Their values have identical printed names but are not equal or the same enum class. The legacy `TerrainPatch.get_material` at `terrain_representation.py:657` does a dictionary lookup and silently falls back to `rough` for an unknown enum. Canonical `TerrainPatch.get_material` at `terrain/regions.py:28` has the same permissive fallback.
+
+**Direct repro, exit 0:** `terrain_representation.TerrainPatch(terrain.TerrainType.BUNKER,0,1,0,1).get_material().name` returns **`rough`**, whereas a fully canonical patch returns **`bunker`**. Public and legacy TerrainType identity is false.
+
+**Impact:** Mixed callers can silently change contact material, even though both inputs are real repository TerrainType values. This reviewer did not find a current application caller that mixes them; the supported parallel module paths make this a verified compatibility/API hazard, not demonstrated widespread production execution.
+
+**Minimal fix/acceptance:** Canonicalize legacy exported classes/enums to the exact same objects where compatibility allows; reject alien enum types rather than silently choosing rough. Test both spelling directions, preset construction, and round-trip serialization. Do not bulk delete the old monolith before moving the stranded correct behavior identified in D01.
+
+#### D03 — [MEDIUM] Humanoid Character-Builder Split Modules Are Broken and Not Used by Its Working Public API
+
+- Working public façade `src/shared/python/humanoid_character_builder/interfaces/__init__.py:7` imports all user-facing classes/helpers from `interfaces/api.py`, which still contains them (e.g. `ExportOptions` at `api.py:90`, `CharacterBuildResult` at `:117`, `quick_build` at `:647`).
+- Extracted `interfaces/options.py:30` evaluates `InertiaMode.PRIMITIVE`, which does not exist; the actual enum is `PRIMITIVE_APPROXIMATION` at `src/shared/python/humanoid_character_builder/mesh/inertia_calculator.py:45`.
+- `interfaces/results.py:23` imports the broken options module; `interfaces/quick.py:14` imports the results module. All three direct imports consequently fail with `AttributeError: type object 'InertiaMode' has no attribute 'PRIMITIVE'`.
+
+**Runtime:** The probe imports `interfaces.api` and constructs `api.ExportOptions()` successfully with `PRIMITIVE_APPROXIMATION`. It then imports options/results/quick independently and catches the same AttributeError each time. Outer probe exits 0 with all per-module failures printed. Earlier exploratory combined probe exited 1 when it first encountered quick.py; this was not a native SDK issue.
+
+**Interpretation:** A split was copied/extracted but public wiring stayed on the original file, and the unwired copies have drifted. This is a strong example of **stranded refactoring**, not evidence that the main character builder is unusable.
+
+**Minimal fix:** Decide one implementation family; replace broken split modules with explicit aliases to the working API for compatibility, or complete the split and migrate façade/type imports atomically. Verify class identity and existing API. Headers claiming Tools ownership in `options.py:1` conflict with current ownership ruling: `src/shared/python/ud_import_alias_policy.py:50` explicitly makes humanoid_character_builder UD canonical; `docs/shared_tools/seam_rulings.v1.json` records UD-canonical pending upstream. Resolve that documented ownership before editing canonical files upstream.
+
+**Acceptance:** Fresh-interpreter imports of public façade, api/options/results/quick all work; old/new exports share type identity; primitive URDF generation and export pass; no duplicate dataclasses accepted as merely structurally equivalent without a compatibility policy.
+
+#### D04 — [MEDIUM] Unreal Backend Compatibility Types Are Not Interchangeable Across the Two Reachable Trees
+
+- Public enum: `src/unreal_integration/viewer_backends/config.py:8`; older enum: `src/unreal_integration/_viewer_base.py:20`.
+- Public factory compares to its own enum at `viewer_backends/factory.py:34`; old factory compares to its own family at `_viewer_factory.py:34`.
+- Both same-family factories construct a MockBackend successfully. `public_create_viewer(old_BackendType.MOCK)` and `old_create_viewer(public_BackendType.MOCK)` both raise `ValueError: Unknown backend type: BackendType.MOCK`.
+
+**Impact:** Code mixing paths during migration can fail despite valid-looking enum values. It is not a native Meshcat renderer failure and not proof of a deployed current cross-family caller; both trees' tests remain reachable as cited above.
+
+**Minimal fix:** Unify enum/config/base-class identity first, then retain old modules as import façades over canonical backends. Test all legacy imports and cross-family arguments before deleting duplicate implementations. Preserve native backend initializers, default semantics and constructor compatibility.
+
+#### D05 — [MEDIUM] Deprecated-Import Hygiene Tests Flag Comments and Compatibility Definitions as Forbidden Imports
+
+`tests/unit/repo_hygiene/test_no_deprecated_imports.py:20` is named an import scanner, but `:28` flags **any substring** `upstream_drift_tools` in Python source. Consequently it rejects intentional compatibility mechanisms (`src/shared/python/import_aliases.py:168`, `:174`) and comments/docstrings (e.g. `src/shared/python/calc_backend/routers/flow_rate.py:4`), even though that router's actual import at `:12` uses the canonical package.
+
+**Executed result:** selected 199-test run: **197 passed, 2 failed, 3 warnings in 6.13s**, exit 1. Both failures are this scanner: 43 source paths and 6 test paths reported. This is **not evidence of 49 illegal import statements**; the substring list includes alias machinery, tests specifically verifying the aliases, comments and genuinely historical references. The independent seam alias identity tests all pass in the same run.
+
+**AST cross-check:** An additional complete `src/` and `tests/` Python AST scan (exit 0) found **zero static `import upstream_drift_tools` / `from upstream_drift_tools...` statements in src**, and one in tests: `tests/integration/test_installed_provider_authority.py:190`, intentionally inside `pytest.deprecated_call()` in `test_old_supported_imports_delegate_correctly`, verifying supported legacy delegation. This count is limited to that deprecated top-level spelling; dynamic-import strings and qualified alias spellings require separate semantic review. It confirms that deleting 43 source files from a substring list would be unjustified.
+
+**State:** `scripts/config/suite_marker_baseline.json:11909` lists these tests as unmarked suite debt; no matching `no_deprecated_imports` string appeared in the unit quarantine ledger. Do not infer they actually execute in every CI job without reproducing that job's marker selection. The local command below explicitly selected them and did execute them.
+
+**Minimal fix:** Replace substring classification with AST Import/ImportFrom checks and deliberate dynamic-import literal policy. Test the scanner on real forbidden imports, harmless docstrings/comments, compatibility definitions, and tests asserting compatibility. Keep actual forbidden imports failing; do not delete compatibility machinery just to make the scanner green.
+
+### Detailed Deprecation and Retirement Map
+
+| Surface | Current State and Runtime Wiring | Required Action |
+|---|---|---|
+| Tools shared-package seam | `src/shared/python/_seam_redirect.py:62` redirects cleaned roots to canonical Tools package objects; `:80`–82 preserve split signal/theme/ui UD-only paths. `tests/unit/shared_python/test_seam_redirect.py:33` asserts exact module identity and provider origin and passed here. | **Working supported compatibility, retain.** Migrate callsites deliberately, not by wholesale namespace replacement. |
+| Whole-cluster fallback | `src/__init__.py:152` refuses to fill missing children inside UD-owned clusters; `:203` enforces it. This prevents hybrid packages from falsely advertising new Sidekick lab capabilities. | **Working availability boundary, retain.** Do not “repair” absence by appending arbitrary Tools paths. |
+| Private Tools mocap package | `src/shared/python/_seam_redirect.py:116` loads a self-contained pinned package under `_pinned_tools__...`, deliberately not grafted onto Sidekick. | Treat as scoped capability adapter, not orphan duplicate. Test provenance/identity and package-local relative imports before replacing. |
+| Retired movement optimizer spelling | `_seam_redirect.py:90` maps old `src.shared.python.movement_optimizer` to top-level Tools package with warning at `:319`. | Intentional one-release migration seam; move consumers, preserve warning until supported removal window. |
+| Legacy package name upstream_drift_tools | `src/shared/python/import_aliases.py:168` maps canonical root to sidekick; `:174` preserves aliases. Legacy physical directory can be absent while old spelling remains importable. | Separate directory retirement from import compatibility. Correct D05 scanner; Sidekick #14276 hold applies. |
+| Terrain physics shim | `src/shared/python/physics/terrain_physics.py:11` re-exports canonical terrain helper functions rather than copying implementation. | Healthy thin compatibility façade. Retain until callers migrated; do not spend high-ROI budget deleting 20-line shims. |
+| Terrain model monolith + package | Both declare independent data models/enums; package is current API/UI/engine path while old file carries correct full material serialization. | **Broken parallel evolution D01/D02.** Consolidate after moving real fixes into canonical path. |
+| Dataset model extraction | Current façade `src/shared/python/data_io/dataset_generator/__init__.py:8` exports config/models; `core.py:50` imports those. `_dataset_models.py:16` retains older ParameterRange etc; its SimulationSample at `:203` lacks current evidence fields in `dataset_generator/models.py:64`. No production import of `_dataset_models` found in tracked source search. | High-confidence dormant implementation candidate, not proven external dead code. Replace with canonical aliases or retire with compatibility notice after import inventory; do not use old sample model for new scientific exports. |
+| Dataset export mixin | **Not dormant:** `dataset_generator/core.py:48` imports `_DatasetExportMixin` and DatasetGenerator inherits it at `:75`; API conversion imports it at `src/api/routes/dataset.py:736`. | Keep shared export implementation. Do not group it with unused `_dataset_models` merely because both begin with underscore. |
+| Dataset split structural tests | `tests/unit/test_dataset_generator_split_2456.py:25` requires `_dataset_models.py` to exist and `:45` checks its LOC, while public import tests at `:62` import the different active config/models family. | Stale structural gate protects a dormant file, not public semantics. Preserve real API/evidence tests, update retirement allowance only with approved compatibility plan; mere file-size pass does not validate the split. |
+| Character-builder split | Public façade remains on api.py, while direct extracted modules fail as D03. | Either complete split or alias retired modules. Preserve UD-canonical ownership and source/test behavioral evidence. |
+| Unreal backend split | Public package uses new factory; legacy tests use old factory, with independent enums/base/backend classes (D04). | Consolidate through same-identity aliases before deletion; test old and new import paths together. |
+| Impact flat-module shims | `src/shared/python/physics/_impact_physics.py:20` and `_impact_recorder.py:18` re-export canonical package symbols. Docstrings explicitly state symbol identity. | Already completed DRY migration. Retain compatibility; avoid reporting as scientific duplicate. |
+| Ball-flight coordinator | `src/shared/python/physics/ball_flight_physics.py:49`–63 re-exports current properties/launch/simulator classes. Its docstring warns about old RK4 semantics, but actual module is a façade. | Working compatibility coordinator, not a second active integration loop. Validate actual `ball_simulator`/Rust path when auditing physics. |
+| Legacy CIR native IK | `motion_pipeline/ik/base.py:243` intentionally rejects mujoco/opensim/drake per ADR-0051; active factories are geometric and pinocchio at `:249`/`:254`. Old classes remain for explicit errors, not hidden neutral-pose fallback. | Do not resurrect retired native stubs. Update capability/selector descriptions that still advertise them (`motion_pipeline/api.py:74`, `orchestrator.py:170`); route full-body work through MatchingPlant. |
+| OpenSim direct CIR fallback | `motion_pipeline/ik/opensim_backend.py:230` explicitly selects geometric fallback when opted in; metadata marks mode at `:208`. Factory still rejects native OpenSim per ADR. | Supported explicit surrogate path, not evidence of native OpenSim IK qualification. Preserve labeling and test reject-by-default. |
+| Old RAG provider | `src/shared/python/ai/rag/context_provider.py:64` warns; current chat context builder imports Wizards at `ai/adapters/base.py:423` and calls knowledge_for_context at `:425`. Search found RAGContextProvider consumers only in tests/example docstrings under source. | Deprecated compatibility library, not currently wired chat feature. New knowledge work should target Wizards; Sidekick ownership/hold first. |
+| Six-vertex wedge generator | `src/bunkershot3d/geometry/clubhead.py:3` explicitly deprecated; still exported from `geometry/__init__.py:30` and top-level `bunkershot3d/__init__.py:125`, protected by public-API tests. | Supported low-fidelity legacy generator; new scientific contact work uses WedgeGeometry/build_wedge_mesh. Do not claim deleting it is safe from “tests only” runtime search. |
+| Collision-geometry adapter | `humanoid_character_builder/mesh/collision_geometry.py:19` delegates to collision_generator and wraps results; mesh façade still exports wrapper at `mesh/__init__.py:8`. | Compatibility adapter with different wrapper contract, not blindly deduplicatable line clone. Test result schema before retirement. |
+
+### Shared-Source Migration Program Assessment
+
+`docs/shared_tools/seam_rulings.v1.json` has **44 top-level rulings** at this SHA: 20 Tools-canonical cleaned; 3 split cleaned; 5 Tools-canonical n/a; **16 pending** (5 split, 4 deferred, 4 Tools-canonical, 3 UD-canonical). These are ownership-program states, not module counts or proof all underlying files are correct.
+
+The pending categories explain why a blanket “all shared source lives in Tools, delete local copies” plan is unsafe:
+
+- AI and Sidekick mix overlapping canonical/provider files with UD-only product extensions.
+- Humanoid builder and model_generation are explicitly UD-canonical pending upstream; `ud_import_alias_policy.py:50` preserves their local authority.
+- `import_aliases.py` retirement was attempted and reverted because a wider upstream finder captured still-owned UD clusters, breaking actual capability behavior. The ledger describes this concrete failed migration; alias tests must span these owners before replacement.
+- `config` is a namespace collision between unrelated packages; `reporting` requires a merge, not delete.
+- Realtime has an explicit split ownership contract; it is not merely a duplicated file to delete.
+
+The existing high-level program is directionally correct because it distinguishes ownership, deferred merges and clean identity aliasing. It is insufficient if progress is measured only by deleted-file counts/LOC or old-path tests: D01/D03 prove a “split exists” can leave a working old implementation plus a broken/new unused implementation. Add import-authority and behavior-preservation acceptance to each migration.
+
+### Comparison With Current Open Issue Snapshot
+
+Local snapshot `/tmp/upstream-open-issues.json` contains 172 open issue records downloaded by the parent reviewer. Searches over **title and complete body**, not GitHub live writes, found no exact references to `terrain_representation`, `terrain/regions.py`, `InertiaMode.PRIMITIVE`, `interfaces/options.py`, `_viewer_factory`, `no_deprecated_imports`, or `seam_rulings`.
+
+That means the snapshot does not concretely bind D01–D05 to an implementation acceptance plan. It **does not prove no related issue exists**: issues can describe behavior with different terms, closed issues are outside the snapshot, and exact source-match absence is only traceability evidence.
+
+Open backlog plan #15028 mentions Sidekick packaging #14276 in C18 and says “Close #14276 and #14271.” Open assurance epic #14893 references #14276 under dependency/Rust reproducibility, requiring clean wheel/editable/locked install matrices and source provenance. Those broad contracts are useful but do not explicitly test the stranded serializer/enum/extracted-module problems above. The safe plan is to attach canonical source/type/behavior acceptance to the relevant existing workstream, coordinate with active ownership/holds, and avoid speculative duplicate issues.
+
+Open #15648 body still describes capsule/loft defaults as its baseline, while current source/AGENTS states skinned hands/body current. This is **plan baseline staleness**, not an independent proof the live defaults remain old; another feature reviewer is checking the exact default wiring. Do not implement its original text blindly without comparing landed registry/builder changes.
+
+### Validation Ledger
+
+#### Direct Functional Reproduction
+
+Working directory `/workspace/UpstreamDrift`:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg /workspace/venvs/upstream/bin/python /tmp/upstream-terrain-deprecation-repro.py > /tmp/upstream-terrain-deprecation-repro.log 2>&1
+```
+
+Exit **0**. Individual intentionally tested imports/cross-family calls are caught and their real failures printed. Script is pure Python using actual repository implementations, no monkeypatching/mocked physics. Exact output:
+
+```text
+PUBLIC TERRAIN vs LEGACY ROUND TRIPS
+canonical patch fields 0.8 0.9 300.0 0.9 -> 0.0 0.3 0.0 0.3 stiffness 27999.999999999993 -> 100000.0
+canonical region fields 0.8 0.9 300.0 0.9 -> 0.0 0.3 0.0 0.3
+canonical public enum in local patch material bunker
+legacy patch fields 0.8 0.9 300.0 0.9 -> 0.8 0.9 300.0 0.9 stiffness 27999.999999999993 -> 27999.999999999993
+legacy region fields 0.8 0.9 300.0 0.9 -> 0.8 0.9 300.0 0.9
+legacy public enum in local patch material rough
+TERRAIN TYPE IDENTITY False
+UNREAL TYPE IDENTITY False
+canonical src.unreal_integration.viewer_backends.mock_backend.MockBackend
+legacy src.unreal_integration._viewer_mock.MockBackend
+cross_old_to_new ValueError Unknown backend type: BackendType.MOCK
+cross_new_to_old ValueError Unknown backend type: BackendType.MOCK
+HUMANOID EXTRACTION IMPORTS
+public API imports InertiaMode.PRIMITIVE_APPROXIMATION
+options AttributeError type object 'InertiaMode' has no attribute 'PRIMITIVE'
+results AttributeError type object 'InertiaMode' has no attribute 'PRIMITIVE'
+quick AttributeError type object 'InertiaMode' has no attribute 'PRIMITIVE'
+```
+
+#### Existing Tests
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl SDL_VIDEODRIVER=dummy XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/unit/test_terrain.py tests/unit/physics/test_terrain_representation.py tests/unit/test_dataset_generator_split_2456.py tests/unit/shared_python/test_seam_redirect.py tests/unit/repo_hygiene/test_no_deprecated_imports.py tests/unreal_integration/wave6_unreal/test_viewer_backends.py tests/unit/test_unreal_integration/test_mock_backend.py --durations=10 --junitxml=/tmp/upstream-deprecation-tests.xml > /tmp/upstream-deprecation-tests.log 2>&1
+```
+
+Exit **1**; **197 passed, 2 failed, 3 warnings in 6.13s**. Both failures are D05 scanner tests. Actual `seam_redirect` identity tests, current/old terrain suites, dataset split structure/API tests, and both selected Unreal tree tests passed. This is evidence of current behavior/coverage holes, not evidence the new D01/D03 probes are harmless. No source changes or test weakening were performed.
+
+Two exploratory schema-print commands initially failed because the reviewer treated the JSON `rulings` mapping as a list; corrected mapping iteration produced the counts above. Those diagnostic failures are not repository defects or test results.
+
+### Recommended Integration Into the Five Dossiers
+
+- Dossier 02: add D01 and D03 as confirmed software/scientific defects, D02/D04 explicitly as proven cross-family API hazards with no current mixed application caller established, D05 as a reproduced test-policy defect.
+- Dossier 03: correct Unreal public-factory statement; add the map above and mark full-body terrain fix as canonical-source drift rather than merely DRY debt. Differentiate healthy shims, legacy low-fidelity feature exports, dormant extraction artifacts, and current broken boundaries.
+- Dossier 04: record the 197/2 test result and that canonical serialization defect is not covered by old-tree material round-trip tests. Preserve test evidence scope; do not add these results to previous counts as if they were disjoint.
+- Dossier 05: move “canonical serialization/type identity and stranded-fix validation” above cosmetic duplicate cleanup. A tiny duplicated helper is lower ROI than a correct physical-material fix stranded behind the wrong import authority.
+
+No claim that every unused module or deprecated feature has been proven unreachable. This review establishes specific source-authority/call-path distinctions, with actual behavior reproductions and migration contracts.
+
+### Canonical-Source Reproduction Script
+
+```python
+from src.shared.python.physics import terrain, terrain_representation as old
+from src.unreal_integration import BackendType, create_viewer
+from src.unreal_integration._viewer_base import BackendType as LegacyType
+from src.unreal_integration._viewer_factory import create_viewer as legacy_factory
+
+print('PUBLIC TERRAIN vs LEGACY ROUND TRIPS')
+for name,m in [('canonical',terrain),('legacy',old)]:
+    material=m.SurfaceMaterial(name='custom',compressibility=.8,compression_damping=.9,turf_density=300.,moisture_content=.9)
+    patch=m.TerrainPatch(m.TerrainType.FAIRWAY,0.,1.,0.,1.,material)
+    restored=m.TerrainPatch.from_dict(patch.to_dict()).get_material()
+    print(name,'patch fields',material.compressibility,material.compression_damping,material.turf_density,material.moisture_content,'->',restored.compressibility,restored.compression_damping,restored.turf_density,restored.moisture_content,'stiffness',material.get_effective_stiffness(),'->',restored.get_effective_stiffness())
+    region=m.TerrainRegion.circle(m.TerrainType.FAIRWAY,0.,0.,1.,material)
+    restored=m.TerrainRegion.from_dict(region.to_dict()).get_material()
+    print(name,'region fields',material.compressibility,material.compression_damping,material.turf_density,material.moisture_content,'->',restored.compressibility,restored.compression_damping,restored.turf_density,restored.moisture_content)
+    p=m.TerrainPatch(terrain.TerrainType.BUNKER,0.,1.,0.,1.)
+    print(name,'public enum in local patch material',p.get_material().name)
+print('TERRAIN TYPE IDENTITY',terrain.TerrainType is old.TerrainType)
+print('UNREAL TYPE IDENTITY',BackendType is LegacyType)
+for name,fn,v in [('canonical',create_viewer,BackendType.MOCK),('legacy',legacy_factory,LegacyType.MOCK),('cross_old_to_new',create_viewer,LegacyType.MOCK),('cross_new_to_old',legacy_factory,BackendType.MOCK)]:
+    try:
+        result=fn(v)
+        print(name,type(result).__module__+'.'+type(result).__name__)
+    except Exception as exc:
+        print(name,type(exc).__name__,str(exc))
+print('HUMANOID EXTRACTION IMPORTS')
+from src.shared.python.humanoid_character_builder.interfaces import api
+print('public API imports',api.ExportOptions().inertia_mode)
+import importlib
+for name in ['options','results','quick']:
+    try:
+        result=importlib.import_module('src.shared.python.humanoid_character_builder.interfaces.'+name)
+        print(name,'OK',result.__file__)
+    except Exception as exc:
+        print(name,type(exc).__name__,str(exc))
+```
