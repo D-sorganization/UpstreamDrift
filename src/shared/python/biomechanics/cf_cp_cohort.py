@@ -226,7 +226,12 @@ def _safe_radius(
 def radius_is_capped(
     kappa: FloatArray, floor_per_m: float = KAPPA_FLOOR_PER_M
 ) -> BoolArray:
-    """Mark the samples whose radius is the ceiling, not a measured curvature."""
+    """Mark the samples whose radius is the ceiling, not a measured curvature.
+
+    This is a floor test, so it is only sound on a curvature, which is a norm and
+    therefore non-negative; :meth:`ReleaseObservables.__post_init__` refuses a
+    negative sample rather than letting it read here as a capped measurement.
+    """
     return np.asarray(kappa, dtype=float) <= _ceiling_kappa_per_m(floor_per_m)
 
 
@@ -617,6 +622,13 @@ class ReleaseObservables:
                 raise ValueError(f"{name} must be a length-{n} array matching times_s")
         kappa = channels["kappa_h_inv_m"]
         radii = channels["radius_of_curvature_m"]
+        if np.any(kappa < 0.0):
+            raise ValueError(
+                "kappa_h_inv_m must be non-negative; hub curvature is "
+                "||v x a|| / ||v||^3, so a negative sample is not a small curvature "
+                "but an invalid one, and radius_is_capped would report it as capped "
+                "and publish the ceiling in its place (#16011 review advisory)"
+            )
         if np.any(radii > RADIUS_CEILING_M):
             raise ValueError(
                 f"radius_of_curvature_m must stay at or below the registered ceiling "
