@@ -1130,3 +1130,126 @@ for f in files:
   print(json.dumps({'file':f,'status':'runnable','scope':'compile + forward + 10 native steps; no visual or scientific qualification','nq':m.nq,'nv':m.nv,'time':d.time}))
  except Exception as e: print(json.dumps({'file':f,'status':'broken in native probe','error':str(e)[:450]}))
 ```
+
+## Independent Product Reachability Review
+
+Audited production SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only source audit; no repository files, source, tests, branch, or GitHub state changed by this reviewer. Findings distinguish component implementation, registered API, user-visible entrypoint, native engine qualification, and empirical scientific qualification.
+
+## Concrete Findings
+
+### W1 — [HIGH] OpenCap Web Parity Is Claimed for an Unmounted Component
+
+- Claim: `src/config/feature_parity.json:5`–12 labels OpenCap import + OpenSim handoff **parity** and names `OpenCapImportModal.tsx` as web surface.
+- Actual desktop trace: Import button `src/engines/physics_engines/opensim/python/opensim_gui.py:435` → `_import_opencap_dialog` / `OpenCapImportAction(target_engine=self)` at `:496`–500 → loader and handoff in `opencap_import_action.py:58`, `:73`, model/kinematics adapters at `:90` and `:103`; GUI `load_opencap_session` updates loaded model/session at `opensim_gui.py:503`.
+- Actual API trace: route registry lists `opencap` at `src/api/route_registry.py:127`; mandatory route discovery includes routers at `:404`–411. Endpoints `src/api/routes/opencap.py:96` and `:121` inspect/import local session paths. The import endpoint invokes the loader, returns metadata/column names (`:127`–141), but does not hand a session to an active engine, mutate engine manager, or return the complete trajectory.
+- Actual React trace: `ui/src/components/opencap/OpenCapImportModal.tsx:43` defines component; its button only invokes a supplied `onImport` callback at `:69`–75. `rg -n 'OpenCapImportModal' ui/src --glob '!*.test.tsx'` returns only this definition/interface/docstring file, no production import/mount. No OpenCap request consumer is present in UI pages/API other than generated request types. UI routes (`ui/src/routes.ts:8`) expose generic Motion Capture, not an OpenCap parent action.
+- Trigger: user opens the shipping React UI expecting the OpenCap trial selector/handoff advertised by parity. There is no mounted action that can invoke it.
+- Impact: real backend and unit-tested component are stranded; component tests can pass while end-user OpenCap flow does not exist. This is a reachability/claim defect, not evidence the underlying OpenCap parser fails.
+- Minimal repair: add a mounted session selection action with server-path/upload/access semantics, inspect→trial selection→import requests, and explicit imported-session handoff/playback contract. Until then, mark registry gap or qualify as component-only. API’s metadata-only result cannot by itself reproduce the desktop handoff.
+- Acceptance: navigate from a real page, inspect a known session fixture, select nondefault trial, import via actual API, verify active engine/result state contains the chosen model/kinematics (or explicitly supported playback output). Assert no simulator data is invented when native OpenSim is absent. Do not accept `render(<OpenCapImportModal>)` alone as parity.
+- Existing route tests: `tests/unit/api/test_routes_opencap.py:38`, `:62`; they validate endpoint responses, not React mounting or active-engine handoff.
+
+### W2 — [MEDIUM] Swing Report Dialogs Are Intentionally Component-Complete but Stranded From Product Navigation
+
+- `src/config/feature_parity.json:744`–751 marks report dialog **parity**, but notes **"Neither dialog is wired to a launcher tile or page yet."** This is admitted component parity, not hidden absence. The registry lacks a separate reachability status, so dashboards/agents can overread the green parity cell.
+- React implementation `ui/src/components/analysis/swingReport/SwingReportDialog.tsx:61` invokes server-validated view at `:72` and exports package at `:98` through `ui/src/api/swingReport.ts:80`/`:94`. API handler exists (`src/api/routes/swing_report.py:73`) and uses shared `ReportViewModel`. This work should be reused, not rewritten.
+- `rg -n 'SwingReportDialog' ui/src --glob '!*.test.*'` returns only component definition/docs; test mounts it explicitly at `ui/src/components/analysis/swingReport/SwingReportDialog.test.tsx:11`. `rg -n 'SwingReportDialog|swing_report_dialog' src --glob '*.py'` locates class definition `src/shared/python/ui/swing_report_dialog.py:44` and API docs, no production constructor/mount. No launcher tile is declared (registry `tiles: []`, `feature_parity.json:750`).
+- Trigger/impact: researcher with an existing swing-report-v1 document has no product page/tile/menu action to reach the Full/Custom dialog, despite working library/API/component code. CLI/package consumers remain available; do not call the entire reporting feature broken.
+- Minimal repair: mount existing component in Results/Model Explorer with an admitted serialized report document and provenance; desktop action reuses canonical dialog; add “reachable/entrypoint” dimension to parity authority. Avoid two independently invented report builders.
+- Acceptance: a saved admitted result/report enters through real navigation and reaches dialog; withheld quantities remain disabled; selected Full/Custom package downloads and validates. Test absence of `report` gracefully. One mounted journey test per supported surface, beyond isolated component fixtures.
+
+### W3 — [MEDIUM] Dataset UI Advertises Three Formats the Concrete Writer Rejects
+
+Co-discovered with deprecated-architecture reviewer; independently reproduced here.
+
+- Actual catalog: `src/api/routes/dataset.py:691` returns hdf5/sqlite/csv/**mat/json/c3d** at `:697`–707.
+- Actual writer: `src/shared/python/data_io/_dataset_export_mixin.py:332` accepts only hdf5/sqlite/db/csv. Dispatch at `:356`–365 implements the same set.
+- UI path: `ui/src/api/useDatasetGenerator.ts:176` fetches `/api/dataset/export/formats`; `ui/src/pages/DatasetGenerator.tsx:290` renders every format as a selectable option; its fallback still advertises JSON at `:297`. Export conversion `_converted_export_path` in `src/api/routes/dataset.py:727` calls the writer at `:740` and returns 400 on unsupported format (`:743`).
+- Repro command below exited 0; actual outputs confirm all three advertised options are rejected before any writer executes. The arbitrary non-None object is sufficient for the format precondition, not a pretend valid dataset or native simulation.
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src /workspace/venvs/upstream/bin/python - <<'PY'
+import asyncio
+from src.api.routes.dataset import get_export_formats
+from src.shared.python.data_io._dataset_export_mixin import _DatasetExportMixin
+print('advertised', [x['format'] for x in asyncio.run(get_export_formats())])
+for fmt in ['mat','json','c3d']:
+    try: _DatasetExportMixin().export(object(), '/tmp/unused-audit-export', format=fmt)
+    except Exception as exc: print(fmt, type(exc).__name__, str(exc).splitlines()[0])
+    else: print(fmt, 'UNEXPECTED SUCCESS')
+PY
+```
+
+Output: advertised six formats; `mat`, `json`, `c3d` each raise `PreconditionError: Export format must be one of: hdf5, sqlite, db, csv`. No files were generated. Contract hierarchy inherits ValueError (`src/shared/python/core/contracts/exceptions.py:18`, `:45`), so route conversion is expected to return 400 rather than a successful export. Full endpoint generation/export path not executed in this probe.
+
+- Minimal repair: derive exposed formats and requirements from the actual writer registry. If MAT/JSON/C3D are product requirements, implement distinct dataset-schema-aware writers, not an unrelated recording serializer graft. Remove unsupported UI fallback options until implementations and dependency checks are real.
+- Acceptance: for **each** advertised format create a valid small dataset, export through the public endpoint, reopen/roundtrip values/schema/provenance; missing optional dependency yields unavailable format reason rather than an unworkable selection. Existing API export test is CSV-only (`tests/unit/api/test_routes_dataset.py:159`).
+
+## What Already Works Structurally and Must Not Be Misreported As Broken
+
+1. Launcher distinguishes route/native-window/unavailable: `ui/src/pages/Dashboard.tsx:66`–91 resolves action, navigates valid routes, reports blocked reason, otherwise POSTs native launch. `ui/src/api/launcherReachability.ts:20` encodes the three outcomes; `ui/src/routes.ts:8` enumerates valid routes. A desktop-only feature refusing remote-browser execution is intentional, not a stranded route.
+2. PINN tiles are deliberately library-only: `src/config/models.yaml:1188` and `:1202` advertise modes; dedicated `PhysicsInformedHandler` at `src/launchers/launcher_model_handlers.py:967` explicitly reports missing front-end (`:1000`) and returns no dockable UI (`:1006`). `src/launchers/task_launch_truthfulness.py:129`/`:142` ties these to measured-residual dataset blocker #11028. Installing JAX does **not** produce the absent front-end or residual dataset. Build a real task surface only after shipping-UI decision and scientific dataset admission; do not “fix” handler by reporting success.
+3. Native viewer exports are a real CLI + desktop export-dialog + REST/MCP service, not missing whole feature. `src/tools/model_explorer/gui.py:607` opens Export Clips; `:620` Run Simulation; agent routes at `src/api/routes/agent_sim_run.py:69`/`:80`/`:91`/`:102` describe/validate/run/status. Browser clip playback/download is explicitly absent (`src/config/feature_parity.json:23`–31); this is a remaining product surface, not absence of native exporter.
+4. Putting Studio JS physics is an intentionally retained compatibility implementation, not automatically deprecated dead code. `src/apps/putting_studio/SUNSET.md:29` retains the offline JS copy; parity fixture and no-network budget gates at `:31`–35 are explicit. Do not remove it merely to obey generic DRY. The notice at `:43`–45 explicitly avoids calibrated scientific claims.
+5. models.yaml itself says readiness statuses are superseded by Matched Swing Program at `src/config/models.yaml:1`–6. “launcher.status: ready” is not engine dynamics qualification.
+6. Bootstrap has an observable failure list (`src/launchers/embedded_tool_bootstrap.py:307`) and missing-adapter detector (`:263`–275). Warning emission is opt-in by environment for default manifest (`:278`–284), so absence of log warnings is not proof every tile embedded; integrate failure reporting in runtime readiness checks, do not infer all imports succeeded from bootstrap completion alone.
+
+## Current Plan Review Using Read-Only Issue Snapshot
+
+Snapshot files supplied by parent `/tmp/upstream-open-issues-page{1,2}.json` contain first 200 open issue/PR records. They are **not** an exhaustive historical issue search; absence from those pages cannot establish no existing issue. Source evidence remains pinned to audited SHA; issue bodies are live planning statements, not proof merged code implements them.
+
+- **#14264 (Shipping UI Decision):** explicitly asks ADR deciding React/Tauri versus PyQt classic. This is a real dependency for new mounted UI work. Repo policy still calls PyQt canonical (CLAUDE feature-parity section), default launch/product direction differs. Recommend decide before doubling every feature control. Even if PyQt freezes, preserve analysis/service providers and explain deliberate exemptions in parity registry.
+- **#15794 (Cross-Engine Feature Parity):** B2 immutable SimulationOutput/DynamicsQuery split and B6 serialized report/playback consumption are appropriate. They directly address the need for reusable report/consumer data. Add explicit product entrypoint journey tests to B6; otherwise component equivalence can remain green while reports stay unreachable (W2). B1 evidence-cell rules should represent UI reachability separately from native numerical qualification.
+- **#16020 (React ISP Ribbon/MacKenzie):** issue body currently only links parent #16015; this child alone has no concrete integration/acceptance detail. Before implementation specify mounted Analysis/Simulation host, canonical state/frame/time source, control registration, dynamic ribbon/glyph update, unknown/degenerate ISP behavior, and real browser depth/occlusion test. Do not duplicate existing native world-glyph definition or infer UI operation from imported component alone.
+- **#14276 (Packaging):** live body explicitly says Sidekick packaging remains on hold: docs/triage only. Do not mutate aliases/provider ownership as part of these UX repairs. Explain package/process discovery without turning packaging on.
+- W1 OpenCap and W3 dataset formats did not appear explicitly in the reviewed 200-record snapshot. This is a search limit, **not** a recommendation to open duplicate issues. Compare original #11409/#11419 and broader UI epic before filing or implementing anything.
+
+## Verification Ledger
+
+Command (repository working directory):
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/config/feature_parity/test_registry.py tests/launchers/test_task_launch_truthfulness.py tests/unit/api/test_routes_opencap.py -q --no-cov > /tmp/upstream-feature-tests.log 2>&1
+```
+
+Exit **0**, all 50 displayed test items passed. Unit/API tests do not mount real React routes or native OpenSim; passing them alongside W1/W2 demonstrates their coverage boundary, not contradictory evidence. `tests/config/feature_parity/test_registry.py:3`–8 describes schema/path/coverage checks; `:119` checks path existence, not production import reachability. No browser runtime, native OpenSim, actual OpenCap engine trajectory, or full dataset-export request was run by this reviewer.
+
+## Complete Declared Feature-Gap Inventory
+
+Registry totals: {'parity': 51, 'gap': 17, 'exempt': 19}. These are declared statuses, not newly executed acceptance results.
+
+| Feature | Exact Registry Source | Declared Tracking Issue | Existing Surface |
+|---|---|---|---|
+| tools.native_viewer_export | `src/config/feature_parity.json:23` | #15150 | pyqt=src/tools/native_viewer_export/cli.py; api=src/api/routes/agent_sim_run.py; web=None |
+| motion_matching.kinetic_match | `src/config/feature_parity.json:33` | #15150 | pyqt=src/shared/python/motion_matching/kinetic_match.py; api=src/api/routes/agent_sim_run.py; web=None |
+| tools.golf_environment | `src/config/feature_parity.json:43` | #15150 | pyqt=src/tools/golf_environment/gui.py; api=None; web=None |
+| tools.swing_report_package | `src/config/feature_parity.json:62` | #15725 | pyqt=src/tools/swing_report_package/gui.py; api=None; web=None |
+| launcher.min_maturity | `src/config/feature_parity.json:90` | #15150 | pyqt=src/launchers/launcher_orchestrator.py; api=src/api/routes/launcher.py; web=None |
+| tools.model_explorer.results_playback | `src/config/feature_parity.json:464` | #12878 | pyqt=src/tools/model_explorer/results_playback_panel.py; api=None; web=None |
+| tools.model_explorer.playback_shot_card | `src/config/feature_parity.json:474` | #12878 | pyqt=src/tools/model_explorer/playback_flight_panel.py; api=None; web=None |
+| tools.model_explorer.run_simulation_dock | `src/config/feature_parity.json:484` | #15150 | pyqt=src/tools/model_explorer/run_dock.py; api=None; web=None |
+| tools.model_explorer.results_playback_ball | `src/config/feature_parity.json:494` | #15150 | pyqt=src/tools/model_explorer/playback_ball_overlay.py; api=None; web=None |
+| tools.model_explorer.frankenstein_assembly | `src/config/feature_parity.json:504` | #11651 | pyqt=src/tools/model_explorer/frankenstein_editor/assembly_panel.py; api=src/api/routes/model_explorer_assembly.py; web=None |
+| tools.rate_of_closure | `src/config/feature_parity.json:541` | #11987 | pyqt=vendor/ud-tools/src/rate_of_closure/launch_pyqt6.py; api=src/api/local_server.py; web=ui/src/pages/ImpactExplorer.tsx |
+| tools.bunkershot3d_workbench | `src/config/feature_parity.json:570` | #12536 | pyqt=src/tools/bunker_shot_gui/gui.py; api=src/api/routes/bunker_workbench.py; web=ui/src/pages/BunkerWorkbench.tsx |
+| lifting.five_lift_viewing | `src/config/feature_parity.json:699` | #11748 | pyqt=src/launchers/exercise_dashboard.py; api=src/api/routes/lifting.py; web=ui/src/pages/LiftBaseline.tsx |
+| simulation.swing_flight_pipeline | `src/config/feature_parity.json:780` | #15150 | pyqt=src/tools/swing_flight_pipeline/gui.py; api=None; web=None |
+| matching.tour_matching_viewer | `src/config/feature_parity.json:790` | #15150 | pyqt=src/tools/tour_matching_viewer/__main__.py; api=None; web=None |
+| tools.training_controller | `src/config/feature_parity.json:800` | #15150 | pyqt=src/tools/training_controller/__main__.py; api=None; web=None |
+| biomech.physics_informed_models | `src/config/feature_parity.json:810` | #15150 | pyqt=None; api=None; web=None |
+
+## Independent Pipeline and Lifecycle Map
+
+Audited source SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only source investigation; no repository file, Git state, or GitHub mutation. This review covers concrete high-level paths, not a claim of exhaustive native qualification. All line citations refer to that source SHA even when the parent checkpoints documentation commits.
+
+## How the Paths Actually Divide
+
+| Path | Trace and Source Evidence | What Works / What Is Limited |
+|---|---|---|
+| Modern full-body matched swing | ADR0051 designates `MatchingPlant`+receipts canonical (`docs/adr/0051-matched-swing-abstraction.md:29`). CLI `src/shared/python/motion_matching/pipeline/cli.py:1604` -> `run_pipeline` -> `_simulate_and_receipt` at :1589; plant protocol `src/shared/python/motion_matching/pipeline/plant.py:1`; receipt acceptance calls `evaluate(..., Horizon.G3)` in `src/shared/python/motion_matching/pipeline/receipt.py:217`. | This is the intended full-body optimization, tracking, native forward-dynamics and attested acceptance path. A plot/kinematic fit from the CIR path does NOT establish this acceptance. Native cross-engine full pipeline not executed by this reviewer. |
+| CIR observation ingestion and retained simple matching | `src/shared/python/motion_pipeline/api.py:255` -> `MotionPipeline` -> adapter/preprocess/scaling/IK/matching; default geometric IK (`orchestrator.py:168`) and MuJoCo matching (:172). Coarse matcher selection maps MuJoCo/Drake/Pinocchio to concrete solver classes (:492). Failed matcher result remains failed (:530), no silent success promotion. | CIR ingestion remains supported for MS-85 (ADR0051 :54); not all old solver choices are supported. Adapters and defaults have moved ahead of portions of documentation/helpers. |
+| Retired native IK and placeholder matching | `motion_pipeline/ik/base.py:243` refuses MuJoCo, OpenSim and Drake; surviving geometric and Pinocchio constructors at :249/:254. Matching factory refuses experimental backends unless explicit opt-in (`matching/base.py:609`); RRA returns success=False (`matching/rra.py:64`); CMC likewise (`matching/cmc.py:255`). | These are intentionally retired/fail-closed, not hidden native implementations to revive indiscriminately. Source class presence is not functional availability. Existing test `tests/unit/motion_pipeline/test_motion_pipeline_retirement.py:37` enforces retirement. |
+| CIR/canonical pose bridge | `src/shared/python/pose_interchange/cir_bridge.py:50` maps canonical pose to CIR, meters and degree->radian conversions at :68. | Implemented interoperability seam; not proof that arbitrary model joint names/semantic axes map anatomically. No bridge native accuracy claim made here. |
+| Pose Studio lightweight live kinematics | `pose_interchange/services/mujoco.py:264` returns native service if installed, otherwise named MockKinematicsService. Mock FK uses canonical landmark positions and identity rotation (`services/_mock.py:1`). | Intentional sketch/editor capability; not scientific full-body dynamics. Mock `.step` explicitly raises CapabilityError (:117). Do NOT classify this as a silent physics substitute without tracing a caller ignoring capabilities. Native MuJoCo service `.joint_limits` returns empty mapping (:258), an explicit unwired anatomical-limit source (#8887), not an engine validation guarantee. |
+| API simulation lifecycle | `src/api/services/simulation_service.py:928` offloads CPU work through anyio worker thread (:960); `_run_simulation_sync` reserves run state (:808), executes preparation/recording/analysis/persistence; `_execute_sync_pipeline` records actual timing/meta (:892), register_completed_run (:901), then returns response. Store cleanup isolates owned engine (`simulation_runs.py:224`). | This is materially implemented, not just a mock route. Existing async/isolation tests execute and pass, but the optional single-run containment admission has an atomicity gap (P01 below). Persistent successful run status is not equivalent to physics qualification. |
+| C3D playback versus scientific match | `src/api/routes/motion_capture.py:498` explicitly imports C3D into a playback-ready recording and optional pipeline config uses geometric/MuJoCo defaults (:490). | Marker recording/playback is a useful product feature even if a full-body dynamics fit is not accepted; distinguish recording availability from solver qualification in UI/roadmap. |

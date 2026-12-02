@@ -7,7 +7,7 @@ Status: evidence pass complete; native-engine and global CI artifact limitations
 
 ## Observed CI Run, Not a Timeout-Based Estimate
 
-GitHub run [46823039992](https://github.com/D-sorganization/UpstreamDrift/actions/runs/46823039992), HEAD `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`, successful. API timestamps: 2026-12-02 06:14:01Z–06:46:45Z (**32m44s**; Dec 1 22:14:01–22:46:45 Pacific). This sample is longer than the user’s 25–30 minute observation. Summed completed job intervals: **119.42 job-minutes** across 33 jobs. This is an observed runtime sum, not GitHub billed minutes; queue time, hosted billing multipliers and partial skipped work are distinct.
+GitHub run [46823039992](https://github.com/D-sorganization/UpstreamDrift/actions/runs/46823039992), HEAD `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`, successful **merge_group** run (not a pull-request run). API timestamps: 2026-12-02 06:14:01Z–06:46:45Z (**32m44s**; Dec 1 22:14:01–22:46:45 Pacific). This sample is longer than the user’s 25–30 minute observation. Summed completed job intervals: **119.42 job-minutes** across 33 jobs. This is an observed runtime sum, not GitHub billed minutes; queue time, hosted billing multipliers and partial skipped work are distinct.
 
 Read-only commands, repository working directory:
 
@@ -240,15 +240,15 @@ Final skips: optional `upstream_muscle` Rust binding unavailable; scikit-learn u
 
 ## Zero-Coverage-Loss Plan and the 40% Target
 
-**Measured baseline 1,964s; target ≤1,178.4s (19m38.4s), same required checks and selected test IDs.** Three-shard rebalancing alone cannot credibly guarantee this: current summed job time for the unit matrix is 4,133s (68m53s), whose perfect three-way mean is 1,377.7s (22m57.7s), before any improvement in setup. Simply rearranging the same work cannot achieve a 40% wall-clock reduction at three shards.
+**Measured merge-group baseline 1,964s; illustrative 40% target ≤1,178.4s (19m38.4s).** A comparable PR baseline must be measured separately because tier selection differs by event. Summed unit-job elapsed time is 4,133s (68m53s), and its arithmetic three-way mean is 1,377.7s (22m57.7s). **Correction:** that mean is a fixed-elapsed-work planning heuristic, not a mathematical lower bound: each job has four xdist workers, idle tails, repeated imports/setup and variable runner contention. Better packing can reduce summed elapsed time, so the initial categorical claim that three-shard rebalancing cannot achieve 40% is withdrawn. No speedup is established without an equivalent-event experiment.
 
 Proposed measured experiment:
 
 1. Publish JUnit durations and collection/setup/teardown timing per shard; include SHA, Python/SDK/runner identity and exact node IDs. This is required before choosing a global slow-test optimization.
 2. Build and checksum-verify the Rust wheel once per compatible Python/platform/lock/toolchain key, distribute to the shards; do the same for a read-only dependency wheelhouse. Keep private job environments and native import probes; avoid cross-job mutable venvs.
-3. Trial **five duration-balanced deterministic shards**, keeping worker concurrency bounded by physical CPU allocation and runner capacity. If all five jobs have concurrent capacity, existing total unit job work /5 is ~827s; orchestration, serial fixture cost and wheel preparation must be measured. Four shards average ~1,033s and may also meet the target if skew and setup shrink. These are planning bounds, not a performance promise.
+3. First fix explicit-file shard duplication and mixed-diff selector safety (independent review below), then evaluate the existing three-shard design before trialing four/five duration-balanced deterministic shards; keep worker concurrency bounded by physical CPU allocation and runner capacity. If all five jobs have concurrent capacity, existing total unit job work /5 is ~827s; orchestration, serial fixture cost and wheel preparation must be measured. Four shards average ~1,033s and may also meet the target if skew and setup shrink. These are planning bounds, not a performance promise.
 4. Retain module-level early collection filtering and stable assignment. Validate union/disjointness for N=3,4,5 using actual collection (the existing test’s primary file partition example uses N=2: `tests/ci/test_unit_gate_shard.py:59`). Pin timing-map version with deterministic fallback for new modules.
-5. Accept only after ≥5 comparable PR runs: p95 required-check wall time ≤60% of baseline; identical selected node-ID union; unchanged skipped/xfail/quarantine identities, coverage floor and coverage report scope; same Rust/native probes; no increased CPU oversubscription or runner queue tail. Report runner-minute cost separately (more shards can increase it).
+5. Accept only after ≥5 comparable PR runs: p95 required-check wall time ≤60% of a same-event, same-tier baseline; identical selected node-ID union; unchanged skipped/xfail/quarantine identities and independently measured coverage scope; same Rust/native probes; no increased CPU oversubscription or runner queue tail. Report runner-minute cost separately (more shards can increase it).
 
 No speedup was implemented or measured in this audit. Artifact-host access or downloaded CI JUnit reports is needed to rank the true global slowest tests and fixtures. All independent local diagnostics above are complete.
 
@@ -256,3 +256,13 @@ No speedup was implemented or measured in this audit. Artifact-host access or do
 ## Repository File Preservation
 
 The expanded test run rewrote tracked `docs/development/fto_26_demo_still.png`. The pre-audit working tree was clean, so this test-generated change was restored with `git restore -- docs/development/fto_26_demo_still.png` (exit 0). Final `git status --short` reports only the new audit folder. No test code, production source, lockfile or model asset was changed. Whole-source discovery parsed 5,982 Python source/script files without a SyntaxError; that parse check is not scientific/runtime qualification.
+
+## Review Checkpoint and Additional Validation
+
+The `gh api repos/D-sorganization/UpstreamDrift/actions/runs/46823039992` metadata query exited 0 and confirms `event=merge_group`; the earlier use of this run as an unqualified PR baseline is corrected above. Open-issue inventory command `gh issue list --repo D-sorganization/UpstreamDrift --state open --limit 1000 --json number,title,body,url,updatedAt,labels` exited 0 and returned 172 issues, below the limit; this is the current open inventory, not historical closed/merged coverage.
+
+Additional local mandatory-scope tests: `QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg /workspace/venvs/upstream/bin/python -m pytest tests/unit/dbc tests/unit/core tests/unit/utils` exited 0: **1,057 passed, 60 skipped, 21 subtests passed**, 3 warnings, 25.32s. The skips include six unavailable Rust impact/flight tests and 54 pending Tools-vendor fixes. This suite is separate from the earlier 899-test result; no combined unique-test total is asserted.
+
+Whole-tree `ruff check .` exited 1 with 12 pre-existing errors; `ruff format --check .` exited 1 with 207 files needing formatting. All changed files are Markdown. `python -m scripts.pre_pr` exited 1 because UpstreamDrift has no such module; the copy in `vendor/ud-tools/scripts/pre_pr.py` targets its own Tools root and is not a valid replacement check for this repository. No hooks or quality gates were disabled; no unrelated source was reformatted. These are recorded baseline limitations, not passing checks.
+
+`python scripts/check_document_title_case.py docs/development/upstreamdrift-master-audit-2026-12/*.md` checked five documents and exited 0 before this review batch. The earlier directory-only argument reported one item and is not used as evidence of five-file validation. Final checks will rerun after integration.

@@ -39,7 +39,7 @@ Ranks 3, 6 and 7 are the lowest-risk bounded candidates. Rank 10 is bounded only
 
 ## Structural Initiatives — Multi-PR Epics
 
-- **Measured CI latency program:** ranks 3 → 5 → 4. Instrument before repartitioning; preserve coverage and exact reach. The minimum three-shard mean of current work already exceeds the 40% target, so concurrency/build reuse must be measured together. More concurrent jobs require available runner capacity, not just a larger YAML matrix (dossier 04).
+- **Measured CI latency program:** ranks 3 → 5 → 4. Instrument before repartitioning; preserve coverage and exact reach. Correction: the mean of observed job elapsed times is not an invariant-work lower bound under xdist. Fix duplicate explicit-target execution and selector safety first, then measure three-shard balancing before adding concurrency. More concurrent jobs require available runner capacity, not just a larger YAML matrix (dossier 04).
 - **Qualified cross-engine force visualization:** rank 9 → 12 → 11, with native reference-wrench fixtures and observable/unobservable fields throughout. Respect hand-model holds; maintain existing MuJoCo overlays. New shear is a physically defined transverse component, not an arbitrary extra scalar.
 - **Boundary and duplication reduction:** ranks 13–15, followed by the forward-dynamics/acceptance/CLI decompositions listed in dossier 03. No bulk cleanup of Sidekick copies while packaging #14276 is held; coordinate at Tools ownership rather than patching the vendored pin.
 
@@ -49,5 +49,4 @@ This is a whole-tree **discovery and triage** audit with verified findings, sele
 
 To finish global performance attribution, provide access to the CI log/artifact host or exported JUnit/phase-duration artifacts for run 46823039992. To qualify the native scientific recommendations, run the specified fixtures on actual OpenSim/Pinocchio/Drake/MyoSuite installations (and R2025b for Simscape). Those engines are **unverified in container**. No missing dependency is mislabeled as a broken scientific implementation.
 
-No production changes, commits, PRs or GitHub issues were made. The five dossiers are review artifacts; priority/size/impact estimates are proposals, not implemented fixes or measured speedups.
-
+Production source, PRs and GitHub issues were not changed. The five dossiers are now checkpointed in local documentation commits on `docs/upstreamdrift-master-audit-2026-12`. The five dossiers are review artifacts; priority/size/impact estimates are proposals, not implemented fixes or measured speedups.
