@@ -675,6 +675,13 @@ def draw_colour_key(img: Image8, entries: Sequence[KeyEntry]) -> Image8:
     return draw_text_panel(img, box, size, COLOUR_KEY_TITLE, lines, swatches=colours)
 
 
+def hud_top_px(shape: tuple[int, ...], hud: HudInfo) -> int:
+    """Top edge of the first bottom HUD row :func:`draw_hud` draws."""
+    size, width = HUD_SIZE_PX, int(shape[1])
+    rows = [r for t in hud.lines() for r in wrap_hud_line(t, width, size)]
+    return hud_line_boxes(shape, rows, size)[0][1]
+
+
 def draw_hud(img: Image8, hud: HudInfo, *, size: int = HUD_SIZE_PX) -> Image8:
     """Draw the HUD lines along the bottom edge of ``img``.
 

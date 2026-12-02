@@ -1040,7 +1040,8 @@ def _export_clip(
             outputs = ellipsoid_hud.draw_all(overlays, shown_feed, k, hud, outputs)
             outputs = flight_inset.draw_all(overlays, shown_feed, k, hud, outputs)
             if strip is not None:  # cursor at this frame's swing time
-                outputs = {n: strip.draw(f, t) for n, f in outputs.items()}
+                band = hud if settings.hud else None  # no HUD: no clearance
+                outputs = {n: strip.draw(f, t, band) for n, f in outputs.items()}
             outputs = side_panel.draw_all(overlays, t, outputs)  # widens: last
             for name, frame in outputs.items():
                 key = f"{name}{plan.suffix}"
