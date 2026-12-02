@@ -10,10 +10,12 @@ asks for it. The acceptance test runs the real worker entry point
 
 from __future__ import annotations
 
+import importlib
 import json
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -194,6 +196,33 @@ def test_non_strict_export_writes_no_telemetry_sidecar(
     )
     assert out is None
     assert not list(tmp_path.glob("*telemetry*.json"))
+
+
+@pytest.mark.timeout(180)  # same live fixture; see the acceptance test note
+def test_renderer_patch_reaches_worker_after_stale_mujoco_swap(
+    driver_ctx: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for #16145 (same defect as #16133): survive a leaked swap.
+
+    Sibling suites replace ``sys.modules["mujoco"]`` without restoring it, so
+    on an xdist worker that ran one first, the module bound here at import is
+    stale and ``mujoco_worker.main``'s late ``import mujoco`` resolves another.
+    The real Renderer then ran with the stub camera and raised TypeError in
+    merge_group 46825819848. Swap in a pass-through module to reproduce it.
+    """
+    swap = ModuleType("mujoco")
+    swap.__dict__.update(mujoco.__dict__)
+    assert swap is not mujoco
+    monkeypatch.setitem(sys.modules, "mujoco", swap)
+    flags = {"strict_wiring": True, "hand_backend": "skinned_human"}
+    sidecar = tmp_path / "driver_mujoco_telemetry.json"
+    payload = _run_worker(
+        driver_ctx, tmp_path, monkeypatch, telemetry_path=sidecar, flags=flags
+    )
+    assert payload is not None
+    assert payload["frame_count"] == 3
 
 
 def test_stage_job_stages_the_telemetry_seam(tmp_path: Path) -> None:
