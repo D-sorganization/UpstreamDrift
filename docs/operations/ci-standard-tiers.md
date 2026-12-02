@@ -96,3 +96,24 @@ the seven-day window. Revert the workflow and classifier adoption together;
 do not alter branch protection, disable required checks, widen tolerances or
 cancel other sessions' CI as a workaround. Post-deployment evaluation is not
 a merge gate and remains outstanding until measured evidence is attached.
+
+
+## Reviewed Test Retirements and Shard Balance
+
+The code-quality job runs `scripts/ci/check_deleted_test_files.py` on PRs before
+installing dependencies, independently of core-test selection and skip decisions.
+The existing core-lane check still enforces the merged result in the merge queue.
+For an intentional retirement, include its exact path, governing issue and review
+rationale in `scripts/config/reviewed_test_deletions.json` in the deleting PR.
+Review that record together with replacement coverage or the retirement reason;
+missing records, malformed records and unrelated deletions fail closed. No blanket
+label exempts unlisted files.
+
+Three-shard assignment keeps CRC32 for new files and applies the measured moves
+in `scripts/config/unit_gate_shard_balance.json`. That receipt links the successful
+merge-group run, source commit, job IDs, four-worker count and observed phase
+seconds. The old logs contain only the slowest 20 phases: those file sums are
+partial lower bounds. The additive estimate divides moved work by four; it is
+not a measured post-change speedup. Complete JUnit timings now upload separately
+for each shard, including on failure, for subsequent measurement and rebalancing.
+No marker, quarantine, test target, timeout or lane schedule changes here.

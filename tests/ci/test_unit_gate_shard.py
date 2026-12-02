@@ -9,7 +9,9 @@ matrix leg to its own shard while still feeding ``quality-gate``.
 
 from __future__ import annotations
 
+import json
 import os
+import zlib
 import subprocess
 import sys
 from pathlib import Path
@@ -167,3 +169,68 @@ def test_real_collection_partitions_under_the_repository_conftest() -> None:
     assert first | second == every_file
     assert {shard_of(rel, 2) for rel in first} == {1}
     assert {shard_of(rel, 2) for rel in second} == {2}
+
+
+@pytest.mark.unit
+def test_measured_three_shard_moves_reduce_estimated_critical_path() -> None:
+    evidence = json.loads(
+        (REPO_ROOT / "scripts/config/unit_gate_shard_balance.json").read_text()
+    )
+    before = evidence["pytest_elapsed_seconds"]
+    after = before.copy()
+    for move in evidence["moves"]:
+        path = move["path"]
+        assert (REPO_ROOT / path).is_file()
+        assert move["from"] == 2
+        assert shard_of(path, 3) == move["to"]
+        seconds = move["observed_seconds"] / evidence["workers"]
+        after[move["from"] - 1] -= seconds
+        after[move["to"] - 1] += seconds
+    assert max(after) < max(before) - 120
+    assert sum(after) == pytest.approx(sum(before))
+
+
+@pytest.mark.unit
+def test_three_shards_preserve_every_file_and_other_shard_counts() -> None:
+    files = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in (REPO_ROOT / "tests").rglob("test_*.py")
+    }
+    buckets = [{p for p in files if shard_of(p, 3) == i} for i in (1, 2, 3)]
+    assert set.union(*buckets) == files
+    assert sum(map(len, buckets)) == len(files)
+    for path in files:
+        assert shard_of(path, 2) == zlib.crc32(path.encode()) % 2 + 1
+    assert shard_of("tests/test_new_unknown_file.py", 3) in (1, 2, 3)
+
+
+@pytest.mark.unit
+def test_unit_gate_publishes_complete_timings_per_shard() -> None:
+    steps = _unit_gate_job()["steps"]
+    run = next(step for step in steps if step.get("name") == RUN_STEP)
+    assert '--junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"' in run["run"]
+    upload = next(
+        step for step in steps if step.get("name") == "Upload Unit-Gate Timings"
+    )
+    assert upload["if"] == "always()"
+    assert "matrix.shard" in upload["with"]["name"]
+
+
+@pytest.mark.unit
+def test_hook_routes_measured_files_to_exactly_one_shard(tmp_path: Path) -> None:
+    evidence = json.loads(
+        (REPO_ROOT / "scripts/config/unit_gate_shard_balance.json").read_text()
+    )
+    for move in evidence["moves"]:
+        test_file = tmp_path / move["path"]
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.touch()
+        owners = [
+            i
+            for i in (1, 2, 3)
+            if unit_gate_shard.pytest_ignore_collect(
+                test_file, _fake_config(f"{i}/3", tmp_path)
+            )
+            is None
+        ]
+        assert owners == [move["to"]]
