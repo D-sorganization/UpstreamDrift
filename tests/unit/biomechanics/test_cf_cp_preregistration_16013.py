@@ -831,3 +831,44 @@ def test_screen_records_cannot_publish_a_non_finite_premise() -> None:
         cfi.estimate_golfer_cluster_power(20, float("inf"), 0.25, 0.5)
     # Non-vacuous: the finite trial count the factory used still builds both ways.
     assert cfi.estimate_golfer_cluster_power(20, 10, 0.25, 0.5) == est
+
+
+def test_screen_records_cannot_attest_a_seed_they_cannot_run() -> None:
+    """DbC: the reproduction field must be a seed the Monte Carlo call accepts.
+
+    ``seed`` travels on these records precisely so a published draw can be re-run --
+    the round that added it says the seed "fixes which null was drawn against the
+    statistic" -- and every factory hands it straight to
+    :func:`numpy.random.default_rng`. Measured at head ``f279270a02ea`` through all
+    three producers: ``screen_h0_vs_h1_gmm_bic(bi, seed=-1)`` raises
+    ``ValueError: expected non-negative integer`` and ``seed=42.0`` raises
+    ``TypeError: SeedSequence expects int or sequence of ints``, and
+    :func:`hartigan_dip_screen` and :func:`evaluate_heldout_elpd` refuse the same two.
+    Nothing on the records read the field, so one could attest "reproduce me with this
+    seed" for a seed that yields no stream at all -- and ``seed=None`` built too, which
+    ``default_rng`` silently reads as *fresh entropy*, the one value that makes the
+    field's entire purpose false. This is the claim-without-a-check class the level,
+    digest, finite-premise and reference-null rounds each closed one field earlier
+    (#16013).
+    """
+    bi = _bimodal(seed=13, n_each=80, sep=3.0)
+    gmm = cfi.screen_h0_vs_h1_gmm_bic(bi, seed=42)
+    dip = _dip_pair()[1]
+    elpd = _elpd_replicating()
+    assert gmm.seed == dip.seed == elpd.seed == 42
+
+    for record in (gmm, dip, elpd):
+        for unusable in (-1, -(10**6), 42.0, None, "42"):
+            with pytest.raises(ValueError, match="default_rng"):
+                dataclasses.replace(record, seed=unusable)
+
+    # Non-vacuous, and it pins the bound to the producer rather than to a type rule
+    # the module does not itself follow: ``default_rng(True)`` *is* a stream and the
+    # factory really returns a record carrying ``seed=True``, so a guard that refused
+    # bools would make the artifact stricter than the call that built it -- which is
+    # the one thing these rounds must never do.
+    assert cfi.screen_h0_vs_h1_gmm_bic(bi, seed=True).seed is True
+    # ``np.int64`` opens the same generator, so an int-like count from an array
+    # operation stays legal on the record the factory builds with it.
+    assert cfi.screen_h0_vs_h1_gmm_bic(bi, seed=np.int64(7)).seed == 7
+    assert dataclasses.replace(gmm) == gmm

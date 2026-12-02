@@ -23,6 +23,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
+| 1198 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1198 | `src/tools/capture_rig/gui.py` |
 | 1198 | `src/tools/native_viewer_export/core.py` |
 | 1197 | `src/bunkershot3d/solvers/mpm/verification.py` |
@@ -32,6 +33,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1196 | `src/shared/python/grip_contact/topology_contact.py` |
 | 1195 | `src/launchers/launcher_process_manager.py` |
 | 1195 | `src/launchers/upstream_drift_launcher.py` |
+| 1195 | `src/tools/native_viewer_export/core.py` |
 | 1195 | `src/tools/shot_pattern_analysis/matched_supplement_figures.py` |
 | 1193 | `src/shared/python/motion_matching/execution/spec_builder.py` |
 | 1191 | `src/config/launcher_manifest_loader.py` |
@@ -43,7 +45,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1182 | `src/tools/bunker_shot_gui/gui.py` |
 | 1181 | `src/shared/python/grip_contact/parity.py` |
 | 1178 | `src/engines/physics_engines/pinocchio/python/full_body_fit.py` |
-| 1176 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
 | 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
@@ -124,8 +125,8 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
 | 981 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 980 | `src/engines/physics_engines/mujoco/python/humanoid_grip_adapter.py` |
+| 979 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 975 | `src/api/routes/simulation_ws.py` |
-| 975 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 974 | `src/launchers/embedded_host.py` |
 | 973 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/golf_gui_r0/golf_camera_system.py` |
 | 973 | `src/shared/python/estimation/dime_observation_factors.py` |

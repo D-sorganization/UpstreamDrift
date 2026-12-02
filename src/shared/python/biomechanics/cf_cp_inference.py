@@ -185,6 +185,25 @@ def _require_finite_numbers(owner: str, **premises: float) -> None:
             )
 
 
+def _require_drawable_seed(owner: str, seed: object) -> None:
+    """Refuse a seed the Monte Carlo producer cannot open.
+
+    ``seed`` attests which draw a record reproduced, and every factory hands it to
+    ``numpy.random.default_rng`` -- so that call is the field's domain: it raises on a
+    negative seed, reads ``None`` as fresh entropy rather than a recorded key, and
+    accepts the bool the factory really emits, which keeps an artifact no stricter than
+    the call behind it (#16013).
+    """
+    if not isinstance(seed, (int, np.integer)):
+        raise ValueError(f"{owner}.seed must be a default_rng integer: {seed!r}")
+    try:
+        np.random.default_rng(seed)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{owner}.seed is not a seed default_rng accepts: {seed!r}"
+        ) from exc
+
+
 def _require_registered_reference(owner: str, family: str, note: str) -> None:
     """Refuse a calibration claim this module could not have produced.
 
@@ -323,6 +342,7 @@ class GmmBicScreenResult:
                 "renormalises to 1; anything else is not the mixture H1 was scored "
                 f"on, got {self.component_weights}"
             )
+        _require_drawable_seed(type(self).__name__, self.seed)
 
 
 @dataclass(frozen=True)
@@ -396,6 +416,7 @@ class HartiganDipResult:
                 f"1/(n_permutations + 1) = {floor:g} for "
                 f"{self.n_permutations} reference draws"
             )
+        _require_drawable_seed(type(self).__name__, self.seed)
         # Last, so every earlier refusal still fires on its own input.
         _require_registered_reference(
             type(self).__name__, self.reference_family, self.reference_note
@@ -573,6 +594,7 @@ class HeldOutElpdResult:
                 "replicates_h1 must recompute from delta_elpd, cluster_se and the "
                 f"recorded alpha: expected {replicated}, got {self.replicates_h1}"
             )
+        _require_drawable_seed(type(self).__name__, self.seed)
 
 
 @dataclass(frozen=True)
