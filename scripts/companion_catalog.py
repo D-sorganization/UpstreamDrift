@@ -230,10 +230,7 @@ def _local_model_record(raw: object, *, index: int) -> LocalModelRecord:
     the catalog does not consume are ignored on purpose so this builder
     tolerates registry additions.
     """
-    # TODO(#9412): the one-tile-registry PR adds optional top-level keys
-    # (``maturity``, ``surfaces``, ``help``, ``feature_id``, ``web``) to
-    # models.yaml entries. They are intentionally not read here; once that PR
-    # lands, decide whether the catalog should export any of them.
+    # The companion catalog exports only its declared fields from models.yaml.
     if not isinstance(raw, Mapping):
         raise CatalogAuthorityError(
             f"models.yaml entry [{index}]: legacy model entries must be mappings"

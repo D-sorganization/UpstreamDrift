@@ -778,6 +778,7 @@ class NativeVideoSession:
         return view
 
     def view(self, run_id: str) -> dict[str, Any]:
+        """Return a snapshot of the requested video job."""
         with self._lock:
             return self._view(run_id)
 
@@ -818,12 +819,14 @@ class NativeVideoSession:
             return runs
 
     def cancel(self, run_id: str) -> dict[str, Any]:
+        """Request cancellation for an active job and return its current state."""
         with self._lock:
             if run_id in self._handles:
                 self._handles[run_id].request_cancel()
             return self._view(run_id)
 
     def close(self) -> None:
+        """Close the job manager and request cancellation of active jobs."""
         with self._lock:
             if self._closed:
                 return

@@ -27,6 +27,7 @@ from src.engines.physics_engines.opensim.python.full_body_grip_topology import (
     build_bushing_spec,
 )
 from src.shared.python.contracts import precondition
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
 from src.engines.physics_engines.opensim.python.full_body_grip_contact import (
     ContactGripConfig,
@@ -778,7 +779,7 @@ def _fill_full_body_model(
     """Fill body, joint, constraint, force, and contact-grip sections."""
     _build_ground(model)
 
-    grav = spec.get("gravity_m_s2", [0.0, -9.80665, 0.0])
+    grav = spec.get("gravity_m_s2", [0.0, -GRAVITY_M_S2, 0.0])
     ET.SubElement(model, "gravity").text = _format_numbers(grav)
     ET.SubElement(model, "length_units").text = "m"
     ET.SubElement(model, "force_units").text = "N"
