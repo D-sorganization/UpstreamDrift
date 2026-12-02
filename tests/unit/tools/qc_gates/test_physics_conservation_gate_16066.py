@@ -741,6 +741,86 @@ class TestPostImpactBallistics:
         assert result.metrics["apex_rise_m"] == pytest.approx(3.08)
         assert result.metrics["apex_rise_sustained_m"] == pytest.approx(3.03)
 
+    def test_impulse_tolerance_must_be_smaller_than_the_momentum_change(self) -> None:
+        # A record whose impulse channel is missing or zero-filled differs from
+        # the reported momentum change by exactly that momentum change. A
+        # tolerance not smaller than it therefore accepts the null report by
+        # construction, which is unfailable in the same way a NaN bound is -- and
+        # it needs no number chosen by a lane to see, only the record's own data.
+        ball_pos = np.array(
+            [
+                [0.0, 0.0, 0.02],
+                [6.0, 0.0, 1.80],
+                [12.0, 0.0, 3.10],
+                [18.0, 0.0, 3.05],
+                [24.0, 0.0, 1.70],
+            ]
+        )
+        v_before = np.zeros(3)
+        v_after = np.array([45.0, 0.0, 12.0])
+        momentum_change_ns = float(
+            np.linalg.norm(GOLF_BALL_MASS_KG * (v_after - v_before))
+        )
+
+        boundary = check_post_impact_ballistics(
+            ball_pos,
+            v_before,
+            v_after,
+            np.zeros(3),
+            impulse_tol_ns=momentum_change_ns,
+        )
+        inflated = check_post_impact_ballistics(
+            ball_pos, v_before, v_after, np.zeros(3), impulse_tol_ns=1e9
+        )
+
+        assert boundary.passed is False
+        assert "impulse_tol_ns" in boundary.reason
+        assert "momentum_change_ns" in boundary.metrics
+        assert inflated.passed is False
+        assert "impulse_tol_ns" in inflated.reason
+
+    def test_impulse_tolerance_below_the_momentum_change_still_judges(self) -> None:
+        # The guard is about vacuity, not magnitude: just below the momentum
+        # change the tolerance still certifies an honest report, and still
+        # rejects the null one on the measured residual rather than as a
+        # configuration refusal.
+        ball_pos = np.array(
+            [
+                [0.0, 0.0, 0.02],
+                [6.0, 0.0, 1.80],
+                [12.0, 0.0, 3.10],
+                [18.0, 0.0, 3.05],
+                [24.0, 0.0, 1.70],
+            ]
+        )
+        v_before = np.zeros(3)
+        v_after = np.array([45.0, 0.0, 12.0])
+        honest_impulse = GOLF_BALL_MASS_KG * (v_after - v_before)
+        momentum_change_ns = float(np.linalg.norm(honest_impulse))
+
+        accepted = check_post_impact_ballistics(
+            ball_pos,
+            v_before,
+            v_after,
+            honest_impulse,
+            impulse_tol_ns=momentum_change_ns * 0.99,
+        )
+        rejected = check_post_impact_ballistics(
+            ball_pos,
+            v_before,
+            v_after,
+            np.zeros(3),
+            impulse_tol_ns=0.05,
+        )
+
+        assert accepted.passed is True
+        assert accepted.metrics["momentum_change_ns"] == pytest.approx(
+            momentum_change_ns
+        )
+        assert rejected.passed is False
+        assert "impulse_residual_ns" in rejected.reason
+        assert "must be" not in rejected.reason
+
 
 class TestThresholdTypeContract:
     """Bounds that are not numbers are refused as verdicts, never raised."""

@@ -400,6 +400,30 @@ def check_clubface_ball_contact(
     )
 
 
+def _impulse_budget_failure(
+    momentum_change_ns: float, impulse_tol_ns: float
+) -> str | None:
+    """Return why this tolerance cannot test the record, or ``None`` when it can.
+
+    The residual for an export whose impulse channel is missing or zero-filled is
+    exactly ``momentum_change_ns``. A tolerance reaching that magnitude therefore
+    agrees with such a record by construction, which is unfailable for the same
+    reason a NaN bound is. The budget comes from the caller's own record rather
+    than a threshold invented here, so no physical constant is needed to reject
+    it; a zero momentum change is left to the residual comparison, which stays
+    meaningful there.
+    """
+    if not 0.0 < momentum_change_ns <= impulse_tol_ns:
+        return None
+    return (
+        f"impulse_tol_ns={impulse_tol_ns:.4f} N*s must be smaller than the "
+        f"momentum change {momentum_change_ns:.4f} N*s it is meant to test: an "
+        "export whose impulse channel is missing or zero-filled differs from "
+        "that change by exactly that amount, so a tolerance this wide agrees "
+        "with it without examining it"
+    )
+
+
 def check_post_impact_ballistics(
     ball_pos_m: ArrayLike,
     ball_vel_before_mps: ArrayLike,
@@ -420,6 +444,9 @@ def check_post_impact_ballistics(
     non-negative, and the two motion bounds must be strictly positive: displacement
     is a norm and apex rise is measured against a sample included in the maximum, so
     neither can go negative and a zero bound on either could never be violated.
+
+    ``impulse_tol_ns`` must also stay below the momentum change the check exists to
+    explain, for the reason given in ``_impulse_budget_failure``.
 
     The apex verdict is the rise the record holds across two consecutive samples,
     not ``max(z) - z[0]``, because an extremum lets one anomalous altitude sample
@@ -455,14 +482,19 @@ def check_post_impact_ballistics(
     apex_rise_m = float(np.max(pos[:, 2]) - pos[0, 2])
     sustained_apex_rise_m = _sustained_peak_delta(pos[:, 2]) - float(pos[0, 2])
     momentum_delta_ns = ball_mass_kg * (v_after - v_before)
+    momentum_change_ns = float(np.linalg.norm(momentum_delta_ns))
     impulse_residual_ns = float(np.linalg.norm(momentum_delta_ns - impulse))
     metrics = {
         "displacement_m": displacement_m,
         "apex_rise_m": apex_rise_m,
         "apex_rise_sustained_m": sustained_apex_rise_m,
+        "momentum_change_ns": momentum_change_ns,
         "impulse_residual_ns": impulse_residual_ns,
         "impulse_tol_ns": impulse_tol_ns,
     }
+    budget_failure = _impulse_budget_failure(momentum_change_ns, impulse_tol_ns)
+    if budget_failure:
+        return _fail(name, budget_failure, metrics)
 
     failures: list[str] = []
     if displacement_m < min_displacement_m:

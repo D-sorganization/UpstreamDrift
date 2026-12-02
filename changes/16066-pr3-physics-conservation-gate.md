@@ -1,6 +1,6 @@
 ---
 issue: 16066
-summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, and every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative"
+summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative, and the impulse tolerance must stay below the record's own momentum change"
 dl_state: "in_review"
 next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
 branch: "ag/16066-pr3-physics-conservation-gate"
@@ -83,10 +83,22 @@ bad threshold is "a missing cell in a config or an export", which for YAML decod
 instead of returning the `PhysicsGateResult` their callers inspect. A non-numeric bound is
 now reported with the same wording as a non-finite one.
 
+A fifth fail-open of the same family survived all four earlier repairs, and unlike the
+two left for the owner it needs no number invented by a lane. `impulse_tol_ns` bounds the
+residual, but the residual of an export whose impulse channel is missing or zero-filled
+is exactly the reported momentum change, so a tolerance reaching that magnitude agrees
+with such a record by construction. Measured on `627e3c93b6`, a sampled arc given
+`np.zeros(3)` in place of the impulse and `impulse_tol_ns` set to the momentum change it
+is supposed to explain (2.1391 N\*s) returned `passed=True` with "reported impulse agrees
+with the reported momentum change". The budget is therefore taken from the caller's own
+record instead of capped by a constant chosen here: the tolerance must stay below
+`momentum_change_ns`, which is now published in `metrics` beside the residual it bounds.
+A zero momentum change is left to the residual comparison, where a zero tolerance still
+means "report no impulse" rather than certifying anything.
+
 Two measured fail-opens are left deliberately open and need the epic owner, not
-a lane: `max_surface_gap_m` and `impulse_tol_ns` are validated but uncapped, so
-`max_surface_gap_m=1e6` still reports contact at a 978.7 mm face-ball gap and
-`impulse_tol_ns=1e9` still agrees with a 1000 newton-second impulse error; and a corrupt
+a lane: `max_surface_gap_m` is validated but uncapped, so
+`max_surface_gap_m=1e6` still reports contact at a 978.7 mm face-ball gap; and a corrupt
 first altitude sample inflates the rise baseline, which no statistic can
 separate from launch height without the sample interval this function is not
 given. Capping those needs a budget registered in
