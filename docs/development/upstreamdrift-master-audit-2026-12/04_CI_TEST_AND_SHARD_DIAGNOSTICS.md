@@ -374,7 +374,7 @@ The artifact/log-host restriction remains an honest limitation: no global top-20
 
 Read from parent-supplied open issue snapshot at review time. Body asks for deleted-test guard at PR time with explicit reviewed retirements, retained merged-result enforcement, measured three-shard rebalance, overlap documentation with tests(3.11)/(3.12)/always-on, and no lane demotion/auto-merge.
 
-**Good design:** PR-time retirement checks address a real timing gap: core `tests` job is full-only (`workflow:2101`), so its deleted-test guard at `:2403` is not normal fast-PR feedback. Retaining merged-result checks is correct. Measured runtimes and no lane demotion are appropriate constraints.
+**Good design:** PR-time retirement checks address a real timing gap: core `tests` job is full-only (`.github/workflows/ci-standard.yml:2101`), so its deleted-test guard at `:2403` is not normal fast-PR feedback. Retaining merged-result checks is correct. Measured runtimes and no lane demotion are appropriate constraints.
 
 **Missing acceptance prerequisites:**
 
@@ -432,3 +432,32 @@ No GitHub API request was made by this reviewer; issue/job data were local snaps
 - Shard 1/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.
 - Shard 2/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.
 - Shard 3/3: tests=10, failures=0, errors=0, skips=0; all real executions returned exit 0. The same 10 test IDs ran in every shard although the module owner is shard 1.
+
+## Independent Review Validation Ledger
+
+Every count below is scoped to its command; overlapping suites must not be summed as unique project coverage. Commands, exact paths and outputs are preserved in the corresponding reviewer sections of dossiers 01–03 and this dossier.
+
+| Review Slice | Observed Result | What It Establishes / Does Not Establish |
+|---|---|---|
+| Astra selected GRF/perturbation/OpenSim-wrapper suites | 95 passed, exit 0 | Existing compatibility tests pass despite independently reproduced native sampling/statistical gaps; native OpenSim remains unavailable. |
+| Native recorder/contact and post-hoc probes | Both exit 0, observed-defect assertions | Actual MuJoCo engine + flagship shape, gear-5 force mapping, anchored-floor contact, gravity-label and live-state mutation evidence. |
+| Terrain/deprecation seam suites | 197 passed, 2 failed, exit 1 | Two reproduced substring-scanner failures; old-tree terrain tests miss canonical serializer loss. |
+| CI selector/quarantine/reach contracts | 45 passed, no skips, exit 0 | Existing contracts; explicit selected-file probe independently executes the same 10 tests on each of three shards. |
+| Registry/launcher/OpenCap API | 50 passed, exit 0 | Path/schema/contracts; cannot qualify an unmounted React journey. |
+| UI type-check + six Vitest files | type-check exit 0; 61 tests pass | Mounted analysis hooks/routes/component behavior; no browser/native-render acceptance claimed. |
+| Motion ingestion retirement/skeleton | 14 passed, exit 0 | Intentional retired backends fail closed. |
+| API async/isolation/live capability | 18 passed, exit 0 | Existing concurrency/capability tests; initial simultaneous-admission probe does not prove native overlap because a second busy check exists. |
+| Anthropometry/converter/C3D/Simscape regression subset | 77 passed, 1 deselected, exit 0 | Historical fixes are real on covered cases; new noncommuting Euler/inertial-frame cases still fail in direct probes. No native MATLAB or Drake receipt. |
+| Impact/Bunker capability/regime/handoff/putting subset | 114 passed, 1 skipped, exit 0 | Pure numerical/capability contracts; skipped strict Rust handoff is unverified. |
+| Shared putting / REST flight / tangential impact | 62 passed, exit 0 | Existing structural/provider cases; new adapter sign/rolling-law probes reveal missing assertions. |
+| Fresh main ASGI + tiny native service probes | Both exit 0 | Actual structural startup/health and service computation; no authenticated HTTP simulation or heavy solve claim. |
+
+The primary reviewer independently reran native recorder/contact, terrain and Astra witness scripts, all exit 0 with the same observations. Test-passing and bug-reproducing probes coexist because they cover different assertions; no tests were weakened or production files edited.
+
+## Publication and Preservation Checkpoint
+
+Only the five requested Markdown files are committed on `docs/upstreamdrift-master-audit-2026-12`; the user explicitly authorized the configured GitHub account for this documentation-only push after the fleet-bot identity mismatch was reported. No hooks were bypassed. The branch was published and updated incrementally. The intermediate review title check found one capitalization issue; it was corrected in the next commit and the five-file title check passed. Whole-tree baseline Ruff failures and missing pre_pr remain recorded above rather than represented as successful checks.
+
+The original selected tests rewrote `fto_26_demo_still.png`; that test output was restored before the first checkpoint. Subsequent review probes used temporary outputs, and final comparison is restricted to the five dossiers. Address validation confirms explicit file-and-line locators resolve at the pinned source; it does not by itself prove the associated scientific claim.
+
+Read-only historical issue confirmation: `gh api repos/D-sorganization/UpstreamDrift/issues/15010 --jq '{number,state,title,updated_at,closed_at}'` exited 0 and confirms state closed, closed_at 2026-11-18T19:59:08Z. Its closure does not override the separately reproduced active putting-adapter discrepancy.

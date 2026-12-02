@@ -4,6 +4,23 @@ Audited commit: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. `origin/main` fetche
 
 Status: evidence pass complete; native-engine and global CI artifact limitations are recorded below and in dossier 05. Static evidence is not native-runtime qualification; absent SDK results are **unverified in container**. No production code, PRs, or GitHub issues changed.
 
+## Reviewed Top Ten Architectural Bottlenecks
+
+This ordering supersedes the initial size-led candidate ordering later in this dossier. Priorities refer to actual data/control/ownership boundaries, with concrete counterexamples retained in dossiers 01/02/04; neither large files nor compatibility aliases are automatically bugs.
+
+| Rank | Boundary | Source Evidence | Architectural Correction / Evidence Gate |
+|---|---|---|---|
+| 1 | Actuator commands, generalized forces, configurations and activation share one recorder channel | `src/shared/python/dashboard/recorder.py:215`, `src/shared/python/dashboard/_recorder_analysis.py:50` | Explicit nq/nv/nu and transmission/activation channels plus versioned serialization; real flagship and gear fixtures. |
+| 2 | Two shared perturbation bases diverge on failure policy while both preserve fake samples/tie heuristics | `src/shared/python/perturbation/perturbation_base.py:533`, `src/shared/python/perturbation/analyzer_base.py:363` | One explicit statistical/failure contract and engine conformance before code consolidation; no lost failure ledger. |
+| 3 | Canonical split and tested legacy implementation evolve separately | `src/shared/python/physics/terrain/regions.py:40`, `src/shared/python/physics/terrain_representation.py:669` | Behavior-preserving migration through authoritative public imports; move stranded fix before removing old code. |
+| 4 | Test mapping, initial CLI selection, collection ownership and reach census use different definitions of covered work | `scripts/ci/pytest_fast_tier_module_selection.py:155`, `scripts/ci/pytest_unit_gate_shard.py:70`, `tests/conftest.py:1433` | Per-change decision receipts and exact node-ID execution/multiplicity contracts across events; inferred markers are a separate hygiene metric. |
+| 5 | Task state, simulation-run ownership and native engine resources have disconnected lifecycles | `src/api/task_manager.py:220`, `src/api/services/simulation_runs.py:94`, `src/api/services/simulation_service.py:761` | Atomic admission, task-to-run identity, explicit engine capacity, terminal result retention and owned cleanup. |
+| 6 | Component parity/path existence substitutes for reachable product journeys | `src/config/feature_parity.json:5`, `src/config/feature_parity.json:751`, `tests/config/feature_parity/test_registry.py:119` | Distinct implemented/mounted/native-qualified/scientifically-qualified states and actual route/action/API handoff tests. |
+| 7 | Model interchange conflates transform encoding with tensor basis | `src/shared/python/model_generation/converters/urdf_parser.py:548`, `src/shared/python/model_generation/converters/mjcf_converter.py:209` | Canonical SE(3), compiler sequence/unit handling and tensor-basis preservation validated against native mechanics. |
+| 8 | Same engine capability name spans distinct reduced modes and physics providers | `src/engines/physics_engines/putting_green/python/shared_engine.py:313`, `src/api/routes/ball_flight.py:222`, `src/shared/python/physics/ball_simulator.py:160` | State regime/provider identity and equations must agree at query, integration, reporting and calibration boundaries. |
+| 9 | Parallel class/enum families and incomplete extracted modules masquerade as compatible types | `src/unreal_integration/viewer_backends/config.py:8`, `src/unreal_integration/_viewer_base.py:20`, `src/shared/python/humanoid_character_builder/interfaces/options.py:30` | Unify canonical type identity or reject foreign types explicitly; validate old/new imports before retirement; preserve healthy façade aliases. |
+| 10 | Large pipeline/acceptance/CLI orchestrators combine many authority layers | `src/shared/python/motion_matching/full_body_forward_dynamics.py:1`, `src/shared/python/motion_matching/acceptance.py:1`, `src/shared/python/motion_matching/pipeline/cli.py:1` | Extract only after explicit provider/state/receipt contracts exist; preserve verdicts, public CLI and native acceptance. Size-only refactor is lower ROI than above failures. |
+
 ## Exact Duplicate Source Files
 
 SHA-256 byte-equivalent Python files, excluding files shorter than 15 lines. Line counts include comments and blanks. Duplication is confirmed; whether to merge depends on public import and vendoring ownership.
@@ -172,7 +189,7 @@ Source-size pressure candidates, not proof of poor cohesion.
 | 1007 | `src/shared/python/grip_contact/simscape_grip_contact.py:1` |
 | 1001 | `src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py:1` |
 
-## Top Ten Architectural Bottlenecks
+## Initial Structural Candidates (Priority Superseded by Independent Review)
 
 These are evidence-based coupling or scaling concerns; size alone is not a bug. Refactors must retain public interfaces and existing acceptance assertions.
 
@@ -208,7 +225,7 @@ Sidekick packaging #14276 and hand-model worktree holds are **user-supplied cons
 
 Exact paths: `src/api/services/simulation_service.py:785` checks `self.is_busy(...)`, then `:808` creates the run and `:809` sets running. `SimulationRunStore.is_busy` locks its own iteration (`src/api/services/simulation_runs.py:216`), while `create_run` has a separate lock acquisition (`:117`); neither operation atomically combines admission and registration.
 
-Concrete trigger: set `service.single_run_mode=True` and issue two simultaneous requests with distinct run IDs. Both worker threads can observe an empty/non-running store before either inserts its running record. The default is False (`simulation_service.py:96`), so this concerns the opt-in containment guarantee and should not be described as all concurrency being broken.
+Concrete trigger: set `service.single_run_mode=True` and issue two simultaneous requests with distinct run IDs. Both worker threads can observe an empty/non-running store before either inserts its running record. The default is False (`src/api/services/simulation_service.py:96`), so this concerns the opt-in containment guarantee and should not be described as all concurrency being broken.
 
 Reproduction executed against the real store and the actual `_run_simulation_sync` method, with a barrier after the busy read to force the valid interleaving. Native stepping was deliberately replaced because this is an admission invariant, not an SDK physics check. Command from repository root, exit **0**:
 
@@ -246,7 +263,7 @@ Minimal fix: add a store-level atomic try-admit operation under one lock, both c
 
 ## P02 [MEDIUM] — The Retained CLI Helper Cannot Follow Its Own Suggested Engine Route
 
-`src/shared/python/motion_pipeline/orchestrator.py:726` defines `cli_run`; its docstring advertises `python -m motion_pipeline run ... --engine mujoco` (:730). It creates config with **both** `ik_backend=engine` and `matching_backend=engine` (:742). `make_ik_solver('mujoco')` and `'drake'` are intentionally rejected by `motion_pipeline/ik/base.py:243`; 'geometric' works for IK but has no matching entry in orchestrator map (:492). Thus the blanket engine binding is stale relative to ADR0051; selecting the advertised MuJoCo route cannot reach the matcher through a working IK stage.
+`src/shared/python/motion_pipeline/orchestrator.py:726` defines `cli_run`; its docstring advertises `python -m motion_pipeline run ... --engine mujoco` (:730). It creates config with **both** `ik_backend=engine` and `matching_backend=engine` (:742). `make_ik_solver('mujoco')` and `'drake'` are intentionally rejected by `src/shared/python/motion_pipeline/ik/base.py:243`; 'geometric' works for IK but has no matching entry in orchestrator map (:492). Thus the blanket engine binding is stale relative to ADR0051; selecting the advertised MuJoCo route cannot reach the matcher through a working IK stage.
 
 Independent executable symptom: package has no `__main__.py`; command below exits **1**:
 
@@ -256,14 +273,14 @@ PYTHONPATH=.:vendor/ud-tools/src /workspace/venvs/upstream/bin/python -m src.sha
 
 Output: `No module named src.shared.python.motion_pipeline.__main__; 'src.shared.python.motion_pipeline' is a package and cannot be directly executed`.
 
-Scope: this helper is a stranded/documented entrypoint; the supported REST defaults are already geometric+MuJoCo and should not be called globally broken. We did not find an exposed installed console entrypoint for this package. Minimal direction: remove/explicitly deprecate the unsupported CLI claim or provide a small explicit wrapper separating IK/matching and routing modern full-body workloads to MatchingPlant; do not bring retired stubs back. Acceptance: actual documented invocation executes on a small fixture and records which product path it used; all retired choices remain explicit errors. User-facing config schemas should enumerate active capabilities instead of advertising retired values as ordinary choices (`orchestrator.py:170`, `motion_pipeline/api.py:74`).
+Scope: this helper is a stranded/documented entrypoint; the supported REST defaults are already geometric+MuJoCo and should not be called globally broken. We did not find an exposed installed console entrypoint for this package. Minimal direction: remove/explicitly deprecate the unsupported CLI claim or provide a small explicit wrapper separating IK/matching and routing modern full-body workloads to MatchingPlant; do not bring retired stubs back. Acceptance: actual documented invocation executes on a small fixture and records which product path it used; all retired choices remain explicit errors. User-facing config schemas should enumerate active capabilities instead of advertising retired values as ordinary choices (`src/shared/python/motion_pipeline/orchestrator.py:170`, `src/shared/python/motion_pipeline/api.py:74`).
 
 ## P03 — Important Non-Bug Qualification Distinctions for the Roadmap
 
-1. CMC/RRA placeholders are fenced, not silently working scientific solvers. CMC returns the reference and zero fit metrics but **success=False**, production_ready=False (`matching/cmc.py:255`); RRA likewise. Source scanning must not promote these into high-severity silent-success bugs.
-2. MuJoCo CIR torque matcher compares reference against itself (`matching/torque_mujoco.py:316`) and labels success based on nonzero inverse-dynamics torques (:328). That is not an optimized forward replay: reference identity yields low RMSE by construction. The canonical full-body pipeline's separate forward replay and acceptance receipts should be the product's scientific qualification authority. A real exactly-zero torque solution is rejected by the heuristic; that is a semantic deficiency, not proof that typical golf inputs fail. A proper status should represent native solve completion/residual rather than magnitude alone.
-3. `motion_matching/pipeline/fd_phase.py:12` intentionally reports address-to-impact and post-impact RMS **without** gating acceptance. This is a useful diagnostic but should not be marketed as an additional passed acceptance requirement. Any proposal to gate it must specify observability/threshold evidence.
-4. Missing `joint_limits()` in the MuJoCo live editor service (`pose_interchange/services/mujoco.py:258`) is an explicit TODO tracked #8887. Anatomical UI controls need a qualified limit provider plus model mapping; they cannot infer safe anatomical limits from the presence of native MuJoCo FK.
+1. CMC/RRA placeholders are fenced, not silently working scientific solvers. CMC returns the reference and zero fit metrics but **success=False**, production_ready=False (`src/shared/python/motion_pipeline/matching/cmc.py:255`); RRA likewise. Source scanning must not promote these into high-severity silent-success bugs.
+2. MuJoCo CIR torque matcher compares reference against itself (`src/shared/python/motion_pipeline/matching/torque_mujoco.py:316`) and labels success based on nonzero inverse-dynamics torques (:328). That is not an optimized forward replay: reference identity yields low RMSE by construction. The canonical full-body pipeline's separate forward replay and acceptance receipts should be the product's scientific qualification authority. A real exactly-zero torque solution is rejected by the heuristic; that is a semantic deficiency, not proof that typical golf inputs fail. A proper status should represent native solve completion/residual rather than magnitude alone.
+3. `src/shared/python/motion_matching/pipeline/fd_phase.py:12` intentionally reports address-to-impact and post-impact RMS **without** gating acceptance. This is a useful diagnostic but should not be marketed as an additional passed acceptance requirement. Any proposal to gate it must specify observability/threshold evidence.
+4. Missing `joint_limits()` in the MuJoCo live editor service (`src/shared/python/pose_interchange/services/mujoco.py:258`) is an explicit TODO tracked #8887. Anatomical UI controls need a qualified limit provider plus model mapping; they cannot infer safe anatomical limits from the presence of native MuJoCo FK.
 
 ## Executed Validation Ledger
 
@@ -286,7 +303,7 @@ Source baseline: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. All file:line refer
 The current dossier says the Unreal “Factory uses underscored implementation while another tree retains matching methods.” That is incomplete and potentially reverses which tree is public:
 
 - `src/unreal_integration/__init__.py:122` imports from the **non-underscored** `viewer_backends` package.
-- `src/unreal_integration/viewer_backends/__init__.py:3` imports `.factory.create_viewer`, and `factory.py:1` imports its own canonical `.base/.config/.meshcat_backend/...` classes.
+- `src/unreal_integration/viewer_backends/__init__.py:3` imports `.factory.create_viewer`, and `src/unreal_integration/viewer_backends/factory.py:1` imports its own canonical `.base/.config/.meshcat_backend/...` classes.
 - The older `src/unreal_integration/_viewer_factory.py:3` imports a second `_viewer_base` class/type family, used directly by `tests/unreal_integration/wave6_unreal/test_viewer_backends.py:16`–17.
 - Therefore there are **two reachable and separately tested trees**, not evidence that the current public factory selects the old tree. A migration must preserve old public/private paths or explicitly retire them; merely changing the newer factory cannot remove old tests' class dependencies.
 
@@ -314,7 +331,7 @@ The current dossier says the Unreal “Factory uses underscored implementation w
 
 #### D02 — [MEDIUM] Duplicate Terrain Enum Families Can Silently Turn Bunker Into Rough
 
-`TerrainType` is independently declared in canonical `src/shared/python/physics/terrain/materials.py:5` and legacy `src/shared/python/physics/terrain_representation.py:52`. Their values have identical printed names but are not equal or the same enum class. The legacy `TerrainPatch.get_material` at `terrain_representation.py:657` does a dictionary lookup and silently falls back to `rough` for an unknown enum. Canonical `TerrainPatch.get_material` at `terrain/regions.py:28` has the same permissive fallback.
+`TerrainType` is independently declared in canonical `src/shared/python/physics/terrain/materials.py:5` and legacy `src/shared/python/physics/terrain_representation.py:52`. Their values have identical printed names but are not equal or the same enum class. The legacy `TerrainPatch.get_material` at `src/shared/python/physics/terrain_representation.py:657` does a dictionary lookup and silently falls back to `rough` for an unknown enum. Canonical `TerrainPatch.get_material` at `src/shared/python/physics/terrain/regions.py:28` has the same permissive fallback.
 
 **Direct repro, exit 0:** `terrain_representation.TerrainPatch(terrain.TerrainType.BUNKER,0,1,0,1).get_material().name` returns **`rough`**, whereas a fully canonical patch returns **`bunker`**. Public and legacy TerrainType identity is false.
 
@@ -324,22 +341,22 @@ The current dossier says the Unreal “Factory uses underscored implementation w
 
 #### D03 — [MEDIUM] Humanoid Character-Builder Split Modules Are Broken and Not Used by Its Working Public API
 
-- Working public façade `src/shared/python/humanoid_character_builder/interfaces/__init__.py:7` imports all user-facing classes/helpers from `interfaces/api.py`, which still contains them (e.g. `ExportOptions` at `api.py:90`, `CharacterBuildResult` at `:117`, `quick_build` at `:647`).
-- Extracted `interfaces/options.py:30` evaluates `InertiaMode.PRIMITIVE`, which does not exist; the actual enum is `PRIMITIVE_APPROXIMATION` at `src/shared/python/humanoid_character_builder/mesh/inertia_calculator.py:45`.
-- `interfaces/results.py:23` imports the broken options module; `interfaces/quick.py:14` imports the results module. All three direct imports consequently fail with `AttributeError: type object 'InertiaMode' has no attribute 'PRIMITIVE'`.
+- Working public façade `src/shared/python/humanoid_character_builder/interfaces/__init__.py:7` imports all user-facing classes/helpers from `interfaces/api.py`, which still contains them (e.g. `ExportOptions` at `src/shared/python/humanoid_character_builder/interfaces/api.py:90`, `CharacterBuildResult` at `:117`, `quick_build` at `:647`).
+- Extracted `src/shared/python/humanoid_character_builder/interfaces/options.py:30` evaluates `InertiaMode.PRIMITIVE`, which does not exist; the actual enum is `PRIMITIVE_APPROXIMATION` at `src/shared/python/humanoid_character_builder/mesh/inertia_calculator.py:45`.
+- `src/shared/python/humanoid_character_builder/interfaces/results.py:23` imports the broken options module; `src/shared/python/humanoid_character_builder/interfaces/quick.py:14` imports the results module. All three direct imports consequently fail with `AttributeError: type object 'InertiaMode' has no attribute 'PRIMITIVE'`.
 
 **Runtime:** The probe imports `interfaces.api` and constructs `api.ExportOptions()` successfully with `PRIMITIVE_APPROXIMATION`. It then imports options/results/quick independently and catches the same AttributeError each time. Outer probe exits 0 with all per-module failures printed. Earlier exploratory combined probe exited 1 when it first encountered quick.py; this was not a native SDK issue.
 
 **Interpretation:** A split was copied/extracted but public wiring stayed on the original file, and the unwired copies have drifted. This is a strong example of **stranded refactoring**, not evidence that the main character builder is unusable.
 
-**Minimal fix:** Decide one implementation family; replace broken split modules with explicit aliases to the working API for compatibility, or complete the split and migrate façade/type imports atomically. Verify class identity and existing API. Headers claiming Tools ownership in `options.py:1` conflict with current ownership ruling: `src/shared/python/ud_import_alias_policy.py:50` explicitly makes humanoid_character_builder UD canonical; `docs/shared_tools/seam_rulings.v1.json` records UD-canonical pending upstream. Resolve that documented ownership before editing canonical files upstream.
+**Minimal fix:** Decide one implementation family; replace broken split modules with explicit aliases to the working API for compatibility, or complete the split and migrate façade/type imports atomically. Verify class identity and existing API. Headers claiming Tools ownership in `src/shared/python/humanoid_character_builder/interfaces/options.py:1` conflict with current ownership ruling: `src/shared/python/ud_import_alias_policy.py:50` explicitly makes humanoid_character_builder UD canonical; `docs/shared_tools/seam_rulings.v1.json` records UD-canonical pending upstream. Resolve that documented ownership before editing canonical files upstream.
 
 **Acceptance:** Fresh-interpreter imports of public façade, api/options/results/quick all work; old/new exports share type identity; primitive URDF generation and export pass; no duplicate dataclasses accepted as merely structurally equivalent without a compatibility policy.
 
 #### D04 — [MEDIUM] Unreal Backend Compatibility Types Are Not Interchangeable Across the Two Reachable Trees
 
 - Public enum: `src/unreal_integration/viewer_backends/config.py:8`; older enum: `src/unreal_integration/_viewer_base.py:20`.
-- Public factory compares to its own enum at `viewer_backends/factory.py:34`; old factory compares to its own family at `_viewer_factory.py:34`.
+- Public factory compares to its own enum at `src/unreal_integration/viewer_backends/factory.py:34`; old factory compares to its own family at `src/unreal_integration/_viewer_factory.py:34`.
 - Both same-family factories construct a MockBackend successfully. `public_create_viewer(old_BackendType.MOCK)` and `old_create_viewer(public_BackendType.MOCK)` both raise `ValueError: Unknown backend type: BackendType.MOCK`.
 
 **Impact:** Code mixing paths during migration can fail despite valid-looking enum values. It is not a native Meshcat renderer failure and not proof of a deployed current cross-family caller; both trees' tests remain reachable as cited above.
@@ -365,22 +382,22 @@ The current dossier says the Unreal “Factory uses underscored implementation w
 | Tools shared-package seam | `src/shared/python/_seam_redirect.py:62` redirects cleaned roots to canonical Tools package objects; `:80`–82 preserve split signal/theme/ui UD-only paths. `tests/unit/shared_python/test_seam_redirect.py:33` asserts exact module identity and provider origin and passed here. | **Working supported compatibility, retain.** Migrate callsites deliberately, not by wholesale namespace replacement. |
 | Whole-cluster fallback | `src/__init__.py:152` refuses to fill missing children inside UD-owned clusters; `:203` enforces it. This prevents hybrid packages from falsely advertising new Sidekick lab capabilities. | **Working availability boundary, retain.** Do not “repair” absence by appending arbitrary Tools paths. |
 | Private Tools mocap package | `src/shared/python/_seam_redirect.py:116` loads a self-contained pinned package under `_pinned_tools__...`, deliberately not grafted onto Sidekick. | Treat as scoped capability adapter, not orphan duplicate. Test provenance/identity and package-local relative imports before replacing. |
-| Retired movement optimizer spelling | `_seam_redirect.py:90` maps old `src.shared.python.movement_optimizer` to top-level Tools package with warning at `:319`. | Intentional one-release migration seam; move consumers, preserve warning until supported removal window. |
+| Retired movement optimizer spelling | `src/shared/python/_seam_redirect.py:90` maps old `src.shared.python.movement_optimizer` to top-level Tools package with warning at `:319`. | Intentional one-release migration seam; move consumers, preserve warning until supported removal window. |
 | Legacy package name upstream_drift_tools | `src/shared/python/import_aliases.py:168` maps canonical root to sidekick; `:174` preserves aliases. Legacy physical directory can be absent while old spelling remains importable. | Separate directory retirement from import compatibility. Correct D05 scanner; Sidekick #14276 hold applies. |
 | Terrain physics shim | `src/shared/python/physics/terrain_physics.py:11` re-exports canonical terrain helper functions rather than copying implementation. | Healthy thin compatibility façade. Retain until callers migrated; do not spend high-ROI budget deleting 20-line shims. |
 | Terrain model monolith + package | Both declare independent data models/enums; package is current API/UI/engine path while old file carries correct full material serialization. | **Broken parallel evolution D01/D02.** Consolidate after moving real fixes into canonical path. |
-| Dataset model extraction | Current façade `src/shared/python/data_io/dataset_generator/__init__.py:8` exports config/models; `core.py:50` imports those. `_dataset_models.py:16` retains older ParameterRange etc; its SimulationSample at `:203` lacks current evidence fields in `dataset_generator/models.py:64`. No production import of `_dataset_models` found in tracked source search. | High-confidence dormant implementation candidate, not proven external dead code. Replace with canonical aliases or retire with compatibility notice after import inventory; do not use old sample model for new scientific exports. |
-| Dataset export mixin | **Not dormant:** `dataset_generator/core.py:48` imports `_DatasetExportMixin` and DatasetGenerator inherits it at `:75`; API conversion imports it at `src/api/routes/dataset.py:736`. | Keep shared export implementation. Do not group it with unused `_dataset_models` merely because both begin with underscore. |
+| Dataset model extraction | Current façade `src/shared/python/data_io/dataset_generator/__init__.py:8` exports config/models; `src/shared/python/data_io/dataset_generator/core.py:50` imports those. `src/shared/python/data_io/_dataset_models.py:16` retains older ParameterRange etc; its SimulationSample at `:203` lacks current evidence fields in `src/shared/python/data_io/dataset_generator/models.py:64`. No production import of `_dataset_models` found in tracked source search. | High-confidence dormant implementation candidate, not proven external dead code. Replace with canonical aliases or retire with compatibility notice after import inventory; do not use old sample model for new scientific exports. |
+| Dataset export mixin | **Not dormant:** `src/shared/python/data_io/dataset_generator/core.py:48` imports `_DatasetExportMixin` and DatasetGenerator inherits it at `:75`; API conversion imports it at `src/api/routes/dataset.py:736`. | Keep shared export implementation. Do not group it with unused `_dataset_models` merely because both begin with underscore. |
 | Dataset split structural tests | `tests/unit/test_dataset_generator_split_2456.py:25` requires `_dataset_models.py` to exist and `:45` checks its LOC, while public import tests at `:62` import the different active config/models family. | Stale structural gate protects a dormant file, not public semantics. Preserve real API/evidence tests, update retirement allowance only with approved compatibility plan; mere file-size pass does not validate the split. |
 | Character-builder split | Public façade remains on api.py, while direct extracted modules fail as D03. | Either complete split or alias retired modules. Preserve UD-canonical ownership and source/test behavioral evidence. |
 | Unreal backend split | Public package uses new factory; legacy tests use old factory, with independent enums/base/backend classes (D04). | Consolidate through same-identity aliases before deletion; test old and new import paths together. |
-| Impact flat-module shims | `src/shared/python/physics/_impact_physics.py:20` and `_impact_recorder.py:18` re-export canonical package symbols. Docstrings explicitly state symbol identity. | Already completed DRY migration. Retain compatibility; avoid reporting as scientific duplicate. |
+| Impact flat-module shims | `src/shared/python/physics/_impact_physics.py:20` and `src/shared/python/physics/_impact_recorder.py:18` re-export canonical package symbols. Docstrings explicitly state symbol identity. | Already completed DRY migration. Retain compatibility; avoid reporting as scientific duplicate. |
 | Ball-flight coordinator | `src/shared/python/physics/ball_flight_physics.py:49`–63 re-exports current properties/launch/simulator classes. Its docstring warns about old RK4 semantics, but actual module is a façade. | Working compatibility coordinator, not a second active integration loop. Validate actual `ball_simulator`/Rust path when auditing physics. |
-| Legacy CIR native IK | `motion_pipeline/ik/base.py:243` intentionally rejects mujoco/opensim/drake per ADR-0051; active factories are geometric and pinocchio at `:249`/`:254`. Old classes remain for explicit errors, not hidden neutral-pose fallback. | Do not resurrect retired native stubs. Update capability/selector descriptions that still advertise them (`motion_pipeline/api.py:74`, `orchestrator.py:170`); route full-body work through MatchingPlant. |
-| OpenSim direct CIR fallback | `motion_pipeline/ik/opensim_backend.py:230` explicitly selects geometric fallback when opted in; metadata marks mode at `:208`. Factory still rejects native OpenSim per ADR. | Supported explicit surrogate path, not evidence of native OpenSim IK qualification. Preserve labeling and test reject-by-default. |
-| Old RAG provider | `src/shared/python/ai/rag/context_provider.py:64` warns; current chat context builder imports Wizards at `ai/adapters/base.py:423` and calls knowledge_for_context at `:425`. Search found RAGContextProvider consumers only in tests/example docstrings under source. | Deprecated compatibility library, not currently wired chat feature. New knowledge work should target Wizards; Sidekick ownership/hold first. |
-| Six-vertex wedge generator | `src/bunkershot3d/geometry/clubhead.py:3` explicitly deprecated; still exported from `geometry/__init__.py:30` and top-level `bunkershot3d/__init__.py:125`, protected by public-API tests. | Supported low-fidelity legacy generator; new scientific contact work uses WedgeGeometry/build_wedge_mesh. Do not claim deleting it is safe from “tests only” runtime search. |
-| Collision-geometry adapter | `humanoid_character_builder/mesh/collision_geometry.py:19` delegates to collision_generator and wraps results; mesh façade still exports wrapper at `mesh/__init__.py:8`. | Compatibility adapter with different wrapper contract, not blindly deduplicatable line clone. Test result schema before retirement. |
+| Legacy CIR native IK | `src/shared/python/motion_pipeline/ik/base.py:243` intentionally rejects mujoco/opensim/drake per ADR-0051; active factories are geometric and pinocchio at `:249`/`:254`. Old classes remain for explicit errors, not hidden neutral-pose fallback. | Do not resurrect retired native stubs. Update capability/selector descriptions that still advertise them (`src/shared/python/motion_pipeline/api.py:74`, `src/shared/python/motion_pipeline/orchestrator.py:170`); route full-body work through MatchingPlant. |
+| OpenSim direct CIR fallback | `src/shared/python/motion_pipeline/ik/opensim_backend.py:230` explicitly selects geometric fallback when opted in; metadata marks mode at `:208`. Factory still rejects native OpenSim per ADR. | Supported explicit surrogate path, not evidence of native OpenSim IK qualification. Preserve labeling and test reject-by-default. |
+| Old RAG provider | `src/shared/python/ai/rag/context_provider.py:64` warns; current chat context builder imports Wizards at `src/shared/python/ai/adapters/base.py:423` and calls knowledge_for_context at `:425`. Search found RAGContextProvider consumers only in tests/example docstrings under source. | Deprecated compatibility library, not currently wired chat feature. New knowledge work should target Wizards; Sidekick ownership/hold first. |
+| Six-vertex wedge generator | `src/bunkershot3d/geometry/clubhead.py:3` explicitly deprecated; still exported from `src/bunkershot3d/geometry/__init__.py:30` and top-level `src/bunkershot3d/__init__.py:125`, protected by public-API tests. | Supported low-fidelity legacy generator; new scientific contact work uses WedgeGeometry/build_wedge_mesh. Do not claim deleting it is safe from “tests only” runtime search. |
+| Collision-geometry adapter | `src/shared/python/humanoid_character_builder/mesh/collision_geometry.py:19` delegates to collision_generator and wraps results; mesh façade still exports wrapper at `src/shared/python/humanoid_character_builder/mesh/__init__.py:8`. | Compatibility adapter with different wrapper contract, not blindly deduplicatable line clone. Test result schema before retirement. |
 
 ### Shared-Source Migration Program Assessment
 
@@ -389,7 +406,7 @@ The current dossier says the Unreal “Factory uses underscored implementation w
 The pending categories explain why a blanket “all shared source lives in Tools, delete local copies” plan is unsafe:
 
 - AI and Sidekick mix overlapping canonical/provider files with UD-only product extensions.
-- Humanoid builder and model_generation are explicitly UD-canonical pending upstream; `ud_import_alias_policy.py:50` preserves their local authority.
+- Humanoid builder and model_generation are explicitly UD-canonical pending upstream; `src/shared/python/ud_import_alias_policy.py:50` preserves their local authority.
 - `import_aliases.py` retirement was attempted and reverted because a wider upstream finder captured still-owned UD clusters, breaking actual capability behavior. The ledger describes this concrete failed migration; alias tests must span these owners before replacement.
 - `config` is a namespace collision between unrelated packages; `reporting` requires a merge, not delete.
 - Realtime has an explicit split ownership contract; it is not merely a duplicated file to delete.
@@ -496,3 +513,89 @@ for name in ['options','results','quick']:
     except Exception as exc:
         print(name,type(exc).__name__,str(exc))
 ```
+
+### Correction / Qualification of P01
+
+The source has a **second containment check** in `_prepare_engine` (`src/api/services/simulation_service.py:443`), after the initial `_run_simulation_sync` check. The first-pass barrier probe substituted `_execute_sync_pipeline`, so it establishes **non-atomic admission state**, not two simultaneous native steppers. With real preparations, both running records may cause one or both requests to reject busy. Do not claim the probe demonstrates native overlapping simulations. The design still needs atomic admission to avoid transient dual-running state and mutual rejection, but severity/impact should be tied to the observed state-machine interleaving rather than invented native state corruption. The existing isolated engine factory and preparation checks are real protections.
+
+### Actual Application Readiness Receipt
+
+Ran two fresh-process probes without replacing `app`, `lifespan`, `EngineManager`, service instances, database initialization, or native engine implementation. Database and output are redirected using supported `DATABASE_URL=sqlite:///<temporary-directory>/audit.db` and `UPSTREAM_DRIFT_OUTPUT_DIR=<temporary-directory>/output`; execution working directory `/tmp`; writable cache; offscreen/EGL settings. Development signing key generated in process via `secrets.token_urlsafe(48)`, never logged or persisted. No external messages/API mutations. Main application imports `src.api.server.app`; real `TestClient(app)` enters and exits the lifespan.
+
+Command 1, exit **0**:
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl PYTHONPATH=/workspace/UpstreamDrift:/workspace/UpstreamDrift/vendor/ud-tools/src /workspace/venvs/upstream/bin/python /tmp/upstream-api-startup-probe.py
+```
+
+Results:
+
+- Lifespan entry after server import: 1.255 seconds. This excludes heavy module-import time and must not be reported as total cold-start duration.
+- `len(app.routes)` = 174 in this FastAPI version; generated OpenAPI includes **889 paths**. Route container length and expanded schema path count are distinct metrics, not inconsistent endpoint counts.
+- GET `/api/v1/healthz`, `/api/v1/readyz`, `/api/v1/launcher/manifest`, `/openapi.json`, `/healthz`, `/readyz`: **all HTTP 200**.
+- Manifest response keys: `version`, `description`, `tiles`, `category_labels`.
+- `/api/v1/simulate` and `/api/v1/launcher/manifest` present in main OpenAPI; `/api/v1/motion-pipeline/run` absent.
+- Clean lifespan context exit observed.
+
+Command 2, exit **0**, repeats real startup and makes a tiny actual native simulation call:
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl PYTHONPATH=/workspace/UpstreamDrift:/workspace/UpstreamDrift/vendor/ud-tools/src /workspace/venvs/upstream/bin/python /tmp/upstream-api-native-probe.py
+```
+
+The second script adds:
+
+```python
+import asyncio
+from src.api.models.requests import SimulationRequest
+service = app.state.simulation_service
+request = SimulationRequest(
+    engine_type='mujoco',
+    model_path='/workspace/UpstreamDrift/src/engines/physics_engines/mujoco/models/simple_pendulum.xml',
+    duration=.02,
+    timestep=.01,
+    run_id='audit-native-tiny',
+)
+result = asyncio.run(service.run_simulation(request))
+record = service.get_run('audit-native-tiny')
+```
+
+Observed native result: **success=True, calculation_status=completed, frames=3, step_count=2, error=None**. Native MuJoCo 3.17.0 loaded the default golfer then the requested simple pendulum; real recorder retained initial state plus two steps; JSON persistence succeeded **only under the temporary output directory**. No mock physics or recorder. This validates the real simulation service's prepare→step→record→persist→response path for a tiny model. It does **not** exercise authenticated HTTP `/simulate`, optional analysis, full golfer stability, cancellation mid-native-step, other SDKs, or full scientific acceptance.
+
+Before and after lifespan exit: `record.status='completed'`, `record.deadline=None`, `record.cleaned_up=False`, `record.engine is not None`. Native result artifacts were automatically removed with the probe's temporary directory after measurement.
+
+### P04 [MEDIUM] — Run Retention / Engine Cleanup Is Not Bounded or Connected to Shutdown
+
+Source chain:
+
+- `SimulationRunStore._runs` owns every run for the service lifetime (`src/api/services/simulation_runs.py:94`); `create_run` inserts unconditionally (:117), `register_completed_run` retains engine, recorder, simulation data and analysis (:196).
+- There is no TTL, max-count/byte budget, terminal-run eviction, or `pop`/delete method in this store. The bounded `TaskManager` dictionary is a different structure; purging task status does not free the service's run records.
+- `SimulationRunStore.cleanup_run_engine` (:224) is implemented and idempotent, but source search `rg -n 'cleanup_run_engine' src` finds definitions/delegation, no lifecycle caller.
+- Main lifespan shutdown only invokes `task_manager.shutdown()` (`src/api/server.py:239`), and `TaskManager.shutdown` only clears its own tasks/timestamps (`src/api/task_manager.py:411`). It does not clear simulation runs or close retained per-run engines.
+
+Concrete observed trigger: the tiny real native run above stays retained and `cleaned_up=False` after lifespan exit. Long-lived server receives many completed requests, accumulating recorder arrays/result dictionaries/native engine data; no run-eviction policy bounds it. Retaining recent runs for analysis is intentional and useful; **unbounded lifetime retention** is the defect. The probe does not claim an OS subprocess leak or quantify memory growth.
+
+Minimal fix: explicit terminal-run retention budget with durable result handles, bound count/bytes/age, exclude active runs from eviction, call engine cleanup on evict/error/cancel and all remaining owned engines on app shutdown. Retain run-addressable post-analysis by persisted data, rather than holding every native instance forever. Acceptance: many small native runs exceed configured retention budget without evicting active sessions; close invoked exactly once; retained-result API still works; app shutdown leaves no owned engine references.
+
+### P05 [MEDIUM] — Generic Simulation Deadline, Cancellation, and Capacity Controls Are Partially Stranded
+
+These are independent from the correctly working per-request bounds in `src/api/models/requests.py:102`:
+
+1. **Wall-clock deadline never activated by ordinary requests.** `SimulationRunRecord.deadline` defaults to None (`src/api/services/simulation_runs.py:71`), and stepping checks it (`src/api/services/simulation_service.py:544`), but `rg -n '\\.deadline\\s*=|deadline=' src/api` finds no production assignment. `SimulationRequest` has duration/timestep/run_id but no wall-clock ceiling field; `create_run` cannot accept a deadline. The native probe confirms deadline=None. Simulated-duration/step-count limits are not real execution-time limits, and a native call can take much longer than its simulated time. Fix: server-owned wall-clock budget set at admission; define cooperative check granularity and native-step timeout limits. Acceptance: real bounded service job receives a deadline, times out explicitly with preserved partial data, and cannot indefinitely occupy workers under ordinary handler invocation.
+2. **Generic cancellation is implemented only inside the service.** `SimulationService.cancel_run` (:761) signals the run and stepping checks cancellation (:540), but no production caller is found (`rg -n 'cancel_run\\(' src`), and actual main schema contains no simulate cancel path. `/simulate/async` returns a task_id (`src/api/routes/simulation.py:202`), whereas `run_simulation_background` does not pass that ID into `run_simulation` (:1032), so task and run identifiers can diverge. TaskManager's sticky cancelled status does not itself signal `SimulationRunRecord`. Fix: explicit task-to-run mapping and authenticated cancel route bridging the cooperative token; terminal polling must distinguish cancelled from failed. Acceptance: start actual tiny/slowed bounded job, cancel by returned task ID, observe stepping stop, partial result/cancelled status, correct engine cleanup and no cross-run effect.
+3. **Configured engine semaphore is not acquired by generic route/service.** Created as `TaskManager._engine_semaphore` (`src/api/task_manager.py:95`) with property (:220), but `rg -n 'engine_semaphore' src/api` returns only creation/property, not a consumer. Generic `/simulate/async` queues BackgroundTasks directly (:212), bypassing the advertised MAX_CONCURRENT_ENGINES policy. This is a source wiring defect; no resource-exhaustion flood was executed. AnyIO's separate thread limiter still bounds general threads and should not be described as absent. Fix: acquire/release engine-slot lifecycle around actual job; bounded queue and busy/retry contract. Acceptance: concurrent harmless jobs cannot exceed configured native-engine slots, including failures/cancellation.
+
+### Separately Deployed Ingestion API Is Not Mounted in Main API
+
+Main app schema has no `motion-pipeline` path; source auto-discovers `src/api/routes` (`src/api/route_registry.py:371`), while CIR routes are registered only in separate `create_app()` (`src/shared/python/motion_pipeline/api.py:406`, explicit run URL :381). Documentation at `docs/motion_pipeline/README.md:12` gives a separate uvicorn factory launch. Thus absence from main server is a **deployment/entrypoint boundary**, not automatically a broken endpoint. But main `src/api/routes/motion_capture.py:501` refers to `POST /api/v1/motion-pipeline/run` as if it were a readily available companion route; users of a single main-server deployment need a clear separate-service URL or an explicitly approved mount. Do not conflate C3D marker ingestion (works on main) with modern MatchingPlant qualification.
+
+### Readiness and Optional Features: Correct Interpretation
+
+- Main `/readyz` requires state attributes, not a completed engine solve (`src/api/routes/observability.py:43`); its `Readiness.ready` means no required state attribute missing (:29), even when optional features are unavailable. This is useful infrastructure readiness, not scientific feature certification.
+- Real startup logged **MediaPipe absent**, video disabled; **scikit-learn absent**, RAG limited. Ollama adapter initialized but no Ollama inference call was made; localhost adapter creation is not an available-model receipt.
+- Manifest discovery logged provider models from **`/workspace/Tools/model_pack.yaml`**, the installed editable sibling. This environment has sibling integration, so the observed manifest does not prove a clean **pinned-only** `vendor/ud-tools` installation produces identical tiles. Pin/sibling modes need separate reproducibility receipts; do not silently certify both from this run.
+- Generating main OpenAPI emitted a duplicate Operation ID warning for diagnostics alias. Routes still served, but generated-client naming stability should be validated separately; no client-generation failure was reproduced here.
+
+### Probe Script Sources
+
+Full scripts remain `/tmp/upstream-api-startup-probe.py` and `/tmp/upstream-api-native-probe.py`; parent can copy their content into an evidence appendix if needed. Both construct temporary directories, set supported DB/output overrides before importing application modules, generate a process-local development key without logging it, use real FastAPI TestClient lifespan, and print only status/keys/schema counts. No actual secret values or full process environment were printed. No tests, app code, model assets, package declarations, or lockfiles were modified.

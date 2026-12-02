@@ -135,18 +135,18 @@ PROBE_COMPLETE
 - Native model: `src/engines/physics_engines/mujoco/models/generated/golfer.xml:1`, nq=50, nv=49, nu=43.
 - Trigger/reproduction: load that actual model, start recorder, `record_step(control_input=np.zeros(engine.model.nu))`.
 - Observed: `ValueError: could not broadcast input array from shape (43,) into shape (49,)`.
-- Complementary failure: recording without explicit control creates nv-sized zero commands (`_recorder_recording.py:40`), then `compute_analysis_post_hoc` calls `set_control(tau)` (`_recorder_analysis.py:43`), which correctly validates nu in native engine (`physics_engine.py:323`). Observed `Control vector size mismatch: got 49, expected 43`.
+- Complementary failure: recording without explicit control creates nv-sized zero commands (`src/shared/python/dashboard/_recorder_recording.py:40`), then `compute_analysis_post_hoc` calls `set_control(tau)` (`src/shared/python/dashboard/_recorder_analysis.py:43`), which correctly validates nu in native engine (`src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:323`). Observed `Control vector size mismatch: got 49, expected 43`.
 - Impact: current model is natively runnable but generic recording of legal actuator controls is broken; default recorded motion cannot be post-hoc analyzed by this route. Small fully actuated equal-dimension mocks hide the mismatch.
 - Surgical fix: separate `actuator_controls` (nu) from `generalized_forces` (nv), record both explicitly, use engine transmission mapping/native actuator-force outputs at each state rather than padding/truncating. Playback/state restoration must retain command vector separately.
 - Acceptance: native current golfer (50/49/43) record/passive and controlled loops, serialize/reload, compute ZTCF/ZVCF; explicit dimension schema enforced across API and desktop. Do not “fix” by assuming a six-coordinate offset; tendon/muscle/underactuated mappings are not index padding.
 
 #### E02 [HIGH] Even Equal-Dimension Models Have Incorrect Scientific ZVCF Under Nonunit Transmission
 
-- Source path: `src/shared/python/dashboard/_recorder_recording.py:40` assigns actuator input to `tau`; `_recorder_analysis.py:50` passes stored input as generalized force to `compute_control_acceleration_at_state`; `_recorder_analysis.py:56` does same for control acceleration.
+- Source path: `src/shared/python/dashboard/_recorder_recording.py:40` assigns actuator input to `tau`; `src/shared/python/dashboard/_recorder_analysis.py:50` passes stored input as generalized force to `compute_control_acceleration_at_state`; `src/shared/python/dashboard/_recorder_analysis.py:56` does same for control acceleration.
 - Native engine contract: `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:713` defines tau as generalized force (nv); main method applies it through `qfrc_applied` at line 747, bypassing actuator gear. This is correct for its declared generalized-force input, incorrect for the recorder's actuator-command input.
 - Trigger: a legitimate one-joint native MuJoCo motor with `gear="5"`, ctrl=[1].
 - Observed: SDK qfrc_actuator=[5]; native actual acceleration increment =14.468835484819024. Recorder alleged ZVCF/control =2.893767096963805, exactly **five times too small**. nu=nv=1, so dimension-only validation cannot detect it.
-- Related public method: `physics_engine.py:341` calls `data.ctrl` “applied joint torques”; motor gear/gain/tendon/muscle transmission means this name is not generally true.
+- Related public method: `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:341` calls `data.ctrl` “applied joint torques”; motor gear/gain/tendon/muscle transmission means this name is not generally true.
 - Impact: scientifically wrong force attribution and downstream plots without any exception, even in models that appear fully supported.
 - Fix: same typed boundary as E01, but acceptance must independently verify transmission physics. Compute actual generalized actuator force at the recorded activation/control state. A nonlinear actuator also needs activation state and force-length/velocity effects; do not assume `tau = ctrl`.
 - Acceptance: native gear=1,5 and tendon/nonlinear actuator fixtures; recorded generalized forces match native qfrc_actuator; additive pointwise acceleration reconstruction holds under declared external/contact terms. Preserve distinction between joint-space effort and actuator command.
@@ -159,7 +159,7 @@ PROBE_COMPLETE
 - Impact: imported/bundled static ground represented as an ordinary anchored body loses GRF; generic API/recording reads wrong zero. This compounds F02: richer solver results may be misclassified as missing and replaced by fabricated static weight.
 - Fix: qualify the anchored-body set and boundary of the analyzed system; include contacts across moving-system/anchored-ground boundary, preserve sign, exclude internal moving-body contacts. Account for mocap/kinematic support explicitly.
 - Acceptance: world-floor and welded-static-floor equivalence, both geom orderings, friction/shear, body-body self-contact exclusion, multi-foot decomposition; native sign and aggregate/reaction balance.
-- Cross-engine architecture clue: Drake richer provider already finds anchored bodies using `GetBodiesWeldedTo` (`src/engines/physics_engines/drake/python/drake_force_torque.py:298`), while its legacy aggregate sums all nonworld CONTACT wrenches (`drake_physics_engine.py:550`, `drake_force_torque.py:273`). Possible analogous cancellation with nonworld welded floor is a **static candidate**, not native-reproduced because Drake unavailable.
+- Cross-engine architecture clue: Drake richer provider already finds anchored bodies using `GetBodiesWeldedTo` (`src/engines/physics_engines/drake/python/drake_force_torque.py:298`), while its legacy aggregate sums all nonworld CONTACT wrenches (`src/engines/physics_engines/drake/python/drake_physics_engine.py:550`, `src/engines/physics_engines/drake/python/drake_force_torque.py:273`). Possible analogous cancellation with nonworld welded floor is a **static candidate**, not native-reproduced because Drake unavailable.
 
 #### E04 [HIGH] Post-Hoc “Gravity” Series Includes Velocity/Passive Drift
 
@@ -183,8 +183,8 @@ PROBE_COMPLETE
 
 F01 and F02 are now reproduced with actual native MuJoCo engine/model, not only a fake-engine stand-in:
 
-- F01 one-kilogram revolute pendulum at horizontal pose yields generalized gravity torque 4.905 N m, which extractor reports as 4.905 N vertical “GRF”; actual body weight is 9.81 N and there are no contact samples. Source `ground_reaction_forces.py:551` dimensional defect remains.
-- F02 one-kilogram free sphere above a floor has ncon=0 and solver contact [0,0,0]; extractor reports [0,0,9.81], estimated=True. Source `ground_reaction_forces.py:526` availability/value conflation remains.
+- F01 one-kilogram revolute pendulum at horizontal pose yields generalized gravity torque 4.905 N m, which extractor reports as 4.905 N vertical “GRF”; actual body weight is 9.81 N and there are no contact samples. Source `src/shared/python/physics/ground_reaction_forces.py:551` dimensional defect remains.
+- F02 one-kilogram free sphere above a floor has ncon=0 and solver contact [0,0,0]; extractor reports [0,0,9.81], estimated=True. Source `src/shared/python/physics/ground_reaction_forces.py:526` availability/value conflation remains.
 - Existing OpenSim perturbation fallback findings remain source-valid, but they concern a dedicated `perturbation/analyzer.py` path, not all OpenSim dynamics. Main `opensim_physics_engine.py` is a different adapter with real state/control/reaction functionality; avoid saying OpenSim as a whole is synthetic.
 
 ### Deprecated / Stranded Engine Contract Seams
@@ -192,15 +192,15 @@ F01 and F02 are now reproduced with actual native MuJoCo engine/model, not only 
 #### E06 [MEDIUM] Drake and OpenSim Legacy `compute_zvcf` Overrides Miss Current Deprecation Contract
 
 - Normative base contract at `src/shared/python/engine_core/_dynamics_interface.py:301` explicitly says old `compute_zvcf(q)` is deprecated gravity-only, must emit `DeprecationWarning`, and new code must use control acceleration at state (line 313).
-- MuJoCo wrapper `physics_engine.py:991` and Pinocchio `pinocchio_physics_engine.py:667` delegate through shared deprecation helper.
-- Drake `drake_physics_engine.py:713` and OpenSim `opensim_physics_engine.py:1020` instead retain old ZVCF naming/docstrings and compute zero-velocity zero-control gravity/passive acceleration without a warning.
+- MuJoCo wrapper `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:991` and Pinocchio `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py:667` delegate through shared deprecation helper.
+- Drake `src/engines/physics_engines/drake/python/drake_physics_engine.py:713` and OpenSim `src/engines/physics_engines/opensim/python/opensim_physics_engine.py:1020` instead retain old ZVCF naming/docstrings and compute zero-velocity zero-control gravity/passive acceleration without a warning.
 - No production direct `.compute_zvcf(...)` call site was found by `rg -n '\.compute_zvcf\(' src`; modern recorder uses `compute_control_acceleration_at_state`. Therefore this is public/API/extension migration risk and contradictory supported interface, **not a reproduced current internal ZVCF plot bug**. Native conformance tests still explicitly call the old route (`tests/integration/cross_engine/test_opensim_engine_dynamics_parity.py:269`).
 - Fix: consistent deprecated shim + explicit gravity-only route + warnings tests; preserve numeric backward compatibility for one declared migration release.
 
 #### E07 [HIGH, Static Contract Mismatch / Native Unverified] OpenSim `set_control` Does Not Persist Through Generic Step
 
 - `src/engines/physics_engines/opensim/python/opensim_physics_engine.py:363` candidly documents that Manager recomputes controls from model controllers, so a set_control command does not persist across step unless model carries a reproducing controller.
-- Generic API loop unconditionally uses set_control followed by step (`simulation_service.py:569`/571), and OpenSim capability metadata declares `forward_sim=FULL` (`opensim_physics_engine.py:124`) without a machine-readable persistent-control constraint. Instantaneous force sampling can work while commanded rollout does not.
+- Generic API loop unconditionally uses set_control followed by step (`src/api/services/simulation_service.py:569`/571), and OpenSim capability metadata declares `forward_sim=FULL` (`src/engines/physics_engines/opensim/python/opensim_physics_engine.py:124`) without a machine-readable persistent-control constraint. Instantaneous force sampling can work while commanded rollout does not.
 - Existing integration test checks instantaneous state/control force equivalence (`tests/integration/cross_engine/test_opensim_engine_state_control_parity.py:95`), not preservation across integrated steps.
 - Native OpenSim unavailable, so **unverified in container**; this is verified documented source-level mismatch, not a claimed new native test failure.
 - Fix: an actual controller bridge for generic commands or capability gating that refuses unsupported commanded rollout. Acceptance must step with nonzero varying commands on a real model and compare trajectory/applied control trace; static `sample(state)` is insufficient.
@@ -210,10 +210,10 @@ F01 and F02 are now reproduced with actual native MuJoCo engine/model, not only 
 | Layer | Working Evidence / Contract | Important Boundaries |
 |---|---|---|
 | Native MuJoCo wrapper | Real load, forward, step, contact force, pointwise control/dynamics exercised in probes | Working SDK/model does not imply generic recorder works; nu/nv and ground-boundary assumptions break downstream. |
-| Rich MuJoCo force/reaction provider | `physics_engine.py:394` caches source with scratch MjData; native counterfactual restores state in finally at `physics_engine.py:928` | Preserve this isolation; generic recorder currently defeats it at outer layer. |
+| Rich MuJoCo force/reaction provider | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:394` caches source with scratch MjData; native counterfactual restores state in finally at `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:928` | Preserve this isolation; generic recorder currently defeats it at outer layer. |
 | Shared constrained counterfactual primitives | `src/shared/python/simulation_backends/constrained_ztcf_zvcf.py:143` solves drift/control separately at fixed state; avoids old norm-share shortcut | This scientific protocol path is separate from generic dashboard's actuator-command ingestion. Do not label the whole ZTCF implementation wrong because a UI adapter uses wrong inputs. |
 | Ground-reaction observability pipeline | Rich `biomechanics.ground_reaction` and per-engine overlay sources preserve per-foot contacts and unavailable CoP | Legacy `compute_contact_forces` aggregate and `extract_grf_from_contacts` still run alongside it and can disagree. Migrate consumers based on path trace, not deletion by filename. |
-| OpenSim main adapter | Real MatterSubsystem mass matrix, native inverse dynamics, state ordering, analytic Jacobians (`opensim_physics_engine.py:445`,503,527) | Native runtime unverified here; controls, passive muscle state and standalone perturbation helper semantics differ. |
+| OpenSim main adapter | Real MatterSubsystem mass matrix, native inverse dynamics, state ordering, analytic Jacobians (`src/engines/physics_engines/opensim/python/opensim_physics_engine.py:445`,503,527) | Native runtime unverified here; controls, passive muscle state and standalone perturbation helper semantics differ. |
 | Legacy engine counterfactual API | Base shim defines explicit migration from old gravity-only name to new control ZVCF | Two engine overrides have not completed warning/doc migration, and regression tests preserve old semantics. |
 
 ### Roadmap Corrections
@@ -310,6 +310,332 @@ print('NATIVE_STATE_BEFORE_POSTHOC',[x.tolist() for x in before],'AFTER',[x.toli
 np.testing.assert_allclose(r.data['induced_accelerations']['gravity'][1][0],drift)
 assert not np.allclose(gravity,drift)
 assert not all(np.array_equal(x,y) for x,y in zip(before,after))
+print('PROBE_COMPLETE')
+```
+
+
+## Independent Astra Review of the UpstreamDrift Audit
+
+**Scope.** Production source, configuration and tests at `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. I inspected the initial five dossier files, root AGENTS.md and CLAUDE.md, source entry points and consumers, and the test assertions. This review used no repository writes or GitHub operations. Other participants checkpointed the dossiers during the review. A comparison with the pinned SHA at documentation checkpoint `7a7d7249268355cf05124d0b7c378d4d3b85c0d4` showed changes only to the five dossier files. Production line numbers below refer to the pinned SHA. The supplied open-issue snapshots describe issue state at retrieval, independent of source state at the pinned SHA.
+
+### Disposition of the Initial Ten Findings
+
+| Initial ID | Verdict | Evidence and necessary correction |
+|---|---|---|
+| F01 | Confirmed, native | Shipped 1 kg, 1 m horizontal hinged pendulum has no ground contact and a 0.5 m center-of-mass arm (`src/engines/physics_engines/mujoco/models/simple_pendulum.xml:6`). Native MuJoCo 3.17.0 returns generalized gravity −4.903325 N·m for the hinge. The legacy helper publishes +4.903325 N vertical. `src/shared/python/physics/ground_reaction_forces.py:551`, `:557`; the helper documents its deprecated scope at `:504`. A search of tracked Python under src and scripts located the definition, with direct calls in tests only. External callers remain possible. Do not project this failure onto all dashboard GRF data. |
+| F02 | Confirmed, native | On that same fixture the engine reports ncon=0 and contact [0,0,0]. Native MuJoCo processes only world/system pairs at `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py:848`; the legacy magnitude check at `src/shared/python/physics/ground_reaction_forces.py:526` reclassifies the true zero. The observed estimated=True and CoP=None correctly signal some limitations. Existing tests explicitly require a fallback on numeric zero at `tests/unit/test_ground_reaction_forces.py:304` and `tests/unit/physics/test_cop_consolidation.py:134`. Change the legacy compatibility tests deliberately. The hinged pendulum is supported at its pivot, with no *ground contact*. The source defect concerns ground reaction, not the pivot constraint force. |
+| F03 | Confirmed conditional | `src/engines/physics_engines/opensim/python/perturbation/analyzer.py:375`, `:471`, `:489`. For RuntimeError, ValueError or TypeError, or manager None, the fallback advances q with previous qdot and leaves qdot unchanged. An AttributeError from a missing SDK method propagates. No native prevalence or result from a supported OpenSim release established by this reviewer. Other in-tree OpenSim code uses Manager(model), initialize(state), integrate(time) at `src/engines/physics_engines/opensim/python/motion_matching/simulate.py:431` and `src/engines/physics_engines/opensim/python/tour_matching/native_scalar_replay.py:57`. Use its state-ownership and controller conventions for the native repair. |
+| F04 | Confirmed, and named success path also wrong | Generic fallback vector seen in original probe. Regardless of fallback, constructor preserves a requested name at `src/engines/physics_engines/opensim/python/perturbation/analyzer.py:281` and query selects only last body by index at `:421`. Independent call to the imported method with two deterministic body stations returned the *second* position [7,8,9] despite requested first [1,2,3]. Test the override on native multi-body model and reject missing names upfront. |
+| F05 | Confirmed conditional | `src/engines/physics_engines/opensim/python/perturbation/analyzer.py:450` returns (0,0) on the three named exceptions. Actual mandatory metric is final total energy `src/shared/python/perturbation/perturbation_base.py:374`; the stored time series can also mimic conservation. No inference about rate of failure or a measured conservation violation. |
+| F06 | Confirmed conditional, narrow trigger | `src/engines/physics_engines/opensim/python/perturbation/analyzer.py:331`, `:365`, `:397`. ForceSet count drives control rows. Missing excess coefficient rows are padded, surplus coefficient sets are ignored. A Force object completely lacking setControls raises AttributeError, which the except clause does **not** catch. The silent omission is for the listed exceptions raised within the loop. Whether default controls applied after initSystem actuate a specific supported OpenSim release needs a native test. |
+| F07 | Confirmed boundary, native trajectory unverified | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py:123`, `:236`, `:396`, `:413`, `:433`. A correctly sized NaN array passes shape-only checks; invalid dt bypasses a sign-only guard. set_state checks len(q)/len(v), copies and calls forward. A finite-output contract on inverse dynamics checks after native evaluation and does not repair inputs. Test 2-D shape and atomic failed updates as well as nonfinite values. Quaternion normalization is a separate model-specific manifold requirement. |
+| F08 | Confirmed legacy API; preserve working canonical path | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py:155`, `:459`, `:469`; `src/api/routes/physics.py:320`, `:343`. External samples can provide actual numerical forces despite NONE for the intrinsic solver: check per-sample provenance before capability gating. The response already accepts null at `src/api/models/responses.py:288`. The newer dashboard GroundReactionSeries marks missing/partial series unavailable at `src/shared/python/dashboard/_recorder_ground_reaction.py:53`, `:73`. Keep legacy aggregate analysis distinct from that path. |
+| F09 | Raw asset confirmed; user path **passes** | Raw native MjModel.from_xml_path of shadow_hand/scene_both.xml encounters duplicate default classes. Both actual desktop tab and lab build prepare the XML first (`src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/grip_modelling_tab.py:318`, `src/engines/physics_engines/mujoco/python/grip_lab_adapter.py:295`, `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/_grip_modelling_xml.py:381`). Independent native compile, forward, step of build_grip_lab_mjcf('mujoco_shadow_hand_lab') passed with nq=69, nv=66, nu=40, t=.002 s. Reclassify as standalone asset interoperability, remove high-priority product repair and keep hand-owner hold. This proves neither forces nor skin appearance. |
+| F10 | Confirmed historical environment, scope the failures | Historical failing log /tmp/upstream-audit-expanded.log lines 304–308 lists four QPainter tests and one plot-widget test. Original successful rerun has real Qt. `tests/conftest.py:246` installs substitutes in the missing-Qt mode. Gate real-pixel assertions on real Qt and test both modes; mock-based protocol unit tests can remain. No order-dependent failure demonstrated here. |
+
+### Additional Findings Beyond the Initial Audit
+
+1. **High — A native MuJoCo perturbation result mixes sampling instants.** `src/engines/physics_engines/mujoco/python/perturbation/analyzer.py:283` steps, then saves stepped time, qpos, qvel and cached body xpos at line 288. For a 1 kg slide joint along +X with 1 N constant force, 0.1 s Euler step and no gravity, recorded (t, q, body X) rows were (0.1,.01,0), (.2,.03,.01), (.3,.06,.03), (.4,.10,.06). Evaluating FK from the same recorded final q/v yields X=.10 m. The apparent 4 cm endpoint loss belongs entirely to sampling. End-effector finite differences and peak/final speeds use these positions. Kinetic energy at the last sample in this fixture was the correct .08 J; the test does not establish an error in *all* energy channels. Require current-state observables at every sample and verify them against independently recomputed FK. Define whether t=0 and requested t_end are included. This finding is independent of OpenSim availability.
+2. **High — Identical native profiles can receive a perfect-confidence winner; missing records can produce the same verdict.** `src/shared/python/perturbation/perturbation_base.py:589` replaces empty comparison samples with [0.0]; lines 611–615 award each tie to B; line 630 uses 1 minus the median p-value followed by min/max. In the installed SciPy 1.18.1, tied constant samples yield NaN Mann–Whitney p-values. Python min(1.,NaN) returns 1.0. A real two-trial MuJoCo comparison of the very same polynomial with zero noise yields B in all five metrics, confidence=1.0. With injected trial failures (nominals still execute natively), min_success_rate=1 and raise_on_partial_results=True, all five means are 0 for A and B, no samples completed, yet winner B/1.0; run_batch returns success_rate=0, failures=[]. Source `:529`, `:533`, `:587`; config at `src/shared/python/perturbation/config.py:56`. The winner bug is deterministic for ties; p-values/confidence can differ across SciPy versions. A clamped heuristic is not a calibrated probability of superiority. MuJoCo, MyoSuite, Pinocchio and OpenSim import this base; Drake imports another, `src/shared/python/perturbation/analyzer_base.py:363`, with matching empty-sample/tie logic but partial-failure provenance and opt-in strict handling at line 436. Native impact confirmed only on MuJoCo. Guard missing data, finite p-values, equality, and strict failure policy first; estimate profile effects from one trial per seed, preserving common random seeds and metric directions in subsequent study design. Existing tests assert only winner membership and confidence range, `tests/unit/perturbation/test_perturbation_base.py:380`, `:392`.
+3. **High for measured wrenches — Legacy dashboard loses the free moment in angular impulse.** Public GenericPhysicsRecorder.start / record_step / compute_grf_and_wrench_analysis on two measured contract-fixture samples at t=0,1, F=[0,0,100] N, M_origin=[0,0,7] N·m, CoP at origin. Ground-moment buffer correctly stores 7. Recorder publishes angular_impulse_magnitude=0 N·m·s (expected 7), linear impulse=100 N·s. `src/shared/python/dashboard/_recorder_recording.py:179`, `src/shared/python/dashboard/_recorder_analysis.py:136`, `:265`, `src/shared/python/physics/ground_reaction_forces.py:249`, `:402`. Formula applied is only integral of (CoP−ref)×F; a contact free moment, including pure torsion, is lost. Wrench about origin should use M_origin directly, or M_origin−r_ref×F about another point. Do not add another moment-arm term to an already transported moment. Distinguish the legacy method's result from the newer canonical per-foot service. The test uses a six-component provider, supported explicitly by recording lines 183–186, not proof that the default MuJoCo contact query supplies such a wrench.
+4. **Medium — Unavailable planes yield measured-looking zero projections.** In the same dashboard check, force magnitude was 100 N and no club trajectory/FSP was available. The returned fsp={} but all six wrench_swing_plane channels were numerical zero arrays. `src/shared/python/dashboard/_recorder_analysis.py:209`, `:253`. Status must flow into each exported plot/series; an unrelated empty FSP object is easy for consuming plotters to miss. CoP and moment buffers also initialize as all zeros at `src/shared/python/dashboard/recorder.py:219` and `:222`. Require unavailable/available-zero behavior separately with valid frame IDs and masks.
+5. **Medium, legacy verifier only — Two empty GRF series pass every check.** `src/shared/python/physics/ground_reaction_forces.py:602`, `:613`, `:622` and short-series returns at `:242`. With times=[], F/M/CoP arrays shape (0,3), validate_grf_cross_engine reports force_magnitude=True, cop_position=True, angular_impulse=True. No production callsite found under src/scripts, and no package-wide certification claim follows. Require data-window/sample sufficiency, explicit skipped/unavailable, matching time bases. Distinct from the intended magnitude-only comparison.
+6. **OpenSim timing and resource follow-ups.** `src/engines/physics_engines/opensim/python/perturbation/analyzer.py:334`, `:344`, `:361`: records t=step*dt before each integration and does not capture the integrated final sample. With .10 end and .01 step the last returned time is .09 s, whereas motion_duration uses the last minus first timestamps in `src/shared/python/perturbation/perturbation_base.py:393`. Min-two-steps can extend past requested times for shorter intervals. Default constructor at analyzer.py:269 constructs CWD/minimal_pendulum.osim; it reuses an arbitrary existing file of that name, or creates a persistent file. Unit fixture at `tests/unit/engines/opensim/test_opensim_perturbation_analyzer.py:208` instantiates default with no model path. Separate file-isolation work and a native terminal-state check from correcting runtime fallbacks. No live OpenSim SDK for this check.
+
+### Dossier and Roadmap Adjustments
+
+- **Catalog.** Keep native asset compile/forward/step, GTK/Qt pixel checks, canonical package loading, and user-facing product routes as separate qualification columns. Raw broken bilateral vs working generated adapter demonstrates why. Main-guard inventories and name-matched tests describe discovery rather than actual product pathways. For #16057 and #16082 identify each adapter, source quantity/provenance, synchronization, frame and pixel qualification independently. Existing FSP/ISP/MacKenzie code does not close all issue acceptance criteria. Original raw MJCF status table lists files as partial despite qualifying some below; connect rows to their own receipt.
+- **Scientific dossier.** Lead with a user-observable route and counterexample. Keep the regex index searchable but clearly subordinate to rerunnable results. The shared comparison failure, MuJoCo endpoint/FK inconsistency and recorder angular impulse are scientifically consequential. Distinguish conditional fallback corruption from uncaught exceptions on missing bindings, and legacy from canonical. F01/F02 are one root cause with two physical counterexamples. Preserve no-claim boundaries for real-patient/athlete/clinical correctness and unavailable SDKs.
+- **Architecture.** Reconcile the two perturbation base implementations (strictness/failure ledger, report types, fake sample logic) before extracting large unrelated classes: divergences currently alter statistical decisions depending on engine. Trace the public Unreal import via `src/unreal_integration/__init__.py:122` vs old factory via `src/unreal_integration/_viewer_factory.py:4`. Before a new Tools bootstrap initiative, inspect working remediation already at `src/__init__.py:143`–148 and installed-provider support at `:112`. A raw successful hash match or zero obvious imports does not justify file deletion.
+- **CI dossier.** Single successful run 46823039992 is merge_group. Verify wall time vs required-check path; no globally ranked tests from blocked log host. Summed job elapsed divided by N is a historical-load heuristic, not a lower bound on a different partition with xdist idle/skew/setup overlap. No empirical acceleration yet. The independent CI lane reproduced explicit fast-tier file paths assigned to every shard; make exact multiplicity (coverage union alone misses duplicates), directory and explicit-file scopes, changed tier, and empty selection part of acceptance before adding concurrency. Compare equivalent event, selected set, workers, runner supply, cache warmth and queue timings. Report a pilot's range/median and finite-sample p95 uncertainty; five samples are inadequate for a reliable p95 service-level claim.
+- **Suggested implementation ordering.** (1) Correct recorder applied generalized torque vs actuator command including non-unit transmission/nu != nv, and restore per-channel observability/physical moments in separate slices. (2) Fix falsely conclusive perturbation comparison and missing strict failure semantics; do not weight empty data as zeros. (3) Synchronize native MuJoCo perturbation FK with each recorded generalized state. (4) Fix fast-tier test multiplicity and ship repeatable per-tier selection/duration receipts under #16139. (5) Guard OpenSim perturbation fallback/actuator/EE contract with a qualified native positive response, named end effector and failure fixtures. (6) Close raw contact availability and dimensional GRF gap in bounded legacy/HTTP/recorder slices. (7) Prioritize metadata-loss on terrain/public interchange and active high-ROI user request issues against large refactors. (8) Repartition empirically once receipts and runner capacity justify it. Remaining renderer qualification, feed provenance and frame correctness can be done without touching held hand/Sidekick work. Drop original hand-fix urgency and new generic bootstrap rank. Roadmap effort sizes, user impact frequency and p95 targets remain proposals. Independent recorder-control/terrain/fast-shard evidence came from other audit lanes; directory paths and acceptance receipts should accompany those claims in the final dossier.
+- **Safety/ownership of conclusions.** Open #15014 is a cue to check each alleged defect at the pinned SHA; its open state is not a reproduction of all subclaims. Historical #15008 explicitly excludes terrain. Headline release blocking merits runtime/consumer evidence, uncertainty, and failed cases, rather than regex-count volume.
+
+### Reproducibility
+
+Run shell from `/workspace/UpstreamDrift` with the restored Tools pin. Test/probe outputs below live in /tmp. Native or imported-method tests are labeled separately above. The deliberately failed trial path changes one instance's simulation callable and preserves its real nominal simulation, avoiding a false claim of routinely failing native dynamics.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 MPLCONFIGDIR=/tmp/astracache QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl SDL_VIDEODRIVER=dummy XDG_CACHE_HOME=/tmp/astracache PYTHONPATH=.:vendor/ud-tools/src
+/workspace/venvs/upstream/bin/python /tmp/upstream-astra-probe.py
+/workspace/venvs/upstream/bin/python -c 'import mujoco; from src.engines.physics_engines.mujoco.python.grip_lab_adapter import build_grip_lab_mjcf; m=mujoco.MjModel.from_xml_string(build_grip_lab_mjcf("mujoco_shadow_hand_lab")); d=mujoco.MjData(m); mujoco.mj_forward(m,d); mujoco.mj_step(m,d); print(m.nq,m.nv,m.nu,d.time)'
+/workspace/venvs/upstream/bin/python -m pytest -q --no-cov -p no:cacheprovider tests/unit/test_ground_reaction_forces.py tests/unit/physics/test_cop_consolidation.py tests/unit/perturbation/test_perturbation_base.py tests/unit/engines/opensim/test_opensim_perturbation_analyzer.py --junitxml=/tmp/upstream-astra-review-tests.xml
+```
+
+All three commands exited 0. XML has 95 selected tests, 0 errors, 0 failures and 0 skips (4.929 s). Repository default marker expression filters native/slow tests; this test count is not native OpenSim evidence. Runtime was CPython 3.12.14, MuJoCo 3.17.0, SciPy 1.18.1 and NumPy 2.5.5. Standalone SciPy returned p=NaN on constant vs constant and p=1 for [1,2,3] vs itself. All probe source is preserved below for replay in another checkout.
+
+```python
+from types import SimpleNamespace as NS
+import numpy as np, mujoco
+from src.shared.python.physics.ground_reaction_forces import extract_grf_from_contacts, GRFTimeSeries, validate_grf_cross_engine
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+from src.engines.physics_engines.mujoco.python.perturbation.analyzer import MuJoCoPerturbationAnalyzer
+from src.shared.python.perturbation.config import PerturbationConfig
+from src.engines.physics_engines.opensim.python.perturbation.analyzer import OpenSimPerturbationAnalyzer
+from src.shared.python.dashboard.recorder import GenericPhysicsRecorder
+
+e=MuJoCoPhysicsEngine()
+e.load_from_path('src/engines/physics_engines/mujoco/models/simple_pendulum.xml')
+e.forward()
+r=extract_grf_from_contacts(e,['pendulum'])
+print('native legacy GRF',mujoco.__version__,e.data.ncon,e.compute_gravity_forces(),e.compute_contact_forces(),r.force,r.estimated)
+
+xml='<mujoco><option timestep="0.1" gravity="0 0 0" integrator="Euler"/><worldbody><body name="slider"><joint name="x" type="slide" axis="1 0 0"/><geom type="sphere" size=".1" mass="1"/></body></worldbody><actuator><motor joint="x"/></actuator></mujoco>'
+a=MuJoCoPerturbationAnalyzer(model_xml=xml,t_end=.4,ee_body_name='slider')
+p={'coeffs':[[1.]]}
+a.set_base_torque_profile(p)
+r=a._nominal_result
+print('native trajectory t,q,v,EE_x,KE',np.column_stack((r.t,r.qpos_traj[:,0],r.qvel_traj[:,0],r.ee_pos_traj[:,0],r.kinetic_energy_traj)))
+ref=mujoco.MjData(a._model)
+ref.qpos[:]=r.qpos_traj[-1]; ref.qvel[:]=r.qvel_traj[-1]; mujoco.mj_forward(a._model,ref)
+print('forward FK, KE at recorded endpoint',ref.xpos[-1],ref.energy[1])
+cfg=PerturbationConfig(n_trials=2,noise_amplitude=0,seed=2026,min_success_rate=1.,raise_on_partial_results=True)
+c=a.compare_profiles(p,p,cfg)
+print('identical native profiles',c.winner,c.confidence,{k:v['winner'] for k,v in c.metric_comparisons.items()})
+cfg.noise_amplitude=.1
+native=a._simulate
+def fail_if_perturbed(coeffs):
+    if coeffs!=p['coeffs']:raise RuntimeError('Injected integration failure')
+    return native(coeffs)
+a._simulate=fail_if_perturbed
+c=a.compare_profiles(p,p,cfg)
+s=a.run_batch(cfg)
+print('all nonnominal runs deliberately failed; strict config',c.winner,c.confidence,c.metric_comparisons,'batch',s.success_rate,s.failures)
+
+class Body:
+    def __init__(self,pos): self.pos=pos
+    def findStationLocationInGround(self,state,loc):return self.pos
+class Bodies:
+    def __init__(self):self.bodies=[Body([1.,2.,3.]),Body([7.,8.,9.])]
+    def getSize(self):return 2
+    def get(self,index):return self.bodies[index]
+os=object.__new__(OpenSimPerturbationAnalyzer); os._ee_body_name='requested_first'
+print('OpenSim adapter requested first but obtains',os._end_effector_position(NS(Vec3=lambda *a:a),None,Bodies(),NS(findStationLocationInGround=lambda s,pos:pos), np.zeros(2)))
+
+class Engine:
+    t=0.
+    def get_full_state(self): return {'q':np.array([0.]),'v':np.array([0.]),'t':self.t,'M':np.array([[1.]])}
+    def compute_contact_forces(self): return np.array([0.,0.,100.,0.,0.,7.])
+eng=Engine(); rec=GenericPhysicsRecorder(eng,max_samples=4,initial_capacity=4);rec.start()
+rec.record_step();eng.t=1.;rec.record_step()
+r=rec.compute_grf_and_wrench_analysis(impact_time=.5)
+print('dashboard measured force and moment',rec.data['ground_forces'][:2],rec.data['ground_moments'][:2], 'measured wrench -> summary',r['grf_analysis'],'FSP missing',r['fsp'],{k:v.tolist() for k,v in r['wrench_swing_plane'].items()})
+empty=GRFTimeSeries(np.empty(0),*(np.empty((0,3)) for _ in range(3)))
+print('cross validation, no samples',validate_grf_cross_engine(empty,empty))
+ ```
+
+### Airborne Control for F02
+
+A second native run used a genuinely free-falling 2 kg rigid sphere named foot, center initially 2 m above a floor, radius .1 m, gravity 9.80665 m/s². After five default .002 s steps, t=.01, z=1.999411601, vz=−.0980665, ncon=0, native force=[0,0,0] N, legacy output=[0,0,19.6133] N, estimated=True. Exit 0. This isolates zero-versus-unavailable even when generalized gravity is a dimensionally legitimate pure translation. The independent single-hinge fixture above isolates the rotational N·m vs N error.
+
+```python
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+from src.shared.python.physics.ground_reaction_forces import extract_grf_from_contacts
+e = MuJoCoPhysicsEngine()
+e.load_from_string('<mujoco><option gravity="0 0 -9.80665"/><worldbody><geom type="plane" size="5 5 .1"/><body name="foot" pos="0 0 2"><freejoint/><geom type="sphere" size=".1" mass="2"/></body></worldbody></mujoco>', 'xml')
+e.forward()
+for _ in range(5):
+    e.step()
+f = extract_grf_from_contacts(e, ['foot'])
+print(e.get_time(), e.data.ncon, e.data.qpos[2], e.data.qvel[2], e.compute_contact_forces(), f.force, f.estimated)
+```
+
+
+## Historical Model/Data Audit Reconciliation
+
+Audited production source SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only second-wave review, source unchanged. Current open issue #15014 is a historical checklist, not proof all eleven findings still occur. Its body cites November 10 source (`02450ff99d`/`c8814a1b9d`), while the current source contains explicit fixes and regressions.
+
+### Issue #15014 Reconciliation Table
+
+| Historical Item | Current Source and Evidence | Current Disposition |
+|---|---|---|
+| C1 Simscape world right/left prose | `src/motion_capture/reconstruct/model/golfer.py:27` says y golfer-left, and exported convention note `:320` agrees; matrix `:53` remains proper right-handed re-axing. | Fixed at inspected SHA. Do not repeat the historical misleading-header claim. |
+| C2 inverse pelvis translation map | `src/motion_capture/reconstruct/model/golfer.py:350`–355 stacks Simscape translation and multiplies by inverse orthogonal map. Actual regression `tests/motion_capture/reconstruct/model/test_golfer.py:171` tests inversion; original hand overwrite is no longer required. | Fixed on inspected path; selected regression suite passed. This is Python frame transformation evidence, not MATLAB R2025b execution. |
+| C3 Dempster/Zatsiorsky mass over-normalization | `src/shared/python/anthropometrics/estimators/_ratio_table_estimate.py:77` calls `resolve_humanoid_segment_table`, implemented by `src/shared/python/anthropometrics/estimators/_humanoid_expansion.py:1`/`:128`, carving virtual masses and splitting trunk rather than repeating full trunk mass. `tests/unit/anthropometrics/test_coarse_table_mass_fractions_15014.py:68` asserts published limb fractions. | Fixed headline numerical error. Actual estimates at 73kg: Dempster left thigh7.3kg, Zatsiorsky10.3368kg; both total73kg. These estimates are population-prior models, not subject calibration. |
+| C4 rotations dropped in converter | URDF joint/visual RPY now goes through `_rpy_to_mjcf_quat_attr` (`src/shared/python/model_generation/converters/mjcf_converter.py:145`, `:445`, `:489`), and regression test has nonzero joint/visual rotations (`tests/unit/tools/model_generation/test_mjcf_converter_roundtrip.py:167`). But inertial orientation still dropped and MJCF Euler semantics still wrong (M01/M02 below). | **Partially fixed, two reproduced remaining defects.** Do not describe converter as dropping every joint rotation now. |
+| C5 model geometry lengths versus de Leva endpoint lengths | `docs/user_guide/anthropometrics.md:67` distinguishes estimator conventions; test `tests/unit/anthropometrics/test_mocap_review_15014c.py:61` requires model-geometry/endpoint disclosure. | Disclosure/test added. No independent anatomy/inertia calibration performed here; disclosure is not proof physical estimates satisfy a specific subject's inertias. |
+| C6 fabricated circular C3D markers | `src/shared/python/data_io/export.py:445` now explicitly refuses this joint-angle placeholder, logs canonical marker exporter and returnsFalse at`:463`, with no file written. Real marker path points to `src.motion_capture.canonical_c3d_exporter.export_markers_to_c3d`. | Hazard fixed fail-closed. This compatibility hook is intentionally unsupported, not a working C3D writer. Distinguish canonical real marker exporter from dataset UI formats (W3). |
+| C7 anatomical joint-axis interpretation | Elbows retain y-axis at `src/shared/python/humanoid_character_builder/core/segment_definitions.py:591`/`:600`. Original finding was medium-confidence global-frame derivation. | Unresolved anatomical qualification, not newly proved defect: needs frame-chain/FK derivation on actual generated model and anatomical reference. No scalar axis-text inference promoted to native bug. |
+| C8 Drake free-base naming/convention | `tests/unit/anthropometrics/test_mocap_review_15014c.py:77` checks explicit distinction between synthetic XYZ revolute chain, Drake RollPitchYaw and quaternion native layout; corresponding adapter/guide documentation updated. | Documentation correction verified by selected tests; native Drake interoperability unverified in container. |
+| C9 lumbar axis/range interpretation | Historical low/medium-confidence concern depends on local body frames and physical specification. | Not native-requalified; no new finding asserted. Preserve question in issue until independent actual FK/joint-coordinate interpretation. |
+| C10 gait-origin 6Hz filter default | `tests/unit/anthropometrics/test_mocap_review_15014c.py:87` checks explicit gait-origin/downswing warning and 12–20Hz guidance in filter docstring. | Disclosure fixed; data-specific cutoff adequacy unverified. Do not treat a doc warning as a validated filtering protocol. |
+| C11 sibling Tools module shadowing | `src/shared/python/anthropometrics/estimators/_local_anthropometry.py:13` fails closed when resolved anthropometry file escapes local shared-Python root. Regression test `tests/unit/anthropometrics/test_mocap_review_15014c.py:20` checks external/missing provenance rejection. Actual runtime module locations confirmed local. | Guard implemented and tests pass. Broader arbitrary path contamination is not globally proved impossible. |
+
+### M01 [HIGH] — Rotated Inertial Frames Still Lose Their Physical Tensor Orientation
+
+Exact paths: `src/shared/python/model_generation/converters/urdf_parser.py:548` reads inertial `<origin xyz>` but ignores `rpy`; `:565` stores tensor components directly as if in link frame. MJCF emitter `src/shared/python/model_generation/converters/mjcf_converter.py:153` writes inertia unchanged with no orientation at`:172`. Reverse MJCF parser `:582` reads `diaginertia/fullinertia` without the inertial quaternion/Euler rotation, and exported URDF origin becomes zero rotation.
+
+Concrete source-level numeric reproduction (no SDK mock): a valid anisotropic inertia `diag(0.1,0.2,0.25)` kg·m² with URDF inertial `rpy=(0,0,π/2)` should be `diag(0.2,0.1,0.25)` in the link frame. Actual parser returns `(0.1,0.2,0.25)` and emitted MJCF has `diaginertia="0.1 0.2 0.25"` with no `quat`, changing physical inertia. Reverse input with MJCF inertial quaternion `[sqrt(.5),0,0,sqrt(.5)]` likewise becomes URDF `rpy="0 0 0"` with unchanged diagonal.
+
+Impact: imported and converted non-axis-aligned inertial frames change angular momentum/dynamics even though newer joint/visual rotation tests pass. Minimal repair: preserve inertial orientation explicitly or rotate the full symmetric inertia tensor into the declared canonical link basis (`R I Rᵀ`), retaining COM translation and sign/order. Acceptance requires nonzero inertial orientation + anisotropy + offdiagonal tensor cases in both directions, followed by native mass-matrix/energy equivalence. Do not merely add `rpy` strings without checking tensor representation and basis.
+
+Probe `/tmp/upstream-model-data-probe.py`, cwd repository root:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python /tmp/upstream-model-data-probe.py
+```
+
+Exit0. Output includes `URDF_PARSE_INERTIA 0.1 0.2 0.25`, `EXPECTED_LINK_FRAME_INERTIA [0.2 0.1 0.25]`, and emitted MJCF/URDF proving rotation loss. Script uses actual `MJCFConverter`, no AST extraction or patched classes. The module's actual runtime file is this local checked-out source, not a different installed Tools version.
+
+### M02 [HIGH] — MJCF Euler Parsing Confuses Intrinsic and Extrinsic XYZ
+
+Exact path: `src/shared/python/model_generation/converters/mjcf_converter.py:205`–209 reads incoming MJCF `euler`, then calls SciPy `Rotation.from_euler("xyz", ...)` (extrinsic lowercase sequence). Default MuJoCo `eulerseq="xyz"` means intrinsic body-axis rotations. Noncommuting multi-axis angles therefore require different URDF fixed-axis RPY; scalar or single-axis cases conceal the issue. Compiler angle unit is processed, but Euler sequence semantics are not propagated into `_origin_from_mjcf_element`.
+
+Actual native MuJoCo3.17 comparison, no mocks: body `euler=".3 .4 .5"`, compiler `angle="radian"`, native body quaternion `[0.93159059,0.19050591,0.15409708,0.26851547]`. Converter reports fixed-axis URDF RPY `(0.3,0.4,0.5)`. Rotation difference is **0.2702068655365762rad (~15.48°)**.
+
+Exact command, exit0:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src /workspace/venvs/upstream/bin/python - <<'PY'
+import numpy as np,mujoco
+from scipy.spatial.transform import Rotation
+import defusedxml.ElementTree as ET
+from src.shared.python.model_generation.converters.mjcf_converter import _origin_from_mjcf_element
+xml='<mujoco><compiler angle="radian"/><worldbody><body name="b" euler=".3 .4 .5"><freejoint/><geom type="sphere" size=".1" mass="1"/></body></worldbody></mujoco>'
+m=mujoco.MjModel.from_xml_string(xml)
+w,x,y,z=m.body_quat[1]
+native=Rotation.from_quat([x,y,z,w]).as_matrix()
+o=_origin_from_mjcf_element(ET.fromstring(xml).find('.//body'),'radian')
+converted=Rotation.from_euler('xyz',o.rpy).as_matrix()
+print(m.body_quat[1],o.rpy,Rotation.from_matrix(native.T@converted).magnitude())
+PY
+```
+
+Minimal fix: thread validated compiler `angle` **and** `eulerseq` through all body/geom/inertial orientation parsing and convert native rotation to URDF extrinsic RPY/quaternion consistently; fail explicit for unsupported orientation encodings. Acceptance: native body/visual orientation agreement with noncommuting triples, degree/radian units, explicit mixed-case Euler sequences, near-singular representations and quaternion roundtrips. Existing joint quaternion output fix is correct and should be preserved.
+
+### Existing Regressions Executed
+
+From repository root, command:
+
+```sh
+QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/unit/anthropometrics/test_coarse_table_mass_fractions_15014.py tests/unit/anthropometrics/test_mocap_review_15014c.py tests/unit/tools/model_generation/test_mjcf_converter_roundtrip.py tests/unit/data_io/test_export.py tests/motion_capture/reconstruct/model/test_golfer.py --no-cov --junitxml=/tmp/upstream-model-data-tests.xml
+```
+
+Exit0: **77 passed, 1 deselected**, 4 warnings in12.56s. Native Drake/OpenSim/Simscape were not run. Passing tests establish implemented fixes on covered cases but do not cover M01/M02. One deselection is default marker filtering, not an executed test.
+
+### Plan Assessment and Ownership
+
+#15014 remains open, but acceptance checkboxes are stale/coarse. Split status into already fixed regressions, disclosed scientific assumptions, remaining concrete converter defects and genuinely unverified anatomical/native items. Do not create an eleven-item duplicate implementation campaign from the historical issue body. The older audit #15008 explicitly excluded terrain; current terrain roundtrip defects therefore add uncovered scope rather than contradicting that audit's claimed execution.
+
+Several converter modules retain child-copy/canonical Tools ownership warnings. This review inspected actual local consumer resolution, not an assertion that all model-generation code belongs locally. Before a code fix choose canonical owner plus pinned consumer update and test both; do not edit vendored source or silently repair only an inactive duplicate. No source or issue changes are authorized by this report.
+
+
+## Ball, Impact, Putting, and Bunker Provider Review
+
+Audited production source SHA: `c2ca26a95243b1f1ffe006fcc8cc1fae5a778528`. Read-only source/issue inspection and bounded executable probes; no repository files, git state, or GitHub state changed. This second-wave slice covers actual provider selection and a concrete migrated putting adapter inconsistency, not exhaustive ball-flight calibration or full bunker native qualification.
+
+### B01 [HIGH] — Active Putting Adapter's Scientific Queries Disagree With Its Own Corrected Solver
+
+The default putting loader returns `SharedPuttingEngine` (`src/engines/loaders.py:475`, `:484`, `:489`), not the legacy hand-rolled simulator. That matters: finding obsolete code in the old simulator alone would not prove a current route defect. Here the default engine itself contains the discrepancy.
+
+#### B01a: Rolling Slope Acceleration Diverges at the Adapter Boundary
+
+- Canonical putting ground-mode solver explicitly applies solid-sphere rotational inertia: rolling branch scales gravity-on-slope by `5/7` (`src/shared/python/putting_dynamics/solver.py:195`, `:200`–204).
+- Active adapter `_slope_accel` still returns full `-g*gradient` (`src/engines/physics_engines/putting_green/python/shared_engine.py:313`–316); `_rolling_drift_accel` uses this unchanged (`:322`), as do `compute_drift_acceleration` (`:216`) and `compute_ztcf` (`:236`). Its module description explicitly says these queries assume steady rolling (:15–20), so the missing rotational correction is not an intentional sliding-model selection.
+- Concrete direct-function probe: identical 2% plane, same friction parameters and `(q,v)=(0,0,1,0)`, core `_derivative(..., sliding=False)` = `[-0.4092652362204725, 0] m/s²`; adapter drift = `[-0.3532272362204725, 0] m/s²`. Difference `+0.056038` is `(2/7)*g*0.02`. Sampling a corrected precomputed trajectory can therefore coexist with incorrect generic drift/ZTCF/gravity diagnostics.
+- Surgical direction: derive adapter rolling queries from the shared rolling equation/provider rather than maintaining a second slope law. Define whether force-space mass is translational `m` or an effective rolling inertia, and consistently map the rolling constraint; do not indiscriminately multiply every gravity force by 5/7 without defining physical support forces.
+- Acceptance: rolling-mode finite-difference acceleration from actual sampled trajectory matches query at same state/phase and surface, for multiple grades/aspects and friction fields. Keep slide/airborne branches explicitly unsupported or separately qualified; `(q,v)` alone does not carry those state channels.
+
+#### B01b: Bias and Inverse-Dynamics Queries Violate the Generic Engine Equation
+
+- Base scientific interface declares bias `C(q,v)+g(q)` (`src/shared/python/engine_core/_dynamics_interface.py:40`) and inverse dynamics `tau=M@qacc+C@v+g` (`:88`); its drift equation is `M^-1*(-C@v-g)` (`:152`).
+- `SharedPuttingEngine.compute_bias_forces` instead returns **positive** `mass*drift` (`src/engines/physics_engines/putting_green/python/shared_engine.py:182`–184), and `compute_inverse_dynamics` returns only `mass*qacc` (`:202`–206), with no cancellation of friction/slope bias.
+- Same executable state yields `M@drift + bias=[-0.0324474539192126,0] N`, not zero passive control. `compute_inverse_dynamics(compute_drift_acceleration())` returns `[-0.0162237269596063,0] N`, despite this being the adapter's own passive zero-control acceleration. This is a direct algebraic contract failure, separate from the 5/7 slope mismatch.
+- Impact: generic cross-engine dynamics/reconstruction and force attribution can be internally inconsistent although the engine passes structural `PhysicsEngine` checks and its sampled putt eventually stops.
+- Surgical direction: choose one shared sign convention `M qdd + b = tau`, implement `b=-M*drift` under the declared reduced rolling model, and include bias in inverse dynamics. Define contact/rolling-constraint reaction handling rather than double-counting it.
+- Acceptance: native/pure rolling state with zero command satisfies `M@drift+b≈0`; inverse-dynamics of passive drift is zero; arbitrary `qacc` reconstructs through the declared forward equation. Include grade/friction and v=0/restart boundary fixtures.
+
+#### Exact Reproduction
+
+Working directory `/workspace/UpstreamDrift`:
+
+```sh
+PYTHONPATH=.:vendor/ud-tools/src QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python /tmp/upstream-putting-core-repro.py
+```
+
+Exit **0**; no SDK mocks, no native extension required. Script source:
+
+```python
+import numpy as np
+from src.engines.physics_engines.putting_green.python.shared_engine import SharedPuttingEngine
+from src.shared.python.putting_dynamics import HeightField, SurfaceSpec
+from src.shared.python.putting_dynamics.solver import _derivative
+s0 = SurfaceSpec.flat_uniform()
+s = SurfaceSpec(height=HeightField.planar(2., 0.), friction_field=s0.friction_field, friction=s0.friction)
+e = SharedPuttingEngine(s)
+e.set_state(np.array([0., 0.]), np.array([1., 0.]))
+core = np.array(_derivative((0., 0., 1., 0., 1.), False, s)[2:4])
+print('solver_rolling_drift', core.tolist(), 'wrapper_rolling_drift', e.compute_drift_acceleration().tolist())
+print('difference', (e.compute_drift_acceleration()-core).tolist())
+print('M_drift_plus_bias', (e.compute_mass_matrix()@e.compute_drift_acceleration()+e.compute_bias_forces()).tolist())
+print('inverse_for_actual_passive_drift', e.compute_inverse_dynamics(e.compute_drift_acceleration()).tolist())
+np.testing.assert_allclose(e.compute_drift_acceleration()[0]-core[0], (2./7.)*9.80665*.02, atol=1e-10)
+```
+
+The assertion confirms the faulty current mismatch; it is not the desired regression criterion. Logs preserved `/tmp/upstream-putting-core-repro.log`.
+
+### What Actually Works, Is Deprecated, or Is Unavailable
+
+| Product Path | Actual Invoked Provider / Evidence | Current Verified Status and Important Boundary |
+|---|---|---|
+| REST `/tools/ball-flight` | `src/api/routes/ball_flight.py:218` → `FlightModelRegistry.get_model` → `.simulate` at :222–227; SciPy RK45 at `src/shared/python/physics/flight_models.py:529`/560 | Real default simulation completed without Rust: 600 samples, carry 230.34084011718522 m, apex 26.17228458150642 m, flight 5.980542403748181 s, termination landed. This is executable provider evidence, not empirical calibration. |
+| Matched-swing flight / ball-flight GUI | `src/shared/python/physics/swing_ball_flight_pipeline.py:530` → `BallFlightSimulator`; GUI `src/tools/ball_flight_gui/gui.py:405`–408 | Core simulator gates Rust availability/revision at `src/shared/python/physics/ball_simulator.py:160`–168; actual trajectory call failed closed in this container with missing kernel. **Unverified native flight in container**, not a fabricated Python fallback. |
+| Flight coefficient/model families | `src/shared/python/physics/flight_models.py:43`–48, `:80`–95 | REST models intentionally use constant-spin calibration/lift cap distinct from decaying-spin core. Comparing carries across APIs without model identity is not a parity test. Current comments explicitly document the distinction; do not call it hidden approximation solely from different constants. |
+| Legacy ball-flight module | `src/shared/python/physics/ball_flight_physics.py:15`–23, :49–77 | Compatibility façade reexports canonical simulator and DTOs; not an independent obsolete integrator to delete. Retirement should preserve external imports. |
+| Swept matched-swing impact | `src/shared/python/impact/__init__.py:57` → sweep → resolve → independent ledger → gated launch; `src/shared/python/impact/impulse_balance.py:243`, `src/shared/python/impact/ball_launch.py:62` | Pure numerical impulse tests pass, including oblique spin, friction cone and tampered-state balance rejection. A single-impulse model is an explicit model assumption, not empirical club/ball validation. |
+| Bunker F0 launch model | `src/bunkershot3d/ball/pipeline.py:117` → `compute_ball_launch_from_splash` | Explicitly only SPLASH regime; direct/bladed/no-hit/buried-no-release are refused at :138. The transferred impulse remains uncalibrated-model output with provenance, not physically validated bunker prediction. |
+| Bunker flight and rollout display | `src/tools/bunker_shot_gui/model.py:552` → `flight.bunker_flight`; `src/tools/bunker_shot_gui/flight.py:70`, :106–114 | Real source path integrates core flight then interpolates first contact and uses green solver; runtime unavailable here because Rust kernel absent. Earlier issue prose stating no rollout anywhere is historical and should not be repeated as current truth. |
+| Bunker “3D sand” | `src/bunkershot3d/solvers/capability.py:1`–24 | Honest fail-closed register: F0 DRFT has no transported sand; F1 MPM is **2D plane strain**, continuum points with cylindrical ball; extruding a 2D slice is not genuine resolved 3D grain physics. Chrono path is coarse-grained mock-tested debt. Displayed particles do not prove 3D spherical spin or native grain trajectories. |
+| Putting default | `src/engines/loaders.py:475`, `src/engines/physics_engines/putting_green/python/shared_engine.py:10`–20 | Shared full airborne/slide/roll mode machine precomputed and sampled. Counterfactual reduced-model queries remain inconsistent (B01). The earlier source solver's 5/7 fix exists; do not claim all putting integration still applies full g. |
+| Offline Putting Studio JS | `src/apps/putting_studio/SUNSET.md:1`, :29–35 | Intentionally retained offline copy with size/no-network/parity gates, not arbitrary dead duplication. Source says fixtures detect drift, not physical accuracy (:49 onward). Do not delete without meeting sunset criterion. |
+
+### Readiness and Plan Reconciliation
+
+Current open issue bodies are from parent-provided `/tmp/upstream-open-issues.json`; source statements are verified at audited SHA, whereas issue prose may describe older commits.
+
+- **#15008 / closed child #15010:** parent audit lists slope factor, flight-model disagreement and angular-impulse defects as addressed. Current rolling solver visibly includes 5/7, and current impulse model has explicit torque/energy ledger tests. B01 is a residual **active adapter migration** defect, not justification to repeat the whole old issue as unresolved. Add a shared-engine query/trajectory conformance test, rather than only testing old green-surface slope parity.
+- **#15443 (matched-golfer end-to-end flight):** the investigation-first sequencing is sound: distinguish delivery spin/loft/timing versus flight model, per-club reference fixtures, then fixes. It already records why rigid-shaft delivery changes spin loft and why stale Rust physics revisions matter. Preserve provider identity, published launch-condition source/uncertainty, spin-decay/model-family distinctions and held-out reference shots. A benchmark of the REST constant-spin provider cannot qualify the Rust matched-swing route. Do not tune lift/drag merely to hit one desired carry number. Full sourced reference-flight campaign not executed here due missing kernel.
+- **#15805 (Bunker realism):** freeze baseline → frame/orientation → signed impulse handoff → shared timestamped playback → calibration is well ordered. Keep F0 `beyond_validation` visible and prohibit fake particles; F1 plane-strain limitation remains even when real 2D MPM snapshots are rendered. Add an explicit capability acceptance that rejects claims of genuine 3D grain motion or spherical 3D ball spin until a qualifying backend exists. The 8–15 m desired carry target and 4,000–8,000 rpm expectation are not independent measurements by themselves; require sourced reference conditions and calibration/held-out split.
+- **Bunker qualification:** `src/bunkershot3d/vandv/measurement_intake.py:193` derives shipped credibility from admitted measurement records and rejects synthetic records (:213). Docstring says register is empty today (:203); actual measurement inventory was not modified or independently empirically acquired here. A passing solver/render test is not a claim of calibrated bunker realism.
+- **#14141 putting migration:** loader is already on the shared adapter, so deletion of legacy simulator files must wait for consumer/parity closure. Generic engine contract tests need actual dynamical identities, not just Protocol isinstance or speed-at-rest tests (`tests/unit/engines/putting_green/test_shared_engine.py:40`, :78).
+
+### Executed Validation Ledger
+
+All commands used repository working directory, only /tmp outputs, no test/source mutations.
+
+1. Direct putting mismatch probe above: exit **0**, observed B01a/B01b values recorded.
+2. `QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/unit/impact tests/bunkershot3d/solvers/test_capability_9688.py tests/bunkershot3d/ball/test_contact_regimes_9544.py tests/bunkershot3d/ball/test_pipeline_handoff.py tests/unit/putting_dynamics/test_engine_parity.py --no-cov --junitxml=/tmp/upstream-ball-bunker-tests.xml`: exit **0**, **114 passed, 1 skipped**, 3 warnings, 3.51s. Skip is strict Rust flight handoff; cannot count it as passed. Tested physics/capability contracts, not native full F1/DEM solve.
+3. Actual provider script via `PYTHONPATH=.:vendor/ud-tools/src MPLCONFIGDIR=/tmp/bb-mpl /workspace/venvs/upstream/bin/python - <<'PY'`: called `_simulate_one(FlightModelType.WATERLOO_PENNER, BallFlightSimulationRequest())`, obtained numeric landed result; then called `BallFlightSimulator().simulate_trajectory(...)`, caught expected `RuntimeError` reporting missing strict kernel. Exit **0**. This is an actual provider function execution, not an HTTP/server/browser test.
+4. Additional shared-engine, ball-flight API and tangential-impact suite recorded separately below after completion.
+
+No speed/performance/empirical accuracy claim is made. OpenSim, DEM native sand, Rust ball flight and full end-to-end matched-golfer launch remain unverified in this container.
+
+Additional suite complete: `QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MPLCONFIGDIR=/tmp/upstream-bb-mpl XDG_CACHE_HOME=/workspace/cache /workspace/venvs/upstream/bin/python -m pytest tests/unit/engines/putting_green/test_shared_engine.py tests/api/test_routes_ball_flight.py tests/unit/physics/test_impact_tangential_impulse.py --no-cov --junitxml=/tmp/upstream-ball-provider-tests.xml` exited **0**: **62 passed**, 6 warnings in 7.03s. This includes actual SciPy flight model endpoint/helper tests and shared-adapter structural/state tests; its passing result does not refute the newly reproduced query-identity gaps. Output `/tmp/upstream-ball-provider-tests.log`. Repository `git status --short` was empty at end of this review (parent owns documentation commits).
+
+
+### Model Interchange Reproduction Source
+
+```python
+import numpy as np
+from scipy.spatial.transform import Rotation
+import defusedxml.ElementTree as ET
+from src.shared.python.model_generation.converters.mjcf_converter import MJCFConverter
+from src.shared.python.anthropometrics.estimators.from_dempster import DempsterEstimator
+from src.shared.python.anthropometrics.estimators.from_zatsiorsky import ZatsiorskyEstimator
+conv=MJCFConverter()
+for cls in [DempsterEstimator,ZatsiorskyEstimator]:
+ s=cls().estimate(subject_id='audit',height_m=1.741,mass_kg=73.,sex='M')
+ seg=dict(s.segments);print(cls.__name__,'thigh_kg',seg['left_thigh'].mass_kg,'total_kg',sum(p.mass_kg for _,p in s.segments))
+xml='''<robot name="rotated_inertia"><link name="base"><inertial><origin xyz="0 0 0" rpy="0 0 1.5707963267948966"/><mass value="1"/><inertia ixx="0.1" iyy="0.2" izz="0.25" ixy="0" ixz="0" iyz="0"/></inertial></link></robot>'''
+parsed=conv._urdf_parser.parse(xml)
+I=parsed.links[0].inertia
+print('URDF_PARSE_INERTIA',I.ixx,I.iyy,I.izz)
+rot=Rotation.from_euler('xyz',[0,0,np.pi/2]).as_matrix();expected=rot@np.diag([.1,.2,.25])@rot.T
+print('EXPECTED_LINK_FRAME_INERTIA',np.diag(expected))
+out=conv.urdf_to_mjcf(xml);inertial=ET.fromstring(out).find('.//inertial');print('EMITTED_MJCF_INERTIAL',dict(inertial.attrib))
+assert np.allclose([I.ixx,I.iyy,I.izz],[.1,.2,.25]);assert np.allclose(np.diag(expected),[.2,.1,.25])
+mjcf='''<mujoco><compiler angle="radian"/><worldbody><body name="base"><inertial mass="1" pos="0 0 0" diaginertia=".1 .2 .25" quat=".7071067811865476 0 0 .7071067811865476"/></body></worldbody></mujoco>'''
+u=conv.mjcf_to_urdf(mjcf);elem=ET.fromstring(u).find('.//inertial');print('EMITTED_URDF_INERTIAL',ET.tostring(elem,encoding='unicode'))
 print('PROBE_COMPLETE')
 ```
 
