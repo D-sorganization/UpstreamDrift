@@ -30,12 +30,14 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 __all__ = [
+    "HAND_PARTITION_BODY",
     "INTERFACE_BARE_CLUB",
     "INTERFACE_LEGACY_COMPOSITE",
     "ClubSolidsPartition",
     "RigidInertia",
     "combine_inertias",
     "club_solids_partition",
+    "is_hand_solid",
     "newton_euler_keywords",
     "validate_interface",
 ]
@@ -51,6 +53,23 @@ INTERFACES = (INTERFACE_BARE_CLUB, INTERFACE_LEGACY_COMPOSITE)
 MASS_CHECK_TOLERANCE_KG = 1e-9
 _HAND_SOLID = re.compile(r"(?:^|/)[LR]Hand(?:Standoff)?$")
 _SUFFIX = re.compile(r"[^/]+$")
+
+#: Body an engine exporter puts the welded hand solids on when it un-merges them
+#: from the club body (#16097).  Deliberately the same name as the separated
+#: topology's lead-hand body in :mod:`motion_matching.full_body_v2` and
+#: :mod:`physics_engines.opensim.python.full_body_grip_topology`, so hand-side
+#: consumers keep resolving to one body whatever grip model a spec carries.
+HAND_PARTITION_BODY = "solid_reference:GolfSwing3D_Kinetic/Grip/LHandBody"
+
+
+def is_hand_solid(name: str) -> bool:
+    """Whether the solid ``name`` belongs to the hand side rather than the club.
+
+    The one classification rule, shared by :func:`club_solids_partition` and the
+    engine exporters, so a wrench partition and a compiled body inventory can
+    never disagree about which solids are bare club.
+    """
+    return _HAND_SOLID.search(name) is not None
 
 
 @dataclass(frozen=True)
@@ -155,7 +174,9 @@ def club_solids_partition(spec: Mapping[str, Any]) -> ClubSolidsPartition:
     Raises:
         ValueError: if the spec has no closure, the closure body is missing or
             has no bare-club solids, or ``spec["club"]["total_mass_kg"]`` is
-            present and differs from the bare mass by more than 1e-9 kg.  A
+            present and differs from the bare mass plus the mass of the
+            flexible-shaft link bodies jointed below the club body by more
+            than 1e-9 kg.  A
             spec without a ``club`` record (full-body v1/v2) skips only that
             mass check.
     """
@@ -168,7 +189,7 @@ def club_solids_partition(spec: Mapping[str, Any]) -> ClubSolidsPartition:
         raise ValueError(f"closure club body {name!r} not found in spec bodies")
     bare_solids, hands = [], {}
     for solid in body["solids"]:
-        if _HAND_SOLID.search(solid["name"]):
+        if is_hand_solid(solid["name"]):
             suffix = _SUFFIX.search(solid["name"])
             hands[suffix.group(0) if suffix else solid["name"]] = _compose([solid])
         else:
@@ -187,7 +208,7 @@ def club_solids_partition(spec: Mapping[str, Any]) -> ClubSolidsPartition:
         )
         if left_body is not None:
             for solid in left_body["solids"]:
-                if _HAND_SOLID.search(solid["name"]):
+                if is_hand_solid(solid["name"]):
                     suffix = _SUFFIX.search(solid["name"])
                     hands[suffix.group(0) if suffix else solid["name"]] = _compose(
                         [solid]
@@ -209,7 +230,7 @@ def club_solids_partition(spec: Mapping[str, Any]) -> ClubSolidsPartition:
                 np.asarray(closure["placement_a"], float)
             )
             for solid in right_body["solids"]:
-                if _HAND_SOLID.search(solid["name"]):
+                if is_hand_solid(solid["name"]):
                     suffix = _SUFFIX.search(solid["name"])
                     placed = {
                         **solid,
@@ -222,13 +243,35 @@ def club_solids_partition(spec: Mapping[str, Any]) -> ClubSolidsPartition:
                     )
     bare = _compose(bare_solids)
     total = (spec.get("club") or {}).get("total_mass_kg")
-    if total is not None and abs(bare.mass_kg - float(total)) > MASS_CHECK_TOLERANCE_KG:
+    links = _link_mass_kg(spec, name)
+    if (
+        total is not None
+        and abs(bare.mass_kg + links - float(total)) > MASS_CHECK_TOLERANCE_KG
+    ):
         raise ValueError(
-            f"bare club mass {bare.mass_kg!r} kg differs from club.total_mass_kg "
-            f"{float(total)!r} kg by more than {MASS_CHECK_TOLERANCE_KG:g} kg; "
-            "the solid partition is wrong or the spec is inconsistent"
+            f"bare club mass {bare.mass_kg!r} kg plus flexible-shaft link mass "
+            f"{links!r} kg differs from club.total_mass_kg {float(total)!r} kg by "
+            f"more than {MASS_CHECK_TOLERANCE_KG:g} kg; the solid partition is "
+            "wrong or the spec is inconsistent"
         )
     return ClubSolidsPartition(bare, hands)
+
+
+def _link_mass_kg(spec: Mapping[str, Any], club_body: str) -> float:
+    """Mass of the bodies jointed below ``club_body`` (flexible-shaft links)."""
+    children: dict[str, list[str]] = {}
+    for joint in spec.get("joints", []):
+        children.setdefault(joint.get("parent"), []).append(joint.get("child"))
+    masses = {
+        b["name"]: sum(float(s["mass_kg"]) for s in b["solids"])
+        for b in spec.get("bodies", [])
+    }
+    total, stack = 0.0, list(children.get(club_body, []))
+    while stack:
+        body = stack.pop()
+        total += masses.get(body, 0.0)
+        stack.extend(children.get(body, []))
+    return total
 
 
 def newton_euler_keywords(

@@ -18,8 +18,14 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from src.shared.python.core.handedness import subject_handedness
+from src.shared.python.core.handedness import (
+    Handedness,
+    lead_side,
+    subject_handedness,
+    trail_side,
+)
 from src.shared.python.model_appearance.club_assembly import assembly_from_spec
+from src.shared.python.model_appearance.hand_spec import spec_grip_pose
 from src.shared.python.model_appearance.schema import physics_spec_sha256
 from src.shared.python.model_appearance.skinned_club_hands import wrist_joints_m
 from src.shared.python.motion_matching.full_body_spec import canonical_sha256
@@ -29,24 +35,46 @@ Array = NDArray[np.float64]
 CONFIGURATION = "skinned_hand_wrists"
 _BACKEND = "skinned_human"
 _CLUB_SUFFIX = "Clubface Vector"
-_TRAIL_HAND_SUFFIX = "RHandStandoff"
+
+
+def _trail_hand_suffix(handedness: Handedness) -> str:
+    """Child body suffix of the trail wrist joint for ``handedness``."""
+    return f"{trail_side(handedness)}HandStandoff"
+
+
+def _lead_wrist_frame(handedness: Handedness) -> str:
+    """Name of the lead wrist frame on the club body for ``handedness``."""
+    return f"{lead_side(handedness)}W"
 
 
 def _wrist_joint(document: Mapping[str, Any], suffix: str) -> dict[str, Any]:
+    """Return the wrist joint whose child ends with ``suffix``, or raise ``ValueError``."""
     for joint in document["joints"]:
         if joint["child"].endswith(suffix):
             return joint  # type: ignore[no-any-return]
-    raise ValueError(f"document has no wrist joint whose child ends with {suffix}")
+    handedness = subject_handedness(document)
+    raise ValueError(
+        f"{handedness}-handed document has no wrist joint whose child ends "
+        f"with {suffix}"
+    )
 
 
 def _matrix(value: Any) -> Array:
+    """Convert a matrix-like spec field into a fresh float64 array."""
     return np.asarray(value, dtype=float).copy()
 
 
 def _trail_wrist_in_club(document: Mapping[str, Any]) -> Array:
     """4x4 pose of the trail wrist joint in the club frame, through the weld."""
     closure = document["closure"]
-    follower = _matrix(_wrist_joint(document, _TRAIL_HAND_SUFFIX)["child_to_follower"])
+    handedness = subject_handedness(document)
+    suffix = _trail_hand_suffix(handedness)
+    if not str(closure["body_a"]).endswith(suffix):
+        raise ValueError(
+            f"{handedness}-handed document closure.body_a must end with "
+            f"{suffix}, got {closure['body_a']!r}"
+        )
+    follower = _matrix(_wrist_joint(document, suffix)["child_to_follower"])
     return (
         _matrix(closure["placement_b"])
         @ np.linalg.inv(_matrix(closure["placement_a"]))
@@ -60,7 +88,10 @@ def wrist_joints_in_club_m(document: Mapping[str, Any]) -> dict[str, Array]:
     return {"lead": lead[:3, 3], "trail": _trail_wrist_in_club(document)[:3, 3]}
 
 
-def _move(out: dict[str, Any], target: Mapping[str, Array]) -> None:
+def _move(
+    out: dict[str, Any], target: Mapping[str, Array], handedness: Handedness
+) -> None:
+    """Shift the lead wrist joint/frame and trail weld placement to ``target``."""
     lead_joint = _wrist_joint(out, _CLUB_SUFFIX)
     lead = _matrix(lead_joint["child_to_follower"])
     lead[:3, 3] = target["lead"]
@@ -70,13 +101,15 @@ def _move(out: dict[str, Any], target: Mapping[str, Array]) -> None:
     # the wrist joint lands on the target.
     wrist = _trail_wrist_in_club(out)
     wrist[:3, 3] = target["trail"]
-    follower = _matrix(_wrist_joint(out, _TRAIL_HAND_SUFFIX)["child_to_follower"])
+    trail_suffix = _trail_hand_suffix(handedness)
+    follower = _matrix(_wrist_joint(out, trail_suffix)["child_to_follower"])
     closure = out["closure"]
     closure["placement_a"] = (
         follower @ np.linalg.inv(wrist) @ _matrix(closure["placement_b"])
     ).tolist()
+    lead_frame = _lead_wrist_frame(handedness)
     for frame in out["frames"]:
-        if frame["name"] == "LW" and frame["body"].endswith(_CLUB_SUFFIX):
+        if frame["name"] == lead_frame and frame["body"].endswith(_CLUB_SUFFIX):
             placement = _matrix(frame["placement"])
             placement[:3, 3] = target["lead"]
             frame["placement"] = placement.tolist()
@@ -85,31 +118,30 @@ def _move(out: dict[str, Any], target: Mapping[str, Array]) -> None:
 def apply_skinned_hand_wrists(document: Mapping[str, Any]) -> dict[str, Any]:
     """New spec revision with the wrist joints at the skinned hands' wrists.
 
-    The lead wrist joint and the ``LW`` frame move on the club body; the trail
-    wrist moves by shifting ``closure.placement_a`` on the trail hand body.
-    ``subject.hand_visual_backend`` becomes ``skinned_human`` and
-    ``spec_revision`` records the parent hashes.
+    The lead wrist joint and its club-body frame (``LW`` for right-handed,
+    ``RW`` for left-handed) move on the club body; the trail wrist moves by
+    shifting ``closure.placement_a`` on the trail hand body
+    (``RHandStandoff`` or ``LHandStandoff``). ``subject.hand_visual_backend``
+    becomes ``skinned_human`` and ``spec_revision`` records the parent hashes.
+    The pair is posed from the document's ``subject.grip_config`` when it has
+    one, else from the owner grip (#15654).
 
-    Preconditions: a right-handed document with a club (``ValueError``
-    otherwise; the skinned pair is posed right-handed). Postconditions: the
-    input is not mutated; bodies, joint rotations and ``placement_b`` are
-    unchanged; applying it to its own result returns an equal document.
+    Preconditions: a document with a club and handedness-consistent wrist
+    joints and closure (``ValueError`` otherwise). Postconditions: the input is
+    not mutated; bodies, joint rotations and ``placement_b`` are unchanged;
+    applying it to its own result returns an equal document.
     """
-    if subject_handedness(document) == "left":
-        raise ValueError(
-            "left-handed skinned hand wrists are not implemented: the skinned "
-            "pair is posed for a right-handed golfer"
-        )
+    handedness = subject_handedness(document)
     club = assembly_from_spec(document)
     if club is None:
         raise ValueError("document has no club to hold")
-    target = wrist_joints_m(club)
+    target = wrist_joints_m(club, spec_grip_pose(document), handedness=handedness)
     now = wrist_joints_in_club_m(document)
     out = copy.deepcopy(dict(document))
     placed = all(np.allclose(now[side], target[side], atol=1e-12) for side in target)
     if placed and out["subject"].get("hand_visual_backend") == _BACKEND:
         return out
-    _move(out, target)
+    _move(out, target, handedness)
     out["subject"]["hand_visual_backend"] = _BACKEND
     version = int(document.get("spec_revision", {}).get("version", 0)) + 1
     out["spec_revision"] = {

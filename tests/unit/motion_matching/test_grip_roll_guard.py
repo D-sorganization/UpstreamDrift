@@ -165,6 +165,32 @@ LEGACY = re.compile(
 SCANNED = (".py", ".md")
 SKIP_PARTS = ("vendor", "evidence", "archive", "node_modules", ".git")
 HISTORY = {"DEVELOPMENT_LOG.md"}
+#: development log archives are history too: archiving moves log entries there
+HISTORY_ARCHIVE = re.compile(
+    r"(?:DEVELOPMENT_LOG_ARCHIVE_\d{4}|CHANGELOG_ARCHIVE(?:_\d{4})?)\.md"
+)
+
+
+def _is_history(path: Path) -> bool:
+    """A development log, the SPEC change-log archive, or one of their yearly
+    archives (history, not current)."""
+    return path.name in HISTORY or HISTORY_ARCHIVE.fullmatch(path.name) is not None
+
+
+def test_development_log_archives_count_as_history() -> None:
+    assert _is_history(Path("docs/development/DEVELOPMENT_LOG_ARCHIVE_2026.md"))
+    assert _is_history(Path("docs/development/DEVELOPMENT_LOG.md"))
+    assert not _is_history(Path("docs/development/HANDOFF.md"))
+
+
+def test_change_log_archive_counts_as_history() -> None:
+    """#15882 rotates the oldest SPEC.md change-log rows verbatim into this
+    archive. Those rows record historical metrics (e.g. the pre-A13 grip-roll
+    "0 deg vertical" wording) and are history, not live convention text; without
+    the exemption every wave rotation that carries an old metric row trips the
+    wording guard, as merge_group showed for PR #15983."""
+    assert _is_history(Path("docs/spec/CHANGELOG_ARCHIVE.md"))
+    assert not _is_history(Path("docs/spec/SPEC.md"))
 
 
 def test_the_old_zero_wording_is_gone_everywhere() -> None:
@@ -190,7 +216,7 @@ def test_the_old_zero_wording_is_gone_everywhere() -> None:
     for path in paths:
         if (
             path.resolve() == this
-            or path.name in HISTORY
+            or _is_history(path)
             or any(part in SKIP_PARTS for part in path.parts)
         ):
             continue

@@ -311,7 +311,17 @@ def _group_maps(
         u = (points - hip_mid) @ axis
         return points + np.outer(warp(u) - u, axis)
 
-    maps: dict[str, PointMap] = {"trunk": trunk}
+    src_hip_half = 0.5 * abs(float(marks["hip_l"][1] - marks["hip_r"][1]))
+    if src_hip_half <= 0.0:
+        raise ValueError("source hip landmarks must span the lateral axis")
+    hip_wide = lengths.hip_half_spacing / src_hip_half
+
+    def pelvis(points: Array) -> Array:
+        out = trunk(points)
+        out[:, 1] = hip_mid[1] + hip_wide * (out[:, 1] - hip_mid[1])
+        return out
+
+    maps: dict[str, PointMap] = {"trunk": trunk, "pelvis": pelvis}
     joints = {"neck": trunk(marks["neck"][None])[0]}
     for side, sign in SIDES:
         lateral = np.array([0.0, sign, 0.0])
@@ -415,13 +425,37 @@ def fit_body_skin(
     maps: dict[str, PointMap] = {}
     vertices = np.zeros_like(skin.vertices)
     for column, group in enumerate(skin.groups):
-        trunk = group.startswith(TRUNK_GROUPS)
-        key = "trunk" if trunk else f"{group.split('_')[0]}_{group[-1]}"
+        if group.startswith("pelvis"):
+            key = "pelvis"
+        elif group.startswith(TRUNK_GROUPS):
+            key = "trunk"
+        else:
+            key = f"{group.split('_')[0]}_{group[-1]}"
         maps[group] = prefix_maps[key]
         used = skin.weights[:, column] > 0.0
         vertices[used] += skin.weights[used, column, None] * maps[group](rest[used])
     _sagittal_corrections(vertices, skin, joints, settings)
     return FittedSkin(vertices=vertices, joints=joints, maps=maps)
+
+
+def shape_body_build(fitted: FittedSkin, build: float) -> FittedSkin:
+    """Vary torso breadth and depth smoothly without moving skeleton landmarks."""
+    if isinstance(build, bool) or not math.isfinite(build) or abs(build) > 1:
+        raise ValueError("build must be finite and in [-1, 1]")
+    if build == 0:
+        return fitted
+    vertices = fitted.vertices.copy()
+    x, y, z = vertices.T.copy()
+    neck = fitted.joints["neck"][2]
+    shoulder = fitted.joints["shoulder_l"][1]
+    height = _smoothstep((z + 0.14 * neck) / (0.24 * neck)) * (
+        1 - _smoothstep((z - 0.72 * neck) / (0.28 * neck))
+    )
+    lateral = 1 - _smoothstep((np.abs(y) - 0.8 * shoulder) / (0.9 * shoulder))
+    scale = 1 + 0.18 * build * height * lateral
+    vertices[:, 0] = x * scale
+    vertices[:, 1] = y * scale
+    return FittedSkin(vertices, fitted.joints, fitted.maps)
 
 
 def match_wrists(

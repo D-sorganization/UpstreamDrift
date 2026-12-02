@@ -7,11 +7,14 @@ detail of a finished slice to the archive instead of growing this file.
 
 ## Must-Read Pointers
 
+- #15848/#15853/#15854/#15909/#15966: Period hair, hats, frame inertia and Watson's 1980 palette; see the [player model reference](docs/development/player-models.tex).
+
 - `AGENTS.md`, `CLAUDE.md`: binding policy, discovery workflow and the shared-infrastructure directory.
 - `docs/development/DEVELOPMENT_LOG.md`: one `DL-#<issue>` state row per feature. `docs/development/HANDOFF.md`: canonical fleet handoff.
 - `SPEC.md`: architecture contract; the change log is written by the fragment collate step, one row per PR.
 - `scripts/config/design_manual_governance.json` and `manuals/upstreamdrift/calculation-registry.json`: design-manual authority.
 - `docs/development/AGENT_HANDOFF_ARCHIVE.md`: full detail, branches and verification commands for every slice listed below.
+- #15900/#15947/#15954/#15959/#15958: Visual build, physical frame priors and source-guided face detail; see the [player model reference](docs/development/player-models.tex) and linked issue receipts.
 
 ## Gate Commands
 
@@ -51,13 +54,18 @@ detail of a finished slice to the archive instead of growing this file.
 
 ## Active Epics and Slices (One Line Each; Detail in the Archive)
 
+- Simulation Backends GUI E2E #15703: `codex-ct-1/15703-gui-e2e` uses MuJoCo CPU-only mode on Windows and handles optional backend import runtime failures; the focused four-worker suite passes.
 - Output I/O #15189: `fix/async-save-io-errors` reports filesystem failures through async/background save callbacks and default logging; regression tests preserve the original future exception. Review through Barb's pipeline.
 - Reproducibility #15191: `fix/seed-validation-atomic` rejects non-integer seeds before modifying Python or NumPy RNG state; `validate=False` continues to bypass only the range check. Review through Barb's pipeline.
+- Portrait sculpt #15847/#15849: bounded visual face controls and optional moustache preserve the neck/skull envelope and native physics; see `docs/development/portrait-sculpt.tex`. Likeness needs reference review.
+- Player delivery #15819: `scripts/export_player_models.py` and `assets/player_models/` provide native sized/reference-skin bundles, hash-bound review poses and desktop/phone previews; motion remains unqualified.
+- Historical player delivery #15836: five sized and five reference-physics skins, catalog-driven batch previews and native verification under epic #15832; historical motion remains unqualified.
 - Import Utilities #15193: `fix/dotted-module-imports` resolves dotted names to the requested module and reads its own version for dependency checks. Review through Barb's pipeline.
 
 Canonical golfer Drake alignment (#13531, #13450; folded into the grip-lane consolidation): actuator count from `resolve_plant_n_actuators`, grip frames `mid_hands`/`club_head`; verify `tests/engines/drake/test_drake_fit_actuator_alignment_13531.py` and grip-resolution tests.
 
 - Config serialization #15196: `fix/json-serialization-preserve` checks JSON/YAML payloads before opening destinations or creating directories; rejected payloads preserve existing bytes. Review through Barb's pipeline.
+- Legend reference footage #15835: private acquired clips for Seve Ballesteros, Jack Nicklaus, Bobby Jones, Sam Snead, and Byron Nelson; source hashes, date/identity limits, and reproduction steps are in `docs/development/historical_capture/legend-reference-acquisition-2026-11-26.json` and its commands guide. No training or publication qualification is claimed.
 
 OpenSim musculoskeletal barbell lifts (OSL, Epic #13038; research record `docs/research/lift_models/lift_models.tex`; state as of 2026-10-20):
 
@@ -102,6 +110,7 @@ Golf Chain Visualisation, Epic #11706 (GCV):
 - Native export backends, quarter-speed variants, impact time, high-FPS schedule GCV-14: #11720; MyoSuite v3 export worker #11997.
 - ClubheadSeries adapters GCV-16 #11722; impact parameters panel GCV-17 #11723; ground reaction manual slice GCV-18 #11724.
 - Clubhead speed timing GCV-20: #11767; MyoSuite hip retarget #12052; right knee flexes negative like the left #12057.
+- Visual flat-cap #15822 and short beard #15903 are appearance-only; see [short beard geometry](docs/development/full_body_models/appearance_reference/short_beard.tex).
 
 Open Swing Visualisation grip and gaze (OSV, Epic #11726):
 
@@ -131,8 +140,10 @@ Necromatcher and matching:
 
 Motion matching and tour baselines:
 
-- Exception-identity split at shared contracts #11175; reduced-model and club-only claims MMR-11 #11097; best-candidate viewer fixes MMR-16 #11102.
+- Exception-identity split #11175; reduced-model claims #11097; viewer fixes #11102 and viewport timer teardown #15964.
 - `vendor/ud-tools` bump with K0 and K3a #10944; neural-model program NM-09 to NM-12: #10624, #10625, #10626, #10627.
 - Tour baselines (exact-capture matching, fail-closed qualification): #10829, #10830, #10831, #10799, #10800, #10844, #10849; TB-12 #10597 merged.
 - Hip-calibrated receipt provenance #10271; GolfSwingVisualizer MATLAB consolidation #9225; docs-consistency cross-repo paths #10743.
 - Tiger 2000 and Ben Hogan baselines: see the archive section of that name.
+
+- #15821/#15919: Stature and limb-inertia calibration are sized-candidate estimates; see [limb inertia](docs/development/player-limb-inertia.tex). New anatomy requires refitting.

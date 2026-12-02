@@ -46,11 +46,17 @@ from src.shared.python.model_appearance.club_assembly import (
     clubface_vector,
 )
 from src.shared.python.model_appearance.geometry import Mesh
+from src.shared.python.grip_spec import GripSpec
 from src.shared.python.model_appearance.grip_hand_mesh import (
     DEFAULT_HAND_MESH_PARAMS,
+    GripHandMesh,
     HandMeshParams,
     build_grip_hand_mesh,
 )
+from src.shared.python.model_appearance.hand_backends.registry import (
+    build_hand_visual as build_registered_hand_visual,
+)
+from src.shared.python.model_appearance.hand_backends.types import HandSide
 from src.shared.python.hand_size import (
     DEFAULT_HAND_LENGTH_M,
     hand_mesh_scale,
@@ -75,11 +81,13 @@ _GRIP_AXIS = np.array([0.0, 1.0, 0.0])  # butt toward head in the club frame
 
 
 def _check_club(club: object) -> None:
+    """Reject an object that is not a club assembly."""
     if not isinstance(club, ClubAssembly):
         raise TypeError(f"club must be a ClubAssembly, got {type(club).__name__}")
 
 
 def _check_pose(pose: object) -> None:
+    """Reject an object that is not a grip pose."""
     if not isinstance(pose, GripPose):
         raise TypeError(f"pose must be a GripPose, got {type(pose).__name__}")
 
@@ -104,13 +112,20 @@ def grip_radius_at(club: ClubAssembly, distance_below_butt_m: float) -> float:
 
 def face_square_axes(club: ClubAssembly) -> tuple[Array, Array]:
     """(top of grip, trail side) unit axes, at right angles to the shaft and
-    squared to the clubface. ``ValueError`` if the face is parallel to the shaft."""
+    squared to the clubface. ``ValueError`` if the face is parallel to the shaft.
+
+    A left-handed club's face is mirrored in the swing plane, which holds the
+    top of the grip: the cross product with its face normal is turned back so
+    both clubs share the axes (the second is then the left-hander's lead side).
+    """
     normal = np.asarray(clubface_vector(club), dtype=float)
     normal = normal - float(normal @ _GRIP_AXIS) * _GRIP_AXIS
     size = float(np.linalg.norm(normal))
     if size < 1e-6:
         raise ValueError("the club face normal is parallel to the shaft")
     x = np.cross(_GRIP_AXIS, normal / size)  # +t: the top of the grip (chin side)
+    if club.handedness == "left":
+        x = -x
     return x, np.cross(_GRIP_AXIS, x)
 
 
@@ -120,6 +135,7 @@ def _resolve_dorsal_axis(
     wrist_follower: Array | Mapping[str, Any] | None,
     hands: ResolvedHandSpec | None,
 ) -> Array | None:
+    """Dorsal axis of ``hand`` in the grip frame for ``pose``."""
     if isinstance(wrist_follower, Mapping):
         return wrist_follower_dorsal_axis(wrist_follower, hand, pose)
     if wrist_follower is not None:
@@ -190,8 +206,60 @@ def grip_hand_frame(
 
 
 def _mesh_params(hand_length_m: float | None) -> HandMeshParams:
+    """Hand mesh parameters for an optional hand length."""
     length = DEFAULT_HAND_LENGTH_M if hand_length_m is None else float(hand_length_m)
     return replace(DEFAULT_HAND_MESH_PARAMS, scale=hand_mesh_scale(length))
+
+
+def _grip_spec_for_pose(
+    pose: GripPose,
+    grip_spec: GripSpec | None,
+) -> GripSpec:
+    """Grip spec that places one hand at ``pose``."""
+    if grip_spec is not None:
+        return grip_spec
+    base = GripSpec.legacy()
+    projected = base.to_grip_pose()
+    if projected == pose:
+        return base
+    return replace(
+        base,
+        style=pose.style,
+        trigger_finger=pose.trigger_finger,
+        lead_below_butt_m=pose.lead_below_butt_m,
+        hand_spacing_m=pose.hand_spacing_m,
+        handedness=pose.handedness,
+        lead=replace(
+            base.lead,
+            shaft_roll_deg=float(pose.lead_shaft_roll_deg),
+        ),
+        trail=replace(
+            base.trail,
+            shaft_roll_deg=float(pose.trail_shaft_roll_deg),
+        ),
+    )
+
+
+def baked_grip_hand(
+    club: ClubAssembly,
+    hand: Hand,
+    pose: GripPose,
+    *,
+    hand_length_m: float | None = None,
+) -> GripHandMesh:
+    """Hand mesh baked on the butt-most on-grip grip radius for ``club``'s taper."""
+    _check_club(club)
+    if not isinstance(hand, Hand):
+        raise TypeError(f"hand must be a Hand, got {hand!r}")
+    _check_pose(pose)
+    params = _mesh_params(hand_length_m)
+    depth = pose.distance_below_butt_m(hand)
+    nominal = build_grip_hand_mesh(
+        hand, grip_radius_m=grip_radius_at(club, depth), pose=pose, params=params
+    )
+    nearest, _ = nominal.on_grip_extent_below_butt_m()
+    radius = grip_radius_at(club, min(max(nearest, 0.0), club.grip_length_m))
+    return build_grip_hand_mesh(hand, grip_radius_m=radius, pose=pose, params=params)
 
 
 def _placed_hand(
@@ -201,21 +269,39 @@ def _placed_hand(
     *,
     hand_length_m: float | None = None,
     hands: ResolvedHandSpec | None = None,
+    grip_spec: GripSpec | None = None,
+    hand_backend: str | None = None,
 ) -> Mesh:
-    """One hand in the club frame, wrapped on the thickest grip radius it spans."""
-    params = _mesh_params(hand_length_m)
-    depth = pose.distance_below_butt_m(hand)
-    nominal = build_grip_hand_mesh(
-        hand, grip_radius_m=grip_radius_at(club, depth), pose=pose, params=params
-    )
-    nearest, _ = nominal.on_grip_extent_below_butt_m()
-    radius = grip_radius_at(club, min(max(nearest, 0.0), club.grip_length_m))
-    baked = build_grip_hand_mesh(
-        hand, grip_radius_m=radius, pose=pose, params=params
-    ).mesh
+    """One hand in the club frame, wrapped on the thickest grip radius it spans.
+
+    ``hand_backend=None`` draws the capsule hand; a registered backend name
+    (ADR-0057 A3) draws that backend's visual mesh instead. Contact stays on
+    the capsule pads either way.
+    """
+    if hand_backend is None:
+        baked = baked_grip_hand(club, hand, pose, hand_length_m=hand_length_m).mesh
+    else:
+        side: HandSide = "trail" if hand == Hand.TRAIL else "lead"
+        depth = pose.distance_below_butt_m(hand)
+        baked = build_registered_hand_visual(
+            _unrolled(_grip_spec_for_pose(pose, grip_spec)),
+            side,
+            None,
+            grip_radius_m=grip_radius_at(club, depth),
+            backend=hand_backend,
+        ).mesh
     frame = grip_hand_frame(club, hand, pose, hands=hands)
     vertices = baked.vertices @ frame[:3, :3].T + frame[:3, 3]
     return Mesh(vertices, baked.faces)
+
+
+def _unrolled(spec: GripSpec) -> GripSpec:
+    """``spec`` with zero shaft roll: :func:`grip_hand_frame` applies the roll."""
+    return replace(
+        spec,
+        lead=replace(spec.lead, shaft_roll_deg=0.0),
+        trail=replace(spec.trail, shaft_roll_deg=0.0),
+    )
 
 
 def grip_hand_meshes(
@@ -224,6 +310,8 @@ def grip_hand_meshes(
     *,
     hand_length_m: float | None = None,
     hands: ResolvedHandSpec | None = None,
+    grip_spec: GripSpec | None = None,
+    hand_backend: str | None = None,
 ) -> dict[str, Mesh]:
     """``{"lead_hand", "trail_hand"}`` meshes wrapped on ``club``'s grip.
 
@@ -234,7 +322,8 @@ def grip_hand_meshes(
     meshes in the club-body frame.
 
     With ``hands.visual_backend`` set to ``skinned_human`` the skinned human
-    pair of :mod:`skinned_club_hands` is drawn instead, squared to the clubface.
+    pair of :mod:`skinned_club_hands` is drawn instead, squared to the clubface,
+    posed from the spec's grip when ``hands.grip_configured`` (#15654).
     """
     _check_club(club)
     _check_pose(pose)
@@ -245,9 +334,22 @@ def grip_hand_meshes(
         )
 
         under_skin = hands.forearm_skin
-        return skinned_hand_meshes(club, with_ball=not under_skin, sleeve=under_skin)
+        return skinned_hand_meshes(
+            club,
+            with_ball=not under_skin,
+            sleeve=under_skin,
+            grip=hands.pose if hands.grip_configured else None,
+        )
     return {
-        label: _placed_hand(club, hand, pose, hand_length_m=hand_length_m, hands=hands)
+        label: _placed_hand(
+            club,
+            hand,
+            pose,
+            hand_length_m=hand_length_m,
+            hands=hands,
+            grip_spec=grip_spec,
+            hand_backend=hand_backend,
+        )
         for hand, label in HAND_PARTS.items()
     }
 
@@ -258,6 +360,8 @@ def assembly_meshes_with_hands(
     *,
     hand_length_m: float | None = None,
     hands: ResolvedHandSpec | None = None,
+    grip_spec: GripSpec | None = None,
+    hand_backend: str | None = None,
 ) -> dict[str, Mesh]:
     """Shaft, grip and head of :func:`assembly_meshes`, then both grip hands.
 
@@ -268,5 +372,12 @@ def assembly_meshes_with_hands(
         pose, hand_length_m = hands.pose, hands.hand_length_m
     return {
         **assembly_meshes(club),
-        **grip_hand_meshes(club, pose, hand_length_m=hand_length_m, hands=hands),
+        **grip_hand_meshes(
+            club,
+            pose,
+            hand_length_m=hand_length_m,
+            hands=hands,
+            grip_spec=grip_spec,
+            hand_backend=hand_backend,
+        ),
     }

@@ -45,13 +45,18 @@ from src.shared.python.impact_parameters.panel_model import ImpactCard
 from src.tools.native_viewer_export.compositor import (
     HudInfo,
     compose_grid,
+    draw_colour_key,
     draw_hud,
     draw_view_label,
     event_caption_for_time,
 )
-from src.tools.native_viewer_export import contact_frame, flight_tracer, shot_setup
+from src.tools.native_viewer_export import contact_frame, flight_tracer, replay_mode
+from src.tools.native_viewer_export import club_history as club_history_mod
+from src.tools.native_viewer_export import model_card, model_card_panel, shot_setup
+from src.tools.native_viewer_export import shaft_loads as shaft_load_look
 from src.tools.native_viewer_export import ellipsoid_panel as ellipsoid_hud
-from src.tools.native_viewer_export import flight_inset, hole_view
+from src.tools.native_viewer_export import dispersion_traces, flight_inset, hole_view
+from src.tools.native_viewer_export.frame_times import write_frame_times
 from src.tools.native_viewer_export.behind_camera import look_map, view_lookat
 from src.tools.native_viewer_export import impact_factors as factors_panel
 from src.tools.native_viewer_export.impact_card import impact_card_for
@@ -61,13 +66,14 @@ from src.tools.native_viewer_export.overlay_feed import (  # noqa: F401 - re-exp
     OverlayFeed,
     default_glyph_style,
 )
-from src.tools.native_viewer_export.shading import shading_legend
+from src.tools.native_viewer_export.shading import shading_colour_key, shading_legend
 from src.tools.native_viewer_export.inset_strip import (
     StripRenderer,
     StripSeries,
     grf_series,
     grip_series,
 )
+from src.tools.native_viewer_export.settings_guards import ExportSettingsGuards
 
 if TYPE_CHECKING:
     from src.tools.native_viewer_export.ball import BallPlacement
@@ -90,6 +96,9 @@ PREVIEW_SIZE = (640, 544)
 HQ_CRF = 18
 PREVIEW_CRF = 23
 MAX_CRF = 51
+#: Smooth-playback budget (#16082 D1): one video frame may advance the swing
+#: by at most this many seconds, so playback never reads as a jumpy slideshow.
+SMOOTH_PLAYBACK_MAX_DT_S = 1.0 / 60.0
 
 ELLIPSOID_KINDS: tuple[str, ...] = (
     "mobility",
@@ -123,7 +132,7 @@ class BackendUnavailable(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ExportSettings:
+class ExportSettings(ExportSettingsGuards):
     """Rendering options shared by every backend.
 
     Playback is time-based: video frame ``j`` shows the swing at
@@ -204,6 +213,20 @@ class ExportSettings:
     club_roll_in_hands_deg: float = 0.0
     ball_position_shift_m: float = 0.0
     shot_shape: str | None = None  # straight | draw | fade: solves the roll
+    #: model card panel in the clip (#15150 E2); default from its settings file
+    model_card_panel: bool = field(default_factory=model_card_panel.default_enabled)
+    #: shaft loads (``bending``, ``shear``, ``None``: off) and part (#15150 Z9c)
+    shaft_loads: str | None = None
+    shaft_loads_part: str = shaft_load_look.PARTS[0]
+    #: zero-gap clubhead trace ribbon and stroboscopic frozen-shaft history
+    #: (a ``club_history.ClubHistorySettings``; ``None`` = off; #16082 PR-D1)
+    club_history: Any = None
+    #: distinct FSP / ISP plane discs (a ``swing_planes.PlaneOverlaySettings``;
+    #: ``None`` = off; #16082 PR-D1)
+    swing_planes: Any = None
+    #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
+    mocap_overlay: str | None = None
+    closed_loop_grip: bool = False
 
     @property
     def shading_enabled(self) -> bool:
@@ -263,6 +286,7 @@ class ExportSettings:
         shot_setup.validate_shot_setup(
             self.club_roll_in_hands_deg, self.ball_position_shift_m, self.shot_shape
         )
+        shaft_load_look.validate(self.shaft_loads, self.shaft_loads_part, self.overlays)
         if len(self.lookat_m) != 3 or not all(math.isfinite(v) for v in self.lookat_m):
             raise ValueError("lookat_m must be three finite numbers")
         if self.distance_m is not None and not (
@@ -273,15 +297,7 @@ class ExportSettings:
             raise ValueError("the 2x2 grid needs exactly four views")
         if self.shading is not None and not isinstance(self.shading, ForceColorScale):
             raise TypeError("shading must be a ForceColorScale or None")
-        for flag in (
-            "force_vectors",
-            "torque_vectors",
-            "palm_thumb_force",
-            "drift_arrow",
-            "event_captions",
-        ):
-            if not isinstance(getattr(self, flag), bool):
-                raise TypeError(f"{flag} must be bool")
+        self.require_display_flags_bool()
         if self.palm_thumb_force and not self.overlays:
             raise ValueError("palm_thumb_force needs overlays (omit --no-overlay)")
         if not isinstance(self.interface_ellipsoids, (tuple, list)):
@@ -312,6 +328,24 @@ class ExportSettings:
         ):
             raise ValueError("mobility_condition_cutoff must be positive")
         require_ellipsoid_color_mode(self.ellipsoid_color_by)
+        self.validate_telemetry_seam()
+        self._validate_club_history()
+
+    def _validate_club_history(self) -> None:
+        """Types and couplings of the #16082 PR-D1 displays (``ValueError``)."""
+        if self.club_history is not None and not hasattr(self.club_history, "to_dict"):
+            raise TypeError("club_history must be a ClubHistorySettings or None")
+        if self.swing_planes is not None and not hasattr(self.swing_planes, "to_dict"):
+            raise TypeError("swing_planes must be a PlaneOverlaySettings or None")
+        if self.mocap_overlay is not None:
+            if not isinstance(self.mocap_overlay, str) or not self.mocap_overlay:
+                raise ValueError(
+                    "mocap_overlay must be a non-empty path string or None"
+                )
+
+    def playback_dt_s(self, speed: float) -> float:
+        """Seconds of swing shown by one video frame at ``speed``."""
+        return float(speed) / float(self.fps)
 
     def effective_speeds(self, dt_s: float) -> tuple[float, ...]:
         """Speeds to export; a deprecated ``stride`` maps to its equivalent speed."""
@@ -394,6 +428,9 @@ class SwingInput:
     sample_times_s: tuple[float, ...] | None = None  # set on resampled swings
     ball: BallPlacement | None = None  # decorative ball, set once per export
     v: NDArray[np.float64] | None = None
+    #: world ball centre per clip position once the modelled flight is on,
+    #: ``None`` where the ball is not flying (visible launch, #16082 PR-D1)
+    flight_ball_m: list[list[float] | None] | None = None
 
     @property
     def reference_shape(self) -> tuple[int, ...]:
@@ -477,9 +514,11 @@ class SwingInput:
 
     @property
     def n_states(self) -> int:
+        """Number of rollout states this swing carries."""
         return int(self.q.shape[0])
 
     def time_s(self, index: int) -> float:
+        """Swing time of state ``index`` (resampled clip time when set)."""
         if self.sample_times_s is not None:
             return float(self.sample_times_s[index])
         return float(index * self.bundle.dt_s)
@@ -630,7 +669,6 @@ class NativeBackend(Protocol):
 
     def unavailable_reason(self) -> str | None:
         """``None`` when ready, else why this backend cannot run here."""
-        ...
 
     def render(
         self,
@@ -640,18 +678,22 @@ class NativeBackend(Protocol):
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
         """Yield ``{view name: RGB frame}`` for every state index in order."""
-        ...
 
 
 class ClipWriter(Protocol):
-    def append_data(self, frame: Image8) -> None: ...
-    def close(self) -> None: ...
+    """Minimal video-writer surface the exporter drives."""
+
+    def append_data(self, frame: Image8) -> None:
+        """Queue one RGB frame."""
+
+    def close(self) -> None:
+        """Flush and close the clip."""
 
 
 WriterFactory = Callable[[Path, int], ClipWriter]
 
 
-def imageio_writer(path: Path, fps: int, crf: int = HQ_CRF) -> ClipWriter:
+def imageio_writer(path: Path, fps: float, crf: int = HQ_CRF) -> ClipWriter:
     """Default clip writer: libx264, ``yuv420p``, constant rate factor ``crf``."""
     import imageio.v2 as imageio
 
@@ -689,13 +731,19 @@ class ExportResult:
     #: inset strip record (``StripSeries.record()``) or the reason it is
     #: unavailable; None when the strip is off
     inset_strip: dict[str, Any] | str | None = None
+    #: how the motion was produced (``ReplayMode`` value), written to the manifest
+    replay_mode: str = "unknown_replay_mode"
+    #: ``ModelCard.to_dict()`` of the clip (#15150 E2), written to the manifest
+    model_card: dict[str, Any] | None = None
 
     @property
     def skipped(self) -> bool:
+        """True when nothing rendered because the backend reported a reason."""
         return self.skipped_reason is not None
 
 
 def clip_name(swing: SwingInput, engine: str, view: str, suffix: str = "") -> str:
+    """File name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
     return f"{swing.swing}_{engine}_{view}{suffix}.mp4"
 
 
@@ -731,6 +779,29 @@ def clip_plans(swing: SwingInput, settings: ExportSettings) -> list[ClipPlan]:
             )
         )
     return plans
+
+
+def playback_warnings(
+    settings: ExportSettings, plans: Sequence[ClipPlan]
+) -> tuple[str, ...]:
+    """One line per clip whose swing-time frame step exceeds 1/60 s (#16082 D1).
+
+    The default export is smooth (60 fps at every default speed); a coarse
+    ``--fps`` with a fast playback can still advance the swing faster than
+    the smooth-playback budget, and the run then says so instead of quietly
+    shipping a jumpy clip.
+    """
+    slow = [
+        plan
+        for plan in plans
+        if settings.playback_dt_s(plan.speed) > SMOOTH_PLAYBACK_MAX_DT_S + 1e-12
+    ]
+    return tuple(
+        f"clip {plan.suffix} shows {settings.playback_dt_s(plan.speed):.4f} s of "
+        f"swing per frame, over the smooth-playback budget 1/60 s "
+        f"(raise --fps or lower the speed)"
+        for plan in slow
+    )
 
 
 def _resampled(
@@ -797,6 +868,7 @@ class ClipOverlays:
     strip: StripRenderer | None = None
     factors: factors_panel.FactorsPanel | None = None
     ellipsoids: ellipsoid_hud.EllipsoidPanel | None = None
+    card_panel: model_card_panel.ModelCardPanel | None = None
 
 
 def _swing_event_caption(swing: SwingInput, time_s: float, impact_s: float) -> str:
@@ -820,6 +892,89 @@ def _swing_event_caption(swing: SwingInput, time_s: float, impact_s: float) -> s
     return event_caption_for_time(time_s, fallback)
 
 
+def _hud_info(
+    shown: SwingInput,
+    settings: ExportSettings,
+    plan: ClipPlan,
+    feed: OverlayFeed | None,
+    glyphs: Any,
+    at: tuple[float, float],
+    viewer: str,
+    extra_lines: tuple[str, ...],
+) -> HudInfo:
+    """The HUD at clip time ``at = (t, impact time)`` for ``viewer``."""
+    t, impact = at
+    scale = settings.shading if settings.shading_enabled else None
+    return HudInfo(
+        t,
+        viewer,
+        shown.club,
+        feed.legend_for(glyphs) if feed is not None else OverlayFeed.legend(glyphs),
+        speed=plan.speed,
+        ms_from_impact=(t - impact) * 1000.0,
+        shading_legend=shading_legend(scale) if scale is not None else "",
+        event_caption=_swing_event_caption(shown, t, impact)
+        if settings.event_captions
+        else "",
+        extra_lines=extra_lines,
+    )
+
+
+def _key_entries(
+    feed: OverlayFeed | None, settings: ExportSettings, flight: Any = None
+) -> tuple:
+    """Colour key rows of the clip: the feed's, the shading's, then the
+    dispersion samples and nominal shot of ``flight`` (when it has samples)."""
+    scale = settings.shading
+    spread = None if flight is None else flight.dispersion
+    return (
+        *(feed.colour_key if feed is not None else ()),
+        *(
+            shading_colour_key(scale)
+            if scale is not None and settings.shading_enabled
+            else ()
+        ),
+        *(
+            ()
+            if spread is None
+            else spread.key_entries(flight.settings.tracer_color_rgba)
+        ),
+    )
+
+
+def _draw_keys(
+    outputs: dict[str, Image8],
+    key_entries: tuple,
+    overlays: ClipOverlays | None,
+    hud: HudInfo,
+) -> dict[str, Image8]:
+    """``outputs`` with the colour key (when it has rows), then the model card
+    panel (when the export asks for it)."""
+    if key_entries:
+        outputs = {n: draw_colour_key(f, key_entries) for n, f in outputs.items()}
+    return model_card_panel.draw_all(overlays, hud, outputs)
+
+
+def _staged_flight(
+    overlays: ClipOverlays | None,
+    shown: SwingInput,
+    shown_feed: OverlayFeed | None,
+    settings: ExportSettings,
+    plan: ClipPlan,
+) -> tuple[flight_tracer.FlightPlayback | None, SwingInput, OverlayFeed | None]:
+    """Clip frames held until the modelled flight lands; also stages the 3D ball."""
+    flight = overlays.flight if overlays is not None else None
+    if flight is not None and plan.window is None:  # hold until the ball lands
+        step_s = plan.speed / settings.fps
+        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    if flight is not None and settings.ball_flight is not None:
+        # the 3D ball follows the same modelled flight as the 2D tracer
+        times = [shown.time_s(k) for k in range(shown.n_states)]
+        ball = club_history_mod.flight_ball_positions(flight.flown, times)
+        shown = replace(shown, flight_ball_m=ball)
+    return flight, shown, shown_feed
+
+
 def _export_clip(
     backend: NativeBackend,
     swing: SwingInput,
@@ -835,10 +990,9 @@ def _export_clip(
     factors = overlays.factors if overlays is not None else None
     engine = backend.engine
     shown, shown_feed = _resampled(swing, feed, settings, plan)
-    flight = overlays.flight if overlays is not None else None
-    if flight is not None and plan.window is None:  # hold until the ball lands
-        step_s = plan.speed / settings.fps
-        shown, shown_feed = flight.held(shown, shown_feed, step_s)
+    flight, shown, shown_feed = _staged_flight(
+        overlays, shown, shown_feed, settings, plan
+    )
     indices = list(range(shown.n_states))
     names = [*settings.views, *([GRID_VIEW] if settings.multiview else [])]
     paths = {
@@ -849,6 +1003,8 @@ def _export_clip(
     writers: dict[str, ClipWriter] = {}
     glyph_counts: list[int] = []
     viewer = VIEWER_NAMES.get(engine, engine)
+    fixed = (*shot_setup.hud_lines(settings), replay_mode.hud_line_of(swing.bundle))
+    key_entries = _key_entries(shown_feed, settings, flight)
     frames = 0
     try:
         for k, tiles in zip(
@@ -860,29 +1016,21 @@ def _export_clip(
             if glyphs is not None:
                 glyph_counts.append(len(glyphs.arrows) + len(glyphs.torque_arcs))
             t = shown.time_s(k)
-            extra_lines = ellipsoid_hud.hud_lines(overlays, shown_feed, k)
-            extra_lines = (*extra_lines, *shot_setup.hud_lines(settings))
+            extra_lines = (*ellipsoid_hud.hud_lines(overlays, shown_feed, k), *fixed)
             if flight is not None:
                 depth = getattr(tiles, "depth_m", None)
                 args = (t, look_map(settings), settings.distance_m, depth)
                 tiles = flight.draw(tiles, *args)
                 extra_lines = (*extra_lines, *flight.hud_lines(t))
-            hud = HudInfo(
-                t,
+            hud = _hud_info(
+                shown,
+                settings,
+                plan,
+                shown_feed,
+                glyphs,
+                (t, impact),
                 viewer,
-                swing.club,
-                shown_feed.legend_for(glyphs)
-                if shown_feed is not None
-                else OverlayFeed.legend(glyphs),
-                speed=plan.speed,
-                ms_from_impact=(t - impact) * 1000.0,
-                shading_legend=shading_legend(settings.shading)
-                if settings.shading is not None and settings.shading_enabled
-                else "",
-                event_caption=_swing_event_caption(shown, t, impact)
-                if settings.event_captions
-                else "",
-                extra_lines=extra_lines,
+                extra_lines,
             )
             labelled = {
                 v: draw_view_label(tiles[v], get_view_preset(v).label)
@@ -904,6 +1052,8 @@ def _export_clip(
                 outputs = factors_panel.draw_card_all(outputs, card, GRID_VIEW)
             if factors is not None:
                 outputs = factors.draw_all(outputs, t, GRID_VIEW)
+            keys = key_entries if settings.hud else ()
+            outputs = _draw_keys(outputs, keys, overlays, hud)
             outputs = ellipsoid_hud.draw_all(overlays, shown_feed, k, hud, outputs)
             outputs = flight_inset.draw_all(overlays, shown_feed, k, hud, outputs)
             if strip is not None:  # cursor at this frame's swing time
@@ -919,6 +1069,7 @@ def _export_clip(
             writer.close()
     if frames != len(indices):
         raise RuntimeError(f"backend yielded {frames} frames, expected {len(indices)}")
+    write_frame_times(paths, [shown.time_s(k) for k in indices])
     return paths, frames, glyph_counts
 
 
@@ -932,12 +1083,13 @@ def prepare_shot(
     and the ball manifest record. Shared by the export and the live playback
     overlay (#15150), so both show the same ball and shot.
     """
-    from src.tools.native_viewer_export.ball import attach_ball
+    from src.tools.native_viewer_export.ball import attach_ball, with_strike_contact
 
     settings, setup_record = shot_setup.solve_shot_shape(swing, settings)
     swing = shot_setup.apply_club_roll(swing, settings.club_roll_in_hands_deg)
     swing, ball_record = attach_ball(swing, settings, limitation)
     ball_record = shot_setup.with_setup_record(ball_record, setup_record)
+    settings = with_strike_contact(settings, swing, ball_record)
     if settings.impact_time_s is not None or swing.has_impact_provenance:
         swing, contact = contact_frame.refine(swing, impact_time_s(swing, settings))
         if contact is not None:  # frames, HUD and panels count from contact
@@ -968,6 +1120,7 @@ def export_swing(
     if reason is not None:
         return ExportResult(engine, {}, 0, skipped_reason=reason)
     out_dir = Path(out_dir)
+    raw_swing, raw_settings = swing, settings  # the dispersion samples' input
     swing, settings, ball_record = prepare_shot(
         swing, settings, getattr(backend, "ball_limitation", None)
     )
@@ -975,6 +1128,8 @@ def export_swing(
     if settings.impact_factors is not None:
         factors, settings = factors_panel.factors_for_export(swing, settings)
     plans = clip_plans(swing, settings)
+    for line in playback_warnings(settings, plans):
+        logger.warning(line)
     out_dir.mkdir(parents=True, exist_ok=True)
     factory = writer_factory or functools.partial(imageio_writer, crf=settings.crf)
     feed = overlay if settings.overlays else None
@@ -999,13 +1154,20 @@ def export_swing(
         else None
     )
     overlays = flight_tracer.attach_flight(overlays, swing, settings)
+    overlays = dispersion_traces.with_dispersion(
+        overlays, raw_swing, raw_settings, settings
+    )
     factors = overlays.factors if overlays is not None else factors
     overlays = ellipsoid_hud.with_panel(overlays, settings, feed, factors)
+    card_record = model_card.model_card_of(swing, settings, ball_record)
+    overlays = model_card_panel.with_panel(overlays, settings, card_record)
     for plan in plans:
         clip = flight_inset.for_clip(overlays, plan.window)
         clip_paths, frames, glyphs = _export_clip(
             backend, swing, settings, plan, out_dir, feed, factory, clip
         )
+        # one sidecar per export run: only the base clip plan records it
+        settings = settings.cleared_for_extra_clips()
         paths.update(clip_paths)
         counts[plan.suffix] = frames
         glyph_counts.extend(glyphs)
@@ -1022,6 +1184,8 @@ def export_swing(
             else (outcome if isinstance(outcome, str) else None)
         ),
         ball=ball_record,
+        replay_mode=replay_mode.replay_mode_of(swing.bundle).value,
+        model_card=card_record.to_dict(),
         flight=flight_tracer.manifest_record(overlays),
         inset_strip=(
             strip_outcome.record()

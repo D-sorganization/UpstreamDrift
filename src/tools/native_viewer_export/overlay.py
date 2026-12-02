@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -27,6 +27,7 @@ from src.tools.native_viewer_export.ellipsoid_visibility import (
     load_visibility_settings,
 )
 from src.tools.native_viewer_export.kinematic_replay import NOTE, vector_visibility
+from src.tools.native_viewer_export import shaft_loads
 from src.tools.native_viewer_export.core import (
     BackendUnavailable,
     OverlayFeed,
@@ -59,6 +60,30 @@ class OverlayOptions:
     axial_impact_blackout: bool = True
     #: the user passed a vector flag, so a kinematic replay still draws vectors
     forces_requested: bool = False
+    #: tip-to-tail ZTCF drift + ZVCF control hand-on-club force (#15685)
+    ztcf_zvcf_hand_force: bool = False
+    #: strict Pinocchio ZTCF/ZVCF + min_cancellation nullspace hand loads (#16057)
+    nullspace_ztcf: bool = False
+    #: length gain for the tip-to-tail hand-force arrows only (#15685)
+    ztcf_arrow_gain: float = 1.0
+    #: which view of the split, force or torque, and which hands (#15150 Z3b)
+    ztcf_view: str = "tip_to_tail"
+    ztcf_quantity: str = "force"
+    ztcf_hands: str = "both"
+    #: segment shading: recorded loads, or the ZTCF/ZVCF split part (Z4b)
+    shading_part: str = "recorded"
+    #: forces drawn: ``recorded``, or one ZTCF/ZVCF case's ground and kinds (Z4c)
+    force_part: str = "recorded"
+    #: force arrow look in ``arrow_style_settings.json`` (default: its default)
+    arrow_style: str | None = None
+    shaft_loads: str | None = None  # bending, shear or None: off (#15150 Z9c)
+    shaft_loads_part: str = "total"  # or one ZTCF/ZVCF part
+    #: the FSP quad, ISP disc/ribbon and MacKenzie arrows in the 3D scene (#16057)
+    swing_plane_3d: bool = False
+    #: which part of the strict Pinocchio split feeds the null-space solve (#16057)
+    hand_nullspace: str = "off"
+    #: which null-space member the render shows
+    hand_nullspace_objective: str = "min_cancellation"
 
 
 def _grip_source(swing: SwingInput, engine: str, mujoco_source: Any) -> tuple[Any, str]:
@@ -453,6 +478,28 @@ def _apply_palm_thumb(
     provider.with_allocated_contacts(source, topo, static_friction=float(friction))
 
 
+def _apply_axial_loads(
+    provider: BundleOverlayProvider,
+    source: Any,
+    swing: SwingInput,
+    opts: OverlayOptions,
+    impact_time_s: float | None,
+) -> None:
+    """Segment axial loads on ``provider`` plus the ball-impact blackout window.
+
+    The impact time defaults to the shared detector's when not given; frames
+    within one bundle step of it withhold the loads because the impact impulse
+    is not modelled (#13179), unless ``opts.axial_impact_blackout`` is off, so
+    the loads there come from the motion alone (#15150).
+    """
+    provider.with_axial_loads(source)
+    impact = None
+    if opts.axial_impact_blackout:
+        impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
+    if impact is not None:
+        provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+
+
 def build_overlay_feed(
     swing: SwingInput,
     engine: str,
@@ -507,18 +554,15 @@ def build_overlay_feed(
     if grip_source is not None:
         provider.with_grip(grip_source, grip_name)
     if axial:
-        provider.with_axial_loads(source)
-        impact = None
-        if opts.axial_impact_blackout:
-            impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
-        if impact is not None:
-            provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+        _apply_axial_loads(provider, source, swing, opts, impact_time_s)
     if effective_palm_thumb:
         _apply_palm_thumb(provider, source, swing.bundle.spec_bytes)
     names = swing.bundle.coordinate_order
     com = source.center_of_mass_m(dict(zip(names, map(float, swing.q[0]), strict=True)))
     lookat = (float(com[0]), float(com[1]), default_lookat_height_m())
-    style = default_glyph_style(body_mass_kg=float(source.total_mass_kg))
+    style = default_glyph_style(
+        body_mass_kg=float(source.total_mass_kg), arrow_style=opts.arrow_style
+    )
 
     active_ellipsoids = _resolve_active_ellipsoids(
         opts.hand_mobility, opts.interface_ellipsoids
@@ -528,20 +572,244 @@ def build_overlay_feed(
         ellipsoids_for = _ellipsoid_feed_factory(swing, engine, opts, active_ellipsoids)
         hand_ellipsoids_fn, hand_hud_lines_fn, panel_rows_fn = ellipsoids_for(swing)
 
+    splits = _part_splits(swing, axial, opts)
+    frame_at, shading_note = part_shading(provider.frame_at, swing, axial, opts, splits)
     feed = OverlayFeed(
-        provider.frame_at,
+        frame_at,
         style,
         grip_analyses=provider.grip_analyses if grip else None,
         show_force=visibility.show_force,
         show_torque=visibility.show_torque,
         forces_note=NOTE if visibility.hidden else "",
+        shading_note=shading_note,
         show_palm_thumb=effective_palm_thumb,
         hand_ellipsoids=hand_ellipsoids_fn,
         hand_hud_lines=hand_hud_lines_fn,
         hand_panel_rows=panel_rows_fn,
         ellipsoids_for=ellipsoids_for,
     )
+    if opts.ztcf_zvcf_hand_force or opts.nullspace_ztcf:
+        feed = _with_ztcf_zvcf(feed, swing, style, opts)
+    if opts.hand_nullspace != "off":
+        feed = _with_hand_nullspace(feed, swing, style, opts)
+    if opts.swing_plane_3d:
+        feed = _with_swing_plane(feed, swing, style)
+    if splits is not None and opts.force_part != "recorded":
+        feed = with_force_part(feed, splits, style, opts.force_part)
+    feed = shaft_loads.feed_with_options(feed, swing, opts)
     return feed, lookat
+
+
+def _part_splits(swing: SwingInput, axial: bool, opts: OverlayOptions) -> Any:
+    """One cached ZTCF/ZVCF split per state, shared by the shading and the
+    force part; ``None`` when neither asks for a part."""
+    if opts.force_part == "recorded" and not (
+        axial and opts.shading_part != "recorded"
+    ):
+        return None
+    from src.tools.native_viewer_export.ztcf_axial import swing_part_splits
+
+    return swing_part_splits(swing)
+
+
+def with_force_part(
+    feed: OverlayFeed, splits: Callable[[int], Any], style: Any, part: str
+) -> OverlayFeed:
+    """``feed`` with ``part``'s force kinds, ground arrow and key row (Z4c)."""
+    from src.tools.native_viewer_export.ztcf_ground import (
+        case_force_key,
+        ground_arrows,
+        load_ground_settings,
+        with_part_wrenches,
+    )
+
+    look = load_ground_settings()
+    arrows = ground_arrows(lambda i: splits(i).ground, part, style, look)
+    hands = feed.extra_arrows
+    return replace(
+        feed,
+        frame_at=with_part_wrenches(feed.frame_at, part),
+        extra_arrows=(arrows if hands is None else (lambda i: (*hands(i), *arrows(i)))),
+        colour_key=(*feed.colour_key, case_force_key(part, look)),
+    )
+
+
+def part_shading(
+    frame_at: Callable[[int], Any],
+    swing: SwingInput | None,
+    axial: bool,
+    opts: OverlayOptions,
+    splits: Callable[[int], Any] | None = None,
+) -> tuple[Callable[[int], Any], str]:
+    """``frame_at`` shaded by ``opts.shading_part`` and its HUD note (Z4b).
+
+    Without axial loads, or for ``recorded``, ``frame_at`` and no note.
+    ``splits`` (by state) is reused when given, else built from ``swing``.
+
+    Raises:
+        ValueError: an unknown shading part, or a kinematic replay ``swing``.
+    """
+    from src.tools.native_viewer_export.ztcf_axial import (
+        SHADING_NOTES,
+        swing_part_splits,
+        with_part_shading,
+    )
+
+    with_part_shading(frame_at, lambda _i: {}, opts.shading_part)  # checks it
+    if not axial or opts.shading_part == "recorded":
+        return frame_at, ""
+    split_at = splits or swing_part_splits(swing)
+    shaded = with_part_shading(frame_at, lambda i: split_at(i).axial, opts.shading_part)
+    return shaded, SHADING_NOTES[opts.shading_part]
+
+
+def _with_ztcf_zvcf(
+    feed: OverlayFeed, swing: SwingInput, style: Any, opts: OverlayOptions
+) -> OverlayFeed:
+    """``feed`` with the ZTCF/ZVCF hand arrows, their legend and colour key."""
+    if opts.nullspace_ztcf:
+        from src.tools.native_viewer_export.nullspace_ztcf_3d_feed import (
+            build_nullspace_ztcf_3d_overlay_feed,
+        )
+
+        ns_feed = build_nullspace_ztcf_3d_overlay_feed(
+            swing,
+            style,
+            base_frame_at=feed.frame_at,
+            view=opts.ztcf_view,
+            gain=opts.ztcf_arrow_gain,
+        )
+        return replace(
+            feed,
+            extra_arrows=ns_feed.extra_arrows,
+            extra_legend=ns_feed.extra_legend,
+            colour_key=ns_feed.colour_key,
+        )
+    from src.tools.native_viewer_export.ztcf_feed import (
+        gained_style,
+        hands_colour_key,
+        hands_of,
+        legend_for,
+        ztcf_zvcf_arrows,
+    )
+
+    gain, view, quantity = opts.ztcf_arrow_gain, opts.ztcf_view, opts.ztcf_quantity
+    hands = hands_of(opts.ztcf_hands)
+    if not hands:
+        return _with_midhands(feed, swing, style, view, gain)
+    arrows = ztcf_zvcf_arrows(
+        swing, gained_style(style, gain), None, view, quantity, hands, gain
+    )
+    return replace(
+        feed,
+        extra_arrows=arrows,
+        extra_legend=legend_for(gain, view, quantity, hands),
+        colour_key=hands_colour_key(view, hands),
+    )
+
+
+def _with_midhands(
+    feed: OverlayFeed, swing: SwingInput, style: Any, case: str, gain: float
+) -> OverlayFeed:
+    """``feed`` with both hands' one force + couple at their midpoint, one
+    case per render (#15720); ``gain`` lengthens the couple too."""
+    from src.tools.native_viewer_export import ztcf_feed
+    from src.tools.native_viewer_export.midhands import (
+        MIDHANDS_CASES,
+        load_midhands_settings,
+        midhands_glyphs,
+        midhands_key,
+    )
+
+    if case not in MIDHANDS_CASES:
+        raise ValueError(
+            f"the midhands equivalent draws one case of {MIDHANDS_CASES}; "
+            f"--ztcf-zvcf-view {case!r} is not one"
+        )
+    look = load_midhands_settings()
+    gained = ztcf_feed.gained_style(style, gain)
+    gained = replace(gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    glyphs = ztcf_feed.split_glyphs(
+        swing, lambda split: midhands_glyphs(split, case, gained, look)
+    )
+    return replace(
+        feed,
+        extra_arrows=glyphs,
+        extra_legend=look.legend(case, gain),
+        colour_key=midhands_key(case, look),
+    )
+
+
+SWING_PLANE_LEGEND = (
+    "3D swing planes: Kwon FSP quad, per-state ISP disc and ribbon, MacKenzie "
+    "net force (club mass x its centre-of-mass acceleration)"
+)
+
+
+def _joined(first: Any, second: Any) -> Any:
+    """Both per-state generators, either one absent (#16057)."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return lambda index: (*first(index), *second(index))
+
+
+def _joined_text(first: str, second: str) -> str:
+    """Both legend rows, separated only when both say something."""
+    return f"{first} | {second}" if first and second else (first or second)
+
+
+def _rgb(rgba: Sequence[float]) -> tuple[int, int, int]:
+    """The colour of a key row from a glyph ``rgba`` tuple."""
+    return (round(255 * rgba[0]), round(255 * rgba[1]), round(255 * rgba[2]))
+
+
+def _with_hand_nullspace(
+    feed: OverlayFeed, swing: SwingInput, style: Any, opts: OverlayOptions
+) -> OverlayFeed:
+    """``feed`` with the least-cancellation hand force and couple glyphs (#16057).
+
+    The split comes from the strict Pinocchio club load; nothing is drawn when
+    the engine is missing, and the key names the hands in their ZTCF colours.
+    """
+    from src.tools.native_viewer_export.hand_nullspace_feed import (
+        NULLSPACE_LEGEND,
+        least_cancellation_arrows,
+    )
+    from src.tools.native_viewer_export.ztcf_feed import HANDS, hands_colour_key
+
+    arrows = least_cancellation_arrows(
+        swing, style, opts.hand_nullspace, opts.hand_nullspace_objective
+    )
+    return replace(
+        feed,
+        extra_arrows=_joined(feed.extra_arrows, arrows),
+        extra_legend=_joined_text(
+            feed.extra_legend,
+            f"{NULLSPACE_LEGEND}; part {opts.hand_nullspace}, "
+            f"member {opts.hand_nullspace_objective}",
+        ),
+        colour_key=(*feed.colour_key, *hands_colour_key("total", HANDS)),
+    )
+
+
+def _with_swing_plane(feed: OverlayFeed, swing: SwingInput, style: Any) -> OverlayFeed:
+    """``feed`` with the FSP quad, ISP disc/ribbon and net-force arrows in 3D."""
+    from src.shared.python.force_overlay.swing_plane_glyphs import SwingPlaneLook
+    from src.tools.native_viewer_export.swing_plane_feed import swing_plane_overlay
+
+    look = SwingPlaneLook()
+    return replace(
+        feed,
+        plane_overlay=swing_plane_overlay(swing, style, look),
+        extra_legend=_joined_text(feed.extra_legend, SWING_PLANE_LEGEND),
+        colour_key=(
+            *feed.colour_key,
+            ("FSP quad", _rgb(look.fsp_rgba)),
+            ("ISP disc/ribbon", _rgb(look.isp_rgba)),
+        ),
+    )
 
 
 def face_centre_trajectory(

@@ -4,6 +4,12 @@ Renders a same-input swing in each physics engine's own viewer and writes mp4
 clips: one per camera view (face-on, down-the-line, overhead, oblique) plus a
 labelled 2x2 clip, with force and torque overlays.
 
+New users: start with the [Quick Start](../../../docs/user_guide/native_viewer_export.md)
+(recipes and the limit of each display) and the
+[help page](../../../docs/help/native_viewer_export.md) (what each display means on a
+kinematic replay). This README is the full flag reference. The exporter has no
+launcher tile yet; the in-app help entry comes with the exporter dialog (#15150 G11).
+
 | Engine    | Native viewer      | Capture                            | Overlay                             |
 | --------- | ------------------ | ---------------------------------- | ----------------------------------- |
 | Drake     | MeshCat            | Headless Chromium (SwiftShader)    | 3D glyphs via `DrakeMeshcatSink`    |
@@ -64,10 +70,14 @@ python3 -m src.tools.native_viewer_export \
   `model_appearance.ball.ball_position_at_address`, source `address_geometry`).
   With the `strike` placement of `model_appearance/ball_strike_settings.json`
   (#15150, the default) that ball is then moved to where the face centre passes
-  nearest it around impact (source `strike_geometry`, record key `strike`). It
-  is a display placement: no joint angle or club dimension changes, and the
-  face is not squared. A swing that misses by more than `max_shift_m` keeps the
-  address ball and records why.
+  nearest it around impact (source `strike_geometry`, record key `strike`).
+  When the swing records no impact time that search runs from the top of the
+  backswing, the shared post-top rule of the impact panel, instead of a window
+  around the last sample (#16055). A strike the face really reached becomes
+  the export's contact instant; a pass held above the ball by the tee limit is
+  a miss record and claims no contact. It is a display placement: no joint
+  angle or club dimension changes, and the face is not squared. A swing that
+  misses by more than `max_shift_m` keeps the address ball and records why.
   A ball that rests more than `min_gap_m` above the ground (a driver ball) gets a
   tee (#15150): a peg from the ground to a cup under the ball, drawn from
   `model_appearance/ball_tee.py` and `ball_tee_settings.json` (`enabled`,
@@ -96,7 +106,7 @@ python3 -m src.tools.native_viewer_export \
   clip of that many swing seconds centred on impact.
 - `--stride` is deprecated (alias for one fixed index step; warns).
 - The HUD shows playback speed and milliseconds from impact.
-- A HUD line wider than the frame wraps onto further rows at its ` | `
+- A HUD line wider than the frame wraps onto further rows at its `|`
   separators (`compositor.wrap_hud_line`), so the per-point ellipsoid lines are
   never cut at the frame edge.
 - Mobility and capability ellipsoids are evaluated at the pose of the frame they
@@ -150,6 +160,54 @@ The OpenSim backend only ever runs under `xvfb-run` and refuses to start when
   `--lighting-settings PATH`) replaces the scene lights and the sun with the
   directional lights, headlight, shadow map and ground tone of
   `backends/showpiece_lighting_settings.json`. Display only; default `studio`.
+
+## Club Trace, Shaft Stroboscope, Swing Planes and Mocap Overlay
+
+The expert-panel display lane of epic #16082 (PR-D1, panel thread
+`th_f5086f9eb4f5`). The scene displays are opt-in, computed from the swing's
+own club pose model, and drawn in the MuJoCo-family scene (MuJoCo and MyoSuite).
+
+```bash
+python3 -m src.tools.native_viewer_export --bundle driver.npz --swing driver \
+  --out out/ --engines mujoco \
+  --club-trace --shaft-strobe-hz 12 --shaft-strobe-hold-s 0.8 \
+  --swing-planes --mocap-overlay tiger_ref.npz --arrow-style bold
+```
+
+- **Playback smoothness (#16082 D1).** The default export shows at most
+  `1/60 s` of the swing per video frame (`video_timing.DEFAULT_FPS`). A
+  coarser `--fps` with a fast speed still exports, but the run logs a
+  jumpy-playback warning naming the clip (`core.playback_warnings`).
+- **Zero-gap clubhead ribbon (`--club-trace`).**
+  `club_history.ClubTrack` FKs the club head per frame; the ribbon drawn at
+  each position is a chain of capsules whose consecutive vertices share
+  endpoints, and staging refuses the export (`ValueError`, "trace gap") when
+  a frame would move the head further than `v_max_m_s * dt` (default 75 m/s,
+  `--club-trace-settings` JSON to tune).
+- **Stroboscopic frozen shafts (`--shaft-strobe-hz`, `--shaft-strobe-hold-s`).**
+  The shaft (grip midpoint to club head) is captured every `1/strobe_hz`
+  seconds and each frozen pose persists, fading linearly, until it is older
+  than `strobe_hold_s` — past shaft poses stay visible while the live club
+  keeps moving. `strobe_enabled: false` in the settings document removes them.
+- **Distinct FSP and ISP discs (`--swing-planes`).** `swing_planes.py` fits
+  the functional (Kwon) plane over the impact neighbourhood — a large amber
+  disc, once per clip — while the instantaneous shaft-and-hub plane from the
+  shared `SwingPlaneAnalyzer` rides the club as a small magenta disc.
+  Degenerate frames carry `isp_valid = 0` and draw no plane (no invented
+  normals); collinear head points yield no FSP at all.
+- **Synced mocap overlay (`--mocap-overlay PATH`).** A reference `.npz`
+  (`q` rows in the bundle's coordinate order, optional `times_s`; the Tiger
+  2000 export of #16082 PR-B1 among them) is FK'd through the same club pose
+  model and linearly resolved onto the clip's own frame times, so the green
+  reference shaft and head can never drift off-beat; times outside the
+  capture abort staging instead of extrapolating.
+- **Bold high-contrast arrows (`--arrow-style bold`).**
+  `arrow_style_settings.json` gains the `bold` look: an 80 % thicker shaft
+  and an opaque saturated kind palette for the 3D force/torque glyphs.
+- **Visible ball flight (3D).** With `--ball-flight` the staged
+  `FlightPlayback` also moves the scene ball itself along the modelled
+  flight (per-position `WorkerJob.ball_flight`), not only the 2D tracer
+  overlay; the tee stays standing.
 
 ## Appearance Flags
 
@@ -397,7 +455,10 @@ positions gives the velocity; `extract_impact_parameters` gives the rows. With a
 ball the impact state is the club where its face reaches the ball
 (`impact_state.series_at_contact`, settings in `impact_state_settings.json`): a
 fit of the samples before contact carried to the contact instant, so no row is
-read a sample early or across the strike (`extras.impact_state`); without a ball
+read a sample early or across the strike (`extras.impact_state`). A bundle's
+recorded impact sample already carries the strike, so the fit ends before it
+(`ModelClubSeries.strike_time_s`): a ball moved forward is met by the swing as
+it was before the strike, not by the struck head; without a ball
 it is the last sample before the impact time. The specification has no target
 line, so the target direction is the horizontal part of the address (state 0)
 face normal of the address-square head (as `plan_gaze` does; it does not turn
@@ -450,6 +511,68 @@ kinematic replay, not a refit. Limits live in `shot_setup_settings.json`.
   sign change is an error, never a silent fallback. The solved roll is logged
   and recorded in the ball record under `shot_setup`; a non-zero roll or shift
   adds a `Setup: ...` line to the clip HUD.
+
+### Ball Position in the Stance
+
+`python -m src.tools.native_viewer_export.ball_position_sweep --bundle B
+--swing S --out sweep.json` moves the ball along the target line through
+`ball_position_sweep_settings.json` `shifts_m` (or `--shifts M ...`), with
+`--ball-position-shift` semantics (contact kept on the face centre), and
+writes one row per position. Each row has the impact factors and flight at
+zero club roll, plus the club roll that lands the ball on the target line
+(the `--shot-shape straight` solve). The record also gives each quantity's
+slope per centimetre of shift. Each position's roll bracket is centred on its
+neighbour's straight roll. If a bracket end leaves the flight model's
+envelope, the span is halved up to `bracket_halvings` times. Positions forward
+of `forward_valid_m` are flagged, not refused. Nothing is rendered and the
+body motion is unchanged.
+
+The factors that come from the clubhead velocity, such as club path, change
+abruptly when contact crosses the bundle's recorded impact frame. After that
+frame, the measured club already carries the real ball's push.
+
+## Replay Mode Label
+
+Every clip HUD carries a `Replay: ...` line and every engine row of the export
+manifest carries `"replay_mode"`, so a clip never passes recorded motion off as
+simulated. The mode is determined from the bundle, never guessed
+(`replay_mode.py`; labels in `replay_mode_settings.json`):
+
+- `kinematic_replay`: every effort is zero (recorded motion, no dynamics).
+- `feedback_tracked_dynamics`: non-zero efforts from the closed-loop tracker
+  (the bundle provenance records its `controller`).
+- `open_loop_dynamics`: efforts replayed from an initial state; the bundle
+  must declare it with provenance `replay_mode: open_loop_dynamics`, as no
+  writer does yet.
+- `inverse_dynamics`: the recorded motion with efforts from inverse dynamics
+  and allocation (the kinetic match, `motion_matching/kinetic_match.py`, which
+  declares it). The motion is not simulated, and the efforts are one solution
+  in the null space of the closed arm loop.
+- `unknown_replay_mode` (shown as "Unknown Replay Mode (provenance not recorded)"): anything else.
+
+`--no-hud` removes the line; the manifest field stays.
+
+## Model Card
+
+Every engine row of the manifest also carries `"model_card"`, a
+schema-versioned record (`native-export-model-card/v1`, `model_card.py`,
+settings in `model_card_settings.json`) of what the clip is made of:
+`replay_kind`, `fit_error`, `golfer_model`, `club` (shaft rigid or chain,
+flex), `shot_setup` (club roll, ball shift, shot shape, ball placement) and
+`impact_model`. Each entry is `{value, tag, source}` with the tag `measured`,
+`fitted`, `assumed` or `unknown`; data the bundle does not record is the
+explicit value `unknown`, never left out. `ModelCard.from_dict` reads it back
+and refuses another schema.
+
+`--model-card-panel` (off by default) draws the card on every frame, a row per
+field coloured by its tag (`model_card_panel.py`); its layout and colours are in
+`model_card_panel_settings.json`, and `--no-hud` removes it.
+
+## Shaft Loads
+
+`--shaft-loads {bending,shear}` (off) draws each chain-shaft joint's bending
+moment or shear, `--shaft-loads-part` the part (`shaft_loads_settings.json`).
+Chain bending is the joint spring moment, so an unbent shaft shows none.
 
 ## Aim Line
 
