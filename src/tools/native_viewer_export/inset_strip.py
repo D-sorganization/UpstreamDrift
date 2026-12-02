@@ -19,7 +19,10 @@ Placement (#16082 visual QC): the strip's bottom edge sits on top of the HUD
 block the frame actually draws (:func:`compositor.hud_top_px`), so no HUD row
 is covered whatever its line count, and the panels leave a transparent central
 corridor (:func:`corridor_px`) where the camera frames the golfer, so the feet
-and the ground-reaction arrows stay visible.
+and the ground-reaction arrows stay visible. Two or more panels share the two
+sides of that corridor; a single panel keeps the full strip width with the
+corridor transparent through it. A frame whose HUD leaves no clear band drops
+the inset instead of covering a row or aborting the export.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ STRIP_MARGIN_FRAC = 0.012
 HUD_GAP_PX = 4  # clear pixels between the strip and the top HUD row
 CORRIDOR_FRAC = 0.34  # transparent centre band (feet and GRF arrows)
 _LABEL_PAD_FRAC = 0.05  # room for a right-hand panel's y label beside the corridor
+_STRIP_LEFT_FRAC = 0.06  # figure fraction where the first panel starts
+_STRIP_RIGHT_FRAC = 0.995  # figure fraction where the last panel ends
+_CORRIDOR_EDGE_FRAC = 0.01  # keep a left-hand panel off the corridor edge
 MIN_STRIP_PX = (160, 60)
 _DPI = 100
 _BACKGROUND = (0.04, 0.04, 0.06, 0.66)
@@ -379,10 +385,18 @@ def corridor_px(width_px: int) -> tuple[int, int]:
 def _panel_spans(n: int, width_px: int) -> list[tuple[float, float]]:
     """Figure ``(x0, width)`` of ``n`` panels split either side of the corridor.
 
-    The first ``ceil(n / 2)`` panels share the left side, the rest the right.
+    The first ``ceil(n / 2)`` panels share the left side, the rest the right. One
+    panel cannot be shared between the two sides without cutting its axes in
+    half, so a single panel keeps the whole strip width and the corridor stays
+    transparent through it (:func:`render_strip` zeroes those columns).
     """
+    if n == 1:
+        return [(_STRIP_LEFT_FRAC, _STRIP_RIGHT_FRAC - _STRIP_LEFT_FRAC)]
     cx0, cx1 = (c / width_px for c in corridor_px(width_px))
-    sides = ((0.06, cx0 - 0.01), (cx1 + _LABEL_PAD_FRAC, 0.995))
+    sides = (
+        (_STRIP_LEFT_FRAC, cx0 - _CORRIDOR_EDGE_FRAC),
+        (cx1 + _LABEL_PAD_FRAC, _STRIP_RIGHT_FRAC),
+    )
     n_left = (n + 1) // 2
     spans = []
     for (lo, hi), count in zip(sides, (n_left, n - n_left), strict=True):
@@ -396,12 +410,15 @@ def _panel_spans(n: int, width_px: int) -> list[tuple[float, float]]:
 
 def strip_bbox(
     frame_shape: tuple[int, ...], strip: RenderedStrip, hud_top: int | None = None
-) -> tuple[int, int, int, int]:
-    """``(x0, y0, x1, y1)`` the strip covers in a frame of ``frame_shape``.
+) -> tuple[int, int, int, int] | None:
+    """``(x0, y0, x1, y1)`` the strip covers, or ``None`` if no band clears the HUD.
 
     The bottom edge is ``HUD_GAP_PX`` above ``hud_top`` (the top row of the HUD
     block, :func:`compositor.hud_top_px`), or the HUD edge margin above the
-    frame bottom without a HUD. Raises ``ValueError`` when it does not fit.
+    frame bottom without a HUD. A frame whose HUD leaves no room yields ``None``
+    instead of raising: the inset is dropped from that frame rather than covering
+    a HUD row or aborting an export that has already written its other frames.
+    Raises ``ValueError`` only when the strip is larger than the frame.
     """
     height, width = int(frame_shape[0]), int(frame_shape[1])
     if strip.width > width or strip.height > height:
@@ -410,7 +427,7 @@ def strip_bbox(
     floor = height - HUD_LAYOUT.edge_margin_px
     y1 = floor if hud_top is None else min(floor, int(hud_top) - HUD_GAP_PX)
     if y1 < strip.height:
-        raise ValueError("no room for the strip above the HUD")
+        return None
     return x0, y1 - strip.height, x0 + strip.width, y1
 
 
@@ -431,7 +448,8 @@ def draw_strip(
 
     Only pixels inside :func:`strip_bbox` and outside the frame's
     :func:`corridor_px` band change: the strip is alpha-blended and a 2 px
-    cursor is drawn in every panel at its column for ``t_s``.
+    cursor is drawn in every panel at its column for ``t_s``. A frame with no
+    band that clears the HUD block is returned unchanged.
     Raises ``ValueError`` for a non-finite ``t_s`` or a bad frame.
     """
     _check_image(frame)
@@ -439,8 +457,11 @@ def draw_strip(
         raise TypeError("strip must be a RenderedStrip")
     if not math.isfinite(t_s):
         raise ValueError("t_s must be finite")
-    x0, y0, x1, y1 = strip_bbox(frame.shape, strip, hud_top)
     out = frame.copy()
+    box = strip_bbox(frame.shape, strip, hud_top)
+    if box is None:
+        return out
+    x0, y0, x1, y1 = box
     alpha = strip.rgba[..., 3:4].astype(np.float32) / 255.0
     base = out[y0:y1, x0:x1].astype(np.float32)
     blended = base * (1.0 - alpha) + strip.rgba[..., :3].astype(np.float32) * alpha

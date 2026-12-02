@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from src.shared.python.biomechanics.grip_wrench import GripAnalysis
 from src.shared.python.force_overlay.contracts import (
@@ -15,7 +16,7 @@ from src.shared.python.force_overlay.contracts import (
     WrenchKind,
 )
 from src.shared.python.motion_matching.same_input import InputBundle
-from src.tools.native_viewer_export import core
+from src.tools.native_viewer_export import compositor, core
 from src.tools.native_viewer_export.core import (
     STANDARD_GRAVITY_M_S2,
     ExportSettings,
@@ -327,18 +328,18 @@ def _swing(steps: int = N - 1) -> SwingInput:
 
 
 def _export(tmp_path, feed, **overrides):
-    settings = ExportSettings(
-        views=("face_on",),
-        multiview=False,
-        width=640,
-        height=360,
-        speeds=(1.0, 0.5),
-        impact_time_s=0.8,
-        impact_card=False,
-        ball=False,
-        hud=False,
-        **overrides,
-    )
+    base = {
+        "views": ("face_on",),
+        "multiview": False,
+        "width": 640,
+        "height": 360,
+        "speeds": (1.0, 0.5),
+        "impact_time_s": 0.8,
+        "impact_card": False,
+        "ball": False,
+        "hud": False,
+    }
+    settings = ExportSettings(**{**base, **overrides})
     sink: dict = {}
     result = export_swing(
         _Backend(),
@@ -398,3 +399,57 @@ def test_strip_is_computed_once_per_swing(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(core, "grf_series", counting)
     _export(tmp_path, _feed(), inset_strip=True)
     assert len(calls) == 1  # two speed clips share one series
+
+
+# --- the strip honours the HUD flag of the export ------------------------------------
+
+
+def _last_frame(tmp_path, feed, **overrides) -> np.ndarray:
+    """The final frame of a single real-time clip."""
+    _result, sink = _export(tmp_path, feed, speeds=(1.0,), **overrides)
+    assert len(sink) == 1
+    return next(iter(sink.values())).frames[-1]
+
+
+def _rows(frame: np.ndarray, other: np.ndarray) -> NDArray[np.bool_]:
+    """Rows in which ``frame`` differs from ``other`` anywhere."""
+    return (frame != other).any(axis=2).any(axis=1)
+
+
+@pytest.mark.parametrize("size", [(640, 360), (1280, 720)])
+def test_exported_strip_and_hud_share_no_row(tmp_path, size) -> None:
+    """Export-level proof that the inset is placed above the rows the HUD draws."""
+    width, height = size
+    blank = _last_frame(tmp_path / "blank", _feed(), width=width, height=height)
+    hud = _last_frame(tmp_path / "hud", _feed(), width=width, height=height, hud=True)
+    both = _last_frame(
+        tmp_path / "both",
+        _feed(),
+        width=width,
+        height=height,
+        hud=True,
+        inset_strip=True,
+    )
+    hud_rows = _rows(hud, blank)
+    strip_rows = _rows(both, hud)
+    assert hud_rows.any() and strip_rows.any()
+    assert not (hud_rows & strip_rows).any(), "the strip covers a HUD row"
+
+
+def test_clean_export_keeps_the_strip_edge_margin(tmp_path) -> None:
+    """``hud=False`` draws no rows, so the strip keeps the documented bottom margin."""
+    blank = _last_frame(tmp_path / "blank", _feed(), inset_strip=False)
+    clean = _last_frame(tmp_path / "clean", _feed(), inset_strip=True)
+    rows = _rows(clean, blank)
+    margin = compositor.HUD_LAYOUT.edge_margin_px
+    assert rows.any()
+    assert not rows[360 - margin :].any(), "the strip reaches the frame edge"
+    assert rows[360 - margin - 1], "the strip floats above the edge margin"
+
+
+def test_small_clean_frame_still_exports(tmp_path) -> None:
+    """A 320x200 clean export must not abort on clearance for an undrawn HUD."""
+    frame = _last_frame(
+        tmp_path / "small", _feed(), inset_strip=True, width=320, height=200
+    )
+    assert (frame != 40).any()
