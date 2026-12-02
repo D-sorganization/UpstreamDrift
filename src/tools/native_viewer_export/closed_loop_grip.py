@@ -1,4 +1,11 @@
-"""Closed-loop dual-grip projection wiring for native_viewer_export (#16082)."""
+"""Closed-loop dual-grip projection wiring for native_viewer_export (#16082).
+
+:func:`seat_grip_closure` is the one step every export runs after the hands
+are posed and before ``mj_forward`` (Expert Panel th_c1d77e90703a): the
+modern grip revision moves the trail weld point onto the skinned hand's wrist
+(``skinned_hand_wrists``) without refitting a pre-fitted bundle's arms, so
+without it the trail forearm ended 47.7 mm from the hand drawn on the club.
+"""
 
 from __future__ import annotations
 
@@ -70,6 +77,68 @@ def project_bundle_q_for_worker(
             f"ori_error_rad={projected.residual.ori_error_rad:.3e}"
         )
     return np.asarray(projected.qpos[adr], dtype=np.float64)
+
+
+def closure_chain_dofs(
+    model: Any,
+    site_a: str = DEFAULT_CLOSURE_SITE_A,
+    site_b: str = DEFAULT_CLOSURE_SITE_B,
+) -> tuple[str, ...]:
+    """Joints on ``site_a``'s branch below its common ancestor with ``site_b``.
+
+    For a golfer this is the trail arm (shoulder blade to wrist) whichever
+    hand leads, so the closure is seated without moving the club. Raises
+    ``ValueError`` when either site is missing or the branch has no joint.
+    """
+    import mujoco
+
+    bodies = []
+    for site in (site_a, site_b):
+        index = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site)
+        if index < 0:
+            raise ValueError(f"model has no closure site {site!r}")
+        chain, body = [], int(model.site_bodyid[index])
+        while body > 0:
+            chain.append(body)
+            body = int(model.body_parentid[body])
+        bodies.append(chain)
+    shared = set(bodies[1])
+    branch = {body for body in bodies[0] if body not in shared}
+    names = tuple(
+        model.joint(j).name
+        for j in range(model.njnt)
+        if int(model.jnt_bodyid[j]) in branch
+    )
+    if not names:
+        raise ValueError(f"no joint between {site_a!r} and {site_b!r}")
+    return names
+
+
+def seat_grip_closure(
+    model: Any,
+    data: Any,
+    q_bundle: ArrayLike,
+    coordinate_order: Sequence[str],
+) -> NDArray[np.float64]:
+    """Bundle ``q`` with the trail hand seated on the club, for every export.
+
+    A model without both closure sites (no dual grip) gets ``q`` back
+    unchanged. Otherwise the trail arm (:func:`closure_chain_dofs`) is
+    projected onto the closure; raises :class:`ClosedLoopGripError` when it
+    does not converge (fail closed) and ``ValueError`` for a malformed ``q``.
+    """
+    import mujoco
+
+    sites = (DEFAULT_CLOSURE_SITE_A, DEFAULT_CLOSURE_SITE_B)
+    if any(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) < 0 for s in sites):
+        return np.array(q_bundle, dtype=np.float64)
+    return project_bundle_q_for_worker(
+        model,
+        data,
+        q_bundle,
+        coordinate_order,
+        active_dof_names=closure_chain_dofs(model),
+    )
 
 
 def audit_closure_projector(

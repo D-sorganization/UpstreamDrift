@@ -611,7 +611,9 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "--closed-loop-grip",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+        help="kept for compatibility: every MuJoCo export now seats the trail "
+        "arm on the dual-grip closure before mj_forward (#16082; panel "
+        "th_c1d77e90703a)",
     )
     p.add_argument(
         "--no-ball",
