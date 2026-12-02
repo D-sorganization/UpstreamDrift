@@ -436,6 +436,27 @@ def _artifact_available(
         return False
 
 
+def _normalize_submit_overlays(
+    shape_overlay: ShapeOverlayOptions | None,
+    caption_overlay: CaptionOverlayOptions | None,
+    force_layer: dict[str, Any] | None,
+) -> tuple[ShapeOverlayOptions | None, dict[str, Any] | None]:
+    """Reject mistyped overlays and copy shape options before scheduling."""
+    if caption_overlay is not None and not isinstance(
+        caption_overlay, CaptionOverlayOptions
+    ):
+        raise TypeError("Caption overlay must be CaptionOverlayOptions or None")
+    if shape_overlay is not None and not isinstance(shape_overlay, ShapeOverlayOptions):
+        raise TypeError("Shape overlay must be ShapeOverlayOptions or None")
+    shape = (
+        ShapeOverlayOptions.from_record(shape_overlay.to_record())
+        if shape_overlay is not None
+        else None
+    )
+    layer = ForceLayer(**force_layer).to_dict() if force_layer else None
+    return shape, layer
+
+
 class NativeVideoSession:
     """Own bounded job handles; durable manifests never invent worker termination."""
 
@@ -468,20 +489,9 @@ class NativeVideoSession:
         ``force_layer`` is an opt-in settings record; it is validated here and
         omitted from the request (and its job digest) when absent.
         """
-        if caption_overlay is not None and not isinstance(
-            caption_overlay, CaptionOverlayOptions
-        ):
-            raise TypeError("Caption overlay must be CaptionOverlayOptions or None")
-        if shape_overlay is not None and not isinstance(
-            shape_overlay, ShapeOverlayOptions
-        ):
-            raise TypeError("Shape overlay must be ShapeOverlayOptions or None")
-        shape = (
-            ShapeOverlayOptions.from_record(shape_overlay.to_record())
-            if shape_overlay is not None
-            else None
+        shape, layer = _normalize_submit_overlays(
+            shape_overlay, caption_overlay, force_layer
         )
-        layer = ForceLayer(**force_layer).to_dict() if force_layer else None
         with self._lock:
             if self._closed:
                 raise RuntimeError("Video session is closed")
