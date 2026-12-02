@@ -34,8 +34,9 @@ real rendered output.
   `passed=False`; each previously returned a silent pass.
 - **Calibration shipped as data.** `src/config/qc_gates/pixel_flicker_roi.json`
   records every threshold with its measurement, the golden hashes, four rejected
-  cue designs, and the limitations. `load_calibration()` reads it and refuses unknown
-  keys, so a stale calibration fails loudly.
+  cue designs, and the limitations. `load_calibration()` reads it, refuses unknown
+  threshold keys, and rejects any declared glyph kind the governed palette cannot
+  key, so a stale calibration fails loudly.
 - **Contracts tested.** Empty ROIs, malformed boxes, frame-shape mismatch, all nine
   threshold ranges, glyph-colour validity and chromaticity now have tests, and
   `src/tools/qc_gates/__init__.py` was added to match every other `src/tools/*`
@@ -51,7 +52,7 @@ real rendered output.
 | 1-frame 180 deg reversal, OpenCV golden | `passed=True`, no events | `passed=False`, `direction_flip`   |
 | real zero-crossing ramp, both goldens   | `passed=True`            | no defect event (still clean)      |
 
-- `python -m pytest tests/unit/tools/qc_gates -q` → 36 passed, 0 skipped.
+- `python -m pytest tests/unit/tools/qc_gates -q` → 48 passed, 0 skipped.
 - `ruff check`, `ruff format --check`, mypy with the hook's arguments, and
   `python scripts/ci/check_architecture_budget.py` → clean.
 - `python scripts/shared_tools/divergence_inventory.py --check` → current.
@@ -61,6 +62,43 @@ real rendered output.
   threshold preconditions, strict calibration loading) — 12 fail the suite. The one
   survivor is a tie-break inside the template rule that no tested behaviour depends
   on, and the redundant orientation short-circuit was deleted rather than tested.
+
+## Round 4 — The Calibration Record Contradicted the Code It Ships Beside
+
+Rounds 2 and 3 fixed the detector algebra; this round audited the artifact that
+records it. Per-field validation cannot see a contradiction _between_ fields, and the
+file had three, each measured before being changed.
+
+- **Six of eleven declared kinds could not be keyed.** `glyph_key.kinds` listed
+  `lift`, `aerodynamic`, `friction`, `segment_weight`, `moment` and `marker`, which are
+  not `WrenchKind` members — `contracts.py` enumerates exactly seven origins and
+  `GlyphKey.for_kind` raises on each of the six. The file's own `purpose` claims the
+  gate "is only certified for the kinds ... listed here", so it certified glyphs the
+  renderer cannot draw and a caller looping the calibrated kinds crashed on the sixth.
+  The list now holds the five kinds that actually key; the six names moved to
+  `excluded_kinds` with the reason, and `GateCalibration.__post_init__` refuses an
+  unkeyable kind at load instead of at first use.
+- **Every threshold in the file was dead data.** `audit_decoded_roi_flicker` fell back
+  to `FlickerThresholds()` and never read the calibration, while the JSON restated the
+  same seven numbers, so re-measuring one changed nothing. The default path now calls
+  `default_thresholds()`, which reads the file. Proved by a test that sets
+  `fade_ratio=1.0` in a temporary calibration and shows the same one-frame dropout that
+  the shipped 0.6 reports is excused: the previous code ignored the file and still
+  failed the clip.
+- **Two recorded measurements did not reproduce.** `limitations` and
+  `rejected_cues.head_tail_mean_width` both cited a "27 px MuJoCo arrow" whose
+  orientation the gate reports as unresolvable. No 27 px render is committed; the
+  MuJoCo arrow measures 57 px (largest keyed component; 67 px in the audited ROI), and
+  a constant clip reports `orientation_observable=True` on all three goldens (57, 165
+  and 36 px). The head/tail widths themselves do reproduce exactly, so only the
+  attributed size and verdict were wrong. `zero_crossing_suppressed_by` still cited the
+  pre-round-3 rule ("0.5 x median 110") after the reference became the peak, and the
+  `reproduce` list told callers to run `scripts/check_architecture_budget.py`, which
+  does not exist — the script is under `scripts/ci/`.
+- **New guards, all with negative controls.**
+  `test_calibration_counts_reproduce_from_the_committed_png` recomputes `glyph_px`,
+  `keyed_px_in_roi` and `orientation_observable` from the PNG rather than trusting the
+  record; the threshold test above is the positive half of the load guard. Suite 38 → 48.
 
 ## Notes
 

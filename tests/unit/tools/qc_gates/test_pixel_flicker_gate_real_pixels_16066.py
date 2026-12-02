@@ -9,12 +9,14 @@ this gate was reworked for, because the dilution came from real scene geometry.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
+import src.tools.qc_gates.pixel_flicker_gate as gate
 from src.tools.qc_gates.pixel_flicker_gate import GlyphKey, audit_decoded_roi_flicker
 from src.tools.qc_gates.pixel_flicker_gate import load_calibration as _load_calibration
 
@@ -333,3 +335,41 @@ def test_unknown_calibration_key_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="unknown flicker thresholds"):
         FlickerThresholds.from_dict({"not_a_threshold": 1.0})
+
+
+MEASURED_BLOCKS = {
+    "mujoco_pendulum_320x240": "mujoco_pendulum_320x240.png",
+    "opencv_pendulum_320x240": "opencv_pendulum_320x240.png",
+}
+
+
+@pytest.mark.parametrize(("clip", "golden"), MEASURED_BLOCKS.items())
+def test_calibration_counts_reproduce_from_the_committed_png(
+    clip: str, golden: str
+) -> None:
+    """The calibration's recorded pixel counts must come back out of the PNG.
+
+    The file claims "every number below was read off real decoded frames", and a
+    field-by-field validator cannot see a record that contradicts its own geometry:
+    one revision stated an orientation-unobservable "27 px MuJoCo arrow" in its
+    limitations while recording glyph_px 57 for that same render. This recomputes the
+    counts and the orientation verdict from the committed render and compares.
+    """
+    measured = json.loads(Path(gate.CALIBRATION_PATH).read_text(encoding="utf-8"))
+    record = measured["measured"][clip]
+    img, glyph, _fill, _anchor, roi = _clip_setup(golden)
+    core = _largest(_keyed(img, _key()))
+
+    assert record["glyph_px"] == int(core.sum()), (
+        f"{clip}: calibration records glyph_px={record['glyph_px']} but the largest "
+        f"keyed component measures {int(core.sum())}"
+    )
+    assert record["keyed_px_in_roi"] == int(glyph.sum()), (
+        f"{clip}: calibration records keyed_px_in_roi={record['keyed_px_in_roi']} "
+        f"but the audited ROI keys {int(glyph.sum())}"
+    )
+    observed = _audit([img] * 5, roi).observability[0].orientation_observable
+    assert record["orientation_observable"] is observed, (
+        f"{clip}: calibration records orientation_observable="
+        f"{record['orientation_observable']} but the gate reports {observed}"
+    )

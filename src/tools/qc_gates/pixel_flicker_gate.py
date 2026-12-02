@@ -150,11 +150,28 @@ class FlickerThresholds:
 
 @dataclass(frozen=True)
 class GateCalibration:
-    """Thresholds plus the governed glyph kinds they were calibrated against."""
+    """Thresholds plus the governed glyph kinds they were calibrated against.
+
+    Invariant: every declared kind resolves to a :class:`GlyphKey`. A calibration may
+    name a glyph the governed palette cannot draw, and without this the file reads as
+    certified for that kind while ``key_for`` raises on first use.
+    """
 
     thresholds: FlickerThresholds
     tolerance: float
     kinds: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.kinds:
+            raise ValueError("GateCalibration.kinds must list at least one glyph kind")
+        for kind in self.kinds:
+            try:
+                GlyphKey.for_kind(kind, tolerance=self.tolerance)
+            except ValueError as exc:
+                raise ValueError(
+                    f"calibration declares glyph kind {kind!r}, which cannot key an "
+                    f"overlay glyph: {exc}"
+                ) from exc
 
     def key_for(self, kind: str) -> GlyphKey:
         """Colour key for one calibrated kind; raises for an uncalibrated kind."""
@@ -166,7 +183,12 @@ class GateCalibration:
 
 
 def load_calibration(path: Path | None = None) -> GateCalibration:
-    """Read the measured calibration shipped with the gate."""
+    """Read the measured calibration shipped with the gate.
+
+    Raises for a file that names a threshold the dataclass does not have or a glyph
+    kind the governed palette cannot key, so a stale calibration fails loudly instead
+    of being quietly half-ignored.
+    """
     payload = json.loads((path or CALIBRATION_PATH).read_text(encoding="utf-8"))
     glyph_key = payload["glyph_key"]
     return GateCalibration(
@@ -174,6 +196,16 @@ def load_calibration(path: Path | None = None) -> GateCalibration:
         tolerance=float(glyph_key["tolerance"]),
         kinds=tuple(glyph_key["kinds"]),
     )
+
+
+def default_thresholds() -> FlickerThresholds:
+    """The thresholds an unqualified audit runs with: the shipped calibration.
+
+    Read from ``CALIBRATION_PATH`` rather than restated as dataclass defaults, so the
+    calibration file stays the single source of the measured numbers and re-measuring
+    one actually changes what the gate decides.
+    """
+    return load_calibration().thresholds
 
 
 @dataclass(frozen=True)
@@ -668,7 +700,8 @@ def audit_decoded_roi_flicker(
     ``frames`` is a sequence of ``(H, W, 3)`` decoded RGB arrays or one
     ``(T, H, W, 3)`` array; ``rois`` maps a name to an ``(x0, y0, x1, y1)`` box or is
     a sequence of such boxes. ``glyph`` selects the overlay to audit and
-    ``thresholds`` its sensitivity (default: the shipped measured calibration).
+    ``thresholds`` its sensitivity (default: the shipped measured calibration, read
+    by :func:`default_thresholds`).
 
     Fails closed. Without a ``glyph`` key, for a ROI that never isolates a glyph,
     for a key that matches the background rather than the glyph, or for a clip
@@ -676,12 +709,12 @@ def audit_decoded_roi_flicker(
     certify what it cannot see, and a silent pass on an inert metric was the defect
     this audit exists to catch.
     """
-    th = thresholds or FlickerThresholds()
     norm_frames = _normalize_frames(frames)
     frame_hw = (int(norm_frames[0].shape[0]), int(norm_frames[0].shape[1]))
     norm_rois = _normalize_rois(rois, frame_hw)
     if len(norm_frames) < 3:
         return _not_audited_result(len(norm_frames), len(norm_rois))
+    th = thresholds if thresholds is not None else default_thresholds()
 
     reports: list[RoiObservability] = []
     events: list[FlickerEvent] = []
