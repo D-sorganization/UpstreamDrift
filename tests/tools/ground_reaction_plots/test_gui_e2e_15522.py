@@ -97,11 +97,30 @@ def window():  # noqa: ANN201
     QCoreApplication.processEvents()
 
 
+@pytest.fixture(autouse=True)
+def _singleton_left_unpatched():  # noqa: ANN201
+    """This module must never leave a patch on the shared QApplication instance.
+
+    ``monkeypatch.setattr(app, "exec", ...)`` snapshots the class method via
+    ``getattr`` and writes it back to the *instance* ``__dict__`` on undo, because
+    it cannot delete an inherited attribute. That residue outranks every later
+    class-level stub on the same xdist worker, so the real Qt event loop runs and
+    the worker is timeout-killed in a victim module this PR never touches.
+    """
+    yield
+    app = QApplication.instance()
+    if app is not None:
+        assert "exec" not in vars(app), (
+            "exec was patched on the shared QApplication singleton; patch "
+            "QApplication (the class) so teardown leaves no instance residue"
+        )
+
+
 def test_main_launches_a_visible_titled_window(monkeypatch) -> None:  # noqa: ANN001
-    app = _ensure_qapp()
+    _ensure_qapp()
     seen: list[GroundReactionPlotWidget] = []
 
-    def _fake_exec() -> int:
+    def _fake_exec(*_args: object) -> int:
         seen.extend(
             w
             for w in QApplication.topLevelWidgets()
@@ -109,7 +128,7 @@ def test_main_launches_a_visible_titled_window(monkeypatch) -> None:  # noqa: AN
         )
         return 0
 
-    monkeypatch.setattr(app, "exec", _fake_exec)
+    monkeypatch.setattr(QApplication, "exec", _fake_exec)
     assert grf_main.main() == 0
     try:
         assert len(seen) == 1
@@ -179,11 +198,19 @@ def test_malformed_json_reports_unavailable_and_keeps_prior_plot(
 def test_missing_file_reports_unavailable(
     window: GroundReactionPlotWidget, tmp_path: Path, monkeypatch
 ) -> None:  # noqa: ANN001
-    _choose(monkeypatch, tmp_path / "nope.json")
+    # The label is seeded with "unavailable: no ground reaction loaded", so a
+    # bare prefix match also holds when the click reaches no loader at all.
+    before = window.status_label.text()
+    missing = tmp_path / "nope.json"
+    captions = _choose(monkeypatch, missing)
 
     _click(window.open_button)
 
-    assert window.status_label.text().startswith(f"{UNAVAILABLE_TEXT}:")
+    assert captions == ["Open Ground Reaction JSON"]
+    text = window.status_label.text()
+    assert text != before, "the click reported nothing, so the status pins no loader"
+    assert text.startswith(f"{UNAVAILABLE_TEXT}:")
+    assert missing.name in text
 
 
 def test_unqualified_measurement_shows_the_warning_banner(
