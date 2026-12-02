@@ -5,7 +5,9 @@ first instant, between two earlier phases or anchors, at which a segment
 (the shaft, the lead arm) is level: its unit vector's vertical part changes
 sign. The phases, their labels, segments and windows are settings
 (``phase_settings.json``). The detector is pure: it takes world points per
-state, so any engine's forward kinematics can feed it.
+state, so any engine's forward kinematics can feed it. Each phase reports the
+rule that placed it and that rule's residual at the state a freeze frame
+actually uses, so a reader can tell how level the drawn frame really is.
 """
 
 from __future__ import annotations
@@ -37,12 +39,47 @@ RULES = ("start", "top", "impact", "level")
 
 @dataclass(frozen=True)
 class KeyPhase:
-    """One key phase: its id, display label, nearest state and time (s)."""
+    """One key phase: what found it, where it is, and how exactly it holds.
+
+    ``rule`` is the entry of :data:`RULES` that placed the phase.
+    ``residual`` is the phase's fit error at the state a freeze frame uses,
+    in the unit that ``rule`` implies:
+
+    * ``level``: the signed vertical component of the levelled segment's
+      **unit** vector at :attr:`index` (dimensionless, ``|residual| <= 1``).
+      Positive means the segment's far point sits above its near point. The
+      detector aims at the instant where this is zero and snaps to the nearest
+      state, so a non-zero residual says how far the frozen frame is off level.
+    * ``start``/``top``/``impact``/``end``: an anchor *is* the state the swing
+      supplies, so its rule has no quantity to violate and the residual is
+      ``None``. A zero would claim a measurement that was never made.
+
+    Both are ``None`` on a phase built outside :func:`detect_phases` (a stub,
+    or a manifest written before the fields existed).
+
+    Raises:
+        ValueError: a rule outside :data:`RULES`, a level phase without its
+            residual, an anchor carrying one, or a residual outside ``[-1, 1]``.
+    """
 
     id: str
     label: str
     index: int
     time_s: float
+    rule: str | None = None
+    residual: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.rule is not None and self.rule not in RULES:
+            raise ValueError(f"{self.id}: rule {self.rule!r} is not one of {RULES}")
+        if self.rule == "level":
+            if self.residual is None:
+                raise ValueError(f"{self.id}: a level phase needs its residual")
+        elif self.residual is not None:
+            raise ValueError(f"{self.id}: only a level phase carries a residual")
+        if self.residual is not None:
+            if not np.isfinite(self.residual) or abs(self.residual) > 1.0:
+                raise ValueError(f"{self.id}: residual must be finite and in [-1, 1]")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -128,7 +165,8 @@ def detect_phases(
             ``time_s``.
         settings: phase settings (default: :data:`PHASE_SETTINGS_PATH`).
 
-    Postconditions: phase times are non-decreasing in settings order.
+    Postconditions: phase times are non-decreasing in settings order, and a
+    phase carries a residual exactly when its rule is ``level``.
 
     Raises:
         ValueError: bad times or points, or a segment that is never level in
@@ -164,7 +202,8 @@ def detect_phases(
         else:
             found[pid] = found[rule]
         index, at = found[pid]
-        out.append(KeyPhase(pid, phase["label"], index, at))
+        residual = float(vertical[phase["segment"]][index]) if rule == "level" else None
+        out.append(KeyPhase(pid, phase["label"], index, at, rule, residual))
     times = [p.time_s for p in out]
     if times != sorted(times):
         raise ValueError(f"phases are out of swing order: {times}")
