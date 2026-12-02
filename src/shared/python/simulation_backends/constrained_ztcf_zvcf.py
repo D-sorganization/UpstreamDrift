@@ -43,6 +43,7 @@ __all__ = [
     "ConstrainedCounterfactuals",
     "constrained_acceleration_at",
     "constrained_counterfactual_report",
+    "constraint_operators",
     "drift_and_control_reactions",
     "is_constrained_provider",
 ]
@@ -55,6 +56,37 @@ _GAUGE_HYPOTHESIS = (
     "closure reaction is unique only up to the null space of J_c^T when J_c "
     "is rank deficient"
 )
+
+
+def constraint_operators(mass: ArrayLike, jacobian: ArrayLike) -> tuple[Array, Array]:
+    """ADR-0062 D1 locked operators ``(H, G)`` at one configuration (#16152).
+
+    ``W = J M^-1 J^T``, ``G = M^-1 J^T W^+`` and ``H = M^-1 - G J M^-1``
+    (equivalently ``M^-1 P_c``). ``G`` maps the input-independent closure
+    drift (``Jdot v`` and Baumgarte) to acceleration as ``-G (.)``.
+
+    Preconditions (``ValueError``): ``mass`` is a finite symmetric ``(n, n)``
+    matrix; ``jacobian`` is finite ``(m, n)`` with ``m >= 0``.
+    Postconditions: ``H`` is ``(n, n)`` and depends only on ``(M, J)``, never
+    on velocity or input; ``J H = 0`` for any ``J`` (rank deficiency is
+    admitted through ``W^+``); with ``m = 0``, ``H = M^-1`` and ``G`` is
+    ``(n, 0)``.
+    """
+    m_arr = np.asarray(mass, dtype=np.float64)
+    if m_arr.ndim != 2 or m_arr.shape[0] != m_arr.shape[1]:
+        raise ValueError(f"mass must be square (n, n), got {m_arr.shape}")
+    n = m_arr.shape[0]
+    if not np.isfinite(m_arr).all() or not np.allclose(m_arr, m_arr.T):
+        raise ValueError("mass must be finite and symmetric")
+    j_arr = np.asarray(jacobian, dtype=np.float64).reshape(-1, n)
+    if not np.isfinite(j_arr).all():
+        raise ValueError("constraint jacobian must be finite")
+    minv = np.linalg.inv(m_arr)
+    minv = 0.5 * (minv + minv.T)
+    minv_jt = minv @ j_arr.T
+    w_pinv = np.linalg.pinv(j_arr @ minv_jt, hermitian=True)
+    g_op = minv_jt @ w_pinv
+    return minv - g_op @ j_arr @ minv, g_op
 
 
 def is_constrained_provider(
