@@ -13,13 +13,13 @@ and validity gates, and the limits of what the ten unit tests establish.
 
 | Item | Status |
 | --- | --- |
-| Equations and gates | Held by `tests/unit/biomechanics/test_frames.py`; the two `reference` tests bind this document to the module constants |
+| Equations and gates | Held by `tests/unit/biomechanics/test_frames.py`; the two `reference` tests bind this document to the module constants, and `tests/unit/tools/native_viewer_export/test_side_panel_frames_16082.py` binds the caller convention below to the drawn series |
 | Scientific qualification | None; the only evidence is a synthetic tilted-circle fixture |
 | External validation | Not performed; no capture, force-plate or model result is claimed |
 
 ## Published Caller Conventions
 
-- `src/tools/native_viewer_export/side_panel_frames.py` (#16082 side panel): hub = `ClubPoseModel.grip_midpoint_world`, shaft = hub to face centre, normal = `face_world().normal`; `+toe_heel` is the model's `+toe` (tested against `FaceWorld.toe`).
+- `src/tools/native_viewer_export/side_panel_frames.py` (#16082 side panel): hub = `ClubPoseModel.grip_midpoint_world`, shaft = hub to face centre, normal = `face_world().normal`. The engine builds `e2 = e3 x e1` = `unit(face_normal x shaft)`; `club_pose` defines `grip = toe x normal` toward the crown and refuses the shaft as that line, so `shaft . grip < 0` for every club and `toe_heel > 0` is heel-ward while `toe_heel < 0` is toeward (`e2 . toe` is -0.794 on the anthropomorphic driver, -0.824 on its iron 7). `FaceWorld.toe` is therefore not the plotted axis. Pinned on a model-honest lofted fixture by `test_toe_heel_column_of_a_lofted_club_points_heel_ward`; this line by `test_published_toe_heel_convention_matches_the_drawn_series`.
 
 ## Build and Reproduce
 

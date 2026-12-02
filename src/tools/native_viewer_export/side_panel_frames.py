@@ -33,8 +33,17 @@ the binormal is the "about" component, spec ``sec:isp``), and ``shaft`` /
 Published convention (the reference requires callers to state it, see
 ``docs/research/grip_hub_reference_frames``): hub ``O_h`` =
 ``ClubPoseModel.grip_midpoint_world``; shaft = hub to face centre; normal =
-``face_world().normal``. Since ``FaceWorld`` has ``toe x normal = grip``, the
-engine's ``e2 = e3 x e1`` is the model's ``+toe``: ``toe_heel > 0`` is toeward.
+``face_world().normal``. The engine builds ``e2 = e3 x e1`` =
+``unit(face_normal x shaft)``, while ``club_pose`` defines ``grip = toe x
+normal`` toward the crown and refuses ``shaft`` as that line, so
+``shaft . grip < 0`` for every club and ``e2 = unit(shaft . grip * toe -
+shaft . toe * grip)`` leans heel-ward: ``toe_heel > 0`` is heel-ward and
+``toe_heel < 0`` is toeward (``e2 . toe`` is -0.794 on the anthropomorphic
+driver, -0.824 on its iron 7). ``face_world().toe`` is returned by the model and
+deliberately unused here, because the plotted triple is the engine's: making
+``+e2`` toeward would either rename the ``face`` column or reverse
+``shaft_axis``, which the panel draws by default. The two ``toe_heel`` tests in
+``test_side_panel_frames_16082.py`` bind this paragraph to the drawn series.
 """
 
 from __future__ import annotations

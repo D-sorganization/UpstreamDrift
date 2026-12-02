@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,6 +16,7 @@ from src.shared.python.biomechanics.frames import (
     compute_reference_frames,
 )
 from src.tools.native_viewer_export import side_panel_frames as spf
+from src.tools.native_viewer_export.club_pose import FaceWorld, face_axes
 from src.tools.native_viewer_export.core import ClipOverlays
 from src.tools.native_viewer_export.side_panel_compositor import (
     DIVIDER_PX,
@@ -182,6 +186,19 @@ def test_cli_side_panel_flag_builds_the_config() -> None:
 
 
 HUB = np.array([0.0, 0.0, 0.5])  # off the world origin, so a zeroed hub fails
+_ROOT = Path(__file__).resolve().parents[4]
+
+#: Hub -> face-centre unit direction of the repo's anthropomorphic driver,
+#: resolved in the model's own face triad (``club_pose.FaceWorld``): MuJoCo FK
+#: over ``tests/fixtures/club_face/swing_q_driver.npz`` gives these three dots.
+#: They sum to 1.00000004 in squares, so they are normalised here to keep the
+#: closed forms in the polarity test exact.  The grip component is negative
+#: because that axis points toward the crown, not down the shaft.
+_SHAFT = np.array([0.601206, -0.145824, -0.785676])
+SHAFT_TOE, SHAFT_NORMAL, SHAFT_GRIP = _SHAFT / np.linalg.norm(_SHAFT)
+SHAFT_LEN_M = 0.17
+_FACE_NORMAL_BODY = np.array([1.0, 0.0, 0.0])
+_FACE_TOE_BODY = np.array([0.0, 0.0, 1.0])
 
 
 class _CircleClub:
@@ -239,15 +256,108 @@ def test_fsp_mask_stops_at_impact() -> None:
     assert float(np.asarray(kin.times_s)[mask].max()) <= 0.2
 
 
-def test_club_frame_toe_heel_is_the_models_own_toe_axis() -> None:
-    records = spf.side_panel_dto(_circle_swing(1000.0, 400), _FEED, None, _CircleClub())
-    c = records[len(records) // 2]["components"]
-    phase = OMEGA * records[len(records) // 2]["time_s"]
-    toe = np.array([-np.sin(phase), np.cos(phase), 0.0])
-    assert c["velocity_club_toe_heel"] == pytest.approx(R * OMEGA, abs=1e-4)
-    assert c["force_club_toe_heel"] == pytest.approx(FORCE @ toe, abs=1e-9)
-    radial = np.array([np.cos(phase), np.sin(phase), 0.0])  # hub to face centre
-    assert c["force_club_shaft"] == pytest.approx(FORCE @ radial, abs=1e-9)
+class _LoftedClub:
+    """Closed-form FK of a lofted club whose axes come from ``club_pose.face_axes``.
+
+    ``face_axes`` is the model's own definition: ``grip = toe x normal``, toward
+    the crown, and the shaft is *not* that line (it leans ``90 deg - lie`` off
+    the toe line).  Placing the hub on the shaft line behind the face therefore
+    gives ``shaft . grip < 0``, as measured on the repo's driver spec.
+    :class:`_CircleClub` cannot express this: its ``grip = r`` together with
+    ``centre_m = HUB + R r`` makes the shaft parallel to ``+grip`` by
+    construction, which is why the polarity is pinned here instead.
+
+    The club spins about the world ``z`` axis, which is the model's ``+toe``.
+    """
+
+    def grip_midpoint_world(self, c: dict) -> np.ndarray:
+        return HUB.copy()
+
+    def face_world(self, c: dict) -> FaceWorld:
+        flat = face_axes(np.eye(4), np.zeros(3), _FACE_NORMAL_BODY, _FACE_TOE_BODY)
+        spin = np.array(
+            [
+                [math.cos(OMEGA * c["t"]), -math.sin(OMEGA * c["t"]), 0.0],
+                [math.sin(OMEGA * c["t"]), math.cos(OMEGA * c["t"]), 0.0],
+                [0.0, 0.0, 1.0],
+            ]
+        )
+        shaft = SHAFT_LEN_M * (
+            SHAFT_TOE * flat.toe + SHAFT_NORMAL * flat.normal + SHAFT_GRIP * flat.grip
+        )
+        return FaceWorld(
+            HUB + spin @ shaft, spin @ flat.normal, spin @ flat.toe, spin @ flat.grip
+        )
+
+
+#: the model's ``+toe`` of that club is world ``z``, so a force along it reads
+#: the frame's toe projection straight off the published chart values
+_TOE_FEED = SimpleNamespace(
+    grip_analyses=lambda rows: [
+        _analysis(np.array([0.0, 0.0, 1.0]), np.zeros(3), HUB) for _ in rows
+    ]
+)
+
+
+def _lofted_records() -> list[dict]:
+    records = spf.side_panel_dto(
+        _circle_swing(1000.0, 400), _TOE_FEED, None, _LoftedClub()
+    )
+    assert not isinstance(records, str), records
+    return records
+
+
+def test_toe_heel_column_of_a_lofted_club_points_heel_ward() -> None:
+    """``e2 = e3 x e1`` is heel-ward once the shaft really leans off the grip."""
+    c = _lofted_records()[200]["components"]
+    toeward = math.hypot(SHAFT_TOE, SHAFT_GRIP)
+    # e1 = unit(shaft); e2 = unit(face_normal x shaft); e3 = the normal minus its
+    # shaft component, so its toe projection is -shaft.toe*shaft.normal/|e3|.
+    assert c["force_club_shaft"] == pytest.approx(SHAFT_TOE, abs=1e-9)
+    assert c["force_club_toe_heel"] == pytest.approx(SHAFT_GRIP / toeward, abs=1e-9)
+    assert c["force_club_toe_heel"] < 0.0
+    assert c["force_club_face"] == pytest.approx(
+        -SHAFT_TOE * SHAFT_NORMAL / math.sqrt(1.0 - SHAFT_NORMAL**2), abs=1e-9
+    )
+    # the shaft column is the hub -> face-centre line, and the face-centre speed
+    # of this pure spin is everywhere perpendicular to it
+    assert c["velocity_club_shaft"] == pytest.approx(0.0, abs=1e-9)
+
+
+_CLAIM_GT = re.compile(r"toe_heel > 0`+ is ([A-Za-z]+)-?ward")
+_CLAIM_LT = re.compile(r"toe_heel < 0`+ is ([A-Za-z]+)-?ward")
+_WARD_SIGN = {"toe": 1.0, "heel": -1.0}
+
+
+def _published_sign(text: str, where: str) -> float:
+    """The polarity a caller's own document publishes, ``+1`` for toeward."""
+    match = _CLAIM_GT.search(text)
+    assert match, f"{where} does not publish its toe_heel polarity"
+    sign = _WARD_SIGN.get(match.group(1).lower())
+    assert sign is not None, f"{where} names an unknown toe_heel direction"
+    other = _CLAIM_LT.search(text)
+    assert other is None or _WARD_SIGN.get(other.group(1).lower()) == -sign, (
+        f"{where} contradicts its own toe_heel polarity"
+    )
+    return sign
+
+
+def test_published_toe_heel_convention_matches_the_drawn_series() -> None:
+    """grip_hub_reference_frames.tex:261 leaves the polarity to the caller.
+
+    So the caller must state one, and it must state the one the engine draws.
+    """
+    drawn = _lofted_records()[200]["components"]["force_club_toe_heel"]
+    measured = 1.0 if drawn > 0.0 else -1.0
+    readme = _ROOT / "docs/research/grip_hub_reference_frames/README.md"
+    for where, text in (
+        ("side_panel_frames.py", spf.__doc__ or ""),
+        (str(readme.name), readme.read_text(encoding="utf-8")),
+    ):
+        assert _published_sign(text, where) == measured, (
+            f"{where} publishes the opposite toe_heel polarity to the "
+            f"force_club_toe_heel the panel draws ({drawn:+.6f})"
+        )
 
 
 @pytest.mark.parametrize(
