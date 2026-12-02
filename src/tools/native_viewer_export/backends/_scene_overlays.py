@@ -14,6 +14,7 @@ from collections.abc import Collection, Sequence
 from typing import Any
 
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.force_glyphs import (
+    add_capacity_wire_to_scene,
     add_ellipsoids_to_scene,
     add_glyphs_to_scene,
 )
@@ -56,3 +57,5 @@ def apply_scene_overlays(
         )
         if frame.ellipsoids:
             add_ellipsoids_to_scene(scene, frame.ellipsoids)
+        if frame.wires:
+            add_capacity_wire_to_scene(scene, frame.wires)
