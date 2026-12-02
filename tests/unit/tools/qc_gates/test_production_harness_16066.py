@@ -19,6 +19,7 @@ from src.tools.qc_gates.production_harness import (
     AntiMockRatchetError,
     AssetVerificationError,
     ExportExecutionError,
+    ExportOptions,
     compute_sha256,
     run_production_export,
     scan_tests_for_mock_only_qc,
@@ -85,9 +86,11 @@ def test_run_production_export_matches_exporter_cli_and_optional_skip(
         repo_root=repo,
         bundle_path=bundle,
         expected_sha256=digest,
-        engines=("mujoco",),
-        expected_clip_names=("driver_mujoco.mp4",),
-        python_executable=sys.executable,
+        options=ExportOptions(
+            engines=("mujoco",),
+            expected_clip_names=("driver_mujoco.mp4",),
+            python_executable=sys.executable,
+        ),
     )
     if importlib.util.find_spec("pyproj") is None:
         stub = types.ModuleType("pyproj")
@@ -162,7 +165,7 @@ def test_run_production_export_fails_on_receipt_fallback(tmp_path: Path) -> None
             repo_root=repo,
             bundle_path=bundle,
             expected_sha256=digest,
-            receipt_paths=[receipt],
+            options=ExportOptions(receipt_paths=[receipt]),
         )
 
 

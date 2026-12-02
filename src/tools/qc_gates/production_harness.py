@@ -178,29 +178,37 @@ def _validate_mp4s(
     return mp4s
 
 
+@dataclass(frozen=True)
+class ExportOptions:
+    """Optional configuration for ``run_production_export``."""
+
+    swing: str = "driver"
+    engines: Sequence[str] = ("mujoco",)
+    expected_clip_names: Sequence[str] = ()
+    extra_args: Sequence[str] = ()
+    receipt_paths: Sequence[Path] = ()
+    timeout_s: float = 300.0
+    python_executable: str | None = None
+
+
 def run_production_export(
     out_dir: Path,
     *,
     repo_root: Path | None = None,
     bundle_path: Path | None = None,
     expected_sha256: str = DRIVER_V2_BUNDLE_SHA256,
-    swing: str = "driver",
-    engines: Sequence[str] = ("mujoco",),
-    expected_clip_names: Sequence[str] = (),
-    extra_args: Sequence[str] = (),
-    receipt_paths: Sequence[Path] = (),
-    timeout_s: float = 300.0,
-    python_executable: str | None = None,
+    options: ExportOptions | None = None,
 ) -> ProductionExportResult:
     """Run ``python -m src.tools.native_viewer_export`` in a fresh subprocess."""
+    opts = options or ExportOptions()
     root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
     bundle = (
         bundle_path if bundle_path is not None else root / DRIVER_V2_BUNDLE_REL_PATH
     )
     sha = verify_pinned_asset(bundle, expected_sha256=expected_sha256)
-    eng = ("--engines", ",".join(engines)) if engines else ()
+    eng = ("--engines", ",".join(opts.engines)) if opts.engines else ()
     cmd = (
-        python_executable or sys.executable,
+        opts.python_executable or sys.executable,
         "-m",
         "src.tools.native_viewer_export",
         "--bundle",
@@ -208,27 +216,32 @@ def run_production_export(
         "--out",
         str(out_dir),
         "--swing",
-        swing,
+        opts.swing,
         *eng,
-        *extra_args,
+        *opts.extra_args,
     )
     t0 = time.time()
     proc = subprocess.run(
-        cmd, cwd=root, capture_output=True, text=True, timeout=timeout_s, check=False
+        cmd,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=opts.timeout_s,
+        check=False,
     )
     t1 = time.time()
     if proc.returncode != 0:
         raise ExportExecutionError(
             f"native_viewer_export exited with code {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}"
         )
-    _scan_markers(proc.stdout, "stdout", engines)
-    _scan_markers(proc.stderr, "stderr", engines)
-    for r in receipt_paths:
+    _scan_markers(proc.stdout, "stdout", opts.engines)
+    _scan_markers(proc.stderr, "stderr", opts.engines)
+    for r in opts.receipt_paths:
         _scan_receipt(r)
     return ProductionExportResult(
         cmd,
         proc.returncode,
-        _validate_mp4s(out_dir, t0, t1, engines, expected_clip_names),
+        _validate_mp4s(out_dir, t0, t1, opts.engines, opts.expected_clip_names),
         proc.stdout,
         proc.stderr,
         sha,
