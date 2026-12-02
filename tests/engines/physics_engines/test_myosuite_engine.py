@@ -8,8 +8,10 @@ needing MyoSuite/MuJoCo installed.
 
 from __future__ import annotations
 
+import importlib
 import sys
 import types
+from collections.abc import Iterator
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -20,6 +22,24 @@ from src.engines.physics_engines.myosuite.python.myosuite_physics_engine import 
     MyoSuitePhysicsEngine,
 )
 from src.shared.python.core.contracts.exceptions import PreconditionError, StateError
+
+
+@pytest.fixture(autouse=True)
+def _mujoco_module_is_restored() -> Iterator[None]:
+    """Fail any test that leaves ``sys.modules["mujoco"]`` changed (#16148).
+
+    Popping a fake instead of restoring the real module makes the next
+    ``import mujoco`` build a new module object, so every earlier binding goes
+    stale and ``monkeypatch.setattr(mujoco, ...)`` in later tests on the same
+    xdist worker silently misses late importers (#16133, #16145).
+    """
+    try:
+        importlib.import_module("mujoco")
+    except ImportError:
+        pass
+    before = sys.modules.get("mujoco")
+    yield
+    assert sys.modules.get("mujoco") is before, "test leaked sys.modules['mujoco']"
 
 
 def _make_sim(nv: int = 2) -> MagicMock:
