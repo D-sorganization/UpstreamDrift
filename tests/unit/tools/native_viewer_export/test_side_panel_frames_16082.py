@@ -15,16 +15,27 @@ from src.shared.python.biomechanics.frames import (
     ClubWrench,
     compute_reference_frames,
 )
+from src.tools.native_viewer_export import inset_strip
 from src.tools.native_viewer_export import side_panel_frames as spf
 from src.tools.native_viewer_export.club_pose import FaceWorld, face_axes
-from src.tools.native_viewer_export.core import ClipOverlays
+from src.tools.native_viewer_export.core import (
+    ClipOverlays,
+    ExportSettings,
+    export_swing,
+)
 from src.tools.native_viewer_export.side_panel_compositor import (
     DIVIDER_PX,
     SERIES_CATALOG,
     SidePanelCompositor,
     SidePanelConfig,
 )
-from tests.unit.tools.native_viewer_export.test_inset_strip import _export, _feed
+from tests.unit.tools.native_viewer_export.test_inset_strip import (
+    _Backend,
+    _Writer,
+    _export,
+    _feed,
+    _swing,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -158,6 +169,67 @@ def test_export_without_feed_records_why_and_keeps_frame_size(tmp_path) -> None:
     result, sink = _export(tmp_path, None, side_panel=SidePanelConfig())
     assert result.side_panel == spf.NO_GRIP
     assert {f.shape for w in sink.values() for f in w.frames} == {(360, 640, 3)}
+
+
+def _export_strip_and_panel(tmp_path, feed, hud):
+    """A real export with the strip, the panel and a chosen HUD flag.
+
+    ``test_inset_strip._export`` pins ``hud=False``, so it cannot ask for a strip
+    that clears a HUD block the panel then widens.
+    """
+    settings = ExportSettings(
+        views=("face_on",),
+        multiview=False,
+        width=640,
+        height=360,
+        speeds=(1.0, 0.5),
+        impact_time_s=0.8,
+        impact_card=False,
+        ball=False,
+        hud=hud,
+        inset_strip=True,
+        side_panel=SidePanelConfig(),
+    )
+    sink: dict = {}
+    result = export_swing(
+        _Backend(),
+        _swing(),
+        settings,
+        tmp_path,
+        overlay=feed,
+        writer_factory=lambda p, fps: _Writer(sink, p),
+    )
+    return result, sink
+
+
+def test_export_clears_the_hud_rows_and_still_widens_for_the_panel(
+    tmp_path, monkeypatch
+) -> None:
+    """The #16110 strip clearance and this panel meet at one line of ``_export_clip``.
+
+    Each side pins that line alone -- the strip suites never enable a panel and the
+    panel suite never enables the strip -- so the combination created by merging
+    main was unpinned: the strip must still receive the HUD block, and the panel
+    must still widen every frame after it.
+    """
+    bands: list[object] = []
+    real_draw = inset_strip.StripRenderer.draw
+
+    def recording(self, frame, t_s, *rest):
+        bands.append(rest[0] if rest else None)
+        return real_draw(self, frame, t_s, *rest)
+
+    monkeypatch.setattr(inset_strip.StripRenderer, "draw", recording)
+    records = spf.frame_records(_dto(_circle()))
+    monkeypatch.setattr(spf, "side_panel_dto", lambda *a, **k: records)
+
+    result, sink = _export_strip_and_panel(tmp_path, _feed(), hud=True)
+    assert bands, "the strip never drew"
+    assert all(band is not None for band in bands), "the strip lost its HUD band"
+    for writer in sink.values():
+        assert {f.shape for f in writer.frames} == {(360, 640 + DIVIDER_PX + 218, 3)}
+    assert result.inset_strip["kind"] == "grf"
+    assert result.side_panel["selected"] == list(SidePanelConfig().series)
 
 
 def test_cli_side_panel_flag_builds_the_config() -> None:
