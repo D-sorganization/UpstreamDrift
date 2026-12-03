@@ -15,19 +15,21 @@ from humanoid_character_builder.core.model import (
     SupportPolygon,
 )
 from humanoid_character_builder.mesh.inertia_calculator import InertiaResult
+from humanoid_character_builder.validation.physics_validator import PhysicsValidator
 
 pytestmark = pytest.mark.unit
 
 NAN = float("nan")
 SQUARE = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+FOOT_BOX = {"type": "box", "size": (0.3, 0.1, 0.05)}
 
 
-def _link(name: str) -> GeneratedLink:
+def _link(name: str, mass: float = 1.0) -> GeneratedLink:
     return GeneratedLink(
         name=name,
-        mass=1.0,
+        mass=mass,
         inertia=InertiaResult.create_default(1.0),
-        visual_geometry={},
+        visual_geometry=FOOT_BOX if "foot" in name else {},
         collision_geometry=None,
         origin_xyz=(0.0, 0.0, 0.0),
         origin_rpy=(0.0, 0.0, 0.0),
@@ -41,8 +43,8 @@ def _joint(parent: str, child: str, index: int) -> GeneratedJoint:
     return GeneratedJoint(name, "fixed", parent, child, xyz, zero, z_axis, None, {})
 
 
-def _model(edges: list[tuple[str, str]]) -> HumanoidModel:
-    links = {name: _link(name) for edge in edges for name in edge}
+def _model(edges: list[tuple[str, str]], mass: float = 1.0) -> HumanoidModel:
+    links = {name: _link(name, mass) for edge in edges for name in edge}
     joints = [_joint(p, c, i) for i, (p, c) in enumerate(edges)]
     return HumanoidModel(links, joints, root_link_name="pelvis")
 
@@ -93,3 +95,12 @@ def test_finite_queries_keep_their_meaning() -> None:
     assert polygon.contains((0.5, 0.5))
     assert polygon.distance_to_edge((0.5, 0.25)) == pytest.approx(0.25)
     assert polygon.distance_to_edge((2.0, 2.0)) == -1.0
+
+
+def test_nan_mass_model_is_not_reported_stable() -> None:
+    # End to end: a NaN mass gives a NaN centre of mass, which must be
+    # rejected rather than classified as supported with infinite margin.
+    model = _model([("pelvis", "left_foot"), ("pelvis", "right_foot")], mass=NAN)
+
+    with pytest.raises(ValueError, match="finite"):
+        PhysicsValidator().check_static_stability(model)
