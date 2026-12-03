@@ -520,37 +520,22 @@ def _analytical_jacobian(
     The recovery test verifies this is sufficient for sub-1% parameter
     recovery.
     """
-    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
-
     n_jac_eval_counter[0] += 1
     n_joints = int(theta.shape[0] // COEFFS_PER_JOINT)
 
     # Forward simulate (we need the trajectory to linearise around).
     out = simulate_with_coefficients(theta, sim_options)
     n = out.t.shape[0]
-
-    # Resolve model + data fresh (cannot reuse simulate's internal data).
-    urdf_path = _resolve_urdf_path(sim_options.urdf_path)
-    model = _get_cached_model(urdf_path)
-    if sim_options.gravity is not None:
-        model = model.copy()
-        model.gravity.linear = np.asarray(sim_options.gravity, dtype=np.float64)
-    data = model.createData()
-
-    grip_id = model.getFrameId("mid_hands")
-    clubhead_id = model.getFrameId("club_head")
+    model, data = _jacobian_model(sim_options)
+    frame_ids = (model.getFrameId("mid_hands"), model.getFrameId("club_head"))
 
     # Resample target if needed for residual structure consistency.
     if n == target.time.shape[0]:
         local_target = target
     else:
         local_target = _resample_clubtarget_to_grid(target, out.t)
-    inv_sqrt_n = 1.0 / np.sqrt(n)
-    w_pos = np.sqrt(cost_options.w_position) * inv_sqrt_n
-    w_ori = np.sqrt(cost_options.w_orientation) * inv_sqrt_n
-    w_anc = np.sqrt(cost_options.w_anchor_impact)
+    w_pos, w_ori, w_anc = _residual_row_weights(cost_options, n)
 
-    # Allocate Jacobian blocks.
     nx = n_joints * COEFFS_PER_JOINT
     J_butt = np.zeros((3 * n, nx), dtype=np.float64)
     J_ch = np.zeros((3 * n, nx), dtype=np.float64)
@@ -565,52 +550,20 @@ def _analytical_jacobian(
 
     impact_k = int(local_target.impact_idx) - 1
     dt = float(sim_options.dt)
-    target_quats = local_target.club_quat
     sim_quats = rotmat_to_quat_wxyz(out.clubhead_rotation)
 
     for i in range(n):
-        q_i = out.q[i]
-        qd_i = out.qd[i]
-        tau_i = out.tau[i]
-        t_i = float(out.t[i])
-
-        # Frame-position derivatives via pin.computeFrameJacobian.
-        # WORLD_ALIGNED is the world frame (translation in world coords,
-        # so ∂p/∂q is the top 3 rows of the spatial Jacobian).
-        pin.computeJointJacobians(model, data, q_i)
-        pin.updateFramePlacements(model, data)
-        J_grip_full = pin.computeFrameJacobian(
-            model, data, q_i, grip_id, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
-        )  # (6, nv)
-        J_ch_full = pin.computeFrameJacobian(
-            model, data, q_i, clubhead_id, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
-        )  # (6, nv)
-        # Translation rows.
-        J_grip_pos = np.asarray(J_grip_full[:3, :], dtype=np.float64)
-        J_ch_pos = np.asarray(J_ch_full[:3, :], dtype=np.float64)
-        # Rotation rows (angular velocity in world).
-        J_ch_ori = np.asarray(J_ch_full[3:, :], dtype=np.float64)
-
-        # Project state-Jacobian into Cartesian residual space.
-        # NOTE: for a fixed-base model nq == nv; for floating-base we
-        # would need a config -> tangent map here. The parity spec
-        # defers floating-base to a follow-on issue.
+        # Fixed base: nq == nv (floating base needs a config->tangent map).
         S_q_v = S_q if nq == nv else S_q[-nv:, :]
-
-        dp_butt = J_grip_pos @ S_q_v  # (3, nx)
-        dp_ch = J_ch_pos @ S_q_v  # (3, nx)
+        u_axis = orientation_residual_gradient_axis(
+            sim_quats[i], local_target.club_quat[i]
+        )
+        dp_butt, dp_ch, ori_row = _project_sensitivity(
+            model, data, out.q[i], frame_ids, S_q_v, u_axis
+        )
         J_butt[3 * i : 3 * i + 3, :] = w_pos * dp_butt  # type: ignore[assignment]
         J_ch[3 * i : 3 * i + 3, :] = w_pos * dp_ch  # type: ignore[assignment]
-
-        # Orientation residual: theta = 2 * arccos(|<q_sim, q_meas>|).
-        # Under world-frame angular velocity / perturbation delta_phi of the
-        # clubhead, d theta / d phi = u^T where u is the unit rotation axis
-        # of the relative rotation R_sim @ R_tar^T.
-        q_sim_i = sim_quats[i]
-        q_tar_i = target_quats[i]
-        u_axis = orientation_residual_gradient_axis(q_sim_i, q_tar_i)
-        J_ori_row = (u_axis @ J_ch_ori) @ S_q_v  # (nx,)
-        J_ori[i, :] = w_ori * J_ori_row  # type: ignore[assignment]
+        J_ori[i, :] = w_ori * ori_row  # type: ignore[assignment]
 
         if i == impact_k:
             J_anc[:, :] = w_anc * dp_ch  # type: ignore[assignment]
@@ -618,48 +571,111 @@ def _analytical_jacobian(
         if i == n - 1:
             break
 
-        # ABA derivatives: Aq = ∂qdd/∂q, Av = ∂qdd/∂qd, Atau = ∂qdd/∂tau.
-        pin.computeABADerivatives(model, data, q_i, qd_i, tau_i)  # type: ignore[attr-defined]
-        Aq = np.asarray(data.ddq_dq, dtype=np.float64)  # (nv, nv)
-        Av = np.asarray(data.ddq_dv, dtype=np.float64)  # (nv, nv)
-        Atau = np.asarray(data.Minv, dtype=np.float64)  # (nv, nv)  d qdd / d tau
-
-        # ∂tau_i / ∂theta from the polynomial chain rule, materialised
-        # block-diagonally as in :func:`polynomial_torque_chain_rule`.
-        # We avoid the full materialisation for speed: tau_chain has the
-        # block-diagonal structure dt[j, j*7+k] = t_i**k.
-        # Atau @ tau_chain has the same shape (nv, nx); we can compute
-        # it column-block by column-block.
-        t_powers = np.array([t_i**k for k in range(COEFFS_PER_JOINT)], dtype=np.float64)
-        # For each joint j, Atau[:, j] outer t_powers gives the j-th block.
-        # Stacking horizontally: Atau_chain[:, j*7:(j+1)*7] = Atau[:, j:j+1] * t_powers
-        Atau_chain = np.empty((nv, nx), dtype=np.float64)
-        for j in range(n_joints):
-            Atau_chain[:, j * COEFFS_PER_JOINT : (j + 1) * COEFFS_PER_JOINT] = (
-                Atau[:, j : j + 1] * t_powers[np.newaxis, :]
-            )
-
         # Forward-Euler sensitivity step.
-        S_qdd = Aq @ S_q_v + Av @ S_qd + Atau_chain
+        S_qdd = _acceleration_sensitivity(model, data, out, i, S_q_v, S_qd, n_joints)
         S_q_new_v = S_q_v + dt * S_qd
-        S_qd_new = S_qd + dt * S_qdd
+        S_qd = S_qd + dt * S_qdd  # type: ignore[assignment]
         if nq == nv:
             S_q = S_q_new_v  # type: ignore[assignment]
         else:
             S_q[-nv:, :] = S_q_new_v
-        S_qd = S_qd_new  # type: ignore[assignment]
 
-    # Regulariser Jacobian row: ∂r_reg / ∂theta.
+    J_reg = _regulariser_jacobian(theta, cost_options, nx)
+    return np.vstack([J_butt, J_ch, J_anc, J_ori, J_reg])
+
+
+def _residual_row_weights(
+    cost_options: CostOptions, n: int
+) -> tuple[float, float, float]:
+    """Return the ``(position, orientation, impact-anchor)`` residual row weights."""
+    inv_sqrt_n = 1.0 / np.sqrt(n)
+    return (
+        float(np.sqrt(cost_options.w_position) * inv_sqrt_n),
+        float(np.sqrt(cost_options.w_orientation) * inv_sqrt_n),
+        float(np.sqrt(cost_options.w_anchor_impact)),
+    )
+
+
+def _jacobian_model(sim_options: SimOptions) -> tuple[Any, Any]:
+    """Resolve model + fresh data (cannot reuse simulate's internal data)."""
+    model = _get_cached_model(_resolve_urdf_path(sim_options.urdf_path))
+    if sim_options.gravity is not None:
+        model = model.copy()
+        model.gravity.linear = np.asarray(sim_options.gravity, dtype=np.float64)
+    return model, model.createData()
+
+
+def _project_sensitivity(
+    model: Any,
+    data: Any,
+    q_i: NDArray[np.float64],
+    frame_ids: tuple[int, int],
+    S_q_v: NDArray[np.float64],
+    u_axis: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Project ``d q / d theta`` into grip/clubhead position and orientation rows.
+
+    WORLD_ALIGNED frame Jacobians give ``∂p/∂q`` as the top 3 rows and the
+    world angular velocity as the bottom 3. The orientation residual
+    ``2 * arccos(|<q_sim, q_meas>|)`` has gradient ``u^T`` with respect to a
+    world-frame clubhead rotation, where ``u`` is the relative rotation axis.
+    """
+    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
+
+    grip_id, clubhead_id = frame_ids
+    pin.computeJointJacobians(model, data, q_i)
+    pin.updateFramePlacements(model, data)
+    frame = pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
+    J_grip_full = pin.computeFrameJacobian(model, data, q_i, grip_id, frame)
+    J_ch_full = pin.computeFrameJacobian(model, data, q_i, clubhead_id, frame)
+    J_grip_pos = np.asarray(J_grip_full[:3, :], dtype=np.float64)
+    J_ch_pos = np.asarray(J_ch_full[:3, :], dtype=np.float64)
+    J_ch_ori = np.asarray(J_ch_full[3:, :], dtype=np.float64)
+    return J_grip_pos @ S_q_v, J_ch_pos @ S_q_v, (u_axis @ J_ch_ori) @ S_q_v
+
+
+def _acceleration_sensitivity(
+    model: Any,
+    data: Any,
+    out: SimOut,
+    i: int,
+    S_q_v: NDArray[np.float64],
+    S_qd: NDArray[np.float64],
+    n_joints: int,
+) -> NDArray[np.float64]:
+    """Return ``d qdd_i / d theta`` from ABA derivatives and the torque chain rule."""
+    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
+
+    # ABA derivatives: Aq = ∂qdd/∂q, Av = ∂qdd/∂qd, Atau = ∂qdd/∂tau.
+    pin.computeABADerivatives(model, data, out.q[i], out.qd[i], out.tau[i])  # type: ignore[attr-defined]
+    Aq = np.asarray(data.ddq_dq, dtype=np.float64)  # (nv, nv)
+    Av = np.asarray(data.ddq_dv, dtype=np.float64)  # (nv, nv)
+    Atau = np.asarray(data.Minv, dtype=np.float64)  # (nv, nv)  d qdd / d tau
+
+    # ∂tau_i / ∂theta is block-diagonal with dt[j, j*7+k] = t_i**k (see
+    # :func:`polynomial_torque_chain_rule`); build Atau @ tau_chain one
+    # joint block at a time instead of materialising it.
+    t_i = float(out.t[i])
+    t_powers = np.array([t_i**k for k in range(COEFFS_PER_JOINT)], dtype=np.float64)
+    Atau_chain = np.empty(
+        (Atau.shape[0], n_joints * COEFFS_PER_JOINT), dtype=np.float64
+    )
+    for j in range(n_joints):
+        Atau_chain[:, j * COEFFS_PER_JOINT : (j + 1) * COEFFS_PER_JOINT] = (
+            Atau[:, j : j + 1] * t_powers[np.newaxis, :]
+        )
+    return Aq @ S_q_v + Av @ S_qd + Atau_chain
+
+
+def _regulariser_jacobian(
+    theta: NDArray[np.float64], cost_options: CostOptions, nx: int
+) -> NDArray[np.float64]:
+    """Return the ``(1, nx)`` Jacobian row of the coefficient-L2 regulariser."""
     if cost_options.lambda_ > 0.0 and cost_options.regularizer == "coeff_l2":
         norm_th = float(np.linalg.norm(theta))
         if norm_th > 1e-12:
-            J_reg = (np.sqrt(cost_options.lambda_) * (theta / norm_th)).reshape(1, -1)
-        else:
-            J_reg = np.zeros((1, nx), dtype=np.float64)
-    else:
-        J_reg = np.zeros((1, nx), dtype=np.float64)
-
-    return np.vstack([J_butt, J_ch, J_anc, J_ori, J_reg])
+            return (np.sqrt(cost_options.lambda_) * (theta / norm_th)).reshape(1, -1)
+    return np.zeros((1, nx), dtype=np.float64)
 
 
 # --------------------------------------------------------------------------- #
