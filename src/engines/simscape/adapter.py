@@ -51,7 +51,6 @@ from src.engines.simscape._errors import (
 )
 from src.engines.simscape._lifecycle import AdapterState, LifecycleGuard
 from src.engines.simscape._output import SimscapeOutput
-from src.shared.python.engine_core._dynamics_interface import DynamicsInterface
 from src.engines.simscape.force_channels import (
     DEFAULT_ROTATION_TOL,
     load_simscape_force_series,
@@ -143,10 +142,6 @@ class SimscapeAdapter:
         ''
         >>> adapter.close()
     """
-
-    # ADR-0062 D5: ``unsupported`` until #4006; reuse the fail-closed defaults.
-    counterfactual_capability = DynamicsInterface.counterfactual_capability
-    compute_zvcf_v2 = DynamicsInterface.compute_zvcf_v2
 
     # fmt: off
     @precondition(

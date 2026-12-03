@@ -22,7 +22,6 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.core.constants import GRAVITY
-from src.shared.python.engine_core._dynamics_interface import DynamicsInterface
 from src.shared.python.engine_core.model_contracts import REQUIRED_GOLFER_BODIES
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -52,10 +51,6 @@ class MockPhysicsEngine:
     (quaternion layouts, under-actuation). Optional ``control_limits`` saturate
     applied controls while preserving the requested command.
     """
-
-    # ADR-0062 D5: a mock certifies nothing; reuse the fail-closed defaults.
-    counterfactual_capability = DynamicsInterface.counterfactual_capability
-    compute_zvcf_v2 = DynamicsInterface.compute_zvcf_v2
 
     num_joints: int = 7
     num_q: int | None = None

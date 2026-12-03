@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 __all__ = [
     "DynamicsInterface",
@@ -232,36 +229,6 @@ class DynamicsInterface(Protocol):
         )
 
         return default_control_acceleration_at_state(self, q, tau)
-
-    def counterfactual_capability(self) -> AdapterCapability:
-        """ADR-0062 D5 capability of this adapter's model configuration.
-
-        Fail-closed default: an adapter is ``unsupported`` until it overrides
-        this with ``direct_operator`` or ``same_branch`` and ships the oracle.
-        """
-        from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
-
-        return AdapterCapability.UNSUPPORTED
-
-    def compute_zvcf_v2(
-        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
-    ) -> np.ndarray:
-        """ADR-0062 ``zvcf/2 = a(q, v, tau) - a(q, v, 0)`` at a fixed state.
-
-        Default raises ``UnsupportedCounterfactualError``; it never returns
-        ``M^-1 tau``, a ``zvcf/1`` value or zeros. Certified adapters override.
-        """
-        from src.shared.python.simulation_backends.zvcf_v2 import (
-            UnsupportedCounterfactualError,
-            require_counterfactual_capability,
-        )
-
-        capability = self.counterfactual_capability()
-        require_counterfactual_capability(capability)
-        raise UnsupportedCounterfactualError(
-            f"{type(self).__name__} declares {capability.value!r} "
-            "but does not implement compute_zvcf_v2"
-        )
 
     def compute_gravity_only_acceleration(self, q: np.ndarray) -> np.ndarray:
         """Legacy gravity-only diagnostic at fixed ``q`` with ``v = u = 0``.

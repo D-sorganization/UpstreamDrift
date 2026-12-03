@@ -27,7 +27,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -51,6 +51,9 @@ from src.shared.python.pose_interchange.canonical_state import (
 from src.shared.python.engine_core.interfaces import PhysicsEngine
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.security.security_utils import validate_path
+
+if TYPE_CHECKING:
+    from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 logger = get_logger(__name__)
 
@@ -296,6 +299,36 @@ class BasePhysicsEngine(ContractChecker, PhysicsEngine):
             The engine-specific data object, or None if not loaded.
         """
         return self.data
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5 capability of this adapter's model configuration.
+
+        Fail-closed default: an adapter is ``unsupported`` until it overrides
+        this with ``direct_operator`` or ``same_branch`` and ships the oracle.
+        """
+        from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
+
+        return AdapterCapability.UNSUPPORTED
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2 = a(q, v, tau) - a(q, v, 0)`` at a fixed state.
+
+        Default raises ``UnsupportedCounterfactualError``; it never returns
+        ``M^-1 tau``, a ``zvcf/1`` value or zeros. Certified adapters override.
+        """
+        from src.shared.python.simulation_backends.zvcf_v2 import (
+            UnsupportedCounterfactualError,
+            require_counterfactual_capability,
+        )
+
+        capability = self.counterfactual_capability()
+        require_counterfactual_capability(capability)
+        raise UnsupportedCounterfactualError(
+            f"{type(self).__name__} declares {capability.value!r} "
+            "but does not implement compute_zvcf_v2"
+        )
 
     def require_initialized(self, operation: str = "this operation") -> None:
         """Verify engine is initialized, raising StateError if not.
