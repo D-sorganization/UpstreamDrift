@@ -434,3 +434,26 @@ def test_fit_driver_option_helpers_enforce_their_contracts() -> None:
     assert (sim_options.dt, sim_options.t_final) == (0.002, 0.004)
     with pytest.raises(ValueError, match="at least 2"):
         fit_swing_mod._target_sim_options(SimpleNamespace(time=np.zeros(1)))
+
+
+def test_residual_row_weights_scale_by_inverse_sqrt_samples() -> None:
+    """Position/orientation rows scale by 1/sqrt(n); the impact anchor does not."""
+    from src.shared.python.motion_matching.cost import CostOptions
+
+    opts = CostOptions(w_position=4.0, w_orientation=9.0, w_anchor_impact=16.0)
+    assert fit_swing_mod._residual_row_weights(opts, 4) == (1.0, 1.5, 4.0)
+
+
+def test_regulariser_jacobian_is_unit_direction_or_zero() -> None:
+    """Only the coeff_l2 regulariser contributes; a zero theta gives a zero row."""
+    from src.shared.python.motion_matching.cost import CostOptions
+
+    theta = np.array([3.0, 4.0])
+    l2 = CostOptions(regularizer="coeff_l2", lambda_=4.0)
+    np.testing.assert_allclose(
+        fit_swing_mod._regulariser_jacobian(theta, l2, 2), [[1.2, 1.6]]
+    )
+    assert not fit_swing_mod._regulariser_jacobian(np.zeros(2), l2, 2).any()
+    other = CostOptions(regularizer="total_work", lambda_=4.0)
+    assert fit_swing_mod._regulariser_jacobian(theta, other, 2).shape == (1, 2)
+    assert not fit_swing_mod._regulariser_jacobian(theta, other, 2).any()
