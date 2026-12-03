@@ -1,7 +1,7 @@
-"""Shared base for calculator request contracts (#16202, Tools#6237).
+"""Shared base for calculator request contracts (Tools #6019 / #6206).
 
-Every calculator endpoint validates its body against one of these contracts,
-so the non-finite guard lives here once instead of in each endpoint.
+One request contract feeds the REST, UI and MCP projections, so the
+non-finite guard lives here once instead of in each endpoint.
 """
 
 from __future__ import annotations

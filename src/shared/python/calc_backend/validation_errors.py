@@ -1,4 +1,4 @@
-"""JSON-safe 422 responses for calculator request validation (#16202, Tools#6237).
+"""JSON-safe 422 responses for calculator request validation (Tools #6019).
 
 FastAPI's default ``RequestValidationError`` handler echoes the rejected input
 and pydantic's error context. When the rejected input is NaN or Infinity, or
@@ -34,5 +34,4 @@ async def json_safe_validation_handler(
 
 
 def install_validation_error_handler(app: FastAPI) -> None:
-    """Register :func:`json_safe_validation_handler` for request validation errors."""
     app.add_exception_handler(RequestValidationError, json_safe_validation_handler)
