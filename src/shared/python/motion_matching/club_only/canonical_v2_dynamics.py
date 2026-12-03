@@ -236,10 +236,13 @@ class InverseDynamicsFrame:
     trunk_angles_rad: Mapping[str, float] = field(default_factory=dict)
     club_tracking_error_m: float = 0.0
     grip_closure_error_m: float = 0.0
+    com_accel_z_m_s2: float | None = None
 
     def __post_init__(self) -> None:
         """Validate frame scalars, torques, root wrenches, and trunk evidence."""
         _chk(self, (), ("club_tracking_error_m", "grip_closure_error_m"))
+        if self.com_accel_z_m_s2 is not None:
+            _req("com_accel_z_m_s2", self.com_accel_z_m_s2)
         if isinstance(self.frame_index, bool) or self.frame_index < 0:
             raise ValueError("frame_index must be >= 0")
         for v in (self.time_s, *self.q_rad):
@@ -389,10 +392,14 @@ def evaluate_inverse_dynamics_gate(
             supported = int(frame_inside == frame_checked)
             frames_inside += supported
             exc += 1 - supported
-        imbalance = abs(fz_sum - th.body_mass_kg * _G)
-        pim = max(pim, imbalance)
-        if imbalance > th.grf_balance_tol_n:
-            fr.add("grf_vertical_balance_breach")
+        if f.com_accel_z_m_s2 is None:
+            fr.add("com_vertical_accel_missing")
+        else:
+            expected_fz = th.body_mass_kg * (_G + f.com_accel_z_m_s2)
+            imbalance = abs(fz_sum - expected_fz)
+            pim = max(pim, imbalance)
+            if imbalance > th.grf_balance_tol_n:
+                fr.add("grf_vertical_balance_breach")
         if th.require_trunk_coupling:
             missing = [c for c in _TRUNK_COORDS if c not in f.trunk_angles_rad]
             if missing:
@@ -581,5 +588,9 @@ def build_irreparable_dynamics_fixture(
         c1 = cpr(f"l_{i}", "l", "left", (0.12, 0.0, 0.0), fz)
         c2 = cpr(f"r_{i}", "r", "right", (0.12, 0.3, 0.0), fz)
         ws = (fcw("left", (c1,), _PL), fcw("right", (c2,), _PR))
-        out.append(InverseDynamicsFrame(i, 0.01 * i, q0, tau, rf, rm, ws, angles))
+        out.append(
+            InverseDynamicsFrame(
+                i, 0.01 * i, q0, tau, rf, rm, ws, angles, com_accel_z_m_s2=0.0
+            )
+        )
     return tuple(out)

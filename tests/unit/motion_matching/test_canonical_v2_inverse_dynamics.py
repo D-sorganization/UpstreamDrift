@@ -77,6 +77,7 @@ def _f(idx: int, **kw: object) -> IDF:
         kw.get("angles", _ANGLES),  # type: ignore[arg-type]
         kw.get("trk", 0.01),  # type: ignore[arg-type]
         kw.get("grp", 0.001),  # type: ignore[arg-type]
+        com_accel_z_m_s2=kw.get("com_accel_z_m_s2", 0.0),  # type: ignore[arg-type]
     )
 
 
@@ -151,6 +152,7 @@ def test_zero_ground_contact_is_not_reported_as_feasible() -> None:
         _ANGLES,
         0.01,
         0.001,
+        com_accel_z_m_s2=0.0,
     )
     res = eval_gate([empty, empty], _thr())
     assert not res.passed
@@ -346,13 +348,44 @@ def test_peak_normal_force_and_per_joint_capacity_are_enforced() -> None:
     assert huge.peak_normal_force_n > th.max_normal_force_n
 
 
-def test_grf_balance_cross_checks_contacts_against_body_weight() -> None:
-    """Two independently supplied quantities are compared, not norms of one."""
-    light = eval_gate([_f(0, lf=(0.0, 0.0, 40.0), rf2=(0.0, 0.0, 40.0))], _thr())
+def test_grf_balance_cross_checks_contacts_against_newton_vertical_demand() -> None:
+    """Vertical GRF closes against m*(g + a_com,z), not static body weight."""
+    th = _thr()
+    light = eval_gate([_f(0, lf=(0.0, 0.0, 40.0), rf2=(0.0, 0.0, 40.0))], th)
     assert not light.passed and "grf_vertical_balance_breach" in light.failure_reasons
     assert light.grf_vertical_imbalance_n == pytest.approx(_WEIGHT - 80.0, rel=1e-9)
     within = _thr(grf_balance_tol_n=_WEIGHT)
     assert eval_gate([_f(0, lf=(0.0, 0.0, 40.0), rf2=(0.0, 0.0, 40.0))], within).passed
+
+    # Dynamic golf downswing (~1.31 BW, a_com,z = +3.0 m/s^2) must pass when
+    # total vertical GRF closes against m*(g + a_com,z).
+    az = 3.0
+    half_dyn = 0.5 * _MASS * (_G + az)
+    dyn_frames = [
+        _f(
+            i,
+            lf=(0.0, 0.0, half_dyn),
+            rf2=(0.0, 0.0, half_dyn),
+            rf=(0.0, 0.0, 0.0),
+            rm=(0.0, 0.0, 0.0),
+            com_accel_z_m_s2=az,
+        )
+        for i in range(10)
+    ]
+    dyn_ok = eval_gate(dyn_frames, th)
+    assert dyn_ok.passed and dyn_ok.failure_reasons == ()
+    assert dyn_ok.grf_vertical_imbalance_n == pytest.approx(0.0, abs=1e-9)
+
+    # Same a_com,z = +3.0 m/s^2 with static GRF = m*g fails against m*(g + a_z).
+    dyn_mismatch = eval_gate([_f(0, com_accel_z_m_s2=az)], th)
+    assert not dyn_mismatch.passed
+    assert "grf_vertical_balance_breach" in dyn_mismatch.failure_reasons
+    assert dyn_mismatch.grf_vertical_imbalance_n == pytest.approx(_MASS * az, rel=1e-9)
+
+    # Missing vertical CoM acceleration fails closed instead of assuming static.
+    missing_az = eval_gate([_f(0, com_accel_z_m_s2=None)], th)
+    assert not missing_az.passed
+    assert "com_vertical_accel_missing" in missing_az.failure_reasons
 
 
 def test_repair_converges_and_reports_falsifiable_budget_numbers() -> None:
@@ -481,6 +514,7 @@ def test_irreparable_fixture_strictly_rejected_even_after_repair() -> None:
                 o.root_residual_moment_nm,
                 o.foot_wrenches,
                 o.trunk_angles_rad,
+                com_accel_z_m_s2=o.com_accel_z_m_s2,
             )
 
         return tuple(_sc(o, c) for o, c in zip(fix, cands, strict=True))
@@ -512,3 +546,7 @@ def test_constructors_fail_closed_on_invalid_budgets() -> None:
     half = _WEIGHT / 2.0
     with pytest.raises(ValueError, match="q_or_t"):
         _f(0, q=(float("nan"), 0.0, 0.0, 0.0), lf=(0.0, 0.0, half))
+    with pytest.raises(ValueError, match="com_accel_z_m_s2"):
+        _f(0, com_accel_z_m_s2=float("nan"))
+    with pytest.raises(ValueError, match="com_accel_z_m_s2"):
+        _f(0, com_accel_z_m_s2=True)
