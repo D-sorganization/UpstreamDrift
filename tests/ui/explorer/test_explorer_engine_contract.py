@@ -31,12 +31,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6", reason="Model Explorer contract needs PyQt6")
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
-
-from tests.support.real_engines import real_module  # noqa: E402
 from src.tools.matched_swing_browser.model import (  # noqa: E402
     MatchedSwingBrowserModel,
 )
 from src.tools.model_explorer.gui import MainWidget  # noqa: E402
+
+from tests.support.real_engines import real_module  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SPEC_PATH = (
@@ -77,10 +77,11 @@ def _export_urdf(spec_bytes: bytes) -> str:
 
 def _export_osim(spec_bytes: bytes) -> str:
     from src.engines.physics_engines.opensim.python.full_body_osim import (
+        ClubVisuals,
         export_full_body_osim,
     )
 
-    return export_full_body_osim(spec_bytes, club_geometry_ref=None)[0]
+    return export_full_body_osim(spec_bytes, club=ClubVisuals(None))[0]
 
 
 CASES: dict[str, EngineCase] = {
