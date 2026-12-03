@@ -35,6 +35,7 @@ from .routers import (
     thermal_profile,
     wgs_reactor,
 )
+from .validation_errors import install_validation_error_handler
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ app = FastAPI(
     version="1.0.0",
 )
 add_cors_middleware(app)
+install_validation_error_handler(app)
 
 # ---------------------------------------------------------------------------
 # Include routers
