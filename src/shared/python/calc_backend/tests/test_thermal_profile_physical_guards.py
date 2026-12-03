@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+pytestmark = pytest.mark.unit
+
 _BASE: dict[str, Any] = {
     "thermal_mass_j_per_k": 1000.0,
     "heat_loss_coeff_w_per_k": 10.0,
