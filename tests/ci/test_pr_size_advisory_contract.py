@@ -38,3 +38,11 @@ def test_pr_size_agent_doc_records_owner_order() -> None:
     assert "2026-11-06" in text
     assert "Dieter" in text
     assert "#14820" in text
+
+
+def test_pr_size_checkout_is_shallow() -> None:
+    """A full-history clone timed out the 5-minute job; fetch base/head bounded."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "fetch-depth: 0" not in text
+    assert 'git fetch --no-tags --depth=200 origin "$base" "$head"' in text
+    assert 'git merge-base "$base" "$head"' in text

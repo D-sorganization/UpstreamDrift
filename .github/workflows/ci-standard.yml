@@ -1482,9 +1482,11 @@ jobs:
       'ubuntu-latest' || needs.pick-runner.outputs.runner }}
     timeout-minutes: 15
     steps:
+      # Depth 1: the companion check reads only `git rev-parse HEAD`, and a
+      # full-history clone alone exhausted this job's 15 minutes (PR 16170).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Fetch pinned Tools packages
         # Retired src/shared/python roots resolve to vendor/ud-tools (UD #9406);
