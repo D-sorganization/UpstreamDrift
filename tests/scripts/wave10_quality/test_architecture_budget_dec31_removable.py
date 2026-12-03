@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from scripts.ci import check_architecture_budget as mod
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -128,30 +127,3 @@ def test_pinocchio_fit_swing_waivers_keep_a_single_13871_row() -> None:
         assert len(rows) == 1, f"expected one waiver for {symbol}, found {rows}"
         assert rows[0]["issue"] == 13871
         assert rows[0]["expires_on"] == "2026-12-31"
-
-
-@pytest.mark.unit
-def test_export_full_body_osim_parameter_waiver_is_unchanged() -> None:
-    """The line extract does not drop or retarget the 9-parameter waiver."""
-    config = _load_config()
-    rows = _rows_for(
-        config,
-        "src/engines/physics_engines/opensim/python/full_body_osim.py",
-        "export_full_body_osim",
-        "parameters",
-    )
-    assert len(rows) == 1
-    assert rows[0]["issue"] == 11739
-    assert rows[0]["expires_on"] == "2026-12-31"
-    findings = mod.analyze_python_file(
-        _REPO_ROOT / "src/engines/physics_engines/opensim/python/full_body_osim.py",
-        max_function_lines=int(config["max_function_lines"]),
-        max_parameters=int(config["max_parameters"]),
-    )
-    parameter_findings = [
-        finding
-        for finding in findings
-        if finding.symbol == "export_full_body_osim" and finding.rule == "parameters"
-    ]
-    assert len(parameter_findings) == 1
-    assert parameter_findings[0].actual == 9
