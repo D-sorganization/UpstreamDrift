@@ -50,7 +50,8 @@ __all__ = [
 
 #: ``--ztcf-zvcf-hands``: both hands or one.
 #: ``midhands`` draws no hand: both reduce to one force + couple (#15720)
-HAND_CHOICES = ("both", *HANDS, "midhands")
+#: ``compare`` draws both hands beside that reduction (#15720)
+HAND_CHOICES = ("both", *HANDS, "midhands", "compare")
 _HAND_LABEL = {"lead": "Lead", "trail": "Trail"}
 _VIEW_TEXT = {
     "tip_to_tail": "ZTCF drift + ZVCF control = total, tip to tail",
@@ -97,12 +98,16 @@ def hands_colour_key(
 
 
 def hands_of(choice: str) -> tuple[str, ...]:
-    """The hands a ``--ztcf-zvcf-hands`` choice draws; ``ValueError`` otherwise."""
+    """The hands a ``--ztcf-zvcf-hands`` choice draws; ``ValueError`` otherwise.
+
+    ``compare`` draws both hands and, beside them, the midhands equivalent
+    (:func:`src.tools.native_viewer_export.midhands.compare_glyphs`).
+    """
     if choice not in HAND_CHOICES:
         raise ValueError(f"hands must be one of {HAND_CHOICES}, got {choice!r}")
     if choice == "midhands":
         return ()
-    return HANDS if choice == "both" else (choice,)
+    return HANDS if choice in ("both", "compare") else (choice,)
 
 
 def _hands_text(hands: Sequence[str]) -> str:

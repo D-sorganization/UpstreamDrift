@@ -12,19 +12,28 @@ from src.shared.python.force_overlay.glyphs import (
     ForceGlyphStyle,
     TorqueArcGlyph,
 )
+from src.shared.python.force_overlay.palette import hex_to_rgba
 from src.shared.python.simulation_backends.hand_force_split import (
+    HANDS,
     HandWrench,
     HandWrenchSplit,
 )
 from src.tools.native_viewer_export import cli
 from src.tools.native_viewer_export.midhands import (
     MIDHANDS_SETTINGS_PATH,
+    compare_glyphs,
+    compare_key,
     equivalent_wrench,
     load_midhands_settings,
     midhands_glyphs,
     midhands_key,
 )
-from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES, hands_of
+from src.tools.native_viewer_export.ztcf_feed import (
+    HAND_CHOICES,
+    hand_styles,
+    hands_colour_key,
+    hands_of,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 BASE = ["--bundle", "b.npz", "--out", "o", "--swing", "s"]
@@ -187,3 +196,113 @@ def test_the_overlay_draws_the_midhands_case_with_its_key(monkeypatch) -> None:
     tip_to_tail = overlay.OverlayOptions(ztcf_hands="midhands")
     with pytest.raises(ValueError, match="midhands"):
         overlay._with_ztcf_zvcf(feed, object(), STYLE, tip_to_tail)
+
+
+def test_the_hands_flag_offers_the_compare_mode() -> None:
+    assert "compare" in HAND_CHOICES
+    assert hands_of("compare") == HANDS
+    args = cli.build_parser().parse_args([*BASE, "--ztcf-zvcf-hands", "compare"])
+    assert args.ztcf_zvcf_hands == "compare"
+
+
+def test_compare_draws_each_hand_beside_the_equivalent() -> None:
+    """Per-hand arrows in the hand colours plus the midhands glyph in the
+    case colour, identical to each mode drawn alone."""
+    settings = load_midhands_settings()
+    glyphs = compare_glyphs(_split(), "zvcf", STYLE, settings, "force")
+    single = midhands_glyphs(_split(), "zvcf", STYLE, settings)
+    (arc,) = (g for g in glyphs if isinstance(g, TorqueArcGlyph))
+    assert arc.rgba == pytest.approx(single[0].rgba)  # same couple, same colour
+    looks = hand_styles()
+    by_tail = sorted((g.tail_m[1], g) for g in glyphs if isinstance(g, ArrowGlyph))
+    assert [g.rgba for _, g in by_tail] == [
+        pytest.approx(hex_to_rgba(looks["trail"].control_hex)),
+        pytest.approx(hex_to_rgba(looks["lead"].control_hex)),
+    ]
+    assert [g.tail_m[1] for _, g in by_tail] == [-0.05, 0.05]
+    assert len([g for g in glyphs if isinstance(g, ArrowGlyph)]) == 2  # mid force 0
+    # the total case adds the equivalent force arrow to the two hand arrows
+    total = compare_glyphs(_split(), "total", STYLE, settings, "force")
+    assert len([g for g in total if isinstance(g, ArrowGlyph)]) == 3
+    assert len([g for g in total if isinstance(g, TorqueArcGlyph)]) == 1
+    for g in total:
+        if g.label.startswith("grip:"):
+            assert g.rgba == pytest.approx(settings.rgba("total"))
+
+
+def test_compare_sums_the_same_wrench_the_per_hand_arrows_show() -> None:
+    """The midhands force arrow equals the vector sum of the drawn per-hand
+    forces (parallel-axis bookkeeping stays exact under comparison)."""
+    settings = load_midhands_settings()
+    glyphs = compare_glyphs(_split(), "total", STYLE, settings, "force")
+    drawn = [g for g in glyphs if isinstance(g, ArrowGlyph)]
+    hands = [g for g in drawn if not g.label.startswith("grip:")]
+    (arrow,) = [g for g in drawn if g.label.startswith("grip:net")]
+    summed = np.add.reduce([np.subtract(g.tip_m, g.tail_m) for g in hands], dtype=float)
+    np.testing.assert_allclose(np.subtract(arrow.tip_m, arrow.tail_m), summed)
+
+
+def test_compare_key_has_a_row_for_every_source() -> None:
+    settings = load_midhands_settings()
+    rows = compare_key("zvcf", settings)
+    assert rows == (*hands_colour_key("zvcf", HANDS), *midhands_key("zvcf", settings))
+    assert len(rows) == 3
+    assert "Lead" in rows[0][0] and "Trail" in rows[1][0]
+    assert settings.key_text in rows[2][0]
+
+
+def test_compare_refuses_an_unknown_case_or_quantity() -> None:
+    settings = load_midhands_settings()
+    with pytest.raises(ValueError, match="case"):
+        compare_glyphs(_split(), "sideways", STYLE, settings, "force")
+    with pytest.raises(ValueError, match="quantity"):
+        compare_glyphs(_split(), "zvcf", STYLE, settings, "moment")
+    with pytest.raises(ValueError, match="quantity"):
+        compare_key("zvcf", settings, "moment")
+
+
+def test_settings_require_the_compare_text(tmp_path) -> None:
+    settings = load_midhands_settings()
+    assert settings.compare_text
+    doc = json.loads(MIDHANDS_SETTINGS_PATH.read_text(encoding="utf-8"))
+    without = {k: v for k, v in doc.items() if k != "compare_text"}
+    (tmp_path / "cmp.json").write_text(json.dumps(without), encoding="utf-8")
+    with pytest.raises(ValueError, match="compare_text"):
+        load_midhands_settings(tmp_path / "cmp.json")
+
+
+def test_the_overlay_compare_feed_draws_both_halves(monkeypatch) -> None:
+    from src.shared.python.force_overlay.contracts import ForceTorqueFrame
+    from src.tools.native_viewer_export import overlay, ztcf_feed
+    from src.tools.native_viewer_export.overlay_feed import OverlayFeed
+
+    monkeypatch.setattr(
+        ztcf_feed, "split_glyphs", lambda _swing, draw: lambda _i: draw(_split())
+    )
+    feed = OverlayFeed(lambda _i: ForceTorqueFrame(0.0, "t", ()))
+    opts = overlay.OverlayOptions(ztcf_hands="compare", ztcf_view="zvcf")
+    out = overlay._with_ztcf_zvcf(feed, object(), STYLE, opts)
+    assert out.colour_key == (
+        *hands_colour_key("zvcf", HANDS),
+        *midhands_key("zvcf"),
+    )
+    assert "Lead and trail" in out.extra_legend
+    assert "midpoint" in out.extra_legend
+    kinds = {type(g) for g in out.extra_arrows(0)}
+    assert kinds == {ArrowGlyph, TorqueArcGlyph}
+    # the gain lengthens the hand arrows and the couple alike
+    gained = overlay.OverlayOptions(
+        ztcf_hands="compare", ztcf_view="zvcf", ztcf_arrow_gain=2.0
+    )
+    big = overlay._with_ztcf_zvcf(feed, object(), STYLE, gained)
+    (arc,) = (g for g in big.extra_arrows(0) if isinstance(g, TorqueArcGlyph))
+    (plain,) = (g for g in out.extra_arrows(0) if isinstance(g, TorqueArcGlyph))
+    assert arc.radius_m == pytest.approx(2 * plain.radius_m)
+    assert "2" in big.extra_legend
+    with pytest.raises(ValueError, match="midhands"):
+        overlay._with_ztcf_zvcf(
+            feed,
+            object(),
+            STYLE,
+            overlay.OverlayOptions(ztcf_hands="compare", ztcf_view="tip_to_tail"),
+        )
