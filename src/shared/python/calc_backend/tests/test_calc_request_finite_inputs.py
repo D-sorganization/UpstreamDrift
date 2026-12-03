@@ -9,11 +9,8 @@ rejected request came back as HTTP 500.
 
 from __future__ import annotations
 
-import importlib
-import inspect
 import json
 import math
-import pkgutil
 from typing import Any
 
 import pytest
@@ -54,22 +51,19 @@ _REST_CASES = [
 ]
 
 
-def _request_models() -> list[type[BaseModel]]:
-    from calc_backend import contracts
-    from calc_backend.models import pressure_drop as pressure_drop_models
+def _request_models() -> dict[str, type[BaseModel]]:
+    """Return the request model of every registered calculator, by id.
 
-    modules = [pressure_drop_models] + [
-        importlib.import_module(f"calc_backend.contracts.{info.name}")
-        for info in pkgutil.iter_modules(contracts.__path__)
-    ]
-    return [
-        obj
-        for module in modules
-        for _, obj in inspect.getmembers(module, inspect.isclass)
-        if issubclass(obj, BaseModel)
-        and obj.__module__ == module.__name__
-        and "Request" in obj.__name__
-    ]
+    The registry is the set of calculators reachable over REST, the same scope
+    Tools#6237 enforces; unmounted contracts are out of scope.
+    """
+    from calc_backend.app import app  # noqa: F401  # importing app wires the registry
+    from calc_backend.registry.store import CALCULATOR_REGISTRY
+
+    return {
+        calculator_id: entry.spec.request_model
+        for calculator_id, entry in CALCULATOR_REGISTRY.items()
+    }
 
 
 @pytest.fixture(scope="module")
@@ -81,14 +75,15 @@ def client() -> Any:
 
 
 def test_request_models_are_discovered() -> None:
-    names = {model.__name__ for model in _request_models()}
-    assert {"ThermalProfileRequest", "PressureDropRequestV2"} <= names
+    assert {"thermal-profile", "pressure-drop", "syngas-water"} <= set(
+        _request_models()
+    )
 
 
 def test_every_request_model_rejects_non_finite_floats() -> None:
     permissive = sorted(
-        model.__name__
-        for model in _request_models()
+        calculator_id
+        for calculator_id, model in _request_models().items()
         if model.model_config.get("allow_inf_nan") is not False
     )
     assert permissive == []
