@@ -46,6 +46,7 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.core.contracts import StateError
 from src.shared.python.engine_core.base_physics_engine import BasePhysicsEngine
 from src.shared.python.engine_core.capabilities import (
@@ -109,7 +110,7 @@ _DEFAULT_GOLF_PARAMS: dict[str, float] = {
     "L1": 0.65,  # arm length (m)
     "L2": 1.10,  # shaft length (m)
     "mClub": 0.20,  # clubhead mass (kg)
-    "g": 9.80665,  # gravity (m/s²)
+    "g": float(GRAVITY_M_S2),  # gravity (m/s²)
     "b1": 0.4,  # shoulder damping (N·m·s/rad)
     "b2": 0.05,  # wrist damping (N·m·s/rad)
     "mu1": 0.0,  # Coulomb friction shoulder
@@ -178,6 +179,7 @@ class GolfSwingPendulumEngine(BasePhysicsEngine):
 
     @property
     def engine_type(self) -> str:
+        """Return the registry identifier of this engine."""
         return "golf_swing_pendulum"
 
     def get_capabilities(self) -> EngineCapabilities:

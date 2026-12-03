@@ -14,12 +14,10 @@ Usage:
 
     class MyPhysicsEngine(BasePhysicsEngine):
         def _load_from_path_impl(self, path: str) -> None:
-            # Engine-specific loading logic
-            pass
+            self._model = load_engine_model(path)  # engine-specific loading
 
         def _load_from_string_impl(self, content: str, extension: str | None) -> None:
-            # Engine-specific loading logic
-            pass
+            self._model = parse_engine_model(content, extension)  # engine-specific
 """
 
 from __future__ import annotations
