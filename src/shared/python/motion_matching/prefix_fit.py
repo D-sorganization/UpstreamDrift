@@ -417,6 +417,11 @@ class _StageData:
         base_weights = time_mult[:, None] * target.weights[None, :]
         return cls(time, measured, observed, time_mult, np.sqrt(base_weights[observed]))
 
+    @property
+    def measured_shape(self) -> tuple[int, ...]:
+        """Shape of the measured ``(time, marker, xyz)`` block."""
+        return self.measured.shape
+
 
 class _StageObjective:
     """Weighted residual and analytic Jacobian of one prefix stage.
@@ -440,7 +445,7 @@ class _StageObjective:
     def predict(self, parameters: Array) -> Array:
         """Forward markers at the stage times, checked for shape and finiteness."""
         return _predicted(
-            self._forward, parameters, self._data.time, self._data.measured.shape
+            self._forward, parameters, self._data.time, self._data.measured_shape
         )
 
     def _terminal_weights(self) -> Array:
@@ -519,7 +524,7 @@ class _StageObjective:
             raise ValueError(
                 "marker_jacobian must return finite time-marker-xyz-parameter derivatives"
             )
-        rows = [
+        rows: list[Array] = [
             (derivative[data.observed] * data.root_weights[:, None, None]).reshape(
                 -1, parameters.size
             )
