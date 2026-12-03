@@ -58,7 +58,12 @@ have no executor yet: the planner schedules them and the runner lists them
 
 ## Outputs and Statuses
 
-Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`;
+Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`.
+A phase sheet job writes the combined sheet `<item>.png`, one sheet per key
+phase `<item>_<phase id>.png` (phase title, every case under its banner) and
+each case still `<case>_<phase id>.png`. Tile gutters (`gutter_px`) and the
+typeface (`font_path`, a `.ttf`/`.otf` relative to the settings file, `null`
+for the default) live in `composite_settings.json`.
 `manifest.json` records each job's key, settings, inputs hash, status,
 outputs and error, and the key phases. A video's inputs hash is its bundle's
 SHA-256; a composite's covers the clips and frame-time sidecars it was built

@@ -2,8 +2,9 @@
 
 The ZTCF (drift), ZVCF (control) and total renders of one swing and view are
 laid out side by side under banners in their case colours, so a player sees
-what each component does at every instant; the freeze-frame sheet puts each
-case at each key phase. Layout is ``composite_settings.json``; case colours
+what each component does at every instant; the freeze-frame sheets put each
+case at each key phase, on one combined sheet and one sheet per phase.
+Layout, gutters and the font are ``composite_settings.json``; case colours
 come from :class:`TipToTailStyle`, the one source the arrows also use.
 """
 
@@ -11,13 +12,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import json
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image
+from PIL import Image, ImageFont
 
 from src.shared.python.force_overlay.palette import hex_to_rgba
 from src.shared.python.force_overlay.tip_to_tail import TipToTailStyle
@@ -30,8 +32,10 @@ __all__ = [
     "CompositeSettings",
     "case_banner",
     "compose_grid_video",
+    "composite_font",
     "load_composite_settings",
     "phase_sheet",
+    "write_phase_sheets",
 ]
 
 COMPOSITE_SETTINGS_PATH = Path(__file__).with_name("composite_settings.json")
@@ -49,12 +53,22 @@ _INT_KEYS = (
     "info_text_px",
     "crf",
 )
+_WHITE = (255, 255, 255)
 Image8 = NDArray[np.uint8]
+
+
+@lru_cache(maxsize=64)
+def composite_font(size: int, font_path: str | None = None) -> Any:
+    """The typeface at ``size`` px: the TrueType/OpenType file ``font_path``,
+    or the default HUD font when it is ``None``."""
+    if font_path is None:
+        return _font(size)
+    return ImageFont.truetype(font_path, size)
 
 
 @dataclass(frozen=True)
 class CompositeSettings:
-    """Layout of the grid video and the phase sheet (see the settings file)."""
+    """Layout of the grid video and the phase sheets (see the settings file)."""
 
     case_order: tuple[str, ...]
     cases: Mapping[str, Mapping[str, str]]
@@ -70,6 +84,8 @@ class CompositeSettings:
     guide: tuple[str, ...]
     info_background_hex: str
     crf: int
+    gutter_px: int = 0
+    font_path: str | None = None
 
     def scaled(self, **sizes: int) -> CompositeSettings:
         """These settings with other sizes (e.g. a preview)."""
@@ -79,19 +95,47 @@ class CompositeSettings:
         """The case colour; ``ValueError`` for an unknown case."""
         if case not in CASES:
             raise ValueError(f"case must be one of {CASES}, got {case!r}")
-        hex_code = getattr(TipToTailStyle(), _CASE_FIELD[case])
-        r, g, b = (round(255 * c) for c in hex_to_rgba(hex_code)[:3])
-        return (r, g, b)
+        return _hex_rgb(getattr(TipToTailStyle(), _CASE_FIELD[case]))
+
+    def background(self) -> tuple[int, int, int]:
+        """The info-tile and gutter colour."""
+        return _hex_rgb(self.info_background_hex)
+
+    def font(self, size: int) -> Any:
+        """The settings typeface at ``size`` px."""
+        return composite_font(size, self.font_path)
+
+
+def _hex_rgb(hex_code: str) -> tuple[int, int, int]:
+    r, g, b = (round(255 * c) for c in hex_to_rgba(hex_code)[:3])
+    return (r, g, b)
+
+
+def _checked_font_path(value: Any, settings_path: Path) -> str | None:
+    """``value`` resolved against the settings file's folder, and loadable."""
+    if value is None:
+        return None
+    path = Path(str(value))
+    if not path.is_absolute():
+        path = settings_path.parent / path
+    try:
+        ImageFont.truetype(str(path), 12)
+    except OSError as exc:
+        msg = f"composite font_path {value!r} is not a loadable font"
+        raise ValueError(msg) from exc
+    return str(path)
 
 
 def load_composite_settings(path: Path | None = None) -> CompositeSettings:
     """The composite settings, checked.
 
     Raises:
-        ValueError: an unknown or untitled case, or a size that is not a
-            positive integer.
+        ValueError: an unknown or untitled case, a size that is not a
+            positive integer, a negative ``gutter_px`` or a ``font_path``
+            that is not a loadable font.
     """
-    doc = json.loads((path or COMPOSITE_SETTINGS_PATH).read_text(encoding="utf-8"))
+    path = path or COMPOSITE_SETTINGS_PATH
+    doc = json.loads(path.read_text(encoding="utf-8"))
     order = tuple(doc["case_order"])
     for case in order:
         if case not in CASES or not doc["cases"].get(case, {}).get("title"):
@@ -99,19 +143,36 @@ def load_composite_settings(path: Path | None = None) -> CompositeSettings:
     for key in _INT_KEYS:
         if type(doc.get(key)) is not int or doc[key] <= 0:
             raise ValueError(f"composite {key} must be a positive integer")
+    gutter = doc.get("gutter_px", 0)
+    if type(gutter) is not int or gutter < 0:
+        raise ValueError("composite gutter_px must be a non-negative integer")
     return CompositeSettings(
         order,
         doc["cases"],
         **{k: doc[k] for k in _INT_KEYS},
         guide=tuple(doc.get("guide", ())),
         info_background_hex=doc["info_background_hex"],
+        gutter_px=gutter,
+        font_path=_checked_font_path(doc.get("font_path"), path),
     )
 
 
 def _text_rgb(rgb: Sequence[int]) -> tuple[int, int, int]:
     """Black on a light background, white on a dark one."""
     luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-    return (0, 0, 0) if luma > 150 else (255, 255, 255)
+    return (0, 0, 0) if luma > 150 else _WHITE
+
+
+def _text(
+    img: Image8,
+    text: str,
+    xy: tuple[int, int],
+    size: int,
+    s: CompositeSettings,
+    fill: tuple[int, int, int] = _WHITE,
+) -> Image8:
+    """``draw_label`` in the settings font."""
+    return draw_label(img, text, xy, size=size, fill=fill, font=s.font(size))
 
 
 def case_banner(width: int, case: str, settings: CompositeSettings) -> Image8:
@@ -121,16 +182,30 @@ def case_banner(width: int, case: str, settings: CompositeSettings) -> Image8:
     text = settings.cases[case]
     ink = _text_rgb(rgb)
     pad = max(2, settings.banner_height_px // 12)
-    img = draw_label(
-        img, text["title"], (2 * pad, pad), size=settings.title_px, fill=ink
-    )
-    return draw_label(
+    img = _text(img, text["title"], (2 * pad, pad), settings.title_px, settings, ink)
+    return _text(
         img,
         text.get("subtitle", ""),
         (2 * pad, pad + int(settings.title_px * 1.2)),
-        size=settings.subtitle_px,
-        fill=ink,
+        settings.subtitle_px,
+        settings,
+        ink,
     )
+
+
+def _join(tiles: Sequence[Image8], axis: int, s: CompositeSettings) -> Image8:
+    """``tiles`` stacked down (``axis`` 0) or across (1), ``gutter_px`` apart
+    in the background colour."""
+    parts: list[Image8] = []
+    for tile in tiles:
+        if parts and s.gutter_px:
+            shape = list(tile.shape)
+            shape[axis] = s.gutter_px
+            gap: Image8 = np.empty(tuple(shape), np.uint8)
+            gap[:] = s.background()
+            parts.append(gap)
+        parts.append(tile)
+    return np.concatenate(parts, axis=axis)
 
 
 def _resized(frame: Image8, width: int) -> Image8:
@@ -145,11 +220,12 @@ def _info_tile(
     shape: tuple[int, int], lines: Sequence[str], s: CompositeSettings
 ) -> Image8:
     tile: Image8 = np.empty((*shape, 3), np.uint8)
-    tile[:] = [round(255 * c) for c in hex_to_rgba(s.info_background_hex)[:3]]
+    tile[:] = s.background()
     size, x, y = s.info_text_px, s.banner_height_px // 3, s.banner_height_px // 2
     for line in lines:
-        for part in label_lines(line, shape[1] - x, size) if line else ("",):
-            tile = draw_label(tile, part, (x, y), size=size)
+        parts = label_lines(line, shape[1] - x, size, s.font_path) if line else ("",)
+        for part in parts:
+            tile = _text(tile, part, (x, y), size, s)
             y += int(size * 1.3)
         y += size // 2
     return tile
@@ -183,10 +259,10 @@ def _grid(
     while len(tiles) % s.grid_columns:
         tiles.append(_info_tile((tiles[0].shape[0], tiles[0].shape[1]), lines, s))
     rows = [
-        np.hstack(tiles[i : i + s.grid_columns])
+        _join(tiles[i : i + s.grid_columns], 1, s)
         for i in range(0, len(tiles), s.grid_columns)
     ]
-    return np.vstack(rows)
+    return _join(rows, 0, s)
 
 
 def _checked_clips(clips: Mapping[str, Path], s: CompositeSettings) -> list:
@@ -241,12 +317,14 @@ def compose_grid_video(
     return out
 
 
-def text_width(text: str, size: int) -> float:
-    """Drawn width (px) of ``text`` at font ``size``."""
-    return float(_font(size).getlength(text))
+def text_width(text: str, size: int, font_path: str | None = None) -> float:
+    """Drawn width (px) of ``text`` at font ``size`` (default or ``font_path``)."""
+    return float(composite_font(size, font_path).getlength(text))
 
 
-def label_lines(text: str, width_px: int, size: int) -> tuple[str, ...]:
+def label_lines(
+    text: str, width_px: int, size: int, font_path: str | None = None
+) -> tuple[str, ...]:
     """``text`` wrapped at spaces to fit ``width_px`` less a ``size`` margin.
 
     A single word wider than the column stays on its own line.
@@ -255,7 +333,7 @@ def label_lines(text: str, width_px: int, size: int) -> tuple[str, ...]:
     lines: list[str] = []
     for word in text.split():
         joined = f"{lines[-1]} {word}" if lines else word
-        if lines and text_width(joined, size) <= room:
+        if lines and text_width(joined, size, font_path) <= room:
             lines[-1] = joined
         else:
             lines.append(word)
@@ -264,14 +342,76 @@ def label_lines(text: str, width_px: int, size: int) -> tuple[str, ...]:
 
 def _row_label(height: int, text: str, s: CompositeSettings) -> Image8:
     tile = _info_tile((height, s.row_label_width_px), (), s)
-    lines = label_lines(text, s.row_label_width_px, s.row_label_px)
+    lines = label_lines(text, s.row_label_width_px, s.row_label_px, s.font_path)
     step = round(1.25 * s.row_label_px)
     top = height // 2 - (len(lines) * step) // 2
     for i, line in enumerate(lines):
-        tile = draw_label(
-            tile, line, (s.row_label_px // 2, top + i * step), size=s.row_label_px
-        )
+        xy = (s.row_label_px // 2, top + i * step)
+        tile = _text(tile, line, xy, s.row_label_px, s)
     return tile
+
+
+def _phase_page(label: str, cells: Sequence[Image8], s: CompositeSettings) -> Image8:
+    """One phase's sheet: a title strip over every case under its banner."""
+    tiles = [
+        np.vstack([case_banner(s.cell_width_px, case, s), cell])
+        for case, cell in zip(s.case_order, cells, strict=True)
+    ]
+    body = _join(tiles, 1, s)
+    title = _info_tile((s.banner_height_px, body.shape[1]), (), s)
+    top = max(0, (s.banner_height_px - s.title_px) // 2)
+    title = _text(title, label, (s.banner_height_px // 3, top), s.title_px, s)
+    return np.vstack([title, body])
+
+
+def _frame_at(clip: Path, index: int) -> Image8:
+    """Frame ``index`` of ``clip``."""
+    import imageio.v2 as imageio
+
+    with imageio.get_reader(str(clip)) as reader:
+        return np.asarray(cast(Any, reader).get_data(index))
+
+
+def write_phase_sheets(
+    phase_frames: Sequence[tuple[Any, Mapping[str, Image8]]],
+    out: Path,
+    settings: CompositeSettings | None = None,
+) -> list[Path]:
+    """Lay out ``(phase, {case: frame})`` pairs as the freeze-frame sheets.
+
+    Writes the combined sheet (phases by cases) to ``out``; beside it each
+    case's still at each phase as ``<case>_<phase id>.png`` and one sheet per
+    phase as ``<out stem>_<phase id><out suffix>`` (the phase title, then
+    every case at that instant under its banner). Returns the stills, then
+    the per-phase sheets.
+
+    Raises:
+        ValueError: a phase lacks a frame for a case in ``case_order``.
+    """
+    s = settings or load_composite_settings()
+    stills: list[Path] = []
+    pages: list[Path] = []
+    rows = []
+    for phase, frames in phase_frames:
+        missing = [c for c in s.case_order if c not in frames]
+        if missing:
+            raise ValueError(f"phase {phase.id!r} has no frame for {missing}")
+        cells = []
+        for case in s.case_order:
+            path = out.with_name(f"{case}_{phase.id}.png")
+            Image.fromarray(frames[case]).save(path)
+            stills.append(path)
+            cells.append(_resized(frames[case], s.cell_width_px))
+        label = _row_label(cells[0].shape[0], phase.label, s)
+        rows.append(_join([label, *cells], 1, s))
+        page = out.with_name(f"{out.stem}_{phase.id}{out.suffix}")
+        Image.fromarray(_phase_page(phase.label, cells, s)).save(page)
+        pages.append(page)
+    corner = _info_tile((s.banner_height_px, s.row_label_width_px), (), s)
+    banners = [case_banner(s.cell_width_px, c, s) for c in s.case_order]
+    header = _join([corner, *banners], 1, s)
+    Image.fromarray(_join([header, *rows], 0, s)).save(out)
+    return [*stills, *pages]
 
 
 def phase_sheet(
@@ -280,36 +420,17 @@ def phase_sheet(
     out: Path,
     settings: CompositeSettings | None = None,
 ) -> list[Path]:
-    """Write the freeze-frame sheet (phases by cases) to ``out``.
-
-    Each case's still at each phase is also saved beside ``out`` as
-    ``<case>_<phase id>.png``; the paths are returned.
+    """Write the freeze-frame sheets of ``clips`` at ``phases``
+    (see :func:`write_phase_sheets` for the outputs and their order).
 
     Raises:
         ValueError: a case clip is missing, the clips' frame times differ, or
             a phase lies outside the clips.
     """
-    import imageio.v2 as imageio
-
     s = settings or load_composite_settings()
     times = _checked_clips(clips, s)[0]
-    stills: list[Path] = []
-    rows = []
+    phase_frames = []
     for phase in phases:
         k = frame_at_time(times, phase.time_s)
-        cells = []
-        for case in s.case_order:
-            with imageio.get_reader(str(clips[case])) as reader:
-                frame = np.asarray(cast(Any, reader).get_data(k))
-            path = out.with_name(f"{case}_{phase.id}.png")
-            Image.fromarray(frame).save(path)
-            stills.append(path)
-            cells.append(_resized(frame, s.cell_width_px))
-        label = _row_label(cells[0].shape[0], phase.label, s)
-        rows.append(np.hstack([label, *cells]))
-    corner = _info_tile((s.banner_height_px, s.row_label_width_px), (), s)
-    header = np.hstack(
-        [corner, *(case_banner(s.cell_width_px, c, s) for c in s.case_order)]
-    )
-    Image.fromarray(np.vstack([header, *rows])).save(out)
-    return stills
+        phase_frames.append((phase, {c: _frame_at(clips[c], k) for c in s.case_order}))
+    return write_phase_sheets(phase_frames, out, s)
