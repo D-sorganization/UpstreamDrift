@@ -29,6 +29,10 @@ from src.shared.python.engine_core.capabilities import (
 )
 from src.shared.python.engine_core.checkpoint import StateCheckpoint
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import (
+    AdapterCapability,
+    validated_fixed_state,
+)
 
 logger = get_logger(__name__)
 
@@ -438,6 +442,25 @@ class PendulumPhysicsEngine(BasePhysicsEngine):
             self._pendulum_state.theta2 = theta2_orig
             self._pendulum_state.omega1 = omega1_orig
             self._pendulum_state.omega2 = omega2_orig
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5: unconstrained, so ``H = M^-1`` and ``B = I``."""
+        return AdapterCapability.DIRECT_OPERATOR
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2 = M(q)^-1 tau``; ``v`` cannot enter without constraints."""
+        q_arr, _, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+        return self.compute_control_acceleration_at_state(q_arr, tau_arr)
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """ADR-0062 ``zvbl/1 = a(q, 0, 0) = -M^-1 g``.
+
+        The plant has no elastic or preload term and viscous damping vanishes
+        at ``v = 0``, so the static baseline is the gravity-only path.
+        """
+        return self.compute_gravity_only_acceleration(q)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
         """Deprecated shim → :meth:`compute_gravity_only_acceleration` (#14943)."""
