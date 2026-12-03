@@ -20,6 +20,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+pytestmark = pytest.mark.unit
+
 NON_FINITE = (math.nan, math.inf, -math.inf)
 
 _THERMAL = {
