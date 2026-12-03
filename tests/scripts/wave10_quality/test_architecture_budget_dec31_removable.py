@@ -85,7 +85,7 @@ _REMOVED: tuple[tuple[str, str, str], ...] = (
 _PINOCCHIO_FIT = (
     "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py"
 )
-_DUPLICATE_SYMBOLS = ("_analytical_jacobian", "fit_swing_pinocchio")
+_DUPLICATE_SYMBOLS = ("fit_swing_pinocchio",)
 
 
 def _load_config() -> dict:
