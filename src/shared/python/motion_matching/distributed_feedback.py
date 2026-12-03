@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
     ContactForceAllocator,
     FeasibilityStatus,
 )
@@ -352,9 +353,11 @@ class ContactConstrainedAllocator:
             dynamics_target,
             j_ground,
             j_grip,
-            tau_bounds=(lower, upper),
-            contact_mask=contact_mask,
-            ground_normal=ground_normal,
+            constraints=AllocationConstraints(
+                tau_bounds=(lower, upper),
+                contact_mask=contact_mask,
+                ground_normal=ground_normal,
+            ),
         )
         if (
             not receipt.success

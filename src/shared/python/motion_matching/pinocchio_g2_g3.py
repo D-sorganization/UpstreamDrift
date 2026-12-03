@@ -35,6 +35,9 @@ from numpy.typing import NDArray
 from src.shared.python.contracts import postcondition, precondition, require
 from src.shared.python.loop_nullspace.snapshot import parity_effort
 from src.shared.python.motion_matching.acceptance import Horizon
+from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
+)
 
 SCHEMA_VERSION = "pinocchio-g2-g3-continuation/1.0.0"
 DEFAULT_ARMATURE_KG_M2 = 5e-3
@@ -841,7 +844,7 @@ def _eval_step_parity_and_residual(
         tau_rnea=tau_rnea,
         j_ground=j_g,
         j_grip=j_w,
-        tau_bounds=tau_bounds,
+        constraints=AllocationConstraints(tau_bounds=tau_bounds),
     )
     eq_res = float(alloc.equilibrium_residual)
 

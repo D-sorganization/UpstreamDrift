@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
     AllocationObjective,
     ContactForceAllocation,
     ContactForceAllocator,
@@ -159,7 +160,7 @@ def test_minimum_achievable_trail_arm_torque_preserves_dynamics() -> None:
         j_ground=j_ground,
         j_grip=j_grip,
         objective=AllocationObjective.MINIMUM_TRAIL_ARM,
-        trail_arm_indices=trail_arm_idx,
+        constraints=AllocationConstraints(trail_arm_indices=trail_arm_idx),
     )
 
     assert res_trail.success
@@ -348,7 +349,7 @@ def test_allocator_hard_zero_trail_mode_locks_torques_to_zero() -> None:
         j_ground=j_ground,
         j_grip=j_grip,
         objective=AllocationObjective.HARD_ZERO_TRAIL,
-        trail_arm_indices=trail_indices,
+        constraints=AllocationConstraints(trail_arm_indices=trail_indices),
     )
 
     # In HARD_ZERO_TRAIL, torques at trail_indices must be exactly zero
@@ -377,7 +378,7 @@ def test_hard_zero_trail_reports_inconsistent_zero_side() -> None:
             j_ground=j_ground,
             j_grip=j_grip,
             objective=AllocationObjective.HARD_ZERO_TRAIL,
-            trail_arm_indices=[6, 7],
+            constraints=AllocationConstraints(trail_arm_indices=[6, 7]),
         )
     assert res.feasibility_status is FeasibilityStatus.INFEASIBLE_HARD_ZERO_TRAIL
     assert res.success is False
@@ -409,7 +410,7 @@ def test_allocator_tau_bounds_not_broken_by_post_solve_correction() -> None:
         tau_rnea=tau_rnea,
         j_ground=j_ground,
         j_grip=j_grip,
-        tau_bounds=(lb, ub),
+        constraints=AllocationConstraints(tau_bounds=(lb, ub)),
     )
 
     # tau_actuated must not exceed bounds

@@ -28,6 +28,7 @@ from src.shared.python.motion_matching.club_only.native_g1_gates import (
     validate_native_g1_claim_contract,
 )
 from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
     AllocationObjective,
     ContactForceAllocator,
     FeasibilityStatus,
@@ -719,7 +720,9 @@ def _allocate_floating_base_contacts(
             j_ground=j_ground,
             j_grip=j_grip,
             objective=request.allocation_objective,
-            contact_mask=[True] * allocator.n_contact_spheres,
+            constraints=AllocationConstraints(
+                contact_mask=[True] * allocator.n_contact_spheres
+            ),
         )
         tau_act[i, list(allocator.actuated_indices)] = allocation.tau_actuated
         f_ground[i] = allocation.f_ground

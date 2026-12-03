@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
     AllocationObjective,
     ContactForceAllocation,
     ContactForceAllocator,
@@ -143,7 +144,7 @@ def test_actuator_bounds_rejection_100nm_with_1nm_bounds(
         j_ground=setup["j_ground"],
         j_grip=setup["j_grip"],
         objective=AllocationObjective.MINIMUM_EFFORT,
-        tau_bounds=(lb_tau, ub_tau),
+        constraints=AllocationConstraints(tau_bounds=(lb_tau, ub_tau)),
     )
 
     # Must NOT claim physical success and must NOT post-project outside [-1, 1]
@@ -175,7 +176,7 @@ def test_zero_contact_force_during_separation(
         tau_rnea=tau_rnea,
         j_ground=setup["j_ground"],
         j_grip=setup["j_grip"],
-        contact_mask=contact_mask,
+        constraints=AllocationConstraints(contact_mask=contact_mask),
     )
 
     f_reshaped = alloc.f_ground.reshape(setup["n_spheres"], 3)
@@ -214,7 +215,7 @@ def test_rotated_ground_frame_normal(
         tau_rnea=tau_rnea,
         j_ground=setup["j_ground"],
         j_grip=setup["j_grip"],
-        ground_normal=ground_normal,
+        constraints=AllocationConstraints(ground_normal=ground_normal),
     )
 
     f_reshaped = alloc.f_ground.reshape(setup["n_spheres"], 3)
@@ -317,7 +318,7 @@ def test_hard_zero_trail_mode_vs_soft_minimum_trail(
         j_ground=setup["j_ground"],
         j_grip=setup["j_grip"],
         objective=AllocationObjective.MINIMUM_TRAIL_ARM,
-        trail_arm_indices=trail_arm_indices,
+        constraints=AllocationConstraints(trail_arm_indices=trail_arm_indices),
     )
     trail_norm = float(np.linalg.norm(alloc_soft.tau_actuated[:2]))
     if trail_norm > 1e-4:
@@ -330,7 +331,7 @@ def test_hard_zero_trail_mode_vs_soft_minimum_trail(
         j_ground=setup["j_ground"],
         j_grip=setup["j_grip"],
         objective=AllocationObjective.HARD_ZERO_TRAIL,
-        trail_arm_indices=trail_arm_indices,
+        constraints=AllocationConstraints(trail_arm_indices=trail_arm_indices),
     )
     if alloc_hard.is_physically_feasible:
         # Must be exactly 0

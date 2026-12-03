@@ -16,6 +16,7 @@ from scipy.optimize import LinearConstraint, NonlinearConstraint, minimize
 
 from src.shared.python.motion_matching import contact_force_allocator as cfa
 from src.shared.python.motion_matching.contact_force_allocator import (
+    AllocationConstraints,
     AllocationObjective,
     ContactForceAllocator,
     FeasibilityStatus,
@@ -108,8 +109,9 @@ def test_contact_allocator_is_at_least_as_optimal_as_slsqp(
         jg,
         jgrip,
         objective=objective,
-        trail_arm_indices=[6, 7, 8],
-        tau_bounds=tau_bounds,
+        constraints=AllocationConstraints(
+            trail_arm_indices=[6, 7, 8], tau_bounds=tau_bounds
+        ),
     )
     assert res.success
     assert res.feasibility_status is FeasibilityStatus.FEASIBLE
@@ -138,8 +140,10 @@ def test_hard_zero_trail_infeasibility_is_reported_not_hidden() -> None:
         jg,
         jgrip,
         objective=AllocationObjective.HARD_ZERO_TRAIL,
-        trail_arm_indices=[8],
-        tau_bounds=(np.full(ACT.size, -1e3), np.full(ACT.size, 1e3)),
+        constraints=AllocationConstraints(
+            trail_arm_indices=[8],
+            tau_bounds=(np.full(ACT.size, -1e3), np.full(ACT.size, 1e3)),
+        ),
     )
     assert not res.success
     assert not res.is_physically_feasible

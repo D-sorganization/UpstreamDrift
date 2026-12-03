@@ -266,52 +266,27 @@ class ContactForceAllocator:
         j_ground: Array,
         j_grip: Array,
         objective: AllocationObjective | str = AllocationObjective.MINIMUM_EFFORT,
-        trail_arm_indices: Sequence[int] | IntArray | None = None,
-        tau_bounds: tuple[Array, Array] | None = None,
-        grip_bounds: tuple[Array, Array] | None = None,
-        contact_mask: Sequence[bool] | NDArray[np.bool_] | None = None,
-        ground_normal: Array | None = None,
+        constraints: AllocationConstraints | None = None,
         atol: float = 1e-4,
     ) -> ContactForceAllocation:
-        """Resolve torques and contact forces matching tau_rnea exactly under constraints."""
+        """Resolve torques and contact forces matching tau_rnea exactly under constraints.
+
+        Preconditions (checked by :func:`allocate_contact_frame`): ``tau_rnea``
+        is ``(nv,)``, ``j_ground`` is ``(n_ground_vars, nv)`` and ``j_grip`` is
+        ``(n_grip_vars, nv)``. ``constraints`` defaults to no trail-arm set,
+        bounds, contact mask or ground-normal override.
+        """
         warnings.warn(
             "ContactForceAllocator.allocate is a legacy shim; prefer "
             "loop_nullspace.allocate_trajectory over the conic core.",
             DeprecationWarning,
             stacklevel=2,
         )
-        obj = AllocationObjective.from_string(objective)
-        require(
-            tau_rnea.shape == (self.nv,),
-            "tau_rnea shape mismatch",
-            (tau_rnea.shape, self.nv),
+        bundle = constraints if constraints is not None else AllocationConstraints()
+        frame = bundle.frame_inputs(
+            tau_rnea, j_ground, j_grip, AllocationObjective.from_string(objective)
         )
-        require(
-            j_ground.shape == (self.n_ground_vars, self.nv),
-            "j_ground shape mismatch",
-            (j_ground.shape, (self.n_ground_vars, self.nv)),
-        )
-        require(
-            j_grip.shape == (self.n_grip_vars, self.nv),
-            "j_grip shape mismatch",
-            (j_grip.shape, (self.n_grip_vars, self.nv)),
-        )
-
-        return allocate_contact_frame(
-            self,
-            FrameInputs(
-                tau_rnea=tau_rnea,
-                j_ground=j_ground,
-                j_grip=j_grip,
-                objective=obj,
-                trail_arm_indices=trail_arm_indices,
-                tau_bounds=tau_bounds,
-                grip_bounds=grip_bounds,
-                contact_mask=contact_mask,
-                ground_normal=ground_normal,
-            ),
-            atol=atol,
-        )
+        return allocate_contact_frame(self, frame, atol=atol)
 
     def is_friction_feasible(self, allocation: ContactForceAllocation) -> bool:
         """Check whether resolved ground reaction forces obey Coulomb friction cone."""
@@ -324,6 +299,41 @@ class ContactForceAllocator:
         return bool(
             allocation.max_friction_ratio <= self.mu_friction + 1e-3
             and allocation.friction_violations < 1e-3
+        )
+
+
+@dataclass(frozen=True)
+class AllocationConstraints:
+    """Optional per-frame constraints of :meth:`ContactForceAllocator.allocate`.
+
+    ``None`` leaves a constraint off: no trail-arm set, no actuator or grip
+    bounds, every contact sphere active, and the allocator's own ground normal.
+    """
+
+    trail_arm_indices: Sequence[int] | IntArray | None = None
+    tau_bounds: tuple[Array, Array] | None = None
+    grip_bounds: tuple[Array, Array] | None = None
+    contact_mask: Sequence[bool] | NDArray[np.bool_] | None = None
+    ground_normal: Array | None = None
+
+    def frame_inputs(
+        self,
+        tau_rnea: Array,
+        j_ground: Array,
+        j_grip: Array,
+        objective: AllocationObjective,
+    ) -> FrameInputs:
+        """The single-frame inputs these constraints apply to."""
+        return FrameInputs(
+            tau_rnea=tau_rnea,
+            j_ground=j_ground,
+            j_grip=j_grip,
+            objective=objective,
+            trail_arm_indices=self.trail_arm_indices,
+            tau_bounds=self.tau_bounds,
+            grip_bounds=self.grip_bounds,
+            contact_mask=self.contact_mask,
+            ground_normal=self.ground_normal,
         )
 
 
