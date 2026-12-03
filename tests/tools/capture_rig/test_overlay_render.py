@@ -23,6 +23,7 @@ from src.tools.capture_rig import commands
 from src.tools.capture_rig.overlay_render import (
     ClipRange,
     OverlaySpec,
+    TorqueOverlay,
     export_overlay,
     render_frame,
 )
@@ -102,6 +103,19 @@ def test_export_overlay_writes_a_clip_and_a_sidecar(tmp_path: Path) -> None:
         export_overlay(root, "cam_a", [""], tmp_path / "x.mp4", clip=ClipRange(speed=0))
 
 
+def test_export_overlay_torques_flag_is_recorded_without_session_kinetics(
+    tmp_path: Path,
+) -> None:
+    """``torques=True`` with no model kinetics still writes every frame."""
+    root, _ = _reconstructed_bundle(tmp_path)
+    out = tmp_path / "torques.mp4"
+    clip = ClipRange(0, 3)
+    sidecar = export_overlay(root, "cam_a", [""], out, clip=clip, torques=True)
+    assert sidecar["joint_torques"] is True and sidecar["frames"] == 4
+    plain = export_overlay(root, "cam_a", [""], tmp_path / "plain.mp4", clip=clip)
+    assert plain["joint_torques"] is False
+
+
 def test_overlay_cli_and_command_builder(tmp_path: Path) -> None:
     root, _ = _reconstructed_bundle(tmp_path)
     out = tmp_path / "cli.mp4"
@@ -160,15 +174,7 @@ def test_render_frame_joint_torques_toggle() -> None:
     series = ForceTorqueSeries(engine="capture_model", frames=(frame,))
 
     out_base = render_frame(image, [track], 0, legend=False)
-    out_off = render_frame(
-        image,
-        [track],
-        0,
-        legend=False,
-        joint_torques=False,
-        force_series=series,
-        camera=camera,
-    )
+    out_off = render_frame(image, [track], 0, legend=False, torque=None)
     np.testing.assert_array_equal(out_off, out_base)
 
     out_on = render_frame(
@@ -176,8 +182,16 @@ def test_render_frame_joint_torques_toggle() -> None:
         [track],
         0,
         legend=False,
-        joint_torques=True,
-        force_series=series,
-        camera=camera,
+        torque=TorqueOverlay(force_series=series, camera=camera),
     )
     assert not np.array_equal(out_on, out_off)
+
+
+def test_torque_overlay_contract_and_incomplete_overlay_is_a_no_op() -> None:
+    """A positive rate is required; no series or camera draws nothing extra."""
+    with pytest.raises(ValueError, match="fps"):
+        TorqueOverlay(fps=0.0)
+    image = np.zeros((SIZE[1], SIZE[0], 3), dtype=np.uint8)
+    base = render_frame(image, [], 0, legend=False)
+    out = render_frame(image, [], 0, legend=False, torque=TorqueOverlay())
+    np.testing.assert_array_equal(out, base)

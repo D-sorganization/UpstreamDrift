@@ -625,23 +625,17 @@ def export_fit_video(
     ) as temporary:
         staging = Path(temporary) / "export"
         staging.mkdir()
-        manifest = _write_export(
-            binding,
-            library,
-            staging,
-            rate,
-            set(selected_frames),
-            anatomy,
-            missing,
-            overlays,
+        force = (
             ForceLayerRenderer(
                 binding, force_layer, force_sampler_factory, _rigid_segments(binding)
             )
             if force_layer is not None
             and force_layer.enabled
             and force_sampler_factory is not None
-            else None,
+            else None
         )
+        context = _ExportContext(binding, library, anatomy, missing, overlays, force)
+        manifest = _write_export(context, staging, rate, set(selected_frames))
         _verify_export_binding(library, binding, overlays.shaft)
         _publish(staging, destination)
     return manifest
@@ -706,12 +700,13 @@ def _write_stills(
     missing: list[str],
     overlays: VideoOverlayLayers,
 ) -> dict[str, Any]:
+    context = _ExportContext(binding, library, anatomy, missing, overlays)
     records, pngs, times = [], [], []
     with CaptureReview(library, binding.fit["capture_id"]) as review:
         first = review.frame(selected[0])
         size = [first["image_width"], first["image_height"]]
         for index in selected:
-            image, record = _render_layers(binding, review, index, anatomy, overlays)
+            image, record = context.render(review, index, force=False)
             if list(image.shape[:2][::-1]) != size:
                 raise ValueError("Selected still changed original source dimensions")
             frame = record["frame"]
@@ -729,13 +724,9 @@ def _write_stills(
             )
             pngs.append(_save_png(staging / f"frame-{index:06d}.png", image))
     manifest = _export_manifest(
-        binding,
-        library,
+        context,
         records,
         pngs,
-        anatomy,
-        missing,
-        overlays,
         {"schema": "necromatcher/source-overlay-stills/1", "image_size": size},
     )
     manifest["frame_pts"] = times
@@ -786,21 +777,45 @@ def _render_layers(
     return _render(binding, review, index, anatomy, shaft, shapes, captions, force)
 
 
+@dataclass(frozen=True)
+class _ExportContext:
+    """What every frame and the manifest of one export are rendered from.
+
+    Invariant: a marker is either an available attachment or missing, not both.
+    """
+
+    binding: NativeFitBinding
+    library: NecromatcherLibrary
+    anatomy: dict[str, Any]
+    missing: list[str]
+    overlays: VideoOverlayLayers | None = None
+    force: ForceLayerRenderer | None = None
+
+    def __post_init__(self) -> None:
+        both = sorted(set(self.anatomy) & set(self.missing))
+        if both:
+            raise ValueError(f"Markers both available and missing: {both}")
+
+    def render(
+        self, review: CaptureReview, index: int, *, force: bool = True
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """One frame with every overlay layer (and the force layer if ``force``)."""
+        layer = self.force if force else None
+        args = (self.binding, review, index, self.anatomy, self.overlays, layer)
+        return _render_layers(*args)
+
+
 def _write_export(
-    binding: NativeFitBinding,
-    library: NecromatcherLibrary,
+    context: _ExportContext,
     staging: Path,
     rate: Fraction,
     selected: set[int],
-    anatomy: dict[str, Any],
-    missing: list[str],
-    overlays: VideoOverlayLayers | None = None,
-    force: ForceLayerRenderer | None = None,
 ) -> dict[str, Any]:
     import cv2
 
+    binding = context.binding
     records, pngs = [], []
-    with CaptureReview(library, binding.fit["capture_id"]) as review:
+    with CaptureReview(context.library, binding.fit["capture_id"]) as review:
         first = review.frame(binding.fit["frame_indices"][0])
         size = (first["image_width"], first["image_height"])
         writer = cv2.VideoWriter(
@@ -813,9 +828,7 @@ def _write_export(
             if not writer.isOpened():
                 raise ValueError("MP4 encoder could not open")
             for index in binding.fit["frame_indices"]:
-                image, record = _render_layers(
-                    binding, review, index, anatomy, overlays, force
-                )
+                image, record = context.render(review, index)
                 writer.write(image)
                 records.append(record)
                 if index in selected:
@@ -838,9 +851,7 @@ def _write_export(
             "bytes": (staging / "overlay.mp4").stat().st_size,
         },
     }
-    manifest = _export_manifest(
-        binding, library, records, pngs, anatomy, missing, overlays, media, force
-    )
+    manifest = _export_manifest(context, records, pngs, media)
     _save_manifest(staging, manifest)
     return manifest
 
@@ -864,17 +875,16 @@ def video_scope_provenance(fit: dict[str, Any]) -> dict[str, Any]:
 
 
 def _export_manifest(
-    binding: NativeFitBinding,
-    library: NecromatcherLibrary,
+    context: _ExportContext,
     records: list[dict[str, Any]],
     pngs: list[dict[str, str]],
-    anatomy: dict[str, Any],
-    missing: list[str],
-    overlays: VideoOverlayLayers | None,
     media: dict[str, Any],
-    force: ForceLayerRenderer | None = None,
 ) -> dict[str, Any]:
     import cv2
+
+    binding, library = context.binding, context.library
+    anatomy, missing = context.anatomy, context.missing
+    overlays, force = context.overlays, context.force
 
     shaft = overlays.shaft if overlays else None
     shapes = overlays.shapes if overlays else None
