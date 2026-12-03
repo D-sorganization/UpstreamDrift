@@ -56,15 +56,20 @@ class PlantContext(Protocol):
     lower: Array
     upper: Array
 
-    def acceleration(self, q: Array, v: Array, tau: Array) -> Array: ...
+    def acceleration(self, q: Array, v: Array, tau: Array) -> Array:
+        """Joint accelerations for state ``(q, v)`` under torques ``tau``."""
 
-    def derivatives(self, q: Array, v: Array, tau: Array) -> Any: ...
+    def derivatives(self, q: Array, v: Array, tau: Array) -> Any:
+        """Partial derivatives of the accelerations with respect to q, v and tau."""
 
-    def markers(self, q: Array) -> Array: ...
+    def markers(self, q: Array) -> Array:
+        """World positions of the tracked markers at configuration ``q``."""
 
-    def markers_and_jacobians(self, q: Array) -> tuple[Array, Array]: ...
+    def markers_and_jacobians(self, q: Array) -> tuple[Array, Array]:
+        """Marker positions and their configuration Jacobians at ``q``."""
 
-    def effort_vector(self, u: Array) -> Array: ...
+    def effort_vector(self, u: Array) -> Array:
+        """Full joint-torque vector with the actuated entries set from ``u``."""
 
 
 class _NodeCost:
@@ -91,6 +96,7 @@ class _NodeCost:
         self.wr_i = wr_i
 
     def value(self, q: Array, v: Array, u: Array | None) -> float:
+        """Total node cost at state ``(q, v)`` with control ``u`` (None at the terminal node)."""
         positions = self.ctx.markers(q)
         error = positions[self.rows] - self.target[self.rows]
         cost = 0.5 * float(np.sum(self.marker_w[:, None] * error**2))
