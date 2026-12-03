@@ -154,6 +154,7 @@ class DynamicTrackingReceipt:
     timestamp_utc: str
 
     def as_dict(self) -> dict[str, Any]:
+        """JSON-ready receipt with the horizon as its value."""
         return {
             "schema_version": self.schema_version,
             "stage": self.stage,
@@ -191,6 +192,7 @@ class ForwardReplayReceipt:
     failure_reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
+        """JSON-ready receipt with the horizon as its value."""
         return {
             "schema_version": self.schema_version,
             "horizon": self.horizon.value,
