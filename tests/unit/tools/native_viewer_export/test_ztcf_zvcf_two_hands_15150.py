@@ -96,7 +96,9 @@ def test_the_view_quantity_and_hand_flags_default_and_parse() -> None:
 def test_hands_of_maps_the_choice() -> None:
     assert hands_of("both") == HANDS
     assert hands_of("lead") == ("lead",)
-    assert set(HAND_CHOICES) == {"both", *HANDS, "midhands"}  # midhands: #15720
+    # midhands + compare: #15720
+    assert set(HAND_CHOICES) == {"both", *HANDS, "midhands", "compare"}
+    assert hands_of("compare") == HANDS
     with pytest.raises(ValueError, match="hands"):
         hands_of("left")
 
