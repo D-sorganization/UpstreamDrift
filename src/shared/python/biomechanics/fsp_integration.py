@@ -1,7 +1,8 @@
 """FSP engine integration — Phase 2 of the Functional Swing Plane epic.
 
 Bridges simulation frame sequences to the Rust SVD primitives (Phase 1,
-``upstream_physics.fsp``) and provides the full analysis pipeline:
+registered top-level on ``upstream_physics``) and provides the full analysis
+pipeline:
   1. Detect the Mid-Downswing -> Mid-Follow-through analysis window.
   2. Extract clubhead and hand trajectories from the window.
   3. Fit a best-fit plane (FSP) and compute golf-specific metrics.
@@ -31,19 +32,34 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Rust extension -- try to import; fall back to pure NumPy
-# ---------------------------------------------------------------------------
+# Rust extension -- the FSP kernels are registered top-level on the
+# ``upstream_physics`` PyO3 module (there is no ``.fsp`` submodule, #16157);
+# a wheel that predates them must warn, not fall back silently.
+
+_RUST_FSP_FUNCTIONS: tuple[str, ...] = (
+    "calculate_fsp",
+    "fsp_slope_deg",
+    "fsp_direction_deg",
+    "point_to_fsp_distance",
+)
 
 try:
-    from upstream_physics import fsp as _rust_fsp  # type: ignore[import]
+    import upstream_physics as _rust_fsp  # type: ignore[import]
 
-    _RUST_AVAILABLE = True
-    logger.debug("upstream_physics.fsp Rust extension loaded")
+    if all(hasattr(_rust_fsp, _name) for _name in _RUST_FSP_FUNCTIONS):
+        _RUST_AVAILABLE = True
+        logger.debug("upstream_physics FSP Rust extension loaded")
+    else:
+        _rust_fsp = None  # type: ignore[assignment]
+        _RUST_AVAILABLE = False
+        logger.warning(
+            "Installed upstream_physics wheel predates the FSP Rust kernels "
+            "-- using NumPy SVD fallback; rebuild via maturin (issue #16157)"
+        )
 except ImportError:
     _rust_fsp = None  # type: ignore[assignment]
     _RUST_AVAILABLE = False
-    logger.debug("upstream_physics.fsp not available -- using NumPy SVD fallback")
+    logger.debug("upstream_physics not available -- using NumPy SVD fallback")
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +113,11 @@ def _fit_plane(pts: np.ndarray) -> Any:
     # Pure-NumPy SVD fallback
     centroid = pts.mean(axis=0)
     centered = pts - centroid
-    _, _, vt = np.linalg.svd(centered, full_matrices=False)
+    _, s, vt = np.linalg.svd(centered, full_matrices=False)
+    # Mirror the Rust kernel's documented non-collinearity precondition so
+    # both dispatch paths raise the same ValueError (#16157).
+    if s.shape[0] < 3 or float(s[1]) < 1e-10:
+        raise ValueError("Points are collinear — no unique plane can be fitted")
     normal = vt[-1]
     norm = float(np.linalg.norm(normal))
     if norm > 0.0:

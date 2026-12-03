@@ -198,7 +198,12 @@ def test_help_click_opens_modal_guide_and_close_click_dismisses_it(
         seen["title"] = dialog.windowTitle()
         seen["text"] = dialog.findChild(QTextEdit).toPlainText()
         close = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Close")
-        _click(close)
+        # ``dialog.exec()`` runs inside the outer QTest mouse release, so a
+        # second synthetic ``QTest.mouseClick`` here re-enters Qt's mouse
+        # delivery and intermittently segfaulted the xdist worker on Linux
+        # CI (PR #16155). ``click()`` drives the real Close button's
+        # pressed/released/clicked -> ``accept`` path without nesting events.
+        close.click()
 
     QTimer.singleShot(0, _drive_dialog)
     _click(window.btn_help)
