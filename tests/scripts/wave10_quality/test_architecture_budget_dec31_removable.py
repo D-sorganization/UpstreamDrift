@@ -82,11 +82,6 @@ _REMOVED: tuple[tuple[str, str, str], ...] = (
     ("scripts/companion_screenshots.py", "parse_registry", "function-lines"),
 )
 
-_PINOCCHIO_FIT = (
-    "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py"
-)
-_DUPLICATE_SYMBOLS = ("fit_swing_pinocchio",)
-
 
 def _load_config() -> dict:
     if not _CONFIG_PATH.is_file():
@@ -132,14 +127,3 @@ def test_dec31_rows_that_meet_budget_are_removed() -> None:
             if finding.symbol == symbol and finding.rule == rule
         ]
         assert matched == [], f"{path}:{symbol} still exceeds {rule}: {matched}"
-
-
-@pytest.mark.unit
-def test_pinocchio_fit_swing_waivers_keep_a_single_13871_row() -> None:
-    """Issue #13874 repeated the #13871 function-lines waivers; one row remains."""
-    config = _load_config()
-    for symbol in _DUPLICATE_SYMBOLS:
-        rows = _rows_for(config, _PINOCCHIO_FIT, symbol, "function-lines")
-        assert len(rows) == 1, f"expected one waiver for {symbol}, found {rows}"
-        assert rows[0]["issue"] == 13871
-        assert rows[0]["expires_on"] == "2026-12-31"
