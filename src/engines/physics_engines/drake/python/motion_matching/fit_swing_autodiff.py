@@ -434,7 +434,7 @@ def build_polynomial_torque_system_autodiff(
 
     factory = _impl
     # Sanity-poke the class to ensure both float and AutoDiffXd
-    # instantiations exist (catches NotImplementedError early).
+    # instantiations exist, so a missing scalar type fails here, not mid-fit.
     _ = factory[float]
     _ = factory[AutoDiffXd]
     return factory
@@ -518,72 +518,118 @@ def _grip_log_from_target(
     raise TypeError(msg)
 
 
-def _autodiff_simulate_and_cost(  # noqa: C901
-    theta: Any,
-    plant_ad: Any,
-    integrator_kind: str,
-    sim_options: SimOptions,
-    target_time: NDArray[np.float64],
-    target_grip: NDArray[np.float64],
-    grip_body_name: str,
-    n_actuators: int,
-    regularizer_weight: float,
-) -> Any:
-    """Run the autodiff forward sim and return the scalar cost (AutoDiffXd).
+@dataclass(frozen=True)
+class _AutodiffCostProblem:
+    """Everything one autodiff cost evaluation needs besides ``theta``.
 
-    Operates on ``AutoDiffXd`` arrays end-to-end -- the gradient with
-    respect to ``theta`` falls out of Drake's chain rule. See module
-    docstring for the autodiff-flow argument.
+    Built once per fit; the solver then calls
+    :func:`_autodiff_simulate_and_cost` with a fresh ``theta`` each time.
+    """
+
+    plant_ad: Any
+    integrator_kind: str
+    sim_options: SimOptions
+    target_time: NDArray[np.float64]
+    target_grip: NDArray[np.float64]
+    grip_body_name: str
+    n_actuators: int
+    regularizer_weight: float
+
+
+def _make_autodiff_simulator(plant_ad: Any, context: Any, integrator_kind: str) -> Any:
+    """Return an initialised ``Simulator_[AutoDiffXd]`` for ``integrator_kind``.
+
+    ``"implicit_euler"`` swaps in the implicit integrator (friendlier for
+    stiff autodiff paths); every other kind keeps Drake's default RK3.
     """
     from pydrake.autodiffutils import AutoDiffXd  # noqa: PLC0415
     from pydrake.systems.analysis import (  # noqa: PLC0415
         Simulator_,
     )
 
-    # 1. Fresh autodiff context (theta values + identity gradient seeded by
-    #    MathematicalProgram via the AutoDiffXd[n] argument we receive).
-    context = plant_ad.CreateDefaultContext()
+    simulator = Simulator_[AutoDiffXd](plant_ad, context)
+    if integrator_kind == "implicit_euler":
+        from pydrake.systems.analysis import (  # noqa: PLC0415
+            ImplicitEulerIntegrator_,
+        )
 
-    # 2. Inject the polynomial torques. We bypass building a full diagram
-    #    on autodiff (not all systems template cleanly across pydrake
-    #    versions) and instead push the polynomial torques into the
-    #    plant's actuation input port directly per integration step.
-    #    This is the autodiff equivalent of the LeafSystem connection on
-    #    the float side -- functionally identical, more robust to scalar-
-    #    conversion edge cases.
+        simulator.reset_integrator(
+            ImplicitEulerIntegrator_[AutoDiffXd](plant_ad, context)
+        )
+    simulator.Initialize()
+    return simulator
+
+
+def _advance_or_fail(simulator: Any, t: float) -> bool:
+    """Advance ``simulator`` to ``t``; ``False`` when the integrator fails."""
+    try:
+        simulator.AdvanceTo(t)
+    except Exception:  # pragma: no cover - solver-driven  # noqa: BLE001
+        return False
+    return True
+
+
+def _actuated_velocities(qd_full: Any, n_actuators: int) -> Any:
+    """Strip the floating-base 6 DOFs, if present, to match the actuator dim."""
+    if qd_full.shape[0] >= n_actuators + 6:
+        return qd_full[6 : 6 + n_actuators]
+    return qd_full[:n_actuators]
+
+
+def _add_squared_error(acc: Any, translation: Any, target_xyz: Any) -> Any:
+    """Add ``sum((translation - target_xyz)**2)`` to the AutoDiffXd ``acc``."""
+    for axis in range(3):
+        dx = translation[axis] - float(target_xyz[axis])
+        acc = acc + dx * dx
+    return acc
+
+
+def _add_trapezoid_work(
+    acc: Any, dt: Any, prev: tuple[Any, Any], curr: tuple[Any, Any], n: int
+) -> Any:
+    """Add one trapezoid step of ``sum_j |tau_j * qd_j|`` to ``acc``.
+
+    ``prev`` and ``curr`` are ``(tau, qd_actuated)`` pairs at the two ends
+    of the step.
+    """
+    (prev_tau, prev_qd), (tau, qd) = prev, curr
+    for j in range(n):
+        a_prev = _abs_ad(prev_tau[j] * prev_qd[j])
+        a_curr = _abs_ad(tau[j] * qd[j])
+        acc = acc + 0.5 * dt * (a_prev + a_curr)
+    return acc
+
+
+def _autodiff_simulate_and_cost(theta: Any, problem: _AutodiffCostProblem) -> Any:
+    """Run the autodiff forward sim and return the scalar cost (AutoDiffXd).
+
+    Operates on ``AutoDiffXd`` arrays end-to-end -- the gradient with
+    respect to ``theta`` falls out of Drake's chain rule. See module
+    docstring for the autodiff-flow argument.
+
+    The polynomial torques are pushed into the plant's actuation input
+    port directly per integration step instead of through an autodiff
+    diagram (not all systems template cleanly across pydrake versions).
+    An integrator failure yields a finite 1e6 penalty so the optimizer
+    can recover rather than crash.
+    """
+    from pydrake.autodiffutils import AutoDiffXd  # noqa: PLC0415
+
+    plant_ad = problem.plant_ad
+    context = plant_ad.CreateDefaultContext()
     actuation_port = plant_ad.get_actuation_input_port()
 
+    target_time = problem.target_time
     n_grid = target_time.shape[0]
     if n_grid < 2:
         msg = f"target_time must have >= 2 samples; got {n_grid}"
         raise ValueError(msg)
 
-    # 3. Step from t=0 to t=simulation_time_s, recording the grip pose
-    #    at each canonical sample point. Use Drake's RungeKutta3 by
-    #    default (cheap, stable on this polynomial torque profile).
-    if integrator_kind == "implicit_euler":
-        # Implicit integrators are friendlier for stiff autodiff paths.
-        from pydrake.systems.analysis import (  # noqa: PLC0415
-            ImplicitEulerIntegrator_,
-        )
+    simulator = _make_autodiff_simulator(plant_ad, context, problem.integrator_kind)
+    _, grip_body = _resolve_grip_body(plant_ad, problem.grip_body_name)
 
-        simulator = Simulator_[AutoDiffXd](plant_ad, context)
-        simulator.reset_integrator(
-            ImplicitEulerIntegrator_[AutoDiffXd](plant_ad, context)
-        )
-    else:
-        # Default: explicit RK3.
-        simulator = Simulator_[AutoDiffXd](plant_ad, context)
-
-    simulator.Initialize()
-
-    # Lazily compute body-frame for grip pose extraction.
-    _, grip_body = _resolve_grip_body(plant_ad, grip_body_name)
-
-    # Diff-and-square accumulator (AutoDiffXd scalar).
     pos_term = AutoDiffXd(0.0, np.zeros(theta.shape[0]))
     work_term = AutoDiffXd(0.0, np.zeros(theta.shape[0]))
-
     plant_context = (
         plant_ad.GetMyMutableContextFromRoot(context)
         if hasattr(plant_ad, "GetMyMutableContextFromRoot")
@@ -591,56 +637,37 @@ def _autodiff_simulate_and_cost(  # noqa: C901
     )
 
     prev_t = 0.0
-    prev_tau = None
-    prev_qd_act = None
+    prev: tuple[Any, Any] | None = None
     for idx, t_target in enumerate(target_time):
         t_target_f = float(t_target)
-        # Build tau(t) as AutoDiffXd[n_actuators] from theta + scalar t.
         tau_ad = _polynomial_torque_autodiff(
-            theta, t_target_f, n_actuators, dtype_factory=AutoDiffXd
+            theta, t_target_f, problem.n_actuators, dtype_factory=AutoDiffXd
         )
         actuation_port.FixValue(plant_context, tau_ad)
         if t_target_f > prev_t:
-            try:
-                simulator.AdvanceTo(t_target_f)
-            except Exception:  # pragma: no cover - solver-driven  # noqa: BLE001
-                # Convert solver failures into a finite (but huge) cost so
-                # the optimizer can recover rather than crashing.
+            if not _advance_or_fail(simulator, t_target_f):
                 penalty = AutoDiffXd(1.0e6, np.zeros(theta.shape[0]))
                 return penalty + AutoDiffXd(0.0, np.zeros(theta.shape[0]))
             prev_t = t_target_f
 
-        # Forward-kinematics: grip pose under autodiff.
         X_WG = plant_ad.EvalBodyPoseInWorld(plant_context, grip_body)
-        translation = X_WG.translation()  # AutoDiffXd[3]
-
-        target_xyz = target_grip[idx]
-        # AutoDiffXd arithmetic: dx_i is AutoDiffXd; squared sum stays AD.
-        for axis in range(3):
-            dx = translation[axis] - float(target_xyz[axis])
-            pos_term = pos_term + dx * dx
-
-        # Work term: integrate sum(|tau * qd|) via trapezoid.
-        qd_full = plant_ad.GetVelocities(plant_context)
-        # Strip floating-base 6 DOFs to match actuator dim, if present.
-        if qd_full.shape[0] >= n_actuators + 6:
-            qd_act = qd_full[6 : 6 + n_actuators]
-        else:
-            qd_act = qd_full[:n_actuators]
-        if prev_tau is not None and prev_qd_act is not None:
+        pos_term = _add_squared_error(
+            pos_term, X_WG.translation(), problem.target_grip[idx]
+        )
+        qd_act = _actuated_velocities(
+            plant_ad.GetVelocities(plant_context), problem.n_actuators
+        )
+        curr = (tau_ad, qd_act)
+        if prev is not None:
             dt = t_target_f - target_time[idx - 1]
-            # Trapezoid step on |tau * qd| summed over joints.
-            for j in range(n_actuators):
-                a_prev = _abs_ad(prev_tau[j] * prev_qd_act[j])
-                a_curr = _abs_ad(tau_ad[j] * qd_act[j])
-                work_term = work_term + 0.5 * dt * (a_prev + a_curr)
-        prev_tau = tau_ad
-        prev_qd_act = qd_act
+            work_term = _add_trapezoid_work(
+                work_term, dt, prev, curr, problem.n_actuators
+            )
+        prev = curr
 
     # Mean over N samples for the position term => RMSE^2 contribution.
     pos_term = pos_term * (1.0 / float(n_grid))
-    cost = pos_term + regularizer_weight * work_term
-    return cost
+    return pos_term + problem.regularizer_weight * work_term
 
 
 def _polynomial_torque_autodiff(
@@ -796,22 +823,22 @@ def fit_swing_drake_autodiff(  # noqa: C901
     integrator_kind = "rk3"  # default; spec §7 risk #5 suggests
     # implicit_euler if the polynomial torques excite stiff dynamics;
     # we expose this through the metadata for follow-up tuning.
+    problem = _AutodiffCostProblem(
+        plant_ad=plant_ad,
+        integrator_kind=integrator_kind,
+        sim_options=options.sim_options,
+        target_time=target_time,
+        target_grip=target_grip,
+        grip_body_name=grip_body_name,
+        n_actuators=n_actuators,
+        regularizer_weight=options.regularizer_weight,
+    )
 
     def autodiff_cost(theta_in: Any) -> Any:
         counters["sim_calls"] += 1
         # MathematicalProgram passes AutoDiffXd[n] -- forward straight
         # through the autodiff sim.
-        return _autodiff_simulate_and_cost(
-            theta_in,
-            plant_ad,
-            integrator_kind,
-            options.sim_options,
-            target_time,
-            target_grip,
-            grip_body_name,
-            n_actuators,
-            options.regularizer_weight,
-        )
+        return _autodiff_simulate_and_cost(theta_in, problem)
 
     if options.dynamics_gradient_mode == "autodiff":
         prog.AddCost(autodiff_cost, theta_var)
@@ -822,17 +849,7 @@ def fit_swing_drake_autodiff(  # noqa: C901
         def fd_cost(theta_f: NDArray[np.float64]) -> float:
             counters["sim_calls"] += 1
             theta_ad = InitializeAutoDiff(theta_f.reshape(-1, 1))
-            ad_val = _autodiff_simulate_and_cost(
-                theta_ad.flatten(),
-                plant_ad,
-                integrator_kind,
-                options.sim_options,
-                target_time,
-                target_grip,
-                grip_body_name,
-                n_actuators,
-                options.regularizer_weight,
-            )
+            ad_val = _autodiff_simulate_and_cost(theta_ad.flatten(), problem)
             return float(ExtractValue(np.array([[ad_val]]))[0, 0])
 
         prog.AddCost(fd_cost, theta_var)
