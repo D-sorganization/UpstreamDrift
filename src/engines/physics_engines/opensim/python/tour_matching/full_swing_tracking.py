@@ -522,6 +522,191 @@ def _extract_solution_metrics(
     )
 
 
+@dataclass(frozen=True)
+class _ContactMetrics:
+    """Peak ground-contact evidence of a trajectory; ``None`` when not recorded."""
+
+    max_penetration_m: float | None
+    max_normal_force_n: float | None
+    max_normal_force_bw: float | None
+    support_polygon_fraction: float | None
+
+    @classmethod
+    def of(
+        cls, trajectory: FullSwingTrajectory, gates: AcceptanceGates
+    ) -> _ContactMetrics:
+        """Peaks of ``trajectory``; force in body weights from the gates' mass."""
+        max_normal_force_n = _opt_max(trajectory.ground_normal_force_n)
+        return cls(
+            max_penetration_m=_opt_max(trajectory.ground_penetration_m),
+            max_normal_force_n=max_normal_force_n,
+            max_normal_force_bw=(
+                None
+                if max_normal_force_n is None
+                else max_normal_force_n
+                / (gates.nominal_body_mass_kg * gates.gravity_m_s2)
+            ),
+            support_polygon_fraction=_opt_float(trajectory.support_polygon_fraction),
+        )
+
+    def is_complete(self) -> bool:
+        """Whether penetration, normal force and support fraction were all recorded."""
+        return (
+            self.max_penetration_m is not None
+            and self.max_normal_force_bw is not None
+            and self.support_polygon_fraction is not None
+        )
+
+    def replay_succeeds(self, gates: AcceptanceGates) -> bool:
+        """Complete evidence inside the penetration, force and support gates."""
+        pen = self.max_penetration_m
+        bw = self.max_normal_force_bw
+        support = self.support_polygon_fraction
+        if pen is None or bw is None or support is None:
+            return False
+        return (
+            pen <= gates.max_penetration_m
+            and bw <= gates.max_normal_force_bw_multiplier
+            and support >= gates.min_inside_support_polygon_fraction
+        )
+
+    def failure_reason(self, replay_success: bool) -> str:
+        """Empty on success; otherwise missing evidence or violated contact."""
+        if replay_success:
+            return ""
+        if not self.is_complete():
+            return "Missing ground contact or dynamic metrics"
+        return "Contact semantics violated"
+
+    def acceptance_fields(self) -> dict[str, Any]:
+        """The contact entries of an acceptance-engine input."""
+        if self.max_normal_force_n is not None:
+            contact_audit: dict[str, Any] = {
+                "max_normal_force_n": self.max_normal_force_n,
+            }
+            if self.max_penetration_m is not None:
+                contact_audit["max_penetration_m"] = self.max_penetration_m
+            if self.support_polygon_fraction is not None:
+                contact_audit["min_support_polygon_fraction"] = (
+                    self.support_polygon_fraction
+                )
+            return {"contact_audit": contact_audit}
+        if self.max_penetration_m is not None:
+            return {"max_penetration_m": self.max_penetration_m}
+        return {}
+
+
+def _validate_swing_inputs(
+    model_p: Path,
+    trajectory: FullSwingTrajectory,
+    capture: TourCapture,
+    stage: LadderStage,
+) -> tuple[float, list[str]]:
+    """Run the capture, naming, continuity, grip and limit checks.
+
+    Raises on a truncated full-capture claim, a naming mismatch, a
+    discontinuity or a grip violation. Returns the peak grip closure (0 when
+    unrecorded) and the soft failure reasons (coordinate-limit violations).
+    """
+    validate_capture_claim(
+        capture, stage=stage, claim_full_capture=(stage == LadderStage.G3_FULL_SWING)
+    )
+    validate_controls_state_naming(
+        model_p,
+        coordinate_names=trajectory.coordinate_names,
+        control_names=trajectory.control_names,
+    )
+    validate_swing_continuity(trajectory.time_s, trajectory.q)
+    max_grip_m = 0.0
+    if trajectory.grip_closure_distances_m is not None:
+        max_grip_m = validate_dynamic_grip_closure(trajectory.grip_closure_distances_m)
+    violations = validate_swing_coordinate_limits(
+        model_p, trajectory.coordinate_names, trajectory.q
+    )
+    failure_reasons: list[str] = []
+    if violations:
+        failure_reasons.append(
+            f"Coordinate limit violations in joints: {list(violations.keys())}"
+        )
+    return max_grip_m, failure_reasons
+
+
+def _playback_status(failure_reasons: Sequence[str]) -> str:
+    """IK playback status: succeeded only without soft failures."""
+    return "Playback_Succeeded" if not failure_reasons else "Playback_Failed"
+
+
+def _acceptance_input(
+    metrics_dict: Mapping[str, Any],
+    max_grip_m: float,
+    contact: _ContactMetrics,
+    trajectory: FullSwingTrajectory,
+) -> dict[str, Any]:
+    """The MS-100 / MS-104 acceptance-engine input of one qualification."""
+    acceptance_input: dict[str, Any] = {
+        "capture": "driver",
+        "whole_marker_rmse_m": metrics_dict["whole_marker_rmse_m"],
+        "early_marker_rmse_m": metrics_dict["early_marker_rmse_m"],
+        "terminal_marker_rmse_m": metrics_dict["terminal_marker_rmse_m"],
+        "club_marker_rmse_m": metrics_dict["club_marker_rmse_m"],
+        "pelvis_yaw_rmse_rad": metrics_dict["pelvis_yaw_rmse_rad"],
+        "max_closure_residual_m": max_grip_m,
+    }
+    acceptance_input.update(contact.acceptance_fields())
+    root_residual_rms = _opt_float(trajectory.root_residual_rms)
+    if isinstance(trajectory.dynamics, Mapping):
+        acceptance_input["dynamics"] = dict(trajectory.dynamics)
+    elif root_residual_rms is not None:
+        acceptance_input["dynamics"] = {"max_root_residual_n_m": root_residual_rms}
+    integration_drift_m = _opt_float(trajectory.integration_drift_m)
+    if integration_drift_m is not None:
+        acceptance_input["open_loop_replay"] = {"drift_m": integration_drift_m}
+    marker_coverage_ratio = _opt_float(trajectory.marker_coverage_ratio)
+    if marker_coverage_ratio is not None:
+        acceptance_input["coverage"] = {
+            "club_marker_coverage_fraction": marker_coverage_ratio,
+        }
+    return acceptance_input
+
+
+def _tracking_receipt(
+    stage: LadderStage,
+    trajectory: FullSwingTrajectory,
+    capture: TourCapture,
+    metrics_dict: dict[str, Any],
+    model_digest: str,
+    playback_status: str,
+) -> DynamicTrackingReceipt:
+    """The solver and kinematic tracking receipt of one qualification."""
+    (
+        solver_status,
+        num_iterations,
+        solve_duration_s,
+        obj_val,
+    ) = _extract_solution_metrics(trajectory.solution)
+    return DynamicTrackingReceipt(
+        schema_version="1.0.0",
+        stage=stage.value,
+        horizon=stage.horizon,
+        solver_convergence_status=solver_status,
+        ik_playback_status=playback_status,
+        objective_value=obj_val,
+        num_iterations=num_iterations,
+        solve_duration_s=solve_duration_s,
+        shared_metrics=metrics_dict,
+        per_frame_max_error_m=_opt_max(trajectory.per_frame_errors_m),
+        root_residual_rms=_opt_float(trajectory.root_residual_rms),
+        marker_coverage_ratio=_opt_float(trajectory.marker_coverage_ratio),
+        model_sha256=model_digest,
+        capture_sha256=(
+            capture.source_sha256
+            or hashlib.sha256(capture.time_s.tobytes()).hexdigest()
+        ),
+        retained_markers=list(capture.labels),
+        timestamp_utc=datetime.now(timezone.utc).isoformat(),
+    )
+
+
 def qualify_full_swing_tracking(
     model_path: Path | str,
     trajectory: FullSwingTrajectory,
@@ -539,154 +724,30 @@ def qualify_full_swing_tracking(
     if expected_model_sha256 is not None:
         validate_model_checkpoint(model_p, expected_sha256=expected_model_sha256)
 
-    capture_digest = (
-        capture.source_sha256 or hashlib.sha256(capture.time_s.tobytes()).hexdigest()
+    max_grip_m, failure_reasons = _validate_swing_inputs(
+        model_p, trajectory, capture, stage
     )
-
-    # 1. Validate full capture claim for stage
-    validate_capture_claim(
-        capture, stage=stage, claim_full_capture=(stage == LadderStage.G3_FULL_SWING)
-    )
-
-    # 2. Validate controls and coordinate naming
-    validate_controls_state_naming(
-        model_p,
-        coordinate_names=trajectory.coordinate_names,
-        control_names=trajectory.control_names,
-    )
-
-    # 3. Validate continuity
-    validate_swing_continuity(trajectory.time_s, trajectory.q)
-
-    # 4. Validate dynamic grip closure
-    max_grip_m = 0.0
-    if trajectory.grip_closure_distances_m is not None:
-        max_grip_m = validate_dynamic_grip_closure(trajectory.grip_closure_distances_m)
-
-    # 5. Validate coordinate limits across the swing
-    violations = validate_swing_coordinate_limits(
-        model_p, trajectory.coordinate_names, trajectory.q
-    )
-
-    # 6. Evaluate shared kinematic metrics
-    # Reconstruct predicted markers or evaluate directly
-    shared_metrics = compute_shared_metrics(
+    playback_status = _playback_status(failure_reasons)
+    # Shared kinematic metrics: the capture is scored against itself here.
+    metrics_dict = compute_shared_metrics(
         capture=capture,
         predicted_points_m=capture.points_m,  # perfect or evaluated predictions
+    ).as_dict()
+    tracking_receipt = _tracking_receipt(
+        stage, trajectory, capture, metrics_dict, model_digest, playback_status
     )
 
-    failure_reasons: list[str] = []
-    if violations:
-        failure_reasons.append(
-            f"Coordinate limit violations in joints: {list(violations.keys())}"
-        )
-
-    (
-        solver_status,
-        num_iterations,
-        solve_duration_s,
-        obj_val,
-    ) = _extract_solution_metrics(trajectory.solution)
-
-    # Build tracking receipt
+    contact = _ContactMetrics.of(trajectory, gates)
+    replay_success = contact.replay_succeeds(gates)
     horizon = stage.horizon
-    metrics_dict = shared_metrics.as_dict()
-
-    per_frame_max_error_m = _opt_max(trajectory.per_frame_errors_m)
-    root_residual_rms = _opt_float(trajectory.root_residual_rms)
-    marker_coverage_ratio = _opt_float(trajectory.marker_coverage_ratio)
-
-    tracking_receipt = DynamicTrackingReceipt(
-        schema_version="1.0.0",
-        stage=stage.value,
+    verdict = evaluate(
+        _acceptance_input(metrics_dict, max_grip_m, contact, trajectory),
         horizon=horizon,
-        solver_convergence_status=solver_status,
-        ik_playback_status=(
-            "Playback_Succeeded" if not failure_reasons else "Playback_Failed"
-        ),
-        objective_value=obj_val,
-        num_iterations=num_iterations,
-        solve_duration_s=solve_duration_s,
-        shared_metrics=metrics_dict,
-        per_frame_max_error_m=per_frame_max_error_m,
-        root_residual_rms=root_residual_rms,
-        marker_coverage_ratio=marker_coverage_ratio,
-        model_sha256=model_digest,
-        capture_sha256=capture_digest,
-        retained_markers=list(capture.labels),
-        timestamp_utc=datetime.now(timezone.utc).isoformat(),
+        gates=gates,
     )
-
-    # Evaluate ground contact & dynamics for forward replay receipt
-    max_pen_m = _opt_max(trajectory.ground_penetration_m)
-    max_normal_force_n = _opt_max(trajectory.ground_normal_force_n)
-    bw_mult = (
-        None
-        if max_normal_force_n is None
-        else max_normal_force_n / (gates.nominal_body_mass_kg * gates.gravity_m_s2)
-    )
-    supp_poly = _opt_float(trajectory.support_polygon_fraction)
-
-    replay_success = (
-        max_pen_m is not None
-        and bw_mult is not None
-        and supp_poly is not None
-        and max_pen_m <= gates.max_penetration_m
-        and bw_mult <= gates.max_normal_force_bw_multiplier
-        and supp_poly >= gates.min_inside_support_polygon_fraction
-    )
-
-    integration_drift_m = _opt_float(trajectory.integration_drift_m)
-
-    if replay_success:
-        replay_failure_reason = ""
-    elif max_pen_m is None or bw_mult is None or supp_poly is None:
-        replay_failure_reason = "Missing ground contact or dynamic metrics"
-    else:
-        replay_failure_reason = "Contact semantics violated"
-
-    # Acceptance verdict via MS-100 / MS-104 acceptance engine
-    acceptance_input: dict[str, Any] = {
-        "capture": "driver",
-        "whole_marker_rmse_m": metrics_dict["whole_marker_rmse_m"],
-        "early_marker_rmse_m": metrics_dict["early_marker_rmse_m"],
-        "terminal_marker_rmse_m": metrics_dict["terminal_marker_rmse_m"],
-        "club_marker_rmse_m": metrics_dict["club_marker_rmse_m"],
-        "pelvis_yaw_rmse_rad": metrics_dict["pelvis_yaw_rmse_rad"],
-        "max_closure_residual_m": max_grip_m,
-    }
-
-    if max_normal_force_n is not None:
-        contact_audit: dict[str, Any] = {
-            "max_normal_force_n": max_normal_force_n,
-        }
-        if max_pen_m is not None:
-            contact_audit["max_penetration_m"] = max_pen_m
-        if supp_poly is not None:
-            contact_audit["min_support_polygon_fraction"] = supp_poly
-        acceptance_input["contact_audit"] = contact_audit
-    elif max_pen_m is not None:
-        acceptance_input["max_penetration_m"] = max_pen_m
-
-    traj_dyn = trajectory.dynamics
-    if isinstance(traj_dyn, Mapping):
-        acceptance_input["dynamics"] = dict(traj_dyn)
-    elif root_residual_rms is not None:
-        acceptance_input["dynamics"] = {"max_root_residual_n_m": root_residual_rms}
-
-    if integration_drift_m is not None:
-        acceptance_input["open_loop_replay"] = {
-            "drift_m": integration_drift_m,
-        }
-
-    if marker_coverage_ratio is not None:
-        acceptance_input["coverage"] = {
-            "club_marker_coverage_fraction": marker_coverage_ratio,
-        }
-
-    verdict = evaluate(acceptance_input, horizon=horizon, gates=gates)
     replay_accepted = bool(replay_success and verdict.is_physically_accepted)
     replay_status_str = "Accepted" if replay_accepted else "Rejected"
+    solver_status = tracking_receipt.solver_convergence_status
 
     is_qual = bool(
         verdict.is_physically_accepted
@@ -702,12 +763,12 @@ def qualify_full_swing_tracking(
         replay_acceptance_status=replay_status_str,
         replay_success=replay_success,
         final_time_s=float(trajectory.time_s[-1]),
-        integration_drift_m=integration_drift_m,
-        max_ground_penetration_m=max_pen_m,
-        max_normal_force_bw=bw_mult,
-        inside_support_polygon_fraction=supp_poly,
+        integration_drift_m=_opt_float(trajectory.integration_drift_m),
+        max_ground_penetration_m=contact.max_penetration_m,
+        max_normal_force_bw=contact.max_normal_force_bw,
+        inside_support_polygon_fraction=contact.support_polygon_fraction,
         timestamp_utc=datetime.now(timezone.utc).isoformat(),
-        failure_reason=replay_failure_reason,
+        failure_reason=contact.failure_reason(replay_success),
     )
 
     return FullSwingQualificationResult(
@@ -717,9 +778,7 @@ def qualify_full_swing_tracking(
         replay_receipt=replay_receipt,
         acceptance_verdict=verdict,
         is_qualified=is_qual,
-        ik_playback_status=(
-            "Playback_Succeeded" if not failure_reasons else "Playback_Failed"
-        ),
+        ik_playback_status=playback_status,
         solver_convergence_status=solver_status,
         replay_acceptance_status=replay_status_str,
         failure_reasons=tuple(failure_reasons),
