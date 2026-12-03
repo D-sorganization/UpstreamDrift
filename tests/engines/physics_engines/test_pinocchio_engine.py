@@ -254,6 +254,7 @@ class TestWithMockedPin:
         _, _, _, _, tau_used = fake.aba.call_args.args
         assert np.allclose(tau_used, [0.0, 0.0])
 
+    @pytest.mark.unit
     def test_compute_drift_acceleration_applies_joint_damping(self) -> None:
         eng, fake = self._engine_with_model()
         eng.model.damping = np.array([0.5, 2.0])
