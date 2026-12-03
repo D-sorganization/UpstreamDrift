@@ -42,10 +42,12 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # minus the eighteen 2026-12-31 rows removed once the symbol met the budget,
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
-# test_architecture_budget_dec31_removable.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 71
+# test_architecture_budget_dec31_removable.py. The registration split also
+# drops the align_tour_capture_to_golf_world function-lines waiver.
+# No expiry date was extended.
+_MAIN_EXCEPTION_KEY_COUNT = 68
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "fc0751acf0339ee08f0aa09c7963b0a6caeb1fe3897f2512beffdd9860a14c5f"
+    "668e234dd5ca713eea00c7e5e2a958a8a470bd6ad61d9ef39222f1699d8e4c0d"
 )
 
 
