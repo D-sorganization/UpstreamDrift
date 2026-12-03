@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-# TRACKED_TASK: see #2310 — architecture debt extraction schedule
+# Architecture debt extraction schedule: see #2310.
 
 """Design by Contract (DbC) enforcement for the Tools platform.
 
@@ -29,7 +29,7 @@ Usage (decorator style)::
     @precondition(lambda self, t: t > 0, "temperature must be positive")
     @postcondition(lambda r: r >= 0, "result must be non-negative")
     def compute_enthalpy(self, t: float) -> float:
-        ...
+        return self.cp * t
 """
 
 from __future__ import annotations
@@ -73,6 +73,7 @@ class _ContractState:
 
     @classmethod
     def enabled(cls) -> bool:
+        """Return whether contract checks run at the current level."""
         return cls.level != ContractLevel.OFF
 
 

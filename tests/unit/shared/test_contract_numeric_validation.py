@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from math import inf, nan
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture(autouse=True)
 def restore_contract_level() -> Iterator[None]:
+    """Run each test in ENFORCE mode and restore the prior level after."""
     previous = dbc.get_contract_level()
     dbc.set_contract_level(dbc.ContractLevel.ENFORCE)
     try:
@@ -75,3 +77,16 @@ def test_class_invariant_warns_and_returns_method_result(
         "[DbC invariant]" in msg and "after reset" in msg and "division by zero" in msg
         for msg in caplog.messages
     )
+
+
+def test_contracts_module_passes_the_code_quality_checker() -> None:
+    """The changed contracts module clears the CI placeholder/docstring gate.
+
+    Regression for PR #16144's ``code-quality`` failure: touching
+    ``contracts.py`` makes CI audit the whole file, which still held a
+    tracked-task marker, an ellipsis example body and an undocumented
+    ``_ContractState.enabled``.
+    """
+    from src.tools.code_quality_check import check_file
+
+    assert check_file(Path(dbc.__file__)) == []
