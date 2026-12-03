@@ -58,6 +58,7 @@ import shutil
 import subprocess  # nosec B404 - fixed git invocations, no shell
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -71,6 +72,9 @@ DEFAULT_UD_ROOT = Path("src/shared/python")
 DEFAULT_TOOLS_ROOT = Path("vendor/ud-tools/src/shared/python")
 DEFAULT_JSON = Path("docs/shared_tools/divergence_inventory.v2.jsonl")
 DEFAULT_FRAGMENTS_DIR = Path("docs/shared_tools/divergence_inventory.d")
+_VENDOR_PIN_PATH = "vendor/ud-tools"
+_GENERATOR_PATH = "scripts/shared_tools/divergence_inventory.py"
+_CHANGES_PREFIX = "changes/"
 
 # The only per-path fields that are committed (stable under unrelated edits).
 STABLE_FIELDS = ("path", "classification", "package", "spelling_only")
@@ -788,6 +792,47 @@ def check_inventory(
     return errors
 
 
+def check_no_unnecessary_base_edit(changed_files: Sequence[str]) -> list[str]:
+    """Reject feature-PR edits to the base JSONL when ``--shard`` applies.
+
+    Precondition: ``changed_files`` is a sequence of repo-relative paths
+    (POSIX or Windows separators).
+    Postcondition: returns an empty list when ``DEFAULT_JSON`` is untouched
+    or when the diff is a ``vendor/ud-tools`` pin bump, a generator change
+    (``scripts/shared_tools/divergence_inventory.py``), or a dedicated
+    compaction PR (only the base JSONL, ``divergence_inventory.d/``
+    fragments, and ``changes/*.md``). Otherwise returns a single-item list
+    with actionable ``--shard`` remediation guidance (UD #16065).
+    """
+    normalised = [
+        path.replace("\\", "/").removeprefix("./") for path in changed_files if path
+    ]
+    base_path = DEFAULT_JSON.as_posix()
+    if base_path not in normalised:
+        return []
+    if any(
+        path == _VENDOR_PIN_PATH or path.startswith(f"{_VENDOR_PIN_PATH}/")
+        for path in normalised
+    ):
+        return []
+    if _GENERATOR_PATH in normalised:
+        return []
+    fragments_prefix = f"{DEFAULT_FRAGMENTS_DIR.as_posix()}/"
+    if all(
+        path == base_path
+        or path.startswith(fragments_prefix)
+        or (path.startswith(_CHANGES_PREFIX) and path.endswith(".md"))
+        for path in normalised
+    ):
+        return []
+    return [
+        f"{base_path} was edited without a {_VENDOR_PIN_PATH} pin bump, "
+        f"generator change, or dedicated compaction PR; restore {base_path} "
+        f"and run `python3 -m scripts.shared_tools.divergence_inventory "
+        f"--shard` instead (UD #16065)."
+    ]
+
+
 def _write_outputs(inventory: Inventory, repo_root: Path, json_path: Path) -> None:
     (repo_root / json_path).parent.mkdir(parents=True, exist_ok=True)
     (repo_root / json_path).write_text(
@@ -830,13 +875,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--write",
         action="store_true",
-        help="Regenerate the committed stable-facts JSONL and fold in fragments.",
+        help="Regenerate the base JSONL and compact fragments "
+        "(for vendor/ud-tools pin bumps and periodic compaction only).",
     )
     mode.add_argument(
         "--shard",
         action="store_true",
-        help="Write one fragment per path that differs from the base JSONL, "
-        "leaving that file untouched.",
+        help="Default for feature PRs: write one fragment per path that "
+        "differs from the base JSONL, leaving that file untouched.",
     )
     mode.add_argument(
         "--check",
@@ -873,7 +919,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         errors = check_inventory(repo_root, repo_root / args.json, args.fragments_dir)
         if errors:
-            print("divergence inventory is STALE; regenerate with --write:")
+            needs_base_write = any(
+                error.startswith(("tools_pin drift:", "schema_version"))
+                or "schema_version" in error
+                for error in errors
+            )
+            if needs_base_write:
+                print(
+                    "divergence inventory is STALE (tools_pin/schema drift); "
+                    "regenerate the base JSONL with "
+                    "`python3 -m scripts.shared_tools.divergence_inventory --write`:"
+                )
+            else:
+                print(
+                    "divergence inventory is STALE; update fragments with "
+                    "`python3 -m scripts.shared_tools.divergence_inventory --shard` "
+                    "(--write is for compaction and vendor/ud-tools pin bumps only):"
+                )
             for error in errors[:50]:
                 print(f"  - {error}")
             if len(errors) > 50:

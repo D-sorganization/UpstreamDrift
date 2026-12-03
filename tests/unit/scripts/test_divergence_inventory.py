@@ -137,7 +137,12 @@ def test_committed_inventory_is_current_when_vendor_present() -> None:
     require_vendor_path(vendor_root)
 
     errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
-    assert errors == [], "\n".join(errors[:20])
+    assert errors == [], (
+        "Divergence inventory is stale; update fragments with "
+        "`python3 -m scripts.shared_tools.divergence_inventory --shard` "
+        "(--write is for compaction and vendor/ud-tools pin bumps only):\n"
+        + "\n".join(errors[:20])
+    )
 
 
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:
@@ -472,6 +477,108 @@ def test_sharded_branches_adding_adjacent_entries_merge_cleanly(
     _branch("feat-a", "pkg03/aaa.py", "--shard")
     _branch("feat-b", "pkg03/aab.py", "--shard")
     assert "CONFLICT" not in _merge("feat-a", "feat-b")
+
+
+def test_check_recommends_shard_for_path_drift_and_write_for_tools_pin_drift(
+    fake_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Path drift directs authors to --shard; tools_pin drift directs to --write."""
+    assert inv.main(["--repo-root", str(fake_repo), "--write", "--no-authorship"]) == 0
+    capsys.readouterr()
+
+    # Path drift with unchanged tools_pin -> recommend --shard, not --write.
+    new_mod = _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/new_module.py", "n = 1\n")
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
+    path_out = capsys.readouterr().out
+    assert "--shard" in path_out
+    assert "regenerate with --write" not in path_out
+
+    # Restore shared tree and simulate tools_pin drift -> recommend --write.
+    new_mod.unlink()
+    json_path = fake_repo / inv.DEFAULT_JSON
+    lines = json_path.read_text(encoding="utf-8").splitlines()
+    header = json.loads(lines[0])
+    header["tools_pin"] = "deadbeef"
+    lines[0] = json.dumps(header)
+    json_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
+    pin_out = capsys.readouterr().out
+    assert "tools_pin drift:" in pin_out
+    assert "--write" in pin_out.splitlines()[0]
+
+
+def test_check_no_unnecessary_base_edit_rejects_feature_pr() -> None:
+    """Feature PRs modifying shared code must shard instead of editing base JSONL."""
+    errors = inv.check_no_unnecessary_base_edit(
+        [
+            "src/shared/python/impact/new_module.py",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ]
+    )
+    assert len(errors) == 1
+    assert "--shard" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "changed_files",
+    [
+        [
+            "vendor/ud-tools",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ],
+        [
+            "scripts/shared_tools/divergence_inventory.py",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ],
+        [
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+            "docs/shared_tools/divergence_inventory.d/ai_gui_panel.py-0123456789ab.json",
+            "changes/16065-compact-fragments.md",
+        ],
+        [
+            "src/shared/python/impact/new_module.py",
+            "docs/shared_tools/divergence_inventory.d/impact_new_module.py-0123456789ab.json",
+        ],
+    ],
+    ids=["pin_bump", "generator_change", "dedicated_compaction", "fragment_only"],
+)
+def test_check_no_unnecessary_base_edit_allows_legitimate_changes(
+    changed_files: list[str],
+) -> None:
+    """Pin bumps, generator updates, dedicated compactions, and shards pass."""
+    assert inv.check_no_unnecessary_base_edit(changed_files) == []
+
+
+def test_prettierignore_and_gitattributes_cover_fragment_directory() -> None:
+    """Prettier and gitattributes must treat divergence_inventory.d/ as generated."""
+    repo_root = Path(__file__).resolve().parents[3]
+    prettier_lines = [
+        line.strip()
+        for line in (repo_root / ".prettierignore")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert "docs/shared_tools/divergence_inventory.d/" in prettier_lines
+
+    gitattr_lines = [
+        line.strip()
+        for line in (repo_root / ".gitattributes")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    matching = [
+        line
+        for line in gitattr_lines
+        if line.startswith("docs/shared_tools/divergence_inventory.d/*.json ")
+    ]
+    assert matching, (
+        "missing .gitattributes rule for docs/shared_tools/divergence_inventory.d/*.json"
+    )
+    attrs = set(matching[0].split()[1:])
+    assert {"text", "eol=lf", "linguist-generated"} <= attrs
 
 
 def test_module_stays_clean_under_the_ci_code_quality_gate() -> None:
