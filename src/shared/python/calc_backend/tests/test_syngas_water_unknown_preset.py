@@ -17,6 +17,8 @@ from src.shared.python.sidekick.process_calculators.syngas_water_calculator impo
     SYNGAS_PRESETS,
 )
 
+pytestmark = pytest.mark.unit
+
 _BASE: dict[str, Any] = {
     "temperature_c": 60.0,
     "pressure_bar": 20.0,
