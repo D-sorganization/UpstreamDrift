@@ -34,10 +34,16 @@ def test_code_quality_checker_accepts_the_module(module: Path) -> None:
     assert cqc.check_file(module) == []
 
 
+def _registered_inventory_paths(repo_root: Path) -> set[str]:
+    _, records = inv.load_merged(
+        repo_root / inv.DEFAULT_JSON, repo_root / inv.DEFAULT_FRAGMENTS_DIR
+    )
+    return {str(record["path"]) for record in records}
+
+
 def test_every_module_is_registered_in_the_divergence_inventory() -> None:
     """A new shared path must be inventoried or ``unit-test-gate`` fails."""
-    _, records = inv.load_committed(_REPO_ROOT / inv.DEFAULT_JSON)
-    registered = {str(record["path"]) for record in records}
+    registered = _registered_inventory_paths(_REPO_ROOT)
     expected = {
         path.relative_to(_REPO_ROOT / "src" / "shared" / "python").as_posix()
         for path in _modules()
@@ -45,3 +51,41 @@ def test_every_module_is_registered_in_the_divergence_inventory() -> None:
     assert expected <= registered, (
         f"unregistered paths: {sorted(expected - registered)}"
     )
+
+
+def test_fragment_only_module_is_accepted_by_inventory_helper(
+    tmp_path: Path,
+) -> None:
+    """A module registered only in divergence_inventory.d/ must be accepted."""
+    import json
+
+    base_path = tmp_path / inv.DEFAULT_JSON
+    base_path.parent.mkdir(parents=True, exist_ok=True)
+    header: dict[str, object] = {
+        "schema_version": inv.SCHEMA_VERSION,
+        "tools_pin": None,
+        "ud_root": inv.DEFAULT_UD_ROOT.as_posix(),
+        "tools_root": inv.DEFAULT_TOOLS_ROOT.as_posix(),
+        "vendor_shim_roots": {},
+    }
+    base_path.write_text(json.dumps(header) + "\n", encoding="utf-8", newline="\n")
+
+    frag_path = (
+        tmp_path
+        / inv.DEFAULT_FRAGMENTS_DIR
+        / inv.fragment_filename("impact/fragment_only.py")
+    )
+    frag_path.parent.mkdir(parents=True, exist_ok=True)
+    fragment: dict[str, object] = {
+        "schema_version": inv.SCHEMA_VERSION,
+        "path": "impact/fragment_only.py",
+        "record": {
+            "path": "impact/fragment_only.py",
+            "classification": "ud-only",
+            "package": "impact",
+            "spelling_only": False,
+        },
+    }
+    frag_path.write_text(json.dumps(fragment) + "\n", encoding="utf-8", newline="\n")
+
+    assert "impact/fragment_only.py" in _registered_inventory_paths(tmp_path)
