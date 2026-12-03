@@ -223,17 +223,19 @@ def test_zero_crossing_certifies_cleanly_on_the_mujoco_render() -> None:
 
 @pytest.mark.parametrize("golden", REAL_CLIPS)
 def test_direction_preserving_trough_needs_the_peak_fade_reference(golden: str) -> None:
-    """The only test that pins ``max(counts)`` as the fade reference.
+    """Pins a peak (not a central statistic) as the fade reference.
 
     Every committed crossing case reverses direction, so the antiparallel-neighbour
     rule excuses it and ``fade_ratio`` never decides. A trough that keeps its direction
-    has parallel neighbours, which leaves the choice between the clip peak and a central
-    statistic as the sole thing separating a legitimate magnitude trough from a
-    one-frame dropout. Measured on real pixels at scale 0.5: counts [67, 34, 0, 34, 67]
+    has parallel neighbours, which leaves the choice between the local peak and a
+    central statistic as the sole thing separating a legitimate magnitude trough from
+    a one-frame dropout. Measured on real pixels at scale 0.5: counts [67, 34, 0, 34, 67]
     (mujoco) and [166, 38, 0, 38, 166] (opencv) pass on the peak, because the neighbour
     ratio stays under ``fade_ratio`` 0.6, and both raise ``coverage_dropout`` once the
     reference becomes the median, where 0.6 * 34 = 20.4 no longer excuses the 34 px
-    neighbours.
+    neighbours. The five frames are the whole fade window, so local and clip peak
+    coincide here; ``test_real_mid_size_dropout_is_not_excused_by_a_later_peak``
+    separates them.
     """
     img, glyph, fill, anchor, roi = _clip_setup(golden)
     trough = [

@@ -55,6 +55,10 @@ CALIBRATION_PATH = (
 # gravity #999999, which key the background itself (76,231 and 393 px of a
 # 320x240 MuJoCo frame), so a usable key has to be clearly chromatic.
 MIN_KEY_CHROMA_SPREAD = 24
+# Frames either side of a blank frame that form its fade reference: the two
+# neighbours plus their outer neighbours, the nearest frames that can show the
+# glyph ramping down into the blank one.
+_FADE_WINDOW = 2
 
 
 @dataclass(frozen=True)
@@ -438,12 +442,15 @@ def _dropout_events(
     th: FlickerThresholds,
 ) -> list[FlickerEvent]:
     """One-frame glyph vanishing that is not an arrow ramping through zero."""
-    # Peak size, not the median: in a crossing the neighbours are shrinking too, so a
-    # median baseline sits close to them and lets the ramp through as a "dropout".
-    # Measured separation is 0.533 (coarse synthetic crossing) against 1.000 (flicker).
-    baseline = float(np.max(counts))
     events: list[FlickerEvent] = []
     for index in range(1, len(counts) - 1):
+        # Local peak, not the median and not the whole-clip peak. In a crossing the
+        # neighbours are shrinking too, so a median sits close to them and lets the
+        # ramp through as a "dropout"; but force arrows scale with magnitude, so a
+        # whole-clip peak excuses a steady arrow that blanks while the force is
+        # small. Only the frames that can show a ramp into this one count.
+        window = counts[max(0, index - _FADE_WINDOW) : index + _FADE_WINDOW + 1]
+        baseline = float(max(window))
         reference = min(counts[index - 1], counts[index + 1])
         if reference < th.min_glyph_px or counts[index] >= th.dropout_ratio * reference:
             continue
@@ -466,7 +473,7 @@ def _dropout_events(
                 detail=(
                     f"1-frame glyph dropout: {counts[index]} px vs neighbours "
                     f"{counts[index - 1]}/{counts[index + 1]} px "
-                    f"(ratio={ratio:.3f}, clip peak={baseline:.0f} px)"
+                    f"(ratio={ratio:.3f}, local peak={baseline:.0f} px)"
                 ),
                 metric=ratio,
             )

@@ -111,3 +111,17 @@ file had three, each measured before being changed.
   replacing its module and adding the acceptance evidence that was missing; the
   alternative was a partial fix that could still report PASS on a missing overlay.
   UD's PR-size gate is advisory by owner order, so this is flagged rather than split.
+
+## Round 5 — Local Fade Reference
+
+Independent review at `4bf00258` (FIX-NEEDED) showed the fade exemption compared a
+dropout's neighbours with the whole-clip peak. Force arrows scale with magnitude, so
+a steady arrow that blanked for one frame was excused whenever the force grew later:
+`[136, 136, 0, 136, 136, 450, 450]` reported PASS. The reference is now the local
+peak over frames i-2..i+2, the nearest frames that can show a ramp into the blank
+one. The local peak never exceeds the clip peak, so the rule only reports dropouts
+the old rule excused. Red-first regressions: a synthetic mid-size dropout and the
+same injection on both real goldens (neighbours 34 / 38 px under a later 67 / 166 px
+arrow); a guard keeps a genuine trough excused inside a clip that peaks elsewhere.
+Re-measured `fade_ratio` evidence: crossings and troughs at most 0.570 local, flickers
+1.000 in all seven dropout cases, so 0.6 still sits in the gap.
