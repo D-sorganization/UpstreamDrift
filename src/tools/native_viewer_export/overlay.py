@@ -615,6 +615,22 @@ def build_overlay_feed(
         hand_panel_rows=panel_rows_fn,
         ellipsoids_for=ellipsoids_for,
     )
+    feed = _apply_optional_overlay_layers(
+        feed, swing, style, opts, source, provider, splits
+    )
+    return feed, lookat
+
+
+def _apply_optional_overlay_layers(
+    feed: OverlayFeed,
+    swing: SwingInput,
+    style: Any,
+    opts: OverlayOptions,
+    source: Any,
+    provider: Any,
+    splits: Any,
+) -> OverlayFeed:
+    """Attach the optional ZTCF, null-space, plane, and shaft layers."""
     if opts.ztcf_zvcf_hand_force or opts.nullspace_ztcf:
         feed = _with_ztcf_zvcf(feed, swing, style, opts)
     if opts.hand_nullspace != "off":
@@ -626,7 +642,7 @@ def build_overlay_feed(
     feed = shaft_loads.feed_with_options(feed, swing, opts)
     if opts.swing_plane_panels:
         feed = _with_swing_planes(feed, swing, source, provider, style)
-    return feed, lookat
+    return feed
 
 
 def _with_swing_planes(
