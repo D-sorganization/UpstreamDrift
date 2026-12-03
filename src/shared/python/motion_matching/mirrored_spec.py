@@ -45,6 +45,7 @@ _TOKENS = re.compile(
     r"|_[lr](?=$|[^a-z0-9])"
     r"|(?<![A-Z])[LR](?=[A-Z]|$)"
 )
+_MIRROR_NOTE = "; mirrored to left-handed through the sagittal x-z plane (#15682)"
 _SWAP = {"Left": "Right", "Right": "Left", "_l": "_r", "_r": "_l", "L": "R", "R": "L"}
 
 
@@ -269,10 +270,36 @@ def mirror_spec_to_left_handed(document: Mapping[str, Any]) -> dict[str, Any]:
         "source_sha256": canonical_sha256(document),
         "negated_coordinates": sorted(mirror_name(c) for c in negated),
     }
-    out["provenance"] = (
-        f"{document.get('provenance', '')}; mirrored to left-handed through the "
-        "sagittal x-z plane (#15682)"
-    )
+    out["provenance"] = f"{document.get('provenance', '')}{_MIRROR_NOTE}"
     if len({b["name"] for b in out["bodies"]}) != len(out["bodies"]):
         raise ValueError("mirrored body names collide")
+    return out
+
+
+def mirror_spec_to_right_handed(document: Mapping[str, Any]) -> dict[str, Any]:
+    """The right-handed spec a left-handed ``document`` was mirrored from.
+
+    The inverse of :func:`mirror_spec_to_left_handed` (mirroring is an
+    involution): lets right-handed-only revisions run on a left-handed spec
+    and be mirrored back.
+
+    Precondition: ``document`` is left-handed and carries the
+    ``handedness_mirror`` stamp, so a left label on right-handed geometry is
+    refused (``ValueError``).
+    Postconditions: ``document`` is not mutated; ``subject.handedness`` is
+    ``"right"``; the stamp and the mirror's provenance note are removed.
+    """
+    if subject_handedness(document) != "left":
+        raise ValueError("mirror_spec_to_right_handed needs a left-handed spec")
+    if "handedness_mirror" not in document:
+        raise ValueError(
+            "a left-handed spec must come from mirror_spec_to_left_handed; a "
+            "left label on right-handed geometry cannot be mirrored back"
+        )
+    relabelled = copy.deepcopy(dict(document))
+    relabelled["subject"]["handedness"] = "right"
+    out = mirror_spec_to_left_handed(relabelled)
+    out["subject"]["handedness"] = "right"
+    del out["handedness_mirror"]
+    out["provenance"] = str(document.get("provenance", "")).removesuffix(_MIRROR_NOTE)
     return out
