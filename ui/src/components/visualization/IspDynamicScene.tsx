@@ -47,13 +47,17 @@ export function IspDynamicOverlay({ scene, frameIndex, maxGapS = DEFAULT_MAX_GAP
   const usableScene = useMemo(() => (ispScenePayloadUsable(scene) ? scene : null), [scene]);
   const frames = useMemo(() => (usableScene ? usableScene.frames : []), [usableScene]);
   const activeFrame = frameIndex >= 0 && frameIndex < frames.length ? frames[frameIndex] : null;
+  const prevFrame = frameIndex > 0 && frameIndex < frames.length ? frames[frameIndex - 1] : null;
   const segments = useMemo(() => buildDynamicRibbonSegments(frames, { maxGapS, halfWidthM }), [frames, maxGapS, halfWidthM]);
 
   useEffect(() => () => {
     for (const seg of segments) seg.geometry.dispose();
   }, [segments]);
 
-  const arrows = useMemo(() => ispRenderableArrows(activeFrame), [activeFrame]);
+  const arrows = useMemo(
+    () => ispRenderableArrows(activeFrame, prevFrame, maxGapS),
+    [activeFrame, prevFrame, maxGapS],
+  );
   const shaftPoints = useMemo<[number, number, number][] | null>(() => {
     if (!ispFrameUsable(activeFrame)) return null;
     const hub = vec3ToThreeYUp(activeFrame.hub_m);

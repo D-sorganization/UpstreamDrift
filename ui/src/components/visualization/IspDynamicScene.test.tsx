@@ -16,6 +16,8 @@ import {
   NOMINAL_CAPTURE_HZ,
   buildDynamicRibbonSegments,
   formatIspReadout,
+  ispFrameDisplayable,
+  ispFrameHasTimeGap,
   ispFrameUsable,
   ispRenderableArrows,
   ispScenePayloadUsable,
@@ -67,6 +69,44 @@ describe('single frame-validity criterion', () => {
     const { container } = render(<IspDynamicScene scene={zeroAxisScene} frameIndex={1} maxGapS={0.05} />);
     expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(0);
     expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('degenerate');
+  });
+
+  it('suppresses 3D arrows and HUD forces identically when two valid frames cross DEFAULT_MAX_GAP_S', () => {
+    const f0 = invalidGapsScene.frames[0];
+    const f1 = { ...f0, t_s: f0.t_s + 0.1 }; // 0.1 s > DEFAULT_MAX_GAP_S (2/30 s)
+    expect(ispFrameUsable(f0)).toBe(true);
+    expect(ispFrameUsable(f1)).toBe(true);
+    expect(f1.arrows?.length).toBe(3);
+    expect(ispFrameHasTimeGap(f1, f0, DEFAULT_MAX_GAP_S)).toBe(true);
+    expect(ispFrameDisplayable(f1, f0, DEFAULT_MAX_GAP_S)).toBe(false);
+
+    const gappedScene: IspDynamicSceneData = { ...invalidGapsScene, frames: [f0, f1] };
+    const readout = formatIspReadout(f1, DEFAULT_MAX_GAP_S, f0);
+    expect(readout.status).toBe('invalid_gap');
+    expect(readout.arrowCount).toBe(0);
+    expect(readout.f_s).toBe('--');
+
+    const { container } = render(<IspDynamicScene scene={gappedScene} frameIndex={1} />);
+    expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(readout.arrowCount);
+    expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('invalid_gap');
+    expect(screen.queryByTestId('isp-arrow-legend')).toBeNull();
+  });
+
+  it('suppresses 3D arrows and HUD forces identically for a usable frame flagged with time_gap', () => {
+    const flagged = { ...invalidGapsScene.frames[0], degeneracy_flags: ['time_gap'] };
+    expect(ispFrameUsable(flagged)).toBe(true);
+    expect(flagged.arrows?.length).toBe(3);
+    expect(ispFrameDisplayable(flagged)).toBe(false);
+
+    const flaggedScene: IspDynamicSceneData = { ...invalidGapsScene, frames: [flagged] };
+    const readout = formatIspReadout(flagged);
+    expect(readout.status).toBe('invalid_gap');
+    expect(readout.arrowCount).toBe(0);
+
+    const { container } = render(<IspDynamicScene scene={flaggedScene} frameIndex={0} />);
+    expect(container.querySelectorAll('[data-isp-arrow]')).toHaveLength(readout.arrowCount);
+    expect(screen.getByTestId('isp-status-badge')).toHaveTextContent('invalid_gap');
+    expect(screen.queryByTestId('isp-arrow-legend')).toBeNull();
   });
 });
 

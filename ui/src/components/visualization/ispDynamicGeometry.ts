@@ -74,10 +74,9 @@ export function vec3ToThreeYUp(vec: Vec3): THREE.Vector3 {
 }
 
 /**
- * The single validity criterion shared by the ribbon, the arrows, and the HUD
- * (#16027 finding 4): the frame must be valid, finite, and carry unit-length
- * s/t/n axes. A zero axis is degenerate — the renderer never substitutes a
- * stand-in axis, so no ribbon or arrow can appear for such a frame.
+ * Geometric validity criterion for a frame (ribbon vertices and shaft):
+ * the frame must be valid, finite, and carry unit-length s/t/n axes. A zero
+ * axis is degenerate — the renderer never substitutes a stand-in axis.
  */
 export function ispFrameUsable(frame: IspDynamicFrame | null | undefined): frame is IspDynamicFrame {
   if (!frame || !frame.valid || !Number.isFinite(frame.t_s)) return false;
@@ -86,6 +85,36 @@ export function ispFrameUsable(frame: IspDynamicFrame | null | undefined): frame
     const v = frame[key];
     return isFiniteVec3(v) && Math.abs(Math.hypot(v[0], v[1], v[2]) - 1) <= ISP_AXIS_UNIT_TOLERANCE;
   });
+}
+
+/**
+ * Shared time-gap predicate used by both the 3D force arrows and the HUD:
+ * true when the frame carries an explicit `'time_gap'` flag or when `dt` from
+ * `prevFrame` is non-positive or exceeds `maxGapS`.
+ */
+export function ispFrameHasTimeGap(
+  frame: IspDynamicFrame | null | undefined,
+  prevFrame?: IspDynamicFrame | null,
+  maxGapS = DEFAULT_MAX_GAP_S,
+): boolean {
+  if (!frame) return false;
+  if (frame.degeneracy_flags.includes('time_gap')) return true;
+  if (!prevFrame || !Number.isFinite(frame.t_s) || !Number.isFinite(prevFrame.t_s)) return false;
+  const dt = frame.t_s - prevFrame.t_s;
+  return !(dt > 0) || dt > maxGapS;
+}
+
+/**
+ * The single display-validity criterion shared by the 3D force arrows and the
+ * HUD: geometrically usable (`ispFrameUsable`) and not sitting across a time
+ * gap (`!ispFrameHasTimeGap`).
+ */
+export function ispFrameDisplayable(
+  frame: IspDynamicFrame | null | undefined,
+  prevFrame?: IspDynamicFrame | null,
+  maxGapS = DEFAULT_MAX_GAP_S,
+): frame is IspDynamicFrame {
+  return ispFrameUsable(frame) && !ispFrameHasTimeGap(frame, prevFrame, maxGapS);
 }
 
 /**
@@ -111,12 +140,17 @@ function isUsableArrowGlyph(glyph: ArrowGlyph | null | undefined): glyph is Arro
 }
 
 /**
- * The serialized arrows a frame may contribute to the scene: only usable
- * frames render, malformed glyphs drop, and a zero or invalid force is simply
- * an absent glyph (#16027 findings 1 and 4). No scaling happens here.
+ * The serialized arrows a frame may contribute to the scene: only displayable
+ * frames render (usable geometry and no time gap), malformed glyphs drop, and
+ * a zero or invalid force is simply an absent glyph (#16027). No scaling
+ * happens here.
  */
-export function ispRenderableArrows(frame: IspDynamicFrame | null | undefined): ArrowGlyph[] {
-  if (!ispFrameUsable(frame)) return [];
+export function ispRenderableArrows(
+  frame: IspDynamicFrame | null | undefined,
+  prevFrame?: IspDynamicFrame | null,
+  maxGapS = DEFAULT_MAX_GAP_S,
+): ArrowGlyph[] {
+  if (!ispFrameDisplayable(frame, prevFrame, maxGapS)) return [];
   return (frame.arrows ?? []).filter(isUsableArrowGlyph);
 }
 
@@ -203,16 +237,15 @@ export function formatIspReadout(
   maxGapS = DEFAULT_MAX_GAP_S,
   prevFrame?: IspDynamicFrame | null,
 ): IspReadoutState {
-  const dt = frame && prevFrame && Number.isFinite(frame.t_s) && Number.isFinite(prevFrame.t_s) ? frame.t_s - prevFrame.t_s : null;
-  const timeGap = Boolean(frame?.degeneracy_flags.includes('time_gap')) || (dt !== null && (!(dt > 0) || dt > maxGapS));
-  const isValid = Boolean(frame) && ispFrameUsable(frame) && !timeGap;
+  const timeGap = ispFrameHasTimeGap(frame, prevFrame, maxGapS);
+  const isValid = ispFrameDisplayable(frame, prevFrame, maxGapS);
   const status: IspReadoutStatus = isValid ? 'valid' : !frame || timeGap ? 'invalid_gap' : 'degenerate';
   const mf = isValid ? frame?.mackenzie_force ?? null : null;
   const omega = isValid && isFiniteVec3(frame?.omega_plane_rad_s) ? frame.omega_plane_rad_s : null;
   const omegaNorm = omega ? Math.hypot(omega[0], omega[1], omega[2]) : null;
   const incRate = isValid && frame?.inclination_rate_deg_s !== undefined ? frame.inclination_rate_deg_s : null;
   const tVal = frame && Number.isFinite(frame.t_s) ? frame.t_s : null;
-  const arrows = isValid ? ispRenderableArrows(frame) : [];
+  const arrows = ispRenderableArrows(frame, prevFrame, maxGapS);
   const clampedCount = arrows.filter((g) => g.clamped).length;
 
   return {
