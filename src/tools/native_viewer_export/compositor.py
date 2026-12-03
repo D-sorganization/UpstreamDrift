@@ -228,8 +228,12 @@ def draw_label(
     *,
     size: int = LABEL_SIZE_PX,
     fill: tuple[int, int, int] = _WHITE,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
 ) -> Image8:
-    """Return a copy of ``img`` with outlined ``text`` at ``xy`` (Pillow)."""
+    """Return a copy of ``img`` with outlined ``text`` at ``xy`` (Pillow).
+
+    ``font`` overrides the default typeface at ``size`` when given.
+    """
     _check_image(img)
     out = img.copy()
     if not text:
@@ -238,7 +242,7 @@ def draw_label(
     ImageDraw.Draw(pil).text(
         xy,
         text,
-        font=_font(size),
+        font=font or _font(size),
         fill=fill,
         stroke_width=HUD_LAYOUT.stroke_px,
         stroke_fill=(0, 0, 0),
