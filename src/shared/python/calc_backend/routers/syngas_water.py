@@ -6,6 +6,8 @@ import math
 
 from fastapi import APIRouter, HTTPException
 
+from src.shared.python.lifecycle import LifecycleStatus
+
 from ..contracts.syngas_water import (
     CondensationRiskOut,
     SyngasCalculationStatus,
@@ -28,10 +30,39 @@ def _require_finite(v: float, field_name: str = "") -> float:
 
 _sanitize = _require_finite
 
+#: Preset names accepted by ``SyngasWaterCalculator`` (``SYNGAS_PRESETS``).
+COMPOSITION_KEYS: frozenset[str] = frozenset(
+    {
+        "typical_syngas",
+        "biomass_syngas",
+        "coal_syngas",
+        "natural_gas_reforming",
+        "custom",
+    }
+)
+#: Vapor-pressure correlations accepted by ``calculate_vapor_pressure``.
+METHODS: frozenset[str] = frozenset({"auto", "antoine", "buck", "iapws", "magnus"})
+
+
+def _require_known(field_name: str, value: str, allowed: frozenset[str]) -> None:
+    """Fail closed on an unknown option instead of silently substituting a default."""
+    if value not in allowed:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "status": LifecycleStatus.FAILED.name,
+                "code": "UNKNOWN_OPTION",
+                "field": field_name,
+                "message": f"{field_name}={value!r} is not one of {sorted(allowed)}",
+            },
+        )
+
 
 @router.post("", response_model=SyngasWaterResponse)
 def calculate_syngas_water(request: SyngasWaterRequest) -> SyngasWaterResponse:
     """Calculate water content and condensation risk in syngas."""
+    _require_known("composition_key", request.composition_key, COMPOSITION_KEYS)
+    _require_known("method", request.method, METHODS)
     try:
         try:
             from src.shared.python.sidekick.process_calculators import (
