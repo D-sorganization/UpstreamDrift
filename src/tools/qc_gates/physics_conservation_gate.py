@@ -115,6 +115,35 @@ def _sustained_peak_delta(values: NDArray[np.float64]) -> float:
     return float(np.max(np.minimum(values[:-1], values[1:])))
 
 
+def _held_launch_index(pos: NDArray[np.float64], min_step_m: float) -> int:
+    """Index of the launch sample a consecutive neighbour actually holds.
+
+    Sample 0 is the origin when it lies within ``min_step_m`` of sample 1, or
+    when no following pair repeats a position at that scale. A first sample
+    that no neighbour holds is not a baseline: if sample 1 is within
+    ``min_step_m`` of sample 2, sample 1 is the origin instead. ``min_step_m``
+    is the caller's displacement floor, so the rule adds no separate length.
+
+    Preconditions: ``pos`` has shape ``(N, 3)`` with ``N >= 2``, and
+    ``min_step_m`` is finite and strictly positive. Postcondition: the index
+    is 0 or 1, and the chosen sample is not an unpartnered first dropout when
+    a held sample follows it.
+    """
+    if pos.ndim != 2 or pos.shape[1] != 3 or pos.shape[0] < 2:
+        raise ValueError(
+            f"ball position must have shape (N, 3), N >= 2, got {pos.shape}"
+        )
+    if not math.isfinite(min_step_m) or min_step_m <= 0.0:
+        raise ValueError(f"min_step_m must be positive and finite, got {min_step_m}")
+    first_step = float(np.linalg.norm(pos[1] - pos[0]))
+    if first_step < min_step_m or pos.shape[0] < 3:
+        return 0
+    second_step = float(np.linalg.norm(pos[2] - pos[1]))
+    if second_step < min_step_m:
+        return 1
+    return 0
+
+
 def _threshold_failure(
     *, strictly_positive: Sequence[str] = (), **thresholds: float
 ) -> str | None:
@@ -448,10 +477,14 @@ def check_post_impact_ballistics(
     ``impulse_tol_ns`` must also stay below the momentum change the check exists to
     explain, for the reason given in ``_impulse_budget_failure``.
 
-    The apex verdict is the rise the record holds across two consecutive samples,
-    not ``max(z) - z[0]``, because an extremum lets one anomalous altitude sample
-    certify flight that never happened. ``apex_rise_m`` stays in ``metrics`` as the
-    untrimmed peak and ``apex_rise_sustained_m`` records what was judged.
+    The apex verdict is the rise the record holds across two consecutive samples
+    above a launch position that a consecutive neighbour also holds. An isolated
+    first sample is not that launch: when it sits at least ``min_displacement_m``
+    from sample 1 and sample 1 sits within that floor of sample 2, displacement
+    and the sustained apex are both measured from sample 1. Otherwise sample 0
+    stays the origin, so a coarse arc that never repeats a point is unchanged.
+    ``apex_rise_m`` stays in ``metrics`` as the untrimmed peak against sample 0,
+    and ``apex_rise_sustained_m`` records what was judged.
     """
     name = "post_impact_ballistics"
     if not math.isfinite(ball_mass_kg) or ball_mass_kg <= 0.0:
@@ -478,9 +511,10 @@ def check_post_impact_ballistics(
             name, f"ball_pos_m must have at least 2 samples, got {pos.shape[0]}"
         )
 
-    displacement_m = float(np.linalg.norm(pos[-1] - pos[0]))
+    origin = pos[_held_launch_index(pos, min_displacement_m)]
+    displacement_m = float(np.linalg.norm(pos[-1] - origin))
     apex_rise_m = float(np.max(pos[:, 2]) - pos[0, 2])
-    sustained_apex_rise_m = _sustained_peak_delta(pos[:, 2]) - float(pos[0, 2])
+    sustained_apex_rise_m = _sustained_peak_delta(pos[:, 2]) - float(origin[2])
     momentum_delta_ns = ball_mass_kg * (v_after - v_before)
     momentum_change_ns = float(np.linalg.norm(momentum_delta_ns))
     impulse_residual_ns = float(np.linalg.norm(momentum_delta_ns - impulse))

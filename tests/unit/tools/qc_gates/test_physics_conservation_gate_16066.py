@@ -821,6 +821,35 @@ class TestPostImpactBallistics:
         assert "impulse_residual_ns" in rejected.reason
         assert "must be" not in rejected.reason
 
+    def test_one_corrupted_baseline_sample_cannot_certify_flight(self) -> None:
+        # Both motion verdicts used to subtract the raw first sample. One
+        # dropout there, with the ball otherwise unmoved, cleared displacement
+        # and the sustained apex together. The impulse report is consistent on
+        # purpose so only the baseline can be what rejects the record.
+        v_before = np.zeros(3)
+        v_after = np.array([70.0, 0.0, 15.0])
+        impulse = GOLF_BALL_MASS_KG * (v_after - v_before)
+        teed = np.tile([0.0, 0.0, 0.02], (5, 1))
+        dropout = np.vstack(([[0.0, 0.0, -2.0]], teed))
+        parked = np.tile([1.5, 0.0, 0.5], (5, 1))
+        zero_filled = np.vstack(([[0.0, 0.0, 0.0]], parked))
+
+        dropout_result = check_post_impact_ballistics(
+            dropout, v_before, v_after, impulse
+        )
+        zero_filled_result = check_post_impact_ballistics(
+            zero_filled, v_before, v_after, impulse
+        )
+        clean = check_post_impact_ballistics(teed, v_before, v_after, impulse)
+
+        assert dropout_result.passed is False
+        assert dropout_result.metrics["displacement_m"] < 1.0
+        assert dropout_result.metrics["apex_rise_sustained_m"] < 0.1
+        assert zero_filled_result.passed is False
+        assert zero_filled_result.metrics["displacement_m"] < 1.0
+        assert zero_filled_result.metrics["apex_rise_sustained_m"] < 0.1
+        assert clean.passed is False
+
 
 class TestThresholdTypeContract:
     """Bounds that are not numbers are refused as verdicts, never raised."""

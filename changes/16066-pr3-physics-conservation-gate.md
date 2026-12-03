@@ -1,6 +1,6 @@
 ---
 issue: 16066
-summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative, and the impulse tolerance must stay below the record's own momentum change"
+summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative, the impulse tolerance must stay below the record's own momentum change, and a lone first sample is not the ballistics launch baseline"
 dl_state: "in_review"
 next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
 branch: "ag/16066-pr3-physics-conservation-gate"
@@ -96,10 +96,14 @@ record instead of capped by a constant chosen here: the tolerance must stay belo
 A zero momentum change is left to the residual comparison, where a zero tolerance still
 means "report no impulse" rather than certifying anything.
 
-Two measured fail-opens are left deliberately open and need the epic owner, not
-a lane: `max_surface_gap_m` is validated but uncapped, so
-`max_surface_gap_m=1e6` still reports contact at a 978.7 mm face-ball gap; and a corrupt
-first altitude sample inflates the rise baseline, which no statistic can
-separate from launch height without the sample interval this function is not
-given. Capping those needs a budget registered in
+A corrupt first sample is not left to a new length constant. When that sample
+sits at least `min_displacement_m` from sample 1 and sample 1 sits within that
+same floor of sample 2, displacement and the sustained apex are measured from
+sample 1. The floor is the caller's existing motion bound. A stationary ball
+whose first sample is a dropout or a zero-fill no longer clears either motion
+verdict. A coarse arc that never repeats a point is still measured from sample 0.
+
+One measured fail-open stays with the epic owner: `max_surface_gap_m` is
+validated but uncapped, so `max_surface_gap_m=1e6` still reports contact at a
+978.7 mm face-ball gap. Capping it needs a budget registered in
 `src/config/parity_tolerances.yaml`, not a number invented here.
