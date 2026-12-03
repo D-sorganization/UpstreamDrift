@@ -710,17 +710,16 @@ def _with_ztcf_zvcf(
     )
 
 
-def _with_midhands(
-    feed: OverlayFeed, swing: SwingInput, style: Any, case: str, gain: float
-) -> OverlayFeed:
-    """``feed`` with both hands' one force + couple at their midpoint, one
-    case per render (#15720); ``gain`` lengthens the couple too."""
+def _midhands_case_look(style: Any, case: str, gain: float) -> tuple[Any, Any]:
+    """Settings and the gained arrow style for one midhands case.
+
+    The midhands feed and the comparison feed both draw that single case, so
+    the refusal and the couple-length gain live here once (#15720).
+    """
     from src.tools.native_viewer_export import ztcf_feed
     from src.tools.native_viewer_export.midhands import (
         MIDHANDS_CASES,
         load_midhands_settings,
-        midhands_glyphs,
-        midhands_key,
     )
 
     if case not in MIDHANDS_CASES:
@@ -730,7 +729,20 @@ def _with_midhands(
         )
     look = load_midhands_settings()
     gained = ztcf_feed.gained_style(style, gain)
-    gained = replace(gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    return look, replace(
+        gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain
+    )
+
+
+def _with_midhands(
+    feed: OverlayFeed, swing: SwingInput, style: Any, case: str, gain: float
+) -> OverlayFeed:
+    """``feed`` with both hands' one force + couple at their midpoint, one
+    case per render (#15720); ``gain`` lengthens the couple too."""
+    from src.tools.native_viewer_export import ztcf_feed
+    from src.tools.native_viewer_export.midhands import midhands_glyphs, midhands_key
+
+    look, gained = _midhands_case_look(style, case, gain)
     glyphs = ztcf_feed.split_glyphs(
         swing, lambda split: midhands_glyphs(split, case, gained, look)
     )
@@ -755,21 +767,9 @@ def _with_compare(
     one ``case`` (#15720 comparison mode); key row for each, as in the two
     single modes; ``gain`` lengthens the hand arrows and the couple alike."""
     from src.tools.native_viewer_export import ztcf_feed
-    from src.tools.native_viewer_export.midhands import (
-        MIDHANDS_CASES,
-        compare_glyphs,
-        compare_key,
-        load_midhands_settings,
-    )
+    from src.tools.native_viewer_export.midhands import compare_glyphs, compare_key
 
-    if case not in MIDHANDS_CASES:
-        raise ValueError(
-            f"the midhands equivalent draws one case of {MIDHANDS_CASES}; "
-            f"--ztcf-zvcf-view {case!r} is not one"
-        )
-    look = load_midhands_settings()
-    gained = ztcf_feed.gained_style(style, gain)
-    gained = replace(gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    look, gained = _midhands_case_look(style, case, gain)
     glyphs = ztcf_feed.split_glyphs(
         swing,
         lambda split: compare_glyphs(split, case, gained, look, quantity, gain),

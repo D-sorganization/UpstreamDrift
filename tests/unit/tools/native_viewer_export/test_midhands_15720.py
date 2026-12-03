@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -306,3 +307,26 @@ def test_the_overlay_compare_feed_draws_both_halves(monkeypatch) -> None:
             STYLE,
             overlay.OverlayOptions(ztcf_hands="compare", ztcf_view="tip_to_tail"),
         )
+
+
+def test_midhands_case_setup_is_not_copied_into_both_feeds() -> None:
+    """The DRY gate's blocker: one case check, not two copies (#16163)."""
+    from scripts.ci.check_dry_duplication_gate import collect_findings
+
+    repo = Path(__file__).resolve().parents[4]
+    config = json.loads(
+        (repo / "scripts/config/dry_duplication_gate.json").read_text(encoding="utf-8")
+    )
+    baseline = json.loads((repo / config["baseline_path"]).read_text(encoding="utf-8"))
+    quarantine = json.loads(
+        (repo / config["quarantine_path"]).read_text(encoding="utf-8")
+    )
+    overlay = repo / "src/tools/native_viewer_export/overlay.py"
+    findings = collect_findings(
+        repo_root=repo,
+        paths=[overlay],
+        config=config,
+        baseline=baseline,
+        quarantine=quarantine,
+    )
+    assert findings == [], findings[0].format(repo) if findings else ""
