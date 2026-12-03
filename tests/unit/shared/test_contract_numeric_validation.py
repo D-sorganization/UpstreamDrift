@@ -1,41 +1,174 @@
-"""Regression coverage for the shared physics contract helpers."""
+"""Regression coverage for the pinned Tools physics contract helpers.
 
+``src/shared/python/contracts.py`` is a Tools-owned child copy. The finite
+checks live in D-sorganization/Tools and arrive here only through the
+``vendor/ud-tools`` gitlink.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import re
+import subprocess
+import sys
 from collections.abc import Iterator
 from math import inf, nan
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from src.shared.python import contracts as dbc
-
 pytestmark = pytest.mark.unit
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_PIN_RE = re.compile(r"^[0-9a-f]{40}$")
+_GITLINK = "vendor/ud-tools"
 
-@pytest.fixture(autouse=True)
-def restore_contract_level() -> Iterator[None]:
-    """Run each test in ENFORCE mode and restore the prior level after."""
-    previous = dbc.get_contract_level()
-    dbc.set_contract_level(dbc.ContractLevel.ENFORCE)
+
+def parse_tools_gitlink(text: str) -> str:
+    """Return the Tools commit recorded by one ``git ls-tree`` line.
+
+    Preconditions: ``text`` is one gitlink record for ``vendor/ud-tools``.
+    Postcondition: the result is a 40-character lowercase commit id.
+    """
+    fields = text.split()
+    if (
+        len(fields) != 4
+        or fields[0] != "160000"
+        or fields[1] != "commit"
+        or fields[3] != _GITLINK
+        or _PIN_RE.fullmatch(fields[2]) is None
+    ):
+        raise ValueError(f"malformed vendor/ud-tools gitlink: {text!r}")
+    return fields[2]
+
+
+def _superproject_pin(repo_root: Path) -> str:
+    """Return the staged ``vendor/ud-tools`` gitlink.
+
+    The index is the pin this branch will publish. A clean checkout has the
+    same value at HEAD.
+    """
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", f":{_GITLINK}"],
+        cwd=repo_root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise AssertionError(result.stderr.strip() or "git rev-parse failed")
+    pin = result.stdout.strip()
+    if _PIN_RE.fullmatch(pin) is None:
+        raise AssertionError(f"malformed vendor/ud-tools gitlink: {pin!r}")
+    return pin
+
+
+def load_pinned_tools_contracts(repo_root: Path) -> ModuleType:
+    """Load ``contracts.py`` from the checked-out Tools gitlink.
+
+    Preconditions: the submodule HEAD equals the superproject gitlink and
+    the canonical module file is present.
+    Postcondition: the module exposes the public validators this suite calls.
+    """
+    pin = _superproject_pin(repo_root)
+    vendor = repo_root / _GITLINK
+    head = subprocess.run(
+        ["git", "-C", str(vendor), "rev-parse", "HEAD"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if head.returncode != 0:
+        raise AssertionError(
+            "vendor/ud-tools is not checked out. "
+            "Run git submodule update --init vendor/ud-tools."
+        )
+    checked_out = head.stdout.strip()
+    if checked_out != pin:
+        raise AssertionError(
+            f"vendor/ud-tools HEAD {checked_out} does not match gitlink {pin}"
+        )
+    path = vendor / "src" / "shared" / "python" / "contracts.py"
+    if not path.is_file():
+        raise AssertionError(f"pinned contracts module is missing: {path}")
+    module_name = f"pinned_tools_contracts_{pin}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"could not load pinned contracts module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    # Register before execution so the module can resolve itself during import.
+    sys.modules[module_name] = module
     try:
-        yield
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
+    required = (
+        "require_positive",
+        "require_unit_vector",
+        "require_finite",
+        "ensure_valid_result",
+        "class_invariant",
+        "set_contract_level",
+        "get_contract_level",
+        "ContractLevel",
+        "PreconditionError",
+        "logger",
+    )
+    missing = [name for name in required if not hasattr(module, name)]
+    if missing:
+        raise AssertionError(f"pinned contracts module missing {missing}")
+    return module
+
+
+@pytest.fixture
+def dbc(caplog: pytest.LogCaptureFixture) -> Iterator[ModuleType]:
+    """Yield the pinned module in ENFORCE and restore its level afterwards."""
+    module = load_pinned_tools_contracts(_REPO_ROOT)
+    caplog.set_level(logging.WARNING, logger=module.logger.name)
+    previous = module.get_contract_level()
+    module.set_contract_level(module.ContractLevel.ENFORCE)
+    try:
+        yield module
     finally:
-        dbc.set_contract_level(previous)
+        module.set_contract_level(previous)
+
+
+def test_parse_tools_gitlink_accepts_one_commit_record() -> None:
+    pin = "a" * 40
+    assert parse_tools_gitlink(f"160000 commit {pin} vendor/ud-tools") == pin
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "160000 blob " + ("a" * 40) + " vendor/ud-tools",
+        "160000 commit not-a-sha vendor/ud-tools",
+        "160000 commit " + ("a" * 40) + " vendor/other",
+    ],
+)
+def test_parse_tools_gitlink_rejects_malformed_records(text: str) -> None:
+    with pytest.raises(ValueError, match="malformed vendor/ud-tools gitlink"):
+        parse_tools_gitlink(text)
 
 
 @pytest.mark.parametrize("value", [nan, inf, -inf])
-def test_positive_rejects_nonfinite(value: float) -> None:
+def test_positive_rejects_nonfinite(dbc: ModuleType, value: float) -> None:
     with pytest.raises(dbc.PreconditionError, match="mass"):
         dbc.require_positive(value, "mass")
 
 
 @pytest.mark.parametrize("component", [nan, inf, -inf])
-def test_unit_vector_rejects_nonfinite(component: float) -> None:
+def test_unit_vector_rejects_nonfinite(dbc: ModuleType, component: float) -> None:
     with pytest.raises(dbc.PreconditionError, match="axis"):
         dbc.require_unit_vector([component, 0, 0], "axis")
 
 
 def test_convenience_validators_warn_and_continue(
+    dbc: ModuleType,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     dbc.set_contract_level(dbc.ContractLevel.WARN)
@@ -56,6 +189,7 @@ def test_convenience_validators_warn_and_continue(
 
 
 def test_class_invariant_warns_and_returns_method_result(
+    dbc: ModuleType,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     dbc.set_contract_level(dbc.ContractLevel.WARN)
@@ -77,16 +211,3 @@ def test_class_invariant_warns_and_returns_method_result(
         "[DbC invariant]" in msg and "after reset" in msg and "division by zero" in msg
         for msg in caplog.messages
     )
-
-
-def test_contracts_module_passes_the_code_quality_checker() -> None:
-    """The changed contracts module clears the CI placeholder/docstring gate.
-
-    Regression for PR #16144's ``code-quality`` failure: touching
-    ``contracts.py`` makes CI audit the whole file, which still held a
-    tracked-task marker, an ellipsis example body and an undocumented
-    ``_ContractState.enabled``.
-    """
-    from src.tools.code_quality_check import check_file
-
-    assert check_file(Path(dbc.__file__)) == []
