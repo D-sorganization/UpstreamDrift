@@ -29,6 +29,10 @@ from src.shared.python.humanoid_character_builder.presets.loader import (
     save_preset_to_file,
 )
 
+# Marked so the suite-marker CI lanes reach it; this testpath is otherwise
+# excluded as an unmarked legacy suite (scripts/config/unrun_test_suite_exclusions.json).
+pytestmark = pytest.mark.unit
+
 
 def _overridden() -> BodyParameters:
     params = BodyParameters(height_m=1.8, mass_kg=82.0)
