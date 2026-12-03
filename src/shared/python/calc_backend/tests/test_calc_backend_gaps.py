@@ -30,8 +30,8 @@ from fastapi import HTTPException
 
 
 class TestThermalProfileErrorPath:
-    """Cover lines 23-24 (HTTPException from ArithmeticError) and line 43
-    (power_func fallback when profile is not constant/linear_ramp/step).
+    """Cover the HTTPException-from-ArithmeticError path and the fail-closed
+    rejection of a power_profile that is not constant/linear_ramp/step.
     """
 
     def _valid_request(self, **overrides):
@@ -68,15 +68,13 @@ class TestThermalProfileErrorPath:
         assert exc_info.value.status_code == 422
         assert "division by zero" in exc_info.value.detail
 
-    def test_power_func_fallback_branch(self):
-        """Cover line 43: power_func returns power_w for unknown profile."""
+    def test_unknown_power_profile_fails_closed(self):
+        """An unknown profile is rejected, not silently treated as constant (#16201)."""
         from calc_backend.routers.thermal_profile import _solve_thermal_profile
 
         req = self._valid_request(power_profile="custom_unknown")
-        # Should not raise; fallback just returns power_w for all t
-        result = _solve_thermal_profile(req)
-        assert result is not None
-        assert len(result.data) == 10
+        with pytest.raises(ValueError, match="power_profile='custom_unknown'"):
+            _solve_thermal_profile(req)
 
 
 # ---------------------------------------------------------------------------

@@ -6,6 +6,10 @@ import math  # noqa: E402
 
 from fastapi import APIRouter, HTTPException  # noqa: E402
 
+from src.shared.python.sidekick.process_calculators.constants import (  # noqa: E402
+    CELSIUS_TO_KELVIN_OFFSET,
+)
+
 from ..contracts.thermal_profile import (  # noqa: E402
     ThermalProfileDataPoint,
     ThermalProfileRequest,
@@ -13,6 +17,26 @@ from ..contracts.thermal_profile import (  # noqa: E402
 )
 
 router = APIRouter(prefix="/api/calc/thermal-profile", tags=["thermal-profile"])
+
+#: Power profiles ``power_func`` implements; anything else is rejected.
+POWER_PROFILES: frozenset[str] = frozenset({"constant", "linear_ramp", "step"})
+#: Absolute zero in degrees Celsius.
+ABSOLUTE_ZERO_C: float = -CELSIUS_TO_KELVIN_OFFSET
+
+
+def _require_physical_inputs(request: ThermalProfileRequest) -> None:
+    """Fail closed on temperatures below absolute zero or an unknown profile."""
+    for name in ("initial_temp_c", "ambient_temp_c"):
+        value: float = getattr(request, name)
+        if value < ABSOLUTE_ZERO_C:
+            raise ValueError(
+                f"{name}={value} is below absolute zero ({ABSOLUTE_ZERO_C} C)"
+            )
+    if request.power_profile not in POWER_PROFILES:
+        raise ValueError(
+            f"power_profile={request.power_profile!r} is not one of "
+            f"{sorted(POWER_PROFILES)}"
+        )
 
 
 @router.post("", response_model=ThermalProfileResponse)
@@ -31,13 +55,13 @@ def _solve_thermal_profile(
     request: ThermalProfileRequest,
 ) -> ThermalProfileResponse:
     """Solve the thermal ODE using RK4 integration."""
+    _require_physical_inputs(request)
     # Build power function
     power_w = request.power_w
     profile = request.power_profile
 
     def power_func(t: float) -> float:
-        if profile == "constant":
-            return power_w
+        # ``profile`` was checked against POWER_PROFILES above.
         if profile == "linear_ramp":
             return power_w + request.ramp_rate_w_per_s * t
         if profile == "step":
