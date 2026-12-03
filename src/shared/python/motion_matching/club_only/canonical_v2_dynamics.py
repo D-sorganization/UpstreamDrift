@@ -349,6 +349,60 @@ def _check_foot(
     return min_fz, fz, ratio, inside, 1
 
 
+def _check_joint_torques(
+    torques: Mapping[str, float],
+    th: DynamicsFeasibilityThresholds,
+    fr: set[str],
+) -> tuple[float, float]:
+    """Return ``(peak_torque, peak_trunk_torque)`` and record any torque breach."""
+    pt = ptr = 0.0
+    for jnt, val in torques.items():
+        mag, trunk = abs(val), is_trunk_coordinate(jnt)
+        pt = max(pt, mag)
+        ptr = max(ptr, mag) if trunk else ptr
+        jmax = th.joint_tau_max_nm.get(jnt, th.tau_max_nm)
+        lim = min(jmax, th.trunk_tau_max_nm) if trunk else jmax
+        if mag > lim:
+            fr.add(_MSG_TRUNK if trunk else _MSG_TAU)
+    return pt, ptr
+
+
+def _check_frame_residuals(
+    f: InverseDynamicsFrame,
+    fz_sum: float,
+    th: DynamicsFeasibilityThresholds,
+    fr: set[str],
+) -> tuple[float, float, float, float]:
+    """Check GRF balance, trunk coupling, root residuals, and tracking tolerances."""
+    imbalance = split = 0.0
+    if f.com_accel_z_m_s2 is None:
+        fr.add("com_vertical_accel_missing")
+    else:
+        expected_fz = th.body_mass_kg * (_G + f.com_accel_z_m_s2)
+        imbalance = abs(fz_sum - expected_fz)
+        if imbalance > th.grf_balance_tol_n:
+            fr.add("grf_vertical_balance_breach")
+    if th.require_trunk_coupling:
+        missing = [c for c in _TRUNK_COORDS if c not in f.trunk_angles_rad]
+        if missing:
+            fr.add("trunk_coupling_evidence_missing")
+        else:
+            split = trunk_split_residual_rad(f.trunk_angles_rad)
+            if split > th.trunk_split_tol_rad:
+                fr.add("trunk_coupling_split_violated")
+    rf = math.sqrt(sum(v * v for v in f.root_residual_force_n))
+    rm = math.sqrt(sum(v * v for v in f.root_residual_moment_nm))
+    if rf > th.root_force_tol_n:
+        fr.add("root_residual_force_exceeded")
+    if rm > th.root_moment_tol_nm:
+        fr.add("root_residual_moment_exceeded")
+    if f.club_tracking_error_m > th.max_club_tracking_error_m:
+        fr.add("club_tracking_tolerance_exceeded")
+    if f.grip_closure_error_m > th.max_grip_closure_error_m:
+        fr.add("grip_closure_tolerance_exceeded")
+    return imbalance, split, rf, rm
+
+
 def evaluate_inverse_dynamics_gate(
     frames: Sequence[InverseDynamicsFrame], th: DynamicsFeasibilityThresholds
 ) -> InverseDynamicsGateResult:
@@ -362,14 +416,8 @@ def evaluate_inverse_dynamics_gate(
     exc = frames_inside = loaded_frames = 0
     for f in frames:
         fr: set[str] = set()
-        for jnt, val in f.joint_torques_nm.items():
-            mag, trunk = abs(val), is_trunk_coordinate(jnt)
-            pt = max(pt, mag)
-            ptr = max(ptr, mag) if trunk else ptr
-            jmax = th.joint_tau_max_nm.get(jnt, th.tau_max_nm)
-            lim = min(jmax, th.trunk_tau_max_nm) if trunk else jmax
-            if mag > lim:
-                fr.add(_MSG_TRUNK if trunk else _MSG_TAU)
+        f_pt, f_ptr = _check_joint_torques(f.joint_torques_nm, th, fr)
+        pt, ptr = max(pt, f_pt), max(ptr, f_ptr)
         fz_sum = 0.0
         frame_checked = frame_inside = 0
         for w in f.foot_wrenches:
@@ -392,36 +440,11 @@ def evaluate_inverse_dynamics_gate(
             supported = int(frame_inside == frame_checked)
             frames_inside += supported
             exc += 1 - supported
-        if f.com_accel_z_m_s2 is None:
-            fr.add("com_vertical_accel_missing")
-        else:
-            expected_fz = th.body_mass_kg * (_G + f.com_accel_z_m_s2)
-            imbalance = abs(fz_sum - expected_fz)
-            pim = max(pim, imbalance)
-            if imbalance > th.grf_balance_tol_n:
-                fr.add("grf_vertical_balance_breach")
-        if th.require_trunk_coupling:
-            missing = [c for c in _TRUNK_COORDS if c not in f.trunk_angles_rad]
-            if missing:
-                fr.add("trunk_coupling_evidence_missing")
-            else:
-                split = trunk_split_residual_rad(f.trunk_angles_rad)
-                ptsr = max(ptsr, split)
-                if split > th.trunk_split_tol_rad:
-                    fr.add("trunk_coupling_split_violated")
-        rf = math.sqrt(sum(v * v for v in f.root_residual_force_n))
-        rm = math.sqrt(sum(v * v for v in f.root_residual_moment_nm))
+        imbalance, split, rf, rm = _check_frame_residuals(f, fz_sum, th, fr)
+        pim, ptsr = max(pim, imbalance), max(ptsr, split)
         prf, prm = max(prf, rf), max(prm, rm)
         ptrk = max(ptrk, f.club_tracking_error_m)
         pgrp = max(pgrp, f.grip_closure_error_m)
-        if rf > th.root_force_tol_n:
-            fr.add("root_residual_force_exceeded")
-        if rm > th.root_moment_tol_nm:
-            fr.add("root_residual_moment_exceeded")
-        if f.club_tracking_error_m > th.max_club_tracking_error_m:
-            fr.add("club_tracking_tolerance_exceeded")
-        if f.grip_closure_error_m > th.max_grip_closure_error_m:
-            fr.add("grip_closure_tolerance_exceeded")
         if fr:
             reasons.update(fr)
             bad.append(f.frame_index)
