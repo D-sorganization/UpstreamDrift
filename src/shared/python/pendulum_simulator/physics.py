@@ -33,7 +33,12 @@ import numpy.typing as npt
 from . import native_backend as _native_backend
 from .constants import GRAVITY_MSS
 from .physics_base import clamp_torque_ndof  # noqa: F401  (re-export, DRY)
-from .validation import require, require_non_negative, require_positive
+from .validation import (
+    require,
+    require_non_negative,
+    require_positive,
+    require_saturation_limit,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -130,8 +135,8 @@ class TorqueClamp:
         # Accept negative inputs by taking abs (#1138)
         object.__setattr__(self, "max_torque1", abs(self.max_torque1))
         object.__setattr__(self, "max_torque2", abs(self.max_torque2))
-        require_positive("|max_torque1|", self.max_torque1)
-        require_positive("|max_torque2|", self.max_torque2)
+        require_saturation_limit("|max_torque1|", self.max_torque1)
+        require_saturation_limit("|max_torque2|", self.max_torque2)
 
 
 # Type aliases
