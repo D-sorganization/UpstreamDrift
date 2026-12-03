@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 from src.engines.physics_engines.mujoco.python.scene_lighting import (
     Light,
     SceneLighting,
+    load_scene_lighting,
 )
 
 SCHEMA_VERSION = "render-rig-v1"
@@ -267,6 +268,43 @@ def from_scene_lighting(
             ref, max_clipped_share=max_clip, clip_threshold_luma=clip_thr
         ),
     )
+
+
+def _locked_pairs(
+    lit: SceneLighting, tpl: RenderRigSettings
+) -> tuple[tuple[str, float, float], ...]:
+    """Pair each scene value the rig locks with the rig's own value."""
+    cam, shadow = tpl.camera, tpl.shadow
+    return (
+        ("znear", lit.znear, cam.znear_m),
+        ("zfar", lit.zfar, cam.zfar_m),
+        ("shadowclip", lit.shadowclip, shadow.shadowclip_extents),
+        ("shadowsize", lit.shadowsize, shadow.shadowsize_texels),
+        ("offsamples", lit.offsamples, shadow.offsamples),
+    )
+
+
+def load_qualified_scene_lighting(
+    path: Path | None = None, rig: RenderRigSettings | None = None
+) -> SceneLighting:
+    """Load scene lighting only if it agrees with the versioned render rig.
+
+    Preconditions: the scene's depth planes and shadow map equal the rig's
+    locked values, the studio key/fill/rim ratios lie inside the rig bounds and
+    every acceptance view distance lies inside the rig's camera distance bounds.
+    Postcondition: returns the same ``SceneLighting`` as ``load_scene_lighting``.
+    Raises ``ValueError`` naming the first drifted setting otherwise.
+    """
+    lit = load_scene_lighting(path)
+    tpl = rig or load_render_rig_settings()
+    for name, scene_value, locked in _locked_pairs(lit, tpl):
+        if not math.isclose(scene_value, locked, rel_tol=1e-9, abs_tol=0.0):
+            raise ValueError(f"scene {name} {scene_value} != render rig {locked}")
+    from_scene_lighting(lit, tpl)
+    d_min, d_max = tpl.camera.min_distance_m, tpl.camera.max_distance_m
+    for view in lit.acceptance.get("views_azimuth_elevation_distance", ()):
+        _require_bounded(float(view[2]), d_min, d_max, "acceptance view distance")
+    return lit
 
 
 def qualify_rendered_frame(

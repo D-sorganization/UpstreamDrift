@@ -20,7 +20,10 @@ from typing import Any
 
 import numpy as np
 
-from src.engines.physics_engines.mujoco.python import scene_lighting
+from src.engines.physics_engines.mujoco.python import (
+    render_rig_settings,
+    scene_lighting,
+)
 from src.shared.python.model_appearance import geometry, library
 from src.shared.python.model_appearance.body_meshes import (
     SPEC_BODY_FRAME,
@@ -224,7 +227,7 @@ def _add_environment(
         offwidth=str(OFFSCREEN_SIZE[0]),
         offheight=str(OFFSCREEN_SIZE[1]),
     )
-    lighting = scene_lighting.load_scene_lighting()
+    lighting = render_rig_settings.load_qualified_scene_lighting()
     scene_lighting.add_render_quality(visual, lighting, "studio" if lit else "flat")
     haze = _rgb(env.sky_bottom) + " 1"
     ET.SubElement(visual, "rgba", haze=haze)
