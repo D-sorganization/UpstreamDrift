@@ -15,8 +15,11 @@ from typing import Any
 from src.shared.python.core.constants import GRAVITY_FLOAT
 from src.shared.python.force_overlay.conversions import restrict_frame
 from src.shared.python.force_overlay.glyphs import (
+    ArrowGlyph,
+    EllipsoidGlyph,
     ForceGlyphStyle,
     GlyphSet,
+    PanelGlyph,
     TorqueArcGlyph,
 )
 from src.shared.python.force_overlay.palette import FORCE_KIND_PALETTE
@@ -131,6 +134,8 @@ class OverlayFeed:
     #: ``state index -> swing_plane_feed.FrameOverlay``: the FSP quad, the ISP
     #: disc and ribbon and the MacKenzie net-force arrow, drawn in the scene (#16057)
     plane_overlay: Callable[[int], Any] | None = None
+    #: swing-plane glyphs (panels, discs, arrows) by source state (#16057)
+    plane_glyphs: Callable[[int], tuple[Any, ...]] | None = None
     #: legend text appended when ``extra_arrows`` draws anything
     extra_legend: str = ""
     #: ``(text, RGB)`` naming each extra arrow colour (#15150 Track Z, Z3b)
@@ -168,11 +173,14 @@ class OverlayFeed:
         )
         ea = resolve_extra_arrows_fn(arrows_at, source_index, swing, cfg, use_smooth)
         pa = None if plane_at is None else (lambda i: plane_at(source_index(int(i))))
+        planes_at = self.plane_glyphs
+        pp = None if planes_at is None else (lambda i: planes_at(source_index(int(i))))
         feed = replace(
             self,
             frame_at=frame_fn,
             extra_arrows=ea,
             plane_overlay=pa,
+            plane_glyphs=pp,
             smooth=use_smooth,
             flicker_config=cfg,
         )
@@ -203,6 +211,7 @@ class OverlayFeed:
             hand_panel_rows=clamp(self.hand_panel_rows),
             extra_arrows=clamp(self.extra_arrows),
             plane_overlay=clamp(self.plane_overlay),
+            plane_glyphs=clamp(self.plane_glyphs),
         )
 
     def _raw_glyphs_at(self, index: int, style: ForceGlyphStyle) -> GlyphSet:
@@ -247,6 +256,24 @@ class OverlayFeed:
                 gs = replace(gs, ellipsoids=(*gs.ellipsoids, *extra_e))
         if self.plane_overlay is not None:
             gs = _merge_plane_overlay(gs, self.plane_overlay(index))
+        if self.plane_glyphs is not None:
+            planes = self.plane_glyphs(index)
+            if planes:
+                gs = replace(
+                    gs,
+                    arrows=(
+                        *gs.arrows,
+                        *(g for g in planes if isinstance(g, ArrowGlyph)),
+                    ),
+                    ellipsoids=(
+                        *gs.ellipsoids,
+                        *(g for g in planes if isinstance(g, EllipsoidGlyph)),
+                    ),
+                    panels=(
+                        *gs.panels,
+                        *(g for g in planes if isinstance(g, PanelGlyph)),
+                    ),
+                )
         return gs
 
     def glyphs_at(self, index: int) -> GlyphSet:
@@ -283,7 +310,11 @@ class OverlayFeed:
         """The legend row; none on a replay that draws no vectors (#15150)."""
         drawn = glyphs is not None and (glyphs.arrows or glyphs.torque_arcs)
         text = "" if self.forces_note and not drawn else self.legend(glyphs)
-        if self.extra_legend and glyphs is not None and self.extra_arrows is not None:
+        if (
+            self.extra_legend
+            and glyphs is not None
+            and (self.extra_arrows is not None or self.plane_glyphs is not None)
+        ):
             text = f"{text} | {self.extra_legend}" if text else self.extra_legend
         return text
 
