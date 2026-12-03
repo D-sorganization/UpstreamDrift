@@ -157,3 +157,15 @@ def test_segment_inertials_reject_non_finite_and_bad_shapes() -> None:
             rtb.SegmentInertials(name, mass, com, inert)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         rtb.segment_inertials_from_specs((object(),))  # type: ignore[arg-type]
+
+
+def test_zero_canonical_inertia_publishes_undefined_relative_not_crash() -> None:
+    """A zero canonical tensor leaves the relative term undefined and is flagged."""
+    zero = rtb.SegmentInertials("cv2_zero", 1.0, (0.0, 0.0, 0.0), (0.0,) * 6)
+    tb = rtb.SegmentInertials("tb", 1.5, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 0, 0, 0))
+    rep = rtb.build_mass_inertia_delta_report((tb,), (zero,), {"tb": "cv2_zero"})
+    seg = rep.segments[0]
+    assert seg.inertia_relative_frobenius is None
+    assert seg.inertia_delta_frobenius_kg_m2 == pytest.approx(3.0**0.5, abs=0.0)
+    assert rep.canonical_physicality_findings[0].startswith("cv2_zero:")
+    assert not rep.complete

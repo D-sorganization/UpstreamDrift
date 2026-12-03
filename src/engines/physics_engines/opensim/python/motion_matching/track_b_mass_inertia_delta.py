@@ -55,7 +55,10 @@ class SegmentInertialDelta:
     com_delta_m: Vec3
     com_delta_norm_m: float
     inertia_delta_kg_m2: Inertia6
-    inertia_relative_frobenius: float
+    inertia_delta_frobenius_kg_m2: float
+    #: ``None`` when the canonical tensor is all zero: the ratio is undefined,
+    #: and that body is already listed as a physicality finding.
+    inertia_relative_frobenius: float | None
 
 
 @dataclass(frozen=True)
@@ -175,6 +178,7 @@ def _segment_delta(tb: SegmentInertials, cv: SegmentInertials) -> SegmentInertia
     dc = tuple(a - b for a, b in zip(tb.mass_center_m, cv.mass_center_m, strict=True))
     di = tuple(a - b for a, b in zip(tb_i, cv_i, strict=True))
     frob = float(np.linalg.norm(_tensor(tb_i) - _tensor(cv_i)))
+    cv_norm = float(np.linalg.norm(_tensor(cv_i)))
     return SegmentInertialDelta(
         tb.name,
         cv.name,
@@ -185,7 +189,8 @@ def _segment_delta(tb: SegmentInertials, cv: SegmentInertials) -> SegmentInertia
         (dc[0], dc[1], dc[2]),
         math.sqrt(sum(v * v for v in dc)),
         (di[0], di[1], di[2], di[3], di[4], di[5]),
-        frob / float(np.linalg.norm(_tensor(cv_i))),
+        frob,
+        frob / cv_norm if cv_norm > 0.0 else None,
     )
 
 
