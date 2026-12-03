@@ -299,7 +299,9 @@ def _set_visual(out: dict[str, Any], grip: GripSpec) -> None:
 
 def _configured_hands(document: Mapping[str, Any], grip: GripSpec) -> dict[str, Any]:
     """A right-handed ``document`` with the wrist rotations and hand placement."""
-    totals: dict[str, Sequence[float]] = dict(to_grip_rotation(grip))
+    totals: dict[str, Sequence[float]] = {
+        str(side): euler for side, euler in to_grip_rotation(grip).items()
+    }
     out, _ = apply_grip_rotation(document, totals)
     _shift_closure(out, grip)
     return out
