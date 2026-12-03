@@ -197,6 +197,8 @@ def test_counterfactuals_match_adr_0062_closed_forms(
     _assert_exact(engine.compute_ztcf(q, v), ztcf)
     _assert_exact(engine.compute_control_acceleration_at_state(q, tau), zvcf)
     _assert_exact(engine.compute_gravity_only_acceleration(q), zvbl)
+    _assert_exact(engine.compute_zvcf_v2(q, v, tau), zvcf)
+    _assert_exact(engine.compute_zvbl(q), zvbl)
     # a_ZTCF + a_ZVCF = a_full, and ZVCP = ZVBL + ZVCF = a(q, 0, tau).
     _assert_exact(ztcf + zvcf, a_full)
     zvcp = np.linalg.solve(m, tau - _bias(plant, q, np.zeros(2)))
