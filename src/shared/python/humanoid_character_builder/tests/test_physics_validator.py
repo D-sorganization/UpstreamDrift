@@ -70,9 +70,38 @@ class TestPhysicsValidator:
         mock_link.inertia.izz = 3.0
 
         result = validator.validate_inertia(mock_link)
-        # Assuming warning doesn't set is_valid to False
-        assert result.is_valid
+        # Physically impossible (#6206): an error, not a warning.
+        assert not result.is_valid
         assert any("triangle inequality" in msg for msg in result.messages)
+
+    def test_principal_moment_triangle_violation_is_invalid(
+        self, validator, mock_link
+    ) -> Any:
+        # Diagonal (1, 1.45, 1.45) passes the diagonal check, but the
+        # principal moments are (0.9, 1.0, 2.0) and 0.9 + 1.0 < 2.0.
+        mock_link.inertia.ixx = 1.0
+        mock_link.inertia.iyy = 1.45
+        mock_link.inertia.izz = 1.45
+        mock_link.inertia.iyz = 0.55
+
+        result = validator.validate_inertia(mock_link)
+        assert not result.is_valid
+        assert any("principal moments" in msg for msg in result.messages)
+
+    def test_thin_rod_equality_is_valid(self, validator, mock_link) -> Any:
+        mock_link.inertia.ixx = 1.0
+        mock_link.inertia.iyy = 1.0
+        mock_link.inertia.izz = 2.0
+
+        assert validator.validate_inertia(mock_link).is_valid
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_non_finite_inertia_is_invalid(self, validator, mock_link, value) -> Any:
+        mock_link.inertia.ixy = value
+
+        result = validator.validate_inertia(mock_link)
+        assert not result.is_valid
+        assert result.messages == ["ERROR: Inertia components must be finite"]
 
     def test_static_stability_stable(self, validator) -> Any:
         # Create a model with COM inside support

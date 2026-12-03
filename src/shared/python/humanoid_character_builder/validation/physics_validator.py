@@ -69,10 +69,11 @@ class PhysicsValidator:
         """
         Check inertia tensor is physically valid.
 
-        Checks:
+        Checks (each failure is an error):
+        - Finite components
         - Symmetry
         - Positive definiteness
-        - Triangle inequality
+        - Triangle inequality on the principal moments
         """
         if link is None:
             raise ValueError("link must be provided")
@@ -83,27 +84,32 @@ class PhysicsValidator:
         except (ValueError, TypeError, AttributeError) as e:
             return ValidationResult.error(f"Failed to get inertia matrix: {e}")
 
+        if not np.all(np.isfinite(inertia_mat)):
+            # NaN/inf would otherwise surface as a misleading symmetry error.
+            return ValidationResult.error("Inertia components must be finite")
+
         # Symmetric check
         if not np.allclose(inertia_mat, inertia_mat.T, atol=1e-6):
             result.add_error("Inertia must be symmetric")
+            return result
 
-        # Positive definite check
-        # Eigenvalues must be positive
-        try:
-            eigvals = np.linalg.eigvals(inertia_mat)
-            if not np.all(eigvals > 0):
-                result.add_error("Inertia must be positive definite")
-        except np.linalg.LinAlgError:
-            result.add_error("Inertia matrix singular or invalid")
+        # Principal moments are the eigenvalues of the symmetric tensor.
+        principal = np.sort(np.linalg.eigvalsh(inertia_mat))
+        if not np.all(principal > 0):
+            result.add_error("Inertia must be positive definite")
+            return result
 
-        # Triangle inequality
-        # For principal moments I1, I2, I3 (eigenvalues):
-        # I1 + I2 >= I3, etc.
-        # The trace-based inequality Ixx + Iyy >= Izz is true for ANY frame.
-
-        ixx, iyy, izz = inertia_mat[0, 0], inertia_mat[1, 1], inertia_mat[2, 2]
-        if not (ixx + iyy >= izz and iyy + izz >= ixx and izz + ixx >= iyy):
-            result.add_warning("Inertia violates triangle inequality (diagonal check)")
+        # Triangle inequality on the principal moments (#6206): I1 + I2 >= I3
+        # for the sorted moments; equality is a thin rod or lamina. A tensor
+        # that violates it describes no physical mass distribution, so it is an
+        # error, not a warning. The frame-dependent diagonal check alone misses
+        # violations hidden by products of inertia.
+        tolerance = 1e-9 * principal[2]
+        if principal[0] + principal[1] < principal[2] - tolerance:
+            moments = ", ".join(f"{value:.6g}" for value in principal)
+            result.add_error(
+                f"Inertia violates triangle inequality on principal moments ({moments})"
+            )
 
         return result
 
