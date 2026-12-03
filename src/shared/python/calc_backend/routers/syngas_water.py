@@ -53,7 +53,7 @@ def _require_known(field_name: str, value: str, allowed: frozenset[str]) -> None
                 "status": LifecycleStatus.FAILED.name,
                 "code": "UNKNOWN_OPTION",
                 "field": field_name,
-                "message": f"{field_name}={value!r} is not one of {sorted(allowed)}",
+                "message": (f"{field_name}={value!r} is not one of {sorted(allowed)}"),
             },
         )
 

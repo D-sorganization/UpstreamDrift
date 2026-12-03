@@ -30,6 +30,7 @@ _KNOWN_METHODS = ("auto", "antoine", "buck", "iapws", "magnus")
 
 @pytest.fixture(scope="module")
 def client() -> Any:
+    """Return a test client over the calc_backend app."""
     from calc_backend.app import app
 
     return TestClient(app, raise_server_exceptions=False)
