@@ -18,6 +18,9 @@ from typing import Any  # noqa: E402
 import numpy as np  # noqa: E402
 from numpy.typing import NDArray  # noqa: E402
 
+from src.shared.python.model_generation.core.constants import (  # noqa: E402
+    TRIANGLE_INEQUALITY_RTOL,
+)
 from src.shared.python.model_generation.core.contracts import precondition  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -299,14 +302,12 @@ class Inertia:
         """
         Check triangle inequality for principal moments.
 
-        For a physical rigid body: |Ia - Ib| <= Ic <= Ia + Ib
+        For a physical rigid body: |Ia - Ib| <= Ic <= Ia + Ib on the eigenvalues
+        of the tensor; diagonal entries of a rotated tensor are not principal
+        moments. With ascending moments this reduces to I1 + I2 >= I3.
         """
-        values = [self.ixx, self.iyy, self.izz]
-        for i in range(3):
-            ia, ib, ic = values[i], values[(i + 1) % 3], values[(i + 2) % 3]
-            if not (abs(ia - ib) <= ic <= ia + ib):
-                return False
-        return True
+        i1, i2, i3 = np.linalg.eigvalsh(self.to_matrix())
+        return bool(i1 + i2 >= i3 - TRIANGLE_INEQUALITY_RTOL * abs(i3))
 
     def scale_to_mass(self, new_mass: float) -> Inertia:
         """Return new inertia scaled to different mass."""

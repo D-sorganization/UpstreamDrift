@@ -112,6 +112,10 @@ MIN_MASS_KG: float = 1e-6
 # Minimum inertia to consider non-zero (kg*m^2)
 MIN_INERTIA_KG_M2: float = 1e-12
 
+# Relative slack (of the largest principal moment) on I1 + I2 >= I3, so a flat
+# lamina sitting exactly on the boundary survives eigenvalue round-off.
+TRIANGLE_INEQUALITY_RTOL: float = 1e-9
+
 # =============================================================================
 # URDF Generation
 # =============================================================================

@@ -108,7 +108,8 @@ class TestInertiaValidation:
         result = validator.validate_inertia_tensor(inertia)
 
         assert not result.satisfies_triangle_inequality
-        assert len(result.warnings) > 0
+        assert not result.is_valid
+        assert any("Triangle inequality" in e for e in result.errors)
 
     def test_eigenvalue_computation(self, validator: PhysicsValidator) -> None:
         """Test eigenvalue computation."""
