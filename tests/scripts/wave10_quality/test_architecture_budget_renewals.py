@@ -43,9 +43,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 80
+_MAIN_EXCEPTION_KEY_COUNT = 79
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "3a641ede9d22b8a912efc144f1a5fac089e630c638f8b0f5b13a621f6d974c53"
+    "cc7ff72461043786400d53d4b337a422e791f646803588cc8244dcd417c185f9"
 )
 
 
