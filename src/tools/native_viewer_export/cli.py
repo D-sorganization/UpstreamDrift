@@ -48,6 +48,7 @@ from src.tools.native_viewer_export.backends._scene_lighting import (
     load_lighting,
 )
 from src.tools.native_viewer_export.club_history import ClubHistorySettings
+from src.tools.native_viewer_export.side_panel_frames import side_panel_config
 from src.tools.native_viewer_export.core import (
     DEFAULT_SPEEDS,
     ELLIPSOID_KINDS,
@@ -582,6 +583,14 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "hands_closeup",
     )
     p.add_argument(
+        "--side-panel",
+        metavar="SERIES",
+        default=None,
+        help="chart column beside the render: grip wrench and clubhead speed in the "
+        "MacKenzie-Nesbit and club frames (#16082); comma-separated series ids or "
+        "'default'; needs --grip",
+    )
+    p.add_argument(
         "--closed-loop-grip",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -1046,6 +1055,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         ellipsoid_color_by=getattr(args, "ellipsoid_color_by", "point"),
         multiview=not args.no_grid,
         grip=args.grip,
+        side_panel=side_panel_config(getattr(args, "side_panel", None)),
         hud=not args.no_hud,
         event_captions=bool(getattr(args, "event_captions", False)),
         model_card_panel=_card_panel_flag(args),
