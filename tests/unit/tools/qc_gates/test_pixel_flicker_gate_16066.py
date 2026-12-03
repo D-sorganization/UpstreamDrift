@@ -138,6 +138,32 @@ def test_one_frame_coverage_dropout_fails() -> None:
     assert ev.metric < 0.25
 
 
+def test_mid_size_dropout_is_not_excused_by_a_later_peak() -> None:
+    """A steady arrow blanking for one frame must fail even if the clip peaks later.
+
+    Force arrows scale with magnitude, so a clip's largest glyph can be far bigger
+    than the arrow around a dropout. The fade exemption must judge the neighbours
+    against the frames around the blank, not the whole-clip peak; otherwise the
+    flat neighbours below (well under 0.6 x the later 60 px arrow) are excused as
+    if they were ramping through zero.
+    """
+    lengths = [24.0, 24.0, 0.0, 24.0, 24.0, 60.0, 60.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+def test_trough_is_still_excused_when_the_clip_peaks_elsewhere() -> None:
+    """The local fade reference must keep excusing a genuine trough."""
+    lengths = [60.0, 60.0, 36.0, 18.0, 0.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
 def test_one_frame_180_degree_flip_fails() -> None:
     """1-frame 180-degree orientation reversal with snap-back must fail."""
     frames = [

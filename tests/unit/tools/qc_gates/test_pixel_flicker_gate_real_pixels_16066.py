@@ -253,6 +253,23 @@ def test_direction_preserving_trough_needs_the_peak_fade_reference(golden: str) 
     assert "coverage_dropout" in _kinds(failed), failed.summary
 
 
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_mid_size_dropout_is_not_excused_by_a_later_peak(golden: str) -> None:
+    """A half-size arrow that blanks for one frame fails even if the clip grows later.
+
+    Measured at scale 0.5: neighbours 34 px (mujoco) and 38 px (opencv), both under
+    0.6 x the later full-size arrow (67 / 166 px), so a whole-clip peak reference
+    excuses them. They are flat, not ramping toward the blank frame, so a local
+    reference (the neighbours and their outer neighbours) must report the dropout.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    scales = (0.5, 0.5, 0.0, 0.5, 0.5, 1.0, 1.0)
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in scales]
+    result = _audit(frames, roi)
+    assert result.passed is False, result.summary
+    assert "coverage_dropout" in _kinds(result), result.summary
+
+
 def test_scene_differencing_without_a_key_cannot_certify() -> None:
     """The fail-closed core: no key means no verdict, never a silent pass.
 
