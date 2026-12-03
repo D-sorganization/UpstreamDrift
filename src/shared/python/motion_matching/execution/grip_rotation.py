@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import math
+from dataclasses import replace
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -33,6 +34,11 @@ from src.shared.python.motion_matching.grip_contract import (
     to_grip_rotation,
 )
 from src.shared.python.motion_matching.grip_fit import grip_rotation
+from src.shared.python.motion_matching.mirrored_spec import (
+    mirror_spec_to_left_handed,
+    mirror_spec_to_right_handed,
+    require_mirror_stamp,
+)
 
 #: Hand body of each side (see ``anthropometric_geometry``): the lead (left)
 #: hand is the club, the trail (right) hand the standoff body.
@@ -292,6 +298,16 @@ def _set_visual(out: dict[str, Any], grip: GripSpec) -> None:
     hints["grip"] = visual_grip
 
 
+def _configured_hands(document: Mapping[str, Any], grip: GripSpec) -> dict[str, Any]:
+    """A right-handed ``document`` with the wrist rotations and hand placement."""
+    totals: dict[str, Sequence[float]] = {
+        str(side): euler for side, euler in to_grip_rotation(grip).items()
+    }
+    out, _ = apply_grip_rotation(document, totals)
+    _shift_closure(out, grip)
+    return out
+
+
 def apply_grip_config(
     document: Mapping[str, Any],
     grip: GripSpec,
@@ -313,19 +329,26 @@ def apply_grip_config(
 
     ``provenance`` is one of :data:`GRIP_PROVENANCE_SOURCES` for every
     parameter, or a partial mapping (the rest ``user_declared``).
-    Preconditions: a :class:`GripSpec`; a right-handed document (a mirrored
-    ``child_to_follower`` for a left-handed physical model is not implemented,
-    so ``ValueError`` rather than a silently right-handed model).
+    A left-handed document (the sagittal mirror made by
+    ``mirror_spec_to_left_handed``, #15682) is configured as the mirror of the
+    right-handed configuration: mirrored back, configured, mirrored again.
+
+    Preconditions: a :class:`GripSpec` whose handedness equals the
+    document's (``ValueError`` otherwise, never a silently right-handed
+    model); a left-handed document carries the ``handedness_mirror`` stamp.
     Postcondition: applying the same configuration to the result returns an
     equal document.
     """
     if not isinstance(grip, GripSpec):
         raise TypeError("grip must be a GripSpec")
-    if grip.handedness == "left" or subject_handedness(document) == "left":
+    side = subject_handedness(document)
+    if grip.handedness != side:
         raise ValueError(
-            "left-handed physical grip configuration is not implemented: the "
-            "wrist child_to_follower would have to be mirrored"
+            f"a {grip.handedness}-handed grip on a {side}-handed spec; pass "
+            f"GripSpec(handedness={side!r})"
         )
+    if side == "left":
+        require_mirror_stamp(document)
     prov = _provenance(provenance)
     physical = grip_spec_to_physical(grip)
     subject = document.get("subject", {})
@@ -336,11 +359,14 @@ def apply_grip_config(
         out = copy.deepcopy(dict(document))  # visual-only restyle, same physics
         _set_visual(out, grip)
         return out
-    totals: dict[str, Sequence[float]] = {}
-    for side, euler in to_grip_rotation(grip).items():
-        totals[side] = euler
-    out, _ = apply_grip_rotation(document, totals)
-    _shift_closure(out, grip)
+    if side == "left":
+        right = _configured_hands(
+            mirror_spec_to_right_handed(document), replace(grip, handedness="right")
+        )
+        out = mirror_spec_to_left_handed(right)
+        out["provenance"] = document.get("provenance", "")  # one mirror note
+    else:
+        out = _configured_hands(document, grip)
     version = int(document.get("spec_revision", {}).get("version", 0)) + 1
     out["subject"]["grip_config"] = physical
     out["subject"]["grip_provenance"] = prov
