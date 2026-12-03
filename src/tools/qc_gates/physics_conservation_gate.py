@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Final, Sequence
+from typing import Final, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -453,6 +453,107 @@ def _impulse_budget_failure(
     )
 
 
+def _parse_ballistics_arrays(
+    ball_pos_m: ArrayLike,
+    ball_vel_before_mps: ArrayLike,
+    ball_vel_after_mps: ArrayLike,
+    impulse_ns: ArrayLike,
+) -> tuple[
+    tuple[
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+    ]
+    | None,
+    str | None,
+]:
+    """Parse ballistics arrays, or return the gate's exact refusal text.
+
+    Preconditions: positions are ``(N, 3)`` and the three vectors are length-3,
+    as ``_to_points_3d`` and ``_to_vec3`` already require. Postcondition: exactly
+    one of the array tuple or the refusal is set. A record shorter than two
+    samples keeps the sample-count wording; every other parse error keeps the
+    ``Invalid ballistics inputs`` wording.
+    """
+    try:
+        pos = _to_points_3d(ball_pos_m, "ball_pos_m")
+        velocities = (
+            _to_vec3(ball_vel_before_mps, "ball_vel_before_mps"),
+            _to_vec3(ball_vel_after_mps, "ball_vel_after_mps"),
+            _to_vec3(impulse_ns, "impulse_ns"),
+        )
+    except (TypeError, ValueError) as exc:
+        return None, f"Invalid ballistics inputs: {exc}"
+    if pos.shape[0] < 2:
+        return None, f"ball_pos_m must have at least 2 samples, got {pos.shape[0]}"
+    return (pos, *velocities), None
+
+
+def _ballistics_measurements(
+    pos: NDArray[np.float64],
+    v_before: NDArray[np.float64],
+    v_after: NDArray[np.float64],
+    impulse: NDArray[np.float64],
+    *,
+    ball_mass_kg: float,
+    min_displacement_m: float,
+    impulse_tol_ns: float,
+) -> dict[str, float]:
+    """Measure motion and the impulse residual from the held launch sample.
+
+    Preconditions: ``pos`` is ``(N, 3)`` with ``N >= 2``; the vectors are
+    length-3; ``ball_mass_kg`` and ``min_displacement_m`` are finite and
+    positive; ``impulse_tol_ns`` is the tolerance the caller already accepted.
+    Postcondition: displacement and sustained apex rise are measured from the
+    held launch sample, and raw apex rise stays measured from sample 0.
+    """
+    origin = pos[_held_launch_index(pos, min_displacement_m)]
+    momentum_delta_ns = ball_mass_kg * (v_after - v_before)
+    return {
+        "displacement_m": float(np.linalg.norm(pos[-1] - origin)),
+        "apex_rise_m": float(np.max(pos[:, 2]) - pos[0, 2]),
+        "apex_rise_sustained_m": _sustained_peak_delta(pos[:, 2]) - float(origin[2]),
+        "momentum_change_ns": float(np.linalg.norm(momentum_delta_ns)),
+        "impulse_residual_ns": float(np.linalg.norm(momentum_delta_ns - impulse)),
+        "impulse_tol_ns": impulse_tol_ns,
+    }
+
+
+def _ballistics_motion_failures(
+    metrics: Mapping[str, float],
+    *,
+    min_displacement_m: float,
+    min_apex_rise_m: float,
+    impulse_tol_ns: float,
+) -> list[str]:
+    """Return the motion and residual verdict lines, with no configuration text.
+
+    Preconditions: ``metrics`` holds the six keys ``_ballistics_measurements``
+    publishes, and the three bounds are the ones the caller already accepted.
+    Postcondition: each line is the historical comparison text for one violated
+    motion or residual bound, in displacement, apex, residual order.
+    """
+    failures: list[str] = []
+    displacement_m = metrics["displacement_m"]
+    if displacement_m < min_displacement_m:
+        failures.append(
+            f"displacement_m={displacement_m:.4f} m < {min_displacement_m:.4f} m"
+        )
+    sustained_apex_rise_m = metrics["apex_rise_sustained_m"]
+    if sustained_apex_rise_m < min_apex_rise_m:
+        failures.append(
+            f"apex_rise_m={sustained_apex_rise_m:.4f} m "
+            f"(peak {metrics['apex_rise_m']:.4f} m) < {min_apex_rise_m:.4f} m"
+        )
+    impulse_residual_ns = metrics["impulse_residual_ns"]
+    if impulse_residual_ns > impulse_tol_ns:
+        failures.append(
+            f"impulse_residual_ns={impulse_residual_ns:.4f} N*s > {impulse_tol_ns:.4f} N*s"
+        )
+    return failures
+
+
 def check_post_impact_ballistics(
     ball_pos_m: ArrayLike,
     ball_vel_before_mps: ArrayLike,
@@ -498,52 +599,35 @@ def check_post_impact_ballistics(
     if bound_failure:
         return _fail(name, bound_failure)
 
-    try:
-        pos = _to_points_3d(ball_pos_m, "ball_pos_m")
-        v_before = _to_vec3(ball_vel_before_mps, "ball_vel_before_mps")
-        v_after = _to_vec3(ball_vel_after_mps, "ball_vel_after_mps")
-        impulse = _to_vec3(impulse_ns, "impulse_ns")
-    except (TypeError, ValueError) as exc:
-        return _fail(name, f"Invalid ballistics inputs: {exc}")
-
-    if pos.shape[0] < 2:
-        return _fail(
-            name, f"ball_pos_m must have at least 2 samples, got {pos.shape[0]}"
-        )
-
-    origin = pos[_held_launch_index(pos, min_displacement_m)]
-    displacement_m = float(np.linalg.norm(pos[-1] - origin))
-    apex_rise_m = float(np.max(pos[:, 2]) - pos[0, 2])
-    sustained_apex_rise_m = _sustained_peak_delta(pos[:, 2]) - float(origin[2])
-    momentum_delta_ns = ball_mass_kg * (v_after - v_before)
-    momentum_change_ns = float(np.linalg.norm(momentum_delta_ns))
-    impulse_residual_ns = float(np.linalg.norm(momentum_delta_ns - impulse))
-    metrics = {
-        "displacement_m": displacement_m,
-        "apex_rise_m": apex_rise_m,
-        "apex_rise_sustained_m": sustained_apex_rise_m,
-        "momentum_change_ns": momentum_change_ns,
-        "impulse_residual_ns": impulse_residual_ns,
-        "impulse_tol_ns": impulse_tol_ns,
-    }
-    budget_failure = _impulse_budget_failure(momentum_change_ns, impulse_tol_ns)
+    parsed, refusal = _parse_ballistics_arrays(
+        ball_pos_m, ball_vel_before_mps, ball_vel_after_mps, impulse_ns
+    )
+    if refusal is not None:
+        return _fail(name, refusal)
+    if parsed is None:
+        raise AssertionError("ballistics parse returned neither arrays nor a refusal")
+    pos, v_before, v_after, impulse = parsed
+    metrics = _ballistics_measurements(
+        pos,
+        v_before,
+        v_after,
+        impulse,
+        ball_mass_kg=ball_mass_kg,
+        min_displacement_m=min_displacement_m,
+        impulse_tol_ns=impulse_tol_ns,
+    )
+    budget_failure = _impulse_budget_failure(
+        metrics["momentum_change_ns"], impulse_tol_ns
+    )
     if budget_failure:
         return _fail(name, budget_failure, metrics)
 
-    failures: list[str] = []
-    if displacement_m < min_displacement_m:
-        failures.append(
-            f"displacement_m={displacement_m:.4f} m < {min_displacement_m:.4f} m"
-        )
-    if sustained_apex_rise_m < min_apex_rise_m:
-        failures.append(
-            f"apex_rise_m={sustained_apex_rise_m:.4f} m "
-            f"(peak {apex_rise_m:.4f} m) < {min_apex_rise_m:.4f} m"
-        )
-    if impulse_residual_ns > impulse_tol_ns:
-        failures.append(
-            f"impulse_residual_ns={impulse_residual_ns:.4f} N*s > {impulse_tol_ns:.4f} N*s"
-        )
+    failures = _ballistics_motion_failures(
+        metrics,
+        min_displacement_m=min_displacement_m,
+        min_apex_rise_m=min_apex_rise_m,
+        impulse_tol_ns=impulse_tol_ns,
+    )
     if failures:
         return _fail(
             name, "Post-impact ballistics check failed: " + "; ".join(failures), metrics
