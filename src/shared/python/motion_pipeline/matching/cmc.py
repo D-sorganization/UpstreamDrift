@@ -56,6 +56,28 @@ def _use_rust_outer_loop() -> bool:
     return _HAVE_RUST and os.environ.get("RUST_OUTER_LOOP", "1") == "1"
 
 
+def _torque_trajectory(
+    times: np.ndarray,
+    tau_all: np.ndarray,
+    rig: SkeletonRig,
+    reference: JointTrajectory,
+) -> TorqueTrajectory:
+    """Pack per-frame torques with one rig name per actuated axis."""
+    torque_frames = [
+        TorqueFrame(timestamp=float(t), tau=tau_all[i].tolist())
+        for i, t in enumerate(times)
+    ]
+    rig_joint_names: list[str] = []
+    for jname, jdef in rig.joints.items():
+        for _ in jdef.axes:
+            rig_joint_names.append(jname)
+    return TorqueTrajectory(
+        frames=torque_frames,
+        rig_joint_names=rig_joint_names,
+        metadata={"semantics": "torques", "source_id": f"{reference.id}-torques"},
+    )
+
+
 class CMCMatchingSolver(BaseMotionMatchingSolver):
     """
     Computed Muscle Control (CMC) motion matching solver.
@@ -233,21 +255,7 @@ class CMCMatchingSolver(BaseMotionMatchingSolver):
                 times, q_all, qdot_all, qddot_all, callback
             )
 
-        torque_frames = [
-            TorqueFrame(timestamp=float(t), tau=tau_all[i].tolist())
-            for i, t in enumerate(times)
-        ]
-
-        rig_joint_names: list[str] = []
-        for jname, jdef in rig.joints.items():
-            for _ in jdef.axes:
-                rig_joint_names.append(jname)
-
-        torque_traj = TorqueTrajectory(
-            frames=torque_frames,
-            rig_joint_names=rig_joint_names,
-            metadata={"semantics": "torques", "source_id": f"{reference.id}-torques"},
-        )
+        torque_traj = _torque_trajectory(times, tau_all, rig, reference)
 
         residual_report = self._compute_residual_report(reference, reference)
         solve_time = time.perf_counter() - t_start

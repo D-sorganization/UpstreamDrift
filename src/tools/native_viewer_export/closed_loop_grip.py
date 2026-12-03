@@ -1,4 +1,9 @@
-"""Closed-loop dual-grip projection wiring for native_viewer_export (#16082)."""
+"""Closed-loop dual-grip projection wiring for native_viewer_export (#16082).
+
+Every export runs :func:`seat_grip_closure` after the hands are posed (panel
+th_c1d77e90703a): the modern grip moves the trail weld onto the skinned wrist
+without refitting the bundle's arms, leaving the trail forearm 47.7 mm off.
+"""
 
 from __future__ import annotations
 
@@ -70,6 +75,55 @@ def project_bundle_q_for_worker(
             f"ori_error_rad={projected.residual.ori_error_rad:.3e}"
         )
     return np.asarray(projected.qpos[adr], dtype=np.float64)
+
+
+def closure_chain_dofs(
+    model: Any,
+    site_a: str = DEFAULT_CLOSURE_SITE_A,
+    site_b: str = DEFAULT_CLOSURE_SITE_B,
+) -> tuple[str, ...]:
+    """Joints on ``site_a``'s branch below its common ancestor with ``site_b``:
+    the trail arm, whichever hand leads, so seating never moves the club.
+    Raises ``ValueError`` for a missing site or a branch without a joint."""
+    import mujoco
+
+    chains = []
+    for site in (site_a, site_b):
+        index = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site)
+        if index < 0:
+            raise ValueError(f"model has no closure site {site!r}")
+        chain: list[int] = []
+        body = int(model.site_bodyid[index])
+        while body > 0:
+            chain, body = [*chain, body], int(model.body_parentid[body])
+        chains.append(chain)
+    branch = set(chains[0]) - set(chains[1])
+    names = tuple(
+        model.joint(j).name for j in range(model.njnt) if model.jnt_bodyid[j] in branch
+    )
+    if not names:
+        raise ValueError(f"no joint between {site_a!r} and {site_b!r}")
+    return names
+
+
+def seat_grip_closure(
+    model: Any, data: Any, q_bundle: ArrayLike, coordinate_order: Sequence[str]
+) -> NDArray[np.float64]:
+    """Bundle ``q`` with the trail hand seated on the club, for every export.
+
+    A model without both closure sites gets a copy of ``q`` back; otherwise the
+    trail arm (:func:`closure_chain_dofs`) is projected onto the closure, and
+    :class:`ClosedLoopGripError` is raised when that does not converge.
+    """
+    import mujoco
+
+    sites = (DEFAULT_CLOSURE_SITE_A, DEFAULT_CLOSURE_SITE_B)
+    if any(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) < 0 for s in sites):
+        return np.array(q_bundle, dtype=np.float64)
+    dofs = closure_chain_dofs(model)
+    return project_bundle_q_for_worker(
+        model, data, q_bundle, coordinate_order, active_dof_names=dofs
+    )
 
 
 def audit_closure_projector(

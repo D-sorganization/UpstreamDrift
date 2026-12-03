@@ -9,8 +9,9 @@ tool's :func:`draw_pose`, :class:`VideoReader` and the clip writer.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,7 @@ class OverlaySpec:
 
     @property
     def frames(self) -> int:
+        """The longest track's frame count (0 with no tracks)."""
         return max((t.frames for t in self.tracks), default=0)
 
 
@@ -91,22 +93,69 @@ def draw_legend(
     return out
 
 
+@dataclass(frozen=True)
+class TorqueOverlay:
+    """Joint-torque glyphs; drawn only when ``force_series`` and ``camera`` are set."""
+
+    force_series: Any = None
+    camera: Any = None
+    style: Any = None
+    fps: float = 30.0
+
+    def __post_init__(self) -> None:
+        require(self.fps > 0, "fps must be positive", self.fps)
+
+    def frame_at(self, frame_index: int) -> Any:
+        """The force-torque frame shown at ``frame_index``, or ``None``."""
+        series = self.force_series
+        ft_frame = series.frame_at(float(frame_index / self.fps))
+        frames = getattr(series, "frames", None)
+        if ft_frame is None and frames is not None and 0 <= frame_index < len(frames):
+            ft_frame = frames[frame_index]
+        return ft_frame
+
+
+def _draw_torques(
+    out: npt.NDArray[np.uint8], torque: TorqueOverlay, frame_index: int
+) -> npt.NDArray[np.uint8]:
+    """A copy of ``out`` with the torque glyphs of ``frame_index`` drawn on it."""
+    if torque.force_series is None or torque.camera is None:
+        return out
+    ft_frame = torque.frame_at(frame_index)
+    if ft_frame is None:
+        return out
+    from src.shared.python.force_overlay.glyphs import ForceGlyphStyle, build_glyphs
+    from src.shared.python.force_overlay.renderers.opencv_glyphs import (
+        PinholeProjector,
+        VideoGlyphStyle,
+        draw_glyphs_on_frame,
+    )
+
+    style = torque.style
+    glyph_style = style if isinstance(style, ForceGlyphStyle) else ForceGlyphStyle()
+    drawn = out.copy()
+    draw_glyphs_on_frame(
+        drawn,
+        build_glyphs(ft_frame, glyph_style),
+        PinholeProjector(torque.camera, world_frame=ft_frame.world_frame),
+        style=VideoGlyphStyle(legend_box=False),
+        world_frame=ft_frame.world_frame,
+        inplace=True,
+        qualification="capture-model inverse dynamics (point-mass model)",
+    )
+    return drawn
+
+
 def render_frame(
     frame_bgr: npt.NDArray[np.uint8],
     tracks: Sequence[Track],
     frame_index: int,
     *,
     legend: bool = True,
-    torques: bool = False,
-    joint_torques: bool = False,
-    force_series: Any = None,
-    camera: Any = None,
-    style: Any = None,
-    fps: float = 30.0,
+    torque: TorqueOverlay | None = None,
 ) -> npt.NDArray[np.uint8]:
     """Every track's visible points and bones on a copy of the frame."""
-    draw_torques = joint_torques or torques
-    out = frame_bgr.copy() if draw_torques else frame_bgr
+    out = frame_bgr.copy() if torque is not None else frame_bgr
     for track in tracks:
         pose = track.at(frame_index)
         if pose is None:
@@ -121,46 +170,13 @@ def render_frame(
             edge_colour=track.colour,
             thickness=2 if track.kind == "joints" else 1,
         )
-
-    if draw_torques and force_series is not None and camera is not None:
-        time_s = float(frame_index / fps) if fps > 0 else float(frame_index)
-        ft_frame = force_series.frame_at(time_s)
-        if ft_frame is None and hasattr(force_series, "frames"):
-            if 0 <= frame_index < len(force_series.frames):
-                ft_frame = force_series.frames[frame_index]
-        if ft_frame is not None:
-            from src.shared.python.force_overlay.glyphs import (
-                ForceGlyphStyle,
-                build_glyphs,
-            )
-            from src.shared.python.force_overlay.renderers.opencv_glyphs import (
-                PinholeProjector,
-                VideoGlyphStyle,
-                draw_glyphs_on_frame,
-            )
-
-            glyph_style = (
-                style if isinstance(style, ForceGlyphStyle) else ForceGlyphStyle()
-            )
-            glyphs = build_glyphs(ft_frame, glyph_style)
-            projector = PinholeProjector(camera, world_frame=ft_frame.world_frame)
-            vstyle = VideoGlyphStyle(legend_box=False)
-            drawn = out.copy()
-            draw_glyphs_on_frame(
-                drawn,
-                glyphs,
-                projector,
-                style=vstyle,
-                world_frame=ft_frame.world_frame,
-                inplace=True,
-                qualification="capture-model inverse dynamics (point-mass model)",
-            )
-            out = drawn
-
+    if torque is not None:
+        out = _draw_torques(out, torque, frame_index)
     return draw_legend(out, tracks) if legend else np.ascontiguousarray(out)
 
 
 def observed_track(session: Path, view: str, observation_set: str) -> PoseTrack | None:
+    """The view's named 2-D observation set, or ``None`` if it has none."""
     media = load_session(session)
     view_media = media.view(view)
     sets = view_media.observation_sets or {}
@@ -231,15 +247,15 @@ def export_overlay(
     clip: ClipRange | None = None,
     observation_set: str = "observations",
     legend: bool = True,
-    joint_torques: bool = False,
-    torques: bool = False,
-    force_series: Any = None,
+    torques: bool | TorqueOverlay = False,
 ) -> dict[str, Any]:
     """Write ``out`` (mp4) and ``out.with_suffix(".json")``; returns the sidecar.
 
-    Preconditions: the view has a playable recording; ``clip.start`` inside
-    the recording and ``<= stop``. Postcondition: the sidecar lists every
-    track drawn.
+    ``torques`` is ``True`` to draw the session's own model kinetics, or a
+    :class:`TorqueOverlay` whose missing series or camera are filled from the
+    session. Preconditions: the view has a playable recording; ``clip.start``
+    inside the recording and ``<= stop``. Postcondition: the sidecar lists
+    every track drawn.
     """
     clip = clip or ClipRange()
     start, stop, speed = clip.start, clip.stop, clip.speed
@@ -250,40 +266,7 @@ def export_overlay(
     spec = OverlaySpec.build(session, view, variants)
     observed = observed_track(session, view, observation_set)
 
-    active_torques = joint_torques or torques
-    camera = None
-    if active_torques:
-        from src.motion_capture.reconstruct.overlay3d import camera_for_view
-
-        try:
-            camera = camera_for_view(session, variants[0] if variants else "", view)
-        except (ValueError, KeyError, OSError, RuntimeError):
-            pass
-
-        if force_series is None:
-            kin_path = session / "model" / "kinetics.json"
-            angles_path = session / "model" / "joint_angles.json"
-            if kin_path.is_file() and angles_path.is_file():
-                import json
-
-                from src.motion_capture.reconstruct.model.kinematics import (
-                    ArticulatedModel,
-                )
-                from src.motion_capture.reconstruct.model.kinetics_series import (
-                    kinetics_to_force_series,
-                )
-                from src.motion_capture.reconstruct.model.registry import get_model
-
-                try:
-                    kin_data = json.loads(kin_path.read_text(encoding="utf-8"))
-                    angles_data = json.loads(angles_path.read_text(encoding="utf-8"))
-                    kin_data["q"] = angles_data.get("q")
-                    model_name = kin_data.get("model", "golfer")
-                    registered = get_model(model_name)
-                    model = ArticulatedModel(registered.spec)
-                    force_series = kinetics_to_force_series(kin_data, model)
-                except (ValueError, KeyError, OSError, RuntimeError, TypeError):
-                    pass
+    torque = _resolve_torque(session, variants, view, torques)
 
     with VideoReader(playable) as reader:
         last = (
@@ -293,6 +276,8 @@ def export_overlay(
         )
         require(0 <= start <= last, "start must be <= stop within the recording")
         fps = (reader.fps or 30.0) * speed
+        if torque is not None:
+            torque = replace(torque, fps=reader.fps or 30.0)
         writer = _writer(out, fps, (reader.width, reader.height))
         written = 0
         try:
@@ -301,14 +286,7 @@ def export_overlay(
                 if frame is None:
                     break
                 image = render_frame(
-                    frame,
-                    spec.tracks,
-                    index,
-                    legend=legend,
-                    joint_torques=active_torques,
-                    force_series=force_series,
-                    camera=camera,
-                    fps=reader.fps or 30.0,
+                    frame, spec.tracks, index, legend=legend, torque=torque
                 )
                 writer.write(_stamp(image, f"{view} f{index}"))
                 written += 1
@@ -322,7 +300,7 @@ def export_overlay(
         "speed": speed,
         "video": str(out),
         "tracks": track_metrics(spec, observed),
-        "joint_torques": active_torques,
+        "joint_torques": torque is not None,
     }
 
     write_stamped(
@@ -335,3 +313,49 @@ def export_overlay(
         base=session,
     )
     return sidecar
+
+
+def _resolve_torque(
+    session: Path, variants: Sequence[str], view: str, torques: bool | TorqueOverlay
+) -> TorqueOverlay | None:
+    """The torque overlay to draw, filling camera and series from the session."""
+    if torques is False:
+        return None
+    given = torques if isinstance(torques, TorqueOverlay) else TorqueOverlay()
+    if given.camera is None:
+        given = replace(given, camera=_torque_camera(session, variants, view))
+    if given.force_series is None:
+        given = replace(given, force_series=_session_force_series(session))
+    return given
+
+
+def _torque_camera(session: Path, variants: Sequence[str], view: str) -> Any:
+    """The view's calibrated camera, or ``None`` when it cannot be resolved."""
+    from src.motion_capture.reconstruct.overlay3d import camera_for_view
+
+    try:
+        return camera_for_view(session, variants[0] if variants else "", view)
+    except (ValueError, KeyError, OSError, RuntimeError):
+        return None
+
+
+def _session_force_series(session: Path) -> Any:
+    """Torques from the session's model kinetics and angles, or ``None``."""
+    kin_path = session / "model" / "kinetics.json"
+    angles_path = session / "model" / "joint_angles.json"
+    if not (kin_path.is_file() and angles_path.is_file()):
+        return None
+    from src.motion_capture.reconstruct.model.kinematics import ArticulatedModel
+    from src.motion_capture.reconstruct.model.kinetics_series import (
+        kinetics_to_force_series,
+    )
+    from src.motion_capture.reconstruct.model.registry import get_model
+
+    try:
+        kin_data = json.loads(kin_path.read_text(encoding="utf-8"))
+        angles_data = json.loads(angles_path.read_text(encoding="utf-8"))
+        kin_data["q"] = angles_data.get("q")
+        registered = get_model(kin_data.get("model", "golfer"))
+        return kinetics_to_force_series(kin_data, ArticulatedModel(registered.spec))
+    except (ValueError, KeyError, OSError, RuntimeError, TypeError):
+        return None

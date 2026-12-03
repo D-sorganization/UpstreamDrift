@@ -40,14 +40,13 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from src.shared.python.model_appearance.body_skin_mesh import (
     Faces,
     boundary_edges,
     clip_mesh,
+    open_loops,
     relax,
     split_mesh,
     vertex_areas,
@@ -565,18 +564,17 @@ def close_neck(layer: Layer, neck: Array, cap: NeckCapSettings) -> Layer:
     neck's end as one piece and cannot fold in itself when the head turns.
     Postcondition: that loop is closed with three faces per open edge; weights
     and faces of the layer's own vertices are kept. Raises ``ValueError`` for
-    a layer without such an end.
+    a layer without such an end, or one whose end is not a single closed ring.
     """
     if cap.apex_height_m == 0.0:
         return layer
     points, count = layer.vertices, len(layer.vertices)
-    edges = boundary_edges(layer.faces)
-    graph = coo_matrix((np.ones(len(edges)), edges.T), shape=(count, count))
-    loop = connected_components(graph, directed=False)[1][edges[:, 0]]
-    top = int(np.argmax(points[edges[:, 0], 2])) if len(edges) else 0
-    if not len(edges) or points[edges[top, 0], 2] <= neck[2]:
+    end = open_loops(points, layer.faces)[:1]
+    if not end or end[0].height_m <= neck[2]:
         raise ValueError("the layer has no open end above the neck joint")
-    edges = edges[loop == loop[top]]
+    if end[0].branching or not end[0].closed:
+        raise ValueError("the neck's open end is not one closed ring")
+    edges = end[0].edges
     ring, lip = np.unique(edges, return_inverse=True)
     first, second = edges.T
     before, after = lip.reshape(-1, 2).T

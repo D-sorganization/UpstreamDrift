@@ -20,6 +20,20 @@ from src.shared.python.analysis.dataclasses import RQAMetrics
 from src.shared.python.core.contracts import ensure, require
 
 
+def _lyapunov_nearest_neighbors(orbit: np.ndarray, window: int) -> np.ndarray:
+    """Nearest row index, excluding a temporal window around each point."""
+    from scipy.spatial.distance import cdist
+
+    count = int(orbit.shape[0])
+    dists_mat = cdist(orbit, orbit, metric="euclidean")
+    for index in range(count):
+        start = max(0, index - window)
+        end = min(count, index + window + 1)
+        dists_mat[index, start:end] = np.inf
+        dists_mat[index, index] = np.inf
+    return np.argmin(dists_mat, axis=1)
+
+
 class NonlinearDynamicsMixin:
     """Mixin for nonlinear dynamics and complexity analysis.
 
@@ -431,19 +445,7 @@ class NonlinearDynamicsMixin:
         for d in range(dim):
             orbit[:, d] = data[d * tau : d * tau + M]
 
-        nearest_neighbors = np.zeros(M, dtype=int)
-
-        from scipy.spatial.distance import cdist
-
-        dists_mat = cdist(orbit, orbit, metric="euclidean")
-
-        for i in range(M):
-            start = max(0, i - window)
-            end = min(M, i + window + 1)
-            dists_mat[i, start:end] = np.inf
-            dists_mat[i, i] = np.inf
-
-        nearest_neighbors = np.argmin(dists_mat, axis=1)
+        nearest_neighbors = _lyapunov_nearest_neighbors(orbit, window)
 
         max_steps = min(M, int(1.0 / self.dt * 0.5)) if self.dt > 0 else 10
 

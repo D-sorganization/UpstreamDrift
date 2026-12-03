@@ -293,6 +293,31 @@ def event_caption_for_time(
     return _EVENT_DISPLAY_NAMES.get(chosen, chosen.replace("_", " "))
 
 
+def swing_event_caption(swing: Any, time_s: float, impact_s: float) -> str:
+    """HUD event caption at ``time_s`` from ``swing`` provenance or swing timing.
+
+    ``swing`` is a ``core.SwingInput``: the provenance event tables win, else
+    the caption falls back to fractions of ``impact_s`` (top, pelvis reversal).
+    """
+    provenance = swing.bundle.provenance
+    for key in ("event_table", "anatomical_event_table", "events"):
+        candidate = provenance.get(key)
+        if isinstance(candidate, Mapping):
+            return event_caption_for_time(time_s, candidate)
+    end_s = (
+        float(swing.source_times_s[-1])
+        if swing.source_times_s.size
+        else max(time_s, impact_s)
+    )
+    fallback: dict[str, float] = {"address": 0.0}
+    if impact_s > 0.0:
+        fallback["top"] = 0.5 * impact_s
+        fallback["pelvis_reversal"] = 0.55 * impact_s
+    fallback["impact"] = impact_s
+    fallback["finish"] = max(end_s, impact_s)
+    return event_caption_for_time(time_s, fallback)
+
+
 @dataclass(frozen=True)
 class HudInfo:
     """Heads-up display content: time, engine, club and overlay legend."""
@@ -648,6 +673,13 @@ def draw_colour_key(img: Image8, entries: Sequence[KeyEntry]) -> Image8:
     box, size = text_panel_box(img.shape, COLOUR_KEY_TITLE, lines, "left")
     colours = [rgb for _, rgb in entries]
     return draw_text_panel(img, box, size, COLOUR_KEY_TITLE, lines, swatches=colours)
+
+
+def hud_top_px(shape: tuple[int, ...], hud: HudInfo) -> int:
+    """Top edge of the first bottom HUD row :func:`draw_hud` draws."""
+    size, width = HUD_SIZE_PX, int(shape[1])
+    rows = [r for t in hud.lines() for r in wrap_hud_line(t, width, size)]
+    return hud_line_boxes(shape, rows, size)[0][1]
 
 
 def draw_hud(img: Image8, hud: HudInfo, *, size: int = HUD_SIZE_PX) -> Image8:
