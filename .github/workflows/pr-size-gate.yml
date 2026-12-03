@@ -26,9 +26,11 @@ jobs:
     runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 5
     steps:
+      # Shallow checkout: a full-history clone of this repo no longer fits the
+      # 5-minute budget on hosted runners. The run step fetches base and head.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Report changed-line count (advisory)
         shell: bash
@@ -49,6 +51,18 @@ jobs:
             base="${{ github.event.pull_request.base.sha }}"
             head="${{ github.event.pull_request.head.sha }}"
             pr_number="${{ github.event.pull_request.number }}"
+          fi
+
+          # base...head needs the merge base: fetch both tips shallowly and
+          # deepen (bounded) only until the merge base is reachable.
+          git fetch --no-tags --depth=200 origin "$base" "$head"
+          for _ in 1 2 3 4 5; do
+            git merge-base "$base" "$head" >/dev/null 2>&1 && break
+            git fetch --no-tags --deepen=500 origin "$base" "$head"
+          done
+          if ! git merge-base "$base" "$head" >/dev/null 2>&1; then
+            echo "::warning::No merge base within bounded depth; size report skipped (advisory)."
+            exit 0
           fi
 
           args=(python3 scripts/ci/check_pr_diff_size.py \

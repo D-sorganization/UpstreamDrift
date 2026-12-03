@@ -53,3 +53,13 @@ def test_docs_governance_workflow_installs_pytest_asyncio() -> None:
     assert len(install_steps) == 1
     install_command = install_steps[0]["run"]
     assert '"pytest>=9.0.3,<9.2.0" pytest-asyncio pytest-timeout' in install_command
+
+
+def test_docs_quality_gate_checkout_has_bounded_depth() -> None:
+    """A full-history clone timed out the 5-minute job; depth must be bounded."""
+    workflow = yaml.safe_load((WORKFLOWS / "docs-ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["docs-quality-gate"]["steps"]
+    checkout = next(s for s in steps if "actions/checkout" in s.get("uses", ""))
+    assert 0 < int(checkout["with"]["fetch-depth"]) <= 500
+    verify = next(s for s in steps if s.get("name") == "Verify no source files changed")
+    assert "refs/remotes/origin/${BASE_REF}" in verify["run"]
