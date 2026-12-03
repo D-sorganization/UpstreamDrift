@@ -770,6 +770,8 @@ def _with_ztcf_zvcf(
     hands = hands_of(opts.ztcf_hands)
     if not hands:
         return _with_midhands(feed, swing, style, view, gain)
+    if opts.ztcf_hands == "compare":
+        return _with_compare(feed, swing, style, view, quantity, gain, hands)
     if opts.hand_min_cancellation:
         from src.tools.native_viewer_export import hand_min_cancellation
 
@@ -792,17 +794,32 @@ def _with_ztcf_zvcf(
     )
 
 
-def _with_midhands(
-    feed: OverlayFeed, swing: SwingInput, style: Any, case: str, gain: float
-) -> OverlayFeed:
-    """``feed`` with both hands' one force + couple at their midpoint, one
-    case per render (#15720); ``gain`` lengthens the couple too."""
+def _scaled_styles(style: Any, gain: float) -> tuple[Any, Any]:
+    """Hand style and midhands style for one arrow ``gain``.
+
+    Preconditions: ``gain`` is finite and positive (``ValueError`` from
+    :func:`ztcf_feed.gained_style`). Postcondition: the hand style carries
+    the grip kind-scale gain once, and the midhands style carries that plus
+    a single torque-scale gain. Hand torque arrows already multiply the
+    torque scale by the grip kind scale, so they must not take the
+    torque-scale replacement.
+    """
     from src.tools.native_viewer_export import ztcf_feed
+
+    hand = ztcf_feed.gained_style(style, gain)
+    couple = replace(hand, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    return hand, couple
+
+
+def _midhands_case_look(style: Any, case: str, gain: float) -> tuple[Any, Any, Any]:
+    """Settings, the hand style, and the midhands style for one case.
+
+    The midhands feed and the comparison feed both draw that single case, so
+    the refusal and the two gain styles live here once (#15720).
+    """
     from src.tools.native_viewer_export.midhands import (
         MIDHANDS_CASES,
         load_midhands_settings,
-        midhands_glyphs,
-        midhands_key,
     )
 
     if case not in MIDHANDS_CASES:
@@ -811,16 +828,61 @@ def _with_midhands(
             f"--ztcf-zvcf-view {case!r} is not one"
         )
     look = load_midhands_settings()
-    gained = ztcf_feed.gained_style(style, gain)
-    gained = replace(gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    hand, couple = _scaled_styles(style, gain)
+    return look, hand, couple
+
+
+def _with_midhands(
+    feed: OverlayFeed, swing: SwingInput, style: Any, case: str, gain: float
+) -> OverlayFeed:
+    """``feed`` with both hands' one force + couple at their midpoint, one
+    case per render (#15720); ``gain`` lengthens the couple too."""
+    from src.tools.native_viewer_export import ztcf_feed
+    from src.tools.native_viewer_export.midhands import midhands_glyphs, midhands_key
+
+    look, _, couple = _midhands_case_look(style, case, gain)
     glyphs = ztcf_feed.split_glyphs(
-        swing, lambda split: midhands_glyphs(split, case, gained, look)
+        swing, lambda split: midhands_glyphs(split, case, couple, look)
     )
     return replace(
         feed,
         extra_arrows=glyphs,
         extra_legend=look.legend(case, gain),
         colour_key=midhands_key(case, look),
+    )
+
+
+def _with_compare(
+    feed: OverlayFeed,
+    swing: SwingInput,
+    style: Any,
+    case: str,
+    quantity: str,
+    gain: float,
+    hands: Sequence[str],
+) -> OverlayFeed:
+    """``feed`` with the per-hand arrows beside the midhands equivalent of
+    one ``case`` (#15720 comparison mode); key row for each, as in the two
+    single modes; ``gain`` lengthens the hand arrows and the couple alike."""
+    from src.tools.native_viewer_export import ztcf_feed
+    from src.tools.native_viewer_export.midhands import compare_glyphs, compare_key
+
+    look, hand, couple = _midhands_case_look(style, case, gain)
+    glyphs = ztcf_feed.split_glyphs(
+        swing,
+        lambda split: compare_glyphs(
+            split, case, couple, look, quantity, gain, hand_style=hand
+        ),
+    )
+    legend = (
+        f"{look.compare_text}: "
+        f"{ztcf_feed.legend_for(gain, case, quantity, hands)}; {look.legend(case, gain)}"
+    )
+    return replace(
+        feed,
+        extra_arrows=glyphs,
+        extra_legend=legend,
+        colour_key=compare_key(case, look, quantity),
     )
 
 
