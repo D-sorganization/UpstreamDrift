@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -161,3 +162,18 @@ def test_invalid_or_incomplete_declarations_fail_closed(
     """Invalid or incomplete declarations raise ValueError."""
     with pytest.raises(ValueError):
         _audit(**overrides)
+
+
+def test_reference_is_a_buildable_latex_main_file() -> None:
+    """The LaTeX reference sits at ``<dir>/<dir>.tex`` so CI typesets it.
+
+    Regression for the merge-queue failure in
+    ``tests/ci/test_latex_references_workflow.py``: a reference stored as
+    ``loop_nullspace/motion_limits.tex`` broke the stem == directory rule.
+    """
+    research = Path(__file__).resolve().parents[3] / "docs" / "research"
+    reference = research / "nullspace_motion_limits" / "nullspace_motion_limits.tex"
+    assert reference.is_file()
+    assert not (research / "loop_nullspace" / "motion_limits.tex").exists()
+    for main in research.glob("*/*.tex"):
+        assert main.stem == main.parent.name, main
