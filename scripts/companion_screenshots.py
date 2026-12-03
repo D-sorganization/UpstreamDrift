@@ -491,7 +491,7 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     # 3. Pendulum Simulator - Dark Mobile Responsive (375x667)
     p_mob_path = target_dir / "pendulum_simulator_dark_375x667.png"
     fig_m = Figure(
-        figsize=(3.75, 6.67), dpi=100, layout="constrained", facecolor="#1a1a2e"
+        figsize=(3.75, 667 / 100), dpi=100, layout="constrained", facecolor="#1a1a2e"
     )
     axs_m = fig_m.subplots(2, 1)
     for ax in axs_m:

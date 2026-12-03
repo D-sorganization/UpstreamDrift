@@ -103,9 +103,7 @@ def test_export_overlay_writes_a_clip_and_a_sidecar(tmp_path: Path) -> None:
         export_overlay(root, "cam_a", [""], tmp_path / "x.mp4", clip=ClipRange(speed=0))
 
 
-def test_export_overlay_torques_flag_is_recorded_without_session_kinetics(
-    tmp_path: Path,
-) -> None:
+def test_export_overlay_torques_flag_without_session_kinetics(tmp_path: Path) -> None:
     """``torques=True`` with no model kinetics still writes every frame."""
     root, _ = _reconstructed_bundle(tmp_path)
     out = tmp_path / "torques.mp4"

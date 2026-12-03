@@ -885,7 +885,6 @@ def _export_manifest(
     binding, library = context.binding, context.library
     anatomy, missing = context.anatomy, context.missing
     overlays, force = context.overlays, context.force
-
     shaft = overlays.shaft if overlays else None
     shapes = overlays.shapes if overlays else None
     manifest = {

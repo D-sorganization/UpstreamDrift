@@ -60,6 +60,7 @@ class OverlaySpec:
 
     @property
     def frames(self) -> int:
+        """The longest track's frame count (0 with no tracks)."""
         return max((t.frames for t in self.tracks), default=0)
 
 
@@ -175,6 +176,7 @@ def render_frame(
 
 
 def observed_track(session: Path, view: str, observation_set: str) -> PoseTrack | None:
+    """The view's named 2-D observation set, or ``None`` if it has none."""
     media = load_session(session)
     view_media = media.view(view)
     sets = view_media.observation_sets or {}
@@ -320,13 +322,11 @@ def _resolve_torque(
     if torques is False:
         return None
     given = torques if isinstance(torques, TorqueOverlay) else TorqueOverlay()
-    camera = given.camera
-    if camera is None:
-        camera = _torque_camera(session, variants, view)
-    series = given.force_series
-    if series is None:
-        series = _session_force_series(session)
-    return replace(given, camera=camera, force_series=series)
+    if given.camera is None:
+        given = replace(given, camera=_torque_camera(session, variants, view))
+    if given.force_series is None:
+        given = replace(given, force_series=_session_force_series(session))
+    return given
 
 
 def _torque_camera(session: Path, variants: Sequence[str], view: str) -> Any:
