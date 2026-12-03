@@ -26,6 +26,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.engines.physics_engines.pinocchio.python.crocoddyl_action import (
+    NodeIntegration,
+    TrackingOptions,
     make_action_models,
     tracking_rollout,
 )
@@ -543,10 +545,12 @@ def _resume_from_candidate(
             v_ref[m - 1 :],
             a_ref[m - 1 :],
             dt,
-            kp=settings.tracking_kp,
-            kd=settings.tracking_kd,
-            effort_bounds=effort_bounds,
-            ridge=settings.warm_start_ridge,
+            TrackingOptions(
+                kp=settings.tracking_kp,
+                kd=settings.tracking_kd,
+                effort_bounds=effort_bounds,
+                ridge=settings.warm_start_ridge,
+            ),
             q0=q_track[m - 1],
             v0=v_track[m - 1],
         )
@@ -600,10 +604,12 @@ def run_fit(
         v_ik,
         a_ik,
         dt,
-        kp=settings.tracking_kp,
-        kd=settings.tracking_kd,
-        effort_bounds=effort_bounds,
-        ridge=settings.warm_start_ridge,
+        TrackingOptions(
+            kp=settings.tracking_kp,
+            kd=settings.tracking_kd,
+            effort_bounds=effort_bounds,
+            ridge=settings.warm_start_ridge,
+        ),
     )
     warm_start_source = "tracking_rollout"
     if warm_start_candidate is not None:
@@ -677,9 +683,11 @@ def run_fit(
             inputs.weights,
             effort_bounds,
             dt,
-            node_integrator=settings.node_integrator,
-            substeps=settings.node_substeps,
-            rtol=settings.rk45_rtol,
+            NodeIntegration(
+                node_integrator=settings.node_integrator,
+                substeps=settings.node_substeps,
+                rtol=settings.rk45_rtol,
+            ),
         )
         problem = crocoddyl.ShootingProblem(xs_prev[0], running, terminal)
         fddp = crocoddyl.SolverBoxFDDP(problem)

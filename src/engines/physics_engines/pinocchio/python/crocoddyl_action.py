@@ -26,6 +26,7 @@ driver, so this module stays free of engine imports.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Protocol, TypeAlias
 
 import numpy as np
@@ -162,32 +163,66 @@ def rk45_node_step(
     )
 
 
-def make_action_models(
-    crocoddyl: Any,
-    ctx: PlantContext,
-    targets: MarkerTargets,
-    weights: FitWeights,
-    effort_bounds: Array,
-    dt: float,
-    *,
-    node_integrator: str = "rk45",
-    rtol: float = 1e-6,
-    atol: float = 1e-8,
-    substeps: int = 1,
-) -> tuple[list[Any], Any]:
-    """Running models for every node but the last, plus the terminal model."""
-    require(dt > 0.0, "dt must be positive", dt)
-    require(
-        node_integrator in ("rk45", "implicit_euler"),
-        "unknown node integrator",
-        node_integrator,
+@dataclass(frozen=True)
+class NodeIntegration:
+    """Node rollout: ``"rk45"`` (rtol/atol) or ``"implicit_euler"`` (substeps)."""
+
+    node_integrator: str = "rk45"
+    rtol: float = 1e-6
+    atol: float = 1e-8
+    substeps: int = 1
+
+    def __post_init__(self) -> None:
+        require(
+            self.node_integrator in ("rk45", "implicit_euler"),
+            "unknown node integrator",
+            self.node_integrator,
+        )
+        require(self.substeps >= 1, "substeps must be at least 1", self.substeps)
+
+
+@dataclass(frozen=True)
+class _ActionSpec:
+    """Everything the running action models of one problem share."""
+
+    ctx: PlantContext
+    targets: MarkerTargets
+    weights: FitWeights
+    effort_bounds: Array
+    dt: float
+    integration: NodeIntegration
+    nu: int
+
+
+def _node_dynamics(spec: _ActionSpec, x: Array, u: Array) -> tuple[Array, Array, Any]:
+    """Next state, implicit-Euler sensitivity ``S`` and plant derivatives of a node."""
+    ctx, dt, integration = spec.ctx, spec.dt, spec.integration
+    q, v = x[: ctx.n], x[ctx.n :]
+    tau = ctx.effort_vector(u)
+    der = ctx.derivatives(q, v, tau)
+    solve = np.asarray(
+        np.linalg.solve(np.eye(ctx.n) - dt * np.asarray(der.dv), np.eye(ctx.n)),
+        dtype=float,
     )
-    require(substeps >= 1, "substeps must be at least 1", substeps)
-    n_nodes = targets.targets.shape[0]
-    require(n_nodes >= 2, "at least two nodes are required", n_nodes)
-    nu = int(ctx.actuated.sum())
-    require(effort_bounds.shape == (nu,), "one effort bound per actuated coordinate")
-    state = crocoddyl.StateVector(2 * ctx.n)
+    if integration.node_integrator == "rk45":
+        q_next, v_next = rk45_node_step(
+            ctx, q, v, tau, dt, rtol=integration.rtol, atol=integration.atol
+        )
+    elif integration.substeps == 1:
+        accel = ctx.acceleration(q, v, tau)
+        v_next = v + dt * solve @ accel
+        q_next = q + dt * v_next
+    else:
+        q_next, v_next = implicit_euler_substeps(
+            ctx, q, v, tau, dt, integration.substeps
+        )
+    return np.concatenate([q_next, v_next]), solve, der
+
+
+def _running_action_class(crocoddyl: Any, state: Any, spec: _ActionSpec) -> type:
+    """Crocoddyl running-node action model bound to ``spec``."""
+    ctx, targets, weights = spec.ctx, spec.targets, spec.weights
+    dt, nu, effort_bounds = spec.dt, spec.nu, spec.effort_bounds
     wl_i, wr_i = targets.waist_indices
 
     class ImplicitEulerAction(crocoddyl.ActionModelAbstract):  # type: ignore[misc]
@@ -209,24 +244,7 @@ def make_action_models(
             self._cache: dict[str, Any] = {}
 
         def _dynamics(self, x: Array, u: Array) -> tuple[Array, Array, Any]:
-            q, v = x[: ctx.n], x[ctx.n :]
-            tau = ctx.effort_vector(u)
-            der = ctx.derivatives(q, v, tau)
-            solve = np.asarray(
-                np.linalg.solve(np.eye(ctx.n) - dt * np.asarray(der.dv), np.eye(ctx.n)),
-                dtype=float,
-            )
-            if node_integrator == "rk45":
-                q_next, v_next = rk45_node_step(
-                    ctx, q, v, tau, dt, rtol=rtol, atol=atol
-                )
-            elif substeps == 1:
-                accel = ctx.acceleration(q, v, tau)
-                v_next = v + dt * solve @ accel
-                q_next = q + dt * v_next
-            else:
-                q_next, v_next = implicit_euler_substeps(ctx, q, v, tau, dt, substeps)
-            return np.concatenate([q_next, v_next]), solve, der
+            return _node_dynamics(spec, x, u)
 
         def calc(self, data: Any, x: Array, u: Array | None = None) -> None:
             u_arr = np.zeros(nu) if u is None else np.asarray(u, dtype=float)
@@ -291,6 +309,31 @@ def make_action_models(
         def createData(self) -> Any:
             return crocoddyl.ActionDataAbstract(self)
 
+    return ImplicitEulerAction
+
+
+def make_action_models(
+    crocoddyl: Any,
+    ctx: PlantContext,
+    targets: MarkerTargets,
+    weights: FitWeights,
+    effort_bounds: Array,
+    dt: float,
+    integration: NodeIntegration | None = None,
+) -> tuple[list[Any], Any]:
+    """Running models for every node but the last, plus the terminal model."""
+    require(dt > 0.0, "dt must be positive", dt)
+    n_nodes = targets.targets.shape[0]
+    require(n_nodes >= 2, "at least two nodes are required", n_nodes)
+    nu = int(ctx.actuated.sum())
+    require(effort_bounds.shape == (nu,), "one effort bound per actuated coordinate")
+    state = crocoddyl.StateVector(2 * ctx.n)
+    wl_i, wr_i = targets.waist_indices
+    spec = _ActionSpec(
+        ctx, targets, weights, effort_bounds, dt, integration or NodeIntegration(), nu
+    )
+    running_action = _running_action_class(crocoddyl, state, spec)
+
     class TerminalAction(crocoddyl.ActionModelAbstract):  # type: ignore[misc]
         def __init__(self) -> None:
             crocoddyl.ActionModelAbstract.__init__(self, state, 0, 1)
@@ -323,7 +366,7 @@ def make_action_models(
         def createData(self) -> Any:
             return crocoddyl.ActionDataAbstract(self)
 
-    running = [ImplicitEulerAction(node) for node in range(n_nodes - 1)]
+    running = [running_action(node) for node in range(n_nodes - 1)]
     return running, TerminalAction()
 
 
@@ -365,17 +408,31 @@ def implicit_euler_rollout(
     return q, v
 
 
+@dataclass(frozen=True)
+class TrackingOptions:
+    """Computed-torque gains, effort bounds and least-squares ridge of a warm start."""
+
+    kp: float
+    kd: float
+    effort_bounds: Array
+    ridge: float
+
+    def __post_init__(self) -> None:
+        require(
+            self.kp >= 0.0 and self.kd >= 0.0,
+            "tracking gains must be nonnegative",
+            (self.kp, self.kd),
+        )
+
+
 def tracking_rollout(
     ctx: PlantContext,
     q_ref: Array,
     v_ref: Array,
     a_ref: Array,
     dt: float,
+    options: TrackingOptions,
     *,
-    kp: float,
-    kd: float,
-    effort_bounds: Array,
-    ridge: float,
     q0: Array | None = None,
     v0: Array | None = None,
 ) -> tuple[Array, Array, Array]:
@@ -391,7 +448,8 @@ def tracking_rollout(
     which FDDP handles far better than a kinematic guess with a finite-difference
     velocity. Returns (q, v, us).
     """
-    require(kp >= 0.0 and kd >= 0.0, "tracking gains must be nonnegative", (kp, kd))
+    kp, kd, effort_bounds = options.kp, options.kd, options.effort_bounds
+    ridge = options.ridge
     n_nodes = q_ref.shape[0]
     q = np.empty_like(q_ref)
     v = np.empty_like(v_ref)
