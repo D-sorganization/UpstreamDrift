@@ -626,7 +626,7 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "--closed-loop-grip",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+        help="kept for compatibility: every export now seats the trail arm (#16082)",
     )
     p.add_argument(
         "--no-ball",

@@ -27,6 +27,7 @@ from src.engines.physics_engines.opensim.python.full_body_grip_topology import (
     build_bushing_spec,
 )
 from src.shared.python.contracts import precondition
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
 from src.engines.physics_engines.opensim.python.full_body_grip_contact import (
     ContactGripConfig,
@@ -768,6 +769,43 @@ def _check_grip_model(
         raise ValueError("grip_contact is only valid with grip_model='contact'")
 
 
+def _fill_full_body_model(
+    model: ET.Element,
+    spec: Mapping[str, Any],
+    choices: Mapping[str, Any],
+    interface: GripInterface | None,
+    grip_contact: ContactGripConfig | None,
+) -> tuple[list[str], Any]:
+    """Fill body, joint, constraint, force, and contact-grip sections."""
+    _build_ground(model)
+
+    grav = spec.get("gravity_m_s2", [0.0, -GRAVITY_M_S2, 0.0])
+    ET.SubElement(model, "gravity").text = _format_numbers(grav)
+    ET.SubElement(model, "length_units").text = "m"
+    ET.SubElement(model, "force_units").text = "N"
+
+    _build_bodyset(model, spec, choices["club_geometry_ref"], choices["club_finish"])
+    coords = _build_jointset(model, spec)
+
+    # ControllerSet (empty container for OpenSim compliance)
+    cset = ET.SubElement(model, "ControllerSet", attrib={"name": "controllerset"})
+    ET.SubElement(cset, "objects")
+    ET.SubElement(cset, "groups")
+
+    _build_constraintset(model, spec, closure_type=choices["closure_type"])
+    _build_forceset(model, spec, coords, actuate_root=choices["actuate_root"])
+    if interface is not None and choices["grip_model"] == "bushing":
+        _build_bushing_forces(model, spec, interface)
+    _build_markerset(model, spec)
+    _build_contact_geometries(model, spec)
+    contact_receipt = None
+    if interface is not None and grip_contact is not None:
+        contact_receipt = build_contact_grip(
+            model, spec, interface, grip_contact, _grip_body_names(spec)
+        )
+    return coords, contact_receipt
+
+
 @precondition(
     lambda spec, **kwargs: bool(spec), "spec mapping or bytes must not be empty"
 )
@@ -827,33 +865,19 @@ def export_full_body_osim(
 
     root = ET.Element("OpenSimDocument", attrib={"Version": "40000"})
     model = ET.SubElement(root, "Model", attrib={"name": model_name})
-
-    _build_ground(model)
-
-    grav = spec.get("gravity_m_s2", [0.0, -9.80665, 0.0])
-    ET.SubElement(model, "gravity").text = _format_numbers(grav)
-    ET.SubElement(model, "length_units").text = "m"
-    ET.SubElement(model, "force_units").text = "N"
-
-    _build_bodyset(model, spec, club_geometry_ref, club_finish)
-    coords = _build_jointset(model, spec)
-
-    # ControllerSet (empty container for OpenSim compliance)
-    cset = ET.SubElement(model, "ControllerSet", attrib={"name": "controllerset"})
-    ET.SubElement(cset, "objects")
-    ET.SubElement(cset, "groups")
-
-    _build_constraintset(model, spec, closure_type=closure_type)
-    _build_forceset(model, spec, coords, actuate_root=actuate_root)
-    if interface is not None and grip_model == "bushing":
-        _build_bushing_forces(model, spec, interface)
-    _build_markerset(model, spec)
-    _build_contact_geometries(model, spec)
-    contact_receipt = None
-    if interface is not None and grip_contact is not None:
-        contact_receipt = build_contact_grip(
-            model, spec, interface, grip_contact, _grip_body_names(spec)
-        )
+    coords, contact_receipt = _fill_full_body_model(
+        model,
+        spec,
+        {
+            "closure_type": closure_type,
+            "actuate_root": actuate_root,
+            "club_geometry_ref": club_geometry_ref,
+            "club_finish": club_finish,
+            "grip_model": grip_model,
+        },
+        interface,
+        grip_contact,
+    )
 
     xml_text = ET.tostring(root, encoding="utf-8").decode("utf-8")
     model_sha = hashlib.sha256(raw_bytes).hexdigest()
