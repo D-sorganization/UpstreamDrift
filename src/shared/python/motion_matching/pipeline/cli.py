@@ -364,6 +364,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="MuJoCo marker IK backend (lm or mujoco-minimize)",
     )
     parser.add_argument(
+        "--impulse-ramp",
+        action="store_true",
+        help="opt in to the #16082 exact impulse ramp in tracking references "
+        "(off: it leads the plant impact latch by ~7.5 ms, #16131)",
+    )
+    parser.add_argument(
         "--tracking",
         choices=["kkt", "mj-inverse", "wrench-qp"],
         default="kkt",
@@ -1281,6 +1287,7 @@ def _simulate_and_receipt(
     """Execute forward dynamics tracking replay, renders, and receipt generation."""
     args = ctx.args
     tracking = getattr(args, "tracking", "kkt")
+    lane.impulse_ramp_enabled = bool(getattr(args, "impulse_ramp", False))
     q_track = smooth_lane_into_receipt(
         q_ref, lane, TRACKING_CUTOFF_HZ, sim=sim, ik_report=ik_report
     )

@@ -6962,8 +6962,10 @@ outside the swing. The swing is smoothed in one continuous pass, and
 \texttt{ik.impact\_split.impulse\_ramp} records \texttt{applied: false} with
 the reason. When the ramp applies, the receipt records the ramp time,
 duration, $\Delta v$, the club impulse, the ball speed and the effective mass.
-The kinematic reference stages, which have no simulator, keep the split
-low-pass.
+The kinematic stages, and tracking without \texttt{-{}-impulse-ramp}, keep the
+split low-pass: the ramp is latched at the capture passage about 7.5 ms before
+the plant's face-passage latch, which raised peak joint torque from 1098 to
+2739 N\,m (\#16131 review), so it stays opt-in until those latches agree.
 
 \paragraph{Evidence.}
 \texttt{tests/unit/motion\_matching/pipeline/test\_impulse\_ramp\_16082.py}

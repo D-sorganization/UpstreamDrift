@@ -340,6 +340,8 @@ class Lane:
     #: How the tracking reference crossed impact (#16082 Option B); set by
     #: ``smooth_lane``.
     impulse_ramp_report: dict[str, Any] | None = None
+    #: Opt-in for that ramp; off until reference and plant latch agree (#16131).
+    impulse_ramp_enabled: bool = False
 
     def __init__(
         self,

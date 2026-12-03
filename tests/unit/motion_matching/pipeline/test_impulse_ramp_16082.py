@@ -61,6 +61,18 @@ def _times() -> np.ndarray:
     return np.arange(N) / RATE
 
 
+def _lane(plan: ImpactForce | None, *, enabled: bool = True) -> SimpleNamespace:
+    """A tracking lane impacting at ``T_I``; ``enabled`` is the ramp opt-in."""
+    return SimpleNamespace(
+        rate_hz=RATE,
+        impact_index=360,
+        impact_time_s=T_I,
+        ball_impact=plan,
+        pre_contact_cutoff_hz=None,
+        impulse_ramp_enabled=enabled,
+    )
+
+
 def test_jump_is_the_constrained_inverse_inertia_times_the_ball_impulse() -> None:
     q, v = np.array([0.1, 0.2, 0.3]), np.array([-30.0, 2.0, 1.0])
     dv, hit = impulse_velocity_jump(_plan(), q, v, _poses, _accel)
@@ -110,13 +122,7 @@ def test_ramp_is_the_fixed_point_of_the_smoothed_pre_impact_state() -> None:
 def test_lane_without_a_usable_impulse_is_smoothed_continuously_with_a_reason() -> None:
     t = _times()
     q = np.c_[np.sin(2 * t), np.cos(t), t]
-    lane = SimpleNamespace(
-        rate_hz=RATE,
-        impact_index=360,
-        impact_time_s=T_I,
-        ball_impact=None,
-        pre_contact_cutoff_hz=None,
-    )
+    lane = _lane(None)
     out = ref.smooth_lane(q, lane, 12.0, sim=SIM)
     np.testing.assert_allclose(out, ref.smooth_reference(q, RATE, 12.0))
     assert lane.impulse_ramp_report == {
@@ -128,13 +134,7 @@ def test_lane_without_a_usable_impulse_is_smoothed_continuously_with_a_reason() 
 def test_lane_with_an_impulse_gets_the_ramp_and_its_record() -> None:
     t = _times()
     q = np.c_[-30.0 * t, 2.0 * t, 1.0 * t]
-    lane = SimpleNamespace(
-        rate_hz=RATE,
-        impact_index=360,
-        impact_time_s=T_I,
-        ball_impact=_plan(),
-        pre_contact_cutoff_hz=None,
-    )
+    lane = _lane(_plan())
     out = ref.smooth_lane(q, lane, 12.0, sim=SIM)
     ramp = ref.impulse_ramp(q, RATE, 12.0, impact_time_s=T_I, plan=_plan(), sim=SIM)
     np.testing.assert_allclose(
@@ -166,16 +166,20 @@ def test_ramp_and_split_exclude_each_other() -> None:
 def test_tracking_smoothing_refreshes_the_receipt_impact_split() -> None:
     """The receipt carries the ramp decided at tracking time, after IK."""
     t = _times()
-    lane = SimpleNamespace(
-        rate_hz=RATE,
-        impact_index=360,
-        impact_time_s=T_I,
-        ball_impact=None,
-        pre_contact_cutoff_hz=None,
-    )
+    lane = _lane(None)
     lane.impact_split_report = lambda: {"impulse_ramp": lane.impulse_ramp_report}
     ik_report = {"impact_split": {"source": "built before tracking"}}
     q = np.c_[np.sin(2 * t), np.cos(t), t]
     out = ref.smooth_lane_into_receipt(q, lane, 12.0, sim=SIM, ik_report=ik_report)
     np.testing.assert_allclose(out, ref.smooth_reference(q, RATE, 12.0))
     assert ik_report["impact_split"]["impulse_ramp"]["applied"] is False
+
+
+def test_tracking_ramp_is_opt_in_and_off_keeps_the_capture_split() -> None:
+    """#16131: the ramp leads the plant latch ~7.5 ms, so it is opt-in."""
+    t = _times()
+    q = np.c_[-30.0 * t, 2.0 * t, 1.0 * t]
+    lane = _lane(_plan(), enabled=False)
+    out = ref.smooth_lane(q, lane, 12.0, sim=SIM)
+    np.testing.assert_allclose(out, ref.smooth_lane(q, lane, 12.0))
+    assert lane.impulse_ramp_report == {"applied": False, "reason": ref.RAMP_OFF_REASON}

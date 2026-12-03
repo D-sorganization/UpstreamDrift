@@ -284,6 +284,7 @@ def impulse_ramp(
 NO_PLAN_REASON = (
     "no ball impact plan: impulse ramp unavailable, smoothed without a split"
 )
+RAMP_OFF_REASON = "impulse ramp not opted in: split at the capture impact"
 
 
 def smooth_lane(
@@ -301,10 +302,14 @@ def smooth_lane(
     pass at the lane's selected cutoff (its release-preserving cutoff when
     one was selected, else ``cutoff_hz``). Without a plan, or when the latch
     is rejected, the swing is smoothed continuously with no split. Either
-    way ``lane.impulse_ramp_report`` records what was done and why.
+    way ``lane.impulse_ramp_report`` records what was done and why. Opt-in
+    (``lane.impulse_ramp_enabled``); otherwise the capture split, #16131.
     """
     split = getattr(lane, "impact_index", None)
     pre = getattr(lane, "pre_contact_cutoff_hz", None) if split is not None else None
+    if sim is not None and not getattr(lane, "impulse_ramp_enabled", False):
+        lane.impulse_ramp_report = {"applied": False, "reason": RAMP_OFF_REASON}
+        sim = None
     if sim is None:
         return smooth_reference(
             q, lane.rate_hz, cutoff_hz, impact_index=split, pre_contact_cutoff_hz=pre
