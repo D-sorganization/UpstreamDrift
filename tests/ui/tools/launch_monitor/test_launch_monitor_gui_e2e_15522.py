@@ -42,6 +42,7 @@ def _select_tab(window: LaunchMonitorAnalyticsWindow, label: str) -> None:
     """Click the tab with this label."""
     tabs = window.main_widget.tabs
     bar = tabs.tabBar()
+    assert bar is not None
     index = next(i for i in range(tabs.count()) if tabs.tabText(i) == label)
     _mouse_click(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
     assert tabs.currentIndex() == index
