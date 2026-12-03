@@ -12,7 +12,6 @@ import pytest
 
 pytest.importorskip("PyQt6")
 pytest.importorskip("matplotlib")
-pytest.importorskip("sklearn")
 
 from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
