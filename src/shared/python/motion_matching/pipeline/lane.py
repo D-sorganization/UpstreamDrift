@@ -1055,9 +1055,21 @@ def add_trajectory_convergence_arguments(parser: Any) -> None:
     )
 
 
-def apply_stance_arguments(lane: Lane, args: Any) -> None:
-    """Hand ``lane`` the stance flags of ``args`` (#15296): the free slide of
-    the first full-capture solve and the soft anchor of every planted one."""
+def add_impulse_ramp_argument(parser: Any) -> None:
+    """``--impulse-ramp``: opt in to the #16082 tracking ramp (default off)."""
+    parser.add_argument(
+        "--impulse-ramp",
+        action="store_true",
+        help="opt in to the #16082 exact impulse ramp in tracking references "
+        "(off: it leads the plant impact latch by ~7.5 ms, #16131)",
+    )
+
+
+def apply_lane_arguments(lane: Lane, args: Any) -> None:
+    """Hand ``lane`` the per-lane flags of ``args``: the free slide of the
+    first full-capture solve and the soft anchor of every planted one
+    (#15296), and the impulse-ramp opt-in (#16131)."""
+    lane.impulse_ramp_enabled = bool(getattr(args, "impulse_ramp", False))
     lane.stance_slide = bool(getattr(args, "ik_free_stance_slide", False))
     lane.set_stance_anchor(
         getattr(args, "ik_stance_anchor_weight", None),

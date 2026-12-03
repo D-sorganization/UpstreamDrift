@@ -101,8 +101,9 @@ from src.shared.python.motion_matching.pipeline.gaze_tracking import (
 )
 from src.shared.python.motion_matching.pipeline.lane import (
     Lane,
+    add_impulse_ramp_argument,
     add_trajectory_convergence_arguments,
-    apply_stance_arguments,
+    apply_lane_arguments,
     configure_lane,
     document_seed,
     expand_stance_for_width,
@@ -364,12 +365,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="MuJoCo marker IK backend (lm or mujoco-minimize)",
     )
     parser.add_argument(
-        "--impulse-ramp",
-        action="store_true",
-        help="opt in to the #16082 exact impulse ramp in tracking references "
-        "(off: it leads the plant impact latch by ~7.5 ms, #16131)",
-    )
-    parser.add_argument(
         "--tracking",
         choices=["kkt", "mj-inverse", "wrench-qp"],
         default="kkt",
@@ -464,6 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_turn_split_arguments(parser)
     add_trajectory_convergence_arguments(parser)
+    add_impulse_ramp_argument(parser)
     add_placement_arguments(parser)
     add_hip_zero_twist_argument(parser)
     add_knee_flexion_argument(parser)
@@ -1287,10 +1283,7 @@ def _simulate_and_receipt(
     """Execute forward dynamics tracking replay, renders, and receipt generation."""
     args = ctx.args
     tracking = getattr(args, "tracking", "kkt")
-    lane.impulse_ramp_enabled = bool(getattr(args, "impulse_ramp", False))
-    q_track = smooth_lane_into_receipt(
-        q_ref, lane, TRACKING_CUTOFF_HZ, sim=sim, ik_report=ik_report
-    )
+    q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
     zmp = lane_reference_zmp(sim, lane, q_track)
     q_track, zmp, zmp_filter_report, centroidal_report = _feasibility_filters(
         args, (lane, kin, sim, ctx.log), q_track, zmp
@@ -1541,7 +1534,7 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         getattr(args, "ik_iterations", None),
         getattr(args, "ik_spin_prior_weight", None),
     )
-    apply_stance_arguments(lane, args)
+    apply_lane_arguments(lane, args)
     solved = _targets_and_solve(ctx, lane, cal_res, labels)
     placement_reports: list[dict[str, Any]] = []
     for _ in range(getattr(args, "placement_passes", 0)):

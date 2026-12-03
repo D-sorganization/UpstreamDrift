@@ -343,7 +343,6 @@ def smooth_lane_into_receipt(
     q: np.ndarray,
     lane: Any,
     cutoff_hz: float,
-    *,
     sim: Any,
     ik_report: dict[str, Any],
 ) -> np.ndarray:
