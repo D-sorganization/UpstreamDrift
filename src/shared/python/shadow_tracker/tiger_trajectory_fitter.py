@@ -34,8 +34,13 @@ _DROP = frozenset(
     )
 )
 _N_DOF: Final[int] = 12
-_LB = np.array([-0.5, -0.8, -1.5, -2.2, 0.0, -2.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
-_UB = np.array([1.2, 0.8, 1.5, 2.2, 2.5, 2.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
+# Shoulder elevation (cols 3/5) reaches -2.9 rad on the pinned 2000 capture, and
+# the model's LSInputY/RSInputY hinges are unlimited (model.xml); the old +/-2.2
+# was a heuristic cap that bound-pinned every late-phase arm (#15837). 3.2 is
+# where the measured overlay residual plateaus; past it the coupled arms drift
+# and grip closure fails (4.0 -> 15.7 mm > the 15 mm gate).
+_LB = np.array([-0.5, -0.8, -1.5, -3.2, 0.0, -3.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
+_UB = np.array([1.2, 0.8, 1.5, 3.2, 2.5, 3.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
 
 
 def _sha256(payload: dict[str, Any]) -> str:

@@ -104,7 +104,9 @@ _KEYFRAME_PHASES: Final[dict[str, str]] = {
 #: The one held-out blocker that does not void frame placement: it bounds
 #: scoring precision, not which frame was labelled (#15837).
 _NOISE_BLOCKER: Final[str] = "annotator_noise_floor_unmeasured"
-# joint name -> clip limit, in the shipped #15837 delta-from-address order
+# joint name -> clip limit, in the shipped #15837 delta-from-address order.
+# The shoulder-elevation clips track the fitter's widened +/-3.2 bound: a
+# driver clip below the bound would silently re-freeze the late-phase arms.
 _JOINTS = (
     ("HipInputX", 1.8),
     ("HipInputY", 0.8),
@@ -112,9 +114,9 @@ _JOINTS = (
     ("TorsoInput", 0.8),
     ("SpineInputX", 0.8),
     ("SpineInputY", 0.8),
-    ("LSInputY", 2.2),
+    ("LSInputY", 3.2),
     ("LEInput", 2.0),
-    ("RSInputY", 2.2),
+    ("RSInputY", 3.2),
     ("REInput", 2.0),
     ("knee_angle_l", 2.2),
     ("knee_angle_r", 2.2),

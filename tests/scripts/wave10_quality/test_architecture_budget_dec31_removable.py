@@ -65,6 +65,22 @@ _REMOVED: tuple[tuple[str, str, str], ...] = (
         "NativeVideoSession.submit",
         "function-lines",
     ),
+    # Batch 2: torque options grouped, export context bundled, validators split.
+    ("src/tools/capture_rig/overlay_render.py", "render_frame", "parameters"),
+    ("src/tools/capture_rig/overlay_render.py", "export_overlay", "function-lines"),
+    ("src/tools/capture_rig/overlay_render.py", "export_overlay", "parameters"),
+    (
+        "src/shared/python/workspace/necromatcher_video.py",
+        "_write_export",
+        "parameters",
+    ),
+    (
+        "src/shared/python/workspace/necromatcher_video.py",
+        "_export_manifest",
+        "parameters",
+    ),
+    ("scripts/companion_screenshots.py", "verify_screenshot_record", "function-lines"),
+    ("scripts/companion_screenshots.py", "parse_registry", "function-lines"),
 )
 
 _PINOCCHIO_FIT = (
