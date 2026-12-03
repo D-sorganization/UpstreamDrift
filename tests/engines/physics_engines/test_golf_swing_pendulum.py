@@ -144,6 +144,7 @@ class TestUninitDefaults:
                 np.array([0.1, 0.2]), np.array([0.0, 0.0])
             )
 
+    @pytest.mark.unit
     def test_zvbl_zero(self, uninitialized_engine: GolfSwingPendulumEngine) -> None:
         with pytest.raises(StateError, match=r"compute_zvbl.*engine not initialized"):
             uninitialized_engine.compute_zvbl(np.array([0.1, 0.2]))
@@ -195,6 +196,7 @@ class TestArgValidation:
         with pytest.raises(ValueError):
             engine.compute_ztcf(None, np.zeros(2))  # type: ignore[arg-type]
 
+    @pytest.mark.unit
     def test_zvbl_none_raises(self, engine: GolfSwingPendulumEngine) -> None:
         with pytest.raises(ValueError):
             engine.compute_zvbl(None)  # type: ignore[arg-type]
