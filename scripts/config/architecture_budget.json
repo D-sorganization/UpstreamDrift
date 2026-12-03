@@ -296,14 +296,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py",
-      "symbol": "fit_swing_drake_autodiff",
-      "rule": "function-lines",
-      "owner": "@dieterolson",
-      "reason": "Issue #8959 Bolt micro-optimization caused budget validation to fail. Requires decomposition later.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
       "symbol": "_analytical_jacobian",
       "rule": "function-lines",
