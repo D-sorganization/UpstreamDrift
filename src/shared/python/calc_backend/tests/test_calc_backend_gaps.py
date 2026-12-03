@@ -37,17 +37,17 @@ class TestThermalProfileErrorPath:
     def _valid_request(self, **overrides):
         from calc_backend.contracts.thermal_profile import ThermalProfileRequest
 
-        kwargs = {
-            "initial_temp_c": 20.0,
-            "ambient_temp_c": 20.0,
-            "thermal_mass_j_per_k": 500.0,
-            "heat_loss_coeff_w_per_k": 5.0,
-            "power_w": 1000.0,
-            "power_profile": "constant",
-            "t_start_s": 0.0,
-            "t_end_s": 100.0,
-            "num_points": 10,
-        }
+        kwargs = dict(
+            initial_temp_c=20.0,
+            ambient_temp_c=20.0,
+            thermal_mass_j_per_k=500.0,
+            heat_loss_coeff_w_per_k=5.0,
+            power_w=1000.0,
+            power_profile="constant",
+            t_start_s=0.0,
+            t_end_s=100.0,
+            num_points=10,
+        )
         kwargs.update(overrides)
         return ThermalProfileRequest(**kwargs)
 
@@ -69,7 +69,7 @@ class TestThermalProfileErrorPath:
         assert "division by zero" in exc_info.value.detail
 
     def test_unknown_power_profile_fails_closed(self):
-        """An unknown profile is rejected, not silently treated as constant (#16201)."""
+        """An unknown profile is rejected, not silently treated as constant (#6019)."""
         from calc_backend.routers.thermal_profile import _solve_thermal_profile
 
         req = self._valid_request(power_profile="custom_unknown")
@@ -317,15 +317,15 @@ class TestPressureDropInlineBranches:
     def _req(self, **overrides):
         from calc_backend.contracts.pressure_drop import PressureDropRequest
 
-        kwargs = {
-            "pipe_diameter_m": 0.1,
-            "pipe_length_m": 100.0,
-            "roughness_m": 0.000045,
-            "flow_rate_kg_s": 1.0,
-            "temperature_k": 300.0,
-            "pressure_pa": 101325.0,
-            "molecular_weight_kg_mol": 0.029,
-        }
+        kwargs = dict(
+            pipe_diameter_m=0.1,
+            pipe_length_m=100.0,
+            roughness_m=0.000045,
+            flow_rate_kg_s=1.0,
+            temperature_k=300.0,
+            pressure_pa=101325.0,
+            molecular_weight_kg_mol=0.029,
+        )
         kwargs.update(overrides)
         return PressureDropRequest(**kwargs)
 
@@ -334,8 +334,7 @@ class TestPressureDropInlineBranches:
         from calc_backend.routers.pressure_drop import calculate_pressure_drop
 
         resp = calculate_pressure_drop(self._req(flow_rate_kg_s=1e-12))
-        assert resp["status"] == "success"
-        assert resp["data"]["flow_regime"] == "Laminar"
+        assert resp.flow_regime == "Laminar"
 
     def test_laminar_regime(self):
         """Re < 2300 → Laminar, friction = 64/Re."""
@@ -343,8 +342,7 @@ class TestPressureDropInlineBranches:
 
         # Very slow flow → laminar
         resp = calculate_pressure_drop(self._req(flow_rate_kg_s=0.0001))
-        assert resp["status"] == "success"
-        assert resp["data"]["flow_regime"] == "Laminar"
+        assert resp.flow_regime == "Laminar"
 
     def test_turbulent_regime(self):
         """Re > 4000 → Turbulent."""
@@ -352,8 +350,7 @@ class TestPressureDropInlineBranches:
 
         # High flow → turbulent
         resp = calculate_pressure_drop(self._req(flow_rate_kg_s=5.0))
-        assert resp["status"] == "success"
-        assert resp["data"]["flow_regime"] == "Turbulent"
+        assert resp.flow_regime == "Turbulent"
 
     def test_transitional_regime(self):
         """Re ≈ 2300-4000 → Transitional branch."""
@@ -362,8 +359,7 @@ class TestPressureDropInlineBranches:
         resp = calculate_pressure_drop(
             self._req(pipe_diameter_m=0.05, flow_rate_kg_s=0.005)
         )
-        assert resp["status"] == "success"
-        assert resp["data"]["flow_regime"] in {"Laminar", "Transitional", "Turbulent"}
+        assert resp.flow_regime in {"Laminar", "Transitional", "Turbulent"}
 
 
 # ---------------------------------------------------------------------------
