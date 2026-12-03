@@ -46,10 +46,10 @@ import numpy as np
 
 from src.engines.physics_engines.opensim.python import club_visuals, golf_joint_limits
 from src.engines.physics_engines.opensim.python import msk_club as mc
+from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.model_appearance import club_assembly as ca
 from src.shared.python.model_appearance import club_face as cf
 from src.shared.python.model_appearance.grip_pose import DEFAULT_GRIP_POSE, Hand
-from src.shared.python.engine_core.opensim_runtime import import_opensim
 
 logger = logging.getLogger(__name__)
 
@@ -236,10 +236,12 @@ class PoseProbe:
         return transform_in_ground(self._bodies.get(name), self.state)
 
     def coordinate_range(self, name: str) -> tuple[float, float]:
+        """Return the ``(min, max)`` range of coordinate ``name``."""
         coord = self._coords.get(name)
         return float(coord.getRangeMin()), float(coord.getRangeMax())
 
     def values(self) -> dict[str, float]:
+        """Return every coordinate value in the current state, keyed by name."""
         return {c.getName(): float(c.getValue(self.state)) for c in self._coords}
 
 
@@ -271,13 +273,14 @@ class GeneratedSwing:
 
     def __init__(self, club: str) -> None:
         from src.engines.physics_engines.opensim.python.full_body_osim import (
+            ClubVisuals,
             export_full_body_osim,
         )
 
         spec_bytes = mc.spec_path(club).read_bytes()
         address = json.loads(ADDRESS_POSES.read_text(encoding="utf-8"))["poses"][club]
         self.coordinate_order: list[str] = list(address["coordinate_order"])
-        xml, _ = export_full_body_osim(spec_bytes, club_geometry_ref="")
+        xml, _ = export_full_body_osim(spec_bytes, club=ClubVisuals(""))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "generated.osim"
             path.write_text(xml, encoding="utf-8")
@@ -325,6 +328,7 @@ def generated_address_targets(club: str) -> AddressTargets:
 
 
 def grip_frames(club: mc.MskClub, club_in_ground: np.ndarray) -> dict[str, np.ndarray]:
+    """Return the ground-frame grip pose of each hand on ``club``."""
     frames = {}
     for side in mc.HAND_BODIES:
         grip = np.eye(4)
@@ -376,6 +380,7 @@ class _Residual:
 
 
 def free_coordinates(model_xml: mc.Element) -> list[str]:
+    """Return unlocked coordinates, excluding the ``_beta`` couplers."""
     return [n for n in mc.unlocked_coordinates(model_xml) if not n.endswith("_beta")]
 
 
@@ -426,9 +431,8 @@ def solve_address(
 
     ``previous`` warm-starts the solve (:func:`initial_guess`).
     """
-    from scipy.optimize import least_squares
-
     from defusedxml import ElementTree as SafeET
+    from scipy.optimize import least_squares
 
     names = free_coordinates(SafeET.parse(str(skeleton_path)).getroot())
     probe = PoseProbe(skeleton_path)

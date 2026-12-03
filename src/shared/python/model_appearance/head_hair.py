@@ -46,6 +46,8 @@ class HairCrop:
         (2.85, 0.32),
         (math.pi, 0.31),
     )
+    hairline_asymmetry: float = 0.0  # signed front sweep in head lengths
+    hairline_waviness: float = 0.0  # subtle front-edge height variation in head lengths
     centre_x: float = 0.10  # azimuth origin on the head's x axis
     off_skin: float = 0.0020  # inner surface clearance from the skin
     side_thickness: float = 0.008  # tapered fade at the sides and back
@@ -60,6 +62,9 @@ class HairCrop:
     fringe_width: float = 0.15  # fringe gaussian radius
     comb_amplitude: float = 0.009  # combed ridges running front to back
     comb_wavelength: float = 0.085
+    wave_bend: float = 0.0  # cycles of sinusoidal phase warp; zero keeps combs straight
+    wave_wavelength: float = 0.24  # head lengths along the crown
+    curl_amplitude: float = 0.0  # bounded 2D relief for irregular short curls
     comb_sweep: float = 0.30  # strands lean toward the parted side by this slope
     fringe_band: float = 0.02  # the forelock ramps up faster than the crop
     crown_from_z: float = 0.78  # combing and parting start above this height
@@ -146,6 +151,7 @@ def _clip_above(
     new_n: list[Array] = []
 
     def cut(inside: int, outside: int) -> int:
+        """Share the intersection point of each cut edge."""
         key = (min(inside, outside), max(inside, outside))
         if key not in cuts:
             t = s[inside] / (s[inside] - s[outside])
@@ -183,6 +189,8 @@ def _scalp(
     skin: Mesh, cfg: HairCrop, part: str
 ) -> tuple[Array, Array, NDArray[np.int64]]:
     """Scalp above the hairline: vertices, normals and faces, cut on the line."""
+    if not math.isfinite(cfg.hairline_asymmetry) or abs(cfg.hairline_asymmetry) > 0.15:
+        raise ValueError("hairline asymmetry must be finite and within -0.15..0.15")
     if min(cfg.cut_steps, cfg.refine_splits, cfg.lining_splits) < 0:
         raise ValueError(
             "hair cut_steps, refine_splits and lining_splits must not be negative"
@@ -198,6 +206,7 @@ def _scalp(
         _, line = _thickness(cfg, v, part)
 
     def above(p: Array) -> float:
+        """Return signed height above the chosen hairline."""
         azimuth = np.arctan2(p[1], p[0] - cfg.centre_x)
         return float(p[2] - hairline_height(cfg, azimuth))
 
@@ -209,6 +218,7 @@ def _scalp(
 
 
 def _vertex_normals(mesh: Mesh) -> Array:
+    """Average adjacent face normals at each mesh vertex."""
     tri = mesh.vertices[mesh.faces]
     face_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     out = np.zeros_like(mesh.vertices)
@@ -218,12 +228,14 @@ def _vertex_normals(mesh: Mesh) -> Array:
 
 
 def _smooth(x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Apply a clamped smoothstep blend."""
     t = np.clip(x, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
 @lru_cache(maxsize=8)
 def _hairline(points: tuple[tuple[float, float], ...]) -> tuple[Any, Array]:
+    """Cache the monotone hairline interpolator and its angular domain."""
     pts = np.asarray(points, dtype=float)
     return PchipInterpolator(pts[:, 0], pts[:, 1]), pts[[0, -1], 0]
 
@@ -243,7 +255,21 @@ def hairline_height(crop: HairCrop, azimuth: NDArray[np.float64]) -> Array:
     without overshoot and has no corner there (#15299).
     """
     line, (first, last) = _hairline(tuple(map(tuple, crop.hairline)))
-    return line(np.clip(np.abs(azimuth), first, last))
+    angle = np.asarray(azimuth)
+    front = np.clip(1.0 - np.abs(angle) / 1.4, 0.0, 1.0)
+    result = line(np.clip(np.abs(angle), first, last)) + (
+        crop.hairline_asymmetry * np.sin(angle) * front
+    )
+    if not math.isfinite(crop.hairline_waviness) or abs(crop.hairline_waviness) > 0.015:
+        raise ValueError(
+            "hairline waviness must be finite and within -0.015..0.015 head lengths"
+        )
+    if crop.hairline_waviness:
+        front_wave = np.sin(3 * angle + 0.4)
+        if crop.curl_amplitude:
+            front_wave += 0.24 * np.sin(7 * angle - 0.7)
+        result = result + crop.hairline_waviness * front * front_wave
+    return result
 
 
 def hairline_turns_deg(
@@ -311,14 +337,56 @@ def comb_ridge_vertices(skin: Mesh, part: str, crop: HairCrop | None = None) -> 
 
 
 def _thickness(crop: HairCrop, v: Array, part: str) -> tuple[Array, Array]:
+    """Evaluate shell thickness and line height at scalp vertices."""
     x, y, z = v[:, 0], v[:, 1], v[:, 2]
     line = hairline_height(crop, np.arctan2(y, x - crop.centre_x))
     top = _smooth((z - crop.fade_from_z) / (crop.fade_to_z - crop.fade_from_z))
     t = crop.side_thickness + (crop.top_thickness - crop.side_thickness) * top
     sign = _PART_SIGN[part]
     top_mask = _smooth((z - crop.crown_from_z) / crop.crown_band)
+    if not math.isfinite(crop.wave_bend) or not 0.0 <= crop.wave_bend <= 0.75:
+        raise ValueError("hair wave bend must be finite and within 0..0.75 cycles")
+    if (
+        not math.isfinite(crop.wave_wavelength)
+        or not 0.08 <= crop.wave_wavelength <= 1.0
+    ):
+        raise ValueError(
+            "hair wave wavelength must be finite and within 0.08..1.0 head lengths"
+        )
+    if (
+        not math.isfinite(crop.curl_amplitude)
+        or not 0.0 <= crop.curl_amplitude <= 0.024
+    ):
+        raise ValueError("hair curl amplitude must be finite and within 0..0.024")
     phase = (y - sign * crop.comb_sweep * (x - crop.centre_x)) / crop.comb_wavelength
+    if crop.wave_bend:
+        angle_x = 2 * np.pi * (x - crop.centre_x) / crop.wave_wavelength
+        angle_y = 2 * np.pi * y / crop.comb_wavelength
+        bend = 0.18 * np.sin(angle_y)
+        wave = np.sin(angle_x + bend) + 0.20 * np.sin(2 * angle_x + 0.7 - bend)
+        phase += crop.wave_bend * wave
     t = t + crop.comb_amplitude * top_mask * np.cos(2 * np.pi * phase)
+    if crop.curl_amplitude:
+        # Crossing, gently warped wave trains make low, irregular curl relief;
+        # no single direction or centre creates a parallel furrow or swirl.
+        turn = 2 * np.pi
+        warp_x = (
+            x + 0.018 * np.sin(turn * y / 0.17) + 0.009 * np.sin(turn * (x + y) / 0.21)
+        )
+        warp_y = (
+            y + 0.016 * np.sin(turn * x / 0.19) - 0.008 * np.sin(turn * (x - y) / 0.23)
+        )
+        curls = (
+            0.70
+            * np.cos(turn * warp_x / 0.115 + 0.4)
+            * np.cos(turn * warp_y / 0.13 - 0.6)
+        )
+        curls += (
+            0.30
+            * np.cos(turn * (x + 0.4 * y) / 0.12 + 0.9)
+            * np.cos(turn * (y - 0.35 * x) / 0.11 - 1.2)
+        )
+        t = t + crop.curl_amplitude * top_mask * curls
     r2 = ((x - crop.fringe_x) ** 2 + (z - crop.fringe_z) ** 2) / crop.fringe_width**2
     forelock = (
         crop.fringe_thickness * np.exp(-r2) * _smooth((z - line) / crop.fringe_band)

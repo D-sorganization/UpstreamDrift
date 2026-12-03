@@ -10,8 +10,8 @@ Regenerate the videos, case grids and key-phase sheets of an analysed swing from
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/drift-is-the-past-control-is-the-present.html): *Drift Is the Past, Control Is the Present*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/drift-is-the-past-control-is-the-present.html): _Drift Is the Past, Control Is the Present_.
 
 ## Limitations
 
-A composite keeps the videos it is built from even when they are unticked. Renders are slow, stage several GB each and stop on low disk; a rerun reuses finished clips. There is no browser page yet. See `src/tools/swing_report_package/README.md`.
+A composite keeps the videos it is built from even when they are unticked. Renders are slow, stage several GB each and stop on low disk; a rerun reuses an output only while its recorded settings and inputs hash still match. There is no browser page yet. See `src/tools/swing_report_package/README.md`.

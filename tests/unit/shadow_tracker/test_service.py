@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import pytest
 
+import pytest
 from src.shared.python.shadow_tracker._validation import (
     FRAME_OBSERVATION_SCHEMA_VERSION,
     FRAME_SCHEMA_VERSION,
@@ -37,6 +37,7 @@ from src.shared.python.shadow_tracker.mask_records import MaskFrame
 from src.shared.python.shadow_tracker.service import (
     DefaultShadowTrackerService,
     UnavailableBackendError,
+    VideoImportOptions,
     WorstFrameReport,
 )
 from src.shared.python.shadow_tracker.source_records import (
@@ -636,6 +637,7 @@ def test_multi_shot_no_frame_id_collision_and_invalidation() -> None:
 def test_import_video_real_vfr_cuts_slow_motion_timing(tmp_path: Path) -> None:
     """Importing real VFR video preserves timing across cuts and slow motion (MMR-12)."""
     from fractions import Fraction
+
     from src.shared.python.shadow_tracker.ingestion import AffineTimingMapping
     from tests.unit.shadow_tracker.test_video_ingestion import make_vfr_mp4_fixture
 
@@ -660,10 +662,12 @@ def test_import_video_real_vfr_cuts_slow_motion_timing(tmp_path: Path) -> None:
         asset_id="asset-vfr-review",
         shot_id="shot-review-01",
         swing_id="swing-review-01",
-        camera_id="cam-main",
         timing_mapping=timing_mapping,
-        cuts=cuts,
-        transforms=("rotate_0", "playback_speed_0.5"),
+        options=VideoImportOptions(
+            camera_id="cam-main",
+            cuts=cuts,
+            transforms=("rotate_0", "playback_speed_0.5"),
+        ),
     )
 
     # Frame 2 (pts 400) was in cuts, so 3 frames remain
@@ -710,7 +714,7 @@ def test_import_video_cancellation_during_decode_bounded_memory(tmp_path: Path) 
         clip,
         asset_id="asset-cancelled",
         shot_id="shot-cancelled",
-        cancel_token=cancel_token,
+        options=VideoImportOptions(cancel_token=cancel_token),
     )
 
     # Must have stopped promptly
@@ -888,7 +892,9 @@ def test_vfr_import_manual_correction_save_reopen_and_invalidation(
     timing and revision lineage preserved, and correction invalidates saved candidate (MMR-12).
     """
     from fractions import Fraction
+
     from tests.unit.shadow_tracker.test_video_ingestion import make_vfr_mp4_fixture
+
     from shared.python.shadow_tracker.ingestion import AffineTimingMapping
 
     vfr_clip = tmp_path / "vfr_journey.mp4"
@@ -909,10 +915,10 @@ def test_vfr_import_manual_correction_save_reopen_and_invalidation(
         asset_id="asset-vfr-journey",
         shot_id="shot-01",
         swing_id="swing-01",
-        camera_id="cam-01",
         timing_mapping=timing_mapping,
-        cuts=cuts,
-        transforms=transforms,
+        options=VideoImportOptions(
+            camera_id="cam-01", cuts=cuts, transforms=transforms
+        ),
     )
     assert len(imported) == 3
     assert len(service.get_observations()) == 3
@@ -1170,3 +1176,15 @@ def test_multi_shot_duplicate_frame_ids_fit_mask_coverage(tmp_path: Path) -> Non
     # Fit fails with UnavailableBackendError (honest refusal), NOT ValueError about multiple masks!
     with pytest.raises(UnavailableBackendError):
         service.fit(req)
+
+
+def test_video_import_options_defaults_and_contract() -> None:
+    """Defaults match the previous keywords; inverted cuts and negative caps fail."""
+    options = VideoImportOptions(cuts=[(1, 2)], transforms=["rotate_0"])
+    assert options.cuts == ((1, 2),) and options.transforms == ("rotate_0",)
+    assert VideoImportOptions().camera_id == "camera-001"
+    assert VideoImportOptions().rights_status == "unknown"
+    with pytest.raises(ValueError, match="cut"):
+        VideoImportOptions(cuts=((450, 350),))
+    with pytest.raises(ValueError, match="max_frames"):
+        VideoImportOptions(max_frames=-1)

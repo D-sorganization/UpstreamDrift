@@ -31,6 +31,12 @@ from scipy.spatial.transform import Rotation
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
+from src.shared.python.core.handedness import (
+    Handedness,
+    lead_side,
+    subject_handedness,
+    trail_side,
+)
 from src.shared.python.model_appearance.club_assembly import assembly_from_spec
 from src.shared.python.model_appearance.hand_spec import spec_grip_pose
 from src.shared.python.model_appearance.skinned_club_hands import forearm_reach_m
@@ -40,8 +46,6 @@ Array = NDArray[np.float64]
 #: A coordinate is an arm coordinate when it starts with ``L`` or ``R`` and
 #: carries one of these: elbow, forearm, scapula, shoulder, wrist.
 ARM_COORDINATE_KEYS = ("EInput", "FInput", "ScapInput", "SInput", "WInput")
-#: (wrist joint, elbow joint) whose anchors give each model forearm's line.
-_FOREARM_JOINTS = {"lead": ("LWInputX", "LEInput"), "trail": ("RWInputX", "REInput")}
 _SITE_ON_HAND, _SITE_ON_CLUB = "native_closure_a", "native_closure_b"
 #: Residual scales: a millimetre of position counts like 5 mrad of turn.
 _POSITION_SCALE_M, _TURN_SCALE_RAD = 1e-3, 5e-3
@@ -64,6 +68,16 @@ ADDRESS_POSTURE_DEG: dict[str, float] = {
 #: degree off counts like a third of a millimetre of club error, far more than
 #: the forearm pull, far less than closing the hands.
 POSTURE_WEIGHT = 20.0
+
+
+def _forearm_joints(handedness: Handedness) -> dict[str, tuple[str, str]]:
+    """(wrist joint, elbow joint) names whose anchors give each forearm's line."""
+    lead = lead_side(handedness)
+    trail = trail_side(handedness)
+    return {
+        "lead": (f"{lead}WInputX", f"{lead}EInput"),
+        "trail": (f"{trail}WInputX", f"{trail}EInput"),
+    }
 
 
 @dataclass(frozen=True)
@@ -91,9 +105,11 @@ class _Model:
     """A spec's MuJoCo model with the few kinematic readings the refit needs."""
 
     def __init__(self, spec: Mapping[str, Any]) -> None:
+        """Build the MuJoCo model and index its coordinates and handedness."""
         xml, _ = export_full_body_mjcf(json.dumps(spec).encode())
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
+        self._handedness = subject_handedness(spec)
         self.order = list(spec["coordinate_order"])
         self._address = [
             int(self.model.jnt_qposadr[self.model.joint(name).id])
@@ -102,10 +118,12 @@ class _Model:
         self._weld = np.asarray(spec["closure"]["placement_b"], dtype=float)
 
     def pose(self, q: Array) -> None:
+        """Set ``qpos`` in ``coordinate_order`` and run forward kinematics."""
         self.data.qpos[self._address] = q
         mujoco.mj_kinematics(self.model, self.data)
 
     def _site(self, name: str) -> tuple[Array, Array]:
+        """Return world rotation matrix and position vector of site ``name``."""
         site = self.data.site(name)
         return np.array(site.xmat).reshape(3, 3), np.array(site.xpos)
 
@@ -125,22 +143,47 @@ class _Model:
     def forearm_lines(self) -> dict[str, Array]:
         """Unit direction from wrist joint to elbow joint, per hand, world."""
         lines = {}
-        for side, (wrist, elbow) in _FOREARM_JOINTS.items():
+        for side, (wrist, elbow) in _forearm_joints(self._handedness).items():
             line = self.data.joint(elbow).xanchor - self.data.joint(wrist).xanchor
             lines[side] = line / np.linalg.norm(line)
         return lines
 
 
 def _angle_deg(a: Array, b: Array) -> float:
+    """Angle in degrees between two unit vectors."""
     return float(np.degrees(np.arccos(np.clip(float(a @ b), -1.0, 1.0))))
 
 
 def _arm_indices(order: list[str]) -> list[int]:
+    """Return coordinate indices belonging to either arm."""
     return [
         i
         for i, name in enumerate(order)
         if name[0] in "LR" and any(key in name for key in ARM_COORDINATE_KEYS)
     ]
+
+
+def _check_handed_spec(spec: Mapping[str, Any], handedness: Handedness) -> None:
+    """Verify ``spec`` has the closure and forearm joints for ``handedness``."""
+    trail_suffix = f"{trail_side(handedness)}HandStandoff"
+    closure = spec.get("closure")
+    body_a = closure.get("body_a", "") if isinstance(closure, Mapping) else ""
+    body_b = closure.get("body_b", "") if isinstance(closure, Mapping) else ""
+    if not str(body_a).endswith(trail_suffix) or not str(body_b).endswith(
+        "Clubface Vector"
+    ):
+        raise ValueError(
+            f"{handedness}-handed skinned arm refit requires a mirrored spec "
+            f"with {trail_suffix} closure (#15682)"
+        )
+    order = set(spec["coordinate_order"])
+    needed = {joint for pair in _forearm_joints(handedness).values() for joint in pair}
+    missing = sorted(needed - order)
+    if missing:
+        raise ValueError(
+            f"{handedness}-handed skinned arm refit missing forearm "
+            f"coordinates: {missing}"
+        )
 
 
 def _checked(
@@ -174,11 +217,10 @@ def _checked(
     club = assembly_from_spec(spec_to)
     if club is None:
         raise ValueError("spec has no club to hold")
-    if club.handedness != "right":
-        raise ValueError(
-            "left-handed skinned arm refit is not implemented: the arm chain "
-            "is fitted for a right-handed golfer (#15652)"
-        )
+    if subject_handedness(spec_from) != club.handedness:
+        raise ValueError("the two specs do not share handedness")
+    _check_handed_spec(spec_from, club.handedness)
+    _check_handed_spec(spec_to, club.handedness)
     return start, club
 
 
@@ -262,10 +304,11 @@ def refit_arms_to_club(
     ``posture`` gives coordinates an angle (rad) to sit at (#15277): solved
     with the arms, pulled there by ``posture_weight`` in place of toward ``q``.
 
-    Preconditions: both specs share ``coordinate_order``, hold a right-handed club;
-    ``q`` has one finite value per coordinate; ``alignment_weight >= 0``;
-    every ``also_free`` and ``posture`` name is a coordinate, posture targets
-    are finite and ``posture_weight >= 0`` (``ValueError`` otherwise).
+    Preconditions: both specs share ``coordinate_order`` and handedness, hold a
+    club, and match the mirrored left-handed structure when left-handed; ``q``
+    has one finite value per coordinate; ``alignment_weight >= 0``; every
+    ``also_free`` and ``posture`` name is a coordinate, posture targets are
+    finite and ``posture_weight >= 0`` (``ValueError`` otherwise).
     Postconditions: only arm, ``also_free`` and ``posture`` coordinates differ
     from ``q``; each lies inside its ``coordinate_ranges_deg`` or, without
     one, its ``soft_limits_deg``.
@@ -279,7 +322,9 @@ def refit_arms_to_club(
     club_rotation, club_origin = source.club_frame()
     cuffs = {
         side: club_rotation @ along
-        for side, (_, along) in forearm_reach_m(club, spec_grip_pose(spec_to)).items()
+        for side, (_, along) in forearm_reach_m(
+            club, spec_grip_pose(spec_to), handedness=club.handedness
+        ).items()
     }
     arms, low, high, stay = _free_coordinates(spec_to, (*also_free, *posture))
     order = list(spec_to["coordinate_order"])
@@ -287,8 +332,57 @@ def refit_arms_to_club(
     for name, angle in posture.items():
         at = arms.index(order.index(name))
         rest[at], stay[at] = angle, posture_weight
+    problem = _RefitProblem(
+        start=start,
+        arms=arms,
+        club_rotation=club_rotation,
+        club_origin=club_origin,
+        cuffs=cuffs,
+        low=low,
+        high=high,
+        rest=rest,
+        stay=stay,
+    )
+    return _solve_refit(
+        target,
+        problem,
+        alignment_weight=alignment_weight,
+        hold_club=hold_club,
+    )
+
+
+@dataclass(frozen=True)
+class _RefitProblem:
+    """Kinematics targets, bounds, and coordinate pulls for ``_solve_refit``."""
+
+    start: Array
+    arms: list[int]
+    club_rotation: Array
+    club_origin: Array
+    cuffs: Mapping[str, Array]
+    low: Array
+    high: Array
+    rest: Array
+    stay: Array
+
+
+def _solve_refit(
+    target: _Model,
+    problem: _RefitProblem,
+    *,
+    alignment_weight: float,
+    hold_club: bool,
+) -> ArmRefit:
+    """Solve the two-pass bounded least-squares arm refit and build the report."""
+    start = problem.start
+    arms = problem.arms
+    club_rotation = problem.club_rotation
+    club_origin = problem.club_origin
+    cuffs = problem.cuffs
+    low, high = problem.low, problem.high
 
     def errors(x: Array) -> tuple[Array, Array, Array, Array]:
+        """Club offset, club turn, weld gap, and weld twist at ``x``."""
         pose = start.copy()
         pose[arms] = x
         target.pose(pose)
@@ -300,6 +394,7 @@ def refit_arms_to_club(
     held = 1.0 if hold_club else 0.0
 
     def residuals(x: Array, stiffness: float) -> Array:
+        """Weighted least-squares residual vector at ``x`` and ``stiffness``."""
         offset, turn, gap, twist = errors(x)
         lines = target.forearm_lines()
         # The difference of unit vectors grows with the angle all the way to
@@ -312,7 +407,7 @@ def refit_arms_to_club(
                 stiffness * gap / _POSITION_SCALE_M,
                 stiffness * twist / _TURN_SCALE_RAD,
                 np.concatenate(pull) * alignment_weight,
-                (x - rest) * stay,
+                (x - problem.rest) * problem.stay,
             ]
         )
 

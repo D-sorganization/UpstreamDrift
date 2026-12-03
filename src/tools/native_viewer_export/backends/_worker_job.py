@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from src.shared.python.body_part_viz.axial_loads import AxialLoadFrame
     from src.shared.python.body_part_viz.force_colors import ForceColorScale
@@ -43,6 +45,24 @@ class WorkerJob:
     depth_positions: list[bool] | None = None
     #: opt-in scene lighting (``LightingSettings.to_dict()``; ``None`` = studio)
     lighting: dict[str, Any] | None = None
+    #: club-history scene series (npz of per-position arrays) and its settings
+    #: payload (``{"club", "planes", "mocap"}``); ``None`` = display off (#16082 D1)
+    history_path: str | None = None
+    history: dict[str, Any] | None = None
+    #: world ball centre per position once the modelled flight is on, ``None``
+    #: where the ball is not flying (visible 3D launch, #16082 D1)
+    ball_flight: list[list[float] | None] | None = None
+    #: project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)
+    closed_loop_grip: bool = False
+    #: per-frame QC telemetry sidecar the MuJoCo worker writes after its frame
+    #: loop (strict exports only, #16109); ``None`` = not requested
+    telemetry_path: str | None = None
+    #: observed strict-wiring flags (``StrictWiringReport.to_flags()``) recorded
+    #: into every telemetry frame (#16109)
+    strict_wiring_flags: dict[str, bool | str] | None = None
+    #: swing time (s) of each rendered position, aligned to ``indices``
+    #: (resampled clips need the schedule's times, not ``index * dt``; #16109)
+    frame_times_s: list[float] | None = None
 
     def lookat_for(self, view: str, position: int) -> list[float]:
         """Look-at point of ``view`` at ``position`` (static ``lookat_m`` if unset)."""
@@ -51,17 +71,21 @@ class WorkerJob:
         return self.lookats[view][position]
 
     def dump(self, path: Path) -> None:
+        """Write the job as JSON to ``path``."""
         path.write_text(json.dumps(asdict(self)), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> WorkerJob:
+        """Reconstruct a job from its ``dump`` JSON."""
         data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
         return cls(**data)
 
     def frame_path(self, view: str, position: int) -> Path:
+        """``.npy`` the worker writes the RGB frame of ``view`` at ``position`` to."""
         return Path(self.out_dir) / f"{view}_{position:05d}.npy"
 
     def depth_path(self, view: str, position: int) -> Path:
+        """``.npy`` the worker writes the depth buffer of ``view`` at ``position`` to."""
         return Path(self.out_dir) / f"depth_{view}_{position:05d}.npy"
 
     def load_axial_frames(self) -> list[AxialLoadFrame | None] | None:
@@ -88,3 +112,10 @@ class WorkerJob:
 
         docs = json.loads(Path(self.glyphs_path).read_text(encoding="utf-8"))
         return [GlyphSet.from_dict(d) for d in docs]
+
+    def load_history(self) -> dict[str, Any] | None:
+        """The staged club-history arrays, or ``None`` when the display is off."""
+        if not self.history_path:
+            return None
+        with np.load(self.history_path) as data:
+            return {key: data[key] for key in data.files}

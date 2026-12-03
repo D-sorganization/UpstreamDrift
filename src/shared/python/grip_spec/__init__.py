@@ -20,6 +20,12 @@ This package is engine-free. Legacy consumers continue to use
 :meth:`GripSpec.to_grip_pose` for the compatibility projection.
 """
 
+from src.shared.python.grip_spec.landmarks import (
+    GripLandmarks,
+    SeatingLine,
+    grip_landmarks,
+)
+from src.shared.python.grip_spec.overlap import overlap_preset
 from src.shared.python.grip_spec.providers import (
     ContactParameterProvider,
     GripForceProvider,
@@ -30,16 +36,30 @@ from src.shared.python.grip_spec.providers import (
 )
 from src.shared.python.grip_spec.shaft_roll import apply_shaft_roll
 from src.shared.python.grip_spec.types import GripSpec, HandGripSpec, HandSize
+from src.shared.python.grip_spec.wrist_set import (
+    DEFAULT_WRIST_SET_PRIOR,
+    WristSetPrior,
+    measure_wrist_set_deg,
+    resolve_wrist_set_deg,
+)
 
 __all__ = [
     "apply_shaft_roll",
     "ContactParameterProvider",
+    "DEFAULT_WRIST_SET_PRIOR",
+    "GripLandmarks",
     "GripForceProvider",
     "GripSpec",
     "HandGripSpec",
     "HandSize",
+    "SeatingLine",
+    "WristSetPrior",
+    "grip_landmarks",
+    "measure_wrist_set_deg",
+    "overlap_preset",
     "register_contact_parameter_provider",
     "register_grip_force_provider",
     "resolve_contact_parameters",
     "resolve_grip_force_limits",
+    "resolve_wrist_set_deg",
 ]
