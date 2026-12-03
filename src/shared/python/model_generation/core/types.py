@@ -1,13 +1,11 @@
-# TRACKED_TASK: see #2310 — architecture debt extraction schedule
-
-"""
-Core data types for model generation.
+"""Core data types for model generation.
 
 This module defines the fundamental data structures used throughout
 the model_generation package for representing URDF elements.
+Architecture debt extraction schedule is tracked in #2310.
 """
 
-from __future__ import annotations  # noqa: E402, F404
+from __future__ import annotations
 
 import logging  # noqa: E402
 import math  # noqa: E402
@@ -375,22 +373,27 @@ class Material:
     # Common materials
     @classmethod
     def skin(cls) -> Material:
+        """Return default skin material."""
         return cls("skin", (0.87, 0.72, 0.53, 1.0))
 
     @classmethod
     def bone(cls) -> Material:
+        """Return default bone material."""
         return cls("bone", (0.95, 0.95, 0.90, 1.0))
 
     @classmethod
     def muscle(cls) -> Material:
+        """Return default muscle material."""
         return cls("muscle", (0.8, 0.3, 0.3, 1.0))
 
     @classmethod
     def metal(cls) -> Material:
+        """Return default metal material."""
         return cls("metal", (0.7, 0.7, 0.75, 1.0))
 
     @classmethod
     def plastic(cls) -> Material:
+        """Return default plastic material."""
         return cls("plastic", (0.3, 0.3, 0.8, 1.0))
 
 

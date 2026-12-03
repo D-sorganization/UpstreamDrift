@@ -19,6 +19,8 @@ from src.shared.python.model_generation.core.physics_validation import (
 from src.shared.python.model_generation.core.types import Inertia
 from src.shared.python.model_generation.core.validation import Validator
 
+pytestmark = pytest.mark.unit
+
 
 def _rotated(principal: tuple[float, float, float], angle_deg: float) -> Inertia:
     """Return ``diag(principal)`` rotated about the x axis by ``angle_deg``."""
