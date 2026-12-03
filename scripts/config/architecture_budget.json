@@ -313,15 +313,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
-      "symbol": "fit_swing_pinocchio",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 13871,
-      "reason": "Issue #13871: Pre-existing fit_swing_pinocchio pipeline coordinator exceeds 100 lines.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "scripts/research/proximal_distal_energy/articulated_drift_contact_attribution.py",
       "symbol": "_evaluate_controls",
       "rule": "parameters",
