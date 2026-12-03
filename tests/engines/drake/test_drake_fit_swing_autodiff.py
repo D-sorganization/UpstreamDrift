@@ -286,6 +286,51 @@ def test_compute_grip_rmse_and_work_rejects_shape_mismatch() -> None:
 
 
 @pytest.mark.unit
+def test_cost_helpers_accumulate_float_terms() -> None:
+    """The cost helpers reduce to plain arithmetic on float scalars."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+
+    qd = np.arange(10.0)
+    np.testing.assert_array_equal(fsa._actuated_velocities(qd, 3), [6.0, 7.0, 8.0])
+    np.testing.assert_array_equal(fsa._actuated_velocities(qd[:5], 3), [0.0, 1.0, 2.0])
+    sq = fsa._add_squared_error(1.0, np.array([1.0, 2.0, 3.0]), [0.0, 0.0, 1.0])
+    assert sq == pytest.approx(1.0 + 1.0 + 4.0 + 4.0)
+    prev = (np.array([1.0, -2.0]), np.array([3.0, 1.0]))
+    curr = (np.array([2.0, 0.0]), np.array([1.0, 5.0]))
+    work = fsa._add_trapezoid_work(0.5, 0.1, prev, curr, 2)
+    # 0.5 + 0.05 * (|3| + |2|) + 0.05 * (|-2| + |0|)
+    assert work == pytest.approx(0.5 + 0.05 * 5.0 + 0.05 * 2.0)
+
+
+@pytest.mark.unit
+def test_cost_problem_rejects_single_sample_before_simulating() -> None:
+    """A one-sample target is refused with the historical message."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+    from src.engines.physics_engines.drake.python.motion_matching.simulate import (
+        SimOptions,
+    )
+
+    plant = MagicMock()
+    problem = fsa._AutodiffCostProblem(
+        plant_ad=plant,
+        integrator_kind="rk3",
+        sim_options=SimOptions(),
+        target_time=np.zeros(1),
+        target_grip=np.zeros((1, 3)),
+        grip_body_name="grip",
+        n_actuators=1,
+        regularizer_weight=0.0,
+    )
+    with patch.dict("sys.modules", {"pydrake.autodiffutils": MagicMock()}):
+        with pytest.raises(ValueError, match=">= 2 samples; got 1"):
+            fsa._autodiff_simulate_and_cost(np.zeros(7), problem)
+
+
+@pytest.mark.unit
 def test_driver_helpers_enforce_warm_start_and_hint_contracts() -> None:
     """Warm start is seeded and shape-checked; a mismatched hint is refused."""
     from src.engines.physics_engines.drake.python.motion_matching import (
