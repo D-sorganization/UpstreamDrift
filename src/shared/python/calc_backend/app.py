@@ -129,7 +129,7 @@ async def api_ready() -> dict[str, str | dict[str, object] | bool]:
             "checks": {
                 "python_runtime": {"status": "ok", "details": {...}},
                 "dependencies": {"status": "ok", "details": {...}},
-                ...
+                "<other_check>": {"status": "ok", "details": {...}}
             }
         }
 

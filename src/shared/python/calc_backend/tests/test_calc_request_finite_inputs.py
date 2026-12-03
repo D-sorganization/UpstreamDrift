@@ -74,6 +74,7 @@ def _request_models() -> list[type[BaseModel]]:
 
 @pytest.fixture(scope="module")
 def client() -> Any:
+    """TestClient that returns 5xx responses instead of raising."""
     from calc_backend.app import app
 
     return TestClient(app, raise_server_exceptions=False)

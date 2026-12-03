@@ -34,4 +34,5 @@ async def json_safe_validation_handler(
 
 
 def install_validation_error_handler(app: FastAPI) -> None:
+    """Register :func:`json_safe_validation_handler` for request validation errors."""
     app.add_exception_handler(RequestValidationError, json_safe_validation_handler)
