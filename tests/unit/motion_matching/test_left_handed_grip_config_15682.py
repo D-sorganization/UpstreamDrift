@@ -153,3 +153,25 @@ def test_left_hands_sit_on_the_mirrored_wrists(left: dict[str, Any]) -> None:
     lead = np.asarray(rotations["R"])  # the right hand leads a left-handed golfer
     expected = GripSpec.preset("neutral", handedness="left")
     np.testing.assert_allclose(lead, to_grip_rotation(expected)["R"], atol=1e-12)
+
+
+def test_repeated_left_configuration_keeps_one_mirror_note(
+    right: dict[str, Any], left: dict[str, Any]
+) -> None:
+    once = apply_grip_config(left, GripSpec.preset("neutral", handedness="left"))
+    twice = apply_grip_config(once, GripSpec.preset("strong", handedness="left"))
+    assert twice["provenance"].startswith(once["provenance"])
+    assert twice["provenance"].count("mirrored to left-handed") == 1
+    back = mirror_spec_to_right_handed(twice)
+    assert "mirrored to left-handed" not in back["provenance"]
+    assert back["provenance"].startswith(right.get("provenance", ""))
+
+
+def test_configured_left_label_without_mirror_stamp_is_refused(
+    left: dict[str, Any],
+) -> None:
+    grip = GripSpec.preset("neutral", handedness="left")
+    forged = apply_grip_config(left, grip)
+    del forged["handedness_mirror"]
+    with pytest.raises(ValueError, match="mirror_spec_to_left_handed"):
+        apply_grip_config(forged, grip)

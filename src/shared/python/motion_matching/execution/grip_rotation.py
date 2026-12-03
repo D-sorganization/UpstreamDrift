@@ -37,6 +37,7 @@ from src.shared.python.motion_matching.grip_fit import grip_rotation
 from src.shared.python.motion_matching.mirrored_spec import (
     mirror_spec_to_left_handed,
     mirror_spec_to_right_handed,
+    require_mirror_stamp,
 )
 
 #: Hand body of each side (see ``anthropometric_geometry``): the lead (left)
@@ -346,6 +347,8 @@ def apply_grip_config(
             f"a {grip.handedness}-handed grip on a {side}-handed spec; pass "
             f"GripSpec(handedness={side!r})"
         )
+    if side == "left":
+        require_mirror_stamp(document)
     prov = _provenance(provenance)
     physical = grip_spec_to_physical(grip)
     subject = document.get("subject", {})
@@ -361,6 +364,7 @@ def apply_grip_config(
             mirror_spec_to_right_handed(document), replace(grip, handedness="right")
         )
         out = mirror_spec_to_left_handed(right)
+        out["provenance"] = document.get("provenance", "")  # one mirror note
     else:
         out = _configured_hands(document, grip)
     version = int(document.get("spec_revision", {}).get("version", 0)) + 1

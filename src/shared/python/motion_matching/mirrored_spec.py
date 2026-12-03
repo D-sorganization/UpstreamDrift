@@ -276,6 +276,19 @@ def mirror_spec_to_left_handed(document: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def require_mirror_stamp(document: Mapping[str, Any]) -> None:
+    """``ValueError`` unless ``document`` carries the ``handedness_mirror`` stamp.
+
+    A left label on right-handed geometry would otherwise pass for a
+    left-handed golfer.
+    """
+    if "handedness_mirror" not in document:
+        raise ValueError(
+            "a left-handed spec must come from mirror_spec_to_left_handed; a "
+            "left label on right-handed geometry cannot be mirrored back"
+        )
+
+
 def mirror_spec_to_right_handed(document: Mapping[str, Any]) -> dict[str, Any]:
     """The right-handed spec a left-handed ``document`` was mirrored from.
 
@@ -287,19 +300,17 @@ def mirror_spec_to_right_handed(document: Mapping[str, Any]) -> dict[str, Any]:
     ``handedness_mirror`` stamp, so a left label on right-handed geometry is
     refused (``ValueError``).
     Postconditions: ``document`` is not mutated; ``subject.handedness`` is
-    ``"right"``; the stamp and the mirror's provenance note are removed.
+    ``"right"``; the stamp and the mirror's provenance note are removed (later
+    notes, such as grip revisions, are kept in order).
     """
     if subject_handedness(document) != "left":
         raise ValueError("mirror_spec_to_right_handed needs a left-handed spec")
-    if "handedness_mirror" not in document:
-        raise ValueError(
-            "a left-handed spec must come from mirror_spec_to_left_handed; a "
-            "left label on right-handed geometry cannot be mirrored back"
-        )
+    require_mirror_stamp(document)
     relabelled = copy.deepcopy(dict(document))
     relabelled["subject"]["handedness"] = "right"
     out = mirror_spec_to_left_handed(relabelled)
     out["subject"]["handedness"] = "right"
     del out["handedness_mirror"]
-    out["provenance"] = str(document.get("provenance", "")).removesuffix(_MIRROR_NOTE)
+    head, note, tail = str(document.get("provenance", "")).rpartition(_MIRROR_NOTE)
+    out["provenance"] = head + tail if note else tail
     return out
