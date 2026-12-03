@@ -20,7 +20,10 @@ from typing import Any
 
 import numpy as np
 
-from src.engines.physics_engines.mujoco.python import scene_lighting
+from src.engines.physics_engines.mujoco.python import (
+    render_rig_settings,
+    scene_lighting,
+)
 from src.shared.python.model_appearance import geometry, library
 from src.shared.python.model_appearance.body_meshes import (
     SPEC_BODY_FRAME,
@@ -77,9 +80,11 @@ class _Assets:
 
     @property
     def n_materials(self) -> int:
+        """Number of MJCF materials emitted so far."""
         return len(self._made)
 
     def material(self, name: str, *, plane: bool = False) -> str:
+        """Emit material ``name`` once (plane variant if ``plane``); its MJCF name."""
         key = f"{name}:plane" if plane else name
         mat_name = f"mat_{name}{'_plane' if plane else ''}"
         if key in self._made:
@@ -224,7 +229,7 @@ def _add_environment(
         offwidth=str(OFFSCREEN_SIZE[0]),
         offheight=str(OFFSCREEN_SIZE[1]),
     )
-    lighting = scene_lighting.load_scene_lighting()
+    lighting = render_rig_settings.load_qualified_scene_lighting()
     scene_lighting.add_render_quality(visual, lighting, "studio" if lit else "flat")
     haze = _rgb(env.sky_bottom) + " 1"
     ET.SubElement(visual, "rgba", haze=haze)
