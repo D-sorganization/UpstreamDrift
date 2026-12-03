@@ -293,6 +293,31 @@ def event_caption_for_time(
     return _EVENT_DISPLAY_NAMES.get(chosen, chosen.replace("_", " "))
 
 
+def swing_event_caption(swing: Any, time_s: float, impact_s: float) -> str:
+    """HUD event caption at ``time_s`` from ``swing`` provenance or swing timing.
+
+    ``swing`` is a ``core.SwingInput``: the provenance event tables win, else
+    the caption falls back to fractions of ``impact_s`` (top, pelvis reversal).
+    """
+    provenance = swing.bundle.provenance
+    for key in ("event_table", "anatomical_event_table", "events"):
+        candidate = provenance.get(key)
+        if isinstance(candidate, Mapping):
+            return event_caption_for_time(time_s, candidate)
+    end_s = (
+        float(swing.source_times_s[-1])
+        if swing.source_times_s.size
+        else max(time_s, impact_s)
+    )
+    fallback: dict[str, float] = {"address": 0.0}
+    if impact_s > 0.0:
+        fallback["top"] = 0.5 * impact_s
+        fallback["pelvis_reversal"] = 0.55 * impact_s
+    fallback["impact"] = impact_s
+    fallback["finish"] = max(end_s, impact_s)
+    return event_caption_for_time(time_s, fallback)
+
+
 @dataclass(frozen=True)
 class HudInfo:
     """Heads-up display content: time, engine, club and overlay legend."""
