@@ -30,12 +30,20 @@ from src.shared.python.force_overlay.glyphs import (
     build_glyphs,
 )
 from src.shared.python.force_overlay.palette import hex_to_rgba
+from src.shared.python.force_overlay.tip_to_tail import QUANTITIES
+from src.shared.python.simulation_backends.hand_force_split import HANDS
+from src.tools.native_viewer_export.ztcf_feed import (
+    hand_arrows,
+    hands_colour_key,
+)
 
 __all__ = [
     "MIDHANDS_CASES",
     "MIDHANDS_SETTINGS_PATH",
     "MidhandsSettings",
     "case_wrench",
+    "compare_glyphs",
+    "compare_key",
     "equivalent_wrench",
     "load_midhands_settings",
     "midhands_glyphs",
@@ -62,6 +70,7 @@ class MidhandsSettings:
     case_text: dict[str, str]
     key_text: str
     gain_text: str
+    compare_text: str
 
     def rgba(self, case: str) -> tuple[float, float, float, float]:
         """RGBA of ``case``; ``ValueError`` for an unknown case."""
@@ -79,6 +88,12 @@ def _checked_case(case: str) -> str:
     return case
 
 
+def _checked_quantity(quantity: str) -> str:
+    if quantity not in QUANTITIES:
+        raise ValueError(f"quantity must be one of {QUANTITIES}, got {quantity!r}")
+    return quantity
+
+
 def load_midhands_settings(path: Path | None = None) -> MidhandsSettings:
     """The midhands settings; ``ValueError`` on a missing or malformed entry."""
     doc = json.loads((path or MIDHANDS_SETTINGS_PATH).read_text(encoding="utf-8"))
@@ -89,11 +104,15 @@ def load_midhands_settings(path: Path | None = None) -> MidhandsSettings:
     for case, hex_code in doc["case_hex"].items():
         if not isinstance(hex_code, str) or not _HEX.match(hex_code):
             raise ValueError(f"midhands case_hex of {case!r} must be #RRGGBB")
-    for key in ("key_text", "gain_text"):
+    for key in ("key_text", "gain_text", "compare_text"):
         if not isinstance(doc.get(key), str) or not doc[key]:
             raise ValueError(f"midhands {key} must be a non-empty string")
     return MidhandsSettings(
-        dict(doc["case_hex"]), dict(doc["case_text"]), doc["key_text"], doc["gain_text"]
+        dict(doc["case_hex"]),
+        dict(doc["case_text"]),
+        doc["key_text"],
+        doc["gain_text"],
+        doc["compare_text"],
     )
 
 
@@ -173,3 +192,52 @@ def midhands_key(
     look = settings or load_midhands_settings()
     r, g, b = (round(255 * c) for c in look.rgba(case)[:3])
     return ((look.legend(case, 1.0), (r, g, b)),)
+
+
+def compare_glyphs(
+    split: Any,
+    case: str,
+    style: ForceGlyphStyle,
+    settings: MidhandsSettings | None = None,
+    quantity: str = "force",
+    gain: float = 1.0,
+    row: int = 0,
+    *,
+    hand_style: ForceGlyphStyle | None = None,
+) -> tuple[ArrowGlyph | TorqueArcGlyph, ...]:
+    """The per-hand arrows of ``case`` beside its midhands equivalent.
+
+    Each hand draws its own case arrow in its hand colours
+    (``ztcf_zvcf_hand_colours.json``) from its own point; the equivalent
+    force arrow and couple curl draw in the case colour, so the sums read
+    against the parts they reduce. ``quantity`` selects the per-hand force
+    or torque arrows; the equivalent is always the full wrench.
+
+    ``style`` draws the midhands half. ``hand_style`` draws the per-hand
+    arrows and defaults to ``style`` when one shared style is enough (a
+    gain of one). The overlay passes the grip-gain style for the hands and
+    the torque-scale style for the equivalent, so a torque arrow is not
+    scaled by ``gain`` twice.
+
+    Raises:
+        ValueError: an unknown ``case`` or ``quantity``.
+    """
+    _checked_case(case)
+    _checked_quantity(quantity)
+    hands = hand_arrows(
+        split, hand_style or style, case, quantity, HANDS, None, gain, row
+    )
+    return (*hands, *midhands_glyphs(split, case, style, settings, row))
+
+
+def compare_key(
+    case: str, settings: MidhandsSettings | None = None, quantity: str = "force"
+) -> tuple[tuple[str, tuple[int, int, int]], ...]:
+    """One colour key row per hand, then the midhands row of ``case``.
+
+    Raises:
+        ValueError: an unknown ``case`` or ``quantity``.
+    """
+    _checked_case(case)
+    _checked_quantity(quantity)
+    return (*hands_colour_key(case, HANDS), *midhands_key(case, settings))
