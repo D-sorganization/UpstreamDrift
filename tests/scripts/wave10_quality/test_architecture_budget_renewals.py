@@ -43,9 +43,13 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 67
+# Merging origin/main also drops the two ``build_upper_body`` rows this branch
+# cleared and the two rows main removed after the branch point
+# (``run_grip_contact_opensim.main`` function-lines and
+# ``export_full_body_osim`` parameters).
+_MAIN_EXCEPTION_KEY_COUNT = 65
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "3479c52127e39de89acc86c818e3537d039d6347ed21ec356797299e715a0480"
+    "312df4f1ee6b93d79c5716a5509d3ef66b8ab8bdd0c52362dc26d8c60116f24b"
 )
 
 
