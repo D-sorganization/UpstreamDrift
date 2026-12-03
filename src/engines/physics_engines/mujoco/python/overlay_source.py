@@ -263,6 +263,52 @@ class MujocoOverlaySource(NativeMujocoFullBodyModel):
         self._mj.mj_jacDot(self.model, self.data, jdot_pos, jdot_rot, pt, body_id)
         return jdot_pos @ self.data.qvel
 
+    def site_point_velocity_m_s(
+        self,
+        site: str | int,
+        point_m: Sequence[float],
+        coordinates: Mapping[str, float],
+        rates: Mapping[str, float],
+    ) -> Vec3:
+        """Exact world velocity of a point rigidly attached to ``site``'s body.
+
+        The body point Jacobian applied to ``qvel`` at ``(q, v)`` (see
+        :meth:`_point_velocity`). Read-only, for overlays (#16057).
+        """
+        self._forward(coordinates, rates)
+        sid = int(self._sites[site]) if isinstance(site, str) else int(site)
+        body = int(self.model.site_bodyid[sid])
+        return self._point_velocity(body, point_m)
+
+    def grip_site_state(
+        self, coordinates: Mapping[str, float], rates: Mapping[str, float]
+    ) -> tuple[Vec3, Vec3]:
+        """World position and velocity of the club-side grip (weld) site (#16057)."""
+        self._forward(coordinates, rates)
+        sid = int(self._closure[1])
+        body = int(self.model.site_bodyid[sid])
+        pos = np.asarray(self.data.site_xpos[sid], dtype=float)
+        return (
+            (float(pos[0]), float(pos[1]), float(pos[2])),
+            self._point_velocity(body, pos),
+        )
+
+    def _point_velocity(self, body: int, point_m: Any) -> Vec3:
+        """Translational velocity of a material point rigid on ``body``.
+
+        ``J_pos(q, p) @ qvel`` from ``mj_jac`` — the exact world-frame rate of
+        the body-fixed point currently at ``p``. (``data.cvel`` is the
+        subtree-centre-of-mass spatial velocity: with moving child bodies it
+        is a mass-weighted mixture, not a point velocity.)
+        """
+        jacp = np.zeros((3, self.model.nv))
+        jacr = np.zeros((3, self.model.nv))
+        self._mj.mj_jac(
+            self.model, self.data, jacp, jacr, np.asarray(point_m, float), body
+        )
+        v = jacp @ self.data.qvel
+        return (float(v[0]), float(v[1]), float(v[2]))
+
     def joint_frames(
         self, coordinates: Mapping[str, float]
     ) -> Mapping[str, JointFrame]:
