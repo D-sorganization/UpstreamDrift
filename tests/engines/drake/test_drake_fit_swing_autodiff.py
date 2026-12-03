@@ -285,6 +285,90 @@ def test_compute_grip_rmse_and_work_rejects_shape_mismatch() -> None:
         )
 
 
+@pytest.mark.unit
+def test_cost_helpers_accumulate_float_terms() -> None:
+    """The cost helpers reduce to plain arithmetic on float scalars."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+
+    qd = np.arange(10.0)
+    np.testing.assert_array_equal(fsa._actuated_velocities(qd, 3), [6.0, 7.0, 8.0])
+    np.testing.assert_array_equal(fsa._actuated_velocities(qd[:5], 3), [0.0, 1.0, 2.0])
+    sq = fsa._add_squared_error(1.0, np.array([1.0, 2.0, 3.0]), [0.0, 0.0, 1.0])
+    assert sq == pytest.approx(1.0 + 1.0 + 4.0 + 4.0)
+    prev = (np.array([1.0, -2.0]), np.array([3.0, 1.0]))
+    curr = (np.array([2.0, 0.0]), np.array([1.0, 5.0]))
+    work = fsa._add_trapezoid_work(0.5, 0.1, prev, curr, 2)
+    # 0.5 + 0.05 * (|3| + |2|) + 0.05 * (|-2| + |0|)
+    assert work == pytest.approx(0.5 + 0.05 * 5.0 + 0.05 * 2.0)
+
+
+@pytest.mark.unit
+def test_cost_problem_rejects_single_sample_before_simulating() -> None:
+    """A one-sample target is refused with the historical message."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+    from src.engines.physics_engines.drake.python.motion_matching.simulate import (
+        SimOptions,
+    )
+
+    plant = MagicMock()
+    problem = fsa._AutodiffCostProblem(
+        plant_ad=plant,
+        integrator_kind="rk3",
+        sim_options=SimOptions(),
+        target_time=np.zeros(1),
+        target_grip=np.zeros((1, 3)),
+        grip_body_name="grip",
+        n_actuators=1,
+        regularizer_weight=0.0,
+    )
+    with patch.dict("sys.modules", {"pydrake.autodiffutils": MagicMock()}):
+        with pytest.raises(ValueError, match=">= 2 samples; got 1"):
+            fsa._autodiff_simulate_and_cost(np.zeros(7), problem)
+
+
+@pytest.mark.unit
+def test_driver_helpers_enforce_warm_start_and_hint_contracts() -> None:
+    """Warm start is seeded and shape-checked; a mismatched hint is refused."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+
+    first = fsa._initial_theta(None, 14, random_seed=3)
+    np.testing.assert_array_equal(first, fsa._initial_theta(None, 14, random_seed=3))
+    assert first.shape == (14,) and float(np.max(np.abs(first))) < 1.0e-2
+    with pytest.raises(ValueError, match=r"initial_theta must have shape \(14,\)"):
+        fsa._initial_theta(np.zeros(3), 14, random_seed=0)
+    fsa._require_hint_matches(None, 5)
+    fsa._require_hint_matches(5, 5)
+    with pytest.raises(ValueError, match="n_joints_hint \\(4\\) must match"):
+        fsa._require_hint_matches(4, 5)
+
+
+@pytest.mark.unit
+def test_register_cost_counts_autodiff_sims_and_failed_result_keeps_guess() -> None:
+    """The autodiff cost forwards to ``simulate`` and counts every call."""
+    from src.engines.physics_engines.drake.python.motion_matching import (
+        fit_swing_autodiff as fsa,
+    )
+
+    prog = MagicMock()
+    counters = {"sim_calls": 0}
+    kind = fsa._register_cost(prog, "vars", lambda th: 2.0 * th, "autodiff", counters)
+    cost_fn, theta_var = prog.AddCost.call_args.args
+    assert kind == "autodiff" and theta_var == "vars"
+    assert cost_fn(1.5) == 3.0 and cost_fn(2.0) == 4.0
+    assert counters["sim_calls"] == 2
+    guess = np.full(COEFFS_PER_JOINT, 0.25)
+    failed = fsa._failed_fit_result(guess, 3, 0.0, "ipopt", {"error": "boom"})
+    assert failed.solver_status == "failed" and failed.n_sim_calls == 3
+    np.testing.assert_array_equal(failed.theta, guess)
+    assert failed.theta is not guess
+
+
 # ---------------------------------------------------------------------------
 # Mocked-pydrake tests: exercise import surfaces without a real Drake install
 # ---------------------------------------------------------------------------

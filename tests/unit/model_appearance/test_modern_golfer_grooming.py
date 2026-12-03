@@ -70,61 +70,101 @@ def test_unusable_beard_shell_is_not_presented_as_grooming_likeness(player, cue)
     )
 
 
-def test_modern_grooming_changes_preserve_native_physics():
-    """Hair and cap geometry leave the compiled body's mechanics unchanged."""
+def test_native_physics_check_is_one_player_per_item_within_unit_budget():
+    """Each grooming physics item builds one player under the 60 s gate (#16158).
+
+    Looping three players in one item took 45-54 s on the unit gate, and the
+    thread-method timeout's ``os._exit`` killed the xdist worker. One player per
+    item lets xdist spread the cost; the budget itself must not be raised.
+    """
+    marks = {
+        mark.name: mark
+        for mark in getattr(
+            test_modern_grooming_changes_preserve_native_physics, "pytestmark", []
+        )
+    }
+    assert "timeout" not in marks
+    assert "parametrize" in marks
+    argnames, cases = marks["parametrize"].args[:2]
+    assert argnames[0] == "player"
+    players = [case[0] for case in cases]
+    assert len(players) == len(set(players)) >= 3
+
+
+_COMPILED_MODEL_FIELDS = (
+    "body_mass",
+    "body_inertia",
+    "body_pos",
+    "body_quat",
+    "jnt_type",
+    "jnt_qposadr",
+    "jnt_dofadr",
+    "jnt_range",
+    "qpos0",
+)
+_FORWARD_DYNAMICS_FIELDS = ("qM", "qfrc_bias", "qacc")
+
+
+def _assert_same_native_physics(baseline, candidate):
+    """Compiled mechanics and forward dynamics match at three probe states."""
+    import mujoco
+    import numpy as np
+
+    for name in _COMPILED_MODEL_FIELDS:
+        np.testing.assert_array_equal(getattr(baseline, name), getattr(candidate, name))
+    for phase in (0.0, 0.03, -0.04):
+        states = []
+        for model in (baseline, candidate):
+            data = mujoco.MjData(model)
+            data.qpos[:], data.qvel[:] = model.qpos0 + phase, phase
+            mujoco.mj_forward(model, data)
+            states.append(data)
+        for name in _FORWARD_DYNAMICS_FIELDS:
+            np.testing.assert_array_equal(
+                getattr(states[0], name), getattr(states[1], name)
+            )
+
+
+@pytest.mark.parametrize(
+    ("player", "head_changes"),
+    [
+        ("rory_mcilroy", {"cap_style": "none"}),
+        ("jon_rahm", {"cap_style": "none"}),
+        (
+            "dustin_johnson",
+            {"hair_style": "short_crop", "headwear_material": "hair_dark_brown"},
+        ),
+    ],
+)
+def test_modern_grooming_changes_preserve_native_physics(player, head_changes):
+    """Hair and cap geometry leave the compiled body's mechanics unchanged.
+
+    One player per item keeps each item well inside the unit gate's 60 s
+    thread timeout (#16158).
+    """
     import json
 
     import mujoco
-    import numpy as np
 
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
         export_full_body_mjcf,
     )
     from src.shared.python.model_appearance.schema import document_from_dict
 
-    baseline_settings = {
-        "rory_mcilroy": {"cap_style": "none"},
-        "jon_rahm": {"cap_style": "none"},
-        "dustin_johnson": {
-            "hair_style": "short_crop",
-            "headwear_material": "hair_dark_brown",
-        },
-    }
-    for player, head_changes in baseline_settings.items():
-        spec = build_player_spec(player)
-        raw = json.dumps(spec).encode()
-        baseline_doc = document_to_dict(player_appearance(player))
-        baseline_doc["head"].update(head_changes)
-        baseline_xml, _ = export_full_body_mjcf(
-            raw, appearance=document_from_dict(baseline_doc)
-        )
-        candidate_xml, _ = export_full_body_mjcf(
-            raw, appearance=player_appearance(player)
-        )
-        baseline = mujoco.MjModel.from_xml_string(baseline_xml)
-        candidate = mujoco.MjModel.from_xml_string(candidate_xml)
-        for name in (
-            "body_mass",
-            "body_inertia",
-            "body_pos",
-            "body_quat",
-            "jnt_type",
-            "jnt_qposadr",
-            "jnt_dofadr",
-            "jnt_range",
-            "qpos0",
-        ):
-            np.testing.assert_array_equal(
-                getattr(baseline, name), getattr(candidate, name)
-            )
-        for phase in (0.0, 0.03, -0.04):
-            states = []
-            for model in (baseline, candidate):
-                data = mujoco.MjData(model)
-                data.qpos[:], data.qvel[:] = model.qpos0 + phase, phase
-                mujoco.mj_forward(model, data)
-                states.append(data)
-            for name in ("qM", "qfrc_bias", "qacc"):
-                np.testing.assert_array_equal(
-                    getattr(states[0], name), getattr(states[1], name)
-                )
+    spec = build_player_spec(player)
+    raw = json.dumps(spec).encode()
+    candidate_doc = player_appearance(player)
+    baseline_doc = document_to_dict(candidate_doc)
+    candidate_head = dict(baseline_doc["head"])
+    baseline_doc["head"].update(head_changes)
+    # Precondition: the baseline really differs in grooming, else the check is vacuous.
+    assert baseline_doc["head"] != candidate_head
+    baseline_xml, _ = export_full_body_mjcf(
+        raw, appearance=document_from_dict(baseline_doc)
+    )
+    candidate_xml, _ = export_full_body_mjcf(raw, appearance=candidate_doc)
+    assert baseline_xml != candidate_xml
+    _assert_same_native_physics(
+        mujoco.MjModel.from_xml_string(baseline_xml),
+        mujoco.MjModel.from_xml_string(candidate_xml),
+    )

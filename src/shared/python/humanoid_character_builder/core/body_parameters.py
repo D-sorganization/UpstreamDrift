@@ -38,6 +38,38 @@ ALL_FACTOR_BOUNDS = {
 }
 
 
+def _finite_error(name: str, value: float) -> str | None:
+    """Return an error for NaN or infinity, which ordered range checks accept."""
+    is_finite = float("-inf") < value < float("inf")
+    return None if is_finite else f"{name} must be finite"
+
+
+def _reject_non_finite(name: str, value: float) -> None:
+    """Raise when a measurement or factor is not a finite number."""
+    message = _finite_error(name, value)
+    if message is not None:
+        raise PreconditionError(message, value)
+
+
+def _measurement_errors(
+    name: str,
+    value: float,
+    bounds: tuple[float, float],
+    range_message: str,
+) -> list[str]:
+    """Return positivity and range errors, or one non-finite error."""
+    finite_error = _finite_error(name, value)
+    if finite_error is not None:
+        return [finite_error]
+    errors: list[str] = []
+    if value <= 0:
+        errors.append(f"{name} must be positive")
+    low, high = bounds
+    if value < low or value > high:
+        errors.append(range_message)
+    return errors
+
+
 class BuildType(Enum):
     """Predefined body build types."""
 
@@ -257,8 +289,10 @@ class BodyParameters:
 
     def __post_init__(self) -> None:
         """Enforce constructor-level invariants for fundamental measurements."""
+        _reject_non_finite("height_m", self.height_m)
         if self.height_m <= 0:
             raise PreconditionError("height_m must be positive", self.height_m)
+        _reject_non_finite("mass_kg", self.mass_kg)
         if self.mass_kg <= 0:
             raise PreconditionError("mass_kg must be positive", self.mass_kg)
         if self.smplx_betas is not None:
@@ -369,26 +403,26 @@ class BodyParameters:
         """
         Validate parameters and return list of errors.
 
+        Non-finite height, mass, and scale factors are errors. Ordered
+        comparisons do not reject NaN.
+
         Returns empty list if valid.
         """
-        errors: list[str] = []
-
-        if self.height_m <= 0:
-            errors.append("height_m must be positive")
-        if self.height_m < HEIGHT_RANGE_M[0] or self.height_m > HEIGHT_RANGE_M[1]:
-            errors.append(
-                f"height_m should be between {HEIGHT_RANGE_M[0]} and {HEIGHT_RANGE_M[1]} meters"
-            )
-
-        if self.mass_kg <= 0:
-            errors.append("mass_kg must be positive")
-        if self.mass_kg < MASS_RANGE_KG[0] or self.mass_kg > MASS_RANGE_KG[1]:
-            errors.append(
-                f"mass_kg should be between {MASS_RANGE_KG[0]:.0f} and {MASS_RANGE_KG[1]:.0f} kg"
-            )
+        height_range = f"height_m should be between {HEIGHT_RANGE_M[0]} and {HEIGHT_RANGE_M[1]} meters"
+        mass_range = f"mass_kg should be between {MASS_RANGE_KG[0]:.0f} and {MASS_RANGE_KG[1]:.0f} kg"
+        errors = _measurement_errors(
+            "height_m", self.height_m, HEIGHT_RANGE_M, height_range
+        )
+        errors += _measurement_errors(
+            "mass_kg", self.mass_kg, MASS_RANGE_KG, mass_range
+        )
 
         for field_name, (min_value, max_value) in ALL_FACTOR_BOUNDS.items():
             value = getattr(self, field_name)
+            factor_error = _finite_error(field_name, value)
+            if factor_error is not None:
+                errors.append(factor_error)
+                continue
             if value < min_value:
                 errors.append(f"{field_name} must be non-negative")
                 continue
@@ -406,6 +440,7 @@ class BodyParameters:
 
     def validate_strict(self) -> None:
         """Validate parameters and raise on the first contract violation."""
+        _reject_non_finite("height_m", self.height_m)
         if self.height_m <= 0:
             raise PreconditionError("height_m must be positive", self.height_m)
         if self.height_m < HEIGHT_RANGE_M[0] or self.height_m > HEIGHT_RANGE_M[1]:
@@ -414,6 +449,7 @@ class BodyParameters:
                 self.height_m,
             )
 
+        _reject_non_finite("mass_kg", self.mass_kg)
         if self.mass_kg <= 0:
             raise PreconditionError("mass_kg must be positive", self.mass_kg)
         if self.mass_kg < MASS_RANGE_KG[0] or self.mass_kg > MASS_RANGE_KG[1]:
@@ -424,6 +460,7 @@ class BodyParameters:
 
         for field_name, (min_value, max_value) in ALL_FACTOR_BOUNDS.items():
             value = getattr(self, field_name)
+            _reject_non_finite(field_name, value)
             if value < min_value:
                 raise PreconditionError(f"{field_name} must be non-negative", value)
             if value > max_value:
