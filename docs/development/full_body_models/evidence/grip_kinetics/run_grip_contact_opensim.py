@@ -31,8 +31,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(ROOT)]
 
 from run_grip_contact import squeeze_for  # noqa: E402
 
@@ -66,7 +65,54 @@ def peaks(series: GripKineticsSeries) -> dict[str, float]:
     }
 
 
+def _reference_window(
+    reference: GripKineticsSeries, t_end_s: float
+) -> GripKineticsSeries:
+    """Return the reference series truncated to samples at or before ``t_end_s``."""
+    keep = reference.time_s <= t_end_s + 1e-9
+    return GripKineticsSeries(
+        engine="opensim",
+        time_s=reference.time_s[keep],
+        force_on_club_n={s: reference.force_on_club_n[s][keep] for s in "LR"},
+        torque_on_club_nm={s: reference.torque_on_club_nm[s][keep] for s in "LR"},
+        grip_point_m={s: reference.grip_point_m[s][keep] for s in "LR"},
+        deflection_m={s: reference.deflection_m[s][keep] for s in "LR"},
+        rotation_deflection_rad={
+            s: reference.rotation_deflection_rad[s][keep] for s in "LR"
+        },
+        club_rotation=reference.club_rotation[keep],
+    )
+
+
+def _contact_summary(contact: Any) -> dict[str, Any]:
+    """Return slip, pad-force and hand-to-club peak metrics of a contact run."""
+    series = contact.series
+    return {
+        "contact_slip": {
+            "peak_roll_slip_rad": float(
+                max(np.abs(contact.roll_slip_rad[s]).max() for s in "LR")
+            ),
+            "peak_axial_slip_mm": float(
+                max(np.abs(contact.axial_slip_m[s]).max() for s in "LR") * 1e3
+            ),
+        },
+        "pad_normal_force_sum_peak_n": float(
+            max(contact.squeeze_n[s].max() for s in "LR")
+        ),
+        "hand_to_club_displacement_peak_mm": float(
+            max(np.linalg.norm(series.deflection_m[s], axis=1).max() for s in "LR")
+            * 1e3
+        ),
+        "hand_to_club_rotation_peak_deg": float(
+            np.degrees(
+                max(np.abs(series.rotation_deflection_rad[s]).max() for s in "LR")
+            )
+        ),
+    }
+
+
 def main() -> int:
+    """Run the OpenSim contact grip simulation and write its series and summary."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--club", choices=("driver", "iron7"), required=True)
     ap.add_argument("--accuracy", type=float, default=DEFAULT_ACCURACY)
@@ -139,52 +185,13 @@ def main() -> int:
     reference = GripKineticsSeries.load_npz(
         REFERENCE / f"opensim_{args.club}_series.npz"
     )
-    keep = reference.time_s <= run.time_s[-1] + 1e-9
     summary = {
         **info,
         "opensim_contact": peaks(contact.series),
         "opensim_bushing_same_window": peaks(
-            GripKineticsSeries(
-                engine="opensim",
-                time_s=reference.time_s[keep],
-                force_on_club_n={s: reference.force_on_club_n[s][keep] for s in "LR"},
-                torque_on_club_nm={
-                    s: reference.torque_on_club_nm[s][keep] for s in "LR"
-                },
-                grip_point_m={s: reference.grip_point_m[s][keep] for s in "LR"},
-                deflection_m={s: reference.deflection_m[s][keep] for s in "LR"},
-                rotation_deflection_rad={
-                    s: reference.rotation_deflection_rad[s][keep] for s in "LR"
-                },
-                club_rotation=reference.club_rotation[keep],
-            )
+            _reference_window(reference, float(run.time_s[-1]))
         ),
-        "contact_slip": {
-            "peak_roll_slip_rad": float(
-                max(np.abs(contact.roll_slip_rad[s]).max() for s in "LR")
-            ),
-            "peak_axial_slip_mm": float(
-                max(np.abs(contact.axial_slip_m[s]).max() for s in "LR") * 1e3
-            ),
-        },
-        "pad_normal_force_sum_peak_n": float(
-            max(contact.squeeze_n[s].max() for s in "LR")
-        ),
-        "hand_to_club_displacement_peak_mm": float(
-            max(
-                np.linalg.norm(contact.series.deflection_m[s], axis=1).max()
-                for s in "LR"
-            )
-            * 1e3
-        ),
-        "hand_to_club_rotation_peak_deg": float(
-            np.degrees(
-                max(
-                    np.abs(contact.series.rotation_deflection_rad[s]).max()
-                    for s in "LR"
-                )
-            )
-        ),
+        **_contact_summary(contact),
     }
     (OUT / f"{stem}_summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"

@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # test parses repo-owned XML
+from pathlib import Path
 
 import numpy as np
 import pytest
-
 from src.engines.physics_engines.opensim.python import club_visuals
 from src.engines.physics_engines.opensim.python.full_body_osim import (
+    ClubVisuals,
     export_full_body_osim,
 )
 from src.shared.python.model_appearance import club_head_mesh as chm
 from src.shared.python.model_appearance.club_assembly import assembly_from_spec
+
 from tests.helpers.opensim_support import require_opensim
 
 pytestmark = pytest.mark.unit
@@ -57,8 +58,8 @@ def test_export_attaches_shaft_grip_and_head_meshes(club) -> None:
 @pytest.mark.parametrize("club", sorted(CLUBS))
 def test_geometry_is_visual_only_masses_and_inertias_unchanged(club) -> None:
     raw = (SPEC_DIR / f"full_body_spec_anthro_{club}.json").read_bytes()
-    with_meshes, _ = export_full_body_osim(raw, club_geometry_ref="")
-    bare, _ = export_full_body_osim(raw, club_geometry_ref=None)
+    with_meshes, _ = export_full_body_osim(raw, club=ClubVisuals(""))
+    bare, _ = export_full_body_osim(raw, club=ClubVisuals(None))
     assert "<Mesh" not in bare
     for tag in ("mass", "mass_center", "inertia"):
         left = [e.text for e in _parse(with_meshes).iter(tag)]
@@ -100,7 +101,7 @@ def test_generated_osim_loads_in_opensim_with_unchanged_mass() -> None:
     raw = (SPEC_DIR / "full_body_spec_anthro_driver.json").read_bytes()
     masses = []
     for ref in ("", None):
-        xml, _ = export_full_body_osim(raw, club_geometry_ref=ref)
+        xml, _ = export_full_body_osim(raw, club=ClubVisuals(ref))
         path = Path(pytest.importorskip("tempfile").mkdtemp()) / "m.osim"
         path.write_text(xml, encoding="utf-8")
         model = osim.Model(str(path))
@@ -155,3 +156,11 @@ def test_every_committed_model_has_a_matching_receipt(club) -> None:
     geometry = receipt["club_geometry"]
     assert geometry["directory"] == "club"
     assert geometry["head_alias"] == club
+
+
+def test_club_visuals_defaults_and_contract() -> None:
+    """Defaults reproduce the previous keywords; an empty finish is rejected."""
+    visuals = ClubVisuals()
+    assert visuals.geometry_ref == "" and visuals.finish == club_visuals.DEFAULT_FINISH
+    with pytest.raises(ValueError, match="finish"):
+        ClubVisuals(finish="")

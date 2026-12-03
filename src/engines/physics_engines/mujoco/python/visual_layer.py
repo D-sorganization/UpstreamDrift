@@ -17,7 +17,10 @@ from typing import Any
 
 import numpy as np
 
-from src.engines.physics_engines.mujoco.python import scene_lighting
+from src.engines.physics_engines.mujoco.python import (
+    render_rig_settings,
+    scene_lighting,
+)
 from src.shared.python.model_appearance import library
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M, resolve_ball_visual
 from src.shared.python.model_appearance.club_assembly import (
@@ -312,7 +315,7 @@ def attach_visual_layer(
             else {"rgba": _rgba("floor")}
         ),
     )
-    lighting = scene_lighting.load_scene_lighting()
+    lighting = render_rig_settings.load_qualified_scene_lighting()
     rig = lighting.plain if appearance is None else lighting.studio
     lights = scene_lighting.add_lights(world, normal, rig)
     ET.SubElement(

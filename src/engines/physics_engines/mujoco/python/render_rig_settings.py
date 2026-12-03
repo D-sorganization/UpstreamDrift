@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 from src.engines.physics_engines.mujoco.python.scene_lighting import (
     Light,
     SceneLighting,
+    load_scene_lighting,
 )
 
 SCHEMA_VERSION = "render-rig-v1"
@@ -31,6 +32,8 @@ EXPECTED_UNITS: dict[str, str] = {
     "luminance": "srgb_luma_0_255",
 }
 _REC709_WEIGHTS = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
+#: studio light roles the rig's key/fill and key/rim ratio bounds depend on
+_STUDIO_ROLES = ("key", "fill", "rim")
 
 
 def _require_pos(value: float, label: str) -> None:
@@ -267,6 +270,50 @@ def from_scene_lighting(
             ref, max_clipped_share=max_clip, clip_threshold_luma=clip_thr
         ),
     )
+
+
+def _locked_pairs(
+    lit: SceneLighting, tpl: RenderRigSettings
+) -> tuple[tuple[str, float, float], ...]:
+    """Pair each scene value the rig locks with the rig's own value."""
+    cam, shadow = tpl.camera, tpl.shadow
+    return (
+        ("znear", lit.znear, cam.znear_m),
+        ("zfar", lit.zfar, cam.zfar_m),
+        ("shadowclip", lit.shadowclip, shadow.shadowclip_extents),
+        ("shadowsize", lit.shadowsize, shadow.shadowsize_texels),
+        ("offsamples", lit.offsamples, shadow.offsamples),
+    )
+
+
+def load_qualified_scene_lighting(
+    path: Path | None = None, rig: RenderRigSettings | None = None
+) -> SceneLighting:
+    """Load scene lighting only if it agrees with the versioned render rig.
+
+    Preconditions: the scene's depth planes and shadow map equal the rig's
+    locked values, the studio rig has key, fill and rim lights (``from_scene_lighting``
+    would otherwise substitute the in-bounds template ratio), their key ratios
+    lie inside the rig bounds and
+    every acceptance view distance lies inside the rig's camera distance bounds.
+    Postcondition: returns the same ``SceneLighting`` as ``load_scene_lighting``.
+    Raises ``ValueError`` naming the first drifted setting otherwise.
+    """
+    lit = load_scene_lighting(path)
+    tpl = rig or load_render_rig_settings()
+    for name, scene_value, locked in _locked_pairs(lit, tpl):
+        if not math.isclose(scene_value, locked, rel_tol=1e-9, abs_tol=0.0):
+            raise ValueError(f"scene {name} {scene_value} != render rig {locked}")
+    studio_roles = {light.name for light in lit.studio}
+    for role in _STUDIO_ROLES:
+        if role not in studio_roles:
+            ratio = "key ratios" if role == "key" else f"key_to_{role}_ratio"
+            raise ValueError(f"studio rig has no {role} light; {ratio} unverifiable")
+    from_scene_lighting(lit, tpl)
+    d_min, d_max = tpl.camera.min_distance_m, tpl.camera.max_distance_m
+    for view in lit.acceptance.get("views_azimuth_elevation_distance", ()):
+        _require_bounded(float(view[2]), d_min, d_max, "acceptance view distance")
+    return lit
 
 
 def qualify_rendered_frame(
