@@ -32,6 +32,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from src.shared.python.loop_nullspace.constrained_dynamics import (
+    _PINV_RTOL,
     constrained_acceleration,
 )
 from src.shared.python.loop_nullspace.evidence import AllocationDependence, Array
@@ -68,9 +69,10 @@ def constraint_operators(mass: ArrayLike, jacobian: ArrayLike) -> tuple[Array, A
     Preconditions (``ValueError``): ``mass`` is a finite symmetric ``(n, n)``
     matrix; ``jacobian`` is finite ``(m, n)`` with ``m >= 0``.
     Postconditions: ``H`` is ``(n, n)`` and depends only on ``(M, J)``, never
-    on velocity or input; ``J H = 0`` for any ``J`` (rank deficiency is
-    admitted through ``W^+``); with ``m = 0``, ``H = M^-1`` and ``G`` is
-    ``(n, 0)``.
+    on velocity or input; ``J H = 0`` up to the shared ``W^+`` truncation
+    ``_PINV_RTOL`` (the same cutoff as ``kkt_projector``; rank deficiency is
+    admitted through that pseudoinverse); with ``m = 0``, ``H = M^-1`` and
+    ``G`` is ``(n, 0)``.
     """
     m_arr = np.asarray(mass, dtype=np.float64)
     if m_arr.ndim != 2 or m_arr.shape[0] != m_arr.shape[1]:
@@ -84,7 +86,7 @@ def constraint_operators(mass: ArrayLike, jacobian: ArrayLike) -> tuple[Array, A
     minv = np.linalg.inv(m_arr)
     minv = 0.5 * (minv + minv.T)
     minv_jt = minv @ j_arr.T
-    w_pinv = np.linalg.pinv(j_arr @ minv_jt, hermitian=True)
+    w_pinv = np.linalg.pinv(j_arr @ minv_jt, rcond=_PINV_RTOL, hermitian=True)
     g_op = minv_jt @ w_pinv
     return minv - g_op @ j_arr @ minv, g_op
 

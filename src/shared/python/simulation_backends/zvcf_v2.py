@@ -33,6 +33,13 @@ class CounterfactualId(str, Enum):
         return self is not CounterfactualId.ZVCF_V1_LEGACY
 
 
+# One sentence, on the identifier a later rename will read (#11553, #16152).
+CounterfactualId.ZVCF_V1_LEGACY.__doc__ = (
+    "Untagged arrays written by zvcf_acceleration are the control component "
+    "(velocity and gravity off, #11553) and must not be read as zvbl/1."
+)
+
+
 def read_counterfactual_id(tag: str | None) -> CounterfactualId:
     """Resolve a persisted tag; an untagged legacy array reads as ``zvcf/1``.
 
@@ -84,19 +91,10 @@ _CLOSURE_TERMS = ("constraint_curvature", "baumgarte", "baumgarte_static")
 
 @dataclass(frozen=True)
 class AffinePlantState:
-    """Direct-operator plant terms at one state ``(q, v)`` (ADR-0062 D1).
+    """Plant terms at one ``(q, v)``. Omitted terms are zero.
 
-    Force terms are generalised vectors as they appear on the left of
-    ``M a + C v + g + k + D v - p = B tau + J^T lambda``: ``gravity`` is
-    ``g(q)``, ``coriolis`` is ``C(q, v) v``, ``elastic`` is ``k(q)``,
-    ``damping`` is ``D v`` and ``preload`` is ``p``. Closure terms are
-    ``constraint_curvature`` (``Jdot v``), ``baumgarte`` (``beta(q, v)``) and
-    ``baumgarte_static`` (``beta(q, 0)``). Omitted terms are zero.
-
-    Preconditions (``ValueError``): ``mass`` finite square ``(n, n)``,
-    ``actuation`` ``(n, n_act)``, force terms ``(n,)``, jacobian ``(m, n)``
-    and closure terms ``(m,)``, all finite. ``C v``, ``D v`` and ``Jdot v``
-    must vanish at ``v = 0`` (they are omitted from the static baseline).
+    Preconditions (``ValueError``): finite ``mass`` ``(n, n)``, ``actuation``
+    ``(n, k)``, force terms ``(n,)``, jacobian ``(m, n)``, closure ``(m,)``.
     """
 
     mass: Any
@@ -139,14 +137,7 @@ class AffinePlantState:
 
 @dataclass(frozen=True)
 class AffineCounterfactuals:
-    """Canonical pointwise split at one state (ADR-0062 D2-D4).
-
-    Postconditions (checked by :func:`affine_counterfactuals`):
-    ``ztcf + zvcf == full``, ``zvbl + zvcf == zvcp``, the ``drift`` values sum
-    to ``ztcf`` and ``per_actuator`` columns sum to ``zvcf``. Per-actuator
-    columns are allocation-dependent under redundant closure actuation
-    (``FAMILY_DEPENDENT``); only the totals are invariant.
-    """
+    """Pointwise split. Postcondition: ``ztcf + zvcf == full`` and ``zvbl + zvcf == zvcp``."""
 
     ztcf: Any
     zvcf: Any
@@ -170,15 +161,9 @@ class AffineCounterfactuals:
 def affine_counterfactuals(
     plant: AffinePlantState, tau: np.ndarray
 ) -> AffineCounterfactuals:
-    """Evaluate ``ztcf/1``, ``zvcf/2``, ``zvbl/1`` and ``zvcp/1`` (ADR-0062).
+    """``zvcf/2 = H B tau``. ``full`` is an independent KKT solve.
 
-    ``zvcf/2 = H B tau``; every passive, velocity, Baumgarte and curvature
-    term lives only in ZTCF, booked per :data:`DRIFT_COMPONENTS` through the
-    same ``H``. ``full`` is re-solved independently by the KKT projector and
-    the affine identity is asserted against it.
-
-    Preconditions (``ValueError``): ``tau`` finite with length ``n_act``.
-    Postconditions: see :class:`AffineCounterfactuals`.
+    Preconditions (``ValueError``): finite ``tau`` with length ``n_act``.
     """
     tau_arr = np.asarray(tau, dtype=float).reshape(-1)
     n_act = plant.actuation.shape[1]

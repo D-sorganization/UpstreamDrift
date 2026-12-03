@@ -1,20 +1,11 @@
-"""ADR-0062 P1 analytic oracles for ``zvcf/2`` (#16152, panel th_60dc939864a9).
-
-Three independent closed-form plants pin the canonical affine split:
-
-1. a rigid pendulum (scalar, unconstrained, with damping);
-2. a flexible shaft with spring ``k`` and preload ``p`` (2 DOF, coupled ``M``);
-3. a four-bar with unequal inertias and ``Jdot v != 0`` (3 DOF, 2 closure rows).
-
-The four-bar oracle uses the null-space method, independent of the primitive's
-range-space KKT projector. Tolerances are machine precision; never widen them.
-"""
+"""Analytic oracles for ``zvcf/2`` (#16152). Tolerances stay at machine precision."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
+from src.shared.python.loop_nullspace.constrained_dynamics import kkt_projector
 from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
     constraint_operators,
 )
@@ -202,7 +193,12 @@ def test_versioned_identifiers_and_legacy_read() -> None:
         "zvcp/1",
         "zvcf/1",
     }
-    assert read_counterfactual_id(None) is CounterfactualId.ZVCF_V1_LEGACY
+    legacy = read_counterfactual_id(None)
+    assert legacy is CounterfactualId.ZVCF_V1_LEGACY
+    assert legacy is not CounterfactualId.ZVBL_V1
+    doc = CounterfactualId.ZVCF_V1_LEGACY.__doc__.casefold()
+    assert "11553" in doc and "control" in doc and "zvbl/1" in doc
+    assert "zvcf_acceleration" in doc
     assert read_counterfactual_id("zvcf/2") is CounterfactualId.ZVCF_V2
     assert not CounterfactualId.ZVCF_V1_LEGACY.writable
     assert CounterfactualId.ZVCF_V2.writable
@@ -240,3 +236,20 @@ def test_plant_state_rejects_mismatched_shapes() -> None:
         AffinePlantState(mass=np.eye(2), actuation=np.eye(3))
     with pytest.raises(ValueError, match="tau"):
         affine_counterfactuals(_pendulum(_OMEGA), np.array([1.0, 2.0]))
+
+
+def test_near_redundant_closure_keeps_the_affine_identity() -> None:
+    """Ill-conditioned rank-2 closure matches kkt_projector and ztcf + zvcf == full."""
+    eps = 1e-7
+    mass = np.array([[0.9, 0.12, 0.0], [0.12, 0.35, -0.05], [0.0, -0.05, 2.2]])
+    jac = np.array([[1.0, 0.0, 0.0], [1.0 - eps, eps, 0.0]])
+    h_op, _g = constraint_operators(mass, jac)
+    _close(h_op, kkt_projector(mass, jac))
+    plant = AffinePlantState(
+        mass=mass,
+        actuation=np.eye(3),
+        gravity=np.ones(3),
+        constraint_jacobian=jac,
+    )
+    out = affine_counterfactuals(plant, np.ones(3))
+    _close(out.ztcf + out.zvcf, out.full)
