@@ -9,6 +9,7 @@ including overall build, individual segment scaling, and appearance.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -169,6 +170,53 @@ class SegmentParameters:
     def has_inertia_override(self) -> bool:
         """Check if inertia is manually specified."""
         return self.inertia_override is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize every override field (JSON/YAML safe)."""
+        return {
+            "scale": list(self.scale.as_tuple()),
+            "mass_kg": self.mass_kg,
+            "inertia_override": self.inertia_override,
+            "com_offset": None
+            if self.com_offset is None
+            else list(self.com_offset.as_tuple()),
+            "color": None if self.color is None else list(self.color.as_tuple()),
+            "mesh_path": self.mesh_path,
+            "collision_simplification": self.collision_simplification,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> SegmentParameters:
+        """Inverse of :meth:`to_dict`; omitted keys take their defaults.
+
+        Raises ``ValueError`` on a non-mapping or an unknown key, and
+        ``PreconditionError`` on a non-finite mass or inertia component.
+        """
+        if not isinstance(data, Mapping):
+            raise ValueError("segment override must be a mapping")
+        unknown = set(data) - _SEGMENT_FIELDS
+        if unknown:
+            raise ValueError(f"Unknown segment override key(s): {sorted(unknown)}")
+        kwargs = dict(data)
+        if kwargs.get("mass_kg") is not None:
+            _reject_non_finite("mass_kg", kwargs["mass_kg"])
+        for axis, value in (kwargs.get("inertia_override") or {}).items():
+            _reject_non_finite(f"inertia_override.{axis}", value)
+        for key in ("scale", "com_offset"):
+            if kwargs.get(key) is not None:
+                kwargs[key] = _vector3(key, kwargs[key])
+        if kwargs.get("color") is not None:
+            kwargs["color"] = RGBA(*kwargs["color"])
+        return cls(**kwargs)
+
+
+def _vector3(name: str, value: Any) -> Vector3:
+    if len(value) != 3:
+        raise ValueError(f"{name} must have three components")
+    return Vector3(*(float(v) for v in value))
+
+
+_SEGMENT_FIELDS = frozenset(SegmentParameters.__dataclass_fields__)
 
 
 @dataclass
@@ -362,6 +410,9 @@ class BodyParameters:
             else None,
             "name": self.name,
             "description": self.description,
+            "segment_overrides": {
+                name: seg.to_dict() for name, seg in self.segment_overrides.items()
+            },
         }
 
     @classmethod
@@ -397,6 +448,13 @@ class BodyParameters:
             "description",
         }
         filtered_data = {k: v for k, v in data.items() if k in known_fields}
+        overrides = data.get("segment_overrides") or {}
+        if not isinstance(overrides, Mapping):
+            raise ValueError("segment_overrides must be a mapping of segment names")
+        filtered_data["segment_overrides"] = {
+            str(name): SegmentParameters.from_dict(seg)
+            for name, seg in overrides.items()
+        }
         return cls(**filtered_data)
 
     def validate(self) -> list[str]:
