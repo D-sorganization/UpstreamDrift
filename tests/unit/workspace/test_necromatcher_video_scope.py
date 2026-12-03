@@ -61,11 +61,23 @@ def test_manifest_carries_scope_without_body_or_clock_changes(
     library = SimpleNamespace(load_asset=lambda _: SimpleNamespace(metadata={}))
     monkeypatch.setattr(video, "_rigid_segments", lambda _: [])
     media = {"schema": "necromatcher/source-overlay-video/1", "image_size": [320, 240]}
-    scoped = video._export_manifest(binding, library, [], [], {}, [], None, media)
+    context = video._ExportContext(binding, library, {}, [])
+    scoped = video._export_manifest(context, [], [], media)
     assert all(scoped[key] == value for key, value in fields.items())
     binding.fit["provenance"] = {}
-    legacy = video._export_manifest(binding, library, [], [], {}, [], None, media)
+    legacy = video._export_manifest(context, [], [], media)
     assert {key: value for key, value in scoped.items() if key not in fields} == legacy
+
+
+def test_export_context_rejects_a_marker_both_available_and_missing() -> None:
+    """Postcondition of ``_anatomical_attachments``: the two name sets are disjoint."""
+    binding = SimpleNamespace(fit_id="fit")
+    library = SimpleNamespace()
+    anatomy = {"wrist": ("hand", [0.0, 0.0, 0.0])}
+    with pytest.raises(ValueError, match="wrist"):
+        video._ExportContext(binding, library, anatomy, ["wrist"])
+    context = video._ExportContext(binding, library, anatomy, ["elbow"])
+    assert context.overlays is None and context.force is None
 
 
 def test_job_snapshots_scope_and_receipt_tamper_disables_download(

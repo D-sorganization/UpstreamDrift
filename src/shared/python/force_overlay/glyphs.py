@@ -9,6 +9,8 @@ from typing import Any, Literal, Mapping, Sequence
 
 import numpy as np
 
+from src.shared.python.force_overlay.capacity_glyphs import LineSegmentGlyph
+from src.shared.python.force_overlay.panel_glyph import PanelGlyph
 from src.shared.python.force_overlay.contracts import (
     ForceTorqueFrame,
     OverlayWrench,
@@ -27,6 +29,7 @@ __all__ = [
     "ForceGlyphStyle",
     "GlyphSet",
     "LegendSpec",
+    "PanelGlyph",
     "TorqueArcGlyph",
     "ALL_GROUPS",
     "GROUP_LABELS",
@@ -624,6 +627,12 @@ class GlyphSet:
     #: Optional ellipsoids (#14003); omitted from the JSON when empty so
     #: existing serialized glyph sets are byte-identical.
     ellipsoids: tuple[EllipsoidGlyph, ...] = ()
+    #: Optional wireframe line segments (#16057: the FSP quad and ISP ribbon).
+    #: Omitted from the JSON when empty, so glyph-set-v1 stays as published.
+    wires: tuple[LineSegmentGlyph, ...] = ()
+    #: Optional panels, e.g. the FSP quad (#16057); omitted when empty, the
+    #: same opt-in rule as ``ellipsoids``.
+    panels: tuple[PanelGlyph, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize glyph set to canonical JSON dictionary."""
@@ -636,6 +645,10 @@ class GlyphSet:
         }
         if self.ellipsoids:
             out["ellipsoids"] = [e.to_dict() for e in self.ellipsoids]
+        if self.wires:
+            out["wires"] = [_wire_to_dict(w) for w in self.wires]
+        if self.panels:
+            out["panels"] = [p.to_dict() for p in self.panels]
         return out
 
     @classmethod
@@ -648,6 +661,8 @@ class GlyphSet:
             "torque_arcs",
             "legend",
             "ellipsoids",
+            "wires",
+            "panels",
         }
         unknown = set(data.keys()) - valid_keys
         if unknown:
@@ -666,13 +681,54 @@ class GlyphSet:
         ellipsoids = tuple(
             EllipsoidGlyph.from_dict(e) for e in data.get("ellipsoids", ())
         )
+        wires = tuple(_wire_from_dict(w) for w in data.get("wires", ()))
+        panels = tuple(PanelGlyph.from_dict(p) for p in data.get("panels", ()))
         return cls(
             time_s=time_s,
             arrows=arrows,
             torque_arcs=torque_arcs,
             legend=legend,
             ellipsoids=ellipsoids,
+            wires=wires,
+            panels=panels,
         )
+
+
+def _wire_to_dict(wire: LineSegmentGlyph) -> dict[str, Any]:
+    """Serialize one wireframe segment of a glyph set."""
+    return {
+        "start": list(wire.start),
+        "end": list(wire.end),
+        "rgba": list(wire.rgba),
+        "width_m": wire.width_m,
+        "dashed": wire.dashed,
+    }
+
+
+def _wire_from_dict(data: Mapping[str, Any]) -> LineSegmentGlyph:
+    """Rebuild a wireframe segment, refusing an incomplete record.
+
+    ``ValueError`` when an endpoint or the colour is missing or not a finite
+    3-vector (``width_m`` and ``dashed`` fall back to the glyph default).
+    """
+    missing = {"start", "end", "rgba"} - set(data)
+    if missing:
+        raise ValueError(f"Missing keys in wire segment: {sorted(missing)}")
+    colour = data["rgba"]
+    if len(colour) != 4:
+        raise ValueError(f"wire rgba must have four channels, got {len(colour)}")
+    return LineSegmentGlyph(
+        start=validate_vec3(data["start"], "start"),
+        end=validate_vec3(data["end"], "end"),
+        rgba=(
+            float(colour[0]),
+            float(colour[1]),
+            float(colour[2]),
+            float(colour[3]),
+        ),
+        width_m=float(data.get("width_m", 0.0025)),
+        dashed=bool(data.get("dashed", False)),
+    )
 
 
 def _compute_arc_basis(
@@ -1066,4 +1122,14 @@ def scale_for_view(glyphs: GlyphSet, scale_factor: float) -> GlyphSet:
         torque_arcs=scaled_arcs,
         legend=scaled_legend,
         schema_version=glyphs.schema_version,
+        wires=tuple(
+            LineSegmentGlyph(
+                start=(w.start[0] * s, w.start[1] * s, w.start[2] * s),
+                end=(w.end[0] * s, w.end[1] * s, w.end[2] * s),
+                rgba=w.rgba,
+                width_m=w.width_m * s,
+                dashed=w.dashed,
+            )
+            for w in glyphs.wires
+        ),
     )

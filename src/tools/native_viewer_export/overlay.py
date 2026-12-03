@@ -78,6 +78,37 @@ class OverlayOptions:
     arrow_style: str | None = None
     shaft_loads: str | None = None  # bending, shear or None: off (#15150 Z9c)
     shaft_loads_part: str = "total"  # or one ZTCF/ZVCF part
+    #: the FSP quad, ISP disc/ribbon and MacKenzie arrows in the 3D scene (#16057)
+    swing_plane_3d: bool = False
+    #: which part of the strict Pinocchio split feeds the null-space solve (#16057)
+    hand_nullspace: str = "off"
+    #: which null-space member the render shows
+    hand_nullspace_objective: str = "min_cancellation"
+    #: FSP quad + ISP discs + MacKenzie arrows in the 3D scene (#16057)
+    swing_plane_panels: bool = False
+    #: least-cancellation member of the hand-force null space (#16057)
+    hand_min_cancellation: bool = False
+
+
+def check_plane_options(opts: OverlayOptions) -> None:
+    """Reject unsupported #16057 flag combinations before any engine import.
+
+    Raises:
+        ValueError: ``hand_min_cancellation`` without the ZTCF/ZVCF hand
+            arrows it reallocates, or with the ``midhands`` collapse.
+    """
+    if not opts.hand_min_cancellation:
+        return
+    if not opts.ztcf_zvcf_hand_force:
+        raise ValueError(
+            "the least-cancellation member reallocates the ZTCF/ZVCF hand "
+            "arrows: pass --ztcf-zvcf-hand-force with --hand-min-cancellation"
+        )
+    if opts.ztcf_hands == "midhands":
+        raise ValueError(
+            "--ztcf-zvcf-hands midhands collapses both hands into one point; "
+            "the least-cancellation member reallocates between the hands"
+        )
 
 
 def _grip_source(swing: SwingInput, engine: str, mujoco_source: Any) -> tuple[Any, str]:
@@ -472,6 +503,28 @@ def _apply_palm_thumb(
     provider.with_allocated_contacts(source, topo, static_friction=float(friction))
 
 
+def _apply_axial_loads(
+    provider: BundleOverlayProvider,
+    source: Any,
+    swing: SwingInput,
+    opts: OverlayOptions,
+    impact_time_s: float | None,
+) -> None:
+    """Segment axial loads on ``provider`` plus the ball-impact blackout window.
+
+    The impact time defaults to the shared detector's when not given; frames
+    within one bundle step of it withhold the loads because the impact impulse
+    is not modelled (#13179), unless ``opts.axial_impact_blackout`` is off, so
+    the loads there come from the motion alone (#15150).
+    """
+    provider.with_axial_loads(source)
+    impact = None
+    if opts.axial_impact_blackout:
+        impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
+    if impact is not None:
+        provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+
+
 def build_overlay_feed(
     swing: SwingInput,
     engine: str,
@@ -500,6 +553,8 @@ def build_overlay_feed(
 
     Raises ``BackendUnavailable`` when MuJoCo is not installed.
     """
+    opts = options or OverlayOptions()
+    check_plane_options(opts)
     try:
         from src.engines.physics_engines.mujoco.python.overlay_source import (
             MujocoOverlaySource,
@@ -508,13 +563,13 @@ def build_overlay_feed(
         raise BackendUnavailable(
             f"mujoco is not available for overlays: {exc}"
         ) from exc
-    opts = options or OverlayOptions()
     visibility = vector_visibility(swing.bundle, opts)
     effective_palm_thumb = palm_thumb or opts.palm_thumb
+    want_grip = bool(grip) or opts.swing_plane_panels
 
     source = MujocoOverlaySource(swing.bundle.spec_bytes)
     grip_source, grip_name = (
-        _grip_source(swing, engine, source) if grip else (None, None)
+        _grip_source(swing, engine, source) if want_grip else (None, None)
     )
     provider = BundleOverlayProvider(
         swing.bundle,
@@ -526,12 +581,7 @@ def build_overlay_feed(
     if grip_source is not None:
         provider.with_grip(grip_source, grip_name)
     if axial:
-        provider.with_axial_loads(source)
-        impact = None
-        if opts.axial_impact_blackout:
-            impact = _impact_or_none(swing) if impact_time_s is None else impact_time_s
-        if impact is not None:
-            provider.with_axial_impact_window(impact, float(swing.bundle.dt_s))
+        _apply_axial_loads(provider, source, swing, opts, impact_time_s)
     if effective_palm_thumb:
         _apply_palm_thumb(provider, source, swing.bundle.spec_bytes)
     names = swing.bundle.coordinate_order
@@ -554,7 +604,7 @@ def build_overlay_feed(
     feed = OverlayFeed(
         frame_at,
         style,
-        grip_analyses=provider.grip_analyses if grip else None,
+        grip_analyses=provider.grip_analyses if want_grip else None,
         show_force=visibility.show_force,
         show_torque=visibility.show_torque,
         forces_note=NOTE if visibility.hidden else "",
@@ -565,12 +615,62 @@ def build_overlay_feed(
         hand_panel_rows=panel_rows_fn,
         ellipsoids_for=ellipsoids_for,
     )
+    feed = _apply_optional_overlay_layers(
+        feed, swing, style, opts, source, provider, splits
+    )
+    return feed, lookat
+
+
+def _apply_optional_overlay_layers(
+    feed: OverlayFeed,
+    swing: SwingInput,
+    style: Any,
+    opts: OverlayOptions,
+    source: Any,
+    provider: Any,
+    splits: Any,
+) -> OverlayFeed:
+    """Attach the optional ZTCF, null-space, plane, and shaft layers."""
     if opts.ztcf_zvcf_hand_force or opts.nullspace_ztcf:
         feed = _with_ztcf_zvcf(feed, swing, style, opts)
+    if opts.hand_nullspace != "off":
+        feed = _with_hand_nullspace(feed, swing, style, opts)
+    if opts.swing_plane_3d:
+        feed = _with_swing_plane(feed, swing, style)
     if splits is not None and opts.force_part != "recorded":
         feed = with_force_part(feed, splits, style, opts.force_part)
     feed = shaft_loads.feed_with_options(feed, swing, opts)
-    return feed, lookat
+    if opts.swing_plane_panels:
+        feed = _with_swing_planes(feed, swing, source, provider, style)
+    return feed
+
+
+def _with_swing_planes(
+    feed: OverlayFeed, swing: SwingInput, source: Any, provider: Any, style: Any
+) -> OverlayFeed:
+    """``feed`` with the FSP quad, ISP discs and MacKenzie arrows (#16057).
+
+    The MacKenzie force is the grip resultant of the same MuJoCo plant the
+    overlay solves; a frame without one draws no force arrows.
+    """
+    from src.tools.native_viewer_export import swing_plane_panels
+
+    glyphs_at, legend, key = swing_plane_panels.swing_plane_glyphs(
+        swing,
+        source,
+        style,
+        net_at=(
+            None
+            if provider.grip_analyses is None
+            else lambda k: provider.grip_analyses([k])[0].net_force_n
+        ),
+    )
+    return replace(
+        feed,
+        plane_glyphs=glyphs_at,
+        extra_legend=f"{feed.extra_legend}; {legend}" if feed.extra_legend else legend,
+        colour_key=(*feed.colour_key, *key),
+    )
 
 
 def _part_splits(swing: SwingInput, axial: bool, opts: OverlayOptions) -> Any:
@@ -670,13 +770,24 @@ def _with_ztcf_zvcf(
     hands = hands_of(opts.ztcf_hands)
     if not hands:
         return _with_midhands(feed, swing, style, view, gain)
-    arrows = ztcf_zvcf_arrows(
-        swing, gained_style(style, gain), None, view, quantity, hands, gain
-    )
+    if opts.hand_min_cancellation:
+        from src.tools.native_viewer_export import hand_min_cancellation
+
+        arrows = hand_min_cancellation.min_cancellation_arrows(
+            swing, gained_style(style, gain), None, view, quantity, hands, gain
+        )
+        legend = legend_for(
+            gain, view, quantity, hands, hand_min_cancellation.MIN_CANCEL_NOTE
+        )
+    else:
+        arrows = ztcf_zvcf_arrows(
+            swing, gained_style(style, gain), None, view, quantity, hands, gain
+        )
+        legend = legend_for(gain, view, quantity, hands)
     return replace(
         feed,
         extra_arrows=arrows,
-        extra_legend=legend_for(gain, view, quantity, hands),
+        extra_legend=legend,
         colour_key=hands_colour_key(view, hands),
     )
 
@@ -710,6 +821,78 @@ def _with_midhands(
         extra_arrows=glyphs,
         extra_legend=look.legend(case, gain),
         colour_key=midhands_key(case, look),
+    )
+
+
+SWING_PLANE_LEGEND = (
+    "3D swing planes: Kwon FSP quad, per-state ISP disc and ribbon, MacKenzie "
+    "net force (club mass x its centre-of-mass acceleration)"
+)
+
+
+def _joined(first: Any, second: Any) -> Any:
+    """Both per-state generators, either one absent (#16057)."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    return lambda index: (*first(index), *second(index))
+
+
+def _joined_text(first: str, second: str) -> str:
+    """Both legend rows, separated only when both say something."""
+    return f"{first} | {second}" if first and second else (first or second)
+
+
+def _rgb(rgba: Sequence[float]) -> tuple[int, int, int]:
+    """The colour of a key row from a glyph ``rgba`` tuple."""
+    return (round(255 * rgba[0]), round(255 * rgba[1]), round(255 * rgba[2]))
+
+
+def _with_hand_nullspace(
+    feed: OverlayFeed, swing: SwingInput, style: Any, opts: OverlayOptions
+) -> OverlayFeed:
+    """``feed`` with the least-cancellation hand force and couple glyphs (#16057).
+
+    The split comes from the strict Pinocchio club load; nothing is drawn when
+    the engine is missing, and the key names the hands in their ZTCF colours.
+    """
+    from src.tools.native_viewer_export.hand_nullspace_feed import (
+        NULLSPACE_LEGEND,
+        least_cancellation_arrows,
+    )
+    from src.tools.native_viewer_export.ztcf_feed import HANDS, hands_colour_key
+
+    arrows = least_cancellation_arrows(
+        swing, style, opts.hand_nullspace, opts.hand_nullspace_objective
+    )
+    return replace(
+        feed,
+        extra_arrows=_joined(feed.extra_arrows, arrows),
+        extra_legend=_joined_text(
+            feed.extra_legend,
+            f"{NULLSPACE_LEGEND}; part {opts.hand_nullspace}, "
+            f"member {opts.hand_nullspace_objective}",
+        ),
+        colour_key=(*feed.colour_key, *hands_colour_key("total", HANDS)),
+    )
+
+
+def _with_swing_plane(feed: OverlayFeed, swing: SwingInput, style: Any) -> OverlayFeed:
+    """``feed`` with the FSP quad, ISP disc/ribbon and net-force arrows in 3D."""
+    from src.shared.python.force_overlay.swing_plane_glyphs import SwingPlaneLook
+    from src.tools.native_viewer_export.swing_plane_feed import swing_plane_overlay
+
+    look = SwingPlaneLook()
+    return replace(
+        feed,
+        plane_overlay=swing_plane_overlay(swing, style, look),
+        extra_legend=_joined_text(feed.extra_legend, SWING_PLANE_LEGEND),
+        colour_key=(
+            *feed.colour_key,
+            ("FSP quad", _rgb(look.fsp_rgba)),
+            ("ISP disc/ribbon", _rgb(look.isp_rgba)),
+        ),
     )
 
 

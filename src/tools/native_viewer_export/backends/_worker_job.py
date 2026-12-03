@@ -52,6 +52,17 @@ class WorkerJob:
     #: world ball centre per position once the modelled flight is on, ``None``
     #: where the ball is not flying (visible 3D launch, #16082 D1)
     ball_flight: list[list[float] | None] | None = None
+    #: project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)
+    closed_loop_grip: bool = False
+    #: per-frame QC telemetry sidecar the MuJoCo worker writes after its frame
+    #: loop (strict exports only, #16109); ``None`` = not requested
+    telemetry_path: str | None = None
+    #: observed strict-wiring flags (``StrictWiringReport.to_flags()``) recorded
+    #: into every telemetry frame (#16109)
+    strict_wiring_flags: dict[str, bool | str] | None = None
+    #: swing time (s) of each rendered position, aligned to ``indices``
+    #: (resampled clips need the schedule's times, not ``index * dt``; #16109)
+    frame_times_s: list[float] | None = None
 
     def lookat_for(self, view: str, position: int) -> list[float]:
         """Look-at point of ``view`` at ``position`` (static ``lookat_m`` if unset)."""

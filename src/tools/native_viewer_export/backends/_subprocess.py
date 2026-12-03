@@ -119,6 +119,17 @@ def stage_job(
         np.savez(history_npz, **arrays)  # type: ignore[arg-type]  # savez stub kwargs
         history_path = str(history_npz)
     ball_flight = list(swing.flight_ball_m) if swing.flight_ball_m else None
+    # the telemetry seam opens only for strict runs (settings.telemetry_path is
+    # set by the runner after verify_export_wiring, #16109)
+    telemetry_path = (
+        str(settings.telemetry_path) if settings.telemetry_path is not None else None
+    )
+    strict_wiring_flags = (
+        dict(settings.strict_wiring_flags or {}) if telemetry_path else None
+    )
+    frame_times_s = (
+        [float(swing.time_s(k)) for k in indices] if telemetry_path else None
+    )
     return WorkerJob(
         bundle_path=str(bundle_path),
         q_path=str(q_path),
@@ -144,6 +155,10 @@ def stage_job(
         history_path=history_path,
         history=history,
         ball_flight=ball_flight,
+        closed_loop_grip=settings.closed_loop_grip,
+        telemetry_path=telemetry_path,
+        strict_wiring_flags=strict_wiring_flags,
+        frame_times_s=frame_times_s,
     )
 
 

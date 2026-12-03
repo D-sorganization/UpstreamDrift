@@ -34,8 +34,13 @@ _DROP = frozenset(
     )
 )
 _N_DOF: Final[int] = 12
-_LB = np.array([-0.5, -0.8, -1.5, -2.2, 0.0, -2.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
-_UB = np.array([1.2, 0.8, 1.5, 2.2, 2.5, 2.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
+# Shoulder elevation (cols 3/5) reaches -2.9 rad on the pinned 2000 capture, and
+# the model's LSInputY/RSInputY hinges are unlimited (model.xml); the old +/-2.2
+# was a heuristic cap that bound-pinned every late-phase arm (#15837). 3.2 is
+# where the measured overlay residual plateaus; past it the coupled arms drift
+# and grip closure fails (4.0 -> 15.7 mm > the 15 mm gate).
+_LB = np.array([-0.5, -0.8, -1.5, -3.2, 0.0, -3.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
+_UB = np.array([1.2, 0.8, 1.5, 3.2, 2.5, 3.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
 
 
 def _sha256(payload: dict[str, Any]) -> str:
@@ -552,10 +557,11 @@ def fit_tiger_trajectory(
         facing = align_golfer_facing_yaw(
             model_forward, target_facing, yaw_offset_rad=cfg.facing_yaw_offset_rad
         )
-        if cfg.enforce_facing_alignment and facing.was_reversed:
+        if cfg.enforce_facing_alignment and facing.raw_dot <= 0.0:
             raise ValueError(
-                "Golfer facing is reversed (measured dot <= 0); rotate the pose/camera "
-                f"by {facing.total_yaw_rad:.6f} rad instead of mirroring pixels"
+                "Golfer facing is reversed or indeterminate (measured dot <= 0); "
+                f"rotate the pose/camera by {facing.total_yaw_rad:.6f} rad "
+                "instead of mirroring pixels"
             )
     tgt = np.asarray(obs.target_joints, dtype=np.float64)
     wts = np.asarray(obs.observation_weights, dtype=np.float64)
