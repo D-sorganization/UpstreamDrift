@@ -44,16 +44,16 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from src.shared.python.motion_matching.full_body_schema import require_full_body_schema
 from src.engines.physics_engines.drake.python.full_body_model import (
     solve_weld_acceleration,
 )
-from src.shared.python.loop_nullspace.closure_convention import NativeClosureConvention
 from src.engines.physics_engines.opensim.python.full_body_osim import (
+    ClubVisuals,
     clean_osim_body_name,
     export_full_body_osim,
 )
 from src.shared.python.engine_core.opensim_runtime import import_opensim
+from src.shared.python.loop_nullspace.closure_convention import NativeClosureConvention
 from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
 from src.shared.python.motion_matching.contact_law import (
     ContactParameters,
@@ -62,6 +62,7 @@ from src.shared.python.motion_matching.contact_law import (
     sphere_ground_contact,
     support_planes,
 )
+from src.shared.python.motion_matching.full_body_schema import require_full_body_schema
 from src.shared.python.motion_matching.full_body_spec import FULL_BODY_SCHEMA_VERSION
 
 Array = NDArray[np.float64]
@@ -125,7 +126,7 @@ class OpenSimFullBodyParityAdapter:
         osim = self._osim
         # Physics only: no club meshes, which a temporary directory could not
         # resolve anyway (#13016).
-        xml, _ = export_full_body_osim(spec_bytes, club_geometry_ref=None)
+        xml, _ = export_full_body_osim(spec_bytes, club=ClubVisuals(None))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "full_body.osim"
             path.write_text(xml, encoding="utf-8")

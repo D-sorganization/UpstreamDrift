@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .. import validation
+
 if TYPE_CHECKING:
     from .controls_widget import LabeledInput
 
@@ -196,14 +198,12 @@ def clamp_dt(raw: float) -> float:
 
 
 def require_positive(value: float, name: str) -> float:
-    """Require a strictly positive input value."""
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {value}")
+    """Return a finite, strictly positive input value; raise ``ValueError`` otherwise."""
+    validation.require_positive(name, value)
     return value
 
 
 def require_non_negative(value: float, name: str) -> float:
-    """Require a non-negative input value."""
-    if value < 0:
-        raise ValueError(f"{name} must be non-negative, got {value}")
+    """Return a finite, non-negative input value; raise ``ValueError`` otherwise."""
+    validation.require_non_negative(name, value)
     return value

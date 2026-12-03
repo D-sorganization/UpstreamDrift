@@ -42,11 +42,10 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # minus the eighteen 2026-12-31 rows removed once the symbol met the budget,
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
-# test_architecture_budget_dec31_removable.py, and the three batch-3 rows in
-# test_architecture_budget_dec31_batch3.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 66
+# test_architecture_budget_dec31_removable.py. No expiry date was extended.
+_MAIN_EXCEPTION_KEY_COUNT = 64
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "a5901860f49a0ad0ff1fdcc709329ce5272ad8ed511014158f1f71b9b55435d0"
+    "2125b04b53135515f63dc38baba42ba45095eca32d8f6ceff81b03ac6d2fe125"
 )
 
 
