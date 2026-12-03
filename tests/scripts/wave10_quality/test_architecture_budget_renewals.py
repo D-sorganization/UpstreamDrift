@@ -44,9 +44,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py, and the three batch-3 rows in
 # test_architecture_budget_dec31_batch3.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 73
+_MAIN_EXCEPTION_KEY_COUNT = 72
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "bf8169076ca366176365dd94c79ae3a3582f9e3e4daf5fe751bfdbedf61815f2"
+    "d140e5f56a304a2d55e74badf6d541839d7819c09a18758239d73ccce9c19d2d"
 )
 
 
