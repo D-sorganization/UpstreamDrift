@@ -74,10 +74,10 @@ def test_the_grid_video_has_every_case_under_its_banner(tmp_path) -> None:
         frames = [np.asarray(f) for f in reader.iter_data()]
     assert len(frames) == 6
     settings = _small()
-    banner = settings.banner_height_px
-    # 2x2 layout: three cases and an info tile
-    assert frames[0].shape[1] == 2 * W
-    assert frames[0].shape[0] == 2 * (banner + H)
+    banner, g = settings.banner_height_px, settings.gutter_px
+    # 2x2 layout: three cases and an info tile, a gutter apart
+    assert frames[0].shape[1] == 2 * W + g
+    assert frames[0].shape[0] == 2 * (banner + H) + g
     top_left = frames[0][2, 2].astype(int)
     assert np.abs(top_left - _rgb(TipToTailStyle().drift_hex)).max() <= 12
 
@@ -98,16 +98,18 @@ def test_the_phase_sheet_puts_each_case_at_each_phase(tmp_path) -> None:
     stills = phase_sheet(_clips(tmp_path), phases, out, _small())
     sheet = np.asarray(Image.open(out).convert("RGB"))
     settings = _small()
-    assert sheet.shape[1] == settings.row_label_width_px + 3 * W
-    assert sheet.shape[0] == settings.banner_height_px + 2 * H
+    g = settings.gutter_px
+    assert sheet.shape[1] == settings.row_label_width_px + 3 * W + 3 * g
+    assert sheet.shape[0] == settings.banner_height_px + 2 * H + 2 * g
     # the impact row of the ZVCF column shows the impact frame's grey (20 + 30*4)
-    y = settings.banner_height_px + H + H // 2
-    x = settings.row_label_width_px + W + W // 2
+    y = settings.banner_height_px + H + H // 2 + 2 * g
+    x = settings.row_label_width_px + W + W // 2 + 2 * g
     assert abs(int(sheet[y, x, 0]) - 140) <= 12
-    # one still per case per phase, named by both
-    assert {p.name for p in stills} == {
+    # one still per case per phase, named by both, then one sheet per phase
+    assert {p.name for p in stills[:6]} == {
         f"{c}_{p.id}.png" for c in CASES for p in phases
     }
+    assert [p.name for p in stills[6:]] == [f"sheet_{p.id}.png" for p in phases]
 
 
 def test_settings_are_checked(tmp_path) -> None:
@@ -148,3 +150,91 @@ def test_the_grid_info_tile_reads_the_swing_time_and_current_phase() -> None:
     assert grid_info_lines(0.5, phases, (), s)[1].endswith("Address")
     assert all("Phase" not in x for x in grid_info_lines(0.5, (), (), s))
     assert s.info_text_px > s.subtitle_px
+
+
+# --- SRP-3 residue: per-phase sheets, gutters and fonts from settings ---------
+
+
+def _gutter_rgb() -> np.ndarray:
+    return _rgb(load_composite_settings().info_background_hex)
+
+
+def test_grid_tiles_are_separated_by_the_settings_gutter(tmp_path) -> None:
+    """Gutters come from settings: rows and columns are ``gutter_px`` apart."""
+    pytest.importorskip("imageio.v2")
+    frames: list[np.ndarray] = []
+
+    class _Capture:
+        def append_data(self, frame: np.ndarray) -> None:
+            frames.append(frame)
+
+        def close(self) -> None:
+            pass
+
+    s = _small().scaled(gutter_px=8)
+    compose_grid_video(
+        _clips(tmp_path), tmp_path / "g.mp4", s, (), lambda p, r: _Capture()
+    )
+    tile_h = s.banner_height_px + H
+    assert frames[0].shape[:2] == (2 * tile_h + 8, 2 * W + 8)
+    # the vertical gutter between the ZTCF and ZVCF tiles
+    assert np.abs(frames[0][5, W + 4].astype(int) - _gutter_rgb()).max() <= 1
+    # the horizontal gutter under the first row
+    assert np.abs(frames[0][tile_h + 4, 5].astype(int) - _gutter_rgb()).max() <= 1
+
+
+def test_one_sheet_per_phase_has_a_title_and_every_case_banner(tmp_path) -> None:
+    """Besides the combined sheet, each key phase gets its own sheet: a phase
+    title, then every selected case at that instant under its banner."""
+    pytest.importorskip("imageio.v2")
+    from PIL import Image
+
+    phases = (KeyPhase("top", "Top", 2, 0.2), KeyPhase("impact", "Impact", 4, 0.4))
+    s = _small().scaled(gutter_px=4)
+    out = tmp_path / "sheet.png"
+    paths = phase_sheet(_clips(tmp_path), phases, out, s)
+    for phase, grey in (("top", 80), ("impact", 140)):
+        path = tmp_path / f"sheet_{phase}.png"
+        assert path in paths
+        img = np.asarray(Image.open(path).convert("RGB"))
+        title, banner = s.banner_height_px, s.banner_height_px
+        assert img.shape[:2] == (title + banner + H, 3 * W + 2 * 4)
+        for i, field in enumerate(("drift_hex", "control_hex", "total_hex")):
+            x = i * (W + 4)
+            colour = _rgb(getattr(TipToTailStyle(), field))
+            assert np.abs(img[title + 1, x + 1].astype(int) - colour).max() <= 1
+            frame_px = img[title + banner + H // 2, x + W // 2, 0]
+            assert abs(int(frame_px) - grey) <= 12
+    combined = np.asarray(Image.open(out).convert("RGB"))
+    assert combined.shape[:2] == (
+        s.banner_height_px + 2 * H + 2 * 4,
+        s.row_label_width_px + 3 * W + 3 * 4,
+    )
+
+
+def test_the_font_comes_from_settings(tmp_path) -> None:
+    """``font_path`` (relative to the settings file) sets the typeface; a
+    missing font is a contract error at load time, not a render-time crash."""
+    mpl = pytest.importorskip("matplotlib")
+    from pathlib import Path
+
+    from src.tools.swing_report_package.composite import text_width
+
+    ttf = Path(mpl.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+    doc = json.loads(COMPOSITE_SETTINGS_PATH.read_text(encoding="utf-8"))
+    assert doc["font_path"] is None and doc["gutter_px"] >= 0
+    doc["font_path"] = str(ttf)
+    good = tmp_path / "c.json"
+    good.write_text(json.dumps(doc), encoding="utf-8")
+    s = load_composite_settings(good)
+    text = "Follow-Through (Shaft Parallel)"
+    assert text_width(text, 40, s.font_path) != text_width(text, 40)
+    assert case_banner(W * 8, "ztcf", s).shape[1] == W * 8
+    doc["font_path"] = "no_such_font.ttf"
+    good.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="font"):
+        load_composite_settings(good)
+    doc["font_path"], doc["gutter_px"] = None, -1
+    good.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="gutter_px"):
+        load_composite_settings(good)
