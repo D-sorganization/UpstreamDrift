@@ -6,7 +6,6 @@ session bundle save/reopen, and canonical export. Gracefully degrades in headles
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import logging
 from pathlib import Path
 from typing import Any, Literal
@@ -18,6 +17,7 @@ from src.shared.python.shadow_tracker.mask_records import MaskFrame
 from src.shared.python.shadow_tracker.service import (
     DefaultShadowTrackerService,
     UnavailableBackendError,
+    VideoImportOptions,
     WorstFrameMetric,
     WorstFrameReport,
 )
@@ -103,11 +103,8 @@ class ShadowTrackerReviewModel:
         asset_id: str | None = None,
         shot_id: str = "shot-001",
         swing_id: str = "swing-001",
-        camera_id: str = "camera-001",
         timing_mapping: Any | None = None,
-        cuts: Sequence[tuple[int, int]] = (),
-        transforms: Sequence[str] = (),
-        max_frames: int | None = None,
+        options: VideoImportOptions | None = None,
     ) -> tuple[FrameObservation, ...]:
         """Import a video media file into the review session."""
         imported = self.service.import_video(
@@ -115,11 +112,8 @@ class ShadowTrackerReviewModel:
             asset_id=asset_id,
             shot_id=shot_id,
             swing_id=swing_id,
-            camera_id=camera_id,
             timing_mapping=timing_mapping,
-            cuts=cuts,
-            transforms=transforms,
-            max_frames=max_frames,
+            options=options,
         )
         self.current_frame_index = 0
         self.bundle_path = None
@@ -519,16 +513,20 @@ class ShadowTrackerWidget(QWidget):
         return res
 
     def load_bundle(self, bundle_dir: str | Path) -> None:
+        """Load a review bundle into the model and refresh display."""
         self.model.load_bundle(bundle_dir)
         self._update_display()
 
     def save_bundle(self, bundle_dir: str | Path | None = None) -> Path:
+        """Save the review session; return the bundle directory."""
         return self.model.save_bundle(bundle_dir)
 
     def export_canonical(self, export_path: str | Path) -> dict[str, Any]:
+        """Export the canonical review payload to ``export_path``."""
         return self.model.export_canonical(export_path)
 
     def is_dirty(self) -> bool:
+        """Return whether the session has unsaved changes."""
         return self.model.is_dirty
 
     def update_mask(

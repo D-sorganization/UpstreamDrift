@@ -72,6 +72,122 @@ class WorstFrameReport:
     shot_id: str = ""
 
 
+@dataclass(frozen=True)
+class VideoImportOptions:
+    """Rarely varied ``import_video`` settings: shot layout, decode limits, rights.
+
+    ``cuts`` are inclusive ``(start_pts, end_pts)`` ranges dropped from the shot;
+    ``cancel_token`` is an optional zero-argument callable polled while decoding.
+    """
+
+    camera_id: str = "camera-001"
+    subject_id: str = "subject-001"
+    cuts: Sequence[tuple[int, int]] = ()
+    transforms: Sequence[str] = ()
+    max_frames: int | None = None
+    cancel_token: Any | None = None
+    rights_status: RightsStatus = "unknown"
+    rights_note: str = ""
+
+    def __post_init__(self) -> None:
+        cuts = tuple((int(a), int(b)) for a, b in self.cuts)
+        if any(a > b for a, b in cuts):
+            raise ValueError(f"each cut must have start <= end, got {cuts}")
+        if self.max_frames is not None and self.max_frames < 0:
+            raise ValueError(f"max_frames cannot be negative, got {self.max_frames}")
+        object.__setattr__(self, "cuts", cuts)
+        object.__setattr__(self, "transforms", tuple(self.transforms))
+
+
+def _physical_time_fn(timing_mapping: Any | None) -> tuple[Any | None, str]:
+    """Return ``(physical_time_s_fn, reason)`` for an optional timing mapping.
+
+    Without an evidenced timing mapping, physical time stays unknown (None).
+    Container PTS authority remains in timing_mode/clock_evidence; the
+    ingestion adapter records its canonical unknown-time reason instead of
+    fabricating physical-time provenance.
+    """
+    from .ingestion import AffineTimingMapping
+
+    if timing_mapping is None:
+        return None, ""
+
+    def phys_fn(_idx: int, pres_time: Fraction) -> float:
+        return float(timing_mapping.to_physical_time(pres_time))
+
+    if isinstance(timing_mapping, AffineTimingMapping):
+        return phys_fn, "timing_mapping_affine"
+    return phys_fn, "timing_mapping_piecewise"
+
+
+def _shot_frames(
+    asset: Any,
+    raw_frames: Sequence[Any],
+    *,
+    shot_id: str,
+    swing_id: str,
+    options: VideoImportOptions,
+) -> tuple[Any | None, list[Any]]:
+    """Create the shot spanning ``raw_frames`` and return it with its kept frames."""
+    from .ingestion import ShotDefinition, create_shot, filter_shot_frames
+
+    if not raw_frames:
+        return None, []
+    shot_def = ShotDefinition(
+        shot_id=shot_id,
+        start_pts=raw_frames[0].pts_ticks,
+        end_pts=raw_frames[-1].pts_ticks,
+        start_frame_id=raw_frames[0].frame_id,
+        end_frame_id=raw_frames[-1].frame_id,
+        subject_id=options.subject_id,
+        swing_id=swing_id,
+        camera_id=options.camera_id,
+        cuts=tuple(options.cuts),
+        transforms=tuple(options.transforms),
+    )
+    shot_rec = create_shot(asset, shot_def)
+    return shot_rec, list(filter_shot_frames(shot_rec, raw_frames))
+
+
+def _initial_review_records(
+    frames: Sequence[Any], shot_id: str, size_px: tuple[int, int]
+) -> tuple[list[FrameObservation], list[MaskFrame]]:
+    """Build manual-review observations and blank initial masks for ``frames``."""
+    from .ingestion import map_frame_to_observation
+
+    width, height = size_px
+    blank_valid = bytes([1] * (width * height))
+    blank_fg = bytes([0] * (width * height))
+    new_obs: list[FrameObservation] = []
+    new_masks: list[MaskFrame] = []
+    for f in frames:
+        new_obs.append(
+            map_frame_to_observation(
+                f,
+                body_mask_ref=f"mask-body-{f.frame_id}",
+                club_mask_ref=f"mask-club-{f.frame_id}",
+                valid_mask_ref=f"mask-valid-{f.frame_id}",
+                confidence_provenance="manual_review",
+            )
+        )
+        new_masks.append(
+            MaskFrame(
+                schema_version=MASK_SCHEMA_VERSION,
+                frame=f,
+                width_px=width,
+                height_px=height,
+                body=blank_fg,
+                club=blank_fg,
+                valid=blank_valid,
+                revision_id=f"rev-init-{shot_id}-{f.frame_id}",
+                parent_revision_id=None,
+                producer_id="reviewer-import",
+                correction_note="initial import mask",
+            )
+        )
+    return new_obs, new_masks
+
+
 class DefaultShadowTrackerService:
     """Primary headless orchestration service for Shadow Tracker evidence review and persistence."""
 
@@ -712,28 +828,22 @@ class DefaultShadowTrackerService:
         asset_id: str | None = None,
         shot_id: str = "shot-001",
         swing_id: str = "swing-001",
-        camera_id: str = "camera-001",
-        subject_id: str = "subject-001",
         timing_mapping: Any | None = None,
-        cuts: Sequence[tuple[int, int]] = (),
-        transforms: Sequence[str] = (),
-        max_frames: int | None = None,
-        cancel_token: Any | None = None,
-        rights_status: RightsStatus = "unknown",
-        rights_note: str = "",
+        options: VideoImportOptions | None = None,
     ) -> tuple[FrameObservation, ...]:
-        """Import video file into review session, preserving timing and isolated shot namespaces."""
+        """Import video file into review session, preserving timing and isolated shot namespaces.
+
+        Postcondition: a repeat import is atomic; a scope or revision conflict
+        raises before any session state changes.
+        """
         from .ingestion import (
-            AffineTimingMapping,
             DecodeLimits,
             OpenCvVideoDecoder,
-            ShotDefinition,
-            create_shot,
             decode_video_frames,
-            filter_shot_frames,
             ingest_source_asset,
-            map_frame_to_observation,
         )
+
+        opts = options or VideoImportOptions()
 
         path = Path(video_path)
         if not path.is_file() or path.stat().st_size == 0:
@@ -749,40 +859,23 @@ class DefaultShadowTrackerService:
             asset_id=aid,
             width_px=decoder.width,
             height_px=decoder.height,
-            rights_status=rights_status,
-            rights_note=rights_note,
+            rights_status=opts.rights_status,
+            rights_note=opts.rights_note,
         )
-
-        phys_fn = None
-        # Without an evidenced timing mapping, physical time stays unknown
-        # (None). Container PTS authority remains in timing_mode/clock_evidence;
-        # the ingestion adapter records its canonical unknown-time reason
-        # instead of fabricating physical-time provenance.
-        phys_reason = ""
-        if timing_mapping is not None:
-
-            def phys_fn(_idx: int, pres_time: Fraction) -> float:
-                return float(timing_mapping.to_physical_time(pres_time))
-
-            phys_reason = (
-                "timing_mapping_affine"
-                if isinstance(timing_mapping, AffineTimingMapping)
-                else "timing_mapping_piecewise"
-            )
+        phys_fn, phys_reason = _physical_time_fn(timing_mapping)
 
         def _is_cancelling() -> bool:
-            return self._is_cancelled or (
-                cancel_token() if cancel_token is not None else False
-            )
+            token = opts.cancel_token
+            return self._is_cancelled or (token() if token is not None else False)
 
-        limits = DecodeLimits(max_frames=max_frames, is_cancelled=_is_cancelling)
+        limits = DecodeLimits(max_frames=opts.max_frames, is_cancelled=_is_cancelling)
         raw_frames = list(
             decode_video_frames(
                 decoder,
                 asset=asset,
                 shot_id=shot_id,
                 swing_id=swing_id,
-                camera_id=camera_id,
+                camera_id=opts.camera_id,
                 physical_time_s_fn=phys_fn,
                 physical_time_reason=phys_reason,
                 limits=limits,
@@ -794,59 +887,21 @@ class DefaultShadowTrackerService:
             self._is_cancelled = True
             self._execution_status = "cancelled"
 
-        if raw_frames:
-            shot_def = ShotDefinition(
-                shot_id=shot_id,
-                start_pts=raw_frames[0].pts_ticks,
-                end_pts=raw_frames[-1].pts_ticks,
-                start_frame_id=raw_frames[0].frame_id,
-                end_frame_id=raw_frames[-1].frame_id,
-                subject_id=subject_id,
-                swing_id=swing_id,
-                camera_id=camera_id,
-                cuts=tuple(cuts),
-                transforms=tuple(transforms),
-            )
-            shot_rec = create_shot(asset, shot_def)
-            filtered_frames = filter_shot_frames(shot_rec, raw_frames)
-        else:
-            shot_rec = None
-            filtered_frames = []
+        shot_rec, filtered_frames = _shot_frames(
+            asset, raw_frames, shot_id=shot_id, swing_id=swing_id, options=opts
+        )
+        new_obs, new_masks = _initial_review_records(
+            filtered_frames, shot_id, (decoder.width, decoder.height)
+        )
 
-        new_obs: list[FrameObservation] = []
-        new_masks: list[MaskFrame] = []
-        blank_valid = bytes([1] * (decoder.width * decoder.height))
-        blank_fg = bytes([0] * (decoder.width * decoder.height))
-        for f in filtered_frames:
-            obs = map_frame_to_observation(
-                f,
-                body_mask_ref=f"mask-body-{f.frame_id}",
-                club_mask_ref=f"mask-club-{f.frame_id}",
-                valid_mask_ref=f"mask-valid-{f.frame_id}",
-                confidence_provenance="manual_review",
-            )
-            new_obs.append(obs)
-            m = MaskFrame(
-                schema_version=MASK_SCHEMA_VERSION,
-                frame=f,
-                width_px=decoder.width,
-                height_px=decoder.height,
-                body=blank_fg,
-                club=blank_fg,
-                valid=blank_valid,
-                revision_id=f"rev-init-{shot_id}-{f.frame_id}",
-                parent_revision_id=None,
-                producer_id="reviewer-import",
-                correction_note="initial import mask",
-            )
-            new_masks.append(m)
-
+        # Atomic: every scope/revision conflict is rejected before the
+        # session state is touched.
+        self._validate_staged_video_import(
+            asset=asset,
+            new_observations=new_obs,
+            new_masks=new_masks,
+        )
         if self._source_asset is None:
-            self._validate_staged_video_import(
-                asset=asset,
-                new_observations=new_obs,
-                new_masks=new_masks,
-            )
             self.initialize_session(
                 source_asset=asset,
                 observations=new_obs,
@@ -854,13 +909,6 @@ class DefaultShadowTrackerService:
                 shot=shot_rec,
             )
         else:
-            # Atomic repeat import: every scope/revision conflict is rejected
-            # before the session state is touched.
-            self._validate_staged_video_import(
-                asset=asset,
-                new_observations=new_obs,
-                new_masks=new_masks,
-            )
             for o in new_obs:
                 self._observations_order.append(o)
                 self._obs_by_scope[(o.shot_id, o.frame_id)] = o
