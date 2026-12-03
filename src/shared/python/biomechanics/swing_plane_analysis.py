@@ -9,10 +9,15 @@ Provides analysis of the golf swing plane, including:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
 from src.shared.python.core.contracts import ensure, require
+from src.shared.python.spatial_algebra.reference_frames import (
+    InstantaneousSwingPlaneState,
+    compute_isp_sequence,
+)
 
 
 @dataclass
@@ -25,6 +30,39 @@ class SwingPlaneMetrics:
     direction_deg: float  # Azimuth direction (degrees)
     rmse: float  # Root Mean Square Error of fit (on-plane score)
     max_deviation: float  # Maximum distance from plane
+
+
+def _normalize_plane_normal(vector: np.ndarray, name: str) -> np.ndarray:
+    """Validate a finite non-zero 3D plane normal and return its unit float64 vector."""
+    arr = np.asarray(vector, dtype=np.float64)
+    if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
+        raise ValueError(f"{name} must be a finite 3D vector")
+    norm = float(np.linalg.norm(arr))
+    if not math.isfinite(norm) or norm <= 1e-12:
+        raise ValueError(f"{name} must be non-zero")
+    return arr / norm
+
+
+def compute_unsigned_fsp_separation_deg(
+    isp_normal: np.ndarray,
+    fsp_normal: np.ndarray,
+) -> float:
+    """Compute unsigned dihedral angle [0, 90] deg between ISP and FSP normals.
+
+    Args:
+        isp_normal: Instantaneous swing plane normal vector (3,).
+        fsp_normal: Functional swing plane normal vector (3,).
+
+    Returns:
+        Unsigned separation angle in degrees within [0, 90].
+
+    Raises:
+        ValueError: If either vector has invalid shape, is non-finite, or is zero.
+    """
+    n_isp = _normalize_plane_normal(isp_normal, "isp_normal")
+    n_fsp = _normalize_plane_normal(fsp_normal, "fsp_normal")
+    cos_angle = float(np.clip(abs(float(np.dot(n_isp, n_fsp))), 0.0, 1.0))
+    return float(math.degrees(math.acos(cos_angle)))
 
 
 def fit_plane(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -168,3 +206,25 @@ class SwingPlaneAnalyzer:
         )
 
         return result
+
+    def analyze_instantaneous_sequence(
+        self,
+        hub_positions_m: np.ndarray,
+        head_positions_m: np.ndarray,
+        hub_velocities_m_s: np.ndarray,
+        head_velocities_m_s: np.ndarray,
+        *,
+        tolerance: float = 1e-6,
+    ) -> tuple[InstantaneousSwingPlaneState, ...]:
+        """Compute temporal instantaneous swing plane sequence via shaft-and-hub contract.
+
+        Delegates to :func:`compute_isp_sequence` so normal sign continuity is
+        preserved across valid segments without propagating degeneracy.
+        """
+        return compute_isp_sequence(
+            hub_positions_m,
+            head_positions_m,
+            hub_velocities_m_s,
+            head_velocities_m_s,
+            tolerance=tolerance,
+        )

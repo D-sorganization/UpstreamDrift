@@ -208,11 +208,8 @@ def hud_lines(overlays: ClipOverlays | None, feed: Any, index: int) -> tuple[str
     return feed.hud_lines_at(index)  # type: ignore[no-any-return]
 
 
-def hud_top_px(shape: tuple[int, ...], hud: compositor.HudInfo) -> int:
-    """Top edge of the first bottom HUD row :func:`compositor.draw_hud` draws."""
-    size, width = compositor.HUD_SIZE_PX, int(shape[1])
-    rows = [r for t in hud.lines() for r in compositor.wrap_hud_line(t, width, size)]
-    return compositor.hud_line_boxes(shape, rows, size)[0][1]
+#: top edge of the first bottom HUD row (moved to the compositor, #16082)
+hud_top_px = compositor.hud_top_px
 
 
 def draw_all(

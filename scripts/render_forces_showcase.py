@@ -31,6 +31,15 @@ samples are gaps, never zero. Each manifest clip entry records the strip
 (``inset_strip``: panels and per-curve sample counts) or the reason it is
 unavailable. ``clean/`` carries neither the card nor a strip.
 
+``club_forces/`` additionally runs the strict Pinocchio ZTCF/ZVCF and
+least-cancellation hand-load audit (#16057) through
+``OverlayOptions(nullspace_ztcf=True)``; it is requested there and only there
+(``ClipKind.strict_audit``). The audit fails closed: without Pinocchio RNEA the
+run stops before rendering, and a bundle that carries no efforts is refused by
+the strict feed itself — an approximation is never substituted for it. Each
+manifest clip entry records the outcome as ``strict_audit`` (true only when the
+strict feed produced that clip's overlay), schema v2.
+
 No known gaps remain in the exporter; the manifest still lists ``known_gaps``
 (empty). Full clips are generated once the stale committed fixtures are refreshed
 (#12223, #12230); this script only renders what its inputs support.
@@ -59,7 +68,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 LOG = logging.getLogger("render_forces_showcase")
 
-MANIFEST_SCHEMA: Final[str] = "forces-showcase-manifest/v1"
+MANIFEST_SCHEMA: Final[str] = "forces-showcase-manifest/v2"
 DEFAULT_OUT: Final[Path] = Path("~/Videos/Parity Audit/forces_and_impact/")
 CAPTURES: Final[tuple[str, ...]] = ("capture-A", "capture-B", "capture-O")
 HQ_SIZE: Final[tuple[int, int]] = (1280, 720)
@@ -78,6 +87,8 @@ class ClipKind:
     views: tuple[str, ...]
     overlays: bool
     grip: bool = False
+    #: the clip's hand loads come from the strict Pinocchio ZTCF/ZVCF audit (#16117)
+    strict_audit: bool = False
 
     @property
     def impact_card(self) -> bool:
@@ -92,13 +103,22 @@ class ClipKind:
 
 CLIP_KINDS: Final[dict[str, ClipKind]] = {
     "clean": ClipKind(("face_on", "down_the_line"), overlays=False),
-    "club_forces": ClipKind(("hands_closeup",), overlays=True, grip=True),
+    "club_forces": ClipKind(
+        ("hands_closeup",), overlays=True, grip=True, strict_audit=True
+    ),
     "grf": ClipKind(("face_on", "down_the_line"), overlays=True),
 }
 
 
 class EngineUnavailableError(RuntimeError):
     """A requested engine cannot render here."""
+
+
+class StrictAuditError(RuntimeError):
+    """A clip that must carry the strict ZTCF/ZVCF audit cannot get it.
+
+    Raised instead of substituting an approximation (#16117).
+    """
 
 
 @dataclass(frozen=True)
@@ -117,6 +137,7 @@ class ShowcasePlan:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Argument parser of ``python3 -m scripts.render_forces_showcase``."""
     from src.tools.native_viewer_export.core import ENGINES
 
     p = argparse.ArgumentParser(
@@ -151,6 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def resolve_out_dir(out: Path) -> Path:
+    """Absolute output directory of ``out`` (``~`` expanded, never left literal)."""
     return Path(os.path.expanduser(str(out))).resolve()
 
 
@@ -231,6 +253,7 @@ def settings_for(plan: ShowcasePlan, kind: str) -> Any:
 
 
 def engine_unavailable_reason(engine: str) -> str | None:
+    """Why ``engine`` cannot render here, or ``None`` when it can."""
     from src.tools.native_viewer_export.backends.registry import make_backend
 
     return make_backend(engine).unavailable_reason()
@@ -249,6 +272,78 @@ def check_engines(plan: ShowcasePlan) -> dict[str, str]:
             f"engine unavailable ({detail}); install it or pass --skip-unavailable"
         )
     return missing
+
+
+def require_strict_audit(plan: ShowcasePlan) -> None:
+    """Stop before rendering when a strict-audit clip cannot get Pinocchio RNEA.
+
+    Postcondition: the run only continues past a ``strict_audit`` clip kind when
+    the real ``pinocchio.rnea`` is importable; nothing is approximated and no
+    clip directory is produced when it is not (#16117).
+    """
+    if not any(CLIP_KINDS[kind].strict_audit for kind in plan.clips):
+        return
+    from src.tools.native_viewer_export.nullspace_ztcf_3d_feed import (
+        require_pinocchio_rnea,
+    )
+
+    try:
+        require_pinocchio_rnea()
+    except (ImportError, RuntimeError) as exc:
+        raise StrictAuditError(
+            f"the club_forces clip needs the strict Pinocchio ZTCF/ZVCF audit: {exc}"
+        ) from exc
+
+
+class _StrictAuditProbe:
+    """Overlay factory recording whether the strict audit built each engine's feed.
+
+    ``runner.run_export`` renders a clip *without* overlays when the factory
+    raises ``BackendUnavailable``; recording the outcome per engine is what lets
+    the manifest state the truth and lets a strict clip refuse the substitution
+    instead of being recorded as audited (#16117).
+    """
+
+    def __init__(self, factory: Callable[..., Any], marker: str) -> None:
+        self._factory = factory
+        self._marker = marker
+        #: engine -> why the audit did not produce its feed; ``""`` when it did
+        self.reasons: dict[str, str] = {}
+
+    def __call__(
+        self, swing: Any, engine: str
+    ) -> tuple[Any, tuple[float, float, float]]:
+        from src.tools.native_viewer_export.core import BackendUnavailable
+
+        self.reasons[engine] = "the overlay feed was not built for this engine"
+        try:
+            feed, lookat = self._factory(swing, engine)
+        except BackendUnavailable as exc:
+            self.reasons[engine] = f"the overlay feed is unavailable: {exc}"
+            raise
+        if self._marker in feed.extra_legend and feed.extra_arrows is not None:
+            self.reasons[engine] = ""
+        return feed, lookat
+
+
+def _strict_audit(
+    kind: str, engine: str, result: Any, probe: _StrictAuditProbe
+) -> bool:
+    """Whether the strict Pinocchio ZTCF/ZVCF audit produced this clip's overlay.
+
+    Raises ``StrictAuditError`` when a clip that must carry the audit rendered
+    from a feed it did not produce; skipped and un-audited clip kinds are simply
+    reported as such.
+    """
+    if not CLIP_KINDS[kind].strict_audit or result.skipped:
+        return False
+    reason = probe.reasons.get(engine)
+    if reason:
+        raise StrictAuditError(
+            f"the {kind} clip for {engine} rendered without the strict Pinocchio "
+            f"ZTCF/ZVCF audit ({reason}); no approximation is substituted (#16117)"
+        )
+    return reason == ""
 
 
 def _sha256(path: Path) -> str:
@@ -270,9 +365,19 @@ def _git_commit() -> str | None:
 
 
 def _clip_entry(
-    kind: str, swing: str, engine: str, result: Any, out_dir: Path
+    kind: str,
+    swing: str,
+    engine: str,
+    result: Any,
+    out_dir: Path,
+    strict_audit: bool,
 ) -> dict[str, Any]:
-    entry: dict[str, Any] = {"kind": kind, "swing": swing, "engine": engine}
+    entry: dict[str, Any] = {
+        "kind": kind,
+        "swing": swing,
+        "engine": engine,
+        "strict_audit": strict_audit,
+    }
     if result.skipped:
         entry.update(status="unavailable", reason=result.skipped_reason, files=[])
         return entry
@@ -301,11 +406,17 @@ def run_showcase(
 
     Postcondition: ``clean/``, ``club_forces/`` and ``grf/`` (those requested)
     exist under the output directory and the manifest lists every clip as
-    ``rendered`` or ``unavailable`` with the reason.
+    ``rendered`` or ``unavailable`` with the reason, each with whether the
+    strict ZTCF/ZVCF audit produced its overlay (#16117).
     """
-    from src.tools.native_viewer_export.overlay import build_overlay_feed
+    from src.tools.native_viewer_export.nullspace_ztcf_3d_feed import LEGEND
+    from src.tools.native_viewer_export.overlay import (
+        OverlayOptions,
+        build_overlay_feed,
+    )
     from src.tools.native_viewer_export.runner import ExportJob, run_export
 
+    require_strict_audit(plan)
     run = runner or run_export
     unavailable = unavailable or {}
     engines = tuple(e for e in plan.engines if e not in unavailable)
@@ -314,7 +425,11 @@ def run_showcase(
         kind_dir = plan.out_dir / kind
         kind_dir.mkdir(parents=True, exist_ok=True)
         settings = settings_for(plan, kind)
-        factory = partial(build_overlay_feed, grip=settings.grip)
+        spec = CLIP_KINDS[kind]
+        options = OverlayOptions(nullspace_ztcf=True) if spec.strict_audit else None
+        probe = _StrictAuditProbe(
+            partial(build_overlay_feed, grip=settings.grip, options=options), LEGEND
+        )
         for name, bundle in plan.swings.items():
             for engine, reason in unavailable.items():
                 entries.append(
@@ -325,6 +440,7 @@ def run_showcase(
                         "status": "unavailable",
                         "reason": reason,
                         "files": [],
+                        "strict_audit": False,
                     }
                 )
             if not engines:
@@ -333,9 +449,10 @@ def run_showcase(
                 bundle, kind_dir, f"{plan.capture}_{name}", name.title(), engines
             )
             LOG.info("rendering %s / %s (%s)", kind, name, ",".join(engines))
-            for result in run(job, settings, overlay_factory=factory):
+            for result in run(job, settings, overlay_factory=probe):
+                strict = _strict_audit(kind, result.engine, result, probe)
                 entries.append(
-                    _clip_entry(kind, name, result.engine, result, plan.out_dir)
+                    _clip_entry(kind, name, result.engine, result, plan.out_dir, strict)
                 )
     manifest = {
         "schema": MANIFEST_SCHEMA,
@@ -368,18 +485,19 @@ def run_showcase(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Validate, render and report; 0 rendered clips, 1 an unusable input, 2 bad usage."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = build_parser().parse_args(argv)
     try:
         plan = plan_from_args(args)
         unavailable = check_engines(plan)
+        manifest = run_showcase(plan, unavailable=unavailable)
     except (ValueError, FileNotFoundError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
-    except EngineUnavailableError as exc:
+    except (EngineUnavailableError, StrictAuditError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
-    manifest = run_showcase(plan, unavailable=unavailable)
     rendered = sum(
         c["status"] == "rendered" for c in json.loads(manifest.read_text())["clips"]
     )

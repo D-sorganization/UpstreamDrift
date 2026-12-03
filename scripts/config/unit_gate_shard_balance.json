@@ -1,0 +1,102 @@
+{
+  "source": "https://github.com/D-sorganization/UpstreamDrift/actions/runs/46786190924",
+  "commit": "dfcd21dc4333537dc8ea689845203e1ba8bcc7d8",
+  "jobs": [
+    143136859586,
+    143136859590,
+    143136859507
+  ],
+  "workers": 4,
+  "pytest_elapsed_seconds": [
+    1191.03,
+    1486.12,
+    1132.28
+  ],
+  "measurement": "Sum of reported setup/call/teardown phases per file in slowest-20 logs; partial lower bounds, not complete file timings. Dividing by four workers is an additive estimate, not a measured speedup.",
+  "moves": [
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_skinned_human.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 112.85
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_integration.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 84.12
+    },
+    {
+      "path": "tests/unit/putting_analytics/test_service.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 69.37
+    },
+    {
+      "path": "tests/unit/shared/plotting/test_mpl_canvas_consolidation.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 57.5
+    },
+    {
+      "path": "tests/scripts/test_render_forces_showcase.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 50.87
+    },
+    {
+      "path": "tests/unit/model_appearance/test_head_detail.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 45.18
+    },
+    {
+      "path": "tests/unit/workspace/test_necromatcher_catalog_import.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 42.16
+    },
+    {
+      "path": "tests/unit/api/test_routes_putting_analytics.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 40.73
+    },
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_arched_seat.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 33.88
+    },
+    {
+      "path": "tests/unit/motion_matching/test_subject_preset.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 33.81
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_registry_compare_dynamics.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 27.48
+    },
+    {
+      "path": "tests/api/test_generated_ui_api_types.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 25.72
+    },
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_trail_seat_setting.py",
+      "from": 2,
+      "to": 3,
+      "observed_seconds": 25.69
+    },
+    {
+      "path": "tests/unit/engines/mujoco/test_grip_shadow_hand_free_club.py",
+      "from": 2,
+      "to": 1,
+      "observed_seconds": 25.01
+    }
+  ]
+}

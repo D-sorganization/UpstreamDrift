@@ -57,6 +57,10 @@ from .necromatcher_native import (
     load_native_fit_binding,
     load_native_model_binding,
 )
+from .necromatcher_vfs_binding import (
+    NativeVfsPackageBinding,
+    load_native_vfs_package_binding,
+)
 from .necromatcher_hypothesis_contracts import (
     NativeHypothesisRequest,
     HypothesisParents,
@@ -240,6 +244,7 @@ __all__ = [
     "build_native_fit_payload",
     "NativeFitBinding",
     "NativeModelBinding",
+    "NativeVfsPackageBinding",
     "NativeHypothesisRequest",
     "HypothesisParents",
     "HypothesisModel",
@@ -267,6 +272,7 @@ __all__ = [
     "NativeImpactSession",
     "load_native_fit_binding",
     "load_native_model_binding",
+    "load_native_vfs_package_binding",
     "AuthoredEffortProfile",
     "EFFORT_SCHEMA",
     "NecromatcherLibrary",

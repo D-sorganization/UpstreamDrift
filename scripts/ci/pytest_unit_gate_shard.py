@@ -6,7 +6,9 @@ assigned to one shard by a CRC32 of its rootdir-relative POSIX path, and
 modules of other shards are skipped in ``pytest_ignore_collect`` -- so a leg
 neither imports nor runs them, which splits collection time as well as run
 time. CRC32 is independent of ``PYTHONHASHSEED``, so every xdist worker
-computes the same collection, as xdist requires.
+computes the same collection, as xdist requires. Three-shard runs apply the
+measured file moves in scripts/config/unit_gate_shard_balance.json (#16139);
+new files and other shard counts retain the CRC32 fallback.
 
 Postcondition: for any ``N``, the union of shards ``1..N`` is the full
 unsharded collection and the shards are pairwise disjoint.
@@ -15,6 +17,8 @@ unsharded collection and the shards are pairwise disjoint.
 from __future__ import annotations
 
 import fnmatch
+import json
+from functools import lru_cache
 import zlib
 from pathlib import Path
 from typing import Any
@@ -41,14 +45,31 @@ def parse_shard(spec: str) -> tuple[int, int]:
     return index, total
 
 
+@lru_cache(maxsize=1)
+def _three_shard_moves() -> dict[str, int]:
+    evidence_path = (
+        Path(__file__).resolve().parents[1] / "config/unit_gate_shard_balance.json"
+    )
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    moves = {entry["path"]: entry["to"] for entry in evidence["moves"]}
+    if len(moves) != len(evidence["moves"]) or any(
+        type(target) is not int or not 1 <= target <= 3 for target in moves.values()
+    ):
+        raise ValueError("three-shard moves must have unique paths and targets in 1..3")
+    return moves
+
+
 def shard_of(relative_path: str, total: int) -> int:
     """Return the 1-based shard that owns *relative_path* out of *total*."""
     if total < 1:
         raise ValueError(f"total shards must be >= 1, got {total}")
+    if total == 3 and relative_path in _three_shard_moves():
+        return _three_shard_moves()[relative_path]
     return zlib.crc32(relative_path.encode("utf-8")) % total + 1
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register the optional K/N module-shard selector."""
     parser.addoption(
         OPTION,
         default=None,
@@ -58,6 +79,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    """Validate the selected shard and store it for collection hooks."""
     spec = config.getoption(OPTION)
     if spec is None:
         return

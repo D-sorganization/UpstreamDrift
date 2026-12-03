@@ -131,15 +131,16 @@
       "sources": [
         {"url": "https://www.jgto.org/en/player/10161/profile", "values": "183 cm; 80 kg", "era": "Japan Golf Tour profile; measurement date is unspecified."},
         {"url": "https://www.pgatour.com/player/01051/seve-ballesteros/bio", "values": "6 ft 0 in; 195 lb", "era": "PGA Tour profile; same rounded height but conflicting mass; date is unspecified."},
-        {"url": "https://www.youtube.com/watch?v=iKdLRJHqNSw", "values": "The R&A verified 'Five of the best Open shots'; reviewed swing and 121.5 s close-up.", "era": "Published 2016; the individual clip event date is not identified."},
+        {"url": "https://www.youtube.com/watch?v=iKdLRJHqNSw", "values": "The R&A verified 'Five of the best Open shots'; reviewed swing and 121.5 s close-up.", "era": "Uploaded 2018-04-11; individual clip event date is not identified."},
         {"url": "https://www.youtube.com/watch?v=JqpeeZkAzYc", "values": "The R&A official film of Ballesteros winning The Open", "era": "1979 Royal Lytham; period source, not a measured-outfit record."}
       ],
-      "limitations": ["Selected JGTO values are 183 cm and 80 kg; the PGA Tour profile lists 6 ft 0 in and 195 lb, with no measurement date on either profile. They are not asserted as exact 1979 measurements.", "The reviewed R&A compilation close-up shows a mustache, which this head library cannot represent. Dark side-parted hair and a navy shirt with pale collar are source-inspired; the collar detail is not modeled, and skin, face morph and proportions are artistic approximations."],
+      "limitations": ["Selected JGTO values are 183 cm and 80 kg; the PGA Tour profile lists 6 ft 0 in and 195 lb, with no measurement date on either profile. They are not asserted as exact 1979 measurements.", "The R&A close-up at 121.5 s guides the long nose and bridge, low brow, narrower lower face, swept dark hair and thin moustache. Clip event date is unknown. Clothing remains illustrative, including the unmodeled collar. Face controls are authored visual approximations, not measured biometric anatomy."],
       "appearance": {
         "schema_version": "appearance-v1", "name": "seve_ballesteros_stylized", "skin_tone": "skin_3", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.10, 0.16, 0.29, 1.0]}, "trousers_charcoal": {"base_color": [0.10, 0.19, 0.35, 1.0]}, "shoe_leather": {"base_color": [0.86, 0.86, 0.82, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
-        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "left", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.13, "jaw": 0.06, "nose": 0.17, "mouth": 0.08, "eyes": 0.04}},
+        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "side_swept", "hair_part": "left", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "facial_hair": "moustache",
+          "morph": {"width": -0.04, "jaw": 0.08, "nose": 0.16, "mouth": 0.05, "eyes": -0.06, "cheeks": 0.1, "chin": 0.12, "brow": 0.18, "nose_bridge": 0.18, "nose_length": 0.1, "nose_width": -0.12, "eye_opening": -0.14, "face_length": 0.07, "ears": 0.02}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
     },
@@ -148,14 +149,15 @@
       "sources": [
         {"url": "https://www.pgatour.com/player/01869/jack-nicklaus/bio", "values": "5 ft 10 in; 185 lb", "era": "PGA Tour bio; date and career period of measurements are unspecified."},
         {"url": "https://www.nicklausmuseum.org/", "values": "5 ft 11 in; 190 lb", "era": "Nicklaus Museum biography; conflicts with PGA Tour values."},
-        {"url": "https://www.youtube.com/watch?v=L-Oc2isGu4E", "values": "The Masters verified 'The Final Hole of Jack's Last Masters Victory'; full-body swing and light shirt reviewed.", "era": "1986 Masters footage; clip published 2025, source video is not a measured-outfit record."}
+        {"url": "https://www.youtube.com/watch?v=L-Oc2isGu4E", "values": "The Masters verified 'The Final Hole of Jack's Last Masters Victory'; full-body swing and light shirt reviewed.", "era": "1986 Masters footage; clip published 2025, source video is not a measured-outfit record."},
+        {"url": "https://commons.wikimedia.org/wiki/File:Jack_Nicklaus_-_DPLA_-_dc60262f12f2049bc21815f18c6668a8.jpg", "values": "Inspected face and hair reference; 7f781d25d34dcffba5cd67cb63eb9d759937a51ece1661f630dccbc6a73c2cff", "era": "circa 1980"}
       ],
-      "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 10 in and 185 lb; the Nicklaus Museum lists 5 ft 11 in and 190 lb, so published values conflict.", "The reviewed 1986 footage shows fair short hair and a pale shirt. The gold shirt, dark trousers and head morph are stylized rather than sampled from a frame; proportions are not measured."],
+      "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 10 in and 185 lb; the Nicklaus Museum lists 5 ft 11 in and 190 lb, so published values conflict.", "Circa-1980 David E. Lucas portrait and the 1986 Masters profile guide a projecting nose, substantial chin, low brow and longer swept blond hair. Portrait redistribution rights are disputed; reference kept private. Gold clothing is illustrative. Face controls are authored visual approximations, not measured biometric anatomy."],
       "appearance": {
         "schema_version": "appearance-v1", "name": "jack_nicklaus_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.78, 0.57, 0.16, 1.0]}, "trousers_charcoal": {"base_color": [0.11, 0.17, 0.23, 1.0]}, "shoe_leather": {"base_color": [0.88, 0.86, 0.78, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
-        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_blond", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.17, "jaw": 0.12, "nose": -0.04, "mouth": 0.10, "eyes": -0.05}},
+        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_blond", "model": "cc0_mesh", "hair_style": "swept_back", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "age_detail": 0.35, "morph": {"width": 0.12, "jaw": 0.08, "nose": 0.2, "mouth": 0.08, "eyes": -0.04, "cheeks": 0.12, "chin": 0.2, "brow": 0.13, "nose_bridge": 0.16, "nose_length": 0.16, "nose_width": 0.0, "eye_opening": -0.12, "face_length": 0.08, "ears": 0.04}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
     },
@@ -163,14 +165,15 @@
       "display_name": "Bobby Jones", "stature_m": 1.7272, "mass_kg": 74.84274105,
       "sources": [
         {"url": "https://www.encyclopedia.com/people/sports-and-games/sports-biographies/bobby-jones", "values": "5 ft 8 in; about 165 lb at the height of his golfing career", "era": "Biographical encyclopedia; mass is expressly approximate."},
-        {"url": "https://www.youtube.com/watch?v=LJsJQ0nXAxw", "values": "USGA verified 'How I Play Golf by Bob Jones'; reviewed follow-through frame.", "era": "Published 2025; footage is from the 1931 instructional series."}
+        {"url": "https://www.youtube.com/watch?v=LJsJQ0nXAxw", "values": "USGA verified 'How I Play Golf by Bob Jones'; reviewed follow-through frame.", "era": "Published 2025; footage is from the 1931 instructional series."},
+        {"url": "https://www.georgiaencyclopedia.org/articles/people/bobby-jones-1902-1971/m-422/", "values": "Inspected face and hair reference; d7769055344465a2e236dcb5aee40c4f8cd216cd936009fe5899959c6b838d60", "era": "Date not specified on media page; appears archival portrait of young Jones"}
       ],
-      "limitations": ["The stature and approximate mass come from a secondary encyclopedia rather than a located primary measurement record; 165 lb is converted as a nominal prior.", "The reviewed USGA 1931 black-and-white frame informs the short dark hair and broad lower-face morph; clothing color is not recoverable from it. Cream shirt and brown trousers are period-inspired, not a verified outfit."],
+      "limitations": ["The stature and approximate mass come from a secondary encyclopedia rather than a located primary measurement record; 165 lb is converted as a nominal prior.", "USGA instructional close-up at 578.7 s guides the rectangular lower face, strong chin and neat side-parted dark hair. The undated Emory portrait is supplementary; it has a different, loose fringe. Monochrome references do not establish colors. Face controls are authored visual approximations, not measured biometric anatomy."],
       "appearance": {
         "schema_version": "appearance-v1", "name": "bobby_jones_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.78, 0.75, 0.65, 1.0]}, "trousers_charcoal": {"base_color": [0.27, 0.24, 0.20, 1.0]}, "shoe_leather": {"base_color": [0.45, 0.34, 0.23, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
-        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_black", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "right", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.10, "jaw": 0.10, "nose": 0.03, "mouth": -0.12, "eyes": 0.11}},
+        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_black", "model": "cc0_mesh", "hair_style": "slick_part", "hair_part": "right", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.08, "jaw": 0.18, "nose": 0.1, "mouth": 0.11, "eyes": 0.03, "cheeks": 0.09, "chin": 0.19, "brow": 0.1, "nose_bridge": 0.07, "nose_length": 0.02, "nose_width": -0.08, "eye_opening": -0.04, "face_length": 0.06, "ears": -0.04}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
     },
@@ -180,14 +183,15 @@
         {"url": "https://www.pgatour.com/player/02119/sam-snead/bio", "values": "5 ft 11 in; 190 lb", "era": "PGA Tour biography; measurement date is unspecified."},
         {"url": "https://worldgolfhalloffame.org/members/sam-snead.html", "values": "5 ft 10 in; 185 lb", "era": "World Golf Hall of Fame profile; conflicts with PGA Tour values."},
         {"url": "https://www.youtube.com/watch?v=sS39129T7P0", "values": "Vertical Golf 'Sam Snead's Golf Swing in slow motion'; reviewed source frame.", "era": "Published 2025; original footage date and event are not established; uploader is not verified."},
-        {"url": "https://www.youtube.com/watch?v=Hhrd0y-zhRI", "values": "British Pathé newsreel of Snead winning the PGA Championship", "era": "1949 final; film description notes unused footage and possible date/location uncertainty."}
+        {"url": "https://www.youtube.com/watch?v=Hhrd0y-zhRI", "values": "British Pathé newsreel of Snead winning the PGA Championship", "era": "1949 final; film description notes unused footage and possible date/location uncertainty."},
+        {"url": "https://commons.wikimedia.org/wiki/File:Sam_Snead_-_DPLA_-_1c6cf764a91d414146366987417127a8.jpg", "values": "Inspected face and hair reference; eb62ad75bef1cc3eccdef178c2e7335f7c4fac2d7984e88c0f2200f22d923b2b", "era": "1984-05-21 to 1984-05-23"}
       ],
-      "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 11 in and 190 lb; the Hall of Fame profile lists 5 ft 10 in and 185 lb.", "The reviewed 1949 newsreel is monochrome and notes unused footage with date/location uncertainty; ivory shirt and brown trousers are illustrative. A straw hat provides a period-inspired silhouette, not exact frame reproduction; face proportions are not measured."],
+      "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 11 in and 190 lb; the Hall of Fame profile lists 5 ft 10 in and 185 lb.", "May 21\u201323, 1984 David E. Lucas portrait guides the broad nose, fuller cheeks, low grey brow and narrowed eyelids under the straw hat. This is an older facial interpretation combined with published undated body priors. Portrait rights are disputed; reference kept private. Fine wrinkles are not reconstructed. Face controls are authored visual approximations, not measured biometric anatomy."],
       "appearance": {
         "schema_version": "appearance-v1", "name": "sam_snead_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.86, 0.82, 0.69, 1.0]}, "trousers_charcoal": {"base_color": [0.32, 0.24, 0.17, 1.0]}, "shoe_leather": {"base_color": [0.38, 0.30, 0.22, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
-        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_grey", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "straw_hat", "cap_material": "hat_straw", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.08, "jaw": 0.16, "nose": -0.11, "mouth": 0.03, "eyes": -0.10}},
+        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_grey", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "straw_hat", "cap_material": "hat_straw", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "age_detail": 1.0, "morph": {"width": 0.08, "jaw": 0.13, "nose": 0.19, "mouth": 0.09, "eyes": -0.05, "cheeks": 0.18, "chin": 0.12, "brow": 0.2, "nose_bridge": 0.18, "nose_length": 0.14, "nose_width": 0.18, "eye_opening": -0.08, "face_length": -0.04, "ears": 0.12}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
     },
@@ -197,15 +201,1182 @@
         {"url": "https://www.pgatour.com/player/01863/byron-nelson/bio", "values": "6 ft 1 in; 175 lb", "era": "PGA Tour biography; measurement date is unspecified."},
         {"url": "https://www.latimes.com/archives/la-xpm-2006-sep-27-me-nelson27-story.html", "values": "6 ft 1 in; 170 lb", "era": "Retrospective reports a lean 170 lb during his 1945 competitive period."},
         {"url": "https://www.youtube.com/watch?v=vxN7YIgibZY", "values": "RollYourRock 'Byron Nelson Golf Swing / Frame-by-Frame (1945)'; reviewed pale cap and light shirt.", "era": "Published 2014; title claims 1945 but event date is independently unverified; uploader is not verified."},
-        {"url": "https://www.youtube.com/watch?v=dx5OTrB86Tw", "values": "PGA Tour retrospective Byron Nelson - Golf's Gentleman", "era": "2011 retrospective; includes career footage, not a measured-outfit record."}
+        {"url": "https://www.youtube.com/watch?v=dx5OTrB86Tw", "values": "PGA Tour retrospective Byron Nelson - Golf's Gentleman", "era": "2011 retrospective; includes career footage, not a measured-outfit record."},
+        {"url": "https://commons.wikimedia.org/wiki/File:Byron_Nelson_1945.jpg", "values": "Inspected face and hair reference; 03d84acac86e02c43a344c47283cc896f04c0757e01691ce0637594afb6b12a2", "era": "1945"}
       ],
-      "limitations": ["PGA Tour dimensions are exact conversions of 6 ft 1 in and 175 lb; a retrospective describes 170 lb in the 1945 competitive era.", "The reviewed archival clip is black-and-white; its uploader's 1945 attribution is not independently verified. Pale blue shirt and navy trousers are illustrative color choices; facial proportions are not measured."],
+      "limitations": ["PGA Tour dimensions are exact conversions of 6 ft 1 in and 175 lb; a retrospective describes 170 lb in the 1945 competitive era.", "The 1945 Los Angeles Daily News portrait guides fuller cheeks, a broad rounded jaw, a long nose and neatly parted dark hair. The previous cap is removed to show this portrait hairstyle. Monochrome references do not establish colors. Face controls are authored visual approximations, not measured biometric anatomy."],
       "appearance": {
         "schema_version": "appearance-v1", "name": "byron_nelson_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.43, 0.66, 0.73, 1.0]}, "trousers_charcoal": {"base_color": [0.12, 0.21, 0.31, 1.0]}, "shoe_leather": {"base_color": [0.62, 0.55, 0.43, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
-        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "right", "eye_color": "brown", "cap_style": "baseball_cap", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": -0.04, "jaw": 0.03, "nose": 0.11, "mouth": -0.08, "eyes": 0.08}},
+        "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "slick_part", "hair_part": "right", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.1, "jaw": 0.14, "nose": 0.17, "mouth": 0.03, "eyes": -0.02, "cheeks": 0.18, "chin": 0.1, "brow": 0.08, "nose_bridge": 0.17, "nose_length": 0.12, "nose_width": 0.08, "eye_opening": -0.05, "face_length": 0.01, "ears": 0.06}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
+      }
+    },
+    "tom_watson": {
+      "display_name": "Tom Watson",
+      "stature_m": 1.7526,
+      "mass_kg": 72.5747792,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1984_pgatour.pdf",
+          "values": "5 ft 9 in; 160 lb",
+          "era": "1982 Open film; 1984 guide is a nearby-era roster listing; roster listing is not a verified frame-specific measurement."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=dWe9rqS8xJE",
+          "values": "Public golf footage for appearance and motion reference.",
+          "era": "1982 Open film; 1984 guide is a nearby-era roster listing; presentation timing is not a calibrated capture clock."
+        },
+        {
+          "url": "https://collections.st-andrews.ac.uk/item/tom-watson-celebrates-as-he-wins-the-1980-open-championship-at-muirfield/360029",
+          "values": "Color photograph shows blue top and dark trousers; shoes are obscured.",
+          "era": "20 July 1980 Open; appearance reference, not a segment measurement."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions are historical roster values; segment proportions and inertias are estimated rather than individually measured.",
+        "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
+        "The 1980 photo shows a long-sleeved sweater; the short-sleeved model, colors and visual build are approximate. Hair and shoe colors are illustrative; the shoes are obscured in the 1980 photo."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "name": "tom_watson_stylized",
+        "body_build": -0.25,
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.25, 0.43, 0.65, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.18, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "side_swept",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": 0.04, "jaw": 0.06, "nose": 0.08, "mouth": -0.02, "eyes": 0.0, "cheeks": 0.04, "nose_length": 0.03},
+          "detail": {"nose_curve": -0.2, "cheek_bones": -0.35}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "greg_norman_1986": {
+      "display_name": "Greg Norman (1986)",
+      "stature_m": 1.8542,
+      "mass_kg": 83.91458845,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1986_pgatour.pdf",
+          "values": "6 ft 1 in; 185 lb",
+          "era": "1986 PGA TOUR guide and Open retrospective; roster listing is not a verified frame-specific measurement."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=y4LtIZMC5ns",
+          "values": "Public golf footage for appearance and motion reference.",
+          "era": "1986 PGA TOUR guide and Open retrospective; presentation timing is not a calibrated capture clock."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions are historical roster values; segment proportions and inertias are estimated rather than individually measured.",
+        "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
+        "The cap-free look follows the guide portrait; an optional broad-brimmed hat is illustrative, not an exact garment reconstruction."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": -0.12,
+        "name": "greg_norman_1986_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.88, 0.87, 0.8, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.18, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_blond",
+          "model": "cc0_mesh",
+          "hair_style": "swept_back",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": 0.03, "jaw": 0.08, "nose": 0.05, "mouth": 0.0, "eyes": -0.02, "brow": 0.07, "nose_width": 0.04, "nose_length": 0.03, "face_length": 0.04},
+          "detail": {"nose_curve": 0.2, "cheek_bones": 0.1}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "george_knudson": {
+      "display_name": "George Knudson",
+      "stature_m": 1.778,
+      "mass_kg": 72.5747792,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1971_pgatour.pdf",
+          "values": "5 ft 10 in; 160 lb",
+          "era": "1971 TOUR guide; video date/identity are uploader-attributed; roster listing is not a verified frame-specific measurement."
+        },
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+          "values": "Period guide portrait used as a general appearance reference.",
+          "era": "1973 guide; grayscale portrait does not establish color."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=rAMUYnFe-W8",
+          "values": "Public golf footage for appearance and motion reference.",
+          "era": "1971 TOUR guide; video date/identity are uploader-attributed; presentation timing is not a calibrated capture clock."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions are historical roster values; segment proportions and inertias are estimated rather than individually measured.",
+        "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
+        "Hair and clothing colors are illustrative, not independently verified for a single captured frame."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": -0.25,
+        "name": "george_knudson_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.72, 0.72, 0.66, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.18, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "slick_part",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": -0.04, "jaw": -0.05, "nose": 0.1, "mouth": -0.03, "eyes": 0.01, "brow": 0.07, "nose_length": 0.06, "face_length": 0.06},
+          "detail": {"nose_curve": 0.15, "cheek_bones": 0.25}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "rory_mcilroy": {
+      "display_name": "Rory McIlroy",
+      "stature_m": 1.778,
+      "mass_kg": 72.5747792,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+          "values": "PGA TOUR profile, 5 ft 10 in and 160 lb.",
+          "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
+        },
+        {
+          "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap; hair is obscured.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=JfKSVRV1vTA",
+          "values": "Selected frames show a white cap and dark navy polo with a visible stripe pattern.",
+          "era": "Published edited footage; capture date for the selected outfit is not established."
+        }
+      ],
+      "limitations": [
+        "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
+        "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
+        "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
+        "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; the visible cap may not match a particular swing-footage era, and its logo is not reconstructed."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "name": "rory_mcilroy_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "body_build": 0.12,
+        "materials": {
+          "polo_white": {
+            "base_color": [0.10, 0.14, 0.20, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.1, 0.12, 0.15, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "side_swept",
+          "hair_part": "none",
+          "eye_color": "brown",
+          "cap_style": "baseball_cap",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {
+            "width": -0.02,
+            "jaw": 0.02,
+            "nose": 0.04,
+            "mouth": -0.02,
+            "eyes": 0.01
+          }
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "jon_rahm": {
+      "display_name": "Jon Rahm",
+      "stature_m": 1.8796,
+      "mass_kg": 99.7903214,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+          "values": "PGA TOUR profile, 6 ft 2 in and 220 lb.",
+          "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
+        },
+        {
+          "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+          "values": "Official PGA TOUR profile portrait shows a white baseball cap and a full dark beard.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=xNXF3u7fuVI",
+          "values": "Selected frames show a white cap and pale blue-gray polo.",
+          "era": "Published edited footage; capture date for the selected outfit is not established."
+        }
+      ],
+      "limitations": [
+        "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
+        "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
+        "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
+        "The pale blue-gray palette and +0.25 body_build are illustrative appearance settings from a single edited outfit reference; neither claims portrait likeness or is derived from roster mass.",
+        "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903.",
+        "The official profile portrait is undated; its visible cap and grooming may not match a particular swing-footage era. The portrait beard is not used because the current beard shell reads as an abrupt, oversized mask in native preview."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "name": "jon_rahm_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "body_build": 0.25,
+        "materials": {
+          "polo_white": {
+            "base_color": [0.54, 0.66, 0.72, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.1, 0.12, 0.15, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "short_crop",
+          "hair_part": "none",
+          "eye_color": "brown",
+          "cap_style": "baseball_cap",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {
+            "width": 0.11,
+            "jaw": 0.11,
+            "nose": 0.08,
+            "mouth": 0.02,
+            "eyes": -0.02
+          }
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "dustin_johnson": {
+      "display_name": "Dustin Johnson",
+      "stature_m": 1.9304,
+      "mass_kg": 86.1825503,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+          "values": "PGA TOUR profile, 6 ft 4 in and 190 lb.",
+          "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
+        },
+        {
+          "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+          "values": "Official PGA TOUR profile portrait shows short brown hair with a high, receding hairline and close-cropped facial hair.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=G_3NcKrZNdk",
+          "values": "Selected rear-view frames show a white cap and dark navy polo; the source does not show his face clearly.",
+          "era": "Published edited footage; capture date for the selected outfit is not established."
+        }
+      ],
+      "limitations": [
+        "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
+        "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
+        "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
+        "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used because the current beard shell reads as a hard mask; receding_crop and hair_brown are a limited hair-contour approximation."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "name": "dustin_johnson_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "body_build": -0.18,
+        "materials": {
+          "polo_white": {
+            "base_color": [0.12, 0.16, 0.23, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.1, 0.12, 0.15, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_brown",
+          "model": "cc0_mesh",
+          "hair_style": "receding_crop",
+          "hair_part": "none",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {
+            "width": -0.04,
+            "jaw": 0.08,
+            "nose": 0.08,
+            "mouth": 0.01,
+            "eyes": -0.04
+          }
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "sergio_garcia": {
+      "display_name": "Sergio García",
+      "stature_m": 1.778,
+      "mass_kg": 81.6466266,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+          "values": "PGA TOUR profile, 5 ft 10 in and 180 lb.",
+          "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown."
+        },
+        {
+          "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+          "values": "Official PGA TOUR profile portrait shows very short dark hair with a receding hairline and light stubble.",
+          "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=e2Bojr03bOQ",
+          "values": "Selected frames show a dark cap and maroon polo with a visible stripe pattern.",
+          "era": "Published edited footage; capture date for the selected outfit is not established."
+        }
+      ],
+      "limitations": [
+        "Published Tour profile dimensions are roster values with unspecified measurement date; they do not establish a particular video capture’s body measurements.",
+        "Face, skin color, grooming and clothing are stylized approximations; reference footage may depict a cap, beard, patterns or attire not reconstructed.",
+        "Physical frame uses the equal-density, geometrically-similar proxy recorded in the sized receipt; it is a bounded modeling assumption, not measured girth or footage-era anatomy. Visual body build remains independent; appearance-only refinement is tracked separately under #15900.",
+        "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
+        "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used and the receding hairline remains unmodeled: current beard and recession geometry were visually rejected, so the existing short crop is retained."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "name": "sergio_garcia_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "body_build": -0.08,
+        "materials": {
+          "polo_white": {
+            "base_color": [0.36, 0.08, 0.12, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.1, 0.12, 0.15, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "short_crop",
+          "hair_part": "none",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {
+            "width": 0.02,
+            "jaw": 0.04,
+            "nose": 0.09,
+            "mouth": -0.02,
+            "eyes": 0.02
+          }
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "moe_norman": {
+      "display_name": "Moe Norman",
+      "stature_m": 1.7272,
+      "mass_kg": 80.0,
+      "frame_prior": null,
+      "sources": [
+        {
+          "url": "https://moenorman.org/2016/12/18/canadian-golfer-moe-different-strokes/",
+          "values": "1987 profile says 5 ft 8 in; no reliable weight located",
+          "era": "Later-life reference, 1994 attribution per uploader; actual mass unknown."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=r5LEelOEbQg",
+          "values": "Public footage for appearance and motion reference.",
+          "era": "Later-life reference, 1994 attribution per uploader; actual mass unknown; recording lineage and speed may be uncertain."
+        }
+      ],
+      "limitations": [
+        "The 80 kg mass is an unmeasured provisional modeling estimate, not a sourced weight; the 1987 height is a reported approximation and may not characterize later-life footage.",
+        "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
+        "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": 0.0,
+        "name": "moe_norman_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.73, 0.74, 0.66, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.17, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_grey",
+          "model": "cc0_mesh",
+          "hair_style": "short_crop",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "baseball_cap",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": 0.12, "jaw": 0.08, "nose": 0.08, "mouth": 0.01, "eyes": 0.0, "chin": 0.03, "brow": 0.03},
+          "detail": {"cheek_bones": -0.2}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "john_schlee": {
+      "display_name": "John Schlee",
+      "stature_m": 1.905,
+      "mass_kg": 77.1107029,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+          "values": "6 ft 3 in; 170 lb; guide portrait informs the stylized tousled hair.",
+          "era": "1973 guide; instructional video identity/date rely on uploader."
+        },
+        {
+          "url": "https://www.pgatour.com/article/news/latest/2025/06/10/meet-the-man-who-almost-spoiled-johnny-millers-legendary-u-s-open-at-oakmont-john-schlee",
+          "values": "Retrospective includes attributed 1973 Oakmont press-conference photographs.",
+          "era": "1973 facial silhouette reference; visor obscures hairline."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=Ccay_dm2jEk",
+          "values": "Public footage for appearance and motion reference.",
+          "era": "1973 guide; instructional video identity/date rely on uploader; recording lineage and speed may be uncertain."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
+        "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock.",
+        "The instructional clip is uploader-attributed. Hair style is an approximation; the 1973 press-conference portrait obscures the hairline with a visor."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": -0.55,
+        "name": "john_schlee_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.77, 0.73, 0.64, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.17, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "tousled_wave",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": 0.02, "jaw": 0.04, "nose": 0.08, "mouth": -0.02, "eyes": 0.0, "cheeks": 0.02, "brow": 0.06, "nose_width": 0.03, "nose_bridge": 0.04, "nose_length": 0.06, "eye_opening": -0.02, "face_length": 0.04},
+          "detail": {"nose_curve": 0.15, "cheek_bones": 0.35}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "johnny_miller": {
+      "display_name": "Johnny Miller",
+      "stature_m": 1.8796,
+      "mass_kg": 77.1107029,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+          "values": "6 ft 2 in; 170 lb",
+          "era": "1973 TOUR guide and 1973 USGA championship highlights."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=tEKM5JppNYg",
+          "values": "Public footage for appearance and motion reference.",
+          "era": "1973 TOUR guide and 1973 USGA championship highlights; recording lineage and speed may be uncertain."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
+        "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": -0.4,
+        "name": "johnny_miller_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.67, 0.18, 0.15, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.17, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_blond",
+          "model": "cc0_mesh",
+          "hair_style": "side_swept",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": -0.04, "jaw": -0.03, "nose": 0.07, "mouth": -0.02, "eyes": 0.01, "chin": 0.05, "nose_length": 0.04, "face_length": 0.06},
+          "detail": {"nose_curve": -0.2, "cheek_bones": 0.4}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "lee_trevino": {
+      "display_name": "Lee Trevino",
+      "stature_m": 1.7018,
+      "mass_kg": 83.91458845,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+          "values": "5 ft 7 in; 185 lb",
+          "era": "1973 guide; selected roster prior near the 1971 USGA video."
+        },
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1971_pgatour.pdf",
+          "values": "5 ft 7 in; 180 lb",
+          "era": "1971 PGA TOUR guide; alternate earlier roster value, not selected."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=efk2GL7goRg",
+          "values": "Public footage for appearance and motion reference.",
+          "era": "1971 USGA footage; recording lineage and speed may be uncertain."
+        }
+      ],
+      "limitations": [
+        "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
+        "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": 0.25,
+        "name": "lee_trevino_stylized",
+        "skin_tone": "skin_3",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [0.7, 0.7, 0.62, 1.0],
+            "roughness": 0.85,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.04
+            }
+          },
+          "trousers_charcoal": {
+            "base_color": [0.16, 0.17, 0.17, 1.0],
+            "roughness": 0.9,
+            "metallic": 0.0,
+            "texture": {
+              "kind": "noise",
+              "noise": 0.05
+            }
+          },
+          "shoe_leather": {
+            "base_color": [0.06, 0.06, 0.07, 1.0],
+            "roughness": 0.35,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [0.3, 0.5, 0.78],
+          "sky_bottom": [0.88, 0.92, 0.96],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_black",
+          "model": "cc0_mesh",
+          "hair_style": "short_crop",
+          "hair_part": "left",
+          "eye_color": "brown",
+          "cap_style": "baseball_cap",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": 0.08, "jaw": 0.1, "nose": 0.06, "mouth": 0.06, "eyes": 0.0, "cheeks": 0.08, "nose_width": 0.04},
+          "detail": {"nose_curve": -0.15, "cheek_bones": -0.2}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
+      }
+    },
+    "mac_ogrady": {
+      "display_name": "Mac O'Grady",
+      "stature_m": 1.8288,
+      "mass_kg": 74.84274105,
+      "frame_prior": {"method": "height_mass", "source_index": 0},
+      "sources": [
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1986_pgatour.pdf",
+          "values": "1986 PGA TOUR Guide: 6 ft; 165 lb.",
+          "era": "Contemporary official PGA TOUR guide; a published player-profile prior, not a measurement tied to the photo frame."
+        },
+        {
+          "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1984_pgatour.pdf",
+          "values": "Earlier PGA TOUR guide profile lists 6 ft; 170 lb (alternate published value, not selected).",
+          "era": "1984 guide; values differ from 1986 and are retained as source uncertainty."
+        },
+        {
+          "url": "https://collections.st-andrews.ac.uk/item/mac-ogrady-preparing-to-hit-from-the-tee-during-the-1986-masters/545195",
+          "values": "University of St Andrews catalog record for photograph of Mac O'Grady preparing to hit from the tee during the 1986 Masters; photographer Lawrence Levy.",
+          "era": "10–13 April 1986. The catalog record is accessible; its image viewer is restricted in this environment, so no color or clothing claim is taken from the image."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=f6ZM1DcmLAE",
+          "values": "Video titled 'Mac O'Grady 1986 Instruction Video'.",
+          "era": "Uploader-claimed 1986 instruction video; historical period attribution is not independently verified."
+        },
+        {
+          "url": "https://www.youtube.com/watch?v=bUfWcG5sOZY",
+          "values": "Video titled 'Explanation of the 1986-87 Mac O'Grady MORAD swing'.",
+          "era": "Published 2021; explanatory video about the mid-1980s swing model, not direct evidence for clothing or build."
+        }
+      ],
+      "limitations": [
+        "Stylized facial proportions and body build are artistic candidates, not measured likeness or physical frame estimates.",
+        "Selected dimensions convert the 1986 PGA TOUR Guide listing of 6 ft and 165 lb; an earlier 1984 PGA TOUR Guide lists 6 ft and 170 lb. Neither source ties those values to the exact 1986 photo date.",
+        "The inspected 1984 PGA TOUR Guide portrait is a black-and-white head-and-shoulders photograph. It supports thick tousled curls, a long narrow face and nose, narrow chin, strong brow and thin lips; hair color, exact facial proportions and 1986 clothing are uncertain. The St Andrews catalog confirms an archival 1986 Masters photograph, but its viewer was inaccessible here.",
+        "The muted light polo and dark trousers are neutral illustrative styling, not an asserted 1986 outfit. Hair color, skin swatch, face morph and body proportions remain artistic approximations rather than measured likeness."
+      ],
+      "appearance": {
+        "schema_version": "appearance-v1",
+        "body_build": -0.45,
+        "name": "mac_ogrady_stylized",
+        "skin_tone": "skin_2",
+        "clothing": "golf_polo_trousers",
+        "club_finish": "satin_steel",
+        "materials": {
+          "polo_white": {
+            "base_color": [
+              0.64,
+              0.68,
+              0.7,
+              1.0
+            ],
+            "roughness": 0.85,
+            "metallic": 0.0
+          },
+          "trousers_charcoal": {
+            "base_color": [
+              0.15,
+              0.17,
+              0.19,
+              1.0
+            ],
+            "roughness": 0.9,
+            "metallic": 0.0
+          },
+          "shoe_leather": {
+            "base_color": [
+              0.2,
+              0.18,
+              0.17,
+              1.0
+            ],
+            "roughness": 0.45,
+            "metallic": 0.0
+          }
+        },
+        "segments": [],
+        "environment": {
+          "ground_material": "turf",
+          "sky_top": [
+            0.3,
+            0.5,
+            0.78
+          ],
+          "sky_bottom": [
+            0.88,
+            0.92,
+            0.96
+          ],
+          "lighting": "studio"
+        },
+        "head": {
+          "enabled": true,
+          "headwear": "hair",
+          "headwear_material": "hair_dark_brown",
+          "model": "cc0_mesh",
+          "hair_style": "short_curls",
+          "hair_part": "none",
+          "eye_color": "brown",
+          "cap_style": "none",
+          "cap_material": "cap_white",
+          "cap_brim": 0.3,
+          "sizing": "stature",
+          "height_over_stature": 0.132,
+          "morph": {"width": -0.08, "jaw": -0.07, "nose": 0.06, "mouth": -0.06, "eyes": -0.03, "cheeks": -0.02, "chin": 0.05, "brow": 0.08, "nose_width": -0.08, "nose_bridge": 0.1, "nose_length": 0.08, "eye_opening": -0.05, "face_length": 0.1},
+          "detail": {"nose_curve": 0.35, "cheek_bones": 0.5}
+        },
+        "body_model": "ellipsoid",
+        "ball": {
+          "enabled": false,
+          "source": "address_geometry"
+        },
+        "glove": "none",
+        "handedness": "right",
+        "foot": {
+          "model": "procedural"
+        }
       }
     }
   }

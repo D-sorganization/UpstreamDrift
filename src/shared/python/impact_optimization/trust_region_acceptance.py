@@ -1,0 +1,340 @@
+"""Deterministic trust-region impact target optimizer facade (SHOW-C3, #14559)."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import least_squares
+
+from src.shared.python.contracts import ensure, require
+from src.shared.python.impact_optimization.impact_target import ImpactTarget
+from src.shared.python.impact_optimization.physiological_envelope import (
+    PhysiologicalEnvelope,
+)
+from src.shared.python.impact_optimization.spline_controls import SplineTorqueControl
+from src.shared.python.impact_optimization.trajectory_optimiser import (
+    ImpactTolerance,
+    RolloutOutcome,
+    face_to_path_deg,
+    impact_errors_deg,
+    within_tolerance,
+)
+from src.shared.python.impact_optimization.trust_region import TrustRegion
+
+_PENALTY_SCALE = 50.0
+_RESTART_SCALE = 0.05
+_Bounds4 = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+_DEF_SENS = (
+    (0.20, -0.10, 0.15),
+    (-0.10, 0.30, 0.05),
+    (0.12, 0.04, -0.20),
+    (0.30, 0.20, 0.10),
+)
+
+
+def _freeze(values: np.ndarray) -> np.ndarray:
+    """Return a read-only float64 copy of ``values``."""
+    arr = np.array(values, dtype=float, copy=True)
+    arr.setflags(write=False)
+    return arr
+
+
+def _default_baseline() -> np.ndarray:
+    """Return the default 3-joint matched swing torque profile."""
+    t = np.linspace(0.0, 0.4, 41)
+    s = 60.0 * np.sin(math.pi * t / 0.4)
+    return np.stack([s, 30.0 * t / 0.4, 20.0 + 0.0 * t], axis=1)
+
+
+@dataclass
+class _ReducedImpact:
+    """Impact metrics produced by :class:`ReducedSwingModel`."""
+
+    face_deg: float | None
+    path_deg: float | None
+    aoa_deg: float
+    speed_mph: float
+    strike_offset_x_m: float | None = 0.0
+    strike_offset_y_m: float | None = 0.0
+
+
+@dataclass(frozen=True, eq=False)
+class ReducedSwingModel:
+    """Deterministic smooth reduced swing plant parameterized by spline knots."""
+
+    times_s: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 0.4, 41))
+    knot_times_s: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 0.4, 5))
+    baseline_torque_nm: np.ndarray = field(default_factory=_default_baseline)
+    sensitivity_matrix: np.ndarray = field(default_factory=lambda: np.array(_DEF_SENS))
+    baseline_impact: tuple[float, float, float, float] = (3.0, -4.0, 2.5, 100.0)
+    nonlinearity: float = 0.05
+
+    def __post_init__(self) -> None:
+        """Validate dimensions, finiteness, and freeze arrays."""
+        ts, kt = _freeze(self.times_s), _freeze(self.knot_times_s)
+        base, sens = _freeze(self.baseline_torque_nm), _freeze(self.sensitivity_matrix)
+        t_ok = ts.ndim == 1 and ts.size >= 2 and bool(np.all(np.isfinite(ts)))
+        require(t_ok and bool(np.all(np.diff(ts) > 0.0)), "times_s invalid")
+        b_ok = base.ndim == 2 and base.shape[0] == ts.size and base.shape[1] >= 1
+        require(b_ok and bool(np.all(np.isfinite(base))), "baseline_torque_nm invalid")
+        SplineTorqueControl(kt, base.shape[1])
+        s_ok = sens.shape == (4, base.shape[1]) and bool(np.all(np.isfinite(sens)))
+        require(s_ok, "sensitivity_matrix invalid", sens.shape)
+        i_ok = len(self.baseline_impact) == 4 and all(
+            math.isfinite(v) for v in self.baseline_impact
+        )
+        require(i_ok and math.isfinite(self.nonlinearity), "impact/nonlin invalid")
+        for k, v in (
+            ("times_s", ts),
+            ("knot_times_s", kt),
+            ("baseline_torque_nm", base),
+            ("sensitivity_matrix", sens),
+        ):
+            object.__setattr__(self, k, v)
+
+    @property
+    def n_knots(self) -> int:
+        """Number of spline knot times."""
+        return int(self.knot_times_s.size)
+
+    @property
+    def n_joints(self) -> int:
+        """Number of actuated joints."""
+        return int(self.baseline_torque_nm.shape[1])
+
+    @property
+    def n_params(self) -> int:
+        """Total flattened spline control parameter count."""
+        return self.n_knots * self.n_joints
+
+    def evaluate(
+        self, controls: np.ndarray, envelope: PhysiologicalEnvelope | None = None
+    ) -> RolloutOutcome:
+        """Evaluate spline torque perturbations around the matched baseline."""
+        arr = np.asarray(controls, dtype=float)
+        require(bool(np.all(np.isfinite(arr))), "controls must be finite")
+        ctrl = SplineTorqueControl(self.knot_times_s, self.n_joints)
+        knots = arr if arr.shape == (self.n_knots, self.n_joints) else ctrl.unpack(arr)
+        tau = self.baseline_torque_nm + ctrl.torque(knots, self.times_s)
+        if envelope is not None:
+            require(len(envelope.names) == self.n_joints, "envelope joint mismatch")
+            tau = np.clip(
+                tau, -envelope.tau_max_negative_nm, envelope.tau_max_positive_nm
+            )
+        dtau = tau - self.baseline_torque_nm
+        integ = np.trapezoid(dtau, self.times_s, axis=0)
+        mom = np.trapezoid(dtau * self.times_s[:, None], self.times_s, axis=0)
+        b_f, b_p, b_a, b_s = self.baseline_impact
+        f_lin = float(self.sensitivity_matrix[0] @ integ)
+        imp = _ReducedImpact(
+            face_deg=b_f + f_lin + self.nonlinearity * math.tanh(f_lin),
+            path_deg=b_p + float(self.sensitivity_matrix[1] @ integ),
+            aoa_deg=b_a + float(self.sensitivity_matrix[2] @ integ),
+            speed_mph=b_s + float(self.sensitivity_matrix[3] @ mom),
+        )
+        traj = np.cumsum(tau, axis=0) * float(self.times_s[1] - self.times_s[0])
+        return RolloutOutcome(impact=imp, torque_nm=tau, trajectory=traj)
+
+
+@dataclass(frozen=True, eq=False)
+class TrustRegionTargetSpec:
+    """Configuration for trust-region bounded impact target optimization."""
+
+    target: ImpactTarget = field(default_factory=ImpactTarget)
+    tolerance: ImpactTolerance = field(default_factory=ImpactTolerance)
+    speed_tol_mph: float = 1.0
+    trust_radius: float = 50.0
+    control_lower_bounds: np.ndarray | None = None
+    control_upper_bounds: np.ndarray | None = None
+    envelope: PhysiologicalEnvelope | None = None
+    seed: int = 0
+    max_nfev: int = 1000
+    restarts: int = 0
+    bound_tol: float = 1e-6
+
+    def __post_init__(self) -> None:
+        """Validate tolerances, trust radius, solver counts, and bounds."""
+        t = self.tolerance
+        for v in (
+            t.face_deg,
+            t.path_deg,
+            t.aoa_deg,
+            self.speed_tol_mph,
+            self.trust_radius,
+            self.bound_tol,
+        ):
+            require(math.isfinite(v) and v > 0.0, "tolerance/radius must be > 0", v)
+        require(self.max_nfev >= 1 and self.restarts >= 0, "invalid solver counts")
+        for attr in ("control_lower_bounds", "control_upper_bounds"):
+            raw = getattr(self, attr)
+            if raw is not None:
+                arr = _freeze(raw)
+                require(not np.any(np.isnan(arr)), f"{attr} contains NaN")
+                object.__setattr__(self, attr, arr)
+
+
+@dataclass(frozen=True, eq=False)
+class TrustRegionTargetReport:
+    """Auditable outcome of :func:`optimize_impact_targets_in_trust_region`."""
+
+    optimized_controls: np.ndarray
+    seed_controls: np.ndarray
+    outcome: RolloutOutcome
+    face_err_deg: float
+    path_err_deg: float
+    aoa_err_deg: float
+    speed_err_mph: float
+    face_to_path_deg: float
+    deviation_from_fit_l2: float
+    tolerances_met: bool
+    binding_constraints: tuple[str, ...]
+    max_envelope_utilisation: float
+    solver_success: bool
+
+    def __post_init__(self) -> None:
+        """Freeze control arrays so reports remain immutable."""
+        object.__setattr__(self, "optimized_controls", _freeze(self.optimized_controls))
+        object.__setattr__(self, "seed_controls", _freeze(self.seed_controls))
+
+
+def _collect_bindings(
+    x_fin: np.ndarray,
+    out: RolloutOutcome,
+    l2_dev: float,
+    bnds: _Bounds4,
+    cfg: TrustRegionTargetSpec,
+) -> tuple[tuple[str, ...], float]:
+    """Identify active trust-region, control, and envelope constraints."""
+    c_lb, c_ub, e_lb, e_ub = bnds
+    tol = cfg.bound_tol
+    hits = ["trust_region_radius"] if l2_dev >= cfg.trust_radius - tol else []
+    for i, v in enumerate(x_fin):
+        if np.isfinite(c_lb[i]) and v <= c_lb[i] + tol:
+            hits.append(f"control[{i}]:lower")
+        if np.isfinite(c_ub[i]) and v >= c_ub[i] - tol:
+            hits.append(f"control[{i}]:upper")
+    max_util = 0.0
+    if cfg.envelope is not None:
+        env = cfg.envelope
+        max_util = float(np.max([env.utilisation(r) for r in out.torque_nm]))
+        nj = len(env.names)
+        x2, l2, u2 = x_fin.reshape(-1, nj), e_lb.reshape(-1, nj), e_ub.reshape(-1, nj)
+        for j, name in enumerate(env.names):
+            col = out.torque_nm[:, j]
+            n_lim = -float(env.tau_max_negative_nm[j]) * 0.98
+            p_lim = float(env.tau_max_positive_nm[j]) * 0.98
+            if np.any(x2[:, j] <= l2[:, j] + tol) or float(np.min(col)) <= n_lim:
+                hits.append(f"envelope:{name}:lower")
+            if np.any(x2[:, j] >= u2[:, j] + tol) or float(np.max(col)) >= p_lim:
+                hits.append(f"envelope:{name}:upper")
+    return tuple(dict.fromkeys(hits)), max_util
+
+
+def _prepare_problem(
+    model: ReducedSwingModel, seed: np.ndarray, cfg: TrustRegionTargetSpec
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, _Bounds4]:
+    """Validate seed controls and compute intersected bounds."""
+    nk, nj, np_ = model.n_knots, model.n_joints, model.n_params
+    s_arr = np.asarray(seed, dtype=float)
+    require(s_arr.ndim in (1, 2), "seed_controls must be 1-D or 2-D", s_arr.shape)
+    ok = s_arr.shape == (nk, nj) if s_arr.ndim == 2 else s_arr.size == np_
+    require(ok and bool(np.all(np.isfinite(s_arr))), "seed_controls invalid")
+    x0: np.ndarray = s_arr.ravel()
+    c_bnds: list[np.ndarray] = []
+    for bnd, fill in (
+        (cfg.control_lower_bounds, -np.inf),
+        (cfg.control_upper_bounds, np.inf),
+    ):
+        if bnd is None:
+            c_bnds.append(np.full(np_, fill, dtype=float))
+        else:
+            b_ok = bnd.shape in ((nk, nj), (np_,))
+            require(b_ok, "control bound shape mismatch", bnd.shape)
+            c_bnds.append(bnd.ravel())
+    c_lb, c_ub = c_bnds
+    e_lb, e_ub = np.full(np_, -np.inf), np.full(np_, np.inf)
+    if cfg.envelope is not None:
+        env = cfg.envelope
+        require(len(env.names) == nj, "envelope joint count mismatch")
+        kt, ts, bs = model.knot_times_s, model.times_s, model.baseline_torque_nm
+        b_k = np.stack([np.interp(kt, ts, bs[:, j]) for j in range(nj)], axis=1)
+        e_lb = (-env.tau_max_negative_nm[None, :] - b_k).ravel()
+        e_ub = (env.tau_max_positive_nm[None, :] - b_k).ravel()
+    lb = np.maximum(x0 - cfg.trust_radius, np.maximum(c_lb, e_lb))
+    ub = np.minimum(x0 + cfg.trust_radius, np.minimum(c_ub, e_ub))
+    require(bool(np.all(lb <= ub)), "empty intersection of trust region and bounds")
+    in_b = bool(np.all((x0 >= lb - 1e-12) & (x0 <= ub + 1e-12)))
+    require(in_b, "seed_controls outside bounds")
+    return s_arr, np.clip(x0, lb, ub), lb, ub, (c_lb, c_ub, e_lb, e_ub)
+
+
+def optimize_impact_targets_in_trust_region(
+    model: ReducedSwingModel,
+    seed_controls: np.ndarray,
+    spec: TrustRegionTargetSpec | None = None,
+) -> TrustRegionTargetReport:
+    """Optimize spline controls in a trust region to satisfy impact tolerances."""
+    require(isinstance(model, ReducedSwingModel), "model must be ReducedSwingModel")
+    cfg = spec or TrustRegionTargetSpec()
+    s_arr, x0, lb, ub, raw_b = _prepare_problem(model, seed_controls, cfg)
+    nk, nj = model.n_knots, model.n_joints
+    s_knots = x0.reshape(nk, nj)
+    s_imp = model.evaluate(s_knots, cfg.envelope).impact
+    s_t = cfg.target.speed_mph
+    tgt_spd = float(s_imp.speed_mph) if s_t is None else s_t
+    tr = TrustRegion(s_knots, np.full(nj, float(nk)), cfg.trust_radius)
+    w = cfg.target.weights
+    w_sqrt = np.sqrt([w.face, w.path, w.aoa, w.speed])
+
+    def residual(x: np.ndarray) -> np.ndarray:
+        """Compute weighted impact errors, trust-region penalty, and damping."""
+        knots = x.reshape(nk, nj)
+        imp = model.evaluate(knots, cfg.envelope).impact
+        fe, pe, ae = impact_errors_deg(imp, cfg.target)
+        errs = w_sqrt * np.array([fe, pe, ae, float(imp.speed_mph) - tgt_spd])
+        tr_p = _PENALTY_SCALE * max(0.0, -tr.slack(knots))
+        return np.concatenate([errs, [tr_p], 1e-4 * (x - x0)])
+
+    rng = np.random.default_rng(cfg.seed)
+    starts = [x0]
+    for _ in range(cfg.restarts):
+        starts.append(
+            np.clip(x0 + rng.normal(scale=_RESTART_SCALE, size=x0.shape), lb, ub)
+        )
+    sols = [
+        least_squares(residual, s, bounds=(lb, ub), max_nfev=cfg.max_nfev)
+        for s in starts
+    ]
+    best = min(sols, key=lambda r: float(r.cost))
+    x_fin = np.asarray(best.x, dtype=float)
+    raw_dev = tr.deviation(x_fin.reshape(nk, nj))
+    if raw_dev > cfg.trust_radius:
+        x_fin = x0 + (cfg.trust_radius / raw_dev) * (x_fin - x0)
+    f_knots = x_fin.reshape(nk, nj)
+    f_out = model.evaluate(f_knots, cfg.envelope)
+    l2_dev = tr.deviation(f_knots)
+    ensure(l2_dev <= cfg.trust_radius + 1e-9, "trust region radius exceeded", l2_dev)
+    fe, pe, ae = impact_errors_deg(f_out.impact, cfg.target)
+    se = float(f_out.impact.speed_mph - tgt_spd)
+    tol_ok = within_tolerance(f_out.impact, cfg.target, cfg.tolerance)
+    tol_ok = tol_ok and abs(se) <= cfg.speed_tol_mph
+    bindings, max_util = _collect_bindings(x_fin, f_out, l2_dev, raw_b, cfg)
+    ensure(max_util <= 1.0 + 1e-9, "physiological envelope exceeded", max_util)
+    f2p = face_to_path_deg(f_out.impact)
+    return TrustRegionTargetReport(
+        x_fin.reshape(s_arr.shape),
+        s_arr,
+        f_out,
+        fe,
+        pe,
+        ae,
+        se,
+        f2p,
+        l2_dev,
+        tol_ok,
+        bindings,
+        max_util,
+        bool(best.success),
+    )

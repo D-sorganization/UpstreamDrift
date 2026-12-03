@@ -38,10 +38,14 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 )
 
 # Snapshot from main @ b0c6bcc2f7 (exception inventory keys only), minus the
-# WSCG ``_analyze_case`` and ``build_outputs`` rows retired by #13852.
-_MAIN_EXCEPTION_KEY_COUNT = 100
+# WSCG ``_analyze_case`` and ``build_outputs`` rows retired by #13852, and
+# minus the eighteen 2026-12-31 rows removed once the symbol met the budget,
+# duplicated a surviving waiver, or a local extract brought it under the
+# limit. The removed keys are listed in
+# test_architecture_budget_dec31_removable.py. No expiry date was extended.
+_MAIN_EXCEPTION_KEY_COUNT = 69
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "c1dba497ff1f2115edcc00225a2cf95da6b2c9b363648be2ad5d2afe1452fe75"
+    "5f32398663706a093e82daabb5d27470518931f9816bdf5461ae92ce3fafe1ed"
 )
 
 

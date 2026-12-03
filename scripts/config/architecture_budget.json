@@ -21,96 +21,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/shared/python/workspace/necromatcher_video.py",
-      "symbol": "_write_export",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: _write_export coordinates export writing with force and caption layers.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/workspace/necromatcher_video.py",
-      "symbol": "_export_manifest",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: _export_manifest builds full export manifest including overlay options.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/workspace/necromatcher_video_jobs.py",
-      "symbol": "NativeVideoSession.submit",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: NativeVideoSession.submit validates and submits video jobs end-to-end.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/capture_rig/overlay_render.py",
-      "symbol": "render_frame",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11310,
-      "reason": "Issue #11310: FTO-25 added optional torque and force parameters to render_frame.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/capture_rig/overlay_render.py",
-      "symbol": "export_overlay",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11310,
-      "reason": "Issue #11310: FTO-25 export_overlay writes comparison clips with force and torque rendering.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/capture_rig/overlay_render.py",
-      "symbol": "export_overlay",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11310,
-      "reason": "Issue #11310: FTO-25 added optional torque and force parameters to export_overlay.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/capture_rig/reference_export.py",
-      "symbol": "export_comparison_video",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11310,
-      "reason": "Issue #11310: FTO-25 export_comparison_video sidecar tracking for glyph receipts.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "scripts/companion_catalog.py",
-      "symbol": "_catalog_payload",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9191,
-      "reason": "Issue #9191: governs the companion screenshot contract; _catalog_payload validates or captures governed screenshot records end to end (101 lines > 100 budget). Decompose at a #11140 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "scripts/companion_screenshots.py",
-      "symbol": "verify_screenshot_record",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9191,
-      "reason": "Issue #9191: governs the companion screenshot contract; verify_screenshot_record validates or captures governed screenshot records end to end (111 lines > 100 budget). Decompose at a #11140 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "scripts/companion_screenshots.py",
-      "symbol": "parse_registry",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9191,
-      "reason": "Issue #9191: governs the companion screenshot contract; parse_registry validates or captures governed screenshot records end to end (116 lines > 100 budget). Decompose at a #11140 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "scripts/companion_screenshots.py",
       "symbol": "generate_representative_assets",
       "rule": "function-lines",
@@ -335,14 +245,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/shared/python/motion_matching/loaders/c3d_body.py",
-      "symbol": "load_body_target_c3d",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "reason": "Relocation legacy code",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/bunkershot3d/geometry/wedge.py",
       "symbol": "WedgeGeometry.from_millimetres",
       "rule": "parameters",
@@ -368,57 +270,6 @@
       "issue": 8617,
       "reason": "Pre-existing on origin/main: _write_common already carried 19 parameters before epic #8607 and is byte-identical to the origin/main version. PR #8617 (BunkerShot3D result schema v2) rewrote read_bunkershot3d_result in the same file, and because the architecture budget inspects whole changed files rather than changed functions, the pre-existing signature surfaced as if it were new. It was surfaced, not introduced, by #8617. It is shared platform code - the single write path that keeps Trace and BatchTrace from drifting apart - so decomposing it is a simulation_backends change owned outside this epic, and doing it inside a bunkershot3d PR would put an unreviewed refactor of every engine's trace writer in a granular-physics diff.",
       "expires_on": "2027-02-28"
-    },
-    {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py",
-      "symbol": "_autodiff_simulate_and_cost",
-      "rule": "function-lines",
-      "owner": "@dieterolson",
-      "reason": "Issue #8959 Bolt micro-optimization caused budget validation to fail. Requires decomposition later.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py",
-      "symbol": "_autodiff_simulate_and_cost",
-      "rule": "parameters",
-      "owner": "@dieterolson",
-      "reason": "Issue #8959 Bolt micro-optimization caused budget validation to fail. Requires decomposition later.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py",
-      "symbol": "fit_swing_drake_autodiff",
-      "rule": "function-lines",
-      "owner": "@dieterolson",
-      "reason": "Issue #8959 Bolt micro-optimization caused budget validation to fail. Requires decomposition later.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
-      "symbol": "_analytical_jacobian",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 13871,
-      "reason": "Issue #13871: Pre-existing analytical Jacobian calculation in fit_swing exceeds 100 lines.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
-      "symbol": "fit_swing_pinocchio",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 13871,
-      "reason": "Issue #13871: Pre-existing fit_swing_pinocchio pipeline coordinator exceeds 100 lines.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/analysis/nonlinear_dynamics.py",
-      "symbol": "NonlinearDynamicsMixin.estimate_lyapunov_exponent",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9000,
-      "reason": "Bolt micro-optimization touched file causing pre-existing function-lines budget to trigger. Decomposition needed later.",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "scripts/research/proximal_distal_energy/articulated_drift_contact_attribution.py",
@@ -743,33 +594,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/shadow_tracker/service.py",
-      "symbol": "DefaultShadowTrackerService.import_video",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: import_video performs atomic video intake with provenance and failure isolation (168 lines > 100 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/shadow_tracker/service.py",
-      "symbol": "DefaultShadowTrackerService.import_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: import_video carries the full VFR/provenance parameter surface for imported videos (13 > 8 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/shadow_tracker/gui.py",
-      "symbol": "ShadowTrackerReviewModel.import_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: GUI model import_video forwards the imported-video parameter surface to the service (9 > 8 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/tracking_controller.py",
       "symbol": "tracking_controller",
       "rule": "parameters",
@@ -777,33 +601,6 @@
       "issue": 15029,
       "reason": "Issue #11767 (GCV-20): split_time_s is one explicit optional keyword added to the existing public computed-torque tracking API so the reference rates can be differentiated on each side of the ball impact. It is threaded through several callers (pipeline/dynamics.py, same_input/reference.py) as the same named keyword, so folding it into an options object is a wider call-site migration than this acceptance change; track that consolidation before this exception expires (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py",
-      "symbol": "_add_joint",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11714,
-      "reason": "Issue #11714: pre-existing URDF joint emitter (10 > 8 budget) surfaced because GCV-8 adds right_hand_grip_analysis to this file; the function is untouched. Decompose at a follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py",
-      "symbol": "_emit_segment",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11714,
-      "reason": "Issue #11714: pre-existing URDF segment emitter (112 > 100 budget) surfaced because GCV-8 adds right_hand_grip_analysis to this file; the function is untouched. Decompose at a follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/mujoco/python/grip_contact_sim.py",
-      "symbol": "simulate_grip_contact",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 11739,
-      "reason": "Issue #11739: OSV-7 simulate_grip_contact carries the swing, pad model, windowing and trail-shift options for the cross-engine grip comparison (10 parameters).",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "docs/development/full_body_models/evidence/grip_kinetics/run_grip_contact_opensim.py",
@@ -817,82 +614,10 @@
     {
       "path": "src/engines/physics_engines/opensim/python/full_body_osim.py",
       "symbol": "export_full_body_osim",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 11739,
-      "reason": "Issue #11739: OSV-7 export_full_body_osim gained the contact-grip option wiring (108 lines).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/full_body_osim.py",
-      "symbol": "export_full_body_osim",
       "rule": "parameters",
       "owner": "@dieterolson @D-sorganization/simulation-team",
       "issue": 11739,
       "reason": "Issue #11739: OSV-7 export_full_body_osim gained the contact-grip options (9 parameters).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/motion_matching/simulate.py",
-      "symbol": "_make_controller_class",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 12065,
-      "reason": "Issue #12065: _make_controller_class factory holds polynomial torque controller class (122 lines > 100).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/motion_matching/simulate.py",
-      "symbol": "simulate_with_coefficients",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 12065,
-      "reason": "Issue #12065: simulate_with_coefficients executes end-to-end opensim dynamic simulation with polynomial controller (185 lines > 100).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/motion_matching/simulate.py",
-      "symbol": "_record_sample",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 12065,
-      "reason": "Issue #12065: _record_sample records coordinate states, speeds, and actuator forces (13 parameters > 8).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/motion_pipeline/matching/cmc.py",
-      "symbol": "CMCMatchingSolver.match",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 12065,
-      "reason": "Issue #12065: CMCMatchingSolver.match solves computed muscle control matching with fallback handling (107 lines > 100).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/motion_matching/fit_swing.py",
-      "symbol": "fit_swing_opensim",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 13874,
-      "reason": "Issue #13874: fit_swing_opensim executes end-to-end opensim trajectory fitting with least-squares optimization (124 lines > 100).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
-      "symbol": "_analytical_jacobian",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 13874,
-      "reason": "Issue #13874: _analytical_jacobian computes forward sensitivity chain rule across simulation horizon (174 lines > 100).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py",
-      "symbol": "fit_swing_pinocchio",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 13874,
-      "reason": "Issue #13874: fit_swing_pinocchio executes end-to-end pinocchio trajectory fitting with analytical/FD Jacobians (173 lines > 100).",
       "expires_on": "2026-12-31"
     }
   ]

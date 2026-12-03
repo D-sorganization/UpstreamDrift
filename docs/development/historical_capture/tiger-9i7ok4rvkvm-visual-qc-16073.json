@@ -1,0 +1,173 @@
+{
+  "record": "Tiger Woods 2000 (9i7ok4rVkVM) five-keyframe visual QC receipt",
+  "refs": ["UpstreamDrift#16073", "UpstreamDrift#15837", "UpstreamDrift#16056"],
+  "gate": "Mandatory 5-keyframe 3D simulation visual QC (address, top, early downswing, impact, follow-through)",
+  "verdict": "NOT_SATISFIED",
+  "provenance": {
+    "rendered_at_commit": "b7ce2cebef58a585541897a92bf4533b6c615ec7",
+    "base_main": "e1a58594369131769f91e1e5630ebe22b47668c3",
+    "script": "scripts/render_tiger_2000_comparison.py",
+    "python": "3.12.10",
+    "mujoco": "3.4.0",
+    "numpy": "2.4.1",
+    "capture_dir": "D:/historical-capture/receipt-9i7ok4rVkVM-live-20261128",
+    "observations_sha256": "1c72e205cf2136ce39549f3f92d8d0e8d0a8cabb51797cb00158a65d3449e9ec",
+    "model": "assets/player_models/player-models.zip:sized/tiger_woods/",
+    "n_frames": 421,
+    "output_dir": "D:/historical-capture/tiger-visualqc-16073-r2",
+    "render_receipt_sha256": "cff1b9dfa55a2c3559a9dcd0d5c28afb48b8a6140131586d5c96baf3810cea10",
+    "note": "Stills and videos stay out of git (private capture); each artifact is identified by SHA-256 below."
+  },
+  "scene_capabilities": {
+    "nbody": 29,
+    "ngeom": 103,
+    "nu": 0,
+    "ball_bodies": [],
+    "ball_geoms": [],
+    "consequence": "The pinned Track C build is kinematic-only: no actuators and no ball, so face-ball contact, ball flight and GRF/CoP cannot be observed from this artifact."
+  },
+  "facing_gate": {
+    "frame": "broadcast image horizontal; right = +1",
+    "source_facing": "right",
+    "model_facing_at_requested_azimuth": "left",
+    "azimuth_requested_deg": 90.0,
+    "raw_dot": -1.0,
+    "required_flip_deg": 180.0,
+    "applied_flip_deg": -180.0,
+    "gate_consistent": true,
+    "post_gate_dot": 1.0,
+    "post_gate_verified": true,
+    "reading": "The #16073 blocker-2 fix works live: facing is measured before correction, the 180-degree flip the measurement required is the flip actually applied, and facing is re-measured after the flip."
+  },
+  "keyframes": {
+    "address": {
+      "frame_id": "frame-1081080",
+      "clubhead_xyz_mm": [539.3, -671.9, 155.4],
+      "hip_xyz_mm": [1174.2, 38.2, 925.0],
+      "overlay_residual_px": { "mean": 24.107, "max": 43.019 }
+    },
+    "top": {
+      "frame_id": "frame-1280279",
+      "clubhead_xyz_mm": [1162.0, -1164.0, 1327.0],
+      "hip_xyz_mm": [1174.2, 38.2, 925.0],
+      "overlay_residual_px": { "mean": 42.424, "max": 124.381 }
+    },
+    "early_downswing": {
+      "frame_id": "frame-1297296",
+      "clubhead_xyz_mm": [1161.4, -1172.0, 1301.3],
+      "hip_xyz_mm": [1174.2, 38.2, 925.0],
+      "overlay_residual_px": { "mean": 45.047, "max": 120.249 }
+    },
+    "impact": {
+      "frame_id": "frame-1348347",
+      "clubhead_xyz_mm": [713.7, -759.8, 174.0],
+      "hip_xyz_mm": [1174.2, 38.2, 925.0],
+      "overlay_residual_px": { "mean": 29.422, "max": 64.983 }
+    },
+    "follow_through": {
+      "frame_id": "frame-1501500",
+      "clubhead_xyz_mm": [1167.6, -1092.9, 1501.0],
+      "hip_xyz_mm": [1174.2, 38.2, 925.0],
+      "overlay_residual_px": { "mean": 61.972, "max": 116.604 }
+    }
+  },
+  "hip_travel_spread_mm": { "x": 0.0, "y": 0.0, "z": 0.0 },
+  "fitted_pose_deltas_rad_norm": {
+    "address_to_top": 4.736324205338654,
+    "top_to_early_downswing": 0.039505831754993746,
+    "early_downswing_to_impact": 4.914495256713003,
+    "impact_to_follow_through": 4.920694265782983,
+    "top_to_follow_through": 0.2792188646925082
+  },
+  "fit": {
+    "mode": "A_only",
+    "claim_label": "below_gate",
+    "mean_2d_reprojection_rmse": 0.7658393779179782,
+    "config_sha256": "3cc41a83d8233bbd0f1bdfac14ffb44aaf1d774d3cad45ec3cb759c5fcfd77ce",
+    "scorecard_sha256": "6ff5864b5fcf7ea9f72fca3f5d058f129d69830c6e0350c28f3509966a0dee64",
+    "qualification": "image_observations_only",
+    "timebase": "unverified"
+  },
+  "checks": {
+    "golfer_orientation_facing": {
+      "verdict": "pass",
+      "evidence": "gate_consistent and post_gate_verified both true; facing agrees with the broadcast in all five stills."
+    },
+    "hand_grip_on_shaft": {
+      "verdict": "pass_with_limits",
+      "evidence": "Hands sit on the grip end of the shaft in all five stills with no detachment or interpenetration. The model wrist does not coincide with the broadcast hands (overlay residuals below), which is a fit error, not a grip error."
+    },
+    "face_ball_contact_and_flight": {
+      "verdict": "not_evaluable",
+      "evidence": "ball_bodies and ball_geoms are empty in the pinned scene, so no contact can occur; the kinematic build produces no ball flight."
+    },
+    "lead_side_grf_cop_shift": {
+      "verdict": "not_evaluable",
+      "evidence": "nu = 0: the pinned build has no actuators and no contact-force path."
+    },
+    "arrows_and_hud": {
+      "verdict": "pass",
+      "evidence": "This path draws no 3D force arrows; the caption band is legible and does not overlap the figure in any of the five stills."
+    },
+    "strict_kinematics_claimed": {
+      "verdict": "pass",
+      "evidence": "claim_label below_gate, qualification image_observations_only and timebase unverified are recorded in the receipt; no forward-dynamics or ZTCF/ZVCF result is claimed by this artifact."
+    },
+    "five_keyframes_witness_the_swing": {
+      "verdict": "fail",
+      "evidence": "See blockers A and B."
+    }
+  },
+  "blockers": [
+    {
+      "id": "A",
+      "kind": "observable_contract",
+      "finding": "The model pelvis never moves. hip_xyz_mm is identical to within 0.000 mm across all five keyframes (hip_travel_spread_mm x/y/z = 0.0).",
+      "named_files": [
+        "tiger_2000_side_by_side_top.png",
+        "tiger_2000_side_by_side_follow_through.png"
+      ],
+      "root_cause": "scripts/render_tiger_2000_comparison.py build_targets pins lateral lean and axial rotation (target columns 1-2) at zero as already disclosed, and the foot-travel columns 7-10 come out zero for this clip, so no root translation or rotation reaches the pose driver.",
+      "why_blocking": "A real 2000-swing pelvis translates and rotates; a frozen pelvis cannot show weight transfer, so the lead-side GRF/CoP and follow-through checks cannot be satisfied by this render."
+    },
+    {
+      "id": "B",
+      "kind": "named_gate",
+      "finding": "The five keyframes are really about three distinct poses. ||q(follow_through) - q(top)|| = 0.279 rad and ||q(early_downswing) - q(top)|| = 0.0395 rad, against ||q(top) - q(address)|| = 4.736 rad. Clubhead positions for top, early_downswing and follow_through agree within about 76 mm.",
+      "named_files": [
+        "tiger_2000_overlay_early_downswing.png",
+        "tiger_2000_overlay_follow_through.png"
+      ],
+      "root_cause": "The fitted arm-elevation columns saturate at their -2.2 rad box bounds at top, early downswing and follow-through, and the axial-rotation DOF that separates top from finish is blocker A's zeroed pair.",
+      "why_blocking": "The gate inspects early downswing and follow-through precisely to confirm the transition and the release; two near-copies of the top frame certify the count, not the coverage."
+    },
+    {
+      "id": "C",
+      "kind": "named_gate",
+      "finding": "Overlay alignment is weak at the phases that matter: mean residual 42.4 px (max 124.4) at top, 45.0 px (max 120.2) at early downswing, 62.0 px (max 116.6) at follow-through.",
+      "named_files": [
+        "tiger_2000_overlay_top.png",
+        "tiger_2000_overlay_follow_through.png"
+      ],
+      "root_cause": "Similarity-fit residuals are reported honestly by tbf.fit_similarity_transform; the underlying cause is the same saturated fit as blockers A and B.",
+      "why_blocking": "The aligned overlay is the visual evidence that the model matches the broadcast; at these residuals the projected skeleton sits clearly off the broadcast golfer."
+    }
+  ],
+  "gate_dispositions": {
+    "UpstreamDrift#15837": "remains OPEN; do not close on this evidence",
+    "UpstreamDrift#16056": "closed by merged carrier #16070, which is a facing/overlay code fix, not this visual QC",
+    "UpstreamDrift#16073": "code blockers delivered by merged #16074 and #16108; the five-keyframe extraction clause is delivered here, the QC itself is NOT satisfied"
+  },
+  "artifacts_sha256": {
+    "tiger_2000_overlay_address.png": "17586adefc6b3e3f8979dbbbee1f608019d9d9c2d03ea3fc24d0bca7b1777a18",
+    "tiger_2000_overlay_early_downswing.png": "c774dd6932a0cdc3f6e03bba5b74dacc251ebfd7148b3067c01f0d48364daca0",
+    "tiger_2000_overlay_follow_through.png": "4904adf4d8a7872d54351534c83f11918469c1f12507d9e202c0b3b69951f4e8",
+    "tiger_2000_overlay_impact.png": "7c163b1ea8d976b32ba807b36e7d9670a27726c09e8a62b0b6c474c044c86d5f",
+    "tiger_2000_overlay_top.png": "cf9a027727a7106198bf02fd5e4a73f17102cc418553eac5caae22e0cb9d1071",
+    "tiger_2000_side_by_side_address.png": "20011aad426964e65aa0d0deb9945cb1e2d25d71c9727506b65637f583676eb5",
+    "tiger_2000_side_by_side_early_downswing.png": "517d573ff5a8a56256eeb579ff96b59c811f26641d6c839bf781ba6a02cadb4c",
+    "tiger_2000_side_by_side_follow_through.png": "0952c373cc0f804245c879c0b3f9f4d017a084a65aa3e75f3b31546f1dd72048",
+    "tiger_2000_side_by_side_impact.png": "c0886acc755c00b5225c14dd4b675c921b8212ef867f8d49da5d6b29fd0cf16e",
+    "tiger_2000_side_by_side_top.png": "ab654cb98866d5d906a451f58a233a40cd3ca043f4effcd0f45c463187d40f8e"
+  }
+}
