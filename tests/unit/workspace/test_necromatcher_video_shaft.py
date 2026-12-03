@@ -262,3 +262,11 @@ def test_axis_clipping_retains_diagonal_orientation(reverse: bool) -> None:
     clipped = clip_infinite_axis(points[::-1] if reverse else points, (20, 10))
     assert clipped is not None
     assert {tuple(point) for point in clipped} == {(0.0, 0.0), (9.0, 9.0)}
+
+
+def test_video_export_options_is_reexported_with_export_fit_video() -> None:
+    """The package exposes the options type beside the function that takes it."""
+    from src.shared.python import workspace
+
+    assert workspace.VideoExportOptions is VideoExportOptions
+    assert "VideoExportOptions" in workspace.__all__
