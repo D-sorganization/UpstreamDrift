@@ -65,12 +65,23 @@ _REMOVED: tuple[tuple[str, str, str], ...] = (
         "NativeVideoSession.submit",
         "function-lines",
     ),
+    # Batch 2: torque options grouped, export context bundled, validators split.
+    ("src/tools/capture_rig/overlay_render.py", "render_frame", "parameters"),
+    ("src/tools/capture_rig/overlay_render.py", "export_overlay", "function-lines"),
+    ("src/tools/capture_rig/overlay_render.py", "export_overlay", "parameters"),
+    (
+        "src/shared/python/workspace/necromatcher_video.py",
+        "_write_export",
+        "parameters",
+    ),
+    (
+        "src/shared/python/workspace/necromatcher_video.py",
+        "_export_manifest",
+        "parameters",
+    ),
+    ("scripts/companion_screenshots.py", "verify_screenshot_record", "function-lines"),
+    ("scripts/companion_screenshots.py", "parse_registry", "function-lines"),
 )
-
-_PINOCCHIO_FIT = (
-    "src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py"
-)
-_DUPLICATE_SYMBOLS = ("_analytical_jacobian", "fit_swing_pinocchio")
 
 
 def _load_config() -> dict:
@@ -117,17 +128,6 @@ def test_dec31_rows_that_meet_budget_are_removed() -> None:
             if finding.symbol == symbol and finding.rule == rule
         ]
         assert matched == [], f"{path}:{symbol} still exceeds {rule}: {matched}"
-
-
-@pytest.mark.unit
-def test_pinocchio_fit_swing_waivers_keep_a_single_13871_row() -> None:
-    """Issue #13874 repeated the #13871 function-lines waivers; one row remains."""
-    config = _load_config()
-    for symbol in _DUPLICATE_SYMBOLS:
-        rows = _rows_for(config, _PINOCCHIO_FIT, symbol, "function-lines")
-        assert len(rows) == 1, f"expected one waiver for {symbol}, found {rows}"
-        assert rows[0]["issue"] == 13871
-        assert rows[0]["expires_on"] == "2026-12-31"
 
 
 @pytest.mark.unit

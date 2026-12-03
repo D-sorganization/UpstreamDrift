@@ -10,6 +10,7 @@ from typing import Any, Literal, Mapping, Sequence
 import numpy as np
 
 from src.shared.python.force_overlay.capacity_glyphs import LineSegmentGlyph
+from src.shared.python.force_overlay.panel_glyph import PanelGlyph
 from src.shared.python.force_overlay.contracts import (
     ForceTorqueFrame,
     OverlayWrench,
@@ -28,6 +29,7 @@ __all__ = [
     "ForceGlyphStyle",
     "GlyphSet",
     "LegendSpec",
+    "PanelGlyph",
     "TorqueArcGlyph",
     "ALL_GROUPS",
     "GROUP_LABELS",
@@ -628,6 +630,9 @@ class GlyphSet:
     #: Optional wireframe line segments (#16057: the FSP quad and ISP ribbon).
     #: Omitted from the JSON when empty, so glyph-set-v1 stays as published.
     wires: tuple[LineSegmentGlyph, ...] = ()
+    #: Optional panels, e.g. the FSP quad (#16057); omitted when empty, the
+    #: same opt-in rule as ``ellipsoids``.
+    panels: tuple[PanelGlyph, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize glyph set to canonical JSON dictionary."""
@@ -642,6 +647,8 @@ class GlyphSet:
             out["ellipsoids"] = [e.to_dict() for e in self.ellipsoids]
         if self.wires:
             out["wires"] = [_wire_to_dict(w) for w in self.wires]
+        if self.panels:
+            out["panels"] = [p.to_dict() for p in self.panels]
         return out
 
     @classmethod
@@ -655,6 +662,7 @@ class GlyphSet:
             "legend",
             "ellipsoids",
             "wires",
+            "panels",
         }
         unknown = set(data.keys()) - valid_keys
         if unknown:
@@ -674,6 +682,7 @@ class GlyphSet:
             EllipsoidGlyph.from_dict(e) for e in data.get("ellipsoids", ())
         )
         wires = tuple(_wire_from_dict(w) for w in data.get("wires", ()))
+        panels = tuple(PanelGlyph.from_dict(p) for p in data.get("panels", ()))
         return cls(
             time_s=time_s,
             arrows=arrows,
@@ -681,6 +690,7 @@ class GlyphSet:
             legend=legend,
             ellipsoids=ellipsoids,
             wires=wires,
+            panels=panels,
         )
 
 

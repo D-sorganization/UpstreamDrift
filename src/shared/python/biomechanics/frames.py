@@ -46,6 +46,7 @@ __all__ = [
     "CLUB_FRAME",
     "ISP_FRAME",
     "MAX_DT_S",
+    "meets_frame_rate",
     "QUANTITIES",
     "ClubKinematics",
     "ClubWrench",
@@ -214,6 +215,13 @@ class ReferenceFrameDTO:
         return per_frame[quantity]
 
 
+def meets_frame_rate(times_s: ArrayLike) -> bool:
+    """Whether every gap of increasing ``times_s`` is within ``MAX_DT_S``."""
+    return float(np.max(np.diff(np.asarray(times_s, dtype=np.float64)))) <= (
+        MAX_DT_S + _DT_SLACK_S
+    )
+
+
 def _check_times(times_s: ArrayLike) -> Arr:
     times = np.array(times_s, dtype=np.float64)
     if times.ndim != 1 or times.size < 3 or not np.all(np.isfinite(times)):
@@ -221,7 +229,7 @@ def _check_times(times_s: ArrayLike) -> Arr:
     dt = np.diff(times)
     if np.any(dt <= 0.0):
         raise ValueError("times_s must be strictly increasing")
-    if float(np.max(dt)) > MAX_DT_S + _DT_SLACK_S:
+    if not meets_frame_rate(times):
         raise ValueError(f"max dt {float(np.max(dt)):.6g} s exceeds 1/60 s (60 fps)")
     return times
 

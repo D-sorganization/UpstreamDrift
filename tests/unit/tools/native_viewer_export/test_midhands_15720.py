@@ -309,6 +309,70 @@ def test_the_overlay_compare_feed_draws_both_halves(monkeypatch) -> None:
         )
 
 
+def _split_with_hand_torque() -> HandWrenchSplit:
+    """The shared fixture plus a 10 N m ZVCF torque on each hand."""
+
+    def hw(p, f, t):
+        return HandWrench(np.array([p]), np.array([f]), np.array([t]))
+
+    lead = {
+        "ztcf": hw((0, 0.05, 1), (0, 0, 100.0), (0, 0, 0)),
+        "zvcf": hw((0, 0.05, 1), (200.0, 0, 0), (0, 0, 10.0)),
+    }
+    trail = {
+        "ztcf": hw((0, -0.05, 1), (0, 0, 100.0), (0, 0, 0)),
+        "zvcf": hw((0, -0.05, 1), (-200.0, 0, 0), (0, 0, 10.0)),
+    }
+    return HandWrenchSplit({"lead": lead, "trail": trail})
+
+
+def _hand_arrow_lengths(glyphs: tuple[object, ...]) -> list[float]:
+    lengths = []
+    for glyph in glyphs:
+        if isinstance(glyph, ArrowGlyph) and glyph.label.startswith(("Lead", "Trail")):
+            lengths.append(
+                float(np.linalg.norm(np.subtract(glyph.tip_m, glyph.tail_m)))
+            )
+    return lengths
+
+
+def test_compare_torque_arrows_use_the_same_gain_as_both_hands(monkeypatch) -> None:
+    """Compare mode lengthens per-hand torque arrows by ``gain`` once (#16163).
+
+    A second application on the hand style would make compare lengths
+    ``gain`` times the both-mode lengths. The couple's own gain stays covered
+    by ``test_the_overlay_compare_feed_draws_both_halves``.
+    """
+    from src.shared.python.force_overlay.contracts import ForceTorqueFrame
+    from src.tools.native_viewer_export import overlay, ztcf_feed
+    from src.tools.native_viewer_export.overlay_feed import OverlayFeed
+
+    split = _split_with_hand_torque()
+    monkeypatch.setattr(
+        ztcf_feed, "split_glyphs", lambda _swing, draw: lambda _i: draw(split)
+    )
+    feed = OverlayFeed(lambda _i: ForceTorqueFrame(0.0, "t", ()))
+
+    def drawn(hands: str, gain: float) -> tuple[object, ...]:
+        opts = overlay.OverlayOptions(
+            ztcf_hands=hands,
+            ztcf_view="zvcf",
+            ztcf_quantity="torque",
+            ztcf_arrow_gain=gain,
+        )
+        return overlay._with_ztcf_zvcf(feed, object(), STYLE, opts).extra_arrows(0)
+
+    for gain in (2.0, 4.0):
+        assert _hand_arrow_lengths(drawn("compare", gain)) == pytest.approx(
+            _hand_arrow_lengths(drawn("both", gain))
+        )
+    once = _hand_arrow_lengths(drawn("compare", 1.0))
+    assert once
+    assert _hand_arrow_lengths(drawn("compare", 2.0)) == pytest.approx(
+        [2.0 * length for length in once]
+    )
+
+
 def test_midhands_case_setup_is_not_copied_into_both_feeds() -> None:
     """The DRY gate's blocker: one case check, not two copies (#16163)."""
     from scripts.ci.check_dry_duplication_gate import collect_findings

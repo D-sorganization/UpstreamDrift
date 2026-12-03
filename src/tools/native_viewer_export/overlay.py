@@ -84,6 +84,31 @@ class OverlayOptions:
     hand_nullspace: str = "off"
     #: which null-space member the render shows
     hand_nullspace_objective: str = "min_cancellation"
+    #: FSP quad + ISP discs + MacKenzie arrows in the 3D scene (#16057)
+    swing_plane_panels: bool = False
+    #: least-cancellation member of the hand-force null space (#16057)
+    hand_min_cancellation: bool = False
+
+
+def check_plane_options(opts: OverlayOptions) -> None:
+    """Reject unsupported #16057 flag combinations before any engine import.
+
+    Raises:
+        ValueError: ``hand_min_cancellation`` without the ZTCF/ZVCF hand
+            arrows it reallocates, or with the ``midhands`` collapse.
+    """
+    if not opts.hand_min_cancellation:
+        return
+    if not opts.ztcf_zvcf_hand_force:
+        raise ValueError(
+            "the least-cancellation member reallocates the ZTCF/ZVCF hand "
+            "arrows: pass --ztcf-zvcf-hand-force with --hand-min-cancellation"
+        )
+    if opts.ztcf_hands == "midhands":
+        raise ValueError(
+            "--ztcf-zvcf-hands midhands collapses both hands into one point; "
+            "the least-cancellation member reallocates between the hands"
+        )
 
 
 def _grip_source(swing: SwingInput, engine: str, mujoco_source: Any) -> tuple[Any, str]:
@@ -528,6 +553,8 @@ def build_overlay_feed(
 
     Raises ``BackendUnavailable`` when MuJoCo is not installed.
     """
+    opts = options or OverlayOptions()
+    check_plane_options(opts)
     try:
         from src.engines.physics_engines.mujoco.python.overlay_source import (
             MujocoOverlaySource,
@@ -536,13 +563,13 @@ def build_overlay_feed(
         raise BackendUnavailable(
             f"mujoco is not available for overlays: {exc}"
         ) from exc
-    opts = options or OverlayOptions()
     visibility = vector_visibility(swing.bundle, opts)
     effective_palm_thumb = palm_thumb or opts.palm_thumb
+    want_grip = bool(grip) or opts.swing_plane_panels
 
     source = MujocoOverlaySource(swing.bundle.spec_bytes)
     grip_source, grip_name = (
-        _grip_source(swing, engine, source) if grip else (None, None)
+        _grip_source(swing, engine, source) if want_grip else (None, None)
     )
     provider = BundleOverlayProvider(
         swing.bundle,
@@ -577,7 +604,7 @@ def build_overlay_feed(
     feed = OverlayFeed(
         frame_at,
         style,
-        grip_analyses=provider.grip_analyses if grip else None,
+        grip_analyses=provider.grip_analyses if want_grip else None,
         show_force=visibility.show_force,
         show_torque=visibility.show_torque,
         forces_note=NOTE if visibility.hidden else "",
@@ -588,6 +615,22 @@ def build_overlay_feed(
         hand_panel_rows=panel_rows_fn,
         ellipsoids_for=ellipsoids_for,
     )
+    feed = _apply_optional_overlay_layers(
+        feed, swing, style, opts, source, provider, splits
+    )
+    return feed, lookat
+
+
+def _apply_optional_overlay_layers(
+    feed: OverlayFeed,
+    swing: SwingInput,
+    style: Any,
+    opts: OverlayOptions,
+    source: Any,
+    provider: Any,
+    splits: Any,
+) -> OverlayFeed:
+    """Attach the optional ZTCF, null-space, plane, and shaft layers."""
     if opts.ztcf_zvcf_hand_force or opts.nullspace_ztcf:
         feed = _with_ztcf_zvcf(feed, swing, style, opts)
     if opts.hand_nullspace != "off":
@@ -597,7 +640,37 @@ def build_overlay_feed(
     if splits is not None and opts.force_part != "recorded":
         feed = with_force_part(feed, splits, style, opts.force_part)
     feed = shaft_loads.feed_with_options(feed, swing, opts)
-    return feed, lookat
+    if opts.swing_plane_panels:
+        feed = _with_swing_planes(feed, swing, source, provider, style)
+    return feed
+
+
+def _with_swing_planes(
+    feed: OverlayFeed, swing: SwingInput, source: Any, provider: Any, style: Any
+) -> OverlayFeed:
+    """``feed`` with the FSP quad, ISP discs and MacKenzie arrows (#16057).
+
+    The MacKenzie force is the grip resultant of the same MuJoCo plant the
+    overlay solves; a frame without one draws no force arrows.
+    """
+    from src.tools.native_viewer_export import swing_plane_panels
+
+    glyphs_at, legend, key = swing_plane_panels.swing_plane_glyphs(
+        swing,
+        source,
+        style,
+        net_at=(
+            None
+            if provider.grip_analyses is None
+            else lambda k: provider.grip_analyses([k])[0].net_force_n
+        ),
+    )
+    return replace(
+        feed,
+        plane_glyphs=glyphs_at,
+        extra_legend=f"{feed.extra_legend}; {legend}" if feed.extra_legend else legend,
+        colour_key=(*feed.colour_key, *key),
+    )
 
 
 def _part_splits(swing: SwingInput, axial: bool, opts: OverlayOptions) -> Any:
@@ -699,24 +772,51 @@ def _with_ztcf_zvcf(
         return _with_midhands(feed, swing, style, view, gain)
     if opts.ztcf_hands == "compare":
         return _with_compare(feed, swing, style, view, quantity, gain, hands)
-    arrows = ztcf_zvcf_arrows(
-        swing, gained_style(style, gain), None, view, quantity, hands, gain
-    )
+    if opts.hand_min_cancellation:
+        from src.tools.native_viewer_export import hand_min_cancellation
+
+        arrows = hand_min_cancellation.min_cancellation_arrows(
+            swing, gained_style(style, gain), None, view, quantity, hands, gain
+        )
+        legend = legend_for(
+            gain, view, quantity, hands, hand_min_cancellation.MIN_CANCEL_NOTE
+        )
+    else:
+        arrows = ztcf_zvcf_arrows(
+            swing, gained_style(style, gain), None, view, quantity, hands, gain
+        )
+        legend = legend_for(gain, view, quantity, hands)
     return replace(
         feed,
         extra_arrows=arrows,
-        extra_legend=legend_for(gain, view, quantity, hands),
+        extra_legend=legend,
         colour_key=hands_colour_key(view, hands),
     )
 
 
-def _midhands_case_look(style: Any, case: str, gain: float) -> tuple[Any, Any]:
-    """Settings and the gained arrow style for one midhands case.
+def _scaled_styles(style: Any, gain: float) -> tuple[Any, Any]:
+    """Hand style and midhands style for one arrow ``gain``.
 
-    The midhands feed and the comparison feed both draw that single case, so
-    the refusal and the couple-length gain live here once (#15720).
+    Preconditions: ``gain`` is finite and positive (``ValueError`` from
+    :func:`ztcf_feed.gained_style`). Postcondition: the hand style carries
+    the grip kind-scale gain once, and the midhands style carries that plus
+    a single torque-scale gain. Hand torque arrows already multiply the
+    torque scale by the grip kind scale, so they must not take the
+    torque-scale replacement.
     """
     from src.tools.native_viewer_export import ztcf_feed
+
+    hand = ztcf_feed.gained_style(style, gain)
+    couple = replace(hand, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain)
+    return hand, couple
+
+
+def _midhands_case_look(style: Any, case: str, gain: float) -> tuple[Any, Any, Any]:
+    """Settings, the hand style, and the midhands style for one case.
+
+    The midhands feed and the comparison feed both draw that single case, so
+    the refusal and the two gain styles live here once (#15720).
+    """
     from src.tools.native_viewer_export.midhands import (
         MIDHANDS_CASES,
         load_midhands_settings,
@@ -728,10 +828,8 @@ def _midhands_case_look(style: Any, case: str, gain: float) -> tuple[Any, Any]:
             f"--ztcf-zvcf-view {case!r} is not one"
         )
     look = load_midhands_settings()
-    gained = ztcf_feed.gained_style(style, gain)
-    return look, replace(
-        gained, torque_scale_m_per_nm=style.torque_scale_m_per_nm * gain
-    )
+    hand, couple = _scaled_styles(style, gain)
+    return look, hand, couple
 
 
 def _with_midhands(
@@ -742,9 +840,9 @@ def _with_midhands(
     from src.tools.native_viewer_export import ztcf_feed
     from src.tools.native_viewer_export.midhands import midhands_glyphs, midhands_key
 
-    look, gained = _midhands_case_look(style, case, gain)
+    look, _, couple = _midhands_case_look(style, case, gain)
     glyphs = ztcf_feed.split_glyphs(
-        swing, lambda split: midhands_glyphs(split, case, gained, look)
+        swing, lambda split: midhands_glyphs(split, case, couple, look)
     )
     return replace(
         feed,
@@ -769,10 +867,12 @@ def _with_compare(
     from src.tools.native_viewer_export import ztcf_feed
     from src.tools.native_viewer_export.midhands import compare_glyphs, compare_key
 
-    look, gained = _midhands_case_look(style, case, gain)
+    look, hand, couple = _midhands_case_look(style, case, gain)
     glyphs = ztcf_feed.split_glyphs(
         swing,
-        lambda split: compare_glyphs(split, case, gained, look, quantity, gain),
+        lambda split: compare_glyphs(
+            split, case, couple, look, quantity, gain, hand_style=hand
+        ),
     )
     legend = (
         f"{look.compare_text}: "

@@ -202,6 +202,8 @@ def compare_glyphs(
     quantity: str = "force",
     gain: float = 1.0,
     row: int = 0,
+    *,
+    hand_style: ForceGlyphStyle | None = None,
 ) -> tuple[ArrowGlyph | TorqueArcGlyph, ...]:
     """The per-hand arrows of ``case`` beside its midhands equivalent.
 
@@ -211,12 +213,20 @@ def compare_glyphs(
     against the parts they reduce. ``quantity`` selects the per-hand force
     or torque arrows; the equivalent is always the full wrench.
 
+    ``style`` draws the midhands half. ``hand_style`` draws the per-hand
+    arrows and defaults to ``style`` when one shared style is enough (a
+    gain of one). The overlay passes the grip-gain style for the hands and
+    the torque-scale style for the equivalent, so a torque arrow is not
+    scaled by ``gain`` twice.
+
     Raises:
         ValueError: an unknown ``case`` or ``quantity``.
     """
     _checked_case(case)
     _checked_quantity(quantity)
-    hands = hand_arrows(split, style, case, quantity, HANDS, None, gain, row)
+    hands = hand_arrows(
+        split, hand_style or style, case, quantity, HANDS, None, gain, row
+    )
     return (*hands, *midhands_glyphs(split, case, style, settings, row))
 
 
