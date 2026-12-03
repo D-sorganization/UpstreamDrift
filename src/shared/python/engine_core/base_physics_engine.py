@@ -476,7 +476,7 @@ class BasePhysicsEngine(ContractChecker, PhysicsEngine):
                     "v": v,
                     "t": timestamp,
                 }
-            except (NotImplementedError, AttributeError):
+            except AttributeError:
                 pass
 
         # Allow subclasses to add engine-specific checkpoint data
