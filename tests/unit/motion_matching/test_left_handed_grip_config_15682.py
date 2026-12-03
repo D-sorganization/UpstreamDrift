@@ -18,6 +18,7 @@ from src.shared.python.core.handedness import subject_handedness
 from src.shared.python.model_appearance.schema import physics_spec_sha256
 from src.shared.python.motion_matching.execution.grip_rotation import (
     apply_grip_config,
+    grip_spec_of,
 )
 from src.shared.python.motion_matching.full_body_spec import canonical_sha256
 from src.shared.python.motion_matching.grip_contract import (
@@ -175,3 +176,18 @@ def test_configured_left_label_without_mirror_stamp_is_refused(
     del forged["handedness_mirror"]
     with pytest.raises(ValueError, match="mirror_spec_to_left_handed"):
         apply_grip_config(forged, grip)
+
+
+def test_mirrors_relabel_the_stored_grip_handedness(
+    right: dict[str, Any], left: dict[str, Any]
+) -> None:
+    configured = apply_grip_config(left, GripSpec.preset("strong", handedness="left"))
+    back = mirror_spec_to_right_handed(configured)
+    assert back["subject"]["grip_config"]["handedness"] == "right"
+    restored = grip_spec_of(back)
+    assert restored.handedness == "right"
+    assert apply_grip_config(back, restored)["subject"]["handedness"] == "right"
+    right_configured = apply_grip_config(right, GripSpec.preset("strong"))
+    mirrored = mirror_spec_to_left_handed(right_configured)
+    assert mirrored["subject"]["grip_config"]["handedness"] == "left"
+    assert grip_spec_of(mirrored).handedness == "left"

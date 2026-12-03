@@ -223,9 +223,17 @@ def _mirror_attachments(
     }
 
 
+def _label_handedness(subject: dict[str, Any], side: str) -> None:
+    """Label ``subject`` and its stored physical grip (if any) as ``side``."""
+    subject["handedness"] = side
+    grip_config = subject.get("grip_config")
+    if grip_config is not None:
+        grip_config["handedness"] = side
+
+
 def _mirror_subject(document: Mapping[str, Any], out: dict[str, Any]) -> None:
     subject = out.setdefault("subject", {})
-    subject["handedness"] = "left"
+    _label_handedness(subject, "left")
     grip = document.get("subject", {}).get("grip_rotation_deg")
     if grip is not None:
         subject["grip_rotation_deg"] = {mirror_name(k): v for k, v in grip.items()}
@@ -240,8 +248,9 @@ def mirror_spec_to_left_handed(document: Mapping[str, Any]) -> dict[str, Any]:
     """The left-handed golfer's spec: ``document`` mirrored through x-z.
 
     Precondition: ``document`` is right-handed (``ValueError`` otherwise).
-    Postconditions: ``document`` is not mutated; ``subject.handedness`` is
-    ``"left"``; the right wrist carries the club; posing the result at
+    Postconditions: ``document`` is not mutated; ``subject.handedness`` (and
+    a stored ``grip_config``) is ``"left"``; the right wrist carries the club;
+    posing the result at
     ``mirror_coordinates(document, q)`` gives ``M X_b(q) N_b`` for every body.
     Unlisted fields (club, anthropometry, upper-body hashes) are copied as is.
     """
@@ -300,16 +309,17 @@ def mirror_spec_to_right_handed(document: Mapping[str, Any]) -> dict[str, Any]:
     ``handedness_mirror`` stamp, so a left label on right-handed geometry is
     refused (``ValueError``).
     Postconditions: ``document`` is not mutated; ``subject.handedness`` is
-    ``"right"``; the stamp and the mirror's provenance note are removed (later
-    notes, such as grip revisions, are kept in order).
+    ``"right"`` (so is a stored ``grip_config``); the stamp and the mirror's
+    provenance note are removed (later notes, such as grip revisions, are
+    kept in order).
     """
     if subject_handedness(document) != "left":
         raise ValueError("mirror_spec_to_right_handed needs a left-handed spec")
     require_mirror_stamp(document)
     relabelled = copy.deepcopy(dict(document))
-    relabelled["subject"]["handedness"] = "right"
+    _label_handedness(relabelled["subject"], "right")
     out = mirror_spec_to_left_handed(relabelled)
-    out["subject"]["handedness"] = "right"
+    _label_handedness(out["subject"], "right")
     del out["handedness_mirror"]
     head, note, tail = str(document.get("provenance", "")).rpartition(_MIRROR_NOTE)
     out["provenance"] = head + tail if note else tail
