@@ -2,6 +2,11 @@
   "_comment": "Reviewed test deletions (#11601). scripts/ci/check_deleted_test_files.py exempts a deleted tests/**/*.py file only when it is listed here with a governing issue ('#N' or an issue/PR URL) and a non-empty reason. Add the entry in the same PR that deletes the test so the approval is reviewed with the deletion. A malformed file fails the guard closed.",
   "reviewed_deletions": [
     {
+      "path": "tests/unit/repo_hygiene/test_agents_md_size.py",
+      "issue": "https://github.com/D-sorganization/UpstreamDrift/pull/16137",
+      "reason": "Retire the net-new AGENTS.md size gate introduced by #16135 per unanimous fleet panel th_2cfe81dcd4a8 (2026-12-01), as documented in #16137. The trimmed AGENTS.md and its word-budget policy remain; the panel ordered removal of the test-suite gate."
+    },
+    {
       "path": "tests/architecture/test_project_rules_policy.py",
       "issue": "https://github.com/D-sorganization/Repository_Management/issues/2725",
       "reason": "Retired with the vendored GAAI framework in UpstreamDrift #15119: this test only read .gaai/project/contexts/rules/project.rules.md, which is deleted by the same PR. Replacement retirement coverage in tests/docs/test_gaai_removed_2725.py rejects the removed tree, launcher, slash commands and live references. Independent source acceptance and the missing-record diagnosis are recorded on #15119."
