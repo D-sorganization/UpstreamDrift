@@ -1,11 +1,13 @@
 """Tests for Physics Validation module."""
 
 from dataclasses import dataclass
+from typing import cast
 
 import pytest
 from src.shared.python.model_generation.core.physics_validation import (
     PhysicsValidator,
 )
+from src.shared.python.model_generation.core.types import Inertia, Link
 
 
 @dataclass
@@ -35,7 +37,7 @@ class MockInertial:
     """Mock inertial for testing."""
 
     mass: float = 1.0
-    origin: MockOrigin = None
+    origin: MockOrigin | None = None
 
     def __post_init__(self) -> None:
         if self.origin is None:
@@ -53,8 +55,8 @@ class MockGeometry:
 class MockCollision:
     """Mock collision for testing."""
 
-    geometry: MockGeometry = None
-    origin: MockOrigin = None
+    geometry: MockGeometry | None = None
+    origin: MockOrigin | None = None
 
     def __post_init__(self) -> None:
         if self.geometry is None:
@@ -68,12 +70,22 @@ class MockLink:
     """Mock link for testing."""
 
     name: str
-    inertial: MockInertial = None
-    collision: MockCollision = None
+    inertial: MockInertial | None = None
+    collision: MockCollision | None = None
 
     def __post_init__(self) -> None:
         if self.inertial is None:
             self.inertial = MockInertial()
+
+
+def _as_inertia(mock: MockInertia) -> Inertia:
+    """The validator reads inertia fields; the mock supplies those fields."""
+    return cast(Inertia, mock)
+
+
+def _as_links(mocks: list[MockLink]) -> list[Link]:
+    """Stability and collision checks read link fields the mocks supply."""
+    return cast(list[Link], mocks)
 
 
 class TestInertiaValidation:
@@ -86,7 +98,7 @@ class TestInertiaValidation:
     def test_valid_inertia(self, validator: PhysicsValidator) -> None:
         """Test validation of valid inertia tensor."""
         inertia = MockInertia(mass=1.0, ixx=1.0, iyy=1.0, izz=1.0)
-        result = validator.validate_inertia_tensor(inertia)
+        result = validator.validate_inertia_tensor(_as_inertia(inertia))
 
         assert result.is_valid
         assert result.is_symmetric
@@ -96,7 +108,7 @@ class TestInertiaValidation:
     def test_negative_diagonal(self, validator: PhysicsValidator) -> None:
         """Test detection of negative diagonal elements."""
         inertia = MockInertia(mass=1.0, ixx=-1.0, iyy=1.0, izz=1.0)
-        result = validator.validate_inertia_tensor(inertia)
+        result = validator.validate_inertia_tensor(_as_inertia(inertia))
 
         assert not result.is_valid
         assert not result.is_positive_definite
@@ -105,7 +117,7 @@ class TestInertiaValidation:
         """Test detection of triangle inequality violation."""
         # Izz > Ixx + Iyy violates triangle inequality
         inertia = MockInertia(mass=1.0, ixx=0.1, iyy=0.1, izz=1.0)
-        result = validator.validate_inertia_tensor(inertia)
+        result = validator.validate_inertia_tensor(_as_inertia(inertia))
 
         assert not result.satisfies_triangle_inequality
         assert not result.is_valid
@@ -114,7 +126,7 @@ class TestInertiaValidation:
     def test_eigenvalue_computation(self, validator: PhysicsValidator) -> None:
         """Test eigenvalue computation."""
         inertia = MockInertia(mass=1.0, ixx=1.0, iyy=2.0, izz=3.0)
-        result = validator.validate_inertia_tensor(inertia)
+        result = validator.validate_inertia_tensor(_as_inertia(inertia))
 
         assert result.eigenvalues is not None
         assert len(result.eigenvalues) == 3
@@ -125,7 +137,7 @@ class TestInertiaValidation:
         """Test warning for high condition number."""
         # Very different diagonal elements
         inertia = MockInertia(mass=1.0, ixx=1e-6, iyy=1.0, izz=1.0)
-        result = validator.validate_inertia_tensor(inertia)
+        result = validator.validate_inertia_tensor(_as_inertia(inertia))
 
         assert result.condition_number is not None
         assert result.condition_number > 1e5
@@ -149,7 +161,7 @@ class TestStaticStability:
     def test_single_link_stability(self, validator: PhysicsValidator) -> None:
         """Test stability with single link."""
         link = MockLink(name="base", inertial=MockInertial(mass=1.0))
-        result = validator.check_static_stability([link])
+        result = validator.check_static_stability(_as_links([link]))
 
         assert result.center_of_mass == (0.0, 0.0, 0.0)
 
@@ -170,7 +182,7 @@ class TestStaticStability:
             ),
         )
 
-        result = validator.check_static_stability([link1, link2])
+        result = validator.check_static_stability(_as_links([link1, link2]))
 
         # COM should be at origin (average of +1 and -1)
         assert result.center_of_mass == pytest.approx((0.0, 0.0, 0.0), abs=0.01)
@@ -187,7 +199,7 @@ class TestCollisionCheck:
         """Test links without collision geometry."""
         link = MockLink(name="link1")
         link.collision = None
-        result = validator.check_collision_geometry([link])
+        result = validator.check_collision_geometry(_as_links([link]))
 
         assert not result.has_self_intersection
 
@@ -208,7 +220,7 @@ class TestCollisionCheck:
             ),
         )
 
-        result = validator.check_collision_geometry([link1, link2])
+        result = validator.check_collision_geometry(_as_links([link1, link2]))
 
         assert not result.has_self_intersection
         assert result.min_separation > 0
@@ -230,7 +242,7 @@ class TestCollisionCheck:
             ),
         )
 
-        result = validator.check_collision_geometry([link1, link2])
+        result = validator.check_collision_geometry(_as_links([link1, link2]))
 
         assert result.has_self_intersection
         assert ("link1", "link2") in result.penetration_pairs
@@ -251,7 +263,7 @@ class TestCompletePhysicsValidation:
             collision=MockCollision(),
         )
 
-        result = validator.validate_physics([link])
+        result = validator.validate_physics(_as_links([link]))
 
         assert result.is_valid
         assert result.total_mass == 1.0
@@ -261,7 +273,7 @@ class TestCompletePhysicsValidation:
         link = MockLink(name="base")
 
         result = validator.validate_physics(
-            [link],
+            _as_links([link]),
             check_stability=False,
         )
 
@@ -272,7 +284,7 @@ class TestCompletePhysicsValidation:
         link = MockLink(name="base")
 
         result = validator.validate_physics(
-            [link],
+            _as_links([link]),
             check_collisions=False,
         )
 
