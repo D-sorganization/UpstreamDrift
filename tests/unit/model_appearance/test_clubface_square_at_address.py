@@ -21,15 +21,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from src.shared.python.model_appearance import club_assembly as ca
 from src.shared.python.model_appearance import club_face as cf
 from src.shared.python.model_appearance.club_head_mesh import (
     load_club_head,
     measured_face_normal,
 )
-from tests.support.real_engines import real_module
 from tests.helpers.opensim_support import require_opensim
+from tests.support.real_engines import real_module
 
 pytestmark = pytest.mark.unit
 
@@ -76,11 +75,12 @@ def _opensim(club: str) -> tuple[Pose, np.ndarray]:
 
     from src.engines.physics_engines.opensim.python import club_visuals
     from src.engines.physics_engines.opensim.python.full_body_osim import (
+        ClubVisuals,
         export_full_body_osim,
     )
     from src.shared.python.model_appearance.mesh_io import read_stl_bytes
 
-    xml, _ = export_full_body_osim(_spec_bytes(club), club_geometry_ref="")
+    xml, _ = export_full_body_osim(_spec_bytes(club), club=ClubVisuals(""))
     club_visuals.register_geometry_path()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "m.osim"
@@ -152,7 +152,6 @@ def _drake(club: str) -> tuple[Pose, np.ndarray]:
     real_module("pydrake")
     from pydrake.multibody.parsing import Parser
     from pydrake.multibody.plant import MultibodyPlant
-
     from src.tools.native_viewer_export.backends._subprocess import export_urdf
 
     xml, meta = export_urdf(_spec_bytes(club))
