@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
 from tests.unit.workspace import test_necromatcher_video as video_fixtures
 
 video_case = video_fixtures.video_case
@@ -80,7 +82,11 @@ def test_enabled_overlay_records_raw_shaft_metrics_and_original_bindings(
     monkeypatch.setattr(module, "load_native_fit_binding", load)
     output = tmp_path / "shaft"
     manifest = module.export_fit_video(
-        library, "video-fit", output, selected_frames=(0, 1), shaft_evidence=evidence
+        library,
+        "video-fit",
+        output,
+        selected_frames=(0, 1),
+        options=VideoExportOptions(shaft_evidence=evidence),
     )
     assert len(calls) == 1
     shaft = manifest["shaft_overlay"]
@@ -108,7 +114,10 @@ def test_enabled_overlay_records_raw_shaft_metrics_and_original_bindings(
 def test_disabled_overlay_preserves_legacy_frames_and_manifest(
     video_case: tuple[Any, Any, Any], tmp_path: Path
 ) -> None:
-    from src.shared.python.workspace.necromatcher_video import export_fit_video
+    from src.shared.python.workspace.necromatcher_video import (
+        VideoExportOptions,
+        export_fit_video,
+    )
 
     first = export_fit_video(
         video_case[0], "video-fit", tmp_path / "default", selected_frames=(0,)
@@ -118,7 +127,7 @@ def test_disabled_overlay_preserves_legacy_frames_and_manifest(
         "video-fit",
         tmp_path / "none",
         selected_frames=(0,),
-        shaft_evidence=None,
+        options=VideoExportOptions(shaft_evidence=None),
     )
     assert first == explicit
     assert "shaft_overlay" not in first
@@ -131,7 +140,10 @@ def test_disabled_overlay_preserves_legacy_frames_and_manifest(
 def test_changed_source_evidence_cannot_publish(
     shaft_case: tuple[Any, Any], tmp_path: Path, fault: str
 ) -> None:
-    from src.shared.python.workspace.necromatcher_video import export_fit_video
+    from src.shared.python.workspace.necromatcher_video import (
+        VideoExportOptions,
+        export_fit_video,
+    )
 
     library, evidence = shaft_case
     first = evidence.frames[0]
@@ -155,7 +167,10 @@ def test_changed_source_evidence_cannot_publish(
         evidence = replace(evidence, frames=(first, evidence.frames[1]))
     with pytest.raises(ValueError, match="PNG|identity|camera"):
         export_fit_video(
-            library, "video-fit", tmp_path / "bad", shaft_evidence=evidence
+            library,
+            "video-fit",
+            tmp_path / "bad",
+            options=VideoExportOptions(shaft_evidence=evidence),
         )
     assert not (tmp_path / "bad").exists()
 
@@ -189,7 +204,10 @@ def test_changed_original_png_during_render_fails_closed(
 ) -> None:
     import cv2
     from src.shared.python.workspace import CaptureReview
-    from src.shared.python.workspace.necromatcher_video import export_fit_video
+    from src.shared.python.workspace.necromatcher_video import (
+        VideoExportOptions,
+        export_fit_video,
+    )
 
     original = CaptureReview.image
     reads = 0
@@ -210,7 +228,7 @@ def test_changed_original_png_during_render_fails_closed(
             shaft_case[0],
             "video-fit",
             tmp_path / "changed",
-            shaft_evidence=shaft_case[1],
+            options=VideoExportOptions(shaft_evidence=shaft_case[1]),
         )
     assert not (tmp_path / "changed").exists()
 
@@ -218,12 +236,18 @@ def test_changed_original_png_during_render_fails_closed(
 def test_unreviewed_frames_remain_unreviewed(
     shaft_case: tuple[Any, Any], tmp_path: Path
 ) -> None:
-    from src.shared.python.workspace.necromatcher_video import export_fit_video
+    from src.shared.python.workspace.necromatcher_video import (
+        VideoExportOptions,
+        export_fit_video,
+    )
 
     library, evidence = shaft_case
     sparse = replace(evidence, frames=(evidence.frames[0],))
     manifest = export_fit_video(
-        library, "video-fit", tmp_path / "sparse", shaft_evidence=sparse
+        library,
+        "video-fit",
+        tmp_path / "sparse",
+        options=VideoExportOptions(shaft_evidence=sparse),
     )
     assert manifest["frames"][1]["shaft_overlay"]["status"] == "unreviewed"
     assert manifest["frames"][1]["shaft_overlay"]["raw_rms_pixels"] is None
