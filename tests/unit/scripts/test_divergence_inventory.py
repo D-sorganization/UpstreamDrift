@@ -145,6 +145,35 @@ def test_committed_inventory_is_current_when_vendor_present() -> None:
     )
 
 
+_PANEL_GLYPH_PATH = "force_overlay/panel_glyph.py"
+
+
+def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
+    """#16068 moved PanelGlyph into its own module.
+
+    ``check_inventory`` is the CI contract: a ud-only path missing from the
+    committed view (base JSONL plus fragments) fails the unit gate.
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+
+    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
+    missing = [error for error in errors if _PANEL_GLYPH_PATH in error]
+    assert missing == [], "\n".join(missing)
+    _, records = inv.load_merged(
+        repo_root / inv.DEFAULT_JSON, repo_root / inv.DEFAULT_FRAGMENTS_DIR
+    )
+    record = next(item for item in records if item["path"] == _PANEL_GLYPH_PATH)
+    assert record == {
+        "path": _PANEL_GLYPH_PATH,
+        "classification": "ud-only",
+        "package": "force_overlay",
+        "spelling_only": False,
+    }
+
+
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:
     ud = tmp_path / inv.DEFAULT_UD_ROOT
     tools = tmp_path / inv.DEFAULT_TOOLS_ROOT
