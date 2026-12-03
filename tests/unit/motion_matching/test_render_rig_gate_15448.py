@@ -66,6 +66,20 @@ def test_studio_light_ratio_outside_rig_bounds_fails_closed(tmp_path: Path) -> N
         rig.load_qualified_scene_lighting(target)
 
 
+@pytest.mark.parametrize("role", ["fill", "rim"])
+def test_studio_rig_missing_a_light_role_fails_closed(
+    tmp_path: Path, role: str
+) -> None:
+    """A studio rig without its fill or rim light cannot pass on a fallback ratio."""
+    raw = json.loads(lighting.SETTINGS_PATH.read_text(encoding="utf-8"))
+    studio = raw["rigs"]["studio"]
+    raw["rigs"]["studio"] = [light for light in studio if light["name"] != role]
+    target = tmp_path / "scene_lighting.json"
+    target.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"key_to_{role}_ratio"):
+        rig.load_qualified_scene_lighting(target)
+
+
 def test_acceptance_view_outside_camera_distance_bounds_fails_closed(
     tmp_path: Path,
 ) -> None:

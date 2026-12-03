@@ -32,6 +32,8 @@ EXPECTED_UNITS: dict[str, str] = {
     "luminance": "srgb_luma_0_255",
 }
 _REC709_WEIGHTS = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
+#: studio light roles whose key-relative ratio the rig bounds
+_RATIO_ROLES = ("fill", "rim")
 
 
 def _require_pos(value: float, label: str) -> None:
@@ -290,7 +292,9 @@ def load_qualified_scene_lighting(
     """Load scene lighting only if it agrees with the versioned render rig.
 
     Preconditions: the scene's depth planes and shadow map equal the rig's
-    locked values, the studio key/fill/rim ratios lie inside the rig bounds and
+    locked values, the studio rig has fill and rim lights (``from_scene_lighting``
+    would otherwise substitute the in-bounds template ratio), their key ratios
+    lie inside the rig bounds and
     every acceptance view distance lies inside the rig's camera distance bounds.
     Postcondition: returns the same ``SceneLighting`` as ``load_scene_lighting``.
     Raises ``ValueError`` naming the first drifted setting otherwise.
@@ -300,6 +304,10 @@ def load_qualified_scene_lighting(
     for name, scene_value, locked in _locked_pairs(lit, tpl):
         if not math.isclose(scene_value, locked, rel_tol=1e-9, abs_tol=0.0):
             raise ValueError(f"scene {name} {scene_value} != render rig {locked}")
+    studio_roles = {light.name for light in lit.studio}
+    for role in _RATIO_ROLES:
+        if role not in studio_roles:
+            raise ValueError(f"studio rig has no {role} light; key_to_{role}_ratio")
     from_scene_lighting(lit, tpl)
     d_min, d_max = tpl.camera.min_distance_m, tpl.camera.max_distance_m
     for view in lit.acceptance.get("views_azimuth_elevation_distance", ()):
