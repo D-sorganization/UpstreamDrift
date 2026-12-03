@@ -212,7 +212,8 @@ def test_golden_nonlinear_budget_selects_smallest_projected_violation(
     result = solve(
         *problem, projection=np.eye(1), max_iterations=50, max_evaluations=budget
     )
-    assert result.success is converged and result.status == (0 if converged else 9)
+    assert bool(result.success) is converged
+    assert result.status == (0 if converged else 9)
     assert result.nfev == (8 if converged else budget)
     np.testing.assert_allclose(result.x, expected_x, rtol=1e-12, atol=0)
     assert result.fun == pytest.approx(expected_fun, rel=1e-12)
