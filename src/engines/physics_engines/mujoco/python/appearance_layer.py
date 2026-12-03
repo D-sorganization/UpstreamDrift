@@ -80,9 +80,11 @@ class _Assets:
 
     @property
     def n_materials(self) -> int:
+        """Number of MJCF materials emitted so far."""
         return len(self._made)
 
     def material(self, name: str, *, plane: bool = False) -> str:
+        """Emit material ``name`` once (plane variant if ``plane``); its MJCF name."""
         key = f"{name}:plane" if plane else name
         mat_name = f"mat_{name}{'_plane' if plane else ''}"
         if key in self._made:
