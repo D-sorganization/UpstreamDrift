@@ -177,6 +177,15 @@ def verify_screenshot_record(
                 f"record {record_id!r}: viewport width and height must be positive integers"
             )
 
+    violations.extend(_captured_asset_violations(record, record_id, repo_root))
+    return violations
+
+
+def _captured_asset_violations(
+    record: Mapping[str, Any], record_id: str, repo_root: Path
+) -> list[str]:
+    """The captured PNG exists in the repo and matches its declared hash and size."""
+    violations: list[str] = []
     target, reason = _resolve_asset(record.get("path"), repo_root)
     if target is None:
         violations.append(f"record {record_id!r}: {reason}")
@@ -244,31 +253,7 @@ def parse_registry(
     workflow_ids: Set[str] | None = None,
 ) -> dict[str, Any]:
     """Parse, validate, and index the governed screenshot registry."""
-    raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
-
-    try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        raise ScreenshotContractError(
-            f"corrupt screenshot registry JSON: {exc}"
-        ) from exc
-
-    if not isinstance(data, Mapping):
-        raise ScreenshotContractError("screenshot registry must be a JSON object")
-
-    if data.get("registry_id") != REGISTRY_ID:
-        raise ScreenshotContractError(
-            f"registry_id must be {REGISTRY_ID!r}, got {data.get('registry_id')!r}"
-        )
-    if data.get("version") != REGISTRY_VERSION:
-        raise ScreenshotContractError(
-            f"registry version must be {REGISTRY_VERSION!r}, got {data.get('version')!r}"
-        )
-
-    raw_records = data.get("records")
-    if not isinstance(raw_records, list):
-        raise ScreenshotContractError("screenshot registry 'records' must be a list")
-
+    raw_records = _registry_records(payload)
     seen_ids: set[str] = set()
     records: list[dict[str, Any]] = []
     catalog_records: list[dict[str, Any]] = []
@@ -351,6 +336,35 @@ def parse_registry(
         "catalog_records": catalog_records,
         "summary": summary,
     }
+
+
+def _registry_records(payload: bytes | str) -> list[Any]:
+    """The raw ``records`` list of a registry whose JSON and header are valid."""
+    raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ScreenshotContractError(
+            f"corrupt screenshot registry JSON: {exc}"
+        ) from exc
+
+    if not isinstance(data, Mapping):
+        raise ScreenshotContractError("screenshot registry must be a JSON object")
+
+    if data.get("registry_id") != REGISTRY_ID:
+        raise ScreenshotContractError(
+            f"registry_id must be {REGISTRY_ID!r}, got {data.get('registry_id')!r}"
+        )
+    if data.get("version") != REGISTRY_VERSION:
+        raise ScreenshotContractError(
+            f"registry version must be {REGISTRY_VERSION!r}, got {data.get('version')!r}"
+        )
+
+    raw_records = data.get("records")
+    if not isinstance(raw_records, list):
+        raise ScreenshotContractError("screenshot registry 'records' must be a list")
+    return raw_records
 
 
 def load_and_parse_registry(
