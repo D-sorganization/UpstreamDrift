@@ -765,6 +765,61 @@ def _kappa_cv_producer_importable(producer: str) -> bool:
         return False
 
 
+def _work_ledger_violations(q_input: QualificationInput) -> list[str]:
+    """Return the work-ledger status and closure violations for ``q_input``.
+
+    Postcondition: empty iff the ledger is ``resolved`` and, where residual and
+    denominator are finite, the residual closes within the WP-2 contract.
+    """
+    if q_input.work_ledger_status != "resolved":
+        return [
+            f"work_ledger_status must be 'resolved', got {q_input.work_ledger_status!r}"
+        ]
+    res = float(q_input.power_balance_residual_j)
+    denom = float(q_input.work_denominator_j)
+    if not (math.isfinite(res) and math.isfinite(denom)):
+        return []
+    frac = abs(res) / denom if denom > 0.0 else 1.0
+    if denom < WP2_WORK_FLOOR_J or frac > WP2_CLOSURE_RELATIVE_RESIDUAL:
+        return [
+            "work_ledger_status 'resolved' contradicts the WP-2 "
+            f"closure contract: residual {res:g} on denominator "
+            f"{denom:g} (floor {WP2_WORK_FLOOR_J:g} J, budget "
+            f"{WP2_CLOSURE_RELATIVE_RESIDUAL:g} relative)"
+        ]
+    return []
+
+
+def _kappa_cv_attribution_violation(
+    q_input: QualificationInput,
+    source: str,
+    kappa_mean: object,
+    kappa_std: object,
+) -> tuple[str | None, bool]:
+    """Judge the ``kappa_cv`` attribution against the producer registry.
+
+    Returns ``(violation, producer_importable)``; ``violation`` is ``None`` only
+    when ``source`` names a registered, importable producer whose ``kappa_h``
+    summary binds the claimed ``kappa_cv``.
+    """
+    if not source:
+        return (
+            "kappa_cv is unattributed: name cf_cp_uncertainty_ledger and pass "
+            "its kappa_h summary, because a bare ratio typed at the call site "
+            "is not WP-2 evidence",
+            False,
+        )
+    if source not in KAPPA_CV_PRODUCERS:
+        return (
+            f"kappa_cv_source {q_input.kappa_cv_source!r} names no registered "
+            f"producer; accepted: {', '.join(KAPPA_CV_PRODUCERS)}",
+            False,
+        )
+    if not _kappa_cv_producer_importable(source):
+        return _absent_producer_violation(source), False
+    return _kappa_cv_binding_violation(q_input.kappa_cv, kappa_mean, kappa_std), True
+
+
 def evaluate_wp2_qualification_gate(
     q_input: QualificationInput, bounds: QualificationBounds | None = None
 ) -> QualificationGateResult:
@@ -793,49 +848,17 @@ def evaluate_wp2_qualification_gate(
         violations.append(
             f"work_denominator_j ({denom}) < min ({active.min_work_denominator_j})"
         )
-    if q_input.work_ledger_status != "resolved":
-        violations.append(
-            f"work_ledger_status must be 'resolved', got {q_input.work_ledger_status!r}"
-        )
-    else:
-        res = float(q_input.power_balance_residual_j)
-        denom = float(q_input.work_denominator_j)
-        if math.isfinite(res) and math.isfinite(denom):
-            frac = abs(res) / denom if denom > 0.0 else 1.0
-            if denom < WP2_WORK_FLOOR_J or frac > WP2_CLOSURE_RELATIVE_RESIDUAL:
-                violations.append(
-                    "work_ledger_status 'resolved' contradicts the WP-2 "
-                    f"closure contract: residual {res:g} on denominator "
-                    f"{denom:g} (floor {WP2_WORK_FLOOR_J:g} J, budget "
-                    f"{WP2_CLOSURE_RELATIVE_RESIDUAL:g} relative)"
-                )
+    violations.extend(_work_ledger_violations(q_input))
 
     source = q_input.kappa_cv_source.strip()
-    producer_importable = False
     summary = q_input.kappa_h_summary
     kappa_mean = None if summary is None else _json_safe(summary.mean)
     kappa_std = None if summary is None else _json_safe(summary.std)
-    if not source:
-        violations.append(
-            "kappa_cv is unattributed: name cf_cp_uncertainty_ledger and pass "
-            "its kappa_h summary, because a bare ratio typed at the call site "
-            "is not WP-2 evidence"
-        )
-    elif source not in KAPPA_CV_PRODUCERS:
-        violations.append(
-            f"kappa_cv_source {q_input.kappa_cv_source!r} names no registered "
-            f"producer; accepted: {', '.join(KAPPA_CV_PRODUCERS)}"
-        )
-    else:
-        producer_importable = _kappa_cv_producer_importable(source)
-        if not producer_importable:
-            violations.append(_absent_producer_violation(source))
-        else:
-            unbound = _kappa_cv_binding_violation(
-                q_input.kappa_cv, kappa_mean, kappa_std
-            )
-            if unbound is not None:
-                violations.append(unbound)
+    kappa_violation, producer_importable = _kappa_cv_attribution_violation(
+        q_input, source, kappa_mean, kappa_std
+    )
+    if kappa_violation is not None:
+        violations.append(kappa_violation)
 
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
