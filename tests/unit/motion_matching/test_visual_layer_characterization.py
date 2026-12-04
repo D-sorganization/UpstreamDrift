@@ -99,11 +99,30 @@ def _flatten(value: Any, path: str, out: list[Any], numbers: list[float]) -> Non
         out.append((path, repr(value)))
 
 
-def _fingerprint(spec: str, flags: str) -> tuple[str, int, _Sums]:
+def _export(spec: str, flags: str) -> tuple[str, dict[str, Any]]:
     raw = (_SPECS / spec).read_bytes()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        xml, receipt = exporter.export_full_body_mjcf(raw, **_FLAGS[flags])
+        return exporter.export_full_body_mjcf(raw, **_FLAGS[flags])
+
+
+def _breakdown(spec: str, flags: str) -> dict[str, list[float]]:
+    """Fractional-token count and sum per ``tag.attribute``, to locate a mismatch."""
+    xml, receipt = _export(spec, flags)
+    table: dict[str, list[float]] = {}
+    for element in ET.fromstring(xml).iter():  # nosec B314 - our own output
+        for key, text in element.attrib.items():
+            values = np.asarray(_numbers(text) or (), dtype=float)
+            fractional = values[values != np.round(values)]
+            row = table.setdefault(f"{element.tag}.{key}", [0.0, 0.0])
+            row[0] += fractional.size
+            row[1] += float(fractional.sum())
+    table["receipt"] = [0.0, json.dumps(receipt["visual_layer"], default=str)]  # type: ignore[list-item]
+    return table
+
+
+def _fingerprint(spec: str, flags: str) -> tuple[str, int, _Sums]:
+    xml, receipt = _export(spec, flags)
     structure: list[Any] = []
     numbers: list[float] = []
     for element in ET.fromstring(xml).iter():  # nosec B314 - our own output
@@ -128,5 +147,6 @@ def test_visual_export_matches_golden_fingerprint(spec: str, flags: str) -> None
     """The exported document and visual receipt are unchanged."""
     digest, count, sums = _fingerprint(spec, flags)
     golden_digest, golden_count, golden_sums = _GOLDEN[spec, flags]
-    assert (digest, count) == (golden_digest, golden_count)
-    np.testing.assert_allclose(sums, golden_sums, rtol=1e-7)
+    where = json.dumps(_breakdown(spec, flags), sort_keys=True)
+    assert (digest, count) == (golden_digest, golden_count), where
+    np.testing.assert_allclose(sums, golden_sums, rtol=1e-7, err_msg=where)
