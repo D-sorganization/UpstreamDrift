@@ -70,8 +70,8 @@ class TestPhysicsValidator:
         mock_link.inertia.izz = 3.0
 
         result = validator.validate_inertia(mock_link)
-        # Assuming warning doesn't set is_valid to False
-        assert result.is_valid
+        # Physically impossible (#16189): an error, not a warning.
+        assert not result.is_valid
         assert any("triangle inequality" in msg for msg in result.messages)
 
     def test_static_stability_stable(self, validator) -> Any:
