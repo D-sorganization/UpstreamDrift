@@ -1,10 +1,7 @@
 ---
 issue: 16066
 summary: "recalibrated the decoded-pixel ROI flicker gate on real renders: colour-keyed glyph isolation, mirror-template orientation, fail-closed certification"
-dl_state: "in_review"
-next_step: "Independent non-Qwen exact-head review of the current PR head, then an author-model label."
 title: "#16066 PR 4 — Decoded-Pixel ROI Flicker Gate (Recalibrated After Review)"
-branch: "ag/16066-pr4-pixel-flicker-gate"
 ---
 
 ## What Changed
