@@ -326,6 +326,97 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16201 · Thermal-Profile Fails Closed (422) on Temperatures Below Absolute Zero or an Unknown Power_Profile Instead of Integrating Them; Pairs Tools#6239
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16201
+- **Branch:** merged via #16204
+- **PR:** #16204
+- **Paths:** see #16204
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`f32c2c11`; collated from changes/16201-thermal-profile-fails-closed-422-on-temp.md)
+- **Summary:** thermal-profile fails closed (422) on temperatures below absolute zero or an unknown power_profile instead of integrating them; pairs Tools#6239
+- **Next step:** Shipped in PR #16204.
+
+### DL-#16200 · Syngas-Water Fails Closed (422 UNKNOWN_OPTION) on an Unknown Composition_Key or Method Instead of Silently Substituting Typical_Syngas or Auto; Pairs Tools#6238
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16200
+- **Branch:** merged via #16203
+- **PR:** #16203
+- **Paths:** see #16203
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`7352bbe8`; collated from changes/16200-syngas-water-fails-closed-422-unknown-op.md)
+- **Summary:** syngas-water fails closed (422 UNKNOWN_OPTION) on an unknown composition_key or method instead of silently substituting typical_syngas or auto; pairs Tools#6238
+- **Next step:** Shipped in PR #16203.
+
+### DL-#16020 · Add React/Three.Js Dynamic ISP Ribbon, Serialized ADR-0052 MacKenzie Arrow Glyphs, and a Live Readout HUD With Clamped Counts.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16020
+- **Branch:** merged via #16027
+- **PR:** #16027
+- **Paths:** see #16027
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`57d9f7fe`; collated from changes/16020-isp-dynamic-views-ui.md)
+- **Summary:** Add React/Three.js dynamic ISP ribbon, serialized ADR-0052 MacKenzie arrow glyphs, and a live readout HUD with clamped counts.
+- **Next step:** Shipped in PR #16027.
+
+### DL-#16012 · CF/CP WP-2: Preregister the Work-Ledger Closure Budget, Gate the Audit on the Residual It Computes, and Give the Attrition Audit a Verdict.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16012
+- **Branch:** merged via #16029
+- **PR:** #16029
+- **Paths:** see #16029
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`6c7f77be`; collated from changes/16012-cf-cp-uncertainty-ledger.md)
+- **Summary:** CF/CP WP-2: preregister the work-ledger closure budget, gate the audit on the residual it computes, and give the attrition audit a verdict.
+- **Next step:** Shipped in PR #16029.
+
+### DL-#15800 · Pilot Shareable React 2D Comparison Viewer and Allowlisted Fixture for AffineDrift Replay
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15800
+- **Branch:** merged via #16037
+- **PR:** #16037
+- **Paths:** see #16037
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`4e6bfa3e`; collated from changes/15800-affinedrift-react-compare-viewer.md)
+- **Summary:** Pilot shareable React 2D comparison viewer and allowlisted fixture for AffineDrift replay
+- **Next step:** Shipped in PR #16037.
+
+### DL-#15289 · Limit Cumulative Marker Placement Displacement Across All Placement Passes via --Placement-Max-Total-Move-m.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15289
+- **Branch:** merged via #16039
+- **PR:** #16039
+- **Paths:** see #16039
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`b7b389b8`; collated from changes/15289-placement-max-total-move.md)
+- **Summary:** Limit cumulative marker placement displacement across all placement passes via --placement-max-total-move-m.
+- **Next step:** Shipped in PR #16039.
+
+### DL-#15123 · Grip_Spec Force-Literal Guard Now Checks Every Module in the Package (No Allow-List Skip) and Catches Signed Literals
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15123
+- **Branch:** merged via #16234
+- **PR:** #16234
+- **Paths:** see #16234
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`4c483d26`; collated from changes/15123-grip-spec-force-literal-guard-now-checks.md)
+- **Summary:** grip_spec force-literal guard now checks every module in the package (no allow-list skip) and catches signed literals
+- **Next step:** Shipped in PR #16234.
+
 ### DL-#3125 · Trim AGENTS.md to the 3,000-Word Fleet Budget Under Repository_Management#3125 Lever 4, Moving Detail to Docs Pages.
 
 - **State:** shipped
@@ -374,10 +465,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16152
 - **Branch:** merged via #16154, #16156, #16185, #16225, #16228, #16183, #16186
-- **PR:** #16154, #16156, #16185, #16225, #16228, #16183, #16186
+- **PR:** #16154, #16156, #16185, #16225, #16228, #16183, #16186, #16227
 - **Paths:** see #16154
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`f0330227`; collated from changes/16152-p2-pinocchio-zvcf-v2-parity-oracle.md)
+- **Last verified:** 2026-12-04 (`2fff48b7`; collated from changes/16152-p4-golden-fixture-versioned-ztcf-1-zvcf.md)
 - **Shipped:** 2026-12-04
 - **Summary:** ADR-0062 locks canonical zvcf/2 (H B tau), ztcf/1, zvbl/1, zvcp/1, affine drift/control sub-components and the engine capability contract (P0)
 - **Next step:** Shipped in PR #16154, #16156, #16185, #16225, #16228, #16183, #16186 (merged 2026-12-04).
@@ -808,10 +899,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15918
 - **Branch:** merged via #15957
-- **PR:** #15957
+- **PR:** #15957, #16081
 - **Paths:** see #15957
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`7a0d9305`; collated from changes/15918-safely-import-catalog-models-into-a-sele.md)
+- **Last verified:** 2026-12-04 (`2a2ed693`; collated from changes/15918-wire-necromatcher-catalog-discover-impor.md)
 - **Shipped:** 2026-11-28
 - **Summary:** Safely import catalog models into a selected Necromatcher library
 - **Next step:** Shipped in PR #15957 (merged 2026-11-28).
@@ -1424,10 +1515,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** qwen-og-ud-cfcp-fixes
 - **Issue:** #15445
 - **Branch:** merged via #16047
-- **PR:** #16047
+- **PR:** #16047, #16033
 - **Paths:** see #16047
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`255fa8db`; collated from changes/15445-registry-fail-loud.md)
+- **Last verified:** 2026-12-04 (`5f3ed5c3`; collated from changes/15445-hand-backends-frame-conformance.md)
 - **Shipped:** 2026-11-29
 - **Summary:** Built-in hand-backend modules are now remembered only after register() returns, so one failing module no longer freezes the registry at a partial prefix; adds a retry test pair and a backend-set coverage floor guard.
 - **Next step:** Shipped in PR #16047 (merged 2026-11-29).
@@ -2018,10 +2109,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16143
 - **Branch:** merged via #16182
-- **PR:** #16182, #16222
+- **PR:** #16182, #16222, #16144
 - **Paths:** see #16182
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`8006d8ea`; collated from changes/16143-pendulum-simulator-validators-reject-nan.md)
+- **Last verified:** 2026-12-04 (`7ea985b9`; collated from changes/16143-reject-non-finite-physics-contract-input.md)
 - **Summary:** UD-only _contracts_validators twin rejects non-finite require_positive/require_unit_vector input and honors WARN (log and continue)
 - **Next step:** Shipped in PR #16182.
 
@@ -2044,10 +2135,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16133
 - **Branch:** merged via #16134
-- **PR:** #16134
+- **PR:** #16134, #16033
 - **Paths:** see #16134
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`8cafc7fb`; collated from changes/16133-grip-projection-e2e-order-dependence.md)
+- **Last verified:** 2026-12-04 (`5f3ed5c3`; collated from changes/16133-telemetry-sidecar-worker-order-dependence.md)
 - **Summary:** Fix the e2e grip-projection worker test's stale mujoco module patch and add a deterministic sys.modules swap regression check.
 - **Next step:** Shipped in PR #16134.
 
@@ -2434,10 +2525,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15180
 - **Branch:** merged via #16045
-- **PR:** #16045
+- **PR:** #16045, #16232
 - **Paths:** see #16045
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`9dc010a4`; collated from changes/15180-soft-pad-bulge.md)
+- **Last verified:** 2026-12-04 (`a792dd7b`; collated from changes/15180-hand-gate-the-press-corrective-turns-ski.md)
 - **Summary:** Add switchable SoftPadBulgeConfig and apply_soft_pad_flatten_and_bulge corrective for pressed grip pads
 - **Next step:** Shipped in PR #16045.
 
@@ -2720,10 +2811,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`abb59075`; collated from changes/15029-bundle-crocoddyl-node-integration-and-tr.md)
+- **Last verified:** 2026-12-04 (`8ce70d02`; collated from changes/15029-table-drive-explore-torque-tradeoffs-wei.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
