@@ -484,3 +484,21 @@ def test_options_refuse_unknown_keywords_and_handedness() -> None:
         module.build_upper_body(stature_m=STATURE, mass_kg=MASS, stature=STATURE)
     with pytest.raises(ValueError, match="handedness"):
         module.UpperBodyOptions(handedness="both")
+
+
+def test_forearm_halves_preserve_de_leva_longitudinal_inertia(upper: dict) -> None:
+    """Splitting the forearm must not lose pronation/supination inertia (#16258)."""
+    params = segment_parameters(STATURE, MASS, "forearm")
+    k_long = module.DE_LEVA_MALE["forearm"].radii[2]
+    expected = params.mass_kg * (k_long * params.length_m) ** 2
+    solids = [
+        s
+        for b in upper["bodies"]
+        for s in b["solids"]
+        if s["name"].endswith(("forearm_proximal", "forearm_distal"))
+    ]
+    assert len(solids) == 4
+    for side_solids in (solids[:2], solids[2:]):
+        axis = np.array([0.0, 0.0, 1.0])
+        total = sum(axis @ np.array(s["inertia_com_kg_m2"]) @ axis for s in side_solids)
+        assert total == pytest.approx(expected, rel=1e-9)
