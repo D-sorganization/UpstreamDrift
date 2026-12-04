@@ -1,9 +1,6 @@
 ---
 issue: 16066
 summary: "Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative, the impulse tolerance must stay below the record's own momentum change, and a lone first sample is not the ballistics launch baseline"
-dl_state: "in_review"
-next_step: "Independent exact-head re-review by a provider other than Qwen or Gemini at the repaired head, then squash auto-merge"
-branch: "ag/16066-pr3-physics-conservation-gate"
 paths: "src/tools/qc_gates/physics_conservation_gate.py, tests/unit/tools/qc_gates/test_physics_conservation_gate_16066.py, changes/16066-pr3-physics-conservation-gate.md"
 ---
 
