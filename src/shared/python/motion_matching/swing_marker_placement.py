@@ -52,6 +52,10 @@ class MarkerPlacement:
     ``offset_m`` is in the segment's frame. The two RMS values are the
     marker's distance from its measured positions, in the segment's frame,
     with the old and the new placement at the same segment poses.
+    ``fit_centre_m`` is the placement those measurements ask for before
+    ``max_move_m`` cuts it; the fit at any other placement follows from it and
+    the RMS already reported, so a caller that cuts the move further can
+    restate its RMS without seeing the frames again.
     ``replaced`` is false for a marker seen in too few frames; ``limited`` is
     true when the move was cut to ``max_move_m``.
     """
@@ -64,11 +68,17 @@ class MarkerPlacement:
     frames_used: int
     replaced: bool
     limited: bool
+    fit_centre_m: Offset
 
 
 def _rms(distances: Array) -> float:
     """Root-mean-square of the distances, or NaN when there are none."""
     return float(np.sqrt(np.mean(distances**2))) if len(distances) else float("nan")
+
+
+def _triple(vector: Array | Sequence[float]) -> Offset:
+    """A three-vector as plain floats, so the record stays serializable."""
+    return (float(vector[0]), float(vector[1]), float(vector[2]))
 
 
 def _checked(
@@ -105,12 +115,20 @@ def _place(
 ) -> MarkerPlacement:
     """Placement of one marker from its positions in the segment's frame."""
     before = _rms(np.linalg.norm(seen_m - start, axis=1))
+    centre = seen_m.mean(axis=0) if len(seen_m) else start
     if len(seen_m) < settings.min_frames:
-        offset = (float(start[0]), float(start[1]), float(start[2]))
         return MarkerPlacement(
-            body, offset, 0.0, before, before, len(seen_m), False, False
+            body,
+            _triple(start),
+            0.0,
+            before,
+            before,
+            len(seen_m),
+            False,
+            False,
+            _triple(centre),
         )
-    move = seen_m.mean(axis=0) - start
+    move = centre - start
     length = float(np.linalg.norm(move))
     limit = settings.max_move_m
     limited = limit is not None and length > limit
@@ -119,13 +137,14 @@ def _place(
     placed = start + move
     return MarkerPlacement(
         body=body,
-        offset_m=(float(placed[0]), float(placed[1]), float(placed[2])),
+        offset_m=_triple(placed),
         moved_m=length,
         rms_before_m=before,
         rms_after_m=_rms(np.linalg.norm(seen_m - placed, axis=1)),
         frames_used=len(seen_m),
         replaced=True,
         limited=limited,
+        fit_centre_m=_triple(centre),
     )
 
 

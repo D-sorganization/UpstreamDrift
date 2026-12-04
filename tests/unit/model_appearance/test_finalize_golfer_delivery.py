@@ -1,4 +1,6 @@
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import types
@@ -33,6 +35,8 @@ def _git_pair(tmp_path):
 
 
 def _bundle(root):
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o700)
     files = {
         "model.appearance.json": "{{}}",
         "model.visual.json": "{{}}",
@@ -92,9 +96,37 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     profile = {"sources": ["profile"], "limitations": ["appearance estimate"]}
     profiles = dict.fromkeys(PLAYERS, profile)
     repo.mkdir()
+    catalog_bytes = b"catalog bytes for the reviewed profile set"
+    catalog = repo / "src/config/player_appearance_presets.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_bytes(catalog_bytes)
     review = tmp_path / "review"
     _bundle(review)
-    expected = final.reviewed_bundle_digest(review, profiles, commit)
+    preliminary = {
+        "status": "scratch_preliminary_not_final",
+        "source_commit": commit,
+        "players": list(PLAYERS),
+        "library_import": "verified",
+        "warnings": ["No historical motion is fitted."],
+        "models": [_model_row(profile, player) for player in PLAYERS],
+    }
+    final._write_final_receipts(review, preliminary)
+    expected = final.reviewed_bundle_digest(
+        review,
+        profiles,
+        commit,
+        PLAYERS,
+        catalog_bytes,
+        (review / "delivery-manifest.json").read_bytes(),
+    )
+    assert expected != final.reviewed_bundle_digest(
+        review,
+        profiles,
+        commit,
+        PLAYERS,
+        catalog_bytes + b" changed",
+        (review / "delivery-manifest.json").read_bytes(),
+    )
     output = tmp_path.parent / f"{tmp_path.name}-delivery"
     outcome = {"case": "tampered"}
 
@@ -116,7 +148,7 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
                 / players[-1]
                 / "model.appearance.json"
             ).unlink()
-        return {
+        manifest = {
             "status": "scratch_preliminary_not_final",
             "source_commit": commit,
             "players": list(players),
@@ -124,6 +156,8 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
             "warnings": ["No historical motion is fitted."],
             "models": [_model_row(profiles[p], p) for p in players],
         }
+        final._write_final_receipts(staging, manifest)
+        return manifest
 
     runner = types.SimpleNamespace(
         _import_api=lambda required: (
@@ -168,6 +202,21 @@ def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkey
     assert "delivery-manifest.json" in (output / "SHA256SUMS").read_text()
 
 
+def test_reviewed_digest_rejects_empty_roster_before_runner_load(monkeypatch, tmp_path):
+    """Never hash zero profiles when the helper runs before runner loading."""
+    monkeypatch.setattr(final, "PLAYERS", ())
+    with pytest.raises(ValueError, match="complete twelve-player roster"):
+        final.reviewed_bundle_digest(tmp_path, {}, "a" * 40, (), b"catalog", b"{}")
+    monkeypatch.setattr(final, "PLAYERS", PLAYERS)
+    for roster in (PLAYERS[:-1], tuple(reversed(PLAYERS)), PLAYERS[:-1] + ("other",)):
+        with pytest.raises(ValueError, match="complete twelve-player roster"):
+            final._require_digest_roster(roster)
+    altered = PLAYERS[:-1] + ("other",)
+    monkeypatch.setattr(final, "PLAYERS", altered)
+    with pytest.raises(ValueError, match="complete twelve-player roster"):
+        final._require_digest_roster(altered)
+
+
 def test_safe_target_rejects_symlinks_and_library_overlap(tmp_path, monkeypatch):
     repo = tmp_path / "checkout"
     real_parent = tmp_path / "real-parent"
@@ -194,3 +243,39 @@ def test_safe_target_rejects_symlinks_and_library_overlap(tmp_path, monkeypatch)
             final.publish_no_replace(staging, output)
         assert (output / "user-data").read_text() == "preserve"
         assert (staging / "candidate").read_text() == "verified"
+
+
+def test_scratch_root_rule_rejects_an_exposed_posix_tree() -> None:
+    for mode, uid in ((0o40777, 1000), (0o40770, 1000), (0o40707, 1000), (0o40700, 0)):
+        with pytest.raises(ValueError, match="owned and not group/world writable"):
+            final._require_private_scratch_root(mode, uid, 1000)
+
+
+def test_scratch_root_rule_accepts_a_private_posix_tree() -> None:
+    final._require_private_scratch_root(0o40755, 1000, 1000)
+
+
+def test_scratch_root_rule_is_inert_where_ownership_is_not_modelled() -> None:
+    # Windows synthesises st_mode from the DOS read-only attribute, so every
+    # directory reports 0o777 and Path.chmod cannot narrow it (measured on
+    # Windows with Python 3.13: 0o777 before and after chmod(0o700)).
+    final._require_private_scratch_root(0o40777, 0, None)
+
+
+def test_current_uid_follows_the_platform_ownership_model() -> None:
+    uid = final._current_uid()
+    if sys.platform.startswith("win"):
+        assert uid is None
+    else:
+        assert uid == os.getuid()
+
+
+def test_verified_inventory_accepts_this_host_scratch_root(tmp_path) -> None:
+    """The reviewed digest must be computable on the host that runs the CLI."""
+    root = tmp_path / "scratch"
+    (root / "models").mkdir(parents=True)
+    payload = b'{"reviewed": true}'
+    (root / "delivery-manifest.json").write_bytes(payload)
+    assert final._verified_inventory(root, payload) == [
+        ("delivery-manifest.json", hashlib.sha256(payload).hexdigest())
+    ]

@@ -11,8 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
+
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # ── Route Registry Tests ─────────────────────────────────────────
 
@@ -46,9 +51,7 @@ class TestRouteRegistry:
         They are excluded from auto-discovery but must still be served —
         this test protects against accidental removal of the explicit registration.
         """
-        source = (
-            __import__("pathlib").Path("src/api/server.py").read_text(encoding="utf-8")
-        )
+        source = (REPO_ROOT / "src/api/server.py").read_text(encoding="utf-8")
         assert "chat_ws" in source, (
             "server.py does not register chat_ws router. "
             "WebSocket modules are excluded from auto-discovery and must be "
@@ -229,27 +232,40 @@ class TestTaskManager:
             tm.set("   ", {"status": "bad"})
 
     def test_ttl_expiry(self) -> None:
-        """Tasks are cleaned up after TTL expiry."""
+        """Terminal tasks are cleaned up after TTL expiry; live ones survive it."""
         from src.api.task_manager import TaskManager
 
         tm = TaskManager(ttl_seconds=0)  # Immediately expire
         tm.set("task-1", {"status": "running"})
         time.sleep(0.01)
-        # Next access triggers cleanup
+        # R03 (#11144): an active task is never purged, even past its TTL, so a
+        # running simulation cannot lose its record through status polling.
+        assert tm.get("task-1") is not None
+
+        tm.mark_completed("task-1", {"ok": True})
+        time.sleep(0.01)
+        # Terminal + past TTL: the next access cleans it up.
         assert tm.get("task-1") is None
         assert "task-1" not in tm
 
     def test_max_tasks_eviction(self) -> None:
-        """Oldest tasks are evicted when MAX_TASKS is exceeded."""
+        """The size limit evicts the oldest terminal tasks; active tasks are protected."""
         from src.api.task_manager import TaskManager
 
         tm = TaskManager(max_tasks=3)
-        tm.set("task-1", {"status": "running"})
-        tm.set("task-2", {"status": "running"})
-        tm.set("task-3", {"status": "running"})
-        tm.set("task-4", {"status": "running"})  # Should evict task-1
+        for name in ("task-1", "task-2", "task-3", "task-4"):
+            tm.set(name, {"status": "running"})
+            # R03 (#11144): only terminal tasks are evictable, so settle each
+            # record before the next one pushes the store over the limit.
+            tm.mark_completed(name, {"ok": True})
         assert "task-1" not in tm
         assert "task-4" in tm
+
+        # R03 also protects a store full of live jobs: nothing is evicted.
+        tm = TaskManager(max_tasks=3)
+        for name in ("task-1", "task-2", "task-3", "task-4"):
+            tm.set(name, {"status": "running"})
+        assert "task-1" in tm, "R03: the size limit must not evict an active task"
 
     def test_update_progress(self) -> None:
         """update_progress updates the progress field."""
@@ -273,17 +289,21 @@ class TestTaskManager:
         now = 1_000.0
         monkeypatch.setattr(task_manager_module.time, "time", lambda: now)
         tm = TaskManager(ttl_seconds=10)
+        # The record must be terminal to be eligible for TTL expiry at all;
+        # an active task never expires (R03).
         tm.set("task-1", {"status": "running"})
+        tm.mark_completed("task-1", {"ok": True})  # terminal, timestamp 1_000.0
 
-        now = 1_011.0
-        tm.get("missing")  # records a throttled cleanup sweep without purging task-1
+        now = 1_009.0
+        tm.get("missing")  # records a cleanup sweep while task-1 is still in band
 
-        now = 1_012.0
+        now = 1_011.0  # past the 10 s TTL, but only 2 s since the last sweep
         tm.update_progress("task-1", 55.0)
-        tm.mark_completed("task-1", {"ok": True})
-        tm.mark_failed("task-1", "late failure")
+        assert tm.mark_completed("task-1", {"ok": True}) is False
+        assert tm.mark_failed("task-1", "late failure") is False
 
         assert tm.get("task-1") is None
+        assert "task-1" not in tm
 
     def test_update_progress_clamped(self) -> None:
         """update_progress clamps to 0-100 range."""
@@ -541,9 +561,7 @@ class TestLinkageMechanismsDecomposition:
 
     def test_init_has_no_logic(self) -> None:
         """__init__.py contains only imports and __all__, no function/class definitions."""
-        from pathlib import Path
-
-        init_path = Path(
+        init_path = REPO_ROOT / (
             "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/"
             "linkage_mechanisms/__init__.py"
         )

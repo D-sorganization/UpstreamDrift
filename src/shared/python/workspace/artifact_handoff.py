@@ -62,6 +62,7 @@ SUPPORTED_SCHEMAS: Final[frozenset[str]] = frozenset(
         "dataset/c3d",
         "dataset/h5",
         "necromatcher/native-model/1",
+        "necromatcher/mujoco-vfs/1",
         "necromatcher/torque-profile/1",
         EFFORT_PROFILE_SCHEMA,
         "necromatcher/image-capture/1",

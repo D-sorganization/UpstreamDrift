@@ -1,0 +1,162 @@
+"""Tapered golf grip obstacle SDF and render mesh (Issue #15185).
+
+Defines a single geometric source of truth for a tapered grip with a flared
+butt cap along ``z``: the shaft tapers linearly from ``butt_radius_m`` at
+``z = 0`` to ``tip_radius_m`` at ``z = -length_m``, and flares smoothly above
+``z = 0`` up to ``z = butt_cap_height_m``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+Array = NDArray[np.float64]
+IntArray = NDArray[np.int64]
+
+
+def _require_positive_finite(value: float, name: str) -> float:
+    """Validate that ``value`` is finite and strictly positive."""
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"{name} must be positive and finite")
+    return float(value)
+
+
+def _require_non_negative_finite(value: float, name: str) -> float:
+    """Validate that ``value`` is finite and non-negative."""
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} must be non-negative and finite")
+    return float(value)
+
+
+def _validate_points(points: Array) -> Array:
+    """Coerce and validate an ``(N, 3)`` array of 3D query points."""
+    pts = np.asarray(points, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 3:
+        raise ValueError("points must have shape (N, 3)")
+    return pts
+
+
+@dataclass(frozen=True)
+class TaperedGripProfile:
+    """Geometric dimensions of a tapered grip with a flared butt cap."""
+
+    butt_radius_m: float
+    tip_radius_m: float
+    length_m: float
+    butt_cap_height_m: float
+    butt_cap_flare_m: float
+
+    def __post_init__(self) -> None:
+        """Fail closed on non-positive or non-finite profile dimensions."""
+        _require_positive_finite(self.butt_radius_m, "butt_radius_m")
+        _require_positive_finite(self.tip_radius_m, "tip_radius_m")
+        _require_positive_finite(self.length_m, "length_m")
+        _require_positive_finite(self.butt_cap_height_m, "butt_cap_height_m")
+        _require_non_negative_finite(self.butt_cap_flare_m, "butt_cap_flare_m")
+
+
+def _radius_and_slope(z: Array, profile: TaperedGripProfile) -> tuple[Array, Array]:
+    """Compute piecewise-smooth grip radius ``r(z)`` and slope ``dr/dz``."""
+    z_arr = np.asarray(z, dtype=np.float64)
+    taper = (profile.butt_radius_m - profile.tip_radius_m) / profile.length_m
+
+    z_shaft = np.clip(z_arr, -profile.length_m, 0.0)
+    r_shaft = profile.butt_radius_m + taper * z_shaft
+    in_shaft = (z_arr >= -profile.length_m) & (z_arr <= 0.0)
+    slope_shaft = np.where(in_shaft, taper, 0.0)
+
+    u = np.clip(z_arr / profile.butt_cap_height_m, 0.0, 1.0)
+    r_cap = profile.butt_radius_m + 0.5 * profile.butt_cap_flare_m * (
+        1.0 - np.cos(math.pi * u)
+    )
+    in_cap = (z_arr > 0.0) & (z_arr < profile.butt_cap_height_m)
+    cap_gain = 0.5 * math.pi * profile.butt_cap_flare_m / profile.butt_cap_height_m
+    slope_cap = np.where(in_cap, cap_gain * np.sin(math.pi * u), 0.0)
+
+    radius = np.where(z_arr <= 0.0, r_shaft, r_cap)
+    slope = np.where(z_arr <= 0.0, slope_shaft, slope_cap)
+    return radius, slope
+
+
+def tapered_grip_radius(z: float | Array, profile: TaperedGripProfile) -> Array:
+    """Return the piecewise-smooth grip radius ``r(z)`` along shaft ``z``."""
+    radius, _ = _radius_and_slope(np.asarray(z, dtype=np.float64), profile)
+    return radius
+
+
+def tapered_grip_distance(points: Array, profile: TaperedGripProfile) -> Array:
+    """Signed distance (metres) from ``(N, 3)`` points to the tapered grip surface."""
+    pts = _validate_points(points)
+    radius, slope = _radius_and_slope(pts[:, 2], profile)
+    slant = np.hypot(1.0, slope)
+    return (np.hypot(pts[:, 0], pts[:, 1]) - radius) / slant
+
+
+def tapered_grip_gradient(points: Array, profile: TaperedGripProfile) -> Array:
+    """Unit-norm outward surface gradient ``(N, 3)`` of the tapered grip SDF."""
+    pts = _validate_points(points)
+    _, slope = _radius_and_slope(pts[:, 2], profile)
+    slant = np.hypot(1.0, slope)
+    rho = np.hypot(pts[:, 0], pts[:, 1])
+    safe_rho = np.where(rho > 1e-12, rho, 1.0)
+    ux = np.where(rho > 1e-12, pts[:, 0] / safe_rho, 1.0)
+    uy = np.where(rho > 1e-12, pts[:, 1] / safe_rho, 0.0)
+    return np.column_stack([ux / slant, uy / slant, -slope / slant])
+
+
+def build_tapered_grip_mesh(
+    profile: TaperedGripProfile,
+    *,
+    radial_segments: int = 24,
+    axial_segments: int = 12,
+) -> tuple[Array, IntArray]:
+    """Build a pure-NumPy watertight triangle mesh ``(vertices, faces)`` for the grip."""
+    if radial_segments < 3:
+        raise ValueError("radial_segments must be at least 3")
+    if axial_segments < 2:
+        raise ValueError("axial_segments must be at least 2")
+
+    cap_segments = max(4, axial_segments // 2)
+    z_shaft = np.linspace(-profile.length_m, 0.0, axial_segments + 1)
+    z_cap = np.linspace(0.0, profile.butt_cap_height_m, cap_segments + 1)[1:]
+    z_levels = np.concatenate([z_shaft, z_cap])
+    radii = tapered_grip_radius(z_levels, profile)
+
+    angles = np.linspace(0.0, 2.0 * math.pi, radial_segments, endpoint=False)
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    ring_verts = np.empty((len(z_levels), radial_segments, 3), dtype=np.float64)
+    ring_verts[:, :, 0] = radii[:, None] * cos_a[None, :]
+    ring_verts[:, :, 1] = radii[:, None] * sin_a[None, :]
+    ring_verts[:, :, 2] = z_levels[:, None]
+
+    vertices_list = [ring_verts.reshape(-1, 3)]
+    bottom_idx = len(z_levels) * radial_segments
+    top_idx = bottom_idx + 1
+    centers = np.array(
+        [[0.0, 0.0, -profile.length_m], [0.0, 0.0, profile.butt_cap_height_m]],
+        dtype=np.float64,
+    )
+    vertices = np.vstack([*vertices_list, centers])
+
+    faces: list[list[int]] = []
+    for ring in range(len(z_levels) - 1):
+        r0 = ring * radial_segments
+        r1 = (ring + 1) * radial_segments
+        for seg in range(radial_segments):
+            nxt = (seg + 1) % radial_segments
+            faces.append([r0 + seg, r0 + nxt, r1 + nxt])
+            faces.append([r0 + seg, r1 + nxt, r1 + seg])
+
+    top_ring = (len(z_levels) - 1) * radial_segments
+    for seg in range(radial_segments):
+        nxt = (seg + 1) % radial_segments
+        faces.append([bottom_idx, nxt, seg])
+        faces.append([top_idx, top_ring + seg, top_ring + nxt])
+
+    return vertices, np.asarray(faces, dtype=np.int64)

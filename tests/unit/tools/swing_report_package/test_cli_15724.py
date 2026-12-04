@@ -57,6 +57,50 @@ def test_a_dry_run_prints_the_plan_and_writes_nothing(capsys, bundle, extra, ite
     assert not (bundle.parent / "o").exists()
 
 
+@pytest.mark.parametrize(
+    ("extend", "trim"), [("--include", "--exclude"), ("--add", "--drop")]
+)
+def test_both_selection_flag_names_work(capsys, bundle, extend, trim):
+    """#15723 names the flags --include/--exclude; --add/--drop keep working."""
+    manifest = _dry_run(capsys, bundle, extend, "midhands_grid", trim, "tip_to_tail")
+    items = {j["item"] for j in manifest["jobs"]}
+    assert "midhands_grid" in items and "tip_to_tail" not in items
+    assert {j["status"] for j in manifest["jobs"]} == {"planned"}
+
+
+def test_a_dry_run_lists_output_names(capsys, bundle) -> None:
+    manifest = _dry_run(capsys, bundle, "--package", "midhands")
+    assert all(j["outputs"] for j in manifest["jobs"])
+
+
+def test_a_bad_override_option_is_an_argument_error(capsys, bundle) -> None:
+    config = bundle.parent / "bad.json"
+    config.write_text(
+        json.dumps(
+            {
+                "default": False,
+                "include": ["case_total"],
+                "render_overrides": {"szie": "64x48"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as stop:
+        cli.main(
+            [
+                "--bundle",
+                str(bundle),
+                "--out",
+                "o",
+                "--dry-run",
+                "--config",
+                str(config),
+            ]
+        )
+    assert stop.value.code == 2
+    assert "szie" in capsys.readouterr().err
+
+
 def test_a_custom_config(capsys, bundle, tmp_path) -> None:
     config = tmp_path / "custom.json"
     doc = {"default": False, "include": ["case_total"], "views": ["face_on"]}
@@ -91,6 +135,23 @@ def test_a_run_wires_the_renderer_and_phases(bundle, monkeypatch, status, code):
     assert cli.main(["--bundle", str(bundle), "--out", str(out)]) == code
     assert seen["root"] == out and seen["swing"] == "swing"
     assert callable(seen["render"]) and callable(seen["phases_of"])
+
+
+def test_a_run_records_the_bundle_as_the_video_input(bundle, monkeypatch) -> None:
+    """The command line tells the executor which file the videos come from,
+    so the manifest can hash it and a re-run can resume honestly."""
+    seen = {}
+
+    def fake_run(jobs, root, **kwargs):
+        seen["jobs"] = list(jobs)
+        return {"jobs": [{"key": j.key, "status": "done"} for j in jobs]}
+
+    monkeypatch.setattr(cli, "run_package", fake_run)
+    out = bundle.parent / "o"
+    assert cli.main(["--bundle", str(bundle), "--out", str(out)]) == 0
+    videos = [j for j in seen["jobs"] if j.kind == "video"]
+    assert videos and all(j.inputs == (bundle,) for j in videos)
+    assert all(not getattr(j, "inputs", ()) for j in seen["jobs"] if j.kind != "video")
 
 
 def test_bundle_phases_detects_from_the_configured_bodies(monkeypatch) -> None:

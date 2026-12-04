@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 _ARTIFACT_KINDS = {
     "native_model": ArtifactKind.MODEL,
     "native_model_bundle": ArtifactKind.MODEL,
+    "native_model_package": ArtifactKind.MODEL,
     "torque_profile": ArtifactKind.DRIVING_PROFILE,
     "image_capture": ArtifactKind.OBSERVATION,
     "kinematic_fit": ArtifactKind.TRAJECTORY,
@@ -60,6 +61,13 @@ _ARTIFACT_KINDS = {
 _FIT_RECALL_CHAIN: ContextVar[tuple[tuple[str, str], ...]] = ContextVar(
     "necromatcher_fit_recall_chain", default=()
 )
+
+# Catalog imports tag their session with a mode-specific kind; discovery reads
+# the same mapping so the two paths never disagree on a magic string.
+CATALOG_SESSION_KINDS = {
+    "sized_candidate": "sized_catalog_candidate",
+    "appearance_only": "appearance_only_reference_skin",
+}
 
 
 @dataclass(frozen=True)
@@ -128,7 +136,7 @@ def _validate_catalog_model_bundle(
     )
     if any(not isinstance(value, str) or len(value) != 64 for value in hashes):
         raise ValueError("Catalog model requires exact source and physics hashes")
-    if bundle.candidate_mode not in {"sized_candidate", "appearance_only"}:
+    if bundle.candidate_mode not in CATALOG_SESSION_KINDS:
         raise ValueError("Unsupported catalog candidate mode")
     if bundle.candidate_mode == "appearance_only":
         if (
@@ -213,11 +221,7 @@ def _build_catalog_bundle_plan(bundle: CatalogModelBundle) -> _CatalogBundlePlan
         bundle,
         {"catalog_profile_sha256": bundle.source_profile_sha256},
         {
-            "kind": (
-                "sized_catalog_candidate"
-                if bundle.candidate_mode == "sized_candidate"
-                else "appearance_only_reference_skin"
-            ),
+            "kind": CATALOG_SESSION_KINDS[bundle.candidate_mode],
             "model_version": bundle.model_version,
             "source_manifest_sha256": source_hash,
             "source_profile_sha256": bundle.source_profile_sha256,
@@ -439,6 +443,41 @@ class NecromatcherLibrary:
                     "schema": "necromatcher/native-model/1",
                     "engine": engine,
                     "dofs": list(dofs),
+                    "qualification": "unqualified_candidate",
+                },
+            )
+
+    def add_vfs_model_package(
+        self,
+        package_id: str,
+        swing_id: str,
+        source: Path,
+        *,
+        dofs: tuple[str, ...],
+        coordinate_units: tuple[str, ...],
+    ) -> DatasetMetadata:
+        """Store immutable bytes without parsing; the binding loader validates them."""
+        if (
+            not dofs
+            or len(dofs) != len(set(dofs))
+            or any(not name.strip() for name in dofs)
+            or len(coordinate_units) != len(dofs)
+            or any(unit not in {"m", "rad"} for unit in coordinate_units)
+        ):
+            raise ValueError(
+                "VFS package requires ordered scalar coordinates and units"
+            )
+        with self._write_lock():
+            return self._save_asset(
+                package_id,
+                swing_id,
+                source,
+                "native_model_package",
+                {
+                    "schema": "necromatcher/mujoco-vfs/1",
+                    "engine": "mujoco",
+                    "dofs": list(dofs),
+                    "coordinate_units": list(coordinate_units),
                     "qualification": "unqualified_candidate",
                 },
             )

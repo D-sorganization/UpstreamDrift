@@ -25,9 +25,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess  # nosec B404 - fixed git invocation, no shell
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+try:
+    from scripts.shared_tools.divergence_inventory import (
+        check_no_unnecessary_base_edit,
+    )
+except ImportError:
+    from divergence_inventory import (  # type: ignore[import-not-found,no-redef]
+        check_no_unnecessary_base_edit,
+    )
 
 RULINGS = ("tools-canonical", "ud-canonical", "split", "deferred")
 STATUSES = ("pending-cleanup", "cleaned", "n/a")
@@ -51,6 +62,7 @@ class Violation:
 
 
 def load_rulings(path: Path) -> dict[str, dict[str, object]]:
+    """Load and validate seam rulings from ``path``."""
     data = json.loads(path.read_text(encoding="utf-8"))
     rulings = data.get("rulings")
     if not isinstance(rulings, dict):
@@ -114,6 +126,7 @@ class _PackageState:
 
     @property
     def status(self) -> str:
+        """Return the ruling status string for this package."""
         return str(self.entry["status"])
 
 
@@ -201,6 +214,39 @@ def _check_deferred(state: _PackageState) -> tuple[list[Violation], list[str]]:
     return violations, [f"{state.name}: deferred ({len(state.overlap)} overlapping)"]
 
 
+def _changed_files_since(repo_root: Path, base_ref: str) -> list[str]:
+    """Return repo-relative paths changed on ``HEAD`` since its merge-base with ``base_ref``.
+
+    Precondition: ``repo_root`` is a git repository and ``base_ref`` is a
+    non-empty git ref that does not start with ``-``.
+    Postcondition: returns non-empty relative path strings from
+    ``git diff --name-only <base_ref>...HEAD --``; raises ``ValueError`` for
+    blank or option-like ``base_ref`` and ``RuntimeError`` when git fails.
+    """
+    cleaned = base_ref.strip()
+    if not cleaned or cleaned.startswith("-"):
+        raise ValueError(
+            f"invalid base_ref {base_ref!r}: must be a non-empty git ref "
+            "not starting with '-'"
+        )
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("git executable not found on PATH")
+    rev_range = f"{cleaned}...HEAD"
+    completed = subprocess.run(  # noqa: S603  # nosec B603 - fixed git args
+        [git, "-C", str(repo_root), "diff", "--name-only", rev_range, "--"],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or f"exit status {completed.returncode}"
+        raise RuntimeError(f"git diff --name-only {rev_range} -- failed: {detail}")
+    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+
+
 def check(
     repo_root: Path,
     *,
@@ -208,8 +254,15 @@ def check(
     ud_root: Path = DEFAULT_UD_ROOT,
     tools_root: Path = DEFAULT_TOOLS_ROOT,
     strict: bool = False,
+    base_ref: str | None = None,
 ) -> tuple[list[Violation], list[str]]:
-    """Return (violations, notes)."""
+    """Return ``(violations, notes)`` for seam rulings and optional base-edit guard.
+
+    Precondition: ``repo_root / rulings_path`` exists and ``repo_root / tools_root``
+    is a populated directory.
+    Postcondition: returns all seam ruling violations plus any
+    ``divergence_inventory`` base-edit violations when ``base_ref`` is provided.
+    """
     rulings = load_rulings(repo_root / rulings_path)
     ud_abs = repo_root / ud_root
     tools_abs = repo_root / tools_root
@@ -246,10 +299,20 @@ def check(
             found, noted = _check_deferred(state)
         violations.extend(found)
         notes.extend(noted)
+
+    if base_ref is not None:
+        try:
+            changed = _changed_files_since(repo_root, base_ref)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            violations.append(Violation("divergence_inventory", str(exc)))
+        else:
+            for message in check_no_unnecessary_base_edit(changed):
+                violations.append(Violation("divergence_inventory", message))
     return violations, notes
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    """Return the CLI argument parser for the seam drift gate."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo-root", type=Path, default=_REPO_ROOT)
     parser.add_argument("--rulings", type=Path, default=DEFAULT_RULINGS)
@@ -258,16 +321,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Treat pending-cleanup rulings with UD files as failures.",
     )
+    parser.add_argument(
+        "--base-ref",
+        default=None,
+        help="Git ref to diff HEAD against to enforce sharded divergence "
+        "inventory updates instead of unnecessary base JSONL edits (UD #16065).",
+    )
     parser.add_argument("--quiet", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the seam drift gate CLI and return its process exit status."""
     args = build_arg_parser().parse_args(argv)
     repo_root = args.repo_root.resolve()
     try:
         violations, notes = check(
-            repo_root, rulings_path=args.rulings, strict=args.strict
+            repo_root,
+            rulings_path=args.rulings,
+            strict=args.strict,
+            base_ref=args.base_ref,
         )
     except FileNotFoundError as exc:
         print(

@@ -14,12 +14,11 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from src.shared.python.video_timing.frame_schedule import speed_suffix
 from src.tools.native_viewer_export.frame_times import frame_times_path
 from src.tools.swing_report_package import composite as comp
 from src.tools.swing_report_package import manifest_verify as mv
 from src.tools.swing_report_package import runner
-from src.tools.swing_report_package.catalog import Job
+from src.tools.swing_report_package.catalog import COMPOSITE_KINDS, Job
 
 CHECKPOINT_FILENAME = "multiplex_checkpoint.json"
 _ERR = (subprocess.SubprocessError, OSError, ValueError, RuntimeError)
@@ -94,8 +93,7 @@ def _write_json(path: Path, data: Mapping[str, Any]) -> None:
 
 def _clip(root: Path, job: Job, swing: str) -> Path:
     """Return deterministic clip path matching SRP-5 ``runner`` layout."""
-    eng, sfx = str(job.args.get("engines", "mujoco")), speed_suffix(job.speed)
-    return runner.job_dir(root, job) / f"{swing}_{eng}_{job.view}{sfx}.mp4"
+    return root / runner.planned_outputs(job, swing)[0]
 
 
 def plan_multiplex_groups(
@@ -166,23 +164,16 @@ def _save(ctx: Any, key: str, st: str, paths: Sequence[Path], err: str | None) -
 
 
 def _sheet_mem(keys: Any, phases: Sequence[Any], out: Path, stills: Any, s: Any) -> Any:
-    """Write ``phase_sheet`` from in-memory stills when all frames are cached."""
-    paths, rows = [], []
+    """Write the phase sheets from in-memory stills when all frames are cached."""
+    phase_frames = []
     for p in phases:
         if any((keys.get(c) or "", p.id) not in stills for c in s.case_order):
             return None
-        cells = []
-        for c in s.case_order:
-            fr = np.asarray(stills[(keys[c], p.id)], dtype=np.uint8)
-            sp = out.with_name(f"{c}_{p.id}.png")
-            Image.fromarray(fr).save(sp)
-            paths.append(sp)
-            cells.append(comp._resized(fr, s.cell_width_px))
-        rows.append(np.hstack([comp._row_label(cells[0].shape[0], p.label, s), *cells]))
-    corner = comp._info_tile((s.banner_height_px, s.row_label_width_px), (), s)
-    bans = [comp.case_banner(s.cell_width_px, c, s) for c in s.case_order]
-    Image.fromarray(np.vstack([np.hstack([corner, *bans]), *rows])).save(out)
-    return [out, *paths]
+        frames = {
+            c: np.asarray(stills[(keys[c], p.id)], dtype=np.uint8) for c in s.case_order
+        }
+        phase_frames.append((p, frames))
+    return [out, *comp.write_phase_sheets(phase_frames, out, s)]
 
 
 def _run_videos(grps: Any, ph: Any, fn: SweepRunner, ctx: Any, mem: Any) -> Any:
@@ -225,6 +216,18 @@ def _run_composites(jobs: Any, clips: Any, ph: Any, mem: Any, ctx: Any) -> Any:
     """Execute grid and phase_sheet composites with checkpointing."""
     root, _, _, outcomes, by_key, _, cfg = ctx
     for job in (j for j in jobs if j.kind != "video"):
+        if job.kind not in COMPOSITE_KINDS:
+            # executorless deliverable (chart set, summary): the serial
+            # preflight marks it unavailable, so status stays parity-matched
+            if job.key not in outcomes:
+                _save(
+                    ctx,
+                    job.key,
+                    "unavailable",
+                    (),
+                    f"not available yet: no executor for kind {job.kind!r}",
+                )
+            continue
         if (c := _cached(job, ctx)) is not None:
             outcomes[job.key] = c
             continue
