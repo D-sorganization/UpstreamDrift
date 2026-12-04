@@ -5,6 +5,10 @@ Qt-free adapter between ``export_impact_run_playback_summary`` (its
 ``half_width_s``). It fails closed: a run whose contact was not qualified, or
 whose window is malformed or outside the run, yields ``None`` so the panel
 falls back to plain playback instead of slowing the wrong part of the swing.
+
+:func:`shot_impact_window` is the same window for current simulations, whose
+impact reaches the results panel as the Shot card's contact verdict and the
+swing time the face meets the ball (a point, so the floor sets the width).
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ __all__ = [
     "ImpactZoneWindow",
     "build_impact_zone_clock",
     "impact_zone_window",
+    "shot_impact_window",
 ]
 
 #: Lead-in and tail kept slow on each side of the contact interval, seconds.
@@ -60,6 +65,29 @@ def _contact_bounds(summary: Mapping[str, Any]) -> tuple[float, float] | None:
     return (start, end) if end > start else None
 
 
+def _check_padding(pad_s: float, min_half_width_s: float) -> None:
+    if not (_is_real(pad_s) and pad_s >= 0):
+        raise ValueError("pad_s must be finite and non-negative")
+    if not (_is_real(min_half_width_s) and min_half_width_s > 0):
+        raise ValueError("min_half_width_s must be finite and positive")
+
+
+def _window_around(
+    start: float,
+    end: float,
+    time_s: NDArray[np.float64],
+    pad_s: float,
+    min_half_width_s: float,
+) -> ImpactZoneWindow | None:
+    """Pad ``[start, end]`` into a window, or ``None`` when outside the run."""
+    centre = 0.5 * (start + end)
+    times = np.asarray(time_s, dtype=float)
+    if times.size == 0 or not (times[0] <= centre <= times[-1]):
+        return None
+    half = max(0.5 * (end - start) + pad_s, min_half_width_s)
+    return ImpactZoneWindow(impact_s=centre, half_width_s=half)
+
+
 def impact_zone_window(
     summary: Mapping[str, Any],
     time_s: NDArray[np.float64],
@@ -73,10 +101,7 @@ def impact_zone_window(
     ``ValueError``). Postcondition: a returned window is centred inside the
     run's time span and its half-width is at least ``min_half_width_s``.
     """
-    if not (_is_real(pad_s) and pad_s >= 0):
-        raise ValueError("pad_s must be finite and non-negative")
-    if not (_is_real(min_half_width_s) and min_half_width_s > 0):
-        raise ValueError("min_half_width_s must be finite and positive")
+    _check_padding(pad_s, min_half_width_s)
     if not isinstance(summary, Mapping):
         return None
     if summary.get("format") != UD_IMPACT_PLAYBACK_SCHEMA:
@@ -86,12 +111,29 @@ def impact_zone_window(
     bounds = _contact_bounds(summary)
     if bounds is None:
         return None
-    centre = 0.5 * (bounds[0] + bounds[1])
-    times = np.asarray(time_s, dtype=float)
-    if times.size == 0 or not (times[0] <= centre <= times[-1]):
+    return _window_around(bounds[0], bounds[1], time_s, pad_s, min_half_width_s)
+
+
+def shot_impact_window(
+    contact: bool,
+    impact_time_s: float | None,
+    time_s: NDArray[np.float64],
+    *,
+    pad_s: float = DEFAULT_PAD_S,
+    min_half_width_s: float = DEFAULT_MIN_HALF_WIDTH_S,
+) -> ImpactZoneWindow | None:
+    """Return the slow zone around a Shot card's impact, else ``None``.
+
+    ``contact`` is the card's contact verdict and ``impact_time_s`` the swing
+    time the face meets the ball. Fails closed (``None``) on a miss, an
+    impact time that is missing, not a finite number, or outside the run.
+    Preconditions and postcondition as :func:`impact_zone_window`.
+    """
+    _check_padding(pad_s, min_half_width_s)
+    if contact is not True or not _is_real(impact_time_s):
         return None
-    half = max(0.5 * (bounds[1] - bounds[0]) + pad_s, min_half_width_s)
-    return ImpactZoneWindow(impact_s=centre, half_width_s=half)
+    impact = float(impact_time_s)  # type: ignore[arg-type]
+    return _window_around(impact, impact, time_s, pad_s, min_half_width_s)
 
 
 def build_impact_zone_clock(
