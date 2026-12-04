@@ -299,15 +299,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "docs/development/full_body_models/evidence/ground_support/mjx_trajectory_optimisation.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: MJX trajectory optimisation runner landing in HO-0; scheduled for refactoring in HO-5 under epic #10162 (172 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/visual_layer.py",
       "symbol": "attach_visual_layer",
       "rule": "function-lines",
