@@ -326,6 +326,45 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#12755 · SPN-8C: Pure Regional-Fraction Comparison, Redacted OpenSim Bruno Report Helper, TDD Tests, and spn-8c.tex Status Update
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12755
+- **Branch:** merged via #16242
+- **PR:** #16242
+- **Paths:** see #16242
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`3e385281`; collated from changes/12755-spn-8c-pure-regional-fraction-comparison.md)
+- **Summary:** SPN-8c: pure regional-fraction comparison, redacted OpenSim Bruno report helper, TDD tests, and spn-8c.tex status update
+- **Next step:** Shipped in PR #16242.
+
+### DL-#12724 · NSX-95 Strategy Section Serializer Reports Reversals, Hold-Out Status and S1-S12 Catalogue Coverage (Ranked, Excluded or Not Evaluated With a Reason)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12724
+- **Branch:** merged via #16251
+- **PR:** #16251
+- **Paths:** see #16251
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`5b1f4ac8`; collated from changes/12724-nsx-95-strategy-section-serializer-repor.md)
+- **Summary:** NSX-95 strategy section serializer reports reversals, hold-out status and S1-S12 catalogue coverage (ranked, excluded or not evaluated with a reason)
+- **Next step:** Shipped in PR #16251.
+
+### DL-#12723 · NSX-94 Trade-Off Report: The Myosuite Row Is Regenerated From the Pinned Myoelbow Model With Its SHA-256 and MuJoCo Version, and the Hand-Written MJCF Stand-In Is Removed (Fail Closed)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12723
+- **Branch:** merged via #16248
+- **PR:** #16248
+- **Paths:** see #16248
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`9d171007`; collated from changes/12723-nsx-94-trade-off-report-the-myosuite-row.md)
+- **Summary:** NSX-94 trade-off report: the myosuite row is regenerated from the pinned myoelbow model with its SHA-256 and MuJoCo version, and the hand-written MJCF stand-in is removed (fail closed)
+- **Next step:** Shipped in PR #16248.
+
 ### DL-#14561 · Continuation Report Flags Rungs Binding on Assumed (Uncited) Limits and Lists Joints Whose ROM Is Unchecked
 
 - **State:** shipped
@@ -2538,10 +2577,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15180
 - **Branch:** merged via #16045
-- **PR:** #16045, #16232
+- **PR:** #16045, #16232, #16244
 - **Paths:** see #16045
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`a792dd7b`; collated from changes/15180-hand-gate-the-press-corrective-turns-ski.md)
+- **Last verified:** 2026-12-04 (`bff776b3`; collated from changes/15180-enclosed-volume-diagnostic-for-the-soft.md)
 - **Summary:** Add switchable SoftPadBulgeConfig and apply_soft_pad_flatten_and_bulge corrective for pressed grip pads
 - **Next step:** Shipped in PR #16045.
 
@@ -2824,10 +2863,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`cf45c6a4`; collated from changes/15029-decompose-build-upper-body-into-an-optio.md)
+- **Last verified:** 2026-12-04 (`a395a535`; collated from changes/15029-tolerant-torque-tradeoff-characterization.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
