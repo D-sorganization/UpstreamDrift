@@ -153,3 +153,34 @@ class TestZeroCrossingDurations15863:
         metrics = obj.compute_joint_power_metrics(0)
         assert metrics is not None
         assert metrics.net_work == pytest.approx(8.0, abs=1e-9)
+
+
+def _durations(times, power):
+    from src.shared.python.analysis.power_work_metrics import _power_sign_durations
+
+    return _power_sign_durations(np.asarray(times, float), np.asarray(power, float))
+
+
+def test_sign_durations_asymmetric_up_crossing() -> None:
+    """-1 -> +3 over 4 s crosses at 1 s: 1 s absorbing, 3 s generating (#16257)."""
+    gen, absorb = _durations([0.0, 4.0], [-1.0, 3.0])
+    assert gen == pytest.approx(3.0)
+    assert absorb == pytest.approx(1.0)
+
+
+def test_sign_durations_asymmetric_down_crossing() -> None:
+    """+1 -> -3 over 4 s crosses at 1 s: 1 s generating, 3 s absorbing."""
+    gen, absorb = _durations([0.0, 4.0], [1.0, -3.0])
+    assert gen == pytest.approx(1.0)
+    assert absorb == pytest.approx(3.0)
+
+
+def test_work_non_uniform_times_use_per_interval_dt() -> None:
+    """Work integrates over the real sample spacing, not the mean dt (#16257)."""
+    times = np.array([0.0, 1.0, 4.0])
+    power = np.array([1.0, 1.0, 3.0])
+    obj = _make(power, np.ones(3), times)
+    result = obj.compute_work_metrics(0)
+    assert result is not None
+    assert result["positive_work"] == pytest.approx(7.0)
+    assert result["net_work"] == pytest.approx(7.0)
