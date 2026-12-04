@@ -22,6 +22,9 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    ObservableUncertaintySummary,
+)
 
 #: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
 #: #16029 is unmerged here, so the qualified path runs with that producer
@@ -35,6 +38,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branc
 _KAPPA_SOURCE = KAPPA_CV_PRODUCERS[0]
 
 
+#: The WP-2 ``kappa_h`` record the 0.10 ratio recomputes from (std / mean),
+#: because the gate no longer credits a ratio typed beside the producer name.
+_KAPPA_H = ObservableUncertaintySummary(1.0, 0.10, 0.8, 1.2, 50)
+
+
 def _qualified_input() -> QualificationInput:
     """Return a baseline qualification input that passes default WP-2 bounds.
 
@@ -44,7 +52,13 @@ def _qualified_input() -> QualificationInput:
     unattributed ratio is no qualification evidence.
     """
     return QualificationInput(
-        2.0, 0.05, 0.10, 120.0, "resolved", kappa_cv_source=_KAPPA_SOURCE
+        2.0,
+        0.05,
+        0.10,
+        120.0,
+        "resolved",
+        kappa_cv_source=_KAPPA_SOURCE,
+        kappa_h_summary=_KAPPA_H,
     )
 
 
@@ -456,7 +470,15 @@ def test_a_credited_attribution_is_published_in_its_matched_form(
     to vouch for, which reopens the misattribution this control closes.
     """
     gate = evaluate_wp2_qualification_gate(
-        QualificationInput(2.0, 0.05, 0.10, 120.0, "resolved", kappa_cv_source=claim),
+        QualificationInput(
+            2.0,
+            0.05,
+            0.10,
+            120.0,
+            "resolved",
+            kappa_cv_source=claim,
+            kappa_h_summary=_KAPPA_H,
+        ),
         QualificationBounds(),
     )
     published = gate.to_dict()["evaluated_inputs"]["kappa_cv_source"]

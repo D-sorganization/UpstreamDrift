@@ -23,11 +23,19 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     QualificationInput,
     evaluate_wp2_qualification_gate,
 )
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    ObservableUncertaintySummary,
+)
 
 #: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
 #: #16029 is unmerged here, so the qualified path runs with that producer
 #: stood in (``conftest.kappa_producer_on_branch``).
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
+
+
+#: The WP-2 ``kappa_h`` record the 0.10 ratio recomputes from (std / mean),
+#: because the gate no longer credits a ratio typed beside the producer name.
+_KAPPA_H = ObservableUncertaintySummary(1.0, 0.10, 0.8, 1.2, 50)
 
 
 def _consistent(
@@ -37,9 +45,9 @@ def _consistent(
 ) -> QualificationInput:
     """Telemetry pair that genuinely satisfies WP-2's closure contract.
 
-    The kappa reading names a registered producer; a prose or blank
-    attribution is no qualification evidence while
-    ``cf_cp_uncertainty_ledger`` (#16029) is still unmerged.
+    The kappa reading names a registered producer and carries the
+    ``kappa_h`` summary it recomputes from; a prose or blank attribution, or a
+    bare ratio, is no qualification evidence.
     """
     return QualificationInput(
         residual,
@@ -48,6 +56,7 @@ def _consistent(
         denom,
         "resolved",
         kappa_cv_source=kappa_cv_source,
+        kappa_h_summary=_KAPPA_H,
     )
 
 

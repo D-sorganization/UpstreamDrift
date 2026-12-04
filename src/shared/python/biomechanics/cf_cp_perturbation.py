@@ -23,6 +23,9 @@ from src.config.parity_tolerances_loader import (
     ParityToleranceError,
     registered_maximum,
 )
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    ObservableUncertaintySummary,
+)
 
 MODEL_SCENARIO_PROVENANCE: Final[Literal["model_scenario"]] = "model_scenario"
 #: The recorded budget the qualification bounds are read from (#16049). Kept as
@@ -47,13 +50,13 @@ _REGISTERED_KAPPA_CV: Final[float] = registered_maximum(CF_CP_BUDGET, "kappa_cv"
 #: ``ObservableUncertaintySummary`` and WP-3 Cohen's kappa — so a bound named
 #: ``kappa_cv`` governs nothing until its referent is stated where the
 #: comparison happens; bound to the wrong one the gate silently judges a
-#: different quantity. No producer exists on this branch: the reading arrives
-#: with ``cf_cp_uncertainty_ledger`` when #16029 merges, which is why the gate
-#: refuses an unattributed ratio rather than crediting a typed number.
+#: different quantity. The producer is ``cf_cp_uncertainty_ledger`` (#16029);
+#: the gate re-derives the ratio from that module's ``kappa_h`` summary rather
+#: than crediting a number typed beside the producer's name.
 KAPPA_CV_DEFINITION: Final[str] = (
     "coefficient of variation of WP-2's kappa_h uncertainty summary "
     "(kappa_h.std / kappa_h.mean), produced by cf_cp_uncertainty_ledger "
-    "(#16029, unmerged); not Cohen's kappa, not WP-1 curvature kappa_h"
+    "(#16029); not Cohen's kappa, not WP-1 curvature kappa_h"
 )
 #: The only origins a ``kappa_cv`` claim may name.
 #:
@@ -63,8 +66,9 @@ KAPPA_CV_DEFINITION: Final[str] = (
 #: An attribution must come from this set, and the gate measures whether the
 #: named producer resolves on the branch instead of taking the claim on faith.
 #: A named producer that does not resolve is refused as well (PR #16031
-#: review): until #16029 lands the gate stays blocked, and once it lands the
-#: measurement flips with no call site changed.
+#: review). Resolving is necessary, not sufficient: once #16029 landed, naming
+#: it beside a typed ratio qualified the gate, so the reading must also arrive
+#: as the producer's own ``kappa_h`` summary and recompute from it.
 KAPPA_CV_PRODUCERS: Final[tuple[str, ...]] = ("cf_cp_uncertainty_ledger",)
 #: How every row of this sweep was produced, published with the payload so a
 #: consumer of the export can tell a closed-form illustration from a run whose
@@ -271,10 +275,14 @@ class QualificationInput:
     work_denominator_j: float
     work_ledger_status: str
     #: Names the WP-2 reading ``kappa_cv`` came from. Empty means "the caller
-    #: typed a ratio", which is not qualification evidence while #16029 is
-    #: unmerged. The gate blocks on it rather than ``__post_init__``, because
-    #: which readings count is the gate's decision, like finiteness and range.
+    #: typed a ratio", which is not qualification evidence. The gate blocks on
+    #: it rather than ``__post_init__``, because which readings count is the
+    #: gate's decision, like finiteness and range.
     kappa_cv_source: str = ""
+    #: The WP-2 ``kappa_h`` record ``kappa_cv`` must recompute from
+    #: (``std / mean``). ``None`` means no producer output travelled with the
+    #: ratio, which the gate blocks: a name alone is a claim, not a reading.
+    kappa_h_summary: ObservableUncertaintySummary | None = None
 
     def __post_init__(self) -> None:
         """Require genuine numeric telemetry and an explicitly reported status.
@@ -298,6 +306,14 @@ class QualificationInput:
             raise ValueError(
                 f"kappa_cv_source must name a WP-2 reading, "
                 f"got {self.kappa_cv_source!r}"
+            )
+        summary = self.kappa_h_summary
+        if summary is not None and not isinstance(
+            summary, ObservableUncertaintySummary
+        ):
+            raise ValueError(
+                "kappa_h_summary must be the ObservableUncertaintySummary "
+                f"cf_cp_uncertainty_ledger produced, got {summary!r}"
             )
         status = self.work_ledger_status
         if not isinstance(status, str) or not status.strip():
@@ -365,6 +381,41 @@ _VERDICT_MAPPINGS: Final[tuple[str, ...]] = (
     "evaluated_inputs",
     "bounds_source",
 )
+
+
+#: Slack for re-deriving ``kappa_cv`` from a published ``kappa_h`` summary.
+#: Matches the ledger's own ``_DERIVATION_RTOL``: float64 arithmetic only.
+_KAPPA_CV_DERIVATION_RTOL: Final[float] = 1e-9
+
+
+def _kappa_cv_binding_violation(
+    kappa_cv: object, mean: object, std: object
+) -> str | None:
+    """Say why ``kappa_cv`` is not ``std / mean`` of its ``kappa_h`` summary.
+
+    Shared by the evaluator and the verdict that reports it, so a qualified
+    payload is re-derived by the same rule that decided it. ``None`` means the
+    ratio is bound; every other outcome (a missing summary, a non-positive mean,
+    a ratio that disagrees) fails closed.
+    """
+    cv, mu, sigma = (_json_number(v) for v in (kappa_cv, mean, std))
+    if mu is None or sigma is None:
+        return (
+            "kappa_cv carries no kappa_h summary from cf_cp_uncertainty_ledger, "
+            "so the ratio is still a number typed beside the producer's name"
+        )
+    if mu <= 0.0:
+        return (
+            f"kappa_h summary has no positive mean ({mu!r}), so kappa_cv "
+            "(std / mean) is undefined"
+        )
+    derived = sigma / mu
+    if cv is None or not math.isclose(cv, derived, rel_tol=_KAPPA_CV_DERIVATION_RTOL):
+        return (
+            f"kappa_cv {kappa_cv!r} disagrees with its kappa_h summary "
+            f"({derived:.12g} from std {sigma:g} / mean {mu:g})"
+        )
+    return None
 
 
 def _absent_producer_violation(source: str) -> str:
@@ -516,6 +567,14 @@ class QualificationGateResult:
                 )
             elif not measured:
                 breaches.append(_absent_producer_violation(source))
+            else:
+                unbound = _kappa_cv_binding_violation(
+                    self.evaluated_inputs.get("kappa_cv"),
+                    self.evaluated_inputs.get("kappa_h_mean"),
+                    self.evaluated_inputs.get("kappa_h_std"),
+                )
+                if unbound is not None:
+                    breaches.append(unbound)
         if breaches:
             raise ValueError(
                 "a qualified verdict cannot contradict its own payload: "
@@ -753,11 +812,14 @@ def evaluate_wp2_qualification_gate(
 
     source = q_input.kappa_cv_source.strip()
     producer_importable = False
+    summary = q_input.kappa_h_summary
+    kappa_mean = None if summary is None else _json_safe(summary.mean)
+    kappa_std = None if summary is None else _json_safe(summary.std)
     if not source:
         violations.append(
-            "kappa_cv is unattributed: no producer exists on this branch "
-            "(cf_cp_uncertainty_ledger arrives with #16029), so a bare ratio "
-            "typed at the call site is not WP-2 evidence"
+            "kappa_cv is unattributed: name cf_cp_uncertainty_ledger and pass "
+            "its kappa_h summary, because a bare ratio typed at the call site "
+            "is not WP-2 evidence"
         )
     elif source not in KAPPA_CV_PRODUCERS:
         violations.append(
@@ -768,6 +830,12 @@ def evaluate_wp2_qualification_gate(
         producer_importable = _kappa_cv_producer_importable(source)
         if not producer_importable:
             violations.append(_absent_producer_violation(source))
+        else:
+            unbound = _kappa_cv_binding_violation(
+                q_input.kappa_cv, kappa_mean, kappa_std
+            )
+            if unbound is not None:
+                violations.append(unbound)
 
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
@@ -794,6 +862,8 @@ def evaluate_wp2_qualification_gate(
             # registry exists to vouch for.
             "kappa_cv_source": source,
             "kappa_cv_producer_importable": producer_importable,
+            "kappa_h_mean": kappa_mean,
+            "kappa_h_std": kappa_std,
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,
         },

@@ -49,6 +49,9 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    ObservableUncertaintySummary,
+)
 
 #: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
 #: #16029 is unmerged here, so the qualified path runs with that producer
@@ -56,6 +59,9 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
 
 _KAPPA_SOURCE = KAPPA_CV_PRODUCERS[0]
+#: The WP-2 ``kappa_h`` record the 0.10 ratio recomputes from (std / mean),
+#: because the gate no longer credits a ratio typed beside the producer name.
+_KAPPA_H = ObservableUncertaintySummary(1.0, 0.10, 0.8, 1.2, 50)
 #: Telemetry that genuinely qualifies under the recorded budget.
 _BASE_TELEMETRY: dict[str, object] = {
     "power_balance_residual_j": 2.0,
@@ -64,6 +70,7 @@ _BASE_TELEMETRY: dict[str, object] = {
     "work_denominator_j": 120.0,
     "work_ledger_status": "resolved",
     "kappa_cv_source": _KAPPA_SOURCE,
+    "kappa_h_summary": _KAPPA_H,
 }
 _QUALIFYING = QualificationInput(**_BASE_TELEMETRY)  # type: ignore[arg-type]
 

@@ -48,6 +48,9 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
+    ObservableUncertaintySummary,
+)
 
 #: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
 #: #16029 is unmerged here, so the qualified path runs with that producer
@@ -75,8 +78,17 @@ _MEASURED_INPUT_TOKENS = (
     "json.load(",
     "open(",
 )
+#: The WP-2 ``kappa_h`` record the 0.10 ratio recomputes from (std / mean),
+#: because the gate no longer credits a ratio typed beside the producer name.
+_KAPPA_H = ObservableUncertaintySummary(1.0, 0.10, 0.8, 1.2, 50)
 _QUALIFYING = QualificationInput(
-    2.0, 0.05, 0.10, 120.0, "resolved", "cf_cp_uncertainty_ledger"
+    2.0,
+    0.05,
+    0.10,
+    120.0,
+    "resolved",
+    "cf_cp_uncertainty_ledger",
+    kappa_h_summary=_KAPPA_H,
 )
 
 
