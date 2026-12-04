@@ -1081,6 +1081,7 @@ def _placed(points: Array, transform: Array) -> Array:
 
 
 def register() -> None:
+    """Add the skinned human backend to the shared registry (called lazily)."""
     from src.shared.python.model_appearance.hand_backends.registry import (
         HandVisualBackend,
         register_hand_visual_backend,

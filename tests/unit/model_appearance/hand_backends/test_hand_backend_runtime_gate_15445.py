@@ -131,3 +131,29 @@ def test_backend_refuses_to_ship_a_double_applied_roll(
         build_hand_visual(
             _rolled_spec("lead"), "lead", grip_radius_m=GRIP_RADIUS_M, backend=backend
         )
+
+
+def test_drop_degenerate_faces_removes_only_slivers_the_gate_rejects() -> None:
+    """A collinear sliver is culled; every face with area is kept in order."""
+    tet = _tet_result().mesh
+    verts = np.vstack([tet.vertices, [[0.5, 0.0, 0.0]]])
+    sliver = np.array([[0, 1, 4]])
+    faces = np.vstack([tet.faces, sliver])
+    assert not fc.validate_mesh_integrity(verts, faces).is_valid
+    kept = fc.drop_degenerate_faces(verts, faces)
+    np.testing.assert_array_equal(kept, tet.faces)
+    assert fc.validate_mesh_integrity(verts, kept).is_valid
+
+
+def test_shadow_robot_shell_debug_mode_passes_the_gate() -> None:
+    """The ``robot_shell`` debug fallback ships through the gate (#15445).
+
+    Menagerie's STL assets carry zero-area sliver triangles that the gate's
+    degenerate-face check rejects, so the shell culls them before shipping.
+    """
+    cfg = replace(shadow.visual_settings(), skin_mode="robot_shell")
+    res = shadow.build_hand_visual(
+        GripSpec.legacy(), "lead", None, grip_radius_m=GRIP_RADIUS_M, settings=cfg
+    )
+    report = fc.validate_mesh_integrity(res.mesh.vertices, res.mesh.faces)
+    assert report.degenerate_face_count == 0

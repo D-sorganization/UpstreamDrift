@@ -33,6 +33,7 @@ from src.shared.python.model_appearance.hand_backends.shadow_skin import (
     measure_shadow_skin_envelope,
 )
 from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    drop_degenerate_faces,
     gate_hand_visual,
 )
 from src.shared.python.model_appearance.hand_backends.registry import (
@@ -180,7 +181,8 @@ def extract_shadow_hand_mesh(
         base += len(bv)
     if not all_verts:
         raise ValueError("no humanized Shadow hand geoms after filtering")
-    return Mesh(np.vstack(all_verts), np.vstack(all_faces))
+    verts = np.vstack(all_verts)
+    return Mesh(verts, drop_degenerate_faces(verts, np.vstack(all_faces)))
 
 
 def _resolve_visual_call(

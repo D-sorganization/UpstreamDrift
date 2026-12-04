@@ -35,6 +35,9 @@ SCHEMA_VERSION = "grip-hand-frame-v1"
 CANONICAL_AXES = ("+x_toe_axis", "+y_minus_face_normal", "+z_to_head")
 _BASIS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
+#: Triangles at or below this area (m^2) count as degenerate.
+MIN_FACE_AREA_M2 = 1e-14
+
 #: Shaft roll is a double-precision rigid rotation, so a correctly rolled mesh
 #: reproduces it far below this bound. It matches the tolerance the existing
 #: backend conformance suite already passes at (#15138, #16033 review).
@@ -162,12 +165,20 @@ class MeshIntegrityReport:
     violations: tuple[str, ...] = ()
 
 
+def _face_cross(
+    verts: NDArray[np.float64], tris: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """Per-face edge cross product; half its norm is the face area."""
+    tri = verts[tris]
+    return np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+
+
 def _compute_mesh_metrics(
     verts: NDArray[np.float64], tris: NDArray[np.int64], min_area_m2: float
 ) -> tuple[int, float, float]:
     """Compute degenerate face count, signed volume, and mean outward alignment."""
     tri = verts[tris]
-    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    cross = _face_cross(verts, tris)
     norms = np.linalg.norm(cross, axis=1)
     degen = int((0.5 * norms <= min_area_m2).sum())
     vol = float(
@@ -183,7 +194,7 @@ def validate_mesh_integrity(
     faces: object,
     *,
     min_outward_dot: float = 0.0,
-    min_face_area_m2: float = 1e-14,
+    min_face_area_m2: float = MIN_FACE_AREA_M2,
     max_degenerate_faces: int = 0,
     raise_on_error: bool = False,
 ) -> MeshIntegrityReport:
@@ -239,6 +250,21 @@ def validate_mesh_integrity(
     if raise_on_error and not report.is_valid:
         raise ValueError("; ".join(report.violations))
     return report
+
+
+def drop_degenerate_faces(
+    vertices: ArrayLike, faces: ArrayLike, *, min_face_area_m2: float = MIN_FACE_AREA_M2
+) -> NDArray[np.int64]:
+    """Return ``faces`` without the triangles ``validate_mesh_integrity`` rejects.
+
+    For imported triangle soups (e.g. Menagerie STL assets) whose zero-area
+    slivers carry no visible surface. Postcondition: every kept face has area
+    above ``min_face_area_m2`` and the kept faces keep their original order.
+    """
+    verts = _coerce_vertex_array(vertices)
+    tris = _coerce_face_array(faces, verts.shape[0])
+    area = 0.5 * np.linalg.norm(_face_cross(verts, tris), axis=1)
+    return tris[area > min_face_area_m2]
 
 
 def assert_single_application_shaft_roll(
@@ -361,6 +387,7 @@ __all__ = [
     "SINGLE_APPLICATION_ATOL_M",
     "assert_single_application_shaft_roll",
     "build_backend_frame_contract",
+    "drop_degenerate_faces",
     "freeze_rest_buffers",
     "gate_hand_visual",
     "validate_mesh_integrity",
