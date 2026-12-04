@@ -39,6 +39,10 @@ from src.shared.python.motion_matching.mirrored_spec import (
     mirror_spec_to_right_handed,
     require_mirror_stamp,
 )
+from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
+    place_wrists_at_skinned_hands,
+    uses_skinned_hands,
+)
 
 #: Hand body of each side (see ``anthropometric_geometry``): the lead (left)
 #: hand is the club, the trail (right) hand the standoff body.
@@ -299,13 +303,22 @@ def _set_visual(out: dict[str, Any], grip: GripSpec) -> None:
 
 
 def _configured_hands(document: Mapping[str, Any], grip: GripSpec) -> dict[str, Any]:
-    """A right-handed ``document`` with the wrist rotations and hand placement."""
+    """A right-handed ``document`` with the wrist rotations and hand placement.
+
+    ``_shift_closure`` puts the wrists at the capsule hands' offset (#13996).
+    A spec on the skinned hands keeps them at the skinned pair posed from
+    ``grip`` instead, so its hands stay on its forearms (#15682).
+    """
     totals: dict[str, Sequence[float]] = {
         str(side): euler for side, euler in to_grip_rotation(grip).items()
     }
     out, _ = apply_grip_rotation(document, totals)
     _shift_closure(out, grip)
-    return out
+    if not uses_skinned_hands(out):
+        return out
+    out["subject"]["grip_config"] = grip_spec_to_physical(grip)
+    _set_visual(out, grip)
+    return place_wrists_at_skinned_hands(out)
 
 
 def apply_grip_config(
