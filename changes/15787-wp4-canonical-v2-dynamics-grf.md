@@ -1,9 +1,6 @@
 ---
 issue: 15787
 summary: "Add the canonical-v2 dynamics feasibility gate over solver output, with contract-derived budgets, a cited lumbar:thoracic split check, and capped repair (CO-10 T2-WP4)"
-dl_state: "in_review"
-next_step: "Independent exact-head re-review of the contract-derived budgets and the live CoP/GRF branches, then wire T2-WP5 closed-loop forward replay"
-branch: "ag/15787-wp4-canonical-v2-dynamics-grf"
 ---
 
 ## Review Resolution (FIX-NEEDED@9f0297ee42)

@@ -550,3 +550,17 @@ def test_constructors_fail_closed_on_invalid_budgets() -> None:
         _f(0, com_accel_z_m_s2=float("nan"))
     with pytest.raises(ValueError, match="com_accel_z_m_s2"):
         _f(0, com_accel_z_m_s2=True)
+
+
+def test_repair_rejects_inputs_it_cannot_perturb() -> None:
+    """Repair states its preconditions instead of crashing on empty input."""
+    th, cfg = _thr(), RCfg()
+
+    def _ev(cands: Sequence[IDF]) -> tuple[IDF, ...]:
+        """Identity solver: the precondition fires before any recompute."""
+        return tuple(cands)
+
+    with pytest.raises(ValueError, match="frames must be non-empty"):
+        repair_traj([], th, cfg, _ev)
+    with pytest.raises(ValueError, match="q_rad must be non-empty"):
+        repair_traj([_f(0, q=())], th, cfg, _ev)

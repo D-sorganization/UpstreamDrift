@@ -533,8 +533,16 @@ def repair_dynamically_infeasible_trajectory(
     cfg: RepairConfig,
     evaluator: Evaluator,
 ) -> InverseDynamicsGateResult:
-    """Apply capped perturbation to fix dynamics breaches preserving tolerances."""
+    """Apply capped perturbation to fix dynamics breaches preserving tolerances.
+
+    Preconditions: ``frames`` is non-empty and every frame carries a non-empty
+    ``q_rad``, since repair perturbs one generalised coordinate at a time.
+    """
     orig = cur = tuple(frames)
+    if not cur:
+        raise ValueError("frames must be non-empty")
+    if any(not f.q_rad for f in cur):
+        raise ValueError("q_rad must be non-empty on every frame to repair")
     gate = evaluate_inverse_dynamics_gate(cur, th)
     iters, cap = 0, cfg.max_delta_q_rad
     step = cfg.step_size_rad
