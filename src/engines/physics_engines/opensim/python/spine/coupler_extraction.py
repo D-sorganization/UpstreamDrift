@@ -44,19 +44,9 @@ from src.shared.python.spine.coupling import (
     PolynomialCouplingLaw,
     StateDependentCouplingLaw,
 )
-from src.shared.python.spine.coupling_data import coupling_law
-from src.shared.python.spine.coupling_report import (
-    PhiSpec,
-    RegionalFractionReport,
-    compare_regional_fractions,
-)
 from src.shared.python.spine.levels import SpinalLevel
 
-__all__ = [
-    "UnsupportedCouplerError",
-    "extract_coupling_law",
-    "report_extracted_regional_fractions",
-]
+__all__ = ["UnsupportedCouplerError", "extract_coupling_law"]
 
 logger = logging.getLogger(__name__)
 
@@ -408,46 +398,4 @@ def extract_coupling_law(
         return _build_polynomial(couplers, names, ident)
     return LinearCouplingLaw(
         law_id, version, _linear_rows(couplers, names, levels), names, citation
-    )
-
-
-def report_extracted_regional_fractions(
-    model: str | Path | object,
-    inventory: SpineInventory,
-    *,
-    reference_law_id: str = "bruno2015_regional",
-    law_id: str | None = None,
-    version: str = "extracted",
-    citation: str = "Extracted at runtime from OpenSim model couplers",
-    extracted_phi: PhiSpec = None,
-    probe_angle_rad: float = 0.1,
-) -> RegionalFractionReport:
-    """Extract couplers from ``model`` and compare regional fractions to a reference.
-
-    Returns a redacted :class:`RegionalFractionReport` containing only law
-    identifiers, ISB axis names and dimensionless regional fractions—never
-    file paths, inertias, muscle parameters or stiffness values.
-
-    Preconditions: same as :func:`extract_coupling_law` and
-    :func:`compare_regional_fractions`; ``reference_law_id`` names an
-    available shipped coupling law in ``src/config/spine_coupling_laws.json``.
-    """
-    if not isinstance(inventory, SpineInventory):
-        raise TypeError(
-            f"inventory must be a SpineInventory, got {type(inventory).__name__}"
-        )
-    effective_id = law_id if law_id is not None else f"{inventory.model_id}_extracted"
-    extracted = extract_coupling_law(
-        model,
-        inventory,
-        law_id=effective_id,
-        version=version,
-        citation=citation,
-    )
-    reference = coupling_law(reference_law_id)
-    return compare_regional_fractions(
-        extracted,
-        reference,
-        extracted_phi=extracted_phi,
-        probe_angle_rad=probe_angle_rad,
     )

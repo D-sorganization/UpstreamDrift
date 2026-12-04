@@ -20,15 +20,15 @@ from src.engines.physics_engines.opensim.python.spine.assets import (
     admit_spine_asset,
     resolve_spine_asset,
 )
-from src.engines.physics_engines.opensim.python.spine.coupler_extraction import (
-    report_extracted_regional_fractions,
-)
 from src.engines.physics_engines.opensim.python.spine.inventory import (
     inventory_spine,
     load_level_maps,
 )
 from src.engines.physics_engines.opensim.python.spine.passive_elements import (
     extract_passive_elements,
+)
+from src.engines.physics_engines.opensim.python.spine.regional_fraction_report import (
+    report_extracted_regional_fractions,
 )
 from tests.helpers.opensim_support import require_opensim
 

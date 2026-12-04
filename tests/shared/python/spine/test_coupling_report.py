@@ -183,7 +183,10 @@ def test_opensim_report_wrapper_wires_extractor_and_redacts_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Engine wrapper composes extract_coupling_law and never leaks model paths."""
-    from src.engines.physics_engines.opensim.python.spine import coupler_extraction
+    from src.engines.physics_engines.opensim.python.spine import (
+        coupler_extraction,
+        regional_fraction_report,
+    )
     from src.engines.physics_engines.opensim.python.spine.inventory import (
         SpineInventory,
     )
@@ -215,7 +218,7 @@ def test_opensim_report_wrapper_wires_extractor_and_redacts_path(
     )
     secret_path = "/private/owner/MaleFullBody.osim"
 
-    report = coupler_extraction.report_extracted_regional_fractions(
+    report = regional_fraction_report.report_extracted_regional_fractions(
         secret_path,
         inv,
         reference_law_id="bruno2015_regional",
