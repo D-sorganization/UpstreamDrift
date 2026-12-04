@@ -1402,6 +1402,18 @@
       "evidence": "src/tools/native_viewer_export/cli.py",
       "acceptance_owner": "tests/config/feature_parity/test_feature_parity_registry.py"
     },
+    "qc_gates": {
+      "id": "qc_gates",
+      "name": "Tools Package: qc_gates",
+      "entity_kind": "library",
+      "primary_workspace": "simulation",
+      "secondary_links": ["analysis"],
+      "provider_authority": "core",
+      "lifecycle": "intentionally_headless",
+      "alias_target": null,
+      "evidence": "src/tools/qc_gates/__init__.py",
+      "acceptance_owner": "tests/config/test_registry_exclusions.py"
+    },
     "export.video_speed_variants": {
       "id": "export.video_speed_variants",
       "name": "Time-based native video export with full- and half-speed clips and an impact slow-motion clip",

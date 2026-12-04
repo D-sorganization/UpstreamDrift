@@ -8,10 +8,10 @@ copying an older spec.
 
 ## Current Model: `full_body_skinned_flex_v2`
 
-| Part | Spec Field | Current | Deprecated |
-|---|---|---|---|
-| Hands | `subject.hand_visual_backend` | `skinned_human` | `capsule` |
-| Body | `subject.body_visual_backend` | `skinned_cc0` | `loft` |
+| Part  | Spec Field                             | Current           | Deprecated                       |
+| ----- | -------------------------------------- | ----------------- | -------------------------------- |
+| Hands | `subject.hand_visual_backend`          | `skinned_human`   | `capsule`                        |
+| Body  | `subject.body_visual_backend`          | `skinned_cc0`     | `loft`                           |
 | Shaft | `club.shaft.model` (`club.shaft.flex`) | `chain` (`Stiff`) | `rigid` (ballpark fallback only) |
 
 The skinned hands carry the owner-approved grip: trail palm over the lead
@@ -45,6 +45,10 @@ mirrored is refused.
    club where the old pose had it and closes the trail hand on the grip.
 4. Give the club the current shaft with `with_current_shaft(spec)`
    (`motion_matching/execution/spec_revisions.py`); a chain spec is kept.
+
+A later grip change (`grip_rotation.apply_grip_config`) on a spec with
+skinned hands keeps its wrists at the skinned pair posed from the new grip;
+a left-handed one is the mirror of the right-handed change (#15682).
 
 Drawing an unrevised spec with skinned hands misplaces them. That is why a spec
 without the selectors still falls back to the deprecated capsule hands and loft

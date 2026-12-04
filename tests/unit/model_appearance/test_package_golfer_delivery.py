@@ -1,0 +1,230 @@
+"""Tests for the portable source-attributed golfer delivery bundle (#15899)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import package_golfer_delivery as pkg
+from scripts import prepare_golfer_delivery as delivery
+from scripts.finalize_golfer_delivery import EXPECTED_PLAYERS, MODES
+
+pytestmark = pytest.mark.unit
+
+SOURCES = [{"url": "https://example.invalid/pga-guide", "label": "PGA TOUR Guide"}]
+
+
+def _variant_dir(source: Path, player: str, mode: str) -> Path:
+    folder = source / "models" / mode / player
+    folder.mkdir(parents=True)
+    (folder / "model.json").write_text('{"subject": {}}', encoding="utf-8")
+    (folder / "model.appearance.json").write_text("{}\n", encoding="utf-8")
+    (folder / "model.visual.json").write_text("{}\n", encoding="utf-8")
+    (folder / "model.xml").write_text("<mujoco/>\n", encoding="utf-8")
+    (folder / "receipt.json").write_text(
+        json.dumps({"player": player, "mode": mode}) + "\n", encoding="utf-8"
+    )
+    previews = folder / "previews" / "neutral"
+    previews.mkdir(parents=True)
+    (previews / "preview_receipt.json").write_text(
+        json.dumps({"rendered_geometry_height_m": 1.7}) + "\n", encoding="utf-8"
+    )
+    if player == EXPECTED_PLAYERS[0] and mode == MODES[0]:
+        (folder / "review_pose.json").write_text('{"q": []}\n', encoding="utf-8")
+
+
+def _model_row(player: str) -> dict[str, Any]:
+    return {
+        "player_id": player,
+        "display_name": player.replace("_", " ").title(),
+        "stature_m": 1.83,
+        "mass_kg": 78.5,
+        "sources": SOURCES,
+        "uncertainties": ["Build interpretation, not measured anatomy."],
+        "variants": [
+            {
+                "mode": mode,
+                "physics_sha256": f"{index:064x}",
+                "import": {
+                    "dataset_id": f"{player}-{mode}",
+                    "native_binding_verified": True,
+                },
+                "checks": {"rendered_height_m": 1.8},
+            }
+            for index, mode in enumerate(MODES)
+        ],
+    }
+
+
+def _manifest(status: str = "scratch_preliminary_not_final") -> dict[str, Any]:
+    return {
+        "status": status,
+        "source_commit": "a" * 40,
+        "players": list(EXPECTED_PLAYERS),
+        "library_import": "verified",
+        "warnings": ["No historical motion is fitted."],
+        "models": [_model_row(player) for player in EXPECTED_PLAYERS],
+    }
+
+
+def _delivery_tree(
+    tmp_path: Path, manifest: dict[str, Any] | None = None
+) -> tuple[Path, Path]:
+    source = tmp_path / "export"
+    source.mkdir(parents=True)
+    for player in EXPECTED_PLAYERS:
+        for mode in MODES:
+            _variant_dir(source, player, mode)
+    body = _manifest() | (manifest or {})
+    delivery._write_receipts(source, body)
+    licenses = tmp_path / "repo"
+    for relative in pkg.DEFAULT_LICENSES:
+        track = licenses / relative
+        track.parent.mkdir(parents=True, exist_ok=True)
+        track.write_text(f"provenance for {relative}\n", encoding="utf-8")
+    return source, licenses
+
+
+def test_build_requires_verified_library_import(tmp_path):
+    source, licenses = _delivery_tree(tmp_path, {"library_import": "skipped"})
+    with pytest.raises(ValueError, match="library import"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def test_build_rejects_unsealed_or_tampered_tree(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    (source / "extra-note.txt").write_text("not in SHA256SUMS\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA256SUMS"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+    (source / "extra-note.txt").unlink()
+    first = source / "models" / MODES[0] / EXPECTED_PLAYERS[0] / "model.xml"
+    first.write_text("<mujoco/> <!-- edited -->\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="checksum"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def test_build_rejects_bad_destinations(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    taken = tmp_path / "bundle.zip"
+    taken.write_bytes(b"used")
+    with pytest.raises(FileExistsError):
+        pkg.build(source, taken, licenses)
+    with pytest.raises(ValueError, match=r"\.zip"):
+        pkg.build(source, tmp_path / "bundle.tar", licenses)
+
+
+def test_bundle_carries_roster_attribution_and_integrity(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    report = pkg.build(source, tmp_path / "bundle.zip", licenses)
+    with zipfile.ZipFile(tmp_path / "bundle.zip") as archive:
+        members = set(archive.namelist())
+        manifest = json.loads(archive.read("manifest.json"))
+        readme = archive.read("README.md").decode("utf-8")
+        verification = json.loads(archive.read("delivery-verification.json"))
+        embedded = archive.read("delivery-manifest.json")
+    for player in EXPECTED_PLAYERS:
+        for folder in ("sized", "reference-skins"):
+            for name in pkg.CORE_FILES:
+                assert f"{folder}/{player}/{name}" in members
+    assert f"licenses/{pkg.DEFAULT_LICENSES[0]}" in members
+    assert "delivery-manifest.json" in members
+    assert manifest["players"] == list(EXPECTED_PLAYERS)
+    assert manifest["schema"] == pkg.SCHEMA
+    assert (
+        report["sha256"]
+        == hashlib.sha256((tmp_path / "bundle.zip").read_bytes()).hexdigest()
+    )
+    assert manifest["delivery_manifest_sha256"] == hashlib.sha256(embedded).hexdigest()
+    assert SOURCES[0]["url"] in readme
+    assert "not a fitted historical motion" in readme
+    assert "stylized" in readme
+    assert manifest["files"]["README.md"]
+    assert verification["passed"] is True
+    sized = verification["models"][f"sized/{EXPECTED_PLAYERS[0]}"]
+    assert sized["native_binding_verified"] is True
+    assert set(verification["models"]) == {
+        f"{'sized' if mode == 'sized_candidate' else 'reference-skins'}/{player}"
+        for player in EXPECTED_PLAYERS
+        for mode in MODES
+    }
+
+
+def test_bundle_bytes_are_deterministic(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    pkg.build(source, tmp_path / "first.zip", licenses)
+    pkg.build(source, tmp_path / "second.zip", licenses)
+    assert (tmp_path / "first.zip").read_bytes() == (
+        tmp_path / "second.zip"
+    ).read_bytes()
+
+
+def test_verify_round_trip_detects_tampering(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+    report = pkg.verify(bundle)
+    assert report["players"] == list(EXPECTED_PLAYERS)
+    assert report["status"] == "scratch_preliminary_not_final"
+    forged = tmp_path / "forged.zip"
+    with (
+        zipfile.ZipFile(bundle) as archive,
+        zipfile.ZipFile(forged, "w") as out,
+    ):
+        for item in archive.infolist():
+            data = archive.read(item.filename)
+            if item.filename.endswith("model.xml"):
+                data = b"<mujoco/> <!-- forged -->\n"
+            out.writestr(item, data)
+    with pytest.raises(ValueError, match="checksum"):
+        pkg.verify(forged)
+
+
+def test_final_candidate_must_bind_reviewed_digest(tmp_path):
+    source, licenses = _delivery_tree(
+        tmp_path, {"status": "final_candidate", "warnings": ["reviewed"]}
+    )
+    with pytest.raises(ValueError, match="reviewed"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+    source2, licenses2 = _delivery_tree(
+        tmp_path / "second",
+        {
+            "status": "final_candidate",
+            "reviewed_catalog_receipt_sha256": "b" * 64,
+            "warnings": ["reviewed"],
+        },
+    )
+    report = pkg.build(source2, source2.parent / "final.zip", licenses2)
+    with zipfile.ZipFile(source2.parent / "final.zip") as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        readme = archive.read("README.md").decode("utf-8")
+    assert manifest["reviewed_catalog_receipt_sha256"] == "b" * 64
+    assert report["status"] == "final_candidate"
+    assert "PRELIMINARY" not in readme
+
+
+def test_main_dispatches_build_and_verify(tmp_path, monkeypatch, capsys):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "cli.zip"
+    monkeypatch.setattr(
+        pkg.argparse.ArgumentParser,
+        "parse_args",
+        lambda *_: pkg.argparse.Namespace(
+            source=source, output=bundle, repo=licenses, verify=None
+        ),
+    )
+    assert pkg.main() == 0
+    assert json.loads(capsys.readouterr().out)["bundle"] == str(bundle)
+    monkeypatch.setattr(
+        pkg.argparse.ArgumentParser,
+        "parse_args",
+        lambda *_: pkg.argparse.Namespace(
+            source=None, output=None, repo=None, verify=bundle
+        ),
+    )
+    assert pkg.main() == 0
+    assert json.loads(capsys.readouterr().out)["passed"] is True

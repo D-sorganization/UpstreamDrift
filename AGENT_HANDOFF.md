@@ -1,9 +1,7 @@
 # Agent Handoff
 
-Current state only. History is not deleted: every per-slice section that used to live here is in
-[`docs/development/AGENT_HANDOFF_ARCHIVE.md`](docs/development/AGENT_HANDOFF_ARCHIVE.md) (moved verbatim by #12416).
-Keep this file at or under 150 lines (AGENTS.md policy). Add one line per active item, with its issue number, and move the
-detail of a finished slice to the archive instead of growing this file.
+Keep this index under 150 lines, with one line and issue number per active item.
+Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCHIVE.md), which preserves the history from #12416.
 
 ## Must-Read Pointers
 
@@ -40,6 +38,8 @@ detail of a finished slice to the archive instead of growing this file.
 - Real-data acceptance is deferred to `docs/development/planning/DV-9619.md`; the rig soak to `DV-9613.md`.
 
 ## CI Throughput (RM Epic #2215)
+
+- #16139: PR-time reviewed test retirement guard and measured three-shard balance; complete JUnit timings uploaded per shard. Review pending; auto-merge stays off by owner instruction.
 
 - UD-CI-010b #13577: `codex/13577-ci-fast-full` retains required ancestor `8a5c5b0`; actual main including #13599 is merge-integrated. Root-level CI contract tests moved to `tests/ci/` after live repo-structure CI found the layout violation; focused validation passed and the fix is committed. Full pre-PR validation/publication remains parent-owned; live canary and seven-day latency evidence remain open.
 - UD-CI-032 #13573: PR #13584 (`cursor/cancel-merge-queue-audit-1f01`) — merge-queue-safe `cancel-in-progress` audit; RM #2216 landed — arm auto-merge once `quality-gate` is green.

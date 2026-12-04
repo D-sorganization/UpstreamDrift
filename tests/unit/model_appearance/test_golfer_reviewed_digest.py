@@ -147,7 +147,8 @@ def test_two_independent_one_player_exports_have_stable_digest_inputs(
     from scripts import prepare_golfer_delivery as runner
     from src.shared.python.model_appearance.player_models import player_profile
 
-    monkeypatch.setenv("MUJOCO_GL", "egl")
+    # MuJoCo rejects "egl" on Windows; wgl is its native Windows backend.
+    monkeypatch.setenv("MUJOCO_GL", "wgl" if sys.platform.startswith("win") else "egl")
     repo = Path(__file__).resolve().parents[3]
     profile = player_profile(PLAYER)
     outputs = []

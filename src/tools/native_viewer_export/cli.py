@@ -47,6 +47,8 @@ from src.tools.native_viewer_export.backends._scene_lighting import (
     LightingSettings,
     load_lighting,
 )
+from src.tools.native_viewer_export.club_history import ClubHistorySettings
+from src.tools.native_viewer_export.side_panel_frames import side_panel_config
 from src.tools.native_viewer_export.core import (
     DEFAULT_SPEEDS,
     ELLIPSOID_KINDS,
@@ -55,6 +57,7 @@ from src.tools.native_viewer_export.core import (
     ExportSettings,
     parse_ellipsoid_scale,
 )
+from src.tools.native_viewer_export.swing_planes import PlaneOverlaySettings
 from src.tools.native_viewer_export.display_units import (
     DISTANCE_UNITS,
     SPEED_UNITS,
@@ -80,7 +83,12 @@ from src.tools.native_viewer_export.runner import ExportJob, run_export
 from src.tools.native_viewer_export.ztcf_axial import SHADING_PARTS
 from src.tools.native_viewer_export.ztcf_ground import FORCE_PARTS
 from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES
+from src.tools.native_viewer_export.swing_plane_cli import (
+    _add_swing_plane_arguments,
+)
 from src.tools.native_viewer_export import camera_framing, shot_setup
+from src.tools.qc_gates.export_wiring import ExporterWiring
+from src.tools.qc_gates.strict_wiring import StrictWiringConfig, StrictWiringError
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +244,8 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         default="both",
         help="draw the lead hand, the trail hand or both, or midhands: both "
         "reduced to one force + couple at their midpoint, one case per "
-        "--ztcf-zvcf-view (default: both) (#15720)",
+        "--ztcf-zvcf-view; or compare: both hands beside that reduction "
+        "(default: both) (#15720)",
     )
     p.add_argument(
         "--palm-thumb-force",
@@ -245,6 +254,21 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         help="draw the allocated trail-palm-on-lead-thumb normal force at the "
         "contact patch (an equivalent of the grip closure force, not a "
         "measured contact; unloaded frames draw nothing; default: off)",
+    )
+    p.add_argument(
+        "--swing-plane-panels",
+        action="store_true",
+        help="overlay Kwon's FSP quad, the instantaneous swing-plane discs "
+        "with a fading history and the MacKenzie net-force arrows directly "
+        "on the 3D MuJoCo golfer (MuJoCo forward kinematics, no fitted "
+        "window, no estimated planes) (#16057)",
+    )
+    p.add_argument(
+        "--hand-min-cancellation",
+        action="store_true",
+        help="allocate --ztcf-zvcf-hand-force between the hands by the "
+        "least-cancellation member of the two-hand null space on the strict "
+        "Pinocchio split; fails closed without Pinocchio (#16057)",
     )
 
 
@@ -270,6 +294,7 @@ def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
         "replay with zero efforts, where only this flag draws them)",
     )
     _add_hand_force_arguments(p)
+    _add_swing_plane_arguments(p)
     _add_ellipsoid_arguments(p)
     p.add_argument(
         "--axial-impact-blackout",
@@ -559,14 +584,92 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "hands_closeup",
     )
     p.add_argument(
+        "--side-panel",
+        metavar="SERIES",
+        default=None,
+        help="chart column beside the render: grip wrench and clubhead speed in the "
+        "MacKenzie-Nesbit and club frames (#16082); comma-separated series ids or "
+        "'default'; needs --grip",
+    )
+    p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="kept for compatibility: every export now seats the trail arm (#16082)",
+    )
+    p.add_argument(
         "--no-ball",
         action="store_true",
         help="do not draw the decorative golf ball (shown until impact)",
     )
 
 
+def _add_club_history_arguments(p: argparse.ArgumentParser) -> None:
+    """Club trace, shaft stroboscope, swing planes and mocap overlay (#16082 D1).
+
+    The MuJoCo-family workers draw the continuous clubhead ribbon, the
+    user-tunable frozen-shaft history, the distinct FSP/ISP plane discs and a
+    reference capture synced to the clip's own frame times.
+    """
+    group = p.add_argument_group(
+        "club history",
+        "continuous clubhead trace, stroboscopic frozen shafts, FSP/ISP plane "
+        "discs and a synced mocap reference in the MuJoCo-family scene "
+        "(#16082 PR-D1)",
+    )
+    group.add_argument(
+        "--club-trace",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the zero-gap world-space clubhead ribbon and the "
+        "frozen-shaft stroboscope; a source that would tear the ribbon aborts "
+        "the export instead of drawing the gap (default off; #16082 PR-D1)",
+    )
+    group.add_argument(
+        "--shaft-strobe-hz",
+        type=float,
+        default=None,
+        metavar="HZ",
+        help="frozen-shaft capture frequency of --club-trace "
+        "(default: ClubHistorySettings.strobe_hz)",
+    )
+    group.add_argument(
+        "--shaft-strobe-hold-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="how long each frozen shaft pose persists while the club moves "
+        "(default: ClubHistorySettings.strobe_hold_s)",
+    )
+    group.add_argument(
+        "--club-trace-settings",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="JSON document of ClubHistorySettings fields (radii, colours, "
+        "v_max_m_s, ribbon window)",
+    )
+    group.add_argument(
+        "--swing-planes",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="draw the functional (Kwon) swing plane and the instantaneous "
+        "shaft-and-hub plane as distinct coloured discs; degenerate frames "
+        "draw no ISP rather than an invented plane (default off; #16082 PR-D1)",
+    )
+    group.add_argument(
+        "--mocap-overlay",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="reference .npz ('q', optional 'times_s'; the Tiger 2000 export "
+        "of #16082 PR-B1 among them) FK'd through the club pose model and "
+        "resolved onto the clip's frame times, drawn beside the replay",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
-    """Build the CLI argument parser for native viewer exports."""
+    """The single source of the exporter's command-line and REST options."""
     p = argparse.ArgumentParser(
         prog="python -m src.tools.native_viewer_export",
         description=(
@@ -659,6 +762,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_overlay_arguments(p)
     _add_grip_and_ball_arguments(p)
     _add_clip_overlay_arguments(p)
+    _add_club_history_arguments(p)
     _add_camera_arguments(p)
     p.add_argument("--no-grid", action="store_true", help="skip the 2x2 clip")
     add_appearance_arguments(p)
@@ -758,7 +862,7 @@ def build_appearance(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def parse_size(text: str) -> tuple[int, int]:
-    """Parse a ``WIDTHxHEIGHT`` string into integer pixel dimensions."""
+    """``WxH`` frame size string to an integer ``(width, height)`` pair."""
     try:
         w, h = (int(part) for part in text.lower().split("x"))
     except ValueError:
@@ -767,7 +871,7 @@ def parse_size(text: str) -> tuple[int, int]:
 
 
 def parse_speeds(text: str) -> tuple[float, ...]:
-    """Parse a comma-separated string of playback speed multipliers."""
+    """Comma-separated playback speeds, e.g. ``1,0.5,0.25`` (empty = none)."""
     try:
         return tuple(float(part) for part in text.split(",") if part.strip())
     except ValueError:
@@ -850,6 +954,49 @@ def _card_panel_flag(args: argparse.Namespace) -> bool:
     return default_card_panel() if flag is None else bool(flag)
 
 
+def _club_history_for(args: argparse.Namespace) -> ClubHistorySettings | None:
+    """Trace/strobe settings of the flags, or ``None`` when the trace is off.
+
+    Raises ``ValueError`` when strobe knobs are given without ``--club-trace``.
+    """
+    strobes = (args.shaft_strobe_hz, args.shaft_strobe_hold_s)
+    if not args.club_trace:
+        if any(value is not None for value in strobes):
+            raise ValueError("--shaft-strobe-* tunes the club trace: pass --club-trace")
+        return None
+    settings = ClubHistorySettings()
+    if args.club_trace_settings is not None:
+        try:
+            doc = json.loads(Path(args.club_trace_settings).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"cannot read --club-trace-settings {args.club_trace_settings}: {exc}"
+            ) from exc
+        settings = ClubHistorySettings.from_dict(doc)
+    if args.shaft_strobe_hz is not None:
+        settings = replace(settings, strobe_hz=args.shaft_strobe_hz)
+    if args.shaft_strobe_hold_s is not None:
+        settings = replace(settings, strobe_hold_s=args.shaft_strobe_hold_s)
+    return settings
+
+
+def _strict_wiring_for(args: argparse.Namespace) -> ExporterWiring | None:
+    """Strict-wiring observation of these flags, or ``None`` when not requested.
+
+    Reports only what the caller resolved (the hand-load objective and the 3D
+    swing-plane overlay the feed is built with); the grip spec, its revision and
+    the ISP payload are observed from the export itself, never from a gate
+    default (#16109).
+    """
+    if not args.strict_wiring:
+        return None
+    return ExporterWiring(
+        config=StrictWiringConfig(strict_wiring=True),
+        hand_load_objective=args.hand_nullspace_objective,
+        isp_3d_overlay=args.swing_plane_3d,
+    )
+
+
 def build_settings(args: argparse.Namespace) -> ExportSettings:
     """``ExportSettings`` from parsed arguments (raises ``ValueError``)."""
     base = ExportSettings.preview() if args.preset == "preview" else ExportSettings()
@@ -880,6 +1027,10 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         base,
         **_camera_changes(args),
         ellipsoid_panel=_panel_for(args),
+        club_history=_club_history_for(args),
+        swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
+        mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        closed_loop_grip=bool(getattr(args, "closed_loop_grip", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,
@@ -905,6 +1056,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         ellipsoid_color_by=getattr(args, "ellipsoid_color_by", "point"),
         multiview=not args.no_grid,
         grip=args.grip,
+        side_panel=side_panel_config(getattr(args, "side_panel", None)),
         hud=not args.no_hud,
         event_captions=bool(getattr(args, "event_captions", False)),
         model_card_panel=_card_panel_flag(args),
@@ -988,10 +1140,16 @@ def main(
                     arrow_style=args.arrow_style,
                     shaft_loads=settings.shaft_loads,
                     shaft_loads_part=settings.shaft_loads_part,
+                    swing_plane_3d=args.swing_plane_3d,
+                    hand_nullspace=args.hand_nullspace,
+                    hand_nullspace_objective=args.hand_nullspace_objective,
+                    swing_plane_panels=args.swing_plane_panels,
+                    hand_min_cancellation=args.hand_min_cancellation,
                 ),
             ),
+            wiring=_strict_wiring_for(args),
         )
-    except (ValueError, FileNotFoundError) as exc:
+    except (StrictWiringError, ValueError, FileNotFoundError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
     if on_results is not None:

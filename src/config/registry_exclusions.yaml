@@ -75,3 +75,10 @@ exclusions:
       grip_build receipt stages to stills/GIF; visual-only export with no
       interactive launcher tile until GB epic review (HRG-GB4 / #15126).
     issue: "#15126"
+  - package: qc_gates
+    reason: >-
+      Headless QC gate library (strict exporter wiring, telemetry sidecar,
+      visual contact sheet) called from the native_viewer_export runners and
+      CI lanes; it has no window, dock or standalone entry point to host in
+      the launcher.
+    issue: "#16109"

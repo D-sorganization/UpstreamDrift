@@ -489,8 +489,8 @@ def test_force_layer_is_validated_recorded_and_forwarded_to_the_worker(
             worker, "export_fit_video", lambda *args, **kwargs: calls.append(kwargs)
         )
         worker.execute(path)
-        assert calls[0]["force_layer"].kinds == ("contact",)
-        assert calls[0]["force_sampler_factory"] is worker.mujoco_force_sampler
+        assert calls[0]["options"].force_layer.kinds == ("contact",)
+        assert calls[0]["options"].force_sampler_factory is worker.mujoco_force_sampler
     finally:
         session.close()
 

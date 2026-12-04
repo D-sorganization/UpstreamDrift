@@ -26,7 +26,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.engines.physics_engines.pinocchio.python.crocoddyl_action import (
+    NodeIntegration,
+    TrackingOptions,
+    TrackReference,
+    TrackState,
     make_action_models,
+    resume_from_candidate,
     tracking_rollout,
 )
 from src.engines.physics_engines.pinocchio.python.crocoddyl_problem import (
@@ -52,6 +57,7 @@ from src.engines.physics_engines.pinocchio.python.marker_kinematics import (
     marker_positions_and_jacobians,
 )
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.motion_matching.acceptance import Horizon
 from src.shared.python.motion_matching.contact_law import GroundPlane
 from src.shared.python.motion_matching.ground_support import capture_to_native_world
@@ -145,6 +151,7 @@ class FitInputs:
 
 
 def sha256_of(path: Path) -> str:
+    """Hex SHA-256 of the file at ``path``."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -188,6 +195,7 @@ def load_inputs(
     weights: FitWeights,
     ground_height_m: float | None,
 ) -> FitInputs:
+    """Load the fit document and capture into validated ``FitInputs``."""
     document = json.loads(document_path.read_text(encoding="utf-8"))
     capture = load_tour_capture(capture_path)
     if attachments_receipt is not None:
@@ -312,17 +320,20 @@ class _PlantContext:
         self.armature_kg_m2 = float(armature_kg_m2)
 
     def acceleration(self, q: Array, v: Array, tau: Array) -> Array:
+        """Joint accelerations for state ``(q, v)`` under torques ``tau``."""
         result = self.plant.accelerations(
             self.map.as_dict(q), self.map.as_dict(v), self.map.as_dict(tau)
         )
         return np.array([result[name] for name in self.map.names], dtype=float)
 
     def derivatives(self, q: Array, v: Array, tau: Array) -> Any:
+        """Partial derivatives of the accelerations with respect to q, v and tau."""
         return self.plant.acceleration_derivatives(
             self.map.as_dict(q), self.map.as_dict(v), self.map.as_dict(tau)
         )
 
     def markers(self, q: Array) -> Array:
+        """World positions of the tracked markers at configuration ``q``."""
         return marker_positions(
             self.pin,
             self.model,
@@ -332,6 +343,7 @@ class _PlantContext:
         )
 
     def markers_and_jacobians(self, q: Array) -> tuple[Array, Array]:
+        """Marker positions and their configuration Jacobians at ``q``."""
         positions, jac_pin = marker_positions_and_jacobians(
             self.pin,
             self.model,
@@ -342,6 +354,7 @@ class _PlantContext:
         return positions, self.map.columns_from_pin(jac_pin)
 
     def effort_vector(self, u: Array) -> Array:
+        """Full joint-torque vector with the actuated entries set from ``u``."""
         tau = np.zeros(self.n)
         tau[self.actuated] = u
         return tau
@@ -428,7 +441,7 @@ def _physical_audit(
     penetration_max = 0.0
     closure_max = 0.0
     weight_fraction = []
-    weight = subject_mass_kg * 9.80665
+    weight = subject_mass_kg * GRAVITY_M_S2
     for k in range(q.shape[0]):
         samples = ctx.plant.contact_forces(ctx.map.as_dict(q[k]), ctx.map.as_dict(v[k]))
         total_normal = 0.0
@@ -510,50 +523,16 @@ def _smooth(q: Array, dt: float, cutoff_hz: float) -> Array:
         return q
 
 
-def _resume_from_candidate(
-    ctx: _PlantContext,
-    candidate_path: Path,
-    q_track: Array,
-    v_track: Array,
-    us0: Array,
-    q_ref: Array,
-    v_ref: Array,
-    a_ref: Array,
-    dt: float,
-    settings: SolverSettings,
-    effort_bounds: Array,
-) -> tuple[Array, Array, Array]:
-    """Overlay a previous candidate on the warm start and continue tracking past its end."""
-    require(
-        candidate_path.exists(), "warm-start candidate must exist", str(candidate_path)
+def _tracking_options(
+    settings: SolverSettings, effort_bounds: Array
+) -> TrackingOptions:
+    """Computed-torque warm-start options drawn from the solver settings."""
+    return TrackingOptions(
+        kp=settings.tracking_kp,
+        kd=settings.tracking_kd,
+        effort_bounds=effort_bounds,
+        ridge=settings.warm_start_ridge,
     )
-    data = np.load(candidate_path)
-    names = tuple(str(n) for n in data["coordinate_order"])
-    require(
-        names == ctx.map.names, "candidate coordinate order must match the document"
-    )
-    m = min(int(data["q"].shape[0]), q_track.shape[0])
-    q_track[:m] = data["q"][:m]
-    v_track[:m] = data["v"][:m]
-    us0[: m - 1] = data["u"][: m - 1]
-    if m < q_track.shape[0]:
-        q_tail, v_tail, u_tail = tracking_rollout(
-            ctx,
-            q_ref[m - 1 :],
-            v_ref[m - 1 :],
-            a_ref[m - 1 :],
-            dt,
-            kp=settings.tracking_kp,
-            kd=settings.tracking_kd,
-            effort_bounds=effort_bounds,
-            ridge=settings.warm_start_ridge,
-            q0=q_track[m - 1],
-            v0=v_track[m - 1],
-        )
-        q_track[m - 1 :] = q_tail
-        v_track[m - 1 :] = v_tail
-        us0[m - 1 :] = u_tail
-    return q_track, v_track, us0
 
 
 def run_fit(
@@ -564,6 +543,7 @@ def run_fit(
     ik_options: MarkerIkOptions | None = None,
     warm_start_candidate: Path | None = None,
 ) -> dict[str, Any]:
+    """Run the staged Crocoddyl fit and return its result."""
     import crocoddyl
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -594,32 +574,20 @@ def run_fit(
     q_smooth = _smooth(q_ik, dt, 12.0)
     v_ik = finite_difference_rates(q_smooth, dt)
     a_ik = finite_difference_rates(v_ik, dt)
-    q_track, v_track, us0 = tracking_rollout(
-        ctx,
-        q_smooth,
-        v_ik,
-        a_ik,
-        dt,
-        kp=settings.tracking_kp,
-        kd=settings.tracking_kd,
-        effort_bounds=effort_bounds,
-        ridge=settings.warm_start_ridge,
-    )
+    tracking = _tracking_options(settings, effort_bounds)
+    q_track, v_track, us0 = tracking_rollout(ctx, q_smooth, v_ik, a_ik, dt, tracking)
     warm_start_source = "tracking_rollout"
     if warm_start_candidate is not None:
-        q_track, v_track, us0 = _resume_from_candidate(
+        resumed = resume_from_candidate(
             ctx,
             warm_start_candidate,
-            q_track,
-            v_track,
-            us0,
-            q_smooth,
-            v_ik,
-            a_ik,
-            dt,
-            settings,
-            effort_bounds,
+            ctx.map.names,
+            TrackState(q_track, v_track, us0),
+            TrackReference(q_smooth, v_ik, a_ik),
+            dt=dt,
+            tracking=tracking,
         )
+        q_track, v_track, us0 = resumed.q, resumed.v, resumed.u
         warm_start_source = f"candidate:{warm_start_candidate}"
     xs0 = [np.concatenate([q_track[k], v_track[k]]) for k in range(n_nodes)]
     ik_summary = {
@@ -677,9 +645,11 @@ def run_fit(
             inputs.weights,
             effort_bounds,
             dt,
-            node_integrator=settings.node_integrator,
-            substeps=settings.node_substeps,
-            rtol=settings.rk45_rtol,
+            NodeIntegration(
+                node_integrator=settings.node_integrator,
+                substeps=settings.node_substeps,
+                rtol=settings.rk45_rtol,
+            ),
         )
         problem = crocoddyl.ShootingProblem(xs_prev[0], running, terminal)
         fddp = crocoddyl.SolverBoxFDDP(problem)
@@ -923,7 +893,8 @@ def _runtime_versions() -> dict[str, str]:
     return versions
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
+    """Command-line parser of the full-body fit."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--document", type=Path, required=True)
     parser.add_argument("--capture", type=Path, default=Path("data/C3D_TA_Driver.c3d"))
@@ -984,9 +955,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ik-iterations", type=int, default=15)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--quiet", action="store_true")
-    args = parser.parse_args(argv)
-    horizon = FitHorizon(args.t_start, args.t_end, 1.0 / args.rate_hz)
-    weights = FitWeights(
+    return parser
+
+
+def _weights_from_args(args: argparse.Namespace) -> FitWeights:
+    """Cost weights named by the ``--*-weight`` flags."""
+    return FitWeights(
         marker=args.marker_weight,
         terminal_marker=args.terminal_marker_weight,
         effort=args.effort_weight,
@@ -994,19 +968,15 @@ def main(argv: list[str] | None = None) -> int:
         range_barrier=args.range_barrier_weight,
         pelvis_yaw=args.pelvis_yaw_weight,
     )
-    inputs = load_inputs(
-        args.document,
-        args.capture,
-        args.attachments_receipt,
-        horizon,
-        weights,
-        args.ground_height,
-    )
+
+
+def _settings_from_args(args: argparse.Namespace) -> SolverSettings:
+    """Solver settings named by the command-line flags; MS-111 fills empty stage ends."""
     continuation_s = tuple(float(t) for t in args.continuation.split(",") if t)
     if not continuation_s and args.ms111_schedule:
         club_name, horizon_name = args.ms111_schedule.split(":", 1)
         continuation_s = ms111_continuation_s(club_name, horizon_name)
-    settings = SolverSettings(
+    return SolverSettings(
         max_iterations=args.max_iterations,
         effort_bound_n_m=args.effort_bound,
         replay_integrator=args.replay_integrator,
@@ -1022,6 +992,21 @@ def main(argv: list[str] | None = None) -> int:
         stage_iterations=args.stage_iterations,
         warm_start_ridge=args.warm_start_ridge,
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point; returns the process exit code."""
+    args = _build_parser().parse_args(argv)
+    horizon = FitHorizon(args.t_start, args.t_end, 1.0 / args.rate_hz)
+    inputs = load_inputs(
+        args.document,
+        args.capture,
+        args.attachments_receipt,
+        horizon,
+        _weights_from_args(args),
+        args.ground_height,
+    )
+    settings = _settings_from_args(args)
     assert_ms111_integrator_parity(settings)
     receipt = run_fit(
         inputs,
@@ -1080,6 +1065,7 @@ class FullBodyFitReceipt:
     diagnostics: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable view of this record."""
         return {
             "status": self.status,
             "converged": self.converged,
