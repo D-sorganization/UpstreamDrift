@@ -238,6 +238,32 @@ def _freshness(
     return "current", None
 
 
+def _missing_source_fields(
+    raw: Mapping[str, Any], *, label: str, reason: str | None
+) -> dict[str, Any]:
+    """Source and review fields of a record whose documentation does not exist."""
+    if any(
+        raw[key] is not None
+        for key in ("source_path", "last_reviewed", "review_due", "reviewed_sha256")
+    ):
+        raise EvidenceContractError(
+            f"{label}: missing documentation cannot declare a source or review"
+        )
+    if reason is None:
+        raise EvidenceContractError(f"{label}: missing documentation needs a reason")
+    return {
+        "source_path": None,
+        "source_commit": None,
+        "source_sha256": None,
+        "url": None,
+        "last_reviewed": None,
+        "review_due": None,
+        "reviewed_sha256": None,
+        "freshness": "missing",
+        "reason": reason,
+    }
+
+
 def _documentation_record(
     raw: Any,
     *,
@@ -278,30 +304,7 @@ def _documentation_record(
         "owner": _non_empty_string(raw["owner"], label=f"{label} owner"),
     }
     if status == "missing":
-        if any(
-            raw[key] is not None
-            for key in ("source_path", "last_reviewed", "review_due", "reviewed_sha256")
-        ):
-            raise EvidenceContractError(
-                f"{label}: missing documentation cannot declare a source or review"
-            )
-        if declared_reason is None:
-            raise EvidenceContractError(
-                f"{label}: missing documentation needs a reason"
-            )
-        record.update(
-            {
-                "source_path": None,
-                "source_commit": None,
-                "source_sha256": None,
-                "url": None,
-                "last_reviewed": None,
-                "review_due": None,
-                "reviewed_sha256": None,
-                "freshness": "missing",
-                "reason": declared_reason,
-            }
-        )
+        record.update(_missing_source_fields(raw, label=label, reason=declared_reason))
         return record
     source_path = _repo_relative(raw["source_path"], label=f"{label} source_path")
     source_sha256 = _tracked_sha256(context, source_path, label=f"{label} source")
@@ -788,6 +791,36 @@ def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> list[str]:
     return [line(headers), line(["-" * w for w in widths]), *(line(r) for r in rows)]
 
 
+def _capability_row(capability: Mapping[str, Any]) -> list[str]:
+    """One rendered capability-table row: evidence, gates, and reason cells."""
+    evidence = "<br>".join(
+        f"`{item['selector'] or item['path']}`"
+        for item in sorted(capability["evidence"], key=lambda i: i["path"])
+    )
+    gates = ", ".join(
+        sorted({f"`{item['gate']}`" for item in capability["evidence"] if item["gate"]})
+    )
+    return [
+        f"`{capability['id']}`",
+        capability["title"],
+        capability["evidence_state"],
+        evidence or "—",
+        gates or "—",
+        capability["reason"] or "—",
+    ]
+
+
+def _known_gaps_section(known_gaps: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The Known Gaps body: a table sorted by id, or an explicit empty statement."""
+    gaps = sorted(known_gaps, key=lambda item: item["id"])
+    if not gaps:
+        return ["No known gaps are declared."]
+    return _table(
+        ["Gap", "Issue", "Scope", "Summary"],
+        [[f"`{g['id']}`", f"#{g['issue']}", g["scope"], g["summary"]] for g in gaps],
+    )
+
+
 def render_evidence_document(
     documentation_registry: Mapping[str, Any],
     capability_registry: Mapping[str, Any],
@@ -835,34 +868,10 @@ def render_evidence_document(
             ),
             "",
         ]
-        rows = []
-        for capability in sorted(engine["capabilities"], key=lambda item: item["id"]):
-            evidence = "<br>".join(
-                f"`{item['selector'] or item['path']}`"
-                for item in sorted(capability["evidence"], key=lambda i: i["path"])
-            )
-            gates = ", ".join(
-                sorted(
-                    {
-                        f"`{item['gate']}`"
-                        for item in capability["evidence"]
-                        if item["gate"]
-                    }
-                )
-            )
-            rows.append(
-                [
-                    f"`{capability['id']}`",
-                    capability["title"],
-                    capability["evidence_state"],
-                    evidence or "—",
-                    gates or "—",
-                    capability["reason"] or "—",
-                ]
-            )
+        capabilities = sorted(engine["capabilities"], key=lambda item: item["id"])
         lines += _table(
             ["Capability", "Title", "Evidence state", "Evidence", "Gate", "Reason"],
-            rows,
+            [_capability_row(capability) for capability in capabilities],
         )
         limitations = sorted(
             {
@@ -875,17 +884,7 @@ def render_evidence_document(
             lines += ["", "Limitations:", ""]
             lines += [f"- {item}" for item in limitations]
     lines += ["", "## Known Gaps", ""]
-    gaps = sorted(capability_registry["known_gaps"], key=lambda item: item["id"])
-    if gaps:
-        lines += _table(
-            ["Gap", "Issue", "Scope", "Summary"],
-            [
-                [f"`{g['id']}`", f"#{g['issue']}", g["scope"], g["summary"]]
-                for g in gaps
-            ],
-        )
-    else:
-        lines.append("No known gaps are declared.")
+    lines += _known_gaps_section(capability_registry["known_gaps"])
     lines += ["", "## Documentation Records", ""]
     lines += _table(
         ["ID", "Title", "Source", "Status", "Owner", "Last reviewed", "Review due"],

@@ -202,10 +202,10 @@
 - **Owner:** unassigned
 - **Issue:** #15014
 - **Branch:** cursor/segment-mass-c3d-fix-e135
-- **PR:** #15036, #15035
+- **PR:** #15036, #15035, #15159, #15088
 - **Paths:** see #15036
 - **Started:** 2026-11-14
-- **Last verified:** 2026-11-14 (`01c67c54`; collated from changes/15014-urdf-mjcf-converter-preserves-joint-and.md)
+- **Last verified:** 2026-11-27 (`504086c0`; collated from changes/15014-mocap-conventions-and-de-leva-guard.md)
 - **Summary:** Fix Dempster/Zatsiorsky segment mass expansion and C3D export placeholder (part a)
 
 ### DL-#15095 · Fix SwingMetricsMixin Test Harness After Velocity Delegation and Add Unit Marker (#15095)
