@@ -254,7 +254,8 @@ def _segment_solid(
         raise ValueError(f"length_share must be in (0, 1], got {length_share}")
     m = params.mass_kg * share
     com = start + axis * DE_LEVA_MALE[segment].com_fraction * length
-    radii = tuple(k / length_share for k in DE_LEVA_MALE[segment].radii)
+    k_sag, k_trans, k_long = DE_LEVA_MALE[segment].radii
+    radii = (k_sag / length_share, k_trans / length_share, k_long / length_share)
     return _solid(name, m, com, inertia_about_axis(m, length, radii, axis))
 
 
