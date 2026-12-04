@@ -45,9 +45,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
 # This branch also drops the two ``ImpactSolverAPI`` parameter rows it
 # cleared (``solve_impact`` and ``solve_with_gear_effect``).
-_MAIN_EXCEPTION_KEY_COUNT = 49
+_MAIN_EXCEPTION_KEY_COUNT = 48
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "2f87de9476e709dda438762ae14a3a3cbaf7d9b15c7826f1d3ab2c87e53cd24a"
+    "0297b9817ce077192e3f270cc13bbce32a601c049f0a37465601f446e4898602"
 )
 
 
@@ -133,9 +133,9 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-# 43 renewed rows, minus the two ``ImpactSolverAPI`` parameter rows cleared
-# by the ClubheadProperties bundle (#16217).
-_WAVE0_COHORT_SIZE = 36
+# 37 renewed rows on main, minus the two ``ImpactSolverAPI`` parameter rows
+# cleared by the ClubheadProperties bundle (#16217).
+_WAVE0_COHORT_SIZE = 35
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
