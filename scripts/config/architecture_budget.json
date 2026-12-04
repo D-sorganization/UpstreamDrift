@@ -39,15 +39,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/shared/python/motion_matching/force_nullspace/tradeoffs.py",
-      "symbol": "explore_torque_tradeoffs",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10436: explore_torque_tradeoffs explores feasible force null spaces and generates torque distribution tradeoffs (254 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/hip_calibration.py",
       "symbol": "hip_rotation_zero",
       "rule": "function-lines",
@@ -353,24 +344,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/anthropometric_geometry.py",
-      "symbol": "build_upper_body",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: upper body builder landing in HO-0; scheduled for decomposition in HO-1 under epic #10162 (387 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/anthropometric_geometry.py",
-      "symbol": "build_upper_body",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: upper body builder parameter count landing in HO-0; scheduled for options object refactoring in HO-1 under epic #10162 (14 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/visual_skeleton.py",
       "symbol": "derive_visual_skeleton",
       "rule": "function-lines",
@@ -453,29 +426,11 @@
     },
     {
       "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
-      "symbol": "_resume_from_candidate",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: _resume_from_candidate restores optimization warm-start states, multipliers, and trajectory knots from prior checkpoint (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
       "symbol": "run_fit",
       "rule": "function-lines",
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10338: run_fit coordinates multi-stage full body dynamic motion matching fitting against C3D point cloud (307 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: CLI entrypoint for full body fitting with argument parsing and execution logging (121 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {
