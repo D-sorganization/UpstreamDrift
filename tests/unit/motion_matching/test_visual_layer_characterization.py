@@ -10,6 +10,9 @@ Each case pins the whole exported MJCF document and the visual-layer receipt:
 Grouping keeps integer mesh face indices apart from coordinates, so the
 tolerance stays meaningful for both, while last-digit floating-point noise
 between runners cannot fail the test and any moved, added or dropped value does.
+``<inertial>`` elements are left out: the visual layer never writes them, and
+their principal-axis quaternions come from an eigendecomposition whose
+eigenvector sign and order depend on the platform's LAPACK.
 """
 
 from __future__ import annotations
@@ -79,6 +82,8 @@ def _fingerprint(spec: str, flags: str) -> dict[str, Any]:
     structure: list[Any] = []
     groups: dict[str, list[float]] = {}
     for element in ET.fromstring(xml).iter():  # nosec B314 - our own output
+        if element.tag == "inertial":
+            continue  # physics mass properties; not the visual layer's output
         structure.append(element.tag)
         for key, text in sorted(element.attrib.items()):
             parsed = _numbers(text)
