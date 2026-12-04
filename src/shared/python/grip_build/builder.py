@@ -28,7 +28,7 @@ from src.shared.python.grip_build.finger_order import lead_finger_curl_order
 from src.shared.python.grip_spec.types import GripSpec, HandGripSpec
 from src.shared.python.model_appearance.grip_hand_mesh import GRIP_RADIUS_RANGE_M
 
-BUILDER_VERSION: Final[str] = "gb2-0.1.0"
+BUILDER_VERSION: Final[str] = "gb2-0.1.1"
 BONE_TOLERANCE_M: Final[float] = 0.0005
 PAD_TOLERANCE_M: Final[float] = 0.002
 _JOINT_NAMES: Final[tuple[str, ...]] = ("mcp", "pip", "dip")
