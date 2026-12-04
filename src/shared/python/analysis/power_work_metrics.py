@@ -128,7 +128,7 @@ def _ensure_joint_power_metrics(result: JointPowerMetrics, t_total: float) -> No
     )
 
 
-def _split_trapezoid(values: np.ndarray, dx: float) -> tuple[float, float]:
+def _split_trapezoid(values: np.ndarray, dx: float | np.ndarray) -> tuple[float, float]:
     """Integrate the positive and negative parts of a sampled signal.
 
     The signal is treated as piecewise linear. On a segment whose endpoints
