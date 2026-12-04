@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[3]
 _SCRIPT = _ROOT / "docs/development/full_body_models/build_full_body_spec.py"
-_GOLDEN = Path(__file__).with_name("fixtures") / "build_full_body_spec_driver.json"
+_GOLDEN = Path(__file__).with_name("fixtures") / "fb_spec_builder_driver.json"
 # The first label of each segment is left out of the candidate: it attaches through a
 # sibling. Leg labels never appear in the candidate.
 _DROPPED = {labels[0] for labels in MARKER_SEGMENTS.values()}
