@@ -73,8 +73,9 @@ def _power_sign_durations(times: np.ndarray, power: np.ndarray) -> tuple[float, 
     up = (p0 < 0) & (p1 > 0)
     if np.any(up):
         w = -p0[up] / (p1[up] - p0[up])
-        gen[up] += w * dt[up]
-        absorb[up] += (1.0 - w) * dt[up]
+        # w is the negative-power fraction of the segment (p0 < 0 -> p1 > 0).
+        absorb[up] += w * dt[up]
+        gen[up] += (1.0 - w) * dt[up]
 
     return float(gen.sum()), float(absorb.sum())
 
@@ -127,7 +128,7 @@ def _ensure_joint_power_metrics(result: JointPowerMetrics, t_total: float) -> No
     )
 
 
-def _split_trapezoid(values: np.ndarray, dx: float) -> tuple[float, float]:
+def _split_trapezoid(values: np.ndarray, dx: float | np.ndarray) -> tuple[float, float]:
     """Integrate the positive and negative parts of a sampled signal.
 
     The signal is treated as piecewise linear. On a segment whose endpoints
@@ -137,7 +138,7 @@ def _split_trapezoid(values: np.ndarray, dx: float) -> tuple[float, float]:
     inflates both totals (their sum, the net integral, is unaffected).
 
     Preconditions: ``values`` is a 1-D array of at least two finite samples
-    and ``dx`` is the uniform sample spacing.
+    and ``dx`` is a scalar or per-interval spacing array (``len(values) - 1``).
 
     Postconditions: the first result is ``>= 0``, the second ``<= 0`` and
     their sum equals ``trapezoid(values, dx=dx)``.
@@ -227,7 +228,8 @@ class PowerWorkMetricsMixin:
 
         torque = torque[:n_samples]
         velocity = velocity[:n_samples]
-        dt = self.dt
+        # Per-interval spacing: sample times may be non-uniform (#16257).
+        dt = np.diff(np.asarray(self.times[:n_samples], dtype=float))
 
         power = torque * velocity
 
