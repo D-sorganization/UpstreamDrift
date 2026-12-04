@@ -48,9 +48,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # (``run_grip_contact_opensim.main`` function-lines and
 # ``export_full_body_osim`` parameters), plus the ``_run_prefix_stage``
 # function-lines row retired by the prefix-stage split (#16224).
-_MAIN_EXCEPTION_KEY_COUNT = 55
+_MAIN_EXCEPTION_KEY_COUNT = 53
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "0f5d24404727bfda6de218caa39b6187dc13fb787a3cf128ec2b815d69afbdc5"
+    "a764f048935956d558098329d71cd98fa89a590016329f7ae6aed337f98b9b05"
 )
 
 
@@ -136,7 +136,7 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-_WAVE0_COHORT_SIZE = 42
+_WAVE0_COHORT_SIZE = 40
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
