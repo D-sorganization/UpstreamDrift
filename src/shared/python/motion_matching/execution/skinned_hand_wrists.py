@@ -115,6 +115,38 @@ def _move(
             frame["placement"] = placement.tolist()
 
 
+def _skinned_wrist_targets(document: Mapping[str, Any]) -> dict[str, Array]:
+    """Skinned pair's wrist joints in the club frame, posed from the spec's grip."""
+    club = assembly_from_spec(document)
+    if club is None:
+        raise ValueError("document has no club to hold")
+    return wrist_joints_m(
+        club, spec_grip_pose(document), handedness=subject_handedness(document)
+    )
+
+
+def uses_skinned_hands(document: Mapping[str, Any]) -> bool:
+    """Whether ``document`` declares the skinned human hands."""
+    return bool(document.get("subject", {}).get("hand_visual_backend") == _BACKEND)
+
+
+def place_wrists_at_skinned_hands(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy of a skinned-hand ``document`` with its wrists at the posed pair.
+
+    For editors that change the grip of a spec already on the skinned hands
+    (``grip_rotation.apply_grip_config``): the wrists follow the pair posed
+    from the document's own ``subject.grip_config``, and the caller records
+    the revision. Preconditions: ``document`` declares ``skinned_human``
+    hands (``ValueError`` otherwise) and as :func:`apply_skinned_hand_wrists`.
+    Postconditions: the input is not mutated; only placements change.
+    """
+    if not uses_skinned_hands(document):
+        raise ValueError("document does not declare skinned_human hands")
+    out = copy.deepcopy(dict(document))
+    _move(out, _skinned_wrist_targets(document), subject_handedness(document))
+    return out
+
+
 def apply_skinned_hand_wrists(document: Mapping[str, Any]) -> dict[str, Any]:
     """New spec revision with the wrist joints at the skinned hands' wrists.
 
@@ -132,10 +164,7 @@ def apply_skinned_hand_wrists(document: Mapping[str, Any]) -> dict[str, Any]:
     applying it to its own result returns an equal document.
     """
     handedness = subject_handedness(document)
-    club = assembly_from_spec(document)
-    if club is None:
-        raise ValueError("document has no club to hold")
-    target = wrist_joints_m(club, spec_grip_pose(document), handedness=handedness)
+    target = _skinned_wrist_targets(document)
     now = wrist_joints_in_club_m(document)
     out = copy.deepcopy(dict(document))
     placed = all(np.allclose(now[side], target[side], atol=1e-12) for side in target)
