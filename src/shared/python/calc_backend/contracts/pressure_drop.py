@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class PressureDropRequest(BaseModel):
+
+class PressureDropRequest(FiniteRequest):
     """Request model for pressure drop calculation (legacy simple API)."""
 
     pipe_diameter_m: float = Field(..., gt=0, description="Pipe inner diameter [m]")
