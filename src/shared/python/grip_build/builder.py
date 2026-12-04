@@ -55,6 +55,21 @@ class FlatHandCurlBuilder:
         geometry: GripGeometry | None = None,
         contact_model: ContactDistanceModel | None = None,
     ) -> GripBuildResult:
+        """Curl the lead-hand fingers until each phalanx contacts the grip.
+
+        Args:
+            spec: Grip specification; ``spec.lead`` must be a ``HandGripSpec``.
+            geometry: Grip geometry; defaults to the registered grip preset.
+            contact_model: Contact distance model; falls back to this builder's
+                model, then to the registered default.
+
+        Returns:
+            Per-finger joint angles, contact clearances and build status.
+
+        Raises:
+            TypeError: If ``spec`` or ``spec.lead`` has the wrong type.
+            ValueError: If the grip geometry is outside the supported range.
+        """
         if not isinstance(spec, GripSpec):
             raise TypeError(f"spec must be GripSpec, got {type(spec).__name__}")
         geometry = geometry if geometry is not None else get_grip_preset()
@@ -209,6 +224,16 @@ class FlatHandCurlBuilder:
         geometry: GripGeometry | None = None,
         contact_model: ContactDistanceModel | None = None,
     ) -> FullGripBuildResult:
+        """Build the full two-hand grip by delegating to ``build_full_grip``.
+
+        Args:
+            spec: Grip specification for both hands.
+            geometry: Grip geometry; ``None`` uses the registered preset.
+            contact_model: Contact distance model; falls back to this builder's.
+
+        Returns:
+            The full grip build result for lead and trail hands.
+        """
         from src.shared.python.grip_build.full_builder import build_full_grip
 
         model = contact_model or self.contact_model
