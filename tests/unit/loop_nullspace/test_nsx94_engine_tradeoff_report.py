@@ -114,3 +114,47 @@ def test_regenerated_myosuite_entry_matches_schema() -> None:
             ],
         }
     )
+
+
+_PINNED_FIXTURE = "pinned-myoelbow-1dof6muscles"
+
+
+def _myosuite_entry(doc: dict) -> dict:
+    return next(e for e in doc["entries"] if e["engine"] == "myosuite")
+
+
+def test_myosuite_entry_comes_from_the_pinned_myosuite_model() -> None:
+    """R11: the committed ``myosuite`` row is the pinned MyoSuite elbow."""
+    entry = _myosuite_entry(load_tradeoff_report())
+    assert entry["fixture"] == _PINNED_FIXTURE
+    sha = entry["model_sha256"]
+    assert isinstance(sha, str) and len(sha) == 64
+    int(sha, 16)
+    assert isinstance(entry["engine_version"], str) and entry["engine_version"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("fixture", "mjcf-antagonist-elbow", "pinned"),
+        ("model_sha256", "not-a-hash", "model_sha256"),
+        ("engine_version", "", "engine_version"),
+    ],
+)
+def test_harness_rejects_a_myosuite_stand_in(
+    field: str, value: str, match: str
+) -> None:
+    """A hand-written MJCF stand-in never satisfies the ``myosuite`` row."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)[field] = value
+    with pytest.raises(ValueError, match=match):
+        validate_tradeoff_report(bad)
+
+
+def test_producer_fails_closed_without_the_pinned_model(tmp_path: Path) -> None:
+    """No silent fallback: a missing ``myo_sim`` checkout raises."""
+    pytest.importorskip("mujoco")
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+
+    with pytest.raises(FileNotFoundError, match="myo_sim"):
+        report.myosuite_elbow_model_path(tmp_path)

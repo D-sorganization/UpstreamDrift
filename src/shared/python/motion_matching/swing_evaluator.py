@@ -81,14 +81,17 @@ class ClosureAudit:
 
     @property
     def max_closure_mm(self) -> float:
+        """Backward-compatible alias for ``max_closure_translation_mm``."""
         return self.max_closure_translation_mm
 
     @property
     def mean_closure_mm(self) -> float:
+        """Backward-compatible alias for ``mean_closure_translation_mm``."""
         return self.mean_closure_translation_mm
 
     @property
     def worst_frame(self) -> int:
+        """Backward-compatible alias for ``worst_translation_frame``."""
         return self.worst_translation_frame
 
 
@@ -104,6 +107,7 @@ class SwingEvaluationReport:
     coverage_fraction: float
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the report to plain JSON-compatible dictionaries."""
         closure_dict = vars(self.closure).copy()
         closure_dict["max_closure_mm"] = self.closure.max_closure_mm
         closure_dict["mean_closure_mm"] = self.closure.mean_closure_mm
@@ -116,6 +120,119 @@ class SwingEvaluationReport:
             "ground_penetration": vars(self.ground_penetration),
             "closure": closure_dict,
         }
+
+
+@dataclass(frozen=True)
+class ContactClosureSamples:
+    """Per-node contact and weld-closure samples audited alongside tracking.
+
+    Attributes:
+        sphere_bottom_z: (nodes, spheres) bottom height of each contact sphere [m].
+        ground_height_m: Ground plane height [m].
+        closure_errors_m: Per-node weld closure translation residual [m].
+        closure_rotations_rad: Optional per-node weld closure rotation residual [rad].
+    """
+
+    sphere_bottom_z: Array
+    ground_height_m: float
+    closure_errors_m: Array
+    closure_rotations_rad: Array | None = None
+
+    def __post_init__(self) -> None:
+        dims = {"sphere_bottom_z": 2, "closure_errors_m": 1, "closure_rotations_rad": 1}
+        for name, want in dims.items():
+            value = getattr(self, name)
+            if value is not None and np.ndim(value) != want:
+                raise ValueError(f"{name} must be {want}-D; got ndim={np.ndim(value)}")
+        if not np.isfinite(self.ground_height_m):
+            raise ValueError(
+                f"ground_height_m must be finite: {self.ground_height_m!r}"
+            )
+
+
+def _rmse_mm(dist_m: Array) -> float:
+    """Root-mean-square of a flat distance population in mm (NaN when empty)."""
+    if len(dist_m) == 0:
+        return float("nan")
+    return float(np.sqrt(np.mean(dist_m**2)) * 1000.0)
+
+
+def _phase_windows(
+    time_s: Array, t_events: dict[str, float] | None
+) -> list[tuple[SwingPhase, float, float]]:
+    """Phase time windows; impact is only emitted for a declared impact event."""
+    t_start = float(time_s[0])
+    t_end = float(time_s[-1])
+    t_span = t_end - t_start
+    t_addr_end = t_start + min(0.30, 0.2 * t_span)
+
+    if t_events is None or "impact" not in t_events:
+        t_ds_start = t_start + 0.6 * t_span
+        t_ft_start = t_start + 0.78 * t_span
+        return [
+            (SwingPhase.ADDRESS, t_start, t_addr_end),
+            (SwingPhase.BACKSWING, t_addr_end, t_ds_start),
+            (SwingPhase.DOWNSWING, t_ds_start, t_ft_start),
+            (SwingPhase.FOLLOW_THROUGH, t_ft_start, t_end),
+        ]
+
+    t_impact = float(t_events["impact"])
+    t_tob = float(t_events.get("top_of_backswing", t_start + 0.6 * t_span))
+    half_win = min(0.03, 0.05 * t_span)
+    t_imp_start = max(t_tob, t_impact - half_win)
+    t_imp_end = min(t_end, t_impact + half_win)
+    return [
+        (SwingPhase.ADDRESS, t_start, min(t_addr_end, t_tob)),
+        (SwingPhase.BACKSWING, min(t_addr_end, t_tob), t_tob),
+        (SwingPhase.DOWNSWING, t_tob, t_imp_start),
+        (SwingPhase.IMPACT, t_imp_start, t_imp_end),
+        (SwingPhase.FOLLOW_THROUGH, t_imp_end, t_end),
+    ]
+
+
+def _ground_penetration_audit(
+    sphere_bottom_z: Array, ground_height_m: float
+) -> GroundPenetrationAudit:
+    """Audit penetration = max(0, ground_height - sphere_bottom_z)."""
+    penetrations = np.maximum(0.0, ground_height_m - sphere_bottom_z)
+    worst_frame, worst_sphere = np.unravel_index(
+        np.argmax(penetrations), penetrations.shape
+    )
+    return GroundPenetrationAudit(
+        max_penetration_mm=float(np.max(penetrations)) * 1000.0,
+        mean_penetration_mm=float(np.mean(penetrations)) * 1000.0,
+        penetration_frames=int(np.sum(np.any(penetrations > 1e-4, axis=1))),
+        worst_frame=int(worst_frame),
+        worst_sphere_index=int(worst_sphere),
+    )
+
+
+def _closure_audit(
+    closure_errors_m: Array, closure_rotations_rad: Array | None
+) -> ClosureAudit:
+    """Audit weld closure translation (mm) and rotation (rad) separately."""
+    if len(closure_errors_m) > 0:
+        max_c_trans = float(np.max(closure_errors_m)) * 1000.0
+        mean_c_trans = float(np.mean(closure_errors_m)) * 1000.0
+        worst_c_trans_frame = int(np.argmax(closure_errors_m))
+    else:
+        max_c_trans, mean_c_trans, worst_c_trans_frame = 0.0, 0.0, 0
+
+    if closure_rotations_rad is not None and len(closure_rotations_rad) > 0:
+        max_c_rot = float(np.max(closure_rotations_rad))
+        mean_c_rot = float(np.mean(closure_rotations_rad))
+        worst_c_rot_frame = int(np.argmax(closure_rotations_rad))
+    else:
+        max_c_rot, mean_c_rot, worst_c_rot_frame = 0.0, 0.0, 0
+
+    return ClosureAudit(
+        max_closure_translation_mm=max_c_trans,
+        mean_closure_translation_mm=mean_c_trans,
+        worst_translation_frame=worst_c_trans_frame,
+        max_closure_rotation_rad=max_c_rot,
+        mean_closure_rotation_rad=mean_c_rot,
+        worst_rotation_frame=worst_c_rot_frame,
+    )
 
 
 class SwingEvaluator:
@@ -149,10 +266,7 @@ class SwingEvaluator:
         pred_markers: Array,
         target_markers: Array,
         valid: NDArray[np.bool_],
-        sphere_bottom_z: Array,
-        ground_height_m: float,
-        closure_errors_m: Array,
-        closure_rotations_rad: Array | None = None,
+        contact: ContactClosureSamples,
         t_events: dict[str, float] | None = None,
     ) -> SwingEvaluationReport:
         """Run comprehensive audit on tracking and contact feasibility."""
@@ -164,170 +278,79 @@ class SwingEvaluator:
             target_markers.shape == (n_nodes, n_markers, 3),
             "target_markers shape mismatch",
         )
-        require(sphere_bottom_z.shape[0] == n_nodes, "sphere_bottom_z node mismatch")
+        require(
+            contact.sphere_bottom_z.shape[0] == n_nodes,
+            "sphere_bottom_z node mismatch",
+        )
 
         # Per-marker distance errors in metres: (nodes, markers)
         diff = pred_markers - target_markers
         # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~3x faster than np.linalg.norm(..., axis=2)
         dist_m = np.sqrt(np.einsum("ijk,ijk->ij", diff, diff))
 
-        # Overall RMSE
-        all_valid_dist = dist_m[valid]
-        overall_rmse_mm = (
-            float(np.sqrt(np.mean(all_valid_dist**2)) * 1000.0)
-            if len(all_valid_dist) > 0
-            else float("nan")
+        return SwingEvaluationReport(
+            overall_rmse_mm=_rmse_mm(dist_m[valid]),
+            segments=self._segment_metrics(dist_m, valid),
+            phases=self._phase_metrics(
+                time_s, dist_m, valid, _phase_windows(time_s, t_events)
+            ),
+            ground_penetration=_ground_penetration_audit(
+                contact.sphere_bottom_z, contact.ground_height_m
+            ),
+            closure=_closure_audit(
+                contact.closure_errors_m, contact.closure_rotations_rad
+            ),
+            coverage_fraction=float(np.mean(valid)) if valid.size > 0 else 0.0,
         )
-        coverage = float(np.mean(valid)) if valid.size > 0 else 0.0
 
-        # Segment breakdown
+    def _segment_metrics(
+        self, dist_m: Array, valid: NDArray[np.bool_]
+    ) -> dict[str, SegmentMetric]:
+        """Per anatomical segment RMSE, max error and coverage."""
         segments: dict[str, SegmentMetric] = {}
         for seg_name, mask in self._segment_masks.items():
             seg_valid = valid[:, mask]
             seg_dist = dist_m[:, mask][seg_valid]
-            if len(seg_dist) > 0:
-                seg_rmse = float(np.sqrt(np.mean(seg_dist**2)) * 1000.0)
-                seg_max = float(np.max(seg_dist) * 1000.0)
-            else:
-                seg_rmse, seg_max = float("nan"), float("nan")
+            seg_max = (
+                float(np.max(seg_dist) * 1000.0) if len(seg_dist) > 0 else float("nan")
+            )
             segments[seg_name] = SegmentMetric(
                 name=seg_name,
                 marker_count=int(np.sum(mask)),
-                rmse_mm=seg_rmse,
+                rmse_mm=_rmse_mm(seg_dist),
                 max_error_mm=seg_max,
                 coverage_fraction=(
                     float(np.mean(seg_valid)) if seg_valid.size > 0 else 0.0
                 ),
             )
+        return segments
 
-        # Phase breakdown
-        # Default phases based on time if events not provided
-        t_start = float(time_s[0])
-        t_end = float(time_s[-1])
-        t_span = t_end - t_start
-
-        phase_windows: list[tuple[SwingPhase, float, float]] = []
-
-        if t_events is not None and "impact" in t_events:
-            t_impact = float(t_events["impact"])
-            t_tob = float(t_events.get("top_of_backswing", t_start + 0.6 * t_span))
-            half_win = min(0.03, 0.05 * t_span)
-            t_imp_start = max(t_tob, t_impact - half_win)
-            t_imp_end = min(t_end, t_impact + half_win)
-
-            t_addr_end = t_start + min(0.30, 0.2 * t_span)
-            phase_windows.append((SwingPhase.ADDRESS, t_start, min(t_addr_end, t_tob)))
-            phase_windows.append((SwingPhase.BACKSWING, min(t_addr_end, t_tob), t_tob))
-            phase_windows.append((SwingPhase.DOWNSWING, t_tob, t_imp_start))
-            phase_windows.append((SwingPhase.IMPACT, t_imp_start, t_imp_end))
-            phase_windows.append((SwingPhase.FOLLOW_THROUGH, t_imp_end, t_end))
-        else:
-            t_addr_end = t_start + min(0.30, 0.2 * t_span)
-            t_ds_start = t_start + 0.6 * t_span
-            t_ft_start = t_start + 0.78 * t_span
-            phase_windows.append((SwingPhase.ADDRESS, t_start, t_addr_end))
-            phase_windows.append((SwingPhase.BACKSWING, t_addr_end, t_ds_start))
-            phase_windows.append((SwingPhase.DOWNSWING, t_ds_start, t_ft_start))
-            phase_windows.append((SwingPhase.FOLLOW_THROUGH, t_ft_start, t_end))
-
-        phases: dict[str, PhaseMetric] = {}
+    def _phase_metrics(
+        self,
+        time_s: Array,
+        dist_m: Array,
+        valid: NDArray[np.bool_],
+        phase_windows: list[tuple[SwingPhase, float, float]],
+    ) -> dict[str, PhaseMetric]:
+        """Overall, club and feet RMSE within each non-empty phase window."""
+        n_markers = valid.shape[1]
         club_mask = self._segment_masks.get("club", np.zeros(n_markers, dtype=bool))
         feet_mask = self._segment_masks.get("feet", np.zeros(n_markers, dtype=bool))
 
+        phases: dict[str, PhaseMetric] = {}
         for phase_enum, p_t0, p_t1 in phase_windows:
             idx = np.where((time_s >= p_t0) & (time_s <= p_t1))[0]
             if len(idx) == 0:
                 continue
             p_val = valid[idx]
-            p_dist = dist_m[idx][p_val]
-            p_overall = (
-                float(np.sqrt(np.mean(p_dist**2)) * 1000.0)
-                if len(p_dist) > 0
-                else float("nan")
-            )
-
-            # Club
-            c_val = valid[idx][:, club_mask]
-            c_dist = dist_m[idx][:, club_mask][c_val]
-            p_club = (
-                float(np.sqrt(np.mean(c_dist**2)) * 1000.0)
-                if len(c_dist) > 0
-                else float("nan")
-            )
-
-            # Feet
-            f_val = valid[idx][:, feet_mask]
-            f_dist = dist_m[idx][:, feet_mask][f_val]
-            p_feet = (
-                float(np.sqrt(np.mean(f_dist**2)) * 1000.0)
-                if len(f_dist) > 0
-                else float("nan")
-            )
-
+            p_dist = dist_m[idx]
             phases[phase_enum.value] = PhaseMetric(
                 phase=phase_enum,
                 start_time_s=p_t0,
                 end_time_s=p_t1,
                 frame_count=len(idx),
-                overall_rmse_mm=p_overall,
-                club_rmse_mm=p_club,
-                feet_rmse_mm=p_feet,
+                overall_rmse_mm=_rmse_mm(p_dist[p_val]),
+                club_rmse_mm=_rmse_mm(p_dist[:, club_mask][p_val[:, club_mask]]),
+                feet_rmse_mm=_rmse_mm(p_dist[:, feet_mask][p_val[:, feet_mask]]),
             )
-
-        # Ground penetration audit
-        # penetration = max(0, ground_height - sphere_bottom_z)
-        penetrations = np.maximum(0.0, ground_height_m - sphere_bottom_z)
-        max_pen_m = float(np.max(penetrations))
-        mean_pen_m = float(np.mean(penetrations))
-        worst_frame, worst_sphere = np.unravel_index(
-            np.argmax(penetrations), penetrations.shape
-        )
-        pen_frames = int(np.sum(np.any(penetrations > 1e-4, axis=1)))
-
-        ground_audit = GroundPenetrationAudit(
-            max_penetration_mm=max_pen_m * 1000.0,
-            mean_penetration_mm=mean_pen_m * 1000.0,
-            penetration_frames=pen_frames,
-            worst_frame=int(worst_frame),
-            worst_sphere_index=int(worst_sphere),
-        )
-
-        # Weld closure audit
-        max_c_trans = (
-            float(np.max(closure_errors_m)) * 1000.0
-            if len(closure_errors_m) > 0
-            else 0.0
-        )
-        mean_c_trans = (
-            float(np.mean(closure_errors_m)) * 1000.0
-            if len(closure_errors_m) > 0
-            else 0.0
-        )
-        worst_c_trans_frame = (
-            int(np.argmax(closure_errors_m)) if len(closure_errors_m) > 0 else 0
-        )
-
-        if closure_rotations_rad is not None and len(closure_rotations_rad) > 0:
-            max_c_rot = float(np.max(closure_rotations_rad))
-            mean_c_rot = float(np.mean(closure_rotations_rad))
-            worst_c_rot_frame = int(np.argmax(closure_rotations_rad))
-        else:
-            max_c_rot, mean_c_rot, worst_c_rot_frame = 0.0, 0.0, 0
-
-        closure_audit = ClosureAudit(
-            max_closure_translation_mm=max_c_trans,
-            mean_closure_translation_mm=mean_c_trans,
-            worst_translation_frame=worst_c_trans_frame,
-            max_closure_rotation_rad=max_c_rot,
-            mean_closure_rotation_rad=mean_c_rot,
-            worst_rotation_frame=worst_c_rot_frame,
-        )
-
-        return SwingEvaluationReport(
-            overall_rmse_mm=overall_rmse_mm,
-            segments=segments,
-            phases=phases,
-            ground_penetration=ground_audit,
-            closure=closure_audit,
-            coverage_fraction=coverage,
-        )
+        return phases
