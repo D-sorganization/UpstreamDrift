@@ -84,6 +84,23 @@ def require_counterfactual_capability(
         )
 
 
+def validated_fixed_state(
+    q: Any, v: Any, tau: Any, *, nq: int, nv: int, n_act: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Finite ``q`` ``(nq,)``, ``v`` ``(nv,)`` and ``tau`` ``(n_act,)`` as arrays.
+
+    Shared adapter precondition for ``compute_zvcf_v2``; raises ``ValueError``.
+    """
+    arrays = []
+    for name, value, size in (("q", q, nq), ("v", v, nv), ("tau", tau, n_act)):
+        require(value is not None, f"{name} must be provided")
+        arr = np.asarray(value, dtype=float).reshape(-1)
+        require(arr.shape == (size,), f"{name} must have shape ({size},)", arr.shape)
+        require(check_finite(arr), f"{name} must be finite", value=arr)
+        arrays.append(arr)
+    return arrays[0], arrays[1], arrays[2]
+
+
 _FORCE_TERMS = ("gravity", "coriolis", "elastic", "damping", "preload")
 DRIFT_COMPONENTS = (*_FORCE_TERMS, "baumgarte", "constraint_curvature")
 _CLOSURE_TERMS = ("constraint_curvature", "baumgarte", "baumgarte_static")
