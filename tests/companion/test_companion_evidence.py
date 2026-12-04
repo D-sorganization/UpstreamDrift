@@ -678,3 +678,108 @@ def test_schema_rejects_mutable_links_and_unqualified_promotion(
 def test_evidence_module_imports_nothing_from_src() -> None:
     text = (REPO_ROOT / "scripts/companion_evidence.py").read_text(encoding="utf-8")
     assert "from src" not in text and "import src" not in text
+
+
+# --- characterization pins (architecture-budget refactor, #15029) ----------
+
+
+def _render_fixture(*, gaps: bool) -> str:
+    def cap(cid: str, state: str, evidence: list, reason: Any, limits: list) -> dict:
+        return {
+            "id": cid,
+            "title": cid.upper(),
+            "evidence_state": state,
+            "evidence": evidence,
+            "reason": reason,
+            "limitations": limits,
+        }
+
+    test_ev = {"path": "tests/t.py", "selector": "tests/t.py::x", "gate": "ci.yml"}
+    artifact_ev = {"path": "docs/r.json", "selector": None, "gate": None}
+    engines = [
+        {
+            "id": "mujoco",
+            "runtime_availability": {"state": "available", "reason": None},
+            "documentation_ids": ["zeta", "alpha"],
+            "capabilities": [
+                cap("z", "unqualified", [], "No gate.", ["shared", "b-limit"]),
+                cap("a", "qualified", [test_ev, artifact_ev], None, ["shared"]),
+            ],
+        },
+        {
+            "id": "drake",
+            "runtime_availability": {"state": "conditional", "reason": "Extra."},
+            "documentation_ids": [],
+            "capabilities": [],
+        },
+    ]
+    known_gaps = [
+        {"id": "g2", "issue": 2, "scope": "engine", "summary": "Second."},
+        {"id": "g1", "issue": 1, "scope": "catalog", "summary": "First."},
+    ]
+    docs: list[dict[str, Any]] = [
+        {"id": "zeta", "title": "Zeta", "source_path": None, "status": "missing"},
+        {"id": "alpha", "title": "Alpha", "source_path": "docs/a.md"},
+    ]
+    for record, reviewed in zip(docs, (None, "2026-09-01"), strict=True):
+        record.update(owner="core", last_reviewed=reviewed, review_due=reviewed)
+        record.setdefault("status", "active")
+    return companion_evidence.render_evidence_document(
+        {"documentation": docs},
+        {"engines": engines, "known_gaps": known_gaps if gaps else []},
+        engine_facts={
+            "mujoco": {"name": "MuJoCo", "support_tier": "supported"},
+            "drake": {"name": "Drake", "support_tier": "experimental"},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("gaps", "digest"),
+    [
+        (True, "861014d8afcfacb2b82d609eaf7c3b51d74068b71d0b62d419dd40b10a62a9df"),
+        (False, "158c0b3d291633307633335444e9950d17eb094eab8794f0ad5c9814bc169a2e"),
+    ],
+)
+def test_render_evidence_document_is_byte_stable(gaps: bool, digest: str) -> None:
+    rendered = _render_fixture(gaps=gaps)
+    assert hashlib.sha256(rendered.encode("utf-8")).hexdigest() == digest
+    assert ("No known gaps are declared." in rendered) is not gaps
+
+
+def test_documentation_record_branches_are_pinned() -> None:
+    records = [
+        *_parse_docs(_doc(status="deprecated", reason="Superseded.")),
+        *_parse_docs(_doc(last_reviewed=None, review_due=None, reviewed_sha256=None)),
+        *_parse_docs(
+            _doc(last_reviewed=None, review_due=None, reviewed_sha256=None, reason="R")
+        ),
+        *_parse_docs(_doc(reviewed_sha256=OTHER_SHA)),
+        *_parse_docs(
+            _doc(
+                status="missing",
+                source_path=None,
+                last_reviewed=None,
+                review_due=None,
+                reviewed_sha256=None,
+                reason="Absent.",
+            )
+        ),
+    ]
+    payload = json.dumps(records, sort_keys=True).encode("utf-8")
+    assert (
+        hashlib.sha256(payload).hexdigest()
+        == "5b2a864c648bf3f24a474c3ee05524c13621dc62e444943a3a847b2a988eaf25"
+    )
+    with pytest.raises(
+        companion_evidence.EvidenceContractError, match="needs a reason"
+    ):
+        _parse_docs(
+            _doc(
+                status="missing",
+                source_path=None,
+                last_reviewed=None,
+                review_due=None,
+                reviewed_sha256=None,
+            )
+        )
