@@ -581,33 +581,47 @@ def _sha(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+@dataclass(frozen=True)
+class VideoExportOptions:
+    """Optional overlay layers and force rendering for :func:`export_fit_video`.
+
+    Invariants: shape/caption options are typed, and an enabled ``force_layer``
+    comes with a ``force_sampler_factory``.
+    """
+
+    shaft_evidence: ShaftAxisEvidence | None = None
+    shape_overlay: ShapeOverlayOptions | None = None
+    caption_overlay: CaptionOverlayOptions | None = None
+    force_layer: ForceLayer | None = None
+    force_sampler_factory: ForceSamplerFactory | None = None
+    visual_package: FitVisualPackage | None = None
+
+    def __post_init__(self) -> None:
+        _validate_overlay_options(self.shape_overlay, self.caption_overlay)
+        if (
+            self.force_layer is not None
+            and self.force_layer.enabled
+            and self.force_sampler_factory is None
+        ):
+            raise ValueError("An enabled force layer requires a force sampler factory")
+
+
 def export_fit_video(
     library: NecromatcherLibrary,
     fit_id: str,
     destination: Path,
     *,
     selected_frames: Sequence[int] = (),
-    shaft_evidence: ShaftAxisEvidence | None = None,
-    shape_overlay: ShapeOverlayOptions | None = None,
-    caption_overlay: CaptionOverlayOptions | None = None,
-    force_layer: ForceLayer | None = None,
-    force_sampler_factory: ForceSamplerFactory | None = None,
-    visual_package: FitVisualPackage | None = None,
+    options: VideoExportOptions | None = None,
 ) -> dict[str, Any]:
     """Publish a new MP4/PNG/manifest directory only after complete codec verification.
 
     Preconditions: hash-bound native fit, contiguous uniform source PTS and selected
     PNG indices inside that fit. Postcondition: source bytes remain untouched and
     output hashes, frame identities and unqualified scientific status are recorded.
-    An enabled ``force_layer`` additionally requires ``force_sampler_factory``.
+    Overlay and force settings are validated by :class:`VideoExportOptions`.
     """
-    _validate_overlay_options(shape_overlay, caption_overlay)
-    if (
-        force_layer is not None
-        and force_layer.enabled
-        and force_sampler_factory is None
-    ):
-        raise ValueError("An enabled force layer requires a force sampler factory")
+    opts = options if options is not None else VideoExportOptions()
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
@@ -617,7 +631,12 @@ def export_fit_video(
     if any(type(index) is not int or index not in indices for index in selected_frames):
         raise ValueError("Selected PNG frames must belong to the bound fit")
     anatomy, missing, overlays = _prepare_export_layers(
-        library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
+        library,
+        binding,
+        opts.shaft_evidence,
+        opts.shape_overlay,
+        opts.caption_overlay,
+        opts.visual_package,
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
@@ -627,11 +646,14 @@ def export_fit_video(
         staging.mkdir()
         force = (
             ForceLayerRenderer(
-                binding, force_layer, force_sampler_factory, _rigid_segments(binding)
+                binding,
+                opts.force_layer,
+                opts.force_sampler_factory,
+                _rigid_segments(binding),
             )
-            if force_layer is not None
-            and force_layer.enabled
-            and force_sampler_factory is not None
+            if opts.force_layer is not None
+            and opts.force_layer.enabled
+            and opts.force_sampler_factory is not None
             else None
         )
         context = _ExportContext(binding, library, anatomy, missing, overlays, force)
