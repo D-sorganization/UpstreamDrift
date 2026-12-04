@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import warnings
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -170,13 +170,228 @@ def explore_torque_tradeoffs(
         "angle": "rad",
     }
 
-    def evaluate_alternative(
+    evaluate_alternative = _TradeoffContext(
+        space,
+        tolerance,
+        lead_idx,
+        trail_idx,
+        grip_idx,
+        ground_idx,
+        joint_velocities,
+        units,
+    ).evaluate
+
+    alternatives = [
+        *_arm_alternatives(
+            evaluate_alternative,
+            n,
+            (lead_idx, trail_idx, grip_idx, ground_idx),
+            constraints,
+        ),
+        *_contact_alternatives(
+            evaluate_alternative, n, grip_idx, ground_idx, constraints
+        ),
+    ]
+
+    default_rationale = (
+        "Conservative default distributes dynamic swing reaction torques across lead and trail arm kinematic chains "
+        "while maintaining reserve torque margins below actuator peak capacities and preserving ground contact COP "
+        "within support boundaries. Avoids single-arm saturation and excessive grip shear."
+    )
+
+    return TorqueDistributionTradeoff(
+        alternatives=tuple(alternatives),
+        default_rationale=default_rationale,
+        selected_default_name="conservative_default",
+    )
+
+
+def _arm_alternatives(
+    evaluate_alternative: Callable[..., TradeoffAlternative],
+    n: int,
+    index_groups: tuple[list[int], list[int], list[int], list[int]],
+    constraints: ForceConstraints,
+) -> list[TradeoffAlternative]:
+    """Strategies 1-6: baseline, conservative default and the trail-arm reductions."""
+    lead_idx, trail_idx, grip_idx, ground_idx = index_groups
+    alternatives: list[TradeoffAlternative] = []
+
+    # 1. baseline_minimum_effort
+    w_base = np.ones(n)
+    alternatives.append(
+        evaluate_alternative(
+            "baseline_minimum_effort",
+            "unweighted minimum-effort distribution (least squares)",
+            w_base,
+            constraints,
+            "Unweighted minimum-effort distribution allocating reaction load uniformly across degrees of freedom.",
+        )
+    )
+
+    # 2. conservative_default
+    w_cons = _group_weights(
+        n, (lead_idx, 1.0), (trail_idx, 1.5), (grip_idx, 1.2), (ground_idx, 1.0)
+    )
+    alternatives.append(
+        evaluate_alternative(
+            "conservative_default",
+            "conservative balanced distribution with torque safety margins",
+            w_cons,
+            constraints,
+            "Conservative default distributes dynamic swing reaction torques across lead and trail arm kinematic chains while maintaining reserve torque margins below actuator peak capacities and preserving ground contact COP within support boundaries. Avoids single-arm saturation and excessive grip shear.",
+        )
+    )
+
+    # 3. trail_arm_reduced_50
+    w_50 = _group_weights(n, (lead_idx, 1.0), (trail_idx, 2.5))
+    alternatives.append(
+        evaluate_alternative(
+            "trail_arm_reduced_50",
+            "reduced trail arm share (50% target reduction)",
+            w_50,
+            constraints,
+            "Penalizes trail arm involvement by approximately 50%, shifting dynamic swing load onto the lead arm kinematic chain.",
+        )
+    )
+
+    # 4. trail_arm_reduced_80
+    w_80 = _group_weights(n, (lead_idx, 1.0), (trail_idx, 8.0))
+    alternatives.append(
+        evaluate_alternative(
+            "trail_arm_reduced_80",
+            "heavily reduced trail arm share (80% target reduction)",
+            w_80,
+            constraints,
+            "Heavily reduces trail arm contribution to ~20% of baseline, requiring significant lead arm torque authority.",
+        )
+    )
+
+    # 5. hard_zero_trail
+    c_zero = _zero_trail_constraints(constraints, trail_idx)
+    alternatives.append(
+        evaluate_alternative(
+            "hard_zero_trail",
+            "hard zero trail arm effort (lead arm carries full upper body load)",
+            np.ones(n),
+            c_zero,
+            "Strictly zeroes out trail arm torques, forcing the lead arm and body structure to support 100% of upper-extremity reactions. Infeasible if lead bounds are exceeded.",
+        )
+    )
+
+    # 6. relaxed_minimum_trail
+    w_relaxed = _group_weights(n, (lead_idx, 1.0), (trail_idx, 50.0))
+    alternatives.append(
+        evaluate_alternative(
+            "relaxed_minimum_trail",
+            "relaxed minimum trail arm load (closest admissible solution)",
+            w_relaxed,
+            constraints,
+            "Finds the closest physically admissible solution when hard-zero trail is infeasible by heavily penalizing trail arm involvement while respecting actuator capacity bounds.",
+        )
+    )
+
+    return alternatives
+
+
+def _contact_alternatives(
+    evaluate_alternative: Callable[..., TradeoffAlternative],
+    n: int,
+    grip_idx: list[int],
+    ground_idx: list[int],
+    constraints: ForceConstraints,
+) -> list[TradeoffAlternative]:
+    """Strategies 7-8, each only when its contact index group is given."""
+    alternatives: list[TradeoffAlternative] = []
+    # 7. grip_squeeze_minimized (if grip_indices given)
+    if grip_idx:
+        w_grip = _group_weights(n, (grip_idx, 20.0))
+        alternatives.append(
+            evaluate_alternative(
+                "grip_squeeze_minimized",
+                "minimized grip squeeze and internal hand shear wrench",
+                w_grip,
+                constraints,
+                "Penalizes internal hand grip forces and contact shear wrench, minimizing interface reaction loads.",
+            )
+        )
+
+    # 8. ground_load_regularized (if ground_indices given)
+    if ground_idx:
+        w_ground = _group_weights(n, (ground_idx, 5.0))
+        alternatives.append(
+            evaluate_alternative(
+                "ground_load_regularized",
+                "regularized ground reaction distribution and COP centering",
+                w_ground,
+                constraints,
+                "Regularizes ground reaction normal and frictional distribution, centering center-of-pressure within the support polygon.",
+            )
+        )
+    return alternatives
+
+
+def _group_weights(n: int, *groups: tuple[Sequence[int], float]) -> Array:
+    """Unit weights with each ``(indices, weight)`` group applied in order (later wins)."""
+    w = np.ones(n)
+    for indices, value in groups:
+        for i in indices:
+            w[i] = value
+    return w
+
+
+def _zero_trail_constraints(
+    constraints: ForceConstraints, trail_idx: Sequence[int]
+) -> ForceConstraints:
+    """``constraints`` with both bounds of every trail-arm index pinned to zero."""
+    lo_zero = constraints.lower.copy()
+    hi_zero = constraints.upper_bound.copy()
+    for i in trail_idx:
+        lo_zero[i] = 0.0
+        hi_zero[i] = 0.0
+    return ForceConstraints(
+        lower=lo_zero,
+        upper_bound=hi_zero,
+        matrix=constraints.matrix,
+        upper=constraints.upper,
+        cones=constraints.cones,
+    )
+
+
+@dataclass(frozen=True)
+class _TradeoffContext:
+    """Inputs shared by every strategy evaluation of one tradeoff exploration."""
+
+    space: ForceNullSpace
+    tolerance: float
+    lead_idx: list[int]
+    trail_idx: list[int]
+    grip_idx: list[int]
+    ground_idx: list[int]
+    joint_velocities: Array | None
+    units: dict[str, str]
+
+    def evaluate(
+        self,
         name: str,
         strategy: str,
         weights: Array,
         c: ForceConstraints,
         rationale: str,
     ) -> TradeoffAlternative:
+        """Solve one weighted strategy and derive its load-path metrics."""
+        space, tolerance, joint_velocities, units = (
+            self.space,
+            self.tolerance,
+            self.joint_velocities,
+            self.units,
+        )
+        lead_idx, trail_idx, grip_idx, ground_idx = (
+            self.lead_idx,
+            self.trail_idx,
+            self.grip_idx,
+            self.ground_idx,
+        )
+        all_joint_indices = lead_idx + trail_idx
         res = redistribute_forces(space, weights, c, tolerance=tolerance)
         x = res.forces
         lead_effort = float(np.linalg.norm(x[lead_idx])) if lead_idx else 0.0
@@ -234,150 +449,3 @@ def explore_torque_tradeoffs(
             mechanical_rationale=rationale,
             units=units,
         )
-
-    alternatives: list[TradeoffAlternative] = []
-
-    # 1. baseline_minimum_effort
-    w_base = np.ones(n)
-    alternatives.append(
-        evaluate_alternative(
-            "baseline_minimum_effort",
-            "unweighted minimum-effort distribution (least squares)",
-            w_base,
-            constraints,
-            "Unweighted minimum-effort distribution allocating reaction load uniformly across degrees of freedom.",
-        )
-    )
-
-    # 2. conservative_default
-    w_cons = np.ones(n)
-    for i in lead_idx:
-        w_cons[i] = 1.0
-    for i in trail_idx:
-        w_cons[i] = 1.5
-    for i in grip_idx:
-        w_cons[i] = 1.2
-    for i in ground_idx:
-        w_cons[i] = 1.0
-    alternatives.append(
-        evaluate_alternative(
-            "conservative_default",
-            "conservative balanced distribution with torque safety margins",
-            w_cons,
-            constraints,
-            "Conservative default distributes dynamic swing reaction torques across lead and trail arm kinematic chains while maintaining reserve torque margins below actuator peak capacities and preserving ground contact COP within support boundaries. Avoids single-arm saturation and excessive grip shear.",
-        )
-    )
-
-    # 3. trail_arm_reduced_50
-    w_50 = np.ones(n)
-    for i in lead_idx:
-        w_50[i] = 1.0
-    for i in trail_idx:
-        w_50[i] = 2.5
-    alternatives.append(
-        evaluate_alternative(
-            "trail_arm_reduced_50",
-            "reduced trail arm share (50% target reduction)",
-            w_50,
-            constraints,
-            "Penalizes trail arm involvement by approximately 50%, shifting dynamic swing load onto the lead arm kinematic chain.",
-        )
-    )
-
-    # 4. trail_arm_reduced_80
-    w_80 = np.ones(n)
-    for i in lead_idx:
-        w_80[i] = 1.0
-    for i in trail_idx:
-        w_80[i] = 8.0
-    alternatives.append(
-        evaluate_alternative(
-            "trail_arm_reduced_80",
-            "heavily reduced trail arm share (80% target reduction)",
-            w_80,
-            constraints,
-            "Heavily reduces trail arm contribution to ~20% of baseline, requiring significant lead arm torque authority.",
-        )
-    )
-
-    # 5. hard_zero_trail
-    lo_zero = constraints.lower.copy()
-    hi_zero = constraints.upper_bound.copy()
-    for i in trail_idx:
-        lo_zero[i] = 0.0
-        hi_zero[i] = 0.0
-    c_zero = ForceConstraints(
-        lower=lo_zero,
-        upper_bound=hi_zero,
-        matrix=constraints.matrix,
-        upper=constraints.upper,
-        cones=constraints.cones,
-    )
-    alternatives.append(
-        evaluate_alternative(
-            "hard_zero_trail",
-            "hard zero trail arm effort (lead arm carries full upper body load)",
-            np.ones(n),
-            c_zero,
-            "Strictly zeroes out trail arm torques, forcing the lead arm and body structure to support 100% of upper-extremity reactions. Infeasible if lead bounds are exceeded.",
-        )
-    )
-
-    # 6. relaxed_minimum_trail
-    w_relaxed = np.ones(n)
-    for i in lead_idx:
-        w_relaxed[i] = 1.0
-    for i in trail_idx:
-        w_relaxed[i] = 50.0
-    alternatives.append(
-        evaluate_alternative(
-            "relaxed_minimum_trail",
-            "relaxed minimum trail arm load (closest admissible solution)",
-            w_relaxed,
-            constraints,
-            "Finds the closest physically admissible solution when hard-zero trail is infeasible by heavily penalizing trail arm involvement while respecting actuator capacity bounds.",
-        )
-    )
-
-    # 7. grip_squeeze_minimized (if grip_indices given)
-    if grip_idx:
-        w_grip = np.ones(n)
-        for i in grip_idx:
-            w_grip[i] = 20.0
-        alternatives.append(
-            evaluate_alternative(
-                "grip_squeeze_minimized",
-                "minimized grip squeeze and internal hand shear wrench",
-                w_grip,
-                constraints,
-                "Penalizes internal hand grip forces and contact shear wrench, minimizing interface reaction loads.",
-            )
-        )
-
-    # 8. ground_load_regularized (if ground_indices given)
-    if ground_idx:
-        w_ground = np.ones(n)
-        for i in ground_idx:
-            w_ground[i] = 5.0
-        alternatives.append(
-            evaluate_alternative(
-                "ground_load_regularized",
-                "regularized ground reaction distribution and COP centering",
-                w_ground,
-                constraints,
-                "Regularizes ground reaction normal and frictional distribution, centering center-of-pressure within the support polygon.",
-            )
-        )
-
-    default_rationale = (
-        "Conservative default distributes dynamic swing reaction torques across lead and trail arm kinematic chains "
-        "while maintaining reserve torque margins below actuator peak capacities and preserving ground contact COP "
-        "within support boundaries. Avoids single-arm saturation and excessive grip shear."
-    )
-
-    return TorqueDistributionTradeoff(
-        alternatives=tuple(alternatives),
-        default_rationale=default_rationale,
-        selected_default_name="conservative_default",
-    )
