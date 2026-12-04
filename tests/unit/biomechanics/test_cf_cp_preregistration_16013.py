@@ -228,6 +228,7 @@ def test_holm_verdict_cannot_be_hand_built_at_a_shopped_level() -> None:
         alpha=0.05,
         family_size=4,
         plan_digest=cfi.WP3_PLAN_DIGEST,
+        raw_p=dict(truth.raw_p),
     )
     assert honest.rejected == ("dip",)
 
@@ -665,7 +666,9 @@ def test_concordance_result_requires_a_lock_and_a_recomputable_kappa() -> None:
 
 
 def _holm(
-    adjusted: dict[str, float], rejected: tuple[str, ...]
+    adjusted: dict[str, float],
+    rejected: tuple[str, ...],
+    raw_p: dict[str, float] | None = None,
 ) -> cfi.HolmFamilyVerdict:
     """Hand-build a family verdict exactly as a caller who skips the factory would."""
     return cfi.HolmFamilyVerdict(
@@ -674,6 +677,7 @@ def _holm(
         alpha=0.05,
         family_size=len(adjusted),
         plan_digest=cfi.WP3_PLAN_DIGEST,
+        raw_p=raw_p or {},
     )
 
 
@@ -727,7 +731,7 @@ def test_holm_verdict_cannot_publish_a_non_probability_adjusted_p() -> None:
             (),
         )
     # Non-vacuous: the factory's own verdict still builds unchanged under the bound.
-    assert _holm(dict(truth.adjusted_p), truth.rejected) == truth
+    assert _holm(dict(truth.adjusted_p), truth.rejected, dict(truth.raw_p)) == truth
 
 
 def test_holm_verdict_cannot_widen_the_registered_family() -> None:

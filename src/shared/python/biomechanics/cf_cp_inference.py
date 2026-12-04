@@ -26,6 +26,7 @@ from scipy.special import logsumexp
 from scipy.stats import chi2, ncx2, norm
 
 from src.config.parity_tolerances_loader import registered_maximum
+from src.shared.python.biomechanics import cf_cp_holm
 
 #: The recorded budget the WP-3 decision values are read from (#16049). The
 #: review's minimum asked for a CF/CP regime in ``parity_tolerances.yaml``; the
@@ -713,10 +714,12 @@ class HolmFamilyVerdict:
     alpha: float = 0.05
     family_size: int = 0
     plan_digest: str = WP3_PLAN_DIGEST
+    raw_p: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Freeze the mapping and refuse a verdict that does not recompute."""
+        """Freeze the mappings and refuse a verdict that does not recompute."""
         object.__setattr__(self, "adjusted_p", MappingProxyType(dict(self.adjusted_p)))
+        object.__setattr__(self, "raw_p", MappingProxyType(dict(self.raw_p)))
         object.__setattr__(self, "rejected", tuple(self.rejected))
         _registered("alpha", self.alpha)
         _require_current_plan(type(self).__name__, self.plan_digest)
@@ -757,6 +760,7 @@ class HolmFamilyVerdict:
                 "registered screen, the way the step-down caps it; out of range: "
                 f"{', '.join(unbounded)}"
             )
+        cf_cp_holm.require_holm_adjustment(self.raw_p, self.adjusted_p)
 
 
 def _finite_1d(values: ArrayLike, name: str, min_len: int) -> NDArray[np.float64]:
@@ -1172,27 +1176,23 @@ def holm_reject_family(
     unknown = _unregistered_screens(p_values)
     if unknown:
         raise ValueError(f"screen(s) not in WP3_SCREEN_FAMILY: {', '.join(unknown)}")
-    pairs: list[tuple[float, str]] = []
+    raw_p: dict[str, float] = {}
     for name, raw in p_values.items():
         if not _is_probability(raw):
             raise ValueError(f"{name} p-value must be in [0, 1], got {raw!r}")
-        pairs.append((float(raw), name))
+        raw_p[name] = float(raw)
     missing = _missing_registered_screens(p_values)
     if missing:
         raise ValueError(
             "holm_reject_family must judge the registered WP-3 screen family; "
             f"missing: {', '.join(missing)}"
         )
-    pairs.sort()
-    m = len(pairs)
-    adjusted: dict[str, float] = {}
-    running = 0.0
-    for rank, (p, name) in enumerate(pairs):
-        running = max(running, (m - rank) * p)
-        adjusted[name] = min(1.0, running)
+    adjusted = cf_cp_holm.holm_step_down(raw_p)
     rejected = tuple(
         name
         for name, adj in sorted(adjusted.items(), key=lambda kv: (kv[1], kv[0]))
         if adj <= lvl
     )
-    return HolmFamilyVerdict(rejected, adjusted, lvl, m, WP3_PLAN_DIGEST)
+    return HolmFamilyVerdict(
+        rejected, adjusted, lvl, len(adjusted), WP3_PLAN_DIGEST, raw_p
+    )
