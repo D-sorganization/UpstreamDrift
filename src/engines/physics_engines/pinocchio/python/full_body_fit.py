@@ -26,6 +26,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.engines.physics_engines.pinocchio.python.crocoddyl_action import (
+    NodeIntegration,
+    TrackingOptions,
     make_action_models,
     tracking_rollout,
 )
@@ -52,6 +54,7 @@ from src.engines.physics_engines.pinocchio.python.marker_kinematics import (
     marker_positions_and_jacobians,
 )
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.motion_matching.acceptance import Horizon
 from src.shared.python.motion_matching.contact_law import GroundPlane
 from src.shared.python.motion_matching.ground_support import capture_to_native_world
@@ -145,6 +148,7 @@ class FitInputs:
 
 
 def sha256_of(path: Path) -> str:
+    """Hex SHA-256 of the file at ``path``."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -188,6 +192,7 @@ def load_inputs(
     weights: FitWeights,
     ground_height_m: float | None,
 ) -> FitInputs:
+    """Load the fit document and capture into validated ``FitInputs``."""
     document = json.loads(document_path.read_text(encoding="utf-8"))
     capture = load_tour_capture(capture_path)
     if attachments_receipt is not None:
@@ -312,17 +317,20 @@ class _PlantContext:
         self.armature_kg_m2 = float(armature_kg_m2)
 
     def acceleration(self, q: Array, v: Array, tau: Array) -> Array:
+        """Joint accelerations for state ``(q, v)`` under torques ``tau``."""
         result = self.plant.accelerations(
             self.map.as_dict(q), self.map.as_dict(v), self.map.as_dict(tau)
         )
         return np.array([result[name] for name in self.map.names], dtype=float)
 
     def derivatives(self, q: Array, v: Array, tau: Array) -> Any:
+        """Partial derivatives of the accelerations with respect to q, v and tau."""
         return self.plant.acceleration_derivatives(
             self.map.as_dict(q), self.map.as_dict(v), self.map.as_dict(tau)
         )
 
     def markers(self, q: Array) -> Array:
+        """World positions of the tracked markers at configuration ``q``."""
         return marker_positions(
             self.pin,
             self.model,
@@ -332,6 +340,7 @@ class _PlantContext:
         )
 
     def markers_and_jacobians(self, q: Array) -> tuple[Array, Array]:
+        """Marker positions and their configuration Jacobians at ``q``."""
         positions, jac_pin = marker_positions_and_jacobians(
             self.pin,
             self.model,
@@ -342,6 +351,7 @@ class _PlantContext:
         return positions, self.map.columns_from_pin(jac_pin)
 
     def effort_vector(self, u: Array) -> Array:
+        """Full joint-torque vector with the actuated entries set from ``u``."""
         tau = np.zeros(self.n)
         tau[self.actuated] = u
         return tau
@@ -428,7 +438,7 @@ def _physical_audit(
     penetration_max = 0.0
     closure_max = 0.0
     weight_fraction = []
-    weight = subject_mass_kg * 9.80665
+    weight = subject_mass_kg * GRAVITY_M_S2
     for k in range(q.shape[0]):
         samples = ctx.plant.contact_forces(ctx.map.as_dict(q[k]), ctx.map.as_dict(v[k]))
         total_normal = 0.0
@@ -543,10 +553,12 @@ def _resume_from_candidate(
             v_ref[m - 1 :],
             a_ref[m - 1 :],
             dt,
-            kp=settings.tracking_kp,
-            kd=settings.tracking_kd,
-            effort_bounds=effort_bounds,
-            ridge=settings.warm_start_ridge,
+            TrackingOptions(
+                kp=settings.tracking_kp,
+                kd=settings.tracking_kd,
+                effort_bounds=effort_bounds,
+                ridge=settings.warm_start_ridge,
+            ),
             q0=q_track[m - 1],
             v0=v_track[m - 1],
         )
@@ -564,6 +576,7 @@ def run_fit(
     ik_options: MarkerIkOptions | None = None,
     warm_start_candidate: Path | None = None,
 ) -> dict[str, Any]:
+    """Run the staged Crocoddyl fit and return its result."""
     import crocoddyl
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -600,10 +613,12 @@ def run_fit(
         v_ik,
         a_ik,
         dt,
-        kp=settings.tracking_kp,
-        kd=settings.tracking_kd,
-        effort_bounds=effort_bounds,
-        ridge=settings.warm_start_ridge,
+        TrackingOptions(
+            kp=settings.tracking_kp,
+            kd=settings.tracking_kd,
+            effort_bounds=effort_bounds,
+            ridge=settings.warm_start_ridge,
+        ),
     )
     warm_start_source = "tracking_rollout"
     if warm_start_candidate is not None:
@@ -677,9 +692,11 @@ def run_fit(
             inputs.weights,
             effort_bounds,
             dt,
-            node_integrator=settings.node_integrator,
-            substeps=settings.node_substeps,
-            rtol=settings.rk45_rtol,
+            NodeIntegration(
+                node_integrator=settings.node_integrator,
+                substeps=settings.node_substeps,
+                rtol=settings.rk45_rtol,
+            ),
         )
         problem = crocoddyl.ShootingProblem(xs_prev[0], running, terminal)
         fddp = crocoddyl.SolverBoxFDDP(problem)
@@ -924,6 +941,7 @@ def _runtime_versions() -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point; returns the process exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--document", type=Path, required=True)
     parser.add_argument("--capture", type=Path, default=Path("data/C3D_TA_Driver.c3d"))
@@ -1080,6 +1098,7 @@ class FullBodyFitReceipt:
     diagnostics: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable view of this record."""
         return {
             "status": self.status,
             "converged": self.converged,
