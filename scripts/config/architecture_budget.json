@@ -57,15 +57,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/swing_evaluator.py",
-      "symbol": "SwingEvaluator.evaluate",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10431: SwingEvaluator.evaluate coordinates tracking, contact penetration, kinematic closure, and phase event verification across full-swing time series without lossy parameter packing (9 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/contact_force_allocator.py",
       "symbol": "ContactForceAllocator.allocate",
       "rule": "parameters",
@@ -308,15 +299,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "docs/development/opensim_tour_matching/os3_calibrate_ik.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10003: calibration driver coordinates TRC subsampling, OpenSim IK tool configuration, and receipt logging (159 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/full_body_models/evidence/ground_support/mjx_trajectory_optimisation.py",
       "symbol": "main",
       "rule": "function-lines",
@@ -431,15 +413,6 @@
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10338: run_fit coordinates multi-stage full body dynamic motion matching fitting against C3D point cloud (307 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/swing_evaluator.py",
-      "symbol": "SwingEvaluator.evaluate",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: SwingEvaluator.evaluate computes kinetic energy, momentum transfer, and clubhead delivery metrics across motion phases (188 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {
