@@ -118,9 +118,9 @@ Before every push, locally (CI is not the first gate):
 ## Maintaining This File
 
 Budget: ≤3,000 words (~4,000 tokens) including the synced blocks below —
-enforced by `tests/unit/repo_hygiene/test_agents_md_size.py`; tighten, never
-loosen. Binding repo-specific rules only: detail to the linked docs pages,
-traps to `docs/development/agents.md`, fleet rules to Repository_Management.
+tighten, never loosen. Binding repo-specific rules only: detail to the linked
+docs pages, traps to `docs/development/agents.md`, fleet rules to
+Repository_Management.
 
 ## Fleet-Managed Policy Blocks
 

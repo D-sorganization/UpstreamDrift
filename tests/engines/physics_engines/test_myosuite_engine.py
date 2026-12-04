@@ -8,9 +8,11 @@ needing MyoSuite/MuJoCo installed.
 
 from __future__ import annotations
 
+import importlib
 import sys
 import types
-from unittest.mock import MagicMock
+from collections.abc import Iterator
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -20,6 +22,24 @@ from src.engines.physics_engines.myosuite.python.myosuite_physics_engine import 
     MyoSuitePhysicsEngine,
 )
 from src.shared.python.core.contracts.exceptions import PreconditionError, StateError
+
+
+@pytest.fixture(autouse=True)
+def _mujoco_module_is_restored() -> Iterator[None]:
+    """Fail any test that leaves ``sys.modules["mujoco"]`` changed (#16148).
+
+    Popping a fake instead of restoring the real module makes the next
+    ``import mujoco`` build a new module object, so every earlier binding goes
+    stale and ``monkeypatch.setattr(mujoco, ...)`` in later tests on the same
+    xdist worker silently misses late importers (#16133, #16145).
+    """
+    try:
+        importlib.import_module("mujoco")
+    except ImportError:
+        pass
+    before = sys.modules.get("mujoco")
+    yield
+    assert sys.modules.get("mujoco") is before, "test leaked sys.modules['mujoco']"
 
 
 def _make_sim(nv: int = 2) -> MagicMock:
@@ -245,13 +265,10 @@ class TestDynamicsMixin:
     ) -> None:
         mj = types.ModuleType("mujoco")
         mj.mj_fullM = MagicMock(side_effect=TypeError("fallback"))
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_mass_matrix()
             assert out.shape == (2, 2)
             assert np.allclose(out, np.eye(2))
-        finally:
-            sys.modules.pop("mujoco", None)
 
     def test_compute_bias_forces(self, loaded_engine: MyoSuitePhysicsEngine) -> None:
         loaded_engine.sim.data.qfrc_bias = np.array([1.0, 2.0])
@@ -287,25 +304,19 @@ class TestDynamicsMixin:
         mj = types.ModuleType("mujoco")
         mj.mjtObj = types.SimpleNamespace(mjOBJ_BODY=1)
         mj.mj_name2id = MagicMock(return_value=-1)
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_jacobian("missing")
             assert out is None
-        finally:
-            sys.modules.pop("mujoco", None)
 
     def test_compute_jacobian_valid(self, loaded_engine: MyoSuitePhysicsEngine) -> None:
         mj = types.ModuleType("mujoco")
         mj.mjtObj = types.SimpleNamespace(mjOBJ_BODY=1)
         mj.mj_name2id = MagicMock(return_value=2)
         mj.mj_jacBody = MagicMock()
-        sys.modules["mujoco"] = mj
-        try:
+        with patch.dict(sys.modules, {"mujoco": mj}):
             out = loaded_engine.compute_jacobian("link")
             assert set(out.keys()) == {"linear", "angular", "spatial"}
             assert out["spatial"].shape == (6, 2)
-        finally:
-            sys.modules.pop("mujoco", None)
 
 
 class TestDriftControlMixin:

@@ -578,3 +578,26 @@ def test_collar_upright_pose_stays_smooth_without_straight_bottom_edge() -> None
     assert (
         float(rim[:, 2].max() - rim[:, 2].min()) >= 0.5 * SETTINGS.collar_front_drop_m
     )
+
+
+def test_close_neck_refuses_an_end_that_is_not_one_closed_ring() -> None:
+    """A rim pinched at a vertex cannot be plugged as though it were a ring."""
+    points = np.array(
+        [
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.9],
+            [0.0, 1.0, 0.95],
+            [0.0, -1.0, 0.9],
+            [1.0, 1.0, 0.85],
+        ]
+    )
+    torn = dress.Layer(
+        points,
+        np.full((len(points), 2), 0.5),
+        np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int64),
+    )
+    joint = np.array([0.0, 0.0, 0.6])
+    off = dataclasses.replace(SETTINGS.neck_cap, apex_height_m=0.0)
+    assert dress.close_neck(torn, joint, off) is torn
+    with pytest.raises(ValueError, match="closed ring"):
+        dress.close_neck(torn, joint, SETTINGS.neck_cap)

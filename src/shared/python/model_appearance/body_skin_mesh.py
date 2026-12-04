@@ -7,6 +7,8 @@ plain ``(N, 3)`` and ``(F, 3)`` arrays. Appearance only.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
@@ -119,6 +121,109 @@ def boundary_edges(faces: Faces) -> Faces:
     return edges[count[inverse.ravel()] == 1]
 
 
+@dataclass(frozen=True)
+class Loop:
+    """One chain of a mesh's open edges, walked from one end to the other.
+
+    ``vertices`` holds the walk and ``edges`` the steps between them, so a closed
+    chain has one edge per vertex. Each edge keeps the winding the mesh gave it,
+    which need not be the direction walked. ``closed`` says the chain is a ring
+    one can weld along: it comes back to where it started with exactly two open
+    edges at every vertex of it. ``branching`` says some vertex carries more than
+    two, which no ring can be walked through; ``height_m``, ``length_m`` and
+    ``shortest_m`` then describe that same walk.
+    """
+
+    vertices: NDArray[np.int64]
+    edges: Faces
+    closed: bool
+    branching: bool
+    height_m: float
+    length_m: float
+    shortest_m: float
+
+
+def _walk(
+    points: Array,
+    ends: dict[int, list[int]],
+    winding: dict[frozenset[int], tuple[int, int]],
+    pool: set[int],
+) -> Loop:
+    """One chain of ``pool``'s open edges, started at a free end if it has one."""
+    degree = {where: len(ends[where]) for where in pool}
+    free = sorted(where for where, links in degree.items() if links == 1)
+    branch = [where for where, links in degree.items() if links > 2]
+    ahead = back = free[0] if free else min(pool)
+    chain: list[int] = [ahead]
+    steps: list[tuple[int, int]] = []
+    seen = {ahead}
+    turned_back = False
+    while True:
+        onward = [
+            where
+            for where in sorted(ends[ahead])
+            if where != back and (where not in seen or where == chain[0])
+        ]
+        if not onward:
+            break
+        steps.append(winding[frozenset((ahead, onward[0]))])
+        back, ahead = ahead, onward[0]
+        if ahead == chain[0]:
+            turned_back = True
+            break
+        seen.add(ahead)
+        chain.append(ahead)
+    edges = np.asarray(steps, np.int64).reshape(-1, 2)
+    span = (
+        np.linalg.norm(points[edges[:, 1]] - points[edges[:, 0]], axis=1)
+        if len(edges)
+        else np.zeros(0)
+    )
+    return Loop(
+        vertices=np.asarray(chain, np.int64),
+        edges=edges,
+        closed=turned_back and not branch,
+        branching=bool(branch),
+        height_m=float(points[sorted(pool), 2].max()),
+        length_m=float(span.sum()),
+        shortest_m=float(span.min()) if len(span) else 0.0,
+    )
+
+
+def open_loops(points: Array, faces: Faces) -> tuple[Loop, ...]:
+    """Every chain of the mesh's open edges, split by edge connectivity, tall first.
+
+    The walk follows shared edges rather than any surface parameter, so a cut
+    ring and the ring it must meet can be matched step for step instead of by
+    angle; each chain keeps the mesh's own winding, so a face built along it
+    turns the same way as the surface it closes. Free ends and branchings are
+    reported, not silently closed along, so a plane that crosses an arm or lands
+    on a shared edge cannot pass for one neck. Raises ``ValueError`` for points
+    that are not ``(N, 3)``.
+    """
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError("points must be (N, 3)")
+    ends: dict[int, list[int]] = {}
+    winding: dict[frozenset[int], tuple[int, int]] = {}
+    for first, second in boundary_edges(faces).tolist():
+        first, second = int(first), int(second)
+        ends.setdefault(first, []).append(second)
+        ends.setdefault(second, []).append(first)
+        winding[frozenset((first, second))] = (first, second)
+    left, rings = set(ends), []
+    while left:
+        pool, stack = set(), [min(left)]
+        while stack:
+            where = stack.pop()
+            if where in pool:
+                continue
+            pool.add(where)
+            stack.extend(ends[where])
+        left -= pool
+        rings.append(_walk(points, ends, winding, pool))
+    return tuple(sorted(rings, key=lambda ring: -ring.height_m))
+
+
 def relax(points: Array, faces: Faces, fixed: NDArray[np.bool_], step: float) -> Array:
     """One Laplacian pass: free vertices move ``step`` of the way to their ring mean."""
     edges = np.unique(
@@ -135,18 +240,41 @@ def relax(points: Array, faces: Faces, fixed: NDArray[np.bool_], step: float) ->
     return out
 
 
-def clip_mesh(columns: Array, faces: Faces, level: Array) -> tuple[Array, Faces]:
-    """The part of a mesh where ``level > 0``, cut exactly on ``level == 0``.
+@dataclass(frozen=True)
+class Clip:
+    """The kept part of a cut mesh, and the input edge each new row came from.
+
+    ``rows`` and ``faces`` are what :func:`clip_mesh` returns. ``edge`` and
+    ``share`` label its created rows: ``row`` is the row of the ``k``-th created
+    vertex, lying on input edge ``edge[k]`` at ``share[k]`` of its far end, so
+    that row's weights or texture can be read off *that* edge instead of being
+    guessed from nearby vertices. ``kept`` gives the row of every input vertex
+    that survived, ``-1`` for one the cut removed.
+    """
+
+    rows: Array
+    faces: Faces
+    edge: Faces
+    share: Array
+    row: NDArray[np.int64]
+    kept: NDArray[np.int64]
+
+
+def cut_mesh(columns: Array, faces: Faces, level: Array) -> Clip:
+    """The part of a mesh where ``level > 0``, cut on ``level == 0``, with labels.
 
     ``columns`` holds per-vertex rows (positions, weights, fields); rows of the
-    new vertices on the cut are interpolated. Raises ``ValueError`` when the
-    sizes disagree or nothing is kept.
+    new vertices on the cut are interpolated, and :class:`Clip` says which input
+    edge each came from. Raises ``ValueError`` when the sizes disagree or nothing
+    is kept.
     """
     if len(columns) != len(level) or columns.ndim != 2:
         raise ValueError("columns must be (vertices, k) and match level")
     inside = level > 0.0
     count = inside[faces].sum(axis=1)
     made: dict[tuple[int, int], int] = {}
+    from_edge: list[tuple[int, int]] = []
+    at_share: list[float] = []
     rows: list[Array] = []
 
     def cut(i: int, j: int) -> int:
@@ -154,6 +282,8 @@ def clip_mesh(columns: Array, faces: Faces, level: Array) -> tuple[Array, Faces]
         if key not in made:
             share = level[i] / (level[i] - level[j])
             made[key] = len(columns) + len(made)
+            from_edge.append(key)
+            at_share.append(float(share))
             rows.append((1.0 - share) * columns[i] + share * columns[j])
         return made[key]
 
@@ -170,7 +300,30 @@ def clip_mesh(columns: Array, faces: Faces, level: Array) -> tuple[Array, Faces]
     if not len(kept):
         raise ValueError("the level set keeps no face")
     ids, inverse = np.unique(kept, return_inverse=True)
-    return np.vstack([columns, *rows])[ids], inverse.reshape(-1, 3)
+    here = np.flatnonzero(ids < len(columns))
+    survivors = np.full(len(columns), -1, dtype=np.int64)
+    survivors[ids[here]] = here  # ids ascend, so the position is the row
+    return Clip(
+        rows=np.vstack([columns, *rows])[ids],
+        faces=inverse.reshape(-1, 3),
+        edge=np.asarray(from_edge, np.int64).reshape(-1, 2),
+        share=np.asarray(at_share, dtype=float),
+        # created ids are the largest, so they keep their creation order
+        row=np.flatnonzero(ids >= len(columns)),
+        kept=survivors,
+    )
+
+
+def clip_mesh(columns: Array, faces: Faces, level: Array) -> tuple[Array, Faces]:
+    """The part of a mesh where ``level > 0``, cut exactly on ``level == 0``.
+
+    ``columns`` holds per-vertex rows (positions, weights, fields); rows of the
+    new vertices on the cut are interpolated. Raises ``ValueError`` when the
+    sizes disagree or nothing is kept. :func:`cut_mesh` is this cut keeping
+    where each new row came from.
+    """
+    clip = cut_mesh(columns, faces, level)
+    return clip.rows, clip.faces
 
 
 def split_mesh(columns: Array, faces: Faces, level: Array) -> tuple[Array, Faces]:

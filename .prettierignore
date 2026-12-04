@@ -156,3 +156,7 @@ src/config/golfer_reference_specs.json
 # Prettier explodes both files into ~700 reformat lines and buries tuning diffs.
 src/config/player_appearance_presets.json
 src/shared/python/model_appearance/appearance_v1.schema.json
+
+# UpstreamDrift#16065: generator-written per-entry divergence inventory fragments
+# (one compact JSON line per file); Prettier would reflow them across lines.
+docs/shared_tools/divergence_inventory.d/
