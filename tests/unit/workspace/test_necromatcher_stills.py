@@ -9,6 +9,8 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 
+from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
 from tests.unit.workspace import test_necromatcher_video as video_fixtures
 from tests.unit.workspace import test_necromatcher_video_shaft as shaft_fixtures
 
@@ -36,7 +38,11 @@ def test_stills_match_video_pixels_and_diagnostics_without_codec(
         else {}
     )
     video = module.export_fit_video(
-        library, "video-fit", tmp_path / "video", selected_frames=(0, 1), **options
+        library,
+        "video-fit",
+        tmp_path / "video",
+        selected_frames=(0, 1),
+        options=VideoExportOptions(**options),
     )
     original = module._render_layers
     calls = []

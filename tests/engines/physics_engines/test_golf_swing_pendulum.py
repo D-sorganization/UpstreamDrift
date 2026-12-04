@@ -144,9 +144,10 @@ class TestUninitDefaults:
                 np.array([0.1, 0.2]), np.array([0.0, 0.0])
             )
 
-    def test_zvcf_zero(self, uninitialized_engine: GolfSwingPendulumEngine) -> None:
-        with pytest.raises(StateError, match=r"compute_zvcf.*engine not initialized"):
-            uninitialized_engine.compute_zvcf(np.array([0.1, 0.2]))
+    @pytest.mark.unit
+    def test_zvbl_zero(self, uninitialized_engine: GolfSwingPendulumEngine) -> None:
+        with pytest.raises(StateError, match=r"compute_zvbl.*engine not initialized"):
+            uninitialized_engine.compute_zvbl(np.array([0.1, 0.2]))
 
     def test_forward_kinematics_default(
         self, uninitialized_engine: GolfSwingPendulumEngine
@@ -195,9 +196,10 @@ class TestArgValidation:
         with pytest.raises(ValueError):
             engine.compute_ztcf(None, np.zeros(2))  # type: ignore[arg-type]
 
-    def test_zvcf_none_raises(self, engine: GolfSwingPendulumEngine) -> None:
+    @pytest.mark.unit
+    def test_zvbl_none_raises(self, engine: GolfSwingPendulumEngine) -> None:
         with pytest.raises(ValueError):
-            engine.compute_zvcf(None)  # type: ignore[arg-type]
+            engine.compute_zvbl(None)  # type: ignore[arg-type]
 
     @pytest.mark.unit
     def test_ztcf_short_q_raises(self, engine: GolfSwingPendulumEngine) -> None:
@@ -210,9 +212,18 @@ class TestArgValidation:
             engine.compute_ztcf(np.zeros(2), np.array([1.0]))
 
     @pytest.mark.unit
-    def test_zvcf_short_q_raises(self, engine: GolfSwingPendulumEngine) -> None:
+    def test_zvbl_short_q_raises(self, engine: GolfSwingPendulumEngine) -> None:
         with pytest.raises(ValueError, match=r"(?i)expected length 2"):
-            engine.compute_zvcf(np.array([1.0]))
+            engine.compute_zvbl(np.array([1.0]))
+
+    @pytest.mark.unit
+    def test_legacy_zvcf_is_a_deprecated_zvbl_shim(
+        self, engine: GolfSwingPendulumEngine
+    ) -> None:
+        q = np.array([0.3, -0.4])
+        with pytest.warns(DeprecationWarning, match="zvbl"):
+            legacy = engine.compute_zvcf(q)
+        np.testing.assert_array_equal(legacy, engine.compute_zvbl(q))
 
 
 class TestCheckpoint:
