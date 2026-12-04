@@ -38,6 +38,8 @@ def _make_fake_pin(nq: int = 2, nv: int = 2) -> Any:
         m.name = name
         m.nq = nq
         m.nv = nv
+        # Real pin.Model carries per-dof viscous damping parsed from the URDF.
+        m.damping = np.zeros(nv)
         m.existFrame = MagicMock(return_value=True)
         m.getFrameId = MagicMock(return_value=1)
         m.createData = MagicMock(return_value=MagicMock())
@@ -248,9 +250,20 @@ class TestWithMockedPin:
         fake.aba.reset_mock()
         a = eng.compute_drift_acceleration()
         assert a.shape == (2,)
-        # Last positional arg of aba is tau; should be zeros.
+        # Last positional arg of aba is tau; zero control, undamped model.
         _, _, _, _, tau_used = fake.aba.call_args.args
         assert np.allclose(tau_used, [0.0, 0.0])
+
+    @pytest.mark.unit
+    def test_compute_drift_acceleration_applies_joint_damping(self) -> None:
+        eng, fake = self._engine_with_model()
+        eng.model.damping = np.array([0.5, 2.0])
+        eng.v = np.array([1.0, -3.0])
+        fake.aba.reset_mock()
+        eng.compute_drift_acceleration()
+        # aba ignores model.damping, so the passive input is -D v (#16152).
+        _, _, _, _, tau_used = fake.aba.call_args.args
+        assert np.allclose(tau_used, [-0.5, 6.0])
 
     def test_compute_control_acceleration_difference(self) -> None:
         eng, fake = self._engine_with_model()
