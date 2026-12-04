@@ -32,6 +32,10 @@ from src.shared.python.model_appearance.hand_backends.shadow_skin import (
     build_shadow_skin_mesh,
     measure_shadow_skin_envelope,
 )
+from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    drop_degenerate_faces,
+    gate_hand_visual,
+)
 from src.shared.python.model_appearance.hand_backends.registry import (
     HandVisualBackend,
     register_hand_visual_backend,
@@ -177,7 +181,8 @@ def extract_shadow_hand_mesh(
         base += len(bv)
     if not all_verts:
         raise ValueError("no humanized Shadow hand geoms after filtering")
-    return Mesh(np.vstack(all_verts), np.vstack(all_faces))
+    verts = np.vstack(all_verts)
+    return Mesh(verts, drop_degenerate_faces(verts, np.vstack(all_faces)))
 
 
 def _resolve_visual_call(
@@ -274,7 +279,8 @@ def build_hand_visual(
     """Humanized Shadow skin mesh in ``grip_hand_frame`` (visual only, ADR-0057 A2).
 
     The hand is posed unrolled; the per-hand shaft roll is then applied as a
-    rigid rotation about the shaft axis.
+    rigid rotation about the shaft axis. The result is gated through the
+    ``grip-hand-frame-v1`` contract (#15445) before it ships.
     """
     cfg, hand, spec_hand, radius = _resolve_visual_call(
         grip_spec, side, grip_radius_m, settings=settings
@@ -317,13 +323,15 @@ def build_hand_visual(
         np.eye(3), APPEARANCE_GRIP_SHAFT_AXIS, resolved_shaft_roll_deg(grip_spec, side)
     )[:3, :3]
     rgb = cfg.skin_tone_rgba[:3] if skin_rgb is None else skin_rgb
-    return HandVisualResult(
+    result = HandVisualResult(
         backend=BACKEND_NAME,
         side=side,
         mesh=Mesh(mesh.vertices @ roll.T, mesh.faces),
         skin_rgb=(float(rgb[0]), float(rgb[1]), float(rgb[2])),
         grip_radius_m=radius,
     )
+    gate_hand_visual(result, grip_spec, mesh.vertices)
+    return result
 
 
 def register() -> None:

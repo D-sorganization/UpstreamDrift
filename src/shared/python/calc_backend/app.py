@@ -20,6 +20,8 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from src.shared.python.cors import add_cors_middleware
 
 from .health import CheckStatus, get_health_checker
+from .registry.store import materialize_openapi_schemas
+from .registry.wire import wire_calculator_registry
 from .routers import (
     acid_gas_dewpoint,
     baghouse,
@@ -31,10 +33,13 @@ from .routers import (
     rotation_converter,
     scrubber,
     symbolic_solver,
+    syngas_compression,
     syngas_water,
     thermal_profile,
+    water_vapor_pressure,
     wgs_reactor,
 )
+from .validation_errors import install_validation_error_handler
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +52,10 @@ CALCULATOR_ROUTERS: tuple[APIRouter, ...] = (
     acid_gas_dewpoint.router,
     pressure_drop.router,
     flow_rate.router,
+    syngas_compression.router,
     syngas_water.router,
     thermal_profile.router,
+    water_vapor_pressure.router,
     ode_solver.router,
     rotation_converter.router,
     symbolic_solver.router,
@@ -67,10 +74,13 @@ app = FastAPI(
     version="1.0.0",
 )
 add_cors_middleware(app)
+install_validation_error_handler(app)
 
 # ---------------------------------------------------------------------------
 # Include routers
 # ---------------------------------------------------------------------------
+
+wire_calculator_registry()
 
 for router in CALCULATOR_ROUTERS:
     app.include_router(router)
@@ -127,7 +137,7 @@ async def api_ready() -> dict[str, str | dict[str, object] | bool]:
             "checks": {
                 "python_runtime": {"status": "ok", "details": {...}},
                 "dependencies": {"status": "ok", "details": {...}},
-                ...
+                "<other_check>": {"status": "ok", "details": {...}}
             }
         }
 
@@ -166,6 +176,9 @@ def list_endpoints(request: Request) -> dict[str, list[str]]:
     return {"calculators": sorted(f"{method} {path}" for method, path in calculators)}
 
 
+materialize_openapi_schemas(app.openapi())
+
+
 def _calculator_route_signatures(
     routes: Iterable[Any],
     *,
@@ -173,6 +186,42 @@ def _calculator_route_signatures(
 ) -> set[tuple[str, str]]:
     signatures: set[tuple[str, str]] = set()
     for route in routes:
+        orig_router = getattr(route, "original_router", None) or getattr(
+            route, "router", None
+        )
+        inc_prefix = getattr(route, "prefix", "") or ""
+        if not inc_prefix:
+            ctx = getattr(route, "include_context", None)
+            if isinstance(ctx, dict):
+                inc_prefix = str(ctx.get("prefix", ""))
+            elif ctx is not None and hasattr(ctx, "prefix"):
+                inc_prefix = str(getattr(ctx, "prefix", "")) or ""
+
+        comb = prefix
+        if inc_prefix:
+            comb = (
+                f"{comb.rstrip('/')}/{inc_prefix.lstrip('/')}" if comb else inc_prefix
+            )
+
+        if orig_router is not None and hasattr(orig_router, "routes"):
+            signatures.update(
+                _calculator_route_signatures(orig_router.routes, prefix=comb)
+            )
+        elif hasattr(route, "routes") and route.routes:
+            raw_path = (
+                getattr(route, "path", None)
+                or getattr(route, "path_format", None)
+                or ""
+            )
+            mount_comb = (
+                f"{comb.rstrip('/')}/{raw_path.lstrip('/')}"
+                if (comb and raw_path)
+                else (comb or raw_path)
+            )
+            signatures.update(
+                _calculator_route_signatures(route.routes, prefix=mount_comb)
+            )
+
         raw_path = getattr(route, "path", None)
         if raw_path is None:
             raw_path = getattr(route, "path_format", None)
@@ -185,7 +234,7 @@ def _calculator_route_signatures(
             continue
 
         for method in methods:
-            method = str(method)
+            method = str(method).upper()
             if method not in {"HEAD", "OPTIONS"}:
                 signatures.add((method, path))
     return signatures
@@ -230,7 +279,7 @@ def _ensure_calculator_routes_registered(
     *,
     expected: set[tuple[str, str]] | None = None,
 ) -> None:
-    registered = _calculator_route_signatures(active_app.routes)
+    registered = _registered_calculator_route_signatures(active_app)
     expected = expected or _expected_calculator_route_signatures()
     if expected.issubset(registered):
         return
@@ -243,7 +292,7 @@ def _ensure_calculator_routes_registered(
         if router_signatures and not router_signatures.issubset(registered):
             active_app.include_router(router)
             active_app.openapi_schema = None
-            registered = _calculator_route_signatures(active_app.routes)
+            registered = _registered_calculator_route_signatures(active_app)
 
 
 def _join_route_prefix(prefix: str, path: str) -> str:

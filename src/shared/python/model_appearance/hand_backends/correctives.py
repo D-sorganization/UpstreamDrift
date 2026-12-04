@@ -17,6 +17,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.model_appearance.geometry import Mesh
+
 Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 FoldedFaces = Callable[[Array], IntArray]
@@ -372,6 +374,27 @@ def press_and_relax(
         out[dragged] -= distance(out[dragged])[:, None] * away
     # Relaxing may have drawn other skin back in: leave none inside.
     return lift_out(out, distance, max_depth_m=press.max_depth_m)
+
+
+def enclosed_volume_change(
+    before: Array, after: Array, faces: IntArray
+) -> tuple[float, float]:
+    """Change of the enclosed volume a corrective made: ``(m3, fraction)``.
+
+    A diagnostic, not a gate (#15180): it reports how far a press or bulge
+    is from preserving the volume of the flesh it moves, whichever
+    corrective made ``after``. Preconditions: ``before`` and ``after`` hold
+    the same vertices of one closed mesh ``faces`` and ``before`` encloses a
+    non-zero volume. Postcondition: ``fraction`` is the change relative to
+    ``before`` (``0.0`` for an unchanged mesh).
+    """
+    if np.shape(before) != np.shape(after):
+        raise ValueError("before and after must have the same shape")
+    start = Mesh(np.asarray(before, dtype=np.float64), faces).volume()
+    if abs(start) <= np.finfo(np.float64).tiny:
+        raise ValueError("before must enclose a non-zero enclosed volume")
+    change = Mesh(np.asarray(after, dtype=np.float64), faces).volume() - start
+    return change, change / start
 
 
 def edge_pairs(faces: IntArray) -> IntArray:

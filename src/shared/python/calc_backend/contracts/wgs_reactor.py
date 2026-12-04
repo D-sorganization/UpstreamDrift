@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class WGSReactorRequest(BaseModel):
+
+class WGSReactorRequest(FiniteRequest):
     """Request model for WGS reactor equilibrium calculation."""
 
     inlet_composition: dict[str, float] = Field(
