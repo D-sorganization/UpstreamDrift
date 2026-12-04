@@ -464,3 +464,23 @@ def test_an_unknown_shoulder_girdle_mass_rule_is_refused() -> None:
             mass_kg=MASS,
             shoulder_girdle_mass="from_the_head",
         )
+
+
+def test_an_options_object_builds_the_same_document_as_keywords() -> None:
+    """``UpperBodyOptions`` carries the keywords; given keywords override it."""
+    native = json.loads(NATIVE.read_text())
+    by_keywords = module.build_upper_body(
+        native, stature_m=STATURE, mass_kg=MASS, arm_scale=0.97, club=IRON_7
+    )
+    options = module.UpperBodyOptions(
+        stature_m=1.5, mass_kg=MASS, arm_scale=0.97, club=IRON_7
+    )
+    built = module.build_upper_body(native, options=options, stature_m=STATURE)
+    assert built == by_keywords
+
+
+def test_options_refuse_unknown_keywords_and_handedness() -> None:
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        module.build_upper_body(stature_m=STATURE, mass_kg=MASS, stature=STATURE)
+    with pytest.raises(ValueError, match="handedness"):
+        module.UpperBodyOptions(handedness="both")
