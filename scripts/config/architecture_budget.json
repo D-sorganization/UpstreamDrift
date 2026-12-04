@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/workspace/necromatcher_video.py",
-      "symbol": "export_fit_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: export_fit_video passes overlay and force sampler options for historical fits.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "scripts/companion_screenshots.py",
       "symbol": "generate_representative_assets",
       "rule": "function-lines",
@@ -46,33 +37,6 @@
       "issue": 12177,
       "reason": "Issue #12177: pre-existing parametric segment API exceeds the parameter budget; this PR only retargets one anthropometry import to the src.shared.python spelling.",
       "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/force_nullspace/tradeoffs.py",
-      "symbol": "explore_torque_tradeoffs",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10436: explore_torque_tradeoffs explores feasible force null spaces and generates torque distribution tradeoffs (254 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "scripts/companion_evidence.py",
-      "symbol": "_documentation_record",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9193: _documentation_record validates documentation records, audiences, statuses, and cross-references (103 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "scripts/companion_evidence.py",
-      "symbol": "render_evidence_document",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9193: render_evidence_document renders evidence documents, programs, and tables for publication quality (117 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
     },
     {
       "path": "src/shared/python/motion_matching/hip_calibration.py",
@@ -380,24 +344,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/anthropometric_geometry.py",
-      "symbol": "build_upper_body",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: upper body builder landing in HO-0; scheduled for decomposition in HO-1 under epic #10162 (387 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/anthropometric_geometry.py",
-      "symbol": "build_upper_body",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: upper body builder parameter count landing in HO-0; scheduled for options object refactoring in HO-1 under epic #10162 (14 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/visual_skeleton.py",
       "symbol": "derive_visual_skeleton",
       "rule": "function-lines",
@@ -479,57 +425,12 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "make_action_models",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: make_action_models builds Crocoddyl ActionModelAbstract sequences configuring marker tracking and contact residual models (163 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "make_action_models",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: make_action_models accepts pinocchio model, contact sequences, weights, and time steps without lossy unpacking (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "tracking_rollout",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: tracking_rollout simulates forward dynamics along Crocoddyl shooting nodes with state/control constraints (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
-      "symbol": "_resume_from_candidate",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: _resume_from_candidate restores optimization warm-start states, multipliers, and trajectory knots from prior checkpoint (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
       "symbol": "run_fit",
       "rule": "function-lines",
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10338: run_fit coordinates multi-stage full body dynamic motion matching fitting against C3D point cloud (307 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: CLI entrypoint for full body fitting with argument parsing and execution logging (121 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {

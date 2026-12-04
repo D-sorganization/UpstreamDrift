@@ -50,6 +50,11 @@ from .historical_research import (
 )
 from .necromatcher import NecromatcherLibrary, default_necromatcher_library
 from .necromatcher_authenticated_read import AuthenticatedRead, authenticated_read
+from .necromatcher_catalog_import import (
+    CatalogImportCandidate,
+    discover_catalog_imports,
+    import_catalog_model,
+)
 from .necromatcher_efforts import AuthoredEffortProfile, EFFORT_SCHEMA
 from .necromatcher_native import (
     NativeFitBinding,
@@ -74,7 +79,7 @@ from .necromatcher_hypothesis import (
     author_native_hypothesis,
 )
 from .necromatcher_constraints import repair_native_motion
-from .necromatcher_video import export_fit_stills, export_fit_video
+from .necromatcher_video import VideoExportOptions, export_fit_stills, export_fit_video
 from .necromatcher_caption import CaptionOverlayOptions
 from src.shared.python.body_part_viz.overlay_options import ShapeOverlayOptions
 from .necromatcher_shape_overlay import shape_overlay_provenance
@@ -257,6 +262,7 @@ __all__ = [
     "repair_native_motion",
     "export_fit_video",
     "export_fit_stills",
+    "VideoExportOptions",
     "ShapeOverlayOptions",
     "CaptionOverlayOptions",
     "shape_overlay_provenance",
@@ -278,6 +284,9 @@ __all__ = [
     "NecromatcherLibrary",
     "AuthenticatedRead",
     "authenticated_read",
+    "CatalogImportCandidate",
+    "discover_catalog_imports",
+    "import_catalog_model",
     "CaptureReview",
     "default_necromatcher_library",
     "ActionAvailability",
