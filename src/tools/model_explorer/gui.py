@@ -614,6 +614,17 @@ class MainWidget(ResultsPlaybackHostMixin, QWidget):
         self._export_clips_dialog.show()
         return self._export_clips_dialog
 
+    def open_kinetic_match(self) -> Any:
+        """Open the Kinetic Match dialog (forces and torques, #15685 K6/D10)."""
+        from .kinetic_match_dialog import KineticMatchDialog
+
+        self._kinetic_match_dialog = KineticMatchDialog(parent=self)
+        run = getattr(self, "_results", None)
+        if run is not None and run.path.suffix == ".npz":
+            self._kinetic_match_dialog.prefill(str(run.path))
+        self._kinetic_match_dialog.show()
+        return self._kinetic_match_dialog
+
     # ---- lifecycle -----------------------------------------------------
 
     def open_run_simulation(self) -> None:
@@ -826,6 +837,13 @@ class MainWidget(ResultsPlaybackHostMixin, QWidget):
         export_clips_action.setToolTip("Render per-engine viewer clips as mp4 files")
         export_clips_action.triggered.connect(self.open_export_clips)
         tools_menu.addAction(export_clips_action)
+
+        kinetic_match_action = QAction("Kinetic &Match...", self)
+        kinetic_match_action.setToolTip(
+            "Compute inverse-dynamics forces and torques for a kinematic bundle"
+        )
+        kinetic_match_action.triggered.connect(self.open_kinetic_match)
+        tools_menu.addAction(kinetic_match_action)
 
         if HAS_NOTEPAD:
             tools_menu.addSeparator()
