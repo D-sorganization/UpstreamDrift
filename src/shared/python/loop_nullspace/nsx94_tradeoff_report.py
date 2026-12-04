@@ -1,14 +1,17 @@
 """NSX-94 cross-engine co-contraction trade-off evidence (issue #12723).
 
 Builds a JSON summary of :func:`cocontraction_sweep` on the constructed OpenSim
-Millard elbow and the MuJoCo-muscle (MyoSuite-equivalent) antagonist elbow used
-in ``tests/unit/engines/*/test_muscle_mechanics_*.py``.  The committed artifact
+Millard elbow and the pinned MyoSuite ``myoelbow_1dof6muscles`` model used in
+``tests/unit/engines/*/test_muscle_mechanics_*.py``.  The ``myosuite`` row
+records the model's SHA-256 and the MuJoCo version, and there is no stand-in
+model: a missing ``myo_sim`` checkout raises.  The committed artifact
 is validated in CI without engine installs; regeneration skips cleanly when an
 engine is missing.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -33,6 +36,7 @@ __all__ = [
     "DEFAULT_EVIDENCE_PATH",
     "build_tradeoff_report",
     "load_tradeoff_report",
+    "myosuite_elbow_model_path",
     "validate_tradeoff_report",
     "write_tradeoff_report",
 ]
@@ -49,35 +53,13 @@ _DT = 1e-3
 _N_LEVELS = 7
 _LINEARITY_LIMIT = 0.10
 _OPENSIM_TORQUE_NM = 15.0
-_MYOSUITE_TORQUE_NM = 20.0
-
-# Antagonist MJCF from tests/unit/engines/mujoco/test_muscle_mechanics_mujoco.py
-_MJCF_ELBOW = """
-<mujoco>
-  <option gravity="0 0 0" timestep="0.001"/>
-  <worldbody>
-    <body name="upper">
-      <geom type="capsule" fromto="0 0 0 0 -0.3 0" size="0.02" mass="1"/>
-      <site name="o_flex" pos="0.03 -0.05 0"/>
-      <site name="o_ext" pos="-0.03 -0.05 0"/>
-      <body name="fore" pos="0 -0.3 0">
-        <joint name="elbow" type="hinge" axis="0 0 1" range="-0.1 2.5"/>
-        <geom type="capsule" fromto="0 0 0 0 -0.25 0" size="0.02" mass="1"/>
-        <site name="i_flex" pos="0.03 -0.05 0"/>
-        <site name="i_ext" pos="-0.03 -0.05 0"/>
-      </body>
-    </body>
-  </worldbody>
-  <tendon>
-    <spatial name="t_flex"><site site="o_flex"/><site site="i_flex"/></spatial>
-    <spatial name="t_ext"><site site="o_ext"/><site site="i_ext"/></spatial>
-  </tendon>
-  <actuator>
-    <muscle name="flexor" tendon="t_flex" force="1000" lengthrange="0.1 0.4"/>
-    <muscle name="extensor" tendon="t_ext" force="1200" lengthrange="0.1 0.4"/>
-  </actuator>
-</mujoco>
-"""
+# Pose and torque exercised on the pinned elbow by
+# tests/unit/engines/mujoco/test_muscle_mechanics_mujoco.py (#13717).
+_MYOSUITE_TORQUE_NM = 5.0
+_MYOSUITE_FLEXION_RAD = 1.0
+_MYOSUITE_FIXTURE = "pinned-myoelbow-1dof6muscles"
+_MYOSUITE_ELBOW = Path("elbow") / "myoelbow_1dof6muscles.xml"
+_SHA256_HEX_LEN = 64
 
 
 @dataclass(frozen=True)
@@ -170,7 +152,23 @@ def _opensim_elbow_frame() -> MuscleFrame:
     return opensim_muscle_frame(model, state)
 
 
-def _myosuite_elbow_frame() -> tuple[MuscleFrame, str]:
+def myosuite_elbow_model_path(myo_sim_root: Path) -> Path:
+    """Return the pinned MyoSuite elbow MJCF under ``myo_sim_root``.
+
+    Raises:
+        FileNotFoundError: when the pinned ``myo_sim`` checkout is absent.  There
+            is deliberately no stand-in model (R11, no silent fallback).
+    """
+    path = Path(myo_sim_root) / _MYOSUITE_ELBOW
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"pinned myo_sim elbow not found at {path}; "
+            "run scripts/setup_myosuite_models.sh"
+        )
+    return path
+
+
+def _myosuite_elbow_frame() -> tuple[MuscleFrame, dict[str, str]]:
     from src.engines.physics_engines.myosuite.python.golfer_scene import (
         MYO_SIM_RELATIVE,
         REPO_ROOT_DEFAULT,
@@ -180,18 +178,17 @@ def _myosuite_elbow_frame() -> tuple[MuscleFrame, str]:
     )
 
     mujoco = __import__("mujoco")
-    myo_path = REPO_ROOT_DEFAULT / MYO_SIM_RELATIVE / "elbow/myoelbow_1dof6muscles.xml"
-    if myo_path.is_file():
-        model = mujoco.MjModel.from_xml_path(str(myo_path))
-        data = mujoco.MjData(model)
-        data.qpos[0] = 0.5
-        mujoco.mj_forward(model, data)
-        return mujoco_muscle_frame(model, data), "pinned-myoelbow-1dof6muscles"
-    model = mujoco.MjModel.from_xml_string(_MJCF_ELBOW)
+    path = myosuite_elbow_model_path(REPO_ROOT_DEFAULT / MYO_SIM_RELATIVE)
+    model = mujoco.MjModel.from_xml_path(str(path))
     data = mujoco.MjData(model)
-    data.qpos[0] = 0.0
+    data.qpos[0] = _MYOSUITE_FLEXION_RAD
     mujoco.mj_forward(model, data)
-    return mujoco_muscle_frame(model, data), "mjcf-antagonist-elbow"
+    provenance = {
+        "fixture": _MYOSUITE_FIXTURE,
+        "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "engine_version": str(mujoco.__version__),
+    }
+    return mujoco_muscle_frame(model, data), provenance
 
 
 def build_tradeoff_report(
@@ -204,19 +201,22 @@ def build_tradeoff_report(
         raise ValueError(f"unknown engines: {sorted(unknown)}")
     specs = (
         _EngineSpec("opensim", _OPENSIM_TORQUE_NM, "constructed-millard-elbow"),
-        _EngineSpec("myosuite", _MYOSUITE_TORQUE_NM, "mujoco-muscle-elbow"),
+        _EngineSpec("myosuite", _MYOSUITE_TORQUE_NM, _MYOSUITE_FIXTURE),
     )
     entries: list[dict[str, Any]] = []
     for spec in specs:
         if spec.engine not in engines:
             continue
+        provenance: dict[str, str] = {"fixture": spec.fixture}
         if spec.engine == "opensim":
             frame = _opensim_elbow_frame()
-            fixture = spec.fixture
         else:
-            frame, fixture = _myosuite_elbow_frame()
+            frame, provenance = _myosuite_elbow_frame()
         sweep = _run_sweep(frame, spec.torque_nm)
-        entries.append(_entry_from_sweep(spec.engine, fixture, spec.torque_nm, sweep))
+        entry = _entry_from_sweep(
+            spec.engine, provenance["fixture"], spec.torque_nm, sweep
+        )
+        entries.append({**entry, **provenance})
     entries.sort(key=lambda row: row["engine"])
     return {
         "schema": _SCHEMA,
@@ -245,6 +245,25 @@ def load_tradeoff_report(path: Path | None = None) -> dict[str, Any]:
     if not target.is_file():
         raise FileNotFoundError(target)
     return json.loads(target.read_text(encoding="utf-8"))
+
+
+def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
+    """The ``myosuite`` row must come from the pinned model, never a stand-in."""
+    if entry.get("fixture") != _MYOSUITE_FIXTURE:
+        raise ValueError(
+            f"myosuite: fixture must be the pinned {_MYOSUITE_FIXTURE!r}, "
+            f"got {entry.get('fixture')!r}"
+        )
+    sha = entry.get("model_sha256")
+    if (
+        not isinstance(sha, str)
+        or len(sha) != _SHA256_HEX_LEN
+        or any(ch not in "0123456789abcdef" for ch in sha)
+    ):
+        raise ValueError("myosuite: model_sha256 must be 64 lowercase hex chars")
+    version = entry.get("engine_version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("myosuite: engine_version must be a non-empty string")
 
 
 def validate_tradeoff_report(doc: object) -> None:
@@ -281,6 +300,8 @@ def validate_tradeoff_report(doc: object) -> None:
             raise ValueError(f"{engine}: noise trace must be strictly monotone")
         if entry.get("stiffness_monotone_increasing") is not True:
             raise ValueError(f"{engine}: stiffness trace must be strictly monotone")
+        if engine == "myosuite":
+            _validate_myosuite_provenance(entry)
         resid = entry.get("torque_residual_max")
         if not isinstance(resid, (int, float)) or float(resid) >= 1e-12:
             raise ValueError(f"{engine}: torque_residual_max must be below 1e-12")
