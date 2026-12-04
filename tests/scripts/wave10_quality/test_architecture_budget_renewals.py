@@ -43,15 +43,11 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-# Merging origin/main also drops the two ``build_upper_body`` rows this branch
-# cleared and the two rows main removed after the branch point
-# (``run_grip_contact_opensim.main`` function-lines and
-# ``export_full_body_osim`` parameters).
-# This branch also drops the ``align_tour_capture_to_golf_world``
-# function-lines row it cleared.
-_MAIN_EXCEPTION_KEY_COUNT = 55
+# The registration helper split also drops the
+# ``align_tour_capture_to_golf_world`` function-lines waiver.
+_MAIN_EXCEPTION_KEY_COUNT = 53
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "044d860dd17b703d85c9e7771198541dcff6545302b04d022a09f6e9890b4412"
+    "61d7f1b23942cd55e9387c8162a8b25aa24ffcbbcd77fe3ec61a61d158963a1f"
 )
 
 
@@ -139,7 +135,7 @@ _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
 # 43 renewed rows, minus the ``align_tour_capture_to_golf_world`` row cleared
 # by the registration helper split (#16218).
-_WAVE0_COHORT_SIZE = 42
+_WAVE0_COHORT_SIZE = 40
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
