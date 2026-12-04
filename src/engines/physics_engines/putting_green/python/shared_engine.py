@@ -44,6 +44,11 @@ from src.shared.python.putting_dynamics import (
 from src.shared.python.putting_dynamics.friction import rolling_mu
 from src.shared.python.putting_dynamics.solver import DT_S
 from src.shared.python.putting_dynamics.types import PuttResult, TrajectorySample
+from src.shared.python.simulation_backends.zvcf_v2 import (
+    AdapterCapability,
+    UnsupportedCounterfactualError,
+    validated_fixed_state,
+)
 
 __all__ = ["SharedPuttingEngine"]
 
@@ -246,6 +251,38 @@ class SharedPuttingEngine(BasePhysicsEngine):
         if q is None:
             raise ValueError("q must be provided")
         return self._slope_accel(float(q[0]), float(q[1]))
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5: ``same_branch`` with the rolling-friction regime frozen."""
+        return AdapterCapability.SAME_BRANCH
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2 = a(q, v, tau) - a(q, v, 0)`` on the rolling branch.
+
+        ``tau`` is an applied in-plane force (``B = I``). Rolling friction
+        depends on ``(q, v)`` only, so both evaluations share the branch while
+        ``|v| > 0``. At rest the regime is static friction, which the
+        ``(q, v)`` queries do not model: ``UnsupportedCounterfactualError``.
+        """
+        q_arr, v_arr, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+        if math.hypot(float(v_arr[0]), float(v_arr[1])) <= 0.0:
+            raise UnsupportedCounterfactualError(
+                "putting green zvcf/2 needs the rolling branch (|v| > 0); "
+                "the ball is at rest"
+            )
+        loaded = self._rolling_accel(q_arr, v_arr, tau_arr)
+        return loaded - self._rolling_accel(q_arr, v_arr, np.zeros(2))
+
+    def _rolling_accel(
+        self, q: np.ndarray, v: np.ndarray, applied: np.ndarray
+    ) -> np.ndarray:
+        """Rolling-branch ``a(q, v, applied)``: slope, rolling friction, force."""
+        drift = self._rolling_drift_accel(
+            float(q[0]), float(q[1]), float(v[0]), float(v[1])
+        )
+        return drift + applied / self.ball_mass
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
         """Deprecated shim → :meth:`compute_gravity_only_acceleration` (#14943)."""
