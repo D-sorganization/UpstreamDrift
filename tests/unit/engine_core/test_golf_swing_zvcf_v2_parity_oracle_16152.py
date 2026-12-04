@@ -228,8 +228,9 @@ def test_counterfactuals_match_adr_0062_closed_forms(
 
     _assert_exact(engine.compute_ztcf(q, v), ztcf)
     _assert_exact(_control_acceleration(engine, q, v, tau), zvcf)
+    _assert_exact(engine.compute_zvcf_v2(q, v, tau), zvcf)
     # The gravity-only path is zvbl/1 = a(q, 0, 0): dissipation vanishes at v = 0.
-    _assert_exact(engine.compute_zvcf(q), zvbl)
+    _assert_exact(engine.compute_zvbl(q), zvbl)
     _assert_exact(ztcf + zvcf, a_full)
     _assert_exact(zvbl + zvcf, zvcp)
     # zvcp/1 through the engine's own full-state path at v = 0.
@@ -260,7 +261,7 @@ def test_zvcf_is_velocity_and_live_state_independent(
     # Counterfactual queries leave the live state untouched and ignore it.
     live_q, live_v = q + 0.7, -2.0 * v + 0.5
     engine.set_state(live_q, live_v)
-    _assert_exact(engine.compute_zvcf(q), zvbl)
+    _assert_exact(engine.compute_zvbl(q), zvbl)
     engine.compute_ztcf(q, v)
     state_q, state_v = engine.get_state()
     np.testing.assert_array_equal(state_q, live_q)
@@ -280,7 +281,7 @@ def test_drift_sub_components_and_per_actuator_split_sum_exactly(
     # D3: gravity is H(-g); this plant has no elastic, preload, Baumgarte or
     # curvature term, so those sub-components are exact zeros. Viscous and
     # Coulomb friction together form the damping sub-component.
-    _assert_exact(engine.compute_zvcf(q), gravity)
+    _assert_exact(engine.compute_zvbl(q), gravity)
     _assert_exact(gravity + coriolis + dissipative, engine.compute_ztcf(q, v))
     # D4: per-actuator a_i = H e_i tau_i sums to zvcf/2.
     per_actuator = [
