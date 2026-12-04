@@ -502,3 +502,76 @@ def test_forearm_halves_preserve_de_leva_longitudinal_inertia(upper: dict) -> No
         axis = np.array([0.0, 0.0, 1.0])
         total = sum(axis @ np.array(s["inertia_com_kg_m2"]) @ axis for s in side_solids)
         assert total == pytest.approx(expected, rel=1e-9)
+
+
+def _body_named(upper: dict, suffix: str) -> dict:
+    matches = [b for b in upper["bodies"] if b["name"].rsplit("/", 1)[-1] == suffix]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def _inertia_about_point(
+    inertia: np.ndarray, mass: float, offset: np.ndarray, axis: np.ndarray
+) -> float:
+    """Inertia about ``axis`` through a point ``offset`` from the solid COM."""
+    own = float(axis @ inertia @ axis)
+    perpendicular = float(offset @ offset - (offset @ axis) ** 2)
+    return own + mass * perpendicular
+
+
+def test_forearm_halves_keep_transverse_inertia_on_the_solid_length(
+    upper: dict,
+) -> None:
+    """Locked halves stay near full sagittal and transverse inertia (#16258).
+
+    Only the longitudinal radius is a cross-section radius of the full
+    segment. Sagittal and transverse radii belong on each half's own length.
+    At stature 1.71 m and mass 78 kg the elbow-locked composite, own inertia
+    plus the parallel-axis shift of these centres of mass, stays about 1.07
+    times the full sagittal inertia and 1.14 times the full transverse inertia.
+    """
+    params = segment_parameters(STATURE, MASS, "forearm")
+    length, mass = params.length_m, params.mass_kg
+    k_sag, k_trans, _k_long = module.DE_LEVA_MALE["forearm"].radii
+    proximal = _body_named(upper, "Spherical Solid")
+    distal = _body_named(upper, "LLowerForearm")
+    joint = next(j for j in upper["joints"] if j["child"] == distal["name"])
+    assert joint["parent"] == proximal["name"]
+    pose = np.asarray(joint["parent_to_base"], float)
+    proximal_solid = next(
+        s for s in proximal["solids"] if s["name"].endswith("forearm_proximal")
+    )
+    distal_solid = next(
+        s for s in distal["solids"] if s["name"].endswith("forearm_distal")
+    )
+    com_prox = np.asarray(proximal_solid["com_m"], float)
+    com_dist = pose[:3, 3] + pose[:3, :3] @ np.asarray(distal_solid["com_m"], float)
+    assert np.linalg.norm(com_dist - com_prox) == pytest.approx(length / 2, rel=1e-9)
+    total_mass = float(proximal_solid["mass_kg"] + distal_solid["mass_kg"])
+    assert total_mass == pytest.approx(mass, rel=1e-9)
+    combined = (
+        proximal_solid["mass_kg"] * com_prox + distal_solid["mass_kg"] * com_dist
+    ) / total_mass
+
+    def composite(axis: np.ndarray) -> float:
+        total = 0.0
+        for solid, centre in ((proximal_solid, com_prox), (distal_solid, com_dist)):
+            inertia = np.asarray(solid["inertia_com_kg_m2"], float)
+            total += _inertia_about_point(
+                inertia, float(solid["mass_kg"]), centre - combined, axis
+            )
+        return total
+
+    def similar_halves(k: float) -> float:
+        own = mass * (k * length / 2) ** 2
+        parallel = mass * (length / 4) ** 2
+        return own + parallel
+
+    sagittal = np.array([0.0, 1.0, 0.0])
+    transverse = np.array([1.0, 0.0, 0.0])
+    sag = composite(sagittal)
+    trans = composite(transverse)
+    assert sag == pytest.approx(similar_halves(k_sag), rel=1e-9)
+    assert trans == pytest.approx(similar_halves(k_trans), rel=1e-9)
+    assert sag / (mass * (k_sag * length) ** 2) == pytest.approx(1.07, abs=0.01)
+    assert trans / (mass * (k_trans * length) ** 2) == pytest.approx(1.14, abs=0.01)

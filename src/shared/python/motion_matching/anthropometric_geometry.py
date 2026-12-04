@@ -234,10 +234,13 @@ def _segment_solid(
     """One de Leva solid for a segment running from ``origin`` to ``other``.
 
     ``length_share`` is the fraction of the full segment length this solid
-    spans when a segment is split along its axis (#16258). The de Leva radii
-    are fractions of the full length, so the radius of gyration is divided by
-    it: each part then carries its mass share of the full-segment inertia
-    about the long axis and the parts sum to the whole.
+    spans when a segment is split along its axis (#16258). de Leva radii are
+    fractions of the full segment length. Sagittal and transverse radii
+    already belong on this solid's own length. The longitudinal radius is a
+    cross-section radius, so it is divided by ``length_share``: each part
+    then carries its mass share of ``m (k_long L_full)^2`` and the parts sum
+    to the whole. Elbow flexion locks the halves, so the transverse inertia
+    the joint sees is each half's own inertia plus the parallel-axis shift.
 
     Both points are in the body frame. de Leva (1996) gives the centre of
     mass as a fraction of length from the row's ``origin`` landmark, which is
@@ -255,7 +258,7 @@ def _segment_solid(
     m = params.mass_kg * share
     com = start + axis * DE_LEVA_MALE[segment].com_fraction * length
     k_sag, k_trans, k_long = DE_LEVA_MALE[segment].radii
-    radii = (k_sag / length_share, k_trans / length_share, k_long / length_share)
+    radii = (k_sag, k_trans, k_long / length_share)
     return _solid(name, m, com, inertia_about_axis(m, length, radii, axis))
 
 
