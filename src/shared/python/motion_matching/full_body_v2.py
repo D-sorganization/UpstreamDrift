@@ -73,6 +73,7 @@ __all__ = [
     "V2_UPPER_BODY_SCHEMA_VERSION",
     "TrunkJointLocations",
     "derive_full_body_v2_spec",
+    "is_trunk_coordinate",
     "segment_boundary_locations",
     "separate_v2_hands",
     "trunk_bodies",
@@ -164,6 +165,25 @@ V2_TRUNK = TrunkTopology(
         "(thoracic), Ry-Rx-Rz about model axes = isb_spine ZXY"
     ),
 )
+
+
+#: The coordinate families ``V2_TRUNK`` declares, derived from the topology
+#: itself so the trunk DOF set has exactly one owner (#15787).
+_V2_TRUNK_PREFIXES = tuple(
+    sorted({f"{c.split('_', 1)[0]}_" for c in V2_TRUNK.coordinates})
+)
+
+
+def is_trunk_coordinate(name: str) -> bool:
+    """True when ``name`` belongs to a :data:`V2_TRUNK` coordinate family.
+
+    The single authority for "which DOFs are the trunk", so WP4's coupled-trunk
+    torque ceiling and WP6's nullspace strategy weights cannot drift apart.
+    Postcondition: every ``V2_TRUNK`` coordinate is trunk; ``pelvis_*``,
+    ``spine_*`` and ``chest_*`` are not, so a work package cannot widen the
+    trunk by re-declaring its own name list.
+    """
+    return str(name).lower().startswith(_V2_TRUNK_PREFIXES)
 
 
 def v2_trunk_ranges_deg() -> dict[str, tuple[float, float]]:
