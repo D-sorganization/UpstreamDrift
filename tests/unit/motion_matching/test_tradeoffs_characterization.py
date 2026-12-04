@@ -8,9 +8,9 @@ with no optimizer tolerance in play.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import warnings
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -60,12 +60,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return recorded
 
 
-def _digest(result: Any, recorded: list[dict[str, Any]]) -> str:
+def _payload(result: Any, recorded: list[dict[str, Any]]) -> Any:
     rows = [
         {
-            key: (
-                np.round(value, 10).tolist() if isinstance(value, np.ndarray) else value
-            )
+            key: value.tolist() if isinstance(value, np.ndarray) else value
             for key, value in vars(alt).items()
         }
         for alt in result.alternatives
@@ -76,8 +74,26 @@ def _digest(result: Any, recorded: list[dict[str, Any]]) -> str:
         "default": result.default_rationale,
         "selected": result.selected_default_name,
     }
-    text = json.dumps(payload, sort_keys=True, default=float)
-    return hashlib.sha256(text.encode()).hexdigest()
+    return json.loads(json.dumps(payload, default=float))
+
+
+def _assert_close(observed: Any, golden: Any, where: str = "") -> None:
+    """Exact structure and strings; floats to 1e-9 relative, since BLAS reductions
+    (``w @ x``, sums) differ in the last bit between builds."""
+    if isinstance(golden, dict):
+        assert sorted(observed) == sorted(golden), where
+        for key in golden:
+            _assert_close(observed[key], golden[key], f"{where}.{key}")
+    elif isinstance(golden, list):
+        assert len(observed) == len(golden), where
+        for i, (o, g) in enumerate(zip(observed, golden, strict=True)):
+            _assert_close(o, g, f"{where}[{i}]")
+    elif isinstance(golden, float) and not isinstance(golden, bool):
+        assert observed == pytest.approx(golden, rel=1e-9, abs=1e-12, nan_ok=True), (
+            where
+        )
+    else:
+        assert observed == golden, where
 
 
 def _explore(**groups: Any) -> Any:
@@ -88,40 +104,30 @@ def _explore(**groups: Any) -> Any:
         )
 
 
-_CASES: dict[str, tuple[dict[str, Any], str]] = {
-    "all_groups_with_velocities": (
-        {
-            "lead_indices": [0, 1],
-            "trail_indices": [2, 3],
-            "grip_indices": [4, 5],
-            "ground_indices": [6, 7],
-            "joint_velocities": np.array([1.0, -2.0, 0.5, 3.0]),
-        },
-        "73f4f5800374c04df87920dfab54db078b496f3998b33986c2026b0fd49c2ec0",
-    ),
-    "arms_only": (
-        {"lead_indices": [0, 1], "trail_indices": [2, 3]},
-        "1d3a55e80d09bc7011dd2231f869a95ea20e048cf2783fc24f98b978defd31e0",
-    ),
-    "overlapping_groups": (
-        {
-            "lead_indices": [0, 2],
-            "trail_indices": [2, 3],
-            "grip_indices": [3, 4],
-            "ground_indices": [4, 6],
-        },
-        "7584c400e112856040a514872bf507fcd214433efb519323e8565ee28f6a28cf",
-    ),
+_GOLDEN = Path(__file__).with_name("fixtures") / "tradeoffs_alternatives.json"
+_CASES: dict[str, dict[str, Any]] = {
+    "all_groups_with_velocities": {
+        "lead_indices": [0, 1],
+        "trail_indices": [2, 3],
+        "grip_indices": [4, 5],
+        "ground_indices": [6, 7],
+        "joint_velocities": np.array([1.0, -2.0, 0.5, 3.0]),
+    },
+    "arms_only": {"lead_indices": [0, 1], "trail_indices": [2, 3]},
+    "overlapping_groups": {
+        "lead_indices": [0, 2],
+        "trail_indices": [2, 3],
+        "grip_indices": [3, 4],
+        "ground_indices": [4, 6],
+    },
 }
 
 
 @pytest.mark.parametrize("case", sorted(_CASES))
-def test_alternatives_match_golden_digest(
-    case: str, calls: list[dict[str, Any]]
-) -> None:
+def test_alternatives_match_golden(case: str, calls: list[dict[str, Any]]) -> None:
     """Every field of every alternative, and every solver call, is unchanged."""
-    groups, golden = _CASES[case]
-    assert _digest(_explore(**groups), calls) == golden
+    golden = json.loads(_GOLDEN.read_text(encoding="utf-8"))[case]
+    _assert_close(_payload(_explore(**_CASES[case]), calls), golden, case)
 
 
 def test_strategy_order_and_default_rationale(calls: list[dict[str, Any]]) -> None:
