@@ -20,12 +20,12 @@ from __future__ import annotations
 import hashlib
 import json
 import warnings
-import xml.etree.ElementTree as ET  # nosec B405 - parses our own exporter output
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from defusedxml import ElementTree  # XXE-safe (semgrep use-defused-xml)
 
 from src.engines.physics_engines.mujoco.python import full_body_mjcf as exporter
 from src.shared.python.model_appearance.schema import AppearanceDocument
@@ -81,7 +81,7 @@ def _fingerprint(spec: str, flags: str) -> dict[str, Any]:
         xml, receipt = exporter.export_full_body_mjcf(raw, **_FLAGS[flags])
     structure: list[Any] = []
     groups: dict[str, list[float]] = {}
-    for element in ET.fromstring(xml).iter():  # nosec B314 - our own output
+    for element in ElementTree.fromstring(xml).iter():
         if element.tag == "inertial":
             continue  # physics mass properties; not the visual layer's output
         structure.append(element.tag)
