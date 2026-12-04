@@ -195,6 +195,29 @@ def register_restricted_seed(case: Any, tmp_path: Path) -> tuple[Any, str]:
     return library, "caption-restricted"
 
 
+def _video_export(export_fit_video: Any) -> Any:
+    """Adapt ``export_fit_video`` to the stills-style ``caption_overlay`` kwarg."""
+    from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
+    def export(
+        library: Any,
+        fit_id: str,
+        destination: Path,
+        *,
+        selected_frames: tuple[int, ...] = (),
+        caption_overlay: Any = None,
+    ) -> Any:
+        return export_fit_video(
+            library,
+            fit_id,
+            destination,
+            selected_frames=selected_frames,
+            options=VideoExportOptions(caption_overlay=caption_overlay),
+        )
+
+    return export
+
+
 @pytest.mark.parametrize("kind", ["stills", "video"])
 def test_public_restricted_exports_label_seed_without_changing_legacy(
     video_case: Any, tmp_path: Path, kind: str
@@ -209,7 +232,7 @@ def test_public_restricted_exports_label_seed_without_changing_legacy(
     )
 
     library, fit_id = register_restricted_seed(video_case, tmp_path)
-    export = export_fit_stills if kind == "stills" else export_fit_video
+    export = export_fit_stills if kind == "stills" else _video_export(export_fit_video)
     compact = export(
         library,
         fit_id,
@@ -261,7 +284,7 @@ def test_public_export_rejects_changed_restriction_parent_before_output(
     parent = Path(library.load_asset("caption-parent").path)
     parent.write_bytes(parent.read_bytes() + b" ")
     output = tmp_path / "forged-export"
-    export = export_fit_stills if kind == "stills" else export_fit_video
+    export = export_fit_stills if kind == "stills" else _video_export(export_fit_video)
     with pytest.raises(ValueError):
         export(
             library,

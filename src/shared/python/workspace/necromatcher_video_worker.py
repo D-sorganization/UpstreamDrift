@@ -19,7 +19,7 @@ from .artifact_handoff import compute_file_sha256
 from .necromatcher import NecromatcherLibrary
 from .necromatcher_fit_jobs import fit_execution_stamp
 from .necromatcher_native import NativeFitBinding
-from .necromatcher_video import export_fit_video
+from .necromatcher_video import VideoExportOptions, export_fit_video
 from .necromatcher_video_forces import ForceLayer
 from .necromatcher_video_jobs import (
     validate_video_scope,
@@ -72,6 +72,7 @@ class MujocoFitSampler:
 
 
 def mujoco_force_sampler(binding: NativeFitBinding) -> MujocoFitSampler:
+    """Build the MuJoCo force sampler for a bound native fit."""
     return MujocoFitSampler(binding)
 
 
@@ -128,7 +129,8 @@ def execute(request_path: Path) -> dict[str, Any]:
         request["source_fit_id"],
         destination,
         selected_frames=tuple(request["selected_frames"]),
-        **additional,
+        # No overlay keeps the legacy call: ``options`` is passed only when set.
+        **({"options": VideoExportOptions(**additional)} if additional else {}),
     )
     current = fit_execution_stamp()
     if any(
@@ -143,6 +145,7 @@ def execute(request_path: Path) -> dict[str, Any]:
 
 
 def main() -> None:
+    """Run the request named on the command line and print its JSON result."""
     try:
         result = execute(Path(sys.argv[1]))
         sys.stdout.write(json.dumps(result, allow_nan=False))
