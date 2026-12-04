@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
 from tests.unit.workspace.test_necromatcher_video_jobs import (
     _fake_export,
     _freeze_execution_stamp,
@@ -105,7 +107,10 @@ def test_worker_passes_shape_only_when_enabled(
         request_path = library.root / "video-runs" / run / "request.json"
         worker.execute(request_path)
         assert calls == [
-            {"selected_frames": (0, 2), "shape_overlay": ShapeOverlayOptions(0.4)}
+            {
+                "selected_frames": (0, 2),
+                "options": VideoExportOptions(shape_overlay=ShapeOverlayOptions(0.4)),
+            }
         ]
         request = json.loads(request_path.read_text(encoding="utf-8"))
         request["shape_overlay"]["opacity"] = True
