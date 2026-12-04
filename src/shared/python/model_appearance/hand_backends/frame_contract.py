@@ -331,6 +331,28 @@ def verify_roll_ownership(
     )
 
 
+def gate_hand_visual(
+    result: HandVisualResult, grip_spec: GripSpec, rest_vertices: ArrayLike
+) -> GripHandFrameSpec:
+    """Refuse to ship ``result`` unless it satisfies ``grip-hand-frame-v1``.
+
+    The one shipping seam every registered backend calls on its own output, so
+    the contract is enforced at build time rather than only by the conformance
+    suite. Precondition: ``rest_vertices`` is ``result``'s mesh before the shaft
+    roll, computed independently of the rolled mesh. Postcondition: the returned
+    spec declares ``grip_spec.handedness``; a mesh failing integrity raises
+    ``ValueError`` and a roll that is missing, wrong or doubled raises
+    ``AssertionError``.
+    """
+    spec = build_backend_frame_contract(
+        result.backend, result, handedness=grip_spec.handedness
+    )
+    verify_roll_ownership(
+        spec, grip_spec, result.side, rest_vertices, result.mesh.vertices
+    )
+    return spec
+
+
 __all__ = [
     "GripHandFrameSpec",
     "ImmutableRestBuffers",
@@ -340,6 +362,7 @@ __all__ = [
     "assert_single_application_shaft_roll",
     "build_backend_frame_contract",
     "freeze_rest_buffers",
+    "gate_hand_visual",
     "validate_mesh_integrity",
     "verify_roll_ownership",
 ]

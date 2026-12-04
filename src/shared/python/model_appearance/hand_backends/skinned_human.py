@@ -39,6 +39,9 @@ from src.shared.python.model_appearance.hand_backends.grip_hand import (
     _straight_angles,
     flat_hand_landmarks,
 )
+from src.shared.python.model_appearance.hand_backends.frame_contract import (
+    gate_hand_visual,
+)
 from src.shared.python.model_appearance.hand_backends.hand_asset import (
     load_hand_cc0_asset,
 )
@@ -953,11 +956,15 @@ def build_hand_visual(
 
 
 def _club_from_build(
-    spec: GripSpec, side: HandSide, mirrored: bool, z_m: float
+    spec: GripSpec, side: HandSide, mirrored: bool, z_m: float, *, rolled: bool = True
 ) -> Array:
-    """Right-hand build frame to the club frame: mirror, shaft roll, station."""
+    """Right-hand build frame to the club frame: mirror, shaft roll, station.
+
+    ``rolled=False`` leaves the shaft roll out, giving the unrolled reference the
+    ``grip-hand-frame-v1`` gate checks the shipped roll against (#15445).
+    """
     frame = np.diag([1.0, -1.0 if mirrored else 1.0, 1.0, 1.0])
-    roll_deg = resolved_shaft_roll_deg(spec, side)
+    roll_deg = resolved_shaft_roll_deg(spec, side) if rolled else 0.0
     roll = apply_shaft_roll(np.eye(3), APPEARANCE_GRIP_SHAFT_AXIS, roll_deg)[:3, :3]
     return rigid(roll, np.array([0.0, 0.0, z_m])) @ frame
 
@@ -1039,7 +1046,7 @@ def _result(
     flip = -1 if solved.targets.mirrored else 1
     faces = asset.faces[:, ::flip].copy()
     skin = _corrected_skin(solved, transforms, settings)
-    vertices = skin @ club_from_grip[:3, :3].T + club_from_grip[:3, 3]
+    vertices = _placed(skin, club_from_grip)
     require(bool(np.isfinite(vertices).all()), "skinned vertices must be finite")
     mesh = Mesh(vertices, faces)
     ensure(mesh.volume() > 0.0, "skinned hand must stay outward wound")
@@ -1048,7 +1055,7 @@ def _result(
         raise ValueError(f"framing.excluded_bones names no bone: {sorted(unknown)}")
     focus = np.ones(len(vertices), dtype=bool)
     focus[asset.dominant_vertex_ids(settings.frame_excluded_bones)] = False
-    return HandVisualResult(
+    result = HandVisualResult(
         backend=BACKEND_NAME,
         side=side,
         mesh=mesh,
@@ -1063,6 +1070,14 @@ def _result(
         rest_asset=asset,
         frame_focus=focus,
     )
+    unrolled = _club_from_build(spec, side, solved.targets.mirrored, z_m, rolled=False)
+    gate_hand_visual(result, spec, _placed(skin, unrolled))
+    return result
+
+
+def _placed(points: Array, transform: Array) -> Array:
+    """Apply the rigid 4x4 ``transform`` to row-vector ``points``."""
+    return points @ transform[:3, :3].T + transform[:3, 3]
 
 
 def register() -> None:

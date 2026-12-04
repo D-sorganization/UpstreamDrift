@@ -778,16 +778,16 @@ def test_procedural_skin_ships_results_through_the_frame_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The contract gates shipping code: every procedural_skin build runs it (#16033)."""
-    import src.shared.python.model_appearance.hand_backends.procedural_skin as ps
+    import src.shared.python.model_appearance.hand_backends.frame_contract as fc
 
     calls: list[tuple[str, HandSide]] = []
-    real = ps.build_backend_frame_contract
+    real = fc.build_backend_frame_contract
 
     def spy(name: str, result: HandVisualResult, **kw: object) -> GripHandFrameSpec:
         calls.append((name, result.side))
         return real(name, result, **kw)
 
-    monkeypatch.setattr(ps, "build_backend_frame_contract", spy)
+    monkeypatch.setattr(fc, "build_backend_frame_contract", spy)
     res = build_hand_visual(
         GripSpec.legacy(),
         "lead",
@@ -802,10 +802,10 @@ def test_procedural_skin_verifies_roll_ownership_on_shipping_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The shipping seam consumes the spec it was handed, not just builds it."""
-    import src.shared.python.model_appearance.hand_backends.procedural_skin as ps
+    import src.shared.python.model_appearance.hand_backends.frame_contract as fc
 
     seen: list[tuple[Handedness, HandSide]] = []
-    real = ps.verify_roll_ownership
+    real = fc.verify_roll_ownership
 
     def spy(
         spec: GripHandFrameSpec,
@@ -817,7 +817,7 @@ def test_procedural_skin_verifies_roll_ownership_on_shipping_output(
         seen.append((spec.handedness, side))
         real(spec, grip_spec, side, *args, **kwargs)
 
-    monkeypatch.setattr(ps, "verify_roll_ownership", spy)
+    monkeypatch.setattr(fc, "verify_roll_ownership", spy)
     grip = _with_roll(GripSpec.legacy(handedness="left"), "trail", SHAFT_ROLL_DEG)
     res = build_hand_visual(
         grip, "trail", grip_radius_m=GRIP_RADIUS_M, backend="procedural_skin"
