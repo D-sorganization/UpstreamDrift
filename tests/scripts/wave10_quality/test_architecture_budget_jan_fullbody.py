@@ -1,5 +1,4 @@
-"""Pinocchio full-body-fit 2027-01 architecture-budget batch: split the CLI entry point
-and bundle the candidate-resume arguments. Expiry dates are not extended."""
+"""Full-body-fit 2027-01 architecture-budget batch: split the CLI. Expiry dates are not extended."""
 
 from __future__ import annotations
 
