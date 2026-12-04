@@ -326,6 +326,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#14561 · Continuation Report Flags Rungs Binding on Assumed (Uncited) Limits and Lists Joints Whose ROM Is Unchecked
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #14561
+- **Branch:** merged via #16246
+- **PR:** #16246
+- **Paths:** see #16246
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`f94fb50f`; collated from changes/14561-continuation-report-flags-rungs-binding.md)
+- **Summary:** Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked
+- **Next step:** Shipped in PR #16246.
+
 ### DL-#16201 · Thermal-Profile Fails Closed (422) on Temperatures Below Absolute Zero or an Unknown Power_Profile Instead of Integrating Them; Pairs Tools#6239
 
 - **State:** shipped
@@ -2733,10 +2746,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15682
 - **Branch:** merged via #15683
-- **PR:** #15683, #16207, #16003
+- **PR:** #15683, #16207, #16003, #16237
 - **Paths:** see #15683
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`04b46404`; collated from changes/15682-left-handed-skinned-wrists-refit.md)
+- **Last verified:** 2026-12-04 (`007d890a`; collated from changes/15682-grip-config-keeps-skinned-wrists.md)
 - **Summary:** mirror_spec_to_left_handed reflects a right-handed full-body spec through the sagittal x-z plane; the right hand carries the club
 - **Next step:** Shipped in PR #15683.
 
@@ -2811,10 +2824,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`8ce70d02`; collated from changes/15029-table-drive-explore-torque-tradeoffs-wei.md)
+- **Last verified:** 2026-12-04 (`cf45c6a4`; collated from changes/15029-decompose-build-upper-body-into-an-optio.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 

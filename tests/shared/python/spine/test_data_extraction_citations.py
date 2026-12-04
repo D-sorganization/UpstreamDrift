@@ -89,3 +89,37 @@ def test_hosea_g1_loads_are_secondary_citation_only() -> None:
     assert block["rows"], (
         "secondary-citation rows must remain explicit, not primary-verified"
     )
+
+
+ACCESS_CHANNELS = frozenset(
+    {"primary_pdf_text", "primary_html_full_text", "primary_abstract", "secondary"}
+)
+UNREAD_CHANNELS = frozenset({"not_accessed"})
+PRIMARY_CHANNELS = ACCESS_CHANNELS - {"secondary"}
+
+
+def _extraction_blocks() -> list[dict]:
+    text = EXTRACTION.read_text(encoding="utf-8")
+    return [
+        json.loads(raw) for raw in re.findall(r"```json\s*(.*?)```", text, re.DOTALL)
+    ]
+
+
+def test_every_extraction_block_names_its_primary_locator() -> None:
+    """Every block says where its numbers were read and through which channel.
+
+    A ``verified_from_primary: true`` block must hold rows and must have been
+    read through a primary channel; an empty block must say it was not read.
+    """
+    blocks = _extraction_blocks()
+    assert blocks, "no JSON blocks found"
+    for block in blocks:
+        tid = block["table_id"]
+        assert isinstance(block.get("locator"), str) and block["locator"].strip(), tid
+        channel = block.get("access_channel")
+        assert channel in ACCESS_CHANNELS | UNREAD_CHANNELS, (tid, channel)
+        if block["verified_from_primary"]:
+            assert block["rows"], f"{tid}: verified block with empty rows"
+            assert channel in PRIMARY_CHANNELS, f"{tid}: verified via {channel}"
+        if not block["rows"]:
+            assert channel in UNREAD_CHANNELS, f"{tid}: empty rows but {channel}"

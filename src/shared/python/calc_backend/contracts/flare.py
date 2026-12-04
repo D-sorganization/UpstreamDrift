@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class FlareRequest(BaseModel):
+
+class FlareRequest(FiniteRequest):
     """Request model for flare size calculation."""
 
     total_flow_kg_hr: float = Field(
