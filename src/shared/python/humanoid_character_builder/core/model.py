@@ -9,6 +9,7 @@ including links, joints, and the model itself.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,16 +53,30 @@ class GeneratedJoint:
     dynamics: dict[str, float]
 
 
+def _require_finite_point(point: tuple[float, float]) -> None:
+    if point is None:
+        raise ValueError("point must be provided")
+    if not all(math.isfinite(c) for c in point):
+        raise ValueError(f"point must be finite, got {point}")
+
+
 @dataclass
 class SupportPolygon:
     """Represents the support polygon of the model."""
 
     vertices: list[tuple[float, float]]  # (x, y) coordinates of vertices
 
+    def __post_init__(self) -> None:
+        """Reject NaN/inf vertices: every NaN cross product compares false (#16190)."""
+        if not all(math.isfinite(c) for vertex in self.vertices for c in vertex):
+            raise ValueError("support polygon vertices must be finite")
+
     def contains(self, point: tuple[float, float]) -> bool:
-        """Check if a point is inside the support polygon."""
-        if point is None:
-            raise ValueError("point must be provided")
+        """Check if a point is inside the support polygon.
+
+        Raises ``ValueError`` for a non-finite point instead of classifying it.
+        """
+        _require_finite_point(point)
         if len(self.vertices) < 3:
             return False
 
@@ -93,9 +108,7 @@ class SupportPolygon:
         return True
 
     def distance_to_edge(self, point: tuple[float, float]) -> float:
-        """Compute minimum distance from point to the polygon edge."""
-        if point is None:
-            raise ValueError("point must be provided")
+        """Compute minimum distance from point to the polygon edge (-1.0 outside)."""
         if not self.contains(point):
             return -1.0  # Or positive distance to polygon? Convention usually margin > 0 is stable.
             # If outside, negative margin.
@@ -180,6 +193,12 @@ class HumanoidModel:
 
         while stack:
             link_name, parent_transform = stack.pop()
+            if link_name in transforms:
+                # A revisit means a cycle (which never terminates) or a link
+                # with two parents; neither is a URDF tree (#16190).
+                raise ValueError(
+                    f"joint graph is not a tree: link {link_name!r} is reached twice"
+                )
             transforms[link_name] = parent_transform
 
             for joint in self.children_map.get(link_name, []):

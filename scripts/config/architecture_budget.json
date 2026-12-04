@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/workspace/necromatcher_video.py",
-      "symbol": "export_fit_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: export_fit_video passes overlay and force sampler options for historical fits.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/shared/python/model_generation/core/physics_validation.py",
       "symbol": "PhysicsValidator.validate_inertia_tensor",
       "rule": "function-lines",
