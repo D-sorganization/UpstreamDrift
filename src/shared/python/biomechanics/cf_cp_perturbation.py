@@ -17,7 +17,7 @@ import importlib.util
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NoReturn
 
 from src.config.parity_tolerances_loader import (
     ParityToleranceError,
@@ -322,11 +322,35 @@ class _ReadOnlyDict(dict[str, Any]):
 
     __slots__ = ()
 
-    def _refuse(self, *_args: object, **_kwargs: object) -> Any:
-        raise TypeError("a validated qualification verdict is read-only")
+    def __setitem__(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
 
-    __setitem__ = __delitem__ = __ior__ = _refuse
-    clear = pop = popitem = setdefault = update = _refuse
+    def __delitem__(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+    # ``|=`` would mutate in place; NoReturn cannot mirror ``__or__``'s type.
+    def __ior__(self, *_args: Any, **_kwargs: Any) -> NoReturn:  # type: ignore[misc]
+        raise _read_only()
+
+    def clear(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+    def pop(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+    def popitem(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+    def setdefault(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+    def update(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        raise _read_only()
+
+
+def _read_only() -> TypeError:
+    """The refusal every ``_ReadOnlyDict`` mutator raises."""
+    return TypeError("a validated qualification verdict is read-only")
 
 
 #: The verdict fields frozen after construction, so a holder cannot rewrite

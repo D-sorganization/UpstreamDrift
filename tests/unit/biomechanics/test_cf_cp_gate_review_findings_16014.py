@@ -97,6 +97,8 @@ def test_a_validated_verdict_cannot_be_rewritten_in_place(
         published.update({key: value})
     with pytest.raises(TypeError):
         del published[key]
+    with pytest.raises(TypeError):
+        published |= {key: value}
     assert export_model_scenario_dict(report)["gate"][mapping][key] != value
 
 
