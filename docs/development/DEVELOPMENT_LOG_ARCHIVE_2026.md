@@ -1,5 +1,369 @@
 # Development Log Archive — 2026
 
+### DL-#15238 · Split Positive and Negative Work and Impulse at the Zero Crossing Instead of Clipping the Trapezoid
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15238
+- **Branch:** merged via #15239
+- **PR:** #15239
+- **Paths:** see #15239
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`b0e4880c`; collated from changes/15238-power-work-zero-crossing-split.md)
+- **Shipped:** 2026-11-18
+- **Summary:** Split positive and negative work and impulse at the zero crossing instead of clipping the trapezoid
+- **Next step:** Shipped in PR #15239 (merged 2026-11-18).
+
+### DL-#15232 · Motion Pipeline Resample Keeps the 1/Target_Fps Step and Rejects Invalid Target_Fps
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15232
+- **Branch:** merged via #15234
+- **PR:** #15234
+- **Paths:** see #15234
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`f9877dfd`; collated from changes/15232-resample-grid-keeps-target-fps-step.md)
+- **Shipped:** 2026-11-17
+- **Summary:** Motion Pipeline Resample Keeps the 1/target_fps Step and Rejects Invalid target_fps
+- **Next step:** Shipped in PR #15234 (merged 2026-11-17).
+
+### DL-#15221 · Handle Overflow Through Safe Numeric Conversion Fallback and Strict Contracts
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15221
+- **Branch:** merged via #15222
+- **PR:** #15222
+- **Paths:** src/shared/python/core/type_utils.py,tests/unit/core/test_type_conversion_overflow.py
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`e0535f8b`; collated from changes/15221-safe-conversion-overflow.md)
+- **Shipped:** 2026-11-17
+- **Summary:** Handle overflow through safe numeric conversion fallback and strict contracts
+- **Next step:** Shipped in PR #15222 (merged 2026-11-17).
+
+### DL-#15218 · Preserve Fresh Caller Defaults After JSON and YAML Load Failures
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15218
+- **Branch:** merged via #15220
+- **PR:** #15220
+- **Paths:** src/shared/python/config/config_utils.py,tests/unit/config/test_config_load_failure_defaults.py
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`517d71b7`; collated from changes/15218-config-load-defaults.md)
+- **Shipped:** 2026-11-18
+- **Summary:** Preserve fresh caller defaults after JSON and YAML load failures
+- **Next step:** Shipped in PR #15220 (merged 2026-11-18).
+
+### DL-#15216 · Floor Grid Indices so Points Just Below the Raster Origin Are Off-Grid
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15216
+- **Branch:** merged via #15217
+- **PR:** #15217
+- **Paths:** see #15217
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`0c3ea407`; collated from changes/15216-floor-grid-indices-so-points-just-below.md)
+- **Shipped:** 2026-11-18
+- **Summary:** Floor grid indices so points just below the raster origin are off-grid
+- **Next step:** Shipped in PR #15217 (merged 2026-11-18).
+
+### DL-#15196 · Validate JSON and YAML Serialization Before Changing Destination Files
+
+- **State:** shipped
+- **Owner:** codex
+- **Issue:** #15196
+- **Branch:** merged via #15198
+- **PR:** #15198
+- **Paths:** see #15198
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`ff1575d1`; collated from changes/15196-validate-json-and-yaml-serialization-bef.md)
+- **Shipped:** 2026-11-18
+- **Summary:** Validate JSON and YAML serialization before changing destination files
+- **Next step:** Shipped in PR #15198 (merged 2026-11-18).
+
+### DL-#15193 · Resolve Dotted Import Names and Version Checks on the Requested Module
+
+- **State:** shipped
+- **Owner:** codex
+- **Issue:** #15193
+- **Branch:** merged via #15195
+- **PR:** #15195
+- **Paths:** see #15195
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`f424f4e3`; collated from changes/15193-resolve-dotted-import-names-and-version.md)
+- **Shipped:** 2026-11-19
+- **Summary:** Resolve dotted import names and version checks on the requested module
+- **Next step:** Shipped in PR #15195 (merged 2026-11-19).
+
+### DL-#15191 · Reject Invalid Seed Types Before Mutating Global RNG State
+
+- **State:** shipped
+- **Owner:** codex
+- **Issue:** #15191
+- **Branch:** merged via #15194
+- **PR:** #15194
+- **Paths:** see #15194
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`75c19da6`; collated from changes/15191-reject-invalid-seed-types-before-mutatin.md)
+- **Shipped:** 2026-11-19
+- **Summary:** Reject invalid seed types before mutating global RNG state
+- **Next step:** Shipped in PR #15194 (merged 2026-11-19).
+
+### DL-#15189 · Report Filesystem Errors Through Async and Background Save Callbacks
+
+- **State:** shipped
+- **Owner:** codex
+- **Issue:** #15189
+- **Branch:** merged via #15190
+- **PR:** #15190
+- **Paths:** src/shared/python/data_io/\_async_io.py; tests/output/wave5_output/test_async_io.py
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`45e57a32`; collated from changes/15189-report-filesystem-errors-through-async-a.md)
+- **Shipped:** 2026-11-17
+- **Summary:** Report filesystem errors through async and background save callbacks
+- **Next step:** Shipped in PR #15190 (merged 2026-11-17).
+
+### DL-#15187 · Refresh the Full-Source Mypy Diagnostic Baseline and Mark Its Regression Test
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15187
+- **Branch:** merged via #15188
+- **PR:** #15188
+- **Paths:** see #15188
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`ca9d8887`; collated from changes/15187-refresh-the-full-source-mypy-diagnostic.md)
+- **Shipped:** 2026-11-16
+- **Summary:** Refresh the Full-Source Mypy Diagnostic Baseline and Mark Its Regression Test
+- **Next step:** Shipped in PR #15188 (merged 2026-11-16).
+
+### DL-#15148 · Skinned Human Hand Visual Backend: MakeHuman CC0 Rig and Weights, Hierarchical LBS, Shared Curl-to-Contact Posing, EGL Evidence Renders.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15148
+- **Branch:** merged via #15288
+- **PR:** #15288
+- **Paths:** see #15288
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`f637f68b`; collated from changes/15148-skinned-human-hand-visual-backend-makehu.md)
+- **Shipped:** 2026-11-19
+- **Summary:** Skinned human hand visual backend: MakeHuman CC0 rig and weights, hierarchical LBS, shared curl-to-contact posing, EGL evidence renders.
+- **Next step:** Shipped in PR #15288 (merged 2026-11-19).
+
+### DL-#15144 · Calibrate MyoHand Anatomical Contact Solver, Bilateral Mirroring, Skeleton JSON Export, and 74% Z-Buffer Framing
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15144
+- **Branch:** merged via #15147
+- **PR:** #15147
+- **Paths:** see #15147
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`4c18f5cc`; collated from changes/15144-myohand-skeleton-visual-calibration.md)
+- **Shipped:** 2026-11-17
+- **Summary:** Calibrate MyoHand anatomical contact solver, bilateral mirroring, skeleton JSON export, and 74% Z-buffer framing
+- **Next step:** Shipped in PR #15147 (merged 2026-11-17).
+
+### DL-#15138 · HRG-GB1b: Per-Hand Shaft Roll on Grip Attachment via Apply_Shaft_Roll and Cross-Engine Parity.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15138
+- **Branch:** merged via #15139
+- **PR:** #15139
+- **Paths:** see #15139
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`4f30c6dc`; collated from changes/15138-hrg-gb1b-per-hand-shaft-roll-on-grip-att.md)
+- **Shipped:** 2026-11-16
+- **Summary:** HRG-GB1b: per-hand shaft roll on grip attachment via apply_shaft_roll and cross-engine parity.
+- **Next step:** Shipped in PR #15139 (merged 2026-11-16).
+
+### DL-#15128 · HRG-GB5b: Offline Grip-Loss Evaluator With Configurable Hysteresis and Committed-Series Prediction Reports.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15128
+- **Branch:** merged via #15136
+- **PR:** #15136
+- **Paths:** see #15136
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`6db6bf8b`; collated from changes/15128-hrg-gb5b-grip-loss-evaluator.md)
+- **Shipped:** 2026-11-16
+- **Summary:** HRG-GB5b: offline grip-loss evaluator with configurable hysteresis and committed-series prediction reports.
+- **Next step:** Shipped in PR #15136 (merged 2026-11-16).
+
+### DL-#15125 · HRG-GB3 Palm Wrap, Thumb Press, Trail Overlap/Interlock/Ten-Finger Linking, Golden Checksums
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15125
+- **Branch:** merged via #15137
+- **PR:** #15137
+- **Paths:** see #15137
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`5d7af863`; collated from changes/15125-hrg-gb3-palm-thumb-trail-goldens.md)
+- **Shipped:** 2026-11-16
+- **Summary:** HRG-GB3 palm wrap, thumb press, trail overlap/interlock/ten-finger linking, golden checksums
+- **Next step:** Shipped in PR #15137 (merged 2026-11-16).
+
+### DL-#15124 · HRG-GB2 Engine-Free Flat-Hand Curl Builder and Build Receipt Stacked on GB-1 GripSpec
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15124
+- **Branch:** merged via #15137
+- **PR:** #15137
+- **Paths:** see #15137
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`5d7af863`; collated from changes/15124-hrg-gb2-engine-free-flat-hand-curl-build.md)
+- **Shipped:** 2026-11-16
+- **Summary:** HRG-GB2 engine-free flat-hand curl builder and build receipt stacked on GB-1 GripSpec
+- **Next step:** Shipped in PR #15137 (merged 2026-11-16).
+
+### DL-#15123 · HRG-GB1: Versioned Engine-Free GripSpec, GripPose Projection, Force/Contact Providers, ADR-0057 Proposed Addendum.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15123
+- **Branch:** merged via #15133
+- **PR:** #15133
+- **Paths:** see #15133
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`e652d497`; collated from changes/15123-hrg-gb1-grip-spec.md)
+- **Shipped:** 2026-11-15
+- **Summary:** HRG-GB1: versioned engine-free GripSpec, GripPose projection, force/contact providers, ADR-0057 Proposed addendum.
+- **Next step:** Shipped in PR #15133 (merged 2026-11-15).
+
+### DL-#15086 · Restore Per-Workflow Docker CI Concurrency Groups and Per-Run Image Tags in Docker-Smoke (Fix-Forward).
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15086
+- **Branch:** merged via #15167
+- **PR:** #15167
+- **Paths:** see #15167
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`a0409003`; collated from changes/15086-docker-ci-concurrency-fix-forward.md)
+- **Shipped:** 2026-11-15
+- **Summary:** Restore per-workflow Docker CI concurrency groups and per-run image tags in docker-smoke (fix-forward).
+- **Next step:** Shipped in PR #15167 (merged 2026-11-15).
+
+### DL-#15022 · Close #15022 — Conformance Template Registry Test After #15073 Landed FastMCP
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15022
+- **Branch:** merged via #15163
+- **PR:** #15163
+- **Paths:** see #15163
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`26334a68`; collated from changes/15022-agent-api-issue-closure.md)
+- **Shipped:** 2026-11-15
+- **Summary:** Close #15022 — conformance template registry test after #15073 landed FastMCP
+- **Next step:** Shipped in PR #15163 (merged 2026-11-15).
+
+### DL-#15115 · Local API App Applies the Shared Allowed-Host Policy
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15115
+- **Branch:** merged via #15116
+- **PR:** #15116
+- **Paths:** see #15116
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`795caaad`; collated from changes/15115-local-api-app-applies-the-shared-allowed.md)
+- **Shipped:** 2026-11-14
+- **Summary:** Local API app applies the shared allowed-host policy
+- **Next step:** Shipped in PR #15116 (merged 2026-11-14).
+
+### DL-#15112 · Fail Closed on Per-Crate Maturin Build Errors in Dockerfile and Enforce in check_dockerfile_contracts.py.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15112
+- **Branch:** merged via #15114
+- **PR:** #15114
+- **Paths:** see #15114
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`7699de0c`; collated from changes/15112-dockerfile-maturin-fail-closed.md)
+- **Shipped:** 2026-11-14
+- **Summary:** Fail closed on per-crate maturin build errors in Dockerfile and enforce in check_dockerfile_contracts.py.
+- **Next step:** Shipped in PR #15114 (merged 2026-11-14).
+
+### DL-#15107 · Fix Broken Repo Paths in Curated Testing, Architecture, and Manual Docs and Enforce in check_spec_paths.py.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15107
+- **Branch:** merged via #15113
+- **PR:** #15113
+- **Paths:** see #15113
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`6b454ac0`; collated from changes/15107-docs-broken-repo-paths.md)
+- **Shipped:** 2026-11-14
+- **Summary:** Fix broken repo paths in curated testing, architecture, and manual docs and enforce in check_spec_paths.py.
+- **Next step:** Shipped in PR #15113 (merged 2026-11-14).
+
+### DL-#13888 · Add HILL_MTU Drive Mode to 3DOF FTLE Study With Matched Nominal Excitation and Four-Mode Receipt.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #13888
+- **Branch:** merged via #15076
+- **PR:** #15076
+- **Paths:** see #15076
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`1b4ce670`; collated from changes/13888-hill-mtu-drive-mode-3dof-ftle-study.md)
+- **Shipped:** 2026-11-14
+- **Summary:** Add HILL_MTU drive mode to 3DOF FTLE study with matched nominal excitation and four-mode receipt.
+- **Next step:** Shipped in PR #15076 (merged 2026-11-14).
+
+### DL-#13782 · ML-WS-5 MuJoCo Corpus Run Receipt, Manifest-Verified Loader, and CI Evidence
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #13782
+- **Branch:** merged via #15075
+- **PR:** #15075
+- **Paths:** see #15075
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`0adc2797`; collated from changes/13782-ml-ws-5-mujoco-corpus-run-receipt-manife.md)
+- **Shipped:** 2026-11-14
+- **Summary:** ML-WS-5 MuJoCo corpus run receipt, manifest-verified loader, and CI evidence
+- **Next step:** Shipped in PR #15075 (merged 2026-11-14).
+
+### DL-#13761 · Bump Dnspython to 2.9.2 and Tornado to 6.6.1; Remove Stale Tornado Pip-Audit Waivers.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #13761
+- **Branch:** merged via #15086
+- **PR:** #15086
+- **Paths:** see #15086
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`b6abbfbf`; collated from changes/13761-bump-dnspython-to-2-9-2-and-tornado-to-6.md)
+- **Shipped:** 2026-11-15
+- **Summary:** Bump dnspython to 2.9.2 and tornado to 6.6.1; remove stale tornado pip-audit waivers.
+- **Next step:** Shipped in PR #15086 (merged 2026-11-15).
+
+### DL-#13427 · Regression-Test Address Reserve Share; Wire Study Allow_Implausible and OS-9 Asset Gate
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #13427
+- **Branch:** merged via #15077
+- **PR:** #15077
+- **Paths:** see #15077
+- **Started:** 2026-11-15
+- **Last verified:** 2026-11-15 (`d56bdccf`; collated from changes/13427-regression-test-address-reserve-share-wi.md)
+- **Shipped:** 2026-11-14
+- **Summary:** Regression-test address reserve share; wire study allow_implausible and OS-9 asset gate
+- **Next step:** Shipped in PR #15077 (merged 2026-11-14).
+
 ### DL-#2725 · Remove the Retired Vendored GAAI Framework Tree, Its Launcher and Slash Commands; .claude/ Is Now the Canonical Agent Configuration Root
 
 - **State:** shipped
@@ -1144,19 +1508,6 @@
 - **Summary:** Drain child output streams before transitioning ManagedProcess exit state and exposing exit_code
 - **Next step:** Shipped in PR #15092.
 
-### DL-#15013 · Restore UdAttachmentManifestMixin so Rejected File_Upload Clears Dedup SHA and Retry Sends WebSocket Again; Re-Add Reject-Then-Retry Regression Tests.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15013
-- **Branch:** merged via #15072
-- **PR:** #15072
-- **Paths:** see #15072
-- **Started:** 2026-11-15
-- **Last verified:** 2026-11-15 (`ae164ab5`; collated from changes/15013-reconcile-sg-putting-logistic-with-regis.md)
-- **Summary:** Restore UdAttachmentManifestMixin so rejected file_upload clears dedup SHA and retry sends WebSocket again; re-add reject-then-retry regression tests.
-- **Next step:** Shipped in PR #15072.
-
 ### DL-#14850 · Redact Host/Home Literals in Batch 5 Docs and Add Shell Placeholder Regression Test
 
 - **State:** shipped
@@ -1260,19 +1611,6 @@
 - **Last verified:** 2026-11-15 (`e47a24aa`; collated from changes/12046-realtime-adr-split-ruling.md)
 - **Summary:** Interim 30-day realtime shadow ledger sunset (#12046) so hygiene tests pass pending Tools migration
 - **Next step:** Shipped in PR #14929.
-
-### DL-#14227 · Document CI Optional Stack Slice 1 (Pinocchio Gravity) and Add Runbook Contract Tests
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14227
-- **Branch:** merged via #14923
-- **PR:** #14923, #15089
-- **Paths:** see #14923
-- **Started:** 2026-11-10
-- **Last verified:** 2026-11-15 (`20669b6c`; collated from changes/14227-optional-stack-launcher-processes.md)
-- **Summary:** Document CI Optional Stack slice 1 (Pinocchio gravity) and add runbook contract tests
-- **Next step:** Shipped in PR #14923.
 
 ### DL-#15014 · Fix Dempster/Zatsiorsky Segment Mass Expansion and C3D Export Placeholder (Part A)
 
@@ -1390,19 +1728,6 @@
 - **Last verified:** 2026-11-14 (`b1bc35ea`; collated from changes/15021-expose-ztcf-and-golf-simulator-golden-ca.md)
 - **Summary:** Expose ZTCF and golf-simulator golden capabilities via sim_run with REST/MCP parity and 64 KiB artifact spill.
 - **Next step:** Shipped in PR #15061.
-
-### DL-#15010 · Correct Putting Slope Rolling (5/7 G), Unify Stimp Friction, Impact Club Spin, Flight Spin Sign Docs, Rust Air Temperature K
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15010
-- **Branch:** merged via #15026
-- **PR:** #15026
-- **Paths:** see #15026
-- **Started:** 2026-11-14
-- **Last verified:** 2026-11-14 (`49d3fc78`; collated from changes/15010-correct-putting-slope-rolling-5-7-g-unif.md)
-- **Summary:** Correct putting slope rolling (5/7 g), unify stimp friction, impact club spin, flight spin sign docs, Rust air temperature K
-- **Next step:** Shipped in PR #15026.
 
 ### DL-#14949 · Managed Local Child-Process Lifecycle; Concurrent Stdout/Stderr Drain Avoids Pipe Deadlock (Refs #14949).
 
@@ -1546,19 +1871,6 @@
 - **Last verified:** 2026-11-14 (`36f6dbbf`; collated from changes/12724-nsx-95-campaign-catalogue-json-strategy.md)
 - **Summary:** S6 catalogue reason now names the missing arm on the NSX-97 UCM split
 - **Next step:** Shipped in PR #14761.
-
-### DL-#12553 · NSX-04 Slice 1: Verified Subtalar Inversion/Eversion and MTP Flexion Torque Capacities (da Fonseca 2025, Saeki 2021); Hip and MTP-Extension Slots Keep ASSUMED With Stated Reasons
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #12553
-- **Branch:** merged via #14684
-- **PR:** #14684, #14690, #14696, #14704, #14713, #14725, #14787, #14925, #15064
-- **Paths:** see #14684
-- **Started:** 2026-11-05
-- **Last verified:** 2026-11-14 (`65360d12`; collated from changes/12553-verify-hip-adduction-and-rotation-torque.md)
-- **Summary:** NSX-04 slice 1: verified subtalar inversion/eversion and MTP flexion torque capacities (da Fonseca 2025, Saeki 2021); hip and MTP-extension slots keep ASSUMED with stated reasons
-- **Next step:** Shipped in PR #14684.
 
 ### DL-#12723 · NSX-94: Commit Cross-Engine Co-Contraction Trade-Off Evidence JSON and Validation Harness
 
