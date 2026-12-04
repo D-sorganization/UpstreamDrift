@@ -59,6 +59,23 @@ def _rotational_compliance(lever: Array, direction: Array, moi: float) -> float:
     return float(arm @ arm) / moi
 
 
+def _stick_impulse(
+    slip_dir: Array,
+    slip_speed: float,
+    params: ImpactModelParams,
+    lever_ball: Array,
+    lever_club: Array,
+) -> float:
+    """Tangential impulse that extinguishes the slip (sticking branch)."""
+    compliance = (
+        1.0 / params.ball_mass_kg
+        + _rotational_compliance(lever_ball, slip_dir, params.ball_moi_kg_m2)
+        + 1.0 / params.club_effective_mass_kg
+        + _rotational_compliance(lever_club, slip_dir, params.club_moi_kg_m2)
+    )
+    return slip_speed / compliance
+
+
 @dataclass(frozen=True)
 class ImpactModelParams:
     """SI parameters for one face/ball impulse (defaults: driver)."""
@@ -199,12 +216,8 @@ def resolve_single_impact(
     tangent: Array = np.zeros(3)
     friction_state = "stick"
     if slip_speed > 1e-12:
-        slip_dir = slip / slip_speed
-        stick = slip_speed / (
-            1.0 / m_ball
-            + _rotational_compliance(lever_ball, slip_dir, i_ball)
-            + 1.0 / m_eff
-            + _rotational_compliance(lever_club, slip_dir, i_club)
+        stick = _stick_impulse(
+            slip / slip_speed, slip_speed, params, lever_ball, lever_club
         )
         cone = params.friction_coefficient * j_normal
         tangent = np.asarray((slip / slip_speed) * min(cone, stick), dtype=float)
