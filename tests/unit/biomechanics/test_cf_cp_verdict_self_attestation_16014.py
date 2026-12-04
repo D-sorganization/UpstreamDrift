@@ -43,7 +43,10 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     run_gated_h2_radius_lock_sweep,
 )
 
-pytestmark = pytest.mark.unit
+#: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
+#: #16029 is unmerged here, so the qualified path runs with that producer
+#: stood in (``conftest.kappa_producer_on_branch``).
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
 
 _KAPPA_SOURCE = KAPPA_CV_PRODUCERS[0]
 #: Telemetry that genuinely qualifies under the recorded budget.
@@ -207,12 +210,13 @@ def test_a_qualified_verdict_cannot_certify_its_own_producer_availability() -> N
     ``evaluate_wp2_qualification_gate`` deliberately reads
     ``kappa_cv_producer_importable`` through ``find_spec`` so a claim cannot
     vouch for itself; that held only while the verdict was the evaluator's. A
-    hand-built one could publish ``True`` off-branch and tell a reader
-    ``cf_cp_uncertainty_ledger`` resolves here, which is the disclosure the
-    deferred #16029 promotion depends on.
+    hand-built one could publish ``False`` while the producer resolves (or
+    ``True`` while it does not) and misreport where the reading came from.
     """
     with pytest.raises(ValueError, match="kappa_cv_producer_importable"):
-        _verdict(evaluated_inputs=_publishing_inputs(kappa_cv_producer_importable=True))
+        _verdict(
+            evaluated_inputs=_publishing_inputs(kappa_cv_producer_importable=False)
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -24,7 +24,10 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     evaluate_wp2_qualification_gate,
 )
 
-pytestmark = pytest.mark.unit
+#: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
+#: #16029 is unmerged here, so the qualified path runs with that producer
+#: stood in (``conftest.kappa_producer_on_branch``).
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
 
 
 def _consistent(
@@ -116,17 +119,15 @@ def test_applied_bounds_publish_the_contract_that_judged() -> None:
     assert payload["applied_bounds"]["work_floor_j"] == pytest.approx(WP2_WORK_FLOOR_J)
 
 
-def test_a_named_producer_still_qualifies_the_consistent_case() -> None:
-    """Registry membership is the gate's job; availability is only disclosed.
+def test_a_named_producer_qualifies_the_consistent_case_once_it_resolves() -> None:
+    """A registered producer that resolves credits the reading.
 
-    While #16029 is unmerged no producer resolves here, so the payload must say
-    so; promoting that disclosure into a violation is the post-#16029 step, and
-    until then the consistent case still has to qualify or the sweep cannot run
-    at all.
+    The absent case is refused outright; see
+    ``test_cf_cp_gate_review_findings_16014``.
     """
     gate = evaluate_wp2_qualification_gate(_consistent(), QualificationBounds())
     assert gate.passed is True
-    assert gate.to_dict()["evaluated_inputs"]["kappa_cv_producer_importable"] is False
+    assert gate.to_dict()["evaluated_inputs"]["kappa_cv_producer_importable"] is True
 
 
 def test_a_blank_or_prose_attribution_blocks_the_consistent_case() -> None:

@@ -49,7 +49,10 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     run_gated_h2_radius_lock_sweep,
 )
 
-pytestmark = pytest.mark.unit
+#: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
+#: #16029 is unmerged here, so the qualified path runs with that producer
+#: stood in (``conftest.kappa_producer_on_branch``).
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
 
 _MODULE_PATH = (
     pathlib.Path(__file__).resolve().parents[3]

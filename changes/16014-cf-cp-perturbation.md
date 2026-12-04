@@ -287,3 +287,10 @@ section above, in a file this diff does not import and which CI runs green at th
 clean, as are `scripts/ci/check_file_size_budget.py` and `scripts/ci/check_architecture_budget.py`.
 No new payload key and no changed value, so no consumer is affected; the module still publishes the
 same six bounds and three provenance fields it already did.
+
+## Exact-Head Review Repairs at `a56547ae4d3c` (#16014)
+
+Both medium findings from the 2026-12-03 exact-head review are closed, each with a red-first test in `test_cf_cp_gate_review_findings_16014.py`:
+
+- **An absent producer no longer qualifies the gate.** `evaluate_wp2_qualification_gate` adds a `does not resolve` violation when the registered `kappa_cv` producer fails `find_spec`, and `QualificationGateResult` refuses a hand-built pass that credits one. The gate stays blocked until #16029 lands `cf_cp_uncertainty_ledger`, and then it opens with no call site changed. Qualified-path tests opt into the `kappa_producer_on_branch` fixture (`tests/unit/biomechanics/conftest.py`), which stands the producer in through `find_spec` instead of weakening the gate.
+- **A validated verdict is now read-only.** `applied_bounds`, `evaluated_inputs` and `bounds_source` are frozen in `__post_init__` before anything is judged, so a holder can no longer publish `qualified` beside a 9999 J residual or a 1e18 ceiling. The freeze uses a read-only `dict` subclass rather than `MappingProxyType`, because `dataclasses.asdict` deep-copies non-dict mappings and a mappingproxy cannot be copied. A round-trip test pins that `asdict(verdict)` still works.

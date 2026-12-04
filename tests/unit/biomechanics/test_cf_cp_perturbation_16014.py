@@ -23,7 +23,10 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     run_gated_h2_radius_lock_sweep,
 )
 
-pytestmark = pytest.mark.unit
+#: The gate refuses a ``kappa_cv`` whose WP-2 producer does not resolve, and
+#: #16029 is unmerged here, so the qualified path runs with that producer
+#: stood in (``conftest.kappa_producer_on_branch``).
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("kappa_producer_on_branch")]
 
 #: The gate credits a reading only when it names a registered producer, so the
 #: stand-in declares the one #16029 will supply instead of describing it in
@@ -388,17 +391,20 @@ def test_kappa_producer_availability_is_measured_not_declared(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The disclosure comes from the import system, so a caller cannot fake it."""
+    # Same ``monkeypatch`` as the module's stand-in fixture: measure the real
+    # branch rather than the conftest producer.
+    monkeypatch.undo()
+    resolves = (
+        importlib.util.find_spec(
+            f"src.shared.python.biomechanics.{KAPPA_CV_PRODUCERS[0]}"
+        )
+        is not None
+    )
     off_branch = evaluate_wp2_qualification_gate(
         _qualified_input(), QualificationBounds()
     ).to_dict()
     assert off_branch["evaluated_inputs"]["kappa_cv_source"] == _KAPPA_SOURCE
-    assert off_branch["evaluated_inputs"]["kappa_cv_producer_importable"] is False
-    assert (
-        importlib.util.find_spec(
-            f"src.shared.python.biomechanics.{KAPPA_CV_PRODUCERS[0]}"
-        )
-        is None
-    )
+    assert off_branch["evaluated_inputs"]["kappa_cv_producer_importable"] is resolves
     # What #16029 merging will look like: the claim at the call site is
     # unchanged, only the measured availability moves.
     monkeypatch.setattr(

@@ -62,8 +62,9 @@ KAPPA_CV_DEFINITION: Final[str] = (
 #: to rule out (WP-3's Cohen's kappa), and the reading is credited all the same.
 #: An attribution must come from this set, and the gate measures whether the
 #: named producer resolves on the branch instead of taking the claim on faith.
-#: Once #16029 lands the disclosure flips to True with no call site changed, and
-#: a follow-up can then promote "named but absent" into a violation.
+#: A named producer that does not resolve is refused as well (PR #16031
+#: review): until #16029 lands the gate stays blocked, and once it lands the
+#: measurement flips with no call site changed.
 KAPPA_CV_PRODUCERS: Final[tuple[str, ...]] = ("cf_cp_uncertainty_ledger",)
 #: How every row of this sweep was produced, published with the payload so a
 #: consumer of the export can tell a closed-form illustration from a run whose
@@ -310,6 +311,42 @@ class QualificationInput:
             )
 
 
+class _ReadOnlyDict(dict[str, Any]):
+    """A ``dict`` that refuses mutation once built.
+
+    ``MappingProxyType`` would match the sibling WP modules, but
+    ``dataclasses.asdict`` deep-copies non-dict mappings and a mappingproxy
+    cannot be copied, so ``asdict(verdict)`` would raise. ``asdict`` rebuilds a
+    ``dict`` subclass through its constructor, which this class leaves alone.
+    """
+
+    __slots__ = ()
+
+    def _refuse(self, *_args: object, **_kwargs: object) -> Any:
+        raise TypeError("a validated qualification verdict is read-only")
+
+    __setitem__ = __delitem__ = __ior__ = _refuse
+    clear = pop = popitem = setdefault = update = _refuse
+
+
+#: The verdict fields frozen after construction, so a holder cannot rewrite
+#: what ``__post_init__`` already validated.
+_VERDICT_MAPPINGS: Final[tuple[str, ...]] = (
+    "applied_bounds",
+    "evaluated_inputs",
+    "bounds_source",
+)
+
+
+def _absent_producer_violation(source: str) -> str:
+    """State why a registered producer that does not resolve is not evidence."""
+    return (
+        f"kappa_cv_source {source!r} does not resolve on this branch "
+        "(cf_cp_uncertainty_ledger arrives with #16029), so the reading has "
+        "no WP-2 producer behind it"
+    )
+
+
 @dataclass(frozen=True)
 class QualificationGateResult:
     """Outcome of the WP-2 qualification gate."""
@@ -317,12 +354,19 @@ class QualificationGateResult:
     passed: bool
     gate_status: GateStatus
     violations: tuple[str, ...] = ()
-    applied_bounds: dict[str, float] = field(default_factory=dict)
-    evaluated_inputs: dict[str, object] = field(default_factory=dict)
-    bounds_source: dict[str, object] = field(default_factory=dict)
+    applied_bounds: Mapping[str, float] = field(default_factory=dict)
+    evaluated_inputs: Mapping[str, object] = field(default_factory=dict)
+    bounds_source: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Enforce consistency between passed flag, gate_status, and violations."""
+        """Enforce consistency between passed flag, gate_status, and violations.
+
+        The mappings are frozen before anything is judged: the checks below run
+        once, so a mapping left writable let a holder publish ``qualified``
+        beside a 9999 J residual and a 1e18 ceiling (PR #16031 review).
+        """
+        for name in _VERDICT_MAPPINGS:
+            object.__setattr__(self, name, _ReadOnlyDict(getattr(self, name)))
         expected: GateStatus = "qualified" if self.passed else "blocked_unqualified"
         if self.gate_status != expected:
             raise ValueError(f"gate_status {self.gate_status!r} inconsistent")
@@ -433,14 +477,16 @@ class QualificationGateResult:
                 f"kappa_cv_source {source!r} names no registered producer "
                 f"({', '.join(KAPPA_CV_PRODUCERS)})"
             )
-        elif self.evaluated_inputs.get("kappa_cv_producer_importable") is not (
-            _kappa_cv_producer_importable(source)
-        ):
-            breaches.append(
-                "kappa_cv_producer_importable "
-                f"{self.evaluated_inputs.get('kappa_cv_producer_importable')!r} "
-                "was not measured by the import system"
-            )
+        else:
+            published = self.evaluated_inputs.get("kappa_cv_producer_importable")
+            measured = _kappa_cv_producer_importable(source)
+            if published is not measured:
+                breaches.append(
+                    f"kappa_cv_producer_importable {published!r} was not "
+                    "measured by the import system"
+                )
+            elif not measured:
+                breaches.append(_absent_producer_violation(source))
         if breaches:
             raise ValueError(
                 "a qualified verdict cannot contradict its own payload: "
@@ -691,6 +737,8 @@ def evaluate_wp2_qualification_gate(
         )
     else:
         producer_importable = _kappa_cv_producer_importable(source)
+        if not producer_importable:
+            violations.append(_absent_producer_violation(source))
 
     passed = not violations
     status: GateStatus = "qualified" if passed else "blocked_unqualified"
