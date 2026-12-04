@@ -109,9 +109,9 @@ def _fingerprint(spec: str, flags: str) -> tuple[str, int, _Sums]:
     for element in ET.fromstring(xml).iter():  # nosec B314 - our own output
         structure.append(element.tag)
         for key, text in sorted(element.attrib.items()):
-            values = _numbers(text)
-            structure.append((key, text if values is None else len(values)))
-            numbers.extend(values or ())
+            parsed = _numbers(text)
+            structure.append((key, text if parsed is None else len(parsed)))
+            numbers.extend(parsed or ())
     _flatten(receipt["visual_layer"], "visual_layer", structure, numbers)
     values = np.asarray(numbers)
     integral = values == np.round(values)
