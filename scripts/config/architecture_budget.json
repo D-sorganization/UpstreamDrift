@@ -39,15 +39,6 @@
       "expires_on": "2026-12-31"
     },
     {
-      "path": "src/shared/python/motion_matching/force_nullspace/tradeoffs.py",
-      "symbol": "explore_torque_tradeoffs",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10436: explore_torque_tradeoffs explores feasible force null spaces and generates torque distribution tradeoffs (254 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/swing_evaluator.py",
       "symbol": "SwingEvaluator.evaluate",
       "rule": "parameters",
