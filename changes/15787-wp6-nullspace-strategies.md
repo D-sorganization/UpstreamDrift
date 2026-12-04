@@ -1,8 +1,6 @@
 ---
 issue: 15787
 summary: "Add shared null-space body strategies with an independently audited constraint residual, singular-Jacobian refusal, and per-joint observability (T2-WP6)"
-dl_state: "in_review"
-next_step: "Independent exact-head re-review of the live constraint gate and the projector audit, then consume in T2-WP5 closed-loop replay"
 branch: "ag/15787-wp6-nullspace-strategies"
 ---
 
