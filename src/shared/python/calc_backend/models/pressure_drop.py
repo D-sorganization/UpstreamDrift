@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..contracts.base import FiniteRequest
 
-class PressureDropRequest(BaseModel):
+
+class PressureDropRequest(FiniteRequest):
     """Validated request model for pressure drop calculation.
 
     All parameters are required unless marked as optional. Field constraints

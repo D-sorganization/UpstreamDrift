@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class BaghouseRequest(BaseModel):
+
+class BaghouseRequest(FiniteRequest):
     """Request model for baghouse performance calculation."""
 
     gas_flow_kg_s: float = Field(..., gt=0, description="Gas mass flow rate [kg/s]")

@@ -7,6 +7,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
+
 
 class SyngasCalculationStatus(StrEnum):
     """Status for syngas water calculation."""
@@ -35,7 +37,7 @@ class SyngasNumericalFailureError(ValueError):
         super().__init__(message or default_msg)
 
 
-class SyngasWaterRequest(BaseModel):
+class SyngasWaterRequest(FiniteRequest):
     """Request model for syngas water content calculation."""
 
     temperature_c: float = Field(..., ge=-50, le=400, description="Gas temperature [C]")
