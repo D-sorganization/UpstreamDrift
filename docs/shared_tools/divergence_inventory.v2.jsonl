@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "4a9286f382973a9448e508b2eb987b35a5e7fd46", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "db0b8bd307c26cf0959b237a21658b933b4fcc0d", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -427,7 +427,7 @@
 {"path": "calc_backend/routers/scrubber.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_compression.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/syngas_water.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
+{"path": "calc_backend/routers/syngas_water.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/wgs_reactor.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -1078,6 +1078,7 @@
 {"path": "humanoid_character_builder/__main__.py", "classification": "ud-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/contracts.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": true}
 {"path": "humanoid_character_builder/core/__init__.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": true}
+{"path": "humanoid_character_builder/core/_finite_checks.py", "classification": "tools-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/anthropometry.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/body_parameters.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/model.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
@@ -1144,7 +1145,8 @@
 {"path": "humanoid_character_builder/tests/test_collision_geometry.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_contracts.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_inertia_calculator.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
-{"path": "humanoid_character_builder/tests/test_physics_validator.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
+{"path": "humanoid_character_builder/tests/test_model_graph_and_support_contracts.py", "classification": "tools-only", "package": "humanoid_character_builder", "spelling_only": false}
+{"path": "humanoid_character_builder/tests/test_physics_validator.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_preview.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_support_polygon.py", "classification": "ud-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_triangle_lamina.py", "classification": "tools-only", "package": "humanoid_character_builder", "spelling_only": false}
@@ -1152,7 +1154,7 @@
 {"path": "humanoid_character_builder/tests/test_urdf_generator.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_urdf_inertia_export.py", "classification": "tools-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/validation/__init__.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
-{"path": "humanoid_character_builder/validation/physics_validator.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": true}
+{"path": "humanoid_character_builder/validation/physics_validator.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_robotics/__init__.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/__init__.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
 {"path": "humanoid_robotics/option_a/audit_controllers.py", "classification": "ud-only", "package": "humanoid_robotics", "spelling_only": false}
@@ -3505,6 +3507,7 @@
 {"path": "swing_sim/impact/tests/test_delivery.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
 {"path": "swing_sim/impact/tests/test_dplane.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
 {"path": "swing_sim/impact/tests/test_gear_effect.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
+{"path": "swing_sim/impact/tests/test_impact_parameters_contract.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
 {"path": "swing_sim/impact/tests/test_models.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
 {"path": "swing_sim/impact/tests/test_normal_contact_work.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
 {"path": "swing_sim/impact/tests/test_rigid_body_response.py", "classification": "tools-only", "package": "swing_sim", "spelling_only": false}
