@@ -47,9 +47,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # cleared and the two rows main removed after the branch point
 # (``run_grip_contact_opensim.main`` function-lines and
 # ``export_full_body_osim`` parameters).
-_MAIN_EXCEPTION_KEY_COUNT = 65
+_MAIN_EXCEPTION_KEY_COUNT = 64
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "312df4f1ee6b93d79c5716a5509d3ef66b8ab8bdd0c52362dc26d8c60116f24b"
+    "bce6ff7ffc366e3a3ab86fa370c6af96fd92a488a56c23c0564b35992681f9b5"
 )
 
 
