@@ -76,10 +76,12 @@ def tracking_variant(osim: Path, offsets, unlock) -> ET.ElementTree:
 
 
 def sha(path: Path) -> str:
+    """Hex SHA-256 of a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def subsample(capture: TourCapture, stride: int) -> TourCapture:
+    """Every ``stride``-th frame, with time rebased to start at zero."""
     rows = np.arange(0, capture.frames, stride)
     time = capture.time_s[rows] - capture.time_s[rows][0]
     return TourCapture(
@@ -246,6 +248,7 @@ def _result_fields(
 
 
 def main() -> int:
+    """Calibrate marker offsets on a capture subsample and write the receipt."""
     args = _parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     receipt: dict = {
