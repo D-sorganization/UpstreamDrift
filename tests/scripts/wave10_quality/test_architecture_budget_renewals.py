@@ -45,9 +45,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
 # The registration helper split also drops the
 # ``align_tour_capture_to_golf_world`` function-lines waiver.
-_MAIN_EXCEPTION_KEY_COUNT = 50
+_MAIN_EXCEPTION_KEY_COUNT = 49
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "4ad22d614fd6e89ed4d23edd68df1a8aa714ba6fe8ffb84459c4d300cfb237b7"
+    "430eecf0f11e8c2b647dd468e82d391ab97f710cf3b219f886c51dae5304873b"
 )
 
 
@@ -133,9 +133,9 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-# 40 rows on main, minus the ``align_tour_capture_to_golf_world`` row cleared
+# 37 rows on main, minus the ``align_tour_capture_to_golf_world`` row cleared
 # by the registration helper split (#16218).
-_WAVE0_COHORT_SIZE = 37
+_WAVE0_COHORT_SIZE = 36
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (

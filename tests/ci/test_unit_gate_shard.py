@@ -172,23 +172,43 @@ def test_real_collection_partitions_under_the_repository_conftest() -> None:
     assert {shard_of(rel, 2) for rel in second} == {2}
 
 
+_BALANCE_EVIDENCE = REPO_ROOT / "scripts/config/unit_gate_shard_balance.json"
+# 21 min of pytest plus ~3.5 min of setup keeps a leg near 25 of its 35 minutes.
+_LEG_BUDGET_SECONDS = 1260
+_LEG_SPREAD_SECONDS = 120
+
+
+def _estimated_leg_seconds() -> tuple[list[float], list[float]]:
+    """Return measured and post-move estimated pytest seconds per shard."""
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+    before: list[float] = evidence["pytest_elapsed_seconds"]
+    after = before.copy()
+    for move in evidence["moves"]:
+        seconds = move["observed_seconds"] / evidence["workers"]
+        after[move.get("measured_in", move["from"]) - 1] -= seconds
+        after[move["to"] - 1] += seconds
+    return before, after
+
+
 @pytest.mark.unit
 def test_measured_three_shard_moves_reduce_estimated_critical_path() -> None:
-    evidence = json.loads(
-        (REPO_ROOT / "scripts/config/unit_gate_shard_balance.json").read_text()
-    )
-    before = evidence["pytest_elapsed_seconds"]
-    after = before.copy()
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
     for move in evidence["moves"]:
         path = move["path"]
         assert (REPO_ROOT / path).is_file()
-        assert move["from"] == 2
+        # "from" is the CRC32 default, whichever shard that is (#16139 pinned 2).
+        assert move["from"] == zlib.crc32(path.encode("utf-8")) % 3 + 1
         assert shard_of(path, 3) == move["to"]
-        seconds = move["observed_seconds"] / evidence["workers"]
-        after[move["from"] - 1] -= seconds
-        after[move["to"] - 1] += seconds
+    before, after = _estimated_leg_seconds()
     assert max(after) < max(before) - 120
     assert sum(after) == pytest.approx(sum(before))
+
+
+@pytest.mark.unit
+def test_three_shard_estimate_is_balanced_under_the_job_budget() -> None:
+    _, after = _estimated_leg_seconds()
+    assert max(after) <= _LEG_BUDGET_SECONDS, after
+    assert max(after) - min(after) <= _LEG_SPREAD_SECONDS, after
 
 
 @pytest.mark.unit
