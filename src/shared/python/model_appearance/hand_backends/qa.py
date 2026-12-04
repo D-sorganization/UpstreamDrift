@@ -17,6 +17,7 @@ from src.shared.python.model_appearance.hand_backends.skinning import (
     face_areas,
     flipped_face_ids,
     pose_vertices,
+    signed_surface_gaps_m,
 )
 from src.shared.python.model_appearance.hand_backends.types import HandVisualResult
 
@@ -111,6 +112,33 @@ def finger_side_gaps_m(result: HandVisualResult) -> dict[str, float]:
         )
         gaps[f"{a}-{b}"] = float(np.min(cKDTree(v[other]).query(v[outer])[0]))
     return gaps
+
+
+def finger_side_penetration_m(result: HandVisualResult) -> dict[str, float]:
+    """How deep each pair of neighbouring fingers sit inside each other.
+
+    Keys as :func:`finger_side_gaps_m`. The depth is the deepest that the
+    middle and end segments of either finger lie behind the other finger's
+    skin, along that skin's normal (0 if neither does).
+    Raises ``ValueError`` if the result carries no vertex normals.
+    """
+    if result.vertex_normals is None:
+        raise ValueError("result carries no vertex normals")
+    asset, _, _ = _audit_parts(result)
+    v, n = result.mesh.vertices, result.vertex_normals
+
+    def depth(mine: str, theirs: str) -> float:
+        outer = asset.dominant_vertex_ids((f"{mine}_mid", f"{mine}_dist"))
+        other = asset.dominant_vertex_ids(
+            tuple(f"{theirs}_{s}" for s in ("prox", "mid", "dist"))
+        )
+        gaps = signed_surface_gaps_m(v[outer], v[other], n[other])
+        return float(max(0.0, -gaps.min()))
+
+    return {
+        f"{a}-{b}": max(depth(a, b), depth(b, a))
+        for a, b in zip(FINGERS, FINGERS[1:], strict=False)
+    }
 
 
 def thumb_gaps_m(result: HandVisualResult) -> dict[str, float]:

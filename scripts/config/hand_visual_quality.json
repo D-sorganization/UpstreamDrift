@@ -114,7 +114,12 @@
     "constant_girth_tolerance_m": 0.0002,
     "max_junction_step_m": 0.002,
     "reference_twist_deg": { "lead": 22.8, "trail": 5.2 },
-    "sleeve": { "seam_m": 0.010, "lap_m": 0.005, "inset_m": 0.0015, "cap_lip_m": 0.0001 },
+    "sleeve": {
+      "seam_m": 0.01,
+      "lap_m": 0.005,
+      "inset_m": 0.0015,
+      "cap_lip_m": 0.0001
+    },
     "ball": { "flexion_deg": 45.0, "deviation_deg": 30.0, "steps": 5 },
     "elbow": [0.833, 0.2],
     "max_past_joint_m": 0.005,
@@ -135,7 +140,13 @@
   "metacarpal_arch_skin": {
     "edge_stretch_range": [0.55, 3.2],
     "palm_edge_stretch_range": [0.75, 1.8],
-    "palm_bones": ["wrist", "meta_index", "meta_middle", "meta_ring", "meta_little"]
+    "palm_bones": [
+      "wrist",
+      "meta_index",
+      "meta_middle",
+      "meta_ring",
+      "meta_little"
+    ]
   },
   "trail_wrist_offset_range_m": [0.015, 0.05],
   "min_wrist_extension_deg": 12.0,
@@ -219,6 +230,8 @@
   "min_palm_cup_first_segment_approach_m": 0.002,
   "max_finger_side_gap_m": 0.002,
   "max_index_side_gap_m": 0.005,
+  "_max_finger_side_penetration_m": "#15184: deepest one finger's middle or end segment may sit inside its neighbour, measured along the neighbour's skin normal (qa.finger_side_penetration_m). The least vertex distance of max_finger_side_gap_m cannot see this: with 2.6 mm edges the lead middle and ring fingers stood 3.7 mm inside each other while their nearest vertices were 0.14 mm apart.",
+  "max_finger_side_penetration_m": 0.0005,
   "_trigger_index_side_gap_m": "Owner, 2026-11-18 (#15278): a trigger forefinger is exempt from max_index_side_gap_m. On the pair it stands visibly apart from the middle finger, by less than about a finger's breadth and a quarter: measured 18.8 mm at the full 30 degrees of spread. A lone trail hand's finger is brought back to 12 degrees before its tip seats and is 5.9 mm from the middle finger; it is held only to being further apart than max_index_side_gap_m and inside this band's upper end.",
   "trigger_index_side_gap_m": [0.007, 0.024],
   "max_pair_little_finger_gap_m": 0.001,

@@ -29,6 +29,7 @@ from src.shared.python.model_appearance.hand_backends.joint_angles import (
 from src.shared.python.model_appearance.hand_backends.qa import (
     anthropometric_ratios,
     finger_side_gaps_m,
+    finger_side_penetration_m,
     forearm_spread_deg,
     wrist_joint_m,
     grip_contact_area_m2,
@@ -434,6 +435,14 @@ def test_neighbouring_fingers_touch_along_the_grip(side: str) -> None:
         for segment in ("mid", "dist"):
             gap = _hand(side).contact_gaps_m[f"{finger}_{segment}"]
             assert gap <= tolerance, f"{side} {finger}_{segment}"
+
+
+@pytest.mark.parametrize("side", _SIDES)
+def test_neighbouring_fingers_do_not_sink_into_each_other(side: str) -> None:
+    """Closing side to side stops at the skin, not inside it (#15184)."""
+    most = float(_Q["max_finger_side_penetration_m"])
+    for pair, depth in finger_side_penetration_m(_hand(side)).items():
+        assert depth <= most, f"{side} {pair} {depth * 1e3:.2f} mm"
 
 
 def _palm_contact_count(result) -> int:

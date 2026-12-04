@@ -173,6 +173,32 @@ def vertex_normals(vertices: Array, faces: IntArray) -> Array:
     return normals / np.maximum(length, 1e-30)
 
 
+def signed_surface_gaps_m(
+    points: Array, surface: Array, surface_normals: Array
+) -> Array:
+    """Signed distance of each of ``points`` from a skin given by its vertices
+    ``surface`` and their outward unit ``surface_normals``.
+
+    Each point is measured along the normal of its nearest surface vertex:
+    positive outside the skin, negative behind it. Unlike the least vertex
+    distance this tells two touching patches of skin from two sunk into each
+    other, however coarse the mesh.
+
+    Raises ``ValueError`` if ``surface`` is empty or the normals do not match.
+    """
+    from scipy.spatial import cKDTree
+
+    if len(surface) == 0:
+        raise ValueError("surface has no vertices")
+    if surface_normals.shape != surface.shape:
+        raise ValueError("surface_normals must match surface vertex for vertex")
+    nearest = cKDTree(surface).query(points)[1]
+    offsets = points - surface[nearest]
+    return np.asarray(
+        np.einsum("ij,ij->i", offsets, surface_normals[nearest]), dtype=np.float64
+    )
+
+
 def degenerate_face_count(
     vertices: Array, faces: IntArray, *, min_area_m2: float
 ) -> int:

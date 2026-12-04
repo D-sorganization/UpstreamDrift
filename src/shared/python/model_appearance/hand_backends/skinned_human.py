@@ -98,6 +98,7 @@ from src.shared.python.model_appearance.hand_backends.skinning import (
     pose_vertices,
     rotation_about_axis,
     scale_asset,
+    signed_surface_gaps_m,
     vertex_normals,
 )
 from src.shared.python.model_appearance.hand_backends.knuckle_sideways import (
@@ -430,13 +431,15 @@ def _finger_ids(
 def _side_gap(
     hand: _GripHand, angles: Mapping[str, float], finger: str, neighbour: str
 ) -> float:
-    """Least skin distance from the middle and end segments of ``finger`` to
-    ``neighbour``. The first segments are left out: the web between two
-    fingers is always close, whatever the fingers do beyond it."""
+    """Least signed skin distance from the middle and end segments of
+    ``finger`` to ``neighbour``, negative once they sink into it (#15184).
+    The first segments are left out: the web between two fingers is always
+    close, whatever the fingers do beyond it."""
     mine = _finger_ids(hand, finger, _SEGMENTS[1:])
     theirs = _finger_ids(hand, neighbour)
-    pts = hand.points(angles, np.concatenate([mine, theirs]))
-    return float(np.min(cKDTree(pts[len(mine) :]).query(pts[: len(mine)])[0]))
+    pts = hand.points(angles)
+    normals = vertex_normals(pts, hand.asset.faces)
+    return float(np.min(signed_surface_gaps_m(pts[mine], pts[theirs], normals[theirs])))
 
 
 #: Joint-angle name of a finger's sideways swing at its knuckle: ``ring_side``.
