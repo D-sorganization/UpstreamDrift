@@ -2,4 +2,4 @@
 # Install with: python3 -m pip install -r requirements-tools.txt
 # Keep this revision equal to vendor/ud-tools and Cargo.toml. The required
 # agent-context job rejects divergent wheel/source/Rust installation paths.
-ud-tools @ git+https://github.com/D-sorganization/Tools.git@028169b3034a9da7d99991351802cabd7472a4a7
+ud-tools @ git+https://github.com/D-sorganization/Tools.git@33801e4c9d7922d92a86d24da5b1a1a51e33ff93
