@@ -290,15 +290,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "docs/development/opensim_tour_matching/os3_calibrate_ik.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10003: calibration driver coordinates TRC subsampling, OpenSim IK tool configuration, and receipt logging (159 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/full_body_models/evidence/ground_support/mjx_trajectory_optimisation.py",
       "symbol": "main",
       "rule": "function-lines",

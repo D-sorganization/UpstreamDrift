@@ -43,9 +43,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 53
+_MAIN_EXCEPTION_KEY_COUNT = 52
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "e882aabe012b41f9d365757c2df6310214a10994136771a21217a80415af5b0a"
+    "74f4889604b63ee728caf1fc74593663381c26f1efe7ef133f829130cd6dc023"
 )
 
 
@@ -131,7 +131,7 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-_WAVE0_COHORT_SIZE = 40
+_WAVE0_COHORT_SIZE = 39
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
