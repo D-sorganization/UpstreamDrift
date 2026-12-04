@@ -58,7 +58,7 @@ def _candidate() -> dict[str, Any]:
 
 
 def _os3(candidate: dict[str, Any]) -> dict[str, Any]:
-    c, s = np.cos(0.3), np.sin(0.3)
+    c, s = 0.8, 0.6  # exact rotation: input file digests must not depend on libm
     rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
     offsets = {}
     for label, point in zip(
@@ -66,7 +66,8 @@ def _os3(candidate: dict[str, Any]) -> dict[str, Any]:
     ):
         if label.startswith("Waist"):
             moved = rotation.T @ (np.asarray(point) - [0.1, 0.0, 0.05])
-            offsets[label] = {"offset_m": (moved + 1e-4 * len(label)).tolist()}
+            shifted = moved + 1e-4 * len(label)
+            offsets[label] = {"offset_m": [round(float(v), 9) for v in shifted]}
     return {"offsets": offsets}
 
 
