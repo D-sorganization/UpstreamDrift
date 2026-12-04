@@ -170,7 +170,8 @@ def _face_cross(
 ) -> NDArray[np.float64]:
     """Per-face edge cross product; half its norm is the face area."""
     tri = verts[tris]
-    return np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    return np.asarray(cross, dtype=np.float64)
 
 
 def _compute_mesh_metrics(
