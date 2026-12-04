@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "a40be24e59fe99501fb18450b271c228a65e2d6a", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "028169b3034a9da7d99991351802cabd7472a4a7", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -421,25 +421,25 @@
 {"path": "calc_backend/routers/flare.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/flow_rate.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/ode_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
+{"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/rotation_converter.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/scrubber.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_compression.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_water.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
+{"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/wgs_reactor.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/__init__.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend_properties.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_endpoint_inventory.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_scrubber_convergence_3181.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_standard_response.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/tests/test_thermal_profile_physical_guards.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_syngas_water_unknown_preset.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/validation_errors.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "camera/__init__.py", "classification": "tools-only", "package": "camera", "spelling_only": false}
 {"path": "camera/dshow.py", "classification": "tools-only", "package": "camera", "spelling_only": false}
