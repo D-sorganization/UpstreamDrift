@@ -47,9 +47,9 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # cleared and the two rows main removed after the branch point
 # (``run_grip_contact_opensim.main`` function-lines and
 # ``export_full_body_osim`` parameters).
-_MAIN_EXCEPTION_KEY_COUNT = 64
+_MAIN_EXCEPTION_KEY_COUNT = 61
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "bce6ff7ffc366e3a3ab86fa370c6af96fd92a488a56c23c0564b35992681f9b5"
+    "8a253973085a5d169aa4b7c02db9dcec9cc435b4f33d75c579f790bae544ec11"
 )
 
 
@@ -135,7 +135,7 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-_WAVE0_COHORT_SIZE = 51
+_WAVE0_COHORT_SIZE = 48
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
