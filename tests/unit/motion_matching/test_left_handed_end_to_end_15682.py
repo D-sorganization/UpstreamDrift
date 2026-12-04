@@ -76,7 +76,7 @@ def built() -> spec_builder.AnthropometricDocument:
 @pytest.fixture(scope="module")
 def right_configured(built: Any) -> dict[str, Any]:
     right, _ = with_current_golfer_model(built.document, built.subject)
-    return apply_grip_config(right, GripSpec.preset("strong"))
+    return apply_grip_config(right, GripSpec.preset("neutral"))
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +99,7 @@ def left_configured(built: Any) -> dict[str, Any]:
     left, _ = with_current_golfer_model(
         built.document, built.subject, handedness="left"
     )
-    return apply_grip_config(left, GripSpec.preset("strong", handedness="left"))
+    return apply_grip_config(left, GripSpec.preset("neutral", handedness="left"))
 
 
 def test_a_grip_change_keeps_the_right_handed_skinned_wrists(
@@ -123,7 +123,7 @@ def test_a_left_handed_build_stays_on_the_current_model_after_a_grip_change(
     left_built: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     configured = apply_grip_config(
-        left_built, GripSpec.preset("strong", handedness="left")
+        left_built, GripSpec.preset("neutral", handedness="left")
     )
     current = gmv.current_golfer_model()
     subject = configured["subject"]
@@ -138,7 +138,7 @@ def test_a_left_handed_build_stays_on_the_current_model_after_a_grip_change(
         for field in ("hand_visual_backend", "body_visual_backend"):
             gmv.warn_if_deprecated(configured, field)
     assert "deprecated" not in caplog.text
-    grip = GripSpec.preset("strong", handedness="left")
+    grip = GripSpec.preset("neutral", handedness="left")
     assert apply_grip_config(configured, grip) == configured
 
 
@@ -162,7 +162,7 @@ def test_capsule_hand_specs_keep_the_capsule_wrist_offset() -> None:
     """A spec without skinned hands keeps the #13996 capsule placement."""
     legacy = json.loads(LEGACY_SPEC.read_text("utf-8"))
     assert legacy["subject"].get("hand_visual_backend") != "skinned_human"
-    configured = apply_grip_config(legacy, GripSpec.preset("strong"))
+    configured = apply_grip_config(legacy, GripSpec.preset("neutral"))
     assert configured["subject"].get("hand_visual_backend") == legacy["subject"].get(
         "hand_visual_backend"
     )
