@@ -12,17 +12,6 @@ pytestmark = pytest.mark.unit
 
 _PKG = Path(__file__).resolve().parents[3] / "src/shared/python/grip_spec"
 _FORCE_MODULE = _PKG / "providers.py"
-_ALLOWED_GEOMETRY_FILES = frozenset(
-    {
-        "config.py",
-        "defaults.py",
-        "serialization.py",
-        "shaft_roll.py",
-        "types.py",
-        "validation.py",
-        "projection.py",
-    }
-)
 
 
 def _assignment_targets(node: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
@@ -49,6 +38,10 @@ def _force_literal_nodes(path: Path) -> list[int]:
         ):
             continue
         value = node.value
+        if isinstance(value, ast.UnaryOp) and isinstance(
+            value.op, (ast.USub, ast.UAdd)
+        ):
+            value = value.operand  # ``-2.0`` parses as UnaryOp(USub, Constant(2.0))
         if isinstance(value, ast.Constant) and isinstance(value.value, (int, float)):
             hits.append(node.lineno)
     return hits
@@ -66,8 +59,27 @@ def test_no_numeric_force_literals_in_grip_providers_module() -> None:
 
 
 @pytest.mark.parametrize("module_path", sorted(_PKG.glob("*.py")), ids=lambda p: p.name)
-def test_geometry_modules_do_not_define_force_constants(module_path: Path) -> None:
-    if module_path.name not in _ALLOWED_GEOMETRY_FILES:
-        pytest.skip("providers-only gate for force literals")
-    if module_path.name != "providers.py":
-        assert not _force_literal_nodes(module_path)
+def test_no_numeric_force_literals_in_grip_spec_module(module_path: Path) -> None:
+    """Every module in the package is guarded; none is exempt (#15123).
+
+    Force and contact values are resolved through the provider registries, so
+    no ``grip_spec`` module may bind a force-, stiffness-, friction- or
+    preload-named target to a numeric literal. The module list is globbed, not
+    hand-maintained, so a module added later is guarded automatically.
+    """
+    assert not _force_literal_nodes(module_path), module_path.name
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "grip_force_limit_n = 250.0\n",
+        "contact_preload_n: float = -2.0\n",
+        "class C:\n    def f(self):\n        self.friction_mu = 1\n",
+    ],
+    ids=["plain", "annotated-negative", "attribute"],
+)
+def test_force_literal_scan_flags_planted_literal(tmp_path: Path, source: str) -> None:
+    planted = tmp_path / "planted.py"
+    planted.write_text(source, encoding="utf-8")
+    assert _force_literal_nodes(planted)
