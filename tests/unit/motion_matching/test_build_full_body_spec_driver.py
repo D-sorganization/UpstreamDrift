@@ -35,6 +35,7 @@ def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("_fb_spec_driver", _SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve their defining module
     spec.loader.exec_module(module)
     return module
 
@@ -99,6 +100,10 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     paths["osim"] = tmp_path / "model.osim"
     paths["osim"].write_text("<OpenSimDocument/>")
 
+    def fake_read_osim(path: Path) -> tuple[str, str]:
+        log.append(("read_osim", path.name))
+        return "B", "J"
+
     def fake_leg_extension(bodies: Any, joints: Any, body: str, placement: Any) -> Any:
         log.append(
             ("leg_extension", bodies, joints, body, np.asarray(placement).tolist())
@@ -125,10 +130,7 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return path
 
     for name, fake in (
-        (
-            "read_osim",
-            lambda path: (log.append(("read_osim", path.name)), ("B", "J"))[1],
-        ),
+        ("read_osim", fake_read_osim),
         ("leg_extension", fake_leg_extension),
         ("derive_full_body_spec", fake_derive),
         ("save_full_body_spec", fake_save),
