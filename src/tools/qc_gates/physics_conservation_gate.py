@@ -115,30 +115,35 @@ def _sustained_peak_delta(values: NDArray[np.float64]) -> float:
     return float(np.max(np.minimum(values[:-1], values[1:])))
 
 
-def _held_launch_index(pos: NDArray[np.float64], min_step_m: float) -> int:
+def _held_launch_index(values: NDArray[np.float64], min_step_m: float) -> int:
     """Index of the launch sample a consecutive neighbour actually holds.
 
-    Sample 0 is the origin when it lies within ``min_step_m`` of sample 1, or
-    when no following pair repeats a position at that scale. A first sample
-    that no neighbour holds is not a baseline: if sample 1 is within
-    ``min_step_m`` of sample 2, sample 1 is the origin instead. ``min_step_m``
-    is the caller's displacement floor, so the rule adds no separate length.
+    Works on either 3D positions ``(N, 3)`` (for displacement) or 1D altitudes
+    ``(N,)`` (for vertical apex rise), so horizontal rolling motion cannot
+    disguise a corrupted first altitude sample. Sample 0 is the origin when it
+    lies within ``min_step_m`` of sample 1, or when no following pair repeats a
+    value at that scale. A first sample that no neighbour holds is not a
+    baseline: if sample 1 is within ``min_step_m`` of sample 2, sample 1 is the
+    origin instead.
 
-    Preconditions: ``pos`` has shape ``(N, 3)`` with ``N >= 2``, and
-    ``min_step_m`` is finite and strictly positive. Postcondition: the index
+    Preconditions: ``values`` has shape ``(N,)`` or ``(N, 3)`` with ``N >= 2``,
+    and ``min_step_m`` is finite and strictly positive. Postcondition: the index
     is 0 or 1, and the chosen sample is not an unpartnered first dropout when
     a held sample follows it.
     """
-    if pos.ndim != 2 or pos.shape[1] != 3 or pos.shape[0] < 2:
+    valid_shape = (values.ndim == 1 and values.shape[0] >= 2) or (
+        values.ndim == 2 and values.shape[1] == 3 and values.shape[0] >= 2
+    )
+    if not valid_shape:
         raise ValueError(
-            f"ball position must have shape (N, 3), N >= 2, got {pos.shape}"
+            f"launch series must have shape (N,) or (N, 3), N >= 2, got {values.shape}"
         )
     if not math.isfinite(min_step_m) or min_step_m <= 0.0:
         raise ValueError(f"min_step_m must be positive and finite, got {min_step_m}")
-    first_step = float(np.linalg.norm(pos[1] - pos[0]))
-    if first_step < min_step_m or pos.shape[0] < 3:
+    first_step = float(np.linalg.norm(values[1] - values[0]))
+    if first_step < min_step_m or values.shape[0] < 3:
         return 0
-    second_step = float(np.linalg.norm(pos[2] - pos[1]))
+    second_step = float(np.linalg.norm(values[2] - values[1]))
     if second_step < min_step_m:
         return 1
     return 0
@@ -498,22 +503,25 @@ def _ballistics_measurements(
     *,
     ball_mass_kg: float,
     min_displacement_m: float,
+    min_apex_rise_m: float,
     impulse_tol_ns: float,
 ) -> dict[str, float]:
     """Measure motion and the impulse residual from the held launch sample.
 
     Preconditions: ``pos`` is ``(N, 3)`` with ``N >= 2``; the vectors are
-    length-3; ``ball_mass_kg`` and ``min_displacement_m`` are finite and
-    positive; ``impulse_tol_ns`` is the tolerance the caller already accepted.
-    Postcondition: displacement and sustained apex rise are measured from the
-    held launch sample, and raw apex rise stays measured from sample 0.
+    length-3; ``ball_mass_kg``, ``min_displacement_m``, and ``min_apex_rise_m``
+    are finite and positive; ``impulse_tol_ns`` is the tolerance the caller
+    already accepted. Postcondition: displacement uses the 3D held launch
+    sample, sustained apex rise uses the 1D vertical held launch sample, and
+    raw apex rise stays measured from sample 0.
     """
     origin = pos[_held_launch_index(pos, min_displacement_m)]
+    z_origin = float(pos[_held_launch_index(pos[:, 2], min_apex_rise_m), 2])
     momentum_delta_ns = ball_mass_kg * (v_after - v_before)
     return {
         "displacement_m": float(np.linalg.norm(pos[-1] - origin)),
         "apex_rise_m": float(np.max(pos[:, 2]) - pos[0, 2]),
-        "apex_rise_sustained_m": _sustained_peak_delta(pos[:, 2]) - float(origin[2]),
+        "apex_rise_sustained_m": _sustained_peak_delta(pos[:, 2]) - z_origin,
         "momentum_change_ns": float(np.linalg.norm(momentum_delta_ns)),
         "impulse_residual_ns": float(np.linalg.norm(momentum_delta_ns - impulse)),
         "impulse_tol_ns": impulse_tol_ns,
@@ -578,14 +586,11 @@ def check_post_impact_ballistics(
     ``impulse_tol_ns`` must also stay below the momentum change the check exists to
     explain, for the reason given in ``_impulse_budget_failure``.
 
-    The apex verdict is the rise the record holds across two consecutive samples
-    above a launch position that a consecutive neighbour also holds. An isolated
-    first sample is not that launch: when it sits at least ``min_displacement_m``
-    from sample 1 and sample 1 sits within that floor of sample 2, displacement
-    and the sustained apex are both measured from sample 1. Otherwise sample 0
-    stays the origin, so a coarse arc that never repeats a point is unchanged.
-    ``apex_rise_m`` stays in ``metrics`` as the untrimmed peak against sample 0,
-    and ``apex_rise_sustained_m`` records what was judged.
+    Displacement and sustained apex rise each use a launch sample held by its
+    neighbour on that channel (3D position at ``min_displacement_m``, vertical
+    altitude at ``min_apex_rise_m``), so one corrupted first sample cannot certify
+    flight for either a parked or a rolling ball. ``apex_rise_m`` stays in
+    ``metrics`` as the untrimmed peak against sample 0.
     """
     name = "post_impact_ballistics"
     if not math.isfinite(ball_mass_kg) or ball_mass_kg <= 0.0:
@@ -614,6 +619,7 @@ def check_post_impact_ballistics(
         impulse,
         ball_mass_kg=ball_mass_kg,
         min_displacement_m=min_displacement_m,
+        min_apex_rise_m=min_apex_rise_m,
         impulse_tol_ns=impulse_tol_ns,
     )
     budget_failure = _impulse_budget_failure(

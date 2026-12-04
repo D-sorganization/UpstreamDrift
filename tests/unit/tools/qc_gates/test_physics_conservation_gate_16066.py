@@ -850,6 +850,58 @@ class TestPostImpactBallistics:
         assert zero_filled_result.metrics["apex_rise_sustained_m"] < 0.1
         assert clean.passed is False
 
+    def test_one_corrupted_baseline_sample_cannot_certify_flight_for_rolling_ball(
+        self,
+    ) -> None:
+        # A grounded rolling ball moves horizontally between samples 1 and 2 by
+        # more than min_displacement_m while its altitude stays flat at the
+        # ground radius. A single corrupted z[0] dropout must not certify
+        # airborne flight regardless of horizontal step size or sampling rate.
+        r = GOLF_BALL_RADIUS_M
+        v_before = np.zeros(3)
+
+        # 30 m/s topped shot at 100 Hz (0.3 m/sample >= min_displacement_m=0.25)
+        roll_100hz = np.array([[0.3 * i, 0.0, r] for i in range(1, 40)])
+        v_after_30 = np.array([30.0, 0.0, 0.0])
+        impulse_30 = GOLF_BALL_MASS_KG * (v_after_30 - v_before)
+        corrupted_100hz = np.vstack(([[0.0, 0.0, -2.0]], roll_100hz))
+        clean_100hz = np.vstack(([[0.0, 0.0, r]], roll_100hz))
+
+        res_corrupted_100hz = check_post_impact_ballistics(
+            corrupted_100hz,
+            v_before,
+            v_after_30,
+            impulse_30,
+            min_displacement_m=0.25,
+        )
+        res_clean_100hz = check_post_impact_ballistics(
+            clean_100hz,
+            v_before,
+            v_after_30,
+            impulse_30,
+            min_displacement_m=0.25,
+        )
+
+        assert res_corrupted_100hz.passed is False
+        assert res_corrupted_100hz.metrics["apex_rise_sustained_m"] < 0.1
+        assert res_clean_100hz.passed is False
+
+        # ~72 m/s topped shot at 60 Hz (1.2 m/sample >= default min_displacement_m=1.0)
+        roll_60hz = np.array([[1.2 * i, 0.0, r] for i in range(1, 8)])
+        v_after_72 = np.array([72.0, 0.0, 0.0])
+        impulse_72 = GOLF_BALL_MASS_KG * (v_after_72 - v_before)
+        corrupted_60hz = np.vstack(([[0.0, 0.0, -2.0]], roll_60hz))
+
+        res_corrupted_60hz = check_post_impact_ballistics(
+            corrupted_60hz,
+            v_before,
+            v_after_72,
+            impulse_72,
+        )
+
+        assert res_corrupted_60hz.passed is False
+        assert res_corrupted_60hz.metrics["apex_rise_sustained_m"] < 0.1
+
 
 class TestThresholdTypeContract:
     """Bounds that are not numbers are refused as verdicts, never raised."""
