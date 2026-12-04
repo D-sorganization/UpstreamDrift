@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
+from .base import FiniteRequest
 
-class ODESolverRequest(BaseModel):
+
+class ODESolverRequest(FiniteRequest):
     """Request model for ODE system solving."""
 
     derivatives: dict[str, str] = Field(

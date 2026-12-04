@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, model_validator
 
+from .base import FiniteRequest
 
-class ThermalProfileRequest(BaseModel):
+
+class ThermalProfileRequest(FiniteRequest):
     """Request model for thermal profile prediction."""
 
     initial_temp_c: float = Field(default=25.0, description="Initial temperature [C]")
