@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
@@ -13,6 +14,7 @@ from src.shared.python.model_appearance.golfer_model_versions import (
     current_golfer_model,
 )
 from src.shared.python.model_appearance.player_models import (
+    player_ids,
     player_profile,
 )
 from src.shared.python.model_appearance.schema import (
@@ -25,7 +27,11 @@ from src.shared.python.motion_matching.pipeline.plant import (
     get_plant,
 )
 
-from .necromatcher import CatalogModelBundle, NecromatcherLibrary
+from .necromatcher import (
+    CATALOG_SESSION_KINDS,
+    CatalogModelBundle,
+    NecromatcherLibrary,
+)
 from .project_store import DatasetMetadata
 from .necromatcher_ranges import export_bound_native_xml
 
@@ -97,21 +103,22 @@ def _load_catalog_export(
     }
 
 
-def _validate_catalog_export(
-    source: dict[str, Any],
-    reference_baseline: Path | bytes | None,
-    reference_baseline_id: str | None,
-) -> None:
+def _validate_receipt_consistency(source: dict[str, Any]) -> None:
+    """Reject an export whose files cannot produce an importable bundle.
+
+    Shared authority for every check that only reads the exported files, so the
+    discovery screen can never advertise an export :func:`import_catalog_model`
+    would refuse. MJCF regeneration, native compilation and the trusted
+    baseline comparison need a compiler or the caller's context and stay with
+    the importer. Side effect: records the resolved ``model_version``.
+    """
     player_id = source["player_id"]
     profile, receipt, spec, visual, appearance_record = (
         source[key]
         for key in ("profile", "receipt", "spec", "visual", "appearance_record")
     )
     mode = receipt.get("mode")
-    if receipt.get("player") != player_id or mode not in {
-        "sized_candidate",
-        "appearance_only",
-    }:
+    if receipt.get("player") != player_id or mode not in CATALOG_SESSION_KINDS:
         raise ValueError("Source receipt mode or player is not importable")
     if receipt.get("profile") != profile:
         raise ValueError(
@@ -119,9 +126,11 @@ def _validate_catalog_export(
         )
     if receipt.get("visual_definition") != "model.visual.json":
         raise ValueError("Source receipt does not identify model.visual.json")
-    export_record = receipt.get("export")
-    if not isinstance(export_record, dict):
+    if not isinstance(receipt.get("export"), dict):
         raise ValueError("Source receipt export metadata is malformed")
+    model_version = receipt.get("model_version", current_golfer_model().version)
+    if not isinstance(model_version, str) or not model_version.strip():
+        raise ValueError("Source export must identify a model version")
     if physics_spec_sha256(spec) != receipt.get("physics_spec_sha256"):
         raise ValueError("Physics spec hash does not match the source receipt")
     if (
@@ -131,6 +140,26 @@ def _validate_catalog_export(
         raise ValueError("Physics spec requires an ordered coordinate list")
     if receipt.get("coordinate_order") != spec["coordinate_order"]:
         raise ValueError("Receipt coordinate order differs from the physics spec")
+    visual_physics = dict(visual)
+    embedded_appearance = visual_physics.pop("appearance", None)
+    if visual_physics != spec or embedded_appearance != appearance_record:
+        raise ValueError(
+            "Visual definition does not combine the exact physics and appearance files"
+        )
+    appearance = document_from_dict(appearance_record)
+    if document_to_dict(appearance) != appearance_record:
+        raise ValueError("Appearance file is not in canonical validated form")
+    source["model_version"] = model_version
+
+
+def _validate_catalog_export(
+    source: dict[str, Any],
+    reference_baseline: Path | bytes | None,
+    reference_baseline_id: str | None,
+) -> None:
+    _validate_receipt_consistency(source)
+    receipt, spec = source["receipt"], source["spec"]
+    mode, export_record = receipt["mode"], receipt["export"]
     baseline_bytes: bytes | None = None
     baseline_id: str | None = None
     baseline_sha: str | None = None
@@ -146,16 +175,6 @@ def _validate_catalog_export(
                 "Appearance-only physics differs from the trusted reference baseline"
             )
         baseline_sha = hashlib.sha256(baseline_bytes).hexdigest()
-
-    visual_physics = dict(visual)
-    embedded_appearance = visual_physics.pop("appearance", None)
-    if visual_physics != spec or embedded_appearance != appearance_record:
-        raise ValueError(
-            "Visual definition does not combine the exact physics and appearance files"
-        )
-    appearance = document_from_dict(source["appearance_record"])
-    if document_to_dict(appearance) != source["appearance_record"]:
-        raise ValueError("Appearance file is not in canonical validated form")
 
     generated_xml = export_bound_native_xml(source["visual_bytes"])
     if generated_xml.encode("utf-8") != source["xml_bytes"]:
@@ -247,9 +266,7 @@ def import_catalog_model(
     session_id = f"{player_id}-{mode_id}-catalog-{package_sha[:16]}"
     model_id = f"{player_id}-{mode_id}-mujoco-{xml_sha[:16]}"
     bundle_id = f"{model_id}-bundle"
-    model_version = receipt.get("model_version", current_golfer_model().version)
-    if not isinstance(model_version, str) or not model_version.strip():
-        raise ValueError("Source export must identify a model version")
+    model_version = source["model_version"]
     return library.add_catalog_model_bundle(
         CatalogModelBundle(
             player_id=player_id,
@@ -270,3 +287,87 @@ def import_catalog_model(
             reference_baseline_id=baseline_id,
         )
     )
+
+
+_MODE_LABELS = {
+    "sized_candidate": "Sized candidate",
+    "appearance_only": "Reference skin",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogImportCandidate:
+    """One catalog export that passed the cheap structural import screen."""
+
+    player_id: str
+    display_name: str
+    mode: str
+    export_directory: Path
+    requires_reference_baseline: bool
+    already_imported: bool
+    physics_spec_sha256: str
+
+    @property
+    def label(self) -> str:
+        """List label: name, import mode, then any baseline or re-import note."""
+        parts = [self.display_name, _MODE_LABELS[self.mode]]
+        if self.requires_reference_baseline:
+            parts.append("needs trusted baseline")
+        if self.already_imported:
+            parts.append("already imported")
+        return " · ".join(parts)
+
+
+def _structural_screen(candidate: Path, player_id: str) -> dict[str, Any] | None:
+    """Return receipt facts when the export can import, else None.
+
+    Loads the export the same way the importer does and applies the shared
+    file-level authority, so discovery never advertises an export the importer
+    refuses; MJCF regeneration and native compilation stay with
+    :func:`import_catalog_model`.
+    """
+    try:
+        source = _load_catalog_export(player_id, candidate)
+        _validate_receipt_consistency(source)
+    except (OSError, ValueError):
+        return None
+    receipt = source["receipt"]
+    return {"mode": receipt["mode"], "spec_hash": receipt["physics_spec_sha256"]}
+
+
+def discover_catalog_imports(
+    library: NecromatcherLibrary, source_root: Path | str
+) -> tuple[CatalogImportCandidate, ...]:
+    """List catalog exports that the import path can consume, without writing.
+
+    Preconditions: ``library`` is an opened Necromatcher library and
+    ``source_root`` is an existing directory of ``export_player`` outputs named
+    ``<player_id>/``. Invariant: this call never mutates the library and never
+    compiles a model; incomplete, stale or unknown exports are skipped rather
+    than reported. Postcondition: candidates are ordered by catalog player id.
+    """
+    root = Path(source_root).expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Catalog export root must be an existing directory")
+    candidates: list[CatalogImportCandidate] = []
+    for player_id in player_ids():
+        export_directory = root / player_id
+        screened = _structural_screen(export_directory, player_id)
+        if screened is None:
+            continue
+        mode = screened["mode"]
+        candidates.append(
+            CatalogImportCandidate(
+                player_id=player_id,
+                display_name=str(player_profile(player_id)["display_name"]),
+                mode=mode,
+                export_directory=export_directory,
+                requires_reference_baseline=mode == "appearance_only",
+                already_imported=any(
+                    session.metadata.get("kind") == CATALOG_SESSION_KINDS[mode]
+                    for session in library.swings(player_id)
+                ),
+                physics_spec_sha256=screened["spec_hash"],
+            )
+        )
+    return tuple(candidates)
