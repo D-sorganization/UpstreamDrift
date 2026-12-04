@@ -127,11 +127,6 @@
       "status": "cleaned",
       "rationale": "Identical. UD copy retired 2026-09-05; src.shared.python.deprecation now resolves to the pinned Tools tree via the vendored-fallback path registered in src/__init__.py."
     },
-    "exponential_trend.py": {
-      "ruling": "tools-canonical",
-      "status": "n/a",
-      "rationale": "Tools-only (centered exponential trendline, arrived with the 0f3c7dc pin); UD has no copy."
-    },
     "file_watcher": {
       "ruling": "tools-canonical",
       "status": "cleaned",
@@ -279,6 +274,11 @@
       "ruling": "tools-canonical",
       "status": "n/a",
       "rationale": "Tools-only."
+    },
+    "exponential_trend.py": {
+      "ruling": "tools-canonical",
+      "status": "n/a",
+      "rationale": "Tools-only. Added to Tools after f468d80f (centered exponential trendline used by plot_engine); UD never carried a copy."
     },
     "ui": {
       "ruling": "split",
