@@ -275,6 +275,11 @@
       "status": "n/a",
       "rationale": "Tools-only."
     },
+    "exponential_trend.py": {
+      "ruling": "tools-canonical",
+      "status": "n/a",
+      "rationale": "Tools-only. Added to Tools after f468d80f (centered exponential trendline used by plot_engine); UD never carried a copy."
+    },
     "ui": {
       "ruling": "split",
       "status": "cleaned",
