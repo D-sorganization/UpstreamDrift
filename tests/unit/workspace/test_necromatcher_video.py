@@ -8,6 +8,8 @@ from zipfile import ZipFile
 import numpy as np
 import pytest
 
+from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
 pytestmark = pytest.mark.unit
 
 
@@ -47,7 +49,7 @@ def test_nonzero_shapes_use_one_native_binding_and_skeleton_is_drawn_afterward(
         "video-fit",
         output,
         selected_frames=(0, 1),
-        shape_overlay=ShapeOverlayOptions(1.0),
+        options=VideoExportOptions(shape_overlay=ShapeOverlayOptions(1.0)),
     )
     assert len(calls) == 1 and all(surfaces_seen) and len(surfaces_seen) == 2
     assert any("Model visual proxies" in line for line in captions)
@@ -268,7 +270,11 @@ def test_shape_disabled_preserves_legacy_video_and_png_bytes(video_case, tmp_pat
     right = tmp_path / "none"
     a = export_fit_video(library, "video-fit", left, selected_frames=(0, 1))
     b = export_fit_video(
-        library, "video-fit", right, selected_frames=(0, 1), shape_overlay=None
+        library,
+        "video-fit",
+        right,
+        selected_frames=(0, 1),
+        options=VideoExportOptions(shape_overlay=None),
     )
     assert a == b
     for name in ("overlay.mp4", "frame-000000.png", "frame-000001.png"):
@@ -291,7 +297,7 @@ def test_enabled_zero_shape_retains_legacy_pixels_and_records_proxies(
         "video-fit",
         right,
         selected_frames=(0, 1),
-        shape_overlay=ShapeOverlayOptions(0),
+        options=VideoExportOptions(shape_overlay=ShapeOverlayOptions(0)),
     )
     assert b["shape_overlay"]["options"] == {"opacity": 0.0}
     assert b["shape_overlay"]["geometry_basis"] == "model_conditioned_visual_proxy"
