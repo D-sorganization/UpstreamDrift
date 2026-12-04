@@ -2,8 +2,10 @@
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class SymbolicSolveRequest(BaseModel):
+
+class SymbolicSolveRequest(FiniteRequest):
     """Request model for symbolic equation solving."""
 
     equation: str = Field(..., description="Equation to solve (e.g., 'x**2 - 4 = 0')")
@@ -19,7 +21,7 @@ class SymbolicSolveResponse(BaseModel):
     error: str | None = None
 
 
-class SymbolicDerivativeRequest(BaseModel):
+class SymbolicDerivativeRequest(FiniteRequest):
     """Request model for symbolic differentiation."""
 
     expression: str = Field(..., description="Expression to differentiate")
@@ -34,7 +36,7 @@ class SymbolicDerivativeResponse(BaseModel):
     error: str | None = None
 
 
-class SymbolicSimplifyRequest(BaseModel):
+class SymbolicSimplifyRequest(FiniteRequest):
     """Request model for symbolic simplification."""
 
     expression: str = Field(..., description="Expression to simplify")

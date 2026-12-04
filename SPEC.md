@@ -2754,6 +2754,24 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-04 | #16237 | apply_grip_config keeps a skinned-hand spec's wrists at the skinned pair posed from the new grip (was snapping them 18.6/6.7 mm back to the capsule offset); a left-handed grip change is the exact mirror of the right-handed one |
+| 2026-12-04 | #16197 | Decompose build_upper_body into an options object and part builders, clearing its two 2027-01 architecture-budget waivers |
+| 2026-12-04 | #16246 | Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked |
+| 2026-12-04 | #16204 | thermal-profile fails closed (422) on temperatures below absolute zero or an unknown power_profile instead of integrating them; pairs Tools#6239 |
+| 2026-12-04 | #16203 | syngas-water fails closed (422 UNKNOWN_OPTION) on an unknown composition_key or method instead of silently substituting typical_syngas or auto; pairs Tools#6238 |
+| 2026-12-04 | #16227 | P4 golden fixture: versioned ztcf/1, zvcf/2, zvbl/1, zvcp/1 arrays for four analytic plants from an independent tangent-space derivation, reproduced by affine_counterfactuals at machine precision |
+| 2026-12-04 | #16144 | Add a regression test that loads the pinned Tools contracts module and proves non-finite physics contract inputs are rejected and WARN logs and continues. main's Tools pin already contains the fix; the UpstreamDrift child copy is not edited. |
+| 2026-12-04 | #16027 | Add React/Three.js dynamic ISP ribbon, serialized ADR-0052 MacKenzie arrow glyphs, and a live readout HUD with clamped counts. |
+| 2026-12-04 | #16029 | CF/CP WP-2: preregister the work-ledger closure budget, gate the audit on the residual it computes, and give the attrition audit a verdict. |
+| 2026-12-04 | #16081 | Wire Necromatcher catalog discover/import into the desktop tool |
+| 2026-12-04 | #16037 | Pilot shareable React 2D comparison viewer and allowlisted fixture for AffineDrift replay |
+| 2026-12-04 | #16033 | Add shared grip-hand frame contract, immutable rest-pose buffers, mesh integrity validator, and single-application shaft-roll conformance suite; drop the inert mesh handedness argument, pin the collected backend floor, restore the 1e-6 cross-hand roll invariant, and bind the declared frame handedness to the posed mesh at the procedural_skin shipping seam; build the conformance matrix lazily per case so no single test exceeds the repo's 60 s pytest-timeout budget; pin the five contract precondition guards that mutation replay showed no test could fail; correct the canonical axis labels to the frame grip_hand_frame actually builds (+x toe axis, +y minus face normal, +z butt toward head) and pin them against that geometry and the roll transform instead of against the tuple; pin the thirteen further guards that a 31-mutant replay over every precondition, bound, rule and tolerance value found untested, including roll_ownership, the vertex and face dtype and shape bounds, the outward-normal rule isolated from the volume rule, and the 1e-6 metre bound itself; Fix the telemetry-sidecar worker test's stale mujoco module patch, which made it order-dependent on xdist shard composition, and add a deterministic sys.modules swap regression check. |
+| 2026-12-04 | #16039 | Limit cumulative marker placement displacement across all placement passes via --placement-max-total-move-m. |
+| 2026-12-04 | #16232 | Hand gate: the press corrective turns skin inside the grip into on-surface contact (grip_contact_area_m2 max_inside_m; 10 to 26/25 cm2) |
+| 2026-12-04 | #16234 | grip_spec force-literal guard now checks every module in the package (no allow-list skip) and catches signed literals |
+| 2026-12-04 | #16236 | Table-drive explore_torque_tradeoffs weights and extract its strategy helpers to clear its 2027-01 function-lines waiver |
+| 2026-12-04 | #16231 | Split the Pinocchio full-body fit CLI and bundle candidate-resume arguments to clear 2 2027-01 budget waivers |
+| 2026-12-04 | #16191 | Decompose companion evidence record validation and page rendering to clear two 2027-01 function-lines waivers |
 | 2026-12-04 | #16137 | Drop the AGENTS.md size-budget test added by UpstreamDrift#16135 per unanimous panel th_2cfe81dcd4a8, preserving the trim itself. |
 | 2026-12-04 | #16135 | Trim AGENTS.md to the 3,000-word fleet budget under Repository_Management#3125 Lever 4, moving detail to docs pages. |
 | 2026-12-04 | #16211 | BodyParameters to_dict/from_dict keep segment overrides and fail closed on malformed ones (pair of Tools #6215) |

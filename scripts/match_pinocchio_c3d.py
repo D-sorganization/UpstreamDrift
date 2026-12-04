@@ -42,6 +42,7 @@ RECEIPT_SCHEMA = "matched-swing-fit/pinocchio-analytic-inverse-dynamics-v1"
 
 
 def setup_logging(verbose: bool = True) -> None:
+    """Configure root logging at DEBUG (verbose) or INFO level."""
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
@@ -195,7 +196,10 @@ def match_pinocchio_c3d(
         AllocationObjective,
         ContactForceAllocator,
     )
-    from src.shared.python.motion_matching.swing_evaluator import SwingEvaluator
+    from src.shared.python.motion_matching.swing_evaluator import (
+        ContactClosureSamples,
+        SwingEvaluator,
+    )
 
     coord_order = tuple(ctx.map.names)
 
@@ -443,9 +447,11 @@ def match_pinocchio_c3d(
         pred_markers=pred_markers,
         target_markers=targets.targets,
         valid=targets.valid,
-        sphere_bottom_z=sphere_bottom_z,
-        ground_height_m=inputs.ground_height_m,
-        closure_errors_m=closure_errors,
+        contact=ContactClosureSamples(
+            sphere_bottom_z=sphere_bottom_z,
+            ground_height_m=inputs.ground_height_m,
+            closure_errors_m=closure_errors,
+        ),
     )
 
     club_seg = audit_report.segments.get("club")
@@ -573,6 +579,7 @@ def match_pinocchio_c3d(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Command-line entry point; returns the process exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--spec",
