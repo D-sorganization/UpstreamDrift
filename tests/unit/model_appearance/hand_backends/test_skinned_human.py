@@ -313,6 +313,37 @@ def test_the_hand_squeezes_the_grip_instead_of_resting_on_it(side: str) -> None:
     ) <= float(_Q["penetration_tolerance_m"])
 
 
+def _no_press(side: str):
+    key = (side, "no press")
+    if key not in _CACHE:
+        raw = load_settings_mapping()
+        lift = raw["correctives"]["lift_out"]
+        raw["correctives"]["lift_out"] = {**lift, "max_depth_m": 0.0}
+        _CACHE[key] = build_hand_visual(
+            _spec(), side, grip_radius_m=_RADIUS, settings=settings_from_mapping(raw)
+        )
+    return _CACHE[key]
+
+
+@pytest.mark.parametrize("side", _SIDES)
+def test_pressed_pads_lie_on_the_grip_instead_of_passing_into_it(side: str) -> None:
+    """The press corrective turns skin inside the grip into surface contact (#15180).
+
+    Only skin on the surface counts: skin inside the grip by more than the
+    penetration tolerance is penetration, not contact.
+    """
+    band, inside = float(_Q["contact_band_m"]), float(_Q["penetration_tolerance_m"])
+    pressed = grip_contact_area_m2(_hand(side), band, max_inside_m=inside)
+    unpressed = grip_contact_area_m2(_no_press(side), band, max_inside_m=inside)
+    assert pressed >= float(_Q["min_surface_contact_area_m2"])
+    assert pressed > float(_Q["min_press_contact_gain"]) * unpressed
+
+
+def test_contact_area_rejects_a_negative_inside_allowance() -> None:
+    with pytest.raises(ValueError, match="max_inside_m"):
+        grip_contact_area_m2(_hand("lead"), 0.0005, max_inside_m=-1e-4)
+
+
 def _no_palm_cup(side: str):
     key = (side, "no palm cup")
     if key not in _CACHE:
