@@ -31,7 +31,7 @@ from typing import Any
 
 from src.shared.python.video_timing.frame_schedule import speed_suffix
 from src.tools.native_viewer_export.frame_times import frame_times_path
-from src.tools.swing_report_package.catalog import Job
+from src.tools.swing_report_package.catalog import COMPOSITE_KINDS, Job
 
 __all__ = [
     "RUNNER_SETTINGS_PATH",
@@ -41,6 +41,7 @@ __all__ = [
     "job_dir",
     "load_runner_settings",
     "plan_manifest",
+    "planned_outputs",
     "run_package",
     "RenderError",
     "stamp_inputs",
@@ -114,10 +115,26 @@ def stamp_inputs(jobs: Iterable[Job], bundle: Path) -> list[Job]:
     ]
 
 
+def planned_outputs(job: Job, swing: str) -> list[str]:
+    """Where ``job``'s files land under the package root, as run names them.
+
+    The one naming source for the dry-run plan (:func:`plan_manifest`), the
+    video clip path and the composite outputs. A phase sheet also gains one
+    still per case and phase when it runs; its primary file is listed here.
+    """
+    if job.kind == "video":
+        engine = str(job.args.get("engines", "mujoco"))
+        name = f"{swing}_{engine}_{job.view}{speed_suffix(job.speed)}.mp4"
+        return [str(Path(job.item) / job.view / name)]
+    if job.kind in COMPOSITE_KINDS:
+        sub = f"{job.view}{speed_suffix(job.speed)}"
+        ext = "mp4" if job.kind == "grid" else "png"
+        return [str(Path(job.item) / sub / f"{job.item}.{ext}")]
+    return []
+
+
 def _clip(root: Path, job: Job, swing: str) -> Path:
-    engine = str(job.args.get("engines", "mujoco"))
-    name = f"{swing}_{engine}_{job.view}{speed_suffix(job.speed)}.mp4"
-    return job_dir(root, job) / name
+    return root / planned_outputs(job, swing)[0]
 
 
 def exporter_command(
@@ -149,22 +166,27 @@ def unavailable_jobs(jobs: Sequence[Job]) -> dict[str, str]:
     """Video jobs the exporter's command line rejects, by key, with why.
 
     Postcondition: every other video job's options parse in the exporter.
+    Kinds the runner cannot compose yet (chart sets, summaries) are listed
+    unavailable too, so a selection never crashes on them.
     """
     from src.tools.native_viewer_export.cli import build_parser
 
     parser = build_parser()
     reasons: dict[str, str] = {}
     for job in jobs:
-        if job.kind != "video":
+        if job.kind not in ("video", *COMPOSITE_KINDS):
+            reasons[job.key] = f"not available yet: no executor for kind {job.kind!r}"
+        elif job.kind != "video":
             continue
-        err = io.StringIO()
-        argv = ["--bundle", "b", "--out", "o", "--swing", "s", *job.exporter_argv()]
-        try:
-            with contextlib.redirect_stderr(err):
-                parser.parse_args(argv)
-        except SystemExit:
-            why = err.getvalue().strip().splitlines()[-1:] or ["rejected"]
-            reasons[job.key] = f"not available yet: the exporter says {why[0]}"
+        else:
+            err = io.StringIO()
+            argv = ["--bundle", "b", "--out", "o", "--swing", "s", *job.exporter_argv()]
+            try:
+                with contextlib.redirect_stderr(err):
+                    parser.parse_args(argv)
+            except SystemExit:
+                why = err.getvalue().strip().splitlines()[-1:] or ["rejected"]
+                reasons[job.key] = f"not available yet: the exporter says {why[0]}"
     return reasons
 
 
@@ -308,18 +330,17 @@ def _compose_job(job: Job, run: _Run) -> list[Path]:
     folder = job_dir(run.root, job)
     folder.mkdir(parents=True, exist_ok=True)
     phases = run.phases()
+    out = run.root / planned_outputs(job, run.swing)[0]
     if job.kind == "grid":
-        out = folder / f"{job.item}.mp4"
         info = (job.title, f"{job.view.replace('_', ' ')}, {job.speed:g}x speed")
         comp.compose_grid_video(
             cases, out, run.composite, info_lines=info, phases=phases
         )
         return [out]
-    out = folder / f"{job.item}.png"
     return [out, *comp.phase_sheet(cases, phases, out, run.composite)]
 
 
-def _entry(job: Job, reason: str | None) -> dict[str, Any]:
+def _entry(job: Job, reason: str | None, swing: str) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "key": job.key,
         "item": job.item,
@@ -328,7 +349,7 @@ def _entry(job: Job, reason: str | None) -> dict[str, Any]:
         "status": "planned" if reason is None else "unavailable",
         "settings": dict(job.args),
         "inputs_hash": None,
-        "outputs": [],
+        "outputs": planned_outputs(job, swing) if reason is None else [],
     }
     if reason is not None:
         entry["error"] = reason
@@ -351,11 +372,12 @@ def plan_manifest(
 ) -> dict[str, Any]:
     """The manifest of ``jobs`` before any render (a dry run); writes nothing.
 
-    Each job is ``planned``, or ``unavailable`` with the reason ``preflight``
-    (default :func:`unavailable_jobs`) gives.
+    Each job is ``planned`` (with its output names as a run will record
+    them), or ``unavailable`` with the reason ``preflight`` (default
+    :func:`unavailable_jobs`) gives.
     """
     reasons = (preflight or unavailable_jobs)(jobs)
-    entries = [_entry(j, reasons.get(j.key)) for j in jobs]
+    entries = [_entry(j, reasons.get(j.key), swing) for j in jobs]
     return {"swing": swing, "jobs": entries, "phases": []}
 
 
@@ -441,7 +463,7 @@ def _run_one(job: Job, entry: dict[str, Any], run: _Run) -> None:
     if _resumed(job, entry, run):
         return
     if any(n not in run.clips for n in job.needs):
-        entry["status"] = "blocked"
+        entry.update(status="blocked", outputs=[])
         return
     try:
         if job.kind == "video":
@@ -450,7 +472,7 @@ def _run_one(job: Job, entry: dict[str, Any], run: _Run) -> None:
         else:
             outs = _compose_job(job, run)
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
-        entry.update(status="failed", error=str(exc))
+        entry.update(status="failed", error=str(exc), outputs=[])
         return
     entry.update(
         status="done",

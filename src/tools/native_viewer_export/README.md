@@ -303,6 +303,27 @@ force (`method="allocation"`), not a measured contact; unloaded frames draw
 nothing and the legend says "allocated (not measured)". MuJoCo overlay source only;
 the compiled model is unchanged (HRG-H1, #13189).
 
+## Swing Planes and Least-Cancellation Hand Loads
+
+`--swing-plane-panels` (off by default, #16057) draws the reference planes directly
+into the 3D MuJoCo scene: Kwon's FSP as a translucent quad fitted to the
+face-centre path (`swing_plane_panels.py`, green/orange/blue by the late-arc
+mean deviation), the instantaneous swing plane as a flat disc with a fading
+history of the last states, and the MacKenzie net-force vector at the clubhead
+with its (shaft, tangent, normal) components. Every geometry comes from MuJoCo
+forward kinematics at `(q, v)` (exact body spatial velocities, no finite
+differences); a degenerate frame draws nothing. It implies the grip overlay for
+the MacKenzie force. Standalone matplotlib plane plots are rejected — these
+are scene overlays (owner review, 2026-11-29).
+
+`--hand-min-cancellation` (off by default, #16057) requires
+`--ztcf-zvcf-hand-force`: it keeps the strict Pinocchio ZTCF/ZVCF net wrenches
+from `ztcf_feed.split_provider` (`PinocchioForceAdapter`) but reallocates each
+part between the hands by the least-opposing-force member of the two-hand null
+space (`hand_load_nullspace.solver`, `objective="min_cancellation"`). It fails
+closed (`BackendUnavailable`) without Pinocchio — no wrist-share approximation
+is ever substituted (`hand_min_cancellation.py`).
+
 ## Appearance Flags
 
 The golfer's look can be chosen per export (HRG-B2, #13167); without any of
@@ -441,6 +462,18 @@ grip overlay off, no grip wrench) no strip is drawn and `ExportResult.inset_stri
 (and the showcase manifest) holds the reason; otherwise it holds the panels and
 per-curve sample counts. The values are model outputs of the shared contact law and
 grip extraction, not measurements.
+
+Placement (#16082 visual QC): the strip's bottom edge sits `HUD_GAP_PX` above the
+first row of the HUD block that the frame actually draws (`compositor.hud_top_px`),
+so no HUD row is covered whatever its line count. With `hud=False` no rows are drawn,
+nothing is reserved, and the strip keeps the HUD edge margin at the bottom of the
+frame. Panels share the two sides of a transparent central corridor (`CORRIDOR_FRAC`)
+where the camera frames the golfer, so the feet, the ground-reaction arrows and the
+teed ball stay visible; one panel cannot be split across that corridor, so a
+single-panel strip keeps the full strip width with the corridor left transparent
+through it. A frame whose HUD leaves no band tall enough for the strip (a small frame
+with a wrapped HUD) drops the inset for that frame rather than covering a HUD row or
+aborting an export that is already under way.
 
 ## Impact Parameter Card
 

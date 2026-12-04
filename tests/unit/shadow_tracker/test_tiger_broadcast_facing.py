@@ -108,3 +108,69 @@ def test_similarity_transform_rejects_degenerate_or_mismatched_input() -> None:
         tbf.fit_similarity_transform(
             ((1.0, 1.0), (1.0, 1.0), (1.0, 1.0)), ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
         )
+
+
+def test_gate_facing_evidence_records_required_and_applied_flip() -> None:
+    """A half-turn disagreement must show up as raw_dot -1 with a pi flip applied."""
+    ev = tbf.gate_facing_evidence(
+        source_facing="right",
+        model_facing_at_request="left",
+        azimuth_requested_deg=90.0,
+        azimuth_resolved_deg=-90.0,
+        model_facing_after_gate="right",
+    )
+    assert ev["raw_dot"] == -1.0
+    assert ev["required_flip_deg"] == 180.0
+    assert ev["applied_flip_deg"] == pytest.approx(-180.0, abs=1e-9)
+    assert ev["gate_consistent"] is True
+    assert ev["post_gate_dot"] == 1.0
+    assert ev["post_gate_verified"] is True
+
+
+def test_gate_facing_evidence_keeps_a_matching_view_unflipped() -> None:
+    """Agreeing facings require no flip and must record a zero applied yaw."""
+    ev = tbf.gate_facing_evidence(
+        source_facing="right",
+        model_facing_at_request="right",
+        azimuth_requested_deg=90.0,
+        azimuth_resolved_deg=90.0,
+        model_facing_after_gate="right",
+    )
+    assert ev["raw_dot"] == 1.0
+    assert ev["required_flip_deg"] == 0.0
+    assert ev["applied_flip_deg"] == pytest.approx(0.0, abs=1e-9)
+    assert ev["gate_consistent"] is True
+    assert ev["post_gate_verified"] is True
+
+
+def test_gate_facing_evidence_exposes_a_stale_or_skipped_gate() -> None:
+    """A gate that did not apply the flip it needed must fail its own record."""
+    skipped = tbf.gate_facing_evidence(
+        source_facing="right",
+        model_facing_at_request="left",
+        azimuth_requested_deg=90.0,
+        azimuth_resolved_deg=90.0,
+        model_facing_after_gate="left",
+    )
+    assert skipped["gate_consistent"] is False
+    assert skipped["post_gate_verified"] is False
+
+
+def test_gate_facing_evidence_rejects_unknown_facing_or_azimuth() -> None:
+    """Witnesses are binary; non-finite azimuths and typos must fail closed."""
+    with pytest.raises(ValueError, match="facing"):
+        tbf.gate_facing_evidence(
+            source_facing="north",
+            model_facing_at_request="left",
+            azimuth_requested_deg=90.0,
+            azimuth_resolved_deg=-90.0,
+            model_facing_after_gate="right",
+        )
+    with pytest.raises(ValueError, match="azimuth"):
+        tbf.gate_facing_evidence(
+            source_facing="right",
+            model_facing_at_request="left",
+            azimuth_requested_deg=float("nan"),
+            azimuth_resolved_deg=-90.0,
+            model_facing_after_gate="right",
+        )

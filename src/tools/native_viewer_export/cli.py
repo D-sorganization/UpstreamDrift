@@ -48,6 +48,7 @@ from src.tools.native_viewer_export.backends._scene_lighting import (
     load_lighting,
 )
 from src.tools.native_viewer_export.club_history import ClubHistorySettings
+from src.tools.native_viewer_export.side_panel_frames import side_panel_config
 from src.tools.native_viewer_export.core import (
     DEFAULT_SPEEDS,
     ELLIPSOID_KINDS,
@@ -82,7 +83,12 @@ from src.tools.native_viewer_export.runner import ExportJob, run_export
 from src.tools.native_viewer_export.ztcf_axial import SHADING_PARTS
 from src.tools.native_viewer_export.ztcf_ground import FORCE_PARTS
 from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES
+from src.tools.native_viewer_export.swing_plane_cli import (
+    _add_swing_plane_arguments,
+)
 from src.tools.native_viewer_export import camera_framing, shot_setup
+from src.tools.qc_gates.export_wiring import ExporterWiring
+from src.tools.qc_gates.strict_wiring import StrictWiringConfig, StrictWiringError
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +244,8 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         default="both",
         help="draw the lead hand, the trail hand or both, or midhands: both "
         "reduced to one force + couple at their midpoint, one case per "
-        "--ztcf-zvcf-view (default: both) (#15720)",
+        "--ztcf-zvcf-view; or compare: both hands beside that reduction "
+        "(default: both) (#15720)",
     )
     p.add_argument(
         "--palm-thumb-force",
@@ -247,6 +254,21 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         help="draw the allocated trail-palm-on-lead-thumb normal force at the "
         "contact patch (an equivalent of the grip closure force, not a "
         "measured contact; unloaded frames draw nothing; default: off)",
+    )
+    p.add_argument(
+        "--swing-plane-panels",
+        action="store_true",
+        help="overlay Kwon's FSP quad, the instantaneous swing-plane discs "
+        "with a fading history and the MacKenzie net-force arrows directly "
+        "on the 3D MuJoCo golfer (MuJoCo forward kinematics, no fitted "
+        "window, no estimated planes) (#16057)",
+    )
+    p.add_argument(
+        "--hand-min-cancellation",
+        action="store_true",
+        help="allocate --ztcf-zvcf-hand-force between the hands by the "
+        "least-cancellation member of the two-hand null space on the strict "
+        "Pinocchio split; fails closed without Pinocchio (#16057)",
     )
 
 
@@ -272,6 +294,7 @@ def _add_overlay_arguments(p: argparse.ArgumentParser) -> None:
         "replay with zero efforts, where only this flag draws them)",
     )
     _add_hand_force_arguments(p)
+    _add_swing_plane_arguments(p)
     _add_ellipsoid_arguments(p)
     p.add_argument(
         "--axial-impact-blackout",
@@ -559,6 +582,20 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         help="add the grip overlay (per-hand, net and couple; GCV-10) and write a "
         "<swing>_<engine>_grip_wrench.json plot payload; pair with --views "
         "hands_closeup",
+    )
+    p.add_argument(
+        "--side-panel",
+        metavar="SERIES",
+        default=None,
+        help="chart column beside the render: grip wrench and clubhead speed in the "
+        "MacKenzie-Nesbit and club frames (#16082); comma-separated series ids or "
+        "'default'; needs --grip",
+    )
+    p.add_argument(
+        "--closed-loop-grip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="kept for compatibility: every export now seats the trail arm (#16082)",
     )
     p.add_argument(
         "--no-ball",
@@ -943,6 +980,23 @@ def _club_history_for(args: argparse.Namespace) -> ClubHistorySettings | None:
     return settings
 
 
+def _strict_wiring_for(args: argparse.Namespace) -> ExporterWiring | None:
+    """Strict-wiring observation of these flags, or ``None`` when not requested.
+
+    Reports only what the caller resolved (the hand-load objective and the 3D
+    swing-plane overlay the feed is built with); the grip spec, its revision and
+    the ISP payload are observed from the export itself, never from a gate
+    default (#16109).
+    """
+    if not args.strict_wiring:
+        return None
+    return ExporterWiring(
+        config=StrictWiringConfig(strict_wiring=True),
+        hand_load_objective=args.hand_nullspace_objective,
+        isp_3d_overlay=args.swing_plane_3d,
+    )
+
+
 def build_settings(args: argparse.Namespace) -> ExportSettings:
     """``ExportSettings`` from parsed arguments (raises ``ValueError``)."""
     base = ExportSettings.preview() if args.preset == "preview" else ExportSettings()
@@ -976,6 +1030,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         club_history=_club_history_for(args),
         swing_planes=PlaneOverlaySettings() if args.swing_planes else None,
         mocap_overlay=str(args.mocap_overlay) if args.mocap_overlay else None,
+        closed_loop_grip=bool(getattr(args, "closed_loop_grip", False)),
         views=tuple(v for v in args.views.split(",") if v),
         width=width,
         height=height,
@@ -1001,6 +1056,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         ellipsoid_color_by=getattr(args, "ellipsoid_color_by", "point"),
         multiview=not args.no_grid,
         grip=args.grip,
+        side_panel=side_panel_config(getattr(args, "side_panel", None)),
         hud=not args.no_hud,
         event_captions=bool(getattr(args, "event_captions", False)),
         model_card_panel=_card_panel_flag(args),
@@ -1084,10 +1140,16 @@ def main(
                     arrow_style=args.arrow_style,
                     shaft_loads=settings.shaft_loads,
                     shaft_loads_part=settings.shaft_loads_part,
+                    swing_plane_3d=args.swing_plane_3d,
+                    hand_nullspace=args.hand_nullspace,
+                    hand_nullspace_objective=args.hand_nullspace_objective,
+                    swing_plane_panels=args.swing_plane_panels,
+                    hand_min_cancellation=args.hand_min_cancellation,
                 ),
             ),
+            wiring=_strict_wiring_for(args),
         )
-    except (ValueError, FileNotFoundError) as exc:
+    except (StrictWiringError, ValueError, FileNotFoundError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
     if on_results is not None:

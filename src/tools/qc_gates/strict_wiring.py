@@ -70,6 +70,22 @@ class StrictWiringReport:
         data["fallback_warnings"] = list(self.fallback_warnings)
         return data
 
+    def to_flags(self) -> dict[str, bool | str]:
+        """JSON-safe wiring flags for per-frame telemetry records (#16109).
+
+        Mirrors :meth:`StrictWiringConfig.to_flags` but reports what this
+        export actually observed, never the declared configuration defaults.
+        """
+        return {
+            "strict_wiring": self.strict_wiring,
+            "hand_backend": self.hand_backend,
+            "spec_revision_configuration": self.spec_revision_configuration,
+            "hand_load_objective": self.hand_load_objective,
+            "isp_scene_enabled": self.isp_scene_enabled,
+            "isp_3d_overlay_enabled": self.isp_3d_overlay_enabled,
+            "pinocchio_rnea_available": self.pinocchio_rnea_available,
+        }
+
 
 @dataclass(frozen=True)
 class FrameTelemetryRecord:
@@ -125,16 +141,21 @@ def _resolve_hand_backend(
     warnings: list[str],
 ) -> tuple[str, str]:
     """Resolve hand visual backend and spec revision, rejecting legacy capsule."""
-    if spec is None:
-        backend = config.hand_visual_backend
-        revision = config.spec_revision_configuration
-    else:
-        subject = spec.get("subject")
-        subject_map = subject if isinstance(subject, Mapping) else {}
-        backend = str(subject_map.get("hand_visual_backend", "capsule"))
-        rev = spec.get("spec_revision")
-        rev_map = rev if isinstance(rev, Mapping) else {}
-        revision = str(rev_map.get("configuration", ""))
+    if not isinstance(spec, Mapping):
+        _record_or_raise(
+            "Missing exporter spec: verify_strict_wiring requires the resolved export "
+            "spec mapping; declared config defaults are never reported as observed "
+            f"wiring (got {type(spec).__name__}).",
+            config.strict_wiring,
+            warnings,
+        )
+        return "", ""
+    subject = spec.get("subject")
+    subject_map = subject if isinstance(subject, Mapping) else {}
+    backend = str(subject_map.get("hand_visual_backend", "capsule"))
+    rev = spec.get("spec_revision")
+    rev_map = rev if isinstance(rev, Mapping) else {}
+    revision = str(rev_map.get("configuration", ""))
 
     if backend != REQUIRED_HAND_BACKEND:
         _record_or_raise(
@@ -159,7 +180,16 @@ def _resolve_hand_load_objective(
     warnings: list[str],
 ) -> str:
     """Resolve hand-load nullspace objective, rejecting norm-share fallback."""
-    resolved = objective if objective is not None else config.hand_load_objective
+    if objective is None:
+        _record_or_raise(
+            "Missing hand load nullspace objective: the exporter must report which "
+            f"objective it used; '{REQUIRED_HAND_LOAD_OBJECTIVE}' is never echoed from "
+            "config defaults.",
+            config.strict_wiring,
+            warnings,
+        )
+        return ""
+    resolved = objective
     if resolved != REQUIRED_HAND_LOAD_OBJECTIVE:
         _record_or_raise(
             f"Hand load nullspace objective '{resolved}' rejected; "
@@ -176,26 +206,34 @@ def _resolve_isp_wiring(
     config: StrictWiringConfig,
     warnings: list[str],
 ) -> tuple[bool, bool]:
-    """Resolve isp_scene and isp_3d_overlay availability."""
-    scene_ok = config.isp_scene_enabled if isp_scene is None else bool(isp_scene)
-    overlay_ok = (
-        config.isp_3d_overlay_enabled
-        if isp_3d_overlay is None
-        else bool(isp_3d_overlay)
-    )
-    if not scene_ok:
+    """Resolve isp_scene and isp_3d_overlay availability from observed inputs."""
+    if isp_scene is None:
         _record_or_raise(
-            "isp_scene is disabled or missing; strict_wiring=True requires isp_scene.",
+            "Missing isp_scene handle: strict_wiring=True requires the exporter to "
+            "report its live isp_scene object; enabled is never echoed from defaults.",
             config.strict_wiring,
             warnings,
         )
-    if not overlay_ok:
+    elif not isp_scene:
+        _record_or_raise(
+            "isp_scene is disabled; strict_wiring=True requires isp_scene.",
+            config.strict_wiring,
+            warnings,
+        )
+    if isp_3d_overlay is None:
+        _record_or_raise(
+            "Missing isp_3d_overlay flag: strict_wiring=True requires the exporter to "
+            "report whether the 3D overlay is on.",
+            config.strict_wiring,
+            warnings,
+        )
+    elif not isp_3d_overlay:
         _record_or_raise(
             "isp_3d_overlay is disabled; strict_wiring=True requires isp_3d_overlay.",
             config.strict_wiring,
             warnings,
         )
-    return scene_ok, overlay_ok
+    return bool(isp_scene), bool(isp_3d_overlay)
 
 
 def _resolve_pinocchio_rnea(
@@ -205,6 +243,13 @@ def _resolve_pinocchio_rnea(
 ) -> bool:
     """Verify Pinocchio RNEA availability for strict ZTCF/ZVCF computation."""
     if not config.require_ztcf_zvcf_pinocchio:
+        _record_or_raise(
+            "Pinocchio requirement disabled: require_ztcf_zvcf_pinocchio=False is not "
+            "allowed with strict_wiring=True, and a skipped ZTCF/ZVCF check is always "
+            "recorded as a fallback warning.",
+            config.strict_wiring,
+            warnings,
+        )
         return False
     checker = rnea_checker or require_pinocchio_rnea
     try:
@@ -224,11 +269,16 @@ def verify_strict_wiring(
     *,
     spec: Mapping[str, Any] | None = None,
     hand_load_objective: str | None = None,
-    isp_scene: Any = True,
+    isp_scene: Any = None,
     isp_3d_overlay: bool | None = None,
     rnea_checker: Callable[[], Any] | None = None,
 ) -> StrictWiringReport:
-    """Verify strict exporter wiring across hands, nullspace, ISP, and Pinocchio."""
+    """Verify strict exporter wiring across hands, nullspace, ISP, and Pinocchio.
+
+    Every setting must be observed: a missing ``spec``, objective or ISP flag is a
+    violation (strict) or a recorded fallback warning (non-strict), never a
+    :class:`StrictWiringConfig` default reported as verified wiring (#16109).
+    """
     cfg = config if config is not None else StrictWiringConfig()
     warnings: list[str] = []
     backend, revision = _resolve_hand_backend(spec, cfg, warnings)

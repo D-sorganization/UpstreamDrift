@@ -48,7 +48,7 @@ from src.tools.native_viewer_export.compositor import (
     draw_colour_key,
     draw_hud,
     draw_view_label,
-    event_caption_for_time,
+    swing_event_caption,
 )
 from src.tools.native_viewer_export import contact_frame, flight_tracer, replay_mode
 from src.tools.native_viewer_export import club_history as club_history_mod
@@ -56,6 +56,7 @@ from src.tools.native_viewer_export import model_card, model_card_panel, shot_se
 from src.tools.native_viewer_export import shaft_loads as shaft_load_look
 from src.tools.native_viewer_export import ellipsoid_panel as ellipsoid_hud
 from src.tools.native_viewer_export import dispersion_traces, flight_inset, hole_view
+from src.tools.native_viewer_export import side_panel_frames as side_panel
 from src.tools.native_viewer_export.frame_times import write_frame_times
 from src.tools.native_viewer_export.behind_camera import look_map, view_lookat
 from src.tools.native_viewer_export import impact_factors as factors_panel
@@ -73,6 +74,7 @@ from src.tools.native_viewer_export.inset_strip import (
     grf_series,
     grip_series,
 )
+from src.tools.native_viewer_export.settings_guards import ExportSettingsGuards
 
 if TYPE_CHECKING:
     from src.tools.native_viewer_export.ball import BallPlacement
@@ -131,7 +133,7 @@ class BackendUnavailable(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ExportSettings:
+class ExportSettings(ExportSettingsGuards):
     """Rendering options shared by every backend.
 
     Playback is time-based: video frame ``j`` shows the swing at
@@ -161,6 +163,7 @@ class ExportSettings:
     #: GCV-19 inset plot strip with a time cursor (GRF in BW and CoP; with ``grip``
     #: the net grip force and couple instead); needs the overlay feed
     inset_strip: bool = False
+    side_panel: Any = None  # frames side panel (``SidePanelConfig``), #16082
     #: fixed-size impact factors panel on every frame, frozen from impact on
     #: (an ``impact_factors.FactorSettings``; ``None`` = off; replaces the card)
     impact_factors: Any = None
@@ -225,6 +228,7 @@ class ExportSettings:
     swing_planes: Any = None
     #: synced mocap reference overlay ``.npz`` path (``None`` = off; #16082 PR-D1)
     mocap_overlay: str | None = None
+    closed_loop_grip: bool = False
 
     @property
     def shading_enabled(self) -> bool:
@@ -295,16 +299,7 @@ class ExportSettings:
             raise ValueError("the 2x2 grid needs exactly four views")
         if self.shading is not None and not isinstance(self.shading, ForceColorScale):
             raise TypeError("shading must be a ForceColorScale or None")
-        for flag in (
-            "force_vectors",
-            "torque_vectors",
-            "palm_thumb_force",
-            "drift_arrow",
-            "event_captions",
-            "model_card_panel",
-        ):
-            if not isinstance(getattr(self, flag), bool):
-                raise TypeError(f"{flag} must be bool")
+        self.require_display_flags_bool()
         if self.palm_thumb_force and not self.overlays:
             raise ValueError("palm_thumb_force needs overlays (omit --no-overlay)")
         if not isinstance(self.interface_ellipsoids, (tuple, list)):
@@ -335,6 +330,7 @@ class ExportSettings:
         ):
             raise ValueError("mobility_condition_cutoff must be positive")
         require_ellipsoid_color_mode(self.ellipsoid_color_by)
+        self.validate_telemetry_seam()
         self._validate_club_history()
 
     def _validate_club_history(self) -> None:
@@ -737,6 +733,7 @@ class ExportResult:
     #: inset strip record (``StripSeries.record()``) or the reason it is
     #: unavailable; None when the strip is off
     inset_strip: dict[str, Any] | str | None = None
+    side_panel: dict[str, Any] | str | None = None  # same, for the side panel
     #: how the motion was produced (``ReplayMode`` value), written to the manifest
     replay_mode: str = "unknown_replay_mode"
     #: ``ModelCard.to_dict()`` of the clip (#15150 E2), written to the manifest
@@ -875,27 +872,7 @@ class ClipOverlays:
     factors: factors_panel.FactorsPanel | None = None
     ellipsoids: ellipsoid_hud.EllipsoidPanel | None = None
     card_panel: model_card_panel.ModelCardPanel | None = None
-
-
-def _swing_event_caption(swing: SwingInput, time_s: float, impact_s: float) -> str:
-    """Resolve the HUD event caption at ``time_s`` from provenance or swing timing."""
-    provenance = swing.bundle.provenance
-    for key in ("event_table", "anatomical_event_table", "events"):
-        candidate = provenance.get(key)
-        if isinstance(candidate, Mapping):
-            return event_caption_for_time(time_s, candidate)
-    end_s = (
-        float(swing.source_times_s[-1])
-        if swing.source_times_s.size
-        else max(time_s, impact_s)
-    )
-    fallback: dict[str, float] = {"address": 0.0}
-    if impact_s > 0.0:
-        fallback["top"] = 0.5 * impact_s
-        fallback["pelvis_reversal"] = 0.55 * impact_s
-    fallback["impact"] = impact_s
-    fallback["finish"] = max(end_s, impact_s)
-    return event_caption_for_time(time_s, fallback)
+    side_panel: Any = None  # ``SidePanelCompositor`` or why it is unavailable
 
 
 def _hud_info(
@@ -919,7 +896,7 @@ def _hud_info(
         speed=plan.speed,
         ms_from_impact=(t - impact) * 1000.0,
         shading_legend=shading_legend(scale) if scale is not None else "",
-        event_caption=_swing_event_caption(shown, t, impact)
+        event_caption=swing_event_caption(shown, t, impact)
         if settings.event_captions
         else "",
         extra_lines=extra_lines,
@@ -1063,7 +1040,9 @@ def _export_clip(
             outputs = ellipsoid_hud.draw_all(overlays, shown_feed, k, hud, outputs)
             outputs = flight_inset.draw_all(overlays, shown_feed, k, hud, outputs)
             if strip is not None:  # cursor at this frame's swing time
-                outputs = {n: strip.draw(f, t) for n, f in outputs.items()}
+                band = hud if settings.hud else None  # no HUD: no clearance
+                outputs = {n: strip.draw(f, t, band) for n, f in outputs.items()}
+            outputs = side_panel.draw_all(overlays, t, outputs)  # widens: last
             for name, frame in outputs.items():
                 key = f"{name}{plan.suffix}"
                 if key not in writers:
@@ -1167,11 +1146,14 @@ def export_swing(
     overlays = ellipsoid_hud.with_panel(overlays, settings, feed, factors)
     card_record = model_card.model_card_of(swing, settings, ball_record)
     overlays = model_card_panel.with_panel(overlays, settings, card_record)
+    overlays = side_panel.with_panel(overlays, swing, settings, feed)
     for plan in plans:
         clip = flight_inset.for_clip(overlays, plan.window)
         clip_paths, frames, glyphs = _export_clip(
             backend, swing, settings, plan, out_dir, feed, factory, clip
         )
+        # one sidecar per export run: only the base clip plan records it
+        settings = settings.cleared_for_extra_clips()
         paths.update(clip_paths)
         counts[plan.suffix] = frames
         glyph_counts.extend(glyphs)
@@ -1191,6 +1173,7 @@ def export_swing(
         replay_mode=replay_mode.replay_mode_of(swing.bundle).value,
         model_card=card_record.to_dict(),
         flight=flight_tracer.manifest_record(overlays),
+        side_panel=side_panel.manifest_record(overlays),
         inset_strip=(
             strip_outcome.record()
             if isinstance(strip_outcome, StripSeries)

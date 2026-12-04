@@ -9,6 +9,7 @@ A video the exporter does not accept yet is ``unavailable`` before any render.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -231,6 +232,68 @@ def test_a_second_run_into_the_folder_keeps_the_first_runs_jobs(tmp_path) -> Non
     views = {j["key"].split("@")[1] for j in manifest["jobs"]}
     assert views == {"face_on", "down_the_line"}
     assert len(manifest["jobs"]) == 8
+
+
+def test_a_dry_run_lists_planned_output_names() -> None:
+    """#15723: the plan names each job's outputs before anything renders."""
+    manifest = runner.plan_manifest(
+        _jobs("case_grid", "phase_sheet"), swing="driver", preflight=lambda jobs: {}
+    )
+    by_item = {e["item"]: e["outputs"] for e in manifest["jobs"]}
+    assert by_item["case_total"] == [
+        str(Path("case_total") / "face_on" / "driver_mujoco_face_on_0p25x.mp4")
+    ]
+    assert by_item["case_grid"] == [
+        str(Path("case_grid") / "face_on_0p25x" / "case_grid.mp4")
+    ]
+    assert by_item["phase_sheet"] == [
+        str(Path("phase_sheet") / "face_on_0p25x" / "phase_sheet.png")
+    ]
+
+
+def test_planned_names_are_the_run_outputs(tmp_path) -> None:
+    calls: list[str] = []
+    jobs = _jobs("case_grid")
+    planned = {
+        e["key"]: e["outputs"]
+        for e in runner.plan_manifest(jobs, swing="driver", preflight=lambda j: {})[
+            "jobs"
+        ]
+    }
+    manifest = runner.run_package(jobs, tmp_path, **_kwargs(calls))
+    assert all(e["status"] == "done" for e in manifest["jobs"])
+    for entry in manifest["jobs"]:
+        assert entry["outputs"] == planned[entry["key"]]
+
+
+def test_unfinished_jobs_claim_no_outputs(tmp_path) -> None:
+    calls: list[str] = []
+    kwargs = {**_kwargs(calls), "preflight": None}
+    args = {"ztcf_zvcf_view": "total", "ztcf_zvcf_hands": "elbows", "no_grid": True}
+    video = Job("elbows", "video", "Elbows", "face_on", 0.25, args)
+    grid = Job("elbows_grid", "grid", "Grid", "face_on", 0.25, needs=(video.key,))
+    by = {
+        e["item"]: e
+        for e in runner.run_package([video, grid], tmp_path, **kwargs)["jobs"]
+    }
+    assert by["elbows"]["status"] == "unavailable" and by["elbows"]["outputs"] == []
+    assert (
+        by["elbows_grid"]["status"] == "blocked" and by["elbows_grid"]["outputs"] == []
+    )
+
+
+def test_a_chart_job_is_unavailable_not_run(tmp_path) -> None:
+    """Catalogued deliverables without an executor are listed unavailable;
+    the run neither renders nor writes anything for them."""
+    calls: list[str] = []
+    manifest = runner.run_package(
+        _jobs("report_charts"), tmp_path, **{**_kwargs(calls), "preflight": None}
+    )
+    (entry,) = manifest["jobs"]
+    assert entry["status"] == "unavailable"
+    assert "chart_set" in entry["error"]
+    assert entry["outputs"] == [] and calls == []
+    assert not (tmp_path / "report_charts").exists()
 
 
 def test_a_failed_render_reports_the_exporters_own_error(tmp_path, monkeypatch) -> None:

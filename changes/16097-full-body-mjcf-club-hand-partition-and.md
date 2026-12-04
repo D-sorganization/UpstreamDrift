@@ -1,0 +1,10 @@
+---
+issue: 16097
+summary: "full_body_mjcf gains club_hand_partition so the compiled MuJoCo club subtree carries the sourced club inertial instead of club plus welded hands, and the 2000 Titleist 975D / Dynamic Gold X100 driver is registered as a sourced ClubSpec restatement"
+dl_state: "in_review"
+next_step: "non-Qwen exact-head review; the Tiger 2000 archive re-pin stays open on the steel shaft-material gap and the hash-bound fitted review pose"
+branch: "qwen/16097-975d-mjcf-club"
+paths: "src/engines/physics_engines/mujoco/python/full_body_mjcf.py,src/shared/python/motion_matching/club_models.py,src/shared/python/biomechanics/club_inertia_partition.py,src/shared/python/model_appearance/player_models.py,src/shared/python/model_appearance/player_stature.py,tests/unit/engines/mujoco/test_full_body_mjcf_club_partition.py"
+---
+
+Branch qwen/16097-975d-mjcf-club. Validation: 17 new unit tests green on py -3.12 (TDD red first: ImportError, then ZeroDivision and physics corrections), ruff check + format clean, mypy --python-version 3.12 clean on all five touched source files. Measured at the split: club subtree mass 0.313000000 kg exactly (was 1.421271571 kg on the fixture, 1.346757979 kg on the pinned Tiger model), nq/nv unchanged, world subtreemass unchanged to 1e-12, qM and qfrc_bias identical to 1e-12 across three configurations. Blockers: none for review. Scope item 3 of #16097 (re-pin the Tiger 2000 archive and tiger_2000_scorecard_gates.json hashes) is deferred, not done: club_shaft_chain.tube_properties sizes its tube from a graphite density keyed on the club name, so an X100 steel shaft cannot be chained at all (PreconditionError: wall_thickness must be positive), PR #16091's shaft_steel_density check is only measurable on the flexible-shaft link bodies, and the pinned model_xml hash is cited by tiger_2000_scorecard_gates.json, tiger_2000_heldout_phase_annotations.json, assets/player_models/SHA256SUMS, the frame-pin evidence note and the archive's own hash-bound review_pose.json. Next: non-Qwen PASS at the head SHA, then automerge_guard; the re-pin goes in its own change once a shaft material exists and the motion is re-fitted.

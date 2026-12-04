@@ -581,33 +581,47 @@ def _sha(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+@dataclass(frozen=True)
+class VideoExportOptions:
+    """Optional overlay layers and force rendering for :func:`export_fit_video`.
+
+    Invariants: shape/caption options are typed, and an enabled ``force_layer``
+    comes with a ``force_sampler_factory``.
+    """
+
+    shaft_evidence: ShaftAxisEvidence | None = None
+    shape_overlay: ShapeOverlayOptions | None = None
+    caption_overlay: CaptionOverlayOptions | None = None
+    force_layer: ForceLayer | None = None
+    force_sampler_factory: ForceSamplerFactory | None = None
+    visual_package: FitVisualPackage | None = None
+
+    def __post_init__(self) -> None:
+        _validate_overlay_options(self.shape_overlay, self.caption_overlay)
+        if (
+            self.force_layer is not None
+            and self.force_layer.enabled
+            and self.force_sampler_factory is None
+        ):
+            raise ValueError("An enabled force layer requires a force sampler factory")
+
+
 def export_fit_video(
     library: NecromatcherLibrary,
     fit_id: str,
     destination: Path,
     *,
     selected_frames: Sequence[int] = (),
-    shaft_evidence: ShaftAxisEvidence | None = None,
-    shape_overlay: ShapeOverlayOptions | None = None,
-    caption_overlay: CaptionOverlayOptions | None = None,
-    force_layer: ForceLayer | None = None,
-    force_sampler_factory: ForceSamplerFactory | None = None,
-    visual_package: FitVisualPackage | None = None,
+    options: VideoExportOptions | None = None,
 ) -> dict[str, Any]:
     """Publish a new MP4/PNG/manifest directory only after complete codec verification.
 
     Preconditions: hash-bound native fit, contiguous uniform source PTS and selected
     PNG indices inside that fit. Postcondition: source bytes remain untouched and
     output hashes, frame identities and unqualified scientific status are recorded.
-    An enabled ``force_layer`` additionally requires ``force_sampler_factory``.
+    Overlay and force settings are validated by :class:`VideoExportOptions`.
     """
-    _validate_overlay_options(shape_overlay, caption_overlay)
-    if (
-        force_layer is not None
-        and force_layer.enabled
-        and force_sampler_factory is None
-    ):
-        raise ValueError("An enabled force layer requires a force sampler factory")
+    opts = options if options is not None else VideoExportOptions()
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
@@ -617,7 +631,12 @@ def export_fit_video(
     if any(type(index) is not int or index not in indices for index in selected_frames):
         raise ValueError("Selected PNG frames must belong to the bound fit")
     anatomy, missing, overlays = _prepare_export_layers(
-        library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
+        library,
+        binding,
+        opts.shaft_evidence,
+        opts.shape_overlay,
+        opts.caption_overlay,
+        opts.visual_package,
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
@@ -625,23 +644,20 @@ def export_fit_video(
     ) as temporary:
         staging = Path(temporary) / "export"
         staging.mkdir()
-        manifest = _write_export(
-            binding,
-            library,
-            staging,
-            rate,
-            set(selected_frames),
-            anatomy,
-            missing,
-            overlays,
+        force = (
             ForceLayerRenderer(
-                binding, force_layer, force_sampler_factory, _rigid_segments(binding)
+                binding,
+                opts.force_layer,
+                opts.force_sampler_factory,
+                _rigid_segments(binding),
             )
-            if force_layer is not None
-            and force_layer.enabled
-            and force_sampler_factory is not None
-            else None,
+            if opts.force_layer is not None
+            and opts.force_layer.enabled
+            and opts.force_sampler_factory is not None
+            else None
         )
+        context = _ExportContext(binding, library, anatomy, missing, overlays, force)
+        manifest = _write_export(context, staging, rate, set(selected_frames))
         _verify_export_binding(library, binding, overlays.shaft)
         _publish(staging, destination)
     return manifest
@@ -706,12 +722,13 @@ def _write_stills(
     missing: list[str],
     overlays: VideoOverlayLayers,
 ) -> dict[str, Any]:
+    context = _ExportContext(binding, library, anatomy, missing, overlays)
     records, pngs, times = [], [], []
     with CaptureReview(library, binding.fit["capture_id"]) as review:
         first = review.frame(selected[0])
         size = [first["image_width"], first["image_height"]]
         for index in selected:
-            image, record = _render_layers(binding, review, index, anatomy, overlays)
+            image, record = context.render(review, index, force=False)
             if list(image.shape[:2][::-1]) != size:
                 raise ValueError("Selected still changed original source dimensions")
             frame = record["frame"]
@@ -729,13 +746,9 @@ def _write_stills(
             )
             pngs.append(_save_png(staging / f"frame-{index:06d}.png", image))
     manifest = _export_manifest(
-        binding,
-        library,
+        context,
         records,
         pngs,
-        anatomy,
-        missing,
-        overlays,
         {"schema": "necromatcher/source-overlay-stills/1", "image_size": size},
     )
     manifest["frame_pts"] = times
@@ -786,21 +799,45 @@ def _render_layers(
     return _render(binding, review, index, anatomy, shaft, shapes, captions, force)
 
 
+@dataclass(frozen=True)
+class _ExportContext:
+    """What every frame and the manifest of one export are rendered from.
+
+    Invariant: a marker is either an available attachment or missing, not both.
+    """
+
+    binding: NativeFitBinding
+    library: NecromatcherLibrary
+    anatomy: dict[str, Any]
+    missing: list[str]
+    overlays: VideoOverlayLayers | None = None
+    force: ForceLayerRenderer | None = None
+
+    def __post_init__(self) -> None:
+        both = sorted(set(self.anatomy) & set(self.missing))
+        if both:
+            raise ValueError(f"Markers both available and missing: {both}")
+
+    def render(
+        self, review: CaptureReview, index: int, *, force: bool = True
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """One frame with every overlay layer (and the force layer if ``force``)."""
+        layer = self.force if force else None
+        args = (self.binding, review, index, self.anatomy, self.overlays, layer)
+        return _render_layers(*args)
+
+
 def _write_export(
-    binding: NativeFitBinding,
-    library: NecromatcherLibrary,
+    context: _ExportContext,
     staging: Path,
     rate: Fraction,
     selected: set[int],
-    anatomy: dict[str, Any],
-    missing: list[str],
-    overlays: VideoOverlayLayers | None = None,
-    force: ForceLayerRenderer | None = None,
 ) -> dict[str, Any]:
     import cv2
 
+    binding = context.binding
     records, pngs = [], []
-    with CaptureReview(library, binding.fit["capture_id"]) as review:
+    with CaptureReview(context.library, binding.fit["capture_id"]) as review:
         first = review.frame(binding.fit["frame_indices"][0])
         size = (first["image_width"], first["image_height"])
         writer = cv2.VideoWriter(
@@ -813,9 +850,7 @@ def _write_export(
             if not writer.isOpened():
                 raise ValueError("MP4 encoder could not open")
             for index in binding.fit["frame_indices"]:
-                image, record = _render_layers(
-                    binding, review, index, anatomy, overlays, force
-                )
+                image, record = context.render(review, index)
                 writer.write(image)
                 records.append(record)
                 if index in selected:
@@ -838,9 +873,7 @@ def _write_export(
             "bytes": (staging / "overlay.mp4").stat().st_size,
         },
     }
-    manifest = _export_manifest(
-        binding, library, records, pngs, anatomy, missing, overlays, media, force
-    )
+    manifest = _export_manifest(context, records, pngs, media)
     _save_manifest(staging, manifest)
     return manifest
 
@@ -864,18 +897,16 @@ def video_scope_provenance(fit: dict[str, Any]) -> dict[str, Any]:
 
 
 def _export_manifest(
-    binding: NativeFitBinding,
-    library: NecromatcherLibrary,
+    context: _ExportContext,
     records: list[dict[str, Any]],
     pngs: list[dict[str, str]],
-    anatomy: dict[str, Any],
-    missing: list[str],
-    overlays: VideoOverlayLayers | None,
     media: dict[str, Any],
-    force: ForceLayerRenderer | None = None,
 ) -> dict[str, Any]:
     import cv2
 
+    binding, library = context.binding, context.library
+    anatomy, missing = context.anatomy, context.missing
+    overlays, force = context.overlays, context.force
     shaft = overlays.shaft if overlays else None
     shapes = overlays.shapes if overlays else None
     manifest = {

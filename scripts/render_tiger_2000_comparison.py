@@ -8,9 +8,12 @@ azimuth is flipped when they disagree. Adds the owner-requested overlay: the
 projected model skeleton aligned onto each broadcast frame by a measured
 similarity fit with reported residuals, alongside side-by-side stills.
 
-Honesty is carried in the receipt: Track C targets are re-derived here with
-a disclosed 2D proxy mapping, phase labels are auto-derived hints rather
-than reviewed annotations, and the timebase stays unverified.
+Honesty is carried in the receipt: Track C targets are re-derived with a
+disclosed 2D proxy mapping and the timebase stays unverified. The five visual-QC
+keyframes come from the reviewed held-out annotation frames when that frozen set
+covers this capture and from the wrist-height hints otherwise, with the choice
+named; the model digest is verified against the fitted review pose and the gate
+pin, and the receipt states the sourced 2000 975D against the club carried.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Final
 
 import numpy as np
 
@@ -36,7 +39,11 @@ if str(REPO) not in sys.path:
 import cv2  # noqa: E402
 import mujoco  # noqa: E402
 
+from src.shared.python.motion_matching import club_models  # noqa: E402
+from src.shared.python.shadow_tracker import heldout_phase_annotations as hpa  # noqa: E402
+from src.shared.python.shadow_tracker import markerless_scorecard as msc  # noqa: E402
 from src.shared.python.shadow_tracker import tiger_broadcast_facing as tbf  # noqa: E402
+from src.shared.python.shadow_tracker import tiger_overlay_render as tor  # noqa: E402
 from src.shared.python.shadow_tracker import tiger_trajectory_fitter as ttf  # noqa: E402
 from src.shared.python.shadow_tracker.projection import (  # noqa: E402
     project_point_to_pixel,
@@ -73,7 +80,33 @@ EDGES = [
     for s in ("left", "right")
     for a, b in (("shoulder", "elbow"), ("elbow", "wrist"), ("hip", "ankle"))
 ]
-# joint name -> clip limit, in the shipped #15837 delta-from-address order
+# The visual QC delivery gate inspects exactly these five swing keyframes.
+VISUAL_QC_KEYFRAMES: Final[tuple[str, ...]] = (
+    "address",
+    "top",
+    "early_downswing",
+    "impact",
+    "follow_through",
+)
+# Early downswing is taken a quarter of the way from top to impact, the first
+# part of the descent rather than the acceleration through the ball.
+_EARLY_DOWNSWING_FRACTION: Final[float] = 0.25
+#: Which annotated phase supplies each visual-QC keyframe. The gate names early
+#: downswing and follow-through; the frozen set uses the fitter vocabulary,
+#: where downswing onset and finish are exactly those two frames.
+_KEYFRAME_PHASES: Final[dict[str, str]] = {
+    "address": "address",
+    "top": "top",
+    "early_downswing": "downswing",
+    "impact": "impact",
+    "follow_through": "finish",
+}
+#: The one held-out blocker that does not void frame placement: it bounds
+#: scoring precision, not which frame was labelled (#15837).
+_NOISE_BLOCKER: Final[str] = "annotator_noise_floor_unmeasured"
+# joint name -> clip limit, in the shipped #15837 delta-from-address order.
+# The shoulder-elevation clips track the fitter's widened +/-3.2 bound: a
+# driver clip below the bound would silently re-freeze the late-phase arms.
 _JOINTS = (
     ("HipInputX", 1.8),
     ("HipInputY", 0.8),
@@ -81,9 +114,9 @@ _JOINTS = (
     ("TorsoInput", 0.8),
     ("SpineInputX", 0.8),
     ("SpineInputY", 0.8),
-    ("LSInputY", 2.2),
+    ("LSInputY", 3.2),
     ("LEInput", 2.0),
-    ("RSInputY", 2.2),
+    ("RSInputY", 3.2),
     ("REInput", 2.0),
     ("knee_angle_l", 2.2),
     ("knee_angle_r", 2.2),
@@ -163,13 +196,154 @@ def build_targets(rows: list[dict], facing: str) -> tuple[np.ndarray, np.ndarray
     return tgt, conf
 
 
+def _require_ordered(stills: dict[str, int], origin: str) -> dict[str, int]:
+    """Guard the five-keyframe contract shared by both placement paths.
+
+    A sheet that repeats a frame certifies the count and not the coverage the
+    visual QC gate asks for, so the frames must be distinct and in swing
+    order (#16073).
+    """
+    picked = [stills[name] for name in VISUAL_QC_KEYFRAMES]
+    if any(
+        later <= earlier for earlier, later in zip(picked, picked[1:], strict=False)
+    ):
+        raise ValueError(
+            f"visual QC needs {len(picked)} distinct keyframes in swing order, "
+            f"{origin} gave {picked}"
+        )
+    return stills
+
+
+def keyframes_from_annotations(
+    rows: list[dict], annotations: hpa.HeldoutPhaseAnnotations
+) -> tuple[dict[str, int], str]:
+    """Place the five QC keyframes from the frozen held-out set, or decline it.
+
+    ``"auto_derived_hints"`` keeps the honest wrist-height recipe for a clip
+    nobody has reviewed yet. A reviewable set citing a frame absent from this
+    capture, or resolving out of swing order, raises rather than falling back --
+    that would let a stale or foreign set certify the gate, which is what the
+    ``frame_sha256`` binding exists to prevent. Onset (min) is taken, so early
+    downswing is the first frame labelled downswing.
+    """
+    if set(annotations.scoreability_blockers()) - {_NOISE_BLOCKER}:
+        return derive_phases(rows)[1], "auto_derived_hints"
+    by_digest = {
+        r["frame"]["frame_sha256"]: i
+        for i, r in enumerate(rows)
+        if (r.get("frame") or {}).get("frame_sha256")
+    }
+    stills: dict[str, int] = {}
+    for key, phase in _KEYFRAME_PHASES.items():
+        hit = []
+        for rec in sorted(
+            (r for r in annotations.frames if r.phase == phase),
+            key=lambda r: r.frame_index,
+        ):
+            if rec.frame_sha256 not in by_digest:
+                raise ValueError(
+                    f"held-out annotation for frame {rec.frame_index} cites digest "
+                    f"{rec.frame_sha256[:12]}... absent from the capture, so its "
+                    "reviewed placement cannot be honoured here"
+                )
+            hit.append(by_digest[rec.frame_sha256])
+        if hit:
+            stills[key] = min(hit)
+    return _require_ordered(stills, "the held-out annotations"), "heldout_annotations"
+
+
+def annotation_record(annotations: hpa.HeldoutPhaseAnnotations) -> dict:
+    """Receipt metadata naming the set the keyframes came from."""
+    return {
+        "annotation_set_id": annotations.annotation_set_id,
+        "status": annotations.status,
+        "content_sha256": annotations.content_sha256,
+        "annotator": annotations.annotator,
+        "reviewer": annotations.review.reviewer,
+        "frames": len(annotations.frames),
+        "blockers": sorted(annotations.scoreability_blockers()),
+    }
+
+
+def verify_pinned_model(
+    xml_digest: str, review_pose: dict, gate_pins: dict
+) -> dict[str, Any]:
+    """Bind the unpacked model to the review pose and the governed gate pin.
+
+    The fitted ``review_pose.json`` is only valid on the exact model it was
+    fitted to and the scorecard gate pins that digest independently; neither was
+    ever checked, so a drifted archive would have rendered and still reported
+    pinned provenance it did not have (#15837).
+    """
+    bound = review_pose.get("target_model_xml_sha256")
+    if bound != xml_digest:
+        raise ValueError(
+            f"review pose is bound to model {str(bound)[:12]}... but the archive "
+            f"carries {xml_digest[:12]}...; the fitted motion cannot drive this model"
+        )
+    pinned = gate_pins.get("model_xml_sha256")
+    if pinned != xml_digest:
+        raise ValueError(
+            f"archive model {xml_digest[:12]}... disagrees with the gate pin "
+            f"{str(pinned)[:12]}...; the gate no longer describes this render"
+        )
+    return {
+        "model_xml_sha256": xml_digest,
+        "review_pose_bound": True,
+        "gate_pin_matched": True,
+        "physics_spec_sha256": review_pose.get("target_physics_spec_sha256"),
+    }
+
+
+def club_identity_block(archive_club: dict[str, Any]) -> dict[str, Any]:
+    """Report which club the scene carries against the sourced 975D (#16097).
+
+    The overlay is driven by a motion fitted to the pinned archive, so the
+    archive's club is what appears on screen; stating it with numbers stops a
+    reader taking a 45.5 in graphite-driver silhouette for Tiger's 43.5 in steel
+    975D. The flag flips by itself once #16097 item 3 re-pins the archive.
+    """
+    length, total = archive_club.get("length_m"), archive_club.get("total_mass_kg")
+    if not isinstance(length, (int, float)) or not isinstance(total, (int, float)):
+        raise ValueError(
+            "archive club record needs length_m and total_mass_kg to be compared "
+            f"against the sourced 975D, got {sorted(archive_club)}"
+        )
+    spec = club_models.TIGER_2000_975D_X100
+    prov = club_models.TIGER_2000_975D_PROVENANCE
+    # 1 mm / 1 g: inside any real club difference, wide enough that float
+    # round-tripping through the spec cannot flip the flag.
+    applied = (
+        abs(length - spec.length_m) <= 1e-3 and abs(total - spec.total_mass_kg) <= 1e-3
+    )
+    return {
+        "sourced_length_m": spec.length_m,
+        "sourced_total_mass_kg": spec.total_mass_kg,
+        "sourced_shaft": prov["shaft_model"],
+        "pinned_length_m": float(length),
+        "pinned_total_mass_kg": float(total),
+        "length_divergence_m": float(length) - spec.length_m,
+        "mass_divergence_kg": float(total) - spec.total_mass_kg,
+        "restatement_applied": applied,
+        "head_mass_status": prov["head_mass_status"],
+        "reason": "archive club is the sourced 975D"
+        if applied
+        else "the pinned archive still carries the catalogue driver and the fit is "
+        "hash-bound to it, so this render does not swap the fitted club: #16097 "
+        "item 3 (archive re-pin) stays deferred on the steel shaft-material gap",
+    }
+
+
 def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
-    """Auto-derived wrist-height phase hints plus representative still frames.
+    """Auto-derived wrist-height phase hints plus the five visual-QC keyframes.
 
     Image y grows downward, so top is the smallest wrist-sum y within the
     first 60% of the clip (hands peak twice, top and finish) and impact is
     the largest wrist-sum y after it but before the 80% mark; these remain
-    programmatic hints, not reviewed annotations.
+    programmatic hints, not reviewed annotations. The still selection is the
+    set the visual QC gate inspects, so it must stay five distinct frames in
+    swing order -- a sheet that quietly repeats a frame certifies the count
+    and not the coverage (#16073 acceptance criteria).
     """
     hands_y = np.array(
         [_lm(r, "left_wrist")[1] + _lm(r, "right_wrist")[1] for r in rows]
@@ -177,6 +351,15 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
     n = len(rows)
     top = int(np.argmin(hands_y[: int(0.6 * n)]))
     impact = top + 3 + int(np.argmax(hands_y[top + 3 : int(0.8 * n)]))
+    early = top + max(1, round(_EARLY_DOWNSWING_FRACTION * (impact - top)))
+    stills = {
+        "address": 0,
+        "top": top,
+        "early_downswing": early,
+        "impact": impact,
+        "follow_through": n - 1,
+    }
+    _require_ordered(stills, "derived")
     phases = [
         "top"
         if i == top
@@ -191,7 +374,7 @@ def derive_phases(rows: list[dict]) -> tuple[list[str], dict[str, int]]:
         else "finish"
         for i in range(n)
     ]
-    return phases, {"address": 0, "top": top, "impact": impact, "finish": n - 1}
+    return phases, stills
 
 
 def pose_driver(model, data, review: dict):
@@ -312,6 +495,8 @@ class Swing:
     facing: str
     phases: list[str]
     stills: dict[str, int]
+    phase_source: str
+    annotation: dict[str, Any]
     fids: tuple[Any, ...]
     res: ttf.TigerFitResult
     q_fit: np.ndarray
@@ -330,6 +515,8 @@ class Scene:
     apply_pose: Callable[..., None]
     base_qpos: np.ndarray
     missing: list[str]
+    club: dict[str, Any]
+    pinned_model: dict[str, Any]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -342,16 +529,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=REPO / "assets/player_models/player-models.zip",
     )
+    ap.add_argument(
+        "--heldout-annotations",
+        type=Path,
+        default=hpa.DEFAULT_HELDOUT_PATH,
+        help="frozen held-out phase annotation set driving the QC keyframes",
+    )
     ap.add_argument("--azimuth", type=float, default=90.0)
     return ap.parse_args(argv)
 
 
-def fit_swing(rows: list[dict]) -> Swing:
-    """Derive facing, Track C targets, phase hints and the fitted trajectory."""
+def fit_swing(rows: list[dict], annotations: hpa.HeldoutPhaseAnnotations) -> Swing:
+    """Derive facing, Track C targets, the QC keyframes and the fitted trajectory.
+
+    The per-frame phase labels stay the derived hints: they are solver inputs,
+    so swapping them would change the fit the pinned review pose and hashes were
+    produced from. Only the still selection moves to the reviewed frames.
+    """
     facing = source_facing(rows)
     fs = 1.0 if facing == "right" else -1.0
     tgt, conf = build_targets(rows, facing)
-    phases, stills = derive_phases(rows)
+    phases, _ = derive_phases(rows)
+    stills, phase_source = keyframes_from_annotations(rows, annotations)
     fids = tuple(r["frame"]["frame_id"] for r in rows)
     res = ttf.fit_tiger_trajectory(
         ttf.FitterObservationInput(
@@ -367,6 +566,8 @@ def fit_swing(rows: list[dict]) -> Swing:
         facing=facing,
         phases=phases,
         stills=stills,
+        phase_source=phase_source,
+        annotation=annotation_record(annotations),
         fids=fids,
         res=res,
         q_fit=np.asarray(res.fitted_angles, float),
@@ -376,10 +577,23 @@ def fit_swing(rows: list[dict]) -> Swing:
 
 
 def open_scene(tdp: Path, model_zip: Path, azimuth: float) -> Scene:
-    """Unpack the pinned model into tdp; build renderer, profile camera, driver."""
+    """Unpack the pinned model into tdp; build renderer, profile camera, driver.
+
+    The archive digest is verified against the fitted review pose and the gate
+    pin before anything renders, and the club the archive carries is reported
+    against the sourced 975D (#15837, #16097).
+    """
     with zipfile.ZipFile(model_zip) as z:
-        (tdp / "model.xml").write_bytes(z.read(ZIP_ENTRY + "model.xml"))
+        raw = z.read(ZIP_ENTRY + "model.xml")
+        (tdp / "model.xml").write_bytes(raw)
         review = json.loads(z.read(ZIP_ENTRY + "review_pose.json"))
+        archive_spec = json.loads(z.read(ZIP_ENTRY + "model.json"))
+    pinned = verify_pinned_model(
+        hashlib.sha256(raw).hexdigest(),
+        review,
+        msc.load_scorecard_gates().pinned_reference,
+    )
+    club = club_identity_block(archive_spec.get("club") or {})
     model = mujoco.MjModel.from_xml_path(str(tdp / "model.xml"))
     model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
     data = mujoco.MjData(model)
@@ -397,6 +611,8 @@ def open_scene(tdp: Path, model_zip: Path, azimuth: float) -> Scene:
         apply_pose=apply_pose,
         base_qpos=base_qpos,
         missing=missing,
+        club=club,
+        pinned_model=pinned,
     )
 
 
@@ -416,11 +632,14 @@ def apply_frame(scene: Scene, swing: Swing, i: int) -> None:
     scene.apply_pose(i, swing.q_fit, swing.knee, swing.hip)
 
 
-def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
+def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str, dict]:
     """Measure model facing at the requested azimuth; flip 180 degrees if wrong.
 
-    Returns the requested azimuth and the measured model facing; the camera
-    is left at the resolved azimuth so the gate is applied once (#16056).
+    Returns the requested azimuth, the pre-flip model facing witness and the
+    ``gate_facing_evidence`` record, which re-measures facing through the
+    resolved camera after the flip: a gate that never checks its own output
+    certifies intent, not the render (#16073 relay). The camera is left at the
+    resolved azimuth so the gate is applied once (#16056).
     """
     apply_frame(scene, swing, 0)
     cam0 = float(scene.cam.azimuth)
@@ -433,7 +652,20 @@ def apply_facing_gate(scene: Scene, swing: Swing) -> tuple[float, str]:
     scene.cam.azimuth = tbf.resolve_profile_azimuth(
         scene.cam.azimuth, model_facing, swing.facing
     )
-    return cam0, model_facing
+    cam_px1 = pinhole(scene)
+    pts1 = skeleton_world(scene.model, scene.data)
+    after = tbf.model_facing_from_pixels(
+        project_point_to_pixel(tuple(pts1["nose"]), cam_px1)[:2],
+        project_point_to_pixel(tuple(pts1["hip_mid"]), cam_px1)[:2],
+    )
+    evidence = tbf.gate_facing_evidence(
+        source_facing=swing.facing,
+        model_facing_at_request=model_facing,
+        azimuth_requested_deg=cam0,
+        azimuth_resolved_deg=float(scene.cam.azimuth),
+        model_facing_after_gate=after,
+    )
+    return cam0, model_facing, evidence
 
 
 def render_stills(
@@ -445,14 +677,18 @@ def render_stills(
     cam0: float,
     model_facing: str,
 ) -> dict:
-    """Write aligned-overlay and side-by-side stills per phase; return fits.
+    """Write overlay and side-by-side stills per visual-QC keyframe; return fits.
 
-    Each representative frame projects the skeleton through the live camera,
-    aligns it onto the broadcast landmarks with a measured similarity fit and
-    reports the per-phase residuals in the caption and alignment record.
+    Each keyframe projects the skeleton through the live camera, aligns it
+    onto the broadcast landmarks with a measured similarity fit and reports
+    the residuals in the caption and alignment record. Files are named by
+    keyframe, not by the auto-derived phase label, so the five frames the
+    delivery gate inspects are addressable. The overlay itself is composited
+    through the shared mirror-free compositor
+    ``tor.composite_aligned_broadcast_overlay`` (#16073 blocker 4).
     """
     align: dict = {}
-    for i in swing.stills.values():
+    for name, i in swing.stills.items():
         apply_frame(scene, swing, i)
         src = cv2.imread(str(capture / rows[i]["image"]))
         scene.renderer.update_scene(scene.data, camera=scene.cam)
@@ -466,36 +702,44 @@ def render_stills(
             for k in px
             if not math.isnan(px[k][0])
         }
-        overlay = src.copy()
-        for a, b in EDGES:
-            if a in proj and b in proj:
-                cv2.line(
-                    overlay,
-                    tuple(map(int, proj[a])),
-                    tuple(map(int, proj[b])),
-                    (255, 255, 0),
-                    2,
-                )
-        for k in FIT_COLS:
-            if k in proj:
-                cv2.circle(overlay, tuple(map(int, proj[k])), 4, (0, 255, 255), -1)
+        overlay = tor.composite_aligned_broadcast_overlay(
+            src,
+            np.zeros_like(src),
+            skeleton_segments=[
+                (tuple(proj[a]), tuple(proj[b]))
+                for a, b in EDGES
+                if a in proj and b in proj
+            ],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(255, 255, 0), skeleton_thickness_px=2
+            ),
+        )
+        overlay = tor.composite_aligned_broadcast_overlay(
+            overlay,
+            np.zeros_like(src),
+            skeleton_segments=[(proj[k], proj[k]) for k in FIT_COLS if k in proj],
+            config=tor.OverlayBlendConfig(
+                skeleton_color_bgr=(0, 255, 255), skeleton_thickness_px=9
+            ),
+        )
         tag = (
-            f"{swing.fids[i]} {swing.phases[i]} | aligned overlay | facing gate "
+            f"{swing.fids[i]} {name} ({swing.phases[i]}) | aligned overlay | "
+            f"facing gate "
             f"{cam0:.0f}->{scene.cam.azimuth:.0f} (model was {model_facing}, "
             f"source {swing.facing}) | residual mean/max "
             f"{sim.mean_residual_px:.1f}/{sim.max_residual_px:.1f} px"
         )
-        phase = swing.phases[i]
         cv2.imwrite(
-            str(out / f"tiger_2000_overlay_{phase}.png"),
+            str(out / f"tiger_2000_overlay_{name}.png"),
             np.vstack([overlay, label(tag, WIDTH)]),
         )
         cv2.imwrite(
-            str(out / f"tiger_2000_side_by_side_{phase}.png"),
+            str(out / f"tiger_2000_side_by_side_{name}.png"),
             np.vstack([np.hstack([src, img]), label(tag, 2 * WIDTH)]),
         )
-        align[phase] = {
+        align[name] = {
             "frame_id": swing.fids[i],
+            "phase_label": swing.phases[i],
             "scale": sim.transform.scale,
             "tx": sim.transform.tx,
             "ty": sim.transform.ty,
@@ -512,6 +756,7 @@ def build_receipt(
     cam0: float,
     model_facing: str,
     align: dict,
+    evidence: dict,
 ) -> dict:
     """Receipt: provenance, facing-gate numbers, scorecard and disclosures."""
     card = swing.res.to_scorecard_dict()
@@ -524,9 +769,15 @@ def build_receipt(
             f"| model {args.model_zip.name}:{ZIP_ENTRY}"
         ),
         "source_facing": swing.facing,
+        "visual_qc_keyframes": list(VISUAL_QC_KEYFRAMES),
+        "phase_source": swing.phase_source,
+        "heldout_annotation_set": swing.annotation,
         "model_facing_at_requested_azimuth": model_facing,
         "azimuth_requested_deg": float(cam0),
         "azimuth_resolved_deg": float(scene.cam.azimuth),
+        "facing_evidence": evidence,
+        "pinned_model": scene.pinned_model,
+        "club": scene.club,
         "unmapped_joints": scene.missing,
         "fit": {
             k: card.get(k)
@@ -546,24 +797,46 @@ def build_receipt(
             "landmarks with a disclosed 0.55 m hip->shoulder proxy scale and "
             "zero lateral/axial (unobservable in this near-profile view); not "
             "byte-identical to the deleted lane derivation",
-            "phases": "auto-derived hints from wrist height, not reviewed "
-            "human annotations",
+            "phases": "reviewed held-out annotation frames placed the five QC "
+            "keyframes; the per-frame labels handed to the fitter remain the "
+            "derived hints so the pinned fit is unchanged"
+            if swing.phase_source == "heldout_annotations"
+            else "auto-derived hints from wrist height, not reviewed "
+            "human annotations; the early-downswing keyframe is the frame a "
+            "quarter of the way from top to impact, not a measured transition",
             "timebase": "unverified; image-observations-only qualification",
+            "club": "the overlay silhouette is the club the hash-pinned archive "
+            "carries, which is not yet the sourced 975D restatement; see the "
+            "club block for the measured divergence",
             "overlay": "skeleton aligned by measured similarity fit; residuals "
             "reported per phase, never assumed",
+            "facing": "image-horizontal-frame gate evidence re-measured after "
+            "the flip; the compositor never mirrors pixels",
         },
     }
 
 
-def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> None:
+def render_session(
+    tdp: Path,
+    args: argparse.Namespace,
+    rows: list[dict],
+    annotations: hpa.HeldoutPhaseAnnotations,
+) -> None:
     """Facing gate, phase stills, side-by-sides and receipt for one capture."""
-    swing = fit_swing(rows)
+    swing = fit_swing(rows, annotations)
     scene = open_scene(tdp, args.model_zip, args.azimuth)
-    cam0, model_facing = apply_facing_gate(scene, swing)
+    cam0, model_facing, evidence = apply_facing_gate(scene, swing)
+    if not (evidence["gate_consistent"] and evidence["post_gate_verified"]):
+        raise RuntimeError(
+            f"facing gate failed its own verification: required "
+            f"{evidence['required_flip_deg']} deg, applied "
+            f"{evidence['applied_flip_deg']} deg, post-gate dot "
+            f"{evidence['post_gate_dot']}"
+        )
     align = render_stills(
         scene, swing, rows, args.capture, args.out, cam0, model_facing
     )
-    receipt = build_receipt(args, swing, scene, cam0, model_facing, align)
+    receipt = build_receipt(args, swing, scene, cam0, model_facing, align, evidence)
     (args.out / "tiger_2000_facing_overlay_receipt.json").write_text(
         json.dumps(receipt, indent=1), "utf-8"
     )
@@ -573,8 +846,11 @@ def render_session(tdp: Path, args: argparse.Namespace, rows: list[dict]) -> Non
             {
                 "source_facing": swing.facing,
                 "azimuth": [cam0, float(scene.cam.azimuth)],
+                "facing_evidence": evidence,
                 "rmse": card["mean_2d_reprojection_rmse"],
-                "phases": sorted(align),
+                "keyframes": sorted(align),
+                "phase_source": swing.phase_source,
+                "club_restated": scene.club["restatement_applied"],
             },
             indent=1,
         )
@@ -586,8 +862,9 @@ def main() -> None:
     args = parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     rows = load_rows(args.capture)
+    annotations = hpa.load_heldout_annotations(args.heldout_annotations)
     with tempfile.TemporaryDirectory() as td:
-        render_session(Path(td), args, rows)
+        render_session(Path(td), args, rows, annotations)
 
 
 if __name__ == "__main__":

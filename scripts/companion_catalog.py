@@ -230,10 +230,7 @@ def _local_model_record(raw: object, *, index: int) -> LocalModelRecord:
     the catalog does not consume are ignored on purpose so this builder
     tolerates registry additions.
     """
-    # TODO(#9412): the one-tile-registry PR adds optional top-level keys
-    # (``maturity``, ``surfaces``, ``help``, ``feature_id``, ``web``) to
-    # models.yaml entries. They are intentionally not read here; once that PR
-    # lands, decide whether the catalog should export any of them.
+    # The companion catalog exports only its declared fields from models.yaml.
     if not isinstance(raw, Mapping):
         raise CatalogAuthorityError(
             f"models.yaml entry [{index}]: legacy model entries must be mappings"
@@ -647,21 +644,11 @@ def _source_provenance(
     }
 
 
-def _catalog_payload(
-    *,
-    launcher: Mapping[str, Any],
-    parity: Mapping[str, Any],
-    payloads: Mapping[Path, bytes],
-    source: Mapping[str, Any],
-    tools_commit: str,
-    inventories: Mapping[str, Sequence[Mapping[str, Any]]],
-    blockers: Sequence[str],
-    summary: Mapping[str, int],
-) -> dict[str, Any]:
-    """Assemble the strict schema shape from already validated facts."""
-    project = tomllib.loads(payloads[Path("pyproject.toml")].decode("utf-8"))["project"]
-    requires_python = str(project["requires-python"])
-    providers = [
+def _catalog_providers(
+    source: Mapping[str, Any], tools_commit: str
+) -> list[dict[str, Any]]:
+    """Name the vendored Tools pin and the UpstreamDrift authority commit."""
+    return [
         {
             "id": "tools",
             "repository": "https://github.com/D-sorganization/Tools",
@@ -679,6 +666,23 @@ def _catalog_payload(
             "pinned_commit": source["commit"],
         },
     ]
+
+
+def _catalog_payload(
+    *,
+    launcher: Mapping[str, Any],
+    parity: Mapping[str, Any],
+    payloads: Mapping[Path, bytes],
+    source: Mapping[str, Any],
+    tools_commit: str,
+    inventories: Mapping[str, Sequence[Mapping[str, Any]]],
+    blockers: Sequence[str],
+    summary: Mapping[str, int],
+) -> dict[str, Any]:
+    """Assemble the strict schema shape from already validated facts."""
+    project = tomllib.loads(payloads[Path("pyproject.toml")].decode("utf-8"))["project"]
+    requires_python = str(project["requires-python"])
+    providers = _catalog_providers(source, tools_commit)
     registries = [
         {
             "id": "capability_evidence",

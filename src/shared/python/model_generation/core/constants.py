@@ -13,8 +13,9 @@ import math
 try:
     from utils.constants import STANDARD_GRAVITY as GRAVITY_M_S2
 except ImportError:
-    # Fallback for environments where utils is not on PYTHONPATH
-    GRAVITY_M_S2: float = 9.80665  # type: ignore[no-redef]
+    from src.shared.python.core.constants import (
+        GRAVITY_FLOAT as GRAVITY_M_S2,
+    )
 
 # Human tissue average density (kg/m^3)
 # Approximately the density of muscle tissue
@@ -111,6 +112,10 @@ MIN_MASS_KG: float = 1e-6
 
 # Minimum inertia to consider non-zero (kg*m^2)
 MIN_INERTIA_KG_M2: float = 1e-12
+
+# Relative slack (of the largest principal moment) on I1 + I2 >= I3, so a flat
+# lamina sitting exactly on the boundary survives eigenvalue round-off.
+TRIANGLE_INEQUALITY_RTOL: float = 1e-9
 
 # =============================================================================
 # URDF Generation

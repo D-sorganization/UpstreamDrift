@@ -123,7 +123,9 @@ def test_compositor_blends_without_reversing_the_model_side() -> None:
     out = tor.composite_aligned_broadcast_overlay(
         broadcast, model, config=tor.OverlayBlendConfig(model_alpha=1.0)
     )
-    xs, _ = np.nonzero(np.max(out, axis=2) > 0)
+    # Columns, not rows: np.nonzero returns (rows, cols) and only the column
+    # axis witnesses a horizontal mirror; the model band is left-of-centre.
+    _, xs = np.nonzero(np.max(out, axis=2) > 0)
     assert float(np.mean(xs)) < 32.0
 
 
@@ -326,3 +328,91 @@ def test_manifest_records_a_render_that_still_faces_away() -> None:
     assert man.facing_yaw_applied_rad == pytest.approx(math.pi, rel=1e-9)
     assert man.facing_dot_after == pytest.approx(-1.0)
     assert man.alignment_passed is False
+
+
+# --- Post-merge relay residuals (FIX-NEEDED run-c2449524399d at 97b5d808) -----
+
+
+def _evidenced_report(
+    model_forward: tuple[float, float, float] = (1.0, 0.0, 0.0),
+    target_facing: tuple[float, float, float] = (1.0, 0.0, 0.0),
+) -> ttf.AblationComparisonReport:
+    """A report whose three modes all carry facing evidence for one vector pair.
+
+    Unlike ``_report()`` the fused fit here records ``facing_dot_before``,
+    ``facing_yaw_rad`` and ``facing_dot_after``, so the manifest builder must
+    check that the alignment it is handed describes that same measurement.
+    """
+    fids = tuple(f"f-{i}" for i in range(len(_PHASES)))
+    rows = tuple(
+        tuple(0.02 * i + 0.001 * j for j in range(12)) for i in range(len(_PHASES))
+    )
+    cfg = ttf.TigerFitConfig()
+    fits = tuple(
+        ttf.fit_tiger_trajectory(
+            ttf.FitterObservationInput(mode, fids, _PHASES, rows),
+            cfg,
+            model_forward=model_forward,
+            target_facing=target_facing,
+        )
+        for mode in ("A_only", "B_only", "fused_AB")
+    )
+    return ttf.AblationComparisonReport(cfg.model_id, cfg.config_sha256, *fits)
+
+
+def test_manifest_rejects_a_fit_record_from_a_different_alignment() -> None:
+    """Relay blocker: a reversed alignment may not borrow a healthy fit's pass.
+
+    Reproduction from run-c2449524399d: a reversed ``facing_alignment``
+    (raw_dot -1, prescribed yaw pi) combined with a fit whose own measurement
+    was healthy and zero-yaw produced raw_dot=-1, applied_yaw=pi,
+    pose_measured=True and a passing manifest.
+    """
+    reversed_align = ttf.align_golfer_facing_yaw((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="different alignment"):
+        tor.build_aligned_overlay_manifest(
+            _evidenced_report(), facing_alignment=reversed_align
+        )
+
+
+def test_manifest_rejects_a_fit_yaw_from_a_different_offset() -> None:
+    """Relay blocker: equal raw dots but different prescribed yaws are two measurements."""
+    diag = math.sqrt(0.5)
+    report = _evidenced_report((diag, diag, 0.0), (1.0, 0.0, 0.0))
+    prescribed = ttf.align_golfer_facing_yaw((1.0, 0.0, 0.0), (diag, diag, 0.0))
+    assert prescribed.raw_dot == pytest.approx(report.fused_ab.facing_dot_before)
+    assert prescribed.total_yaw_rad == pytest.approx(math.pi / 4.0, rel=1e-9)
+    with pytest.raises(ValueError, match="different alignment"):
+        tor.build_aligned_overlay_manifest(report, facing_alignment=prescribed)
+
+
+def test_manifest_rejects_a_pose_measured_against_other_vectors() -> None:
+    """Relay blocker: the pose's own raw dot must be the alignment's raw dot."""
+    healthy = ttf.align_golfer_facing_yaw((1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    foreign = ttf.align_golfer_facing_yaw((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    pose = ttf.rotate_pose_to_facing(np.array([[0.4, 0.1, 1.2]]), foreign)
+    with pytest.raises(ValueError, match="different alignment"):
+        tor.build_aligned_overlay_manifest(
+            _report(), facing_alignment=healthy, facing_pose=pose
+        )
+
+
+def test_manifest_still_passes_when_fit_and_alignment_share_one_measurement() -> None:
+    """Regression: the consistency guards must not reject coherent evidence."""
+    same = ttf.align_golfer_facing_yaw((1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    man = tor.build_aligned_overlay_manifest(_evidenced_report(), facing_alignment=same)
+    assert man.facing_dot_before == pytest.approx(1.0)
+    assert man.facing_dot_after == pytest.approx(1.0)
+    assert man.facing_yaw_applied_rad == pytest.approx(0.0, abs=1e-12)
+    assert man.alignment_passed is True
+
+
+def test_shipped_guard_rejects_an_orthogonal_facing() -> None:
+    """PASS-review nit: dot == 0 witnesses no forward facing, so enforcing must reject it."""
+    with pytest.raises(ValueError, match="reversed"):
+        ttf.fit_tiger_trajectory(
+            _obs(),
+            ttf.TigerFitConfig(),
+            model_forward=(0.0, 1.0, 0.0),
+            target_facing=(1.0, 0.0, 0.0),
+        )

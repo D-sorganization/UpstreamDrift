@@ -160,3 +160,162 @@ def test_committed_rulings_pass_on_this_checkout() -> None:
 
     violations, _ = gate.check(repo_root)
     assert violations == [], "\n".join(str(v) for v in violations)
+
+
+def _git(repo: Path, *args: str) -> None:
+    import shutil
+    import subprocess  # nosec B404 - fixed git invocations, no shell
+
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git not available")
+    subprocess.run(  # noqa: S603  # nosec B603 - fixed git args
+        [git, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def git_seam_repo(repo: Path) -> Path:
+    """A synthetic git repo with committed rulings and base divergence inventory."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    _rulings(repo, _base_rulings())
+    assert inv.main(["--repo-root", str(repo), "--write", "--no-authorship"]) == 0
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    return repo
+
+
+def test_base_ref_blocks_unnecessary_base_inventory_edit(
+    git_seam_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Feature PR editing base JSONL alongside src/shared/python must fail --base-ref."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    _git(git_seam_repo, "checkout", "-q", "-b", "feat-bad", "main")
+    _write(git_seam_repo / gate.DEFAULT_UD_ROOT / "theme/extra.py", "e = 1\n")
+    assert inv.main(["--repo-root", str(git_seam_repo), "--write"]) == 0
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "feat with base edit")
+    capsys.readouterr()
+
+    rc = gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "divergence_inventory" in out
+    assert "--shard" in out
+
+
+def test_base_ref_allows_shard_only_feature_pr(git_seam_repo: Path) -> None:
+    """Feature PR sharding into divergence_inventory.d/ must pass --base-ref."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    _git(git_seam_repo, "checkout", "-q", "-b", "feat-shard", "main")
+    _write(git_seam_repo / gate.DEFAULT_UD_ROOT / "theme/extra.py", "e = 1\n")
+    assert inv.main(["--repo-root", str(git_seam_repo), "--shard"]) == 0
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "feat with shard")
+
+    assert (
+        gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+        == 0
+    )
+
+
+def test_base_ref_allows_compaction_and_pin_bump(git_seam_repo: Path) -> None:
+    """Dedicated compaction PRs and vendor/ud-tools pin bumps may edit base JSONL."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    # 1. Dedicated compaction PR (only base JSONL + fragment + changes fragment).
+    _git(git_seam_repo, "checkout", "-q", "-b", "compaction", "main")
+    _write(
+        git_seam_repo / inv.DEFAULT_JSON,
+        (git_seam_repo / inv.DEFAULT_JSON).read_text(encoding="utf-8") + "\n",
+    )
+    _write(git_seam_repo / "changes/16065-compact.md", "compact\n")
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "compact inventory")
+    assert (
+        gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+        == 0
+    )
+
+    # 2. Vendor pin bump PR touching vendor/ud-tools + base JSONL.
+    _git(git_seam_repo, "checkout", "-q", "-b", "pin-bump", "main")
+    _write(git_seam_repo / gate.DEFAULT_TOOLS_ROOT / "theme/colors.py", "y = 99\n")
+    assert inv.main(["--repo-root", str(git_seam_repo), "--write"]) == 0
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "bump tools pin")
+    assert (
+        gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+        == 0
+    )
+
+
+def test_base_ref_ignores_main_compaction_after_fork(git_seam_repo: Path) -> None:
+    """Compaction on main after fork must not falsely fail a sharded feature PR."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    _git(git_seam_repo, "checkout", "-q", "-b", "feat-shard", "main")
+    _write(git_seam_repo / gate.DEFAULT_UD_ROOT / "theme/extra.py", "e = 1\n")
+    assert inv.main(["--repo-root", str(git_seam_repo), "--shard"]) == 0
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "feat with shard")
+
+    _git(git_seam_repo, "checkout", "-q", "main")
+    _write(
+        git_seam_repo / inv.DEFAULT_JSON,
+        (git_seam_repo / inv.DEFAULT_JSON).read_text(encoding="utf-8") + "\n",
+    )
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "main compaction after fork")
+
+    _git(git_seam_repo, "checkout", "-q", "feat-shard")
+    assert (
+        gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+        == 0
+    )
+
+
+def test_base_ref_does_not_bypass_on_main_vendor_bump_after_fork(
+    git_seam_repo: Path,
+) -> None:
+    """Vendor pin bump on main after fork must not let a feature PR edit base JSONL."""
+    from scripts.shared_tools import divergence_inventory as inv
+
+    _git(git_seam_repo, "checkout", "-q", "-b", "feat-bad", "main")
+    _write(git_seam_repo / gate.DEFAULT_UD_ROOT / "theme/extra.py", "e = 1\n")
+    assert inv.main(["--repo-root", str(git_seam_repo), "--write"]) == 0
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "illegal base edit")
+
+    _git(git_seam_repo, "checkout", "-q", "main")
+    _write(git_seam_repo / gate.DEFAULT_TOOLS_ROOT / "theme/colors.py", "y = 99\n")
+    _git(git_seam_repo, "add", "-A")
+    _git(git_seam_repo, "commit", "-q", "-m", "vendor bump on main")
+
+    _git(git_seam_repo, "checkout", "-q", "feat-bad")
+    assert (
+        gate.main(["--repo-root", str(git_seam_repo), "--base-ref", "main", "--quiet"])
+        == 1
+    )
+
+
+@pytest.mark.parametrize("bad_ref", ["", "   ", "--stat", "--evil"])
+def test_base_ref_rejects_empty_and_leading_dash_refs(
+    git_seam_repo: Path, bad_ref: str
+) -> None:
+    """Blank or option-like base_ref values must be rejected without invoking git."""
+    with pytest.raises(ValueError, match="base_ref"):
+        gate._changed_files_since(git_seam_repo, bad_ref)
+    assert (
+        gate.main(
+            ["--repo-root", str(git_seam_repo), f"--base-ref={bad_ref}", "--quiet"]
+        )
+        == 1
+    )
