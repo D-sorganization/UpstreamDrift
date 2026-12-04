@@ -27,6 +27,7 @@ driver, so this module stays free of engine imports.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, TypeAlias
 
 import numpy as np
@@ -483,3 +484,79 @@ def tracking_rollout(
         if not np.isfinite(q[k + 1]).all():
             raise FloatingPointError(f"tracking rollout diverged at node {k + 1}")
     return q, v, us
+
+
+@dataclass(frozen=True)
+class TrackState:
+    """Warm-start trajectory: node states ``q``/``v`` and per-interval efforts ``u``."""
+
+    q: Array
+    v: Array
+    u: Array
+
+    def __post_init__(self) -> None:
+        require(
+            self.q.shape == self.v.shape and self.u.shape[0] == self.q.shape[0] - 1,
+            "track state needs matching q/v and one effort per interval",
+            (self.q.shape, self.v.shape, self.u.shape),
+        )
+
+
+@dataclass(frozen=True)
+class TrackReference:
+    """Smoothed reference positions, rates and accelerations the warm start tracks."""
+
+    q: Array
+    v: Array
+    a: Array
+
+    def __post_init__(self) -> None:
+        require(
+            self.q.shape == self.v.shape == self.a.shape,
+            "reference q/v/a must share a shape",
+            (self.q.shape, self.v.shape, self.a.shape),
+        )
+
+
+def resume_from_candidate(
+    ctx: PlantContext,
+    candidate_path: Path,
+    coordinate_names: tuple[str, ...],
+    track: TrackState,
+    reference: TrackReference,
+    *,
+    dt: float,
+    tracking: TrackingOptions,
+) -> TrackState:
+    """Overlay a previous candidate on the warm start and continue tracking past its end.
+
+    ``track``'s arrays are updated in place and returned in the result.
+    """
+    require(
+        candidate_path.exists(), "warm-start candidate must exist", str(candidate_path)
+    )
+    data = np.load(candidate_path)
+    names = tuple(str(n) for n in data["coordinate_order"])
+    require(
+        names == coordinate_names, "candidate coordinate order must match the document"
+    )
+    q_track, v_track, us0 = track.q, track.v, track.u
+    m = min(int(data["q"].shape[0]), q_track.shape[0])
+    q_track[:m] = data["q"][:m]
+    v_track[:m] = data["v"][:m]
+    us0[: m - 1] = data["u"][: m - 1]
+    if m < q_track.shape[0]:
+        q_tail, v_tail, u_tail = tracking_rollout(
+            ctx,
+            reference.q[m - 1 :],
+            reference.v[m - 1 :],
+            reference.a[m - 1 :],
+            dt,
+            tracking,
+            q0=q_track[m - 1],
+            v0=v_track[m - 1],
+        )
+        q_track[m - 1 :] = q_tail
+        v_track[m - 1 :] = v_tail
+        us0[m - 1 :] = u_tail
+    return TrackState(q_track, v_track, us0)
