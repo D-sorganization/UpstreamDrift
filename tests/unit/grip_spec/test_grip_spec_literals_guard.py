@@ -38,6 +38,10 @@ def _force_literal_nodes(path: Path) -> list[int]:
         ):
             continue
         value = node.value
+        if isinstance(value, ast.UnaryOp) and isinstance(
+            value.op, (ast.USub, ast.UAdd)
+        ):
+            value = value.operand  # ``-2.0`` parses as UnaryOp(USub, Constant(2.0))
         if isinstance(value, ast.Constant) and isinstance(value.value, (int, float)):
             hits.append(node.lineno)
     return hits
