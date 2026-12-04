@@ -58,14 +58,26 @@ def _grip_radius_m(
     return np.asarray(result.grip_radius_m + result.grip_taper * z_m, dtype=float)
 
 
-def grip_contact_area_m2(result: HandVisualResult, within_m: float) -> float:
+def grip_contact_area_m2(
+    result: HandVisualResult, within_m: float, max_inside_m: float | None = None
+) -> float:
     """Skin area lying on the grip: triangles with every corner no farther
-    than ``within_m`` from the grip cylinder about ``z``."""
+    than ``within_m`` from the grip cylinder about ``z``.
+
+    With ``max_inside_m`` a corner deeper than that inside the grip does not
+    count either, so skin passing into the grip is not taken for contact
+    (#15180); ``None`` counts any depth inside, as before.
+    """
     if result.grip_radius_m is None:
         raise ValueError("result carries no grip radius")
+    if max_inside_m is not None and not max_inside_m >= 0.0:
+        raise ValueError(f"max_inside_m must be non-negative, got {max_inside_m}")
     v, f = result.mesh.vertices, result.mesh.faces
     gap = np.hypot(v[:, 0], v[:, 1]) - _grip_radius_m(result, v[:, 2])
-    near = (gap <= within_m)[f].all(axis=1)
+    on = gap <= within_m
+    if max_inside_m is not None:
+        on &= gap >= -max_inside_m
+    near = on[f].all(axis=1)
     tri = v[f[near]]
     cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     return float(0.5 * np.linalg.norm(cross, axis=1).sum())
