@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -28,7 +29,7 @@ from src.shared.python.grip_build.finger_order import lead_finger_curl_order
 from src.shared.python.grip_spec.types import GripSpec, HandGripSpec
 from src.shared.python.model_appearance.grip_hand_mesh import GRIP_RADIUS_RANGE_M
 
-BUILDER_VERSION: Final[str] = "gb2-0.1.0"
+BUILDER_VERSION: Final[str] = "gb2-0.1.1"
 BONE_TOLERANCE_M: Final[float] = 0.0005
 PAD_TOLERANCE_M: Final[float] = 0.002
 _JOINT_NAMES: Final[tuple[str, ...]] = ("mcp", "pip", "dip")
@@ -39,6 +40,20 @@ def _validate_grip_geometry(geometry: GripGeometry) -> None:
     lo, hi = GRIP_RADIUS_RANGE_M
     if not (lo <= r <= hi):
         raise ValueError(f"grip radius {r:.4f} m outside {GRIP_RADIUS_RANGE_M}")
+
+
+def _joint_angle_table(
+    chain: HandChain, fingers: Sequence[str]
+) -> dict[str, dict[str, float]]:
+    """Return each finger's final MCP/PIP/DIP flexion (rad), keyed by finger."""
+    return {
+        finger: {
+            "mcp": chain.joint_angles[finger].mcp_rad,
+            "pip": chain.joint_angles[finger].pip_rad,
+            "dip": chain.joint_angles[finger].dip_rad,
+        }
+        for finger in fingers
+    }
 
 
 @dataclass
@@ -55,15 +70,26 @@ class FlatHandCurlBuilder:
         geometry: GripGeometry | None = None,
         contact_model: ContactDistanceModel | None = None,
     ) -> GripBuildResult:
+        """Curl the lead-hand fingers until each phalanx contacts the grip.
+
+        Args:
+            spec: Grip specification; ``spec.lead`` must be a ``HandGripSpec``.
+            geometry: Grip geometry; defaults to the registered grip preset.
+            contact_model: Contact distance model; falls back to this builder's
+                model, then to the registered default.
+
+        Returns:
+            Per-finger joint angles, contact clearances and build status.
+
+        Raises:
+            TypeError: If ``spec`` or ``spec.lead`` has the wrong type.
+            ValueError: If the grip geometry is outside the supported range.
+        """
         if not isinstance(spec, GripSpec):
             raise TypeError(f"spec must be GripSpec, got {type(spec).__name__}")
         geometry = geometry if geometry is not None else get_grip_preset()
         _validate_grip_geometry(geometry)
-        model = contact_model or self.contact_model
-        if model is None:
-            from src.shared.python.grip_build.registry import get_contact_distance_model
-
-            model = get_contact_distance_model()
+        model = self._resolve_contact_model(contact_model)
         hand_spec = spec.lead
         if not isinstance(hand_spec, HandGripSpec):
             raise TypeError("spec.lead must be HandGripSpec")
@@ -116,14 +142,7 @@ class FlatHandCurlBuilder:
                         gaps.append(abs(clearance))
                 if joint == "dip":
                     placed_capsules.extend(chain.finger_capsules(finger))
-        joint_angles = {
-            finger: {
-                "mcp": chain.joint_angles[finger].mcp_rad,
-                "pip": chain.joint_angles[finger].pip_rad,
-                "dip": chain.joint_angles[finger].dip_rad,
-            }
-            for finger in finger_order
-        }
+        joint_angles = _joint_angle_table(chain, finger_order)
         receipt = BuildReceipt(
             schema_version=BUILD_RECEIPT_SCHEMA_VERSION,
             builder_version=BUILDER_VERSION,
@@ -139,6 +158,17 @@ class FlatHandCurlBuilder:
         return GripBuildResult(
             receipt=receipt, joint_angles_rad=joint_angles, status=overall
         )
+
+    def _resolve_contact_model(
+        self, contact_model: ContactDistanceModel | None
+    ) -> ContactDistanceModel:
+        """Return the explicit model, else this builder's, else the registry default."""
+        model = contact_model or self.contact_model
+        if model is None:
+            from src.shared.python.grip_build.registry import get_contact_distance_model
+
+            model = get_contact_distance_model()
+        return model
 
     def _curl_joint(
         self,
@@ -209,6 +239,16 @@ class FlatHandCurlBuilder:
         geometry: GripGeometry | None = None,
         contact_model: ContactDistanceModel | None = None,
     ) -> FullGripBuildResult:
+        """Build the full two-hand grip by delegating to ``build_full_grip``.
+
+        Args:
+            spec: Grip specification for both hands.
+            geometry: Grip geometry; ``None`` uses the registered preset.
+            contact_model: Contact distance model; falls back to this builder's.
+
+        Returns:
+            The full grip build result for lead and trail hands.
+        """
         from src.shared.python.grip_build.full_builder import build_full_grip
 
         model = contact_model or self.contact_model
