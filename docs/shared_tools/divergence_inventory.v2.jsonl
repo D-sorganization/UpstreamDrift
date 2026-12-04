@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "028169b3034a9da7d99991351802cabd7472a4a7", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "33801e4c9d7922d92a86d24da5b1a1a51e33ff93", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -422,25 +422,26 @@
 {"path": "calc_backend/routers/flare.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/flow_rate.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/ode_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/rotation_converter.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/scrubber.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_compression.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_water.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/wgs_reactor.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/__init__.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend_properties.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_endpoint_inventory.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_scrubber_convergence_3181.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_standard_response.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_syngas_water_unknown_preset.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_thermal_profile_physical_guards.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/validation_errors.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "camera/__init__.py", "classification": "tools-only", "package": "camera", "spelling_only": false}
 {"path": "camera/dshow.py", "classification": "tools-only", "package": "camera", "spelling_only": false}
@@ -1079,6 +1080,7 @@
 {"path": "humanoid_character_builder/__main__.py", "classification": "ud-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/contracts.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": true}
 {"path": "humanoid_character_builder/core/__init__.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": true}
+{"path": "humanoid_character_builder/core/_finite_checks.py", "classification": "tools-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/anthropometry.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/body_parameters.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/core/model.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
@@ -1141,6 +1143,7 @@
 {"path": "humanoid_character_builder/tests/__init__.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_api.py", "classification": "diverged", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_body_parameters.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
+{"path": "humanoid_character_builder/tests/test_body_parameters_override_serialization.py", "classification": "ud-only", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_builder_assembly.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_collision_geometry.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
 {"path": "humanoid_character_builder/tests/test_contracts.py", "classification": "identical", "package": "humanoid_character_builder", "spelling_only": false}
@@ -1479,6 +1482,7 @@
 {"path": "model_appearance/hand_backends/contact_solver.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/contract.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/correctives.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
+{"path": "model_appearance/hand_backends/frame_contract.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/golf_grip.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/grip_hand.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
 {"path": "model_appearance/hand_backends/hand_asset.py", "classification": "ud-only", "package": "model_appearance", "spelling_only": false}
@@ -1582,7 +1586,7 @@
 {"path": "model_generation/core/composite_joints.py", "classification": "ud-only", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/core/constants.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/core/contracts.py", "classification": "diverged", "package": "model_generation", "spelling_only": true}
-{"path": "model_generation/core/physics_validation.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
+{"path": "model_generation/core/physics_validation.py", "classification": "diverged", "package": "model_generation", "spelling_only": true}
 {"path": "model_generation/core/types.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/core/validation.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/editor/__init__.py", "classification": "diverged", "package": "model_generation", "spelling_only": true}
@@ -1639,6 +1643,7 @@
 {"path": "model_generation/tests/test_editor.py", "classification": "identical", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_editor_tools_drift.py", "classification": "ud-only", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_github_importer.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
+{"path": "model_generation/tests/test_inertia_principal_triangle.py", "classification": "ud-only", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_library.py", "classification": "identical", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_physics_validation.py", "classification": "diverged", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_simscape.py", "classification": "identical", "package": "model_generation", "spelling_only": false}
@@ -3246,6 +3251,7 @@
 {"path": "simulation_backends/validation.py", "classification": "ud-only", "package": "simulation_backends", "spelling_only": false}
 {"path": "simulation_backends/wrench_extractor.py", "classification": "ud-only", "package": "simulation_backends", "spelling_only": false}
 {"path": "simulation_backends/ztcf_zvcf.py", "classification": "ud-only", "package": "simulation_backends", "spelling_only": false}
+{"path": "simulation_backends/zvcf_v2.py", "classification": "ud-only", "package": "simulation_backends", "spelling_only": false}
 {"path": "simulation_store/__init__.py", "classification": "ud-only", "package": "simulation_store", "spelling_only": false}
 {"path": "simulation_store/_store.py", "classification": "ud-only", "package": "simulation_store", "spelling_only": false}
 {"path": "spatial_algebra/__init__.py", "classification": "ud-only", "package": "spatial_algebra", "spelling_only": false}
