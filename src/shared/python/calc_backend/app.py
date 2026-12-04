@@ -137,7 +137,7 @@ async def api_ready() -> dict[str, str | dict[str, object] | bool]:
             "checks": {
                 "python_runtime": {"status": "ok", "details": {...}},
                 "dependencies": {"status": "ok", "details": {...}},
-                ...
+                "<other_check>": {"status": "ok", "details": {...}}
             }
         }
 
@@ -298,7 +298,7 @@ def _ensure_calculator_routes_registered(
 def _join_route_prefix(prefix: str, path: str) -> str:
     if not prefix:
         return path
-    if path.startswith(prefix) or path.startswith("/api/calc/"):
+    if path.startswith((prefix, "/api/calc/")):
         return path
     if not path or path == "/":
         return prefix

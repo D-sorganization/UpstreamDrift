@@ -27,16 +27,18 @@ _REGISTRY_PATH = (
 
 @lru_cache(maxsize=1)
 def tools_version() -> str:
-    try:
-        from importlib.metadata import version
+    """Return the installed ``ud-tools`` version, or ``0.0.0`` when not installed."""
+    from importlib.metadata import PackageNotFoundError, version
 
+    try:
         return version("ud-tools")
-    except Exception:
+    except PackageNotFoundError:
         return "0.0.0"
 
 
 @lru_cache(maxsize=1)
 def git_sha() -> str:
+    """Return ``TOOLS_GIT_SHA``, else the 12-char ``HEAD`` SHA, else ``unknown``."""
     env = os.environ.get("TOOLS_GIT_SHA")
     if env:
         return env
@@ -111,7 +113,22 @@ def calculation_status(formula_ids: tuple[str, ...]) -> str:
     return "approved"
 
 
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _json_safe_context(ctx: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return pydantic error ``ctx`` with non-JSON values (e.g. the exception a
+    ``model_validator`` raised) rendered as text, so FAILED envelopes serialize."""
+    if ctx is None:
+        return None
+    return {
+        key: value if isinstance(value, _JSON_SCALARS) else str(value)
+        for key, value in ctx.items()
+    }
+
+
 def validation_problems(exc: ValidationError) -> list[dict[str, Any]]:
+    """Map each pydantic error to a ``{field, problem, allowed_range}`` entry."""
     problems: list[dict[str, Any]] = []
     for err in exc.errors():
         loc = err.get("loc", ())
@@ -120,7 +137,7 @@ def validation_problems(exc: ValidationError) -> list[dict[str, Any]]:
             {
                 "field": field,
                 "problem": err.get("msg", "validation error"),
-                "allowed_range": err.get("ctx"),
+                "allowed_range": _json_safe_context(err.get("ctx")),
                 "example": None,
             }
         )
@@ -128,6 +145,7 @@ def validation_problems(exc: ValidationError) -> list[dict[str, Any]]:
 
 
 def serialize_outputs(value: Any) -> tuple[dict[str, Any], list[str]]:
+    """Return a calculator result as an outputs dict plus any warnings."""
     warnings: list[str] = []
     if isinstance(value, BaseModel):
         return value.model_dump(), warnings
@@ -137,6 +155,7 @@ def serialize_outputs(value: Any) -> tuple[dict[str, Any], list[str]]:
 
 
 def enforce_output_cap(payload: dict[str, Any]) -> None:
+    """Raise ``ValueError`` when the JSON-encoded payload exceeds the output cap."""
     encoded = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
     if len(encoded) > MAX_OUTPUT_BYTES:
         raise ValueError(
@@ -171,6 +190,7 @@ def build_result(
     units: dict[str, str],
     status: str,
 ) -> dict[str, Any]:
+    """Build a capped result envelope; reject a non-canonical lifecycle status."""
     if status not in CANONICAL_LIFECYCLE_WORDS:
         raise ValueError(f"Unsupported lifecycle status: {status!r}")
     body = {
@@ -187,8 +207,10 @@ def build_result(
 
 
 def parse_inputs(model: type[BaseModel], raw: dict[str, Any]) -> BaseModel:
+    """Validate ``raw`` against ``model``; raises ``ValidationError`` on bad input."""
     return model.model_validate(raw)
 
 
 def main_module() -> str:
+    """Return the module path that launches the MCP stdio server."""
     return "shared.python.calc_backend.mcp_server"
