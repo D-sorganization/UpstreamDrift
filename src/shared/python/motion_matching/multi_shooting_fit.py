@@ -24,6 +24,7 @@ from src.shared.python.estimation.fit_uncertainty import (
     fitted_uncertainty_or_none,
 )
 from src.shared.python.motion_matching.equality_least_squares import (
+    EqualityLeastSquaresOptions,
     solve_equality_least_squares,
 )
 from src.shared.python.motion_matching.marker_replay_report import observed_rms
@@ -605,12 +606,14 @@ def fit_multiple_shooting(
             x0,
             x_lower,
             x_upper,
-            equality_start=sum(int(w[4].sum()) * 3 for w in window_data),
-            projection=block_diag(*projections),
-            max_iterations=options.max_iterations,
-            max_evaluations=options.max_nfev,
-            constraint_tolerance=options.equality_tolerance,
-            variable_scales=options.variable_scales,
+            options=EqualityLeastSquaresOptions(
+                equality_start=sum(int(w[4].sum()) * 3 for w in window_data),
+                projection=block_diag(*projections),
+                max_iterations=options.max_iterations,
+                max_evaluations=options.max_nfev,
+                constraint_tolerance=options.equality_tolerance,
+                variable_scales=options.variable_scales,
+            ),
         )
         theta_uncertainty = None
     else:
