@@ -9,6 +9,7 @@ import pytest
 
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.impact_optimization.continuation_report import (
+    BLOCKED,
     render_continuation_report,
 )
 from src.shared.python.impact_optimization.kinematic_binding import KinematicBinding
@@ -185,3 +186,49 @@ def test_a_cited_breach_beside_an_assumed_one_still_reads_miscalibration() -> No
 
 def test_no_assumed_limits_by_default_keeps_the_old_wording() -> None:
     assert "probable miscalibration (D29)" in _render()
+
+
+ASSUMED_VEL = frozenset({("NeckInputZ", "velocity")})
+NEAR_VEL = KinematicBinding("NeckInputZ", "velocity", 395.0, 400.0, 0.9875)
+
+
+def _ok_row(hits: list[KinematicBinding], **kw: object) -> str:
+    result = ContinuationResult((_point(125.0, 125.0, True),), 125.0)
+    text = render_continuation_report(result, [hits], {}, **kw)  # type: ignore[arg-type]
+    return next(r for r in text.splitlines() if r.startswith("| 125 "))
+
+
+def test_ok_rung_binding_on_an_assumed_limit_is_flagged_on_the_row() -> None:
+    """#14561: a rung must never read plain ``ok`` while it binds on a prior."""
+    row = _ok_row([NEAR_VEL], assumed_limits=ASSUMED_VEL)
+    assert "NeckInputZ velocity 395.0 / 400.0 deg/s (98.8%) [assumed]" in row
+    assert row.endswith("| ok; binds on assumed NeckInputZ velocity limit (D32) |")
+
+
+def test_blocked_rung_binding_on_an_assumed_limit_is_flagged() -> None:
+    result = ContinuationResult((_point(125.0, 121.0, False),), 0.0)
+    text = render_continuation_report(
+        result, [[NEAR_VEL]], {}, assumed_limits=ASSUMED_VEL
+    )
+    row = next(r for r in text.splitlines() if r.startswith("| 125 "))
+    assert f"{BLOCKED}; binds on assumed NeckInputZ velocity limit (D32)" in row
+
+
+def test_cited_near_binding_keeps_plain_ok_and_no_marker() -> None:
+    row = _ok_row([NEAR_VEL])
+    assert "[assumed]" not in row
+    assert row.endswith("| ok |")
+
+
+def test_unchecked_rom_joints_are_disclosed_under_the_table() -> None:
+    text = _render(unchecked_rom=["LFInput", "RFInput"])
+    assert "ROM unchecked (no declared range, can never bind): LFInput, RFInput" in text
+
+
+def test_no_unchecked_rom_line_by_default() -> None:
+    assert "ROM unchecked" not in _render()
+
+
+def test_duplicate_unchecked_rom_joint_fails_closed() -> None:
+    with pytest.raises(ContractViolationError):
+        _render(unchecked_rom=["LFInput", "LFInput"])

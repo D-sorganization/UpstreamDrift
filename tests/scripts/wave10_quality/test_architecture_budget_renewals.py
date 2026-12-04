@@ -43,15 +43,11 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-# Merging origin/main also drops the two ``build_upper_body`` rows this branch
-# cleared and the two rows main removed after the branch point
-# (``run_grip_contact_opensim.main`` function-lines and
-# ``export_full_body_osim`` parameters).
 # This branch also drops the two ``ImpactSolverAPI`` parameter rows it
 # cleared (``solve_impact`` and ``solve_with_gear_effect``).
-_MAIN_EXCEPTION_KEY_COUNT = 54
+_MAIN_EXCEPTION_KEY_COUNT = 52
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "8f8a37f8fd59b17735b368abc4d3fb779f79f3e6cb384b90c661d428a0c92d93"
+    "2bf2ab70e41f36acd2fda1ec95c6d90aada16ab2e2c92f1d5bb074c2afd52e62"
 )
 
 
@@ -139,7 +135,7 @@ _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
 # 43 renewed rows, minus the two ``ImpactSolverAPI`` parameter rows cleared
 # by the ClubheadProperties bundle (#16217).
-_WAVE0_COHORT_SIZE = 41
+_WAVE0_COHORT_SIZE = 39
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
