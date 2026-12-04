@@ -3,6 +3,8 @@
 * File: ``tests/fixtures/zvcf_v2/goldens/affine_counterfactuals_v1.json``
 * Regenerate: ``python3 -m tests.unit.simulation_backends.zvcf_v2_golden --write``
 * Check:      ``python3 -m tests.unit.simulation_backends.zvcf_v2_golden --check``
+  (structure and strings exact, floats within ``RTOL``/``ATOL``, so LAPACK
+  rounding noise across machines is not reported as staleness)
 
 The expected arrays are derived without the production primitive, the KKT
 solve or ``W^+``. With ``N`` an orthonormal basis of ``null(J)`` from the SVD,
@@ -38,6 +40,8 @@ GOLDEN_PATH = (
     / "goldens"
     / "affine_counterfactuals_v1.json"
 )
+RTOL = 1e-11  # P1 contract tolerance (ADR-0062); never widened
+ATOL = 1e-12
 IDENTIFIERS = {"ztcf": "ztcf/1", "zvcf": "zvcf/2", "zvbl": "zvbl/1", "zvcp": "zvcp/1"}
 _FORCE_SIGNS = {"gravity": -1.0, "coriolis": -1.0, "elastic": -1.0}
 _FORCE_SIGNS |= {"damping": -1.0, "preload": 1.0}
@@ -203,18 +207,56 @@ def _document() -> str:
     return f'{body},\n  "cases": [\n{rendered}\n  ]\n}}\n'
 
 
+def _float_close(stored: float, fresh: float) -> bool:
+    return abs(stored - fresh) <= ATOL + RTOL * abs(fresh)
+
+
+def stale_paths(stored: Any, fresh: Any, path: str = "") -> list[str]:
+    """Paths where ``stored`` differs from ``fresh`` beyond rounding noise.
+
+    Structure (keys, list lengths), strings, booleans and value types must
+    match exactly; floats match within ``RTOL``/``ATOL``, the same rule as
+    ``np.testing.assert_allclose`` in the freshness test. Empty means fresh.
+    """
+    if isinstance(fresh, dict) and isinstance(stored, dict):
+        if stored.keys() != fresh.keys():
+            return [path or "<root>"]
+        return [
+            bad
+            for key in fresh
+            for bad in stale_paths(stored[key], fresh[key], f"{path}.{key}".lstrip("."))
+        ]
+    if isinstance(fresh, list) and isinstance(stored, list):
+        if len(stored) != len(fresh):
+            return [path]
+        return [
+            bad
+            for index, (old, new) in enumerate(zip(stored, fresh, strict=True))
+            for bad in stale_paths(old, new, f"{path}[{index}]")
+        ]
+    numeric = (int, float)
+    if (
+        isinstance(fresh, numeric)
+        and isinstance(stored, numeric)
+        and not isinstance(fresh, bool)
+        and not isinstance(stored, bool)
+    ):
+        return [] if _float_close(float(stored), float(fresh)) else [path]
+    return [] if type(stored) is type(fresh) and stored == fresh else [path]
+
+
 def main(argv: list[str] | None = None) -> int:
     """``--write`` regenerates the golden; ``--check`` fails if it is stale."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
-    text = _document()
     if args.write:
         GOLDEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-        GOLDEN_PATH.write_text(text, encoding="utf-8")
+        GOLDEN_PATH.write_text(_document(), encoding="utf-8")
         return 0
-    return 0 if GOLDEN_PATH.read_text(encoding="utf-8") == text else 1
+    stored = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+    return 1 if stale_paths(stored, build_payload()) else 0
 
 
 if __name__ == "__main__":
