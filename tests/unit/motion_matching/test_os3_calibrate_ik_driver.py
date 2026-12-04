@@ -1,9 +1,5 @@
-"""Characterization of the OS-3 calibration driver ``main`` before its budget split (#15029).
-
-OpenSim is replaced by a deterministic fake module and the calibration, model and
-TRC I/O by recorders, so the test pins what ``main`` asks of OpenSim, what it hands
-the calibration, and every field of ``receipt.json`` and ``calibration.npz``.
-"""
+"""Characterization of the OS-3 calibration driver ``main`` (#15029): a fake OpenSim and
+recorders pin every OpenSim call, the calibration inputs and all receipt and npz fields."""
 
 from __future__ import annotations
 
@@ -21,10 +17,8 @@ from src.shared.python.motion_matching.tour_capture_contract import TourCapture
 
 pytestmark = pytest.mark.unit
 
-_SCRIPT = (
-    Path(__file__).resolve().parents[3]
-    / "docs/development/opensim_tour_matching/os3_calibrate_ik.py"
-)
+_DOCS = Path(__file__).resolve().parents[3] / "docs/development/opensim_tour_matching"
+_SCRIPT = _DOCS / "os3_calibrate_ik.py"
 _GOLDEN = Path(__file__).with_name("fixtures") / "os3_calibrate_ik_driver.json"
 _NAMES = ("pelvis_tx", "pelvis_ty", "pelvis_tz", "hip_flexion_r")
 _ROTATIONAL = (False, False, False, True)
@@ -35,6 +29,7 @@ def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("_os3_driver", _SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve their defining module
     spec.loader.exec_module(module)
     return module
 
@@ -57,19 +52,12 @@ def _fake_opensim(log: list[Any], in_degrees: bool) -> ModuleType:
         def setValue(self, _state: Any, value: float, _enforce: bool) -> None:  # noqa: N802
             log.append(("set", self.name, value))
 
-    class Coordinates:
-        def __init__(self) -> None:
-            self.items = [
-                Coordinate(n, r) for n, r in zip(_NAMES, _ROTATIONAL, strict=True)
-            ]
-
-        def getSize(self) -> int:  # noqa: N802
-            return len(self.items)
-
-        def get(self, key: int | str) -> Coordinate:
-            if isinstance(key, int):
-                return self.items[key]
-            return next(c for c in self.items if c.name == key)
+    items = [Coordinate(n, r) for n, r in zip(_NAMES, _ROTATIONAL, strict=True)]
+    by_key: dict[int | str, Coordinate] = {
+        **dict(enumerate(items)),
+        **{c.name: c for c in items},
+    }
+    coords = SimpleNamespace(getSize=lambda: len(items), get=by_key.__getitem__)
 
     def body(name: str) -> Any:
         offset = float(len(name))
@@ -83,13 +71,12 @@ def _fake_opensim(log: list[Any], in_degrees: bool) -> ModuleType:
     class Model:
         def __init__(self, path: str) -> None:
             log.append(("model", Path(path).name))
-            self.coords = Coordinates()
 
         def initSystem(self) -> str:  # noqa: N802
             return "state"
 
-        def getCoordinateSet(self) -> Coordinates:  # noqa: N802
-            return self.coords
+        def getCoordinateSet(self) -> Any:  # noqa: N802
+            return coords
 
         def realizePosition(self, _state: Any) -> None:  # noqa: N802
             log.append(("realize",))
@@ -122,11 +109,8 @@ def _fake_opensim(log: list[Any], in_degrees: bool) -> ModuleType:
         def setName(self, name: str) -> None:  # noqa: N802
             self.name = name
 
-        def setWeight(self, weight: float) -> None:  # noqa: N802
-            log.append(("weight", self.name, weight))
-
-        def setApply(self, apply: bool) -> None:  # noqa: N802
-            log.append(("apply", self.name, apply))
+        def __getattr__(self, attr: str) -> Any:  # setWeight / setApply
+            return lambda value: log.append((attr[3:].lower(), self.name, value))
 
     class TimeSeriesTable:
         rows = 3
@@ -147,26 +131,15 @@ def _fake_opensim(log: list[Any], in_degrees: bool) -> ModuleType:
             return [r * 0.1] + [10.0 * r + c for c in range(len(_NAMES))]
 
     module = ModuleType("opensim")
-    for item in (
-        Coordinate,
-        Model,
-        InverseKinematicsTool,
-        IKMarkerTask,
-        TimeSeriesTable,
-    ):
-        setattr(module, item.__name__, item)
+    kinds = (Coordinate, Model, InverseKinematicsTool, IKMarkerTask, TimeSeriesTable)
+    module.__dict__.update({kind.__name__: kind for kind in kinds})
     return module
 
 
 def _capture() -> TourCapture:
-    frames = 7
-    points = np.arange(frames * len(_LABELS) * 3, dtype=float).reshape(frames, -1, 3)
-    return TourCapture(
-        np.arange(frames) / 360.0,
-        _LABELS,
-        points / 100.0,
-        np.ones(points.shape[:2], bool),
-    )
+    points = np.arange(7 * len(_LABELS) * 3, dtype=float).reshape(7, -1, 3) / 100.0
+    valid = np.ones(points.shape[:2], bool)
+    return TourCapture(np.arange(7) / 360.0, _LABELS, points, valid)
 
 
 def _run(
@@ -194,16 +167,12 @@ def _run(
     ) -> Any:
         poses = pose_fn(np.array([0.1, 0.2, 0.3, 0.4]))
         q = ik_fn({"RKNE": ("tibia_r", (0.0, 0.1, 0.0))}, capture)
+        shown = {k: (v[0].tolist(), v[1].tolist()) for k, v in sorted(poses.items())}
         log.append(
             ("calibrate", capture.frames, sorted(bodies.items())[:2], kw["iterations"])
         )
         log.append(("initial_q", np.round(kw["initial_q"], 12).tolist()))
-        log.append(
-            (
-                "poses",
-                {k: (v[0].tolist(), v[1].tolist()) for k, v in sorted(poses.items())},
-            )
-        )
+        log.append(("poses", shown))
         return SimpleNamespace(
             q=q,
             offsets={"RKNE": ("tibia_r", (0.0, 0.1, 0.0))},
@@ -240,11 +209,9 @@ def test_main_drives_opensim_and_writes_the_receipt(
     """Every OpenSim call, calibration input and output field is unchanged."""
     log, receipt, arrays = _run(tmp_path, monkeypatch, in_degrees=in_degrees)
     golden = json.loads(_GOLDEN.read_text(encoding="utf-8"))[str(in_degrees)]
-    observed = json.loads(
-        json.dumps({"log": log, "receipt": receipt, "arrays": arrays})
-    )
+    run = {"log": log, "receipt": receipt, "arrays": arrays}
+    observed = json.loads(json.dumps(run))
     # Output digests depend on the zlib build behind ``savez_compressed``; pin the keys.
-    assert set(observed["receipt"].pop("outputs")) == set(
-        golden["receipt"].pop("outputs")
-    )
+    outputs = observed["receipt"].pop("outputs"), golden["receipt"].pop("outputs")
+    assert set(outputs[0]) == set(outputs[1])
     assert observed == golden
