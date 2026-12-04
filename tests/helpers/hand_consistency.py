@@ -19,7 +19,6 @@ from typing import Any
 import numpy as np
 import pytest
 from defusedxml import ElementTree as ET
-
 from src.shared.python.model_appearance.hand_spec import resolved_hand_spec
 from src.shared.python.model_appearance.skinned_body import spec_body_poses
 from src.shared.python.motion_matching.full_body_v2 import (
@@ -173,11 +172,12 @@ def _pinocchio_masses(doc: dict[str, Any]) -> dict[str, float]:
 
 def _opensim_masses(doc: dict[str, Any]) -> dict[str, float]:
     from src.engines.physics_engines.opensim.python.full_body_osim import (
+        ClubVisuals,
         clean_osim_body_name,
         export_full_body_osim,
     )
 
-    xml, _ = export_full_body_osim(doc, club_geometry_ref=None)
+    xml, _ = export_full_body_osim(doc, club=ClubVisuals(None))
     # OpenSim tags such as ``HuntCrossleyForce::ContactParametersSet`` are not XML names.
     root = ET.fromstring(xml.replace("::", "__"))
     bodies = {b.get("name"): b for b in root.iter("Body")}

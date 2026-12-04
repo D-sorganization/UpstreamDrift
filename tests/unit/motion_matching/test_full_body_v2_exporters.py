@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from src.shared.python.model_appearance.skinned_body import spec_body_poses
 from src.shared.python.motion_matching import full_body_v2 as v2
 from src.shared.python.motion_matching.full_body_schema import (
@@ -23,6 +22,7 @@ from src.shared.python.motion_matching.full_body_spec import (
     canonical_sha256,
     upper_body_slice,
 )
+
 from tests.helpers.opensim_support import require_opensim
 
 pytestmark = pytest.mark.unit
@@ -136,10 +136,11 @@ def test_pinocchio_model_accepts_v2_and_builds_the_v2_upper_model(v2_doc) -> Non
 
 def test_opensim_export_and_parity_adapter_accept_v2(v2_doc, v2_bytes) -> None:
     from src.engines.physics_engines.opensim.python.full_body_osim import (
+        ClubVisuals,
         export_full_body_osim,
     )
 
-    xml, meta = export_full_body_osim(v2_bytes, club_geometry_ref=None)
+    xml, meta = export_full_body_osim(v2_bytes, club=ClubVisuals(None))
     assert "lumbar_flexion" in xml and "TorsoInput" not in xml
     osim = require_opensim()
     with tempfile.TemporaryDirectory() as directory:

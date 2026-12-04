@@ -7,6 +7,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.workspace.necromatcher_video import VideoExportOptions
+
 from tests.unit.workspace.test_necromatcher_video import video_case as _video_case
 
 video_case = _video_case
@@ -33,7 +35,7 @@ def test_compact_two_frame_codec_and_default_pixel_identity(
         "video-fit",
         tmp_path / "disabled",
         selected_frames=(0, 1),
-        caption_overlay=None,
+        options=VideoExportOptions(caption_overlay=None),
     )
     assert legacy == disabled
     for name in ("frame-000000.png", "frame-000001.png"):
@@ -45,7 +47,7 @@ def test_compact_two_frame_codec_and_default_pixel_identity(
         "video-fit",
         tmp_path / "compact",
         selected_frames=(0, 1),
-        caption_overlay=CaptionOverlayOptions(),
+        options=VideoExportOptions(caption_overlay=CaptionOverlayOptions()),
     )
     validate_caption_manifest(compact, CaptionOverlayOptions())
     assert compact["image_size"] == [320, 240]
@@ -92,7 +94,10 @@ def test_worker_caption_keyword_absent_preserves_legacy_call(
         request_path = library.root / "video-runs" / run / "request.json"
         worker.execute(request_path)
         assert calls == [
-            {"selected_frames": (0, 1), "caption_overlay": CaptionOverlayOptions()}
+            {
+                "selected_frames": (0, 1),
+                "options": VideoExportOptions(caption_overlay=CaptionOverlayOptions()),
+            }
         ]
         request = json.loads(request_path.read_text(encoding="utf-8"))
         del request["caption_overlay"]

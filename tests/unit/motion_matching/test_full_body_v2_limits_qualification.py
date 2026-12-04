@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from src.shared.python.motion_matching import full_body_v2_geometry as geo
+
 from tests.helpers.opensim_support import require_opensim
 
 pytestmark = pytest.mark.unit
@@ -89,11 +89,12 @@ def _drake_limits(spec: dict) -> dict:
 def _opensim_limits(spec: dict, directory: Path) -> dict:
     osim = require_opensim()
     from src.engines.physics_engines.opensim.python.full_body_osim import (
+        ClubVisuals,
         export_full_body_osim,
     )
 
     xml, _ = export_full_body_osim(
-        json.dumps(spec, sort_keys=True).encode(), club_geometry_ref=None
+        json.dumps(spec, sort_keys=True).encode(), club=ClubVisuals(None)
     )
     path = directory / "limits.osim"
     path.write_text(xml, encoding="utf-8")
