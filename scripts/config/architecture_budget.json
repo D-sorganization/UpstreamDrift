@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/workspace/necromatcher_video.py",
-      "symbol": "export_fit_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11235,
-      "reason": "Issue #11235: export_fit_video passes overlay and force sampler options for historical fits.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "scripts/companion_screenshots.py",
       "symbol": "generate_representative_assets",
       "rule": "function-lines",
@@ -54,24 +45,6 @@
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10436: explore_torque_tradeoffs explores feasible force null spaces and generates torque distribution tradeoffs (254 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "scripts/companion_evidence.py",
-      "symbol": "_documentation_record",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9193: _documentation_record validates documentation records, audiences, statuses, and cross-references (103 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "scripts/companion_evidence.py",
-      "symbol": "render_evidence_document",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9193: render_evidence_document renders evidence documents, programs, and tables for publication quality (117 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {
@@ -479,33 +452,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "make_action_models",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: make_action_models builds Crocoddyl ActionModelAbstract sequences configuring marker tracking and contact residual models (163 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "make_action_models",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: make_action_models accepts pinocchio model, contact sequences, weights, and time steps without lossy unpacking (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/pinocchio/python/crocoddyl_action.py",
-      "symbol": "tracking_rollout",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10338: tracking_rollout simulates forward dynamics along Crocoddyl shooting nodes with state/control constraints (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/full_body_fit.py",
       "symbol": "_resume_from_candidate",
       "rule": "parameters",
@@ -594,33 +540,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/shadow_tracker/service.py",
-      "symbol": "DefaultShadowTrackerService.import_video",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: import_video performs atomic video intake with provenance and failure isolation (168 lines > 100 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/shadow_tracker/service.py",
-      "symbol": "DefaultShadowTrackerService.import_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: import_video carries the full VFR/provenance parameter surface for imported videos (13 > 8 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/tools/shadow_tracker/gui.py",
-      "symbol": "ShadowTrackerReviewModel.import_video",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 11098,
-      "reason": "Issue #11098: GUI model import_video forwards the imported-video parameter surface to the service (9 > 8 budget). Decompose at an #11127 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/tracking_controller.py",
       "symbol": "tracking_controller",
       "rule": "parameters",
@@ -628,24 +547,6 @@
       "issue": 15029,
       "reason": "Issue #11767 (GCV-20): split_time_s is one explicit optional keyword added to the existing public computed-torque tracking API so the reference rates can be differentiated on each side of the ball impact. It is threaded through several callers (pipeline/dynamics.py, same_input/reference.py) as the same named keyword, so folding it into an options object is a wider call-site migration than this acceptance change; track that consolidation before this exception expires (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "docs/development/full_body_models/evidence/grip_kinetics/run_grip_contact_opensim.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 11739,
-      "reason": "Issue #11739: OSV-7 OpenSim contact-grip evidence runner keeps argument parsing, simulation and artifact writing in one script entry point (125 lines).",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/full_body_osim.py",
-      "symbol": "export_full_body_osim",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 11739,
-      "reason": "Issue #11739: OSV-7 export_full_body_osim gained the contact-grip options (9 parameters).",
-      "expires_on": "2026-12-31"
     }
   ]
 }

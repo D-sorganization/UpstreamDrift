@@ -1,11 +1,9 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from src.shared.python._contracts_exceptions import (
-    PostconditionError,
-    PreconditionError,
-)
+from src.shared.python._contracts_exceptions import _handle_violation
 from src.shared.python._contracts_level import ContractLevel, _ContractState
 from src.shared.python._contracts_primitives import require
 
@@ -53,57 +51,61 @@ def set_contracts_enabled(enabled: bool) -> None:
 
 
 def require_positive(value: float, name: str = "value") -> None:
-    """Require that *value* is strictly positive.
+    """Require that *value* is finite and strictly positive.
 
     Raises:
-        PreconditionError: If *value* ``<= 0``.
+        PreconditionError: In ENFORCE mode, if *value* is non-finite or non-positive.
     """
     if _ContractState.level == ContractLevel.OFF:
         return
-    if value <= 0:
-        raise PreconditionError(f"{name} must be positive (got {value})")
+    if not math.isfinite(value) or value <= 0:
+        _handle_violation(
+            "pre-condition", f"{name} must be positive and finite (got {value})"
+        )
 
 
 def require_finite(array: Any, name: str = "array") -> None:
     """Require all elements of *array* to be finite (no NaN / Inf).
 
     Raises:
-        PreconditionError: If any element is NaN or Inf.
+        PreconditionError: In ENFORCE mode, if any element is NaN or Inf.
     """
     import numpy as np
 
     if _ContractState.level == ContractLevel.OFF:
         return
     if not np.all(np.isfinite(array)):
-        raise PreconditionError(f"{name} contains NaN or Inf values")
+        _handle_violation("pre-condition", f"{name} contains NaN or Inf values")
 
 
 def require_unit_vector(vector: Any, name: str = "vector", tol: float = 1e-6) -> None:
     """Require *vector* to have unit length.
 
     Raises:
-        PreconditionError: If the norm deviates from 1.0 by more than *tol*.
+        PreconditionError: In ENFORCE mode, if the norm is non-finite or outside tolerance.
     """
     import numpy as np
 
     if _ContractState.level == ContractLevel.OFF:
         return
     norm = np.linalg.norm(vector)
-    if abs(norm - 1.0) > tol:
-        raise PreconditionError(f"{name} must be a unit vector (norm = {norm})")
+    if not (np.isfinite(norm) and abs(norm - 1.0) <= tol):
+        _handle_violation(
+            "pre-condition", f"{name} must be a unit vector (norm = {norm})"
+        )
 
 
 def ensure_valid_result(result: Any) -> None:
     """Ensure a ``ValidationResult``-like object is valid.
 
     Raises:
-        PostconditionError: If ``result.is_valid`` is falsy.
+        PostconditionError: In ENFORCE mode, if ``result.is_valid`` is falsy.
     """
     if _ContractState.level == ContractLevel.OFF:
         return
     if not result.is_valid:
         errors = "; ".join(result.get_error_messages())
-        raise PostconditionError(f"Validation failed: {errors}")
+        _handle_violation("post-condition", f"Validation failed: {errors}")
 
 
 def is_positive(value: float) -> bool:
