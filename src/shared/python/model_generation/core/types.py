@@ -1,13 +1,11 @@
-# TRACKED_TASK: see #2310 — architecture debt extraction schedule
-
-"""
-Core data types for model generation.
+"""Core data types for model generation.
 
 This module defines the fundamental data structures used throughout
 the model_generation package for representing URDF elements.
+Architecture debt extraction schedule is tracked in #2310.
 """
 
-from __future__ import annotations  # noqa: E402, F404
+from __future__ import annotations
 
 import logging  # noqa: E402
 import math  # noqa: E402
@@ -18,6 +16,9 @@ from typing import Any  # noqa: E402
 import numpy as np  # noqa: E402
 from numpy.typing import NDArray  # noqa: E402
 
+from src.shared.python.model_generation.core.constants import (  # noqa: E402
+    TRIANGLE_INEQUALITY_RTOL,
+)
 from src.shared.python.model_generation.core.contracts import precondition  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -299,14 +300,12 @@ class Inertia:
         """
         Check triangle inequality for principal moments.
 
-        For a physical rigid body: |Ia - Ib| <= Ic <= Ia + Ib
+        For a physical rigid body: |Ia - Ib| <= Ic <= Ia + Ib on the eigenvalues
+        of the tensor; diagonal entries of a rotated tensor are not principal
+        moments. With ascending moments this reduces to I1 + I2 >= I3.
         """
-        values = [self.ixx, self.iyy, self.izz]
-        for i in range(3):
-            ia, ib, ic = values[i], values[(i + 1) % 3], values[(i + 2) % 3]
-            if not (abs(ia - ib) <= ic <= ia + ib):
-                return False
-        return True
+        i1, i2, i3 = np.linalg.eigvalsh(self.to_matrix())
+        return bool(i1 + i2 >= i3 - TRIANGLE_INEQUALITY_RTOL * abs(i3))
 
     def scale_to_mass(self, new_mass: float) -> Inertia:
         """Return new inertia scaled to different mass."""
@@ -374,22 +373,27 @@ class Material:
     # Common materials
     @classmethod
     def skin(cls) -> Material:
+        """Return default skin material."""
         return cls("skin", (0.87, 0.72, 0.53, 1.0))
 
     @classmethod
     def bone(cls) -> Material:
+        """Return default bone material."""
         return cls("bone", (0.95, 0.95, 0.90, 1.0))
 
     @classmethod
     def muscle(cls) -> Material:
+        """Return default muscle material."""
         return cls("muscle", (0.8, 0.3, 0.3, 1.0))
 
     @classmethod
     def metal(cls) -> Material:
+        """Return default metal material."""
         return cls("metal", (0.7, 0.7, 0.75, 1.0))
 
     @classmethod
     def plastic(cls) -> Material:
+        """Return default plastic material."""
         return cls("plastic", (0.3, 0.3, 0.8, 1.0))
 
 
