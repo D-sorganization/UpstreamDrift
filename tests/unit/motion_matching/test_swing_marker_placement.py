@@ -112,6 +112,40 @@ def test_a_move_is_limited_to_the_setting() -> None:
         )
 
 
+def test_the_fit_centre_predicts_the_rms_of_any_placement() -> None:
+    """A move cut further still has a knowable fit through ``fit_centre_m``.
+
+    The receipt's RMS is a function of the placement alone once the centre is
+    known, which is what lets a caller shorten the move and restate it.
+    """
+    points, valid, labels, rotations, origins = _swing(noise_m=0.004)
+    placed = place_markers_over_swing(
+        points,
+        valid,
+        labels,
+        _start(shift=(0.10, 0.0, 0.0)),
+        rotations,
+        origins,
+        PlacementSettings(max_move_m=0.03),
+    )
+    for column, label in enumerate(labels):
+        entry = placed[label]
+        body = BODY[label]
+        turn = np.asarray(rotations[body], dtype=float)
+        origin = np.asarray(origins[body], dtype=float)
+        local = np.einsum("fji,fj->fi", turn, points[:, column] - origin)
+        centre = np.asarray(entry.fit_centre_m, dtype=float)
+        np.testing.assert_allclose(centre, local.mean(axis=0), atol=1e-12)
+        assert entry.limited
+        other = centre + np.array([0.004, -0.002, 0.001])
+        spread = entry.rms_after_m**2 - float(
+            np.sum(np.square(centre - np.asarray(entry.offset_m, dtype=float)))
+        )
+        restated = float(np.sqrt(spread + float(np.sum(np.square(centre - other)))))
+        measured = float(np.sqrt(np.mean(np.sum(np.square(local - other), axis=1))))
+        assert measured == pytest.approx(restated, rel=1e-9)
+
+
 def test_bad_input_is_refused() -> None:
     """Settings and shapes that break the placement contract are refused."""
     points, valid, labels, rotations, origins = _swing()
