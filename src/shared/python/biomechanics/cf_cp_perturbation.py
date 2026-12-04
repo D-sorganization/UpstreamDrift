@@ -333,18 +333,23 @@ class _ReadOnlyDict(dict[str, Any]):
         raise _read_only()
 
     def clear(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse in-place clearing of a validated verdict mapping."""
         raise _read_only()
 
     def pop(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse popping entries from a validated verdict mapping."""
         raise _read_only()
 
     def popitem(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse removing items from a validated verdict mapping."""
         raise _read_only()
 
     def setdefault(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse inserting defaults into a validated verdict mapping."""
         raise _read_only()
 
     def update(self, *_args: Any, **_kwargs: Any) -> NoReturn:
+        """Refuse updating entries in a validated verdict mapping."""
         raise _read_only()
 
 
