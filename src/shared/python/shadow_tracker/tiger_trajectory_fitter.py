@@ -24,11 +24,23 @@ _LATE = frozenset(("downswing", "impact", "follow_through", "finish"))
 _PLANTED = frozenset(("address", "backswing", "top"))
 _MODES = frozenset(("A_only", "B_only", "fused_AB"))
 _DROP = frozenset(
-    ("frame_ids", "phases", "fitted_angles", "lumbar_angles", "thoracic_angles")
+    (
+        "frame_ids",
+        "phases",
+        "fitted_angles",
+        "lumbar_angles",
+        "thoracic_angles",
+        "facing_pose",
+    )
 )
 _N_DOF: Final[int] = 12
-_LB = np.array([-0.5, -0.8, -1.5, -2.2, 0.0, -2.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
-_UB = np.array([1.2, 0.8, 1.5, 2.2, 2.5, 2.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
+# Shoulder elevation (cols 3/5) reaches -2.9 rad on the pinned 2000 capture, and
+# the model's LSInputY/RSInputY hinges are unlimited (model.xml); the old +/-2.2
+# was a heuristic cap that bound-pinned every late-phase arm (#15837). 3.2 is
+# where the measured overlay residual plateaus; past it the coupled arms drift
+# and grip closure fails (4.0 -> 15.7 mm > the 15 mm gate).
+_LB = np.array([-0.5, -0.8, -1.5, -3.2, 0.0, -3.2, 0.0, -0.5, -0.5, -0.5, -0.5, 0.0])
+_UB = np.array([1.2, 0.8, 1.5, 3.2, 2.5, 3.2, 2.5, 0.5, 0.5, 0.5, 0.5, 0.25])
 
 
 def _sha256(payload: dict[str, Any]) -> str:
@@ -51,6 +63,214 @@ def _pin_hash(obj: object, attr: str, payload: dict[str, Any]) -> None:
         object.__setattr__(obj, attr, exp)
 
 
+ModelPoints = tuple[Any, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FacingAlignmentResult:
+    """Outcome of checking and correcting golfer facing yaw against target.
+
+    ``model_forward`` and ``target_facing`` are carried so a pose rotation can be
+    re-measured against the same pair the correction was derived from.
+    """
+
+    raw_dot: float
+    corrected_dot: float
+    correction_rad: float
+    was_reversed: bool
+    aligned_forward: tuple[float, float, float]
+    model_forward: tuple[float, float, float]
+    target_facing: tuple[float, float, float]
+    total_yaw_rad: float = 0.0
+
+
+def _unit_xy(vec: Sequence[float], name: str) -> tuple[float, float, float]:
+    """Validate 3D finite vector and return unit XY components plus Z."""
+    if len(vec) != 3:
+        raise ValueError(f"{name} must have 3 elements, got {len(vec)}")
+    fx, fy, fz = (val.check_float(v, name) for v in vec)
+    norm = math.hypot(fx, fy)
+    if norm <= 1e-9:
+        raise ValueError(f"{name} must have non-zero horizontal XY norm")
+    return fx / norm, fy / norm, fz
+
+
+def _rotate_z(vec: Sequence[float], yaw_rad: float) -> tuple[float, float, float]:
+    """Rotate a 3D vector around the vertical +Z axis by yaw_rad radians."""
+    x, y, z = (val.check_float(v, "vec") for v in vec)
+    c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+    return (c * x - s * y, s * x + c * y, z)
+
+
+def compute_facing_yaw_correction_rad(
+    model_forward: Sequence[float], target_facing: Sequence[float]
+) -> float:
+    """Compute signed Z-yaw correction in [-pi, pi] aligning model to target."""
+    mx, my, _ = _unit_xy(model_forward, "model_forward")
+    tx, ty, _ = _unit_xy(target_facing, "target_facing")
+    return math.atan2(mx * ty - my * tx, mx * tx + my * ty)
+
+
+def _normalize_yaw(yaw_rad: float) -> float:
+    """Fold a yaw into (-pi, pi] so a half-turn never hashes as two values.
+
+    atan2 returns -pi or +pi for a half-turn depending on the sign of a zero
+    cross product, which would make pinned evidence non-deterministic.
+    """
+    wrapped = math.fmod(yaw_rad, 2.0 * math.pi)
+    if wrapped <= -math.pi:
+        return wrapped + 2.0 * math.pi
+    if wrapped > math.pi:
+        return wrapped - 2.0 * math.pi
+    return wrapped
+
+
+def align_golfer_facing_yaw(
+    model_forward: Sequence[float],
+    target_facing: Sequence[float],
+    *,
+    yaw_offset_rad: float = 0.0,
+) -> FacingAlignmentResult:
+    """Measure facing before correction, then apply the offset and residual yaw.
+
+    ``raw_dot`` describes the shipped model as built; it must not be taken after
+    ``yaw_offset_rad`` or a reversed golfer reads as healthy.
+    """
+    val.check_float(yaw_offset_rad, "yaw_offset_rad")
+    fx, fy, _ = _unit_xy(model_forward, "model_forward")
+    tx, ty, _ = _unit_xy(target_facing, "target_facing")
+    raw_dot = fx * tx + fy * ty
+    offset = _rotate_z(model_forward, yaw_offset_rad)
+    mx, my, _ = _unit_xy(offset, "model_forward")
+    corr = _normalize_yaw(math.atan2(mx * ty - my * tx, mx * tx + my * ty))
+    aligned = _rotate_z(offset, corr)
+    ax, ay, _ = _unit_xy(aligned, "aligned_forward")
+    return FacingAlignmentResult(
+        raw_dot=raw_dot,
+        corrected_dot=ax * tx + ay * ty,
+        correction_rad=corr,
+        was_reversed=raw_dot < 0.0,
+        aligned_forward=aligned,
+        model_forward=(fx, fy, float(model_forward[2])),
+        target_facing=(tx, ty, float(target_facing[2])),
+        total_yaw_rad=_normalize_yaw(yaw_offset_rad + corr),
+    )
+
+
+def rotate_model_points_z(
+    points: np.ndarray | Sequence[Sequence[float]], yaw_rad: float
+) -> np.ndarray:
+    """Rotate model-space XYZ points about +Z, preserving handedness and scale."""
+    val.check_float(yaw_rad, "yaw_rad")
+    pts = np.asarray(points, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] != 3:
+        raise ValueError(f"points must have shape (N, 3), got {pts.shape}")
+    if not np.isfinite(pts).all():
+        raise ValueError("points must be finite")
+    c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+    out = pts.copy()
+    out[:, 0] = c * pts[:, 0] - s * pts[:, 1]
+    out[:, 1] = s * pts[:, 0] + c * pts[:, 1]
+    return out
+
+
+def _as_points(arr: object, name: str) -> np.ndarray:
+    """Validate a finite (..., 3) model-space point array."""
+    pts = np.asarray(arr, dtype=np.float64)
+    if pts.ndim < 2 or pts.shape[-1] != 3 or pts.size == 0:
+        raise ValueError(f"{name} must be (..., 3) model-space XYZ, got {pts.shape}")
+    if not np.isfinite(pts).all():
+        raise ValueError(f"{name} must be finite")
+    return pts
+
+
+@dataclass(frozen=True, slots=True)
+class RotatedModelPose:
+    """Model-space pose with a facing yaw rigidly applied about +Z.
+
+    ``dot_after`` is re-measured from the yaw that was actually applied, so an
+    uncorrected render reports its own reversal instead of inheriting the
+    correction that was prescribed for it.
+    """
+
+    yaw_rad: float
+    points_xyz: ModelPoints
+    forward: tuple[float, float, float]
+    dot_before: float
+    dot_after: float
+
+    def __post_init__(self) -> None:
+        """Validate the rotated geometry and the dots measured on it."""
+        val.check_float(self.yaw_rad, "yaw_rad")
+        _as_points(self.points_xyz, "points")
+        fwd = tuple(val.check_float(v, "forward") for v in self.forward)
+        if len(fwd) != 3:
+            raise ValueError(f"forward must have 3 elements, got {len(fwd)}")
+        for name in ("dot_before", "dot_after"):
+            dot = val.check_float(getattr(self, name), name)
+            if not -1.0 <= dot <= 1.0:
+                raise ValueError(f"{name} must be within [-1, 1], got {dot}")
+
+    @property
+    def aligned(self) -> bool:
+        """True only when the geometry as rotated actually faces the target."""
+        return self.dot_after > 0.0
+
+
+def rotate_pose_to_facing(
+    points: np.ndarray | Sequence[Sequence[float]],
+    alignment: FacingAlignmentResult,
+    *,
+    yaw_rad: float | None = None,
+) -> RotatedModelPose:
+    """Rotate model-space pose points by a facing yaw and re-measure the facing.
+
+    This is the seam the render path must use: it turns the measured correction
+    into real 3D geometry rather than a reported number. ``yaw_rad`` overrides the
+    prescribed yaw to record what a renderer actually applied.
+    """
+    applied = (
+        alignment.total_yaw_rad
+        if yaw_rad is None
+        else val.check_float(yaw_rad, "yaw_rad")
+    )
+    arr = _as_points(points, "points")
+    turned = rotate_model_points_z(arr.reshape(-1, 3), applied).reshape(arr.shape)
+    mx, my, mz = alignment.model_forward
+    tx, ty, _ = alignment.target_facing
+    forward = _rotate_z((mx, my, mz), applied)
+    norm = math.hypot(forward[0], forward[1])
+    dot_after = -1.0 if norm <= 1e-12 else (forward[0] * tx + forward[1] * ty) / norm
+    return RotatedModelPose(
+        yaw_rad=_normalize_yaw(applied),
+        points_xyz=_tup3(turned),
+        forward=forward,
+        dot_before=alignment.raw_dot,
+        dot_after=max(-1.0, min(1.0, dot_after)),
+    )
+
+
+def _tup3(arr: np.ndarray) -> ModelPoints:
+    """Nest a float array into plain tuples, preserving its leading axes."""
+    if arr.ndim == 2:
+        return tuple(tuple(float(v) for v in row) for row in arr)
+    return tuple(_tup3(sub) for sub in arr)
+
+
+def _grip_stack(q: np.ndarray) -> np.ndarray:
+    """Stack the per-frame lead/trail grip points into (N, 2, 3) model-space XYZ."""
+    lead, trail = _hand_grip(q)
+    return np.stack([lead, trail], axis=1)
+
+
+def fitted_model_points(result: TigerFitResult) -> np.ndarray:
+    """Return the (N, 2, 3) lead/trail grip geometry implied by a fit's angles."""
+    q = np.asarray(result.fitted_angles, dtype=np.float64)
+    if q.ndim != 2 or q.shape[1] != _N_DOF:
+        raise ValueError(f"fitted_angles must be (N, {_N_DOF}), got {q.shape}")
+    return _grip_stack(q)
+
+
 @dataclass(frozen=True, slots=True)
 class SlidingWindowFitterConfig:
     """Immutable solver configuration with ADR-0059 coupled trunk default."""
@@ -67,12 +287,16 @@ class SlidingWindowFitterConfig:
     max_nfev: int = 40
     lumbar_split_ratios: tuple[float, float, float] = BRUNO_LUMBAR
     thoracic_split_ratios: tuple[float, float, float] = BRUNO_THORACIC
+    facing_yaw_offset_rad: float = 0.0
+    enforce_facing_alignment: bool = True
     config_sha256: str = ""
 
     def __post_init__(self) -> None:
         """Validate solver parameters and pin deterministic config SHA-256."""
         val.check_bool(self.trunk_coupled, "trunk_coupled")
+        val.check_bool(self.enforce_facing_alignment, "enforce_facing_alignment")
         val.check_str(self.model_id, "model_id")
+        val.check_float(self.facing_yaw_offset_rad, "facing_yaw_offset_rad")
         for fn in ("window_size", "stride", "max_nfev"):
             val.check_pos_int(getattr(self, fn), fn)
         for fn in ("grip_tol_m", "foot_slip_tol_m", "reprojection_gate"):
@@ -85,6 +309,9 @@ class SlidingWindowFitterConfig:
         d = asdict(self)
         d.pop("config_sha256", None)
         _pin_hash(self, "config_sha256", d)
+
+
+TigerFitConfig = SlidingWindowFitterConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +369,10 @@ class TigerFitResult:
     timebase: str = "unverified"
     physical_time_verified: bool = False
     qualification: str = "image_observations_only"
+    facing_yaw_rad: float | None = None
+    facing_dot_before: float | None = None
+    facing_dot_after: float | None = None
+    facing_pose: RotatedModelPose | None = None
     scorecard_sha256: str = ""
 
     def __post_init__(self) -> None:
@@ -153,6 +384,15 @@ class TigerFitResult:
         val.check_nonneg_float(
             self.mean_2d_reprojection_rmse, "mean_2d_reprojection_rmse"
         )
+        val.check_optional_float(self.facing_yaw_rad, "facing_yaw_rad")
+        if self.facing_pose is not None and not isinstance(
+            self.facing_pose, RotatedModelPose
+        ):
+            raise ValueError("facing_pose must be a RotatedModelPose or None")
+        for name in ("facing_dot_before", "facing_dot_after"):
+            dot = val.check_optional_float(getattr(self, name), name)
+            if dot is not None and not -1.0 <= dot <= 1.0:
+                raise ValueError(f"{name} must be within [-1, 1], got {dot}")
         _pin_hash(self, "scorecard_sha256", self.to_scorecard_dict(include_hash=False))
 
     def to_scorecard_dict(self, *, include_hash: bool = True) -> dict[str, Any]:
@@ -304,13 +544,29 @@ def _solve(
 
 
 def fit_tiger_trajectory(
-    obs: FitterObservationInput, config: SlidingWindowFitterConfig | None = None
+    obs: FitterObservationInput,
+    config: SlidingWindowFitterConfig | None = None,
+    *,
+    model_forward: Sequence[float] | None = None,
+    target_facing: Sequence[float] | None = None,
 ) -> TigerFitResult:
     """Run sliding-window kinematic fit and return hash-pinned TigerFitResult."""
     cfg = config or SlidingWindowFitterConfig()
+    facing: FacingAlignmentResult | None = None
+    if model_forward is not None and target_facing is not None:
+        facing = align_golfer_facing_yaw(
+            model_forward, target_facing, yaw_offset_rad=cfg.facing_yaw_offset_rad
+        )
+        if cfg.enforce_facing_alignment and facing.raw_dot <= 0.0:
+            raise ValueError(
+                "Golfer facing is reversed or indeterminate (measured dot <= 0); "
+                f"rotate the pose/camera by {facing.total_yaw_rad:.6f} rad "
+                "instead of mirroring pixels"
+            )
     tgt = np.asarray(obs.target_joints, dtype=np.float64)
     wts = np.asarray(obs.observation_weights, dtype=np.float64)
     q_fit = _solve(tgt, wts, obs.phases, cfg)
+    pose = None if facing is None else rotate_pose_to_facing(_grip_stack(q_fit), facing)
     lr = np.asarray(cfg.lumbar_split_ratios if cfg.trunk_coupled else (0.5, 0.5, 0.5))
     tr = np.asarray(cfg.thoracic_split_ratios if cfg.trunk_coupled else (0.5, 0.5, 0.5))
     g = evaluate_trajectory_gates(q_fit, obs.phases, cfg)
@@ -335,6 +591,10 @@ def fit_tiger_trajectory(
         bool(g["foot_contact_gate_passed"]),
         rmse,
         claim,
+        facing_yaw_rad=None if pose is None else pose.yaw_rad,
+        facing_dot_before=None if pose is None else pose.dot_before,
+        facing_dot_after=None if pose is None else pose.dot_after,
+        facing_pose=pose,
     )
 
 

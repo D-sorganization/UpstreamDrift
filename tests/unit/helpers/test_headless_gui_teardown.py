@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import time
+import weakref
 
 import pytest
 
@@ -40,10 +42,12 @@ def test_stop_matplotlib_animations_halts_pyplot_funcanimation() -> None:
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation
 
+    from matplotlib.artist import Artist
+
     fig, _ax = plt.subplots()
     ticks = {"n": 0}
 
-    def _tick(_frame: int) -> list[object]:
+    def _tick(_frame: int) -> list[Artist]:
         ticks["n"] += 1
         return []
 
@@ -56,7 +60,7 @@ def test_stop_matplotlib_animations_halts_pyplot_funcanimation() -> None:
         cache_frame_data=False,
     )
     try:
-        assert isinstance(fig._animated, bool), (
+        assert isinstance(getattr(fig, "_animated", None), bool), (
             "precondition: _animated is not the anim"
         )
         fig.canvas.draw()
@@ -92,7 +96,9 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
     canvas = MplCanvas(width=4, height=3, dpi=80)
     ticks = {"n": 0}
 
-    def _tick(_frame: int) -> list[object]:
+    from matplotlib.artist import Artist
+
+    def _tick(_frame: int) -> list[Artist]:
         ticks["n"] += 1
         return []
 
@@ -120,3 +126,159 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
     finally:
         if not canvas._canvas_closed:
             canvas.close_canvas()
+
+
+def test_deleted_qtagg_idle_draw_does_not_touch_freed_cpp() -> None:
+    """A deleted QtAgg canvas must not draw, and must survive later GC (#16271).
+
+    ``unit-test-gate`` shard 3/3 runs Qt canvas tests in the same xdist worker
+    as ``logo_env``. ``draw_idle`` posts ``_draw_idle`` on a ``QTimer``. When
+    that fires after Qt has deleted the C++ object, matplotlib raises
+    ``RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg has been
+    deleted``. The Python wrapper then stays in a reference cycle until a
+    later allocation (FastAPI ``include_router`` inside ``logo_env``) collects
+    it and the worker SIGSEGV's.
+    """
+    pytest.importorskip("PyQt6")
+    pytest.importorskip("matplotlib")
+    from PyQt6 import sip
+    from PyQt6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        QApplication([])
+    import matplotlib
+
+    matplotlib.use("QtAgg", force=True)
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
+
+    canvas = FigureCanvasQTAgg(Figure())
+    canvas.draw_idle()
+    assert canvas._draw_pending is True
+    sip.delete(canvas)
+    assert sip.isdeleted(canvas)
+
+    canvas._draw_idle()
+
+    assert canvas._draw_pending is False
+    from tests.helpers.headless_gui_teardown import headless_test_teardown
+
+    headless_test_teardown()
+    ref = weakref.ref(canvas)
+    del canvas
+    gc.collect()
+    survivor = ref()
+    assert survivor is not None
+    survivor._draw_idle()
+
+
+def test_idle_draw_pins_wrapper_when_cpp_dies_during_draw() -> None:
+    """Pin the wrapper when C++ dies inside matplotlib's own idle draw.
+
+    ``FigureCanvasQT._draw_idle`` swallows ``RuntimeError`` from ``draw()``.
+    The pre-check then still sees a live widget, the wrapper stays in the
+    figure cycle, and the next allocation's GC SIGSEGVs the shard 3 worker
+    on ``test_absolute_posix_path_blocked[/launcher]``.
+    """
+    pytest.importorskip("PyQt6")
+    pytest.importorskip("matplotlib")
+    from PyQt6 import sip
+    from PyQt6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        QApplication([])
+    import matplotlib
+
+    matplotlib.use("QtAgg", force=True)
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
+
+    from tests.helpers.headless_gui_teardown import _PINNED_CANVAS_IDS
+
+    canvas = FigureCanvasQTAgg(Figure())
+    canvas._draw_pending = True
+    assert not sip.isdeleted(canvas)
+    original_draw = FigureCanvasAgg.draw
+
+    def _draw_deletes_cpp(self: FigureCanvasQTAgg) -> None:
+        sip.delete(self)
+        raise RuntimeError(
+            "wrapped C/C++ object of type FigureCanvasQTAgg has been deleted"
+        )
+
+    FigureCanvasAgg.draw = _draw_deletes_cpp  # type: ignore[method-assign,assignment]
+    try:
+        canvas._draw_idle()
+    finally:
+        FigureCanvasAgg.draw = original_draw  # type: ignore[method-assign,assignment]
+
+    assert sip.isdeleted(canvas)
+    assert id(canvas) in _PINNED_CANVAS_IDS
+
+
+def test_stop_animations_does_not_scan_the_heap() -> None:
+    """Stopping a figure's animations must not walk ``gc.get_objects()``.
+
+    That scan runs while deleted Qt wrappers are still reachable. On shard
+    3 it hung the hang-watchdog and the following GC segfaulted.
+    """
+    pytest.importorskip("PyQt6")
+    pytest.importorskip("matplotlib")
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    import matplotlib
+
+    matplotlib.use("QtAgg", force=True)
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
+
+    from tests.helpers.headless_gui_teardown import (
+        _stop_animations_on_figures,
+        install_deleted_qtagg_idle_guard,
+    )
+
+    install_deleted_qtagg_idle_guard()
+    from matplotlib.animation import FuncAnimation
+
+    fig = Figure()
+    canvas = FigureCanvasQTAgg(fig)
+    ticks = {"n": 0}
+
+    from matplotlib.artist import Artist
+
+    def _tick(_frame: int) -> list[Artist]:
+        ticks["n"] += 1
+        return []
+
+    anim = FuncAnimation(
+        fig,
+        _tick,
+        interval=30,
+        save_count=50,
+        blit=False,
+        cache_frame_data=False,
+    )
+    assert anim is not None, "precondition: animation stays referenced"
+    canvas.draw()
+    assert ticks["n"] >= 1, "precondition: animation timer is live"
+
+    original_get_objects = gc.get_objects
+
+    def _refuse_heap_scan() -> list[object]:
+        raise AssertionError("teardown walked gc.get_objects()")
+
+    gc.get_objects = _refuse_heap_scan  # type: ignore[method-assign,assignment]
+    try:
+        _stop_animations_on_figures([fig])
+        count_after_stop = ticks["n"]
+        app.processEvents()
+        time.sleep(0.15)
+        app.processEvents()
+        assert ticks["n"] == count_after_stop
+    finally:
+        gc.get_objects = original_get_objects  # type: ignore[method-assign,assignment]
+        canvas.close()

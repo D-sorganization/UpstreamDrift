@@ -29,6 +29,16 @@ header line. There are no aggregates, byte sizes or authorship in it, so two
 PRs that touch different shared paths merge cleanly with git's line merge
 (UD #12833; the v1 file and its markdown twin conflicted on every merge).
 
+Sharding (UD #16065): ``--shard`` leaves that base file untouched and writes one
+JSON document per entry that differs from it, under
+``docs/shared_tools/divergence_inventory.d/<id>.json`` (``<id>`` = the slug of
+the inventory path plus a digest of it). ``load_merged`` overlays those
+fragments on the base -- a record replaces the base entry of the same path, a
+``removed`` tombstone drops it -- so a PR that adds, converges or deletes one
+shared path changes exactly one new file and cannot conflict, even when two PRs
+insert at the same position in the base. ``--check`` reads that merged view;
+``--write`` regenerates the base and prunes the fragments it now covers.
+
 ``--report`` prints the volatile view (package totals, byte deltas, last-touch
 authorship) as markdown on stdout; it is computed on demand and never
 committed. ``--check`` regenerates the inventory and fails when a path's
@@ -41,12 +51,14 @@ Program: D-sorganization/Repository_Management#1505 (Phase 1, pillar P1).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
 import subprocess  # nosec B404 - fixed git invocations, no shell
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -59,10 +71,18 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_UD_ROOT = Path("src/shared/python")
 DEFAULT_TOOLS_ROOT = Path("vendor/ud-tools/src/shared/python")
 DEFAULT_JSON = Path("docs/shared_tools/divergence_inventory.v2.jsonl")
+DEFAULT_FRAGMENTS_DIR = Path("docs/shared_tools/divergence_inventory.d")
+_VENDOR_PIN_PATH = "vendor/ud-tools"
+_GENERATOR_PATH = "scripts/shared_tools/divergence_inventory.py"
+_CHANGES_PREFIX = "changes/"
 
 # The only per-path fields that are committed (stable under unrelated edits).
 STABLE_FIELDS = ("path", "classification", "package", "spelling_only")
 HEADER_FIELDS = ("schema_version", "tools_pin", "ud_root", "tools_root")
+
+# Length of the path digest that makes a fragment id collision-free.
+_FRAGMENT_ID_CHARS = 12
+_FRAGMENT_UNSAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class InventoryFormatError(ValueError):
@@ -131,9 +151,15 @@ class Inventory:
 
     @property
     def counts(self) -> Counter[str]:
+        """Classification totals over every recorded shared path."""
         return Counter(record.classification for record in self.files)
 
     def by_package(self) -> dict[str, Counter[str]]:
+        """Return per-package classification counts, sorted by package name.
+
+        A spelling-only file counts under its own classification and again
+        under ``"spelling-only"``, so the values are not a partition.
+        """
         table: dict[str, Counter[str]] = defaultdict(Counter)
         for record in self.files:
             table[record.package][record.classification] += 1
@@ -418,10 +444,8 @@ def _parse_lines(json_path: Path) -> list[dict[str, object]]:
     return parsed
 
 
-def _validate_record(
-    json_path: Path, number: int, record: dict[str, object], previous: object
-) -> None:
-    where = f"{json_path}:{number}"
+def _validate_stable_fields(where: str, record: dict[str, object]) -> None:
+    """Check one record against the committed stable schema."""
     if set(record) != set(STABLE_FIELDS):
         raise InventoryFormatError(
             f"{where}: fields {sorted(record)} != {sorted(STABLE_FIELDS)}"
@@ -434,8 +458,6 @@ def _validate_record(
         record["spelling_only"], bool
     ):
         raise InventoryFormatError(f"{where}: bad field types")
-    if previous is not None and str(record["path"]) <= str(previous):
-        raise InventoryFormatError(f"{where}: records not sorted/unique")
 
 
 def load_committed(
@@ -459,9 +481,172 @@ def load_committed(
         )
     previous: object = None
     for number, record in enumerate(records, start=2):
-        _validate_record(json_path, number, record, previous)
+        where = f"{json_path}:{number}"
+        _validate_stable_fields(where, record)
+        if previous is not None and str(record["path"]) <= str(previous):
+            raise InventoryFormatError(f"{where}: records not sorted/unique")
         previous = record["path"]
     return header, records
+
+
+# --------------------------------------------------------------------------
+# Per-entry fragments (UD #16065)
+# --------------------------------------------------------------------------
+
+
+def fragment_filename(path: str) -> str:
+    """Return the deterministic fragment name that owns inventory ``path``.
+
+    The slug is only there for reviewers; the digest of the full path makes the
+    id collision-free, so two PRs land on one fragment file only when they
+    classify the same shared path -- which is a genuine semantic conflict.
+    """
+    digest = hashlib.sha256(path.encode("utf-8")).hexdigest()[:_FRAGMENT_ID_CHARS]
+    return f"{_FRAGMENT_UNSAFE_RE.sub('_', path) or 'entry'}-{digest}.json"
+
+
+def _read_fragment(path: Path) -> tuple[str, dict[str, object] | None]:
+    """Parse one fragment document into its ``(inventory path, record)``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise InventoryFormatError(f"{path}: cannot read fragment: {exc}") from exc
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        raise InventoryFormatError(f"{path}: not JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise InventoryFormatError(f"{path}: expected an object")
+    if value.get("schema_version") != SCHEMA_VERSION:
+        raise InventoryFormatError(
+            f"{path}: schema_version {value.get('schema_version')!r} != "
+            f"{SCHEMA_VERSION}; regenerate with --shard"
+        )
+    declared = value.get("path")
+    if not isinstance(declared, str) or not declared:
+        raise InventoryFormatError(f"{path}: fragment needs a non-empty 'path'")
+    if ("record" in value) == ("removed" in value):
+        raise InventoryFormatError(
+            f"{path}: fragment needs exactly one of 'record' or 'removed'"
+        )
+    if "removed" in value:
+        if value["removed"] is not True:
+            raise InventoryFormatError(f"{path}: 'removed' must be true")
+        return declared, None
+    record = value["record"]
+    if not isinstance(record, dict):
+        raise InventoryFormatError(f"{path}: 'record' must be an object")
+    _validate_stable_fields(str(path), record)
+    if str(record["path"]) != declared:
+        raise InventoryFormatError(
+            f"{path}: record path {str(record['path'])!r} != fragment path {declared!r}"
+        )
+    return declared, record
+
+
+def load_fragments(fragments_dir: Path) -> dict[str, dict[str, object] | None]:
+    """Read every ``*.json`` fragment below ``fragments_dir`` (UD #16065).
+
+    Maps an inventory path to its stable record, or to ``None`` for a tombstone;
+    an absent directory means "no fragments". Raises ``InventoryFormatError`` on
+    a document that violates the fragment schema, on two fragments claiming one
+    entry id, or on a name that is not the deterministic id of its path.
+    """
+    if not fragments_dir.is_dir():
+        return {}
+    found: dict[str, dict[str, object] | None] = {}
+    origin: dict[str, Path] = {}
+    for path in sorted(fragments_dir.rglob("*.json")):
+        declared, record = _read_fragment(path)
+        if declared in origin:
+            raise InventoryFormatError(
+                f"{path}: duplicate inventory path {declared!r}, already claimed by "
+                f"{origin[declared]}"
+            )
+        expected = fragment_filename(declared)
+        if path.name != expected:
+            raise InventoryFormatError(
+                f"{path}: fragment id must be {expected} for path {declared!r} "
+                f"(run --shard instead of naming it by hand)"
+            )
+        origin[declared] = path
+        found[declared] = record
+    return found
+
+
+def _merge_records(
+    base_records: list[dict[str, object]],
+    fragments: dict[str, dict[str, object] | None],
+) -> dict[str, dict[str, object]]:
+    """Overlay ``fragments`` on the base records, keyed by inventory path."""
+    merged = {str(record["path"]): record for record in base_records}
+    for path, record in fragments.items():
+        if record is None:
+            merged.pop(path, None)
+        else:
+            merged[path] = record
+    return merged
+
+
+def _covered_by_base(
+    base: dict[str, dict[str, object]],
+    path: str,
+    record: dict[str, object] | None,
+) -> bool:
+    """True when the base JSONL alone already states this entry."""
+    return path not in base if record is None else base.get(path) == record
+
+
+def load_merged(
+    json_path: Path, fragments_dir: Path | None = None
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Return the effective ``(header, records)`` of the base plus its fragments.
+
+    Records stay sorted by path and hold exactly the stable fields, so the
+    merged view is interchangeable with the base file alone (UD #16065).
+    """
+    header, records = load_committed(json_path)
+    fragments = load_fragments(fragments_dir) if fragments_dir else {}
+    if not fragments:
+        return header, records
+    merged = _merge_records(records, fragments)
+    return header, [merged[path] for path in sorted(merged)]
+
+
+def shard_inventory(
+    repo_root: Path, json_path: Path, fragments_dir: Path
+) -> list[Path]:
+    """Write one fragment per path whose facts differ from the committed view.
+
+    The base JSONL is never rewritten -- that is what keeps unrelated PRs off the
+    same line. A path that left the trees becomes a tombstone, a fragment the
+    base already covers is deleted, and a second run writes nothing.
+    """
+    base_records = load_committed(json_path)[1]
+    fragments = load_fragments(fragments_dir)
+    base = {str(record["path"]): record for record in base_records}
+    committed = _merge_records(base_records, fragments)
+    current = {
+        str(entry["path"]): entry
+        for entry in build_inventory(repo_root, with_authorship=False).stable_core()
+    }
+    written: list[Path] = []
+    for path in sorted(set(base) | set(current) | set(fragments)):
+        record = current.get(path)
+        fragment = fragments_dir / fragment_filename(path)
+        if record == committed.get(path):
+            if _covered_by_base(base, path, record) and fragment.is_file():
+                fragment.unlink()
+            continue
+        body = (
+            {"schema_version": SCHEMA_VERSION, "path": path, "removed": True}
+            if record is None
+            else {"schema_version": SCHEMA_VERSION, "path": path, "record": record}
+        )
+        fragment.parent.mkdir(parents=True, exist_ok=True)
+        fragment.write_text(json.dumps(body) + "\n", encoding="utf-8", newline="\n")
+        written.append(fragment)
+    return written
 
 
 def render_package_table(inventory: Inventory) -> str:
@@ -493,6 +678,14 @@ def render_package_table(inventory: Inventory) -> str:
 
 
 def render_markdown(inventory: Inventory) -> str:
+    """Render the human-readable divergence report.
+
+    Pairs the package summary with one table per package of diverged paths,
+    sized by byte delta and dated by last touch. The two last-touch columns
+    render as ``?`` unless the inventory was built with ``with_authorship`` --
+    which is why this output is printed by ``--report`` and never committed
+    (UD #12833).
+    """
     authorship_by_path = {entry.path: entry for entry in inventory.authorship}
     parts = [
         "# Shared Tools Divergence Inventory",
@@ -556,12 +749,18 @@ def render_markdown(inventory: Inventory) -> str:
 # --------------------------------------------------------------------------
 
 
-def check_inventory(repo_root: Path, json_path: Path) -> list[str]:
-    """Return a list of staleness errors (empty when the JSON is current)."""
+def check_inventory(
+    repo_root: Path, json_path: Path, fragments_dir: Path = DEFAULT_FRAGMENTS_DIR
+) -> list[str]:
+    """Return a list of staleness errors (empty when the JSON is current).
+
+    ``fragments_dir`` is relative to ``repo_root``; the base file plus its
+    fragments form the committed view that the trees are checked against.
+    """
     if not json_path.is_file():
         return [f"inventory missing: {json_path}"]
     try:
-        header, committed_files = load_committed(json_path)
+        header, committed_files = load_merged(json_path, repo_root / fragments_dir)
     except (OSError, ValueError) as exc:
         return [f"inventory unreadable: {json_path}: {exc}"]
     current = build_inventory(repo_root, with_authorship=False)
@@ -577,8 +776,10 @@ def check_inventory(repo_root: Path, json_path: Path) -> list[str]:
         old = committed_core.get(path)
         new = current_core.get(path)
         if old is None:
+            # path comes from the union, so it must live in current_core here.
             errors.append(
-                f"new path not in inventory: {path} ({new['classification']})"
+                f"new path not in inventory: {path} "
+                f"({current_core[path]['classification']})"
             )
         elif new is None:
             errors.append(f"path no longer exists: {path}")
@@ -591,6 +792,47 @@ def check_inventory(repo_root: Path, json_path: Path) -> list[str]:
     return errors
 
 
+def check_no_unnecessary_base_edit(changed_files: Sequence[str]) -> list[str]:
+    """Reject feature-PR edits to the base JSONL when ``--shard`` applies.
+
+    Precondition: ``changed_files`` is a sequence of repo-relative paths
+    (POSIX or Windows separators).
+    Postcondition: returns an empty list when ``DEFAULT_JSON`` is untouched
+    or when the diff is a ``vendor/ud-tools`` pin bump, a generator change
+    (``scripts/shared_tools/divergence_inventory.py``), or a dedicated
+    compaction PR (only the base JSONL, ``divergence_inventory.d/``
+    fragments, and ``changes/*.md``). Otherwise returns a single-item list
+    with actionable ``--shard`` remediation guidance (UD #16065).
+    """
+    normalised = [
+        path.replace("\\", "/").removeprefix("./") for path in changed_files if path
+    ]
+    base_path = DEFAULT_JSON.as_posix()
+    if base_path not in normalised:
+        return []
+    if any(
+        path == _VENDOR_PIN_PATH or path.startswith(f"{_VENDOR_PIN_PATH}/")
+        for path in normalised
+    ):
+        return []
+    if _GENERATOR_PATH in normalised:
+        return []
+    fragments_prefix = f"{DEFAULT_FRAGMENTS_DIR.as_posix()}/"
+    if all(
+        path == base_path
+        or path.startswith(fragments_prefix)
+        or (path.startswith(_CHANGES_PREFIX) and path.endswith(".md"))
+        for path in normalised
+    ):
+        return []
+    return [
+        f"{base_path} was edited without a {_VENDOR_PIN_PATH} pin bump, "
+        f"generator change, or dedicated compaction PR; restore {base_path} "
+        f"and run `python3 -m scripts.shared_tools.divergence_inventory "
+        f"--shard` instead (UD #16065)."
+    ]
+
+
 def _write_outputs(inventory: Inventory, repo_root: Path, json_path: Path) -> None:
     (repo_root / json_path).parent.mkdir(parents=True, exist_ok=True)
     (repo_root / json_path).write_text(
@@ -598,20 +840,54 @@ def _write_outputs(inventory: Inventory, repo_root: Path, json_path: Path) -> No
     )
 
 
+def _prune_fragments(json_path: Path, fragments_dir: Path) -> list[Path]:
+    """Delete fragments whose effect the freshly written base already carries."""
+    if not fragments_dir.is_dir():
+        return []
+    base = {str(record["path"]): record for record in load_committed(json_path)[1]}
+    pruned: list[Path] = []
+    for path, record in load_fragments(fragments_dir).items():
+        fragment = fragments_dir / fragment_filename(path)
+        if _covered_by_base(base, path, record) and fragment.is_file():
+            fragment.unlink()
+            pruned.append(fragment)
+    return pruned
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
+    """Return the CLI parser for this inventory tool.
+
+    ``--write``, ``--shard`` and ``--check`` are mutually exclusive modes: the
+    first owns the base JSONL, the second only the fragment directory, the
+    third compares the merged view without writing. Path options stay
+    repo-root-relative so the tool behaves identically from any cwd.
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo-root", type=Path, default=_REPO_ROOT)
     parser.add_argument("--json", type=Path, default=DEFAULT_JSON)
+    parser.add_argument(
+        "--fragments-dir",
+        type=Path,
+        default=DEFAULT_FRAGMENTS_DIR,
+        help="Per-entry fragment directory merged with --json (UD #16065).",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--write",
         action="store_true",
-        help="Regenerate the committed stable-facts JSONL.",
+        help="Regenerate the base JSONL and compact fragments "
+        "(for vendor/ud-tools pin bumps and periodic compaction only).",
+    )
+    mode.add_argument(
+        "--shard",
+        action="store_true",
+        help="Default for feature PRs: write one fragment per path that "
+        "differs from the base JSONL, leaving that file untouched.",
     )
     mode.add_argument(
         "--check",
         action="store_true",
-        help="Fail (exit 1) when the committed JSONL is stale.",
+        help="Fail (exit 1) when the base JSONL plus fragments is stale.",
     )
     mode.add_argument(
         "--report",
@@ -632,18 +908,48 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected mode and return its process exit status.
+
+    Postcondition: only a stale ``--check`` returns 1; every other mode returns
+    0, including a shard run that wrote nothing. The default mode (no flag) and
+    ``--write`` both end by printing the package table.
+    """
     args = build_arg_parser().parse_args(argv)
     repo_root = args.repo_root.resolve()
     if args.check:
-        errors = check_inventory(repo_root, repo_root / args.json)
+        errors = check_inventory(repo_root, repo_root / args.json, args.fragments_dir)
         if errors:
-            print("divergence inventory is STALE; regenerate with --write:")
+            needs_base_write = any(
+                error.startswith(("tools_pin drift:", "schema_version"))
+                or "schema_version" in error
+                for error in errors
+            )
+            if needs_base_write:
+                print(
+                    "divergence inventory is STALE (tools_pin/schema drift); "
+                    "regenerate the base JSONL with "
+                    "`python3 -m scripts.shared_tools.divergence_inventory --write`:"
+                )
+            else:
+                print(
+                    "divergence inventory is STALE; update fragments with "
+                    "`python3 -m scripts.shared_tools.divergence_inventory --shard` "
+                    "(--write is for compaction and vendor/ud-tools pin bumps only):"
+                )
             for error in errors[:50]:
                 print(f"  - {error}")
             if len(errors) > 50:
                 print(f"  ... and {len(errors) - 50} more")
             return 1
         print(f"divergence inventory is current ({args.json}).")
+        return 0
+    if args.shard:
+        fragments = shard_inventory(
+            repo_root, repo_root / args.json, repo_root / args.fragments_dir
+        )
+        print(f"sharded {len(fragments)} fragment(s) into {args.fragments_dir}")
+        for fragment in fragments:
+            print(f"  + {fragment.name}")
         return 0
     inventory = build_inventory(
         repo_root, with_authorship=args.report and not args.no_authorship
@@ -657,6 +963,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         _write_outputs(inventory, repo_root, args.json)
         print(f"wrote {args.json}")
+        pruned = _prune_fragments(repo_root / args.json, repo_root / args.fragments_dir)
+        if pruned:
+            print(f"compacted {len(pruned)} fragment(s) into {args.json}")
     print(render_package_table(inventory))
     return 0
 

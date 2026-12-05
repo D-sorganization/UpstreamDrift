@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class FinancialRequest(BaseModel):
+
+class FinancialRequest(FiniteRequest):
     """Request model for financial analysis calculation."""
 
     # Plant Capacity & Operations

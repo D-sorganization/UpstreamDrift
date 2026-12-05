@@ -7,8 +7,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .base import FiniteRequest
 
-class RotationConverterRequest(BaseModel):
+
+class RotationConverterRequest(FiniteRequest):
     """Request model for converting a rotation representation.
 
     Exactly one of the representations should be provided.
@@ -56,7 +58,7 @@ class RotationConverterResponse(BaseModel):
     )
 
 
-class ReferenceFrameConversionRequest(BaseModel):
+class ReferenceFrameConversionRequest(FiniteRequest):
     """Request model for reference-frame and Lie-group educational operations."""
 
     operation: Literal[

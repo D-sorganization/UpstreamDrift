@@ -96,7 +96,9 @@ def _scratch_bundle(root: Path, profiles: dict, commit: str) -> None:
     final._write_final_receipts(root, manifest)
 
 
-def test_cli_digest_matches_fresh_finalization_digest(tmp_path, monkeypatch):
+def test_cli_digest_matches_fresh_finalization_digest(
+    tmp_path, monkeypatch, checkout_only_modules
+):
     """CLI and finalizer agree on a freshly validated complete scratch bundle."""
     from src.shared.python.model_appearance.player_models import (
         player_ids,
@@ -104,6 +106,8 @@ def test_cli_digest_matches_fresh_finalization_digest(tmp_path, monkeypatch):
     )
 
     repo = Path(__file__).resolve().parents[3]
+    # Earlier tests in the shard can leave foreign src.* modules cached (#16268).
+    checkout_only_modules(repo)
     commit = "a" * 40
     profiles = {player: player_profile(player) for player in player_ids()}
     scratch = tmp_path / "golfer-delivery-scratch-test"
@@ -147,7 +151,8 @@ def test_two_independent_one_player_exports_have_stable_digest_inputs(
     from scripts import prepare_golfer_delivery as runner
     from src.shared.python.model_appearance.player_models import player_profile
 
-    monkeypatch.setenv("MUJOCO_GL", "egl")
+    # MuJoCo rejects "egl" on Windows; wgl is its native Windows backend.
+    monkeypatch.setenv("MUJOCO_GL", "wgl" if sys.platform.startswith("win") else "egl")
     repo = Path(__file__).resolve().parents[3]
     profile = player_profile(PLAYER)
     outputs = []

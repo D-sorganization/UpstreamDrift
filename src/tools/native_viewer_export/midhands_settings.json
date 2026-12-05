@@ -12,5 +12,6 @@
     "total": "Total (ZTCF + ZVCF)"
   },
   "key_text": "both hands at their midpoint, force + couple (curl)",
-  "gain_text": "drawn {gain:g}x"
+  "gain_text": "drawn {gain:g}x",
+  "compare_text": "hands beside the midhands equivalent"
 }

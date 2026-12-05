@@ -70,18 +70,46 @@ def catalog_profiles(repo: Path) -> dict[str, dict[str, Any]]:
     return {player: player_profile(player) for player in PLAYERS}
 
 
+def _recorded_module_paths(module: object) -> tuple[object, ...]:
+    """Return the file and package paths recorded on ``module``.
+
+    A namespace ``__path__`` recomputes itself from ``sys.modules[parent]``
+    on every iteration. After that parent has been removed, iteration raises
+    ``KeyError`` (#16268). The path stored at import time is what the checkout
+    gate must judge.
+
+    Postcondition: the result does not require the parent module to still be
+    cached.
+    """
+    file_path = getattr(module, "__file__", None)
+    search_path = getattr(module, "__path__", None)
+    if search_path is None:
+        return (file_path,)
+    if type(search_path).__name__ == "_NamespacePath":
+        return (file_path, *search_path._path)
+    return (file_path, *search_path)
+
+
+def _module_outside_checkout(module: object, repo: Path) -> bool:
+    """True when any recorded path for ``module`` resolves outside ``repo``.
+
+    Precondition: ``repo`` is an absolute path.
+    """
+    return any(
+        path and not Path(path).resolve().is_relative_to(repo)
+        for path in _recorded_module_paths(module)
+    )
+
+
 def _prepare_checkout(repo: Path) -> Path:
     repo = Path(repo).resolve(strict=True)
     if not Path(__file__).resolve().is_relative_to(repo):
         raise ValueError("Gate script is outside the verified checkout")
     for name, module in sys.modules.items():
-        if name.partition(".")[0] in {"src", "scripts"}:
-            paths = (
-                getattr(module, "__file__", None),
-                *getattr(module, "__path__", ()),
-            )
-            if any(p and not Path(p).resolve().is_relative_to(repo) for p in paths):
-                raise ValueError(f"Cached project module is outside checkout: {name}")
+        if name.partition(".")[0] in {"src", "scripts"} and _module_outside_checkout(
+            module, repo
+        ):
+            raise ValueError(f"Cached project module is outside checkout: {name}")
     sys.path[:0] = [str(repo), str(repo / "src"), str(repo / "vendor/ud-tools/src")]
     return repo
 
@@ -186,14 +214,33 @@ def _read_regular(path: Path) -> bytes:
         os.close(descriptor)
 
 
+def _current_uid() -> int | None:
+    """Return the active uid, or None where the platform models no ownership."""
+    getuid = getattr(os, "getuid", None)
+    return None if getuid is None else getuid()
+
+
+def _require_private_scratch_root(mode: int, uid: int, current_uid: int | None) -> None:
+    """Reject a scratch tree another local principal could rewrite.
+
+    Applied only where the mode bits gate access. ``current_uid`` is None on a
+    platform with no POSIX ownership, where ``st_mode`` is synthesised from the
+    DOS read-only attribute: every directory reports ``0o777`` and
+    ``Path.chmod`` cannot clear the group/world write bits, so testing them
+    would reject every such export while protecting nothing. The regular-file
+    checks and inventory hashes still bind the exact reviewed bytes.
+    """
+    if current_uid is None:
+        return
+    if uid != current_uid or mode & 0o022:
+        raise ValueError("Scratch directory must be owned and not group/world writable")
+
+
 def _verified_inventory(root: Path, manifest_bytes: bytes) -> list[tuple[str, str]]:
     """Hash the exact scratch tree, including its manifest and receipt indexes."""
     root = Path(root).resolve(strict=True)
     root_stat = root.stat()
-    if (
-        hasattr(os, "getuid") and root_stat.st_uid != os.getuid()
-    ) or root_stat.st_mode & 0o022:
-        raise ValueError("Scratch directory must be owned and not group/world writable")
+    _require_private_scratch_root(root_stat.st_mode, root_stat.st_uid, _current_uid())
     if (root / "models").is_symlink() or not (root / "models").is_dir():
         raise ValueError("Scratch bundle has no regular models directory")
     inventory: list[tuple[str, str]] = []

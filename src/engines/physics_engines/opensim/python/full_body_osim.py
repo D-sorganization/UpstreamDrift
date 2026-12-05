@@ -13,33 +13,35 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
-from pathlib import Path
 import sys
-from typing import Any
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only; parse via DefusedET
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from src.engines.physics_engines.opensim.python import club_visuals
-from src.engines.physics_engines.opensim.python.full_body_grip_topology import (
-    build_bushing_spec,
-)
-from src.shared.python.contracts import precondition
-from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
 from src.engines.physics_engines.opensim.python.full_body_grip_contact import (
     ContactGripConfig,
     build_contact_grip,
+)
+from src.engines.physics_engines.opensim.python.full_body_grip_topology import (
+    build_bushing_spec,
 )
 from src.shared.python.club_body_names import (
     CANONICAL_CLUB_HEAD_NAME,
     SPEC_CLUB_HEAD_BODY_NAME,
 )
+from src.shared.python.contracts import precondition
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.grip_contact import GripInterface
-from src.shared.python.motion_matching.full_body_schema import require_full_body_schema
 from src.shared.python.model_appearance.club_assembly import assembly_from_spec
 from src.shared.python.model_appearance.hand_spec import resolved_hand_spec
+from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
+from src.shared.python.motion_matching.full_body_schema import require_full_body_schema
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +52,26 @@ DEFAULT_CLUB_GEOMETRY_REF = ""  # bare names; loaders register models/geometry/c
 GRIP_MODELS = ("weld", "bushing", "contact")
 _SHAFT_LINK = re.compile(r"/Shaft Link (\d+)$")
 DEFAULT_GRIP_MODEL = "weld"
+
+
+@dataclass(frozen=True)
+class ClubVisuals:
+    """Club meshes as the saved model references them, and their finish.
+
+    ``geometry_ref`` is the directory (relative to the model file, or
+    absolute) holding the STLs from ``club_visuals.write_club_assets``; ``""``
+    keeps bare names for loaders to resolve and ``None`` leaves the club bare.
+    ``finish`` is the appearance-library material for the shaft and head.
+    """
+
+    geometry_ref: str | None = DEFAULT_CLUB_GEOMETRY_REF
+    finish: str = club_visuals.DEFAULT_FINISH
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.finish, str) or not self.finish.strip():
+            raise ValueError(
+                f"club finish must be a non-empty name, got {self.finish!r}"
+            )
 
 
 def _format_numbers(values: Sequence[float] | np.ndarray) -> str:
@@ -768,6 +790,43 @@ def _check_grip_model(
         raise ValueError("grip_contact is only valid with grip_model='contact'")
 
 
+def _fill_full_body_model(
+    model: ET.Element,
+    spec: Mapping[str, Any],
+    choices: Mapping[str, Any],
+    interface: GripInterface | None,
+    grip_contact: ContactGripConfig | None,
+) -> tuple[list[str], Any]:
+    """Fill body, joint, constraint, force, and contact-grip sections."""
+    _build_ground(model)
+
+    grav = spec.get("gravity_m_s2", [0.0, -GRAVITY_M_S2, 0.0])
+    ET.SubElement(model, "gravity").text = _format_numbers(grav)
+    ET.SubElement(model, "length_units").text = "m"
+    ET.SubElement(model, "force_units").text = "N"
+
+    _build_bodyset(model, spec, choices["club_geometry_ref"], choices["club_finish"])
+    coords = _build_jointset(model, spec)
+
+    # ControllerSet (empty container for OpenSim compliance)
+    cset = ET.SubElement(model, "ControllerSet", attrib={"name": "controllerset"})
+    ET.SubElement(cset, "objects")
+    ET.SubElement(cset, "groups")
+
+    _build_constraintset(model, spec, closure_type=choices["closure_type"])
+    _build_forceset(model, spec, coords, actuate_root=choices["actuate_root"])
+    if interface is not None and choices["grip_model"] == "bushing":
+        _build_bushing_forces(model, spec, interface)
+    _build_markerset(model, spec)
+    _build_contact_geometries(model, spec)
+    contact_receipt = None
+    if interface is not None and grip_contact is not None:
+        contact_receipt = build_contact_grip(
+            model, spec, interface, grip_contact, _grip_body_names(spec)
+        )
+    return coords, contact_receipt
+
+
 @precondition(
     lambda spec, **kwargs: bool(spec), "spec mapping or bytes must not be empty"
 )
@@ -777,8 +836,7 @@ def export_full_body_osim(
     model_name: str = "full_body_anthro_driver",
     closure_type: str = DEFAULT_CLOSURE_TYPE,
     actuate_root: bool = False,
-    club_geometry_ref: str | None = DEFAULT_CLUB_GEOMETRY_REF,
-    club_finish: str = club_visuals.DEFAULT_FINISH,
+    club: ClubVisuals = ClubVisuals(),
     grip_model: str = DEFAULT_GRIP_MODEL,
     grip_interface: GripInterface | None = None,
     grip_contact: ContactGripConfig | None = None,
@@ -795,12 +853,8 @@ def export_full_body_osim(
         Grip loop-closure formulation ("weld" or "point_pair").
     actuate_root : bool
         Whether to generate CoordinateActuators for root 6-DOF coordinates.
-    club_geometry_ref : str | None
-        Directory, as the saved model references it (relative to the model
-        file, or absolute), holding the club STLs written by
-        ``club_visuals.write_club_assets``; ``None`` leaves the club bare.
-    club_finish : str
-        Appearance-library material for the shaft and head.
+    club : ClubVisuals
+        Club mesh directory (``None`` leaves the club bare) and finish.
     grip_model : str
         ``"weld"`` (default, rigid closure), ``"bushing"`` (free club, one
         six-axis ``BushingForce`` per hand; wrench is the force on the club)
@@ -827,33 +881,19 @@ def export_full_body_osim(
 
     root = ET.Element("OpenSimDocument", attrib={"Version": "40000"})
     model = ET.SubElement(root, "Model", attrib={"name": model_name})
-
-    _build_ground(model)
-
-    grav = spec.get("gravity_m_s2", [0.0, -9.80665, 0.0])
-    ET.SubElement(model, "gravity").text = _format_numbers(grav)
-    ET.SubElement(model, "length_units").text = "m"
-    ET.SubElement(model, "force_units").text = "N"
-
-    _build_bodyset(model, spec, club_geometry_ref, club_finish)
-    coords = _build_jointset(model, spec)
-
-    # ControllerSet (empty container for OpenSim compliance)
-    cset = ET.SubElement(model, "ControllerSet", attrib={"name": "controllerset"})
-    ET.SubElement(cset, "objects")
-    ET.SubElement(cset, "groups")
-
-    _build_constraintset(model, spec, closure_type=closure_type)
-    _build_forceset(model, spec, coords, actuate_root=actuate_root)
-    if interface is not None and grip_model == "bushing":
-        _build_bushing_forces(model, spec, interface)
-    _build_markerset(model, spec)
-    _build_contact_geometries(model, spec)
-    contact_receipt = None
-    if interface is not None and grip_contact is not None:
-        contact_receipt = build_contact_grip(
-            model, spec, interface, grip_contact, _grip_body_names(spec)
-        )
+    coords, contact_receipt = _fill_full_body_model(
+        model,
+        spec,
+        {
+            "closure_type": closure_type,
+            "actuate_root": actuate_root,
+            "club_geometry_ref": club.geometry_ref,
+            "club_finish": club.finish,
+            "grip_model": grip_model,
+        },
+        interface,
+        grip_contact,
+    )
 
     xml_text = ET.tostring(root, encoding="utf-8").decode("utf-8")
     model_sha = hashlib.sha256(raw_bytes).hexdigest()
@@ -870,7 +910,7 @@ def export_full_body_osim(
         "contact_sphere_count": len(spec["contact"]["spheres"]),
         "closure_type": closure_type,
         "actuate_root": actuate_root,
-        "club_geometry": _club_geometry_meta(spec, club_geometry_ref),
+        "club_geometry": _club_geometry_meta(spec, club.geometry_ref),
         "grip_model": grip_model,
     }
     if interface is not None:
@@ -956,7 +996,7 @@ def main() -> int:
         model_name=name,
         closure_type=args.closure_type,
         actuate_root=args.actuate_root,
-        club_geometry_ref=None if args.no_club_geometry else args.club_geometry_ref,
+        club=ClubVisuals(None if args.no_club_geometry else args.club_geometry_ref),
         grip_model=args.grip_model,
     )
 

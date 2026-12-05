@@ -1,7 +1,8 @@
 """Bounded least-squares objectives with explicit projected equality rows."""
 
 from collections.abc import Callable
-from typing import TypeAlias
+from dataclasses import dataclass
+from typing import NamedTuple, TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,37 +15,62 @@ class _EvaluationBudgetExceeded(Exception):
     """Stop before evaluating an additional physical residual."""
 
 
-def solve_equality_least_squares(
-    residual: Callable[[Array], Array],
-    jacobian: Callable[[Array], Array],
-    initial: Array,
-    lower: Array,
-    upper: Array,
-    *,
-    equality_start: int,
-    projection: Array,
-    max_iterations: int,
-    max_evaluations: int,
-    constraint_tolerance: float = 1e-8,
-    variable_scales: Array | None = None,
-) -> OptimizeResult:
-    """Minimize non-equality squared residuals subject to P @ equality_rows=0.
+@dataclass(frozen=True)
+class EqualityLeastSquaresOptions:
+    """Equality rows, projection, budgets, tolerance and optional variable scales.
 
-    The projection is fixed, finite and full row rank. It does not certify that
-    omitted physical rows vanish: callers must check full physical continuity.
-    Objective/constraint calls share each residual evaluation. Iterations and
-    evaluations have distinct limits. Budget exhaustion returns a previously
-    evaluated point and NEVER reports success. Selection prefers a feasible
-    lower-cost point, otherwise smaller projected violation. This is not fit
-    acceptance or an independent continuous replay.
-
-    Optional positive scales use x=initial+scales*y internally. Callbacks,
-    returned x/jac and active bounds retain physical units. No residual or
-    constraint scaling is applied. None preserves the original solver variables.
+    Construction rejects a non-finite or rank-deficient projection, a negative or
+    non-int equality start, non-positive int budgets and a non-positive tolerance.
     """
-    x0, lo, hi, p = (
-        np.array(v, dtype=float, copy=True) for v in (initial, lower, upper, projection)
-    )
+
+    equality_start: int
+    projection: Array
+    max_iterations: int
+    max_evaluations: int
+    constraint_tolerance: float = 1e-8
+    variable_scales: Array | None = None
+
+    def __post_init__(self) -> None:
+        p = np.array(self.projection, dtype=float, copy=True)
+        if (
+            p.ndim != 2
+            or not 0 < p.shape[0] <= p.shape[1]
+            or not np.isfinite(p).all()
+            or np.linalg.matrix_rank(p) != p.shape[0]
+        ):
+            raise ValueError("Invalid or rank-deficient equality projection")
+        equality_start = self.equality_start
+        constraint_tolerance = self.constraint_tolerance
+        if (
+            isinstance(equality_start, bool)
+            or not isinstance(equality_start, int)
+            or equality_start < 0
+            or any(
+                isinstance(v, bool) or not isinstance(v, int) or v <= 0
+                for v in (self.max_iterations, self.max_evaluations)
+            )
+            or not np.isfinite(constraint_tolerance)
+            or constraint_tolerance <= 0
+        ):
+            raise ValueError("Invalid equality location, budget or tolerance")
+        object.__setattr__(self, "projection", p)
+
+
+class _EqualityCallbacks(NamedTuple):
+    """Callbacks sharing one budgeted residual/Jacobian evaluation cache."""
+
+    objective: Callable[[Array], float]
+    gradient: Callable[[Array], Array]
+    constraint: Callable[[Array], Array]
+    constraint_jacobian: Callable[[Array], Array]
+    fallback: Callable[[], OptimizeResult]
+    evaluations: Callable[[], int]
+
+
+def _validated_bounds(
+    initial: Array, lower: Array, upper: Array
+) -> tuple[Array, Array, Array]:
+    x0, lo, hi = (np.array(v, dtype=float, copy=True) for v in (initial, lower, upper))
     if (
         x0.ndim != 1
         or not x0.size
@@ -56,25 +82,13 @@ def solve_equality_least_squares(
         or np.any(x0 > hi)
     ):
         raise ValueError("Invalid bounded initial variables")
-    if (
-        p.ndim != 2
-        or not 0 < p.shape[0] <= p.shape[1]
-        or not np.isfinite(p).all()
-        or np.linalg.matrix_rank(p) != p.shape[0]
-    ):
-        raise ValueError("Invalid or rank-deficient equality projection")
-    if (
-        isinstance(equality_start, bool)
-        or not isinstance(equality_start, int)
-        or equality_start < 0
-        or any(
-            isinstance(v, bool) or not isinstance(v, int) or v <= 0
-            for v in (max_iterations, max_evaluations)
-        )
-        or not np.isfinite(constraint_tolerance)
-        or constraint_tolerance <= 0
-    ):
-        raise ValueError("Invalid equality location, budget or tolerance")
+    return x0, lo, hi
+
+
+def _variable_scaling(
+    x0: Array, lo: Array, hi: Array, variable_scales: Array | None
+) -> tuple[Array, Array, tuple[Array, Array, Array]]:
+    """Return scale, offset and scaled (initial, lower, upper) for x=offset+scale*y."""
     scale = (
         np.ones_like(x0)
         if variable_scales is None
@@ -90,10 +104,19 @@ def solve_equality_least_squares(
         np.isfinite(v).all() for v in (scaled_initial, scaled_lower, scaled_upper)
     ):
         raise ValueError("Unrepresentable bounds for variable scales")
+    return scale, offset, (scaled_initial, scaled_lower, scaled_upper)
 
-    def physical(y: Array) -> Array:
-        return offset + scale * y
 
+def _equality_callbacks(
+    residual: Callable[[Array], Array],
+    jacobian: Callable[[Array], Array],
+    x0: Array,
+    options: EqualityLeastSquaresOptions,
+) -> _EqualityCallbacks:
+    """Build shared-cache callbacks that track the best evaluated fallback point."""
+    p, equality_start = options.projection, options.equality_start
+    max_evaluations = options.max_evaluations
+    constraint_tolerance = options.constraint_tolerance
     end = equality_start + p.shape[1]
     cache_key: bytes | None = None
     cache_r: Array = np.empty(0)
@@ -155,6 +178,58 @@ def solve_equality_least_squares(
     def constraint_jacobian(x: Array) -> Array:
         return p @ derivative(x)[equality_start:end]
 
+    def fallback() -> OptimizeResult:
+        return OptimizeResult(  # type: ignore[call-arg,arg-type]
+            {
+                "x": best_x,
+                "fun": best_cost,
+                "success": False,
+                "status": 9,
+                "message": "Physical residual evaluation budget exhausted; returned evaluated fallback",
+            }
+        )
+
+    def evaluations() -> int:
+        return count
+
+    return _EqualityCallbacks(
+        objective, gradient, constraint, constraint_jacobian, fallback, evaluations
+    )
+
+
+def solve_equality_least_squares(
+    residual: Callable[[Array], Array],
+    jacobian: Callable[[Array], Array],
+    initial: Array,
+    lower: Array,
+    upper: Array,
+    *,
+    options: EqualityLeastSquaresOptions,
+) -> OptimizeResult:
+    """Minimize non-equality squared residuals subject to P @ equality_rows=0.
+
+    The projection is fixed, finite and full row rank. It does not certify that
+    omitted physical rows vanish: callers must check full physical continuity.
+    Objective/constraint calls share each residual evaluation. Iterations and
+    evaluations have distinct limits. Budget exhaustion returns a previously
+    evaluated point and NEVER reports success. Selection prefers a feasible
+    lower-cost point, otherwise smaller projected violation. This is not fit
+    acceptance or an independent continuous replay.
+
+    Optional positive scales use x=initial+scales*y internally. Callbacks,
+    returned x/jac and active bounds retain physical units. No residual or
+    constraint scaling is applied. None preserves the original solver variables.
+    """
+    x0, lo, hi = _validated_bounds(initial, lower, upper)
+    scale, offset, scaled = _variable_scaling(x0, lo, hi, options.variable_scales)
+    scaled_initial, scaled_lower, scaled_upper = scaled
+
+    def physical(y: Array) -> Array:
+        return offset + scale * y
+
+    objective, gradient, constraint, constraint_jacobian, fallback, evaluations = (
+        _equality_callbacks(residual, jacobian, x0, options)
+    )
     try:
         result = minimize(  # type: ignore[call-overload]
             lambda y: objective(physical(y)),
@@ -167,22 +242,17 @@ def solve_equality_least_squares(
                 "fun": lambda y: constraint(physical(y)),
                 "jac": lambda y: constraint_jacobian(physical(y)) * scale,
             },
-            options={"maxiter": max_iterations, "ftol": constraint_tolerance},
+            options={
+                "maxiter": options.max_iterations,
+                "ftol": options.constraint_tolerance,
+            },
         )
         result.x = physical(result.x)
         if hasattr(result, "jac"):
             result.jac = np.asarray(result.jac) / scale
     except _EvaluationBudgetExceeded:
-        result = OptimizeResult(  # type: ignore[call-arg,arg-type]
-            {
-                "x": best_x,
-                "fun": best_cost,
-                "success": False,
-                "status": 9,
-                "message": "Physical residual evaluation budget exhausted; returned evaluated fallback",
-            }
-        )
-    result.nfev = count
+        result = fallback()
+    result.nfev = evaluations()
     # Comparable least_squares scaled optimality is unavailable from SLSQP.
     result.active_mask = np.where(
         np.isclose(result.x, lo, rtol=0, atol=1e-8),

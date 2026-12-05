@@ -81,7 +81,7 @@ def test_pre_contact_cutoff_filters_each_side_at_its_own_cutoff() -> None:
     b_pre, a_pre = butter(4, 25.0 / nyquist)
     b_post, a_post = butter(4, TRACKING_CUTOFF_HZ / nyquist)
     pre = filtfilt(b_pre, a_pre, q[:201], axis=0, padlen=60)
-    post = filtfilt(b_post, a_post, q[201:], axis=0, padlen=60)
+    post = filtfilt(b_post, a_post, q[200:], axis=0, padlen=60)[1:]  # #16082 seam
     np.testing.assert_array_equal(out, np.vstack([pre, post]))
 
 

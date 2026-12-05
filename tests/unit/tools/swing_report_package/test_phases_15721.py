@@ -8,18 +8,57 @@ is a setting (``phase_settings.json``), never a literal in code.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from src.tools.swing_report_package.phases import (
     PHASE_SETTINGS_PATH,
+    RULES,
     KeyPhase,
     detect_phases,
     load_phase_settings,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+#: the swing every showcase render of the package starts from
+SEED_BUNDLE = Path(
+    "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
+)
+#: a frozen frame may sit at most this far off level (about 1.2 deg)
+MAX_LEVEL_RESIDUAL = 0.02
+
+
+def _spec_by_id():
+    return {p["id"]: p for p in load_phase_settings().phases}
+
+
+def _vertical_at(points, pair, index: int) -> float:
+    """The unit segment's vertical part at one state, recomputed here."""
+    near, far = pair
+    seg = np.asarray(points[far], float)[index] - np.asarray(points[near], float)[index]
+    return float(seg[2] / np.linalg.norm(seg))
+
+
+@pytest.fixture(scope="module")
+def seed_swing():
+    """Times, FK world points, impact and top of the shipped seed swing."""
+    mujoco = pytest.importorskip("mujoco")
+    if not hasattr(mujoco, "MjModel"):
+        pytest.skip("mujoco is stubbed by another test in this worker")
+    bundle = REPO_ROOT / SEED_BUNDLE
+    if not bundle.is_file():
+        pytest.skip(f"shipped seed swing missing: {SEED_BUNDLE}")
+    from src.tools.swing_report_package.bundle_phases import _body_tracks, _top_time_s
+    from src.tools.swing_report_package.runner import load_runner_settings
+
+    bodies = dict(load_runner_settings()["phase_bodies"])
+    times, points, impact = _body_tracks(bundle, "swing", "Driver", bodies)
+    times = np.asarray(times, dtype=float)
+    return times, points, impact, _top_time_s(times, points["clubhead"])
 
 
 def _synthetic(n: int = 401):
@@ -116,3 +155,91 @@ def test_the_phases_come_from_the_settings(tmp_path) -> None:
 def test_a_key_phase_round_trips_to_a_dict() -> None:
     phase = KeyPhase("top", "Top of Backswing", 200, 1.0)
     assert KeyPhase(**phase.to_dict()) == phase
+
+
+def test_a_key_phase_round_trips_rule_and_residual() -> None:
+    t, points = _synthetic()
+    for phase in detect_phases(t, points, 1.3, 1.0):
+        assert KeyPhase(**phase.to_dict()) == phase
+
+
+def test_each_phase_carries_the_rule_that_produced_it() -> None:
+    t, points = _synthetic()
+    spec = _spec_by_id()
+    phases = detect_phases(t, points, 1.3, 1.0)
+    assert [p.rule for p in phases] == [spec[p.id]["rule"] for p in phases]
+    assert all(p.rule in RULES for p in phases)
+
+
+def test_a_level_phase_carries_its_segments_vertical_component() -> None:
+    t, points = _synthetic()
+    spec = _spec_by_id()
+    levels = [p for p in detect_phases(t, points, 1.3, 1.0) if p.rule == "level"]
+    assert len(levels) == 4
+    for p in levels:
+        pair = load_phase_settings().segments[spec[p.id]["segment"]]
+        assert p.residual == pytest.approx(
+            _vertical_at(points, pair, p.index), abs=1e-9
+        )
+        assert abs(p.residual) < MAX_LEVEL_RESIDUAL
+
+
+def test_an_anchor_carries_no_residual_rather_than_a_measured_zero() -> None:
+    t, points = _synthetic()
+    for p in detect_phases(t, points, 1.3, 1.0):
+        assert (p.residual is not None) == (p.rule == "level")
+
+
+def test_a_phase_that_contradicts_its_own_rule_is_rejected() -> None:
+    with pytest.raises(ValueError, match="residual"):
+        KeyPhase("back", "Back", 1, 0.1, rule="level")
+    with pytest.raises(ValueError, match="residual"):
+        KeyPhase("top", "Top", 1, 0.1, rule="top", residual=0.01)
+    with pytest.raises(ValueError, match="rule"):
+        KeyPhase("x", "X", 1, 0.1, rule="teleport", residual=0.0)
+    with pytest.raises(ValueError, match="finite"):
+        KeyPhase("x", "X", 1, 0.1, rule="level", residual=float("nan"))
+
+
+def test_the_shipped_seed_swing_yields_every_key_phase_in_order(seed_swing) -> None:
+    times, points, impact, top = seed_swing
+    phases = detect_phases(times, points, impact, top)
+    assert [p.id for p in phases] == [
+        "address",
+        "shaft_parallel_back",
+        "top",
+        "lead_arm_parallel",
+        "shaft_parallel_down",
+        "impact",
+        "follow_through",
+    ]
+    assert phases[0].index == 0
+    assert [p.time_s for p in phases] == sorted(p.time_s for p in phases)
+    assert all(0 <= p.index < times.shape[0] for p in phases)
+
+
+def test_the_seed_swing_residual_measures_the_frozen_frame(seed_swing) -> None:
+    """The residual is real geometry: the crossing straddles the frozen state."""
+    times, points, impact, top = seed_swing
+    spec = _spec_by_id()
+    segments = load_phase_settings().segments
+    levels = [p for p in detect_phases(times, points, impact, top) if p.rule == "level"]
+    assert len(levels) == 4
+    for p in levels:
+        pair = segments[spec[p.id]["segment"]]
+        z = np.asarray(
+            [_vertical_at(points, pair, k) for k in (p.index - 1, p.index, p.index + 1)]
+        )
+        assert p.residual == pytest.approx(z[1], abs=1e-12)
+        assert z[0] * z[1] <= 0.0 or z[1] * z[2] <= 0.0, p.id
+        assert abs(p.residual) < MAX_LEVEL_RESIDUAL, p.id
+    assert any(p.residual for p in levels), "residuals are all zero"
+
+
+def test_the_seed_swing_anchors_carry_no_residual(seed_swing) -> None:
+    times, points, impact, top = seed_swing
+    anchors = [
+        p for p in detect_phases(times, points, impact, top) if p.rule != "level"
+    ]
+    assert [p.id for p in anchors] == ["address", "top", "impact"]
+    assert all(p.residual is None for p in anchors)
