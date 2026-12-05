@@ -326,6 +326,71 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16202 · Every Registered Calculator Request Rejects NaN and Infinity and the 422 Body Stays JSON-Safe Instead of Becoming an HTTP 500; Calc_Backend Converges on Tools (Registry, Agent_Api, Syngas-Compression and Water-Vapor-Pressure Routers Ported) With Vendor/Ud-Tools Bumped; Pairs Tools#6237
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16202
+- **Branch:** merged via #16206
+- **PR:** #16206
+- **Paths:** see #16206
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`be04dc73`; collated from changes/16202-every-calculator-request-rejects-nan-and.md)
+- **Summary:** every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237
+- **Next step:** Shipped in PR #16206.
+
+### DL-#15278 · Trail Hand Open-Space Measure (Qa.Open_Space_Gaps_m) With a No-Regression Ceiling at the Measured 8.73 mm Median; the Owner's More-Closed Target Stays Open
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15278
+- **Branch:** claude/trail-open-space-15278
+- **PR:** #16233
+- **Paths:** see #16233
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`a47c8c53`; collated from changes/15278-trail-hand-open-space-measure-qa-open-sp.md)
+- **Summary:** Trail hand open-space measure (qa.open_space_gaps_m) with a no-regression ceiling at the measured 8.73 mm median; the owner's more-closed target stays open
+- **Next step:** Close the trail hand further once the owner rules on the corrective skin travel limit (#15270)
+
+### DL-#15124 · Grip_Build: ClubSDF.Signed_Distance_Capsule Returns the Minimum (Nearest) Clearance, Not the Maximum; GB2 Builder Version Gb2-0.1.1 and GB3 Golden Joint Digests Regenerated on Linux
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15124
+- **Branch:** merged via #16247
+- **PR:** #16247
+- **Paths:** see #16247
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`a9f66aa5`; collated from changes/15124-grip-build-clubsdf-signed-distance-capsu.md)
+- **Summary:** grip_build: ClubSDF.signed_distance_capsule returns the minimum (nearest) clearance, not the maximum; GB2 builder version gb2-0.1.1 and GB3 golden joint digests regenerated on Linux
+- **Next step:** Shipped in PR #16247.
+
+### DL-#15122 · Product Owner Roadmap (Docs/Project/ROADMAP.md) and Grip Hold-On and Fly-Off PRD for Epic #15122
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15122
+- **Branch:** merged via #16107
+- **PR:** #16107
+- **Paths:** see #16107
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`4dc4c19a`; collated from changes/15122-product-owner-roadmap-docs-project-roadm.md)
+- **Summary:** Product Owner roadmap (docs/project/ROADMAP.md) and grip hold-on and fly-off PRD for epic #15122
+- **Next step:** Shipped in PR #16107.
+
+### DL-#12737 · SPN-0B Extraction Blocks Name Their Locator and Access Channel; a Test Fails Closed on Verified Blocks Without Rows or a Primary Channel
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12737
+- **Branch:** merged via #16250
+- **PR:** #16250
+- **Paths:** see #16250
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`2b4fa729`; collated from changes/12737-spn-0b-extraction-blocks-name-their-loca.md)
+- **Summary:** SPN-0b extraction blocks name their locator and access channel; a test fails closed on verified blocks without rows or a primary channel
+- **Next step:** Shipped in PR #16250.
+
 ### DL-#12755 · SPN-8C: Pure Regional-Fraction Comparison, Redacted OpenSim Bruno Report Helper, TDD Tests, and spn-8c.tex Status Update
 
 - **State:** shipped
@@ -1567,10 +1632,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** qwen-og-ud-cfcp-fixes
 - **Issue:** #15445
 - **Branch:** merged via #16047
-- **PR:** #16047, #16033
+- **PR:** #16047, #16033, #16249
 - **Paths:** see #16047
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5f3ed5c3`; collated from changes/15445-hand-backends-frame-conformance.md)
+- **Last verified:** 2026-12-04 (`0c9e3bc9`; collated from changes/15445-shadow-and-skinned-human-hand-backends-r.md)
 - **Shipped:** 2026-11-29
 - **Summary:** Built-in hand-backend modules are now remembered only after register() returns, so one failing module no longer freezes the registry at a partial prefix; adds a retry test pair and a backend-set coverage floor guard.
 - **Next step:** Shipped in PR #16047 (merged 2026-11-29).
@@ -1903,10 +1968,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15524
 - **Branch:** merged via #15581, #15598, #15615, #15572, #15548, #15626, #15589
-- **PR:** #15581, #15598, #15615, #15572, #15548, #15626, #15589
+- **PR:** #15581, #15598, #15615, #15572, #15548, #15626, #15589, #16235
 - **Paths:** see #15581
 - **Started:** 2026-11-27
-- **Last verified:** 2026-11-27 (`cc53d0ba`; collated from changes/15524-separation-gate.md)
+- **Last verified:** 2026-12-04 (`288dfdd6`; collated from changes/15524-results-panel-impact-slow.md)
 - **Shipped:** 2026-11-23
 - **Summary:** Preserve the simulation time origin when exporting contact-interval playback frames.
 - **Next step:** Shipped in PR #15581, #15598, #15615, #15572, #15548, #15626, #15589 (merged 2026-11-23).
@@ -2863,10 +2928,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`a395a535`; collated from changes/15029-tolerant-torque-tradeoff-characterization.md)
+- **Last verified:** 2026-12-04 (`e85c7f7b`; collated from changes/15029-split-the-opensim-os-3-calibration-drive.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
