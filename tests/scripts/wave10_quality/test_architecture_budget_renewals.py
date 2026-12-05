@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any
 import pytest
 
 from scripts.ci import check_architecture_budget as mod
+from tests.scripts.wave10_quality import _budget_ledger as ledger
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CONFIG_PATH = _REPO_ROOT / "scripts" / "config" / "architecture_budget.json"
@@ -37,17 +37,19 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
     ),
 )
 
-# Snapshot from main @ b0c6bcc2f7 (exception inventory keys only), minus the
-# WSCG ``_analyze_case`` and ``build_outputs`` rows retired by #13852, and
-# minus the eighteen 2026-12-31 rows removed once the symbol met the budget,
-# duplicated a surviving waiver, or a local extract brought it under the
-# limit. The removed keys are listed in
-# test_architecture_budget_dec31_removable.py. No expiry date was extended.
-# The ``_run_prefix_stage`` function-lines row was retired by the prefix-stage
-# split (#16224); count and digest are recomputed from the merged config.
-_MAIN_EXCEPTION_KEY_COUNT = 44
-_MAIN_EXCEPTION_KEYS_SHA256 = (
-    "0199d339e9f9aea3e487810b45e791bfb42d34050f6736e51b38faabb90f4c94"
+# Frozen ledger baseline: the exception inventory on main @ e85c7f7b843.
+# These four values pin architecture_budget_ledger/baseline.tsv and are NOT
+# edited by a waiver PR. A PR that clears waivers adds one new file under
+# architecture_budget_ledger/removals/ instead, so concurrent waiver PRs touch
+# no shared line. Changing a value below means the baseline was re-cut, which
+# is the only way to admit a new waiver key and needs owner sign-off.
+_BASELINE_KEY_COUNT = 53
+_BASELINE_KEYS_SHA256 = (
+    "aea9570c2fbea6caceacfa07865ec128616e76a2bd70637983c5b33640c95f59"
+)
+_BASELINE_WAVE0_COUNT = 40
+_BASELINE_WAVE0_SHA256 = (
+    "ca92e9a85461c9ec463bf59d87604194f19ea177605fde1cf49003c03fd05c25"
 )
 
 
@@ -64,8 +66,14 @@ def _exception_keys(config: dict[str, Any]) -> tuple[tuple[str, str, str], ...]:
     return tuple(sorted(mod._exception_key(entry) for entry in config["exceptions"]))
 
 
-def _keys_digest(keys: tuple[tuple[str, str, str], ...]) -> str:
-    return hashlib.sha256(repr(keys).encode()).hexdigest()
+def _pinned_baseline() -> tuple[frozenset[ledger.Key], frozenset[ledger.Key]]:
+    """Load the baseline and prove it is the frozen, reviewed snapshot."""
+    baseline, wave0 = ledger.load_baseline()
+    assert len(baseline) == _BASELINE_KEY_COUNT
+    assert ledger.keys_digest(baseline) == _BASELINE_KEYS_SHA256
+    assert len(wave0) == _BASELINE_WAVE0_COUNT
+    assert ledger.keys_digest(wave0) == _BASELINE_WAVE0_SHA256
+    return baseline, wave0
 
 
 def _find_exception_row(
@@ -91,9 +99,6 @@ def _find_exception_row(
 def test_hash_frozen_research_exceptions_renewed_to_tracking_issue() -> None:
     """Hash-frozen research rows are renewed under the open native-run tracker."""
     config = _load_config()
-    keys = _exception_keys(config)
-    assert len(config["exceptions"]) == _MAIN_EXCEPTION_KEY_COUNT
-    assert _keys_digest(keys) == _MAIN_EXCEPTION_KEYS_SHA256
 
     for path, symbol, rule in _HASH_FROZEN_ROWS:
         row = _find_exception_row(config, path, symbol, rule)
@@ -104,6 +109,24 @@ def test_hash_frozen_research_exceptions_renewed_to_tracking_issue() -> None:
         assert date.fromisoformat(str(row["expires_on"])) <= date.fromisoformat(
             _RENEWAL_EXPIRES_ON
         )
+
+
+@pytest.mark.unit
+def test_exception_inventory_equals_baseline_minus_recorded_removals() -> None:
+    """The live key set is exactly the frozen baseline minus the removal fragments."""
+    baseline, _ = _pinned_baseline()
+    live = _exception_keys(_load_config())
+    assert len(live) == len(set(live)), "duplicate exception rows"
+
+    expected = ledger.expected_live_keys(baseline, ledger.load_removals())
+    added = sorted(set(live) - expected)
+    assert added == [], f"waiver keys absent from the ledger baseline: {added}"
+    unrecorded = expected - set(live)
+    assert unrecorded == set(), (
+        "rows left the config without a removal fragment; add "
+        "architecture_budget_ledger/removals/<issue>-<slug>.json:\n"
+        f"{ledger.fragment_template(unrecorded)}"
+    )
 
 
 @pytest.mark.unit
@@ -133,7 +156,6 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-_WAVE0_COHORT_SIZE = 31
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
@@ -192,7 +214,9 @@ def test_wave0_architecture_budget_cohort_metadata() -> None:
         if "Part of #15028" in str(entry.get("reason", ""))
         and entry.get("issue") == _WAVE0_TRACKING_ISSUE
     ]
-    assert len(wave0) == _WAVE0_COHORT_SIZE
+    _, wave0_baseline = _pinned_baseline()
+    expected_wave0 = wave0_baseline - set(ledger.load_removals())
+    assert {mod._exception_key(entry) for entry in wave0} == expected_wave0
 
     evaluation_day = date(2026, 12, 1)
     for entry in wave0:
