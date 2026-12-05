@@ -247,13 +247,18 @@ def lateral_of_flight(flight: Any) -> float:
 def _trial_lateral(swing: SwingInput, settings: ExportSettings, roll: float) -> float:
     """Landing side of the export's flight for ``roll`` (no rendering)."""
     from src.tools.native_viewer_export import contact_frame, core, flight_tracer
-    from src.tools.native_viewer_export.ball import attach_ball
+    from src.tools.native_viewer_export.ball import attach_ball, strike_contact_s
 
     tracer = settings.ball_flight or flight_tracer.load_tracer_settings()
     trial = replace(
         settings, club_roll_in_hands_deg=roll, ball_flight=tracer, shot_shape=None
     )
-    rolled, _ = attach_ball(apply_club_roll(swing, roll), trial)
+    rolled, roll_record = attach_ball(apply_club_roll(swing, roll), trial)
+    if trial.impact_time_s is None and not rolled.has_impact_provenance:
+        # the same delivered-strike contact the clip counts from (#16055)
+        contact = strike_contact_s(roll_record)
+        if contact is not None:
+            trial = replace(trial, impact_time_s=contact)
     if trial.impact_time_s is not None or rolled.has_impact_provenance:
         rolled, contact = contact_frame.refine(
             rolled, core.impact_time_s(rolled, trial)

@@ -13,12 +13,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: scripts these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 
 class TestCreateIssuesSchema:
     """create_issues_from_assessment.py must read the 'issues' key, not 'critical_issues'."""
 
     def _source(self) -> str:
-        return Path("scripts/create_issues_from_assessment.py").read_text()
+        return (REPO_ROOT / "scripts/create_issues_from_assessment.py").read_text()
 
     def test_reads_issues_key(self) -> None:
         """Script must read 'issues' key from summary JSON (current schema)."""
@@ -49,7 +53,7 @@ class TestFinalizeAssessmentPath:
     """finalize_comprehensive_assessment.py must use the current pragmatic review filename."""
 
     def _source(self) -> str:
-        return Path("scripts/finalize_comprehensive_assessment.py").read_text()
+        return (REPO_ROOT / "scripts/finalize_comprehensive_assessment.py").read_text()
 
     def test_no_stale_review_filename(self) -> None:
         """Script must not reference the nonexistent review_2026-01-31.json."""
@@ -73,7 +77,7 @@ class TestMaintainWorkflowsNotSilent:
     """maintain_workflows.py __main__ block must not be a silent no-op."""
 
     def _source(self) -> str:
-        return Path("scripts/maintain_workflows.py").read_text()
+        return (REPO_ROOT / "scripts/maintain_workflows.py").read_text()
 
     def test_main_block_not_only_pass(self) -> None:
         """__main__ block must do more than `pass`."""

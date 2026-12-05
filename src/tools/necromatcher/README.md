@@ -37,6 +37,14 @@ time remain unverified. This path supports no external delivery, native avatar
 or course feedback. Native review exposes retained samples; web review reuses
 the existing flight scene.
 
+## Catalog Import
+
+**Import Catalog Model** screens the selected export folder with
+`discover_catalog_imports`, lists structurally complete catalog players, and
+imports the chosen candidate through `import_catalog_model`; existing players,
+models and fitted assets are never overwritten, and repeat imports resolve to
+the already registered model.
+
 ## Procedures and Evidence
 
 - [Replay Impact Procedure](../../../docs/development/necromatcher-replay-impact.md)
@@ -46,4 +54,4 @@ the existing flight scene.
 
 Historical matching and final overall parity acceptance remain tracked in epic
 #11232. Local execution acceptance does not establish a qualified Tiger/Hogan
-model or engineering release approval.
+model or engineering release approval; import catalog exports with `import_catalog_model`.

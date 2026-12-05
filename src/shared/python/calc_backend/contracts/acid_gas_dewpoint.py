@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class AcidGasDewpointRequest(BaseModel):
+
+class AcidGasDewpointRequest(FiniteRequest):
     """Request model for acid gas dewpoint calculation."""
 
     temperature_c: float = Field(..., description="System temperature [degC]")

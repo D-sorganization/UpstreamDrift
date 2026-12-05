@@ -40,6 +40,7 @@ class HudLayout:
     panel_gap_px: int
 
     def __post_init__(self) -> None:
+        """Require non-negative integer pixel values throughout the layout."""
         values = [self.stroke_px, self.line_gap_px, self.edge_margin_px]
         values += [*self.label_origin_px, self.panel_gap_px]
         if not all(isinstance(v, int) and v >= 0 for v in values):
@@ -63,6 +64,7 @@ HUD_SEPARATOR = " | "
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Cached Pillow font for ``size``, loaded on first use."""
     font = _FONTS.get(size)
     if font is None:
         font = _FONTS.setdefault(size, ImageFont.load_default(size=size))
@@ -70,6 +72,7 @@ def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
 
 
 def _check_image(img: object) -> None:
+    """Raise ``ValueError`` unless ``img`` is uint8 with shape (H, W, 3)."""
     if not isinstance(img, np.ndarray) or img.dtype != np.uint8:
         raise ValueError("image must be a uint8 numpy array")
     if img.ndim != 3 or img.shape[2] != 3:
@@ -87,10 +90,12 @@ class GridGeometry:
 
     @property
     def height(self) -> int:
+        """Total pixel height of the grid."""
         return self.rows * self.tile_h
 
     @property
     def width(self) -> int:
+        """Total pixel width of the grid."""
         return self.cols * self.tile_w
 
     def origin(self, index: int) -> tuple[int, int]:
@@ -180,6 +185,7 @@ def hud_line_boxes(
 
 
 def _fits(text: str, width_px: int, size: int) -> bool:
+    """True when ``text`` fits between the edge margins of a frame."""
     margin = HUD_LAYOUT.edge_margin_px
     return text_box(text, (margin, 0), size)[2] <= width_px - margin
 
@@ -222,8 +228,12 @@ def draw_label(
     *,
     size: int = LABEL_SIZE_PX,
     fill: tuple[int, int, int] = _WHITE,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
 ) -> Image8:
-    """Return a copy of ``img`` with outlined ``text`` at ``xy`` (Pillow)."""
+    """Return a copy of ``img`` with outlined ``text`` at ``xy`` (Pillow).
+
+    ``font`` overrides the default typeface at ``size`` when given.
+    """
     _check_image(img)
     out = img.copy()
     if not text:
@@ -232,7 +242,7 @@ def draw_label(
     ImageDraw.Draw(pil).text(
         xy,
         text,
-        font=_font(size),
+        font=font or _font(size),
         fill=fill,
         stroke_width=HUD_LAYOUT.stroke_px,
         stroke_fill=(0, 0, 0),
@@ -287,6 +297,31 @@ def event_caption_for_time(
     return _EVENT_DISPLAY_NAMES.get(chosen, chosen.replace("_", " "))
 
 
+def swing_event_caption(swing: Any, time_s: float, impact_s: float) -> str:
+    """HUD event caption at ``time_s`` from ``swing`` provenance or swing timing.
+
+    ``swing`` is a ``core.SwingInput``: the provenance event tables win, else
+    the caption falls back to fractions of ``impact_s`` (top, pelvis reversal).
+    """
+    provenance = swing.bundle.provenance
+    for key in ("event_table", "anatomical_event_table", "events"):
+        candidate = provenance.get(key)
+        if isinstance(candidate, Mapping):
+            return event_caption_for_time(time_s, candidate)
+    end_s = (
+        float(swing.source_times_s[-1])
+        if swing.source_times_s.size
+        else max(time_s, impact_s)
+    )
+    fallback: dict[str, float] = {"address": 0.0}
+    if impact_s > 0.0:
+        fallback["top"] = 0.5 * impact_s
+        fallback["pelvis_reversal"] = 0.55 * impact_s
+    fallback["impact"] = impact_s
+    fallback["finish"] = max(end_s, impact_s)
+    return event_caption_for_time(time_s, fallback)
+
+
 @dataclass(frozen=True)
 class HudInfo:
     """Heads-up display content: time, engine, club and overlay legend."""
@@ -305,6 +340,7 @@ class HudInfo:
     extra_lines: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        """Require finite time, a positive speed and a string event caption."""
         if not math.isfinite(self.time_s):
             raise ValueError("time_s must be finite")
         if self.speed is not None and not (
@@ -408,10 +444,12 @@ Cells = str | Sequence[str]
 
 
 def _cells(value: Cells) -> tuple[str, ...]:
+    """``value`` as a tuple of cells; a str is a single cell."""
     return (value,) if isinstance(value, str) else tuple(value)
 
 
 def _column_widths(font: Any, lines: Sequence[tuple[str, Cells, bool]]) -> list[float]:
+    """Measured text width of each cell column over ``lines``."""
     rows = [_cells(v) for _, v, _ in lines]
     return [
         max(font.getlength(r[j]) for r in rows if len(r) > j)
@@ -512,6 +550,7 @@ def grid_text_panel_box(
 def _card_metrics(
     shape: tuple[int, ...], card: Any, position: str, grid: GridLayout | None = None
 ) -> tuple[tuple[int, int, int, int], int, list[tuple[str, str, bool]]]:
+    """Panel box, font size and lines of ``card`` in a frame of ``shape``."""
     lines = _card_lines(card)
     if grid is not None:
         return (*grid_text_panel_box(shape, _CARD_TITLE, lines, grid), lines)
@@ -582,7 +621,8 @@ def draw_text_panel(
     for i, (label, value, unavailable) in enumerate(lines, start=1):
         y = pad + i * line_h
         colour = _CARD_GREY if unavailable else _WHITE
-        colour = next(iter(label_colours[i - 1 : i]), None) or colour
+        listed = label_colours[i - 1] if i - 1 < len(label_colours) else None
+        colour = listed or colour
         swatch = next(iter(swatches[i - 1 : i]), None)
         if swatch is not None:
             draw.rectangle((pad, y + 3, pad + size - 2, y + size), fill=tuple(swatch))
@@ -606,6 +646,7 @@ KeyEntry = tuple[str, tuple[int, int, int]]
 
 
 def _key_lines(entries: Sequence[KeyEntry]) -> list[tuple[str, Cells, bool]]:
+    """Key lines indented for swatches; ``ValueError`` on a bad RGB triple."""
     for _, rgb in entries:
         if len(rgb) != 3 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgb):
             raise ValueError(f"key colour must be three 0-255 integers, got {rgb!r}")
@@ -636,6 +677,13 @@ def draw_colour_key(img: Image8, entries: Sequence[KeyEntry]) -> Image8:
     box, size = text_panel_box(img.shape, COLOUR_KEY_TITLE, lines, "left")
     colours = [rgb for _, rgb in entries]
     return draw_text_panel(img, box, size, COLOUR_KEY_TITLE, lines, swatches=colours)
+
+
+def hud_top_px(shape: tuple[int, ...], hud: HudInfo) -> int:
+    """Top edge of the first bottom HUD row :func:`draw_hud` draws."""
+    size, width = HUD_SIZE_PX, int(shape[1])
+    rows = [r for t in hud.lines() for r in wrap_hud_line(t, width, size)]
+    return hud_line_boxes(shape, rows, size)[0][1]
 
 
 def draw_hud(img: Image8, hud: HudInfo, *, size: int = HUD_SIZE_PX) -> Image8:

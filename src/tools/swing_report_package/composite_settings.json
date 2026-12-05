@@ -1,11 +1,20 @@
 {
   "schema_version": 1,
-  "description": "Case comparison grid video and phase freeze-frame sheet layout (#15722). Case colours come from the tip-to-tail style (one source with the arrows and the ground reaction); titles and subtitles are here.",
+  "description": "Case comparison grid video and phase freeze-frame sheet layout (#15722). Case colours come from the tip-to-tail style (one source with the arrows and the ground reaction); titles and subtitles are here. gutter_px separates tiles in the info colour; font_path (a .ttf/.otf, relative to this file) sets the typeface, null for the default.",
   "case_order": ["ztcf", "zvcf", "total"],
   "cases": {
-    "ztcf": {"title": "ZTCF: Drift", "subtitle": "Gravity, Momentum and Passive Effects (No Applied Torques)"},
-    "zvcf": {"title": "ZVCF: Control", "subtitle": "Applied Joint Torques Alone (No Gravity)"},
-    "total": {"title": "Total: ZTCF + ZVCF", "subtitle": "Everything Acting on the Golfer and Club"}
+    "ztcf": {
+      "title": "ZTCF: Drift",
+      "subtitle": "Gravity, Momentum and Passive Effects (No Applied Torques)"
+    },
+    "zvcf": {
+      "title": "ZVCF: Control",
+      "subtitle": "Applied Joint Torques Alone (No Gravity)"
+    },
+    "total": {
+      "title": "Total: ZTCF + ZVCF",
+      "subtitle": "Everything Acting on the Golfer and Club"
+    }
   },
   "banner_height_px": 96,
   "title_px": 40,
@@ -24,5 +33,7 @@
     "Shading: green tension, purple compression in each body segment."
   ],
   "info_background_hex": "#1E2430",
+  "gutter_px": 8,
+  "font_path": null,
   "crf": 16
 }

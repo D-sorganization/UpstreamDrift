@@ -79,7 +79,14 @@ def test_launch_open_scrub_camera_and_play(window, archive, monkeypatch, qtbot) 
     )
     assert viewer.current_frame == 0
     QtTest.QTest.mouseClick(transport.play_button, QtCore.Qt.MouseButton.LeftButton)
+    assert transport.timer().isActive(), "the play click must start the transport"
     qtbot.waitUntil(lambda: viewer.current_frame > 0, timeout=5000)
+    # A starved xdist worker can burn the whole 2 s timeline inside waitUntil, and the
+    # transport auto-pauses on completion; from there the next click restarts playback
+    # instead of pausing it, so re-arm through the button before asserting the pause.
+    if not transport.timer().isActive():
+        QtTest.QTest.mouseClick(transport.play_button, QtCore.Qt.MouseButton.LeftButton)
+    assert transport.timer().isActive()
     QtTest.QTest.mouseClick(transport.play_button, QtCore.Qt.MouseButton.LeftButton)
     assert not transport.timer().isActive()
     frame = viewer.current_frame

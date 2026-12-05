@@ -326,6 +326,45 @@ def add_ellipsoids_to_scene(
     return SceneGlyphReceipt(added=added, dropped=dropped)
 
 
+def add_panels_to_scene(
+    scene: mujoco.MjvScene,
+    panels: Sequence[Any],
+    *,
+    thickness_m: float = 0.004,
+) -> SceneGlyphReceipt:
+    """Draw panels as thin oriented ``mjGEOM_BOX`` geoms (the FSP quad, #16057).
+
+    ``size`` is ``(half_x, half_y, thickness/2)`` and ``mat`` the row-major
+    flatten of the glyph axes (columns = local x, y, normal), the same
+    convention as :func:`add_ellipsoids_to_scene`, which drops rather than
+    truncates geoms beyond ``scene.maxgeom``.
+    """
+    if not isinstance(scene, mujoco.MjvScene):
+        raise TypeError(f"scene must be a mujoco.MjvScene, got {type(scene).__name__}")
+    if thickness_m <= 0.0 or not np.isfinite(thickness_m):
+        raise ValueError(f"thickness_m must be positive and finite, got {thickness_m}")
+    added = dropped = 0
+    box_type = int(mujoco.mjtGeom.mjGEOM_BOX)
+    for glyph in panels:
+        if not hasattr(glyph, "half_extent_m"):
+            raise TypeError(f"panels must be PanelGlyph, got {type(glyph).__name__}")
+        if scene.ngeom >= scene.maxgeom:
+            dropped += 1
+            continue
+        hx, hy = glyph.half_extent_m
+        mujoco.mjv_initGeom(
+            scene.geoms[scene.ngeom],
+            box_type,
+            np.array([hx, hy, thickness_m / 2.0], dtype=np.float64),
+            np.asarray(glyph.centre, dtype=np.float64),
+            np.asarray(glyph.axes, dtype=np.float64).ravel(),
+            np.asarray(glyph.rgba, dtype=np.float32),
+        )
+        scene.ngeom += 1
+        added += 1
+    return SceneGlyphReceipt(added=added, dropped=dropped)
+
+
 def add_ball_to_scene(
     scene: mujoco.MjvScene,
     position_m: npt.ArrayLike,

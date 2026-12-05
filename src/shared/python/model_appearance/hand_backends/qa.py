@@ -58,14 +58,26 @@ def _grip_radius_m(
     return np.asarray(result.grip_radius_m + result.grip_taper * z_m, dtype=float)
 
 
-def grip_contact_area_m2(result: HandVisualResult, within_m: float) -> float:
+def grip_contact_area_m2(
+    result: HandVisualResult, within_m: float, max_inside_m: float | None = None
+) -> float:
     """Skin area lying on the grip: triangles with every corner no farther
-    than ``within_m`` from the grip cylinder about ``z``."""
+    than ``within_m`` from the grip cylinder about ``z``.
+
+    With ``max_inside_m`` a corner deeper than that inside the grip does not
+    count either, so skin passing into the grip is not taken for contact
+    (#15180); ``None`` counts any depth inside, as before.
+    """
     if result.grip_radius_m is None:
         raise ValueError("result carries no grip radius")
+    if max_inside_m is not None and not max_inside_m >= 0.0:
+        raise ValueError(f"max_inside_m must be non-negative, got {max_inside_m}")
     v, f = result.mesh.vertices, result.mesh.faces
     gap = np.hypot(v[:, 0], v[:, 1]) - _grip_radius_m(result, v[:, 2])
-    near = (gap <= within_m)[f].all(axis=1)
+    on = gap <= within_m
+    if max_inside_m is not None:
+        on &= gap >= -max_inside_m
+    near = on[f].all(axis=1)
     tri = v[f[near]]
     cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     return float(0.5 * np.linalg.norm(cross, axis=1).sum())
@@ -79,6 +91,16 @@ def median_facing_grip_gap_m(
     Skin faces the grip when its normal has at least ``min_facing`` of its
     length toward the grip axis. Raises ``ValueError`` if none does.
     """
+    _, gap = _facing_grip_skin(result, bones, min_facing)
+    return float(np.median(gap))
+
+
+def _facing_grip_skin(
+    result: HandVisualResult, bones: tuple[str, ...], min_facing: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Skin of ``bones`` whose normal has at least ``min_facing`` of its length
+    toward the grip axis, and each such vertex's radial gap to the grip.
+    Raises ``ValueError`` if no skin faces the grip."""
     if result.grip_radius_m is None or result.vertex_normals is None:
         raise ValueError("result carries no grip radius or no vertex normals")
     asset, _, _ = _audit_parts(result)
@@ -89,7 +111,53 @@ def median_facing_grip_gap_m(
     facing = inward >= min_facing
     if not facing.any():
         raise ValueError(f"no skin of {bones} faces the grip")
-    return float(np.median((rho - _grip_radius_m(result, v[:, 2]))[facing]))
+    return v[facing], (rho - _grip_radius_m(result, v[:, 2]))[facing]
+
+
+def open_space_gaps_m(
+    hand: HandVisualResult,
+    other: HandVisualResult,
+    *,
+    bones: tuple[str, ...],
+    min_facing: float,
+) -> NDArray[np.float64]:
+    """Open space under ``hand``: how far each vertex of its grip-facing skin
+    stands off what it could close on (#15278).
+
+    The skin is that of ``bones`` whose normal has at least ``min_facing`` of
+    its length toward the grip axis. Each vertex reports the lesser of its
+    radial gap to the grip and its signed distance to ``other``'s skin
+    (negative: inside). A hand closed and compressed on the grip and the other
+    hand reports gaps near zero; open space under the palm shows as long gaps.
+    Both results share one frame (a pair).
+
+    Preconditions: ``bones`` not empty, ``min_facing`` in ``(0, 1)``.
+    Postcondition: no gap is longer than the vertex's radial gap to the grip,
+    so moving ``other`` away can only lengthen gaps, up to that gap.
+    """
+    if not bones:
+        raise ValueError("bones must name at least one bone")
+    if not 0.0 < min_facing < 1.0:
+        raise ValueError("min_facing must be in (0, 1)")
+    skin, grip_gap = _facing_grip_skin(hand, bones, min_facing)
+    return np.minimum(grip_gap, _distance_to_skin_m(other, skin))
+
+
+def _distance_to_skin_m(
+    result: HandVisualResult, points: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Signed distance from ``points`` to the skin of ``result`` (negative:
+    inside it)."""
+    from src.shared.python.model_appearance.hand_backends.posing import skin_distance
+    from src.shared.python.model_appearance.hand_backends.skinning import (
+        vertex_normals,
+    )
+
+    mesh = result.mesh
+    reach = float(np.ptp(np.r_[points, mesh.vertices], axis=0).max())
+    return skin_distance(
+        mesh.vertices, vertex_normals(mesh.vertices, mesh.faces), reach
+    )(points)
 
 
 def finger_side_gaps_m(result: HandVisualResult) -> dict[str, float]:
@@ -485,7 +553,6 @@ def _lead_thumb_against(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Skin of the lead thumb's free segments, how far each normal points away
     from the grip axis (cosine), and each vertex's distance to the trail skin."""
-    from src.shared.python.model_appearance.hand_backends.posing import skin_distance
     from src.shared.python.model_appearance.hand_backends.skinning import (
         vertex_normals,
     )
@@ -497,11 +564,7 @@ def _lead_thumb_against(
     radial = skin[:, :2] / np.maximum(
         np.linalg.norm(skin[:, :2], axis=1, keepdims=True), 1e-12
     )
-    other = trail.mesh
-    reach = float(np.ptp(np.r_[skin, other.vertices], axis=0).max())
-    gap = skin_distance(
-        other.vertices, vertex_normals(other.vertices, other.faces), reach
-    )(skin)
+    gap = _distance_to_skin_m(trail, skin)
     return skin, np.einsum("ij,ij->i", normals[:, :2], radial), gap
 
 

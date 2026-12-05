@@ -1,0 +1,11 @@
+{
+  "issue": 16254,
+  "reason": "build_full_body_spec main was split into helpers and met the function-lines budget (#16254)",
+  "removed": [
+    [
+      "docs/development/full_body_models/build_full_body_spec.py",
+      "main",
+      "function-lines"
+    ]
+  ]
+}

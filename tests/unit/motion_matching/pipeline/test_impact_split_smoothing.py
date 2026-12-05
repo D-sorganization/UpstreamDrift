@@ -4,7 +4,8 @@ The ball collision removes roughly a quarter of the clubhead speed within one
 capture sample. A zero-phase low-pass run across that step spreads the drop
 over its whole kernel, so the filtered head starts slowing about 25 ms before
 the ball. ``smooth_reference(..., impact_index=k)`` filters the pre-contact
-samples ``[0, k]`` and the post-contact samples ``[k + 1, n)`` separately.
+samples ``[0, k]`` and the post-contact samples ``[k, n)`` separately (both
+start on the impact sample; the post half drops it, #16082).
 """
 
 from __future__ import annotations
@@ -50,13 +51,13 @@ def test_split_filter_keeps_the_peak_at_the_last_pre_contact_sample() -> None:
     assert v[k - 1] == pytest.approx(raw_v[k - 1], rel=0.03)
 
 
-def test_split_filter_equals_two_independent_filters() -> None:
+def test_split_filter_equals_two_filters_sharing_the_impact_sample() -> None:
     rng = np.random.default_rng(11767)
     q = np.cumsum(rng.normal(size=(300, 3)), axis=0)
     out = smooth_reference(q, RATE_HZ, REFERENCE_CUTOFF_HZ, impact_index=200)
     b, a = butter(4, REFERENCE_CUTOFF_HZ / (0.5 * RATE_HZ))
     pre = filtfilt(b, a, q[:201], axis=0, padlen=60)
-    post = filtfilt(b, a, q[201:], axis=0, padlen=60)
+    post = filtfilt(b, a, q[200:], axis=0, padlen=60)[1:]  # #16082 seam
     np.testing.assert_array_equal(out, np.vstack([pre, post]))
 
 
