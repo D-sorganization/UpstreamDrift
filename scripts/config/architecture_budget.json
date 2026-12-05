@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "scripts/companion_screenshots.py",
-      "symbol": "generate_representative_assets",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9191,
-      "reason": "Issue #9191: governs the companion screenshot contract; generate_representative_assets validates or captures governed screenshot records end to end (201 lines > 100 budget). Decompose at a #11140 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/shared/python/model_generation/core/physics_validation.py",
       "symbol": "PhysicsValidator.validate_inertia_tensor",
       "rule": "function-lines",
@@ -28,15 +19,6 @@
       "issue": 15029,
       "reason": "Issue #9411: Pinned vendor copy of PhysicsValidator.validate_inertia_tensor performs comprehensive inertia checks across 101 lines (> 100 budget) (101 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/model_generation/builders/parametric_builder.py",
-      "symbol": "ParametricBuilder.add_segment",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 12177,
-      "reason": "Issue #12177: pre-existing parametric segment API exceeds the parameter budget; this PR only retargets one anthropometry import to the src.shared.python spelling.",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "src/shared/python/motion_matching/hip_calibration.py",
@@ -172,14 +154,6 @@
       "issue": 15029,
       "reason": "Issue #12803: this file is a byte-identical Tools-owned child copy (pinned vendor/ud-tools); _on_message is 119 lines in the canonical Tools source (Tools #4897/#5642/#5644) and cannot be edited here. Shrinking it is a Tools change; this entry retires on the next Tools split (119 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/loaders/c3d.py",
-      "symbol": "load_club_target_c3d",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "reason": "Relocation legacy code",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "src/bunkershot3d/geometry/wedge.py",
