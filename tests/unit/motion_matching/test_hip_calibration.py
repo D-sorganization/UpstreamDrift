@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -328,7 +329,13 @@ def test_hip_rotation_zero_input_validation() -> None:
         module.hip_rotation_zero(points, valid, labels, {"WaistLeft": (0, 0, 0)})
     with pytest.raises(ValueError, match="knee_out_labels"):
         module.hip_rotation_zero(
-            points, valid, labels, WAIST, knee_out_labels=("UnknownR", "UnknownL")
+            points,
+            valid,
+            labels,
+            WAIST,
+            options=module.HipRotationZeroOptions(
+                knee_out_labels=("UnknownR", "UnknownL")
+            ),
         )
     with pytest.raises(ValueError, match="medial knee markers or lateral ankle"):
         module.hip_rotation_zero(
@@ -405,3 +412,70 @@ def test_skip_hip_calibration_rejects_a_non_default_zero_twist() -> None:
     )
     with pytest.raises(ValueError, match="skip_hip_calibration"):
         HipCalibrationOptions(skip_hip_calibration=True, hip_zero_twist="neutral")
+
+
+def _window(max_frames: int) -> module.HipRotationZeroOptions:
+    return module.HipRotationZeroOptions(max_frames=max_frames)
+
+
+def test_hip_rotation_zero_options_reject_a_malformed_label_pair() -> None:
+    with pytest.raises(ValueError, match="knee_in_labels must be a"):
+        module.HipRotationZeroOptions(knee_in_labels=("RKneeIn",))  # type: ignore[arg-type]
+
+
+def test_hip_rotation_zero_max_frames_limits_the_static_window() -> None:
+    # Frames past the static window carry random thigh twist, so a nonpositive
+    # max_frames (all frames) averages them in while a short window does not.
+    points, valid, labels = _synthetic_thigh_capture()
+    short = module.hip_rotation_zero(points, valid, labels, WAIST, options=_window(5))
+    assert short.offset_r_deg == pytest.approx(18.5, abs=0.2)
+    every = module.hip_rotation_zero(points, valid, labels, WAIST, options=_window(0))
+    assert every == module.hip_rotation_zero(
+        points, valid, labels, WAIST, options=_window(-1)
+    )
+    assert abs(every.offset_r_deg - 18.5) > 5.0
+    blind = valid.copy()
+    blind[:5, 0] = False
+    with pytest.raises(ValueError, match="Insufficient valid frames"):
+        module.hip_rotation_zero(points, blind, labels, WAIST, options=_window(5))
+
+
+def _receipt_alignment() -> list[list[float]]:
+    receipt = json.loads(RECEIPT.read_text())
+    return receipt["pelvis_alignment"]["hip_from_opensim_pelvis"]
+
+
+@pytest.mark.parametrize(
+    "twist",
+    [
+        module.HipRotationZero(4.5, -2.0),
+        {"r": 4.5, "l": -2.0},
+        (4.5, -2.0),
+        [4.5, -2.0],
+    ],
+)
+def test_apply_hip_calibration_accepts_every_zero_twist_form(twist: Any) -> None:
+    spec = json.loads(SPEC.read_text())
+    alignment = _receipt_alignment()
+    cal = module.functional_hip_calibration(*_synthetic_capture(), WAIST)
+    reference = module.apply_hip_calibration(
+        spec, cal, alignment, zero_twist_deg=module.HipRotationZero(4.5, -2.0)
+    )
+    applied = module.apply_hip_calibration(spec, cal, alignment, zero_twist_deg=twist)
+    assert applied == reference
+    assert reference["subject"]["hip_zero_twist_deg"] == {"r": 4.5, "l": -2.0}
+    assert reference["provenance"].endswith("(R: 4.50 deg, L: -2.00 deg)")
+
+
+def test_apply_hip_calibration_contract_errors() -> None:
+    spec = json.loads(SPEC.read_text())
+    alignment = _receipt_alignment()
+    cal = module.functional_hip_calibration(*_synthetic_capture(), WAIST)
+    one_value: Any = (1.0,)
+    with pytest.raises(ValueError, match="Unsupported zero_twist_deg type"):
+        module.apply_hip_calibration(spec, cal, alignment, zero_twist_deg=one_value)
+    one_hip = {**spec, "joints": [j for j in spec["joints"] if j["name"] != "hip_l"]}
+    with pytest.raises(ValueError, match="hip_r and hip_l"):
+        module.apply_hip_calibration(one_hip, cal, alignment)
+    with pytest.raises(ValueError, match="no frame named Hip"):
+        module.apply_hip_calibration({**spec, "frames": []}, cal, alignment)
