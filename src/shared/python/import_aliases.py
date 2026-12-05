@@ -82,22 +82,137 @@ def alias_legacy_package(
     return module
 
 
+_CHECKOUT_ROOT = _TOOLS_SRC_ROOT.parent
+_CHECKOUT_LOADS: set[str] = set()
+
+
+def _module_origin(module: types.ModuleType) -> str | None:
+    """Return the file this module was loaded from, including a spec still executing."""
+    file = getattr(module, "__file__", None)
+    if isinstance(file, str) and file:
+        return file
+    origin = getattr(getattr(module, "__spec__", None), "origin", None)
+    if isinstance(origin, str) and origin:
+        return origin
+    return None
+
+
+def _path_in_checkout(path: str | None) -> bool:
+    """True when *path* resolves inside this repository, independent of cwd."""
+    if not path:
+        return False
+    try:
+        return Path(path).resolve().is_relative_to(_CHECKOUT_ROOT.resolve())
+    except OSError:
+        return False
+
+
+def _bind_aliases(
+    aliases: Sequence[str], module: types.ModuleType, *, replace: bool
+) -> None:
+    """Point alias names at *module*. Existing names only, unless *replace*."""
+    for alias in aliases:
+        if replace or alias in sys.modules:
+            sys.modules[alias] = module
+
+
+def _checkout_file(canonical_name: str) -> Path | None:
+    """Return the in-repo file for ``shared.python.<name>``, if this checkout has it."""
+    prefix = "shared.python."
+    if not canonical_name.startswith(prefix):
+        return None
+    relative = canonical_name[len(prefix) :]
+    if not relative or not all(part.isidentifier() for part in relative.split(".")):
+        return None
+    base = _TOOLS_SRC_ROOT.joinpath("shared", "python", *relative.split("."))
+    init = base / "__init__.py"
+    if init.is_file():
+        return init
+    module = base.with_suffix(".py")
+    if module.is_file():
+        return module
+    return None
+
+
+def _load_checkout_module(
+    canonical_name: str, aliases: Sequence[str]
+) -> types.ModuleType | None:
+    """Load *canonical_name* from this checkout and bind every alias to it.
+
+    An editable install copies ``shared`` into a venv outside the checkout.
+    Importing that copy first must not become the cached project module.
+    """
+    if canonical_name in _CHECKOUT_LOADS:
+        cached = sys.modules.get(canonical_name)
+        if isinstance(cached, types.ModuleType) and _path_in_checkout(
+            _module_origin(cached)
+        ):
+            return cached
+        return None
+    checkout_file = _checkout_file(canonical_name)
+    if checkout_file is None:
+        return None
+    search = (
+        [str(checkout_file.parent)] if checkout_file.name == "__init__.py" else None
+    )
+    spec = importlib.util.spec_from_file_location(
+        canonical_name,
+        checkout_file,
+        submodule_search_locations=search,
+    )
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    _CHECKOUT_LOADS.add(canonical_name)
+    _bind_aliases(aliases, module, replace=True)
+    loaded = False
+    try:
+        spec.loader.exec_module(module)
+        loaded = True
+    finally:
+        _CHECKOUT_LOADS.discard(canonical_name)
+        if not loaded:
+            for alias in aliases:
+                if sys.modules.get(alias) is module:
+                    sys.modules.pop(alias, None)
+    _bind_aliases(aliases, module, replace=True)
+    return module
+
+
 def _canonical_module(aliases: Sequence[str]) -> types.ModuleType | None:
+    """Return one module object for *aliases*, preferring this checkout.
+
+    Postcondition: when a cached alias was loaded from outside the checkout
+    and this checkout has that module, every alias names the checkout copy.
+    """
     canonical_name = aliases[0]
+    for module in (sys.modules.get(alias) for alias in aliases):
+        if isinstance(module, types.ModuleType) and _path_in_checkout(
+            _module_origin(module)
+        ):
+            _bind_aliases(aliases, module, replace=True)
+            return module
+
+    outside_cached = any(
+        isinstance(module, types.ModuleType)
+        and not _path_in_checkout(_module_origin(module))
+        for module in (sys.modules.get(alias) for alias in aliases)
+    )
+    if outside_cached:
+        loaded = _load_checkout_module(canonical_name, aliases)
+        if loaded is not None:
+            return loaded
+
     canonical = sys.modules.get(canonical_name)
-    if canonical is not None:
-        for alias in aliases:
-            if alias in sys.modules:
-                sys.modules[alias] = canonical
+    if isinstance(canonical, types.ModuleType):
+        _bind_aliases(aliases, canonical, replace=False)
         return canonical
 
     for alias in aliases:
         module = sys.modules.get(alias)
-        if module is not None:
+        if isinstance(module, types.ModuleType):
+            _bind_aliases(aliases, module, replace=False)
             sys.modules[canonical_name] = module
-            for name in aliases:
-                if name in sys.modules:
-                    sys.modules[name] = module
             return module
     return None
 
@@ -132,7 +247,12 @@ class _CanonicalAliasLoader:
         return cast(types.CodeType | None, canonical_get_code(self.canonical_name))
 
     def exec_module(self, module: types.ModuleType) -> None:
-        canonical = importlib.import_module(self.canonical_name)
+        canonical = _canonical_module(self.aliases)
+        if canonical is None:
+            canonical = importlib.import_module(self.canonical_name)
+            adopted = _canonical_module(self.aliases)
+            if adopted is not None:
+                canonical = adopted
         for alias in self.aliases:
             sys.modules[alias] = canonical
 
