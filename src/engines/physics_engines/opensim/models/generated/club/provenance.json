@@ -21,8 +21,8 @@
         },
         "generator": "src.shared.python.model_appearance.grip_hands",
         "sha256": {
-          "lead_hand": "7c3df6f4e53738cdd9f1a5a9ebbebe81c7ac4d27464f1705322d578500a0d87c",
-          "trail_hand": "ba6eab4aeccd98275a9f59ed571444cd8c76cb378bdb938aeb8047c4a2771608"
+          "lead_hand": "128494b90273d3b240815d3380a11433ba0d669ff4ecb42ea2ef9260cd3f067c",
+          "trail_hand": "4fb27784958fccab7397b1e493a8c798fffb3fee41405ee31019445e52d28eb1"
         }
       },
       "head_library_name": "Driver 10.5\u00b0",
@@ -55,8 +55,8 @@
         },
         "generator": "src.shared.python.model_appearance.grip_hands",
         "sha256": {
-          "lead_hand": "f46526d2348370aa36d29721eb4dff95a5f0a9c3a2d9887e16682fb6f3915412",
-          "trail_hand": "a7964d1100385db446b87ea2ea006395070e0f3c1b1ca17df9a5180bf3d0c533"
+          "lead_hand": "913f239c1a0b6da9d5d5c90f3697200aaca93f1ec42986a87b8adefdc30acdc4",
+          "trail_hand": "263a1b807038065a03877e4ef3095bdd00160f4614c8f92a91fe8cb3bb1f8dd8"
         }
       },
       "head_library_name": "7-Iron",
