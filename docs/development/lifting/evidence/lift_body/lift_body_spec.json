@@ -476,7 +476,7 @@
       [
        0.0,
        0.0,
-       0.000179270909582116
+       0.000717083638328464
       ]
      ],
      "placement": [
@@ -533,7 +533,7 @@
       [
        0.0,
        0.0,
-       0.000179270909582116
+       0.000717083638328464
       ]
      ],
      "placement": [
@@ -1021,7 +1021,7 @@
       [
        0.0,
        0.0,
-       0.000179270909582116
+       0.000717083638328464
       ]
      ],
      "placement": [
@@ -1078,7 +1078,7 @@
       [
        0.0,
        0.0,
-       0.000179270909582116
+       0.000717083638328464
       ]
      ],
      "placement": [
@@ -3903,7 +3903,7 @@
  },
  "upper_body_schema_version": 1,
  "upper_body_qualification": "anthropometric geometry (AN-1); unqualified until Simscape parity",
- "upper_body_sha256": "54e7c8e016d82cbf3cf51311bef4159f02d4bb72c0859e172eecdb44674a84ba",
+ "upper_body_sha256": "3b19a65a9ace3e8fe0c5f2a763524939c7eb159e4175cc28de96bd02b5890fe0",
  "upper_body_counts": {
   "bodies": 15,
   "joints": 14,

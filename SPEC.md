@@ -2754,6 +2754,13 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-05 | #16267 | Preserve de Leva forearm longitudinal inertia across the proximal/distal split |
+| 2026-12-05 | #16226 | Split fit_address_pose into cohesive helpers to clear its 2027-01 function-lines waiver |
+| 2026-12-05 | #16223 | Split qualify_full_swing_tracking into cohesive helpers to clear its 2027-01 function-lines waiver |
+| 2026-12-05 | #16131 | Tracking references cross the ball impact with the exact impulse ramp dv = P J^T p (fixed point on the smoothed pre-contact state) instead of a split low-pass; runs without a usable impulse are smoothed continuously and the receipt records why. Opt-in via --impulse-ramp (#16131 review: the capture-timed ramp leads the plant latch ~7.5 ms); off keeps the capture split |
+| 2026-12-05 | #16198 | Split hip_rotation_zero and apply_hip_calibration into helpers and bundle marker labels into HipRotationZeroOptions, clearing 3 architecture-budget waivers |
+| 2026-12-05 | #16254 | build_full_body_spec main split into pelvis alignment, contact spec, marker attachment and receipt helpers, clearing its 2027-01 function-lines waiver |
+| 2026-12-05 | #16260 | match_pinocchio_c3d options grouped into a frozen, validated MatchOptions dataclass, clearing its 2027-01 parameters waiver |
 | 2026-12-05 | #16221 | Split run_convergence_audit into cohesive helpers and characterize it on synthetic MAT inputs to clear its 2027-01 function-lines waiver |
 | 2026-12-05 | #16170 | Clear two 2026-12-31 Crocoddyl solve_swing_ddp architecture waivers via DdpCostWeights |
 | 2026-12-05 | #16167 | Clear three more 2026-12-31 architecture-budget waivers: per-asset screenshot writers, SegmentJoint for add_segment, club C3D marker-set guard |

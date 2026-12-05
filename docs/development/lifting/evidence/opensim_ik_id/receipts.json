@@ -1737,7 +1737,7 @@
           "height_m": 1.78,
           "path": "docs/development/lifting/evidence/back_squat/back_squat_barbell_bundle.npz",
           "reference_engine": "mujoco",
-          "sha256": "bd217f4f60cc76533a6a9b69538fbc53bbf02fa2577a6fb219c5fa8406029670",
+          "sha256": "bbc40736a9d377548353000bd8cf684f7b6b66541a7294bb32fbfc8591d6b9c5",
           "spec_sha256": "a35950b3680227bc5417b831b5e39a7eed40dd9f3673e71f7b472872496d7d76",
           "steps": 200,
           "stride": 5,

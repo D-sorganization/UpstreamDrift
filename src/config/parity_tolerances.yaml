@@ -72,3 +72,36 @@ regimes:
         max: 0.05
       radius_reciprocal_rtol:
         max: 1.0e-12
+  cf_cp_qualification:
+    description: >
+      WP-2 qualification telemetry a CF/CP H2 scenario sweep may be run on
+      (#16013, #16014). The three error-style bounds are upper bounds: a
+      looser one qualifies a cohort that did not actually close. The work
+      denominator is a floor with the opposite direction, so it is recorded
+      here as the smallest accepted value and the gate refuses anything
+      below it rather than anything above.
+    issues: [16013, 16014]
+    bounds:
+      power_residual_j:
+        max: 15.0
+      attrition_rate:
+        max: 0.15
+      kappa_cv:
+        max: 0.25
+      work_denominator_floor_j:
+        max: 10.0
+  cf_cp_inference:
+    description: >
+      The WP-3 preregistered H0-vs-H1 decision budgets (#16013). The schema
+      carries maxima only, so these three pinned values are recorded under
+      max; the module requires exact equality, which is stricter than a
+      ceiling. The review measured the replication verdict flipping on
+      bootstrap_replicates alone, so an unrecorded level was the defect.
+    issues: [16013]
+    bounds:
+      alpha:
+        max: 0.05
+      bootstrap_replicates:
+        max: 200
+      power_target:
+        max: 0.8

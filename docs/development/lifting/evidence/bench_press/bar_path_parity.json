@@ -1,6 +1,6 @@
 {
   "bundle": "docs/development/lifting/evidence/bench_press/bench_press_bundle.npz",
-  "bundle_spec_sha256": "9af69d3eae9db3303ac8551f43b8f03553e6f69e1c5688d3537fa936eed101c2",
+  "bundle_spec_sha256": "8af6f5e51f8616a55f4c86ced68c0ae30b1c01b68d7d9100ddddbf43204d720a",
   "bundle_steps": 200,
   "dt_s": 0.001,
   "engines": {
