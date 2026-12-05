@@ -1,0 +1,11 @@
+{
+  "issue": 16238,
+  "reason": "attach_visual_layer was split into per-pass helpers and met the function-lines budget (main #16238)",
+  "removed": [
+    [
+      "src/engines/physics_engines/mujoco/python/visual_layer.py",
+      "attach_visual_layer",
+      "function-lines"
+    ]
+  ]
+}
