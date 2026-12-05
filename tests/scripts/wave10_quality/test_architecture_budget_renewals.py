@@ -43,9 +43,11 @@ _HASH_FROZEN_ROWS: tuple[tuple[str, str, str], ...] = (
 # duplicated a surviving waiver, or a local extract brought it under the
 # limit. The removed keys are listed in
 # test_architecture_budget_dec31_removable.py. No expiry date was extended.
-_MAIN_EXCEPTION_KEY_COUNT = 47
+# The ``_run_prefix_stage`` function-lines row was retired by the prefix-stage
+# split (#16224); count and digest are recomputed from the merged config.
+_MAIN_EXCEPTION_KEY_COUNT = 46
 _MAIN_EXCEPTION_KEYS_SHA256 = (
-    "dd1dee703b2cdd8c42f64c777323bcde5008bd2f0dcdbf76f90c83c7f13eac3d"
+    "13ba83b2c175e2ad57db15c6a54000bc596e87c6f95c619de3d13cf53ad3cd09"
 )
 
 
@@ -131,7 +133,9 @@ def test_no_architecture_budget_exception_expires_before_2026_11_01_for_renewed_
 
 _WAVE0_TRACKING_ISSUE = 15029
 _WAVE0_RENEWAL_EXPIRES_ON = "2027-01-31"
-_WAVE0_COHORT_SIZE = 34
+# This branch removed ``derive_visual_skeleton`` and origin/main removed
+# ``_run_prefix_stage``. Both rows belonged to the wave-0 cohort.
+_WAVE0_COHORT_SIZE = 33
 # Rows deleted in #15031 because symbols were within budget on 2026-11-11.
 _WAVE0_REMOVED_KEYS: tuple[tuple[str, str, str], ...] = (
     (
