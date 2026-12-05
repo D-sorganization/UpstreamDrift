@@ -1,0 +1,11 @@
+{
+  "issue": 16218,
+  "reason": "align_tour_capture_to_golf_world was split into helpers and met the function-lines budget (#16218)",
+  "removed": [
+    [
+      "src/engines/physics_engines/opensim/python/tour_matching/registration.py",
+      "align_tour_capture_to_golf_world",
+      "function-lines"
+    ]
+  ]
+}

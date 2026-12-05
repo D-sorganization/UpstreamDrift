@@ -1,0 +1,16 @@
+{
+  "issue": 16208,
+  "reason": "build_golf_view_package bundled its options and met the function-lines and parameters budgets (main #16208)",
+  "removed": [
+    [
+      "src/engines/physics_engines/opensim/python/tour_matching/view_package.py",
+      "build_golf_view_package",
+      "function-lines"
+    ],
+    [
+      "src/engines/physics_engines/opensim/python/tour_matching/view_package.py",
+      "build_golf_view_package",
+      "parameters"
+    ]
+  ]
+}
