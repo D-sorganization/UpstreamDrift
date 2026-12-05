@@ -46,6 +46,7 @@ _REST_CASES = [
     ("/api/calc/thermal-profile", _THERMAL, "t_end_s"),
     ("/api/calc/pressure-drop", _PRESSURE_DROP, "flow_rate_kg_s"),
     ("/api/calc/pressure-drop", _PRESSURE_DROP, "pipe_diameter_m"),
+    ("/api/calc/pressure-drop-v2", _PRESSURE_DROP, "flow_rate_kg_s"),
     ("/api/calc/flow-rate", _FLOW_RATE, "value"),
     ("/api/calc/syngas-water", _SYNGAS, "pressure_bar"),
 ]
@@ -78,6 +79,34 @@ def test_request_models_are_discovered() -> None:
     assert {"thermal-profile", "pressure-drop", "syngas-water"} <= set(
         _request_models()
     )
+
+
+def test_pressure_drop_v2_is_mounted_and_registered() -> None:
+    """Tools#6159 companion: the shadowed v2 router is on the app and registry."""
+    from calc_backend.app import CALCULATOR_ROUTERS
+    from calc_backend.registry.store import CALCULATOR_REGISTRY
+
+    prefixes = {router.prefix for router in CALCULATOR_ROUTERS}
+    assert "/api/calc/pressure-drop-v2" in prefixes
+    assert "pressure-drop-v2" in CALCULATOR_REGISTRY
+    assert "pressure-drop-v2-validate" in CALCULATOR_REGISTRY
+
+
+def test_pressure_drop_v2_error_envelope_fails_the_registry_call() -> None:
+    """An HTTP 200 error envelope must not count as a successful registry run."""
+    from calc_backend.contracts.pressure_drop_v2 import PressureDropRequestV2
+    from calc_backend.registry.store import CALCULATOR_REGISTRY
+
+    request = PressureDropRequestV2(
+        pipe_diameter_m=0.1,
+        pipe_length_m=10.0,
+        flow_rate_kg_s=1e300,
+        temperature_k=300.0,
+        pressure_pa=101325.0,
+        molecular_weight_kg_mol=0.029,
+    )
+    with pytest.raises(ValueError):
+        CALCULATOR_REGISTRY["pressure-drop-v2"].spec.fn(request)
 
 
 def test_every_request_model_rejects_non_finite_floats() -> None:

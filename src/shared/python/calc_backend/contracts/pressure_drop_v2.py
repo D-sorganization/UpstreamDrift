@@ -14,8 +14,10 @@ from pydantic import BaseModel, Field
 
 from src.shared.python.calc_backend.api import StandardResponse
 
+from .base import FiniteRequest
 
-class PressureDropRequestV2(BaseModel):
+
+class PressureDropRequestV2(FiniteRequest):
     """Request model for pressure drop calculation (v2 with enhanced docs).
 
     All parameters use SI units and follow consistent naming conventions.
