@@ -25,7 +25,7 @@ port check against the shared simulator's receipt.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import json
 import logging
 from pathlib import Path
@@ -84,9 +84,8 @@ __all__ = [
 ]
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    jax.config.update("jax_enable_x64", False)
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Command-line options of the evidence run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--iterations", type=int, default=40)
@@ -122,12 +121,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="forward rollout only: first non-finite frame, peak joint speed, replay error",
     )
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    here = Path(__file__).resolve().parent
-    run = args.run if args.run.is_absolute() else here / args.run
-    package = load_mjx_package(run)
+    return parser.parse_args(list(argv) if argv is not None else None)
 
-    settings = KnotOptimisationSettings(
+
+def _settings(args: argparse.Namespace) -> KnotOptimisationSettings:
+    """Optimiser settings from the command-line options."""
+    return KnotOptimisationSettings(
         iterations=args.iterations,
         substeps=args.substeps,
         knot_spacing_s=args.knot_spacing,
@@ -138,50 +137,62 @@ def main(argv: Sequence[str] | None = None) -> None:
         weld_damping=args.weld_damping,
     )
 
+
+def _save_reference(path: Path, q: Any, delta: Any, knot_spacing: float) -> None:
+    """Write an optimised reference: coordinates, knot correction and knot spacing."""
+    np.savez(path, q=q, delta_knots=delta, knot_spacing_s=knot_spacing)
+
+
+def _diagnose(run: Path, package: Any, settings: KnotOptimisationSettings) -> None:
+    """Forward rollout only: save it and log the first non-finite frame and errors."""
     times = package.arrays["time_s"]
     q_track = package.arrays["q_track"]
     targets = package.arrays["targets_m"]
-
-    if args.diagnose:
-        t0 = time.perf_counter()
-        res = diagnose_reference(package, settings)
-        np.savez(
-            run / "mjx_diagnose.npz",
-            markers_m=res.markers,
-            q_sim=res.q_sim,
-            peak_qvel=res.peak_qvel,
-        )
-        valid = res.valid
-        finite = np.isfinite(res.markers).all(axis=(1, 2))
-        err = np.sqrt(np.sum((res.markers - np.asarray(targets)) ** 2, axis=2))
-        root_err = np.linalg.norm(res.q_sim[:, :3] - q_track[:, :3], axis=1)
-        LOG.info(
-            "diagnose: rollout %.0f s; first non-finite frame %d (t=%.3f s); replay markers over finite frames %.1f mm",
-            time.perf_counter() - t0,
-            res.first_bad_frame,
-            times[res.first_bad_frame] if res.first_bad_frame >= 0 else float("nan"),
-            res.replay_marker_rms_m * 1e3,
-        )
-        for k in range(0, len(times), 36):
-            LOG.info(
-                "  t=%.2f: peak |qvel| %.1f rad/s, root err %.0f mm, marker rms %.0f mm",
-                times[k],
-                res.peak_qvel[k],
-                root_err[k] * 1e3,
-                float(np.sqrt(np.mean(err[k][valid[k]] ** 2))) * 1e3
-                if finite[k]
-                else float("nan"),
-            )
-        return
-
-    init_delta: np.ndarray | None = None
-    if args.init is not None:
-        previous = np.load(args.init)
-        if float(previous["knot_spacing_s"]) != args.knot_spacing:
-            raise ValueError("--init was optimised with a different knot spacing")
-        init_delta = np.asarray(previous["delta_knots"])
-
     t0 = time.perf_counter()
+    res = diagnose_reference(package, settings)
+    np.savez(
+        run / "mjx_diagnose.npz",
+        markers_m=res.markers,
+        q_sim=res.q_sim,
+        peak_qvel=res.peak_qvel,
+    )
+    valid = res.valid
+    finite = np.isfinite(res.markers).all(axis=(1, 2))
+    err = np.sqrt(np.sum((res.markers - np.asarray(targets)) ** 2, axis=2))
+    root_err = np.linalg.norm(res.q_sim[:, :3] - q_track[:, :3], axis=1)
+    LOG.info(
+        "diagnose: rollout %.0f s; first non-finite frame %d (t=%.3f s); replay markers over finite frames %.1f mm",
+        time.perf_counter() - t0,
+        res.first_bad_frame,
+        times[res.first_bad_frame] if res.first_bad_frame >= 0 else float("nan"),
+        res.replay_marker_rms_m * 1e3,
+    )
+    for k in range(0, len(times), 36):
+        LOG.info(
+            "  t=%.2f: peak |qvel| %.1f rad/s, root err %.0f mm, marker rms %.0f mm",
+            times[k],
+            res.peak_qvel[k],
+            root_err[k] * 1e3,
+            float(np.sqrt(np.mean(err[k][valid[k]] ** 2))) * 1e3
+            if finite[k]
+            else float("nan"),
+        )
+
+
+def _initial_delta(args: argparse.Namespace) -> np.ndarray | None:
+    """Knot correction to warm-start from, checked against the knot spacing."""
+    if args.init is None:
+        return None
+    previous = np.load(args.init)
+    if float(previous["knot_spacing_s"]) != args.knot_spacing:
+        raise ValueError("--init was optimised with a different knot spacing")
+    return np.asarray(previous["delta_knots"])
+
+
+def _iteration_callback(
+    args: argparse.Namespace, run: Path, package: Any, t0: float
+) -> Callable[[int, np.ndarray, float, float, np.ndarray], None]:
+    """Per-iteration hook: log progress, save snapshots and the best finite reference."""
     best_cost = float("inf")
 
     def on_iteration(
@@ -208,37 +219,42 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "ok" if finite else "NON-FINITE",
             )
             if args.snapshot_every and k % args.snapshot_every == 0:
-                np.savez(
-                    run / f"{args.name}_iter{k}.npz",
-                    q=q,
-                    delta_knots=delta,
-                    knot_spacing_s=args.knot_spacing,
+                _save_reference(
+                    run / f"{args.name}_iter{k}.npz", q, delta, args.knot_spacing
                 )
         if finite and objective < best_cost:
             best_cost = objective
-            np.savez(
-                run / f"{args.name}.npz",
-                q=q,
-                delta_knots=delta,
-                knot_spacing_s=args.knot_spacing,
-            )
+            _save_reference(run / f"{args.name}.npz", q, delta, args.knot_spacing)
 
+    return on_iteration
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run the MJX knot optimisation (or a diagnose rollout) and write its receipt."""
+    jax.config.update("jax_enable_x64", False)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    args = _parse_args(argv)
+    here = Path(__file__).resolve().parent
+    run = args.run if args.run.is_absolute() else here / args.run
+    package = load_mjx_package(run)
+    settings = _settings(args)
+    if args.diagnose:
+        _diagnose(run, package, settings)
+        return
+
+    init_delta = _initial_delta(args)
+    t0 = time.perf_counter()
     result = optimise_reference(
         package,
         settings,
         init_delta=init_delta,
-        on_iteration=on_iteration,
+        on_iteration=_iteration_callback(args, run, package, t0),
     )
     if result.stop_reason == "non_finite_gradient":
         LOG.info("gradient not finite; stopping")
-
-    np.savez(
-        run / f"{args.name}.npz",
-        q=result.q_best,
-        delta_knots=result.delta_best,
-        knot_spacing_s=args.knot_spacing,
+    _save_reference(
+        run / f"{args.name}.npz", result.q_best, result.delta_best, args.knot_spacing
     )
-
     receipt = optimisation_receipt(
         result,
         vars(args),

@@ -1,0 +1,11 @@
+{
+  "issue": 16221,
+  "reason": "run_convergence_audit was split into helpers and met the function-lines budget (#16221)",
+  "removed": [
+    [
+      "scripts/audit_solver_convergence_9967.py",
+      "run_convergence_audit",
+      "function-lines"
+    ]
+  ]
+}

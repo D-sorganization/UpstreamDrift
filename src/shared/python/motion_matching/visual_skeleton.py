@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import numpy as np
@@ -54,6 +54,7 @@ class Capsule:
     radius_m: float
 
     def length_m(self) -> float:
+        """Distance between the capsule's end points, in metres."""
         return float(np.linalg.norm(np.subtract(self.end_m, self.start_m)))
 
 
@@ -132,18 +133,10 @@ def _ground(spec: Mapping[str, Any]) -> GroundVisual:
     )
 
 
-def derive_visual_skeleton(spec: Mapping[str, Any]) -> VisualSkeleton:
-    """Derive capsules, spheres and ground from a native or full-body spec.
-
-    Preconditions: every joint parent is ``world`` or a body, every body is the
-    child of exactly one joint, gravity is nonzero. Postcondition: at least one
-    capsule per body: one per child joint, plus one to the farthest centre of
-    mass when it lies beyond every child joint.
-    """
-    named = [body for body in spec["bodies"] if body["name"] != "world"]
-    bodies = {body["name"]: body for body in named}
-    if len(bodies) != len(named):
-        raise ValueError("Duplicate body names")
+def _joint_topology(
+    spec: Mapping[str, Any], bodies: Mapping[str, Any]
+) -> tuple[dict[str, Array], dict[str, list[Array]]]:
+    """Each body's own joint origin and its child joint origins, validated."""
     own_joint: dict[str, Array] = {}
     child_joints: dict[str, list[Array]] = {name: [] for name in bodies}
     for joint in spec["joints"]:
@@ -162,6 +155,13 @@ def derive_visual_skeleton(spec: Mapping[str, Any]) -> VisualSkeleton:
     missing = set(bodies) - set(own_joint)
     if missing:
         raise ValueError(f"Bodies without a parent joint: {sorted(missing)}")
+    return own_joint, child_joints
+
+
+def _visual_hints(
+    spec: Mapping[str, Any],
+) -> tuple[dict[str, float], dict[str, Mapping[str, Any]]]:
+    """Validated capsule radius overrides and solid shape hints."""
     hints = spec.get("visual_hints", {}) or {}
     radius_hints = {
         k: float(v) for k, v in (hints.get("capsule_radius_m", {}) or {}).items()
@@ -170,76 +170,111 @@ def derive_visual_skeleton(spec: Mapping[str, Any]) -> VisualSkeleton:
     for radius in radius_hints.values():
         if not math.isfinite(radius) or radius <= 0:
             raise ValueError("Capsule radius hints must be positive")
-    capsules: list[Capsule] = []
-    spheres: list[Sphere] = []
-    shapes: list[Shape] = []
-    for name, body in bodies.items():
-        start = own_joint[name]
-        com_points = []
-        mass = 0.0
-        for solid in body.get("solids", []):
-            placement = _transform(solid["placement"], "placement")
-            hint = shape_hints.get(solid["name"])
-            if hint is not None:
-                if hint.get("shape") not in ("ellipsoid", "box"):
-                    raise ValueError(f"Unknown shape hint for {solid['name']}")
-                half = _finite_vector(hint["half_size_m"], 3, "half_size_m")
-                if (half <= 0).any():
-                    raise ValueError("Shape half sizes must be positive")
-                shapes.append(
-                    Shape(
-                        name,
-                        tuple(_finite_vector(hint["center_m"], 3, "center_m").tolist()),
-                        tuple(half.tolist()),
-                        hint["shape"],
-                        solid["name"],
-                    )
-                )
-            com = (
-                placement[:3, :3] @ _finite_vector(solid["com_m"], 3, "com_m")
-                + placement[:3, 3]
-            )
-            if float(solid.get("mass_kg", 0.0)) > 0:
-                mass += float(solid["mass_kg"])
-                com_points.append(com)
-                spheres.append(
-                    Sphere(
-                        name,
-                        tuple(com.tolist()),
-                        _SPHERE_RADIUS_M["com"],
-                        "com",
-                        solid["name"],
-                    )
-                )
-        targets = list(child_joints[name])
-        reach = max((float(np.linalg.norm(p - start)) for p in targets), default=0.0)
-        if com_points:
-            far_com = max(com_points, key=lambda p: float(np.linalg.norm(p - start)))
-            if float(np.linalg.norm(far_com - start)) > reach:
-                targets.append(far_com)  # leaf, or a COM beyond every child joint
-        if not targets:
-            raise ValueError(
-                f"Body {name} has neither child joints nor a massive solid"
-            )
-        for end in targets:
-            length = float(np.linalg.norm(end - start))
-            if length <= 1e-9:
-                continue  # child joint colocated with this body's joint
-            capsules.append(
-                Capsule(
+    return radius_hints, shape_hints
+
+
+def _hinted_shape(name: str, solid_name: str, hint: Mapping[str, Any]) -> Shape:
+    """The ellipsoid or box a shape hint places on ``name``'s solid."""
+    if hint.get("shape") not in ("ellipsoid", "box"):
+        raise ValueError(f"Unknown shape hint for {solid_name}")
+    half = _finite_vector(hint["half_size_m"], 3, "half_size_m")
+    if (half <= 0).any():
+        raise ValueError("Shape half sizes must be positive")
+    return Shape(
+        name,
+        tuple(_finite_vector(hint["center_m"], 3, "center_m").tolist()),
+        tuple(half.tolist()),
+        hint["shape"],
+        solid_name,
+    )
+
+
+@dataclass
+class _BodySolids:
+    """Per-body solid digest: total mass, massive COMs and their visuals."""
+
+    mass: float = 0.0
+    com_points: list[Array] = field(default_factory=list)
+    spheres: list[Sphere] = field(default_factory=list)
+    shapes: list[Shape] = field(default_factory=list)
+
+
+def _body_solids(
+    name: str, body: Mapping[str, Any], shape_hints: Mapping[str, Mapping[str, Any]]
+) -> _BodySolids:
+    """Hinted shapes, COM spheres and total mass of one body's solids."""
+    digest = _BodySolids()
+    for solid in body.get("solids", []):
+        placement = _transform(solid["placement"], "placement")
+        hint = shape_hints.get(solid["name"])
+        if hint is not None:
+            digest.shapes.append(_hinted_shape(name, solid["name"], hint))
+        com = (
+            placement[:3, :3] @ _finite_vector(solid["com_m"], 3, "com_m")
+            + placement[:3, 3]
+        )
+        if float(solid.get("mass_kg", 0.0)) > 0:
+            digest.mass += float(solid["mass_kg"])
+            digest.com_points.append(com)
+            digest.spheres.append(
+                Sphere(
                     name,
-                    tuple(start.tolist()),
-                    tuple(end.tolist()),
-                    radius_hints.get(name, capsule_radius(mass, length)),
+                    tuple(com.tolist()),
+                    _SPHERE_RADIUS_M["com"],
+                    "com",
+                    solid["name"],
                 )
             )
-        if not any(c.body == name for c in capsules):
-            stub = start + np.array([0.0, 0.0, _MIN_RADIUS_M])
-            capsules.append(
-                Capsule(
-                    name, tuple(start.tolist()), tuple(stub.tolist()), _MIN_RADIUS_M
-                )
+    return digest
+
+
+def _capsule_targets(
+    name: str, start: Array, child_origins: list[Array], com_points: list[Array]
+) -> list[Array]:
+    """Child joint origins, plus the farthest COM when it lies beyond them all."""
+    targets = list(child_origins)
+    reach = max((float(np.linalg.norm(p - start)) for p in targets), default=0.0)
+    if com_points:
+        far_com = max(com_points, key=lambda p: float(np.linalg.norm(p - start)))
+        if float(np.linalg.norm(far_com - start)) > reach:
+            targets.append(far_com)  # leaf, or a COM beyond every child joint
+    if not targets:
+        raise ValueError(f"Body {name} has neither child joints nor a massive solid")
+    return targets
+
+
+def _body_capsules(
+    name: str,
+    start: Array,
+    targets: list[Array],
+    mass: float,
+    radius_hints: Mapping[str, float],
+) -> list[Capsule]:
+    """One capsule per non-degenerate target, or a stub when none remain."""
+    capsules: list[Capsule] = []
+    for end in targets:
+        length = float(np.linalg.norm(end - start))
+        if length <= 1e-9:
+            continue  # child joint colocated with this body's joint
+        capsules.append(
+            Capsule(
+                name,
+                tuple(start.tolist()),
+                tuple(end.tolist()),
+                radius_hints.get(name, capsule_radius(mass, length)),
             )
+        )
+    if not capsules:
+        stub = start + np.array([0.0, 0.0, _MIN_RADIUS_M])
+        capsules.append(
+            Capsule(name, tuple(start.tolist()), tuple(stub.tolist()), _MIN_RADIUS_M)
+        )
+    return capsules
+
+
+def _frame_spheres(spec: Mapping[str, Any]) -> list[Sphere]:
+    """A small sphere at every marker frame origin."""
+    spheres: list[Sphere] = []
     for frame in spec.get("frames", []):
         placement = _transform(frame["placement"], "placement")
         spheres.append(
@@ -251,6 +286,34 @@ def derive_visual_skeleton(spec: Mapping[str, Any]) -> VisualSkeleton:
                 frame["name"],
             )
         )
+    return spheres
+
+
+def derive_visual_skeleton(spec: Mapping[str, Any]) -> VisualSkeleton:
+    """Derive capsules, spheres and ground from a native or full-body spec.
+
+    Preconditions: every joint parent is ``world`` or a body, every body is the
+    child of exactly one joint, gravity is nonzero. Postcondition: at least one
+    capsule per body: one per child joint, plus one to the farthest centre of
+    mass when it lies beyond every child joint.
+    """
+    named = [body for body in spec["bodies"] if body["name"] != "world"]
+    bodies = {body["name"]: body for body in named}
+    if len(bodies) != len(named):
+        raise ValueError("Duplicate body names")
+    own_joint, child_joints = _joint_topology(spec, bodies)
+    radius_hints, shape_hints = _visual_hints(spec)
+    capsules: list[Capsule] = []
+    spheres: list[Sphere] = []
+    shapes: list[Shape] = []
+    for name, body in bodies.items():
+        start = own_joint[name]
+        digest = _body_solids(name, body, shape_hints)
+        shapes.extend(digest.shapes)
+        spheres.extend(digest.spheres)
+        targets = _capsule_targets(name, start, child_joints[name], digest.com_points)
+        capsules.extend(_body_capsules(name, start, targets, digest.mass, radius_hints))
+    spheres.extend(_frame_spheres(spec))
     return VisualSkeleton(tuple(capsules), tuple(spheres), _ground(spec), tuple(shapes))
 
 
