@@ -174,6 +174,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Install before collection so the first QtAgg import in a worker is guarded.
+# Shard 3/3 co-schedules canvas tests with the launcher logo fixture (#16271).
+from tests.helpers.headless_gui_teardown import (  # noqa: E402
+    install_deleted_qtagg_idle_guard,
+)
+
+install_deleted_qtagg_idle_guard()
+
 # On Windows, missing PyQt6 DLLs can cause a fatal crash.
 # Mock them immediately before any imports happen.
 try:
