@@ -2754,6 +2754,11 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-04 | #16244 | Enclosed-volume diagnostic for the soft-pad press corrective (correctives.enclosed_volume_change); measured, not gated |
+| 2026-12-04 | #16241 | Compare torque-tradeoff characterization goldens with a float tolerance instead of an exact digest, which flipped on BLAS last-bit differences between CI runners |
+| 2026-12-04 | #16242 | SPN-8c: pure regional-fraction comparison, redacted OpenSim Bruno report helper, TDD tests, and spn-8c.tex status update |
+| 2026-12-04 | #16251 | NSX-95 strategy section serializer reports reversals, hold-out status and S1-S12 catalogue coverage (ranked, excluded or not evaluated with a reason) |
+| 2026-12-04 | #16248 | NSX-94 trade-off report: the myosuite row is regenerated from the pinned myoelbow model with its SHA-256 and MuJoCo version, and the hand-written MJCF stand-in is removed (fail closed) |
 | 2026-12-04 | #16237 | apply_grip_config keeps a skinned-hand spec's wrists at the skinned pair posed from the new grip (was snapping them 18.6/6.7 mm back to the capsule offset); a left-handed grip change is the exact mirror of the right-handed one |
 | 2026-12-04 | #16197 | Decompose build_upper_body into an options object and part builders, clearing its two 2027-01 architecture-budget waivers |
 | 2026-12-04 | #16246 | Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked |

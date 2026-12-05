@@ -96,29 +96,9 @@ def _scratch_bundle(root: Path, profiles: dict, commit: str) -> None:
     final._write_final_receipts(root, manifest)
 
 
-def _drop_foreign_project_modules(repo: Path) -> None:
-    """Drop ``src``/``scripts`` modules loaded from outside this checkout.
-
-    The unit-test process shares ``sys.modules`` across a worker. A Tools
-    tree on ``sys.path`` can cache ``src.shared.python.ai`` from outside the
-    verified checkout, which ``_prepare_checkout`` then rejects. The digest
-    CLI itself starts from a clean interpreter.
-    """
-    foreign = []
-    for name, module in list(sys.modules.items()):
-        if name.partition(".")[0] not in {"src", "scripts"}:
-            continue
-        paths = (
-            getattr(module, "__file__", None),
-            *getattr(module, "__path__", ()),
-        )
-        if any(p and not Path(p).resolve().is_relative_to(repo) for p in paths):
-            foreign.append(name)
-    for name in foreign:
-        del sys.modules[name]
-
-
-def test_cli_digest_matches_fresh_finalization_digest(tmp_path, monkeypatch):
+def test_cli_digest_matches_fresh_finalization_digest(
+    tmp_path, monkeypatch, checkout_only_modules
+):
     """CLI and finalizer agree on a freshly validated complete scratch bundle."""
     from src.shared.python.model_appearance.player_models import (
         player_ids,
@@ -126,7 +106,8 @@ def test_cli_digest_matches_fresh_finalization_digest(tmp_path, monkeypatch):
     )
 
     repo = Path(__file__).resolve().parents[3]
-    _drop_foreign_project_modules(repo)
+    # Earlier tests in the shard can leave foreign src.* modules cached (#16268).
+    checkout_only_modules(repo)
     commit = "a" * 40
     profiles = {player: player_profile(player) for player in player_ids()}
     scratch = tmp_path / "golfer-delivery-scratch-test"
