@@ -58,7 +58,6 @@ class MetricRegistry(Protocol):
 
     def compute(self, name: str, trial: SwingTrial) -> float:
         """Value of metric ``name`` on ``trial``; ``KeyError`` if unknown."""
-        ...
 
 
 def _tracking_rmse(trial: SwingTrial) -> float:
