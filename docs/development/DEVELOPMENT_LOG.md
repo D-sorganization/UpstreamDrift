@@ -1911,10 +1911,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16138
 - **Branch:** merged via #16166
-- **PR:** #16166, #16179, #16181, #16178, #16180, #16177, #16175, #16171, #16174, #16172, #16168, #16169
+- **PR:** #16166, #16179, #16181, #16178, #16180, #16177, #16175, #16171, #16174, #16172, #16168, #16169, #16167, #16170
 - **Paths:** see #16166
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`56bbb00f`; collated from changes/16138-clear-two-2026-12-31-architecture-waiver.md)
+- **Last verified:** 2026-12-05 (`76844a4f`; collated from changes/16138-clear-two-2026-12-31-crocoddyl-solve-swi.md)
 - **Summary:** Clear seven more 2026-12-31 architecture-budget waivers: torque overlay options, export context, screenshot validator extracts
 - **Next step:** Shipped in PR #16166.
 
@@ -2600,10 +2600,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-05 (`3123d4af`; collated from changes/15029-split-mjx-trajectory-optimisation-main.md)
+- **Last verified:** 2026-12-05 (`0196b9fe`; collated from changes/15029-split-derive-visual-skeleton-into-cohesi.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
