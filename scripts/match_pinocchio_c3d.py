@@ -18,7 +18,7 @@ Solves:
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import logging
@@ -39,6 +39,38 @@ Array = NDArray[np.float64]
 logger = logging.getLogger(__name__)
 
 RECEIPT_SCHEMA = "matched-swing-fit/pinocchio-analytic-inverse-dynamics-v1"
+ALLOCATION_MODES = ("optimum", "trail_zero", "both")
+
+
+@dataclass(frozen=True)
+class MatchOptions:
+    """Window, solver and output options for one ``match_pinocchio_c3d`` run."""
+
+    ground_height_m: float | None = None
+    t_start_s: float = 0.0
+    t_end_s: float | None = None
+    rate_hz: float = 360.0
+    ik_iterations: int = 15
+    cutoff_hz: float = 12.0
+    mode: str = "both"
+    render_playback: bool = False
+    playback_stride: int = 3
+
+    def __post_init__(self) -> None:
+        """Reject an unknown allocation mode or a non-positive count or rate."""
+        if self.mode not in ALLOCATION_MODES:
+            raise ValueError(
+                f"mode must be one of {ALLOCATION_MODES}, got {self.mode!r}"
+            )
+        if self.ik_iterations < 1 or self.playback_stride < 1:
+            raise ValueError(
+                "ik_iterations and playback_stride must be >= 1, got "
+                f"{self.ik_iterations} and {self.playback_stride}"
+            )
+        if self.rate_hz <= 0.0 or self.cutoff_hz <= 0.0:
+            raise ValueError(
+                f"rate_hz and cutoff_hz must be positive, got {self.rate_hz} and {self.cutoff_hz}"
+            )
 
 
 def setup_logging(verbose: bool = True) -> None:
@@ -56,18 +88,10 @@ def match_pinocchio_c3d(
     capture_path: Path,
     attachments_receipt: Path | None,
     out_dir: Path,
-    *,
-    ground_height_m: float | None = None,
-    t_start_s: float = 0.0,
-    t_end_s: float | None = None,
-    rate_hz: float = 360.0,
-    ik_iterations: int = 15,
-    cutoff_hz: float = 12.0,
-    mode: str = "both",
-    render_playback: bool = False,
-    playback_stride: int = 3,
+    options: MatchOptions | None = None,
 ) -> dict[str, Any]:
     """Execute decoupled kinematic tracking and inverse dynamics torque resolution."""
+    opts = options if options is not None else MatchOptions()
     import pinocchio as pin
     from src.engines.physics_engines.pinocchio.python.crocoddyl_problem import (
         FitHorizon,
@@ -99,10 +123,12 @@ def match_pinocchio_c3d(
     detected_rate_hz = 1.0 / dt
     capture_duration = float(capture_probe.time_s[-1] - capture_probe.time_s[0])
     final_t_end = (
-        capture_duration if t_end_s is None else min(t_end_s, capture_duration)
+        capture_duration
+        if opts.t_end_s is None
+        else min(opts.t_end_s, capture_duration)
     )
 
-    horizon = FitHorizon(t_start_s=t_start_s, t_end_s=final_t_end, dt_s=dt)
+    horizon = FitHorizon(t_start_s=opts.t_start_s, t_end_s=final_t_end, dt_s=dt)
     weights = FitWeights()
     logger.info("Using capture rate: %.2f Hz (dt=%.4f ms)", detected_rate_hz, dt * 1000)
 
@@ -113,7 +139,7 @@ def match_pinocchio_c3d(
         attachments_receipt,
         horizon,
         weights,
-        ground_height_m,
+        opts.ground_height_m,
     )
     ctx = _PlantContext(inputs)
     plant = ctx.plant
@@ -125,7 +151,7 @@ def match_pinocchio_c3d(
     logger.info(
         "Trajectory horizon: %d nodes, %.3f s duration (dt=%.2f ms)",
         n_nodes,
-        final_t_end - t_start_s,
+        final_t_end - opts.t_start_s,
         dt * 1000,
     )
 
@@ -135,7 +161,7 @@ def match_pinocchio_c3d(
     logger.info("Starting Stage 1: Kinematic Tracking with MarkerIkSolver...")
     t_ik_start = time.perf_counter()
     ik_opts = MarkerIkOptions(
-        iterations=ik_iterations,
+        iterations=opts.ik_iterations,
         regularisation=1e-4,
         ground_barrier_weight=5e4,
         velocity_extrapolation=True,
@@ -179,9 +205,9 @@ def match_pinocchio_c3d(
 
     # Smooth trajectory and differentiate
     logger.info(
-        "Smoothing trajectory (cutoff=%.1f Hz) and computing rates...", cutoff_hz
+        "Smoothing trajectory (cutoff=%.1f Hz) and computing rates...", opts.cutoff_hz
     )
-    q_smooth = _smooth(q_ik, dt, cutoff_hz)
+    q_smooth = _smooth(q_ik, dt, opts.cutoff_hz)
     v_smooth = finite_difference_rates(q_smooth, dt)
     a_smooth = finite_difference_rates(v_smooth, dt)
 
@@ -191,7 +217,9 @@ def match_pinocchio_c3d(
     # -------------------------------------------------------------
     # STAGE 2: CONTACT-AWARE INVERSE DYNAMICS & DYNAMIC ALLOCATION
     # -------------------------------------------------------------
-    logger.info("Starting Stage 2: Contact-Aware Force Allocation (mode=%s)...", mode)
+    logger.info(
+        "Starting Stage 2: Contact-Aware Force Allocation (mode=%s)...", opts.mode
+    )
     from src.shared.python.motion_matching.contact_force_allocator import (
         AllocationObjective,
         ContactForceAllocator,
@@ -303,7 +331,7 @@ def match_pinocchio_c3d(
         j_grip_pin[:, ctx.map.v_index] = closure.jacobian
 
         # Optimum allocation
-        if mode in ("optimum", "both"):
+        if opts.mode in ("optimum", "both"):
             alloc_opt = allocator.allocate(
                 tau_rnea[k],
                 j_ground_pin,
@@ -336,7 +364,7 @@ def match_pinocchio_c3d(
                 )
 
         # Minimum trail-arm allocation
-        if mode in ("trail_zero", "both"):
+        if opts.mode in ("trail_zero", "both"):
             alloc_trail = allocator.allocate(
                 tau_rnea[k],
                 j_ground_pin,
@@ -370,7 +398,7 @@ def match_pinocchio_c3d(
     t_alloc_wall = time.perf_counter() - t_alloc_start
 
     opt_stats: dict[str, float] = {}
-    if mode in ("optimum", "both"):
+    if opts.mode in ("optimum", "both"):
         tau_opt_full = np.zeros((n_nodes, model.nv))
         for k in range(n_nodes):
             tau_opt_full[k, ctx.map.v_index[ctx.actuated]] = u_opt[k]
@@ -393,7 +421,7 @@ def match_pinocchio_c3d(
         )
 
     trail_zero_stats: dict[str, float] = {}
-    if mode in ("trail_zero", "both"):
+    if opts.mode in ("trail_zero", "both"):
         tau_trail_full = np.zeros((n_nodes, model.nv))
         for k in range(n_nodes):
             tau_trail_full[k, ctx.map.v_index[ctx.actuated]] = u_zero[k]
@@ -467,7 +495,7 @@ def match_pinocchio_c3d(
         audit_report.ground_penetration.max_penetration_mm,
     )
 
-    if mode == "trail_zero":
+    if opts.mode == "trail_zero":
         chosen_u = u_zero
         chosen_grip = grip_wrenches_trail
         chosen_ground = ground_forces_trail
@@ -486,7 +514,9 @@ def match_pinocchio_c3d(
         a=a_smooth,
         u=chosen_u,
         u_optimum=u_opt,
-        u_trail_zero=u_zero if mode in ("trail_zero", "both") else np.zeros_like(u_opt),
+        u_trail_zero=u_zero
+        if opts.mode in ("trail_zero", "both")
+        else np.zeros_like(u_opt),
         actuated=ctx.actuated,
         markers_m=pred_markers,
         target_m=targets.targets,
@@ -512,7 +542,7 @@ def match_pinocchio_c3d(
 
     comparison_results = {
         "num_frames": n_nodes,
-        "duration_s": float(final_t_end - t_start_s),
+        "duration_s": float(final_t_end - opts.t_start_s),
         "kinematics": {
             "marker_rms_m": float(np.sqrt(np.mean(ik_rms**2))),
             "marker_rms_first_frame_m": float(ik_rms[0]),
@@ -549,7 +579,7 @@ def match_pinocchio_c3d(
         "performance": {
             "total_wall_clock_s": float(total_wall_s),
             "ik_wall_s": float(t_ik_wall),
-            "mode": mode,
+            "mode": opts.mode,
             "optimum_solve_ms": opt_stats.get("solve_time_ms", 0.0),
             "trail_zero_solve_ms": trail_zero_stats.get("solve_time_ms", 0.0),
         },
@@ -562,7 +592,7 @@ def match_pinocchio_c3d(
     logger.info("Saved receipt to %s", receipt_path)
 
     # Optional playback generation
-    if render_playback:
+    if opts.render_playback:
         logger.info("Rendering playback animation...")
         try:
             from src.engines.physics_engines.pinocchio.python.candidate_playback import (
@@ -570,7 +600,7 @@ def match_pinocchio_c3d(
             )
 
             gif_path = out_dir / "playback.gif"
-            render_candidate_gif(candidate_path, gif_path, stride=playback_stride)
+            render_candidate_gif(candidate_path, gif_path, stride=opts.playback_stride)
             logger.info("Saved playback animation to %s", gif_path)
         except (RuntimeError, ValueError, OSError, AttributeError, ImportError) as exc:
             logger.warning("Playback animation rendering skipped: %s", exc)
@@ -612,7 +642,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cutoff-hz", type=float, default=12.0)
     parser.add_argument(
         "--mode",
-        choices=("optimum", "trail_zero", "both"),
+        choices=ALLOCATION_MODES,
         default="both",
         help="Torque allocation mode: optimum, trail_zero, or both",
     )
@@ -634,15 +664,17 @@ def main(argv: list[str] | None = None) -> int:
         args.capture,
         args.attachments_receipt,
         args.out,
-        ground_height_m=args.ground_height,
-        t_start_s=args.t_start,
-        t_end_s=args.t_end,
-        rate_hz=args.rate_hz,
-        ik_iterations=args.ik_iterations,
-        cutoff_hz=args.cutoff_hz,
-        mode=args.mode,
-        render_playback=args.render_playback,
-        playback_stride=args.playback_stride,
+        MatchOptions(
+            ground_height_m=args.ground_height,
+            t_start_s=args.t_start,
+            t_end_s=args.t_end,
+            rate_hz=args.rate_hz,
+            ik_iterations=args.ik_iterations,
+            cutoff_hz=args.cutoff_hz,
+            mode=args.mode,
+            render_playback=args.render_playback,
+            playback_stride=args.playback_stride,
+        ),
     )
     logger.info("Execution complete. Output directory: %s", args.out)
     return 0

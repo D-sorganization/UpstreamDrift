@@ -65,6 +65,8 @@ ExternalFn = Callable[[Array], Array]
 StepFn = Callable[[float, float, Array, Array, ExternalFn | None], tuple[Any, ...]]
 
 _FD_STEP = 1e-6
+#: Public name of the central-difference step of :meth:`point_jacobian`.
+JACOBIAN_FD_STEP = _FD_STEP
 _EDGE_TOL_S = 1e-12
 #: Arm the passage trigger this long before the capture's impact time.
 PASSAGE_ARM_LEAD_S = 0.020
@@ -370,6 +372,35 @@ class ImpactForce:
             ),
             scheduled=bool(record.get("scheduled", False)),
         )
+
+
+def impulse_velocity_jump(
+    plan: ImpactForce, q: Array, v: Array, poses: PoseFn, accel: AccelFn
+) -> tuple[Array, BallCollision]:
+    """Generalized velocity step ``dv = P J^T p`` of the ball impulse ``p``.
+
+    The plan is latched at the pre-contact state ``(q, v)`` (the exact
+    collision of :meth:`ImpactForce.latch`); ``accel`` is linear in its force
+    argument, so ``accel(q, v, J^T p) - accel(q, v, 0)`` is the constrained
+    inverse inertia ``P`` applied to the generalized impulse, i.e. the
+    velocity change it causes (impulse in N s gives m/s or rad/s).
+
+    Raises:
+        ValueError: whatever :meth:`ImpactForce.latch` rejects (no face
+            mobility, the face not approaching the ball, a window outside
+            the swing) or a non-finite jump.
+    """
+    q = np.asarray(q, dtype=float)
+    v = np.asarray(v, dtype=float)
+    hit = plan.latch(q, v, poses, accel).collision
+    if hit is None:  # pragma: no cover - latch always records the collision
+        raise ValueError("latched plan carries no collision")
+    generalized = plan.point_jacobian(q, poses).T @ hit.impulse_on_club_n_s
+    base = np.asarray(accel(q, v, np.zeros(q.size)), dtype=float)
+    dv = np.asarray(accel(q, v, generalized), dtype=float) - base
+    if dv.shape != q.shape or not np.all(np.isfinite(dv)):
+        raise ValueError(f"impulse velocity jump is not finite: {dv!r}")
+    return dv, hit
 
 
 def step_through_impact(
