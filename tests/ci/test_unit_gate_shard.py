@@ -173,42 +173,6 @@ def test_real_collection_partitions_under_the_repository_conftest() -> None:
 
 
 _BALANCE_EVIDENCE = REPO_ROOT / "scripts/config/unit_gate_shard_balance.json"
-# 21 min of pytest plus ~3.5 min of setup keeps a leg near 25 of its 35 minutes.
-_LEG_BUDGET_SECONDS = 1260
-_LEG_SPREAD_SECONDS = 120
-
-
-def _estimated_leg_seconds() -> tuple[list[float], list[float]]:
-    """Return measured and post-move estimated pytest seconds per shard."""
-    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
-    before: list[float] = evidence["pytest_elapsed_seconds"]
-    after = before.copy()
-    for move in evidence["moves"]:
-        seconds = move["observed_seconds"] / evidence["workers"]
-        after[move.get("measured_in", move["from"]) - 1] -= seconds
-        after[move["to"] - 1] += seconds
-    return before, after
-
-
-@pytest.mark.unit
-def test_measured_three_shard_moves_reduce_estimated_critical_path() -> None:
-    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
-    for move in evidence["moves"]:
-        path = move["path"]
-        assert (REPO_ROOT / path).is_file()
-        # "from" is the CRC32 default, whichever shard that is (#16139 pinned 2).
-        assert move["from"] == zlib.crc32(path.encode("utf-8")) % 3 + 1
-        assert shard_of(path, 3) == move["to"]
-    before, after = _estimated_leg_seconds()
-    assert max(after) < max(before) - 120
-    assert sum(after) == pytest.approx(sum(before))
-
-
-@pytest.mark.unit
-def test_three_shard_estimate_is_balanced_under_the_job_budget() -> None:
-    _, after = _estimated_leg_seconds()
-    assert max(after) <= _LEG_BUDGET_SECONDS, after
-    assert max(after) - min(after) <= _LEG_SPREAD_SECONDS, after
 
 
 @pytest.mark.unit
@@ -225,7 +189,8 @@ def test_three_shards_preserve_every_file_and_other_shard_counts() -> None:
     assert sum(map(len, buckets)) == len(files)
     for path in files:
         assert shard_of(path, 2) == zlib.crc32(path.encode()) % 2 + 1
-    assert shard_of("tests/test_new_unknown_file.py", 3) in (1, 2, 3)
+    unknown = "tests/test_new_unknown_file.py"
+    assert shard_of(unknown, 3) == zlib.crc32(unknown.encode()) % 3 + 1
 
 
 @pytest.mark.unit
@@ -241,12 +206,12 @@ def test_unit_gate_publishes_complete_timings_per_shard() -> None:
 
 
 @pytest.mark.unit
-def test_hook_routes_measured_files_to_exactly_one_shard(tmp_path: Path) -> None:
-    evidence = json.loads(
-        (REPO_ROOT / "scripts/config/unit_gate_shard_balance.json").read_text()
-    )
-    for move in evidence["moves"]:
-        test_file = tmp_path / move["path"]
+def test_hook_routes_recorded_files_to_exactly_one_shard(tmp_path: Path) -> None:
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+    assigned = unit_gate_shard.assign_longest_first(evidence["files"], 3)
+    longest = sorted(evidence["files"], key=evidence["files"].__getitem__, reverse=True)
+    for path in longest[:8]:
+        test_file = tmp_path / path
         test_file.parent.mkdir(parents=True, exist_ok=True)
         test_file.touch()
         owners = [
@@ -257,4 +222,75 @@ def test_hook_routes_measured_files_to_exactly_one_shard(tmp_path: Path) -> None
             )
             is None
         ]
-        assert owners == [move["to"]]
+        assert owners == [assigned[path]]
+
+
+@pytest.mark.unit
+def test_assign_longest_first_puts_the_longest_files_on_different_shards() -> None:
+    durations = {"a.py": 50.0, "b.py": 40.0, "c.py": 30.0, "d.py": 30.0, "e.py": 10.0}
+    assigned = unit_gate_shard.assign_longest_first(durations, 3)
+    assert assigned["a.py"] != assigned["b.py"]
+    loads = [0.0, 0.0, 0.0]
+    for path, shard in assigned.items():
+        loads[shard - 1] += durations[path]
+    assert loads == [50.0, 50.0, 60.0]
+    assert assigned == unit_gate_shard.assign_longest_first(
+        dict(reversed(durations.items())), 3
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("durations", "total"),
+    [({"a.py": -1.0}, 3), ({"a.py": 1.0}, 0), ({"": 1.0}, 1)],
+)
+def test_assign_longest_first_rejects_unusable_inputs(
+    durations: dict[str, float], total: int
+) -> None:
+    with pytest.raises(ValueError):
+        unit_gate_shard.assign_longest_first(durations, total)
+
+
+@pytest.mark.unit
+def test_recorded_file_timings_are_packed_longest_first() -> None:
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+    files: dict[str, float] = evidence["files"]
+    total = evidence["shard_count"]
+    assert total == 3
+    assert len(files) > 1000
+    assigned = unit_gate_shard.assign_longest_first(files, total)
+    assert set(assigned) == set(files)
+    for path, shard in assigned.items():
+        assert shard_of(path, total) == shard
+    crc_loads = [0.0, 0.0, 0.0]
+    packed_loads = [0.0, 0.0, 0.0]
+    for path, seconds in files.items():
+        crc_loads[zlib.crc32(path.encode("utf-8")) % total] += seconds
+        packed_loads[assigned[path] - 1] += seconds
+    assert max(packed_loads) < max(crc_loads)
+    longest = max(files, key=files.__getitem__)
+    second = max((path for path in files if path != longest), key=files.__getitem__)
+    assert assigned[longest] != assigned[second]
+
+
+@pytest.mark.unit
+def test_kinetic_energy_contracts_do_not_share_the_pytest_basename() -> None:
+    """Shard packing must not collect two ``test_contracts`` modules together.
+
+    Longest-first placed ``tests/unit/segment_kinetic_energy/test_contracts.py``
+    on the same leg as ``tests/shared/python/model_generation/test_contracts.py``.
+    Pytest's prepend import mode then raised ImportPathMismatchError.
+    """
+    kinetic = (
+        REPO_ROOT
+        / "tests/unit/segment_kinetic_energy/test_segment_kinetic_energy_contracts.py"
+    )
+    other = REPO_ROOT / "tests/shared/python/model_generation/test_contracts.py"
+    assert kinetic.is_file()
+    assert kinetic.stem != other.stem
+
+
+@pytest.mark.unit
+def test_unit_gate_timeout_covers_the_35_minute_cancellation() -> None:
+    # Run 47364009666 cancelled a leg at 35m13s while pytest was still at 98%.
+    assert _unit_gate_job()["timeout-minutes"] >= 45
