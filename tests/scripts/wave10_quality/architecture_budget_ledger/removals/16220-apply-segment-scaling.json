@@ -1,0 +1,11 @@
+{
+  "issue": 16220,
+  "reason": "apply_segment_scaling was split into helpers and met the function-lines budget (#16220)",
+  "removed": [
+    [
+      "src/engines/physics_engines/opensim/python/tour_matching/segment_scaling.py",
+      "apply_segment_scaling",
+      "function-lines"
+    ]
+  ]
+}

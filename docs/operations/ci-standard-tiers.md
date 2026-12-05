@@ -109,11 +109,10 @@ Review that record together with replacement coverage or the retirement reason;
 missing records, malformed records and unrelated deletions fail closed. No blanket
 label exempts unlisted files.
 
-Three-shard assignment keeps CRC32 for new files and applies the measured moves
-in `scripts/config/unit_gate_shard_balance.json`. That receipt links the successful
-merge-group run, source commit, job IDs, four-worker count and observed phase
-seconds. The old logs contain only the slowest 20 phases: those file sums are
-partial lower bounds. The additive estimate divides moved work by four; it is
-not a measured post-change speedup. Complete JUnit timings now upload separately
-for each shard, including on failure, for subsequent measurement and rebalancing.
-No marker, quarantine, test target, timeout or lane schedule changes here.
+Three-shard assignment packs every file recorded in
+`scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
+receipt stores the full per-file JUnit sums from the cited merge-group run,
+plus the source commit, job IDs and the four-worker xdist width. Those sums
+are not wall-clock. Files absent from the table, and any shard count other
+than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,
+ten minutes above the 35-minute cancellation in run 47364009666.

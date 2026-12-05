@@ -339,6 +339,32 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16013 · CF/CP WP-3 Preregistered H0 vs. H1 Inference, Hartigan Dip, Cluster Power, Held-Out ELPD, and Post-Lock Concordance.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16013
+- **Branch:** merged via #16030
+- **PR:** #16030
+- **Paths:** see #16030
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`e16ed5bb`; collated from changes/16013-cf-cp-inference.md)
+- **Summary:** CF/CP WP-3 preregistered H0 vs. H1 inference, Hartigan Dip, cluster power, held-out ELPD, and post-lock concordance.
+- **Next step:** Shipped in PR #16030.
+
+### DL-#16258 · Preserve de Leva Forearm Longitudinal Inertia Across the Proximal/Distal Split
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16258
+- **Branch:** merged via #16267
+- **PR:** #16267
+- **Paths:** see #16267
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`c6f60949`; collated from changes/16258-preserve-de-leva-forearm-longitudinal-in.md)
+- **Summary:** Preserve de Leva forearm longitudinal inertia across the proximal/distal split
+- **Next step:** Shipped in PR #16267.
+
 ### DL-#16268 · Judge Cached Project Modules by Their Recorded Paths so a Removed Parent Cannot Crash the Checkout Gate
 
 - **State:** shipped
@@ -2600,10 +2626,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221, #16260, #16254, #16198, #16223
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221, #16260, #16254, #16198, #16223, #16226, #16245
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-05 (`5acd1ed6`; collated from changes/15029-split-qualify-full-swing-tracking-into-c.md)
+- **Last verified:** 2026-12-05 (`3dd1caf8`; collated from changes/15029-contact-allocator-allocate-keyword-options.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
