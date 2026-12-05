@@ -4,7 +4,7 @@ ADR-0062 lists Pinocchio as ``direct_operator`` for tree models: ``H = M^-1``
 from CRBA and ``B = I`` for fully actuated revolute chains. The decomposition
 at a fixed state ``(q, v)`` with input ``tau`` is therefore exact:
 
-    ztcf/1 = a(q, v, 0)   = -M^-1 (C(q, v) v + g(q))
+    ztcf/1 = a(q, v, 0)   = -M^-1 (C(q, v) v + g(q) + D v)
     zvcf/2 = a(q, v, tau) - a(q, v, 0) = H B tau = M^-1 tau
     zvbl/1 = a(q, 0, 0)   = -M^-1 g(q)
     zvcp/1 = a(q, 0, tau) = zvbl/1 + zvcf/2
@@ -16,9 +16,12 @@ body about each joint, recovering ``M`` column by column and the bias by
 direct evaluation. No finite differences are used, so every comparison is held
 at machine precision.
 
-The URDF declares no joint damping or friction. Pinocchio parses
-``<dynamics damping=...>`` into ``model.damping`` but ``aba`` does not apply
-it, so a damped model is outside what this oracle certifies.
+``D`` is the diagonal of URDF ``<dynamics damping=...>`` coefficients, which
+Pinocchio parses into ``model.damping`` but ``aba`` does not apply. ADR-0062
+places viscous damping in ZTCF only, as the D3 damping sub-component; it is
+zero at ``v = 0``, so ``zvbl/1`` and ``zvcf/2`` do not change. The "damped"
+chain pins that the engine adds ``-D v`` to its drift and ZTCF. The fixtures
+declare no Coulomb ``friction``, which this oracle does not certify.
 """
 
 from __future__ import annotations
@@ -59,6 +62,7 @@ class _Link:
     mass: float
     com: float
     inertia: float
+    damping: float = 0.0
 
 
 CHAINS = {
@@ -71,6 +75,11 @@ CHAINS = {
         _Link(length=0.40, mass=1.7, com=0.31, inertia=0.05),
         _Link(length=0.85, mass=3.9, com=0.22, inertia=0.41),
         _Link(length=0.30, mass=0.25, com=0.30, inertia=2e-3),
+    ),
+    "damped": (
+        _Link(length=0.62, mass=5.3, com=0.27, inertia=0.19, damping=1.5),
+        _Link(length=0.09, mass=0.6, com=0.04, inertia=8e-4, damping=0.5),
+        _Link(length=1.10, mass=0.40, com=0.71, inertia=0.031, damping=2.0),
     ),
 }
 
@@ -111,7 +120,8 @@ def _urdf(chain: tuple[_Link, ...]) -> str:
             f'<joint name="joint{i}" type="revolute"><parent link="{parent}"/>'
             f'<child link="{name}"/><origin xyz="0 0 {-offset!r}"/>'
             '<axis xyz="1 0 0"/>'
-            '<limit lower="-100" upper="100" effort="1e6" velocity="1e6"/></joint>'
+            '<limit lower="-100" upper="100" effort="1e6" velocity="1e6"/>'
+            f'<dynamics damping="{link.damping!r}"/></joint>'
         )
         parent, offset = name, link.length
     parts.append("</robot>")
@@ -129,6 +139,7 @@ def _rnea(
     a: np.ndarray,
     *,
     gravity: bool = True,
+    damping: bool = True,
 ) -> np.ndarray:
     """Joint torques from Newton-Euler moment balance of the distal bodies.
 
@@ -136,7 +147,8 @@ def _rnea(
     positive about +x; ``q[i]`` is relative to link ``i - 1``. ``u_i`` points
     along link ``i`` and ``n_i = du_i/dphi_i``. The torque at joint ``j`` is the
     sum, over every body ``k >= j``, of
-    ``I_k alpha_k + (c_k - p_j) x m_k (a_k - g)``.
+    ``I_k alpha_k + (c_k - p_j) x m_k (a_k - g)``, plus the joint's viscous
+    damping ``D_j v_j`` when ``damping`` is set.
     """
     phi, omega, alpha = np.cumsum(q), np.cumsum(v), np.cumsum(a)
     u = [np.array([np.sin(p), -np.cos(p)]) for p in phi]
@@ -163,7 +175,11 @@ def _rnea(
             tau[j] += chain[k].inertia * alpha[k] + _cross(
                 com_pos[k] - joint_pos[j], com_force[k]
             )
-    return tau
+    return tau + _damping(chain) * v if damping else tau
+
+
+def _damping(chain: tuple[_Link, ...]) -> np.ndarray:
+    return np.array([link.damping for link in chain])
 
 
 def _mass_matrix(chain: tuple[_Link, ...], q: np.ndarray) -> np.ndarray:
@@ -198,7 +214,8 @@ def test_engine_plant_matches_independent_newton_euler(
     m = _mass_matrix(chain, q)
     engine.set_state(q, v)
     _assert_exact(engine.compute_mass_matrix(), m)
-    _assert_exact(engine.compute_bias_forces(), _bias(chain, q, v))
+    # compute_bias_forces is RNEA's C v + g; damping is not part of it.
+    _assert_exact(engine.compute_bias_forces(), _bias(chain, q, v, damping=False))
     _assert_exact(engine.compute_gravity_forces(), _bias(chain, q, np.zeros(3)))
 
 
@@ -216,6 +233,8 @@ def test_counterfactuals_match_adr_0062_closed_forms(
     zvcp = np.linalg.solve(m, tau - _bias(chain, q, zero))
 
     _assert_exact(engine.compute_ztcf(q, v), ztcf)
+    engine.set_state(q, v)
+    _assert_exact(engine.compute_drift_acceleration(), ztcf)
     _assert_exact(engine.compute_control_acceleration_at_state(q, tau), zvcf)
     _assert_exact(engine.compute_gravity_only_acceleration(q), zvbl)
     with warnings.catch_warnings():
@@ -254,11 +273,12 @@ def test_drift_sub_components_and_per_actuator_split_sum_exactly(
     engine, chain = engine_and_chain
     m = _mass_matrix(chain, q)
     gravity = np.linalg.solve(m, -_bias(chain, q, np.zeros(3)))
-    coriolis = np.linalg.solve(m, -_bias(chain, q, v, gravity=False))
-    # D3: a tree with no springs, preload or damping has only gravity and
-    # Coriolis; elastic, preload, damping, Baumgarte and curvature are zero.
+    coriolis = np.linalg.solve(m, -_bias(chain, q, v, gravity=False, damping=False))
+    damping = np.linalg.solve(m, -_damping(chain) * v)
+    # D3: a tree with no springs or preload has gravity, Coriolis and viscous
+    # damping; elastic, preload, Baumgarte and curvature are exact zeros.
     _assert_exact(engine.compute_gravity_only_acceleration(q), gravity)
-    _assert_exact(gravity + coriolis, engine.compute_ztcf(q, v))
+    _assert_exact(gravity + coriolis + damping, engine.compute_ztcf(q, v))
     # D4: per-actuator a_i = H e_i tau_i sums to zvcf/2.
     per_actuator = [
         engine.compute_control_acceleration_at_state(q, e * t)
