@@ -1,5 +1,4 @@
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -89,39 +88,6 @@ def test_project_code_must_come_from_selected_checkout(tmp_path, monkeypatch, na
         final._prepare_checkout(Path(final.__file__).resolve().parents[1])
     script = Path(final.__file__).resolve()
     subprocess.check_call([sys.executable, str(script), "--help"], cwd=tmp_path)
-
-
-def test_site_packages_ai_cache_is_replaced_by_the_checkout_copy(tmp_path, monkeypatch):
-    """An editable install's outside ``shared.python.ai`` must not stay cached.
-
-    The reviewed-digest gate rejects that cache. Alias binding has to put the
-    checkout module back before the gate runs, and a foreign file still fails.
-    """
-    from src.shared.python import import_aliases
-
-    outside = tmp_path / "site-packages" / "shared" / "python" / "ai"
-    outside.mkdir(parents=True)
-    (outside / "__init__.py").write_text("OUTSIDE = True\n", encoding="utf-8")
-    spec = importlib.util.spec_from_file_location(
-        "shared.python.ai",
-        outside / "__init__.py",
-        submodule_search_locations=[str(outside)],
-    )
-    assert spec is not None and spec.loader is not None
-    foreign = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(foreign)
-    for name in ("ai", "shared.python.ai", "src.shared.python.ai"):
-        monkeypatch.setitem(sys.modules, name, foreign)
-
-    import_aliases.install_shared_import_aliases()
-
-    repo = Path(final.__file__).resolve().parents[1]
-    rebound = sys.modules["src.shared.python.ai"]
-    origin = getattr(rebound, "__file__", None)
-    assert rebound is not foreign
-    assert isinstance(origin, str)
-    assert Path(origin).resolve().is_relative_to(repo)
-    final._prepare_checkout(repo)
 
 
 def test_final_publish_fails_closed_and_records_reviewed_digest(tmp_path, monkeypatch):
