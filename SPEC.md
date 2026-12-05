@@ -2754,6 +2754,16 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-04 | #16206 | every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237 |
+| 2026-12-04 | #16235 | Wire impact-zone slow motion into the Results Playback panel: the Shot card's contact verdict and impact time qualify a Slow impact check box (shot_impact_window shares the window core with the contact-summary adapter), and toggling it slows the timeline around impact without moving the frame or changing speed. |
+| 2026-12-04 | #16249 | Shadow and skinned human hand backends refuse to ship a mesh that fails the grip-hand-frame-v1 contract, through one shared gate_hand_visual seam |
+| 2026-12-04 | #16233 | Trail hand open-space measure (qa.open_space_gaps_m) with a no-regression ceiling at the measured 8.73 mm median; the owner's more-closed target stays open |
+| 2026-12-04 | #16247 | grip_build: ClubSDF.signed_distance_capsule returns the minimum (nearest) clearance, not the maximum; GB2 builder version gb2-0.1.1 and GB3 golden joint digests regenerated on Linux |
+| 2026-12-04 | #16107 | Product Owner roadmap (docs/project/ROADMAP.md) and grip hold-on and fly-off PRD for epic #15122 |
+| 2026-12-04 | #16240 | Split the OpenSim OS-3 calibration driver main into frozen kinematics/IK helpers and clear its 2027-01 function-lines waiver |
+| 2026-12-04 | #16196 | Decompose SwingEvaluator.evaluate into phase/segment/ground/closure helpers and bundle contact samples into ContactClosureSamples, clearing two 2027-01 architecture-budget waivers |
+| 2026-12-04 | #16193 | Clear the two 2027-01 architecture-budget waivers on solve_equality_least_squares via an options dataclass and extracted helpers |
+| 2026-12-04 | #16250 | SPN-0b extraction blocks name their locator and access channel; a test fails closed on verified blocks without rows or a primary channel |
 | 2026-12-04 | #16244 | Enclosed-volume diagnostic for the soft-pad press corrective (correctives.enclosed_volume_change); measured, not gated |
 | 2026-12-04 | #16241 | Compare torque-tradeoff characterization goldens with a float tolerance instead of an exact digest, which flipped on BLAS last-bit differences between CI runners |
 | 2026-12-04 | #16242 | SPN-8c: pure regional-fraction comparison, redacted OpenSim Bruno report helper, TDD tests, and spn-8c.tex status update |
