@@ -1,0 +1,16 @@
+{
+  "issue": 16217,
+  "reason": "ImpactSolverAPI clubhead arguments moved into ClubheadProperties and met the parameters budget (PR #16217)",
+  "removed": [
+    [
+      "src/shared/python/physics/impact_model/solver.py",
+      "ImpactSolverAPI.solve_impact",
+      "parameters"
+    ],
+    [
+      "src/shared/python/physics/impact_model/solver.py",
+      "ImpactSolverAPI.solve_with_gear_effect",
+      "parameters"
+    ]
+  ]
+}

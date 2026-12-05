@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "scripts/companion_screenshots.py",
-      "symbol": "generate_representative_assets",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9191,
-      "reason": "Issue #9191: governs the companion screenshot contract; generate_representative_assets validates or captures governed screenshot records end to end (201 lines > 100 budget). Decompose at a #11140 follow-up.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "src/shared/python/model_generation/core/physics_validation.py",
       "symbol": "PhysicsValidator.validate_inertia_tensor",
       "rule": "function-lines",
@@ -28,15 +19,6 @@
       "issue": 15029,
       "reason": "Issue #9411: Pinned vendor copy of PhysicsValidator.validate_inertia_tensor performs comprehensive inertia checks across 101 lines (> 100 budget) (101 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/model_generation/builders/parametric_builder.py",
-      "symbol": "ParametricBuilder.add_segment",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 12177,
-      "reason": "Issue #12177: pre-existing parametric segment API exceeds the parameter budget; this PR only retargets one anthropometry import to the src.shared.python spelling.",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "src/shared/python/motion_matching/hip_calibration.py",
@@ -129,24 +111,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/physics/impact_model/solver.py",
-      "symbol": "ImpactSolverAPI.solve_impact",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10193: solve_impact preserves complete clubhead kinematics (angular velocity, loft, lie, MOI) to avoid lossy slicing before impact solver; callers migrate to solve_pre_impact_state (12 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/physics/impact_model/solver.py",
-      "symbol": "ImpactSolverAPI.solve_with_gear_effect",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10193: solve_with_gear_effect preserves complete clubhead kinematics (angular velocity, loft, lie, MOI) to avoid lossy slicing before impact solver; callers migrate to solve_pre_impact_state (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "scripts/research/proximal_distal_energy/make_articulated_native_constraint_discrepancy_figure.py",
       "symbol": "make_figure",
       "rule": "function-lines",
@@ -172,14 +136,6 @@
       "issue": 15029,
       "reason": "Issue #12803: this file is a byte-identical Tools-owned child copy (pinned vendor/ud-tools); _on_message is 119 lines in the canonical Tools source (Tools #4897/#5642/#5644) and cannot be edited here. Shrinking it is a Tools change; this entry retires on the next Tools split (119 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/loaders/c3d.py",
-      "symbol": "load_club_target_c3d",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "reason": "Relocation legacy code",
-      "expires_on": "2026-12-31"
     },
     {
       "path": "src/bunkershot3d/geometry/wedge.py",
@@ -218,24 +174,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/optimization/crocoddyl_backend.py",
-      "symbol": "solve_swing_ddp",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9762,
-      "reason": "Pre-existing on origin/main: solve_swing_ddp is byte-identical to the origin/main version (162 lines, 10 parameters) and already exceeded both budgets before this change. PR #9768 (epic #9762) touched five lines elsewhere in crocoddyl_backend.py -- routing the anthropometric link inertials of #9755 into the Pinocchio model -- and the architecture budget inspects whole changed files rather than changed functions, so the pre-existing violations surfaced as if they were new. They were surfaced, not introduced, by #9768. The nine violations this PR did author were fixed by decomposition instead (options objects for solve_swing_casadi and build_max_speed_ocp, a module-level mixin for the bioptim adapter, per-backend functions in the parity benchmark); decomposing the Crocoddyl solver as well would put an unreviewed refactor of a second backend inside a bioptim-integration diff. Tracked in #9762.",
-      "expires_on": "2026-12-31"
-    },
-    {
-      "path": "src/shared/python/optimization/crocoddyl_backend.py",
-      "symbol": "solve_swing_ddp",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 9762,
-      "reason": "Pre-existing on origin/main: solve_swing_ddp is byte-identical to the origin/main version (162 lines, 10 parameters) and already exceeded both budgets before this change. PR #9768 (epic #9762) touched five lines elsewhere in crocoddyl_backend.py -- routing the anthropometric link inertials of #9755 into the Pinocchio model -- and the architecture budget inspects whole changed files rather than changed functions, so the pre-existing violations surfaced as if they were new. They were surfaced, not introduced, by #9768. The nine violations this PR did author were fixed by decomposition instead (options objects for solve_swing_casadi and build_max_speed_ocp, a module-level mixin for the bioptim adapter, per-backend functions in the parity benchmark); decomposing the Crocoddyl solver as well would put an unreviewed refactor of a second backend inside a bioptim-integration diff. Tracked in #9762.",
-      "expires_on": "2026-12-31"
-    },
-    {
       "path": "docs/development/simscape_tour_matching/native_evidence/reproduction/constrained_sextic_transition_fit.py",
       "symbol": "main",
       "rule": "function-lines",
@@ -272,15 +210,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "docs/development/full_body_models/evidence/ground_support/mjx_trajectory_optimisation.py",
-      "symbol": "main",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: MJX trajectory optimisation runner landing in HO-0; scheduled for refactoring in HO-5 under epic #10162 (172 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/shared/python/motion_matching/anthropometric_candidate.py",
       "symbol": "anthropometric_candidate",
       "rule": "function-lines",
@@ -290,30 +219,12 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/visual_skeleton.py",
-      "symbol": "derive_visual_skeleton",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: visual skeleton derivation landing in HO-0; scheduled for decomposition under epic #10162 (120 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "src/engines/physics_engines/opensim/python/tour_matching/address.py",
       "symbol": "fit_address_pose",
       "rule": "function-lines",
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10399: fit_address_pose performs multi-objective optimization with bilateral grip closure, ground plane clearance, and holdout validation (209 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/tour_matching/registration.py",
-      "symbol": "align_tour_capture_to_golf_world",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10398: align_tour_capture_to_golf_world computes stance support ground plane translation and target-line yaw rotation (118 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {

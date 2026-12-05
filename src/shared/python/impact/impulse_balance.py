@@ -7,7 +7,7 @@ delegates to the governed primitive
 replay force stays identical across engines (DRY). The tangential part is
 the standard sliding/sticking friction impulse
 
-    j_t = min(mu * j_n, |u| / (1/m_b + |r_cb|^2/I_b + 1/m_eff))
+    j_t = min(mu * j_n, |u| / (1/m_b + |r_cb x t|^2/I_b + 1/m_eff + |r_c x t|^2/I_c))
 
 with ``u`` the face's in-plane slip velocity at the contact point (the
 ball starts at rest). The stick branch extinguishes the slip; the slide
@@ -17,7 +17,9 @@ turns loft into backspin.
 
 Model idealizations (audited, not hidden): the club head enters as a
 point mass ``m_eff`` (the plant's effective mass along the normal, owned
-by the caller) plus a scalar MOI about its centre; positions are frozen
+by the caller) plus a scalar MOI about its centre, whose rotational
+compliance |r_c x d|^2/I_c enters both the normal and stick denominators
+(#16259); positions are frozen
 during the 0.45 ms impulse; the head's twist response is not fed back
 into the slip solve; the ball is initially at rest with no spin.
 """
@@ -49,6 +51,29 @@ Array = NDArray[np.float64]
 
 def _kinetic(mass: float, velocity: Array) -> float:
     return 0.5 * mass * float(velocity @ velocity)
+
+
+def _rotational_compliance(lever: Array, direction: Array, moi: float) -> float:
+    """Spin-induced compliance ``|r x d|^2 / I`` along unit ``direction``."""
+    arm = np.cross(lever, direction)
+    return float(arm @ arm) / moi
+
+
+def _stick_impulse(
+    slip_dir: Array,
+    slip_speed: float,
+    params: ImpactModelParams,
+    lever_ball: Array,
+    lever_club: Array,
+) -> float:
+    """Tangential impulse that extinguishes the slip (sticking branch)."""
+    compliance = (
+        1.0 / params.ball_mass_kg
+        + _rotational_compliance(lever_ball, slip_dir, params.ball_moi_kg_m2)
+        + 1.0 / params.club_effective_mass_kg
+        + _rotational_compliance(lever_club, slip_dir, params.club_moi_kg_m2)
+    )
+    return slip_speed / compliance
 
 
 @dataclass(frozen=True)
@@ -169,12 +194,16 @@ def resolve_single_impact(
         contact.sample_interval_s[0],
         contact.time_s + CONTACT_DURATION_S + 1e-9,
     )
+    # Normal compliance of the club at the contact point: translation plus
+    # the rotation the off-centre lever excites, 1/m_eff + |r_c x n|^2 / I_c.
+    # Using 1/m_eff alone lets the head spin up for free (#16259).
+    normal_compliance = 1.0 / m_eff + _rotational_compliance(lever_club, normal, i_club)
     collision = collision_impulse(
         FaceContact(
             face_normal=normal,
             face_velocity_mps=face_point_velocity,
             application_point_m=contact.contact_point_m,
-            effective_mass_kg=m_eff,
+            effective_mass_kg=1.0 / normal_compliance,
         ),
         time_s=contact.time_s,
         swing_span_s=span,
@@ -187,8 +216,8 @@ def resolve_single_impact(
     tangent: Array = np.zeros(3)
     friction_state = "stick"
     if slip_speed > 1e-12:
-        stick = slip_speed / (
-            1.0 / m_ball + float(lever_ball @ lever_ball) / i_ball + 1.0 / m_eff
+        stick = _stick_impulse(
+            slip / slip_speed, slip_speed, params, lever_ball, lever_club
         )
         cone = params.friction_coefficient * j_normal
         tangent = np.asarray((slip / slip_speed) * min(cone, stick), dtype=float)

@@ -16,7 +16,10 @@ from __future__ import annotations
 import defusedxml.ElementTree as DefusedET  # noqa: S314  # Security: defusedxml prevents XML attacks
 import pytest
 from model_generation.builders.manual_builder import ManualBuilder
-from model_generation.builders.parametric_builder import ParametricBuilder
+from model_generation.builders.parametric_builder import (
+    ParametricBuilder,
+    SegmentJoint,
+)
 from model_generation.converters.urdf_parser import ParsedModel, URDFParser
 from model_generation.core.types import (
     Geometry,
@@ -426,8 +429,7 @@ class TestParametricBuilderRoundtrip:
             mass_ratio=0.3,
             length_ratio=0.4,
             geometry_type=GeometryType.CYLINDER,
-            joint_type=JointType.REVOLUTE,
-            joint_axis=(1, 0, 0),
+            joint=SegmentJoint(JointType.REVOLUTE, axis=(1, 0, 0)),
         )
         builder.add_segment(
             name="hand",
@@ -435,7 +437,7 @@ class TestParametricBuilderRoundtrip:
             mass_ratio=0.2,
             length_ratio=0.15,
             geometry_type=GeometryType.SPHERE,
-            joint_type=JointType.FIXED,
+            joint=SegmentJoint(JointType.FIXED),
         )
 
         result = builder.build()
