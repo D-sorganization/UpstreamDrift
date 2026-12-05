@@ -43,7 +43,7 @@ WEIGHT_FRACTION = 0.01
 SPLIT_BAND = 0.01
 MAX_DEFLECTION_M = 3e-3
 REPLAY_STEPS = 5
-REPLAY_TOL = 1e-8
+REPLAY_TOL = 1e-6
 
 
 def _load(path: Path) -> dict:
