@@ -137,3 +137,61 @@ def test_sweep_plus_impulse_chain_on_head_on_sample():
     assert resolved.closing_speed_mps == pytest.approx(hit.closing_speed_mps, rel=1e-12)
     # Smash factor > 1 on a full centre strike at 9.6 m/s face speed.
     assert resolved.ball_velocity_after_mps[0] == pytest.approx(14.287, abs=0.01)
+
+
+def _offset_contact(offset_y_m, speed=40.0):
+    """Face moving +X whose centre sits ``offset_y_m`` off the contact point."""
+    n = np.array([1.0, 0.0, 0.0])
+    point = BALL - R * n
+    return replace(
+        _contact(n, (speed, 0.0, 0.0)),
+        face_centre_m=point - np.array([0.0, offset_y_m, 0.0]),
+    )
+
+
+@pytest.mark.parametrize("offset_m", [0.040, -0.040])
+def test_off_centre_strike_does_not_create_energy(offset_m):
+    """#16259: toe/heel strikes must not add rotational energy for free."""
+    params = ImpactModelParams(friction_coefficient=0.0, cor=0.83)
+    resolved = resolve_single_impact(_offset_contact(offset_m), params=params)
+    assert resolved.energy_after_j <= resolved.energy_before_j
+    ledger = audit_impulse_balance(resolved)
+    assert ledger.balanced, ledger.failures
+    assert ledger.energy_delta_j <= 0.0
+
+
+@pytest.mark.parametrize("offset_m", [0.040, -0.040])
+def test_off_centre_elastic_frictionless_conserves_energy_exactly(offset_m):
+    params = ImpactModelParams(friction_coefficient=0.0, cor=1.0)
+    resolved = resolve_single_impact(_offset_contact(offset_m), params=params)
+    assert resolved.energy_after_j == pytest.approx(resolved.energy_before_j, rel=1e-9)
+
+
+@pytest.mark.parametrize("offset_m", [0.040, -0.040])
+def test_off_centre_separation_speed_at_contact_point_is_cor_times_closing(offset_m):
+    params = ImpactModelParams(friction_coefficient=0.0, cor=0.83)
+    contact = _offset_contact(offset_m)
+    resolved = resolve_single_impact(contact, params=params)
+    lever_club = contact.contact_point_m - contact.face_centre_m
+    club_point_velocity = resolved.club_velocity_after_mps + np.cross(
+        resolved.club_spin_after_radps, lever_club
+    )
+    separation = float((resolved.ball_velocity_after_mps - club_point_velocity)[0])
+    assert separation == pytest.approx(0.83 * contact.closing_speed_mps, rel=1e-9)
+
+
+@pytest.mark.parametrize("offset_m", [0.040, -0.040])
+@pytest.mark.parametrize("mu", [0.1, 0.4, 0.9])
+def test_off_centre_lofted_strike_with_friction_does_not_create_energy(offset_m, mu):
+    n = np.array([0.982, 0.0, 0.191])
+    n = n / np.linalg.norm(n)
+    point = BALL - R * n
+    contact = replace(
+        _contact(n, (40.0, 0.0, 0.0)),
+        face_centre_m=point - np.array([0.0, offset_m, 0.0]),
+    )
+    resolved = resolve_single_impact(
+        contact, params=ImpactModelParams(friction_coefficient=mu)
+    )
+    assert resolved.energy_after_j <= resolved.energy_before_j + 1e-9
+    assert audit_impulse_balance(resolved).balanced
