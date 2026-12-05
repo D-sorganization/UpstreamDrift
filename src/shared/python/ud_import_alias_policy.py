@@ -79,6 +79,18 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
     """
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+        """Resolve pinned and UD-owned modules before the shared alias finder.
+
+        The canonical chat UI builder loads from the pinned Tools provider.
+        Its legacy spelling, and ``shared.python`` names under
+        ``UD_OWNED_SHARED_PYTHON_ROOTS``, alias that provider or UD's copy.
+        Every other name is delegated to the parent finder.
+
+        Preconditions: ``fullname`` is a dotted module name.
+        Postcondition: a module spec, or None when the parent finder declines.
+        The pinned-provider path raises ``ModuleNotFoundError`` or
+        ``ImportError`` when that provider cannot be loaded.
+        """
         if fullname == _CHAT_UI_BUILDER_CANONICAL:
             return self._pinned_chat_ui_builder_spec(fullname)
         if fullname == _CHAT_UI_BUILDER_LEGACY:
