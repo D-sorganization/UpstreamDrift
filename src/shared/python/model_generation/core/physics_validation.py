@@ -26,7 +26,10 @@ from typing import TYPE_CHECKING  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-from src.shared.python.model_generation.core.constants import GRAVITY_M_S2  # noqa: E402
+from src.shared.python.model_generation.core.constants import (  # noqa: E402
+    GRAVITY_M_S2,
+    TRIANGLE_INEQUALITY_RTOL,
+)
 from src.shared.python.model_generation.core.validation import (  # noqa: E402
     ValidationResult,
     Validator,
@@ -191,18 +194,17 @@ class PhysicsValidator:
             result.errors.append(f"Failed to compute eigenvalues: {e}")
             return result
 
-        # Check triangle inequality
+        # Triangle inequality on principal moments (ascending eigenvalues), not on
+        # the diagonal: a rotated tensor's diagonal hides a violation.
+        i1, i2, i3 = eigenvalues
+        if i1 + i2 < i3 - TRIANGLE_INEQUALITY_RTOL * abs(i3):
+            result.satisfies_triangle_inequality = False
+            result.is_valid = False
+            result.errors.append(
+                "Triangle inequality violated for principal moments: "
+                f"{i1:.6g} + {i2:.6g} < {i3:.6g}"
+            )
         Ixx, Iyy, Izz = inertia.ixx, inertia.iyy, inertia.izz
-        inequalities = [
-            (Ixx + Iyy >= Izz, f"Ixx + Iyy >= Izz: {Ixx} + {Iyy} >= {Izz}"),
-            (Iyy + Izz >= Ixx, f"Iyy + Izz >= Ixx: {Iyy} + {Izz} >= {Ixx}"),
-            (Izz + Ixx >= Iyy, f"Izz + Ixx >= Iyy: {Izz} + {Ixx} >= {Iyy}"),
-        ]
-
-        for valid, desc in inequalities:
-            if not valid:
-                result.satisfies_triangle_inequality = False
-                result.warnings.append(f"Triangle inequality violated: {desc}")
 
         # Check for very small inertia values
         min_inertia = min(Ixx, Iyy, Izz)

@@ -1,0 +1,15 @@
+{
+  "schema_version": "human-proportion-norms-v1",
+  "provenance": {"issue": 15299, "sources": ["de Leva (1996) Table 4", "ANSUR II (Gordon et al. 2014)"], "notes": "Stature fractions (m/m); arm_span is wrist-to-wrist joint span; bilateral_asymmetry_max_ratio bounds |L-R|/mean(L,R)."},
+  "segment_stature_bands": {
+    "trunk_to_stature": {"min_fraction": 0.315, "nominal_fraction": 0.3465, "max_fraction": 0.380},
+    "upper_arm_to_stature": {"min_fraction": 0.145, "nominal_fraction": 0.1618, "max_fraction": 0.175},
+    "forearm_to_stature": {"min_fraction": 0.138, "nominal_fraction": 0.1545, "max_fraction": 0.168},
+    "thigh_to_stature": {"min_fraction": 0.210, "nominal_fraction": 0.2425, "max_fraction": 0.268},
+    "shank_to_stature": {"min_fraction": 0.225, "nominal_fraction": 0.2529, "max_fraction": 0.278},
+    "arm_span_to_stature": {"min_fraction": 0.790, "nominal_fraction": 0.8605, "max_fraction": 0.915},
+    "shoulder_spacing_to_stature": {"min_fraction": 0.200, "nominal_fraction": 0.2280, "max_fraction": 0.255},
+    "head_to_stature": {"min_fraction": 0.120, "nominal_fraction": 0.1395, "max_fraction": 0.160}
+  },
+  "bilateral_asymmetry_max_ratio": 0.020
+}

@@ -7,9 +7,10 @@ interpretations, not measured player anatomy or fitted historical motion.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from src.shared.python.model_appearance.schema import (
     AppearanceDocument,
@@ -40,11 +41,81 @@ def player_appearance(player: str) -> AppearanceDocument:
     return document_from_dict(player_profile(player)["appearance"])
 
 
-def build_player_spec(player: str, club: str = "driver") -> dict[str, Any]:
+def _finite_number(value: Any) -> TypeGuard[int | float]:
+    """Reject booleans, nonnumeric inputs and numbers too large to convert."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def frame_prior(profile: dict[str, Any]) -> dict[str, Any]:
+    """Resolve an explicit frame assumption and its non-physical provenance."""
+    setting = profile.get("frame_prior")
+    if setting is None:
+        return {"method": "unknown", "value": 0.0}
+    if not isinstance(setting, dict):
+        raise ValueError("frame_prior must be an object or null")
+    method = setting.get("method")
+    if method == "override":
+        value, reason = setting.get("value"), setting.get("rationale")
+        if (
+            not _finite_number(value)
+            or abs(value) > 1
+            or not isinstance(reason, str)
+            or not reason.strip()
+        ):
+            raise ValueError("frame override needs a bounded value and rationale")
+        return {"method": method, "value": float(value), "rationale": reason}
+    if method != "height_mass":
+        raise ValueError("unknown frame prior method")
+    height, mass = profile.get("stature_m"), profile.get("mass_kg")
+    if any(not _finite_number(v) or v <= 0 for v in (height, mass)):
+        raise ValueError("frame proxy needs finite positive stature and mass")
+    index, sources = setting.get("source_index"), profile.get("sources")
+    if (
+        isinstance(index, bool)
+        or not isinstance(index, int)
+        or not isinstance(sources, list)
+        or not 0 <= index < len(sources)
+        or not isinstance(sources[index], dict)
+        or not isinstance(sources[index].get("url"), str)
+        or not sources[index]["url"].strip()
+    ):
+        raise ValueError("frame proxy needs an explicit source index")
+    height = float(profile["stature_m"])
+    mass = float(profile["mass_kg"])
+    try:
+        raw = math.sqrt((mass / 78.0) * (1.71 / height) ** 3)
+    except OverflowError as exc:
+        raise ValueError("frame proxy inputs are out of range") from exc
+    if not math.isfinite(raw):
+        raise ValueError("frame proxy inputs are out of range")
+    value = max(-1.0, min(1.0, (raw - 1.0) / 0.18))
+    return {
+        "method": method,
+        "value": value,
+        "raw_transverse_scale": raw,
+        "saturated": raw < 0.82 or raw > 1.18,
+        "source": sources[index],
+        "reference_stature_m": 1.71,
+        "reference_mass_kg": 78.0,
+        "formula": "sqrt((M/78)*(1.71/H)^3); b=clip((s-1)/0.18,-1,1)",
+        "assumption": "equal density and similar relative segment lengths; not measured girths",
+    }
+
+
+def build_player_spec(
+    player: str, club: str = "driver", *, club_spec: Any | None = None
+) -> dict[str, Any]:
     """Build a newly sized current-model candidate, including the flexible shaft.
 
     This intentionally changes physics. Existing C3D motion/torques require a
     new fit; callers wanting only a skin must use :func:`player_appearance`.
+    ``club_spec`` restates ``club`` with the player's own published club (#16097)
+    and is recorded in the calibration receipt.
     """
     from src.shared.python.model_appearance.player_stature import (
         build_stature_calibrated,
@@ -52,10 +123,30 @@ def build_player_spec(player: str, club: str = "driver") -> dict[str, Any]:
 
     profile = player_profile(player)
     spec, calibration = build_stature_calibrated(
-        profile["stature_m"], profile["mass_kg"], club
+        profile["stature_m"],
+        profile["mass_kg"],
+        club,
+        frame_build=frame_prior(profile)["value"],
+        # Passed only when set, so wrappers and test doubles written against the
+        # established signature keep working (#16097).
+        **({"club_spec": club_spec} if club_spec is not None else {}),
     )
     spec["subject"]["neutral_visual_calibration"] = calibration
     return spec
+
+
+def build_tiger_2000_spec() -> dict[str, Any]:
+    """Tiger Woods's sized candidate built on his sourced 2000 driver (#16097).
+
+    The catalogue 45.5 in graphite driver is replaced by the Titleist Titanium
+    975D on a 43.5 in Dynamic Gold X100 steel shaft; compile it with
+    ``club_hand_partition=True`` for a club subtree that carries the club only.
+    Sizing is unchanged, so a historical motion fitted to the old club needs a
+    new fit.
+    """
+    from src.shared.python.motion_matching.club_models import TIGER_2000_975D_X100
+
+    return build_player_spec("tiger_woods", "driver", club_spec=TIGER_2000_975D_X100)
 
 
 def export_player(
@@ -65,13 +156,17 @@ def export_player(
     *,
     base_spec: Path | None = None,
     cap_style: str | None = None,
+    club_spec: Any | None = None,
+    club_hand_partition: bool = False,
 ) -> Path:
     """Write MJCF, spec, sidecar and receipt; a supplied base keeps all physics.
 
     Without ``base_spec`` this builds a separately sized anatomy candidate.
     Never applies published dimensions implicitly to an existing fitted spec.
     ``cap_style`` overrides only the visual head setting and is schema-validated
-    before the output directory or any export files are created.
+    before the output directory or any export files are created. ``club_spec``
+    restates ``club`` (ignored with a ``base_spec``, which carries its own);
+    ``club_hand_partition`` compiles the club without the welded hand mass.
     """
     from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
         export_full_body_mjcf,
@@ -84,14 +179,25 @@ def export_player(
             head_changes["cap_brim"] = 0.12
         if cap_style == "straw_hat":
             head_changes["cap_material"] = "hat_straw"
-        elif cap_style in {"baseball_cap", "flat_cap", "newsboy_cap"} and (
-            doc.head.cap_material == "hat_straw"
+        elif (
+            cap_style
+            in {
+                "baseball_cap",
+                "baseball_cap_structured",
+                "flat_cap",
+                "newsboy_cap",
+            }
+            and doc.head.cap_material == "hat_straw"
         ):
             head_changes["cap_material"] = "cap_white"
         overridden = replace(doc, head=replace(doc.head, **head_changes))
         doc = document_from_dict(document_to_dict(overridden))
     spec = (
-        build_player_spec(player, club)
+        build_player_spec(
+            player,
+            club,
+            **({"club_spec": club_spec} if club_spec is not None else {}),
+        )
         if base_spec is None
         else json.loads(Path(base_spec).read_text(encoding="utf-8"))
     )
@@ -103,7 +209,12 @@ def export_player(
     (output / "model.visual.json").write_text(
         json.dumps({**spec, "appearance": document_to_dict(doc)}, indent=2) + "\n"
     )
-    xml, metadata = export_full_body_mjcf(raw, appearance=doc)
+    # Passed only when requested, so the default call keeps its established
+    # shape for consumers that wrap or monkeypatch the exporter (#16097).
+    compile_options: dict[str, Any] = (
+        {"club_hand_partition": True} if club_hand_partition else {}
+    )
+    xml, metadata = export_full_body_mjcf(raw, appearance=doc, **compile_options)
     target = output / "model.xml"
     target.write_text(xml, encoding="utf-8")
     receipt = {
@@ -119,6 +230,8 @@ def export_player(
         if base_spec
         else "published-dimension candidate; motion unqualified",
     }
+    if base_spec is None:
+        receipt["frame_prior"] = frame_prior(profile)
     if cap_style is not None:
         receipt["appearance_override"] = {
             "head.cap_style": doc.head.cap_style,

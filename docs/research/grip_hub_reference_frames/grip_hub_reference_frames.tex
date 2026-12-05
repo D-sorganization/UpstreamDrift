@@ -1,0 +1,287 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\geometry{margin=25mm}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black}
+\emergencystretch=2em
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\abs}[1]{\left\lvert #1 \right\rvert}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\that}{\hat{t}}
+\newcommand{\bhat}{\hat{b}}
+\newcommand{\mhat}{\hat{m}}
+\newcommand{\ehat}[1]{\hat{e}_{#1}}
+
+\title{Grip-Hub Reference Frames\\[4pt]
+\large Calculation-Level Reference for the MacKenzie--Nesbit ISP and Club Frames}
+\author{UpstreamDrift Biomechanics Working Reference (\#16082, PR-B2)}
+\date{Revision 2026-11-30 \quad (separate research record, panel th\_f5086f9eb4f5)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This record specifies the mathematics implemented by the grip-hub engine in
+\code{biomechanics/frames.py}: two orthonormal bases about one
+grip-hub moment origin $O_h(t)$ --- the instantaneous swing plane (ISP) of the
+clubhead path in the sense of MacKenzie and of Nesbit, and the rigid club frame
+--- together with the exact transport of a net wrench to $O_h$ and its
+component-wise expression in both bases. It states the assumptions, the frames,
+the units, the equations, the numerical method, the validity gates, the
+acceptance criteria actually measured, the provenance of that evidence and the
+limits of what is established. Nothing here is a result about any golfer: the
+only evidence is a synthetic analytic fixture.
+\end{abstract}
+
+\tableofcontents
+
+\section{Scope, Status and Authority}
+\label{sec:scope}
+
+This is an editable standalone research reference under \code{AGENTS.md},
+Modeling Reference Documentation. It is \emph{not} the engineering design
+manual; the governed manual source remains \code{manuals/upstreamdrift}. It
+covers the frame engine added by PR \#16090 for issue \#16082 and nothing else:
+no swing-matching objective, no hand-load split, no visualisation layer.
+
+Two boundaries define the module. First, it is \emph{kinematics and statics of
+an expressed wrench}: it never integrates dynamics and never infers a physical
+quantity, so passing its tests does not establish that a simulated or measured
+swing is realistic. Second, it \emph{reuses} the shared primitives rather than
+redefining them: wrench transport goes through \code{move\_wrench\_point} in
+\code{src/shared/python/force\_overlay/conversions.py} and the global plane fit
+through \code{fit\_plane} in
+\code{src/shared/python/biomechanics/swing\_plane\_analysis.py}. No second
+transport or plane-fit routine is introduced, so their contracts are this
+module's contracts.
+
+\section{Topology, Assumptions and Coordinate Frames}
+\label{sec:frames}
+
+\subsection{Inputs and the Underlying Assumptions}
+A swing is represented by $N$ samples on one strictly increasing time grid
+$t_i$. Per sample the module consumes the grip hub $O_{h,i}\in\R^3$, the
+clubhead position $p_i\in\R^3$, its velocity $v_i$ and acceleration $a_i$, a
+shaft direction $s_i$, a face normal $f_i$, and one net wrench $(F_i,\tau_i)$
+applied at a point $P_i$. The assumptions are:
+
+\begin{itemize}
+\item[A1] The clubhead is a single point carrier whose path is differentiable
+enough that $v_i$ and $a_i$ are meaningful. Both are supplied by the caller on
+the same grid; the module never differentiates a position series itself.
+\item[A2] The club is rigid between the hub and the head: one shaft direction
+and one face normal per sample. Shaft bend, torsional lag and loft as a function
+of speed are out of scope.
+\item[A3] $\tau_i$ is a \emph{free} couple about $P_i$ --- a wrench, not a
+moment already taken about some other origin. Transport \eqref{eq:transport} is
+exact only under A3.
+\item[A4] All inputs are expressed in one common right-handed orthonormal world
+basis $W$. The module is basis-agnostic and imposes no capture-volume,
+address-ball or ISB alignment convention of its own.
+\end{itemize}
+
+\subsection{The ISP Frame: Osculating Plane of the Clubhead Path}
+\label{sec:isp}
+The MacKenzie--Nesbit instantaneous swing plane is the osculating plane of the
+clubhead path, i.e.\ the plane spanned by velocity and acceleration. The module
+returns frame id \code{mackenzie\_nesbit\_isp} whose columns, in report order,
+are \code{in\_path\_tangent}, \code{in\_plane\_inward} and \code{out\_of\_plane},
+namely $\that$, $\mhat$ and $\bhat$ of \eqref{eq:isp}. $\bhat$ is the path
+binormal, so the torque component along it is the moment \emph{about} the plane
+normal --- the ``about'' of ``in, out and about''.
+
+\subsection{The Club Frame}
+\label{sec:club}
+Frame id \code{club} has columns \code{shaft\_axis}, \code{toe\_heel} and
+\code{face\_normal}, namely $\ehat{1}$, $\ehat{2}$ and $\ehat{3}$ of
+\eqref{eq:club}. $\ehat{1}$ is the supplied shaft direction, $\ehat{3}$ is the
+face normal after Gram--Schmidt orthogonalisation against $\ehat{1}$ (a lofted
+face is not perpendicular to the shaft), and $\ehat{2}$ completes the triple.
+
+\section{Equations}
+\label{sec:equations}
+
+The row index $i$ is omitted for legibility; every relation holds per sample.
+
+\subsection{Frame Bases}
+\begin{align}
+R_{\mathrm{isp}} &= \bigl[\,\that,\; \mhat,\; \bhat\,\bigr],
+& \that &= \frac{v}{\norm{v}},
+& \bhat &= \frac{v \times a}{\norm{v \times a}},
+& \mhat &= \bhat \times \that
+\label{eq:isp}\\[6pt]
+R_{\mathrm{club}} &= \bigl[\,\ehat{1},\; \ehat{2},\; \ehat{3}\,\bigr],
+& \ehat{1} &= \frac{s}{\norm{s}},
+& \ehat{3} &= \frac{f_{\perp}}{\norm{f_{\perp}}},
+\qquad f_{\perp} = f - (f \cdot \ehat{1})\,\ehat{1},
+& \ehat{2} &= \ehat{3} \times \ehat{1}
+\label{eq:club}
+\end{align}
+Columns are the axes expressed in world, so a change of basis is
+$R^{\mathsf T}v$ (\code{express}) and its inverse $Rv$ (\code{to\_world}). Both
+triples are right-handed by construction, $R^{\mathsf T}R = I$ and
+$\det R = +1$: for mutually orthogonal unit vectors,
+$\det[c_1,c_2,c_3] = c_1\cdot(c_2\times c_3)$ reduces to
+$\that\cdot\bigl((\bhat\times\that)\times\bhat\bigr) = \norm{\that}^2 = 1$ for
+the ISP and to
+$\ehat{1}\cdot\bigl((\ehat{3}\times\ehat{1})\times\ehat{3}\bigr) =
+\norm{\ehat{1}}^2 = 1$ for the club frame, using
+$(a\times b)\times c = b(a\cdot c) - a(b\cdot c)$ together with
+$\bhat\perp\that$ and $\ehat{3}\perp\ehat{1}$ respectively.
+
+\subsection{Wrench Transport and Components}
+\label{sec:transport}
+\begin{equation}
+\tau_h = \tau_P + (p_P - O_h)\times F
+\label{eq:transport}
+\end{equation}
+evaluated sample-wise through \code{move\_wrench\_point}; the module adds no
+transport arithmetic of its own. Components in a frame $R$ are
+$q_{\mathrm{frame}} = R^{\mathsf T}q_{\mathrm{world}}$ for each of
+\code{force\_n}, \code{torque\_nm}, \code{velocity\_m\_s} and
+\code{acceleration\_m\_s2}. For the ISP, $\tau_h\cdot\bhat$ is the ``about''
+component, $F\cdot\that$ the in-path component and $F\cdot\mhat$ the inward
+component.
+
+\subsection{Global FSP Versus Per-Sample ISP}
+The global swing plane is \emph{one} best-fit plane through the masked clubhead
+samples, $(c_{\mathrm{fsp}}, n_{\mathrm{fsp}}) =
+\code{fit\_plane}(p_{i\in\mathcal{M}})$: a centroid plus the SVD normal, i.e.\
+the right singular vector of the smallest singular value, re-normalised.
+$\mathcal{M}$ defaults to all samples; a caller may restrict it to the
+downswing. This is a different object from the per-sample ISP and stays finite
+where the ISP is singular. Because an SVD normal is sign-indeterminate,
+$n_{\mathrm{fsp}}$ is an \emph{unoriented} normal: comparisons must use
+$\abs{n\cdot n'}$, as the tests do.
+
+\section{Parameters, Units, Calibration and Validity Gates}
+\label{sec:parameters}
+
+All quantities are SI: metres, seconds, newtons, newton-metres; velocity
+$\mathrm{m\,s^{-1}}$, acceleration $\mathrm{m\,s^{-2}}$, $\norm{v\times a}$ in
+$\mathrm{m^2\,s^{-3}}$. No calibration factor is applied --- the caller's units
+are taken to be SI, so a centimetre or inch series must be converted before
+entry (\code{AGENTS.md}, the cm-versus-inches workbook trap).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llp{4.1cm}p{4.3cm}}
+\toprule
+\code{Constant} & \code{Value} & Gate & Consequence when violated \\
+\midrule
+\code{ORTHONORMAL\_TOL} & \code{1e-10} &
+$\norm{R^{\mathsf T}R - I}\le$ tol and $\abs{\det R - 1}\le$ tol &
+\code{FrameSeries} rejects the frame \\
+\code{MAX\_DT\_S} & $1/60$~s, slack \code{1e-12} &
+$\max_i \Delta t_i \le$ limit plus slack & raised: below-60 fps input refused \\
+\code{isp\_eps} & \code{1e-6} & $\norm{v\times a}\ge$ eps &
+sample invalid, entire ISP block NaN \\
+club floor & \code{1e-9} & $\norm{f_{\perp}} > \text{floor}\cdot\norm{f}$,
+i.e.\ $\sin\angle(f,s) > \text{floor}$ & raised: face normal parallel to shaft \\
+shapes & $(N,3)$, $N\ge3$ & finite, equal length for every series & raised \\
+\code{fsp\_mask} & $\mathrm{bool}^{(N,)}$ & selects at least $3$ samples & raised \\
+\bottomrule
+\end{tabular}
+\caption{Numerical Contracts of the Frame Engine, With Module Constants}
+\end{table}
+
+Invalid ISP samples are \emph{never} replaced by a fabricated vector: the whole
+$3\times3$ block is NaN and \code{isp\_valid} is False. That is the documented
+behaviour at address and at a curvature reversal, and the \code{FrameSeries}
+constructor enforces the rule inversely --- a sample marked invalid must be
+entirely NaN.
+
+\section{Numerical Method}
+\label{sec:method}
+
+All arithmetic is float64. Inputs are copied by
+\code{np.array(\dots, dtype=np.float64)} and validated before use; every
+precondition breach raises \code{ValueError}. Row norms come from
+\code{np.linalg.norm} along axis 1, and the division is wrapped in
+\code{np.errstate(invalid, divide)} so a zero row yields NaN instead of raising.
+The validity mask is then $\operatorname{all}(\text{finite})$ over the nine
+entries of $R$. Cross products use \code{np.cross}; the ISP binormal is narrowed
+through the module's \code{NDArray[np.float64]} alias because the floating-generic
+return stub of \code{np.cross} does not satisfy that alias under the pinned
+\code{mypy} and \code{numpy} versions, and the cast is a zero-copy no-op when both
+operands are already float64. The contractions $R^{\mathsf T}v$ and $Rv$ are
+single \code{np.einsum} calls (\code{nji,nj->ni} and \code{nij,nj->ni}).
+Transport is a Python loop over samples, since the shared mover accepts one
+wrench at a time: $O(N)$ wrench constructions, the module's only non-vectorised
+step. Published series are frozen (\code{flags.writeable = False}) inside a
+frame-keyed DTO backed by \code{MappingProxyType}, so a consumer cannot mutate a
+published series, and an unknown frame or quantity raises \code{KeyError}.
+
+\section{Acceptance Criteria and Evidence Provenance}
+\label{sec:acceptance}
+
+Acceptance is numerical-contract only, held by
+\code{tests/unit/biomechanics/test\_frames.py}. The measured floors are:
+orthonormality and $\det R$ to \code{1e-10}; round trip
+$\norm{R^{\mathsf T}(Rv) - v}$ to \code{1e-10}; transport \eqref{eq:transport}
+against the closed form $\tau_P + (p_P - O_h)\times F$ to \code{1e-12}; ISP
+binormal alignment with the analytic plane normal of a circle to \code{1e-12};
+the centripetal acceleration of that circle purely inward to \code{1e-9} with no
+out-of-plane component; FSP normal agreement to \code{1e-9}; NaN gaps confined to
+the ISP block; and rejection of each precondition breach (the $1/60$~s cap,
+shape, \code{fsp\_mask}, parallel face normal, non-positive eps, left-handed
+frame).
+
+The evidence is a synthetic analytic fixture: a tilted circle of radius 1.5~m at
+$\omega = 20$~rad/s, 61 samples at 120~fps, tilt $60^{\circ}$, with pseudo-random
+forces and torques from \code{numpy.random.default\_rng(7)}. A circle is the
+exact case in which the osculating plane is constant and the acceleration is
+purely centripetal, so it discriminates an inward/outward sign error from a
+correct one. No motion capture, force plate, launch monitor or model output is
+used, and no private capture identifier appears in this record or in the tests.
+
+\section{Limitations and Non-Claims}
+\label{sec:limitations}
+
+\begin{itemize}
+\item These are \emph{expressed} quantities, not dynamics. No force is derived,
+no equation of motion is solved, and no agreement with any human swing is
+claimed or tested.
+\item \code{isp\_eps} is absolute, not scale-free. A genuinely slow segment with
+small $\norm{v\times a}$ is rejected as singular even where the path is curved,
+so eps is a signal-to-noise guard rather than a curvature threshold in
+$\mathrm{m^{-1}}$.
+\item $\dot{R}$ is not provided. The frames are per-sample bases, so no angular
+velocity or Coriolis term may be read off them, and differentiating a component
+series is only meaningful on a grid that honours the $1/60$~s cap.
+\item The \code{toe\_heel} label names the second axis of the club triple; its
+physical polarity follows the caller's face-normal handedness. The construction
+guarantees a right-handed frame, not that $+\ehat{2}$ points at the toe.
+\item $O_h(t)$ is an arbitrary per-sample moment origin. Hub motion is not
+modelled, so transporting to a moving hub changes the numerical torque without
+changing the physics; comparisons must fix the same hub definition.
+\item The unoriented FSP normal and the unconstrained world basis $W$ mean any
+cross-study comparison requires the caller to publish its own convention.
+\end{itemize}
+
+\section{Reproduction}
+\label{sec:reproduce}
+
+\begin{verbatim}
+python3 -m pytest tests/unit/biomechanics/test_frames.py -q
+python3 scripts/ci/run_code_quality_check.py \
+  --changed-file src/shared/python/biomechanics/frames.py
+python3 scripts/check_document_title_case.py \
+  docs/research/grip_hub_reference_frames/grip_hub_reference_frames.tex
+tectonic -X compile --outdir build \
+  docs/research/grip_hub_reference_frames/grip_hub_reference_frames.tex
+\end{verbatim}
+
+The tests require \code{numpy} and Python 3.11 or newer. The generated PDF is not
+committed.
+
+\end{document}

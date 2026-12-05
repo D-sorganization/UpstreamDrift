@@ -64,7 +64,9 @@ module imports cleanly on systems without pydrake.
 from __future__ import annotations
 
 import time as _time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -434,7 +436,7 @@ def build_polynomial_torque_system_autodiff(
 
     factory = _impl
     # Sanity-poke the class to ensure both float and AutoDiffXd
-    # instantiations exist (catches NotImplementedError early).
+    # instantiations exist, so a missing scalar type fails here, not mid-fit.
     _ = factory[float]
     _ = factory[AutoDiffXd]
     return factory
@@ -518,72 +520,118 @@ def _grip_log_from_target(
     raise TypeError(msg)
 
 
-def _autodiff_simulate_and_cost(  # noqa: C901
-    theta: Any,
-    plant_ad: Any,
-    integrator_kind: str,
-    sim_options: SimOptions,
-    target_time: NDArray[np.float64],
-    target_grip: NDArray[np.float64],
-    grip_body_name: str,
-    n_actuators: int,
-    regularizer_weight: float,
-) -> Any:
-    """Run the autodiff forward sim and return the scalar cost (AutoDiffXd).
+@dataclass(frozen=True)
+class _AutodiffCostProblem:
+    """Everything one autodiff cost evaluation needs besides ``theta``.
 
-    Operates on ``AutoDiffXd`` arrays end-to-end -- the gradient with
-    respect to ``theta`` falls out of Drake's chain rule. See module
-    docstring for the autodiff-flow argument.
+    Built once per fit; the solver then calls
+    :func:`_autodiff_simulate_and_cost` with a fresh ``theta`` each time.
+    """
+
+    plant_ad: Any
+    integrator_kind: str
+    sim_options: SimOptions
+    target_time: NDArray[np.float64]
+    target_grip: NDArray[np.float64]
+    grip_body_name: str
+    n_actuators: int
+    regularizer_weight: float
+
+
+def _make_autodiff_simulator(plant_ad: Any, context: Any, integrator_kind: str) -> Any:
+    """Return an initialised ``Simulator_[AutoDiffXd]`` for ``integrator_kind``.
+
+    ``"implicit_euler"`` swaps in the implicit integrator (friendlier for
+    stiff autodiff paths); every other kind keeps Drake's default RK3.
     """
     from pydrake.autodiffutils import AutoDiffXd  # noqa: PLC0415
     from pydrake.systems.analysis import (  # noqa: PLC0415
         Simulator_,
     )
 
-    # 1. Fresh autodiff context (theta values + identity gradient seeded by
-    #    MathematicalProgram via the AutoDiffXd[n] argument we receive).
-    context = plant_ad.CreateDefaultContext()
+    simulator = Simulator_[AutoDiffXd](plant_ad, context)
+    if integrator_kind == "implicit_euler":
+        from pydrake.systems.analysis import (  # noqa: PLC0415
+            ImplicitEulerIntegrator_,
+        )
 
-    # 2. Inject the polynomial torques. We bypass building a full diagram
-    #    on autodiff (not all systems template cleanly across pydrake
-    #    versions) and instead push the polynomial torques into the
-    #    plant's actuation input port directly per integration step.
-    #    This is the autodiff equivalent of the LeafSystem connection on
-    #    the float side -- functionally identical, more robust to scalar-
-    #    conversion edge cases.
+        simulator.reset_integrator(
+            ImplicitEulerIntegrator_[AutoDiffXd](plant_ad, context)
+        )
+    simulator.Initialize()
+    return simulator
+
+
+def _advance_or_fail(simulator: Any, t: float) -> bool:
+    """Advance ``simulator`` to ``t``; ``False`` when the integrator fails."""
+    try:
+        simulator.AdvanceTo(t)
+    except Exception:  # pragma: no cover - solver-driven  # noqa: BLE001
+        return False
+    return True
+
+
+def _actuated_velocities(qd_full: Any, n_actuators: int) -> Any:
+    """Strip the floating-base 6 DOFs, if present, to match the actuator dim."""
+    if qd_full.shape[0] >= n_actuators + 6:
+        return qd_full[6 : 6 + n_actuators]
+    return qd_full[:n_actuators]
+
+
+def _add_squared_error(acc: Any, translation: Any, target_xyz: Any) -> Any:
+    """Add ``sum((translation - target_xyz)**2)`` to the AutoDiffXd ``acc``."""
+    for axis in range(3):
+        dx = translation[axis] - float(target_xyz[axis])
+        acc = acc + dx * dx
+    return acc
+
+
+def _add_trapezoid_work(
+    acc: Any, dt: Any, prev: tuple[Any, Any], curr: tuple[Any, Any], n: int
+) -> Any:
+    """Add one trapezoid step of ``sum_j |tau_j * qd_j|`` to ``acc``.
+
+    ``prev`` and ``curr`` are ``(tau, qd_actuated)`` pairs at the two ends
+    of the step.
+    """
+    (prev_tau, prev_qd), (tau, qd) = prev, curr
+    for j in range(n):
+        a_prev = _abs_ad(prev_tau[j] * prev_qd[j])
+        a_curr = _abs_ad(tau[j] * qd[j])
+        acc = acc + 0.5 * dt * (a_prev + a_curr)
+    return acc
+
+
+def _autodiff_simulate_and_cost(theta: Any, problem: _AutodiffCostProblem) -> Any:
+    """Run the autodiff forward sim and return the scalar cost (AutoDiffXd).
+
+    Operates on ``AutoDiffXd`` arrays end-to-end -- the gradient with
+    respect to ``theta`` falls out of Drake's chain rule. See module
+    docstring for the autodiff-flow argument.
+
+    The polynomial torques are pushed into the plant's actuation input
+    port directly per integration step instead of through an autodiff
+    diagram (not all systems template cleanly across pydrake versions).
+    An integrator failure yields a finite 1e6 penalty so the optimizer
+    can recover rather than crash.
+    """
+    from pydrake.autodiffutils import AutoDiffXd  # noqa: PLC0415
+
+    plant_ad = problem.plant_ad
+    context = plant_ad.CreateDefaultContext()
     actuation_port = plant_ad.get_actuation_input_port()
 
+    target_time = problem.target_time
     n_grid = target_time.shape[0]
     if n_grid < 2:
         msg = f"target_time must have >= 2 samples; got {n_grid}"
         raise ValueError(msg)
 
-    # 3. Step from t=0 to t=simulation_time_s, recording the grip pose
-    #    at each canonical sample point. Use Drake's RungeKutta3 by
-    #    default (cheap, stable on this polynomial torque profile).
-    if integrator_kind == "implicit_euler":
-        # Implicit integrators are friendlier for stiff autodiff paths.
-        from pydrake.systems.analysis import (  # noqa: PLC0415
-            ImplicitEulerIntegrator_,
-        )
+    simulator = _make_autodiff_simulator(plant_ad, context, problem.integrator_kind)
+    _, grip_body = _resolve_grip_body(plant_ad, problem.grip_body_name)
 
-        simulator = Simulator_[AutoDiffXd](plant_ad, context)
-        simulator.reset_integrator(
-            ImplicitEulerIntegrator_[AutoDiffXd](plant_ad, context)
-        )
-    else:
-        # Default: explicit RK3.
-        simulator = Simulator_[AutoDiffXd](plant_ad, context)
-
-    simulator.Initialize()
-
-    # Lazily compute body-frame for grip pose extraction.
-    _, grip_body = _resolve_grip_body(plant_ad, grip_body_name)
-
-    # Diff-and-square accumulator (AutoDiffXd scalar).
     pos_term = AutoDiffXd(0.0, np.zeros(theta.shape[0]))
     work_term = AutoDiffXd(0.0, np.zeros(theta.shape[0]))
-
     plant_context = (
         plant_ad.GetMyMutableContextFromRoot(context)
         if hasattr(plant_ad, "GetMyMutableContextFromRoot")
@@ -591,56 +639,37 @@ def _autodiff_simulate_and_cost(  # noqa: C901
     )
 
     prev_t = 0.0
-    prev_tau = None
-    prev_qd_act = None
+    prev: tuple[Any, Any] | None = None
     for idx, t_target in enumerate(target_time):
         t_target_f = float(t_target)
-        # Build tau(t) as AutoDiffXd[n_actuators] from theta + scalar t.
         tau_ad = _polynomial_torque_autodiff(
-            theta, t_target_f, n_actuators, dtype_factory=AutoDiffXd
+            theta, t_target_f, problem.n_actuators, dtype_factory=AutoDiffXd
         )
         actuation_port.FixValue(plant_context, tau_ad)
         if t_target_f > prev_t:
-            try:
-                simulator.AdvanceTo(t_target_f)
-            except Exception:  # pragma: no cover - solver-driven  # noqa: BLE001
-                # Convert solver failures into a finite (but huge) cost so
-                # the optimizer can recover rather than crashing.
+            if not _advance_or_fail(simulator, t_target_f):
                 penalty = AutoDiffXd(1.0e6, np.zeros(theta.shape[0]))
                 return penalty + AutoDiffXd(0.0, np.zeros(theta.shape[0]))
             prev_t = t_target_f
 
-        # Forward-kinematics: grip pose under autodiff.
         X_WG = plant_ad.EvalBodyPoseInWorld(plant_context, grip_body)
-        translation = X_WG.translation()  # AutoDiffXd[3]
-
-        target_xyz = target_grip[idx]
-        # AutoDiffXd arithmetic: dx_i is AutoDiffXd; squared sum stays AD.
-        for axis in range(3):
-            dx = translation[axis] - float(target_xyz[axis])
-            pos_term = pos_term + dx * dx
-
-        # Work term: integrate sum(|tau * qd|) via trapezoid.
-        qd_full = plant_ad.GetVelocities(plant_context)
-        # Strip floating-base 6 DOFs to match actuator dim, if present.
-        if qd_full.shape[0] >= n_actuators + 6:
-            qd_act = qd_full[6 : 6 + n_actuators]
-        else:
-            qd_act = qd_full[:n_actuators]
-        if prev_tau is not None and prev_qd_act is not None:
+        pos_term = _add_squared_error(
+            pos_term, X_WG.translation(), problem.target_grip[idx]
+        )
+        qd_act = _actuated_velocities(
+            plant_ad.GetVelocities(plant_context), problem.n_actuators
+        )
+        curr = (tau_ad, qd_act)
+        if prev is not None:
             dt = t_target_f - target_time[idx - 1]
-            # Trapezoid step on |tau * qd| summed over joints.
-            for j in range(n_actuators):
-                a_prev = _abs_ad(prev_tau[j] * prev_qd_act[j])
-                a_curr = _abs_ad(tau_ad[j] * qd_act[j])
-                work_term = work_term + 0.5 * dt * (a_prev + a_curr)
-        prev_tau = tau_ad
-        prev_qd_act = qd_act
+            work_term = _add_trapezoid_work(
+                work_term, dt, prev, curr, problem.n_actuators
+            )
+        prev = curr
 
     # Mean over N samples for the position term => RMSE^2 contribution.
     pos_term = pos_term * (1.0 / float(n_grid))
-    cost = pos_term + regularizer_weight * work_term
-    return cost
+    return pos_term + problem.regularizer_weight * work_term
 
 
 def _polynomial_torque_autodiff(
@@ -685,7 +714,7 @@ def _abs_ad(x: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def fit_swing_drake_autodiff(  # noqa: C901
+def fit_swing_drake_autodiff(
     target: Any,
     options: FitOptions | None = None,
     *,
@@ -728,7 +757,64 @@ def fit_swing_drake_autodiff(  # noqa: C901
     """
     if options is None:
         options = FitOptions()
+    target_time, target_grip = _validated_grip_log(target)
 
+    t_wall = _time.perf_counter()
+    plant_ad, plant_float, _n_q, _n_v, n_actuators = _build_autodiff_plant(
+        options.sim_options.urdf_path,
+        options.sim_options.time_step_s,
+    )
+    _require_hint_matches(options.n_joints_hint, n_actuators)
+    initial_theta = _initial_theta(
+        initial_theta, n_actuators * COEFFS_PER_JOINT, options.random_seed
+    )
+    prog, theta_var = _bounded_program(n_actuators, options.coefficient_bounds)
+
+    counters: dict[str, int] = {"sim_calls": 0}
+    # rk3 by default; spec §7 risk #5 suggests implicit_euler if the
+    # polynomial torques excite stiff dynamics (exposed in the metadata).
+    integrator_kind = "rk3"
+    simulate = _make_simulate(
+        plant_ad, integrator_kind, options, target_time, target_grip, n_actuators
+    )
+    cost_kind = _register_cost(
+        prog, theta_var, simulate, options.dynamics_gradient_mode, counters
+    )
+    solver_name, solver = _select_solver(options.solver)
+    _set_solver_options(prog, solver_name, solver, options)
+
+    metadata: dict[str, Any] = {
+        "cost_kind": cost_kind,
+        "solver_name": solver_name,
+        "n_actuators": n_actuators,
+        "integrator_kind": integrator_kind,
+    }
+    mp_result = _solve_or_none(prog, solver, initial_theta, metadata)
+    if mp_result is None:
+        # Solver blow-up: report the initial guess so the caller can
+        # compare against scipy.
+        return _failed_fit_result(
+            initial_theta, counters["sim_calls"], t_wall, solver_name, metadata
+        )
+    return _solved_fit_result(
+        mp_result,
+        theta_var,
+        _float_rmse_fn(plant_float, options, target_time, target_grip, n_actuators),
+        sim_calls=counters["sim_calls"],
+        t_wall=t_wall,
+        solver_name=solver_name,
+        metadata=metadata,
+    )
+
+
+def _validated_grip_log(
+    target: Any,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return ``(time, grip)`` from ``target`` once their shapes agree.
+
+    Raises:
+        ValueError: If ``grip`` is not ``(N, 3)`` or ``time`` is not length ``N``.
+    """
     target_time, target_grip = _grip_log_from_target(target)
     if target_grip.ndim != 2 or target_grip.shape[1] != 3:
         msg = f"target grip array must have shape (N, 3); got {target_grip.shape}"
@@ -739,115 +825,142 @@ def fit_swing_drake_autodiff(  # noqa: C901
             f"got {target_time.shape[0]} vs {target_grip.shape[0]}"
         )
         raise ValueError(msg)
+    return target_time, target_grip
 
-    # Lazy pydrake imports per CLAUDE.md.
-    from pydrake.autodiffutils import (  # noqa: PLC0415
-        ExtractValue,
-        InitializeAutoDiff,
-    )
-    from pydrake.solvers import (  # noqa: PLC0415
-        MathematicalProgram,
-        Solve,
-    )
 
-    t_wall = _time.perf_counter()
+def _require_hint_matches(n_joints_hint: int | None, n_actuators: int) -> None:
+    """Reject an ``n_joints_hint`` that disagrees with the loaded plant."""
+    if n_joints_hint is None:
+        return
+    hint = int(n_joints_hint)
+    if hint != n_actuators:
+        msg = (
+            f"n_joints_hint ({hint}) must match the loaded plant's actuator "
+            f"count ({n_actuators}); resize theta to "
+            f"{n_actuators * COEFFS_PER_JOINT} coefficients instead of "
+            "overriding the plant dimension"
+        )
+        raise ValueError(msg)
 
-    # 1. Build the autodiff plant ----------------------------------------
-    plant_ad, plant_float, _n_q, _n_v, n_actuators = _build_autodiff_plant(
-        options.sim_options.urdf_path,
-        options.sim_options.time_step_s,
-    )
-    if options.n_joints_hint is not None:
-        hint = int(options.n_joints_hint)
-        if hint != n_actuators:
-            msg = (
-                f"n_joints_hint ({hint}) must match the loaded plant's actuator "
-                f"count ({n_actuators}); resize theta to "
-                f"{n_actuators * COEFFS_PER_JOINT} coefficients instead of "
-                "overriding the plant dimension"
-            )
-            raise ValueError(msg)
-    n = n_actuators * COEFFS_PER_JOINT
 
+def _initial_theta(
+    initial_theta: NDArray[np.float64] | None, n: int, random_seed: int
+) -> NDArray[np.float64]:
+    """Return the ``(n,)`` warm start, drawing a tiny random one when ``None``.
+
+    The random default stays close to 0 N*m at t=0 so the sim starts
+    well-posed.
+    """
     if initial_theta is None:
-        rng = np.random.default_rng(options.random_seed)
-        # Tiny random perturbation around zero -- keeps the polynomial
-        # close to 0 N*m at t=0 so the sim starts well-posed.
+        rng = np.random.default_rng(random_seed)
         initial_theta = 1.0e-3 * rng.standard_normal(n)
     initial_theta = np.ascontiguousarray(initial_theta, dtype=np.float64)
     if initial_theta.shape != (n,):
         msg = f"initial_theta must have shape ({n},); got {initial_theta.shape}"
         raise ValueError(msg)
+    return initial_theta
 
-    lower, upper = default_theta_bounds(n_actuators, options.coefficient_bounds)
 
-    # 2. Set up MathematicalProgram --------------------------------------
+def _make_simulate(
+    plant_ad: Any,
+    integrator_kind: str,
+    options: FitOptions,
+    target_time: NDArray[np.float64],
+    target_grip: NDArray[np.float64],
+    n_actuators: int,
+) -> Callable[[Any], Any]:
+    """Bind every input of :func:`_autodiff_simulate_and_cost` except ``theta``."""
+    problem = _AutodiffCostProblem(
+        plant_ad=plant_ad,
+        integrator_kind=integrator_kind,
+        sim_options=options.sim_options,
+        target_time=target_time,
+        target_grip=target_grip,
+        grip_body_name=options.sim_options.grip_body_name,
+        n_actuators=n_actuators,
+        regularizer_weight=options.regularizer_weight,
+    )
+    return partial(_autodiff_simulate_and_cost, problem=problem)
+
+
+def _float_rmse_fn(
+    plant_float: Any,
+    options: FitOptions,
+    target_time: NDArray[np.float64],
+    target_grip: NDArray[np.float64],
+    n_actuators: int,
+) -> Callable[..., float]:
+    """Bind :func:`_final_rmse_float_plant` to everything but ``theta``."""
+    return partial(
+        _final_rmse_float_plant,
+        plant_float,
+        n_actuators=n_actuators,
+        sim_options=options.sim_options,
+        target_time=target_time,
+        target_grip=target_grip,
+        grip_body_name=options.sim_options.grip_body_name,
+    )
+
+
+def _bounded_program(n_actuators: int, coefficient_bounds: Any) -> tuple[Any, Any]:
+    """Return ``(prog, theta_var)`` with the per-power coefficient box applied."""
+    from pydrake.solvers import MathematicalProgram  # noqa: PLC0415
+
+    n = n_actuators * COEFFS_PER_JOINT
+    lower, upper = default_theta_bounds(n_actuators, coefficient_bounds)
     prog = MathematicalProgram()
     theta_var = prog.NewContinuousVariables(n, "theta")
     prog.AddBoundingBoxConstraint(lower, upper, theta_var)
+    return prog, theta_var
 
-    # Sim-call counter (closed over the cost callable).
-    counters: dict[str, int] = {"sim_calls": 0}
 
-    # 3. The autodiff cost. MathematicalProgram passes either AutoDiffXd
-    #    or float arrays depending on the solver; we handle both.
-    grip_body_name = options.sim_options.grip_body_name
+def _register_cost(
+    prog: Any,
+    theta_var: Any,
+    simulate: Callable[[Any], Any],
+    gradient_mode: str,
+    counters: dict[str, int],
+) -> str:
+    """Add the swing cost to ``prog``; return its kind for the metadata.
 
-    integrator_kind = "rk3"  # default; spec §7 risk #5 suggests
-    # implicit_euler if the polynomial torques excite stiff dynamics;
-    # we expose this through the metadata for follow-up tuning.
+    ``"autodiff"`` forwards MathematicalProgram's ``AutoDiffXd[n]`` straight
+    through the autodiff sim. Any other mode registers a float cost whose
+    gradient through the dynamics is finite-differenced ("finite_diff").
+    Both callables bump ``counters["sim_calls"]`` once per forward sim.
+    """
+    if gradient_mode == "autodiff":
 
-    def autodiff_cost(theta_in: Any) -> Any:
-        counters["sim_calls"] += 1
-        # MathematicalProgram passes AutoDiffXd[n] -- forward straight
-        # through the autodiff sim.
-        return _autodiff_simulate_and_cost(
-            theta_in,
-            plant_ad,
-            integrator_kind,
-            options.sim_options,
-            target_time,
-            target_grip,
-            grip_body_name,
-            n_actuators,
-            options.regularizer_weight,
-        )
-
-    if options.dynamics_gradient_mode == "autodiff":
-        prog.AddCost(autodiff_cost, theta_var)
-        cost_kind = "autodiff"
-    else:
-        # Fallback: gradient through the cost only; finite-difference the
-        # dynamics. Honest about the partial autodiff per the issue spec.
-        def fd_cost(theta_f: NDArray[np.float64]) -> float:
+        def autodiff_cost(theta_in: Any) -> Any:
             counters["sim_calls"] += 1
-            theta_ad = InitializeAutoDiff(theta_f.reshape(-1, 1))
-            ad_val = _autodiff_simulate_and_cost(
-                theta_ad.flatten(),
-                plant_ad,
-                integrator_kind,
-                options.sim_options,
-                target_time,
-                target_grip,
-                grip_body_name,
-                n_actuators,
-                options.regularizer_weight,
-            )
-            return float(ExtractValue(np.array([[ad_val]]))[0, 0])
+            return simulate(theta_in)
 
-        prog.AddCost(fd_cost, theta_var)
-        cost_kind = "finite_diff"
+        prog.AddCost(autodiff_cost, theta_var)
+        return "autodiff"
 
-    # 4. Solver selection -----------------------------------------------
-    solver_name, solver = _select_solver(options.solver)
+    from pydrake.autodiffutils import (  # noqa: PLC0415
+        ExtractValue,
+        InitializeAutoDiff,
+    )
 
-    # 5. Solver options --------------------------------------------------
+    def fd_cost(theta_f: NDArray[np.float64]) -> float:
+        counters["sim_calls"] += 1
+        theta_ad = InitializeAutoDiff(theta_f.reshape(-1, 1))
+        ad_val = simulate(theta_ad.flatten())
+        return float(ExtractValue(np.array([[ad_val]]))[0, 0])
+
+    prog.AddCost(fd_cost, theta_var)
+    return "finite_diff"
+
+
+def _set_solver_options(
+    prog: Any, solver_name: str, solver: Any, options: FitOptions
+) -> None:
+    """Apply tolerance / iteration limits for Ipopt or Snopt (silent Ipopt)."""
     if solver_name == "ipopt":
         prog.SetSolverOption(solver.solver_id(), "tol", options.tolerance)
         prog.SetSolverOption(
             solver.solver_id(), "max_iter", int(options.max_iterations)
         )
-        # Print level 0 = silent. The user can flip via env var if desired.
         prog.SetSolverOption(solver.solver_id(), "print_level", 0)
     elif solver_name == "snopt":
         prog.SetSolverOption(
@@ -857,54 +970,27 @@ def fit_swing_drake_autodiff(  # noqa: C901
             solver.solver_id(), "Major iterations limit", int(options.max_iterations)
         )
 
-    # 6. Solve -----------------------------------------------------------
-    metadata: dict[str, Any] = {
-        "cost_kind": cost_kind,
-        "solver_name": solver_name,
-        "n_actuators": n_actuators,
-        "integrator_kind": integrator_kind,
-    }
-    try:
-        if solver is not None:
-            mp_result = solver.Solve(prog, initial_theta)
-        else:
-            mp_result = Solve(prog, initial_theta)
-    except Exception as exc:  # noqa: BLE001
-        # Solver-blow-up fallback: return the initial guess with a
-        # "failed" status so the caller can compare to scipy.
-        wall_clock_s = _time.perf_counter() - t_wall
-        metadata["error"] = repr(exc)
-        return FitResult(
-            theta=initial_theta.copy(),
-            final_cost=float("inf"),
-            final_rmse_m=float("inf"),
-            n_sim_calls=counters["sim_calls"],
-            n_iterations=0,
-            wall_clock_s=wall_clock_s,
-            solver_status="failed",
-            solver_name=solver_name,
-            metadata=metadata,
-        )
 
-    # 7. Extract result --------------------------------------------------
+def _solved_fit_result(
+    mp_result: Any,
+    theta_var: Any,
+    rmse_of: Callable[..., float],
+    *,
+    sim_calls: int,
+    t_wall: float,
+    solver_name: str,
+    metadata: dict[str, Any],
+) -> FitResult:
+    """Build the :class:`FitResult` for a solve that returned normally.
+
+    ``rmse_of(theta=...)`` reports the position-only RMSE on the float plant
+    (cheaper, exact) at the recovered ``theta``.
+    """
     theta_opt = np.asarray(mp_result.GetSolution(theta_var), dtype=np.float64)
     final_cost = float(mp_result.get_optimal_cost())
-    success = bool(mp_result.is_success())
-    status = "success" if success else "warning"
+    status = "success" if bool(mp_result.is_success()) else "warning"
     wall_clock_s = _time.perf_counter() - t_wall
-
-    # Position-only RMSE for the reporting field. We compute it on the
-    # float plant (cheaper, exact) using the recovered theta.
-    rmse_m = _final_rmse_float_plant(
-        plant_float,
-        theta_opt,
-        n_actuators,
-        options.sim_options,
-        target_time,
-        target_grip,
-        grip_body_name,
-    )
-
+    rmse_m = rmse_of(theta=theta_opt)
     metadata.update(
         {
             "ipopt_iter": _safe_get_solver_detail(mp_result, "iter_count"),
@@ -915,18 +1001,53 @@ def fit_swing_drake_autodiff(  # noqa: C901
             ),
         }
     )
-
     return FitResult(
         theta=theta_opt,
         final_cost=final_cost,
         final_rmse_m=rmse_m,
-        n_sim_calls=counters["sim_calls"],
+        n_sim_calls=sim_calls,
         n_iterations=int(metadata.get("ipopt_iter") or 0),
         wall_clock_s=wall_clock_s,
         solver_status=status,
         solver_name=solver_name,
         metadata=metadata,
     )
+
+
+def _failed_fit_result(
+    initial_theta: NDArray[np.float64],
+    sim_calls: int,
+    t_wall: float,
+    solver_name: str,
+    metadata: dict[str, Any],
+) -> FitResult:
+    """Return the initial guess with a ``"failed"`` status after a solver blow-up."""
+    return FitResult(
+        theta=initial_theta.copy(),
+        final_cost=float("inf"),
+        final_rmse_m=float("inf"),
+        n_sim_calls=sim_calls,
+        n_iterations=0,
+        wall_clock_s=_time.perf_counter() - t_wall,
+        solver_status="failed",
+        solver_name=solver_name,
+        metadata=metadata,
+    )
+
+
+def _solve_or_none(
+    prog: Any, solver: Any, initial_theta: NDArray[np.float64], metadata: dict[str, Any]
+) -> Any | None:
+    """Solve ``prog``; on a solver blow-up record ``metadata["error"]``, return ``None``."""
+    from pydrake.solvers import Solve  # noqa: PLC0415
+
+    try:
+        if solver is not None:
+            return solver.Solve(prog, initial_theta)
+        return Solve(prog, initial_theta)
+    except Exception as exc:  # noqa: BLE001
+        metadata["error"] = repr(exc)
+        return None
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,11 @@
+{
+  "issue": 16260,
+  "reason": "match_pinocchio_c3d solver options were grouped into one options object and the symbol met the parameters budget (#16260)",
+  "removed": [
+    [
+      "scripts/match_pinocchio_c3d.py",
+      "match_pinocchio_c3d",
+      "parameters"
+    ]
+  ]
+}

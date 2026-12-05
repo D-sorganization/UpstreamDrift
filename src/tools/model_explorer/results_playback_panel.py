@@ -4,8 +4,9 @@ Shows a joint-space run on the shared-appearance golfer: a 3D view rendered
 by :class:`GolferPlayback`, a timeline with play/pause, a camera-view chooser,
 a time-series plot (club-head speed and every joint angle) with a cursor at
 the current time, an ``Export MP4...`` button and the export's ball, ball
-flight, shot shape and finish aim line (:mod:`playback_ball_overlay`). All
-state lives in the
+flight, shot shape and finish aim line (:mod:`playback_ball_overlay`), and a
+"Slow impact" switch that slows the timeline around the Shot card's impact
+(#15524). All state lives in the
 Qt-free :class:`ResultsSession`; this widget only draws it.
 """
 
@@ -44,6 +45,8 @@ from src.tools.model_explorer.golfer_playback import (
     results_time_series,
     spec_summary,
 )
+from src.tools.model_explorer.impact_zone_playback import ImpactZonePlayback
+from src.tools.model_explorer.impact_zone_window import shot_impact_window
 from src.tools.model_explorer.playback_ball_overlay import (
     SHAPES,
     BallOverlay,
@@ -51,7 +54,7 @@ from src.tools.model_explorer.playback_ball_overlay import (
     flight_unavailable_reason,
     load_overlay_settings,
 )
-from src.tools.model_explorer.playback_clock import SPEEDS, PlaybackClock
+from src.tools.model_explorer.playback_clock import SPEEDS
 from src.tools.model_explorer.playback_view import (
     load_club_speed_plot_settings,
     load_framing_settings,
@@ -90,10 +93,12 @@ class _ScaledPixmapLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def set_source(self, pixmap: QPixmap) -> None:
+        """Take ``pixmap`` as the frame to scale into the label."""
         self._source = pixmap
         self._rescale()
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Rescale to the new label shape and report the resize."""
         super().resizeEvent(event)
         self._rescale()
         self.resized.emit()
@@ -125,7 +130,7 @@ class ResultsPlaybackPanel(QWidget):
         self._pose = pose
         self._playback = session.playback()
         self.series: dict[str, TimeSeries] = results_time_series(pose)
-        self._clock = PlaybackClock(pose.time_s)
+        self._clock = ImpactZonePlayback(pose.time_s, None)
         self._now: Callable[[], float] = time.monotonic
         self._timer = QTimer(self)
         self._timer.setInterval(PLAYBACK_INTERVAL_MS)
@@ -243,6 +248,11 @@ class ResultsPlaybackPanel(QWidget):
         self.speed_combo.setCurrentText(_speed_text(1.0))
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         row.addWidget(self.speed_combo)
+        self.impact_slow_check = QCheckBox("Slow impact")
+        self.impact_slow_check.setObjectName("ResultsImpactSlow")
+        self.impact_slow_check.toggled.connect(self._on_impact_slow_toggled)
+        self._refresh_impact_slow()
+        row.addWidget(self.impact_slow_check)
         self.export_button = QPushButton("Export MP4...")
         self.export_button.setToolTip("Render this run on the golfer to an MP4")
         self.export_button.clicked.connect(self.export_mp4)
@@ -291,6 +301,7 @@ class ResultsPlaybackPanel(QWidget):
 
     @property
     def current_frame(self) -> int:
+        """Frame index the timeline is on."""
         return self.session.current_frame
 
     def current_image(self) -> np.ndarray:
@@ -308,7 +319,16 @@ class ResultsPlaybackPanel(QWidget):
         time_s = float(self._pose.time_s[index])
         view = self._playback.view
         paint = self.ball_overlay.paint
-        return paint(rgb, view, time_s, layout, flight=flight, aim=aim, depth_m=depth)
+        return paint(
+            rgb,
+            view,
+            time_s,
+            layout,
+            flight=flight,
+            aim=aim,
+            depth_m=depth,
+            lookat_m=self._playback.lookat_m,
+        )
 
     def _sync_aim(self) -> None:
         """The aim line ends where the ball finishes: it needs the flight."""
@@ -367,6 +387,7 @@ class ResultsPlaybackPanel(QWidget):
         either is not finite.
         """
         speed, when = summary.club_speed_mph, summary.impact_time_s
+        self._set_impact_window(summary.contact, when)
         if speed is None or when is None:
             self._impact_speed = None
         else:
@@ -439,6 +460,43 @@ class ResultsPlaybackPanel(QWidget):
         self.show_frame(index)
         if self.play_button.isChecked():
             self._clock.start(index, self._now())
+
+    @property
+    def impact_slow_active(self) -> bool:
+        """Whether the timeline is slowed around the impact right now."""
+        return self._clock.enabled
+
+    def _set_impact_window(self, contact: bool, impact_time_s: float | None) -> None:
+        """Re-qualify slow motion for the shot; a miss or no time switches it off.
+
+        Postcondition: the switch is enabled iff the clock has an impact
+        window, it starts unchecked, and the chosen speed is kept.
+        """
+        self.impact_slow_check.setChecked(False)  # back on the plain clock
+        window = shot_impact_window(contact, impact_time_s, self._pose.time_s)
+        zone = None if window is None else (window.impact_s, window.half_width_s)
+        clock = ImpactZonePlayback(self._pose.time_s, zone, speed=self._clock.speed)
+        clock.start(self.current_frame, self._now())
+        self._clock = clock
+        self._refresh_impact_slow()
+
+    def _refresh_impact_slow(self) -> None:
+        usable = self._clock.available
+        self.impact_slow_check.setEnabled(usable)
+        self.impact_slow_check.setToolTip(
+            "Slow the playback around the ball impact"
+            if usable
+            else "No ball impact in this run to slow down"
+        )
+
+    def _on_impact_slow_toggled(self, on: bool) -> None:
+        """Switch slow motion on the frame on screen (paused or playing)."""
+        if on and not self._clock.available:
+            self.impact_slow_check.setChecked(False)
+            return
+        now = self._now()
+        self._clock.start(self.current_frame, now)  # the clock runs while paused
+        self._clock.set_enabled(on, now)
 
     def _on_speed_changed(self, position: int) -> None:
         self._clock.set_speed(SPEEDS[position], self._now())
