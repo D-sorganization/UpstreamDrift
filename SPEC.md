@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-05 | #16256 | MJX trajectory optimisation CLI main split into argument, settings, diagnose, warm-start, iteration-callback and save helpers, clearing its 2027-01 function-lines waiver |
 | 2026-12-05 | #16272 | Defuse deleted QtAgg canvases so an idle draw cannot SIGSEGV unit-test-gate shard 3. |
 | 2026-12-05 | #16270 | Judge cached project modules by their recorded paths so a removed parent cannot crash the checkout gate |
 | 2026-12-05 | #16262 | Add append-only waiver-removal ledger invariant for the architecture budget (#16262) |
