@@ -263,15 +263,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/prefix_fit.py",
-      "symbol": "_run_prefix_stage",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #9921: prefix stage coordinator handles De Casteljau continuity, bounds, and gate enforcement across ladder horizons (184 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/full_body_models/build_full_body_spec.py",
       "symbol": "main",
       "rule": "function-lines",
