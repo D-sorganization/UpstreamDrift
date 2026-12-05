@@ -2626,10 +2626,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221, #16260, #16254, #16198, #16223, #16226, #16245
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221, #16260, #16254, #16198, #16223, #16226, #16245, #16220
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-05 (`3dd1caf8`; collated from changes/15029-contact-allocator-allocate-keyword-options.md)
+- **Last verified:** 2026-12-05 (`cfbbc6f2`; collated from changes/15029-split-apply-segment-scaling-into-cohesiv.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
