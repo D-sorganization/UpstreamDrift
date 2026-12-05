@@ -1,0 +1,102 @@
+{
+  "schema": "upstreamdrift.qc.pixel_flicker_roi.v1",
+  "purpose": "Measured calibration for src/tools/qc_gates/pixel_flicker_gate.py (#16066 PR 4). The gate is only certified for the kinds and tolerance listed here; every number below was read off real decoded frames, not chosen to make a test pass.",
+  "glyph_key": {
+    "tolerance": 60.0,
+    "tolerance_evidence": "On mujoco_pendulum_320x240.png the governed joint_reaction colour #CC79A7 keys 21 px at tolerance 20, 26 at 40, 67 at 60 and 234 at 80. The arrow itself is 57 px, so 60 is the narrowest band that captures the whole anti-aliased glyph while keeping 85% purity (57 of 67 px in the largest connected component).",
+    "kinds": ["joint_reaction", "joint_actuator", "contact", "grip", "muscle"],
+    "excluded_kinds": {
+      "external": "palette colour #000000 keys 76,231 of 76,800 px on mujoco_pendulum_320x240.png and 74,344 on opencv_pendulum_320x240.png, i.e. the background itself",
+      "gravity": "palette colour #999999 keys 393 px on the MuJoCo frame and 969 on the OpenCV frame of scene shading, not glyph",
+      "lift": "not a WrenchKind: src/shared/python/force_overlay/contracts.py enumerates exactly seven origins and GlyphKey.for_kind raises on this name, so no colour key can isolate it",
+      "aerodynamic": "not a WrenchKind (see lift); aerodynamic force is not drawn as a governed overlay glyph",
+      "friction": "not a WrenchKind (see lift); friction is folded into the contact wrench in force_overlay/bundle_provider.py",
+      "segment_weight": "not a WrenchKind (see lift); segment weight is drawn under gravity, which is achromatic and unusable as a key",
+      "moment": "not a WrenchKind (see lift); the overlay moment groups are glyphs.free_moment and glyphs.moment_about_com, not wrench kinds",
+      "marker": "not a WrenchKind (see lift); mocap markers are not force-overlay glyphs"
+    }
+  },
+  "thresholds": {
+    "dropout_ratio": 0.25,
+    "flip_dot_threshold": -0.5,
+    "snap_back_dot": 0.5,
+    "min_glyph_px": 12,
+    "min_mirror_margin": 0.08,
+    "fade_ratio": 0.6,
+    "max_key_fraction": 0.5
+  },
+  "threshold_evidence": {
+    "dropout_ratio": "Keyed glyph counts with the arrow deleted for one frame are [67, 67, 0, 67, 67] on MuJoCo and [166, 166, 0, 166, 166] on OpenCV, i.e. ratio 0.000 against this threshold. The same injection under the previous scene-differencing mask measured ratio 1.000 (pad 1) and 0.624 (pad 4) on MuJoCo and 0.794 on OpenCV, which is why the shipped default could never fire.",
+    "min_glyph_px": "The smallest calibratable glyph measured 57 px and a stray same-colour blob measured 1-7 px, so 12 px accepts real glyphs and rejects compression specks.",
+    "min_mirror_margin": "Template-vs-mirror correlation margin measured on the real OpenCV arrow through a magnitude ramp: +0.246, +0.130, +0.113, +0.112, +0.110, +0.027, +0.074, +0.090, +0.076, +0.113, +0.057, -0.246, and on the MuJoCo arrow +0.141 through ~0.000 to +0.033 in the middle, -0.141 reversed. 0.08 accepts every full-size real arrow on both goldens and rejects the collapsed mid-crossing frames, so a zero crossing never yields an antiparallel consecutive pair.",
+    "fade_ratio": "Suppression compares the neighbours with the local peak glyph size: the largest count among the blank frame, its two neighbours and their outer neighbours (frames i-2..i+2). Not the median, because a ramp lowers the median alongside its own neighbours; not the whole-clip peak, because force arrows scale with magnitude, so a clip that grows later excused a steady half-size arrow blanking for one frame (#16101 review: [136, 136, 0, 136, 136, 450, 450] passed). Measured ratio (max neighbour / local peak): genuine crossings and direction-preserving troughs 0.570 (fine synthetic ramp [137, 93, 53, 0, 48, 92, 136]), 0.333 (real MuJoCo crossing), 0.161 (real OpenCV crossing), 0.336 (recorded OpenCV crossing below), 0.507 / 0.229 (real MuJoCo / OpenCV trough at scale 0.5); flickers 1.000 in all seven dropout cases (real MuJoCo, real OpenCV, synthetic, multi-ROI, and the three mid-size dropouts inside clips that peak later). 0.6 sits in the gap. The local peak never exceeds the clip peak, so this only reports dropouts the clip-peak rule excused.",
+    "snap_back_dot": "Set equal to -flip_dot_threshold so the transient test is exactly as strict as the antiparallel test. A genuine 1-frame reversal measures dot(neighbours) = +1.000 and a sustained reversal measures -1.000, so 0.5 separates them with margin.",
+    "max_key_fraction": "joint_reaction keys 67 of a 60x88 padded ROI (1.3%) on MuJoCo and 166 of a 45x65 ROI (5.7%) on OpenCV, while external keys 76,231 of 76,800 px of the whole frame, so 0.5 accepts every real glyph and rejects every background key."
+  },
+  "measured": {
+    "note": "Recorded on real decoded pixels of the two committed force-overlay goldens. The scene-differencing columns are kept as the counter-example the fail-closed observability guard exists to reject.",
+    "mujoco_pendulum_320x240": {
+      "sha256": "1425e9f481d431cc9b8609a28ca8145b676802a2b0f50e40f408ce1ea653834c",
+      "image": "tests/visual/force_overlay/goldens/mujoco_pendulum_320x240.png",
+      "glyph_px": 57,
+      "keyed_px_in_roi": 67,
+      "orientation_observable": true,
+      "scene_counts_with_arrow_deleted": [192, 192, 192, 192, 192],
+      "scene_dropout_ratio": 1.0,
+      "scene_directions_after_180deg_reversal": [
+        [0, -1],
+        [0, -1],
+        [0, -1],
+        [0, -1],
+        [0, -1]
+      ],
+      "keyed_counts_with_arrow_deleted": [67, 67, 0, 67, 67],
+      "keyed_dropout_ratio": 0.0,
+      "orientation_verdict": "resolvable at full size (+/-0.141); mid-ramp frames measure 0.000-0.033 and are correctly reported unresolvable",
+      "mirror_margin_normal": 0.141,
+      "mirror_margin_reversed": -0.141
+    },
+    "opencv_pendulum_320x240": {
+      "sha256": "af48c55653d455c262c1ed2a2df85244150b939b6675a491448ee8361dc9451f",
+      "image": "tests/visual/force_overlay/goldens/opencv_pendulum_320x240.png",
+      "glyph_px": 165,
+      "keyed_px_in_roi": 166,
+      "orientation_observable": true,
+      "scene_counts_with_arrow_deleted": [713, 713, 566, 713, 713],
+      "scene_dropout_ratio": 0.794,
+      "keyed_counts_with_arrow_deleted": [166, 166, 0, 166, 166],
+      "keyed_dropout_ratio": 0.0,
+      "keyed_directions_after_180deg_reversal": [
+        [0.0, -1.0],
+        [0.0, -1.0],
+        [0.0, 1.0],
+        [0.0, -1.0],
+        [0.0, -1.0]
+      ],
+      "keyed_reversal_dot": -1.0,
+      "zero_crossing_keyed_counts": [165, 110, 37, 0, 37, 110, 165],
+      "zero_crossing_suppressed_by": "fade_ratio (max neighbour 37 <= 0.6 x local peak 110, ratio 0.336)",
+      "mirror_margin_ramp": [
+        0.246, 0.13, 0.113, 0.112, 0.11, 0.027, 0.074, 0.09, 0.076, 0.113,
+        0.057, -0.246
+      ]
+    }
+  },
+  "limitations": [
+    "An ROI must cover the glyph's full sweep about its application point. Reflecting a glyph about a point outside the ROI buries half of it; the calibration uses a symmetric ROI around the component so a reversal stays inside the audited box.",
+    "Only the five chromatic WrenchKind entries are calibratable: external and gravity are achromatic, and lift, aerodynamic, friction, segment_weight, moment and marker are not wrench kinds at all, so GlyphKey.for_kind raises on them. load_calibration now rejects a declared kind it cannot key rather than letting the first key_for call crash.",
+    "Orientation is certified only when at least three frames resolve a heading. Measured on the committed goldens, all three DO resolve it at full size (joint_reaction largest component: 57 px MuJoCo, 165 px OpenCV, 36 px matplotlib; a constant five-frame clip reports orientation_observable=true for each), so no shipped render demonstrates the orientation-unobservable branch at full size - it only appears mid-ramp, where the collapsed frames measure mirror margin 0.000-0.033. An earlier revision of this file attributed that branch to a '27 px MuJoCo arrow'; no such render is committed and the MuJoCo arrow measures 57 px.",
+    "Flicker faster than one frame needs a higher frame rate, not a lower threshold.",
+    "Calibrated on 320x240 still renders of the pendulum fixtures, not on a full-rate video of a fitted swing. The video QC pass must re-measure dropout_ratio and fade_ratio on real clips before gating on them."
+  ],
+  "reproduce": [
+    "python -m pytest tests/unit/tools/qc_gates -q",
+    "python scripts/ci/check_architecture_budget.py"
+  ],
+  "rejected_cues": {
+    "extent_midpoint_offset": "The rule the first revision shipped (sign from -(along.min()+along.max())). Measured on the real OpenCV arrow it gives -0.1106 normal and -0.0403 reversed: the sign does not change, because a shaft reflects onto itself and the extent endpoints therefore do not record where the arrowhead is.",
+    "along_axis_mass_skew": "Considered and rejected: on the real OpenCV arrow the skew is only +0.0097 and on the MuJoCo arrow +0.011, i.e. rounding noise at 12-57 px glyphs, because the arrowhead is a couple of pixels.",
+    "centroid_displacement": "Considered and rejected as the primary cue: it works for tail-anchored arrows (the centroid jumps about 13 px on the MuJoCo arrow) but is blind to an arrow rotated in place about its own centre, which is the shape the synthetic fixtures use.",
+    "head_tail_mean_width": "Considered and rejected: on the full 57 px MuJoCo arrow the head and tail mean perpendicular widths measure 0.500 and 0.637 px, and on the 36 px matplotlib arrow they are exactly tied at 0.667/0.667, so the discriminator is at or below pixel resolution at these render sizes. An earlier revision of this entry cited a '27 px arrow', which is not a committed render; the widths themselves reproduce."
+  }
+}
