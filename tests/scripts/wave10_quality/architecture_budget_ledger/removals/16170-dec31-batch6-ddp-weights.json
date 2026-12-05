@@ -1,0 +1,16 @@
+{
+  "issue": 16170,
+  "reason": "solve_swing_ddp met the function-lines and parameters budgets after the DdpCostWeights split (PR #16170)",
+  "removed": [
+    [
+      "src/shared/python/optimization/crocoddyl_backend.py",
+      "solve_swing_ddp",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/optimization/crocoddyl_backend.py",
+      "solve_swing_ddp",
+      "parameters"
+    ]
+  ]
+}

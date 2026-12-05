@@ -48,3 +48,20 @@ def test_argument_validation_precedes_dependency_check() -> None:
         solve_swing_ddp(dt=0.0)
     with pytest.raises(ValueError, match="target_speed"):
         solve_swing_ddp(target_speed=-1.0)
+
+
+def test_cost_weights_defaults_and_contract() -> None:
+    """DdpCostWeights keeps the historical defaults and rejects negative weights."""
+    from src.shared.python.optimization.crocoddyl_backend import DdpCostWeights
+
+    weights = DdpCostWeights()
+    assert (weights.effort, weights.state, weights.limit, weights.terminal) == (
+        1e-2,
+        1e-1,
+        1e2,
+        1e2,
+    )
+    with pytest.raises(ValueError, match="effort"):
+        DdpCostWeights(effort=-1.0)
+    with pytest.raises(ValueError, match="terminal"):
+        DdpCostWeights(terminal=float("nan"))
