@@ -2754,6 +2754,18 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-05 | #16272 | Defuse deleted QtAgg canvases so an idle draw cannot SIGSEGV unit-test-gate shard 3. |
+| 2026-12-05 | #16270 | Judge cached project modules by their recorded paths so a removed parent cannot crash the checkout gate |
+| 2026-12-05 | #16262 | Add append-only waiver-removal ledger invariant for the architecture budget (#16262) |
+| 2026-12-05 | #16266 | Include clubhead rotational compliance in the impulse normal/stick denominators so off-centre strikes conserve energy |
+| 2026-12-05 | #16264 | Fix inverted up-crossing weights and per-interval dt in power/work metrics |
+| 2026-12-05 | #16263 | Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change) |
+| 2026-12-05 | #16205 | fix(pinocchio): apply URDF joint damping -D v in the drift and ZTCF paths, which pin.aba ignores (ADR-0062 D3 damping sub-component) |
+| 2026-12-05 | #15888 | Add shared null-space body strategies with an independently audited constraint residual, singular-Jacobian refusal, and per-joint observability (T2-WP6) |
+| 2026-12-05 | #15632 | Exercise Launch Monitor Analytics with native QTest and cancel active analysis on standalone close. |
+| 2026-12-05 | #16224 | Split _run_prefix_stage into a stage objective and metric helpers to clear its 2027-01 function-lines waiver |
+| 2026-12-05 | #16238 | Split MuJoCo attach_visual_layer into per-pass helpers and clear its 2027-01 function-lines waiver |
+| 2026-12-05 | #16208 | Bundle build_golf_view_package options into ViewPackageOptions and extract still/video helpers, clearing two 2027-01 architecture-budget waivers |
 | 2026-12-04 | #16206 | every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237 |
 | 2026-12-04 | #16235 | Wire impact-zone slow motion into the Results Playback panel: the Shot card's contact verdict and impact time qualify a Slow impact check box (shot_impact_window shares the window core with the contact-summary adapter), and toggling it slows the timeline around impact without moving the frame or changing speed. |
 | 2026-12-04 | #16249 | Shadow and skinned human hand backends refuse to ship a mesh that fails the grip-hand-frame-v1 contract, through one shared gate_hand_visual seam |
