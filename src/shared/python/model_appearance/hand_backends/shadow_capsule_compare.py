@@ -71,7 +71,8 @@ def per_finger_capsule_divergence_m(
 ) -> dict[str, float]:
     """Euclidean distance (m) between Shadow and capsule distal pad centroids."""
     out: dict[str, float] = {}
-    for finger in ("index", "middle", "ring", "little", "thumb"):
+    fingers: tuple[FingerKey, ...] = ("index", "middle", "ring", "little", "thumb")
+    for finger in fingers:
         shadow = shadow_distal_pad_centroid(hand, pose, finger)
         capsule = _capsule_pad_centroid(
             hand,
