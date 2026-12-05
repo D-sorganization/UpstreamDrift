@@ -30,6 +30,7 @@ from src.shared.python.golf_simulator.launch_bridge import (
     post_impact_state_to_shot_envelope,
 )
 from src.shared.python.physics.impact_model import (
+    ClubheadProperties,
     ImpactParameters,
     ImpactSolverAPI,
     PostImpactState,
@@ -71,10 +72,9 @@ class TestImpactStatePreservationRegression:
             timestamp=0.15,
             clubhead_velocity=np.array([45.0, 0.0, 0.0]),
             clubhead_orientation=np.array([1.0, 0.0, 0.0]),
-            clubhead_angular_velocity=omega_club,
-            clubhead_loft=loft,
-            clubhead_lie=lie,
-            clubhead_moi=moi,
+            clubhead=ClubheadProperties(
+                angular_velocity=omega_club, loft=loft, lie=lie, moi=moi
+            ),
             record=True,
         )
 
@@ -144,10 +144,9 @@ class TestImpactStatePreservationRegression:
             clubhead_velocity=np.array([44.0, 0.0, 0.0]),
             clubhead_orientation=np.array([1.0, 0.0, 0.0]),
             impact_offset=offset,
-            clubhead_angular_velocity=omega_club,
-            clubhead_loft=loft,
-            clubhead_lie=lie,
-            clubhead_moi=moi,
+            clubhead=ClubheadProperties(
+                angular_velocity=omega_club, loft=loft, lie=lie, moi=moi
+            ),
             record=True,
         )
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import math
 
@@ -119,37 +119,11 @@ def load_club_target_c3d(
             events, ``ValueError`` is raised listing the available labels.
     """
     path = Path(path)
-    MarkerSet, MarkerSetMismatchError = marker_set_types()
     reader = c3d_reader_class()(path)
     metadata = reader.get_metadata()
     df = reader.points_dataframe(include_time=True, target_units="m")
     labels = list(metadata.marker_labels)
-
-    detected = getattr(metadata, "marker_set", MarkerSet.UNKNOWN)
-    # Per issue #4710: don't return a target with NaN club poses for files
-    # whose marker set we can't classify. Only raise when no fallback
-    # cluster/butt/head label is available either, to preserve behaviour
-    # for legacy files predating the marker-set registry.
-    if (
-        detected is MarkerSet.UNKNOWN
-        and marker_set_override is None
-        and not has_marker_clusters(path.name, labels)
-        and (
-            _pick_marker(labels, BUTT_CANDIDATES) is None
-            or _pick_marker(labels, HEAD_CANDIDATES) is None
-        )
-    ):
-        raise MarkerSetMismatchError(
-            (
-                f"C3D file {path.name} has an unrecognised marker set "
-                "and no club butt/head markers; pass "
-                "marker_set_override=MarkerSet.GOLF_CLUSTER to force "
-                "cluster-marker handling, or supply a file with a "
-                "registered marker set."
-            ),
-            detected=detected,
-            labels=labels,
-        )
+    _require_classifiable_marker_set(path, labels, metadata, marker_set_override)
 
     if has_marker_clusters(path.name, labels):
         logger.info(
@@ -206,6 +180,43 @@ def load_club_target_c3d(
         impact_idx=int(impact_idx),
         source=source,
     )
+
+
+def _require_classifiable_marker_set(
+    path: Path,
+    labels: list[str],
+    metadata: Any,
+    marker_set_override: MarkerSet | None,
+) -> None:
+    """Raise ``MarkerSetMismatchError`` when no club pose can be recovered.
+
+    Per issue #4710: don't return a target with NaN club poses for files
+    whose marker set we can't classify. Only raise when no fallback
+    cluster/butt/head label is available either, to preserve behaviour
+    for legacy files predating the marker-set registry.
+    """
+    MarkerSet, MarkerSetMismatchError = marker_set_types()
+    detected = getattr(metadata, "marker_set", MarkerSet.UNKNOWN)
+    if (
+        detected is MarkerSet.UNKNOWN
+        and marker_set_override is None
+        and not has_marker_clusters(path.name, labels)
+        and (
+            _pick_marker(labels, BUTT_CANDIDATES) is None
+            or _pick_marker(labels, HEAD_CANDIDATES) is None
+        )
+    ):
+        raise MarkerSetMismatchError(
+            (
+                f"C3D file {path.name} has an unrecognised marker set "
+                "and no club butt/head markers; pass "
+                "marker_set_override=MarkerSet.GOLF_CLUSTER to force "
+                "cluster-marker handling, or supply a file with a "
+                "registered marker set."
+            ),
+            detected=detected,
+            labels=labels,
+        )
 
 
 def _cluster_pose_from_dataframe(

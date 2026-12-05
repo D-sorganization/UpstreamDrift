@@ -31,8 +31,7 @@ from src.shared.python.model_appearance.hand_backends.contract import (
     GripArticulation,
 )
 from src.shared.python.model_appearance.hand_backends.frame_contract import (
-    build_backend_frame_contract,
-    verify_roll_ownership,
+    gate_hand_visual,
 )
 from src.shared.python.model_appearance.hand_backends.joint_angles import (
     HandJointAngles,
@@ -639,12 +638,7 @@ def build_hand_visual(
         skin_rgb=skin_rgb or skin_rgb_for(settings.skin_material_for_role(side)),
         grip_radius_m=float(grip_radius_m),
     )
-    spec = build_backend_frame_contract(
-        BACKEND_ID, result, handedness=grip_spec.handedness
-    )
-    verify_roll_ownership(
-        spec, grip_spec, side, built.mesh.vertices, result.mesh.vertices
-    )
+    gate_hand_visual(result, grip_spec, built.mesh.vertices)
     return result
 
 

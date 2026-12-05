@@ -30,6 +30,7 @@ import pytest
 
 from src.engines.physics_engines.opensim.python.tour_matching.full_swing_tracking import (
     FullSwingTrajectory,
+    SwingEvents,
 )
 from src.engines.physics_engines.opensim.python.tour_matching.model_variants import (
     create_muscle_model_variant,
@@ -45,8 +46,10 @@ from src.engines.physics_engines.opensim.python.tour_matching.view_package impor
     MissingClubAssetError,
     ModelMotionHashMismatchError,
     MotionStatus,
+    ViewPackageOptions,
     VisualLayerOptions,
     build_golf_view_package,
+    compute_trajectory_hash,
     create_golf_view_launcher_entry,
     export_reproducible_video,
     reset_viewer_to_address,
@@ -102,7 +105,7 @@ def test_view_package_rejects_blank_motion_name() -> None:
             motion_trajectory=traj,
             motion_name="   ",
             frame_range=(0, 654),
-            motion_status=MotionStatus.IK_PLAYBACK,
+            options=ViewPackageOptions(motion_status=MotionStatus.IK_PLAYBACK),
         )
 
 
@@ -117,7 +120,7 @@ def test_view_package_rejects_invalid_frame_range() -> None:
             motion_trajectory=traj,
             motion_name="driver_full_swing",
             frame_range=(80, 50),  # Inverted range
-            motion_status=MotionStatus.IK_PLAYBACK,
+            options=ViewPackageOptions(motion_status=MotionStatus.IK_PLAYBACK),
         )
 
     with pytest.raises(InvalidMotionSpecificationError, match="frame_range"):
@@ -126,7 +129,7 @@ def test_view_package_rejects_invalid_frame_range() -> None:
             motion_trajectory=traj,
             motion_name="driver_full_swing",
             frame_range=(0, 200),  # Exceeds total frames (100)
-            motion_status=MotionStatus.IK_PLAYBACK,
+            options=ViewPackageOptions(motion_status=MotionStatus.IK_PLAYBACK),
         )
 
 
@@ -191,10 +194,12 @@ def test_view_package_builds_torque_baseline_package(tmp_path: Path) -> None:
         motion_trajectory=traj,
         motion_name="driver_g3_full_swing",
         frame_range=(0, 654),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
-        camera_preset=CameraPreset.FRONT_VIEW,
-        output_dir=tmp_path,
-        export_video=False,
+        options=ViewPackageOptions(
+            motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+            camera_preset=CameraPreset.FRONT_VIEW,
+            output_dir=tmp_path,
+            export_video=False,
+        ),
     )
 
     assert isinstance(pkg, GolfNativeViewPackage)
@@ -222,10 +227,12 @@ def test_view_package_hides_muscles_without_native_muscle_components(
         motion_trajectory=traj,
         motion_name="iron_g3_muscle_tracking",
         frame_range=(0, 654),
-        motion_status=MotionStatus.IK_PLAYBACK,
-        camera_preset=CameraPreset.DOWN_THE_LINE,
-        output_dir=tmp_path,
-        export_video=False,
+        options=ViewPackageOptions(
+            motion_status=MotionStatus.IK_PLAYBACK,
+            camera_preset=CameraPreset.DOWN_THE_LINE,
+            output_dir=tmp_path,
+            export_video=False,
+        ),
     )
 
     assert pkg.muscles_available is False
@@ -244,7 +251,7 @@ def test_reset_viewer_to_address() -> None:
         motion_trajectory=traj,
         motion_name="driver_swing",
         frame_range=(0, 654),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+        options=ViewPackageOptions(motion_status=MotionStatus.ACCEPTED_DYNAMIC),
     )
 
     address_state = reset_viewer_to_address(pkg, traj)
@@ -264,7 +271,7 @@ def test_scrub_viewer_to_time() -> None:
         motion_trajectory=traj,
         motion_name="driver_swing",
         frame_range=(0, 654),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+        options=ViewPackageOptions(motion_status=MotionStatus.ACCEPTED_DYNAMIC),
     )
 
     scrubbed = scrub_viewer_to_time(pkg, traj, target_time_s=0.85)  # Top of backswing
@@ -283,7 +290,7 @@ def test_motion_status_labels_and_receipt_summary() -> None:
         motion_trajectory=traj,
         motion_name="m1",
         frame_range=(0, 100),
-        motion_status=MotionStatus.IK_PLAYBACK,
+        options=ViewPackageOptions(motion_status=MotionStatus.IK_PLAYBACK),
     )
     assert pkg_ik.receipt_status_summary["badge"] == "IK_PLAYBACK"
 
@@ -292,7 +299,7 @@ def test_motion_status_labels_and_receipt_summary() -> None:
         motion_trajectory=traj,
         motion_name="m2",
         frame_range=(0, 100),
-        motion_status=MotionStatus.REJECTED_REPLAY,
+        options=ViewPackageOptions(motion_status=MotionStatus.REJECTED_REPLAY),
     )
     assert pkg_rej.receipt_status_summary["badge"] == "REJECTED_REPLAY"
 
@@ -301,7 +308,7 @@ def test_motion_status_labels_and_receipt_summary() -> None:
         motion_trajectory=traj,
         motion_name="m3",
         frame_range=(0, 100),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+        options=ViewPackageOptions(motion_status=MotionStatus.ACCEPTED_DYNAMIC),
     )
     assert pkg_dyn.receipt_status_summary["badge"] == "ACCEPTED_DYNAMIC"
 
@@ -316,9 +323,11 @@ def test_export_reproducible_video(tmp_path: Path) -> None:
         motion_trajectory=traj,
         motion_name="short_driver_motion",
         frame_range=(0, 20),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
-        output_dir=tmp_path,
-        export_video=True,
+        options=ViewPackageOptions(
+            motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+            output_dir=tmp_path,
+            export_video=True,
+        ),
     )
 
     assert pkg.video_export_path is not None
@@ -337,7 +346,7 @@ def test_create_golf_view_launcher_entry() -> None:
         motion_trajectory=traj,
         motion_name="driver_full_swing",
         frame_range=(0, 100),
-        motion_status=MotionStatus.ACCEPTED_DYNAMIC,
+        options=ViewPackageOptions(motion_status=MotionStatus.ACCEPTED_DYNAMIC),
     )
 
     entry = create_golf_view_launcher_entry(pkg)
@@ -349,3 +358,100 @@ def test_create_golf_view_launcher_entry() -> None:
     assert (
         entry["muscles_toggle_enabled"] is False
     )  # Explicitly disabled for torque baseline
+
+
+def test_view_package_golden_digest_and_default_milestones(tmp_path: Path) -> None:
+    """Characterization: sub-range package digest, timing, receipts and default milestones."""
+    variant = create_torque_model_variant(_OS3B_MODEL_PATH)
+    traj = _make_dummy_trajectory(100)
+
+    pkg = build_golf_view_package(
+        variant,
+        traj,
+        "golden",
+        (10, 90),
+        options=ViewPackageOptions(
+            motion_status=MotionStatus.REJECTED_REPLAY, output_dir=tmp_path
+        ),
+    )
+
+    assert pkg.package_sha256 == (
+        "d19fff5c3dabe67b5b1b61fc898cb62115240cf240189f51554cb884f591ef81"
+    )
+    assert pkg.duration_s == pytest.approx(1.4474466892020201)
+    assert pkg.fps == pytest.approx(54.57886676541631)
+    assert pkg.club_asset_path == "geometry/club/club_driver_head.stl"
+    assert pkg.receipt_status_summary == {
+        "badge": "REJECTED_REPLAY",
+        "ik_status": "FAILED_TRACKING",
+        "replay_status": "REJECTED_REPLAY",
+        "dynamic_status": "UNVERIFIED",
+    }
+    assert pkg.video_export_path is None
+    assert pkg.keyframe_stills is not None
+    assert pkg.keyframe_stills.event_timestamps_s == pytest.approx(
+        {
+            "address": 0.0,
+            "top": 1.17902777785,
+            "impact": 1.4511111112,
+            "finish": 1.813888889,
+        }
+    )
+
+
+def test_view_package_uses_supplied_swing_events_and_hashes(tmp_path: Path) -> None:
+    """Characterization: explicit swing events, preset and matching digests pass through."""
+    variant = create_torque_model_variant(_OS3B_MODEL_PATH)
+    traj = _make_dummy_trajectory(100)
+    events = SwingEvents(
+        address_s=0.1,
+        takeaway_s=0.2,
+        top_of_backswing_s=0.5,
+        impact_s=0.9,
+        finish_s=1.5,
+    )
+
+    pkg = build_golf_view_package(
+        variant,
+        traj,
+        "golden2",
+        (0, 100),
+        options=ViewPackageOptions(
+            camera_preset=CameraPreset.OVERHEAD,
+            output_dir=tmp_path,
+            expected_model_sha256=variant.skeleton.base_model_sha256,
+            expected_motion_hash=compute_trajectory_hash(traj),
+            swing_events=events,
+        ),
+    )
+
+    assert pkg.package_sha256 == (
+        "d02ee5672195488fd5e5f572c5ed3668061696eda80cfe3ea06c7acbe6ab0235"
+    )
+    assert pkg.keyframe_stills is not None
+    assert pkg.keyframe_stills.camera_preset == CameraPreset.OVERHEAD
+    assert pkg.keyframe_stills.event_timestamps_s == {
+        "address": 0.1,
+        "top": 0.5,
+        "impact": 0.9,
+        "finish": 1.5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("field_name", "bad_value"),
+    [
+        ("motion_status", "accepted_dynamic"),
+        ("camera_preset", "front_view"),
+        ("export_video", 1),
+        ("asset_base_dir", 7),
+        ("expected_model_sha256", b"abc"),
+        ("swing_events", (0.0, 0.1)),
+    ],
+)
+def test_view_package_options_reject_mistyped_fields(
+    field_name: str, bad_value: object
+) -> None:
+    """DbC: each mistyped option fails closed with a ValueError naming the field."""
+    with pytest.raises(ValueError, match=field_name):
+        ViewPackageOptions(**{field_name: bad_value})  # type: ignore[arg-type]

@@ -15,6 +15,7 @@ pytestmark = skip_if_unavailable("pinocchio")
 _PIN_MODEL_SPEC = [
     "nv",
     "nq",
+    "damping",
     "name",
     "existBodyName",
     "existFrame",
@@ -230,6 +231,7 @@ def test_pinocchio_physics_engine_compute_ztcf(engine: Any) -> None:
     engine.model = MagicMock(spec=_PIN_MODEL_SPEC)
     engine.model.nq = 2
     engine.model.nv = 2
+    engine.model.damping = np.array([0.5, 2.0])
     engine.data = MagicMock(spec=_PIN_DATA_SPEC)
 
     q = np.array([0.1, 0.2])
@@ -242,3 +244,5 @@ def test_pinocchio_physics_engine_compute_ztcf(engine: Any) -> None:
         a_ztcf = engine.compute_ztcf(q, v)
         mock_pin.aba.assert_called_once()
         np.testing.assert_array_equal(a_ztcf, np.array([9.80665, 4.9]))
+        # ZTCF passes the joint damping torque -D v as the ABA input (#16152).
+        np.testing.assert_allclose(mock_pin.aba.call_args.args[4], [-0.15, -0.8])
