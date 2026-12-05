@@ -6,9 +6,10 @@ assigned to one shard by a CRC32 of its rootdir-relative POSIX path, and
 modules of other shards are skipped in ``pytest_ignore_collect`` -- so a leg
 neither imports nor runs them, which splits collection time as well as run
 time. CRC32 is independent of ``PYTHONHASHSEED``, so every xdist worker
-computes the same collection, as xdist requires. Three-shard runs apply the
-measured file moves in scripts/config/unit_gate_shard_balance.json (#16139);
-new files and other shard counts retain the CRC32 fallback.
+computes the same collection, as xdist requires. When the balance file's
+``shard_count`` matches the requested total, files in that table are packed
+longest-first (#16255). New files and other shard counts keep the CRC32
+fallback.
 
 Postcondition: for any ``N``, the union of shards ``1..N`` is the full
 unsharded collection and the shards are pairwise disjoint.
@@ -18,8 +19,10 @@ from __future__ import annotations
 
 import fnmatch
 import json
-from functools import lru_cache
+import math
 import zlib
+from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -45,26 +48,58 @@ def parse_shard(spec: str) -> tuple[int, int]:
     return index, total
 
 
-@lru_cache(maxsize=1)
-def _three_shard_moves() -> dict[str, int]:
+def assign_longest_first(durations: Mapping[str, float], total: int) -> dict[str, int]:
+    """Pack each path onto the lightest shard, longest duration first.
+
+    Preconditions: ``total >= 1``; every path is a non-empty string; every
+    duration is finite and ``>= 0``. Equal durations break by path. Equal
+    shard loads break toward the lower shard index.
+
+    Postcondition: every input path appears once, valued in ``1..total``.
+    """
+    if total < 1:
+        raise ValueError(f"total shards must be >= 1, got {total}")
+    cleaned: dict[str, float] = {}
+    for path, seconds in durations.items():
+        if not isinstance(path, str) or not path:
+            raise ValueError("timing paths must be non-empty strings")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            raise ValueError(f"duration for {path!r} must be a non-negative number")
+        value = float(seconds)
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"duration for {path!r} must be finite and >= 0")
+        cleaned[path] = value
+    loads = [0.0] * total
+    assigned: dict[str, int] = {}
+    order = sorted(cleaned.items(), key=lambda item: (-item[1], item[0]))
+    for path, seconds in order:
+        shard = min(range(total), key=lambda index: (loads[index], index))
+        assigned[path] = shard + 1
+        loads[shard] += seconds
+    return assigned
+
+
+@lru_cache(maxsize=4)
+def _longest_first_assignment(total: int) -> dict[str, int]:
     evidence_path = (
         Path(__file__).resolve().parents[1] / "config/unit_gate_shard_balance.json"
     )
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
-    moves = {entry["path"]: entry["to"] for entry in evidence["moves"]}
-    if len(moves) != len(evidence["moves"]) or any(
-        type(target) is not int or not 1 <= target <= 3 for target in moves.values()
-    ):
-        raise ValueError("three-shard moves must have unique paths and targets in 1..3")
-    return moves
+    if evidence.get("shard_count") != total:
+        return {}
+    files = evidence.get("files")
+    if not isinstance(files, dict):
+        raise ValueError("unit-gate balance files must map paths to seconds")
+    return assign_longest_first(files, total)
 
 
 def shard_of(relative_path: str, total: int) -> int:
     """Return the 1-based shard that owns *relative_path* out of *total*."""
     if total < 1:
         raise ValueError(f"total shards must be >= 1, got {total}")
-    if total == 3 and relative_path in _three_shard_moves():
-        return _three_shard_moves()[relative_path]
+    owned = _longest_first_assignment(total).get(relative_path)
+    if owned is not None:
+        return owned
     return zlib.crc32(relative_path.encode("utf-8")) % total + 1
 
 
