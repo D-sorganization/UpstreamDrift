@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-05 | #16220 | Split apply_segment_scaling into cohesive helpers to clear its 2027-01 function-lines waiver |
 | 2026-12-05 | #16030 | CF/CP WP-3 preregistered H0 vs. H1 inference, Hartigan Dip, cluster power, held-out ELPD, and post-lock concordance. |
 | 2026-12-05 | #16245 | ContactForceAllocator.allocate takes its optional frame inputs as typed keyword options (FrameOptions), clearing its 2027-01 parameters waiver |
 | 2026-12-05 | #16267 | Preserve de Leva forearm longitudinal inertia across the proximal/distal split |
