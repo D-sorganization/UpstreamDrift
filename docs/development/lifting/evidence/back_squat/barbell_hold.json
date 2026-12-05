@@ -1,5 +1,5 @@
 {
-  "bundle_spec_sha256": "50b4fff064bf1e7eb3aa6aae8d6df3c1d2550bee57cd6fe448b4050afe03c9d7",
+  "bundle_spec_sha256": "08c01413720e98d679db01837e319aa89055f4c31074eec55a99889305ce522c",
   "generator": "scripts/generate_barbell_squat_evidence.py --part hold",
   "lift": "back_squat",
   "pose": "balanced IK standing pose (barbell_runs.hold_pose), root in contact equilibrium for body plus bar (barbell_runs.hold_start, #11744)",

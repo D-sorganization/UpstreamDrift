@@ -18,6 +18,8 @@ from src.tools.native_viewer_export.backends.registry import (
     SHADING_ENGINES,
     make_backend,
 )
+from src.tools.native_viewer_export.behind_camera import address_anchor, behind_views
+from src.tools.native_viewer_export.camera_framing import resolve_lookat
 from src.tools.native_viewer_export.core import (
     ENGINES,
     BackendUnavailable,
@@ -34,6 +36,7 @@ from src.tools.native_viewer_export.overlay import (
     build_overlay_feed,
     detect_impact_time_s,
 )
+from src.tools.qc_gates.export_wiring import ExporterWiring, verify_export_wiring
 
 logger = logging.getLogger(__name__)
 GRIP_PLOT_STRIDE = 4  # one grip sample per 4 bundle steps in the plot payload
@@ -107,14 +110,21 @@ def run_export(
     overlay_factory: OverlayFactory = build_overlay_feed,
     writer_factory: WriterFactory | None = None,
     impact_detector: Callable[[SwingInput], float] = detect_impact_time_s,
+    wiring: ExporterWiring | None = None,
 ) -> list[ExportResult]:
-    """Render every requested engine; unavailable backends are skipped, not fatal."""
+    """Render every requested engine; unavailable backends are skipped, not fatal.
+
+    ``wiring`` resolves the strict exporter gate (#16109): the bundle's own spec
+    and ``settings.swing_planes`` are observed here, so a legacy grip or a
+    ``norm_share`` hand-load fallback aborts the run before anything renders.
+    """
     for engine in job.engines:
         if engine not in ENGINES:
             raise ValueError(
                 f"unknown engine {engine!r}; expected one of {list(ENGINES)}"
             )
     bundle = InputBundle.load(job.bundle_path)
+    report = verify_export_wiring(settings, bundle.spec_bytes, wiring)
     results: list[ExportResult] = []
     for engine in job.engines:
         backend = backend_factory(engine)
@@ -143,6 +153,21 @@ def run_export(
                 per_settings = replace(per_settings, lookat_m=lookat)
             except BackendUnavailable as exc:
                 logger.warning("rendering %s without overlays: %s", engine, exc)
+        per_settings = replace(
+            per_settings, lookat_m=resolve_lookat(per_settings.lookat_m, settings)
+        )
+        if report is not None and engine == "mujoco":
+            # a strict run records its per-frame closure telemetry (#16109);
+            # the residual is a MuJoCo mjData quantity, so the sidecar belongs
+            # to the engine whose worker loop projects it
+            per_settings = replace(
+                per_settings,
+                telemetry_path=Path(job.out_dir)
+                / f"{job.swing}_{engine}_telemetry.json",
+                strict_wiring_flags=report.to_flags(),
+            )
+        if not settings.lookat_explicit and behind_views(settings.views):
+            per_settings = replace(per_settings, behind_anchor_m=address_anchor(swing))
         result = export_swing(
             backend, swing, per_settings, job.out_dir, feed, writer_factory
         )

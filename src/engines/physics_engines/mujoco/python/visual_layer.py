@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python import (
+    render_rig_settings,
+    scene_lighting,
+)
 from src.shared.python.model_appearance import library
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M, resolve_ball_visual
 from src.shared.python.model_appearance.club_assembly import (
@@ -38,6 +42,8 @@ _VISUAL_CLASS = "visual"
 # Centre-of-mass and frame spheres sit in a group the renderer hides by
 # default (groups 0 to 2 are shown); enable group 3 to inspect them.
 _MARKER_SPHERE_GROUP = "3"
+# Zero alpha: MuJoCo does not draw the geom; physics never reads rgba.
+_CONTACT_HIDDEN_RGBA = "0.5 0.5 0.5 0"
 
 
 def _numbers(values: Any) -> str:
@@ -155,35 +161,43 @@ def _attach_decorative_ball(
     return {"enabled": True, "position_m": position.tolist(), "source": source}
 
 
-def attach_visual_layer(
-    root: ET.Element,
-    elements: Mapping[str, ET.Element],
-    offsets: Mapping[str, np.ndarray],
-    spec: Mapping[str, Any],
-    appearance: AppearanceDocument | None = None,
-    *,
-    with_head: bool = False,
-) -> dict[str, Any]:
-    """Attach the shared skeleton to an MJCF document; returns a summary.
+def _hide_contact_spheres(default_root: ET.Element) -> None:
+    """Make the ``contact`` default class fully transparent (not drawn).
 
-    With an ``appearance`` document the bare capsules are replaced by smooth
-    textured mesh segments, garments, shoes and a club head, plus a skybox,
-    textured ground and shadowed lights; still visual only.
-
-    ``elements`` and ``offsets`` are the exporter's per-body MJCF elements and
-    spec-body-to-MJCF-body transforms. Every added geom is class ``visual``:
-    group 1, zero contype/conaffinity, zero mass.
+    The geoms keep group 0 so the collision-geometry checks still see them.
+    Sites (contact and frame markers) get the same zero alpha by default.
     """
-    skeleton: VisualSkeleton = derive_visual_skeleton(spec)
+    ET.SubElement(default_root, "site", rgba=_CONTACT_HIDDEN_RGBA)
+    for cls in default_root.iter("default"):
+        if cls.get("class") == "contact":
+            for geom in cls.iter("geom"):
+                geom.set("rgba", _CONTACT_HIDDEN_RGBA)
+
+
+def _visual_defaults(root: ET.Element, show_contact_spheres: bool) -> None:
+    """Add the zero-mass, non-colliding ``visual`` default class."""
     default_root = root.find("default")
     if default_root is None:
         default_root = ET.SubElement(root, "default")
+    if not show_contact_spheres:
+        _hide_contact_spheres(default_root)
     visual_default = ET.SubElement(
         default_root, "default", attrib={"class": _VISUAL_CLASS}
     )
     ET.SubElement(
         visual_default, "geom", contype="0", conaffinity="0", group="1", mass="0"
     )
+
+
+def _attach_appearance_and_head(
+    root: ET.Element,
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    spec: Mapping[str, Any],
+    appearance: AppearanceDocument | None,
+    with_head: bool,
+) -> dict[str, Any]:
+    """Attach the appearance meshes and the visible head; returns their summary."""
     appearance_meta: dict[str, Any] = {}
     if appearance is not None:
         from src.engines.physics_engines.mujoco.python.appearance_layer import (
@@ -210,15 +224,19 @@ def attach_visual_layer(
     head_meta = appearance_meta.get("head") or {}
     if appearance is not None and head_meta.get("enabled"):
         appearance_meta["meshes"] += len(head_meta["parts"])
-    head_body = head_meta["body"] if head_meta.get("source") == "head_body" else None
-    club = assembly_from_spec(spec)
-    club_body = club_body_name(spec)
-    mesh_club = appearance is None and club is not None and club_body in elements
-    layout = chain_layout(spec)
-    club_bodies = {club_body} if layout is None else set(layout.bodies())
-    for index, capsule in enumerate(
-        () if appearance is not None else skeleton.capsules
-    ):
+    return appearance_meta
+
+
+def _attach_capsules(
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    capsules: Sequence[Any],
+    *,
+    head_body: str | None,
+    mesh_club: bool,
+) -> None:
+    """Draw the bare skeleton capsules that no mesh replaces."""
+    for index, capsule in enumerate(capsules):
         if capsule.body == head_body:
             continue  # the head mesh replaces the head capsule
         if mesh_club and library.is_grip_hand_standoff(capsule.body):
@@ -236,18 +254,17 @@ def attach_visual_layer(
             rgba=_rgba("capsule"),
             attrib={"class": _VISUAL_CLASS},
         )
-    if mesh_club:
-        from src.engines.physics_engines.mujoco.python.appearance_layer import (
-            attach_club_meshes,
-        )
 
-        attach_club_meshes(root, elements, offsets, club_body, club, spec=spec)  # type: ignore[arg-type]
-    ball_settings = appearance.ball if appearance is not None else BallSettings()
-    ball_meta = _attach_decorative_ball(
-        elements, offsets, club, club_body, ball_settings, skeleton.ground.height_m
-    )
-    for index, shape in enumerate(() if appearance is not None else skeleton.shapes):
-        if mesh_club and shape.body in club_bodies:
+
+def _attach_shapes(
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    shapes: Sequence[Any],
+    skip_bodies: Container[str | None],
+) -> None:
+    """Draw the ellipsoid and box hints, except on bodies a mesh replaces."""
+    for index, shape in enumerate(shapes):
+        if shape.body in skip_bodies:
             continue  # the mesh head replaces the ellipsoid hint
         ET.SubElement(
             elements[shape.body],
@@ -261,7 +278,15 @@ def attach_visual_layer(
             rgba=_rgba("shape"),
             attrib={"class": _VISUAL_CLASS},
         )
-    for i, sphere in enumerate(skeleton.spheres):
+
+
+def _attach_marker_spheres(
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    spheres: Sequence[Any],
+) -> None:
+    """Draw the centre-of-mass and frame marker spheres in the marker group."""
+    for i, sphere in enumerate(spheres):
         ET.SubElement(
             elements[sphere.body],
             "geom",
@@ -275,41 +300,38 @@ def attach_visual_layer(
             group=_MARKER_SPHERE_GROUP,
             attrib={"class": _VISUAL_CLASS},
         )
+
+
+def _attach_scene(
+    elements: Mapping[str, ET.Element],
+    ground: Any,
+    ground_material: str | None,
+) -> int:
+    """Add the floor, the lighting rig and the default camera; returns the light count.
+
+    ``ground_material`` is the appearance ground material, or ``None`` for the
+    plain floor colour and lighting rig.
+    """
     world = elements["world"]
-    normal = np.asarray(skeleton.ground.normal)
+    normal = np.asarray(ground.normal)
     ET.SubElement(
         world,
         "geom",
         name="visual_floor",
         type="plane",
         size="3 3 0.05",
-        pos=_numbers(normal * skeleton.ground.height_m),
+        pos=_numbers(normal * ground.height_m),
         quat=_plane_quat(normal),
         attrib={"class": _VISUAL_CLASS},
         **(
-            {"material": appearance_meta["ground_material"]}
-            if appearance is not None
-            else {"rgba": _rgba("floor")}
+            {"rgba": _rgba("floor")}
+            if ground_material is None
+            else {"material": ground_material}
         ),
     )
-    up = normal * 3.0
-    ET.SubElement(
-        world,
-        "light",
-        name="visual_key",
-        pos=_numbers(up + np.array([1.5, -1.5, 0.0])),
-        dir=_numbers(-(up + np.array([1.5, -1.5, 0.0]))),
-        diffuse="0.8 0.8 0.8",
-        castshadow="true" if appearance is not None else "false",
-    )
-    ET.SubElement(
-        world,
-        "light",
-        name="visual_fill",
-        pos=_numbers(up + np.array([-2.0, 1.0, 0.0])),
-        dir=_numbers(-(up + np.array([-2.0, 1.0, 0.0]))),
-        diffuse="0.4 0.4 0.4",
-    )
+    lighting = render_rig_settings.load_qualified_scene_lighting()
+    rig = lighting.plain if ground_material is None else lighting.studio
+    lights = scene_lighting.add_lights(world, normal, rig)
     ET.SubElement(
         world,
         "camera",
@@ -318,19 +340,72 @@ def attach_visual_layer(
         mode="targetbody",
         target=next(e.get("name", "") for k, e in elements.items() if k != "world"),
     )
-    lights = 2
-    if appearance is not None:
-        rim = up + np.array([0.0, 2.5, 0.0])
-        ET.SubElement(
-            world,
-            "light",
-            name="visual_rim",
-            pos=_numbers(rim),
-            dir=_numbers(-rim),
-            diffuse="0.45 0.47 0.55",
-            castshadow="false",
+    return lights
+
+
+def attach_visual_layer(
+    root: ET.Element,
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    spec: Mapping[str, Any],
+    appearance: AppearanceDocument | None = None,
+    *,
+    with_head: bool = False,
+    show_contact_spheres: bool = False,
+) -> dict[str, Any]:
+    """Attach the shared skeleton to an MJCF document; returns a summary.
+
+    With an ``appearance`` document the bare capsules are replaced by smooth
+    textured mesh segments, garments, shoes and a club head, plus a skybox,
+    textured ground and shadowed lights; still visual only.
+
+    ``elements`` and ``offsets`` are the exporter's per-body MJCF elements and
+    spec-body-to-MJCF-body transforms. Every added geom is class ``visual``:
+    group 1, zero contype/conaffinity, zero mass. The contact spheres are
+    drawn only when ``show_contact_spheres`` is true (else alpha 0).
+    """
+    skeleton: VisualSkeleton = derive_visual_skeleton(spec)
+    _visual_defaults(root, show_contact_spheres)
+    appearance_meta = _attach_appearance_and_head(
+        root, elements, offsets, spec, appearance, with_head
+    )
+    head_meta = appearance_meta.get("head") or {}
+    head_body = head_meta["body"] if head_meta.get("source") == "head_body" else None
+    club = assembly_from_spec(spec)
+    club_body = club_body_name(spec)
+    mesh_club = appearance is None and club is not None and club_body in elements
+    layout = chain_layout(spec)
+    club_bodies = {club_body} if layout is None else set(layout.bodies())
+    plain = appearance is None
+    _attach_capsules(
+        elements,
+        offsets,
+        skeleton.capsules if plain else (),
+        head_body=head_body,
+        mesh_club=mesh_club,
+    )
+    if mesh_club:
+        from src.engines.physics_engines.mujoco.python.appearance_layer import (
+            attach_club_meshes,
         )
-        lights = 3
+
+        attach_club_meshes(root, elements, offsets, club_body, club, spec=spec)  # type: ignore[arg-type]
+    ball_settings = appearance.ball if appearance is not None else BallSettings()
+    ball_meta = _attach_decorative_ball(
+        elements, offsets, club, club_body, ball_settings, skeleton.ground.height_m
+    )
+    _attach_shapes(
+        elements,
+        offsets,
+        skeleton.shapes if plain else (),
+        club_bodies if mesh_club else set(),
+    )
+    _attach_marker_spheres(elements, offsets, skeleton.spheres)
+    lights = _attach_scene(
+        elements,
+        skeleton.ground,
+        None if plain else appearance_meta["ground_material"],
+    )
     return {
         **appearance_meta,
         "capsules": len(skeleton.capsules),

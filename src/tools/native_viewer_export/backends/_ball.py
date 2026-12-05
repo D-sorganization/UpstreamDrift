@@ -13,6 +13,11 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from src.shared.python.model_appearance.ball_tee import (
+    BallTee,
+    default_ball_tee_settings,
+    tee_for_ball,
+)
 from src.tools.native_viewer_export.ball import BALL_RGBA, BallPlacement
 from src.tools.native_viewer_export.core import SwingInput
 
@@ -30,18 +35,60 @@ def ball_visibility(swing: SwingInput, indices: Sequence[int]) -> list[bool] | N
     return [placement.visible_at(swing.time_s(k)) for k in indices]
 
 
+def placement_tee(placement: BallPlacement) -> BallTee | None:
+    """The tee under ``placement`` per the shipped tee settings, or ``None``."""
+    return tee_for_ball(
+        placement.position_m,
+        placement.radius_m,
+        default_ball_tee_settings(),
+        placement.ground_height_m,
+    )
+
+
+def _add_tee_to_scene(scene: Any, tee: BallTee) -> None:
+    """Append the tee cylinders to a render scene (never to a model)."""
+    import mujoco
+
+    for part in tee.parts:
+        if scene.ngeom >= scene.maxgeom:
+            return
+        mujoco.mjv_initGeom(
+            scene.geoms[scene.ngeom],
+            int(mujoco.mjtGeom.mjGEOM_CYLINDER),
+            np.array([part.radius_m, 0.5 * part.length_m, 0.0]),
+            np.asarray(part.centre_m, dtype=np.float64),
+            np.eye(3).ravel(),
+            np.asarray(tee.rgba, dtype=np.float32),
+        )
+        scene.ngeom += 1
+
+
 def draw_job_ball(scene: Any, job: Any, position: int) -> bool:
     """Append the job's ball to a MuJoCo render ``scene`` when visible there.
 
-    ``job`` is a :class:`WorkerJob`; returns whether a sphere was added.
+    ``job`` is a :class:`WorkerJob`; returns whether a sphere was added. A
+    lifted ball's tee (#15150) is drawn at every position, also after the ball
+    is hidden at impact: it stays standing. With a staged modelled flight
+    (#16082 PR-D1) the scene ball leaves the tee on that path, so the launch
+    is visible in 3D rather than only in the 2D tracer overlay.
     """
-    if job.ball is None or not job.ball_visible or not job.ball_visible[position]:
+    if job.ball is None:
         return False
+    placement = BallPlacement.from_dict(job.ball)
+    tee = placement_tee(placement)
+    if tee is not None:
+        _add_tee_to_scene(scene, tee)
     from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.force_glyphs import (
         add_ball_to_scene,
     )
 
-    placement = BallPlacement.from_dict(job.ball)
+    flight = getattr(job, "ball_flight", None)
+    if flight is not None and position < len(flight) and flight[position] is not None:
+        return add_ball_to_scene(
+            scene, tuple(flight[position]), placement.radius_m, BALL_RGBA
+        )
+    if not job.ball_visible or not job.ball_visible[position]:
+        return False
     return add_ball_to_scene(scene, placement.position_m, placement.radius_m, BALL_RGBA)
 
 
@@ -54,9 +101,11 @@ class BallSink(Protocol):
         position_m: tuple[float, float, float],
         radius_m: float,
         rgba: tuple[float, float, float, float],
-    ) -> None: ...
+    ) -> None:
+        """Place a sphere of ``radius_m`` at ``position_m`` under ``path``."""
 
-    def set_visible(self, path: str, visible: bool) -> None: ...
+    def set_visible(self, path: str, visible: bool) -> None:
+        """Show or hide the object at ``path``."""
 
 
 class MeshcatBall:
@@ -109,6 +158,7 @@ class DrakeBallSink:
         radius_m: float,
         rgba: tuple[float, float, float, float],
     ) -> None:
+        """Set the Drake meshcat sphere and transform for ``path``."""
         from pydrake.geometry import Rgba, Sphere
         from pydrake.math import RigidTransform, RotationMatrix
 
@@ -118,6 +168,7 @@ class DrakeBallSink:
         self._meshcat.SetTransform(path, pose)
 
     def set_visible(self, path: str, visible: bool) -> None:
+        """Toggle Drake meshcat visibility of ``path``."""
         self._meshcat.SetProperty(path, "visible", visible)
 
 
@@ -134,6 +185,7 @@ class PythonMeshcatBallSink:
         radius_m: float,
         rgba: tuple[float, float, float, float],
     ) -> None:
+        """Set the meshcat-python sphere and transform for ``path``."""
         import meshcat.geometry as geometry
         import meshcat.transformations as tf
 
@@ -147,4 +199,5 @@ class PythonMeshcatBallSink:
         item.set_transform(tf.translation_matrix(list(position_m)))
 
     def set_visible(self, path: str, visible: bool) -> None:
+        """Toggle meshcat-python visibility of ``path``."""
         self._node[path].set_property("visible", visible)

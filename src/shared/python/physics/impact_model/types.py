@@ -1,5 +1,7 @@
+import math
 from dataclasses import dataclass
 from enum import Enum, auto
+from typing import Any
 
 import numpy as np
 
@@ -49,6 +51,48 @@ class PreImpactState:
     impact_offset: np.ndarray | None = None  # [m] (2,) offset from CG
 
 
+@dataclass(frozen=True)
+class ClubheadProperties:
+    """Clubhead mass, spin and face geometry for an ``ImpactSolverAPI`` call.
+
+    Fields left as ``None`` keep the ``PreImpactState`` defaults (zero
+    angular velocity, driver loft, lie and MOI).
+
+    Attributes:
+        mass: Effective clubhead mass [kg]; positive and finite
+        angular_velocity: Clubhead angular velocity [rad/s] (3,)
+        loft: Clubface loft angle [rad]
+        lie: Clubface lie angle [rad]
+        moi: Clubhead moment of inertia about CG [kg·m²]
+    """
+
+    mass: float = 0.200
+    angular_velocity: np.ndarray | None = None
+    loft: float | None = None
+    lie: float | None = None
+    moi: float | None = None
+
+    def __post_init__(self) -> None:
+        """Reject a non-positive or non-finite clubhead mass."""
+        if not (math.isfinite(self.mass) and self.mass > 0):
+            raise ValueError(f"Clubhead mass must be positive, got {self.mass}")
+
+    def angular_velocity_or_zero(self) -> np.ndarray:
+        """The clubhead angular velocity as an array, zero when unset."""
+        if self.angular_velocity is None:
+            return np.zeros(3)
+        return np.asarray(self.angular_velocity)
+
+    def optional_state_fields(self) -> dict[str, float]:
+        """The set face-geometry fields, keyed by ``PreImpactState`` name."""
+        fields = {
+            "clubhead_loft": self.loft,
+            "clubhead_lie": self.lie,
+            "clubhead_moi": self.moi,
+        }
+        return {name: value for name, value in fields.items() if value is not None}
+
+
 @dataclass
 class PostImpactState:
     """State of ball and clubhead immediately after impact.
@@ -72,6 +116,29 @@ class PostImpactState:
     impact_location: np.ndarray
 
 
+@dataclass(frozen=True)
+class RigidGearHead:
+    """Head inertia for the rigid-contact gear law (#15443).
+
+    Attributes:
+        inertia_diagonal_kg_m2: Principal inertia about the head CG along the
+            face normal, heel and face-up axes [kg·m²]; each positive.
+        cg_depth_m: CG distance behind the face along the normal [m]; >= 0.
+    """
+
+    inertia_diagonal_kg_m2: tuple[float, float, float]
+    cg_depth_m: float
+
+    def __post_init__(self) -> None:
+        values = (*self.inertia_diagonal_kg_m2, self.cg_depth_m)
+        if len(self.inertia_diagonal_kg_m2) != 3 or not all(
+            np.isfinite(v) for v in values
+        ):
+            raise ValueError("gear head needs three finite inertias and a finite depth")
+        if min(self.inertia_diagonal_kg_m2) <= 0.0 or self.cg_depth_m < 0.0:
+            raise ValueError("gear head inertia must be positive and CG depth >= 0")
+
+
 @dataclass
 class ImpactParameters:
     """Parameters for impact model.
@@ -83,6 +150,9 @@ class ImpactParameters:
         contact_damping: Damping for compliant model [N·s/m]
         friction_coefficient: Ball-face friction
         gear_effect_factor: Gear effect spin amplification (0-1)
+        rigid_gear_head: When set, an off-centre strike's gear spin comes from
+            the rigid-contact law with this head instead of the legacy
+            heuristic (``gear_effect_*``). ``None`` keeps the legacy term.
     """
 
     cor: float = float(DRIVER_COR)
@@ -93,6 +163,7 @@ class ImpactParameters:
     gear_effect_factor: float = 0.5
     gear_effect_h_scale: float = 350.0
     gear_effect_v_scale: float = 150.0
+    rigid_gear_head: RigidGearHead | None = None
 
 
 @dataclass
@@ -113,6 +184,6 @@ class ImpactEvent:
     timestamp: float
     pre_state: PreImpactState
     post_state: PostImpactState
-    energy_balance: dict[str, float]
+    energy_balance: dict[str, Any]  # floats plus budget flags (validate_energy_balance)
     impact_id: int
     model_type: ImpactModelType

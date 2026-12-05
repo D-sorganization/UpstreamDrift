@@ -1,6 +1,6 @@
 {
   "bundle": "docs/development/lifting/evidence/snatch/snatch_bundle.npz",
-  "bundle_spec_sha256": "99c57ff2f36fc8ac92f542114b425c25daf1f14c3c6537912d479e901aa591a8",
+  "bundle_spec_sha256": "4a563eb20295a5b76093677ed7e97921ee377bfeeb397adf2f89a4b69788e42f",
   "bundle_steps": 200,
   "dt_s": 0.001,
   "engines": {

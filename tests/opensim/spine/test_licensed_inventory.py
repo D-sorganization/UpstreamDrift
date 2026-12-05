@@ -27,6 +27,9 @@ from src.engines.physics_engines.opensim.python.spine.inventory import (
 from src.engines.physics_engines.opensim.python.spine.passive_elements import (
     extract_passive_elements,
 )
+from src.engines.physics_engines.opensim.python.spine.regional_fraction_report import (
+    report_extracted_regional_fractions,
+)
 from tests.helpers.opensim_support import require_opensim
 
 ASSET_IDS = (
@@ -113,3 +116,18 @@ def test_bruno_committed_map_matches_the_asset() -> None:
     inv = inventory_spine(model, BRUNO, level_map=entry, strict=True)
     assert inv.axis_ok, inv.axis_failures
     assert all(float(a.max()) <= 1.0 for a in inv.axis_alignment_deg.values())
+
+
+def test_bruno_extracted_regional_fractions_are_reported() -> None:
+    """Bruno extracted regional fractions compare cleanly against bruno2015_regional."""
+    path = _admitted_path(BRUNO)
+    entry = _verified_map_or_skip(BRUNO)
+    require_opensim()
+    inv = inventory_spine(path, BRUNO, level_map=entry, strict=True)
+    report = report_extracted_regional_fractions(
+        path, inv, reference_law_id="bruno2015_regional"
+    )
+    assert len(report.axes) == 3
+    text = report.format_redacted()
+    assert "bruno2015_regional" in text
+    assert str(path) not in text

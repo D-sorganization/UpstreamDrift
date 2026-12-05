@@ -24,10 +24,8 @@
         },
         "sidecar_grip": {},
         "refit_required": true,
-        "driver_physics_spec_sha256": "90e440215ecac277ce5711f97eb5ed582dae77fa21dae831f9d5e0f75745c722",
-        "character_physics_spec_sha256": "7d6784cae9bff8d5ddc62b1a500dbf8197a1db501aa54dc520e25d86e2154fb3",
-        "driver_physics_spec_sha256_win": "ecfb5440e113efd165b7041e958ed839b0662aa2949516504650a9098e9b7852",
-        "character_physics_spec_sha256_win": "a937b3bf2bff735ea8ccf06c9215a6145f6df43ad314442a3c6e5b3aa56bbb44"
+        "driver_physics_spec_sha256": "b23f11ac47c71407d6632fd297d4363e965d30cf7f8bce9d7e96f4930a801f4f",
+        "character_physics_spec_sha256": "211fb043bc1914c24b531a264c1f26c11ce5cd56b9a35445211afc5f6a0139c5"
       }
     },
     {
@@ -54,10 +52,8 @@
         },
         "sidecar_grip": {},
         "refit_required": true,
-        "driver_physics_spec_sha256": "001e6a1b2c39dada4220fa484ce48f7744719abaa252584ce3bd52ffa3dd6a67",
-        "character_physics_spec_sha256": "1044e350be2be955fe620b8f39dc9b7a45c99e98340012eeb40782f4d3dfc1dc",
-        "driver_physics_spec_sha256_win": "dc2ce77cdf661aba06d3b23151b3e74a0742da4ae34c8eb77068c8f448f2d0e9",
-        "character_physics_spec_sha256_win": "c0f1378a3dd9b57a0cba7eae35ddc0b793a1dfea51ad1956b20427797419a061"
+        "driver_physics_spec_sha256": "a17e674769c2337b59e1a3d9ab15d3d326748c1eb18ccb04dee9c3fa8d32baa0",
+        "character_physics_spec_sha256": "2d34ce19f0f9476a82ad656f745f2487ea6ba9070d6dba7d47ba186d0e0c3ad8"
       }
     },
     {
@@ -85,8 +81,8 @@
         },
         "sidecar_grip": {},
         "refit_required": true,
-        "driver_physics_spec_sha256": "5d9d910661b0036d0ae31d5ba5e95111644a539a77b9dc71c99f27da9083d6ca",
-        "character_physics_spec_sha256": "e42a70c8bb003bceeb5a53860e44cb84c3b0609761a4b135051922b296e4e754"
+        "driver_physics_spec_sha256": "b667735752ed488fde640245d9f052675d98f47cc68c2dd4dc8dcea24ffddeeb",
+        "character_physics_spec_sha256": "c42161e47b63e7af0e05f99de4aa3cab6e83c8fb57b567cd92caf5924a21961c"
       }
     },
     {
@@ -117,10 +113,8 @@
         },
         "sidecar_grip": {},
         "refit_required": true,
-        "driver_physics_spec_sha256": "29362736c58757640acd6568136f3ac9c5956f37239aa1d48e47bef37822d321",
-        "character_physics_spec_sha256": "a9fade68b5bfd56d00d2937f697e6cd0e321d5ef33a11d0a89aa5471dc3aa9e8",
-        "driver_physics_spec_sha256_win": "4044ffeee0c565915ea6cba5bcaf1d5839d6deb278ea1c10fa807c8c8cd3cbc9",
-        "character_physics_spec_sha256_win": "ff92f19d7e6d00c1aa1a6f5f3e4236ec0ad87492ca29e8431ab4ab9fc1703b4c"
+        "driver_physics_spec_sha256": "404809af180939ac286124745d774b2ac40119d23fbc49ae7c292c5a7af51cfd",
+        "character_physics_spec_sha256": "5a7a0d9c8eeb4d2aa2a16a1083b781823b471b6dc7120e86b6eb6c36ca791603"
       }
     },
     {
@@ -150,8 +144,8 @@
           "lead_thumb_offset_deg": 20.0
         },
         "refit_required": true,
-        "driver_physics_spec_sha256": "2090d845e53d44ac280a197754e19fcac1d19dd0c5ae044938a3965c16d5787c",
-        "character_physics_spec_sha256": "8db537ab570eea5c1cbbf7faaa0bb43bb9acf49cb6ef46039b5489414359d616"
+        "driver_physics_spec_sha256": "f9041438d532981dfaa2866121cd49750b03cbdfa468470110cecfaead5cb055",
+        "character_physics_spec_sha256": "24036bd3d07103c53d2c9a9e06e5ba4bdb30fae84a038a36b72cbb8345c67499"
       }
     },
     {
@@ -179,15 +173,13 @@
         },
         "sidecar_grip": {},
         "refit_required": true,
-        "driver_physics_spec_sha256": "9f4ce31d9707273130e749b56e327f18bd459794dc2ea5b73f69ecbd9da6fb3f",
-        "character_physics_spec_sha256": "dc6699ea20d5ae589fe51c99f34e69c1ef4abb84b9c39ffdba37d33de9a9289b",
-        "driver_physics_spec_sha256_win": "5f1b99db5d20b436684301bc434d5fba2be976ad2ea2ba29568f7a1df0045dca",
-        "character_physics_spec_sha256_win": "be91700f1ea7e16178aafdb8bba97e9e72976b7ea0bb4c76db317e45460d0ea4"
+        "driver_physics_spec_sha256": "8344ed329cc8aed3aeb0e89966f21ac3f6d5268bdd8f461c551f7b0ebc83a8b6",
+        "character_physics_spec_sha256": "74de798fef22d1ae3c6b91549c9039ca011b999e40a1c00d644915000405ae8e"
       }
     }
   ],
   "parent": {
-    "driver_physics_spec_sha256": "cc0478174c213d177483e82b314581612083373cc85d193371768214505e9f37",
-    "character_physics_spec_sha256": "93043f14a8c624d402764faa6c1434d20b5af5074a1215791ad0eea28106c4e6"
+    "driver_physics_spec_sha256": "a9f7bd06752483895aa728a1f5a971644ad6f956f62eafff9041d520518ac2af",
+    "character_physics_spec_sha256": "05fa7a5d58504ae6a1b8e32254b8f17e4b6d2f8bb9689d602e3c15c021a846d5"
   }
 }

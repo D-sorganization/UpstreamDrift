@@ -80,3 +80,45 @@ def test_camera_orbit_usable_while_paused(
     viewer_widget._ax.view_init(elev=35, azim=60)
     assert viewer_widget._ax.elev == 35
     assert viewer_widget._ax.azim == 60
+
+
+def _load_demo_replay(viewer: TourMatchingViewerWidget) -> float:
+    """Load a deterministic two-second replay and return its timeline duration."""
+    import json
+
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    coordinate_names = tuple(spec["coordinate_order"])
+    n_frames, duration_s = 10, 2.0
+    viewer.load_replay_data(
+        ReplayData(
+            time_s=np.linspace(0.0, duration_s, n_frames),
+            coordinates=np.zeros((n_frames, len(coordinate_names))),
+            model_markers_m=np.zeros((n_frames, 5, 3)),
+            target_markers_m=np.zeros((n_frames, 5, 3)),
+            valid_mask=np.ones((n_frames, 5), dtype=bool),
+            coordinate_names=coordinate_names,
+        )
+    )
+    return duration_s
+
+
+def test_toggle_after_completed_timeline_needs_a_playing_state(
+    viewer_widget: TourMatchingViewerWidget,
+) -> None:
+    """End-of-timeline auto-pause makes a bare "click stops playback" assertion wrong.
+
+    ``_advance`` pauses when the timeline completes and the play button's toggle
+    *restarts* from there, so the pause click in the #15522 e2e journey is only a
+    pause when the transport is still playing. This pins both halves so the e2e
+    guard is testable without depending on a starved xdist worker's timing.
+    """
+    transport = viewer_widget._transport
+    duration_s = _load_demo_replay(viewer_widget)
+    transport.jump_to_time(duration_s)
+    assert not transport.timer().isActive()
+
+    transport.play_button.click()
+    assert transport.timer().isActive(), "a completed transport restarts on click"
+
+    transport.play_button.click()
+    assert not transport.timer().isActive(), "from a playing state the click pauses"

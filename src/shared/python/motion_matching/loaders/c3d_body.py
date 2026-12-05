@@ -23,7 +23,7 @@ import hashlib
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -34,9 +34,6 @@ from ..body_target import BodyEvent, BodyTarget
 from ..club_target import AlignOptions, ClubTarget, SourceProvenance
 from ._align import detect_impact_index
 from ._optical import fill_short_gaps, y_up_to_z_up
-
-if TYPE_CHECKING:  # pragma: no cover
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -334,6 +331,139 @@ def _resolve_marker_set(
     return chosen
 
 
+def _read_z_up_markers(
+    p: Path, marker_set: Sequence[str] | None
+) -> tuple[Any, list[str], np.ndarray, dict[str, np.ndarray], tuple[int, int]]:
+    """Read, pivot, gap-fill and Z-up-convert the chosen markers of ``p``.
+
+    Returns ``(metadata, chosen, raw_time, z_up, (pre_nan, post_nan))`` where
+    the NaN counts are frames with any missing coordinate before and after
+    short-gap filling.
+    """
+    reader = _import_c3d_reader_class()(p)
+    metadata = reader.get_metadata()
+    df = reader.points_dataframe(include_time=True, target_units="m")
+    chosen = list(_resolve_marker_set(marker_set, list(metadata.marker_labels)))
+    raw_dict, raw_time = _pivot_marker_dict(df, int(metadata.frame_count), chosen)
+
+    pre_nan_total = int(
+        sum(np.isnan(arr).any(axis=-1).sum() for arr in raw_dict.values())
+    )
+    filled = {name: fill_short_gaps(arr) for name, arr in raw_dict.items()}
+    post_nan_total = int(
+        sum(np.isnan(arr).any(axis=-1).sum() for arr in filled.values())
+    )
+    z_up = {name: y_up_to_z_up(arr) for name, arr in filled.items()}
+    return metadata, chosen, raw_time, z_up, (pre_nan_total, post_nan_total)
+
+
+def _align_to_club_clock(
+    impact_source: ClubTarget,
+    opts: AlignOptions,
+    raw_time: np.ndarray,
+    z_up: dict[str, np.ndarray],
+    chosen: Sequence[str],
+    event_raw_idx: int | None,
+) -> tuple[np.ndarray, int, float]:
+    """Return ``(sim_time, impact_idx, time_offset)`` on the club target's grid."""
+    sim_time = np.asarray(impact_source.time, dtype=np.float64).copy()
+    # Reuse the club's resampled-grid impact index directly so the two
+    # clocks land on the same sample. ``impact_idx`` is 0-based on the
+    # resampled grid (see ClubTarget contract). Re-deriving it via argmin
+    # would introduce a 1-sample drift when the chosen impact_target_t_s
+    # falls between grid samples.
+    impact_idx_out = int(impact_source.impact_idx)
+    impact_target_t_s = (
+        float(sim_time[impact_idx_out])
+        if 0 <= impact_idx_out < sim_time.size
+        else float(opts.impact_target_t_s)
+    )
+    if event_raw_idx is not None:
+        impact_raw = event_raw_idx
+    elif any(m in chosen for m in ("RWristTop", "LWristTop")):
+        impact_raw = _detect_impact_via_wrist(raw_time, z_up)
+    else:
+        return sim_time, impact_idx_out, 0.0
+    return sim_time, impact_idx_out, float(raw_time[impact_raw]) - impact_target_t_s
+
+
+def _align_to_own_clock(
+    opts: AlignOptions,
+    raw_time: np.ndarray,
+    z_up: dict[str, np.ndarray],
+    event_raw_idx: int | None,
+) -> tuple[np.ndarray, int, float]:
+    """Return ``(sim_time, impact_idx, time_offset)`` on a grid built from ``opts``."""
+    sim_time = _build_sim_grid(opts)
+    if event_raw_idx is not None:
+        impact_raw = event_raw_idx
+    else:
+        impact_raw = _detect_impact_via_wrist(raw_time, z_up)
+    if opts.time_alignment == "impact":
+        time_offset = float(raw_time[impact_raw]) - float(opts.impact_target_t_s)
+        impact_idx_out = int(np.argmin(np.abs(sim_time - opts.impact_target_t_s)))
+    elif opts.time_alignment in ("address", "none"):
+        time_offset = float(raw_time[0])
+        impact_idx_out = int(
+            np.clip(
+                int(
+                    round(
+                        (float(raw_time[impact_raw]) - time_offset)
+                        / (sim_time[1] - sim_time[0])
+                    )
+                ),
+                0,
+                sim_time.size - 1,
+            )
+        )
+    else:
+        raise ValueError(f"Unknown time_alignment {opts.time_alignment!r}")
+    return sim_time, impact_idx_out, time_offset
+
+
+def _resample_markers(
+    sim_time: np.ndarray,
+    raw_time_aligned: np.ndarray,
+    z_up: dict[str, np.ndarray],
+    chosen: Sequence[str],
+    frame_rate: float,
+) -> np.ndarray:
+    """Resample each chosen marker onto ``sim_time``; gaps > 5 source frames stay NaN."""
+    max_gap_s = 5.0 / frame_rate
+    marker_xyz = np.full((sim_time.shape[0], len(chosen), 3), np.nan, dtype=np.float64)
+    for j, name in enumerate(chosen):
+        marker_xyz[:, j, :] = _resample_marker_series(
+            sim_time, raw_time_aligned, z_up[name], max_gap_s=max_gap_s
+        )
+    return marker_xyz
+
+
+def _c3d_source_provenance(p: Path) -> SourceProvenance:
+    """Provenance from the file basename, sha256 and stem-derived ids."""
+    return SourceProvenance(
+        filename=p.name,
+        format="c3d",
+        subject_id=p.stem,
+        trial_id=p.stem,
+        sha256=_sha256_of(p),
+    )
+
+
+def _log_loaded(name: str, target: BodyTarget, pre_nan: int, post_nan: int) -> None:
+    """Log the marker, sample, impact and gap-fill summary of a loaded target."""
+    logger.info(
+        "Loaded BodyTarget from %s: markers=%d, sim_samples=%d, impact_idx=%d, "
+        "src_nan_frames=%d -> filled=%d, post_resample_nan_samples=%d",
+        name,
+        len(target.marker_names),
+        target.time.shape[0],
+        target.impact_idx,
+        pre_nan,
+        pre_nan - post_nan,
+        int(np.isnan(target.marker_xyz).any(axis=-1).sum()),
+    )
+
+
 @precondition(
     lambda path, opts, **_: Path(path).exists(),
     "C3D file must exist",
@@ -411,124 +541,34 @@ def load_body_target_c3d(
     if not p.exists():
         raise FileNotFoundError(f"C3D file not found: {p}")
 
-    reader_cls = _import_c3d_reader_class()
-    reader = reader_cls(p)
-    metadata = reader.get_metadata()
-    available_labels = list(metadata.marker_labels)
-    df = reader.points_dataframe(include_time=True, target_units="m")
-
-    chosen = _resolve_marker_set(marker_set, available_labels)
-
-    # --- Pivot + gap-fill in source (Y-up) coordinates --------------------
-    n_frames = int(metadata.frame_count)
-    raw_dict, raw_time = _pivot_marker_dict(df, n_frames, chosen)
-
-    pre_nan_total = int(
-        sum(np.isnan(arr).any(axis=-1).sum() for arr in raw_dict.values())
-    )
-    filled = {name: fill_short_gaps(arr) for name, arr in raw_dict.items()}
-    post_nan_total = int(
-        sum(np.isnan(arr).any(axis=-1).sum() for arr in filled.values())
+    metadata, chosen, raw_time, z_up, (pre_nan_total, post_nan_total) = (
+        _read_z_up_markers(p, marker_set)
     )
 
-    # --- Y-up -> Z-up ------------------------------------------------------
-    z_up = {name: y_up_to_z_up(arr) for name, arr in filled.items()}
-
-    # --- Determine impact + grid ------------------------------------------
     metadata_events = list(getattr(metadata, "events", []) or [])
     event_raw_idx = _event_raw_index(
         metadata_events, raw_time, event_label_for_alignment, p.name
     )
     if impact_source is not None:
-        sim_time = np.asarray(impact_source.time, dtype=np.float64).copy()
-        # Reuse the club's resampled-grid impact index directly so the two
-        # clocks land on the same sample. ``impact_idx`` is 0-based on the
-        # resampled grid (see ClubTarget contract). Re-deriving it via argmin
-        # would introduce a 1-sample drift when the chosen impact_target_t_s
-        # falls between grid samples.
-        impact_idx_out = int(impact_source.impact_idx)
-        impact_target_t_s = (
-            float(sim_time[impact_idx_out])
-            if 0 <= impact_idx_out < sim_time.size
-            else float(opts.impact_target_t_s)
+        sim_time, impact_idx_out, time_offset = _align_to_club_clock(
+            impact_source, opts, raw_time, z_up, chosen, event_raw_idx
         )
-        _wrist_markers_present = any(m in chosen for m in ("RWristTop", "LWristTop"))
-        if event_raw_idx is not None:
-            impact_raw = event_raw_idx
-            time_offset = float(raw_time[impact_raw]) - impact_target_t_s
-        elif _wrist_markers_present:
-            impact_raw = _detect_impact_via_wrist(raw_time, z_up)
-            time_offset = float(raw_time[impact_raw]) - impact_target_t_s
-        else:
-            impact_raw = 0
-            time_offset = 0.0
     else:
-        sim_time = _build_sim_grid(opts)
-        if event_raw_idx is not None:
-            impact_raw = event_raw_idx
-        else:
-            impact_raw = _detect_impact_via_wrist(raw_time, z_up)
-        if opts.time_alignment == "impact":
-            time_offset = float(raw_time[impact_raw]) - float(opts.impact_target_t_s)
-            impact_idx_out = int(np.argmin(np.abs(sim_time - opts.impact_target_t_s)))
-        elif opts.time_alignment in ("address", "none"):
-            time_offset = float(raw_time[0])
-            impact_idx_out = int(
-                np.clip(
-                    int(
-                        round(
-                            (float(raw_time[impact_raw]) - time_offset)
-                            / (sim_time[1] - sim_time[0])
-                        )
-                    ),
-                    0,
-                    sim_time.size - 1,
-                )
-            )
-        else:
-            raise ValueError(f"Unknown time_alignment {opts.time_alignment!r}")
-
-    raw_time_aligned = raw_time - time_offset
-
-    # --- Resample each marker onto the sim grid ---------------------------
-    max_gap_s = 5.0 / float(metadata.frame_rate)  # 5 frames at source rate
-    m = len(chosen)
-    marker_xyz = np.full((sim_time.shape[0], m, 3), np.nan, dtype=np.float64)
-    for j, name in enumerate(chosen):
-        marker_xyz[:, j, :] = _resample_marker_series(
-            sim_time, raw_time_aligned, z_up[name], max_gap_s=max_gap_s
+        sim_time, impact_idx_out, time_offset = _align_to_own_clock(
+            opts, raw_time, z_up, event_raw_idx
         )
 
-    # --- Events -----------------------------------------------------------
-    events = _events_from_metadata(metadata, sim_time, time_offset)
-
-    # --- Provenance -------------------------------------------------------
-    source = SourceProvenance(
-        filename=p.name,
-        format="c3d",
-        subject_id=p.stem,
-        trial_id=p.stem,
-        sha256=_sha256_of(p),
+    marker_xyz = _resample_markers(
+        sim_time, raw_time - time_offset, z_up, chosen, float(metadata.frame_rate)
     )
 
-    occluded_after = int(np.isnan(marker_xyz).any(axis=-1).sum())
-    logger.info(
-        "Loaded BodyTarget from %s: markers=%d, sim_samples=%d, impact_idx=%d, "
-        "src_nan_frames=%d -> filled=%d, post_resample_nan_samples=%d",
-        p.name,
-        m,
-        sim_time.shape[0],
-        impact_idx_out,
-        pre_nan_total,
-        pre_nan_total - post_nan_total,
-        occluded_after,
-    )
-
-    return BodyTarget(
+    target = BodyTarget(
         time=sim_time,
         marker_xyz=marker_xyz,
         marker_names=tuple(chosen),
         impact_idx=int(impact_idx_out),
-        events=events,
-        source=source,
+        events=_events_from_metadata(metadata, sim_time, time_offset),
+        source=_c3d_source_provenance(p),
     )
+    _log_loaded(p.name, target, pre_nan_total, post_nan_total)
+    return target

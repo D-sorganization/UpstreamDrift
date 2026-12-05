@@ -1,0 +1,15 @@
+{
+  "schema_version": "isp_scene.v1",
+  "coordinate_frame": "world_z_up",
+  "units": {"length":"m","time":"s","force":"N","angle":"deg","angular_velocity":"rad/s"},
+  "fsp": {"origin_m":[0.025,0.0,1.0],"normal_n":[0.0,-0.70710678,0.70710678],"in_plane_x":[1.0,0.0,0.0],"in_plane_y":[0.0,0.70710678,0.70710678],"rmse_m":0.002},
+  "metadata": {"fixture":"ispNominalSweep"},
+  "frames": [
+    {"t_s":0.0,"hub_m":[0.0,0.0,1.0],"head_m":[-0.5,-0.61237244,0.38762756],"shaft_s":[-0.5,-0.61237244,-0.61237244],"tangent_t":[0.8660254,-0.35355339,-0.35355339],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":110.0,"f_tangent_n":30.0,"f_normal_n":-10.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0},
+    {"t_s":0.01,"hub_m":[0.01,0.0,1.0],"head_m":[-0.24881905,-0.6830127,0.3169873],"shaft_s":[-0.25881905,-0.6830127,-0.6830127],"tangent_t":[0.96592583,-0.1830127,-0.1830127],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":120.0,"f_tangent_n":35.0,"f_normal_n":-8.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0},
+    {"t_s":0.02,"hub_m":[0.02,0.0,1.0],"head_m":[0.02,-0.70710678,0.29289322],"shaft_s":[0.0,-0.70710678,-0.70710678],"tangent_t":[1.0,0.0,0.0],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":130.0,"f_tangent_n":40.0,"f_normal_n":-6.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0},
+    {"t_s":0.03,"hub_m":[0.03,0.0,1.0],"head_m":[0.28881905,-0.6830127,0.3169873],"shaft_s":[0.25881905,-0.6830127,-0.6830127],"tangent_t":[0.96592583,0.1830127,0.1830127],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":140.0,"f_tangent_n":45.0,"f_normal_n":-4.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0},
+    {"t_s":0.04,"hub_m":[0.04,0.0,1.0],"head_m":[0.54,-0.61237244,0.38762756],"shaft_s":[0.5,-0.61237244,-0.61237244],"tangent_t":[0.8660254,0.35355339,0.35355339],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":150.0,"f_tangent_n":50.0,"f_normal_n":-2.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0},
+    {"t_s":0.05,"hub_m":[0.05,0.0,1.0],"head_m":[0.75710678,-0.5,0.5],"shaft_s":[0.70710678,-0.5,-0.5],"tangent_t":[0.70710678,0.5,0.5],"normal_n":[0.0,-0.70710678,0.70710678],"valid":true,"degeneracy_flags":[],"mackenzie_force":{"f_shaft_n":160.0,"f_tangent_n":55.0,"f_normal_n":0.0,"elevation_deg":45.0},"omega_plane_rad_s":[0.1,0.0,0.0],"inclination_rate_deg_s":0.0}
+  ]
+}

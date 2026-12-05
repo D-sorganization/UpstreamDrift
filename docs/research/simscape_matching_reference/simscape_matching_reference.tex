@@ -6909,6 +6909,75 @@ for either club, so \#12117 and \#11767 stay open and no tolerance was
 changed. The fixtures are regenerated only after GCV-20 and \#12125 are on
 main.
 
+\subsection{Fourth Pass: Exact Impulse Ramp Through Impact (\#16082)}
+\label{sec:gcv20_impulse_ramp}
+\paragraph{Problem.} The split low-pass of the tracking reference ends both
+halves with odd edge padding at the impact sample. Every coordinate therefore
+gets a velocity seam at impact, including coordinates the ball cannot move:
+the Capture-A drake run showed about 30 rad/s on \texttt{mtp\_angle\_l} and a
+$-1016$ N\,m \texttt{TorsoInput} pulse at impact. The ball changes only what
+its impulse reaches through the constrained inertia.
+
+\paragraph{Model.} A ball impulse $\mathbf p$ (N\,s, world frame) at the face
+point with world Jacobian $J(q)$ changes the generalized velocity by
+\begin{equation}
+\Delta v = P\,J^{\mathsf T}\mathbf p,
+\end{equation}
+with $P$ the constrained inverse inertia (contacts and grip weld). The pipeline
+never forms $P$: the simulator's \texttt{applied\_force\_acceleration} is
+linear in the applied force, so $\Delta v = a(q,v,J^{\mathsf T}\mathbf p) -
+a(q,v,\mathbf 0)$ (\texttt{impact\_force.impulse\_velocity\_jump}). The
+impulse $\mathbf p$ is the shared collision of \texttt{ImpactForce.latch}.
+A constant mean force over the contact duration $d$ (0.45 ms) displaces the
+coordinates by the ramp
+\begin{equation}
+r(t) = \Delta v\, g(t - t_i),\qquad
+g(s) = \begin{cases} 0 & s \le 0\\ s^2/(2d) & 0 < s < d\\ s - d/2 & s \ge d,
+\end{cases}
+\end{equation}
+with $t_i$ the capture's face-centre ball passage (\texttt{lane.impact\_time\_s}).
+
+\paragraph{Filter.} The tracking reference is
+$\hat q = \mathrm{LP}(q - r) + r$: the ramp is removed, the rest is low-passed in
+one continuous zero-phase pass, and the ramp is added back. Each coordinate
+therefore steps by exactly its own $\Delta v$, and a coordinate with no
+mobility does not step at all. The low-pass is order-4 Butterworth
+\texttt{filtfilt}, the same as before. Its cutoff is the lane's selected
+release-preserving cutoff when one exists, otherwise the tracking cutoff.
+
+\paragraph{Fixed Point.} $\Delta v$ is latched on the smoothed pre-contact
+state: position and velocity of $\mathrm{LP}(q - r)$ at $t_i$. That state
+itself depends on $\Delta v$, so the latch is iterated from $\Delta v = 0$
+until the change is at most $10\,\varepsilon/h \approx 2.2\times10^{-9}$ of
+$\|\Delta v\|$. Here $h = 10^{-6}$ is the central-difference step of the face
+Jacobian, and its round-off floor is $\varepsilon/h$. The tolerance is
+derived from that step, not tuned. The iteration is a contraction (ratio 0.19
+on the unit fixture) and is capped at 50 iterations. A missed cap raises an
+error.
+
+\paragraph{Fail-Closed Behaviour.} A lane with no ball-impact plan, or a
+latch that the collision model rejects, gets no split and no ramp. The face
+may not be moving into the ball, have no normal mobility, or have its window
+outside the swing. The swing is smoothed in one continuous pass, and
+\texttt{ik.impact\_split.impulse\_ramp} records \texttt{applied: false} with
+the reason. When the ramp applies, the receipt records the ramp time,
+duration, $\Delta v$, the club impulse, the ball speed and the effective mass.
+The kinematic stages, and tracking without \texttt{-{}-impulse-ramp}, keep the
+split low-pass: the ramp is latched at the capture passage about 7.5 ms before
+the plant's face-passage latch, which raised peak joint torque from 1098 to
+2739 N\,m (\#16131 review), so it stays opt-in until those latches agree.
+
+\paragraph{Evidence.}
+\texttt{tests/unit/motion\_matching/pipeline/test\_impulse\_ramp\_16082.py}
+covers, on a linear stub plant: $\Delta v = P J^{\mathsf T}\mathbf p$ exactly;
+a per-coordinate step of exactly $\Delta v$ (zero at zero mobility); the fixed
+point; the exact finite-contact ramp; and a continuous fallback that records its
+reason. Full-model numbers from the canonical command
+(\texttt{-{}-static-seeds -{}-fix-club-markers -{}-engine drake}) are posted on
+\#16082 as integration evidence (main \texttt{423e675863} against a branch that
+also carries the seam fix and the strict ZTCF change), so they do not isolate
+this change and are not GCV-20 acceptance evidence. No tolerance is changed.
+
 \section{Shared Club in the Musculoskeletal OpenSim Models (OSV-9)}
 This section records a change to the Rajagopal-based OpenSim models
 (\texttt{src/engines/physics\_engines/opensim}), not to the Simscape model.

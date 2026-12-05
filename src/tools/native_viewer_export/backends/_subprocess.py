@@ -17,6 +17,7 @@ import numpy as np
 from src.shared.python.force_overlay.glyphs import GlyphSet
 from src.tools.native_viewer_export.backends._ball import ball_visibility
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
+from src.tools.native_viewer_export.flight_depth import depth_request
 from src.tools.native_viewer_export.shading import frames_to_json
 from src.tools.native_viewer_export.core import (
     ExportSettings,
@@ -97,6 +98,38 @@ def stage_job(
     frames = work / "frames"
     frames.mkdir()
     visible = ball_visibility(swing, indices)
+    history_path = None
+    history: dict[str, Any] | None = None
+    if (
+        settings.club_history is not None
+        or settings.swing_planes is not None
+        or settings.mocap_overlay is not None
+    ):
+        from src.tools.native_viewer_export import club_history
+
+        arrays, history = club_history.history_arrays(
+            swing,
+            settings.club_history,
+            settings.swing_planes,
+            settings.mocap_overlay,
+            indices,
+            impact_time_s=settings.impact_time_s,
+        )
+        history_npz = work / "history.npz"
+        np.savez(history_npz, **arrays)  # type: ignore[arg-type]  # savez stub kwargs
+        history_path = str(history_npz)
+    ball_flight = list(swing.flight_ball_m) if swing.flight_ball_m else None
+    # the telemetry seam opens only for strict runs (settings.telemetry_path is
+    # set by the runner after verify_export_wiring, #16109)
+    telemetry_path = (
+        str(settings.telemetry_path) if settings.telemetry_path is not None else None
+    )
+    strict_wiring_flags = (
+        dict(settings.strict_wiring_flags or {}) if telemetry_path else None
+    )
+    frame_times_s = (
+        [float(swing.time_s(k)) for k in indices] if telemetry_path else None
+    )
     return WorkerJob(
         bundle_path=str(bundle_path),
         q_path=str(q_path),
@@ -117,6 +150,15 @@ def stage_job(
         appearance=settings.appearance,
         axial_path=str(axial_path) if axial_path else None,
         shading=shading,
+        depth_positions=depth_request(swing, settings, indices),
+        lighting=settings.lighting.to_dict() if settings.lighting else None,
+        history_path=history_path,
+        history=history,
+        ball_flight=ball_flight,
+        closed_loop_grip=settings.closed_loop_grip,
+        telemetry_path=telemetry_path,
+        strict_wiring_flags=strict_wiring_flags,
+        frame_times_s=frame_times_s,
     )
 
 
@@ -140,10 +182,25 @@ def run_worker(
         raise RuntimeError(f"render worker failed (rc={proc.returncode}):\n{tail}")
 
 
+class FrameTiles(dict[str, Image8]):
+    """``{view: RGB frame}`` that also carries the scene depth per view (metres)."""
+
+    def __init__(self, tiles: dict[str, Image8]) -> None:
+        super().__init__(tiles)
+        self.depth_m: dict[str, np.ndarray] = {}
+
+
 def read_frames(job: WorkerJob) -> Iterator[dict[str, Image8]]:
-    """Yield the worker's frames in index order."""
+    """Yield the worker's frames in index order, with depth where it wrote any."""
+    wanted = job.depth_positions
     for pos in range(len(job.indices)):
-        yield {v: np.load(job.frame_path(v, pos)) for v in job.views}
+        tiles = FrameTiles({v: np.load(job.frame_path(v, pos)) for v in job.views})
+        if wanted and wanted[pos]:
+            paths = {v: job.depth_path(v, pos) for v in job.views}
+            tiles.depth_m.update(
+                {v: np.load(p) for v, p in paths.items() if p.exists()}
+            )
+        yield tiles
 
 
 def render_in_worker(

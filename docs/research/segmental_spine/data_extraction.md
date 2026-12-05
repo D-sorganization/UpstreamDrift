@@ -16,25 +16,31 @@ Extraction date: 2026-10-15.
   full text through a web-fetch tool that returns model-assisted extractions;
   the Fujii results text was extracted twice with identical numbers. Re-check
   those two against the PDF when convenient (see Owner Action).
-- Each JSON block has the keys `source_id`, `table_id`,
-  `verified_from_primary`, `rows`.
+- Each JSON block has the keys `source_id`, `table_id`, `locator`,
+  `access_channel`, `verified_from_primary`, `rows`. `locator` names the
+  table, figure, section or page the numbers were read from. `access_channel`
+  is one of `primary_pdf_text`, `primary_html_full_text`, `primary_abstract`,
+  `secondary` or `not_accessed`. A verified block needs rows and a primary
+  channel, and a block with no rows is `not_accessed`
+  (`tests/shared/python/spine/test_data_extraction_citations.py`).
 
 ## Source Index
 
 | source_id | Citation | DOI |
 |---|---|---|
 | bruno2015 | Bruno AG, Bouxsein ML, Anderson DE. Development and validation of a musculoskeletal model of the fully articulated thoracolumbar spine and rib cage. J Biomech Eng 137(8):081003 (2015). PMC5101035 | 10.1115/1.4030408 |
-| pearcy1984 | Pearcy MJ, Tibrewal SB. Axial rotation and lateral bending in the normal lumbar spine measured by three-dimensional radiography. Spine 9(6):582-587 (1984) | not retrieved |
-| fujii2007 | Fujii R, Sakaura H, Mukai Y, et al. Kinematics of the lumbar spine in trunk rotation: in vivo three-dimensional analysis using magnetic resonance imaging. Eur Spine J 16(11):1867-1874 (2007). PMC2223353 | not retrieved |
-| wilke1999 | Wilke HJ, Neef P, Caimi M, Hoogland T, Claes LE. New in vivo measurements of pressures in the intervertebral disc in daily life. Spine 24(8):755-762 (1999) | not retrieved |
+| pearcy1984 | Pearcy MJ, Tibrewal SB. Axial rotation and lateral bending in the normal lumbar spine measured by three-dimensional radiography. Spine 9(6):582-587 (1984) | 10.1097/00007632-198409000-00008 |
+| fujii2007 | Fujii R, Sakaura H, Mukai Y, Hosono N, Ishii T, Iwasaki M, Yoshikawa H, Sugamoto K. Kinematics of the lumbar spine in trunk rotation: in vivo three-dimensional analysis using magnetic resonance imaging. Eur Spine J 16(11):1867-1874 (2007). PMC2223353 | 10.1007/s00586-007-0373-3 |
+| wilke1999 | Wilke HJ, Neef P, Caimi M, Hoogland T, Claes LE. New in vivo measurements of pressures in the intervertebral disc in daily life. Spine 24(8):755-762 (1999) | 10.1097/00007632-199904150-00005 |
 | hosea1990 | Hosea TM, Gatt CJ, Galli KM. Biomechanical analysis of the golfer's back. In: Cochran AJ, ed. Science and Golf. London: E and FN Spon; 1990 | none |
 | lim2012 | Lim YT, Chow JW, Chae WS. Lumbar spinal loads and muscle activity during a golf swing. Sports Biomech 11(2):197-211 (2012) | 10.1080/14763141.2012.670662 |
 | sugaya1999 | Sugaya H, Tsuchiya A, Moriya H. Low back injury in elite and professional golfers: an epidemiologic and radiographic study. In: Farrally MR, Cochran AJ, eds. Science and Golf III. Human Kinetics; 1999 | none |
-| wu2002 | Wu G, Siegler S, Allard P, et al. ISB recommendation on definitions of joint coordinate system of various joints for the reporting of human joint motion, part I: ankle, hip, and spine. J Biomech 35(4):543-548 (2002) | not retrieved |
+| wu2002 | Wu G, Siegler S, Allard P, Kirtley C, Leardini A, Rosenbaum D, Whittle M, D'Lima DD, Cristofolini L, Witte H, Schmid O, Stokes I. ISB recommendation on definitions of joint coordinate system of various joints for the reporting of human joint motion, part I: ankle, hip, and spine. J Biomech 35(4):543-548 (2002) | 10.1016/s0021-9290(01)00222-6 |
 
-Author lists for fujii2007 and wu2002 beyond the first author are from
-memory and must be confirmed against the PDFs; the titles, venues, volumes and
-pages were confirmed from search metadata or text.
+Author lists, DOIs, venues, volumes, issues and pages for pearcy1984,
+fujii2007, wilke1999 and wu2002 match the publishers' Crossref DOI records
+(api.crossref.org, queried 2026-11-06). Crossref confirms citations only; it
+does not change any table's `verified_from_primary` flag.
 
 Correction to the brief: "Sutcliffe et al. 2008" crunch factor could not be
 found. The crunch factor is attributed in the literature to Sugaya et al.
@@ -63,7 +69,7 @@ Lumbopelvic ratio (lumbar flexion over pelvic flexion) falls from about 2.5 to
 verified_from_primary: true (main text only)
 
 ```json
-{"source_id":"bruno2015","table_id":"B1_regional_split","verified_from_primary":true,"rows":[
+{"source_id":"bruno2015","table_id":"B1_regional_split","locator":"Main text, Section 2.1 (lumbopelvic ratio: Supplemental Table 1 as cited in the main text)","access_channel":"primary_html_full_text","verified_from_primary":true,"rows":[
 {"axis":"flexion_extension","lumbar_pct":51,"thoracic_pct":49},
 {"axis":"lateral_bending","lumbar_pct":27,"thoracic_pct":73},
 {"axis":"axial_rotation","lumbar_pct":17,"thoracic_pct":83},
@@ -80,7 +86,7 @@ per-level values are not in the main text. No numbers are reported.
 verified_from_primary: false
 
 ```json
-{"source_id":"bruno2015","table_id":"B2_per_joint_coupling_supplemental_table_2","verified_from_primary":false,"rows":[]}
+{"source_id":"bruno2015","table_id":"B2_per_joint_coupling_supplemental_table_2","locator":"Supplemental Table 2 (supplement zip not obtained)","access_channel":"not_accessed","verified_from_primary":false,"rows":[]}
 ```
 
 ### Table B3: Model Conventions Stated in the Main Text
@@ -98,7 +104,7 @@ verified_from_primary: false
 The paper gives no explicit axis or sign definitions beyond these. verified_from_primary: true
 
 ```json
-{"source_id":"bruno2015","table_id":"B3_model_conventions","verified_from_primary":true,"rows":[
+{"source_id":"bruno2015","table_id":"B3_model_conventions","locator":"Main text, model description","access_channel":"primary_html_full_text","verified_from_primary":true,"rows":[
 {"item":"t1_t12_cobb_deg","value":50},
 {"item":"l1_l5_cobb_deg","value":-43},
 {"item":"muscle_specific_tension_N_per_cm2","value":100},
@@ -121,7 +127,7 @@ verified_from_primary: true (sex split of Polga and Schultz cohorts: the
 extraction printed "W" for women; treat as F).
 
 ```json
-{"source_id":"bruno2015","table_id":"B4_validation_tasks","verified_from_primary":true,"rows":[
+{"source_id":"bruno2015","table_id":"B4_validation_tasks","locator":"Table 3","access_channel":"primary_html_full_text","verified_from_primary":true,"rows":[
 {"study":"Andersson","n":3,"measure":["IDP_L3L4","EMG_T4"],"task":"lumbar flexion 10-50 deg, 10.2 kg per hand"},
 {"study":"Polga","n":6,"measure":["IDP_T6T7_to_T10T11"],"task":"standing, flexion, extension, rotation, lateral bending, weighted arms"},
 {"study":"Rohlmann","n":2,"measure":["L1_implant_load"],"task":"standing, flexion, extension, rotation, lateral bending, arm elevation/abduction"},
@@ -152,7 +158,7 @@ Fig. 4 were not stated in the retrieved text (MPa is the evident unit but is
 not read here). verified_from_primary: true
 
 ```json
-{"source_id":"bruno2015","table_id":"B5_model_outputs","verified_from_primary":true,"rows":[
+{"source_id":"bruno2015","table_id":"B5_model_outputs","locator":"Figs. 4-6 and Eq. 2","access_channel":"primary_html_full_text","verified_from_primary":true,"rows":[
 {"output":"idp_lumbar","r":0.91,"slope_ci95":[0.767,1.096],"intercept_ci95":[-0.205,0.147]},
 {"output":"idp_thoracic","r":0.87,"slope_ci95":[0.989,1.966],"intercept_ci95":[-1.178,0.178]},
 {"output":"l1_vertebral_load","r":0.88,"r_excluding_extension":0.97,"slope_ci95":[0.302,1.044],"intercept_ci95":[-4.312,101.634]},
@@ -179,7 +185,7 @@ different publication and would need OCR, so it is not used here.
 Not transcribed. verified_from_primary: false
 
 ```json
-{"source_id":"pearcy1984","table_id":"P1_axial_rotation_coupled_bend","verified_from_primary":false,"rows":[]}
+{"source_id":"pearcy1984","table_id":"P1_axial_rotation_coupled_bend","locator":"Per-level tables of the full text (not read; table number unknown)","access_channel":"not_accessed","verified_from_primary":false,"rows":[]}
 ```
 
 Fujii 2007 reproduces Pearcy's in vivo ranges in its Table 1 (flexion-
@@ -217,7 +223,7 @@ is not transcribed. verified_from_primary: true (PMC full text, two
 independent extractions agree; PDF re-check recommended).
 
 ```json
-{"source_id":"fujii2007","table_id":"F1_45deg_trunk_rotation","verified_from_primary":true,"unit":"deg","n":10,"rows":[
+{"source_id":"fujii2007","table_id":"F1_45deg_trunk_rotation","locator":"Results text (not Table 1)","access_channel":"primary_html_full_text","verified_from_primary":true,"unit":"deg","n":10,"rows":[
 {"segment":"T12/L1","axial_rotation":[1.2,0.4],"coupled_flexion":[-0.1,0.4],"coupled_lateral_bend":[0.9,0.3]},
 {"segment":"L1/2","axial_rotation":[1.3,0.5],"coupled_flexion":[0.8,0.6],"coupled_lateral_bend":[-1.6,0.7]},
 {"segment":"L2/3","axial_rotation":[1.4,0.3],"coupled_flexion":[1.0,0.8],"coupled_lateral_bend":[-3.0,1.0]},
@@ -277,7 +283,7 @@ for this study are not rows of this Table 1 and were not located in the pages
 read. verified_from_primary: true
 
 ```json
-{"source_id":"wilke1999","table_id":"W1_intradiscal_pressure_L4L5","verified_from_primary":true,"unit":"MPa","rows":[
+{"source_id":"wilke1999","table_id":"W1_intradiscal_pressure_L4L5","locator":"Table 1, page 757","access_channel":"primary_pdf_text","verified_from_primary":true,"unit":"MPa","rows":[
 {"position":"lying_supine","value":0.10},
 {"position":"lying_side","value":0.12},
 {"position":"lying_prone","value":0.11},
@@ -325,7 +331,7 @@ The review equates these compressions with about 8 times body weight.
 verified_from_primary: false
 
 ```json
-{"source_id":"hosea1990","table_id":"G1_L3L4_loads","verified_from_primary":false,"rows":[
+{"source_id":"hosea1990","table_id":"G1_L3L4_loads","locator":"Citing review PMC4335481 and search snippets; 1990 chapter not read","access_channel":"secondary","verified_from_primary":false,"rows":[
 {"group":"professional","compression_N":7584,"peak_shear_N":329},
 {"group":"amateur","compression_N":6100,"peak_shear_N":596}]}
 ```
@@ -347,7 +353,7 @@ paper and is not used). Tables and figures of the full paper were not read.
 verified_from_primary: true (abstract only)
 
 ```json
-{"source_id":"lim2012","table_id":"G2_L4L5_loads_abstract","verified_from_primary":true,"unit":"BW","rows":[
+{"source_id":"lim2012","table_id":"G2_L4L5_loads_abstract","locator":"Abstract","access_channel":"primary_abstract","verified_from_primary":true,"unit":"BW","rows":[
 {"quantity":"peak_compression","value_gt":6.0},
 {"quantity":"peak_anterior_shear","value_approx":1.6},
 {"quantity":"peak_medial_shear","value_approx":0.6}]}
@@ -365,7 +371,7 @@ verified_from_primary: true (abstract only)
   compared against it by the owner.
 
 ```json
-{"source_id":"sugaya1999","table_id":"C1_crunch_factor_definition","verified_from_primary":false,"rows":[
+{"source_id":"sugaya1999","table_id":"C1_crunch_factor_definition","locator":"Abstract and summary of Cole and Grimshaw 2014 (citing paper)","access_channel":"secondary","verified_from_primary":false,"rows":[
 {"term":"crunch_factor","definition":"lateral_bend_angle * axial_rotation_velocity","as_cited_by":"Cole and Grimshaw 2014"}]}
 ```
 
@@ -379,11 +385,10 @@ verified_from_primary: true (abstract only)
    main-text PDF to re-confirm Tables B1-B5.
 2. Pearcy and Tibrewal 1984, Spine 9:582-587, full text with per-level axial
    rotation and coupled bend tables.
-3. Fujii 2007 PDF to confirm Table F1 and to read the paper's Table 1; and to
-   confirm the full author list and DOI.
+3. Fujii 2007 PDF to confirm Table F1 and to read the paper's Table 1.
 4. Wilke 1999: no action for Table W1; the 30/90 degree flexion, rotation and
    lateral-bending values quoted by Bruno are not in Table 1, so confirm in
-   the paper's figures or text if SPN-11a needs them (a DOI is also needed).
+   the paper's figures or text if SPN-11a needs them.
 5. Hosea, Gatt and Galli 1990 chapter (Science and Golf, E and FN Spon),
    L3-L4 compressive, shear, lateral-bend and torque loads.
 6. Lim, Chow and Chae 2012 full text for tabulated peak loads and timing.

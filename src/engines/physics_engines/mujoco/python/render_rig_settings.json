@@ -1,0 +1,27 @@
+{
+  "schema_version": "render-rig-v1",
+  "provenance": {
+    "source": "scene_lighting.json + showpiece_lighting_settings.json",
+    "calibrated_on": "2026-11-28",
+    "reference_fixture_id": "showpiece_v2_studio_impact_still",
+    "notes": "Versioned render rig settings and calibrated qualification (#15448; follow-up to #15383 / #15392)."
+  },
+  "units": {"length": "m", "angle": "deg", "shadowsize": "texels", "color": "linear_rgb_0_1", "luminance": "srgb_luma_0_255"},
+  "camera": {
+    "znear_m": 0.02, "zfar_m": 200.0, "max_depth_ratio": 10000.0,
+    "fovy_deg": 45.0, "min_fovy_deg": 20.0, "max_fovy_deg": 70.0,
+    "min_distance_m": 1.0, "max_distance_m": 10.0, "default_distance_m": 2.2
+  },
+  "lighting_ratios": {
+    "key_to_fill_ratio": 3.0, "key_to_rim_ratio": 2.4,
+    "min_key_to_fill_ratio": 1.5, "max_key_to_fill_ratio": 6.0,
+    "min_key_to_rim_ratio": 1.2, "max_key_to_rim_ratio": 5.0
+  },
+  "shadow": {"shadowsize_texels": 8192, "shadowclip_extents": 0.7, "extent_m": 3.0, "offsamples": 8},
+  "reference_calibration": {
+    "reference_white_luma": 235.0, "reference_mid_gray_luma": 118.0,
+    "reference_skin_target_luma": 171.0, "reference_contrast_spread": 80.0,
+    "min_skin_luma_fraction_of_reference": 0.55, "min_contrast_fraction_of_reference": 0.4,
+    "max_clipped_share": 0.03, "clip_threshold_luma": 250.0
+  }
+}

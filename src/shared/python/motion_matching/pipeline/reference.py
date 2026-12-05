@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,8 +13,15 @@ from scipy.signal import butter, filtfilt
 
 from src.shared.python.contracts import postcondition, precondition
 from src.shared.python.motion_matching.full_body_spec import canonical_sha256
+from src.shared.python.motion_matching.impact_force import (
+    JACOBIAN_FD_STEP,
+    impulse_velocity_jump,
+)
 from src.shared.python.motion_matching.club_face_target import merge_axis_targets
 from src.shared.python.motion_matching.pipeline.address_feet import planted_stance
+from src.shared.python.motion_matching.pipeline.marker_selection import (
+    base_leg_seeds,
+)
 from src.shared.python.motion_matching.pipeline.turn_split import (
     lane_axis_targets,
     lane_split_weights,
@@ -27,7 +34,6 @@ from src.shared.python.motion_matching.pipeline.constants import (
     CALIBRATION_PRIOR_FRAMES,
     CALIBRATION_STRIDE,
     CONSISTENCY_PRIOR,
-    LEG_SEEDS,
     LOWER_LIMB_RANGES_DEG,
     RATE_HZ,
     REFERENCE_CUTOFF_HZ,
@@ -65,6 +71,7 @@ def smooth_reference(
     *,
     impact_index: int | None = None,
     pre_contact_cutoff_hz: float | None = None,
+    impulse_ramp: ImpulseRamp | None = None,
 ) -> np.ndarray:
     """Zero-phase Butterworth low-pass of every coordinate (edge-padded).
 
@@ -73,8 +80,11 @@ def smooth_reference(
     spread over the whole kernel and the head starts braking some 25 ms
     before the ball (GCV-20, #11767). With ``impact_index`` (the last
     pre-contact sample) the pre-contact samples ``[0, impact_index]`` and the
-    post-contact samples are filtered separately, each with the usual odd
-    edge padding, so the step stays at impact.
+    post-contact samples ``[impact_index, N)`` are filtered separately, each
+    with the usual odd edge padding, so the step stays at impact. Both halves
+    start on the impact sample (the collision steps velocity, not position),
+    so the seam carries no unfiltered capture noise; the duplicate sample is
+    dropped from the post half.
 
     Args:
         q: (N, nq) array of coordinate trajectories.
@@ -86,6 +96,11 @@ def smooth_reference(
             (needs ``impact_index``; default ``cutoff_hz``). The release
             selection of :mod:`.release_cutoff` raises it when the base
             cutoff removes the late release (GCV-20).
+        impulse_ramp: The exact ball-impulse ramp (#16082 Option B). The
+            ramp is subtracted, the remainder low-passed in one continuous
+            pass and the ramp added back, so each coordinate keeps exactly
+            its physical velocity step and no other seam. Excludes
+            ``impact_index``.
 
     Returns:
         (N, nq) array of smoothed coordinate trajectories.
@@ -105,6 +120,15 @@ def smooth_reference(
         )
     if q.ndim != 2:
         raise ValueError(f"q must be a 2D array, got shape {q.shape}")
+    if impulse_ramp is not None:
+        if impact_index is not None or pre_contact_cutoff_hz is not None:
+            raise ValueError("pass impact_index or impulse_ramp, not both")
+        ramp = impulse_ramp.of(np.arange(q.shape[0]) / rate_hz)
+        if ramp.shape != q.shape:
+            raise ValueError(
+                f"impulse ramp has {ramp.shape[1]} coordinates, q {q.shape}"
+            )
+        return _lowpass(q - ramp, cutoff_hz / nyquist) + ramp
     pre_cutoff = _pre_contact_cutoff(pre_contact_cutoff_hz, cutoff_hz, impact_index)
     if not 0.0 < pre_cutoff < nyquist:
         raise ValueError(
@@ -115,7 +139,10 @@ def smooth_reference(
         return np.vstack(
             [
                 _lowpass(q[: split + 1], pre_cutoff / nyquist),
-                _lowpass(q[split + 1 :], cutoff_hz / nyquist),
+                # The post half also starts on the impact sample (position is
+                # continuous through the collision), so the seam step follows
+                # the filtered slopes instead of two raw noisy samples (#16082).
+                _lowpass(q[split:], cutoff_hz / nyquist)[1:],
             ]
         )
     if q.shape[0] < 2:
@@ -155,16 +182,178 @@ def _validate_impact_index(impact_index: object, frames: int) -> int:
     return split
 
 
-def smooth_lane(q: np.ndarray, lane: Any, cutoff_hz: float) -> np.ndarray:
-    """:func:`smooth_reference` at the lane's rate, split at its capture
-    impact (``lane.impact_index``; unsplit when the lane has none), with the
-    lane's release-preserving pre-contact cutoff when one was selected
-    (``lane.pre_contact_cutoff_hz``, GCV-20)."""
+@dataclass(frozen=True)
+class ImpulseRamp:
+    """Displacement of the ball impulse's velocity step ``dv`` (#16082).
+
+    ``time_s`` is the contact start measured from the first sample. A
+    constant mean force over ``duration_s`` (zero: an ideal impulse) moves
+    the coordinates by ``dv (t - t_i)^2 / (2 d)`` during contact and by
+    ``dv (t - t_i - d / 2)`` after it; nothing before it.
+    """
+
+    time_s: float
+    dv: np.ndarray
+    duration_s: float = 0.0
+    collision: Any = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        dv = np.asarray(self.dv, dtype=float)
+        if dv.ndim != 1 or not np.all(np.isfinite(dv)):
+            raise ValueError(f"dv must be a finite 1D vector, got {self.dv!r}")
+        if not (np.isfinite(self.time_s) and self.duration_s >= 0.0):
+            raise ValueError("time_s must be finite and duration_s non-negative")
+        object.__setattr__(self, "dv", dv)
+
+    def of(self, t: np.ndarray) -> np.ndarray:
+        """(N, nq) ramp at the times ``t`` (seconds from the first sample)."""
+        s = np.asarray(t, dtype=float) - self.time_s
+        d = float(self.duration_s)
+        if d == 0.0:
+            g = np.maximum(s, 0.0)
+        else:
+            g = np.where(s <= 0.0, 0.0, np.where(s < d, s * s / (2 * d), s - d / 2))
+        return g[:, None] * self.dv[None, :]
+
+    def record(self) -> dict[str, Any]:
+        """JSON receipt fields: ramp time, duration, dv and the collision summary."""
+        hit = self.collision
+        return {
+            "time_s": float(self.time_s),
+            "duration_s": float(self.duration_s),
+            "dv": [float(x) for x in self.dv],
+            "impulse_on_club_n_s": None
+            if hit is None
+            else [float(x) for x in hit.impulse_on_club_n_s],
+            "ball_speed_mps": None if hit is None else float(hit.ball_speed_mps),
+            "effective_mass_kg": None if hit is None else float(hit.effective_mass_kg),
+        }
+
+
+#: Relative change of ``dv`` at which the fixed point is converged: ten
+#: times the round-off floor ``eps / h`` of the central-difference face
+#: Jacobian (``JACOBIAN_FD_STEP``), below which ``dv`` cannot resolve.
+RAMP_FIXED_POINT_RTOL = 10.0 * float(np.finfo(float).eps) / JACOBIAN_FD_STEP
+RAMP_FIXED_POINT_MAX_ITERATIONS = 50
+
+
+def impulse_ramp(
+    q: np.ndarray,
+    rate_hz: float,
+    cutoff_hz: float,
+    *,
+    impact_time_s: float,
+    plan: Any,
+    sim: Any,
+    t0_s: float = 0.0,
+) -> ImpulseRamp:
+    """The ball-impulse ramp consistent with the smoothed swing it splits.
+
+    The plan is latched at contact start ``impact_time_s`` (absolute, the
+    clock of ``t0_s``) on the smoothed pre-contact state: position and
+    velocity of the ramp-free low-pass ``LP(q - r)``, which is smooth
+    through impact. ``r`` depends on ``dv``, so ``dv`` is the fixed point of
+    :func:`impulse_velocity_jump` iterated to ``RAMP_FIXED_POINT_RTOL``.
+
+    Raises:
+        ValueError: contact outside the samples, a rejected latch, or no
+            convergence within ``RAMP_FIXED_POINT_MAX_ITERATIONS``.
+    """
+    t = np.arange(q.shape[0]) / rate_hz
+    rel = float(impact_time_s) - float(t0_s)
+    if not t[1] <= rel < t[-2]:
+        raise ValueError(f"impact at {rel} s is not inside the samples")
+    contact = replace(
+        plan, t_start_s=float(impact_time_s), force_world=None, collision=None
+    )
+    ramp = ImpulseRamp(time_s=rel, dv=np.zeros(q.shape[1]), duration_s=plan.duration_s)
+    for _ in range(RAMP_FIXED_POINT_MAX_ITERATIONS):
+        free = smooth_reference(q, rate_hz, cutoff_hz, impulse_ramp=ramp) - ramp.of(t)
+        q_i = np.array([np.interp(rel, t, c) for c in free.T])
+        v_i = np.array([np.interp(rel, t, c) for c in np.gradient(free, t, axis=0).T])
+        dv, hit = impulse_velocity_jump(
+            contact, q_i, v_i, sim.frame_poses, sim.applied_force_acceleration
+        )
+        step = float(np.linalg.norm(dv - ramp.dv))
+        ramp = ImpulseRamp(rel, dv, plan.duration_s, collision=hit)
+        if step <= RAMP_FIXED_POINT_RTOL * max(float(np.linalg.norm(dv)), 1.0):
+            return ramp
+    raise ValueError("impulse ramp fixed point did not converge")
+
+
+NO_PLAN_REASON = (
+    "no ball impact plan: impulse ramp unavailable, smoothed without a split"
+)
+RAMP_OFF_REASON = "impulse ramp not opted in: split at the capture impact"
+
+
+def smooth_lane(
+    q: np.ndarray, lane: Any, cutoff_hz: float, *, sim: Any = None
+) -> np.ndarray:
+    """:func:`smooth_reference` at the lane's rate.
+
+    Without ``sim`` (kinematic stages): split at the capture impact
+    (``lane.impact_index``; unsplit when the lane has none), with the lane's
+    release-preserving pre-contact cutoff (``lane.pre_contact_cutoff_hz``,
+    GCV-20).
+
+    With ``sim`` (tracking references, #16082 Option B): the exact impulse
+    ramp of ``lane.ball_impact`` at ``lane.impact_time_s``, one continuous
+    pass at the lane's selected cutoff (its release-preserving cutoff when
+    one was selected, else ``cutoff_hz``). Without a plan, or when the latch
+    is rejected, the swing is smoothed continuously with no split. Either
+    way ``lane.impulse_ramp_report`` records what was done and why. Opt-in
+    (``lane.impulse_ramp_enabled``); otherwise the capture split, #16131.
+    """
     split = getattr(lane, "impact_index", None)
     pre = getattr(lane, "pre_contact_cutoff_hz", None) if split is not None else None
-    return smooth_reference(
-        q, lane.rate_hz, cutoff_hz, impact_index=split, pre_contact_cutoff_hz=pre
-    )
+    if sim is not None and not getattr(lane, "impulse_ramp_enabled", False):
+        lane.impulse_ramp_report = {"applied": False, "reason": RAMP_OFF_REASON}
+        sim = None
+    if sim is None:
+        return smooth_reference(
+            q, lane.rate_hz, cutoff_hz, impact_index=split, pre_contact_cutoff_hz=pre
+        )
+    plan, t_i = getattr(lane, "ball_impact", None), getattr(lane, "impact_time_s", None)
+    if plan is None or t_i is None:
+        lane.impulse_ramp_report = {"applied": False, "reason": NO_PLAN_REASON}
+        return smooth_reference(q, lane.rate_hz, cutoff_hz)
+    cut = cutoff_hz if pre is None else pre
+    times = getattr(lane, "times", None)
+    t0 = 0.0 if times is None else float(times[0])
+    try:
+        ramp = impulse_ramp(
+            q, lane.rate_hz, cut, impact_time_s=t_i, plan=plan, sim=sim, t0_s=t0
+        )
+    except ValueError as exc:
+        lane.impulse_ramp_report = {
+            "applied": False,
+            "reason": f"impulse unavailable: {exc}; smoothed without a split",
+        }
+        return smooth_reference(q, lane.rate_hz, cut)
+    lane.impulse_ramp_report = {
+        "applied": True,
+        "cutoff_hz": float(cut),
+        **ramp.record(),
+    }
+    return smooth_reference(q, lane.rate_hz, cut, impulse_ramp=ramp)
+
+
+def smooth_lane_into_receipt(
+    q: np.ndarray,
+    lane: Any,
+    cutoff_hz: float,
+    sim: Any,
+    ik_report: dict[str, Any],
+) -> np.ndarray:
+    """:func:`smooth_lane` for the tracking reference, then refresh the
+    receipt's ``impact_split`` block: the IK stage builds it before the ramp
+    is decided, so without the refresh the ramp record never reaches the
+    receipt. Postcondition: ``ik_report["impact_split"]`` is the lane's
+    report after this smoothing."""
+    out = smooth_lane(q, lane, cutoff_hz, sim=sim)
+    ik_report["impact_split"] = lane.impact_split_report()
+    return out
 
 
 def smooth_reference_bayesian(
@@ -315,6 +504,7 @@ def consistency_resolve(
         prior_weight=prior_weight,
         iterations=iterations,
         **planted_stance(lane),
+        **getattr(lane, "stance_anchor", {}),  # soft anchor (#15296); default {}
         prior_trajectory=q_smooth,
         bounds=lane.bounds,
         axis_targets_per_frame=merge_axis_targets(
@@ -440,7 +630,7 @@ def _build_calibration_stage_report(
         "stride": CALIBRATION_STRIDE,
         "frames": len(lane.calibration_frames),
         "prior_frames": CALIBRATION_PRIOR_FRAMES,
-        "prior_offsets_m": {k: list(v[1]) for k, v in LEG_SEEDS.items()},
+        "prior_offsets_m": {k: list(v[1]) for k, v in base_leg_seeds(lane).items()},
         "rms_per_iteration_m": list(inputs.calibration.rms_per_iteration_m),
         "rms_per_iteration_after_scaling_m": list(cal2.rms_per_iteration_m),
         "per_marker_rms_m": cal2.per_marker_rms_m,

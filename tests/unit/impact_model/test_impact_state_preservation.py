@@ -30,6 +30,7 @@ from src.shared.python.golf_simulator.launch_bridge import (
     post_impact_state_to_shot_envelope,
 )
 from src.shared.python.physics.impact_model import (
+    ClubheadProperties,
     ImpactParameters,
     ImpactSolverAPI,
     PostImpactState,
@@ -71,14 +72,13 @@ class TestImpactStatePreservationRegression:
             timestamp=0.15,
             clubhead_velocity=np.array([45.0, 0.0, 0.0]),
             clubhead_orientation=np.array([1.0, 0.0, 0.0]),
-            clubhead_angular_velocity=omega_club,
-            clubhead_loft=loft,
-            clubhead_lie=lie,
-            clubhead_moi=moi,
+            clubhead=ClubheadProperties(
+                angular_velocity=omega_club, loft=loft, lie=lie, moi=moi
+            ),
             record=True,
         )
 
-        # In RigidBodyImpactModel, post clubhead angular velocity retains pre-state angular velocity
+        # Center-face contact: no torque impulse from the scalar offset model
         np.testing.assert_allclose(post.clubhead_angular_velocity, omega_club)
 
         # Recorded event must also preserve all fields in pre_state
@@ -114,7 +114,7 @@ class TestImpactStatePreservationRegression:
 
         post = solver.solve_pre_impact_state(timestamp=0.22, pre_state=pre, record=True)
 
-        np.testing.assert_allclose(post.clubhead_angular_velocity, omega_club)
+        assert not np.allclose(post.clubhead_angular_velocity, omega_club)
         np.testing.assert_allclose(post.impact_location, offset)
 
         assert len(solver.recorder.events) == 1
@@ -144,14 +144,13 @@ class TestImpactStatePreservationRegression:
             clubhead_velocity=np.array([44.0, 0.0, 0.0]),
             clubhead_orientation=np.array([1.0, 0.0, 0.0]),
             impact_offset=offset,
-            clubhead_angular_velocity=omega_club,
-            clubhead_loft=loft,
-            clubhead_lie=lie,
-            clubhead_moi=moi,
+            clubhead=ClubheadProperties(
+                angular_velocity=omega_club, loft=loft, lie=lie, moi=moi
+            ),
             record=True,
         )
 
-        np.testing.assert_allclose(post.clubhead_angular_velocity, omega_club)
+        assert not np.allclose(post.clubhead_angular_velocity, omega_club)
         assert len(solver.recorder.events) == 1
         rec_pre = solver.recorder.events[0].pre_state
         np.testing.assert_allclose(rec_pre.clubhead_angular_velocity, omega_club)
@@ -204,8 +203,7 @@ class TestImpactStatePreservationRegression:
         )
 
         result = pipeline.run(swing)
-        # Verify that post-impact state retained clubhead angular velocity
-        np.testing.assert_allclose(
+        assert not np.allclose(
             result.impact_state.clubhead_angular_velocity, omega_club
         )
 
