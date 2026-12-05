@@ -42,6 +42,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
 )
@@ -57,7 +58,13 @@ _KAPPA_SOURCE = KAPPA_CV_PRODUCERS[0]
 _KAPPA_H = ObservableUncertaintySummary(1.0, 0.10, 0.8, 1.2, 50)
 #: Telemetry that genuinely qualifies under the recorded budget.
 _QUALIFYING = QualificationInput(
-    2.0, 0.05, 0.10, 120.0, "resolved", _KAPPA_SOURCE, kappa_h_summary=_KAPPA_H
+    2.0,
+    0.05,
+    0.10,
+    120.0,
+    "resolved",
+    _KAPPA_SOURCE,
+    kappa_h_summary=report_for_kappa_h(_KAPPA_H),
 )
 
 

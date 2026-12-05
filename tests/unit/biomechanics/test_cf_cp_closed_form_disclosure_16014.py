@@ -48,6 +48,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
 )
@@ -88,7 +89,7 @@ _QUALIFYING = QualificationInput(
     120.0,
     "resolved",
     "cf_cp_uncertainty_ledger",
-    kappa_h_summary=_KAPPA_H,
+    kappa_h_summary=report_for_kappa_h(_KAPPA_H),
 )
 
 

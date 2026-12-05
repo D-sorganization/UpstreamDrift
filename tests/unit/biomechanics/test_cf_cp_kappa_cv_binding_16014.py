@@ -24,6 +24,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     evaluate_wp2_qualification_gate,
     run_gated_h2_radius_lock_sweep,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
     UncertaintyNoiseConfig,
@@ -46,7 +47,7 @@ def _input(**overrides: object) -> QualificationInput:
         "work_denominator_j": 120.0,
         "work_ledger_status": "resolved",
         "kappa_cv_source": _SOURCE,
-        "kappa_h_summary": _KAPPA_H,
+        "kappa_h_summary": report_for_kappa_h(_KAPPA_H),
     }
     base.update(overrides)
     return QualificationInput(**base)  # type: ignore[arg-type]
@@ -70,7 +71,11 @@ def test_a_ratio_that_disagrees_with_its_summary_is_blocked() -> None:
 def test_a_summary_with_no_positive_mean_has_no_cv() -> None:
     """std / mean is undefined at a zero mean, so nothing can be credited."""
     gate = evaluate_wp2_qualification_gate(
-        _input(kappa_h_summary=ObservableUncertaintySummary(0.0, 0.1, -0.2, 0.2, 50))
+        _input(
+            kappa_h_summary=report_for_kappa_h(
+                ObservableUncertaintySummary(0.0, 0.1, -0.2, 0.2, 50)
+            )
+        )
     )
     assert gate.passed is False
     assert any("positive mean" in v for v in gate.violations)
@@ -112,6 +117,24 @@ def test_a_qualified_verdict_cannot_drop_or_bend_its_summary(
     assert isinstance(gate, QualificationGateResult)
 
 
+def test_a_sibling_observable_is_not_credited_as_kappa_h() -> None:
+    """``psi_hub`` is the same record type as ``kappa_h`` and must not qualify.
+
+    The exact-head review at ``9b700d475550``: ``kappa_h_summary`` accepts any
+    ``ObservableUncertaintySummary``, so a sibling observable whose
+    ``std / mean`` matches the typed ``kappa_cv`` is credited as WP-2's
+    ``kappa_h``. The gate has to read ``PropagatedUncertaintyReport.kappa_h``.
+    """
+    run = report_for_kappa_h(_KAPPA_H)
+    psi_cv = run.psi_hub.std / run.psi_hub.mean
+    assert math.isclose(psi_cv, 0.10)
+    gate = evaluate_wp2_qualification_gate(
+        _input(kappa_cv=psi_cv, kappa_h_summary=run.psi_hub)
+    )
+    assert gate.passed is False
+    assert any("PropagatedUncertaintyReport" in item for item in gate.violations)
+
+
 def test_a_real_ledger_run_binds_end_to_end() -> None:
     """A summary produced by the WP-2 ledger itself qualifies the sweep."""
     t = np.linspace(0.0, 0.3, 61)
@@ -126,8 +149,6 @@ def test_a_real_ledger_run_binds_end_to_end() -> None:
     )
     cv = run.kappa_h.std / run.kappa_h.mean
     assert math.isfinite(cv) and 0.0 <= cv < 0.25
-    report = run_gated_h2_radius_lock_sweep(
-        _input(kappa_cv=cv, kappa_h_summary=run.kappa_h)
-    )
+    report = run_gated_h2_radius_lock_sweep(_input(kappa_cv=cv, kappa_h_summary=run))
     assert report.gate.passed is True, report.gate.violations
     assert len(report.samples) == 9

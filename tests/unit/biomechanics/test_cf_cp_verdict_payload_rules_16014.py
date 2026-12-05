@@ -49,6 +49,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
 )
@@ -70,7 +71,7 @@ _BASE_TELEMETRY: dict[str, object] = {
     "work_denominator_j": 120.0,
     "work_ledger_status": "resolved",
     "kappa_cv_source": _KAPPA_SOURCE,
-    "kappa_h_summary": _KAPPA_H,
+    "kappa_h_summary": report_for_kappa_h(_KAPPA_H),
 }
 _QUALIFYING = QualificationInput(**_BASE_TELEMETRY)  # type: ignore[arg-type]
 

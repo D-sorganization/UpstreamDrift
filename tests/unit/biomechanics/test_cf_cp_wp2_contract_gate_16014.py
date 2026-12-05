@@ -23,6 +23,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     QualificationInput,
     evaluate_wp2_qualification_gate,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
 )
@@ -56,7 +57,7 @@ def _consistent(
         denom,
         "resolved",
         kappa_cv_source=kappa_cv_source,
-        kappa_h_summary=_KAPPA_H,
+        kappa_h_summary=report_for_kappa_h(_KAPPA_H),
     )
 
 

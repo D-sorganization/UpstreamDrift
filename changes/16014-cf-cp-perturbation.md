@@ -305,3 +305,13 @@ Merging `origin/main` after #16029 landed made `cf_cp_uncertainty_ledger` import
 - The "#16029 unmerged" wording in `KAPPA_CV_DEFINITION`, the field comment and the unattributed-violation message no longer matches `main` and is corrected.
 - Red-first: `test_cf_cp_kappa_cv_binding_16014.py` adds 12 cases that all fail before the change. One of them is an end-to-end run through `propagate_observable_uncertainty`. Stubbing the binding helper to return `None` fails 7 of them. The existing qualified-path fixtures now carry a matching `kappa_h` summary.
 - Follow-up, not taken here: `WP2_WORK_STATUSES`, `WP2_CLOSURE_RELATIVE_RESIDUAL` and `WP2_WORK_FLOOR_J` are still mirrored copies even though the ledger is now importable. Deduplicating them against `PREREGISTERED_CF_CP_TOLERANCES` is a separate change.
+
+## The Gate Reads `kappa_h` From the Uncertainty Report (#16014)
+
+The exact-head review at `9b700d475550` measured that any `ObservableUncertaintySummary` qualifies as `kappa_h`. `psi_hub` is that same type, so a sibling whose `std / mean` equals the typed `kappa_cv` returned `passed=True`. `test_a_sibling_observable_is_not_credited_as_kappa_h` failed on that head and passes after this change.
+
+- The gate credits moments only from `PropagatedUncertaintyReport.kappa_h`. A free summary is a blocking violation, and its numbers are not published as `kappa_h_mean` or `kappa_h_std`.
+- A qualified verdict publishes `kappa_h_origin` as `PropagatedUncertaintyReport.kappa_h` and refuses a pass that omits it.
+- Qualified fixtures pass the report through `report_for_kappa_h`, so the sibling observables stay one construction.
+
+No threshold value changed. The mirrored WP-2 closure constants stay as the previous section left them.

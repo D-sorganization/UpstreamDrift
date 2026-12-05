@@ -90,6 +90,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1065 | `src/shared/python/pendulum_simulator/gui/toolstrip_widget.py` |
 | 1064 | `src/shared/python/grip_contact/contact_topology.py` |
 | 1063 | `src/bunkershot3d/metrics/divot.py` |
+| 1063 | `src/shared/python/biomechanics/cf_cp_perturbation.py` |
 | 1054 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1053 | `src/engines/model_inventory.py` |
 | 1053 | `src/shared/python/motion_matching/pinocchio_g2_g3.py` |
@@ -115,7 +116,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1015 | `src/tools/native_viewer_export/overlay.py` |
 | 1009 | `src/shared/python/config/model_pack_manifest.py` |
 | 1008 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
-| 1008 | `src/shared/python/biomechanics/cf_cp_perturbation.py` |
 | 1007 | `src/shared/python/grip_contact/simscape_grip_contact.py` |
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |

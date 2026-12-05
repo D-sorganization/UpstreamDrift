@@ -25,6 +25,7 @@ from src.config.parity_tolerances_loader import (
 )
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
+    PropagatedUncertaintyReport,
 )
 
 MODEL_SCENARIO_PROVENANCE: Final[Literal["model_scenario"]] = "model_scenario"
@@ -51,8 +52,9 @@ _REGISTERED_KAPPA_CV: Final[float] = registered_maximum(CF_CP_BUDGET, "kappa_cv"
 #: ``kappa_cv`` governs nothing until its referent is stated where the
 #: comparison happens; bound to the wrong one the gate silently judges a
 #: different quantity. The producer is ``cf_cp_uncertainty_ledger`` (#16029);
-#: the gate re-derives the ratio from that module's ``kappa_h`` summary rather
-#: than crediting a number typed beside the producer's name.
+#: the gate re-derives the ratio from ``PropagatedUncertaintyReport.kappa_h``
+#: rather than crediting a number, or any sibling summary, typed beside the
+#: producer's name.
 KAPPA_CV_DEFINITION: Final[str] = (
     "coefficient of variation of WP-2's kappa_h uncertainty summary "
     "(kappa_h.std / kappa_h.mean), produced by cf_cp_uncertainty_ledger "
@@ -67,8 +69,10 @@ KAPPA_CV_DEFINITION: Final[str] = (
 #: named producer resolves on the branch instead of taking the claim on faith.
 #: A named producer that does not resolve is refused as well (PR #16031
 #: review). Resolving is necessary, not sufficient: once #16029 landed, naming
-#: it beside a typed ratio qualified the gate, so the reading must also arrive
-#: as the producer's own ``kappa_h`` summary and recompute from it.
+#: it beside a typed ratio qualified the gate, so the reading must arrive as
+#: that producer's ``PropagatedUncertaintyReport`` and recompute from its
+#: ``kappa_h``. A free ``ObservableUncertaintySummary`` does not say which of
+#: the four observables it summarises.
 KAPPA_CV_PRODUCERS: Final[tuple[str, ...]] = ("cf_cp_uncertainty_ledger",)
 #: How every row of this sweep was produced, published with the payload so a
 #: consumer of the export can tell a closed-form illustration from a run whose
@@ -279,10 +283,15 @@ class QualificationInput:
     #: it rather than ``__post_init__``, because which readings count is the
     #: gate's decision, like finiteness and range.
     kappa_cv_source: str = ""
-    #: The WP-2 ``kappa_h`` record ``kappa_cv`` must recompute from
-    #: (``std / mean``). ``None`` means no producer output travelled with the
-    #: ratio, which the gate blocks: a name alone is a claim, not a reading.
-    kappa_h_summary: ObservableUncertaintySummary | None = None
+    #: The WP-2 run ``kappa_cv`` must recompute from. The gate reads
+    #: ``PropagatedUncertaintyReport.kappa_h`` (``std / mean``) and ignores every
+    #: other observable on that report. ``None``, or a free
+    #: ``ObservableUncertaintySummary``, means the caller did not hand over the
+    #: run: a summary of that type is also what ``psi_hub`` is, so the gate
+    #: blocks it instead of guessing which observable it came from.
+    kappa_h_summary: (
+        PropagatedUncertaintyReport | ObservableUncertaintySummary | None
+    ) = None
 
     def __post_init__(self) -> None:
         """Require genuine numeric telemetry and an explicitly reported status.
@@ -307,13 +316,13 @@ class QualificationInput:
                 f"kappa_cv_source must name a WP-2 reading, "
                 f"got {self.kappa_cv_source!r}"
             )
-        summary = self.kappa_h_summary
-        if summary is not None and not isinstance(
-            summary, ObservableUncertaintySummary
+        carrier = self.kappa_h_summary
+        if carrier is not None and not isinstance(
+            carrier, (PropagatedUncertaintyReport, ObservableUncertaintySummary)
         ):
             raise ValueError(
-                "kappa_h_summary must be the ObservableUncertaintySummary "
-                f"cf_cp_uncertainty_ledger produced, got {summary!r}"
+                "kappa_h_summary must be the PropagatedUncertaintyReport "
+                f"cf_cp_uncertainty_ledger produced, got {carrier!r}"
             )
         status = self.work_ledger_status
         if not isinstance(status, str) or not status.strip():
@@ -575,6 +584,12 @@ class QualificationGateResult:
                 )
                 if unbound is not None:
                     breaches.append(unbound)
+                elif self.evaluated_inputs.get("kappa_h_origin") != _KAPPA_H_ORIGIN:
+                    breaches.append(
+                        "kappa_h_origin "
+                        f"{self.evaluated_inputs.get('kappa_h_origin')!r} is not "
+                        f"{_KAPPA_H_ORIGIN!r}"
+                    )
         if breaches:
             raise ValueError(
                 "a qualified verdict cannot contradict its own payload: "
@@ -790,6 +805,38 @@ def _work_ledger_violations(q_input: QualificationInput) -> list[str]:
     return []
 
 
+#: Published when the credited moments were taken from the report's kappa_h.
+#: A pass that omits it reopens the hole where any summary of the same type
+#: could stand in for that attribute.
+_KAPPA_H_ORIGIN: Final[str] = "PropagatedUncertaintyReport.kappa_h"
+
+
+def _credited_kappa_moments(
+    q_input: QualificationInput,
+) -> tuple[float | None, float | None]:
+    """Return the mean and std the gate is allowed to bind ``kappa_cv`` to.
+
+    Postcondition: both values come from ``PropagatedUncertaintyReport.kappa_h``,
+    or both are ``None``. A free summary is not read: it has no observable name,
+    and ``psi_hub`` is the same type.
+    """
+    carrier = q_input.kappa_h_summary
+    if isinstance(carrier, PropagatedUncertaintyReport):
+        return float(carrier.kappa_h.mean), float(carrier.kappa_h.std)
+    return None, None
+
+
+def _free_summary_violation(carrier: object) -> str | None:
+    """Refuse a summary that was not taken off the report's ``kappa_h``."""
+    if isinstance(carrier, ObservableUncertaintySummary):
+        return (
+            "kappa_cv must be read from PropagatedUncertaintyReport.kappa_h; "
+            "a free ObservableUncertaintySummary does not say which observable "
+            "it summarises"
+        )
+    return None
+
+
 def _kappa_cv_attribution_violation(
     q_input: QualificationInput,
     source: str,
@@ -817,6 +864,9 @@ def _kappa_cv_attribution_violation(
         )
     if not _kappa_cv_producer_importable(source):
         return _absent_producer_violation(source), False
+    identity = _free_summary_violation(q_input.kappa_h_summary)
+    if identity is not None:
+        return identity, True
     return _kappa_cv_binding_violation(q_input.kappa_cv, kappa_mean, kappa_std), True
 
 
@@ -851,9 +901,9 @@ def evaluate_wp2_qualification_gate(
     violations.extend(_work_ledger_violations(q_input))
 
     source = q_input.kappa_cv_source.strip()
-    summary = q_input.kappa_h_summary
-    kappa_mean = None if summary is None else _json_safe(summary.mean)
-    kappa_std = None if summary is None else _json_safe(summary.std)
+    raw_mean, raw_std = _credited_kappa_moments(q_input)
+    kappa_mean = None if raw_mean is None else _json_safe(raw_mean)
+    kappa_std = None if raw_std is None else _json_safe(raw_std)
     kappa_violation, producer_importable = _kappa_cv_attribution_violation(
         q_input, source, kappa_mean, kappa_std
     )
@@ -887,6 +937,11 @@ def evaluate_wp2_qualification_gate(
             "kappa_cv_producer_importable": producer_importable,
             "kappa_h_mean": kappa_mean,
             "kappa_h_std": kappa_std,
+            "kappa_h_origin": (
+                _KAPPA_H_ORIGIN
+                if isinstance(q_input.kappa_h_summary, PropagatedUncertaintyReport)
+                else None
+            ),
             "work_denominator_j": _json_safe(q_input.work_denominator_j),
             "work_ledger_status": q_input.work_ledger_status,
         },

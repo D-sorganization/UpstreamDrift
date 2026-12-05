@@ -22,6 +22,7 @@ from src.shared.python.biomechanics.cf_cp_perturbation import (
     export_model_scenario_dict,
     run_gated_h2_radius_lock_sweep,
 )
+from tests.unit.biomechanics.cf_cp_report import report_for_kappa_h
 from src.shared.python.biomechanics.cf_cp_uncertainty_ledger import (
     ObservableUncertaintySummary,
 )
@@ -58,7 +59,7 @@ def _qualified_input() -> QualificationInput:
         120.0,
         "resolved",
         kappa_cv_source=_KAPPA_SOURCE,
-        kappa_h_summary=_KAPPA_H,
+        kappa_h_summary=report_for_kappa_h(_KAPPA_H),
     )
 
 
@@ -477,7 +478,7 @@ def test_a_credited_attribution_is_published_in_its_matched_form(
             120.0,
             "resolved",
             kappa_cv_source=claim,
-            kappa_h_summary=_KAPPA_H,
+            kappa_h_summary=report_for_kappa_h(_KAPPA_H),
         ),
         QualificationBounds(),
     )
