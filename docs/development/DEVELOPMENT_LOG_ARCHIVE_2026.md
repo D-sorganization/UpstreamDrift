@@ -1,5 +1,411 @@
 # Development Log Archive — 2026
 
+### DL-#15865 · Narrow Snead Straw Brim and Tip Period Caps Forward
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15865
+- **Branch:** merged via #15866
+- **PR:** #15866
+- **Paths:** src/shared/python/model_appearance/head_cap.py,tests/unit/model_appearance/test_period_hats.py,docs/development/full_body_models/appearance_reference/period_hats.tex
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`7c7f0af2`; collated from changes/15865-narrow-snead-straw-brim-and-tip-period-c.md)
+- **Shipped:** 2026-11-27
+- **Summary:** Narrow Snead straw brim and tip period caps forward
+- **Next step:** Shipped in PR #15866 (merged 2026-11-27).
+
+### DL-#15854 · Add Appearance-Only Cap-Style Overrides to Player Exports
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15854
+- **Branch:** merged via #15857
+- **PR:** #15857
+- **Paths:** `src/shared/python/model_appearance/player_models.py`, `scripts/export_player_models.py`, `tests/unit/model_appearance/test_player_models.py`, `docs/development/player-models.tex`, and `AGENT_HANDOFF.md`.
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`d6b548c3`; collated from changes/15854-add-appearance-only-cap-style-overrides.md)
+- **Shipped:** 2026-11-27
+- **Summary:** Add appearance-only cap-style overrides to player exports
+- **Next step:** Shipped in PR #15857 (merged 2026-11-27).
+
+### DL-#15848 · Add Visual-Only Period-Inspired Hair Silhouettes
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15848
+- **Branch:** merged via #15851
+- **PR:** #15851
+- **Paths:** [src/shared/python/model_appearance, scripts/render_hair_styles.py, tests/unit/model_appearance/test_hair_styles.py]
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`7ea66ae5`; collated from changes/15848-add-period-inspired-hair-styles.md)
+- **Shipped:** 2026-11-27
+- **Summary:** Add visual-only period-inspired hair silhouettes
+- **Next step:** Shipped in PR #15851 (merged 2026-11-27).
+
+### DL-#15847 · Add Bounded Visual Facial Sculpt Controls and Optional Moustache Geometry
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15847
+- **Branch:** merged via #15855
+- **PR:** #15855
+- **Paths:** src/shared/python/model_appearance,tests/unit/model_appearance,docs/development/portrait-sculpt.tex,docs/development/evidence/appearance/portrait_sculpt
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`8fd22f99`; collated from changes/15847-bounded-portrait-sculpt.md)
+- **Shipped:** 2026-11-27
+- **Summary:** Add bounded visual facial sculpt controls and optional moustache geometry
+- **Next step:** Shipped in PR #15855 (merged 2026-11-27).
+
+### DL-#15669 · Bidirectional Video/Model Overlay & Camera Perspective Matching (Slice 1)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15669
+- **Branch:** merged via #15676
+- **PR:** #15676
+- **Paths:** see #15676
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`31be3e0e`; collated from changes/15669-bidirectional-video-model-overlay-camera.md)
+- **Shipped:** 2026-11-27
+- **Summary:** Bidirectional video/model overlay & camera perspective matching (Slice 1)
+- **Next step:** Shipped in PR #15676 (merged 2026-11-27).
+
+### DL-#15126 · HRG-GB4 Headless Grip Build Preview From GB-2 Stage Receipts
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15126
+- **Branch:** merged via #15140
+- **PR:** #15140
+- **Paths:** see #15140
+- **Started:** 2026-12-04
+- **Last verified:** 2026-12-04 (`6a5a22cf`; collated from changes/15126-hrg-gb4-grip-preview.md)
+- **Shipped:** 2026-11-27
+- **Summary:** HRG-GB4 headless grip build preview from GB-2 stage receipts
+- **Next step:** Shipped in PR #15140 (merged 2026-11-27).
+
+### DL-#15836 · Deliver Five Historical Golfer Model Bundles and Catalog-Driven Batch Previews
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15836
+- **Branch:** merged via #15841
+- **PR:** #15841
+- **Paths:** scripts/export_player_models.py,assets/player_models/legends,tests/unit/model_appearance/test_player_export_selection.py
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`b1084002`; collated from changes/15836-deliver-five-historical-golfer-model-bun.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Deliver five historical golfer model bundles and catalog-driven batch previews
+- **Next step:** Shipped in PR #15841 (merged 2026-11-26).
+
+### DL-#15835 · Acquire and Document Private Reference Clips for Five Historical Golf Legends
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15835
+- **Branch:** merged via #15839
+- **PR:** #15839
+- **Paths:** docs/development/historical_capture/legend-reference-acquisition-2026-11-26.json,docs/development/historical_capture/legend-reference-acquisition-commands-2026-11-26.md,docs/development/historical-capture-procedure.md,AGENT_HANDOFF.md
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`2863ed86`; collated from changes/15835-legends-reference-footage-acquisition.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Acquire and document private reference clips for five historical golf legends
+- **Next step:** Shipped in PR #15839 (merged 2026-11-26).
+
+### DL-#15821 · Calibrate Native Player Stature With Bounded Torso Scaling
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15821
+- **Branch:** merged via #15823
+- **PR:** #15823
+- **Paths:** see #15823
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`1c6d2171`; collated from changes/15821-calibrate-native-player-stature-with-bou.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Calibrate native player stature with bounded torso scaling
+- **Next step:** Shipped in PR #15823 (merged 2026-11-26).
+
+### DL-#15819 · Deliver Portable Player Models and Hash-Bound Native Review Views
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15819
+- **Branch:** merged via #15831
+- **PR:** #15831
+- **Paths:** see #15831
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`1892e0bd`; collated from changes/15819-deliver-portable-player-models-and-hash.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Deliver portable player models and hash-bound native review views
+- **Next step:** Shipped in PR #15831 (merged 2026-11-26).
+
+### DL-#15816 · Build Source-Attributed Tiger Woods and Ben Hogan Skins and Current-Model Candidates
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15816
+- **Branch:** merged via #15828
+- **PR:** #15828
+- **Paths:** see #15828
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`91f99d7b`; collated from changes/15816-build-source-attributed-tiger-woods-and.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Build source-attributed Tiger Woods and Ben Hogan skins and current-model candidates
+- **Next step:** Shipped in PR #15828 (merged 2026-11-26).
+
+### DL-#15815 · Add Bounded Visual Head Morphology Without Changing Golfer Physics
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15815
+- **Branch:** merged via #15818
+- **PR:** #15818
+- **Paths:** see #15818
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`306f7e57`; collated from changes/15815-add-bounded-visual-head-morphology-witho.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Add bounded visual head morphology without changing golfer physics
+- **Next step:** Shipped in PR #15818 (merged 2026-11-26).
+
+### DL-#15767 · Fail Closed on Simulation WebSocket Auth, the LocalUser ADMIN Bypass, and Legacy REST Prefixes
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15767
+- **Branch:** merged via #15807
+- **PR:** #15807
+- **Paths:** see #15807
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`1524457d`; collated from changes/15767-fail-closed-on-simulation-websocket-auth.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Fail closed on simulation WebSocket auth, the LocalUser ADMIN bypass, and legacy REST prefixes
+- **Next step:** Shipped in PR #15807 (merged 2026-11-26).
+
+### DL-#15764 · Keep Advertised Engines Out of Unsupported_Engines When a Qualification Receipt Is Missing
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15764
+- **Branch:** merged via #15804
+- **PR:** #15804
+- **Paths:** see #15804
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`11aca7ba`; collated from changes/15764-keep-advertised-engines-out-of-unsupport.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Keep advertised engines out of unsupported_engines when a qualification receipt is missing
+- **Next step:** Shipped in PR #15804 (merged 2026-11-26).
+
+### DL-#15762 · Install.Sh Runs Only After a Full Parse, and Tagged Releases Publish Its SHA-256 Checksum Instead of an Unpinned Curl-to-Bash From Main
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15762
+- **Branch:** merged via #15803, #15782
+- **PR:** #15803, #15782
+- **Paths:** see #15803
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`fb6e2c9a`; collated from changes/15762-verified-rustup-init.md)
+- **Shipped:** 2026-11-26
+- **Summary:** install.sh runs only after a full parse, and tagged releases publish its SHA-256 checksum instead of an unpinned curl-to-bash from main
+- **Next step:** Shipped in PR #15803, #15782 (merged 2026-11-26).
+
+### DL-#15725 · Add the Face-On 2D Tip-to-Tail Still for Midhands ZTCF Plus ZVCF Equals Total
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15725
+- **Branch:** merged via #15760, #15761
+- **PR:** #15760, #15761
+- **Paths:** see #15760
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`bb81bfa6`; collated from changes/15725-encode-the-hand-load-comparison-grid-to.md)
+- **Shipped:** 2026-11-25
+- **Summary:** Add the face-on 2D tip-to-tail still for midhands ZTCF plus ZVCF equals Total
+- **Next step:** Shipped in PR #15760, #15761 (merged 2026-11-25).
+
+### DL-#15703 · GUI E2E Gate Crash Under Windows Xdist
+
+- **State:** shipped
+- **Owner:** codex-ct-1
+- **Issue:** #15703
+- **Branch:** merged via #15713
+- **PR:** #15713
+- **Paths:** src/shared/python/simulation_backends/capabilities.py; tests/unit/simulation_backends; tests/ui/tools/simulation_backends
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`1cf4108f`; collated from changes/15703-make-mujoco-capability-probes-safe-under.md)
+- **Shipped:** 2026-11-25
+- **Summary:** Make MuJoCo capability probes safe under headless Windows xdist and use CPU-only MuJoCo mode for GUI tests
+- **Next step:** Shipped in PR #15713 (merged 2026-11-25).
+
+### DL-#15497 · Expose Digest-Covered Bunker Flight and Rollout Traces in Workbench API Records
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15497
+- **Branch:** merged via #15555, #15512, #15559, #15619, #15590, #15604, #15597, #15629, #15623, #15586
+- **PR:** #15555, #15512, #15559, #15619, #15590, #15604, #15597, #15629, #15623, #15586
+- **Paths:** see #15555
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`02d306f2`; collated from changes/15497-web-flight-view.md)
+- **Shipped:** 2026-11-25
+- **Summary:** Expose digest-covered bunker flight and rollout traces in workbench API records
+- **Next step:** Shipped in PR #15555, #15512, #15559, #15619, #15590, #15604, #15597, #15629, #15623, #15586 (merged 2026-11-25).
+
+### DL-#15494 · Add Fixture-Driven 3D Tip-to-Tail Stills for Midhands ZTCF Plus ZVCF Equals Total
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15494
+- **Branch:** merged via #15750, #15611, #15751, #15741, #15569, #15562
+- **PR:** #15750, #15611, #15751, #15741, #15569, #15562
+- **Paths:** see #15750
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`4b720f2b`; collated from changes/15494-strategy-torque-margins.md)
+- **Shipped:** 2026-11-25
+- **Summary:** Add fixture-driven 3D tip-to-tail stills for midhands ZTCF plus ZVCF equals Total
+- **Next step:** Shipped in PR #15750, #15611, #15751, #15741, #15569, #15562 (merged 2026-11-25).
+
+### DL-#15833 · Add Source-Attributed Legend Appearance Candidates
+
+- **State:** shipped
+- **Owner:** Codex
+- **Issue:** #15833
+- **Branch:** merged via #15840
+- **PR:** #15840
+- **Paths:** player appearance catalog, profile accessor and contract tests; morphology reference
+- **Started:** 2026-11-26
+- **Last verified:** 2026-11-27 (`d4c21a84`; collated from changes/15833-source-attributed-legend-profile-candidates.md)
+- **Shipped:** 2026-11-26
+- **Summary:** Add five source-attributed, stylized golfer profiles; preserve measurement conflicts and visual limits.
+- **Next step:** Shipped in PR #15840 (merged 2026-11-26).
+
+### DL-#15539 · Wait for Async Results Load Without Spinning the Qt Event Loop (#15539)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15539
+- **Branch:** merged via #15541
+- **PR:** #15541
+- **Paths:** see #15541
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`5a02b0c1`; collated from changes/15539-wait-for-async-results-load-without-spin.md)
+- **Shipped:** 2026-11-24
+- **Summary:** Wait for async results load without spinning the Qt event loop (#15539)
+- **Next step:** Shipped in PR #15541 (merged 2026-11-24).
+
+### DL-#15524 · Preserve the Simulation Time Origin When Exporting Contact-Interval Playback Frames.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15524
+- **Branch:** merged via #15581, #15598, #15615, #15572, #15548, #15626, #15589
+- **PR:** #15581, #15598, #15615, #15572, #15548, #15626, #15589, #16235
+- **Paths:** see #15581
+- **Started:** 2026-11-27
+- **Last verified:** 2026-12-04 (`288dfdd6`; collated from changes/15524-results-panel-impact-slow.md)
+- **Shipped:** 2026-11-23
+- **Summary:** Preserve the simulation time origin when exporting contact-interval playback frames.
+- **Next step:** Shipped in PR #15581, #15598, #15615, #15572, #15548, #15626, #15589 (merged 2026-11-23).
+
+### DL-#15399 · dE/Dt Diverging Segment Shading, Interface Transfer Glyphs, Swing-Derived Limits
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15399
+- **Branch:** merged via #15431
+- **PR:** #15431
+- **Paths:** see #15431
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`0c874082`; collated from changes/15399-segment-net-power-shading.md)
+- **Shipped:** 2026-11-22
+- **Summary:** dE/dt diverging segment shading, interface transfer glyphs, swing-derived limits
+- **Next step:** Shipped in PR #15431 (merged 2026-11-22).
+
+### DL-#15390 · Robertson–Winter Interface Power (F·V + M·Ω), Per-Segment Balance Residual, MuJoCo Adapter
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15390
+- **Branch:** merged via #15393
+- **PR:** #15393
+- **Paths:** see #15393
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`73ec5d73`; collated from changes/15390-robertson-winter-interface-power.md)
+- **Shipped:** 2026-11-21
+- **Summary:** Robertson–Winter interface power (F·v + M·ω), per-segment balance residual, MuJoCo adapter
+- **Next step:** Shipped in PR #15393 (merged 2026-11-21).
+
+### DL-#15389 · Segment Kinetic-Energy Globes, Per-Frame KE Time Series API, and Translational/Rotational Split
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15389
+- **Branch:** merged via #15391
+- **PR:** #15391
+- **Paths:** see #15391
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`889deecd`; collated from changes/15389-segment-ke-globe-overlay.md)
+- **Shipped:** 2026-11-21
+- **Summary:** Segment kinetic-energy globes, per-frame KE time series API, and translational/rotational split
+- **Next step:** Shipped in PR #15391 (merged 2026-11-21).
+
+### DL-#15383 · Measure Native Skinned Body in Showpiece Lighting Checks
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15383
+- **Branch:** merged via #15392
+- **PR:** #15392
+- **Paths:** see #15392
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`636f6e1a`; collated from changes/15383-measure-native-skinned-body-in-showpiece.md)
+- **Shipped:** 2026-11-23
+- **Summary:** Measure native skinned body in showpiece lighting checks
+- **Next step:** Shipped in PR #15392 (merged 2026-11-23).
+
+### DL-#15244 · Derive Matched Swing Qualification Ladder From AcceptanceGates + Ledger Receipts
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15244
+- **Branch:** merged via #15570
+- **PR:** #15570
+- **Paths:** see #15570
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`4c9f89a3`; collated from changes/15244-matched-swing-qualification-ladder.md)
+- **Shipped:** 2026-11-23
+- **Summary:** Derive matched swing qualification ladder from AcceptanceGates + ledger receipts
+- **Next step:** Shipped in PR #15570 (merged 2026-11-23).
+
+### DL-#15233 · Unify Spatial_Algebra Jcalc on Featherstone Passive X_J for Revolute and Prismatic Joints
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15233
+- **Branch:** merged via #15560
+- **PR:** #15560
+- **Paths:** see #15560
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`1493bc1a`; collated from changes/15233-jcalc-featherstone-passive-convention.md)
+- **Shipped:** 2026-11-23
+- **Summary:** Unify spatial_algebra jcalc on Featherstone passive X_J for revolute and prismatic joints
+- **Next step:** Shipped in PR #15560 (merged 2026-11-23).
+
+### DL-#15231 · Fix Replay Impact_to_Send_Latency_ms (Replay Quantization Plus Detect-to-Send Overhead)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15231
+- **Branch:** merged via #15567
+- **PR:** #15567
+- **Paths:** see #15567
+- **Started:** 2026-11-27
+- **Last verified:** 2026-11-27 (`e93d70af`; collated from changes/15231-impact-to-send-latency-metric.md)
+- **Shipped:** 2026-11-23
+- **Summary:** Fix replay impact_to_send_latency_ms (replay quantization plus detect-to-send overhead)
+- **Next step:** Shipped in PR #15567 (merged 2026-11-23).
+
 ### DL-#15238 · Split Positive and Negative Work and Impulse at the Zero Crossing Instead of Clipping the Trapezoid
 
 - **State:** shipped
