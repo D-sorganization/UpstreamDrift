@@ -1,0 +1,11 @@
+{
+  "issue": 16224,
+  "reason": "_run_prefix_stage was split into a stage objective and met the function-lines budget (main #16224)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/prefix_fit.py",
+      "_run_prefix_stage",
+      "function-lines"
+    ]
+  ]
+}
