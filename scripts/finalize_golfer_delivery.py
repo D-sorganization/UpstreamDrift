@@ -70,18 +70,46 @@ def catalog_profiles(repo: Path) -> dict[str, dict[str, Any]]:
     return {player: player_profile(player) for player in PLAYERS}
 
 
+def _recorded_module_paths(module: object) -> tuple[object, ...]:
+    """Return the file and package paths recorded on ``module``.
+
+    A namespace ``__path__`` recomputes itself from ``sys.modules[parent]``
+    on every iteration. After that parent has been removed, iteration raises
+    ``KeyError`` (#16268). The path stored at import time is what the checkout
+    gate must judge.
+
+    Postcondition: the result does not require the parent module to still be
+    cached.
+    """
+    file_path = getattr(module, "__file__", None)
+    search_path = getattr(module, "__path__", None)
+    if search_path is None:
+        return (file_path,)
+    if type(search_path).__name__ == "_NamespacePath":
+        return (file_path, *search_path._path)
+    return (file_path, *search_path)
+
+
+def _module_outside_checkout(module: object, repo: Path) -> bool:
+    """True when any recorded path for ``module`` resolves outside ``repo``.
+
+    Precondition: ``repo`` is an absolute path.
+    """
+    return any(
+        path and not Path(path).resolve().is_relative_to(repo)
+        for path in _recorded_module_paths(module)
+    )
+
+
 def _prepare_checkout(repo: Path) -> Path:
     repo = Path(repo).resolve(strict=True)
     if not Path(__file__).resolve().is_relative_to(repo):
         raise ValueError("Gate script is outside the verified checkout")
     for name, module in sys.modules.items():
-        if name.partition(".")[0] in {"src", "scripts"}:
-            paths = (
-                getattr(module, "__file__", None),
-                *getattr(module, "__path__", ()),
-            )
-            if any(p and not Path(p).resolve().is_relative_to(repo) for p in paths):
-                raise ValueError(f"Cached project module is outside checkout: {name}")
+        if name.partition(".")[0] in {"src", "scripts"} and _module_outside_checkout(
+            module, repo
+        ):
+            raise ValueError(f"Cached project module is outside checkout: {name}")
     sys.path[:0] = [str(repo), str(repo / "src"), str(repo / "vendor/ud-tools/src")]
     return repo
 
