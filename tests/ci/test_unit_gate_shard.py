@@ -274,6 +274,23 @@ def test_recorded_file_timings_are_packed_longest_first() -> None:
 
 
 @pytest.mark.unit
+def test_kinetic_energy_contracts_do_not_share_the_pytest_basename() -> None:
+    """Shard packing must not collect two ``test_contracts`` modules together.
+
+    Longest-first placed ``tests/unit/segment_kinetic_energy/test_contracts.py``
+    on the same leg as ``tests/shared/python/model_generation/test_contracts.py``.
+    Pytest's prepend import mode then raised ImportPathMismatchError.
+    """
+    kinetic = (
+        REPO_ROOT
+        / "tests/unit/segment_kinetic_energy/test_segment_kinetic_energy_contracts.py"
+    )
+    other = REPO_ROOT / "tests/shared/python/model_generation/test_contracts.py"
+    assert kinetic.is_file()
+    assert kinetic.stem != other.stem
+
+
+@pytest.mark.unit
 def test_unit_gate_timeout_covers_the_35_minute_cancellation() -> None:
     # Run 47364009666 cancelled a leg at 35m13s while pytest was still at 98%.
     assert _unit_gate_job()["timeout-minutes"] >= 45

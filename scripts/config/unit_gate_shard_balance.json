@@ -1,11 +1,7 @@
 {
   "source": "https://github.com/D-sorganization/UpstreamDrift/actions/runs/47340493670",
   "commit": "288dfdd6fd861926a0b7250d7c50911bee80732c",
-  "jobs": [
-    145067007757,
-    145067007785,
-    145067007711
-  ],
+  "jobs": [145067007757, 145067007785, 145067007711],
   "workers": 4,
   "shard_count": 3,
   "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited merge_group run. Nested test classes are folded into their test module. The gate packs these files longest-first across shard_count legs (#16255). workers is the xdist width of that run; these sums are not wall-clock.",
@@ -3270,7 +3266,7 @@
     "tests/unit/scripts/test_workflow_run_trust_boundary.py": 0.23,
     "tests/unit/security/test_git_executable_allowlist.py": 1.05,
     "tests/unit/security/test_subprocess_utils.py": 1.48,
-    "tests/unit/segment_kinetic_energy/test_contracts.py": 0.12,
+    "tests/unit/segment_kinetic_energy/test_segment_kinetic_energy_contracts.py": 0.12,
     "tests/unit/segment_kinetic_energy/test_render_globes.py": 0.29,
     "tests/unit/segment_kinetic_energy/test_stored_ke_shading.py": 0.54,
     "tests/unit/sg_optimizer/course/test_conditions.py": 0.98,
