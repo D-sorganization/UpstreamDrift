@@ -38,12 +38,12 @@ V1_IDENTITIES = {
         "4f7ba8250a152c1ce5db86abf33e66b77510bd4c7c58c02f7890a86a97dd355a",
     ),
     "full_body_spec_anthro_driver.json": (
-        "35c11e50499c1b9c71935e31e65a662bafbbe9f95aff5ae2409590a4dedf3c93",
-        "0f208f8e663c921fe0d88f04511dd8e337b87636051da85730baa34e9cb37921",
+        "f90f0f515ce218c95336f0af1cf33097ee2747e9329ee1a91b3babe9f6c6ccdc",
+        "19c2c5c15bfea6c42660f8c699acf5e83a34d5a135eee830e0ebc46a17204e64",
     ),
     "full_body_spec_anthro_iron7.json": (
-        "8054874fbc4c836713d66afad547c3f34a480cda54703f96fcf2b903b70ef7c6",
-        "138f038c6377b3c14629321b2dbe8bd232deda73753f48099194e19ec1fa7df5",
+        "d9f3380800c32661b6b8e705a23b3a8e4bc8e6c0acd5e4ac370a86569dcd2893",
+        "28d7525e8dbb3b20a05bf9d4c5b2c23aa044cdd5e8776354e5c283be26e4ef5c",
     ),
 }
 

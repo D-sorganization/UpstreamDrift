@@ -25,7 +25,7 @@ from enum import Enum
 import logging
 import math
 import warnings
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, TypedDict, Unpack
 
 import numpy as np
 import scipy.sparse as sp
@@ -189,6 +189,16 @@ def verify_torque_and_rate_bounds(
     return is_valid, diagnostics
 
 
+class FrameOptions(TypedDict, total=False):
+    """Optional per-frame keywords of :meth:`ContactForceAllocator.allocate`."""
+
+    trail_arm_indices: Sequence[int] | IntArray | None
+    tau_bounds: tuple[Array, Array] | None
+    grip_bounds: tuple[Array, Array] | None
+    contact_mask: Sequence[bool] | NDArray[np.bool_] | None
+    ground_normal: Array | None
+
+
 class ContactForceAllocator:
     """Rigorous QP-based contact force and actuator torque allocator."""
 
@@ -266,20 +276,24 @@ class ContactForceAllocator:
         j_ground: Array,
         j_grip: Array,
         objective: AllocationObjective | str = AllocationObjective.MINIMUM_EFFORT,
-        trail_arm_indices: Sequence[int] | IntArray | None = None,
-        tau_bounds: tuple[Array, Array] | None = None,
-        grip_bounds: tuple[Array, Array] | None = None,
-        contact_mask: Sequence[bool] | NDArray[np.bool_] | None = None,
-        ground_normal: Array | None = None,
+        *,
         atol: float = 1e-4,
+        **options: Unpack[FrameOptions],
     ) -> ContactForceAllocation:
-        """Resolve torques and contact forces matching tau_rnea exactly under constraints."""
+        """Resolve torques and contact forces matching tau_rnea exactly under constraints.
+
+        ``options`` are the optional per-frame inputs named by :class:`FrameOptions`
+        (trail-arm indices, torque and grip bounds, contact mask, ground normal).
+        """
         warnings.warn(
             "ContactForceAllocator.allocate is a legacy shim; prefer "
             "loop_nullspace.allocate_trajectory over the conic core.",
             DeprecationWarning,
             stacklevel=2,
         )
+        unknown = sorted(set(options) - set(FrameOptions.__annotations__))
+        if unknown:
+            raise TypeError(f"allocate() got unexpected keyword arguments {unknown}")
         obj = AllocationObjective.from_string(objective)
         require(
             tau_rnea.shape == (self.nv,),
@@ -304,11 +318,7 @@ class ContactForceAllocator:
                 j_ground=j_ground,
                 j_grip=j_grip,
                 objective=obj,
-                trail_arm_indices=trail_arm_indices,
-                tau_bounds=tau_bounds,
-                grip_bounds=grip_bounds,
-                contact_mask=contact_mask,
-                ground_normal=ground_normal,
+                **options,
             ),
             atol=atol,
         )
