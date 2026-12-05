@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16014 · Add Gated H2 Radius-Lock Matched-Phase Perturbation Sweep With WP-2 Qualification Gate and Model_Scenario Provenance.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16014
+- **Branch:** ag/16014-cf-cp-perturbation
+- **PR:** #16031
+- **Paths:** see #16031
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`966204e3`; collated from changes/16014-cf-cp-perturbation.md)
+- **Summary:** Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance.
+- **Next step:** Independent exact-head review by a provider other than the author and d-sorgcodexagent, then merge.
+
 ### DL-#16271 · Deleted QtAgg Canvas Idle Draw
 
 - **State:** in_review
@@ -339,6 +352,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#14476 · NP-01: Typed Experiment Spec, #14421 Metric-Registry Seam (Stub Adapter) and Deterministic #14436 Run Record for Neural Swing Policy Studies (Exploratory)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #14476
+- **Branch:** merged via #14765
+- **PR:** #14765
+- **Paths:** see #14765
+- **Started:** 2026-12-05
+- **Last verified:** 2026-12-05 (`7d6e9d1e`; collated from changes/14476-np-01-typed-experiment-spec-14421-metric.md)
+- **Summary:** NP-01: typed experiment spec, #14421 metric-registry seam (stub adapter) and deterministic #14436 run record for neural swing policy studies (exploratory)
+- **Next step:** Shipped in PR #14765.
+
 ### DL-#16013 · CF/CP WP-3 Preregistered H0 vs. H1 Inference, Hartigan Dip, Cluster Power, Held-Out ELPD, and Post-Lock Concordance.
 
 - **State:** shipped
@@ -423,10 +449,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263
+- **PR:** #16263, #16278
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`94678409`; collated from changes/16255-rebalance-unit-gate-shard-3-3-from-measu.md)
+- **Last verified:** 2026-12-05 (`0c5bdad1`; collated from changes/16255-unit-gate-longest-first.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
 - **Next step:** Shipped in PR #16263.
 
