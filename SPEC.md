@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-05 | #16221 | Split run_convergence_audit into cohesive helpers and characterize it on synthetic MAT inputs to clear its 2027-01 function-lines waiver |
 | 2026-12-05 | #16170 | Clear two 2026-12-31 Crocoddyl solve_swing_ddp architecture waivers via DdpCostWeights |
 | 2026-12-05 | #16167 | Clear three more 2026-12-31 architecture-budget waivers: per-asset screenshot writers, SegmentJoint for add_segment, club C3D marker-set guard |
 | 2026-12-05 | #16214 | Split derive_visual_skeleton into cohesive helpers to clear its 2027-01 function-lines waiver |
