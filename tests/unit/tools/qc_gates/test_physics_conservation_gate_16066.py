@@ -53,10 +53,12 @@ class TestLeadCopAndGrfShift:
             window_end_s=0.5,
         )
         assert windowed.passed is True
-        # Window is 5 samples (indices 1..5); median(first two) = -0.03 and
-        # median(last three) = 0.02, so the robust shift is 0.05, not the
-        # endpoint-only 0.08.
-        assert windowed.metrics["cop_shift_m"] == pytest.approx(0.05)
+        # Window is 5 samples (indices 1..5). Both halves take three samples
+        # and share the middle one, because a two-sample median is the mean
+        # and one outlier would manufacture the shift. median(first three)
+        # = -0.02 and median(last three) = 0.02, so the robust shift is 0.04,
+        # not the endpoint-only 0.08.
+        assert windowed.metrics["cop_shift_m"] == pytest.approx(0.04)
         assert windowed.metrics["cop_shift_endpoint_m"] == pytest.approx(0.08)
 
         masked_out = check_lead_cop_and_grf_shift(
@@ -126,6 +128,41 @@ class TestLeadCopAndGrfShift:
         assert "cop_shift_m" in result.reason
         assert result.metrics["cop_shift_m"] == pytest.approx(0.0)
         assert result.metrics["cop_shift_endpoint_m"] == pytest.approx(0.02)
+
+    def test_first_sample_outlier_in_shortest_window_cannot_certify_trend(
+        self,
+    ) -> None:
+        # MIN_WINDOW_SAMPLES is 5, so this window is the shortest the gate
+        # accepts. Its first half is two samples, and the median of two samples
+        # is their mean, which lets one outlier manufacture both verdicts.
+        times = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
+        window = {"window_start_s": 0.0, "window_end_s": 0.4}
+        result = check_lead_cop_and_grf_shift(
+            times,
+            np.array([-0.20, 0.0, 0.0, 0.0, 0.0]),
+            np.array([10.0, 50.0, 50.0, 50.0, 50.0]),
+            np.array([90.0, 50.0, 50.0, 50.0, 50.0]),
+            **window,
+        )
+
+        assert result.passed is False
+        assert result.metrics["cop_shift_m"] == pytest.approx(0.0)
+        assert result.metrics["cop_shift_m"] < 0.01
+        assert result.metrics["lead_share_delta"] == pytest.approx(0.0)
+        assert result.metrics["lead_share_delta"] < 0.05
+        assert "cop_shift_m" in result.reason
+        assert "lead_share_delta" in result.reason
+
+        flat = check_lead_cop_and_grf_shift(
+            times,
+            np.zeros(5),
+            np.full(5, 50.0),
+            np.full(5, 50.0),
+            **window,
+        )
+        assert flat.passed is False
+        assert flat.metrics["cop_shift_m"] == pytest.approx(0.0)
+        assert flat.metrics["lead_share_delta"] == pytest.approx(0.0)
 
     def test_isolated_lead_share_spike_cannot_certify_a_rising_share(
         self,

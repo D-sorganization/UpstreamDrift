@@ -91,11 +91,20 @@ def _fail(
 def _median_half_delta(values: NDArray[np.float64]) -> float:
     """Second-half median minus first-half median of ``values``.
 
-    Used in place of a two-point endpoint difference so a lone outlier sample
-    cannot, by itself, manufacture a trend across a window.
+    Each half has at least three samples, so one outlier cannot move a half
+    median. A window of five, the shortest this gate accepts, would otherwise
+    split two and three; ``numpy.median`` of two samples is their mean, and
+    that mean lets one outlier manufacture the trend. Those windows share the
+    middle sample so both halves still have three.
     """
-    half = values.size // 2
-    return float(np.median(values[half:]) - np.median(values[:half]))
+    half = int(values.size // 2)
+    if half < 3:
+        early = values[:3]
+        late = values[-3:]
+    else:
+        early = values[:half]
+        late = values[half:]
+    return float(np.median(late) - np.median(early))
 
 
 def _endpoint_delta(values: NDArray[np.float64]) -> float:
