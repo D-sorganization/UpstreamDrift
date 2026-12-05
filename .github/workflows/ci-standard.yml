@@ -1182,9 +1182,9 @@ jobs:
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
       'ubuntu-latest' || needs.pick-runner.outputs.runner }}
-    # Per leg: ~3 min setup (incl. a cached-registry release build of one
-    # crate) plus half the suite's collection and execution.
-    timeout-minutes: 35
+    # 45 minutes leaves headroom over run 47364009666, which cancelled a
+    # leg at 35m13s while pytest was still at 98% (#16255).
+    timeout-minutes: 45
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:

@@ -241,3 +241,43 @@ def test_explicit_tools_root_still_wins_over_installed_distribution(
     paths = launch_upstream_drift._launcher_bootstrap_paths(repo_root, tools_root)
 
     assert paths[0] == str(tools_root / "src" / "shared" / "python")
+
+
+def test_alias_coalesce_keeps_downstream_precondition_class() -> None:
+    """Coalescing contract aliases must not replace the downstream class.
+
+    A second ``shared.python.contracts`` load is a different class object even
+    when it is the same file. Pointing ``src.shared.python.contracts`` at that
+    copy leaves BodyParameters holding the original class, so pytest.raises
+    misses it.
+    """
+    saved = {
+        name: sys.modules.get(name)
+        for name in (
+            "contracts",
+            "shared.python.contracts",
+            "src.shared.python.contracts",
+        )
+    }
+    try:
+        body_parameters = importlib.import_module(
+            "src.shared.python.humanoid_character_builder.core.body_parameters"
+        )
+        before = body_parameters.PreconditionError
+        sys.modules.pop("shared.python.contracts", None)
+        sys.modules.pop("contracts", None)
+        importlib.import_module("shared.python.contracts")
+        from src.shared.python.ud_import_alias_policy import (
+            install_ud_canonical_shared_import_aliases,
+        )
+
+        install_ud_canonical_shared_import_aliases()
+        rebound = importlib.import_module("src.shared.python.contracts")
+        assert body_parameters.PreconditionError is before
+        assert rebound.PreconditionError is before
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
