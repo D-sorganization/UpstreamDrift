@@ -39,6 +39,11 @@ _DELETED_CANVAS_PINS: list[Any] = []
 _PINNED_CANVAS_IDS: set[int] = set()
 _FINDER_INSTALLED = False
 _EXISTING_CANVASES_SCANNED = False
+_ANIMATION_MODULE = "matplotlib.animation"
+_ANIMS_BY_FIG: weakref.WeakKeyDictionary[Any, weakref.WeakSet[Any]] = (
+    weakref.WeakKeyDictionary()
+)
+_ANIMATION_FINDER_INSTALLED = False
 
 
 def settle_qt_event_loop(*, passes: int = 5) -> None:
@@ -99,11 +104,12 @@ def _prepare_tracked_canvases_for_teardown() -> None:
             _retire_deleted_canvas(canvas)
 
 
-class _BackendQtLoader(importlib.abc.Loader):
-    """Run the real backend loader, then install the deleted-canvas guard."""
+class _ExecPatchLoader(importlib.abc.Loader):
+    """Run the real loader, then ``after(module)``."""
 
-    def __init__(self, inner: importlib.abc.Loader) -> None:
+    def __init__(self, inner: importlib.abc.Loader, after: Any) -> None:
         self._inner = inner
+        self._after = after
 
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> Any:
         create = getattr(self._inner, "create_module", None)
@@ -112,15 +118,16 @@ class _BackendQtLoader(importlib.abc.Loader):
         return create(spec)
 
     def exec_module(self, module: Any) -> None:
-        global _EXISTING_CANVASES_SCANNED
         self._inner.exec_module(module)
-        _patch_figure_canvas_qt(module)
-        # Nothing can have constructed a canvas before this import returned.
-        _EXISTING_CANVASES_SCANNED = True
+        self._after(module)
 
 
-class _BackendQtGuardFinder:
-    """Patch ``FigureCanvasQT`` when matplotlib first imports the Qt backend."""
+class _ImportGuardFinder:
+    """Wrap one module's loader the first time it is imported."""
+
+    def __init__(self, fullname: str, after: Any) -> None:
+        self._fullname = fullname
+        self._after = after
 
     def find_spec(
         self,
@@ -128,7 +135,7 @@ class _BackendQtGuardFinder:
         path: Any = None,
         target: Any = None,
     ) -> importlib.machinery.ModuleSpec | None:
-        if fullname != _QT_BACKEND_MODULE:
+        if fullname != self._fullname:
             return None
         try:
             sys.meta_path.remove(self)
@@ -141,7 +148,7 @@ class _BackendQtGuardFinder:
                 sys.meta_path.insert(0, self)
         if spec is None or spec.loader is None:
             return None
-        spec.loader = _BackendQtLoader(spec.loader)
+        spec.loader = _ExecPatchLoader(spec.loader, self._after)
         return spec
 
 
@@ -159,16 +166,33 @@ def _patch_figure_canvas_qt(module: Any) -> None:
 
     def _draw_idle(self: Any) -> None:
         # The queued timer can fire after Qt has deleted the C++ widget.
-        # ``height()`` / ``draw()`` then raise, and a later cyclic GC of this
-        # wrapper is what killed the shard 3 worker inside ``logo_env``.
+        # Matplotlib's own ``_draw_idle`` also swallows a ``RuntimeError``
+        # raised mid-draw, so a widget that dies inside ``draw()`` must be
+        # pinned on the way out. Otherwise cyclic GC of the wrapper SIGSEGVs
+        # the shard 3 worker inside ``logo_env``.
         if _cpp_deleted(self):
             _retire_deleted_canvas(self)
             return
-        original_draw_idle(self)
+        try:
+            original_draw_idle(self)
+        except RuntimeError as exc:
+            if _cpp_deleted(self) or "deleted" in str(exc):
+                _retire_deleted_canvas(self)
+                return
+            raise
+        if _cpp_deleted(self):
+            _retire_deleted_canvas(self)
 
     cls.__init__ = __init__
     cls._draw_idle = _draw_idle
     setattr(cls, _GUARD_ATTR, True)
+
+
+def _after_qt_backend_import(module: Any) -> None:
+    """Patch ``FigureCanvasQT`` and record that no earlier canvas can exist."""
+    global _EXISTING_CANVASES_SCANNED
+    _patch_figure_canvas_qt(module)
+    _EXISTING_CANVASES_SCANNED = True
 
 
 def install_deleted_qtagg_idle_guard() -> None:
@@ -182,21 +206,22 @@ def install_deleted_qtagg_idle_guard() -> None:
     global _EXISTING_CANVASES_SCANNED, _FINDER_INSTALLED
     module = sys.modules.get(_QT_BACKEND_MODULE)
     if not _FINDER_INSTALLED:
-        sys.meta_path.insert(0, _BackendQtGuardFinder())
+        sys.meta_path.insert(
+            0, _ImportGuardFinder(_QT_BACKEND_MODULE, _after_qt_backend_import)
+        )
         _FINDER_INSTALLED = True
-    if module is None:
-        return
-    # Already imported: ``__init__`` wrapping cannot see existing instances.
-    _patch_figure_canvas_qt(module)
-    if _EXISTING_CANVASES_SCANNED:
-        return
-    _EXISTING_CANVASES_SCANNED = True
-    for obj in gc.get_objects():
-        try:
-            if isinstance(obj, module.FigureCanvasQT):
-                _QT_CANVASES.add(obj)
-        except (ReferenceError, TypeError):
-            continue
+    if module is not None:
+        # Already imported: ``__init__`` wrapping cannot see existing instances.
+        _patch_figure_canvas_qt(module)
+        if not _EXISTING_CANVASES_SCANNED:
+            _EXISTING_CANVASES_SCANNED = True
+            for obj in gc.get_objects():
+                try:
+                    if isinstance(obj, module.FigureCanvasQT):
+                        _QT_CANVASES.add(obj)
+                except (ReferenceError, TypeError):
+                    continue
+    _install_animation_tracker()
 
 
 def _halt_animation(anim: Any) -> None:
@@ -214,24 +239,69 @@ def _halt_animation(anim: Any) -> None:
                 method()
 
 
-def _stop_animations_on_figures(figures: list[Any]) -> None:
-    """Stop :class:`~matplotlib.animation.Animation` objects tied to ``figures``.
-
-    Embedded :class:`~src.shared.python.plotting.mpl_canvas.MplCanvas` figures are
-    not in ``Gcf``, so this uses a narrow ``gc.get_objects()`` scan only when at
-    least one live embedded canvas exists — not on every unit test.
-    """
-    if not figures or "matplotlib.animation" not in sys.modules:
-        return
+def _remember_animation(fig: Any, anim: Any) -> None:
+    """Record ``anim`` against ``fig`` without retaining either."""
     try:
-        from matplotlib.animation import Animation
-    except ImportError:
+        bucket = _ANIMS_BY_FIG.get(fig)
+    except TypeError:
         return
-    fig_ids = {id(fig) for fig in figures}
+    if bucket is None:
+        bucket = weakref.WeakSet()
+        try:
+            _ANIMS_BY_FIG[fig] = bucket
+        except TypeError:
+            return
+    bucket.add(anim)
 
-    for obj in gc.get_objects():
-        if isinstance(obj, Animation) and id(getattr(obj, "_fig", None)) in fig_ids:
-            _halt_animation(obj)
+
+def _patch_animation_class(module: Any) -> None:
+    """Register each new ``Animation`` against its figure. Idempotent."""
+    cls = module.Animation
+    if getattr(cls, "_ud_anim_tracked", False):
+        return
+    original_init = cls.__init__
+
+    def __init__(self: Any, fig: Any, *args: Any, **kwargs: Any) -> None:
+        original_init(self, fig, *args, **kwargs)
+        _remember_animation(fig, self)
+
+    cls.__init__ = __init__
+    cls._ud_anim_tracked = True
+
+
+def _install_animation_tracker() -> None:
+    """Track animations by figure so teardown does not scan the heap.
+
+    Postcondition: a later ``Animation(fig)`` is recorded under ``fig``.
+    Idempotent. If the module is already imported, the live class is patched.
+    """
+    global _ANIMATION_FINDER_INSTALLED
+    if not _ANIMATION_FINDER_INSTALLED:
+        sys.meta_path.insert(
+            0, _ImportGuardFinder(_ANIMATION_MODULE, _patch_animation_class)
+        )
+        _ANIMATION_FINDER_INSTALLED = True
+    module = sys.modules.get(_ANIMATION_MODULE)
+    if module is not None:
+        _patch_animation_class(module)
+
+
+def _stop_animations_on_figures(figures: list[Any]) -> None:
+    """Stop animations recorded for ``figures``.
+
+    Embedded canvases are absent from ``Gcf``. Their animations are recorded
+    at construction, so teardown does not walk ``gc.get_objects()``.
+
+    Postcondition: every animation recorded for one of ``figures`` is halted.
+    """
+    if not figures:
+        return
+    for fig in figures:
+        anims = _ANIMS_BY_FIG.get(fig)
+        if not anims:
+            continue
+        for anim in tuple(anims):
+            _halt_animation(anim)
 
 
 def _close_embedded_mpl_canvases() -> None:
