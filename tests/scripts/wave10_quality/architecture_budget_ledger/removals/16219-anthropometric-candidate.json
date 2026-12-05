@@ -1,0 +1,11 @@
+{
+  "issue": 16219,
+  "reason": "anthropometric_candidate was split into helpers and met the function-lines budget (#16219)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/anthropometric_candidate.py",
+      "anthropometric_candidate",
+      "function-lines"
+    ]
+  ]
+}

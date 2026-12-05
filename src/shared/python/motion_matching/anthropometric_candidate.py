@@ -186,6 +186,29 @@ def anthropometric_candidate(
         raise ValueError("Stature and mass must be positive")
     doc = json_copy(document)
     names = {_suffix(b["name"]): b["name"] for b in doc["bodies"]}
+    doc = scale_segments(doc, _arm_length_scales(doc, names, stature_m, mass_kg))
+    _set_segment_masses(doc, names, stature_m, mass_kg)
+    _split_foot_masses(
+        doc, names, segment_parameters(stature_m, mass_kg, "foot").mass_kg
+    )
+    total = sum(s["mass_kg"] for b in doc["bodies"] for s in b["solids"])
+    if abs(total - mass_kg) > 0.10 * mass_kg:
+        raise ValueError(
+            f"Candidate mass {total:.1f} kg is not within 10 % of {mass_kg} kg"
+        )
+    _stamp_candidate(doc, stature_m, mass_kg)
+    return doc
+
+
+def _arm_length_scales(
+    doc: dict[str, Any], names: Mapping[str, str], stature_m: float, mass_kg: float
+) -> dict[str, float]:
+    """Per-body length scales for both arms and both hub links.
+
+    Upper arms match de Leva shoulder to elbow; the two forearm bodies split de
+    Leva elbow to wrist in their current proportion; hub links span half the
+    biacromial breadth.
+    """
     anchors = zero_pose_joint_positions(doc)
 
     def length(joint_a: str, joint_b: str) -> float:
@@ -202,11 +225,11 @@ def anthropometric_candidate(
                 j["name"] for j in doc["joints"] if f"{word} {part}" in j["name"]
             )
 
-        shoulder = joint_named("Shoulder Joint")
+        joint_named("Shoulder Joint")  # the arm chain must be complete
+        joint_named("Scapula")
         elbow = joint_named("Elbow Joint")
         forearm_joint = joint_named("Forearm")
         wrist = joint_named("Wrist")
-        scap = joint_named("Scapula")
         scales[names[f"{side}UpperArm"]] = _scale_for_length(
             doc, names[f"{side}UpperArm"], upper_arm
         )
@@ -224,8 +247,13 @@ def anthropometric_candidate(
         scales[names[f"Hubto{side}S"]] = _scale_for_length(
             doc, names[f"Hubto{side}S"], BIACROMIAL_FRACTION_OF_STATURE * stature_m / 2
         )
-    doc = scale_segments(doc, scales)
+    return scales
 
+
+def _set_segment_masses(
+    doc: dict[str, Any], names: Mapping[str, str], stature_m: float, mass_kg: float
+) -> None:
+    """Set trunk, head, hub-link, arm and leg solids from de Leva, in place."""
     trunk = segment_parameters(stature_m, mass_kg, "trunk")
     head = segment_parameters(stature_m, mass_kg, "head")
     _set_segment_solid(
@@ -254,7 +282,15 @@ def anthropometric_candidate(
             mass_kg,
             params.mass_kg * share,
         )
-    foot = segment_parameters(stature_m, mass_kg, "foot").mass_kg
+
+
+def _split_foot_masses(
+    doc: dict[str, Any], names: Mapping[str, str], foot_mass_kg: float
+) -> None:
+    """Give each talus and toes its FOOT_SPLIT share of the foot, in place.
+
+    Inertia scales with the mass ratio; massless solids are left alone.
+    """
     for side in ("r", "l"):
         for part in ("talus", "toes"):
             entry = next(
@@ -262,16 +298,15 @@ def anthropometric_candidate(
             )
             for solid in entry["solids"]:
                 if solid["mass_kg"] > 0:
-                    ratio = FOOT_SPLIT[part] * foot / solid["mass_kg"]
-                    solid["mass_kg"] = FOOT_SPLIT[part] * foot
+                    ratio = FOOT_SPLIT[part] * foot_mass_kg / solid["mass_kg"]
+                    solid["mass_kg"] = FOOT_SPLIT[part] * foot_mass_kg
                     solid["inertia_com_kg_m2"] = (
                         ratio * np.asarray(solid["inertia_com_kg_m2"])
                     ).tolist()
-    total = sum(s["mass_kg"] for b in doc["bodies"] for s in b["solids"])
-    if abs(total - mass_kg) > 0.10 * mass_kg:
-        raise ValueError(
-            f"Candidate mass {total:.1f} kg is not within 10 % of {mass_kg} kg"
-        )
+
+
+def _stamp_candidate(doc: dict[str, Any], stature_m: float, mass_kg: float) -> None:
+    """Record the subject, qualification note and provenance, in place."""
     doc["subject"] = {
         "stature_m": stature_m,
         "mass_kg": mass_kg,
@@ -284,8 +319,8 @@ def anthropometric_candidate(
         str(doc.get("provenance", ""))
         + f" | anthropometric candidate at {stature_m:.3f} m, {mass_kg:.1f} kg"
     )
-    return doc
 
 
 def json_copy(document: Mapping[str, Any]) -> dict[str, Any]:
+    """A deep copy of a JSON-serializable document via a JSON round trip."""
     return json.loads(json.dumps(document))
