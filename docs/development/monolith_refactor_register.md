@@ -23,6 +23,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
+| 1198 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1198 | `src/tools/capture_rig/gui.py` |
 | 1197 | `src/bunkershot3d/solvers/mpm/verification.py` |
 | 1197 | `src/launchers/launcher_diagnostics.py` |
