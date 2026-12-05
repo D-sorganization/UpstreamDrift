@@ -1,0 +1,11 @@
+{
+  "issue": 16256,
+  "reason": "main was split into helpers and met the function-lines budget (PR #16256)",
+  "removed": [
+    [
+      "docs/development/full_body_models/evidence/ground_support/mjx_trajectory_optimisation.py",
+      "main",
+      "function-lines"
+    ]
+  ]
+}
