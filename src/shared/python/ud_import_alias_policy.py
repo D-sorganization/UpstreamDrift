@@ -79,6 +79,18 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
     """
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+        """Resolve pinned and UD-owned modules before the shared alias finder.
+
+        The canonical chat UI builder loads from the pinned Tools provider.
+        Its legacy spelling, and ``shared.python`` names under
+        ``UD_OWNED_SHARED_PYTHON_ROOTS``, alias that provider or UD's copy.
+        Every other name is delegated to the parent finder.
+
+        Preconditions: ``fullname`` is a dotted module name.
+        Postcondition: a module spec, or None when the parent finder declines.
+        The pinned-provider path raises ``ModuleNotFoundError`` or
+        ``ImportError`` when that provider cannot be loaded.
+        """
         if fullname == _CHAT_UI_BUILDER_CANONICAL:
             return self._pinned_chat_ui_builder_spec(fullname)
         if fullname == _CHAT_UI_BUILDER_LEGACY:
@@ -168,6 +180,36 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
             allowed_roots = _DOWNSTREAM_SRC_ALIAS_ROOTS
             return (root, ".".join(parts[4:])) if root in allowed_roots else (None, "")
         return super()._parse(fullname)
+
+    def _aliases(self, root: str, suffix: str) -> list[str]:
+        """Return alias spellings without retargeting downstream contracts.
+
+        Preconditions: ``root`` is a non-empty shared package name. ``suffix``
+        is the dotted remainder, or empty for the package itself.
+
+        ``_canonical_module`` points every returned name at one module object.
+        ``src.shared.python.contracts`` is the class identity BodyParameters
+        captures at import. Including that spelling folds a later
+        ``shared.python.contracts`` copy onto it and makes ``pytest.raises``
+        miss ``PreconditionError``. Other shared roots keep their aliases.
+
+        Postcondition: when ``root`` is ``contracts``, no returned name starts
+        with ``src.shared.python.``; otherwise the parent alias list is
+        unchanged. Every returned name is non-empty.
+        """
+        if not isinstance(root, str) or not root:
+            raise ValueError("alias root must be a non-empty string")
+        if not isinstance(suffix, str):
+            raise TypeError("alias suffix must be a string")
+        aliases = super()._aliases(root, suffix)
+        if root != "contracts":
+            return aliases
+        kept = [
+            alias for alias in aliases if not alias.startswith("src.shared.python.")
+        ]
+        if not kept or any(not alias for alias in kept):
+            raise ValueError("alias list must contain usable module names")
+        return kept
 
 
 def _sync_contract_level_aliases(
