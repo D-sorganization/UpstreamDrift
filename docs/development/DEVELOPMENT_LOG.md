@@ -1937,10 +1937,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16082
 - **Branch:** merged via #16114
-- **PR:** #16114, #16111, #16090, #16127, #16095, #16099, #16094, #16085, #16084, #16092, #16110, #16091
+- **PR:** #16114, #16111, #16090, #16127, #16095, #16099, #16094, #16085, #16084, #16092, #16110, #16091, #16131
 - **Paths:** see #16114
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`97fc3c1d`; collated from changes/16082-tiger-woods-2000-export-exact-hash-pinne.md)
+- **Last verified:** 2026-12-05 (`e4caa046`; collated from changes/16082-impulse-ramp-filter.md)
 - **Summary:** Wire the closed-loop dual-grip projection into the native_viewer_export MuJoCo worker behind --closed-loop-grip (#16082).
 - **Next step:** Shipped in PR #16114.
 
@@ -2600,10 +2600,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15029
 - **Branch:** cursor/budget-wave0-reconcile-88ba
-- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221
+- **PR:** #15162, #15174, #16194, #16191, #16231, #16236, #16197, #16241, #16193, #16196, #16240, #16208, #16238, #16224, #16256, #16217, #16218, #16214, #16221, #16260, #16254, #16198
 - **Paths:** see #15162
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-05 (`55af01f0`; collated from changes/15029-split-run-convergence-audit-into-cohesiv.md)
+- **Last verified:** 2026-12-05 (`49f6ec9d`; collated from changes/15029-split-hip-rotation-zero-and-apply-hip-ca.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
 
