@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import time
+import weakref
 
 import pytest
 
@@ -120,3 +122,47 @@ def test_headless_teardown_stops_embedded_mplcanvas_animation() -> None:
     finally:
         if not canvas._canvas_closed:
             canvas.close_canvas()
+
+
+def test_deleted_qtagg_idle_draw_does_not_touch_freed_cpp() -> None:
+    """A deleted QtAgg canvas must not draw, and must survive later GC (#16271).
+
+    ``unit-test-gate`` shard 3/3 runs Qt canvas tests in the same xdist worker
+    as ``logo_env``. ``draw_idle`` posts ``_draw_idle`` on a ``QTimer``. When
+    that fires after Qt has deleted the C++ object, matplotlib raises
+    ``RuntimeError: wrapped C/C++ object of type FigureCanvasQTAgg has been
+    deleted``. The Python wrapper then stays in a reference cycle until a
+    later allocation (FastAPI ``include_router`` inside ``logo_env``) collects
+    it and the worker SIGSEGV's.
+    """
+    pytest.importorskip("PyQt6")
+    pytest.importorskip("matplotlib")
+    from PyQt6 import sip
+    from PyQt6.QtWidgets import QApplication
+
+    if QApplication.instance() is None:
+        QApplication([])
+    import matplotlib
+
+    matplotlib.use("QtAgg", force=True)
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from matplotlib.figure import Figure
+
+    canvas = FigureCanvasQTAgg(Figure())
+    canvas.draw_idle()
+    assert canvas._draw_pending is True
+    sip.delete(canvas)
+    assert sip.isdeleted(canvas)
+
+    canvas._draw_idle()
+
+    assert canvas._draw_pending is False
+    from tests.helpers.headless_gui_teardown import headless_test_teardown
+
+    headless_test_teardown()
+    ref = weakref.ref(canvas)
+    del canvas
+    gc.collect()
+    survivor = ref()
+    assert survivor is not None
+    survivor._draw_idle()
