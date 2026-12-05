@@ -263,15 +263,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/prefix_fit.py",
-      "symbol": "_run_prefix_stage",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #9921: prefix stage coordinator handles De Casteljau continuity, bounds, and gate enforcement across ladder horizons (184 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/full_body_models/build_full_body_spec.py",
       "symbol": "main",
       "rule": "function-lines",
@@ -341,24 +332,6 @@
       "owner": "@dieterolson @D-sorganization/core-maintainers",
       "issue": 15029,
       "reason": "Issue #10396: apply_segment_scaling scales joint frames, attached meshes, COM positions, and inertia matrices under fixed_mass or density_preserving policies (149 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/tour_matching/view_package.py",
-      "symbol": "build_golf_view_package",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10403: build_golf_view_package packages model variants, verifies hashes, renders keyframe milestone stills, and exports reproducible video (187 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/tour_matching/view_package.py",
-      "symbol": "build_golf_view_package",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10403: build_golf_view_package accepts trajectory, variant, presets, paths, digest hashes, and event milestones (12 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {
