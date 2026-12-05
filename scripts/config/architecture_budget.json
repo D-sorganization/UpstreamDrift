@@ -111,24 +111,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/physics/impact_model/solver.py",
-      "symbol": "ImpactSolverAPI.solve_impact",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10193: solve_impact preserves complete clubhead kinematics (angular velocity, loft, lie, MOI) to avoid lossy slicing before impact solver; callers migrate to solve_pre_impact_state (12 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/physics/impact_model/solver.py",
-      "symbol": "ImpactSolverAPI.solve_with_gear_effect",
-      "rule": "parameters",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #10193: solve_with_gear_effect preserves complete clubhead kinematics (angular velocity, loft, lie, MOI) to avoid lossy slicing before impact solver; callers migrate to solve_pre_impact_state (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "scripts/research/proximal_distal_energy/make_articulated_native_constraint_discrepancy_figure.py",
       "symbol": "make_figure",
       "rule": "function-lines",
