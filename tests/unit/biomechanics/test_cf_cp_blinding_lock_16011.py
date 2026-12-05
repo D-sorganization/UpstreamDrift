@@ -614,6 +614,77 @@ def test_release_observables_store_read_only_copies_of_their_channels() -> None:
     assert obs.radius_of_curvature_m[0] == 0.2
 
 
+def test_negative_curvature_is_refused_as_a_domain_error_not_a_capped_sample() -> None:
+    """A hub curvature is a norm, so a negative one is not a low one.
+
+    Recorded as the ``negative_kappa_counts_as_capped`` advisory on the exact-head
+    acceptance review of #16028 (commit 4f60b028fc397fb38012beab0f22898d37f1d534):
+    ``radius_is_capped`` is ``kappa <= ceiling``, so a directly constructed negative
+    curvature satisfies every channel relation at once. The ceiling bound is met, the
+    flag equals "radii at the ceiling", the re-derived predicate agrees the sample is
+    capped, and the measured set is therefore empty, so the reciprocal ``allclose``
+    passes vacuously. The bundle published 1e8 m as an honest near-zero curvature,
+    which is the exact presentation diagnostic R4 was written against.
+    ``compute_release_observables`` cannot emit one -- kappa is
+    ``||v x a|| / |v||^3`` -- so this is the record's own boundary, and the record is
+    where WP-1's attestation lives.
+    """
+    n = 5
+    t = np.linspace(0.0, 1.0, n)
+    zero = np.zeros(n)
+    with pytest.raises(ValueError, match="non-negative"):
+        ReleaseObservables(
+            t,
+            np.full(n, -5.0),
+            zero,
+            zero,
+            zero,
+            np.full(n, RADIUS_CEILING_M),
+            np.ones(n, dtype=bool),
+        )
+    # One bad row among otherwise measurable curvatures names the curvature as the
+    # cause instead of the flag: the predicate check alone would report a flag that
+    # "must be the ceiling predicate" while the fabricated kappa is the real fault.
+    mixed = np.full(n, 5.0)
+    mixed[2] = -1.0
+    with pytest.raises(ValueError, match="non-negative"):
+        ReleaseObservables(
+            t,
+            mixed,
+            zero,
+            zero,
+            zero,
+            np.full(n, 0.2),
+            np.zeros(n, dtype=bool),
+        )
+
+
+def test_zero_curvature_stays_a_capped_sample_and_not_an_invalid_one() -> None:
+    """The domain guard is strict negativity, because zero is what caps a row.
+
+    A stationary or straight hub has kappa = 0 by construction, and the ceiling exists
+    precisely to publish that sample as unmeasurable. A guard written ``kappa <= 0``
+    would refuse the module's own straight-line rows, so this pins the boundary from
+    the permissive side.
+    """
+    n = 7
+    t = np.linspace(0.0, 1.0, n)
+    zero = np.zeros(n)
+    obs = ReleaseObservables(
+        t,
+        zero,
+        np.zeros(n),
+        np.zeros(n),
+        np.zeros(n),
+        np.full(n, RADIUS_CEILING_M),
+        np.ones(n, dtype=bool),
+    )
+    assert np.all(obs.radius_is_capped)
+    np.testing.assert_array_equal(
+        obs.radius_of_curvature_m, np.full(n, RADIUS_CEILING_M)
+    )
+
+
 def test_revealed_tag_stores_the_normalized_identity_and_a_registered_regime() -> None:
     """The released side agrees with the sealed side about what a label is.
 

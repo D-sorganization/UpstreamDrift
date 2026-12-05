@@ -110,3 +110,19 @@ def test_cli_execution_modes(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert main(["--workflow", str(bad_wf), "--strict"]) == 1
+
+
+def test_timeout_prone_jobs_do_not_clone_full_history() -> None:
+    """Full-history clones cancelled these jobs at checkout (PRs 16167-16172)."""
+    root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    expected = {
+        "ci-standard.yml": "companion-workflows",
+        "pr-size-gate.yml": "pr-size",
+        "docs-ci.yml": "docs-quality-gate",
+    }
+    for workflow, job in expected.items():
+        depths = {
+            c.job_name: c.fetch_depth
+            for c in inventory_workflow_checkouts(root / workflow)
+        }
+        assert depths[job] not in (None, 0), f"{workflow}:{job} clones full history"

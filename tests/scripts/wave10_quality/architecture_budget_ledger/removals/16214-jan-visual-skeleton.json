@@ -1,0 +1,11 @@
+{
+  "issue": 16214,
+  "reason": "derive_visual_skeleton met the function-lines budget after the helper split (PR #16214)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/visual_skeleton.py",
+      "derive_visual_skeleton",
+      "function-lines"
+    ]
+  ]
+}

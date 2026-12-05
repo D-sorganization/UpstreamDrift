@@ -177,6 +177,15 @@ def verify_screenshot_record(
                 f"record {record_id!r}: viewport width and height must be positive integers"
             )
 
+    violations.extend(_captured_asset_violations(record, record_id, repo_root))
+    return violations
+
+
+def _captured_asset_violations(
+    record: Mapping[str, Any], record_id: str, repo_root: Path
+) -> list[str]:
+    """The captured PNG exists in the repo and matches its declared hash and size."""
+    violations: list[str] = []
     target, reason = _resolve_asset(record.get("path"), repo_root)
     if target is None:
         violations.append(f"record {record_id!r}: {reason}")
@@ -244,31 +253,7 @@ def parse_registry(
     workflow_ids: Set[str] | None = None,
 ) -> dict[str, Any]:
     """Parse, validate, and index the governed screenshot registry."""
-    raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
-
-    try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        raise ScreenshotContractError(
-            f"corrupt screenshot registry JSON: {exc}"
-        ) from exc
-
-    if not isinstance(data, Mapping):
-        raise ScreenshotContractError("screenshot registry must be a JSON object")
-
-    if data.get("registry_id") != REGISTRY_ID:
-        raise ScreenshotContractError(
-            f"registry_id must be {REGISTRY_ID!r}, got {data.get('registry_id')!r}"
-        )
-    if data.get("version") != REGISTRY_VERSION:
-        raise ScreenshotContractError(
-            f"registry version must be {REGISTRY_VERSION!r}, got {data.get('version')!r}"
-        )
-
-    raw_records = data.get("records")
-    if not isinstance(raw_records, list):
-        raise ScreenshotContractError("screenshot registry 'records' must be a list")
-
+    raw_records = _registry_records(payload)
     seen_ids: set[str] = set()
     records: list[dict[str, Any]] = []
     catalog_records: list[dict[str, Any]] = []
@@ -353,6 +338,35 @@ def parse_registry(
     }
 
 
+def _registry_records(payload: bytes | str) -> list[Any]:
+    """The raw ``records`` list of a registry whose JSON and header are valid."""
+    raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
+
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ScreenshotContractError(
+            f"corrupt screenshot registry JSON: {exc}"
+        ) from exc
+
+    if not isinstance(data, Mapping):
+        raise ScreenshotContractError("screenshot registry must be a JSON object")
+
+    if data.get("registry_id") != REGISTRY_ID:
+        raise ScreenshotContractError(
+            f"registry_id must be {REGISTRY_ID!r}, got {data.get('registry_id')!r}"
+        )
+    if data.get("version") != REGISTRY_VERSION:
+        raise ScreenshotContractError(
+            f"registry version must be {REGISTRY_VERSION!r}, got {data.get('version')!r}"
+        )
+
+    raw_records = data.get("records")
+    if not isinstance(raw_records, list):
+        raise ScreenshotContractError("screenshot registry 'records' must be a list")
+    return raw_records
+
+
 def load_and_parse_registry(
     repo_root: Path,
     source_commit: str,
@@ -396,24 +410,53 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
 
     Uses Matplotlib with headless Agg backend (zero X11/display dependencies).
     Generates exact-dimension, accessible PNG assets with clear visual indicators.
+    Postcondition: each key is its PNG's file stem inside ``target_dir``.
     """
     import matplotlib
 
     matplotlib.use("Agg")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    writers = (
+        _pendulum_light,
+        _pendulum_dark,
+        _pendulum_mobile,
+        _tour_matching_viewer,
+        _project_map,
+        _rate_of_closure,
+    )
+    generated = {path.stem: path for path in (w(target_dir) for w in writers)}
+    if len(generated) != len(writers):
+        raise ScreenshotContractError("representative asset names must be unique")
+    return generated
+
+
+def _figure(facecolor: str, size_px: tuple[int, int] = (1280, 720)) -> Any:
+    """A 100-dpi constrained-layout Figure exactly ``size_px`` pixels in size."""
     from matplotlib.figure import Figure
 
-    target_dir.mkdir(parents=True, exist_ok=True)
-    generated: dict[str, Path] = {}
-
-    # 1. Pendulum Simulator - Light Desktop (1280x720)
-    p_light_path = target_dir / "pendulum_simulator_light_1280x720.png"
-    fig = Figure(
-        figsize=(12.8, 7.2), dpi=100, layout="constrained", facecolor="#f8f9fa"
+    width, height = size_px
+    return Figure(
+        figsize=(width / 100, height / 100),
+        dpi=100,
+        layout="constrained",
+        facecolor=facecolor,
     )
-    axs = fig.subplots(1, 2)
+
+
+def _pendulum_series() -> tuple[list[float], list[float], list[float]]:
+    """Time and the two damped joint angles shared by the pendulum assets."""
     t = [i * 0.01 for i in range(200)]
     theta1 = [math.sin(ti * 4.0) * math.exp(-0.2 * ti) for ti in t]
     phi = [math.cos(ti * 6.0) * math.exp(-0.15 * ti) for ti in t]
+    return t, theta1, phi
+
+
+def _pendulum_light(target_dir: Path) -> Path:
+    """1. Pendulum Simulator - Light Desktop (1280x720)."""
+    p_light_path = target_dir / "pendulum_simulator_light_1280x720.png"
+    fig = _figure("#f8f9fa")
+    axs = fig.subplots(1, 2)
+    t, theta1, phi = _pendulum_series()
 
     axs[0].plot(t, theta1, label="theta1 (rad)", color="#0d6efd", linewidth=2.0)
     axs[0].plot(
@@ -434,14 +477,15 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     axs[1].grid(True, alpha=0.3, color="#adb5bd")
 
     fig.savefig(p_light_path, format="png", facecolor=fig.get_facecolor())
-    generated["pendulum_simulator_light_1280x720"] = p_light_path
+    return p_light_path
 
-    # 2. Pendulum Simulator - Dark Desktop (1280x720)
+
+def _pendulum_dark(target_dir: Path) -> Path:
+    """2. Pendulum Simulator - Dark Desktop (1280x720)."""
     p_dark_path = target_dir / "pendulum_simulator_dark_1280x720.png"
-    fig_d = Figure(
-        figsize=(12.8, 7.2), dpi=100, layout="constrained", facecolor="#1a1a2e"
-    )
+    fig_d = _figure("#1a1a2e")
     axs_d = fig_d.subplots(1, 2)
+    t, theta1, phi = _pendulum_series()
     for ax in axs_d:
         ax.set_facecolor("#16213e")
         ax.tick_params(colors="#e0e0e0")
@@ -472,14 +516,15 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     axs_d[1].grid(True, alpha=0.25, color="#2a2a40")
 
     fig_d.savefig(p_dark_path, format="png", facecolor=fig_d.get_facecolor())
-    generated["pendulum_simulator_dark_1280x720"] = p_dark_path
+    return p_dark_path
 
-    # 3. Pendulum Simulator - Dark Mobile Responsive (375x667)
+
+def _pendulum_mobile(target_dir: Path) -> Path:
+    """3. Pendulum Simulator - Dark Mobile Responsive (375x667)."""
     p_mob_path = target_dir / "pendulum_simulator_dark_375x667.png"
-    fig_m = Figure(
-        figsize=(3.75, 6.67), dpi=100, layout="constrained", facecolor="#1a1a2e"
-    )
+    fig_m = _figure("#1a1a2e", (375, 667))
     axs_m = fig_m.subplots(2, 1)
+    t, theta1, phi = _pendulum_series()
     for ax in axs_m:
         ax.set_facecolor("#16213e")
         ax.tick_params(colors="#e0e0e0", labelsize=8)
@@ -499,13 +544,13 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     axs_m[1].grid(True, alpha=0.25, color="#2a2a40")
 
     fig_m.savefig(p_mob_path, format="png", facecolor=fig_m.get_facecolor())
-    generated["pendulum_simulator_dark_375x667"] = p_mob_path
+    return p_mob_path
 
-    # 4. Tour Matching Viewer - Dark Desktop (1280x720)
+
+def _tour_matching_viewer(target_dir: Path) -> Path:
+    """4. Tour Matching Viewer - Dark Desktop (1280x720)."""
     tm_path = target_dir / "tour_matching_viewer_dark_1280x720.png"
-    fig_tm = Figure(
-        figsize=(12.8, 7.2), dpi=100, layout="constrained", facecolor="#121212"
-    )
+    fig_tm = _figure("#121212")
     axs_tm = fig_tm.subplots(1, 2)
     for ax in axs_tm:
         ax.set_facecolor("#1e1e1e")
@@ -534,13 +579,13 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     axs_tm[1].grid(True, alpha=0.2, color="#444444")
 
     fig_tm.savefig(tm_path, format="png", facecolor=fig_tm.get_facecolor())
-    generated["tour_matching_viewer_dark_1280x720"] = tm_path
+    return tm_path
 
-    # 5. Project Map - Dark Desktop (1280x720)
+
+def _project_map(target_dir: Path) -> Path:
+    """5. Project Map - Dark Desktop (1280x720)."""
     pm_path = target_dir / "project_map_dark_1280x720.png"
-    fig_pm = Figure(
-        figsize=(12.8, 7.2), dpi=100, layout="constrained", facecolor="#0f172a"
-    )
+    fig_pm = _figure("#0f172a")
     ax_pm = fig_pm.subplots()
     ax_pm.set_facecolor("#1e293b")
     ax_pm.tick_params(colors="#94a3b8")
@@ -563,13 +608,13 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     ax_pm.grid(True, alpha=0.2, color="#334155")
 
     fig_pm.savefig(pm_path, format="png", facecolor=fig_pm.get_facecolor())
-    generated["project_map_dark_1280x720"] = pm_path
+    return pm_path
 
-    # 6. Rate of Closure - Dark Desktop (1280x720)
+
+def _rate_of_closure(target_dir: Path) -> Path:
+    """6. Rate of Closure - Dark Desktop (1280x720)."""
     roc_path = target_dir / "rate_of_closure_dark_1280x720.png"
-    fig_roc = Figure(
-        figsize=(12.8, 7.2), dpi=100, layout="constrained", facecolor="#18181b"
-    )
+    fig_roc = _figure("#18181b")
     ax_roc = fig_roc.subplots()
     ax_roc.set_facecolor("#27272a")
     ax_roc.tick_params(colors="#d4d4d8")
@@ -589,6 +634,4 @@ def generate_representative_assets(target_dir: Path) -> dict[str, Path]:
     ax_roc.legend(facecolor="#27272a", edgecolor="#f59e0b", labelcolor="#fafafa")
 
     fig_roc.savefig(roc_path, format="png", facecolor=fig_roc.get_facecolor())
-    generated["rate_of_closure_dark_1280x720"] = roc_path
-
-    return generated
+    return roc_path

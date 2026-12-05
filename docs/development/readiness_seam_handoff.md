@@ -127,7 +127,8 @@ byte-identical to canonical (convergence), and still forbids anything else.
 ## Commands
 
 ```bash
-python -m scripts.shared_tools.divergence_inventory --write
+python -m scripts.shared_tools.divergence_inventory --shard  # default for feature PRs
+# python -m scripts.shared_tools.divergence_inventory --write  # pin bumps / periodic compaction only
 python scripts/shared_tools/check_seam_drift.py
 python -m scripts.shared_tools.check_tools_pins
 python -m pytest tests/unit/repo_hygiene/test_vendored_tools_fallback.py -q
@@ -136,6 +137,7 @@ python -m pytest tests/unit/repo_hygiene/test_tools_child_copy_contract.py -q
 
 Retiring a cluster: confirm every tracked file is byte-identical to the pinned
 tree (`git ls-files` — a bare `cmp` sweep counts `__pycache__` and lies), delete,
-set the ruling to `cleaned`, regenerate the inventory, and confirm the drift gate
-still passes. Never mark `cleaned` without deleting: that switches the gate from
+set the ruling to `cleaned`, update the inventory with `--shard` (use `--write`
+only for pin bumps or periodic compaction), and confirm the drift gate still
+passes. Never mark `cleaned` without deleting: that switches the gate from
 reporting the path to enforcing it.

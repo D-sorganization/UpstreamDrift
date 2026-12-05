@@ -48,6 +48,7 @@ from src.tools.native_viewer_export.backends._scene_lighting import (
     load_lighting,
 )
 from src.tools.native_viewer_export.club_history import ClubHistorySettings
+from src.tools.native_viewer_export.side_panel_frames import side_panel_config
 from src.tools.native_viewer_export.core import (
     DEFAULT_SPEEDS,
     ELLIPSOID_KINDS,
@@ -82,9 +83,8 @@ from src.tools.native_viewer_export.runner import ExportJob, run_export
 from src.tools.native_viewer_export.ztcf_axial import SHADING_PARTS
 from src.tools.native_viewer_export.ztcf_ground import FORCE_PARTS
 from src.tools.native_viewer_export.ztcf_feed import HAND_CHOICES
-from src.tools.native_viewer_export.hand_nullspace_feed import (
-    NULLSPACE_LOADS,
-    NULLSPACE_OBJECTIVES,
+from src.tools.native_viewer_export.swing_plane_cli import (
+    _add_swing_plane_arguments,
 )
 from src.tools.native_viewer_export import camera_framing, shot_setup
 from src.tools.qc_gates.export_wiring import ExporterWiring
@@ -244,7 +244,8 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         default="both",
         help="draw the lead hand, the trail hand or both, or midhands: both "
         "reduced to one force + couple at their midpoint, one case per "
-        "--ztcf-zvcf-view (default: both) (#15720)",
+        "--ztcf-zvcf-view; or compare: both hands beside that reduction "
+        "(default: both) (#15720)",
     )
     p.add_argument(
         "--palm-thumb-force",
@@ -254,45 +255,20 @@ def _add_hand_force_arguments(p: argparse.ArgumentParser) -> None:
         "contact patch (an equivalent of the grip closure force, not a "
         "measured contact; unloaded frames draw nothing; default: off)",
     )
-
-
-def _add_swing_plane_arguments(p: argparse.ArgumentParser) -> None:
-    """Add the 3D FSP/ISP/MacKenzie overlay and least-cancellation hand-split
-    options (#16057); kept out of :func:`_add_hand_force_arguments` for the
-    function-lines budget."""
     p.add_argument(
-        "--swing-plane-3d",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="draw the Kwon FSP quad, the per-state ISP disc and ribbon and the "
-        "MacKenzie net-force arrow onto the 3D MuJoCo golfer itself, not as a "
-        "side plot; needs MuJoCo for the clubhead path and Pinocchio for the "
-        "club's Newton-Euler state (default: off) (#16057)",
+        "--swing-plane-panels",
+        action="store_true",
+        help="overlay Kwon's FSP quad, the instantaneous swing-plane discs "
+        "with a fading history and the MacKenzie net-force arrows directly "
+        "on the 3D MuJoCo golfer (MuJoCo forward kinematics, no fitted "
+        "window, no estimated planes) (#16057)",
     )
     p.add_argument(
-        "--hand-nullspace",
-        choices=("off", *NULLSPACE_LOADS),
-        default="off",
-        help="draw the hand-on-club split that cancels the least opposing force, "
-        "solved from the strict Pinocchio ZTCF/ZVCF club load of the named part "
-        "(total, ztcf or zvcf); fails closed without Pinocchio (default: off) (#16057)",
-    )
-    p.add_argument(
-        "--hand-nullspace-objective",
-        choices=NULLSPACE_OBJECTIVES,
-        default="min_cancellation",
-        help="which member of the hand-load null space to draw: the one that "
-        "minimises the opposing-force cancellation, or the minimum squared "
-        "force (alpha = 0) (default: min_cancellation) (#16057)",
-    )
-    p.add_argument(
-        "--strict-wiring",
-        action=argparse.BooleanOptionalAction,
-        default=False,
-        help="abort before rendering unless the export really uses the skinned "
-        "human grip, the skinned_hand_wrists revision, min_cancellation hand "
-        "loads and the 3D swing-plane (ISP) overlay; nothing is inferred from "
-        "defaults (default: off) (#16109)",
+        "--hand-min-cancellation",
+        action="store_true",
+        help="allocate --ztcf-zvcf-hand-force between the hands by the "
+        "least-cancellation member of the two-hand null space on the strict "
+        "Pinocchio split; fails closed without Pinocchio (#16057)",
     )
 
 
@@ -608,10 +584,18 @@ def _add_grip_and_ball_arguments(p: argparse.ArgumentParser) -> None:
         "hands_closeup",
     )
     p.add_argument(
+        "--side-panel",
+        metavar="SERIES",
+        default=None,
+        help="chart column beside the render: grip wrench and clubhead speed in the "
+        "MacKenzie-Nesbit and club frames (#16082); comma-separated series ids or "
+        "'default'; needs --grip",
+    )
+    p.add_argument(
         "--closed-loop-grip",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="project right-arm DOFs onto the dual-grip closure manifold before mj_forward (#16082)",
+        help="kept for compatibility: every export now seats the trail arm (#16082)",
     )
     p.add_argument(
         "--no-ball",
@@ -1072,6 +1056,7 @@ def build_settings(args: argparse.Namespace) -> ExportSettings:
         ellipsoid_color_by=getattr(args, "ellipsoid_color_by", "point"),
         multiview=not args.no_grid,
         grip=args.grip,
+        side_panel=side_panel_config(getattr(args, "side_panel", None)),
         hud=not args.no_hud,
         event_captions=bool(getattr(args, "event_captions", False)),
         model_card_panel=_card_panel_flag(args),
@@ -1158,6 +1143,8 @@ def main(
                     swing_plane_3d=args.swing_plane_3d,
                     hand_nullspace=args.hand_nullspace,
                     hand_nullspace_objective=args.hand_nullspace_objective,
+                    swing_plane_panels=args.swing_plane_panels,
+                    hand_min_cancellation=args.hand_min_cancellation,
                 ),
             ),
             wiring=_strict_wiring_for(args),

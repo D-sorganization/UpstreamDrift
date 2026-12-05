@@ -28,6 +28,7 @@ from .solver import (
     ImpactSolverAPI,
 )
 from .types import (
+    ClubheadProperties,
     ImpactEvent,
     ImpactModelType,
     ImpactParameters,
@@ -40,6 +41,7 @@ from .utils import (
 )
 
 __all__ = [
+    "ClubheadProperties",
     "ImpactModelType",
     "PreImpactState",
     "PostImpactState",

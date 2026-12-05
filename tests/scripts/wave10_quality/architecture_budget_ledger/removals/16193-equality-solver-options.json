@@ -1,0 +1,16 @@
+{
+  "issue": 16193,
+  "reason": "solve_equality_least_squares bundled its options and met the function-lines and parameters budgets (main #16193)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/equality_least_squares.py",
+      "solve_equality_least_squares",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/motion_matching/equality_least_squares.py",
+      "solve_equality_least_squares",
+      "parameters"
+    ]
+  ]
+}

@@ -574,12 +574,23 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
 
     # -------- Section F: Drift-Control Decomposition --------
 
+    def _joint_damping_torque(self, v: np.ndarray) -> np.ndarray:
+        """Viscous joint torque ``-D v`` from URDF ``<dynamics damping>``.
+
+        Pinocchio parses the coefficients into ``model.damping`` but ``aba``
+        does not apply them, so the passive (zero-input) paths pass this as the
+        ABA input. ADR-0062 places it in ZTCF only, as the D3 damping
+        sub-component; it vanishes at ``v = 0``.
+        """
+        return cast(np.ndarray, -np.asarray(self.model.damping) * v)
+
     @precondition(lambda self: self.is_initialized, "Engine must be initialized")
     @postcondition(check_finite, "Drift acceleration must contain finite values")
     def compute_drift_acceleration(self) -> np.ndarray:
         """Compute passive (drift) acceleration with zero control.
 
-        Uses Pinocchio's ABA with zero torque.
+        Uses Pinocchio's ABA with zero control and the joint damping
+        torque ``-D v`` as its only input.
 
         Returns:
             q_ddot_drift: Drift acceleration vector (nv,)
@@ -587,8 +598,8 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         if self.model is None or self.data is None:
             return np.array([])
 
-        tau_zero = np.zeros(self.model.nv)
-        a_drift = pin.aba(self.model, self.data, self.q, self.v, tau_zero)
+        tau_passive = self._joint_damping_torque(self.v)
+        a_drift = pin.aba(self.model, self.data, self.q, self.v, tau_passive)
 
         return cast(np.ndarray, a_drift)
 
@@ -614,9 +625,9 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         q_arr = self._require_vector("q", self.q, self.model.nq)
         v_arr = self._require_vector("v", self.v, self.model.nv)
 
-        tau_zero = np.zeros(self.model.nv)
-        a_drift = pin.aba(self.model, self.data, q_arr, v_arr, tau_zero)
-        a_full = pin.aba(self.model, self.data, q_arr, v_arr, tau)
+        tau_passive = self._joint_damping_torque(v_arr)
+        a_drift = pin.aba(self.model, self.data, q_arr, v_arr, tau_passive)
+        a_full = pin.aba(self.model, self.data, q_arr, v_arr, tau + tau_passive)
 
         return cast(np.ndarray, a_full - a_drift)
 
@@ -731,7 +742,7 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
     def compute_ztcf(self, q: np.ndarray, v: np.ndarray) -> np.ndarray:
         """Zero-Torque Counterfactual: passive acceleration at (q, v).
 
-        Restores the engine's stored (q, v) before returning so the engine
+        Includes the joint damping torque ``-D v`` (ADR-0062 D3). Restores the engine's stored (q, v) before returning so the engine
         state is untouched.
         """
         if not (q is not None):
@@ -742,6 +753,6 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             return np.array([])
         q_arr = self._require_vector("q", q, self.model.nq)
         v_arr = self._require_vector("v", v, self.model.nv)
-        tau_zero = np.zeros(self.model.nv)
-        a_ztcf = pin.aba(self.model, self.data, q_arr, v_arr, tau_zero)
+        tau_passive = self._joint_damping_torque(v_arr)
+        a_ztcf = pin.aba(self.model, self.data, q_arr, v_arr, tau_passive)
         return cast(np.ndarray, np.asarray(a_ztcf).copy())

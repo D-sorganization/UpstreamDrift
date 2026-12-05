@@ -1,0 +1,297 @@
+{
+  "source": "https://github.com/D-sorganization/UpstreamDrift/actions/runs/47340493670",
+  "commit": "288dfdd6fd861926a0b7250d7c50911bee80732c",
+  "jobs": [145067007757, 145067007785, 145067007711],
+  "workers": 4,
+  "pytest_elapsed_seconds": [708.09, 918.48, 1781.03],
+  "measurement": "Per-file sum of JUnit testcase seconds from the unit-gate-timings-K artifacts of a full merge_group run (complete file timings). measured_in is the shard the file ran in during that run; from is its CRC32 shard. Dividing by four workers is an additive estimate, not a measured speedup.",
+  "moves": [
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_skinned_human.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 344.82
+    },
+    {
+      "path": "tests/unit/model_appearance/test_golfer_reviewed_digest.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 206.58
+    },
+    {
+      "path": "tests/unit/workspace/test_necromatcher_vfs_package.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 149.35
+    },
+    {
+      "path": "tests/unit/model_appearance/test_hair_styles.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 114.52
+    },
+    {
+      "path": "tests/unit/putting_analytics/test_calibration.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 108.19
+    },
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_trail_seat_setting.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 103.78
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_image_space_fit.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 102.05
+    },
+    {
+      "path": "tests/unit/putting_analytics/test_service.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 93.32
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_integration.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 80.75
+    },
+    {
+      "path": "tests/unit/model_appearance/test_modern_golfer_grooming.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 74.57
+    },
+    {
+      "path": "tests/unit/model_appearance/test_body_skin_dress.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 62.72
+    },
+    {
+      "path": "tests/unit/model_appearance/test_body_build.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 60.83
+    },
+    {
+      "path": "tests/unit/workspace/test_necromatcher_catalog_import.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 60.44
+    },
+    {
+      "path": "tests/unit/model_appearance/test_historical_portrait_candidates.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 60.41
+    },
+    {
+      "path": "tests/bunkershot3d/solvers/mpm/test_verification.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 59.8
+    },
+    {
+      "path": "tests/scripts/test_render_forces_showcase.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 52.25
+    },
+    {
+      "path": "tests/unit/loop_nullspace/test_golden_derivations.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 47.93
+    },
+    {
+      "path": "tests/unit/workspace/test_necromatcher_styled_binding.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 47.68
+    },
+    {
+      "path": "tests/launchers/test_golf_launcher.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 46.48
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_kinematics_fit.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 45.3
+    },
+    {
+      "path": "tests/unit/model_appearance/test_short_beard.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 44.47
+    },
+    {
+      "path": "tests/tools/model_explorer/test_scene_cache.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 41.64
+    },
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_knuckle_sideways.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 40.99
+    },
+    {
+      "path": "tests/unit/model_appearance/test_grip_shadow_hand_visual.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 39.96
+    },
+    {
+      "path": "tests/unit/model_appearance/test_period_hats.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 39.54
+    },
+    {
+      "path": "tests/scripts/wave10_quality/test_check_architecture_budget.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 38.54
+    },
+    {
+      "path": "tests/motion_capture/test_variants_pipeline.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 38.35
+    },
+    {
+      "path": "tests/unit/model_appearance/hand_backends/test_arched_seat.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 36.57
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_simscape.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 35.81
+    },
+    {
+      "path": "tests/unit/engines/pendulum/test_hill_mtu_drive.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 35.69
+    },
+    {
+      "path": "tests/unit/motion_matching/test_legacy_spec_migration_15673.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 35.57
+    },
+    {
+      "path": "tests/unit/tools/native_viewer_export/test_meshcat_appearance.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 34.97
+    },
+    {
+      "path": "tests/unit/sim_run/test_agent_capability_parity.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 2,
+      "observed_seconds": 34.62
+    },
+    {
+      "path": "tests/bunkershot3d/geometry/test_wedge_lofting.py",
+      "from": 3,
+      "measured_in": 3,
+      "to": 1,
+      "observed_seconds": 34.43
+    },
+    {
+      "path": "tests/unit/shared/plotting/test_mpl_canvas_consolidation.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 42.68
+    },
+    {
+      "path": "tests/motion_capture/reconstruct/model/test_registry_compare_dynamics.py",
+      "from": 2,
+      "measured_in": 3,
+      "to": 3,
+      "observed_seconds": 30.59
+    },
+    {
+      "path": "tests/unit/api/test_routes_putting_analytics.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 27.86
+    },
+    {
+      "path": "tests/unit/model_appearance/test_head_detail.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 27.09
+    },
+    {
+      "path": "tests/unit/engines/mujoco/test_grip_shadow_hand_free_club.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 22.69
+    },
+    {
+      "path": "tests/api/test_generated_ui_api_types.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 19.91
+    },
+    {
+      "path": "tests/unit/motion_matching/test_subject_preset.py",
+      "from": 2,
+      "measured_in": 1,
+      "to": 1,
+      "observed_seconds": 15.11
+    }
+  ]
+}
