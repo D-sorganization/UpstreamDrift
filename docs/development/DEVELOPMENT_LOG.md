@@ -618,10 +618,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16020
 - **Branch:** merged via #16027
-- **PR:** #16027
+- **PR:** #16027, #16288
 - **Paths:** see #16027
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`57d9f7fe`; collated from changes/16020-isp-dynamic-views-ui.md)
+- **Last verified:** 2026-12-06 (`f09528b7`; collated from changes/16020-mount-the-dynamic-isp-ribbon-mackenzie-f.md)
 - **Summary:** Add React/Three.js dynamic ISP ribbon, serialized ADR-0052 MacKenzie arrow glyphs, and a live readout HUD with clamped counts.
 - **Next step:** Shipped in PR #16027.
 
@@ -1369,13 +1369,13 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15837
 - **Branch:** merged via #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890
-- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289
+- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289, #16302
 - **Paths:** see #15917
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`8e4a5725`; collated from changes/15837-window-the-pinned-tiger-2000-swing-and-r.md)
+- **Last verified:** 2026-12-06 (`a3440a0f`; collated from changes/15837-retarget-tiger-image-observations.md)
 - **Shipped:** 2026-12-03
 - **Summary:** Score the markerless null baseline on the same population as the candidate
-- **Next step:** Shipped in PR #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890 (merged 2026-12-03).
+- **Next step:** Leave the side-by-side render for the next slice. Do not arm this pull request.
 
 ### DL-#15830 · Pin the Ud-Sim --Help Cold-Start Import Boundary as a Regression Guard
 
