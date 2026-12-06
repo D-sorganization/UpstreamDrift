@@ -113,6 +113,8 @@ Three-shard assignment packs every file recorded in
 `scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
 receipt stores the full per-file JUnit sums from the cited merge-group run,
 plus the source commit, job IDs and the four-worker xdist width. Those sums
-are not wall-clock. Files absent from the table, and any shard count other
+are not wall-clock. Files whose sums later moved by at least 24 seconds were
+refreshed from merge-group run 47579142562 so shard 3 does not keep that
+stale heavy share. Files absent from the table, and any shard count other
 than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,
 ten minutes above the 35-minute cancellation in run 47364009666.
