@@ -272,6 +272,69 @@ def test_real_mid_size_dropout_is_not_excused_by_a_later_peak(golden: str) -> No
     assert "coverage_dropout" in _kinds(result), result.summary
 
 
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_two_frame_glyph_dropout_fails(golden: str) -> None:
+    """A real arrow missing for two consecutive frames must not certify as clean.
+
+    The review's second non-blocking item, measured on the committed renders: blank
+    counts [67, 67, 0, 0, 67, 67] (MuJoCo) and [166, 166, 0, 0, 166, 166] (OpenCV)
+    returned ``passed=True``. Each blank frame was measured against its own
+    neighbour, which is the other blank, so ``min(67, 0) == 0`` fell under
+    ``min_glyph_px`` and the pair reported nothing.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    scales = (1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in scales]
+    for index in (2, 3):
+        keyed = int(
+            _keyed(frames[index], _key())[roi[1] : roi[3], roi[0] : roi[2]].sum()
+        )
+        assert keyed == 0, f"frame {index} injection left {keyed} px"
+    result = _audit(frames, roi)
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_sustained_zero_crossing_is_not_a_dropout(golden: str) -> None:
+    """The false-positive half on real pixels: a slow crossing blanks two frames.
+
+    Measured on the committed renders: [67, 34, 14, 0, 0, 14, 34, 67] (MuJoCo) and
+    [166, 38, 15, 0, 0, 15, 38, 166] (OpenCV). The frames flanking the blank pair are
+    14 px and 15 px against an 34/38 px local peak, so ``fade_ratio`` 0.6 excuses them
+    exactly as it excuses the single-frame crossings already pinned above.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    scales = (1.0, 0.5, 0.2, 0.0, 0.0, 0.2, 0.5, 1.0)
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in scales]
+    result = _audit(frames, roi)
+    assert "coverage_dropout" not in _kinds(result), result.summary
+    assert "direction_flip" not in _kinds(result), result.summary
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_direction_certification_is_readable_without_parsing_prose(
+    golden: str,
+) -> None:
+    """The pass that never flip-tested is identifiable from the result object.
+
+    The OpenCV ramp collapses to a sub-floor glyph mid-crossing, so no three frames
+    resolve a heading and ``direction_flip`` detection cannot run; the MuJoCo ramp
+    does resolve one. Measured on the committed renders. Both return ``passed=True``,
+    and before this flag the only trace of the difference was the summary sentence.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in RAMPS]
+    result = _audit(frames, roi)
+    assert result.passed is True, result.summary
+    observed = result.observability[0].orientation_observable
+    assert result.direction_certified is observed, result.summary
+    if golden == "opencv_pendulum_320x240.png":
+        assert observed is False, result.summary
+        assert result.direction_certified is False, result.summary
+
+
 def test_scene_differencing_without_a_key_cannot_certify() -> None:
     """The fail-closed core: no key means no verdict, never a silent pass.
 
@@ -391,4 +454,58 @@ def test_calibration_counts_reproduce_from_the_committed_png(
     assert record["orientation_observable"] is observed, (
         f"{clip}: calibration records orientation_observable="
         f"{record['orientation_observable']} but the gate reports {observed}"
+    )
+
+
+def _keyed_counts(img, glyph, fill, anchor, roi, scales) -> list[int]:
+    """Keyed ROI counts for a morphed real clip, in frame order."""
+    frames = [_morph(img, glyph, fill, scale, anchor) for scale in scales]
+    key = _key()
+    return [
+        int(_keyed(frame, key)[roi[1] : roi[3], roi[0] : roi[2]].sum())
+        for frame in frames
+    ]
+
+
+@pytest.mark.parametrize(("clip", "golden"), MEASURED_BLOCKS.items())
+def test_calibration_dropout_run_counts_reproduce_from_the_committed_png(
+    clip: str, golden: str
+) -> None:
+    """The dropout-run evidence added for the review must come out of the PNG too.
+
+    The file records a two-frame hole and a sustained crossing for each render, with
+    the flank-over-peak ratio that separates them. Those are the numbers the run rule
+    was chosen on, so the same rule that rejected a cited "27 px arrow" that no render
+    produces has to be able to regenerate them.
+    """
+    measured = json.loads(Path(gate.CALIBRATION_PATH).read_text(encoding="utf-8"))
+    record = measured["measured"][clip]
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+
+    counts = _keyed_counts(
+        img, glyph, fill, anchor, roi, record["two_frame_dropout_scales"]
+    )
+    assert counts == record["keyed_counts_two_frame_dropout"], (
+        f"{clip}: recorded two-frame dropout counts "
+        f"{record['keyed_counts_two_frame_dropout']} but the render gives {counts}"
+    )
+    crossing = _keyed_counts(
+        img, glyph, fill, anchor, roi, record["sustained_crossing_scales"]
+    )
+    assert crossing == record["keyed_counts_sustained_crossing"], (
+        f"{clip}: recorded sustained crossing counts "
+        f"{record['keyed_counts_sustained_crossing']} but the render gives {crossing}"
+    )
+    assert record["two_frame_dropout_max_flank_over_local_peak"] == pytest.approx(1.0)
+    assert (
+        record["two_frame_dropout_max_flank_over_local_peak"]
+        > gate.default_thresholds().fade_ratio
+    ), (
+        f"{clip}: the recorded flicker ratio must sit outside fade_ratio or the "
+        f"run rule does not report it"
+    )
+    assert record["sustained_crossing_max_flank_over_local_peak"] < (
+        gate.default_thresholds().fade_ratio
+    ), (
+        f"{clip}: the recorded crossing ratio must sit inside fade_ratio or it is a false positive"
     )

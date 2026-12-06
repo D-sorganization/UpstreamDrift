@@ -1,10 +1,11 @@
 """Calibrated decoded-pixel flicker gate for force/torque/GRF arrow ROIs (#16066).
 
 Audits a decoded frame sequence for two overlay-glyph defects that whole-frame
-difference metrics miss - ``coverage_dropout`` (the glyph vanishes for one frame)
-and ``direction_flip`` (it points the other way for one frame and snaps back) -
-plus ``roi_not_observable`` and ``insufficient_frames`` so that a clip the gate
-could not actually see never comes back as a pass.
+difference metrics miss - ``coverage_dropout`` (the glyph vanishes for one or more
+consecutive frames and comes back) and ``direction_flip`` (it points the other way
+for one frame and snaps back) - plus ``roi_not_observable`` and
+``insufficient_frames`` so that a clip the gate could not actually see never comes
+back as a pass.
 
 Two design decisions carry the calibration, and every number behind them lives in
 ``src/config/qc_gates/pixel_flicker_roi.json`` rather than being restated here:
@@ -239,7 +240,15 @@ class RoiObservability:
 
 @dataclass(frozen=True)
 class FlickerAuditResult:
-    """Summary of a decoded-pixel flicker audit across ROIs and frames."""
+    """Summary of a decoded-pixel flicker audit across ROIs and frames.
+
+    ``direction_certified`` separates a clip whose ``direction_flip`` detection ran
+    from one that passed only because nothing unresolvable was ever measured:
+    orientation needs three frames that yield a heading, and an overlay that collapses
+    mid-swing never gives them. The verdict stays ``pass`` either way (failing every
+    ramping arrow was judged unusable, not honest), so without this flag the difference
+    is only readable by parsing ``summary`` prose.
+    """
 
     passed: bool
     status: AuditStatus
@@ -248,6 +257,7 @@ class FlickerAuditResult:
     roi_count: int
     frame_count: int
     summary: str
+    direction_certified: bool
 
 
 def _dot2(a: XY, b: XY) -> float:
@@ -441,44 +451,86 @@ def _dropout_events(
     orientations: Sequence[XY | None],
     th: FlickerThresholds,
 ) -> list[FlickerEvent]:
-    """One-frame glyph vanishing that is not an arrow ramping through zero."""
+    """Glyph vanishing that is not an arrow ramping through zero.
+
+    Consecutive fully absent frames are one run, judged against the frames flanking
+    the *run*: a single-frame scan reads a blank's neighbour as its reference, so
+    ``[67, 67, 0, 0, 67, 67]`` measured ``min(67, 0) == 0``, fell under
+    ``min_glyph_px`` and certified a two-frame hole as clean (#16101 review). A run
+    that never returns is still not evidence - there is no flanking frame to compare.
+    """
     events: list[FlickerEvent] = []
-    for index in range(1, len(counts) - 1):
-        # Local peak, not the median and not the whole-clip peak. In a crossing the
-        # neighbours are shrinking too, so a median sits close to them and lets the
-        # ramp through as a "dropout"; but force arrows scale with magnitude, so a
-        # whole-clip peak excuses a steady arrow that blanks while the force is
-        # small. Only the frames that can show a ramp into this one count.
-        window = counts[max(0, index - _FADE_WINDOW) : index + _FADE_WINDOW + 1]
-        baseline = float(max(window))
-        reference = min(counts[index - 1], counts[index + 1])
-        if reference < th.min_glyph_px or counts[index] >= th.dropout_ratio * reference:
-            continue
-        # A genuine zero crossing hides the glyph in two ways: it is already
-        # faded on both sides, or its neighbours point opposite ways, which only
-        # happens when the force changed sign through this frame. A flicker has
-        # full-size neighbours pointing the same way.
-        before = orientations[index - 1]
-        after = orientations[index + 1]
-        if before is not None and after is not None and _dot2(before, after) < 0.0:
-            continue
-        if max(counts[index - 1], counts[index + 1]) <= th.fade_ratio * baseline:
-            continue
-        ratio = counts[index] / float(reference)
-        events.append(
-            FlickerEvent(
-                roi_name=roi_name,
-                frame_index=index,
-                kind="coverage_dropout",
-                detail=(
-                    f"1-frame glyph dropout: {counts[index]} px vs neighbours "
-                    f"{counts[index - 1]}/{counts[index + 1]} px "
-                    f"(ratio={ratio:.3f}, local peak={baseline:.0f} px)"
-                ),
-                metric=ratio,
+    last = len(counts) - 1
+    index = 1
+    while index < last:
+        end = index
+        while end + 1 < last and counts[end] == 0 and counts[end + 1] == 0:
+            end += 1
+        before_px, after_px = counts[index - 1], counts[end + 1]
+        reference = min(before_px, after_px)
+        if _is_dropout(reference, counts[index], th):
+            before, after = orientations[index - 1], orientations[end + 1]
+            antiparallel = (
+                before is not None and after is not None and _dot2(before, after) < 0.0
             )
-        )
+            if not antiparallel and not _fading_into_run(
+                counts, index, end, before_px, after_px, th
+            ):
+                events.append(_dropout_event(roi_name, counts, index, end, reference))
+        index = end + 1
     return events
+
+
+def _is_dropout(reference: int, count: int, th: FlickerThresholds) -> bool:
+    """A blank frame measured against a neighbour big enough to be evidence."""
+    return reference >= th.min_glyph_px and count < th.dropout_ratio * reference
+
+
+def _fading_into_run(
+    counts: Sequence[int],
+    start: int,
+    end: int,
+    before_px: int,
+    after_px: int,
+    th: FlickerThresholds,
+) -> bool:
+    """True when the run reads as a magnitude ramp through zero, not a flicker.
+
+    The reference is the peak inside the run plus ``_FADE_WINDOW`` frames either
+    side - the frames that can actually show a ramp into it. Not the median, because
+    a ramp lowers its own reference with it; not the whole-clip peak, because force
+    arrows scale with magnitude, so a clip that grows later excuses a steady arrow
+    that blanks while the force is small (#16101 review at ``4bf00258``). The local
+    peak never exceeds the clip peak, so this can only report what the clip peak
+    rule excused.
+    """
+    window = counts[max(0, start - _FADE_WINDOW) : end + 1 + _FADE_WINDOW]
+    baseline = float(max(window))
+    return max(before_px, after_px) <= th.fade_ratio * baseline
+
+
+def _dropout_event(
+    roi_name: str,
+    counts: Sequence[int],
+    start: int,
+    end: int,
+    reference: int,
+) -> FlickerEvent:
+    """One reported dropout run."""
+    span = end - start + 1
+    return FlickerEvent(
+        roi_name=roi_name,
+        frame_index=start,
+        kind="coverage_dropout",
+        detail=(
+            f"{span}-frame glyph dropout: {sum(counts[start : end + 1])} px across "
+            f"frames {start}-{end} vs flanking glyphs {counts[start - 1]}/"
+            f"{counts[end + 1]} px (worst ratio="
+            f"{max(counts[start : end + 1]) / float(reference):.3f}, "
+            f"reference={reference} px)"
+        ),
+        metric=max(counts[start : end + 1]) / float(reference),
+    )
 
 
 def _flip_events(
@@ -598,6 +650,7 @@ def _not_audited_result(frame_count: int, roi_count: int) -> FlickerAuditResult:
         roi_count=roi_count,
         frame_count=frame_count,
         summary=f"NOT AUDITED: {detail}.",
+        direction_certified=False,
     )
 
 
@@ -663,13 +716,15 @@ def _verdict(
     events: Sequence[FlickerEvent],
     roi_count: int,
     frame_count: int,
-) -> tuple[AuditStatus, str]:
+) -> tuple[AuditStatus, bool, str]:
     """Turn per-ROI records into one verdict.
 
     Coverage observability gates the verdict, because a ROI that never isolated a
     glyph proves nothing. Orientation observability is reported rather than gated:
     an overlay arrow legitimately shrinks to a few pixels mid-swing, and failing
-    every such clip would make the gate unusable instead of honest.
+    every such clip would make the gate unusable instead of honest. It is reported
+    as data - the ``direction_certified`` flag - so a consumer does not have to read
+    the summary sentence to learn that ``direction_flip`` never ran.
     """
     defects = [e for e in events if e.kind in ("coverage_dropout", "direction_flip")]
     certified = all(r.observable for r in reports)
@@ -678,20 +733,31 @@ def _verdict(
         if certified and not events
         else ("fail" if defects else "not_observable")
     )
+    direction_certified = status == "pass" and all(
+        r.orientation_observable for r in reports
+    )
     if status == "pass":
         note = (
             "direction certified"
-            if all(r.orientation_observable for r in reports)
+            if direction_certified
             else "direction NOT certified (orientation unresolved)"
         )
-        return status, (
-            f"PASS: 0 flicker events across {roi_count} ROI(s) / "
-            f"{frame_count} frames; {note}."
+        return (
+            status,
+            direction_certified,
+            (
+                f"PASS: 0 flicker events across {roi_count} ROI(s) / "
+                f"{frame_count} frames; {note}."
+            ),
         )
     reasons = [r.reason for r in reports if r.reason != "ok"]
-    return status, (
-        f"{status.upper()}: {len(events)} event(s) {sorted({e.kind for e in events})} "
-        f"across {roi_count} ROI(s) / {frame_count} frames; {reasons}"
+    return (
+        status,
+        False,
+        (
+            f"{status.upper()}: {len(events)} event(s) {sorted({e.kind for e in events})} "
+            f"across {roi_count} ROI(s) / {frame_count} frames; {reasons}"
+        ),
     )
 
 
@@ -730,7 +796,9 @@ def audit_decoded_roi_flicker(
         reports.append(report)
         events.extend(roi_events)
 
-    status, summary = _verdict(reports, events, len(norm_rois), len(norm_frames))
+    status, direction_certified, summary = _verdict(
+        reports, events, len(norm_rois), len(norm_frames)
+    )
     logger.debug(summary)
     return FlickerAuditResult(
         passed=status == "pass",
@@ -740,4 +808,5 @@ def audit_decoded_roi_flicker(
         roi_count=len(norm_rois),
         frame_count=len(norm_frames),
         summary=summary,
+        direction_certified=direction_certified,
     )

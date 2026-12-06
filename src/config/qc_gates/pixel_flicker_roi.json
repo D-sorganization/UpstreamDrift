@@ -26,10 +26,11 @@
     "max_key_fraction": 0.5
   },
   "threshold_evidence": {
-    "dropout_ratio": "Keyed glyph counts with the arrow deleted for one frame are [67, 67, 0, 67, 67] on MuJoCo and [166, 166, 0, 166, 166] on OpenCV, i.e. ratio 0.000 against this threshold. The same injection under the previous scene-differencing mask measured ratio 1.000 (pad 1) and 0.624 (pad 4) on MuJoCo and 0.794 on OpenCV, which is why the shipped default could never fire.",
+    "dropout_ratio": "Keyed glyph counts with the arrow deleted for one frame are [67, 67, 0, 67, 67] on MuJoCo and [166, 166, 0, 166, 166] on OpenCV, i.e. ratio 0.000 against this threshold. The same injection under the previous scene-differencing mask measured ratio 1.000 (pad 1) and 0.624 (pad 4) on MuJoCo and 0.794 on OpenCV, which is why the shipped default could never fire. A two-frame hole measures [67, 67, 0, 0, 67, 67] and [166, 166, 0, 0, 166, 166]; both are now reported as one dropout run against the flanking frames, which is what the #16101 review found unreported.",
+    "dropout_runs": "A dropout is judged as a maximal run of fully absent frames against the frames flanking the run, so a two-frame hole no longer measures its own blank neighbour as its reference. Measured separation at the shipped fade_ratio 0.6: flicker runs have flanks at the local peak (ratio 1.000 - MuJoCo [67, 67, 0, 0, 67, 67], OpenCV [166, 166, 0, 0, 166, 166], synthetic [141, 141, 0, 0, 141, 141]) and are reported; genuine sustained crossings have flanks well under it (MuJoCo [67, 34, 14, 0, 0, 14, 34, 67] -> 14/34 = 0.412, OpenCV [166, 38, 15, 0, 0, 15, 38, 166] -> 15/38 = 0.395, synthetic trough [141, 69, 0, 0, 69, 141] -> 69/141 = 0.489) and are excused. A blank run with no returning frame is never reported: with no flanking evidence of a return it cannot be told from an overlay that stopped being drawn.",
     "min_glyph_px": "The smallest calibratable glyph measured 57 px and a stray same-colour blob measured 1-7 px, so 12 px accepts real glyphs and rejects compression specks.",
     "min_mirror_margin": "Template-vs-mirror correlation margin measured on the real OpenCV arrow through a magnitude ramp: +0.246, +0.130, +0.113, +0.112, +0.110, +0.027, +0.074, +0.090, +0.076, +0.113, +0.057, -0.246, and on the MuJoCo arrow +0.141 through ~0.000 to +0.033 in the middle, -0.141 reversed. 0.08 accepts every full-size real arrow on both goldens and rejects the collapsed mid-crossing frames, so a zero crossing never yields an antiparallel consecutive pair.",
-    "fade_ratio": "Suppression compares the neighbours with the local peak glyph size: the largest count among the blank frame, its two neighbours and their outer neighbours (frames i-2..i+2). Not the median, because a ramp lowers the median alongside its own neighbours; not the whole-clip peak, because force arrows scale with magnitude, so a clip that grows later excused a steady half-size arrow blanking for one frame (#16101 review: [136, 136, 0, 136, 136, 450, 450] passed). Measured ratio (max neighbour / local peak): genuine crossings and direction-preserving troughs 0.570 (fine synthetic ramp [137, 93, 53, 0, 48, 92, 136]), 0.333 (real MuJoCo crossing), 0.161 (real OpenCV crossing), 0.336 (recorded OpenCV crossing below), 0.507 / 0.229 (real MuJoCo / OpenCV trough at scale 0.5); flickers 1.000 in all seven dropout cases (real MuJoCo, real OpenCV, synthetic, multi-ROI, and the three mid-size dropouts inside clips that peak later). 0.6 sits in the gap. The local peak never exceeds the clip peak, so this only reports dropouts the clip-peak rule excused.",
+    "fade_ratio": "Suppression compares the dropout's flanking frames with the local peak glyph size: the largest count from _FADE_WINDOW frames before the run to _FADE_WINDOW frames after it, i.e. the blank run itself plus two frames either side. Not the median, because a ramp lowers the median alongside its own neighbours; not the whole-clip peak, because force arrows scale with magnitude, so a clip that grows later excused a steady half-size arrow blanking for one frame (#16101 review: [136, 136, 0, 136, 136, 450, 450] passed). Measured ratio (max flank / local peak): genuine crossings and direction-preserving troughs 0.570 (fine synthetic ramp [137, 93, 53, 0, 48, 92, 136]), 0.333 (real MuJoCo crossing), 0.161 (real OpenCV crossing), 0.336 (recorded OpenCV crossing below), 0.507 / 0.229 (real MuJoCo / OpenCV trough at scale 0.5); flickers 1.000 in all seven dropout cases (real MuJoCo, real OpenCV, synthetic, multi-ROI, and the three mid-size dropouts inside clips that peak later). 0.6 sits in the gap. The local peak never exceeds the clip peak, so this only reports dropouts the clip-peak rule excused. Residual, measured: a blank run is still excused when a materially larger glyph sits inside the same plus-two-frame window, because the window peak then dominates. That survives for single frames ([34, 34, 0, 34, 67] -> 34/67 = 0.507) and for runs ([97, 97, 0, 0, 97, 235, 235] -> 97/235 = 0.413). Closing it needs the ramp-shape test the review also offered, which changes verdict semantics and is an owner call, not a threshold.",
     "snap_back_dot": "Set equal to -flip_dot_threshold so the transient test is exactly as strict as the antiparallel test. A genuine 1-frame reversal measures dot(neighbours) = +1.000 and a sustained reversal measures -1.000, so 0.5 separates them with margin.",
     "max_key_fraction": "joint_reaction keys 67 of a 60x88 padded ROI (1.3%) on MuJoCo and 166 of a 45x65 ROI (5.7%) on OpenCV, while external keys 76,231 of 76,800 px of the whole frame, so 0.5 accepts every real glyph and rejects every background key."
   },
@@ -52,6 +53,12 @@
       ],
       "keyed_counts_with_arrow_deleted": [67, 67, 0, 67, 67],
       "keyed_dropout_ratio": 0.0,
+      "keyed_counts_two_frame_dropout": [67, 67, 0, 0, 67, 67],
+      "two_frame_dropout_scales": [1.0, 1.0, 0.0, 0.0, 1.0, 1.0],
+      "two_frame_dropout_max_flank_over_local_peak": 1.0,
+      "keyed_counts_sustained_crossing": [67, 34, 14, 0, 0, 14, 34, 67],
+      "sustained_crossing_scales": [1.0, 0.5, 0.2, 0.0, 0.0, 0.2, 0.5, 1.0],
+      "sustained_crossing_max_flank_over_local_peak": 0.412,
       "orientation_verdict": "resolvable at full size (+/-0.141); mid-ramp frames measure 0.000-0.033 and are correctly reported unresolvable",
       "mirror_margin_normal": 0.141,
       "mirror_margin_reversed": -0.141
@@ -66,6 +73,12 @@
       "scene_dropout_ratio": 0.794,
       "keyed_counts_with_arrow_deleted": [166, 166, 0, 166, 166],
       "keyed_dropout_ratio": 0.0,
+      "keyed_counts_two_frame_dropout": [166, 166, 0, 0, 166, 166],
+      "two_frame_dropout_scales": [1.0, 1.0, 0.0, 0.0, 1.0, 1.0],
+      "two_frame_dropout_max_flank_over_local_peak": 1.0,
+      "keyed_counts_sustained_crossing": [166, 38, 15, 0, 0, 15, 38, 166],
+      "sustained_crossing_scales": [1.0, 0.5, 0.2, 0.0, 0.0, 0.2, 0.5, 1.0],
+      "sustained_crossing_max_flank_over_local_peak": 0.395,
       "keyed_directions_after_180deg_reversal": [
         [0.0, -1.0],
         [0.0, -1.0],
@@ -85,8 +98,9 @@
   "limitations": [
     "An ROI must cover the glyph's full sweep about its application point. Reflecting a glyph about a point outside the ROI buries half of it; the calibration uses a symmetric ROI around the component so a reversal stays inside the audited box.",
     "Only the five chromatic WrenchKind entries are calibratable: external and gravity are achromatic, and lift, aerodynamic, friction, segment_weight, moment and marker are not wrench kinds at all, so GlyphKey.for_kind raises on them. load_calibration now rejects a declared kind it cannot key rather than letting the first key_for call crash.",
-    "Orientation is certified only when at least three frames resolve a heading. Measured on the committed goldens, all three DO resolve it at full size (joint_reaction largest component: 57 px MuJoCo, 165 px OpenCV, 36 px matplotlib; a constant five-frame clip reports orientation_observable=true for each), so no shipped render demonstrates the orientation-unobservable branch at full size - it only appears mid-ramp, where the collapsed frames measure mirror margin 0.000-0.033. An earlier revision of this file attributed that branch to a '27 px MuJoCo arrow'; no such render is committed and the MuJoCo arrow measures 57 px.",
-    "Flicker faster than one frame needs a higher frame rate, not a lower threshold.",
+    "Orientation is certified only when at least three frames resolve a heading. Measured on the committed goldens, all three DO resolve it at full size (joint_reaction largest component: 57 px MuJoCo, 165 px OpenCV, 36 px matplotlib; a constant five-frame clip reports orientation_observable=true for each), so no shipped render demonstrates the orientation-unobservable branch at full size - it only appears mid-ramp, where the collapsed frames measure mirror margin 0.000-0.033. An earlier revision of this file attributed that branch to a '27 px MuJoCo arrow'; no such render is committed and the MuJoCo arrow measures 57 px. The OpenCV crossing ramp is exactly that case: it passes with orientation unresolved, so direction_flip never ran on it. FlickerAuditResult.direction_certified now carries that fact as data instead of only as the summary sentence; the verdict itself is unchanged, because promoting it to a distinct status or to passed=false is the owner's call, not a threshold.",
+    "A dropout run is reported only when the glyph comes back: a blank tail has no returning frame to measure against, so an overlay that stopped being drawn at the end of a clip cannot be told from a flicker and is left to the visibility check rather than this gate.",
+    "Flicker at or above the frame rate cannot be resolved by this gate at all: a sequence that alternates glyph/no-glyph every frame is a sampling limit, not a threshold.",
     "Calibrated on 320x240 still renders of the pendulum fixtures, not on a full-rate video of a fitted swing. The video QC pass must re-measure dropout_ratio and fade_ratio on real clips before gating on them."
   ],
   "reproduce": [

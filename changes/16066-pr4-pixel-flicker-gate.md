@@ -122,3 +122,54 @@ same injection on both real goldens (neighbours 34 / 38 px under a later 67 / 16
 arrow); a guard keeps a genuine trough excused inside a clip that peaks elsewhere.
 Re-measured `fade_ratio` evidence: crossings and troughs at most 0.570 local, flickers
 1.000 in all seven dropout cases, so 0.6 still sits in the gap.
+
+## Round 6 — The Two Silent Passes the Review Flagged as "Address Alongside"
+
+The changes-requested review at `4bf00258` blocked one finding (fixed in Round 5) and
+listed two more under "Non-blocking (should be addressed alongside)". Both were still
+open at `aefb7086`, and both were reachable on the committed real renders:
+
+- **A pass that never flip-tested was prose-only.** `_verdict` returned `pass` for a clip
+  whose every ROI had `orientation_observable=False`, disclosing it only in the summary
+  sentence, so a consumer branching on `passed` treated a clip as flip-certified when
+  `direction_flip` detection had never run on it. Measured: the committed OpenCV crossing
+  ramp returns `passed=True` with `orientation_observable=False`, while the same ramp on
+  the MuJoCo render resolves it. `FlickerAuditResult.direction_certified` now carries that
+  as data, derived from the same predicate the summary note uses rather than restated.
+  The verdict taxonomy is deliberately unchanged — promoting it to a distinct status or to
+  `passed=False` flips the outcome for every legitimately ramping arrow, which is an owner
+  call, not a threshold this lane may pick.
+- **A two-frame hole in a steady arrow certified as clean.** Each blank frame was measured
+  against its own neighbour, so `[67, 67, 0, 0, 67, 67]` (MuJoCo) and
+  `[166, 166, 0, 0, 166, 166]` (OpenCV) read `min(67, 0) == 0`, fell under `min_glyph_px`
+  and reported nothing. Consecutive fully absent frames are now one run judged against the
+  frames flanking the run; the run is reported once, at its first blank frame. A blank run
+  that never returns is still not reported — with no returning frame there is nothing to
+  compare, and an overlay that stopped being drawn is the visibility check's business, not
+  this gate's.
+- **Measured separation, both directions.** Reported: MuJoCo `[67, 67, 0, 0, 67, 67]`,
+  OpenCV `[166, 166, 0, 0, 166, 166]`, synthetic `[141, 141, 0, 0, 141, 141]` — flank over
+  local peak 1.000 in every case, outside `fade_ratio` 0.6. Excused: MuJoCo
+  `[67, 34, 14, 0, 0, 14, 34, 67]` at 0.412, OpenCV `[166, 38, 15, 0, 0, 15, 38, 166]` at
+  0.395, synthetic trough `[141, 69, 0, 0, 69, 141]` at 0.489 — all inside it, so a genuine
+  sustained crossing still certifies clean. For a single blank the run start and end
+  coincide, so the rule is identical to Round 5's there; it only ever adds reports.
+- **Residual, recorded not fixed.** A blank run is still excused when a materially larger
+  glyph sits inside the same plus-two-frame window: synthetic `[97, 97, 0, 0, 97, 235, 235]`
+  measures 0.413 and passes. Closing that needs the ramp-shape test the review also offered
+  (`counts[i-2] > counts[i-1]`), which changes what existing clean clips report and is the
+  same owner decision as the status question above.
+- **Guards added.** 19 tests — 11 on synthetic arrows, 8 on the committed renders —
+  including negative controls that would fail if the run rule widened into a veto
+  (`test_trough_to_zero_over_two_blank_frames_stays_clean`,
+  `test_long_genuine_collapse_stays_clean`,
+  `test_run_that_never_returns_has_no_evidence_of_a_dropout`,
+  `test_run_that_starts_on_the_first_frame_has_no_left_flank`) and a calibration test
+  that regenerates every newly recorded count from the PNG rather than trusting the
+  record. Mutation control: disabling run extension, removing the never-returns
+  guard, reverting the fade reference to the whole-clip peak or to a median, making
+  `direction_certified` ignore the orientation records, dropping the reliable-flank
+  floor, and starting the scan at frame 0 each fail the suite. Suite
+  `tests/unit/tools/qc_gates` 87 → 106 passed, 0 skipped; ruff lint and format clean;
+  architecture budget and divergence inventory unchanged (`--check` current, no new
+  module).

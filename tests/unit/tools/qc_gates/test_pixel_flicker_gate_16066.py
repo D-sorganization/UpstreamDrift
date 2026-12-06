@@ -397,6 +397,187 @@ def test_template_is_the_fullest_glyph_not_the_first_frame() -> None:
     assert flip.frame_index == 3
 
 
+def _bar_block(*, origin_x: float = 50.0) -> np.ndarray:
+    """A 100x120 headless bar: keyed, measurable, and its own 180-degree mirror."""
+    frame = np.empty((120, 100, 3), dtype=np.uint8)
+    frame[:, :] = BG_RGB
+    yy, xx = np.mgrid[0:120, 0:100]
+    band = (np.abs(xx - origin_x) <= 1.6) & (np.abs(yy - 60.0) <= 18.0)
+    frame[band] = FG_RGB
+    return frame
+
+
+def test_two_frame_dropout_reports_one_event() -> None:
+    """The unreported 2-frame dropout (#16101 review, second non-blocking item).
+
+    Measured on this fixture: keyed counts [141, 141, 0, 0, 141, 141]. The
+    single-frame rule reads each blank's neighbour as its reference, gets
+    ``min(141, 0) == 0``, fails the reliable-neighbour floor and reports nothing, so
+    a two-frame hole in a steady arrow certifies as clean. The run must be reported
+    once, at its first blank frame, against the frames flanking the run.
+    """
+    lengths = [36.0, 36.0, 0.0, 0.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert dropouts[0].metric == pytest.approx(0.0)
+
+
+def test_three_frame_dropout_reports_one_event() -> None:
+    """The reported span is a run, not a hardcoded pair of frames."""
+    lengths = [36.0, 36.0, 0.0, 0.0, 0.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+def test_long_steady_dropout_reports_once() -> None:
+    """A four-frame hole in a steady arrow is one dropout, not four and not none.
+
+    Measured on this fixture: keyed counts [141, 141, 0, 0, 0, 0, 141, 141], reported
+    as a single ``coverage_dropout`` at the run's first blank frame. The span is a
+    scan, not a hardcoded length.
+    """
+    lengths = [36.0, 36.0, 0.0, 0.0, 0.0, 0.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+def test_long_genuine_collapse_stays_clean() -> None:
+    """The fade window must span the whole run, or a real collapse reads as flicker.
+
+    Measured: [141, 69, 35, 0, 0, 0, 0, 35, 69, 141]. The frames flanking the four
+    blanks sit at 35 px against a 69 px peak inside the same window, so
+    ``fade_ratio`` 0.6 (35 <= 41.4) excuses the run. A window measured only around the
+    run's first blank would miss those flanks and report a defect on a physical fade
+    through zero - the false-positive half of a longer dropout span.
+    """
+    lengths = [36.0, 18.0, 8.0, 0.0, 0.0, 0.0, 0.0, 8.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
+def test_trough_to_zero_over_two_blank_frames_stays_clean() -> None:
+    """The false-positive half: a real fade through zero may not read as flicker.
+
+    Measured on this fixture: [141, 69, 0, 0, 69, 141]. Both flanking frames sit at
+    69 px against a 141 px peak in the same window, so ``fade_ratio`` 0.6
+    (69 <= 84.6) excuses the run exactly as it excuses the single-frame trough the
+    ramp tests already pin.
+    """
+    lengths = [36.0, 18.0, 0.0, 0.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
+def test_run_that_never_returns_has_no_evidence_of_a_dropout() -> None:
+    """A blank tail cannot be told from an overlay that stopped being drawn.
+
+    Measured: keyed counts [141, 141, 141, 0, 0]. Three glyph frames keep the ROI
+    observable, so the scan actually reaches the trailing run, and it must stop
+    there: without a returning frame there is nothing to compare the blanks against,
+    and inventing a reference is the veto
+    ``test_dropout_needs_a_reliable_neighbour`` exists to keep out.
+    """
+    lengths = [36.0, 36.0, 36.0, 0.0, 0.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.observability[0].observable is True, result.summary
+    assert "coverage_dropout" not in {ev.kind for ev in result.events}, result.summary
+
+
+def test_run_that_starts_on_the_first_frame_has_no_left_flank() -> None:
+    """The mirror case: a clip that opens blank has no frame before it to measure.
+
+    Measured: keyed counts [0, 0, 141, 141, 141]. Same reasoning as the blank tail,
+    and the same reason it matters - the run scan indexes ``counts[start - 1]``.
+    """
+    lengths = [0.0, 0.0, 36.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.observability[0].observable is True, result.summary
+    assert "coverage_dropout" not in {ev.kind for ev in result.events}, result.summary
+
+
+def test_direction_certified_true_on_a_certified_pass() -> None:
+    """A clean clip whose orientation resolved is direction-certified, in data."""
+    frames = [_draw_arrow_frame(angle_rad=0.0) for _ in range(5)]
+    result = _audit(frames, {"a": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.direction_certified is True
+
+
+def test_direction_certified_false_when_orientation_never_resolves() -> None:
+    """The disclosure gap (#16101 review, first non-blocking item).
+
+    A headless bar is its own mirror, so no frame yields a heading and
+    ``direction_flip`` detection never runs. That fact lives only in the summary
+    prose ("direction NOT certified"), so a consumer branching on ``passed`` treats
+    the clip as flip-certified when it was never flip-tested. The flag is that same
+    fact made machine-readable; the verdict taxonomy itself is left for the owner.
+    """
+    frames = [_bar_block() for _ in range(5)]
+    result = _audit(frames, {"a": (0, 15, 100, 105)})
+    assert result.passed is True, result.summary
+    assert result.observability[0].orientation_observable is False
+    assert result.direction_certified is False
+
+
+def test_direction_certified_false_unless_the_clip_passed() -> None:
+    """Nothing is certified by a verdict that is not a pass."""
+    short = _audit(
+        [_draw_arrow_frame(angle_rad=0.0) for _ in range(2)],
+        {"a": (15, 15, 105, 105)},
+    )
+    assert short.status == "not_audited", short.summary
+    assert short.direction_certified is False
+
+    no_key = _audit(
+        [_draw_arrow_frame(angle_rad=0.0) for _ in range(5)],
+        {"a": (15, 15, 105, 105)},
+        glyph=None,
+    )
+    assert no_key.status == "not_observable", no_key.summary
+    assert no_key.direction_certified is False
+
+    defect = _audit(
+        [
+            _draw_arrow_frame(angle_rad=0.3, length=36.0),
+            _draw_arrow_frame(angle_rad=0.3, length=36.0),
+            _draw_arrow_frame(angle_rad=0.3, length=0.0),
+            _draw_arrow_frame(angle_rad=0.3, length=36.0),
+            _draw_arrow_frame(angle_rad=0.3, length=36.0),
+        ],
+        {"a": (15, 15, 105, 105)},
+    )
+    assert defect.passed is False, defect.summary
+    assert defect.direction_certified is False
+
+
+def test_direction_certified_requires_every_roi() -> None:
+    """One ROI without orientation evidence is enough to un-certify the audit."""
+    arrow = _draw_arrow_frame(
+        width=100, height=120, center=(50.0, 60.0), angle_rad=0.0, length=34.0
+    )
+    frames = [np.concatenate([arrow, _bar_block()], axis=1) for _ in range(5)]
+    result = _audit(frames, [(0, 15, 95, 105), (105, 15, 200, 105)])
+    flags = [report.orientation_observable for report in result.observability]
+    assert flags == [True, False], (flags, result.summary)
+    assert result.passed is True, result.summary
+    assert result.direction_certified is False
+
+
 def test_thresholds_actually_gate_the_verdict() -> None:
     """The knobs are wired: loosening dropout_ratio must change the outcome."""
     frames = [
