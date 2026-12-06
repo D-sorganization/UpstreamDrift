@@ -488,10 +488,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263, #16278
+- **PR:** #16263, #16278, #16287
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`0c5bdad1`; collated from changes/16255-unit-gate-longest-first.md)
+- **Last verified:** 2026-12-06 (`3ca6702e`; collated from changes/16255-refresh-drifted-unit-gate-timings.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
 - **Next step:** Shipped in PR #16263.
 
@@ -849,10 +849,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16097
 - **Branch:** merged via #16098
-- **PR:** #16098
+- **PR:** #16098, #16308
 - **Paths:** src/engines/physics_engines/mujoco/python/full_body_mjcf.py,src/shared/python/motion_matching/club_models.py,src/shared/python/biomechanics/club_inertia_partition.py,src/shared/python/model_appearance/player_models.py,src/shared/python/model_appearance/player_stature.py,tests/unit/engines/mujoco/test_full_body_mjcf_club_partition.py
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`87818e14`; collated from changes/16097-full-body-mjcf-club-hand-partition-and.md)
+- **Last verified:** 2026-12-06 (`42c2edcc`; collated from changes/16097-compile-the-titleist-975d-at-its-sourced.md)
 - **Shipped:** 2026-12-01
 - **Summary:** full_body_mjcf gains club_hand_partition so the compiled MuJoCo club subtree carries the sourced club inertial instead of club plus welded hands, and the 2000 Titleist 975D / Dynamic Gold X100 driver is registered as a sourced ClubSpec restatement
 - **Next step:** Shipped in PR #16098 (merged 2026-12-01).

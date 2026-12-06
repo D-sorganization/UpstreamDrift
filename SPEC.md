@@ -2754,6 +2754,8 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16287 | Keep unpackaged unit-gate files that share a basename on different shards |
+| 2026-12-06 | #16308 | Compile the Titleist 975D at its sourced mass, length, and X100 shaft density. |
 | 2026-12-06 | #16306 | Compare the retargeted Tiger swing in image pixels and keep the verdict below the gate. |
 | 2026-12-06 | #16286 | Swing report package CLI builds charts and a summary from a results file. |
 | 2026-12-06 | #16300 | Lock Dempster thorax mass to the Winter Table 4.1 fraction. |
