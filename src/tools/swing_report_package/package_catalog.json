@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Catalog of swing report package items (#15723). 'render_defaults' are native_viewer_export options shared by every video; an item's 'args' add to or replace them; a composite 'needs' the items it is built from. 'default_package' is what a plain run produces; 'packages' are other named starting sets; a request file can include, exclude and override. The 'chart_set' and 'summary' deliverables are selectable now and listed unavailable by the runner until their executors land.",
+  "description": "Catalog of swing report package items (#15723). 'render_defaults' are native_viewer_export options shared by every video; an item's 'args' add to or replace them; a composite 'needs' the items it is built from. 'default_package' is what a plain run produces; 'packages' are other named starting sets; a request file can include, exclude and override. The 'chart_set' and 'summary' deliverables are built from a swing-report results file (--results). Without that file, or when a chart has no renderable plot, the runner lists the job unavailable.",
   "render_defaults": {
     "engines": "mujoco",
     "preset": "hq",

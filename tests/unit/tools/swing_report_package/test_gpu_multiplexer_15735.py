@@ -138,7 +138,7 @@ def test_multiplex_matches_serial_srp5(tmp_path: Path, monkeypatch: Any) -> None
         phases_of=lambda _s: PHASES,
         composite=CFG,
         min_free_gb=0.0,
-        preflight=lambda _j: {},
+        sources=runner.PackageSources(preflight=lambda _j: {}),
     )
 
     def forbid(*_a: Any, **_kw: Any) -> Any:
