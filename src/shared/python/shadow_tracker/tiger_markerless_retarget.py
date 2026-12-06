@@ -448,6 +448,18 @@ def _require_pixel_points(
         raise ValueError("unavailable pixel reprojection was not recorded")
 
 
+@dataclass(frozen=True, slots=True)
+class _LandmarkPixelFrame:
+    """Shared landmark-pixel inputs for one retargeted swing."""
+
+    observed: np.ndarray
+    fitted: np.ndarray | None
+    sign: float | None
+    scale: float | None
+    origin: tuple[np.ndarray, np.ndarray] | None
+    blocked: str | None
+
+
 def _pixel_reprojection(
     rows: list[dict[str, Any]],
     observed: np.ndarray,
@@ -458,24 +470,21 @@ def _pixel_reprojection(
 ) -> tuple[tuple[ImageLandmarkComparison, ...], str, float | None, str]:
     """Invert ankle pixels. Leave every other landmark explicitly unmeasured."""
     blocked = _pixel_block_reason(sign, scale, origin, fitted)
+    frame = _LandmarkPixelFrame(
+        observed=observed,
+        fitted=fitted,
+        sign=sign,
+        scale=scale,
+        origin=origin,
+        blocked=blocked,
+    )
     points: list[ImageLandmarkComparison] = []
     errors: list[float] = []
     for index, row in enumerate(rows):
         frame_id = str(row["frame"]["frame_id"])
         landmarks = _observation(row)["landmarks"]
         for name in sorted(landmarks):
-            point = _landmark_point(
-                frame_id,
-                name,
-                index,
-                landmarks,
-                observed,
-                fitted,
-                sign,
-                scale,
-                origin,
-                blocked,
-            )
+            point = _landmark_point(frame_id, name, index, landmarks, frame)
             points.append(point)
             if point.error_px is not None:
                 errors.append(point.error_px)
@@ -505,13 +514,14 @@ def _landmark_point(
     name: str,
     index: int,
     landmarks: Mapping[str, Any],
-    observed: np.ndarray,
-    fitted: np.ndarray | None,
-    sign: float | None,
-    scale: float | None,
-    origin: tuple[np.ndarray, np.ndarray] | None,
-    blocked: str | None,
+    frame: _LandmarkPixelFrame,
 ) -> ImageLandmarkComparison:
+    observed = frame.observed
+    fitted = frame.fitted
+    sign = frame.sign
+    scale = frame.scale
+    origin = frame.origin
+    blocked = frame.blocked
     observed_px = _pair(_xy(landmarks, name))
     ankle = _ANKLES.get(name)
     if (
