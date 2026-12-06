@@ -42,86 +42,53 @@ def _loop_check_script() -> str:
     return script
 
 
-def _commit(repo: Path, subject: str, index: int) -> None:
-    readme = repo / "README"
-    readme.write_text(f"{index}\n{subject}\n", encoding="utf-8")
+def _fake_gh(tmp_path: Path, headlines: tuple[str, ...]) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    lines = "\n".join(f"printf '%s\\n' {headline!r}" for headline in headlines)
+    script = bin_dir / "gh"
+    script.write_text(f"#!/bin/bash\n{lines}\n", encoding="utf-8", newline="\n")
     subprocess.run(
-        ["git", "add", "README"],
-        cwd=repo,
+        [_bash(), "-lc", f"chmod +x {script.as_posix()}"],
         check=True,
         capture_output=True,
         text=True,
     )
-    subprocess.run(
-        ["git", "commit", "-m", subject],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    return bin_dir
 
 
-def _repo_with_subjects(tmp_path: Path, subjects: tuple[str, ...]) -> Path:
-    repo = tmp_path / "repo"
-    hooks = tmp_path / "hooks"
-    repo.mkdir()
-    hooks.mkdir()
-    subprocess.run(
-        ["git", "init"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "config", "user.email", "loop-guard@example.com"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "config", "user.name", "Loop Guard"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "config", "commit.gpgsign", "false"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["git", "config", "core.hooksPath", str(hooks)],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    for index, subject in enumerate(subjects):
-        _commit(repo, subject, index)
-    return repo
-
-
-def _run_loop_check(repo: Path, output: Path) -> subprocess.CompletedProcess[str]:
+def _run_loop_check(
+    tmp_path: Path,
+    headlines: tuple[str, ...],
+) -> subprocess.CompletedProcess[str]:
+    output = tmp_path / "github_output.txt"
     env = os.environ.copy()
     env["GITHUB_OUTPUT"] = output.as_posix()
-    return subprocess.run(
+    env["PR_NUMBER"] = "16286"
+    env["GH_TOKEN"] = "test-token"
+    env["PATH"] = f"{_fake_gh(tmp_path, headlines).as_posix()}{os.pathsep}{env['PATH']}"
+    result = subprocess.run(
         [_bash(), "-e", "-c", _loop_check_script()],
-        cwd=repo,
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+    result.output_text = output.read_text(encoding="utf-8") if output.exists() else ""
+    return result
+
+
+def test_loop_increment_is_not_a_failing_arithmetic_command() -> None:
+    """The counter assignment must stay status 0 under bash -e."""
+    script = _loop_check_script()
+    assert "((loop_count++))" not in script
+    assert "loop_count=$((loop_count + 1))" in script
 
 
 def test_one_bot_ci_trigger_subject_does_not_abort(tmp_path: Path) -> None:
     """One trigger subject must set skip=false and exit 0."""
-    repo = _repo_with_subjects(
+    result = _run_loop_check(
         tmp_path,
         (
             "feat: start",
@@ -129,17 +96,15 @@ def test_one_bot_ci_trigger_subject_does_not_abort(tmp_path: Path) -> None:
             "fix: follow-up",
         ),
     )
-    output = tmp_path / "github_output.txt"
-    result = _run_loop_check(repo, output)
     assert result.returncode == 0, result.stderr
-    assert output.read_text(encoding="utf-8").strip() == "skip=false"
+    assert result.output_text.strip() == "skip=false"
 
 
 def test_three_bot_ci_trigger_subjects_skip_without_aborting(
     tmp_path: Path,
 ) -> None:
     """Three trigger subjects must set skip=true and still exit 0."""
-    repo = _repo_with_subjects(
+    result = _run_loop_check(
         tmp_path,
         (
             "chore: trigger CI checks [bot-ci-trigger]",
@@ -147,9 +112,7 @@ def test_three_bot_ci_trigger_subjects_skip_without_aborting(
             "chore: trigger CI checks [bot-ci-trigger]",
         ),
     )
-    output = tmp_path / "github_output.txt"
-    result = _run_loop_check(repo, output)
     assert result.returncode == 0, result.stderr
-    recorded = output.read_text(encoding="utf-8")
+    recorded = result.output_text
     assert "skip=true" in recorded
     assert "skip=false" not in recorded

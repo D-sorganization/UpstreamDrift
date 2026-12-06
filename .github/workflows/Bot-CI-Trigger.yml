@@ -1,17 +1,10 @@
 name: Bot CI Trigger
 
-# This workflow ensures CI runs on bot-created PRs and commits.
-#
-# Problem: GitHub Actions using GITHUB_TOKEN don't trigger new workflow runs
-# to prevent infinite loops. This means bot PRs don't get CI checks.
-#
-# Solution: This workflow:
-# 1. Detects bot PRs that haven't had CI run
-# 2. Re-triggers CI using workflow_dispatch or by adding an empty commit
-# 3. Has loop prevention to avoid infinite runs
-#
-# IMPORTANT: For this to work properly, set up a BOT_PAT secret with a
-# Personal Access Token that has 'repo' and 'workflow' permissions.
+# Bot pull requests opened by GITHUB_TOKEN do not start new workflow runs.
+# This workflow approves the head's own pending pull_request runs, and when
+# none are waiting it dispatches quality-gate on that same-repository head.
+# It does not push commits. The dispatch token is an installation token
+# minted for this repository with actions: write and pull-requests: read.
 
 on:
   # Run when PRs are opened or synchronized
@@ -37,10 +30,7 @@ concurrency:
   group: bot-ci-trigger-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  actions: write
-  pull-requests: read
+permissions: {}
 
 jobs:
   # -- Dispatcher: route to self-hosted if available --------------------------
@@ -53,6 +43,7 @@ jobs:
     # free and unmetered; pinning the dispatcher meant every run waited for a
     # self-hosted slot just to decide where to run. The runner it SELECTS is
     # unchanged, so no workload moves off the fleet.
+    permissions: {}
     runs-on:
       ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' &&
       'ubuntu-latest' || 'd-sorg-fleet-docker' }}
@@ -71,14 +62,9 @@ jobs:
     needs: pick-runner
     runs-on: ${{ needs.pick-runner.outputs.runner }}
     permissions:
-      contents: write
       actions: write
       pull-requests: read
     continue-on-error: true
-    env:
-      BOT_PAT_TOKEN: ${{ secrets.BOT_PAT }}
-      RUNNER_CHECK_TOKEN_VALUE: ${{ secrets.RUNNER_CHECK_TOKEN }}
-      DEFAULT_GITHUB_TOKEN: ${{ github.token }}
     # Only run for bot-authored PRs or scheduled/manual runs
     # Fork PRs never run on the self-hosted fleet (RM#1989).
     if: >-
@@ -87,33 +73,30 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.user.login, 'bot') || contains(github.event.pull_request.user.login, 'github-actions') || contains(github.event.pull_request.user.login, 'google-labs-jules') || github.event.pull_request.user.type == 'Bot')))
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          token: ${{ github.token }}
-          fetch-depth: 5
-
       - name: Check Loop Prevention
         id: loop-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         run: |
-          # Check recent commits for loop indicators
-          loop_count=0
-          while IFS= read -r msg; do
-            if [[ "$msg" == *"[skip ci]"* ]] || [[ "$msg" == *"[ci skip]"* ]]; then
-              continue
-            fi
-            if [[ "$msg" == *"trigger-ci"* ]] || [[ "$msg" == *"bot-ci-trigger"* ]]; then
-              # $((...)) assignment stays status 0. ((loop_count++)) is status 1
-              # when the counter is 0, and this step runs under bash -e.
-              loop_count=$((loop_count + 1))
-            fi
-          done < <(git log --format="%s" -n 5)
+          skip=false
+          if [ -n "${PR_NUMBER:-}" ]; then
+            loop_count=0
+            while IFS= read -r msg; do
+              if [[ "$msg" == *"[skip ci]"* ]] || [[ "$msg" == *"[ci skip]"* ]]; then
+                continue
+              fi
+              if [[ "$msg" == *"trigger-ci"* ]] || [[ "$msg" == *"bot-ci-trigger"* ]]; then
+                loop_count=$((loop_count + 1))
+              fi
+            done < <(gh pr view "$PR_NUMBER" --json commits --jq '.commits[-5:].messageHeadline' || true)
 
-          if [ "$loop_count" -ge 3 ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::Loop prevention: $loop_count CI trigger commits detected"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            if [ "$loop_count" -ge 3 ]; then
+              skip=true
+              echo "::warning::Loop prevention: $loop_count CI trigger commits detected"
+            fi
           fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
       - name: Find Bot PRs Without CI
         id: find-prs
@@ -176,84 +159,84 @@ jobs:
             echo "No PRs need CI triggering"
           fi
 
+      - name: Mint least-privilege trigger token
+        id: app-token
+        if: steps.loop-check.outputs.skip != 'true' && steps.find-prs.outputs.prs != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.JULES_APP_ID }}
+          private-key: ${{ secrets.JULES_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+          permission-pull-requests: read
+
       - name: Validate bot trigger token
         id: token-check
         if: steps.loop-check.outputs.skip != 'true' && steps.find-prs.outputs.prs != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          for candidate in BOT_PAT_TOKEN RUNNER_CHECK_TOKEN_VALUE DEFAULT_GITHUB_TOKEN; do
-            token="${!candidate:-}"
-            if [ -z "$token" ]; then
-              continue
-            fi
-
-            if GH_TOKEN="$token" gh auth status >/dev/null 2>&1 &&
-               GH_TOKEN="$token" gh api graphql -f query='{ viewer { login } }' >/dev/null 2>&1; then
-              echo "::add-mask::$token"
-              echo "BOT_TRIGGER_TOKEN=$token" >> "$GITHUB_ENV"
-              echo "can_trigger=true" >> "$GITHUB_OUTPUT"
-              echo "token_source=$candidate" >> "$GITHUB_OUTPUT"
-              echo "Using authenticated CI trigger token from $candidate"
-              exit 0
-            fi
-
-            echo "::warning::Bot trigger token candidate $candidate is unavailable or invalid; trying next candidate."
-          done
-
-          echo "can_trigger=false" >> "$GITHUB_OUTPUT"
-          echo "::warning::Bot trigger token is unavailable or invalid; skipping authenticated CI trigger."
+          token_ok=false
+          if [ -n "${GH_TOKEN:-}" ] && gh auth status >/dev/null 2>&1; then
+            token_ok=true
+          elif [ -n "${GH_TOKEN:-}" ] && gh api "repos/${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            token_ok=true
+          fi
+          if [ "$token_ok" != "true" ]; then
+            echo "can_trigger=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub App trigger token is unavailable or invalid; skipping CI trigger."
+            exit 0
+          fi
+          echo "can_trigger=true" >> "$GITHUB_OUTPUT"
 
       - name: Trigger CI for PRs
         if: steps.loop-check.outputs.skip != 'true' && steps.find-prs.outputs.prs != '' && steps.token-check.outputs.can_trigger == 'true'
         env:
-          GH_TOKEN: ${{ env.BOT_TRIGGER_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PRS: ${{ steps.find-prs.outputs.prs }}
+          REPO: ${{ github.repository }}
         run: |
-          for pr in ${{ steps.find-prs.outputs.prs }}; do
+          for pr in $PRS; do
+            case "$pr" in
+              ''|*[!0-9]*)
+                echo "::warning::Skipping non-numeric pull request id: $pr"
+                continue
+                ;;
+            esac
             echo "Triggering CI for PR #$pr"
             branch=$(gh pr view "$pr" --json headRefName --jq '.headRefName') || {
               echo "::warning::Cannot resolve head branch for PR #$pr; skipping."
               continue
             }
-
-            # Method 1: approve the PR head's own pending pull_request runs.
-            # Never workflow_dispatch CI Standard here: a dispatched run
-            # takes the schedule/manual branches (full src/ mypy baseline
-            # audit, --cov=src over the dependency-light lane at a 75% floor)
-            # and posts red code-quality/tests/quality-gate checks onto the PR
-            # head for code the PR never touched.
-            # Method 2: if nothing was approved, add empty commit to trigger
+            head_repo=$(gh pr view "$pr" --json headRepository --jq '.headRepository.nameWithOwner') || head_repo=""
             head_sha=$(gh pr view "$pr" --json headRefOid --jq '.headRefOid') || head_sha=""
+
+            # Approve the PR head's own pending pull_request runs.
+            # ci-standard.yml is not dispatched: a workflow_dispatch run takes
+            # its full-audit lane and posts red required checks for code the
+            # pull request never touched.
             approved=0
             if [ -n "$head_sha" ]; then
-              for run_id in $(gh api "repos/${{ github.repository }}/actions/runs?head_sha=$head_sha&status=action_required&per_page=100" \
-                --jq '.workflow_runs[] | select(.event == "pull_request") | select(.head_repository.full_name == "${{ github.repository }}") | .id' 2>/dev/null); do
-                if gh api -X POST "repos/${{ github.repository }}/actions/runs/$run_id/approve" >/dev/null 2>&1; then
+              for run_id in $(gh api "repos/${REPO}/actions/runs?head_sha=${head_sha}&status=action_required&per_page=100" \
+                --jq ".workflow_runs[] | select(.event == \"pull_request\") | select(.head_repository.full_name == \"${REPO}\") | .id" 2>/dev/null); do
+                if gh api -X POST "repos/${REPO}/actions/runs/${run_id}/approve" >/dev/null 2>&1; then
                   approved=$((approved + 1))
                 fi
               done
             fi
             if [ "$approved" -eq 0 ]; then
-              echo "No pending pull_request runs approved, trying empty commit method"
-
-              git config --local --unset-all http.https://github.com/.extraheader || true
-              gh auth setup-git
-              git fetch origin "$branch"
-              git checkout "$branch"
-
-              # Configure git identity for commit
-              git config user.name "github-actions[bot]"
-              git config user.email "github-actions[bot]@users.noreply.github.com"
-              # Create empty commit with special marker
-              git commit --allow-empty -m "chore: trigger CI checks [bot-ci-trigger]
-
-              This empty commit triggers CI for bot-created PR.
-              Loop prevention marker: $(date +%s)"
-
-              git push origin "$branch"
+              if [ -z "$head_repo" ] || [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+                echo "::warning::Refusing workflow_dispatch for PR #$pr; head ${head_repo:-unknown} is not ${GITHUB_REPOSITORY}."
+                continue
+              fi
+              if ! gh workflow run quality-gate.yml --ref "$branch"; then
+                echo "::warning::workflow_dispatch failed for PR #$pr"
+                continue
+              fi
             fi
 
             echo "CI triggered for PR #$pr"
-
-            # Small delay between PRs
             sleep 5
           done
 
