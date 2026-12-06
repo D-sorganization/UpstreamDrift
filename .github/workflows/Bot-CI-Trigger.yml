@@ -102,7 +102,9 @@ jobs:
               continue
             fi
             if [[ "$msg" == *"trigger-ci"* ]] || [[ "$msg" == *"bot-ci-trigger"* ]]; then
-              ((loop_count++))
+              # $((...)) assignment stays status 0. ((loop_count++)) is status 1
+              # when the counter is 0, and this step runs under bash -e.
+              loop_count=$((loop_count + 1))
             fi
           done < <(git log --format="%s" -n 5)
 
