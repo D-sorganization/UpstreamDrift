@@ -260,7 +260,15 @@ def test_recorded_file_timings_are_packed_longest_first() -> None:
     assert len(files) > 1000
     assigned = unit_gate_shard.assign_longest_first(files, total)
     assert set(assigned) == set(files)
-    for path, shard in assigned.items():
+    groups = {
+        path: name
+        for path in assigned
+        if (name := unit_gate_shard.bare_pytest_basename(path, REPO_ROOT)) is not None
+    }
+    separated = unit_gate_shard.separate_bare_basename_collisions(
+        assigned, files, total, groups
+    )
+    for path, shard in separated.items():
         assert shard_of(path, total) == shard
     crc_loads = [0.0, 0.0, 0.0]
     packed_loads = [0.0, 0.0, 0.0]
@@ -294,3 +302,106 @@ def test_kinetic_energy_contracts_do_not_share_the_pytest_basename() -> None:
 def test_unit_gate_timeout_covers_the_35_minute_cancellation() -> None:
     # Run 47364009666 cancelled a leg at 35m13s while pytest was still at 98%.
     assert _unit_gate_job()["timeout-minutes"] >= 45
+
+
+@pytest.mark.unit
+def test_unit_gate_workflow_records_the_refreshed_balance_receipt() -> None:
+    """The unit-gate job must name the balance table and run 47579142562.
+
+    Issue #16255 cites ``.github/workflows/ci-standard.yml``. Phantom-guard
+    rule 3 fails a pull request that closes that issue when the diff never
+    touches the workflow. The refreshed sums live in the balance table, so
+    the job comment has to point at that table and the merge-group run.
+    """
+    text = WORKFLOW.read_text(encoding="utf-8")
+    job = text.split("  unit-test-gate:", 1)[1]
+    job = job.split("\n  publication-quality:", 1)[0]
+    assert "scripts/config/unit_gate_shard_balance.json" in job
+    assert "47579142562" in job
+
+
+# JUnit sums from merge_group run 47579142562 for every balance-table file
+# whose sum moved by at least 24s from run 47340493670. On that later run the
+# stale table still put 72.0 minutes of case time on shard 3 against 53.3 and
+# 49.7. These seconds are not wall-clock.
+_DRIFTED_UNIT_GATE_SECONDS: dict[str, float] = {
+    "tests/apps/putting_studio/test_core_read.py": 69.49,
+    "tests/motion_capture/reconstruct/model/test_image_space_fit.py": 67.19,
+    "tests/motion_capture/reconstruct/model/test_integration.py": 51.82,
+    "tests/tools/putting_green_gui/test_putting_green_gui.py": 66.39,
+    "tests/ui/explorer/test_explorer_engine_contract.py": 116.95,
+    "tests/unit/engines/mujoco/test_grip_shadow_hand_free_club.py": 51.70,
+    "tests/unit/loop_nullspace/test_capacity.py": 3.73,
+    "tests/unit/loop_nullspace/test_contracts.py": 3.08,
+    "tests/unit/model_appearance/hand_backends/test_hand_backend_conformance.py": 252.55,
+    "tests/unit/model_appearance/hand_backends/test_hand_backend_frame_conformance_15445.py": 76.53,
+    "tests/unit/model_appearance/hand_backends/test_skinned_human.py": 216.13,
+    "tests/unit/model_appearance/hand_backends/test_thumb_extension.py": 0.47,
+    "tests/unit/model_appearance/hand_backends/test_trail_seat_setting.py": 54.33,
+    "tests/unit/model_appearance/test_body_build.py": 35.83,
+    "tests/unit/model_appearance/test_golfer_reviewed_digest.py": 111.86,
+    "tests/unit/model_appearance/test_grip_hand_shells.py": 14.71,
+    "tests/unit/model_appearance/test_hair_styles.py": 76.95,
+    "tests/unit/model_appearance/test_head_morph.py": 55.36,
+    "tests/unit/model_appearance/test_historical_frame_priors.py": 38.37,
+    "tests/unit/motion_matching/test_current_model_builder_15648.py": 1.98,
+    "tests/unit/shared_python/test_assessment_analysis.py": 3.56,
+    "tests/unit/test_safe_eval.py": 3.30,
+    "tests/unit/workspace/test_necromatcher_catalog_discovery.py": 51.68,
+    "tests/unit/workspace/test_necromatcher_fit_visual_package.py": 105.54,
+    "tests/unit/workspace/test_necromatcher_vfs_package.py": 113.03,
+}
+
+
+@pytest.mark.unit
+def test_drifted_timings_do_not_leave_shard_three_heavy() -> None:
+    """The balance table must store the run 47579142562 sums above.
+
+    Preconditions: every drifted path is already in the table.
+    Postcondition: those recorded seconds match the later run, and
+    ``shard_of`` spreads them so the heaviest leg is at most 1.2 times
+    the lightest. The stale table grouped them at a 2.02 ratio.
+    """
+    recorded = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))["files"]
+    for path, seconds in _DRIFTED_UNIT_GATE_SECONDS.items():
+        assert path in recorded
+        assert recorded[path] == pytest.approx(seconds, abs=0.01)
+    loads = [0.0, 0.0, 0.0]
+    for path, seconds in _DRIFTED_UNIT_GATE_SECONDS.items():
+        loads[shard_of(path, 3) - 1] += seconds
+    assert min(loads) > 0
+    assert max(loads) / min(loads) <= 1.2
+
+
+@pytest.mark.unit
+def test_bare_pytest_basenames_do_not_share_a_unit_gate_shard() -> None:
+    """Prepend mode imports an unpackaged test file by its filename.
+
+    Run 47613912965 shard 2 collected
+    ``tests/launchers/shot_tracer/test_gui_e2e_15522.py`` and
+    ``tests/launchers/unified_dashboard/test_gui_e2e_15522.py`` in one
+    process and raised ImportPathMismatchError. A basename group no larger
+    than the shard count must occupy distinct shards.
+    """
+    options = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    testpaths = options["tool"]["pytest"]["ini_options"]["testpaths"]
+    groups: dict[str, list[str]] = {}
+    for testpath in testpaths:
+        root = REPO_ROOT / testpath
+        if not root.is_dir():
+            continue
+        for path in root.rglob("test_*.py"):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            basename = unit_gate_shard.bare_pytest_basename(relative, REPO_ROOT)
+            if basename is None:
+                continue
+            groups.setdefault(basename, []).append(relative)
+    total = 3
+    for basename, paths in groups.items():
+        if len(paths) > total:
+            continue
+        shards = [shard_of(path, total) for path in paths]
+        assert len(set(shards)) == len(paths), (
+            basename,
+            list(zip(paths, shards, strict=True)),
+        )

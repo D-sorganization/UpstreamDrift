@@ -8,8 +8,10 @@ neither imports nor runs them, which splits collection time as well as run
 time. CRC32 is independent of ``PYTHONHASHSEED``, so every xdist worker
 computes the same collection, as xdist requires. When the balance file's
 ``shard_count`` matches the requested total, files in that table are packed
-longest-first (#16255). New files and other shard counts keep the CRC32
-fallback.
+longest-first (#16255). A file that pytest would import by its bare filename
+is then moved onto a shard that does not already hold that filename, so
+prepend mode does not raise ``ImportPathMismatchError``. New files and other
+shard counts keep the CRC32 fallback.
 
 Postcondition: for any ``N``, the union of shards ``1..N`` is the full
 unsharded collection and the shards are pairwise disjoint.
@@ -79,6 +81,65 @@ def assign_longest_first(durations: Mapping[str, float], total: int) -> dict[str
     return assigned
 
 
+def bare_pytest_basename(relative_path: str, root: Path) -> str | None:
+    """Return the filename when pytest prepend mode imports this file by it.
+
+    Preconditions: *relative_path* is relative to *root*. Pytest stops the
+    package walk at the first directory without ``__init__.py``. When that
+    directory is the test file's parent, the module name is the filename, and
+    two such files on one shard raise ``ImportPathMismatchError``. A parent
+    that is itself a package returns ``None``.
+    """
+    path = Path(relative_path)
+    if path.is_absolute() or path.suffix != ".py" or not path.name.startswith("test_"):
+        return None
+    parent = (root / path.parent).resolve()
+    if not parent.is_relative_to(root.resolve()):
+        raise ValueError(f"{relative_path!r} is outside {root}")
+    if (parent / "__init__.py").is_file():
+        return None
+    return path.name
+
+
+def separate_bare_basename_collisions(
+    assigned: Mapping[str, int],
+    durations: Mapping[str, float],
+    total: int,
+    groups: Mapping[str, str],
+) -> dict[str, int]:
+    """Move the lightest file in a shared bare basename onto a free shard.
+
+    Preconditions: *assigned* values are in ``1..total``; every grouped path
+    is in *assigned* and *durations*. Other paths keep the packed shard.
+    Postcondition: a group no larger than *total* occupies distinct shards.
+    """
+    if total < 1:
+        raise ValueError(f"total shards must be >= 1, got {total}")
+    result = dict(assigned)
+    by_group: dict[str, list[str]] = {}
+    for path, group in groups.items():
+        if path not in result:
+            raise ValueError(f"grouped path {path!r} is not assigned")
+        by_group.setdefault(group, []).append(path)
+    for paths in by_group.values():
+        if len(paths) <= 1:
+            continue
+        while True:
+            members: dict[int, list[str]] = {index: [] for index in range(1, total + 1)}
+            for path in paths:
+                members[result[path]].append(path)
+            crowded = [
+                index for index, group_paths in members.items() if len(group_paths) > 1
+            ]
+            free = [index for index, group_paths in members.items() if not group_paths]
+            if not crowded or not free:
+                break
+            donor = min(crowded)
+            victim = min(members[donor], key=lambda path: (durations[path], path))
+            result[victim] = min(free)
+    return result
+
+
 @lru_cache(maxsize=4)
 def _longest_first_assignment(total: int) -> dict[str, int]:
     evidence_path = (
@@ -90,7 +151,14 @@ def _longest_first_assignment(total: int) -> dict[str, int]:
     files = evidence.get("files")
     if not isinstance(files, dict):
         raise ValueError("unit-gate balance files must map paths to seconds")
-    return assign_longest_first(files, total)
+    packed = assign_longest_first(files, total)
+    root = Path(__file__).resolve().parents[2]
+    groups = {
+        path: name
+        for path in packed
+        if (name := bare_pytest_basename(path, root)) is not None
+    }
+    return separate_bare_basename_collisions(packed, files, total, groups)
 
 
 def shard_of(relative_path: str, total: int) -> int:

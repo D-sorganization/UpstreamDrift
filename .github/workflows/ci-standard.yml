@@ -1183,7 +1183,10 @@ jobs:
       github.event.pull_request.head.repo.full_name != github.repository &&
       'ubuntu-latest' || needs.pick-runner.outputs.runner }}
     # 45 minutes leaves headroom over run 47364009666, which cancelled a
-    # leg at 35m13s while pytest was still at 98% (#16255).
+    # leg at 35m13s while pytest was still at 98% (#16255). Shard weights
+    # are longest-first from scripts/config/unit_gate_shard_balance.json;
+    # sums that drifted by at least 24 seconds were refreshed from
+    # merge-group run 47579142562 so shard 3 does not keep that stale share.
     timeout-minutes: 45
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true

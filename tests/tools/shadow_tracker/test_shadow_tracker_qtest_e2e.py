@@ -23,7 +23,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMainWindow
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMainWindow, QTabWidget
 
 from src.shared.python.shadow_tracker.contracts import FrameObservation
 from src.shared.python.shadow_tracker.mask_records import MaskFrame
@@ -155,9 +155,17 @@ def _launch_and_interact(
     captured: dict[str, Any] = {}
 
     def fake_exec(*_: Any) -> int:
-        window = next(
-            w for w in QApplication.topLevelWidgets() if isinstance(w, QMainWindow)
-        )
+        # Another test on the same xdist worker can leave a QMainWindow whose
+        # central widget is a QTabWidget. topLevelWidgets() order is not launch
+        # order, so take the window this launcher just opened.
+        matches = [
+            window
+            for window in QApplication.topLevelWidgets()
+            if isinstance(window, QMainWindow)
+            and isinstance(window.centralWidget(), ShadowTrackerWidget)
+        ]
+        assert len(matches) == 1
+        window = matches[0]
         widget = window.centralWidget()
         assert isinstance(widget, ShadowTrackerWidget)
         QTest.qWaitForWindowExposed(window)
@@ -169,6 +177,35 @@ def _launch_and_interact(
     with patch.object(QApplication, "exec", fake_exec):
         assert launcher.main(argv) == 0
     return captured["result"]
+
+
+def test_launcher_ignores_an_earlier_tabbed_main_window(
+    qt_app: QApplication, bundle_dir: Path
+) -> None:
+    """A leftover QTabWidget window must not hide the Shadow Tracker window.
+
+    Unit-gate shard 3 on run 47613912965 failed both launcher tests with
+    ``isinstance(<QTabWidget>, ShadowTrackerWidget)`` because ``next()`` took
+    the first QMainWindow on the worker.
+    """
+    leftover = QMainWindow()
+    leftover.setCentralWidget(QTabWidget())
+    leftover.setWindowTitle("Leftover Tabbed Window")
+    leftover.show()
+    qt_app.processEvents()
+    try:
+
+        def interact(window: QMainWindow, widget: ShadowTrackerWidget) -> str:
+            assert widget.lbl_frame_info.text() == "Frame: 1 / 3"
+            return window.windowTitle()
+
+        assert _launch_and_interact(["--bundle", str(bundle_dir)], interact) == (
+            "Shadow Tracker Review Workbench"
+        )
+    finally:
+        leftover.close()
+        leftover.deleteLater()
+        qt_app.processEvents()
 
 
 def test_launcher_opens_window_on_bundle_and_scrubs_with_buttons(
