@@ -296,6 +296,22 @@ def test_unit_gate_timeout_covers_the_35_minute_cancellation() -> None:
     assert _unit_gate_job()["timeout-minutes"] >= 45
 
 
+@pytest.mark.unit
+def test_unit_gate_workflow_records_the_refreshed_balance_receipt() -> None:
+    """The unit-gate job must name the balance table and run 47579142562.
+
+    Issue #16255 cites ``.github/workflows/ci-standard.yml``. Phantom-guard
+    rule 3 fails a pull request that closes that issue when the diff never
+    touches the workflow. The refreshed sums live in the balance table, so
+    the job comment has to point at that table and the merge-group run.
+    """
+    text = WORKFLOW.read_text(encoding="utf-8")
+    job = text.split("  unit-test-gate:", 1)[1]
+    job = job.split("\n  publication-quality:", 1)[0]
+    assert "scripts/config/unit_gate_shard_balance.json" in job
+    assert "47579142562" in job
+
+
 # JUnit sums from merge_group run 47579142562 for every balance-table file
 # whose sum moved by at least 24s from run 47340493670. On that later run the
 # stale table still put 72.0 minutes of case time on shard 3 against 53.3 and
