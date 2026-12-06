@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15249 · Scope Fleet Agent Hooks to Changed Paths so Untouched Main Lint Drift Cannot Drop Verdicts
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15249
+- **Branch:** qwen/15249-agent-hook-change-scope
+- **PR:** #16337
+- **Paths:** see #16337
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`e742aca6`; collated from changes/15249-agent-hook-change-scope.md)
+- **Summary:** Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts
+- **Next step:** Merge the PR once an independent exact-head review passes.
+
 ### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered _Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
 
 - **State:** in_review
@@ -605,10 +618,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263, #16278, #16287
+- **PR:** #16263, #16278, #16287, #16338
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-06 (`3ca6702e`; collated from changes/16255-refresh-drifted-unit-gate-timings.md)
+- **Last verified:** 2026-12-06 (`3baf3bf9`; collated from changes/16255-pin-the-unit-gate-shard-balance-receipt.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
 - **Next step:** Shipped in PR #16263.
 
