@@ -136,6 +136,8 @@ class OverlayFeed:
     plane_overlay: Callable[[int], Any] | None = None
     #: swing-plane glyphs (panels, discs, arrows) by source state (#16057)
     plane_glyphs: Callable[[int], tuple[Any, ...]] | None = None
+    #: energy ledger HUD text lines by state index (Ledger Slice 4, #15692)
+    ledger_hud: Callable[[int], tuple[str, ...]] | None = None
     #: legend text appended when ``extra_arrows`` draws anything
     extra_legend: str = ""
     #: ``(text, RGB)`` naming each extra arrow colour (#15150 Track Z, Z3b)
@@ -175,12 +177,15 @@ class OverlayFeed:
         pa = None if plane_at is None else (lambda i: plane_at(source_index(int(i))))
         planes_at = self.plane_glyphs
         pp = None if planes_at is None else (lambda i: planes_at(source_index(int(i))))
+        ledger_at = self.ledger_hud
+        lh = None if ledger_at is None else (lambda i: ledger_at(source_index(int(i))))
         feed = replace(
             self,
             frame_at=frame_fn,
             extra_arrows=ea,
             plane_overlay=pa,
             plane_glyphs=pp,
+            ledger_hud=lh,
             smooth=use_smooth,
             flicker_config=cfg,
         )
@@ -212,6 +217,7 @@ class OverlayFeed:
             extra_arrows=clamp(self.extra_arrows),
             plane_overlay=clamp(self.plane_overlay),
             plane_glyphs=clamp(self.plane_glyphs),
+            ledger_hud=clamp(self.ledger_hud),
         )
 
     def _raw_glyphs_at(self, index: int, style: ForceGlyphStyle) -> GlyphSet:
@@ -286,13 +292,15 @@ class OverlayFeed:
     def hud_lines_at(self, index: int) -> tuple[str, ...]:
         """HUD capability/mobility text lines at frame ``index`` (HCM-3, #14004),
         then the forces and shading notes and, where the section loads are
-        blanked around ball contact, :data:`CONTACT_BLACKOUT_NOTE`."""
+        blanked around ball contact, :data:`CONTACT_BLACKOUT_NOTE`, then the
+        energy ledger readout when one is linked (#15692)."""
         lines = () if self.hand_hud_lines is None else self.hand_hud_lines(index)
         notes = tuple(n for n in (self.forces_note, self.shading_note) if n)
+        ledger = () if self.ledger_hud is None else self.ledger_hud(index)
         axial = self.axial_at(index)
         if axial is not None and all(v is None for v in axial.values_n.values()):
             notes = (*notes, CONTACT_BLACKOUT_NOTE)
-        return (*lines, *notes)
+        return (*lines, *notes, *ledger)
 
     def axial_at(self, index: int) -> Any:
         """``AxialLoadFrame`` of state ``index``, or ``None`` when not computed."""
