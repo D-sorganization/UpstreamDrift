@@ -94,24 +94,31 @@ BUNDLE = Path(__file__).resolve().parents[3] / (
     "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
 )
 #: sha256 of the recorded bundle the receipt below was taken from.
-BUNDLE_SHA256 = "c3e1862b2be2ac116a981a2fed8bf1c22bff0c47b186124de895045e2ea53056"
+#: #15981 re-exported that bundle on main (adds ``target_q``/``target_time_s``
+#: and the ``migration_source_sha256`` provenance), which shifted the
+#: integrated trajectory, so this receipt is re-taken from the artifact that is
+#: now committed.  A further re-export fails here on purpose: the receipt has to
+#: be re-read from the bundle, not carried forward.  Both CI tiers check out a
+#: merge ref, so they see main's bundle; a bare checkout of this branch still
+#: holds the pre-#15981 artifact and fails here until the branch takes main.
+BUNDLE_SHA256 = "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159"
 #: Envelope window origin: recorded steps 1225..1325 (1 ms; impact at ~1325).
 WINDOW = slice(1225, 1326)
 
 #: Peak |velocity| over the recorded driver_v2 window (steps 1225..1325, deg/s),
 #: from ``reference_v`` (rad/s in the bundle, converted to deg/s).
 #: The impact-step (1327) transient is deliberately outside the window: LWInputX
-#: 2316, LWInputY 1725, RWInputX 3249, RWInputY 1797 are contact artefacts.
+#: 2412, LWInputY 1848, RWInputX 3240, RWInputY 1871 are contact artefacts.
 RECORDED_WINDOW_PEAK_DEG_S = {
-    "HipInputZ": 423.4,
-    "thoracic_axial_rotation": 466.2,
-    "LSInputX": 316.8,
-    "LSInputY": 428.3,
-    "LSInputZ": 1472.6,
-    "LWInputX": 1150.7,
-    "LWInputY": 1323.8,
-    "RWInputX": 1365.1,
-    "RWInputY": 1499.2,
+    "HipInputZ": 479.8,
+    "thoracic_axial_rotation": 465.5,
+    "LSInputX": 319.7,
+    "LSInputY": 427.9,
+    "LSInputZ": 1424.1,
+    "LWInputX": 1394.1,
+    "LWInputY": 1395.1,
+    "RWInputX": 1095.6,
+    "RWInputY": 1634.5,
 }
 
 
