@@ -6,17 +6,25 @@ Run from the repo root::
 
     MPLBACKEND=Agg PYTHONPATH=.:src python3 \\
         docs/development/full_body_models/evidence/grip_hand_preview/render_grip_hand_evidence.py \\
-        --out docs/development/full_body_models/evidence/grip_hand_preview
+        --out docs/development/full_body_models/evidence/grip_hand_preview --write-receipt
+
+To bind an already rendered after receipt to its PNGs without re-rendering::
+
+    python3 .../render_grip_hand_evidence.py --stamp-provenance \\
+        --source-commit <40-char sha of the tree the PNGs were rendered from>
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import matplotlib
 
@@ -143,7 +151,54 @@ def _render_grip_region(out: Path, *, legacy_camera: bool) -> dict[str, object]:
     }
 
 
-def render_all(out_dir: Path, *, legacy_camera: bool) -> dict[str, object]:
+def _png_sha256(path: Path) -> str:
+    """Hex SHA-256 of one rendered evidence PNG."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _receipt_png_names(receipt: dict[str, Any]) -> list[str]:
+    """Every evidence PNG named by a receipt section."""
+    return list(receipt.get("stills", {})) + list(receipt.get("acceptance_views", {}))
+
+
+def build_provenance(
+    out_dir: Path, names: Iterable[str], source_commit: str
+) -> dict[str, object]:
+    """Provenance block binding evidence PNGs to the commit they came from."""
+    return {
+        "renderer": Path(__file__).name,
+        "generated_from_commit": source_commit,
+        "png_sha256": {name: _png_sha256(out_dir / name) for name in sorted(names)},
+    }
+
+
+def stamp_provenance(receipt_path: Path, *, source_commit: str) -> dict[str, object]:
+    """Attach provenance to an existing receipt without re-rendering pixels."""
+    receipt: dict[str, Any] = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["provenance"] = build_provenance(
+        receipt_path.parent, _receipt_png_names(receipt), source_commit
+    )
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return receipt
+
+
+def _detect_source_commit() -> str:
+    """HEAD of the checkout the render runs from, for provenance binding."""
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("git rev-parse HEAD failed; pass --source-commit explicitly")
+    return result.stdout.strip()
+
+
+def render_all(
+    out_dir: Path, *, legacy_camera: bool, source_commit: str
+) -> dict[str, object]:
     """Render every grip-hand evidence view."""
     tag = "before" if legacy_camera else "after"
     stills: dict[str, object] = {}
@@ -164,6 +219,9 @@ def render_all(out_dir: Path, *, legacy_camera: bool) -> dict[str, object]:
     }
     if not legacy_camera:
         receipt["acceptance_views"] = _render_acceptance_views(out_dir)
+        receipt["provenance"] = build_provenance(
+            out_dir, _receipt_png_names(receipt), source_commit
+        )
     return receipt
 
 
@@ -225,17 +283,31 @@ def main() -> int:
         help="Use pre-fix per-axis limits for before stills",
     )
     parser.add_argument("--write-receipt", action="store_true")
+    parser.add_argument(
+        "--source-commit",
+        default=None,
+        help="40-char commit the evidence binds to (default: HEAD of this checkout)",
+    )
+    parser.add_argument(
+        "--stamp-provenance",
+        action="store_true",
+        help="Attach provenance to an existing receipt without re-rendering",
+    )
     args = parser.parse_args()
-    receipt = render_all(args.out, legacy_camera=args.legacy_camera)
-    if args.write_receipt:
-        name = (
-            "render_stats_before.json"
-            if args.legacy_camera
-            else "render_stats_after.json"
+    source_commit = args.source_commit or _detect_source_commit()
+    receipt_name = (
+        "render_stats_before.json" if args.legacy_camera else "render_stats_after.json"
+    )
+    if args.stamp_provenance:
+        receipt = stamp_provenance(args.out / receipt_name, source_commit=source_commit)
+    else:
+        receipt = render_all(
+            args.out, legacy_camera=args.legacy_camera, source_commit=source_commit
         )
-        (args.out / name).write_text(
-            json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
-        )
+        if args.write_receipt:
+            (args.out / receipt_name).write_text(
+                json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+            )
     sys.stdout.write(json.dumps(receipt, indent=2) + "\n")
     return 0
 

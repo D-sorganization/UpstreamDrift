@@ -7,7 +7,11 @@ replays the receipt from source so any drift fails CI instead of review.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
+import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -128,3 +132,57 @@ def test_acceptance_views_receipt_matches_live_geometry(roll: int) -> None:
             assert value == pytest.approx(half, abs=1e-9), (
                 f"{name} is stale against the live grip-hand geometry"
             )
+
+
+def _load_evidence_script() -> Any:
+    """Load the evidence render script from the docs tree by path."""
+    spec = importlib.util.spec_from_file_location(
+        "render_grip_hand_evidence", _EVIDENCE_DIR / "render_grip_hand_evidence.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_receipt_records_png_provenance() -> None:
+    """Guard: the receipt names its source commit and binds every evidence PNG."""
+    receipt = json.loads(_RECEIPT.read_text(encoding="utf-8"))
+    provenance = receipt["provenance"]
+    assert provenance["renderer"] == "render_grip_hand_evidence.py"
+    assert re.fullmatch(r"[0-9a-f]{40}", provenance["generated_from_commit"])
+    names = set(receipt["stills"]) | set(receipt["acceptance_views"])
+    assert set(provenance["png_sha256"]) == names
+
+
+def test_committed_pngs_match_receipt_digests() -> None:
+    """Guard: committed evidence bytes hash to the recorded digests."""
+    provenance = json.loads(_RECEIPT.read_text(encoding="utf-8"))["provenance"]
+    for name, digest in provenance["png_sha256"].items():
+        actual = hashlib.sha256((_EVIDENCE_DIR / name).read_bytes()).hexdigest()
+        assert actual == digest, f"{name} no longer matches the evidence receipt"
+
+
+def test_stamp_provenance_binds_receipt_png_bytes(tmp_path: Path) -> None:
+    """The script can bind an existing receipt without re-rendering pixels."""
+    script = _load_evidence_script()
+    (tmp_path / "after_lead_palm.png").write_bytes(b"pixel-one")
+    receipt_path = tmp_path / "render_stats_after.json"
+    receipt_path.write_text(
+        json.dumps(
+            {
+                "tag": "after",
+                "stills": {"after_lead_palm.png": {}},
+                "acceptance_views": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    script.stamp_provenance(receipt_path, source_commit="f" * 40)
+    stamped = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert stamped["provenance"]["generated_from_commit"] == "f" * 40
+    assert (
+        stamped["provenance"]["png_sha256"]["after_lead_palm.png"]
+        == hashlib.sha256(b"pixel-one").hexdigest()
+    )
