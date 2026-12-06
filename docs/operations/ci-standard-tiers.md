@@ -120,3 +120,13 @@ filename, so pytest prepend mode does not raise ImportPathMismatchError.
 Files absent from the table, and any shard count other
 than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,
 ten minutes above the 35-minute cancellation in run 47364009666.
+
+That fallback is why the receipt and the matrix must never drift apart on
+their own: `evidence_weights` returns nothing once `shard_count` and the
+matrix disagree, so raising the leg count without re-measuring discards every
+recorded sum at once. `tests/ci/test_unit_gate_shard.py` pins the state #16287
+bought: the receipt matches the matrix, every recorded module still exists in
+the tree, at least 60% of collectable modules carry a measured weight, and the
+heaviest planned leg still fits `timeout-minutes` at the receipt's recorded
+xdist width. Those checks fail a pull request in seconds; before them the only
+signal was a merge queue evicted 45 minutes into a leg.

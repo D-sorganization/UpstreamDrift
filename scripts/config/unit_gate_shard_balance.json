@@ -4,7 +4,7 @@
   "jobs": [145067007757, 145067007785, 145067007711],
   "workers": 4,
   "shard_count": 3,
-  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The gate packs these files longest-first across shard_count legs. workers is the xdist width of that run; these sums are not wall-clock.",
+  "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. The gate packs these files longest-first across shard_count legs. workers is the xdist width of that run; these sums are not wall-clock.",
   "files": {
     "src/engines/lower_body_model/tests/test_simulator.py": 0.01,
     "src/shared/python/calc_backend/tests/test_syngas_water_unknown_preset.py": 0.23,
@@ -3570,7 +3570,6 @@
     "tests/unit/test_syngas_compression_engine.py": 0.75,
     "tests/unit/test_text_editor_split_2456.py": 2.27,
     "tests/unit/test_type_stubs.py": 8.91,
-    "tests/unit/test_unreal_integration.py": 33.01,
     "tests/unit/test_video_analyzer_pipeline.py": 0.22,
     "tests/unit/theme/test_api_models.py": 1.58,
     "tests/unit/theme/test_sidekick_parity.py": 0.17,
