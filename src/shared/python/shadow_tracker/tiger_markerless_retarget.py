@@ -176,7 +176,8 @@ def _scorecard(
     observed: np.ndarray,
     fitted: np.ndarray | None,
 ) -> ResidualScorecard:
-    seen = [bool(flag) for flag in observed.any(axis=0).tolist()]
+    coverage = np.atleast_1d(np.asarray(observed.any(axis=0), dtype=bool))
+    seen = [bool(coverage[index]) for index in range(int(coverage.shape[0]))]
     present = tuple(name for name, flag in zip(_COLUMNS, seen, strict=True) if flag)
     absent = tuple(name for name, flag in zip(_COLUMNS, seen, strict=True) if not flag)
     mean = None if fitted is None else _residual(targets, observed, fitted)
