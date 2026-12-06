@@ -7,6 +7,7 @@ session start.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -195,3 +196,87 @@ class TestBuildSystemPromptWithAgentsMd:
             repo_root=repo_root_with_agents_md,
         )
         assert isinstance(prompt, str)
+
+
+# ── Checkout containment (#16309) ────────────────────────────────────
+
+SECRET_AGENTS_MD = "TOP-SECRET-AGENTS-CONTENT-16309"
+
+
+def _symlink_to(target: Path, link: Path, relative: bool = False) -> None:
+    """Create ``link -> target``, skipping the test where links are not permitted."""
+    try:
+        link.symlink_to(os.path.relpath(target, link.parent) if relative else target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation not permitted on this host: {exc}")
+
+
+@pytest.fixture()
+def repo_root_with_escaping_symlink(tmp_path: Path) -> Path:
+    """A checkout whose ``AGENTS.md`` links to a file outside the checkout."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    outside = tmp_path / "host-secrets.md"
+    outside.write_text(SECRET_AGENTS_MD, encoding="utf-8")
+    _symlink_to(outside, checkout / "AGENTS.md")
+    return checkout
+
+
+@pytest.mark.unit
+class TestCheckoutContainment:
+    def test_symlink_outside_checkout_returns_no_text(
+        self, repo_root_with_escaping_symlink: Path
+    ) -> None:
+        loader = AgentsMdLoader(repo_root=repo_root_with_escaping_symlink)
+        assert loader.load() is None
+
+    def test_symlink_outside_checkout_is_not_available(
+        self, repo_root_with_escaping_symlink: Path
+    ) -> None:
+        loader = AgentsMdLoader(repo_root=repo_root_with_escaping_symlink)
+        assert loader.is_available is False
+
+    def test_escaping_symlink_never_reaches_prompt(
+        self, repo_root_with_escaping_symlink: Path
+    ) -> None:
+        prompt = build_system_prompt_with_agents_md(
+            app_context="upstream_drift",
+            repo_root=repo_root_with_escaping_symlink,
+        )
+        assert SECRET_AGENTS_MD not in prompt
+
+    def test_in_tree_symlink_still_loads(self, tmp_path: Path) -> None:
+        """A link that stays inside the checkout must not be over-blocked."""
+        checkout = tmp_path / "checkout"
+        (checkout / "docs").mkdir(parents=True)
+        governed = checkout / "docs" / "AGENTS.md"
+        governed.write_text(SAMPLE_AGENTS_MD, encoding="utf-8")
+        _symlink_to(governed, checkout / "AGENTS.md", relative=True)
+
+        loader = AgentsMdLoader(repo_root=checkout)
+        content = loader.load()
+        assert content is not None
+        assert "discovery workflow" in content.lower()
+        assert loader.is_available is True
+
+    def test_symlink_loop_never_raises(self, tmp_path: Path) -> None:
+        checkout = tmp_path / "checkout"
+        checkout.mkdir()
+        _symlink_to(checkout / "AGENTS.md", checkout / "AGENTS.md")
+
+        loader = AgentsMdLoader(repo_root=checkout)
+        assert loader.load() is None
+        assert loader.is_available is False
+
+    def test_repo_root_symlinked_from_outside_still_loads(self, tmp_path: Path) -> None:
+        """A checkout reached through a link to itself is still its own root."""
+        real = tmp_path / "real-checkout"
+        real.mkdir()
+        (real / "AGENTS.md").write_text(SAMPLE_AGENTS_MD, encoding="utf-8")
+        alias = tmp_path / "alias"
+        _symlink_to(real, alias)
+
+        loader = AgentsMdLoader(repo_root=alias)
+        content = loader.load()
+        assert content is not None
+        assert "discovery workflow" in content.lower()
