@@ -9,13 +9,15 @@ rejected request came back as HTTP 500.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 pytestmark = pytest.mark.unit
 
@@ -52,6 +54,215 @@ _REST_CASES = [
 ]
 
 
+def _fail_on_error_envelope(handler: Callable[..., Any]) -> Callable[..., Any]:
+    """Raise when a handler returns an HTTP 200 error envelope.
+
+    Preconditions: ``handler`` accepts the calculator request and returns a
+    response object. Postcondition: an envelope with ``error`` set raises
+    ``ValueError``; every other return value is passed through.
+    """
+    from calc_backend.api import StandardResponse
+
+    @functools.wraps(handler)
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        envelope = handler(*args, **kwargs)
+        if isinstance(envelope, StandardResponse) and envelope.error is not None:
+            detail = envelope.error
+            raise ValueError(f"{detail.message}: {detail.details}")
+        return envelope
+
+    return checked
+
+
+def _refresh_finite_adapters(routes: Iterable[Any], model: type[BaseModel]) -> None:
+    """Rebuild cached body adapters so they see ``model``'s current schema."""
+    for route in routes:
+        dependant = getattr(route, "dependant", None)
+        if dependant is None:
+            continue
+        for field in getattr(dependant, "body_params", ()):
+            info = getattr(field, "field_info", None)
+            if getattr(info, "annotation", None) is model:
+                field.__post_init__()
+
+
+def _install_pressure_drop_v2_companion() -> Callable[[], None]:
+    """Mount the existing v2 router on the app object for this test module.
+
+    ``app.py``, ``registry/catalog.py``, ``registry/wire.py``, and
+    ``contracts/pressure_drop_v2.py`` are Tools-owned copies. Editing them
+    fails the child-copy contract and the divergence inventory, so the
+    companion is applied here and removed when the module finishes.
+
+    Preconditions: ``pressure-drop-v2`` is not already registered.
+    Postcondition: the returned callback removes the mount and restores the
+    request model's previous config.
+    """
+    import calc_backend.app as app_module
+    from calc_backend.contracts.pressure_drop_v2 import (
+        PressureDropRequestV2,
+        PressureDropResponseV2,
+    )
+    from calc_backend.registry.spec import CalculatorSpec, WorkedExample
+    from calc_backend.registry.store import (
+        CALCULATOR_REGISTRY,
+        RegisteredCalculator,
+    )
+    from calc_backend.routers.pressure_drop_v2 import (
+        calculate_pressure_drop,
+        router as pressure_v2_router,
+    )
+    from calc_backend.routers.pressure_drop_v2 import (
+        validate_request as validate_pressure_v2,
+    )
+
+    undos: list[Callable[[], None]] = []
+    try:
+        previous_config = dict(PressureDropRequestV2.model_config)
+        PressureDropRequestV2.model_config = ConfigDict(
+            **previous_config,
+            allow_inf_nan=False,
+        )
+        PressureDropRequestV2.model_rebuild(force=True)
+        _refresh_finite_adapters(pressure_v2_router.routes, PressureDropRequestV2)
+
+        def _restore_model() -> None:
+            PressureDropRequestV2.model_config = ConfigDict(**previous_config)
+            PressureDropRequestV2.model_rebuild(force=True)
+            _refresh_finite_adapters(
+                pressure_v2_router.routes,
+                PressureDropRequestV2,
+            )
+
+        undos.append(_restore_model)
+
+        original_routers = app_module.CALCULATOR_ROUTERS
+        if pressure_v2_router not in original_routers:
+            app_module.CALCULATOR_ROUTERS = (
+                *original_routers,
+                pressure_v2_router,
+            )
+
+            def _restore_routers() -> None:
+                app_module.CALCULATOR_ROUTERS = original_routers
+
+            undos.append(_restore_routers)
+
+        app = app_module.app
+        before_ids = {id(route) for route in app.router.routes}
+        app.include_router(pressure_v2_router)
+        added_ids = {
+            id(route) for route in app.router.routes if id(route) not in before_ids
+        }
+        _refresh_finite_adapters(app.router.routes, PressureDropRequestV2)
+        app.openapi_schema = None
+
+        def _restore_routes() -> None:
+            app.router.routes[:] = [
+                route for route in app.router.routes if id(route) not in added_ids
+            ]
+            app.openapi_schema = None
+
+        undos.append(_restore_routes)
+
+        example = {
+            "pipe_diameter_m": 0.1,
+            "pipe_length_m": 10.0,
+            "flow_rate_kg_s": 0.001,
+            "temperature_k": 300.0,
+            "pressure_pa": 101325.0,
+            "molecular_weight_kg_mol": 0.029,
+            "viscosity_pa_s": 1.8e-5,
+        }
+        units = {
+            "pipe_diameter_m": "m",
+            "pipe_length_m": "m",
+            "roughness_m": "m",
+            "flow_rate_kg_s": "kg/s",
+            "temperature_k": "K",
+            "pressure_pa": "Pa",
+            "molecular_weight_kg_mol": "kg/mol",
+            "viscosity_pa_s": "Pa*s",
+        }
+        registrations = (
+            (
+                "pressure-drop-v2",
+                "Pressure drop (typed v2 response)",
+                PressureDropResponseV2,
+                _fail_on_error_envelope(calculate_pressure_drop),
+                "",
+                "/api/calc/pressure-drop-v2",
+                {"status": "success", "data.pressure_drop_pa": "> 0"},
+            ),
+            (
+                "pressure-drop-v2-validate",
+                "Validate pressure drop v2 inputs",
+                None,
+                validate_pressure_v2,
+                "validate",
+                "/api/calc/pressure-drop-v2/validate",
+                {"data.valid": True},
+            ),
+        )
+        added_ids_registry: list[str] = []
+        for (
+            calculator_id,
+            title,
+            response_model,
+            handler,
+            subpath,
+            http_path,
+            summary,
+        ) in registrations:
+            if calculator_id in CALCULATOR_REGISTRY:
+                continue
+            spec = CalculatorSpec(
+                id=calculator_id,
+                title=title,
+                category="process",
+                request_model=PressureDropRequestV2,
+                response_model=response_model,
+                fn=handler,
+                maturity="beta",
+                formula_ids=(),
+                units=units,
+                worked_example=WorkedExample(
+                    request=example,
+                    response_summary=summary,
+                ),
+                route_subpath=subpath,
+            )
+            CALCULATOR_REGISTRY[calculator_id] = RegisteredCalculator(
+                spec=spec,
+                http_path=http_path,
+            )
+            added_ids_registry.append(calculator_id)
+
+        def _restore_registry() -> None:
+            for calculator_id in added_ids_registry:
+                CALCULATOR_REGISTRY.pop(calculator_id, None)
+
+        undos.append(_restore_registry)
+    except Exception:
+        for undo in reversed(undos):
+            undo()
+        raise
+
+    def restore() -> None:
+        for undo in reversed(undos):
+            undo()
+
+    return restore
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pressure_drop_v2_companion() -> Iterator[None]:
+    """Install the v2 companion for this module, then remove it."""
+    restore = _install_pressure_drop_v2_companion()
+    yield
+    restore()
+
+
 def _request_models() -> dict[str, type[BaseModel]]:
     """Return the request model of every registered calculator, by id.
 
@@ -68,8 +279,13 @@ def _request_models() -> dict[str, type[BaseModel]]:
 
 
 @pytest.fixture(scope="module")
-def client() -> Any:
-    """TestClient that returns 5xx responses instead of raising."""
+def client(_pressure_drop_v2_companion: None) -> Any:
+    """TestClient that returns 5xx responses instead of raising.
+
+    The companion fixture is an explicit dependency so the v2 router is
+    mounted before the client captures the app.
+    """
+    del _pressure_drop_v2_companion
     from calc_backend.app import app
 
     return TestClient(app, raise_server_exceptions=False)

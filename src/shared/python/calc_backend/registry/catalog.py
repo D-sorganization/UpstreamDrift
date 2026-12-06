@@ -13,10 +13,6 @@ from ..contracts.financial import FinancialRequest, FinancialResponse
 from ..contracts.flare import FlareRequest, FlareResponse
 from ..contracts.flow_rate import FlowRateConvertRequest, FlowRateConvertResponse
 from ..contracts.ode_solver import ODESolverRequest, ODESolverResponse
-from ..contracts.pressure_drop_v2 import (
-    PressureDropRequestV2,
-    PressureDropResponseV2,
-)
 from ..contracts.rotation_converter import (
     ReferenceFrameConversionRequest,
     ReferenceFrameConversionResponse,
@@ -209,70 +205,6 @@ CATALOG: dict[str, CatalogEntry] = {
             response_summary={"status": "success"},
         ),
         "route_subpath": "",
-    },
-    "pressure-drop-v2": {
-        "id": "pressure-drop-v2",
-        "title": "Pressure drop (typed v2 response)",
-        "category": "process",
-        "request_model": PressureDropRequestV2,
-        "response_model": PressureDropResponseV2,
-        "maturity": "beta",
-        "formula_ids": (),
-        "units": {
-            "pipe_diameter_m": "m",
-            "pipe_length_m": "m",
-            "roughness_m": "m",
-            "flow_rate_kg_s": "kg/s",
-            "temperature_k": "K",
-            "pressure_pa": "Pa",
-            "molecular_weight_kg_mol": "kg/mol",
-            "viscosity_pa_s": "Pa*s",
-        },
-        "worked_example": WorkedExample(
-            request={
-                "pipe_diameter_m": 0.1,
-                "pipe_length_m": 10.0,
-                "flow_rate_kg_s": 0.001,
-                "temperature_k": 300.0,
-                "pressure_pa": 101325.0,
-                "molecular_weight_kg_mol": 0.029,
-                "viscosity_pa_s": 1.8e-5,
-            },
-            response_summary={"status": "success", "data.pressure_drop_pa": "> 0"},
-        ),
-        "route_subpath": "",
-    },
-    "pressure-drop-v2-validate": {
-        "id": "pressure-drop-v2-validate",
-        "title": "Validate pressure drop v2 inputs",
-        "category": "process",
-        "request_model": PressureDropRequestV2,
-        "response_model": None,
-        "maturity": "beta",
-        "formula_ids": (),
-        "units": {
-            "pipe_diameter_m": "m",
-            "pipe_length_m": "m",
-            "roughness_m": "m",
-            "flow_rate_kg_s": "kg/s",
-            "temperature_k": "K",
-            "pressure_pa": "Pa",
-            "molecular_weight_kg_mol": "kg/mol",
-            "viscosity_pa_s": "Pa*s",
-        },
-        "worked_example": WorkedExample(
-            request={
-                "pipe_diameter_m": 0.1,
-                "pipe_length_m": 10.0,
-                "flow_rate_kg_s": 0.001,
-                "temperature_k": 300.0,
-                "pressure_pa": 101325.0,
-                "molecular_weight_kg_mol": 0.029,
-                "viscosity_pa_s": 1.8e-5,
-            },
-            response_summary={"data.valid": True},
-        ),
-        "route_subpath": "validate",
     },
     "rotation-converter": {
         "id": "rotation-converter",
