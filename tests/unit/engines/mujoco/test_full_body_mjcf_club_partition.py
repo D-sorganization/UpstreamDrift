@@ -88,6 +88,30 @@ def _club_subtree_ids(model) -> list[int]:
     return ids
 
 
+def _compiled_shaft_span_m(xml: str) -> float:
+    """Distance along the compiled shaft stations the density gate measures.
+
+    Playing length is this span plus the grip. No stations means the compiler
+    has not placed the sourced shaft, so the length check fails closed.
+    """
+    import mujoco
+
+    model = _compile(xml)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    links = sorted(
+        (b for b in _club_subtree_ids(model) if "Shaft Link" in model.body(b).name),
+        key=lambda b: model.body(b).name,
+    )
+    assert len(links) >= 2, "compiled 975D shaft has no stations"
+    return float(
+        sum(
+            np.linalg.norm(data.xpos[nxt] - data.xpos[body])
+            for body, nxt in zip(links, links[1:], strict=False)
+        )
+    )
+
+
 def _measure_club(xml: str) -> dict[str, Any]:
     """PR #16091 ``measure_club``: club mass/COM/inertia from compiled MuJoCo.
 
@@ -373,15 +397,39 @@ def test_sourced_club_record_clears_the_length_and_mass_checks(
     assert eig.min() > 0.0 and eig.max() <= eig.sum() - eig.max() + 1e-12
 
 
-def test_steel_shaft_cannot_be_chained_yet_and_the_gate_needs_the_chain() -> None:
-    """Why the steel-density check and the re-pin cannot be certified in this lane.
+def test_compiled_975d_carries_sourced_mass_length_and_shaft_density(
+    driver_spec: dict[str, Any],
+) -> None:
+    """The compiled Titleist 975D reports the issue's sourced club (#16097).
 
-    ``verify_driver`` derives shaft linear density from the flexible-shaft link
-    bodies, and :func:`build_shaft_chain` sizes its tube from a graphite density
-    keyed on the club *name* (``club_shaft_chain.DENSITY_KG_M3``). X100 steel at
-    43.5 in needs a section area the tapered tip cannot hold, so the chain
-    refuses it. A steel-material shaft is therefore the prerequisite for both the
-    density check and a regenerated, re-pinned Tiger model.
+    Mass is the sourced head + Dynamic Gold X100 shaft + grip (the hand-merged
+    1.347 kg club is the defect). Playing length is 43.5 in (1.1049 m): the
+    compiled shaft span plus the grip. Shaft linear density is the published
+    X100 raw weight over its 40.0 in raw length, about 0.128 kg/m.
+    """
+    sourced = club_models.TIGER_2000_975D_X100
+    spec = apply_club(driver_spec, sourced)
+    xml = _export(spec, club_hand_partition=True)
+    compiled = _measure_club(xml)
+    playing_length_m = _compiled_shaft_span_m(xml) + sourced.grip_length_m
+    assert compiled["mass_kg"] == pytest.approx(
+        sourced.total_mass_kg, abs=GATE_METADATA_MASS_TOL_KG
+    )
+    assert playing_length_m == pytest.approx(GATE_LENGTH_M, abs=GATE_LENGTH_TOL_M)
+    assert compiled["shaft_linear_density_kg_m"] == pytest.approx(
+        club_models.X100_LINEAR_DENSITY_KG_M, rel=GATE_DENSITY_TOL
+    )
+    assert _verify_driver(compiled, spec["club"]) == []
+
+
+def test_steel_shaft_cannot_be_chained_yet_and_the_gate_needs_the_chain() -> None:
+    """The flexible shaft still cannot be built as an X100 steel tube.
+
+    :func:`build_shaft_chain` sizes its tube from a graphite density keyed on
+    the club *name* (``club_shaft_chain.DENSITY_KG_M3``). X100 steel at 43.5 in
+    needs a section area the tapered tip cannot hold, so the chain refuses it.
+    The compiled rigid 975D carries the sourced linear density on jointless
+    stations instead of inventing that steel bending stiffness.
     """
     club = club_models.TIGER_2000_975D_X100
     with pytest.raises(Exception, match="wall_thickness"):
