@@ -2754,6 +2754,8 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16306 | Compare the retargeted Tiger swing in image pixels and keep the verdict below the gate. |
+| 2026-12-06 | #16286 | Swing report package CLI builds charts and a summary from a results file. |
 | 2026-12-06 | #16300 | Lock Dempster thorax mass to the Winter Table 4.1 fraction. |
 | 2026-12-06 | #16307 | Keep the SHOW reference generator's observed address face when no legal tee holds the ball. |
 | 2026-12-06 | #16303 | Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it. |
