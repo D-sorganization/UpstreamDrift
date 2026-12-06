@@ -60,6 +60,7 @@ class LadderSpec:
 
     @property
     def n_steps(self) -> int:
+        """Number of ``step_mph`` intervals from ``start_mph`` up to ``stop_mph``."""
         return int(math.floor((self.stop_mph - self.start_mph) / self.step_mph + 1e-9))
 
 
@@ -73,6 +74,7 @@ class ContinuationPoint:
 
     @property
     def achieved_mph(self) -> float:
+        """Achieved speed of this rung, in mph (delegates)."""
         return self.solution.achieved_speed_mph
 
     @property
