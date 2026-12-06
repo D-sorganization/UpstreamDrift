@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src.shared.python.grip_contact import hand_chain as hand_chain_mod
 from src.shared.python.grip_contact.grip_geometry import GripGeometry
 from src.shared.python.grip_contact.hand_chain import (
     BONE_TOLERANCE_M,
@@ -178,10 +179,13 @@ def test_build_rejects_bad_spec_and_radius() -> None:
         build_hand_chain(GripSpec.neutral(), geometry=fat)
 
 
-def test_grip_hand_chain_has_no_engine_imports() -> None:
-    source = Path("src/shared/python/grip_contact/hand_chain.py").read_text(
-        encoding="utf-8"
-    )
+def test_grip_hand_chain_has_no_engine_imports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Scan the imported module, not a path relative to pytest's cwd."""
+    monkeypatch.chdir(tmp_path)
+    source_path = Path(hand_chain_mod.__file__).resolve()
+    source = source_path.read_text(encoding="utf-8")
     tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

@@ -250,6 +250,16 @@ def _require_spec(spec: GripSpec) -> GripSpec:
     return spec
 
 
+def _lead_index_station(spec: GripSpec) -> float:
+    """Return the lead index contact station on the grip's unit interval.
+
+    Precondition: ``spec`` is a GripSpec. The station is already in ``[0, 1]``.
+    Postcondition: the return value is that station as a float.
+    """
+    lead = spec.lead
+    return float(lead.index_contact_station)
+
+
 def _require_geometry(
     spec: GripSpec, geometry: GripGeometry | None
 ) -> tuple[GripGeometry, float]:
@@ -366,7 +376,7 @@ class HandChain:
                 palmar=palmar,
             ),
             cross_angle_deg=spec.lead.club_cross_angle_deg,
-            index_station=spec.lead.index_contact_station,
+            index_station=_lead_index_station(spec),
             pinky_palm_depth_m=spec.lead.pinky_side_palm_depth_m,
         )
         point = np.asarray(point, dtype=np.float64)
@@ -384,7 +394,7 @@ class HandChain:
             + (1.0 - spec.lead.palm_finger_depth) * PALM_DEPTH_GAP_M
         )
         mirror = -1.0 if spec.handedness == "left" else 1.0
-        station = spec.lead.index_contact_station
+        station = _lead_index_station(spec)
         lengths: dict[str, tuple[float, float, float]] = {}
         radii: dict[str, float] = {}
         mcps: dict[str, Array] = {}
@@ -427,7 +437,7 @@ class HandChain:
     def index_station_m(self) -> Array:
         """Point on the index proximal centerline at ``index_contact_station``."""
         p0, p1, _ = self.segment("index", "mcp", self.joint_angles_rad["index"])
-        station = self.spec.lead.index_contact_station
+        station = _lead_index_station(self.spec)
         return p0 + station * (p1 - p0)
 
     def segment(self, finger: str, joint: str, angles: Mapping[str, float]) -> Capsule:
