@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15766 · Replace the Bot CI Trigger Broad Token With a Least-Privilege GitHub App Token.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15766
+- **Branch:** fix/15766-bot-ci-app-token
+- **PR:** #16290
+- **Paths:** see #16290
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`6384214e`; collated from changes/15766-replace-the-bot-ci-trigger-broad-token-w.md)
+- **Summary:** Replace the Bot CI Trigger broad token with a least-privilege GitHub App token.
+- **Next step:** Merge the pull request.
+
 ### DL-#16014 · Add Gated H2 Radius-Lock Matched-Phase Perturbation Sweep With WP-2 Qualification Gate and Model_Scenario Provenance.
 
 - **State:** in_review
@@ -514,10 +527,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #12737
 - **Branch:** merged via #16250
-- **PR:** #16250
+- **PR:** #16250, #16291, #16298
 - **Paths:** see #16250
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`2b4fa729`; collated from changes/12737-spn-0b-extraction-blocks-name-their-loca.md)
+- **Last verified:** 2026-12-06 (`f934961d`; collated from changes/12737-transcribe-bruno-2015-supplemental-table.md)
 - **Summary:** SPN-0b extraction blocks name their locator and access channel; a test fails closed on verified blocks without rows or a primary channel
 - **Next step:** Shipped in PR #16250.
 
@@ -566,10 +579,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #14561
 - **Branch:** merged via #16246
-- **PR:** #16246
+- **PR:** #16246, #16292
 - **Paths:** see #16246
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`f94fb50f`; collated from changes/14561-continuation-report-flags-rungs-binding.md)
+- **Last verified:** 2026-12-06 (`87face22`; collated from changes/14561-warm-start-last-accepted-rung.md)
 - **Summary:** Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked
 - **Next step:** Shipped in PR #16246.
 
@@ -1356,10 +1369,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15837
 - **Branch:** merged via #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890
-- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890
+- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289
 - **Paths:** see #15917
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`faa661ad`; collated from changes/15837-wp6-track-d-pd-controller.md)
+- **Last verified:** 2026-12-06 (`8e4a5725`; collated from changes/15837-window-the-pinned-tiger-2000-swing-and-r.md)
 - **Shipped:** 2026-12-03
 - **Summary:** Score the markerless null baseline on the same population as the candidate
 - **Next step:** Shipped in PR #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890 (merged 2026-12-03).
@@ -1426,10 +1439,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15787
 - **Branch:** merged via #15880, #15873, #15887, #15889, #15891
-- **PR:** #15880, #15873, #15887, #15889, #15891, #15888
+- **PR:** #15880, #15873, #15887, #15889, #15891, #15888, #15886
 - **Paths:** see #15880
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-05 (`dc1342cf`; collated from changes/15787-wp6-nullspace-strategies.md)
+- **Last verified:** 2026-12-06 (`c4740071`; collated from changes/15787-wp4-canonical-v2-dynamics-grf.md)
 - **Shipped:** 2026-11-28
 - **Summary:** Add native canonical-v2 TW_ProV1 trial contract and SHA-256-pinned threshold fixture (CO-10 T2-WP1)
 - **Next step:** Shipped in PR #15880, #15873, #15887, #15889, #15891 (merged 2026-11-28).
@@ -2067,10 +2080,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16054
 - **Branch:** merged via #16061
-- **PR:** #16061
+- **PR:** #16061, #16294
 - **Paths:** see #16061
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`832bd310`; collated from changes/16054-real-arrow-flicker-fix.md)
+- **Last verified:** 2026-12-06 (`45b29002`; collated from changes/16054-band-limit-exported-grf-and-torque-arrow.md)
 - **Summary:** Eliminate real GRF/force/torque arrow flicker on exported driver_v2_bundle renders by fixing hysteresis absent-state tracking, raw floor clamping, short-burst deglitching, and extra_arrows interpolation
 - **Next step:** Shipped in PR #16061.
 
