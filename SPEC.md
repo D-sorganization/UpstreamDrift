@@ -2754,6 +2754,8 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16288 | Mount the dynamic ISP ribbon, MacKenzie force arrows, and live readout on Analysis Tools. |
+| 2026-12-06 | #16302 | Retarget pinned Tiger 2000 image observations onto the MuJoCo model and record the residual scorecard. |
 | 2026-12-06 | #16294 | Band-limit exported GRF and torque arrows so driver_v2 frames no longer strobe |
 | 2026-12-06 | #16289 | Window the pinned Tiger 2000 swing and record image-space pose and club. |
 | 2026-12-06 | #15886 | Add the canonical-v2 dynamics feasibility gate over solver output, with contract-derived budgets, a cited lumbar:thoracic split check, and capped repair (CO-10 T2-WP4) |
