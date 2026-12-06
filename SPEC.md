@@ -2754,6 +2754,17 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16303 | Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it. |
+| 2026-12-06 | #16288 | Mount the dynamic ISP ribbon, MacKenzie force arrows, and live readout on Analysis Tools. |
+| 2026-12-06 | #16302 | Retarget pinned Tiger 2000 image observations onto the MuJoCo model and record the residual scorecard. |
+| 2026-12-06 | #16294 | Band-limit exported GRF and torque arrows so driver_v2 frames no longer strobe |
+| 2026-12-06 | #16289 | Window the pinned Tiger 2000 swing and record image-space pose and club. |
+| 2026-12-06 | #15886 | Add the canonical-v2 dynamics feasibility gate over solver output, with contract-derived budgets, a cited lumbar:thoracic split check, and capped repair (CO-10 T2-WP4) |
+| 2026-12-06 | #16290 | Replace the Bot CI Trigger broad token with a least-privilege GitHub App token. |
+| 2026-12-06 | #16292 | Speed ladder warm-starts from the last accepted rung, not a rejected solve. |
+| 2026-12-06 | #16298 | Transcribe Bruno 2015 Supplemental Table 2 ratios from the primary supplement PDF |
+| 2026-12-06 | #16291 | SPN-0b: cite Fujii 2007 Table 1 author coupling rows to Eur Spine J pages 1867-1874 |
+| 2026-12-06 | #16293 | Align the best-match delivery face onto a legal ball |
 | 2026-12-06 | #16219 | Split anthropometric_candidate into cohesive helpers to clear its 2027-01 function-lines waiver |
 | 2026-12-05 | #16278 | Pack unit-gate shards from full file timings and raise the leg timeout to 45 minutes. |
 | 2026-12-05 | #16031 | Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance. |

@@ -12,19 +12,22 @@ unit body mass without renormalisation:
 
 * **Limbs** — left/right anatomical names share the published bilateral row
   mass (e.g. Dempster thigh 10 % per side).
-* **Trunk interior** — the published trunk fraction splits across thorax,
-  lumbar and pelvis by stature-length shares from model geometry (Drillis &
-  Contini 1966; Winter 2009, segment-length table; same proportions as
-  ``_GEOMETRY`` in ``anthropometry.py``).
+* **Trunk interior** — when the coarse table publishes thorax, lumbar and
+  pelvis masses that sum to the trunk class (Winter 2009 Table 4.1 for
+  Dempster; abdomen stored as lumbar), those masses are used. Otherwise the
+  trunk fraction splits by stature-length shares from model geometry
+  (Drillis & Contini 1966; Winter 2009; same proportions as ``_GEOMETRY``).
 * **Virtual joints** — neck, shoulder and hip masses follow
   ``VIRTUAL_SEGMENTS`` (de Leva humanoid convention, #13010).
 """
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from ._base import SegmentRatios
+from ._json_loader import _TRUNK_PART_IDS
 from ._local_anthropometry import load_local_anthropometry_module
 
 if TYPE_CHECKING:
@@ -66,10 +69,61 @@ def _virtual_mass_total(virtual_key: str) -> float:
     return share * virtual_segment_count(virtual_key)
 
 
+_TRUNK_PART_SUM_TOL = 1e-6
+
+
 def _trunk_piece_mass(trunk_mass_ratio: float, piece: str) -> float:
     """Allocate a fraction of published trunk mass to thorax/lumbar/pelvis."""
     length_share = _GEOM[piece][0] / _TRUNK_LENGTH_SUM
     return trunk_mass_ratio * length_share
+
+
+def _require_positive_mass_ratio(name: str, value: float) -> float:
+    """Return *value* when it is a finite body-mass fraction above zero."""
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(
+            f"{name} mass ratio must be finite and positive, got {value!r}"
+        )
+    return value
+
+
+def _published_trunk_part_masses(
+    coarse_classes: Mapping[str, SegmentRatios],
+) -> tuple[float, float, float] | None:
+    """Return published thorax/lumbar/pelvis masses when the table defines them.
+
+    Preconditions: a partial partition is rejected. When all three parts are
+    present, each mass is finite and positive and the three sum to the trunk
+    class mass.
+    """
+    present = [key for key in _TRUNK_PART_IDS if key in coarse_classes]
+    if not present:
+        return None
+    missing = [key for key in _TRUNK_PART_IDS if key not in coarse_classes]
+    if missing:
+        raise ValueError(
+            "coarse trunk partition requires thorax, lumbar, and pelvis "
+            f"together; missing {missing}"
+        )
+    thorax_mass = _require_positive_mass_ratio(
+        "thorax", coarse_classes["thorax"].mass_ratio
+    )
+    lumbar_mass = _require_positive_mass_ratio(
+        "lumbar", coarse_classes["lumbar"].mass_ratio
+    )
+    pelvis_mass = _require_positive_mass_ratio(
+        "pelvis", coarse_classes["pelvis"].mass_ratio
+    )
+    part_sum = thorax_mass + lumbar_mass + pelvis_mass
+    trunk_mass = _require_positive_mass_ratio(
+        "trunk", coarse_classes["trunk"].mass_ratio
+    )
+    if abs(part_sum - trunk_mass) > _TRUNK_PART_SUM_TOL:
+        raise ValueError(
+            "thorax, lumbar, and pelvis mass ratios must sum to the trunk "
+            f"mass ratio {trunk_mass!r}, got {part_sum!r}"
+        )
+    return thorax_mass, lumbar_mass, pelvis_mass
 
 
 def _virtual_ratios(virtual_key: str) -> SegmentRatios:
@@ -112,16 +166,29 @@ def is_coarse_published_table(
     return _COARSE_CLASS_IDS.issubset(segment_classes.keys())
 
 
-def _partition_trunk_masses(trunk: SegmentRatios) -> tuple[float, float, float]:
-    """Return thorax/lumbar/pelvis masses carved from published trunk fraction."""
-    thorax_mass = _trunk_piece_mass(trunk.mass_ratio, "thorax")
-    lumbar_mass = _trunk_piece_mass(trunk.mass_ratio, "lumbar")
-    pelvis_mass = _trunk_piece_mass(trunk.mass_ratio, "pelvis")
+def _partition_trunk_masses(
+    coarse_classes: Mapping[str, SegmentRatios],
+) -> tuple[float, float, float]:
+    """Return thorax/lumbar/pelvis masses after virtual shoulder and hip carve.
+
+    Published part masses win when the table supplies them. Otherwise the
+    trunk class is split by model-geometry length. Postcondition: each
+    returned mass is positive, and the parts plus carved shoulder and hip
+    mass equal the trunk class mass.
+    """
+    published = _published_trunk_part_masses(coarse_classes)
+    if published is None:
+        trunk = coarse_classes["trunk"]
+        thorax_mass = _trunk_piece_mass(trunk.mass_ratio, "thorax")
+        lumbar_mass = _trunk_piece_mass(trunk.mass_ratio, "lumbar")
+        pelvis_mass = _trunk_piece_mass(trunk.mass_ratio, "pelvis")
+    else:
+        thorax_mass, lumbar_mass, pelvis_mass = published
     shoulder_mass = _virtual_mass_total("shoulder")
     hip_mass = _virtual_mass_total("hip")
     thorax_mass -= shoulder_mass
     pelvis_mass -= hip_mass
-    if thorax_mass <= 0 or pelvis_mass <= 0:
+    if thorax_mass <= 0 or lumbar_mass <= 0 or pelvis_mass <= 0:
         raise ValueError(
             "trunk partition masses must stay positive after virtual carve"
         )
@@ -203,7 +270,7 @@ def expand_coarse_table_to_humanoid(
     if head_mass <= 0:
         raise ValueError("head mass after neck carve must stay positive")
 
-    thorax_mass, lumbar_mass, pelvis_mass = _partition_trunk_masses(trunk)
+    thorax_mass, lumbar_mass, pelvis_mass = _partition_trunk_masses(coarse_classes)
 
     expanded: dict[str, SegmentRatios] = {
         "head": _scaled_ratios(

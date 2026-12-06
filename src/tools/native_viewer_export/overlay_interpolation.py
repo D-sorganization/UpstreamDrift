@@ -1,4 +1,4 @@
-"""Time interpolation, Butterworth smoothing, and hysteresis (#15788)."""
+"""Time interpolation, Butterworth smoothing, and hysteresis (#15788, #16054)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,13 @@ IdxFn = Callable[[int], int]
 GlyphFn = Callable[[int, fg.ForceGlyphStyle], fg.GlyphSet]
 SeqF = Sequence[float]
 _ENG_R, _REL_R, _MIN_G, _MIN_S, _RAMP_F = 1.1, 0.75, 0.15, 0.5, 0.25
+# A cycle shorter than this many frames of the default 60 fps, 1x export
+# reads as flicker. driver_v2 ground reaction oscillates near 8 Hz; a 20 Hz
+# cutoff passes that and the arrow length jumps by hundreds of newtons in
+# one frame (#16054). 60/15 = 4 Hz keeps one cycle on 15 video frames.
+_EXPORT_FPS_HZ = 60.0
+_MIN_FRAMES_PER_CYCLE = 15.0
+_DEFAULT_CUTOFF_HZ = _EXPORT_FPS_HZ / _MIN_FRAMES_PER_CYCLE
 
 
 @dataclass(frozen=True)
@@ -30,7 +37,7 @@ class FlickerSuppressionConfig:
     """Settings for time-domain wrench filtering, interpolation, and hysteresis."""
 
     smooth: bool = True
-    cutoff_hz: float = 20.0
+    cutoff_hz: float = _DEFAULT_CUTOFF_HZ
     filter_order: int = 2
     engage_n: float | None = None
     release_n: float | None = None
@@ -149,7 +156,12 @@ def apply_hysteresis_ramp(
 def zero_phase_butterworth_filter(
     values: AL, sample_rate_hz: float, cutoff_hz: float, order: int = 2, axis: int = 0
 ) -> Arr:
-    """Zero-phase dual-pass Butterworth low-pass filter with short-series guard."""
+    """Zero-phase dual-pass Butterworth low-pass filter with short-series guard.
+
+    The pad is three time constants of ``cutoff_hz``, not only the filter
+    order. A 9-sample pad at 1 kHz does not settle a few-hertz cutoff, and
+    the unsettled edge rings back into the swing (#16054).
+    """
     if sample_rate_hz <= 0 or cutoff_hz <= 0 or isinstance(order, bool) or order < 1:
         raise ValueError("Filter parameters must be positive")
     arr = np.asarray(values, dtype=np.float64)
@@ -158,7 +170,9 @@ def zero_phase_butterworth_filter(
     if arr.size == 0 or arr.shape[axis] < 4 or cutoff_hz >= 0.5 * sample_rate_hz:
         return arr.copy()
     sos = butter(order, cutoff_hz / (0.5 * sample_rate_hz), btype="low", output="sos")
-    pad = min(3 * (2 * sos.shape[0] + 1), arr.shape[axis] - 1)
+    settle = int(math.ceil(3.0 * sample_rate_hz / cutoff_hz))
+    order_pad = 3 * (2 * int(sos.shape[0]) + 1)
+    pad = min(max(settle, order_pad), int(arr.shape[axis]) - 1)
     return np.asarray(sosfiltfilt(sos, arr, axis=axis, padlen=pad), dtype=np.float64)
 
 
@@ -186,6 +200,44 @@ def _recompute_cop(ws: list[OW], min_fz: float) -> tuple[OW, ...]:
                 w = replace(w, point_m=cp, torque_nm=nt)
         out.append(w)
     return tuple(out)
+
+
+def _hold_brief_dropouts(
+    wrenches: Sequence[OW | None], times_s: Arr, max_hold_s: float
+) -> list[OW | None]:
+    """Hold the previous wrench across an interior dropout shorter than ``max_hold_s``.
+
+    A missing wrench of a few milliseconds is contact chatter. Leaving the hole
+    makes the resampler copy one raw sample, and the arrow strobes (#16054).
+    A dropout of ``max_hold_s`` or longer stays open, so a real lift-off is not
+    bridged. ``max_hold_s`` must be finite and non-negative, and ``times_s``
+    must have one time per wrench.
+    """
+    if not math.isfinite(max_hold_s) or max_hold_s < 0.0:
+        raise ValueError(
+            f"max_hold_s must be finite and non-negative, got {max_hold_s}"
+        )
+    out: list[OW | None] = list(wrenches)
+    n = len(out)
+    if n != int(times_s.shape[0]):
+        raise ValueError("times_s must have one entry per wrench")
+    if n < 3 or max_hold_s == 0.0:
+        return out
+    i = 0
+    while i < n:
+        if out[i] is not None:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and out[j] is None:
+            j += 1
+        span = float(times_s[j - 1] - times_s[i])
+        if i > 0 and j < n and span < max_hold_s:
+            held = out[i - 1]
+            for k in range(i, j):
+                out[k] = held
+        i = j
+    return out
 
 
 def interpolate_wrenches_to_frame_times(
@@ -218,7 +270,11 @@ def interpolate_wrenches_to_frame_times(
         sp = (("point_m", z0), ("force_n", None), ("torque_nm", None))
         by_lbl = [{w.label: w for w in f.wrenches} for f in source_frames]
         for lbl in sorted({k for m in by_lbl for k in m}):
-            ws = [m.get(lbl) for m in by_lbl]
+            ws = _hold_brief_dropouts(
+                [m.get(lbl) for m in by_lbl],
+                st,
+                cfg.min_dwell_frames / _EXPORT_FPS_HZ,
+            )
             is_c = next(w for w in ws if w is not None).kind == fc.WrenchKind.CONTACT
             hw = np.array([w is not None for w in ws])
             mask = (~bo) & hw & (c_ok if is_c else True)
