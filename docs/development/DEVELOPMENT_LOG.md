@@ -18,6 +18,32 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16310 · MuscleDrivenEnv Now Implements the Gymnasium API: Reset Returns Observation Plus Info and Accepts a Seed, Step Returns the Five-Value Terminated/Truncated Form, and Both Spaces Are Declared, so Gymnasium Check_Env Accepts It.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16310
+- **Branch:** qwen/16310-gymnasium-step
+- **PR:** #16324
+- **Paths:** see #16324
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`f4c16eb1`; collated from changes/16310-muscledrivenenv-now-implements-the-gymna.md)
+- **Summary:** MuscleDrivenEnv now implements the Gymnasium API: reset returns observation plus info and accepts a seed, step returns the five-value terminated/truncated form, and both spaces are declared, so gymnasium check_env accepts it.
+- **Next step:** Independent non-Qwen exact-head review of the PR head.
+
+### DL-#16309 · AGENTS.md Loader Now Refuses a Link That Resolves Outside Repo_Root, Closing an Arbitrary-Host-File Read Into Every AI System Prompt
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16309
+- **Branch:** qwen/16309-agents-md-symlink-guard
+- **PR:** #16322
+- **Paths:** see #16322
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`5419e1c1`; collated from changes/16309-agents-md-loader-now-refuses-a-link-that.md)
+- **Summary:** AGENTS.md loader now refuses a link that resolves outside repo_root, closing an arbitrary-host-file read into every AI system prompt
+- **Next step:** Independent non-Qwen exact-head review; memory_manager.load_agents_md has the same defect but is Tools-owned
+
 ### DL-#15383 · Count Every Native Body Skin Layer in the Showpiece Lighting Metric
 
 - **State:** in_review
@@ -403,6 +429,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Next step:** Follow COMPLETION_HANDOFF_20260916.md: restore clean-runtime native providers, coordinate #10260 finite-weld derivative qualification, produce articulated feasibility evidence, fit0.90 s and deliver repeatable reports. Run102 remains rejected; no new compute launched by this review.
 
 ## Shipped (Last 90 Days)
+
+### DL-#16313 · Guard MyoSuite Set_State Against Partial-Length State Writes
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16313
+- **Branch:** merged via #16326
+- **PR:** #16326
+- **Paths:** see #16326
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`8ea27bf9`; collated from changes/16313-set-state-partial-write.md)
+- **Summary:** Guard MyoSuite set_state against partial-length state writes
+- **Next step:** Shipped in PR #16326.
 
 ### DL-#16319 · Repair Broken Relative Links in Engine READMEs, Launcher Getting-Started Pages and Motion-Matching Docs
 
