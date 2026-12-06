@@ -90,6 +90,7 @@ def write_urdf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
         meta_attrs["age_years"] = _FLOAT_FMT(float(anthro.age_years))
     ET.SubElement(robot, f"{{{UD_NS}}}metadata", meta_attrs)
 
+    prev_seg_name: str | None = None
     for seg_name, props in anthro.segments:
         link = ET.SubElement(robot, "link", {"name": seg_name})
         seg_attrs = {
@@ -105,6 +106,14 @@ def write_urdf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
             seg_attrs["distal_marker"] = props.distal_marker
         ET.SubElement(link, f"{{{UD_NS}}}segment", seg_attrs)
         link.append(write_urdf_inertial(props))
+        if prev_seg_name is not None:
+            joint = ET.SubElement(
+                robot, "joint", {"name": f"{prev_seg_name}_{seg_name}", "type": "fixed"}
+            )
+            ET.SubElement(joint, "parent", {"link": prev_seg_name})
+            ET.SubElement(joint, "child", {"link": seg_name})
+            ET.SubElement(joint, "origin", {"xyz": "0 0 0", "rpy": "0 0 0"})
+        prev_seg_name = seg_name
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tree = ET.ElementTree(robot)
