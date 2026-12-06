@@ -78,6 +78,7 @@ class TestSaveJsonConfig:
         loaded = load_json_config(p)
         assert loaded == data
 
+    @pytest.mark.unit
     def test_failed_save_preserves_existing_file(self, tmp_path: Path) -> None:
         # json.dump raises mid-write on a non-serializable value; opening the
         # destination in "w" mode truncates first, so the old config is lost
@@ -91,6 +92,7 @@ class TestSaveJsonConfig:
         assert result is not True
         assert p.read_bytes() == before
 
+    @pytest.mark.unit
     def test_failed_save_leaves_no_temp_file(self, tmp_path: Path) -> None:
         p = tmp_path / "cfg.json"
         p.write_text('{"keep": "me"}')
