@@ -1395,13 +1395,13 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15837
 - **Branch:** merged via #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890
-- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289, #16302
+- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289, #16302, #16306
 - **Paths:** see #15917
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`a3440a0f`; collated from changes/15837-retarget-tiger-image-observations.md)
+- **Last verified:** 2026-12-06 (`7fed07fb`; collated from changes/15837-side-by-side-pixel-reprojection.md)
 - **Shipped:** 2026-12-03
 - **Summary:** Score the markerless null baseline on the same population as the candidate
-- **Next step:** Leave the side-by-side render for the next slice. Do not arm this pull request.
+- **Next step:** independent exact-head review.
 
 ### DL-#15830 · Pin the Ud-Sim --Help Cold-Start Import Boundary as a Regression Guard
 
@@ -2548,12 +2548,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15724
 - **Branch:** merged via #15771
-- **PR:** #15771, #15755, #15775, #15773, #15774, #16088
+- **PR:** #15771, #15755, #15775, #15773, #15774, #16088, #16286
 - **Paths:** see #15771
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`ea311d98`; collated from changes/15724-swing-report-package-manifest-records-pe.md)
+- **Last verified:** 2026-12-06 (`880f5f51`; collated from changes/15724-swing-report-package-cli-builds-charts-a.md)
 - **Summary:** Swing report package command line: python3 -m src.tools.swing_report_package lists the catalog, dry-runs or runs a default, named or custom package with key phases from the bundle (SRP-5 slice 2)
-- **Next step:** Shipped in PR #15771.
+- **Next step:** Confirm CI on the parameter-budget fix, then merge.
 
 ### DL-#15723 · Swing Report Package: Catalog of Package Items (Videos, Case Grids, Phase Sheets) With a Default Package and Request Files That Include, Exclude and Override
 
