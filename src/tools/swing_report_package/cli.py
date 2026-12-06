@@ -27,6 +27,7 @@ from src.tools.swing_report_package.catalog import (
 )
 from src.tools.swing_report_package.runner import (
     DiskSpaceError,
+    PackageSources,
     load_runner_settings,
     plan_manifest,
     run_package,
@@ -144,8 +145,7 @@ def _run(args: argparse.Namespace, jobs: list, report: Any) -> int:
         swing=args.swing,
         render=subprocess_render(args.bundle, args.swing, args.club, **common),
         phases_of=bundle_phases(args.bundle, args.swing, args.club, **common),
-        preflight=_preflight_for(report),
-        report=report,
+        sources=PackageSources(preflight=_preflight_for(report), report=report),
     )
     for entry in manifest["jobs"]:
         why = f"  ({entry['error']})" if entry.get("error") else ""

@@ -42,6 +42,7 @@ __all__ = [
     "exporter_command",
     "job_dir",
     "load_runner_settings",
+    "PackageSources",
     "plan_manifest",
     "planned_outputs",
     "run_package",
@@ -60,6 +61,20 @@ _HEADLESS_ENV = {
 }
 Render = Callable[[Job, Path, Path], None]
 Preflight = Callable[[Sequence[Job]], Mapping[str, str]]
+
+
+@dataclass(frozen=True)
+class PackageSources:
+    """Qualifiers for one package run.
+
+    ``preflight`` names the videos that cannot run (default
+    :func:`unavailable_jobs`). ``report`` is the built swing report for
+    chart and summary jobs. They share one argument so :func:`run_package`
+    stays within the parameter budget.
+    """
+
+    preflight: Preflight | None = None
+    report: Any = None
 
 
 class DiskSpaceError(RuntimeError):
@@ -431,8 +446,7 @@ def run_package(
     phases_of: Callable[[str], Sequence[Any]] | None,
     composite: Any = None,
     min_free_gb: float | None = None,
-    preflight: Preflight | None = None,
-    report: Any = None,
+    sources: PackageSources | None = None,
 ) -> dict[str, Any]:
     """Run ``jobs`` into ``root`` and write ``root/manifest.json``.
 
@@ -441,18 +455,33 @@ def run_package(
     still run (:func:`plan_manifest` is the dry run). Jobs recorded by an
     earlier run into ``root`` (another view, say) stay in the manifest, and
     an output of an earlier run is reused only while its recorded settings
-    and inputs hash still match the job's. ``preflight``
-    (default :func:`unavailable_jobs`) names the videos that cannot run.
-    ``report`` is the built swing report for chart and summary jobs.
+    and inputs hash still match the job's. ``sources`` carries the preflight
+    (default :func:`unavailable_jobs`) and the built swing report for chart
+    and summary jobs.
 
     Raises:
         DiskSpaceError: less than ``min_free_gb`` free before a render.
+        TypeError: ``sources`` is not a :class:`PackageSources`.
     """
-    manifest = plan_manifest(jobs, swing=swing, preflight=preflight, report=report)
+    if sources is not None and not isinstance(sources, PackageSources):
+        raise TypeError("sources must be a PackageSources or None")
+    chosen = sources or PackageSources()
+    manifest = plan_manifest(
+        jobs, swing=swing, preflight=chosen.preflight, report=chosen.report
+    )
     entries = manifest["jobs"]
     root.mkdir(parents=True, exist_ok=True)
     gb = load_runner_settings()["min_free_gb"] if min_free_gb is None else min_free_gb
-    run = _Run(root, swing, render, phases_of, composite, float(gb), manifest, report)
+    run = _Run(
+        root,
+        swing,
+        render,
+        phases_of,
+        composite,
+        float(gb),
+        manifest,
+        chosen.report,
+    )
     run.by_key = {j.key: j for j in jobs}
     run.prev = _prior_entries(root / MANIFEST)
     try:
