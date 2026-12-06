@@ -6,7 +6,9 @@ window) and clipped skin as shares of the skin pixels, against settings bounds.
 
 import copy
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -59,9 +61,13 @@ def test_light_position_follows_offset_height_and_ground_normal() -> None:
     world = lighting.ET.Element("worldbody")
     light = lighting.load_scene_lighting().studio[0]
     assert lighting.add_lights(world, np.array([0.0, 0.0, 1.0]), (light,)) == 1
-    position = _numbers(world[0].get("pos"))
+    position_text = world[0].get("pos")
+    direction_text = world[0].get("dir")
+    assert position_text is not None
+    assert direction_text is not None
+    position = _numbers(position_text)
     assert position == [*light.offset_m, light.height_m]
-    assert _numbers(world[0].get("dir")) == [-value for value in position]
+    assert _numbers(direction_text) == [-value for value in position]
 
 
 @pytest.mark.parametrize(
@@ -96,15 +102,44 @@ def test_invalid_settings_are_rejected(tmp_path, path, value, match) -> None:
 def test_native_skin_mask_excludes_occluded_and_unchanged_pixels() -> None:
     with_skin = np.array([[1.0, 2.0], [3.0, 4.0]])
     without_skin = np.array([[2.0, 2.0], [2.0, 4.00000001]])
-    assert _native_skin_mask(with_skin, without_skin).tolist() == [
-        [True, False],
-        [False, False],
-    ]
+    mask = lighting.visible_native_body_mask(with_skin, without_skin)
+    assert mask.tolist() == [[True, False], [False, False]]
 
 
-def _native_skin_mask(with_skin: np.ndarray, without_skin: np.ndarray) -> np.ndarray:
-    """Visible skin surfaces are closer than the scene with skins hidden."""
-    return with_skin < without_skin - 1e-5
+def test_showpiece_metric_counts_every_native_body_layer() -> None:
+    """Shirt and trousers are the visible skinned body and must be counted."""
+    names = ("body_skin_skin", "body_skin_shirt", "body_skin_trousers", "brow")
+    groups = lighting.native_body_group_ids(names)
+    assert groups == (lighting.NATIVE_BODY_SKIN_GROUP,) * 3 + (0,)
+    # Isolating only the bare skin layer leaves the clothed body out of the count.
+    assert groups != (lighting.NATIVE_BODY_SKIN_GROUP, 0, 0, 0)
+
+
+def test_lighting_pixel_count_includes_native_body_pixels() -> None:
+    """Native-body pixels join the geom mask before any lighting comparison."""
+    with_body = np.array([[1.0, 2.0], [3.0, 4.0]])
+    without_body = np.array([[2.0, 2.0], [3.0, 5.0]])
+    native = lighting.visible_native_body_mask(with_body, without_body)
+    geom = np.array([[False, False], [True, False]])
+    counted = lighting.union_skin_pixels(geom, native)
+    assert native.tolist() == [[True, False], [False, True]]
+    assert counted.tolist() == [[True, False], [True, True]]
+    assert int(counted.sum()) == int(native.sum()) + 1
+
+
+def test_native_body_groups_reject_a_scene_without_a_body_skin() -> None:
+    with pytest.raises(ValueError, match="native body skin"):
+        lighting.native_body_group_ids(("hair",))
+
+
+def test_native_body_groups_reject_a_bare_string() -> None:
+    with pytest.raises(TypeError, match="sequence"):
+        lighting.native_body_group_ids("body_skin_skin")
+
+
+def test_visible_native_body_mask_rejects_a_shape_mismatch() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        lighting.visible_native_body_mask(np.ones((2, 2)), np.ones((1, 2)))
 
 
 class NativeSkinContractError(Exception):
@@ -130,8 +165,34 @@ def _skin_mask(mujoco, model, segmentation) -> np.ndarray:
     return is_geom & skin[np.clip(segmentation[..., 0], -1, model.ngeom - 1)]
 
 
+def _skin_names(mujoco, model) -> tuple[str, ...]:
+    """Skin names in model order. A nameless skin is an empty string."""
+    kind = mujoco.mjtObj.mjOBJ_SKIN
+    return tuple(
+        mujoco.mj_id2name(model, kind, index) or "" for index in range(model.nskin)
+    )
+
+
+def _isolate_native_body(mujoco, model, options) -> None:
+    """Put every native body skin on one group and leave that group visible.
+
+    Preconditions: ``model.nskin > 0``. ``NativeSkinContractError`` when the
+    model has no ``body_skin_*`` layer.
+    """
+    try:
+        groups = lighting.native_body_group_ids(_skin_names(mujoco, model))
+    except ValueError as exc:
+        raise NativeSkinContractError(str(exc)) from exc
+    model.skin_group[:] = groups
+    options.skingroup[lighting.NATIVE_BODY_SKIN_GROUP] = 1
+
+
 def _measure(mujoco, model, bounds) -> dict[str, float]:
-    """Ragged-shadow and clipped shares of the skin over the acceptance views."""
+    """Ragged-shadow and clipped shares of the skin over the acceptance views.
+
+    When the model has a native body, every ``body_skin_*`` layer is counted
+    and those pixels are required before the shares are returned.
+    """
     ndimage = pytest.importorskip("scipy.ndimage")
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
@@ -145,12 +206,9 @@ def _measure(mujoco, model, bounds) -> dict[str, float]:
     totals = dict.fromkeys(("ragged", "inner", "clipped", "skin", "native"), 0)
     options = mujoco.MjvOption()
     original_groups = model.skin_group.copy()
+    body_group = lighting.NATIVE_BODY_SKIN_GROUP
     if model.nskin:
-        body_skin = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SKIN, "body_skin_skin")
-        _require(body_skin >= 0, "native body skin is missing")
-        model.skin_group[:] = 0
-        model.skin_group[body_skin] = 5
-        options.skingroup[5] = 1
+        _isolate_native_body(mujoco, model, options)
     camera = mujoco.MjvCamera()
     scene = renderer.scene
     try:
@@ -171,14 +229,14 @@ def _measure(mujoco, model, bounds) -> dict[str, float]:
                 renderer.enable_depth_rendering()
                 renderer.update_scene(data, camera=camera, scene_option=options)
                 with_skin = renderer.render().copy()
-                options.skingroup[5] = 0
+                options.skingroup[body_group] = 0
                 renderer.update_scene(data, camera=camera, scene_option=options)
                 without_skin = renderer.render().copy()
-                options.skingroup[5] = 1
+                options.skingroup[body_group] = 1
                 renderer.disable_depth_rendering()
-                native = _native_skin_mask(with_skin, without_skin)
+                native = lighting.visible_native_body_mask(with_skin, without_skin)
                 totals["native"] += int(native.sum())
-                mask |= native
+                mask = lighting.union_skin_pixels(mask, native)
             lit, unshadowed = frames
             shadowed = (unshadowed - lit).mean(axis=2) > bounds["shadow_step_levels"]
             thin = shadowed & ~ndimage.binary_opening(shadowed, kernel)
@@ -195,10 +253,16 @@ def _measure(mujoco, model, bounds) -> dict[str, float]:
         renderer.close()
     if model.nskin:
         _require(totals["native"] > 0, "native skinned body contributed no pixels")
+        _require(
+            totals["skin"] >= totals["native"],
+            "native skinned body pixels were excluded from the count",
+        )
     _require(totals["inner"] > bounds["min_skin_px"], "too few skin pixels measured")
     return {
         "ragged": totals["ragged"] / totals["inner"],
         "clipped": totals["clipped"] / totals["skin"],
+        "native": float(totals["native"]),
+        "skin": float(totals["skin"]),
     }
 
 
@@ -217,13 +281,14 @@ def test_lit_skin_has_no_ragged_shadow_and_is_not_clipped(sun: bool) -> None:
 
 
 _SHOWPIECE_LIGHTING_XFAIL = (
-    "Refs #15383: showpiece native skin exceeds acceptance limits until lighting "
-    "is visually qualified (spot ragged ~0.019 vs 0.007, clipped ~0.027 vs 0.03; "
-    "directional ragged ~0.020 vs 0.007, clipped ~0.09 vs 0.03)."
+    "Refs #15448: showpiece lighting is not visually qualified. Native body "
+    "pixels are counted first; the acceptance bounds stay deferred."
 )
 
 
-def _showpiece_shares(sun: bool) -> tuple[dict[str, float], dict]:
+def _showpiece_shares(
+    sun: bool,
+) -> tuple[dict[str, float], Mapping[str, Any]]:
     """Measure the actual native export, including its visible skinned body."""
     mujoco = pytest.importorskip("mujoco")
     spec = json.loads(SHOWPIECE_V2.read_text(encoding="utf-8"))
@@ -242,8 +307,10 @@ def _showpiece_shares(sun: bool) -> tuple[dict[str, float], dict]:
 @pytest.mark.requires_gl
 @pytest.mark.parametrize("sun", [False, True], ids=["spot", "sun"])
 def test_showpiece_native_skin_is_present_and_measured(sun: bool) -> None:
-    """Not deferred: a missing or zero-pixel native skin must fail normally."""
+    """Not deferred: a missing or zero-pixel native body must fail normally."""
     shares, _ = _showpiece_shares(sun)
+    assert shares["native"] > 0
+    assert shares["skin"] >= shares["native"]
     assert shares["ragged"] >= 0.0
     assert shares["clipped"] >= 0.0
 
