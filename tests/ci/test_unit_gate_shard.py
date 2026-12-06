@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import zlib
 import subprocess
 import sys
@@ -175,15 +176,28 @@ def test_real_collection_partitions_under_the_repository_conftest() -> None:
 _BALANCE_EVIDENCE = REPO_ROOT / "scripts/config/unit_gate_shard_balance.json"
 
 
+def _balance_evidence() -> dict[str, Any]:
+    return json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+
+
+def _gate_modules() -> set[str]:
+    """Return every ``test_*.py`` module the unit gate can collect, repo-relative."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    modules: set[str] = set()
+    for root in config["tool"]["pytest"]["ini_options"]["testpaths"]:
+        directory = REPO_ROOT / root
+        if not directory.is_dir():
+            continue
+        modules.update(
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in directory.rglob("test_*.py")
+        )
+    return modules
+
+
 @pytest.mark.unit
 def test_three_shards_preserve_every_file_and_other_shard_counts() -> None:
-    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
-    roots = config["tool"]["pytest"]["ini_options"]["testpaths"]
-    files = {
-        path.relative_to(REPO_ROOT).as_posix()
-        for root in roots
-        for path in (REPO_ROOT / root).rglob("test_*.py")
-    }
+    files = _gate_modules()
     buckets = [{p for p in files if shard_of(p, 3) == i} for i in (1, 2, 3)]
     assert set.union(*buckets) == files
     assert sum(map(len, buckets)) == len(files)
@@ -405,3 +419,103 @@ def test_bare_pytest_basenames_do_not_share_a_unit_gate_shard() -> None:
             basename,
             list(zip(paths, shards, strict=True)),
         )
+
+
+# --------------------------------------------------------------------------- #
+# #16255 durability: pin what made the last refresh hold.
+#
+# Three pull requests (#16263, #16278, #16287) rebalanced the same leg by hand
+# and every refresh decayed as soon as test modules were added, renamed or
+# deleted. Measured on merge-group run 47669673152, which is green: the legs
+# spent 18m59s, 19m16s and 24m37s wall for 50.1, 54.2 and 72.3 CPU-minutes of
+# case time, while the table's own longest-first pack is exact to the second
+# (3885.2s per leg). The residual spread is therefore *weight error*, not
+# packing error: of the 5900 modules that ran, 2404 carried no recorded weight
+# and were hashed blind by CRC32, and 497 recorded sums produced no testcase at
+# all, so the leg holding them reserved time it never paid.
+#
+# Rebalancing again cannot fix that. These checks hold the refreshed state in
+# place so the next drift fails here -- seconds into a pull_request run --
+# instead of 45 minutes later, evicting a merge queue.
+# --------------------------------------------------------------------------- #
+
+# Per-leg non-pytest time (checkout, venv, dependency install, collection) on
+# merge-group run 47669673152: 6.5 minutes on all three legs (wall minus
+# case-time / xdist width). Rounded up to absorb runner contention.
+_SETUP_ALLOWANCE_MINUTES = 7.0
+
+# Run 47346183728 finished a leg in 33m34s against a 35-minute limit and #16255
+# still cancelled one at 35m13s, so a leg must not be planned to fill its
+# timeout. This is the reserve the 35 -> 45 minute raise bought.
+_TIMEOUT_RESERVE_MINUTES = 5.0
+
+# 2122 of the 6114 collectable modules on main carry no measured weight. Beyond
+# this share a leg's wall time stops being predictable from the table at all.
+_MAX_UNWEIGHTED_SHARE = 0.40
+
+
+@pytest.mark.unit
+def test_balance_table_names_only_existing_modules() -> None:
+    """A deleted module must not keep reserving load on one leg.
+
+    Postcondition: every recorded path is a file in the tree. Run
+    47669673152 shows why that matters: 497 recorded sums produced no
+    testcase, and the 10.0 CPU-minutes of phantom weight left on shard 1
+    are the largest single term in that leg's 13-minute under-run.
+    """
+    recorded = _balance_evidence()["files"]
+    missing = sorted(path for path in recorded if not (REPO_ROOT / path).is_file())
+    assert missing == []
+
+
+@pytest.mark.unit
+def test_balance_table_is_live_for_the_workflow_matrix() -> None:
+    """The receipt only applies when it matches the matrix it has to balance.
+
+    ``_longest_first_assignment`` returns no weights for any other shard
+    count, so raising the matrix from 3 -- one of #16255's own suggested
+    fixes -- would silently discard all 3992 measured sums and hand every
+    module back to the blind CRC32 hash that produced the timeout.
+    """
+    evidence = _balance_evidence()
+    shards = _unit_gate_job()["strategy"]["matrix"]["shard"]
+    assert evidence["shard_count"] == len(shards)
+    assert unit_gate_shard.evidence_weights(evidence, len(shards)) == evidence["files"]
+
+
+@pytest.mark.unit
+def test_most_gate_modules_carry_a_recorded_weight() -> None:
+    """Unweighted modules are hashed blind, so their share must stay bounded."""
+    modules = _gate_modules()
+    unweighted = modules - _balance_evidence()["files"].keys()
+    share = len(unweighted) / len(modules)
+    assert share <= _MAX_UNWEIGHTED_SHARE, (
+        f"{len(unweighted)} of {len(modules)} collectable modules ({share:.0%}) "
+        f"have no measured weight; the blind share is what made #16255's leg "
+        f"impossible to predict"
+    )
+
+
+@pytest.mark.unit
+def test_heaviest_leg_is_planned_to_finish_inside_the_job_timeout() -> None:
+    """Predicted leg wall time = packed case time / workers + setup allowance.
+
+    Preconditions: the receipt records the xdist width it was measured under
+    and the workflow runs that same width, so case seconds convert to wall
+    minutes without a second guess.
+    """
+    evidence = _balance_evidence()
+    total = evidence["shard_count"]
+    job = _unit_gate_job()
+    run = next(step for step in job["steps"] if step.get("name") == RUN_STEP)
+    match = re.search(r"^\s+-n\s+(\d+)\s*$", run["run"], re.MULTILINE)
+    assert match, "the leg must declare its xdist width"
+    width = int(match.group(1))
+    assert width == evidence["workers"]
+
+    heaviest = max(unit_gate_shard.leg_seconds(evidence["files"], total))
+    predicted = heaviest / width / 60 + _SETUP_ALLOWANCE_MINUTES
+    timeout = job["timeout-minutes"]
+    assert predicted <= timeout - _TIMEOUT_RESERVE_MINUTES, (
+        f"heaviest leg plans {predicted:.1f} min of a {timeout} min job"
+    )

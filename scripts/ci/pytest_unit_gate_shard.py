@@ -33,6 +33,9 @@ import pytest
 OPTION = "--unit-gate-shard"
 SHARD_KEY = pytest.StashKey[tuple[int, int]]()
 _TEST_MODULE_PATTERN = "test_*.py"
+EVIDENCE_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "unit_gate_shard_balance.json"
+)
 
 
 def parse_shard(spec: str) -> tuple[int, int]:
@@ -140,17 +143,43 @@ def separate_bare_basename_collisions(
     return result
 
 
-@lru_cache(maxsize=4)
-def _longest_first_assignment(total: int) -> dict[str, int]:
-    evidence_path = (
-        Path(__file__).resolve().parents[1] / "config/unit_gate_shard_balance.json"
-    )
-    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+def evidence_weights(evidence: Mapping[str, Any], total: int) -> dict[str, float]:
+    """Return the recorded per-module seconds that apply to a *total*-shard run.
+
+    Preconditions: ``total >= 1``; *evidence* is a parsed
+    ``unit_gate_shard_balance.json`` receipt. The receipt was measured under
+    one matrix, so any other ``total`` yields ``{}`` and the caller keeps the
+    CRC32 hash. Postcondition: every value is the receipt's own seconds.
+    """
+    if total < 1:
+        raise ValueError(f"total shards must be >= 1, got {total}")
     if evidence.get("shard_count") != total:
         return {}
     files = evidence.get("files")
     if not isinstance(files, dict):
         raise ValueError("unit-gate balance files must map paths to seconds")
+    return {str(path): float(seconds) for path, seconds in files.items()}
+
+
+def leg_seconds(weights: Mapping[str, float], total: int) -> list[float]:
+    """Return the packed case seconds carried by each leg, legs ``1..total`` in order.
+
+    Preconditions: same as :func:`assign_longest_first`. The sums are case
+    seconds, not wall-clock: a leg divides its share by its xdist width.
+    """
+    loads = [0.0] * total
+    for path, shard in assign_longest_first(weights, total).items():
+        loads[shard - 1] += weights[path]
+    return loads
+
+
+@lru_cache(maxsize=4)
+def _longest_first_assignment(total: int) -> dict[str, int]:
+    files = evidence_weights(
+        json.loads(EVIDENCE_PATH.read_text(encoding="utf-8")), total
+    )
+    if not files:
+        return {}
     packed = assign_longest_first(files, total)
     root = Path(__file__).resolve().parents[2]
     groups = {
