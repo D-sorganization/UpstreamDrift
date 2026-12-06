@@ -404,6 +404,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16319 · Repair Broken Relative Links in Engine READMEs, Launcher Getting-Started Pages and Motion-Matching Docs
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16319
+- **Branch:** merged via #16320
+- **PR:** #16320
+- **Paths:** see #16320
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`c80296b8`; collated from changes/16319-repair-broken-relative-links-in-engine-r.md)
+- **Summary:** Repair broken relative links in engine READMEs, launcher getting-started pages and motion-matching docs
+- **Next step:** Shipped in PR #16320.
+
 ### DL-#14557 · Velocity-Limit Registry Follow-Up: Refreshed D38 Header, Receipt Peaks Reproduced From the Recorded Bundle (Sha256), Load_Limits Status Contract Test
 
 - **State:** shipped

@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16320 | Repair broken relative links in engine READMEs, launcher getting-started pages and motion-matching docs |
 | 2026-12-06 | #16299 | Count every native body skin layer in the showpiece lighting metric |
 | 2026-12-06 | #16296 | Engine-free lead-hand chain curls each finger from a flat pose until it meets the club or a neighbour. |
 | 2026-12-06 | #14718 | Velocity-limit registry follow-up: refreshed D38 header, receipt peaks reproduced from the recorded bundle (sha256), load_limits status contract test |
