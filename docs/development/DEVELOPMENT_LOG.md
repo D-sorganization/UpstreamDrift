@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15383 · Count Every Native Body Skin Layer in the Showpiece Lighting Metric
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15383
+- **Branch:** fix/15383-native-skinned-body-pixels
+- **PR:** #16299
+- **Paths:** see #16299
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`19ee896a`; collated from changes/15383-count-every-native-body-skin-layer-in-th.md)
+- **Summary:** Count every native body skin layer in the showpiece lighting metric
+- **Next step:** Merge the PR. Visual lighting qualification stays on #15448.
+
 ### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
 
 - **State:** in_review
@@ -391,6 +404,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#14557 · Velocity-Limit Registry Follow-Up: Refreshed D38 Header, Receipt Peaks Reproduced From the Recorded Bundle (Sha256), Load_Limits Status Contract Test
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #14557
+- **Branch:** merged via #14718
+- **PR:** #14718
+- **Paths:** see #14718
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`872f0811`; collated from changes/14557-velocity-limit-registry-follow-up-refres.md)
+- **Summary:** Velocity-limit registry follow-up: refreshed D38 header, receipt peaks reproduced from the recorded bundle (sha256), load_limits status contract test
+- **Next step:** Shipped in PR #14718.
+
 ### DL-#14476 · NP-01: Typed Experiment Spec, #14421 Metric-Registry Seam (Stub Adapter) and Deterministic #14436 Run Record for Neural Swing Policy Studies (Exploratory)
 
 - **State:** shipped
@@ -527,10 +553,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15124
 - **Branch:** merged via #16247
-- **PR:** #16247
+- **PR:** #16247, #16296
 - **Paths:** see #16247
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`a9f66aa5`; collated from changes/15124-grip-build-clubsdf-signed-distance-capsu.md)
+- **Last verified:** 2026-12-06 (`1d4833f1`; collated from changes/15124-engine-free-lead-hand-chain-curls-each-f.md)
 - **Summary:** grip_build: ClubSDF.signed_distance_capsule returns the minimum (nearest) clearance, not the maximum; GB2 builder version gb2-0.1.1 and GB3 golden joint digests regenerated on Linux
 - **Next step:** Shipped in PR #16247.
 
