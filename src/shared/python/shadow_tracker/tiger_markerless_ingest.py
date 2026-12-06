@@ -259,6 +259,12 @@ def _best_ray(luma: np.ndarray, origin: tuple[float, float]) -> dict[str, Any] |
     return None if best is None else best[1]
 
 
+def _finite(value: Any) -> float:
+    if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError("detected club sample must have finite geometry")
+    return float(value)
+
+
 def _validated(sample: dict[str, Any]) -> dict[str, Any]:
     status = sample.get("status")
     if status == "missing":
@@ -266,27 +272,17 @@ def _validated(sample: dict[str, Any]) -> dict[str, Any]:
     if status != "detected":
         raise ValueError("club sample status must be detected or missing")
     butt, head = sample.get("butt"), sample.get("clubhead")
-    values = (
-        sample.get("angle_rad"),
-        sample.get("length_norm"),
-        butt["x"],
-        butt["y"],
-        head["x"],
-        head["y"],
-    )
-    if not all(
-        isinstance(value, (int, float)) and math.isfinite(float(value))
-        for value in values
-    ):
+    if not isinstance(butt, dict) or not isinstance(head, dict):
         raise ValueError("detected club sample must have finite geometry")
-    if float(values[1]) < 0:
+    angle, length = _finite(sample.get("angle_rad")), _finite(sample.get("length_norm"))
+    if length < 0:
         raise ValueError("club length must be non-negative")
     return _club(
         status="detected",
-        butt={"x": float(butt["x"]), "y": float(butt["y"])},
-        clubhead={"x": float(head["x"]), "y": float(head["y"])},
-        angle_rad=float(values[0]),
-        length_norm=float(values[1]),
+        butt={"x": _finite(butt.get("x")), "y": _finite(butt.get("y"))},
+        clubhead={"x": _finite(head.get("x")), "y": _finite(head.get("y"))},
+        angle_rad=angle,
+        length_norm=length,
         contrast=sample.get("contrast"),
     )
 
