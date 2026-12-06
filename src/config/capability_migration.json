@@ -2374,6 +2374,18 @@
       "evidence": "src/tools/impact_parameters_panel/gui.py",
       "acceptance_owner": "tests/config/feature_parity/test_feature_parity_registry.py"
     },
+    "analysis.isp_dynamic_ribbon": {
+      "id": "analysis.isp_dynamic_ribbon",
+      "name": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "entity_kind": "feature",
+      "primary_workspace": "analysis",
+      "secondary_links": [],
+      "provider_authority": "core",
+      "lifecycle": "active_feature",
+      "alias_target": null,
+      "evidence": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "acceptance_owner": "ui/src/pages/AnalysisTools.isp.test.tsx"
+    },
     "tools.putting_green": {
       "id": "tools.putting_green",
       "name": "Putting green simulation",

@@ -50,6 +50,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
   agent actions require owner review before merge, release, or workflow-control
   mutation.
 
+<!-- prettier-ignore-start -->
 | File                                 | Trigger                                                   | Owner     | Permissions                                                 | Purpose                                                                                                | Replaceable by           |
 | ------------------------------------ | --------------------------------------------------------- | --------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------ |
 | development-admission-report.yml     | workflow_run (completed CI Standard)             | @infra    | contents: read                               | KEEP: publish bounded immutable admission evidence after protected successful default pushes.        | n/a                      |
@@ -69,6 +70,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | Code-Metrics.yml                     | workflow_dispatch                                         | @core     | contents/pull-requests: write                               | KEEP: advisory code metrics reporting; blocking DRY ratchet lives in ci-standard.                      | n/a                      |
 | conflict-disarm.yml                  | push/schedule/workflow_dispatch                           | @infra    | contents/pull-requests: write                               | KEEP: dry-run conflict auto-disarm caller for merge-queue conflicts (RM #2195; UD #12634 excluded).  | n/a                      |
 | critical-files-guard.yml             | pull_request                                              | @core     | contents: read                                              | KEEP: protect critical file changes.                                                                   | n/a                      |
+| divergence-inventory-artifact.yml    | push/workflow_dispatch                                    | @core     | contents: read                                              | KEEP: publish the v2 divergence inventory after merge without committing it (#16118).                  | n/a                      |
 | docker-security-scan.yml             | pull_request/workflow_dispatch                            | @security | contents/security-events: write                             | KEEP: Docker image security scan.                                                                      | n/a                      |
 | docker-size-gates.yml                | push/pull_request/workflow_dispatch                       | @infra    | contents: read                                              | KEEP: Docker artifact size gates; builds on host `ud-buildkit` (#13208).                               | n/a                      |
 | docker-smoke.yml                     | push/pull_request/workflow_dispatch                       | @infra    | contents: read                                              | KEEP: modular-profile smoke tests; shared BuildKit builder per host (#13208).                           | n/a                      |
@@ -118,6 +120,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | collate-changes.yml                  | push/workflow_dispatch                                    | @infra    | contents/pull-requests: write                               | KEEP: folds merged `changes/` fragments into SPEC.md and the dev log via a bot PR (RM#1976).           | n/a                      |
 | development-log-archive.yml          | schedule/workflow_dispatch                                | @infra    | contents/pull-requests: write                               | KEEP: nightly archiver for terminal dev-log rows via `development_log.py --archive` and a bot PR.      | n/a                      |
 | wizard-pack.yml                      | push/pull_request/workflow_dispatch                       | @core     | contents: read                                              | KEEP: builds and verifies Sidekick Drift Wizard SQLite knowledge pack artifact (#10943).               | n/a                      |
+<!-- prettier-ignore-end -->
 
 ## Engine and Conda Cache Contract (Issue #13579)
 
@@ -125,4 +128,3 @@ Per `docs/ci-cd/CACHE_CONTRACT.md` (Repository_Management #2224), engine image l
 
 - **BuildKit Layer Cache:** Scoped to host builder `ud-buildkit` with GC thresholds configured in `scripts/ci/buildkitd.ud.toml`. Per-runner `type=local` or `type=gha` exports are forbidden.
 - **Conda Package Caching:** Not Applicable (N/A). UpstreamDrift CI does not create or resolve Conda environments on self-hosted runners (all workloads execute in containerized Docker images or with host Python/pip). Any future workflow introducing Conda environment creation must configure `CONDA_PKGS_DIRS` on a host-local path per CACHE_CONTRACT.md, as enforced by `tests/unit/scripts/test_engine_cache_contract.py`.
-

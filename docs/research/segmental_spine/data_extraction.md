@@ -17,8 +17,11 @@ Extraction date: 2026-10-15.
   the Fujii results text was extracted twice with identical numbers. Re-check
   those two against the PDF when convenient (see Owner Action).
 - Each JSON block has the keys `source_id`, `table_id`, `locator`,
-  `access_channel`, `verified_from_primary`, `rows`. `locator` names the
-  table, figure, section or page the numbers were read from. `access_channel`
+  `access_channel`, `verified_from_primary`, `rows`. The Fujii Table 1
+  author block also has `pages` (the article span printed on the page that
+  was read) and `page_leaf` (`null` until a PDF leaf page is read).
+  `locator` names the table, figure, section or page the numbers were read
+  from. `access_channel`
   is one of `primary_pdf_text`, `primary_html_full_text`, `primary_abstract`,
   `secondary` or `not_accessed`. A verified block needs rows and a primary
   channel, and a block with no rows is `not_accessed`
@@ -188,10 +191,9 @@ Not transcribed. verified_from_primary: false
 {"source_id":"pearcy1984","table_id":"P1_axial_rotation_coupled_bend","locator":"Per-level tables of the full text (not read; table number unknown)","access_channel":"not_accessed","verified_from_primary":false,"rows":[]}
 ```
 
-Fujii 2007 reproduces Pearcy's in vivo ranges in its Table 1 (flexion-
-extension, axial rotation, lateral bending per level), so the figures can be
-read there as a citing source once an owner confirms them; they were not
-transcribed here.
+Fujii 2007 Table 1 prints Pearcy rows beside the authors' own rows. Those
+Pearcy cells are a citing reproduction, not the Pearcy primary, so they stay
+out of the verified Fujii block and P1 stays empty.
 
 ## Fujii 2007
 
@@ -216,11 +218,10 @@ rotation in the paper is relative to neutral for each vertebra pair.
 
 Meaning: coupled lateral bend reverses sign across the lumbar spine (opposite
 to rotation L1-L5, same direction at the thoracolumbar and lumbosacral ends),
-and coupled flexion is positive from L1/2 to L5/S1. The paper's Table 1 lists
-per-level ranges from several sources whose values differ from these text
-values; its column definitions were not stated in the extraction, so Table 1
-is not transcribed. verified_from_primary: true (PMC full text, two
-independent extractions agree; PDF re-check recommended).
+and coupled flexion is positive from L1/2 to L5/S1. These prose means are not
+the same numbers as Table 1 below; both were read and neither was adjusted to
+match the other. verified_from_primary: true (PMC full text; PDF re-check
+recommended).
 
 ```json
 {"source_id":"fujii2007","table_id":"F1_45deg_trunk_rotation","locator":"Results text (not Table 1)","access_channel":"primary_html_full_text","verified_from_primary":true,"unit":"deg","n":10,"rows":[
@@ -233,6 +234,49 @@ independent extractions agree; PDF re-check recommended).
 ```
 
 (Each pair is [mean, SD].)
+
+### Table F-Table1: Author Coupling Rows
+
+Fujii Table 1, caption "Ranges of motion in axial rotation (AR) in Normal
+subject or cadaveric specimens from literature". Read from the PMC HTML of
+the paper (PMC2223353) on 2026-12-06. The same page's citation line is
+"Eur Spine J. 2007 Jun 5;16(11):1867-1874", and the publisher XML record
+(`efetch` db=pmc id=2223353) has `fpage` 1867 and `lpage` 1874. The HTML has
+no printed page break, and the PDF request returned the PMC download
+interstitial, which was not bypassed, so `page_leaf` is null.
+
+Header order, one row of column names and no group header: Flex-ext, Left
+AR, LB, Flex-ext, Right AR, LB. The first three columns are the left-rotation
+group (the axial-rotation column is labelled Left AR) and the last three are
+the right-rotation group (Right AR). Cells have no unit symbol; the Results
+section that cites Table 1 is in degrees. Only the "Authors (2006)" rows are
+transcribed. They are the paper's own in vivo measurements. Pearcy (1984)
+and Panjabi (1994) rows in the same table are citing reproductions and are
+not in this block. Two Panjabi cells print as "1,2 +/- 0.5" and "10. +/- 1.0";
+they were not repaired and were not transcribed. Each pair below is
+[mean, SD].
+
+| Segment | Left FE | Left AR | Left LB | Right FE | Right AR | Right LB |
+|---|---|---|---|---|---|---|
+| Th12-L1 | -0.2 +/- 0.5 | 1.2 +/- 0.5 | -1.2 +/- 0.2 | -0.1 +/- 0.4 | -1.1 +/- 0.4 | 0.6 +/- 0.3 |
+| L1-L2 | 0.7 +/- 0.5 | 1.2 +/- 0.6 | 1.6 +/- 0.7 | 0.8 +/- 0.7 | -1.3 +/- 0.5 | -1.7 +/- 0.7 |
+| L2-L3 | 1.2 +/- 0.6 | 1.2 +/- 0.6 | 3.0 +/- 1.0 | 0.9 +/- 1.0 | -1.5 +/- 0.4 | -2.9 +/- 0.9 |
+| L3-L4 | 1.3 +/- 0.6 | 1.5 +/- 0.6 | 3.8 +/- 1.0 | 1.2 +/- 0.5 | -1.9 +/- 0.6 | -2.9 +/- 0.8 |
+| L4-L5 | 0.5 +/- 0.4 | 1.9 +/- 0.6 | 2.0 +/- 1.1 | 1.2 +/- 0.7 | -1.6 +/- 0.5 | -1.3 +/- 0.8 |
+| L5-S1 | 1.7 +/- 1.6 | 1.6 +/- 0.6 | -0.7 +/- 0.6 | 2.1 +/- 1.5 | -1.7 +/- 0.9 | 0.5 +/- 0.7 |
+
+verified_from_primary: true (PMC HTML of the primary paper; article span
+only).
+
+```json
+{"source_id":"fujii2007","table_id":"F_table1_authors_coupling","locator":"Table 1, Eur Spine J 16(11) pages 1867-1874 (PMC HTML; no leaf page)","access_channel":"primary_html_full_text","verified_from_primary":true,"unit":"deg","pages":"1867-1874","page_leaf":null,"rows":[
+{"segment":"Th12-L1","left_flexion_extension":[-0.2,0.5],"left_axial_rotation":[1.2,0.5],"left_lateral_bend":[-1.2,0.2],"right_flexion_extension":[-0.1,0.4],"right_axial_rotation":[-1.1,0.4],"right_lateral_bend":[0.6,0.3]},
+{"segment":"L1-L2","left_flexion_extension":[0.7,0.5],"left_axial_rotation":[1.2,0.6],"left_lateral_bend":[1.6,0.7],"right_flexion_extension":[0.8,0.7],"right_axial_rotation":[-1.3,0.5],"right_lateral_bend":[-1.7,0.7]},
+{"segment":"L2-L3","left_flexion_extension":[1.2,0.6],"left_axial_rotation":[1.2,0.6],"left_lateral_bend":[3.0,1.0],"right_flexion_extension":[0.9,1.0],"right_axial_rotation":[-1.5,0.4],"right_lateral_bend":[-2.9,0.9]},
+{"segment":"L3-L4","left_flexion_extension":[1.3,0.6],"left_axial_rotation":[1.5,0.6],"left_lateral_bend":[3.8,1.0],"right_flexion_extension":[1.2,0.5],"right_axial_rotation":[-1.9,0.6],"right_lateral_bend":[-2.9,0.8]},
+{"segment":"L4-L5","left_flexion_extension":[0.5,0.4],"left_axial_rotation":[1.9,0.6],"left_lateral_bend":[2.0,1.1],"right_flexion_extension":[1.2,0.7],"right_axial_rotation":[-1.6,0.5],"right_lateral_bend":[-1.3,0.8]},
+{"segment":"L5-S1","left_flexion_extension":[1.7,1.6],"left_axial_rotation":[1.6,0.6],"left_lateral_bend":[-0.7,0.6],"right_flexion_extension":[2.1,1.5],"right_axial_rotation":[-1.7,0.9],"right_lateral_bend":[0.5,0.7]}]}
+```
 
 ## Wilke 1999
 
@@ -385,7 +429,10 @@ verified_from_primary: true (abstract only)
    main-text PDF to re-confirm Tables B1-B5.
 2. Pearcy and Tibrewal 1984, Spine 9:582-587, full text with per-level axial
    rotation and coupled bend tables.
-3. Fujii 2007 PDF to confirm Table F1 and to read the paper's Table 1.
+3. Fujii 2007 PDF leaf page for Table 1. The author rows are read from the
+   PMC HTML and cited to the article span 1867-1874; `page_leaf` stays null
+   until that PDF is read. Re-check Table F1 against the same PDF. Panjabi
+   rows in Table 1 were not transcribed.
 4. Wilke 1999: no action for Table W1; the 30/90 degree flexion, rotation and
    lateral-bending values quoted by Bruno are not in Table 1, so confirm in
    the paper's figures or text if SPN-11a needs them.

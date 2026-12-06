@@ -69,7 +69,7 @@ The full inventory table is split into linked parts by primary workspace.
 
 | Part                                                                                                        | Entries | First ID                        | Last ID                              |
 | :---------------------------------------------------------------------------------------------------------- | :-----: | :------------------------------ | :----------------------------------- |
-| [Capability Baseline Inventory: Analysis (Part 1/3)](org01_capability_baseline/inventory-analysis-1.md)     |   25    | `analysis.analysis_tools_api`   | `matched_swing_browser`              |
+| [Capability Baseline Inventory: Analysis (Part 1/3)](org01_capability_baseline/inventory-analysis-1.md)     |   26    | `analysis.analysis_tools_api`   | `matched_swing_browser`              |
 | [Capability Baseline Inventory: Analysis (Part 2/3)](org01_capability_baseline/inventory-analysis-2.md)     |   25    | `matching.tour_matching_viewer` | `tools.shot_pattern_analysis`        |
 | [Capability Baseline Inventory: Analysis (Part 3/3)](org01_capability_baseline/inventory-analysis-3.md)     |    5    | `tools.spine_study`             | `tools_video_analyzer`               |
 | [Capability Baseline Inventory: Capture](org01_capability_baseline/inventory-capture.md)                    |   21    | `c3d_viewer`                    | `video_processor`                    |

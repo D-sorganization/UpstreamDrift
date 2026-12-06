@@ -6,6 +6,10 @@ this directory merged over the base JSONL, and `--check` validates that view.
 
 ## Adding a Fragment
 
+Feature pull requests do not add a fragment and do not edit the base JSONL
+(#16118). After merge, `divergence-inventory-artifact.yml` publishes the
+current inventory outside the tree. `--shard` remains an optional overlay.
+
 From the repository root, once the shared-code change is in the working tree:
 
 ```
@@ -13,8 +17,8 @@ python -m scripts.shared_tools.divergence_inventory --shard
 ```
 
 `--shard` compares the trees with the committed view (base plus fragments) and
-writes one file per entry that differs; it never rewrites the base JSONL, so the
-fragment is the whole inventory edit and CI needs no base change. Do not name or
+writes one file per entry that differs; it never rewrites the base JSONL.
+Do not name or
 copy a fragment by hand: the reader rejects a file whose name is not the
 deterministic id of the entry it declares, and two fragments claiming one entry
 are reported as a duplicate id.

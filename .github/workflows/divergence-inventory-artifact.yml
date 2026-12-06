@@ -1,0 +1,64 @@
+# divergence-inventory-artifact.yml — publish the v2 divergence inventory
+# after merge. Feature pull requests do not commit that file (#16118).
+
+name: Divergence Inventory Artifact
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: divergence-inventory-artifact-${{ github.ref }}
+  # Push and workflow_dispatch are not pull_request, so the publish lane is not cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  publish:
+    name: Publish Divergence Inventory
+    runs-on: d-sorg-fleet-docker
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Publish the v2 inventory outside the worktree
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/divergence-inventory"
+          before="$(git status --porcelain)"
+          python3 -m scripts.shared_tools.divergence_inventory --publish "$dest"
+          python3 -m scripts.shared_tools.divergence_inventory \
+            --check \
+            --json "${dest}/divergence_inventory.v2.jsonl" \
+            --fragments-dir "${dest}/no-fragments"
+          after="$(git status --porcelain)"
+          if [ "$before" != "$after" ]; then
+            echo "::error::publish modified the worktree"
+            exit 1
+          fi
+
+      - name: Upload divergence inventory artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: divergence-inventory-v2
+          path: ${{ runner.temp }}/divergence-inventory/divergence_inventory.v2.jsonl
+          if-no-files-found: error
+          retention-days: 14

@@ -194,15 +194,32 @@ def test_strike_contact_gate_is_numeric() -> None:
     assert ball_mod.strike_contact_s(None) is None
 
 
-# --- evidence: the committed demo swing genuinely does not deliver -----------
+# --- evidence: the best-match delivery must meet a legal ball (#16055) ------
+
+#: Root, trunk and legs. The arm solve may not move these, so the lead-side
+#: ground reaction of this bundle stays the later slice.
+_HELD_PREFIXES = (
+    "Translation",
+    "HipInput",
+    "lumbar_",
+    "thoracic_",
+    "hip_",
+    "knee_",
+    "ankle_",
+    "subtalar_",
+    "mtp_",
+    "Neck",
+)
 
 
-@pytest.mark.parametrize("_", [0])
-def test_driver_v2_bundle_never_reaches_the_tee_height(_: int) -> None:
-    """Tripwire for #16055: the face centre passes far above the tallest
-    legal tee, so no export of this bundle may claim contact or flight.
-    If a regenerated bundle delivers, this fails on purpose: re-verify the
-    issue's acceptance, do not relax the tolerance."""
+def test_best_match_delivery_meets_a_legal_ball() -> None:
+    """The best-match face meets a legally teed ball at its post-top pass.
+
+    On ``driver_v2_bundle.npz`` that pass is about 90 mm above the tallest
+    legal tee (``closest approach, no contact (miss 90 mm)``). ``prepare_shot``
+    is the export entry point. A strike the face reached counts as contact
+    near that pass, and the root, trunk and legs are the same samples.
+    """
     pytest.importorskip("mujoco")
     if not DEMO_BUNDLE.is_file():
         pytest.skip("demo bundle not present")
@@ -212,7 +229,10 @@ def test_driver_v2_bundle_never_reaches_the_tee_height(_: int) -> None:
     prepared, settings, record = prepare_shot(swing, ExportSettings())
     assert prepared.ball is not None and record is not None
     strike = record.get("strike") or {}
-    assert strike, record  # the placement now sees the real pass
-    assert "unavailable" not in strike or strike.get("height_limited_m") is None
-    assert strike.get("height_limited_m", 0.0) < -0.05
-    assert settings.impact_time_s is None
+    assert "unavailable" not in strike, strike
+    assert strike.get("height_limited_m", -1.0) >= -ball_mod.STRIKE_HOLD_TOL_M
+    assert settings.impact_time_s == pytest.approx(1.33, abs=0.05)
+    order = swing.bundle.coordinate_order
+    held = [i for i, name in enumerate(order) if name.startswith(_HELD_PREFIXES)]
+    assert held
+    assert np.array_equal(prepared.q[:, held], swing.q[:, held])

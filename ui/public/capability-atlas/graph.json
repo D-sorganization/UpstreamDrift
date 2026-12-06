@@ -99,6 +99,20 @@
       "id": "analysis.impact_parameters"
     },
     {
+      "feature_id": "analysis.isp_dynamic_ribbon",
+      "title": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "status": "parity",
+      "pyqt": "src/shared/python/dashboard/advanced_analysis.py",
+      "api": null,
+      "web": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "issue": null,
+      "reason": null,
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes.",
+      "id": "analysis.isp_dynamic_ribbon"
+    },
+    {
       "feature_id": "analysis.static_plots",
       "title": "Static analysis plots (20+ plot types)",
       "status": "parity",
@@ -3649,7 +3663,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "ff54f3fddfdfc4de5a65d07a608225ee54946cb82e373a09089ecf264ed57407",
+    "src/config/feature_parity.json": "41cf2ccf8c204d04a9d48fd9ceff50f4778c216a8023f5d8be894382be073b09",
     "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
     "src/tools/capture_rig/workflow.py": "816a2932ee0bfea69aa244eb005abba3de938bdfc956b2632910258b30b1ee29"
   }

@@ -232,3 +232,22 @@ def test_no_unchecked_rom_line_by_default() -> None:
 def test_duplicate_unchecked_rom_joint_fails_closed() -> None:
     with pytest.raises(ContractViolationError):
         _render(unchecked_rom=["LFInput", "LFInput"])
+
+
+def test_report_names_each_warm_started_rung() -> None:
+    """A seeded rung names the accepted speed it started from (#14561)."""
+    cold = _point(100.0, 100.0, True)
+    blocked = ContinuationPoint(105.0, cold.solution, False, 100.0)
+    reached = ContinuationPoint(110.0, cold.solution, True, 100.0)
+    text = render_continuation_report(
+        ContinuationResult((cold, blocked, reached), 100.0),
+        [[], [], []],
+        {},
+    )
+    assert (
+        "Warm start: 105 mph seeded from 100 mph; 110 mph seeded from 100 mph" in text
+    )
+
+
+def test_report_omits_the_warm_start_line_when_every_rung_is_cold() -> None:
+    assert "Warm start:" not in _render()
