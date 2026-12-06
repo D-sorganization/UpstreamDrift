@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16325 | Write JSON config atomically so a failed save preserves the file |
 | 2026-12-06 | #16326 | Guard MyoSuite set_state against partial-length state writes |
 | 2026-12-06 | #16324 | MuscleDrivenEnv now implements the Gymnasium API: reset returns observation plus info and accepts a seed, step returns the five-value terminated/truncated form, and both spaces are declared, so gymnasium check_env accepts it. |
 | 2026-12-06 | #16322 | AGENTS.md loader now refuses a link that resolves outside repo_root, closing an arbitrary-host-file read into every AI system prompt |

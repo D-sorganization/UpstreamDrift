@@ -430,6 +430,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16312 · Write JSON Config Atomically so a Failed Save Preserves the File
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16312
+- **Branch:** merged via #16325
+- **PR:** #16325
+- **Paths:** see #16325
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`ec4c2442`; collated from changes/16312-atomic-json-config-save.md)
+- **Summary:** Write JSON config atomically so a failed save preserves the file
+- **Next step:** Shipped in PR #16325.
+
 ### DL-#16313 · Guard MyoSuite Set_State Against Partial-Length State Writes
 
 - **State:** shipped
