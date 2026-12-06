@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-06 | #16333 | Emit fixed joints between consecutive segments in multi-segment URDF export |
 | 2026-12-06 | #16323 | MyoConverter output selection now prefers the highest numbered _cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML. |
 | 2026-12-06 | #16325 | Write JSON config atomically so a failed save preserves the file |
 | 2026-12-06 | #16326 | Guard MyoSuite set_state against partial-length state writes |

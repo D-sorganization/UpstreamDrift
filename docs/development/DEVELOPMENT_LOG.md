@@ -443,6 +443,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16314 · Emit Fixed Joints Between Consecutive Segments in Multi-Segment URDF Export
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16314
+- **Branch:** merged via #16333
+- **PR:** #16333
+- **Paths:** see #16333
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`9750589a`; collated from changes/16314-emit-fixed-joints-between-consecutive-se.md)
+- **Summary:** Emit fixed joints between consecutive segments in multi-segment URDF export
+- **Next step:** Shipped in PR #16333.
+
 ### DL-#16312 · Write JSON Config Atomically so a Failed Save Preserves the File
 
 - **State:** shipped
