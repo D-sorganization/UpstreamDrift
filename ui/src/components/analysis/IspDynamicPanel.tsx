@@ -66,11 +66,11 @@ export function IspDynamicPanel() {
   return (
     <section
       data-testid="isp-dynamic-panel"
-      className="bg-gray-800 rounded-lg border border-gray-700 p-4"
+      className="bg-surface rounded-lg border border-token-border p-4"
     >
       <div className="flex items-center justify-between gap-3 mb-3">
-        <h3 className="text-sm font-semibold text-gray-300">Dynamic ISP Ribbon</h3>
-        <label className="text-xs text-gray-400 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-token-text">Dynamic ISP Ribbon</h3>
+        <label className="text-xs text-token-muted flex items-center gap-2">
           <input
             type="checkbox"
             data-testid="isp-ribbon-toggle"
@@ -80,25 +80,25 @@ export function IspDynamicPanel() {
           Show Ribbon and Force Arrows
         </label>
       </div>
-      <label className="text-xs text-gray-400 block mb-3">
+      <label className="text-xs text-token-muted block mb-3">
         ISP scene
         <input
           type="file"
           accept="application/json,.json"
           data-testid="isp-scene-file"
-          className="block mt-1 text-xs text-gray-200"
+          className="block mt-1 text-xs text-token-text"
           onChange={(event) => {
             void onFile(event.target.files?.[0]);
           }}
         />
       </label>
       {scene === null ? (
-        <p data-testid="isp-scene-unavailable" className="text-xs text-gray-400 italic">
+        <p data-testid="isp-scene-unavailable" className="text-xs text-token-muted italic">
           {notice}
         </p>
       ) : (
         <div className="space-y-3">
-          <label className="text-xs text-gray-400 block">
+          <label className="text-xs text-token-muted block">
             Frame {index + 1} / {scene.frames.length}
             <input
               type="range"
@@ -111,7 +111,7 @@ export function IspDynamicPanel() {
             />
           </label>
           {showRibbon ? (
-            <Suspense fallback={<p className="text-xs text-gray-400">Loading ISP scene.</p>}>
+            <Suspense fallback={<p className="text-xs text-token-muted">Loading ISP scene.</p>}>
               <IspDynamicScene scene={scene} frameIndex={index} />
             </Suspense>
           ) : null}

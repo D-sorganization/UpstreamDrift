@@ -90,6 +90,19 @@ describe('AnalysisToolsPage dynamic ISP ribbon (#16020)', () => {
     expect(document.querySelectorAll('[data-isp-arrow]')).toHaveLength(0);
   });
 
+  it('styles the dynamic ISP panel with semantic theme tokens', () => {
+    render(<AnalysisToolsPage />);
+    const panel = screen.getByTestId('isp-dynamic-panel');
+    const rawPalette =
+      /\b(?:[a-zA-Z0-9_-]+:)*(?:bg|text|border|ring|divide)-(?:gray|blue)-\d+/;
+    const rawClasses = [panel, ...panel.querySelectorAll('*')]
+      .map((node) => node.getAttribute('class') ?? '')
+      .filter((value) => rawPalette.test(value));
+    expect(rawClasses).toEqual([]);
+    expect(panel.className).toContain('bg-surface');
+    expect(panel.className).toContain('border-token-border');
+  });
+
   it('refuses a payload that does not declare the ISP view contract', async () => {
     const user = userEvent.setup();
     render(<AnalysisToolsPage />);
