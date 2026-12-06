@@ -26,7 +26,7 @@ The on-disk schema is::
                 source_subject_mass_kg="..."/>
             <inertial> ... </inertial>
         </link>
-        ...
+        <!-- additional <link> and <joint> elements -->
     </robot>
 
 The ``<ud:metadata>`` and ``<ud:segment>`` sidecar elements are in

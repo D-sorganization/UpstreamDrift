@@ -50,6 +50,7 @@ def _subject(*seg_names: str) -> SubjectAnthropometrics:
 # --------------------------------------------------------------------------- #
 # Tests.                                                                      #
 # --------------------------------------------------------------------------- #
+@pytest.mark.unit
 class TestWriteUrdfSubjectJoints:
     def test_two_segment_subject_produces_one_joint(self, tmp_path: Path) -> None:
         """Two links need exactly one joint — was missing before the fix."""
