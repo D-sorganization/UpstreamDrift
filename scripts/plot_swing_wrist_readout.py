@@ -14,6 +14,10 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
+from src.shared.python.anatomical_angles.event_table import (  # noqa: E402
+    EVENT_ORDER,
+    AnatomicalEventTable,
+)
 from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E402
     DEFAULT_LEAD_SIDE,
     SwingWristReadout,
@@ -22,6 +26,9 @@ from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E
 )
 
 _TITLE = "Swing Wrist and Forearm Read-Out (Model Joint Angles)"
+#: Group id stamped on every event marker line so tests and callers can find them.
+EVENT_MARKER_GID = "swing-event-marker"
+DEFAULT_MARKER_EVENTS = ("address", "top", "impact")
 _ROW_SPECS = (
     ("Wrist Flexion and Extension", "Flexion (+) / Extension (-) (deg)", "flexion_deg"),
     ("Wrist Radial and Ulnar Deviation", "Ulnar (+) / Radial (-) (deg)", "ulnar_deg"),
@@ -52,6 +59,11 @@ class PlotSettings:
     trail_color: str = "#d62728"
     zero_color: str = "#666666"
     mid_divisor: int = 2
+    marker_events: tuple[str, ...] = DEFAULT_MARKER_EVENTS
+    marker_color: str = "#2ca02c"
+    marker_width: float = 1.1
+    marker_alpha: float = 0.85
+    marker_label_size: int = 8
 
 
 def load_bundle_readout(
@@ -71,16 +83,81 @@ def load_bundle_readout(
     return swing_wrist_readout(spec, q_traj, settings=cfg)
 
 
-def plot_swing_wrist_readout(
+def event_marker_positions(
     readout: SwingWristReadout,
-    output_path: Path | str,
+    events: AnatomicalEventTable,
     *,
     plot_settings: PlotSettings | None = None,
-) -> Path:
-    """Render the three-row wrist and forearm read-out figure to ``output_path``."""
+) -> dict[str, float]:
+    """Return the x-axis position of each requested swing event, in request order.
+
+    Events the table did not detect are skipped, never guessed. A detected event whose
+    frame lies outside the read-out is refused, because it means the table and the
+    read-out come from different motions.
+    """
     cfg = PlotSettings() if plot_settings is None else plot_settings
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    unknown = [name for name in cfg.marker_events if name not in EVENT_ORDER]
+    if unknown:
+        raise ValueError(
+            f"unknown marker event(s) {unknown}; expected a subset of {EVENT_ORDER}"
+        )
+    n_frames = len(readout.frame_index)
+    positions: dict[str, float] = {}
+    for name in cfg.marker_events:
+        if name not in events.events:
+            continue
+        frame, _ = events.events[name]
+        if not 0 <= frame < n_frames:
+            raise ValueError(
+                f"event {name!r} frame {frame} is outside the read-out "
+                f"(0..{n_frames - 1})"
+            )
+        positions[name] = (
+            float(readout.time_s[frame]) if readout.time_s is not None else float(frame)
+        )
+    return positions
+
+
+def _draw_event_markers(
+    axes: Any, markers: dict[str, float], cfg: PlotSettings
+) -> None:
+    """Draw a vertical line per event on every row and label it on the top row."""
+    for ax in axes:
+        for x_val in markers.values():
+            line = ax.axvline(
+                x_val,
+                color=cfg.marker_color,
+                ls=":",
+                lw=cfg.marker_width,
+                alpha=cfg.marker_alpha,
+            )
+            line.set_gid(EVENT_MARKER_GID)
+    for name, x_val in markers.items():
+        axes[0].annotate(
+            name.capitalize(),
+            xy=(x_val, 1.0),
+            xycoords=("data", "axes fraction"),
+            xytext=(2, -2),
+            textcoords="offset points",
+            va="top",
+            fontsize=cfg.marker_label_size,
+            color=cfg.marker_color,
+        )
+
+
+def build_readout_figure(
+    readout: SwingWristReadout,
+    *,
+    events: AnatomicalEventTable | None = None,
+    plot_settings: PlotSettings | None = None,
+) -> Any:
+    """Build the three-row figure, marking address, top and impact when ``events`` is given."""
+    cfg = PlotSettings() if plot_settings is None else plot_settings
+    markers = (
+        event_marker_positions(readout, events, plot_settings=cfg)
+        if events is not None
+        else {}
+    )
     x_vals = readout.time_s if readout.time_s is not None else readout.frame_index
     fig, axes = plt.subplots(
         len(_ROW_SPECS), 1, figsize=cfg.figsize, sharex=True, constrained_layout=True
@@ -101,8 +178,26 @@ def plot_swing_wrist_readout(
         ax.grid(True, alpha=cfg.grid_alpha)
         ax.legend(loc="upper left", ncol=cfg.legend_cols, framealpha=cfg.legend_alpha)
     axes[-1].set_xlabel("Time (s)" if readout.time_s is not None else "Frame Index")
-    fig.savefig(out, dpi=cfg.dpi)
-    plt.close(fig)
+    _draw_event_markers(axes, markers, cfg)
+    return fig
+
+
+def plot_swing_wrist_readout(
+    readout: SwingWristReadout,
+    output_path: Path | str,
+    *,
+    plot_settings: PlotSettings | None = None,
+    events: AnatomicalEventTable | None = None,
+) -> Path:
+    """Render the three-row wrist and forearm read-out figure to ``output_path``."""
+    cfg = PlotSettings() if plot_settings is None else plot_settings
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig = build_readout_figure(readout, events=events, plot_settings=cfg)
+    try:
+        fig.savefig(out, dpi=cfg.dpi)
+    finally:
+        plt.close(fig)
     return out
 
 
