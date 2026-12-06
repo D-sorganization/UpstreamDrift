@@ -17,11 +17,11 @@ The JSON schema (shared by :file:`ratios/dempster_1955.json` and
             "longitudinal": <float>
           }
         },
-        ...
+        "<another_class_id>": "<same segment object>"
       },
       "segment_name_map": {
         "<anatomical_name>": "<class_id>",
-        ...
+        "<another_anatomical_name>": "<class_id>"
       },
       "table_kind": "coarse_eight_class"  # optional; Dempster / Zatsiorsky
     }
