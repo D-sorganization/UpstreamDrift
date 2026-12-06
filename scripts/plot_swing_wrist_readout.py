@@ -14,8 +14,10 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
+from src.shared.python.anatomical_angles import (  # noqa: E402
+    swing_wrist_event_markers as event_markers,
+)
 from src.shared.python.anatomical_angles.event_table import (  # noqa: E402
-    EVENT_ORDER,
     AnatomicalEventTable,
 )
 from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E402
@@ -28,7 +30,8 @@ from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E
 _TITLE = "Swing Wrist and Forearm Read-Out (Model Joint Angles)"
 #: Group id stamped on every event marker line so tests and callers can find them.
 EVENT_MARKER_GID = "swing-event-marker"
-DEFAULT_MARKER_EVENTS = ("address", "top", "impact")
+#: Re-exported so the read-out's default event set has one definition (#15275).
+DEFAULT_MARKER_EVENTS = event_markers.DEFAULT_MARKER_EVENTS
 _ROW_SPECS = (
     ("Wrist Flexion and Extension", "Flexion (+) / Extension (-) (deg)", "flexion_deg"),
     ("Wrist Radial and Ulnar Deviation", "Ulnar (+) / Radial (-) (deg)", "ulnar_deg"),
@@ -91,31 +94,15 @@ def event_marker_positions(
 ) -> dict[str, float]:
     """Return the x-axis position of each requested swing event, in request order.
 
-    Events the table did not detect are skipped, never guessed. A detected event whose
-    frame lies outside the read-out is refused, because it means the table and the
-    read-out come from different motions.
+    Delegates to :mod:`anatomical_angles.swing_wrist_event_markers`, which owns
+    the mapping; ``plot_settings.marker_events`` selects and orders the events.
+    Undetected events are skipped, never guessed, and a frame outside the
+    read-out raises ``ValueError``.
     """
     cfg = PlotSettings() if plot_settings is None else plot_settings
-    unknown = [name for name in cfg.marker_events if name not in EVENT_ORDER]
-    if unknown:
-        raise ValueError(
-            f"unknown marker event(s) {unknown}; expected a subset of {EVENT_ORDER}"
-        )
-    n_frames = len(readout.frame_index)
-    positions: dict[str, float] = {}
-    for name in cfg.marker_events:
-        if name not in events.events:
-            continue
-        frame, _ = events.events[name]
-        if not 0 <= frame < n_frames:
-            raise ValueError(
-                f"event {name!r} frame {frame} is outside the read-out "
-                f"(0..{n_frames - 1})"
-            )
-        positions[name] = (
-            float(readout.time_s[frame]) if readout.time_s is not None else float(frame)
-        )
-    return positions
+    return event_markers.event_marker_positions(
+        readout, events, marker_events=cfg.marker_events
+    )
 
 
 def _draw_event_markers(
