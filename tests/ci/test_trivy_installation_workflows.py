@@ -67,3 +67,20 @@ def test_docker_security_scan_runs_when_installer_changes() -> None:
 
     for trigger in ("push", "pull_request"):
         assert "scripts/ci/install_trivy.sh" in triggers[trigger]["paths"]
+
+
+@pytest.mark.unit
+def test_docker_security_scan_builds_have_cold_rebuild_headroom() -> None:
+    """Rotating the pinned base digest forces a full cold image build first.
+
+    Run 47632612505 (head 4000da612372): the image build passed 37 minutes
+    uncached and the job was cancelled at its 40-minute cap before either
+    scan ran.  The sibling docker image-build jobs budget 90-120 minutes
+    (docker-size-gates, docker-smoke), so the scan job must not be the
+    tightest one in the family.
+    """
+    data = yaml.safe_load(
+        (WORKFLOWS / "docker-security-scan.yml").read_text(encoding="utf-8")
+    )
+    timeout = data["jobs"]["trivy-scan"]["timeout-minutes"]
+    assert 90 <= timeout <= 120
