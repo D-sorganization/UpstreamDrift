@@ -76,18 +76,24 @@ class SimulationCoreMixin:
         q = np.atleast_1d(q)
         v = np.atleast_1d(v)
 
+        applied = False
         try:
             qpos = self.sim.data.qpos
             qvel = self.sim.data.qvel
 
             if hasattr(qpos, "__len__") and hasattr(qvel, "__len__"):
-                if len(q) == len(qpos):
+                # Write the pair only when BOTH lengths match. A partial write
+                # would drive a fresh position against a stale velocity (or the
+                # reverse) and then let the forward() below propagate that
+                # inconsistent state (#16313).
+                if len(q) == len(qpos) and len(v) == len(qvel):
                     self.sim.data.qpos[:] = q
-                if len(v) == len(qvel):
                     self.sim.data.qvel[:] = v
+                    applied = True
             else:
                 self.sim.data.qpos[:] = q
                 self.sim.data.qvel[:] = v
+                applied = True
 
         except (TypeError, AttributeError) as e:
             logger.debug(f"Primary state assignment failed (may be mocked): {e}")
@@ -95,13 +101,17 @@ class SimulationCoreMixin:
             try:
                 self.sim.data.qpos[:] = q
                 self.sim.data.qvel[:] = v
+                applied = True
             except (RuntimeError, ValueError, OSError) as fallback_error:
                 logger.debug(f"Fallback state assignment failed: {fallback_error}")
 
-        try:
-            self.sim.forward()
-        except (RuntimeError, ValueError, OSError) as forward_error:
-            logger.debug(f"Forward dynamics failed (may be mocked): {forward_error}")
+        if applied:
+            try:
+                self.sim.forward()
+            except (RuntimeError, ValueError, OSError) as forward_error:
+                logger.debug(
+                    f"Forward dynamics failed (may be mocked): {forward_error}"
+                )
 
     def set_control(self, u: np.ndarray) -> None:
         if u is None:
