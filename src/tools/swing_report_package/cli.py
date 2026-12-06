@@ -2,7 +2,9 @@
 
 Selection is the catalog planner's: ``--config`` is a ``PackageRequest``
 file, ``--package`` its starting set, ``--include``/``--exclude`` (alias
-``--add``/``--drop``) extend and trim it.
+``--add``/``--drop``) extend and trim it. ``--results`` is the swing-report
+results document (a capture and the engine results) that the chart set and
+the summary are built from.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 from src.tools.swing_report_package.bundle_phases import bundle_phases
 from src.tools.swing_report_package.catalog import (
@@ -39,7 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
     defaults = load_runner_settings()["cli_defaults"]
     p = argparse.ArgumentParser(
         prog="python3 -m src.tools.swing_report_package",
-        description="Render a swing report package: videos, grids, phase sheets.",
+        description=(
+            "Render a swing report package: videos, grids, phase sheets, "
+            "and, with --results, the swing report charts and summary."
+        ),
     )
     p.add_argument("--bundle", type=Path, help="kinetic-match swing bundle (.npz)")
     p.add_argument("--out", type=Path, help="package folder (manifest.json)")
@@ -63,6 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="trim the package (repeatable; --drop is the alias)",
     )
     p.add_argument("--config", type=Path, help="custom package request (JSON)")
+    p.add_argument(
+        "--results",
+        type=Path,
+        help="swing-report results JSON (capture and engine results)",
+    )
+    p.add_argument(
+        "--timestamp-utc",
+        default=None,
+        help="fixed UTC timestamp when building --results",
+    )
     p.add_argument("--swing", default=defaults["swing"])
     p.add_argument("--club", default=defaults["club"])
     p.add_argument("--impact-time", type=float, default=None, help="impact (s)")
@@ -95,7 +111,32 @@ def _catalog_text(catalog: Catalog) -> str:
     return "\n".join([*lines, f"views: {', '.join(catalog.views)}; speeds: {speeds}\n"])
 
 
-def _run(args: argparse.Namespace, jobs: list) -> int:
+def _load_report(path: Path, timestamp_utc: str | None) -> Any:
+    """The swing report of ``path``; ``ValueError`` when the file is unusable.
+
+    Preconditions: callers pass the ``--results`` path. A missing file is a
+    ``ValueError`` naming that path, before the report parser runs.
+    """
+    if not path.is_file():
+        raise ValueError(f"no results file {path}")
+    from src.shared.python.reporting.swing_report.cli import report_from_results
+
+    return report_from_results(path, timestamp_utc)
+
+
+def _preflight_for(report: Any) -> Any:
+    """Report-aware preflight, or ``None`` to keep the runner default."""
+    if report is None:
+        return None
+    from src.tools.swing_report_package.report_jobs import report_preflight
+
+    def preflight(jobs: list) -> dict[str, str]:
+        return report_preflight(jobs, report)
+
+    return preflight
+
+
+def _run(args: argparse.Namespace, jobs: list, report: Any) -> int:
     common = {"impact_time_s": args.impact_time}
     manifest = run_package(
         jobs,
@@ -103,6 +144,8 @@ def _run(args: argparse.Namespace, jobs: list) -> int:
         swing=args.swing,
         render=subprocess_render(args.bundle, args.swing, args.club, **common),
         phases_of=bundle_phases(args.bundle, args.swing, args.club, **common),
+        preflight=_preflight_for(report),
+        report=report,
     )
     for entry in manifest["jobs"]:
         why = f"  ({entry['error']})" if entry.get("error") else ""
@@ -126,12 +169,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         jobs = plan_package(catalog, request_from_args(args, catalog))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    jobs = stamp_inputs(jobs, args.bundle)
+    report = None
+    if args.results is not None:
+        try:
+            report = _load_report(args.results, args.timestamp_utc)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    jobs = stamp_inputs(jobs, args.bundle, args.results if report is not None else None)
+    preflight = _preflight_for(report)
     if args.dry_run:
-        sys.stdout.write(json.dumps(plan_manifest(jobs, swing=args.swing)) + "\n")
+        planned = plan_manifest(
+            jobs, swing=args.swing, preflight=preflight, report=report
+        )
+        sys.stdout.write(json.dumps(planned) + "\n")
         return 0
     try:
-        return _run(args, jobs)
+        return _run(args, jobs, report)
     except DiskSpaceError as exc:
         sys.stderr.write(f"swing_report_package: {exc}\n")
         return 2
