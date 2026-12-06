@@ -40,6 +40,7 @@ from anthropometrics.estimators._base import SegmentRatios
 from anthropometrics.estimators._humanoid_expansion import (
     expand_coarse_table_to_humanoid,
 )
+from anthropometrics.estimators._json_loader import _segment_raw
 from humanoid_character_builder.core.anthropometry import (
     DE_LEVA_DATA,
     _SEGMENT_NAME_MAP,
@@ -78,7 +79,11 @@ def _load_json_coarse_only(path: Path) -> dict[str, _PublishedRatios]:
     with path.open("r", encoding="utf-8") as fh:
         data = json.load(fh)
     classes: dict[str, _PublishedRatios] = {}
+    trunk_raw = data["segments"].get("trunk")
+    if not isinstance(trunk_raw, dict):
+        trunk_raw = None
     for class_id, raw in data["segments"].items():
+        raw = _segment_raw(class_id, raw, trunk_raw)
         gyr = raw["gyration_radii"]
         classes[class_id] = _PublishedRatios(
             mass_ratio=float(raw["mass_ratio"]),
