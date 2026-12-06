@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16118 · Publish the V2 Divergence Inventory After Merge Instead of Requiring Feature PRs to Commit It.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16118
+- **Branch:** cursor/16118-post-merge-divergence-inventory
+- **PR:** #16303
+- **Paths:** see #16303
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`a4efc623`; collated from changes/16118-publish-the-v2-divergence-inventory-afte.md)
+- **Summary:** Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it.
+- **Next step:** Merge the pull request.
+
 ### DL-#15766 · Replace the Bot CI Trigger Broad Token With a Least-Privilege GitHub App Token.
 
 - **State:** in_review
