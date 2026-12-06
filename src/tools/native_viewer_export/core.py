@@ -1063,15 +1063,18 @@ def prepare_shot(
 ) -> tuple[SwingInput, ExportSettings, dict[str, Any] | None]:
     """``swing`` set up for its shot: shape solved, club rolled, ball placed.
 
-    Returns the swing (club roll applied, ball attached and hidden from the
-    contact instant), the settings (solved roll, contact ``impact_time_s``)
-    and the ball manifest record. Shared by the export and the live playback
-    overlay (#15150), so both show the same ball and shot.
+    Returns the swing (club roll applied, delivery face aligned onto a legal
+    ball, ball attached and hidden from the contact instant), the settings
+    (solved roll, contact ``impact_time_s``) and the ball manifest record.
+    Shared by the export and the live playback overlay (#15150), so both show
+    the same ball and shot.
     """
     from src.tools.native_viewer_export.ball import attach_ball, with_strike_contact
+    from src.tools.native_viewer_export.delivery_alignment import align_delivery_swing
 
     settings, setup_record = shot_setup.solve_shot_shape(swing, settings)
     swing = shot_setup.apply_club_roll(swing, settings.club_roll_in_hands_deg)
+    swing = align_delivery_swing(swing)
     swing, ball_record = attach_ball(swing, settings, limitation)
     ball_record = shot_setup.with_setup_record(ball_record, setup_record)
     settings = with_strike_contact(settings, swing, ball_record)
