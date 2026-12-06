@@ -102,4 +102,5 @@ def test_post_merge_workflow_publishes_an_artifact_without_committing() -> None:
     assert "git status --porcelain" in workflow
     assert "git commit" not in workflow
     assert "git push" not in workflow
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in workflow
     assert _WORKFLOW.name in inventory
