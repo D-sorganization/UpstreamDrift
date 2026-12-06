@@ -386,121 +386,155 @@ class PrefixFitOptions:
     regularization_jacobian: Callable[[Array], Array] | None = None
 
 
-def _run_prefix_stage(
-    target: MarkerTarget,
-    forward: Forward,
-    end: float,
-    values: Array,
-    bounds: tuple[Array, Array],
-    options: PrefixFitOptions,
-) -> tuple[PrefixStage, Array]:
-    """Optimize a single growing prefix stage and compute evaluation metrics."""
-    lo, hi = bounds
-    mask = target.time <= end
-    time, measured = target.time[mask], target.points[mask]
-    observed = np.isfinite(measured).all(axis=2) & (target.weights > 0)
-    if len(time) < 2 or not observed.any():
-        raise ValueError("prefix needs at least two times and an observed marker")
+@dataclass(frozen=True)
+class _StageData:
+    """Observations up to one prefix end, with per-time and per-sample weights."""
 
-    # Time weighting: weight increases towards the horizon
-    if options.time_weight_scale > 0 and options.time_weight_power > 0:
-        s = np.clip(time / end, 0.0, 1.0)
-        time_mult = 1.0 + options.time_weight_scale * (s**options.time_weight_power)
-    else:
-        time_mult = np.ones(len(time), dtype=float)
+    time: Array
+    measured: Array
+    observed: NDArray[np.bool_]
+    time_mult: Array
+    root_weights: Array
 
-    base_weights = time_mult[:, None] * target.weights[None, :]
-    root_weights = np.sqrt(base_weights[observed])
-    evaluations = 0
+    @classmethod
+    def of(
+        cls, target: MarkerTarget, end: float, options: PrefixFitOptions
+    ) -> _StageData:
+        """Samples with ``time <= end``; weights grow toward the horizon.
 
-    def residual(
-        parameters: Array,
-        stage_time: Array = time,
-        stage_measured: Array = measured,
-        stage_observed: NDArray[np.bool_] = observed,
-        stage_weights: Array = root_weights,
-    ) -> Array:
-        nonlocal evaluations
-        prediction = _predicted(forward, parameters, stage_time, stage_measured.shape)
-        evaluations += 1
-        delta = (prediction - stage_measured)[stage_observed]
-        marker_residuals = (delta * stage_weights[:, None]).ravel()
+        Precondition: at least two times and one observed, weighted marker.
+        """
+        mask = target.time <= end
+        time, measured = target.time[mask], target.points[mask]
+        observed = np.isfinite(measured).all(axis=2) & (target.weights > 0)
+        if len(time) < 2 or not observed.any():
+            raise ValueError("prefix needs at least two times and an observed marker")
+        if options.time_weight_scale > 0 and options.time_weight_power > 0:
+            s = np.clip(time / end, 0.0, 1.0)
+            time_mult = 1.0 + options.time_weight_scale * (s**options.time_weight_power)
+        else:
+            time_mult = np.ones(len(time), dtype=float)
+        base_weights = time_mult[:, None] * target.weights[None, :]
+        return cls(time, measured, observed, time_mult, np.sqrt(base_weights[observed]))
+
+    @property
+    def measured_shape(self) -> tuple[int, ...]:
+        """Shape of the measured ``(time, marker, xyz)`` block."""
+        return self.measured.shape
+
+
+class _StageObjective:
+    """Weighted residual and analytic Jacobian of one prefix stage.
+
+    Counts forward evaluations made through :meth:`residual`.
+    """
+
+    def __init__(
+        self,
+        target: MarkerTarget,
+        forward: Forward,
+        data: _StageData,
+        options: PrefixFitOptions,
+    ) -> None:
+        self._target_weights = target.weights
+        self._forward = forward
+        self._data = data
+        self._options = options
+        self.evaluations = 0
+
+    def predict(self, parameters: Array) -> Array:
+        """Forward markers at the stage times, checked for shape and finiteness."""
+        return _predicted(
+            self._forward, parameters, self._data.time, self._data.measured_shape
+        )
+
+    def _terminal_weights(self) -> Array:
+        """Root weights of the terminal-frame penalty rows."""
+        term_obs = self._data.observed[-1]
+        return np.sqrt(self._target_weights[term_obs]) * self._options.terminal_weight
+
+    def _has_terminal_rows(self) -> bool:
+        """Whether the terminal-frame penalty is active and has observations."""
+        return self._options.terminal_weight > 0 and bool(self._data.observed[-1].any())
+
+    def residual(self, parameters: Array) -> Array:
+        """Marker, terminal, pelvis-yaw and regularization residual rows."""
+        data, options = self._data, self._options
+        prediction = self.predict(parameters)
+        self.evaluations += 1
+        delta = (prediction - data.measured)[data.observed]
+        marker_residuals = (delta * data.root_weights[:, None]).ravel()
         res_list: list[Array] = [marker_residuals]
-
-        # Dedicated terminal-frame penalty
-        if options.terminal_weight > 0 and stage_observed[-1].any():
-            term_obs = stage_observed[-1]
-            term_w = np.sqrt(target.weights[term_obs]) * options.terminal_weight
-            term_delta = (prediction[-1] - stage_measured[-1])[term_obs]
-            res_list.append((term_delta * term_w[:, None]).ravel())
-
-        # Dedicated pelvis yaw penalty (< 5% error enforcement)
+        if self._has_terminal_rows():
+            term_obs = data.observed[-1]
+            term_delta = (prediction[-1] - data.measured[-1])[term_obs]
+            res_list.append((term_delta * self._terminal_weights()[:, None]).ravel())
         if options.pelvis_indices is not None and options.pelvis_yaw_weight > 0:
-            wl_i, wr_i = options.pelvis_indices
-            v_p = prediction[:, wr_i, :2] - prediction[:, wl_i, :2]
-            v_t = stage_measured[:, wr_i, :2] - stage_measured[:, wl_i, :2]
-            # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~1.7x faster than np.linalg.norm(..., axis=1)
-            norm_p = np.sqrt(np.einsum("ij,ij->i", v_p, v_p))[:, np.newaxis] + 1e-9
-            norm_t = np.sqrt(np.einsum("ij,ij->i", v_t, v_t))[:, np.newaxis] + 1e-9
-            u_p = v_p / norm_p
-            u_t = v_t / norm_t
-            unit_diff = (
-                u_p - u_t
-            )  # 2-component unit vector difference (no 180 deg reversal zero)
-            yaw_factor = options.pelvis_yaw_weight * (
-                time_mult if options.time_weight_scale > 0 else 1.0
-            )
-            w_col = (
-                yaw_factor[:, None]
-                if isinstance(yaw_factor, np.ndarray)
-                else yaw_factor
-            )
-            res_list.append((unit_diff * w_col).ravel())
-            if options.terminal_weight > 0:
-                res_list.append(
-                    (
-                        unit_diff[-1:]
-                        * (options.pelvis_yaw_weight * options.terminal_weight)
-                    ).ravel()
-                )
-
+            res_list.extend(self._pelvis_yaw_rows(prediction))
         if options.regularization is not None:
             reg_residuals = regularization_residual(parameters, options.regularization)
             if len(reg_residuals) > 0:
                 res_list.append(reg_residuals)
-
         return np.concatenate(res_list) if len(res_list) > 1 else marker_residuals
 
-    diff_step_arr = (
-        np.full_like(values, options.finite_difference_step)
-        if options.finite_difference_step is not None
-        else None
-    )
+    def _pelvis_yaw_rows(self, prediction: Array) -> list[Array]:
+        """Penalty on the horizontal WaistRight - WaistLeft unit-vector gap."""
+        data, options = self._data, self._options
+        assert options.pelvis_indices is not None
+        wl_i, wr_i = options.pelvis_indices
+        v_p = prediction[:, wr_i, :2] - prediction[:, wl_i, :2]
+        v_t = data.measured[:, wr_i, :2] - data.measured[:, wl_i, :2]
+        # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~1.7x faster than np.linalg.norm(..., axis=1)
+        norm_p = np.sqrt(np.einsum("ij,ij->i", v_p, v_p))[:, np.newaxis] + 1e-9
+        norm_t = np.sqrt(np.einsum("ij,ij->i", v_t, v_t))[:, np.newaxis] + 1e-9
+        # 2-component unit vector difference (no 180 deg reversal zero)
+        unit_diff = v_p / norm_p - v_t / norm_t
+        yaw_factor = options.pelvis_yaw_weight * (
+            data.time_mult if options.time_weight_scale > 0 else 1.0
+        )
+        w_col = (
+            yaw_factor[:, None] if isinstance(yaw_factor, np.ndarray) else yaw_factor
+        )
+        rows = [(unit_diff * w_col).ravel()]
+        if options.terminal_weight > 0:
+            rows.append(
+                (
+                    unit_diff[-1:]
+                    * (options.pelvis_yaw_weight * options.terminal_weight)
+                ).ravel()
+            )
+        return rows
 
-    def jacobian(parameters: Array) -> Array:
+    def jacobian(self, parameters: Array) -> Array:
+        """Analytic derivative of the marker, terminal and regularization rows.
+
+        Precondition: ``marker_jacobian`` returns finite derivatives shaped
+        (times, markers, 3, parameters).
+        """
+        data, options = self._data, self._options
         if options.marker_jacobian is None:
             raise ValueError("Missing marker_jacobian callback")
-        derivative = np.asarray(options.marker_jacobian(parameters, time), dtype=float)
+        derivative = np.asarray(
+            options.marker_jacobian(parameters, data.time), dtype=float
+        )
         if (
-            derivative.shape != (*measured.shape, parameters.size)
+            derivative.shape != (*data.measured.shape, parameters.size)
             or not np.isfinite(derivative).all()
         ):
             raise ValueError(
                 "marker_jacobian must return finite time-marker-xyz-parameter derivatives"
             )
-        rows = [
-            (derivative[observed] * root_weights[:, None, None]).reshape(
+        rows: list[Array] = [
+            (derivative[data.observed] * data.root_weights[:, None, None]).reshape(
                 -1, parameters.size
             )
         ]
-        if options.terminal_weight > 0 and observed[-1].any():
-            term_weights = (
-                np.sqrt(target.weights[observed[-1]]) * options.terminal_weight
-            )
+        if self._has_terminal_rows():
             rows.append(
-                (derivative[-1, observed[-1]] * term_weights[:, None, None]).reshape(
-                    -1, parameters.size
-                )
+                (
+                    derivative[-1, data.observed[-1]]
+                    * self._terminal_weights()[:, None, None]
+                ).reshape(-1, parameters.size)
             )
         if options.regularization is not None:
             if options.regularization_jacobian is None:
@@ -512,8 +546,51 @@ def _run_prefix_stage(
             )
         return np.concatenate(rows, axis=0)
 
+
+def _terminal_metrics(prediction: Array, data: _StageData) -> tuple[float, float]:
+    """Terminal-frame distance RMSE and maximum; NaN when nothing is observed."""
+    term_obs = data.observed[-1]
+    if not term_obs.any():
+        return float("nan"), float("nan")
+    term_diff = (prediction[-1] - data.measured[-1])[term_obs]
+    term_sq_dists = np.einsum("ij,ij->i", term_diff, term_diff)
+    return float(np.sqrt(np.mean(term_sq_dists))), float(np.sqrt(np.max(term_sq_dists)))
+
+
+def _pelvis_yaw_metrics(
+    prediction: Array, data: _StageData, options: PrefixFitOptions
+) -> tuple[float, float]:
+    """Terminal pelvis-yaw gap (deg) and error (%); NaN when not measurable."""
+    if options.pelvis_indices is None or len(prediction) == 0:
+        return float("nan"), float("nan")
+    if len(data.measured) == 0:
+        return float("nan"), float("nan")
+    wl_i, wr_i = options.pelvis_indices
+    yaw_m = compute_pelvis_yaw_metrics(prediction[-1], data.measured[-1], wl_i, wr_i)
+    if not yaw_m.valid:
+        return float("nan"), float("nan")
+    return yaw_m.yaw_diff_deg, yaw_m.pelvis_yaw_error_pct
+
+
+def _run_prefix_stage(
+    target: MarkerTarget,
+    forward: Forward,
+    end: float,
+    values: Array,
+    bounds: tuple[Array, Array],
+    options: PrefixFitOptions,
+) -> tuple[PrefixStage, Array]:
+    """Optimize a single growing prefix stage and compute evaluation metrics."""
+    lo, hi = bounds
+    data = _StageData.of(target, end, options)
+    objective = _StageObjective(target, forward, data, options)
+    diff_step_arr = (
+        np.full_like(values, options.finite_difference_step)
+        if options.finite_difference_step is not None
+        else None
+    )
     optimum = least_squares(
-        residual,
+        objective.residual,
         values,
         bounds=(lo, hi),
         max_nfev=options.max_nfev,
@@ -522,52 +599,31 @@ def _run_prefix_stage(
         gtol=1e-10,
         x_scale="jac",
         diff_step=diff_step_arr,
-        jac=jacobian if options.marker_jacobian is not None else "2-point",
+        jac=objective.jacobian if options.marker_jacobian is not None else "2-point",
     )
     new_values = optimum.x.copy()
-    prediction = _predicted(forward, new_values, time, measured.shape)
+    prediction = objective.predict(new_values)
     # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~3x faster than np.linalg.norm(..., axis=1)
-    diff_pred = (prediction - measured)[observed]
+    diff_pred = (prediction - data.measured)[data.observed]
     sq_distances = np.einsum("ij,ij->i", diff_pred, diff_pred)
-    distances = np.sqrt(sq_distances)
-
-    # Compute terminal frame metrics
-    term_obs = observed[-1]
-    if term_obs.any():
-        term_diff = (prediction[-1] - measured[-1])[term_obs]
-        term_sq_dists = np.einsum("ij,ij->i", term_diff, term_diff)
-        term_dists = np.sqrt(term_sq_dists)
-        terminal_rmse_m = float(np.sqrt(np.mean(term_sq_dists)))
-        terminal_max_m = float(np.sqrt(np.max(term_sq_dists)))
-    else:
-        terminal_rmse_m = 0.0
-        terminal_max_m = 0.0
-
-    # Compute pelvis yaw metrics (< 5% error requirement)
-    pelvis_yaw_diff_deg = 0.0
-    pelvis_yaw_error_pct = 0.0
-    if options.pelvis_indices is not None and len(prediction) > 0 and len(measured) > 0:
-        wl_i, wr_i = options.pelvis_indices
-        yaw_m = compute_pelvis_yaw_metrics(prediction[-1], measured[-1], wl_i, wr_i)
-        pelvis_yaw_diff_deg = yaw_m.yaw_diff_deg
-        pelvis_yaw_error_pct = yaw_m.pelvis_yaw_error_pct
-
-    parameter_uncertainty = fitted_uncertainty_or_none(optimum)
-
+    terminal_rmse_m, terminal_max_m = _terminal_metrics(prediction, data)
+    pelvis_yaw_diff_deg, pelvis_yaw_error_pct = _pelvis_yaw_metrics(
+        prediction, data, options
+    )
     stage = PrefixStage(
-        end_s=float(time[-1]),
+        end_s=float(data.time[-1]),
         parameters=_readonly(new_values),
         rmse_m=float(np.sqrt(np.mean(sq_distances))),
-        p95_m=float(np.percentile(distances, 95)),
+        p95_m=float(np.percentile(np.sqrt(sq_distances), 95)),
         max_m=float(np.sqrt(np.max(sq_distances))),
-        evaluations=evaluations + 1,
+        evaluations=objective.evaluations + 1,
         optimizer_converged=bool(optimum.success),
         message=str(optimum.message),
         terminal_rmse_m=terminal_rmse_m,
         terminal_max_m=terminal_max_m,
         pelvis_yaw_diff_deg=pelvis_yaw_diff_deg,
         pelvis_yaw_error_pct=pelvis_yaw_error_pct,
-        parameter_uncertainty=parameter_uncertainty,
+        parameter_uncertainty=fitted_uncertainty_or_none(optimum),
     )
     return stage, new_values
 
@@ -640,11 +696,13 @@ def fit_prefixes(
     accepted = bool(final.optimizer_converged and final.rmse_m <= acceptance_rmse_m)
     if opt.pelvis_indices is not None:
         accepted = accepted and bool(
-            final.pelvis_yaw_error_pct <= opt.pelvis_yaw_max_error_pct
+            np.isfinite(final.pelvis_yaw_error_pct)
+            and final.pelvis_yaw_error_pct <= opt.pelvis_yaw_max_error_pct
         )
     if opt.acceptance_terminal_rmse_m is not None:
         accepted = accepted and bool(
-            final.terminal_rmse_m <= opt.acceptance_terminal_rmse_m
+            np.isfinite(final.terminal_rmse_m)
+            and final.terminal_rmse_m <= opt.acceptance_terminal_rmse_m
         )
     return PrefixFit(
         _readonly(values),

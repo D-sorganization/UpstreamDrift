@@ -46,6 +46,7 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.core.contracts import StateError
 from src.shared.python.engine_core.base_physics_engine import BasePhysicsEngine
 from src.shared.python.engine_core.capabilities import (
@@ -54,6 +55,10 @@ from src.shared.python.engine_core.capabilities import (
 )
 from src.shared.python.engine_core.checkpoint import StateCheckpoint
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import (
+    AdapterCapability,
+    validated_fixed_state,
+)
 
 logger = get_logger(__name__)
 
@@ -105,7 +110,7 @@ _DEFAULT_GOLF_PARAMS: dict[str, float] = {
     "L1": 0.65,  # arm length (m)
     "L2": 1.10,  # shaft length (m)
     "mClub": 0.20,  # clubhead mass (kg)
-    "g": 9.80665,  # gravity (m/s²)
+    "g": float(GRAVITY_M_S2),  # gravity (m/s²)
     "b1": 0.4,  # shoulder damping (N·m·s/rad)
     "b2": 0.05,  # wrist damping (N·m·s/rad)
     "mu1": 0.0,  # Coulomb friction shoulder
@@ -174,6 +179,7 @@ class GolfSwingPendulumEngine(BasePhysicsEngine):
 
     @property
     def engine_type(self) -> str:
+        """Return the registry identifier of this engine."""
         return "golf_swing_pendulum"
 
     def get_capabilities(self) -> EngineCapabilities:
@@ -506,10 +512,44 @@ class GolfSwingPendulumEngine(BasePhysicsEngine):
         finally:
             self._state = orig
 
-    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
-        """Canonical zero-velocity, zero-control acceleration at position q."""
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5: unconstrained, so ``H = M^-1`` and ``B = I``."""
+        return AdapterCapability.DIRECT_OPERATOR
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2 = M(q)^-1 tau``; ``v`` cannot enter without constraints."""
         if not self._is_initialized:
-            raise StateError("compute_zvcf: engine not initialized")
+            raise StateError("compute_zvcf_v2: engine not initialized")
+        q_arr, v_arr, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+        orig = self._state.copy()
+        try:
+            self._state = np.concatenate([q_arr, v_arr])
+            return np.linalg.solve(self.compute_mass_matrix(), tau_arr)
+        finally:
+            self._state = orig
+
+    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        """Deprecated legacy ``zvcf/1`` name of :meth:`compute_zvbl` (ADR-0062 D2)."""
+        import warnings  # noqa: PLC0415
+
+        warnings.warn(
+            "compute_zvcf(q) is the legacy zvcf/1 name of the static baseline; "
+            "use compute_zvbl(q) (zvbl/1) or compute_zvcf_v2(q, v, tau) (zvcf/2).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.compute_zvbl(q)
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """ADR-0062 ``zvbl/1 = a(q, 0, 0) = -M^-1 G``.
+
+        Viscous and tanh-regularised Coulomb friction vanish at ``v = 0`` and
+        the plant has no elastic or preload term (oracle #16185).
+        """
+        if not self._is_initialized:
+            raise StateError("compute_zvbl: engine not initialized")
         if q is None:
             raise ValueError("q must be provided")
         if len(q) < 2:

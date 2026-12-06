@@ -1,7 +1,7 @@
 {
   "schema": "grip-binding/v1",
   "model_id": "humanoid_character_builder",
-  "model_hash": "sha256:ef0df868e64766019cff7e9f2a5d701a1fb344859252fb60ae579c32cfa0515a",
+  "model_hash": "sha256:f90f0f515ce218c95336f0af1cf33097ee2747e9329ee1a91b3babe9f6c6ccdc",
   "handedness": "right",
   "side_roles": {
     "left": "lead",

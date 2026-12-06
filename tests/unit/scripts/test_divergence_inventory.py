@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import string
 import subprocess  # nosec B404 - fixed git invocations, no shell
 from pathlib import Path
 
@@ -127,16 +128,48 @@ def test_authorship_without_git_repo_is_none(fake_repo: Path) -> None:
     assert entry.ud.commit is None or isinstance(entry.ud.commit, str)
 
 
-def test_committed_inventory_is_current_when_vendor_present() -> None:
-    """Fail closed unless opted out via SEAM_TESTS_ALLOW_SKIP=1."""
+def test_feature_prs_do_not_commit_a_v2_inventory_update(
+    tmp_path: Path,
+) -> None:
+    """The unit gate does not require a committed v2 refresh (#16118).
+
+    When the pinned Tools tree is present, the post-merge publisher matches
+    the live trees and leaves the committed JSONL untouched.
+    """
     from tests.helpers.seam_guards import require_vendor_path
 
     repo_root = Path(__file__).resolve().parents[3]
-    vendor_root = repo_root / inv.DEFAULT_TOOLS_ROOT
-    require_vendor_path(vendor_root)
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+    assert inv.committed_v2_update_required(repo_root) is False
+    committed = (repo_root / inv.DEFAULT_JSON).read_bytes()
+    published = inv.publish_inventory(repo_root, tmp_path)
+    _, records = inv.load_committed(published)
+    current = inv.build_inventory(repo_root, with_authorship=False)
+    assert records == list(current.stable_core())
+    assert (repo_root / inv.DEFAULT_JSON).read_bytes() == committed
 
-    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
-    assert errors == [], "\n".join(errors[:20])
+
+_PANEL_GLYPH_PATH = "force_overlay/panel_glyph.py"
+
+
+def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
+    """#16068 moved PanelGlyph into its own module.
+
+    The live trees classify the path. A feature PR does not commit a v2 row
+    for it (#16118).
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+    assert inv.committed_v2_update_required(repo_root) is False
+
+    inventory = inv.build_inventory(repo_root, with_authorship=False)
+    record = next(item for item in inventory.files if item.path == _PANEL_GLYPH_PATH)
+    assert record.path == _PANEL_GLYPH_PATH
+    assert record.classification == "ud-only"
+    assert record.package == "force_overlay"
+    assert record.spelling_only is False
 
 
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:
@@ -295,3 +328,295 @@ def test_report_carries_the_volatile_data(
     assert "# Shared Tools Divergence Inventory" in out
     assert "Δ bytes" in out and "| **Total** |" in out
     assert "ai/gui/panel.py" in out
+
+
+# --------------------------------------------------------------------------
+# UD #16065: per-entry fragments, so two PRs never share a line to conflict on
+# --------------------------------------------------------------------------
+
+
+def _fragments(repo: Path) -> Path:
+    return repo / inv.DEFAULT_FRAGMENTS_DIR
+
+
+def _shard(repo: Path) -> list[Path]:
+    """Run ``--shard`` through the CLI; return the fragments left in the tree."""
+    assert inv.main(["--repo-root", str(repo), "--shard"]) == 0
+    return sorted(_fragments(repo).rglob("*.json"))
+
+
+def _shard_writes(repo: Path) -> list[Path]:
+    """Return only the fragments this run had to create or update."""
+    return inv.shard_inventory(repo, repo / inv.DEFAULT_JSON, _fragments(repo))
+
+
+def _merged_by_path(repo: Path) -> dict[str, dict[str, object]]:
+    _, records = inv.load_merged(repo / inv.DEFAULT_JSON, _fragments(repo))
+    return {str(record["path"]): record for record in records}
+
+
+_SAFE_FRAGMENT_CHARS = string.ascii_letters + string.digits + "._-"
+
+
+def test_fragment_filename_is_deterministic_path_safe_and_unique() -> None:
+    name = inv.fragment_filename("ai/gui/panel.py")
+    assert name == inv.fragment_filename("ai/gui/panel.py")
+    assert name.startswith("ai_gui_panel.py-") and name.endswith(".json")
+    assert not set(name) - set(_SAFE_FRAGMENT_CHARS)
+    assert name != inv.fragment_filename("ai/gui/pane-l.py")
+    assert name != inv.fragment_filename("ai/gui/panel.PY")
+
+
+def test_shard_leaves_the_base_file_untouched(git_repo: Path) -> None:
+    """Back-compat: no fragments means merged == base; a new entry == one file."""
+    base = git_repo / inv.DEFAULT_JSON
+    before = base.read_bytes()
+    assert inv.load_merged(base, _fragments(git_repo)) == inv.load_committed(base)
+    assert inv.load_merged(base, None) == inv.load_committed(base)
+    assert _shard(git_repo) == [], "an up-to-date base must not gain fragments"
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    assert [path.name for path in _shard(git_repo)] == [
+        inv.fragment_filename("pkg03/new.py")
+    ]
+    assert base.read_bytes() == before, "--shard must never rewrite the base file"
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_shard_is_idempotent_and_rewrites_only_the_changed_entry(
+    git_repo: Path,
+) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    _shard(git_repo)
+    assert _shard_writes(git_repo) == [], "--shard must not rewrite an unchanged entry"
+    # Converging pkg06 (diverged in the base) yields exactly one fragment for it.
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg06/mod.py", "v = 600\n")
+    written = _shard_writes(git_repo)
+    assert [path.name for path in written] == [inv.fragment_filename("pkg06/mod.py")]
+    assert json.loads(written[0].read_text(encoding="utf-8")) == {
+        "schema_version": inv.SCHEMA_VERSION,
+        "path": "pkg06/mod.py",
+        "record": {
+            "path": "pkg06/mod.py",
+            "classification": "identical",
+            "package": "pkg06",
+            "spelling_only": False,
+        },
+    }
+    assert _merged_by_path(git_repo)["pkg06/mod.py"]["classification"] == "identical"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_shard_tombstones_a_removed_path(git_repo: Path) -> None:
+    (git_repo / inv.DEFAULT_UD_ROOT / "pkg03/mod.py").unlink()
+    written = _shard(git_repo)
+    assert [path.name for path in written] == [inv.fragment_filename("pkg03/mod.py")]
+    assert json.loads(written[0].read_text(encoding="utf-8")) == {
+        "schema_version": inv.SCHEMA_VERSION,
+        "path": "pkg03/mod.py",
+        "removed": True,
+    }
+    assert "pkg03/mod.py" not in _merged_by_path(git_repo)
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_write_compacts_the_fragment_directory(git_repo: Path) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    fragment = _shard(git_repo)[0]
+    assert inv.main(["--repo-root", str(git_repo), "--write"]) == 0
+    assert _merged_by_path(git_repo)["pkg03/new.py"]["classification"] == "ud-only"
+    assert not fragment.exists(), "--write folds fragments into the base"
+    assert inv.main(["--repo-root", str(git_repo), "--check"]) == 0
+
+
+def test_load_fragments_rejects_a_broken_document(tmp_path: Path) -> None:
+    """Schema validation: every one of these must be refused by the reader."""
+    bodies = [
+        "not json",
+        '["schema_version", 2]',
+        '{"schema_version": 1, "path": "a.py", "removed": true}',
+        '{"schema_version": 2, "record": {}}',
+        '{"schema_version": 2, "path": "a.py"}',
+        '{"schema_version": 2, "path": "a.py", "removed": true, "record": {}}',
+        '{"schema_version": 2, "path": "a.py", "removed": false}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py"}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py", '
+        '"classification": "bogus", "package": "p", "spelling_only": false}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "a.py", '
+        '"classification": "identical", "package": "p", "spelling_only": 1}}',
+        '{"schema_version": 2, "path": "a.py", "record": {"path": "sub/x.py", '
+        '"classification": "identical", "package": "p", "spelling_only": false}}',
+    ]
+    for index, body in enumerate(bodies):
+        folder = tmp_path / f"case{index}"
+        _write(folder / "fragment.json", body)
+        with pytest.raises(inv.InventoryFormatError):
+            inv.load_fragments(folder)
+
+
+def test_load_fragments_rejects_a_foreign_entry_id(tmp_path: Path) -> None:
+    """A fragment carries its own id in its name, and one id is claimed once."""
+    body = (
+        '{"schema_version": 2, "path": "theme/colors.py", "record": '
+        '{"path": "theme/colors.py", "classification": "identical", '
+        '"package": "theme", "spelling_only": false}}'
+    )
+    wrong = _write(tmp_path / "theme_colors.json", body)
+    with pytest.raises(inv.InventoryFormatError, match="theme_colors.py-"):
+        inv.load_fragments(tmp_path)
+    correct = tmp_path / inv.fragment_filename("theme/colors.py")
+    wrong.rename(correct)
+    _write(tmp_path / "copy" / correct.name, body)
+    with pytest.raises(inv.InventoryFormatError, match="duplicate"):
+        inv.load_fragments(tmp_path)
+
+
+def test_check_reports_a_broken_fragment_instead_of_raising(git_repo: Path) -> None:
+    _write(git_repo / inv.DEFAULT_UD_ROOT / "pkg03/new.py", "n = 1\n")
+    fragment = _shard(git_repo)[0]
+    fragment.write_text("{}", encoding="utf-8")
+    errors = inv.check_inventory(git_repo, git_repo / inv.DEFAULT_JSON)
+    assert errors and "unreadable" in errors[0]
+
+
+def test_sharded_branches_adding_adjacent_entries_merge_cleanly(
+    git_repo: Path,
+) -> None:
+    """The #16065 payoff: adjacent inserts conflict with --write, not --shard."""
+
+    def _branch(branch: str, relative: str, mode: str) -> None:
+        _git(git_repo, "checkout", "-q", "-b", branch, "main")
+        _write(git_repo / inv.DEFAULT_UD_ROOT / relative, "n = 1\n")
+        assert inv.main(["--repo-root", str(git_repo), mode]) == 0
+        _git(git_repo, "add", "-A")
+        _git(git_repo, "commit", "-q", "-m", f"{mode} {relative}")
+        _git(git_repo, "checkout", "-q", "main")
+
+    def _merge(first: str, second: str) -> str:
+        out = _git(git_repo, "merge-tree", "--write-tree", first, second, check=False)
+        return out.stdout + out.stderr
+
+    _branch("legacy-a", "pkg03/aaa.py", "--write")
+    _branch("legacy-b", "pkg03/aab.py", "--write")
+    assert "CONFLICT" in _merge("legacy-a", "legacy-b"), (
+        "the shared-line edit #16065 removes is the reported 40 % hotspot"
+    )
+    _branch("feat-a", "pkg03/aaa.py", "--shard")
+    _branch("feat-b", "pkg03/aab.py", "--shard")
+    assert "CONFLICT" not in _merge("feat-a", "feat-b")
+
+
+def test_check_recommends_shard_for_path_drift_and_write_for_tools_pin_drift(
+    fake_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Path drift directs authors to --shard; tools_pin drift directs to --write."""
+    assert inv.main(["--repo-root", str(fake_repo), "--write", "--no-authorship"]) == 0
+    capsys.readouterr()
+
+    # Path drift with unchanged tools_pin -> recommend --shard, not --write.
+    new_mod = _write(fake_repo / inv.DEFAULT_UD_ROOT / "ai/new_module.py", "n = 1\n")
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
+    path_out = capsys.readouterr().out
+    assert "--shard" in path_out
+    assert "regenerate with --write" not in path_out
+
+    # Restore shared tree and simulate tools_pin drift -> recommend --write.
+    new_mod.unlink()
+    json_path = fake_repo / inv.DEFAULT_JSON
+    lines = json_path.read_text(encoding="utf-8").splitlines()
+    header = json.loads(lines[0])
+    header["tools_pin"] = "deadbeef"
+    lines[0] = json.dumps(header)
+    json_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    assert inv.main(["--repo-root", str(fake_repo), "--check"]) == 1
+    pin_out = capsys.readouterr().out
+    assert "tools_pin drift:" in pin_out
+    assert "--write" in pin_out.splitlines()[0]
+
+
+def test_check_no_unnecessary_base_edit_rejects_feature_pr() -> None:
+    """Feature PRs modifying shared code must shard instead of editing base JSONL."""
+    errors = inv.check_no_unnecessary_base_edit(
+        [
+            "src/shared/python/impact/new_module.py",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ]
+    )
+    assert len(errors) == 1
+    assert "--shard" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "changed_files",
+    [
+        [
+            "vendor/ud-tools",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ],
+        [
+            "scripts/shared_tools/divergence_inventory.py",
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+        ],
+        [
+            "docs/shared_tools/divergence_inventory.v2.jsonl",
+            "docs/shared_tools/divergence_inventory.d/ai_gui_panel.py-0123456789ab.json",
+            "changes/16065-compact-fragments.md",
+        ],
+        [
+            "src/shared/python/impact/new_module.py",
+            "docs/shared_tools/divergence_inventory.d/impact_new_module.py-0123456789ab.json",
+        ],
+    ],
+    ids=["pin_bump", "generator_change", "dedicated_compaction", "fragment_only"],
+)
+def test_check_no_unnecessary_base_edit_allows_legitimate_changes(
+    changed_files: list[str],
+) -> None:
+    """Pin bumps, generator updates, dedicated compactions, and shards pass."""
+    assert inv.check_no_unnecessary_base_edit(changed_files) == []
+
+
+def test_prettierignore_and_gitattributes_cover_fragment_directory() -> None:
+    """Prettier and gitattributes must treat divergence_inventory.d/ as generated."""
+    repo_root = Path(__file__).resolve().parents[3]
+    prettier_lines = [
+        line.strip()
+        for line in (repo_root / ".prettierignore")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert "docs/shared_tools/divergence_inventory.d/" in prettier_lines
+
+    gitattr_lines = [
+        line.strip()
+        for line in (repo_root / ".gitattributes")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    matching = [
+        line
+        for line in gitattr_lines
+        if line.startswith("docs/shared_tools/divergence_inventory.d/*.json ")
+    ]
+    assert matching, (
+        "missing .gitattributes rule for docs/shared_tools/divergence_inventory.d/*.json"
+    )
+    attrs = set(matching[0].split()[1:])
+    assert {"text", "eol=lf", "linguist-generated"} <= attrs
+
+
+def test_module_stays_clean_under_the_ci_code_quality_gate() -> None:
+    """The gate audits a changed file in full, so inherited gaps block this PR.
+
+    From the code-quality failure on #16072: five public functions that predate
+    the fragment layer had no docstring, and touching the file turned that
+    legacy debt into a required check. The gate's own checker is the oracle, so
+    this test cannot drift from the rule it guards.
+    """
+    from src.tools.code_quality_check import check_file
+
+    findings = check_file(Path(inv.__file__))
+    assert findings == [], f"code-quality findings: {findings}"

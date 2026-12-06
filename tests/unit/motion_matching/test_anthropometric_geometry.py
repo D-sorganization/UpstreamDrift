@@ -398,3 +398,180 @@ def test_every_solid_has_its_com_measured_from_the_row_origin(upper: dict) -> No
         assert np.allclose(solid["com_m"], expected, atol=1e-12), (name, row.row_id)
         checked.add(match[0])
     assert checked == set(landmarks)
+
+
+def _solid_mass(doc: dict, suffix: str) -> float:
+    return sum(
+        s["mass_kg"]
+        for b in doc["bodies"]
+        for s in b["solids"]
+        if s["name"].endswith("/" + suffix)
+    )
+
+
+def test_the_shoulder_girdle_can_take_its_mass_from_the_upper_trunk() -> None:
+    """de Leva's upper trunk already holds the shoulder girdle, so the clavicle
+    links on their scapula joints double count it unless the trunk gives the
+    mass up (#15279). The links, their joints and their mass stay."""
+    native = json.loads(NATIVE.read_text())
+    plain = module.build_upper_body(native, stature_m=STATURE, mass_kg=MASS)
+    shared = module.build_upper_body(
+        native,
+        stature_m=STATURE,
+        mass_kg=MASS,
+        shoulder_girdle_mass=module.GIRDLE_MASS_FROM_UPPER_TRUNK,
+    )
+    table = segment_parameters(STATURE, MASS, "upper_trunk").mass_kg
+    girdle = _solid_mass(plain, "clavicle")
+    assert girdle > 0.5
+    assert _solid_mass(plain, "upper_trunk") == pytest.approx(table)
+    assert _solid_mass(shared, "clavicle") == pytest.approx(girdle)
+    assert _solid_mass(shared, "upper_trunk") + girdle == pytest.approx(table)
+    total = [
+        sum(s["mass_kg"] for b in d["bodies"] for s in b["solids"])
+        for d in (plain, shared)
+    ]
+    assert total[0] - total[1] == pytest.approx(girdle)
+    # Same joints and coordinates: the shoulder still moves from the scapula.
+    assert shared["joints"] == plain["joints"]
+    assert shared["coordinate_order"] == plain["coordinate_order"]
+    assert shared["subject"]["shoulder_girdle_mass"] == "from_upper_trunk"
+    # The default document is unchanged, byte for byte.
+    assert "shoulder_girdle_mass" not in plain["subject"]
+
+    # A lighter trunk solid keeps its shape: inertia scales with its mass.
+    def trunk(doc: dict) -> dict:
+        return next(
+            s
+            for b in doc["bodies"]
+            for s in b["solids"]
+            if s["name"].endswith("/upper_trunk")
+        )
+
+    ratio = trunk(shared)["mass_kg"] / trunk(plain)["mass_kg"]
+    np.testing.assert_allclose(
+        np.asarray(trunk(shared)["inertia_com_kg_m2"]),
+        ratio * np.asarray(trunk(plain)["inertia_com_kg_m2"]),
+    )
+    np.testing.assert_allclose(trunk(shared)["com_m"], trunk(plain)["com_m"])
+
+
+def test_an_unknown_shoulder_girdle_mass_rule_is_refused() -> None:
+    with pytest.raises(ValueError, match="shoulder_girdle_mass"):
+        module.build_upper_body(
+            json.loads(NATIVE.read_text()),
+            stature_m=STATURE,
+            mass_kg=MASS,
+            shoulder_girdle_mass="from_the_head",
+        )
+
+
+def test_an_options_object_builds_the_same_document_as_keywords() -> None:
+    """``UpperBodyOptions`` carries the keywords; given keywords override it."""
+    native = json.loads(NATIVE.read_text())
+    by_keywords = module.build_upper_body(
+        native, stature_m=STATURE, mass_kg=MASS, arm_scale=0.97, club=IRON_7
+    )
+    options = module.UpperBodyOptions(
+        stature_m=1.5, mass_kg=MASS, arm_scale=0.97, club=IRON_7
+    )
+    built = module.build_upper_body(native, options=options, stature_m=STATURE)
+    assert built == by_keywords
+
+
+def test_options_refuse_unknown_keywords_and_handedness() -> None:
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        module.build_upper_body(stature_m=STATURE, mass_kg=MASS, stature=STATURE)
+    with pytest.raises(ValueError, match="handedness"):
+        module.UpperBodyOptions(handedness="both")
+
+
+def test_forearm_halves_preserve_de_leva_longitudinal_inertia(upper: dict) -> None:
+    """Splitting the forearm must not lose pronation/supination inertia (#16258)."""
+    params = segment_parameters(STATURE, MASS, "forearm")
+    k_long = module.DE_LEVA_MALE["forearm"].radii[2]
+    expected = params.mass_kg * (k_long * params.length_m) ** 2
+    solids = [
+        s
+        for b in upper["bodies"]
+        for s in b["solids"]
+        if s["name"].endswith(("forearm_proximal", "forearm_distal"))
+    ]
+    assert len(solids) == 4
+    for side_solids in (solids[:2], solids[2:]):
+        axis = np.array([0.0, 0.0, 1.0])
+        total = sum(axis @ np.array(s["inertia_com_kg_m2"]) @ axis for s in side_solids)
+        assert total == pytest.approx(expected, rel=1e-9)
+
+
+def _body_named(upper: dict, suffix: str) -> dict:
+    matches = [b for b in upper["bodies"] if b["name"].rsplit("/", 1)[-1] == suffix]
+    assert len(matches) == 1
+    return matches[0]
+
+
+def _inertia_about_point(
+    inertia: np.ndarray, mass: float, offset: np.ndarray, axis: np.ndarray
+) -> float:
+    """Inertia about ``axis`` through a point ``offset`` from the solid COM."""
+    own = float(axis @ inertia @ axis)
+    perpendicular = float(offset @ offset - (offset @ axis) ** 2)
+    return own + mass * perpendicular
+
+
+def test_forearm_halves_keep_transverse_inertia_on_the_solid_length(
+    upper: dict,
+) -> None:
+    """Locked halves stay near full sagittal and transverse inertia (#16258).
+
+    Only the longitudinal radius is a cross-section radius of the full
+    segment. Sagittal and transverse radii belong on each half's own length.
+    At stature 1.71 m and mass 78 kg the elbow-locked composite, own inertia
+    plus the parallel-axis shift of these centres of mass, stays about 1.07
+    times the full sagittal inertia and 1.14 times the full transverse inertia.
+    """
+    params = segment_parameters(STATURE, MASS, "forearm")
+    length, mass = params.length_m, params.mass_kg
+    k_sag, k_trans, _k_long = module.DE_LEVA_MALE["forearm"].radii
+    proximal = _body_named(upper, "Spherical Solid")
+    distal = _body_named(upper, "LLowerForearm")
+    joint = next(j for j in upper["joints"] if j["child"] == distal["name"])
+    assert joint["parent"] == proximal["name"]
+    pose = np.asarray(joint["parent_to_base"], float)
+    proximal_solid = next(
+        s for s in proximal["solids"] if s["name"].endswith("forearm_proximal")
+    )
+    distal_solid = next(
+        s for s in distal["solids"] if s["name"].endswith("forearm_distal")
+    )
+    com_prox = np.asarray(proximal_solid["com_m"], float)
+    com_dist = pose[:3, 3] + pose[:3, :3] @ np.asarray(distal_solid["com_m"], float)
+    assert np.linalg.norm(com_dist - com_prox) == pytest.approx(length / 2, rel=1e-9)
+    total_mass = float(proximal_solid["mass_kg"] + distal_solid["mass_kg"])
+    assert total_mass == pytest.approx(mass, rel=1e-9)
+    combined = (
+        proximal_solid["mass_kg"] * com_prox + distal_solid["mass_kg"] * com_dist
+    ) / total_mass
+
+    def composite(axis: np.ndarray) -> float:
+        total = 0.0
+        for solid, centre in ((proximal_solid, com_prox), (distal_solid, com_dist)):
+            inertia = np.asarray(solid["inertia_com_kg_m2"], float)
+            total += _inertia_about_point(
+                inertia, float(solid["mass_kg"]), centre - combined, axis
+            )
+        return total
+
+    def similar_halves(k: float) -> float:
+        own = mass * (k * length / 2) ** 2
+        parallel = mass * (length / 4) ** 2
+        return own + parallel
+
+    sagittal = np.array([0.0, 1.0, 0.0])
+    transverse = np.array([1.0, 0.0, 0.0])
+    sag = composite(sagittal)
+    trans = composite(transverse)
+    assert sag == pytest.approx(similar_halves(k_sag), rel=1e-9)
+    assert trans == pytest.approx(similar_halves(k_trans), rel=1e-9)
+    assert sag / (mass * (k_sag * length) ** 2) == pytest.approx(1.07, abs=0.01)
+    assert trans / (mass * (k_trans * length) ** 2) == pytest.approx(1.14, abs=0.01)

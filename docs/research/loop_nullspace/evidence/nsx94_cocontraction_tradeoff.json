@@ -1,0 +1,88 @@
+{
+  "entries": [
+    {
+      "engine": "myosuite",
+      "engine_version": "3.3.4",
+      "fiber_nullity": 5,
+      "fixture": "pinned-myoelbow-1dof6muscles",
+      "index_name": "total_activation",
+      "joint_stiffness_trace_Nm_per_rad": [
+        5.774375707995105,
+        8.22525514957719,
+        9.824957523403919,
+        11.424659897251658,
+        13.024362271376539,
+        14.62406464553771,
+        17.967296268602727
+      ],
+      "joint_torque_noise_variance_N2m2": [
+        105.41838278782089,
+        172.60471728597264,
+        473.5769235284022,
+        936.7723631068566,
+        1562.1910360213355,
+        2349.832942271841,
+        3136.0291855696646
+      ],
+      "levels": [
+        0.27077457661081256,
+        1.1332092567858167,
+        1.995643936960821,
+        2.858078617135825,
+        3.7205132973108292,
+        4.5829479774858335,
+        5.445382657660838
+      ],
+      "model_sha256": "4693f603caba3c78a8ed79d033b4baddceb545f3e1ac72f016a0d9521d5fbebf",
+      "net_torque_N_m": 5.0,
+      "noise_monotone_increasing": true,
+      "non_claims": "Declared experiment, not an estimate of the golfer's co-contraction (EMG is a deferred validation). Noise gain and stiffness are declared hypotheses; short-range-stiffness evidence is feline and force-dependent (CIT-CUI-2008). Representatives are minimum-norm per level, not physiology.",
+      "stiffness_monotone_increasing": true,
+      "sweep_status": "COMPUTED",
+      "torque_residual_max": 7.993605777301127e-15
+    },
+    {
+      "engine": "opensim",
+      "fiber_nullity": 1,
+      "fixture": "constructed-millard-elbow",
+      "index_name": "total_activation",
+      "joint_stiffness_trace_Nm_per_rad": [
+        3.5618841387967453,
+        4.471134955202232,
+        5.375796773331438,
+        6.274506618482111,
+        7.164626105850759,
+        8.069191873908968,
+        8.970275804564043
+      ],
+      "joint_torque_noise_variance_N2m2": [
+        696.2309477769062,
+        905.9682245507427,
+        1164.929548129116,
+        1473.1149185120248,
+        1830.52433569947,
+        2237.1577996914525,
+        2693.01531048797
+      ],
+      "levels": [
+        0.5562700676646395,
+        0.6918541910586006,
+        0.8274383144525616,
+        0.9630224378465226,
+        1.0986065612404836,
+        1.2341906846344448,
+        1.369774808028406
+      ],
+      "net_torque_N_m": 15.0,
+      "noise_monotone_increasing": true,
+      "non_claims": "Declared experiment, not an estimate of the golfer's co-contraction (EMG is a deferred validation). Noise gain and stiffness are declared hypotheses; short-range-stiffness evidence is feline and force-dependent (CIT-CUI-2008). Representatives are minimum-norm per level, not physiology.",
+      "stiffness_monotone_increasing": true,
+      "sweep_status": "COMPUTED",
+      "torque_residual_max": 1.0658141036401503e-14
+    }
+  ],
+  "issue": 12723,
+  "non_claims": "Declared experiment, not an estimate of the golfer's co-contraction (EMG is a deferred validation). Noise gain and stiffness are declared hypotheses; short-range-stiffness evidence is feline and force-dependent (CIT-CUI-2008). Representatives are minimum-norm per level, not physiology.",
+  "schema": "nsx94_cocontraction_tradeoff/v1",
+  "validation_status": "UNVALIDATED"
+}

@@ -29,6 +29,10 @@ from src.shared.python.engine_core.capabilities import (
 )
 from src.shared.python.engine_core.checkpoint import StateCheckpoint
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import (
+    AdapterCapability,
+    validated_fixed_state,
+)
 
 logger = get_logger(__name__)
 
@@ -378,19 +382,24 @@ class PendulumPhysicsEngine(BasePhysicsEngine):
             self._pendulum_state.omega1 = omega1_orig
             self._pendulum_state.omega2 = omega2_orig
 
-    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
-        """Zero-Velocity Counterfactual - Guideline G2.
+    def compute_control_acceleration_at_state(
+        self, q: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ZVCF control component ``M⁻¹ τ`` at configuration ``q`` (SPEC §4)."""
+        if q is None:
+            raise ValueError("q must be provided")
+        theta1_orig = self._pendulum_state.theta1
+        theta2_orig = self._pendulum_state.theta2
+        try:
+            self._pendulum_state.theta1 = float(q[0])
+            self._pendulum_state.theta2 = float(q[1])
+            return self.compute_control_acceleration(tau)
+        finally:
+            self._pendulum_state.theta1 = theta1_orig
+            self._pendulum_state.theta2 = theta2_orig
 
-        Canonical ZVCF fixes configuration and sets velocity and declared
-        applied control to zero:
-            q_ddot_ZVCF = M(q)^-1 * (-g(q))
-
-        Args:
-            q: Joint positions [rad] (2,)
-
-        Returns:
-            Acceleration with v=0 and tau=0 [rad/s**2] (2,)
-        """
+    def compute_gravity_only_acceleration(self, q: np.ndarray) -> np.ndarray:
+        """Gravity-only diagnostic at ``v = u = 0`` (not SPEC §4 ZVCF control term)."""
         if q is None:
             raise ValueError("q must be provided")
         if len(q) < 2:
@@ -434,9 +443,41 @@ class PendulumPhysicsEngine(BasePhysicsEngine):
             self._pendulum_state.omega1 = omega1_orig
             self._pendulum_state.omega2 = omega2_orig
 
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5: unconstrained, so ``H = M^-1`` and ``B = I``."""
+        return AdapterCapability.DIRECT_OPERATOR
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2 = M(q)^-1 tau``; ``v`` cannot enter without constraints."""
+        q_arr, _, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+        return self.compute_control_acceleration_at_state(q_arr, tau_arr)
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """ADR-0062 ``zvbl/1 = a(q, 0, 0) = -M^-1 g``.
+
+        The plant has no elastic or preload term and viscous damping vanishes
+        at ``v = 0``, so the static baseline is the gravity-only path.
+        """
+        return self.compute_gravity_only_acceleration(q)
+
+    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        """Deprecated shim → :meth:`compute_gravity_only_acceleration` (#14943)."""
+        import warnings
+
+        warnings.warn(
+            "compute_zvcf is a legacy gravity-only diagnostic; "
+            "use compute_gravity_only_acceleration or "
+            "compute_control_acceleration_at_state for SPEC §4 ZVCF.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.compute_gravity_only_acceleration(q)
+
     def compute_zero_velocity_control_preserved(self, q: np.ndarray) -> np.ndarray:
         """Return the former zero-velocity, control-preserved diagnostic."""
-        canonical = self.compute_zvcf(q)
+        canonical = self.compute_gravity_only_acceleration(q)
         theta1_orig = self._pendulum_state.theta1
         theta2_orig = self._pendulum_state.theta2
         try:

@@ -9,9 +9,12 @@ matrix leg to its own shard while still feeding ``quality-gate``.
 
 from __future__ import annotations
 
+import json
 import os
+import zlib
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -167,3 +170,127 @@ def test_real_collection_partitions_under_the_repository_conftest() -> None:
     assert first | second == every_file
     assert {shard_of(rel, 2) for rel in first} == {1}
     assert {shard_of(rel, 2) for rel in second} == {2}
+
+
+_BALANCE_EVIDENCE = REPO_ROOT / "scripts/config/unit_gate_shard_balance.json"
+
+
+@pytest.mark.unit
+def test_three_shards_preserve_every_file_and_other_shard_counts() -> None:
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    roots = config["tool"]["pytest"]["ini_options"]["testpaths"]
+    files = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for root in roots
+        for path in (REPO_ROOT / root).rglob("test_*.py")
+    }
+    buckets = [{p for p in files if shard_of(p, 3) == i} for i in (1, 2, 3)]
+    assert set.union(*buckets) == files
+    assert sum(map(len, buckets)) == len(files)
+    for path in files:
+        assert shard_of(path, 2) == zlib.crc32(path.encode()) % 2 + 1
+    unknown = "tests/test_new_unknown_file.py"
+    assert shard_of(unknown, 3) == zlib.crc32(unknown.encode()) % 3 + 1
+
+
+@pytest.mark.unit
+def test_unit_gate_publishes_complete_timings_per_shard() -> None:
+    steps = _unit_gate_job()["steps"]
+    run = next(step for step in steps if step.get("name") == RUN_STEP)
+    assert '--junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"' in run["run"]
+    upload = next(
+        step for step in steps if step.get("name") == "Upload Unit-Gate Timings"
+    )
+    assert upload["if"] == "always()"
+    assert "matrix.shard" in upload["with"]["name"]
+
+
+@pytest.mark.unit
+def test_hook_routes_recorded_files_to_exactly_one_shard(tmp_path: Path) -> None:
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+    assigned = unit_gate_shard.assign_longest_first(evidence["files"], 3)
+    longest = sorted(evidence["files"], key=evidence["files"].__getitem__, reverse=True)
+    for path in longest[:8]:
+        test_file = tmp_path / path
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.touch()
+        owners = [
+            i
+            for i in (1, 2, 3)
+            if unit_gate_shard.pytest_ignore_collect(
+                test_file, _fake_config(f"{i}/3", tmp_path)
+            )
+            is None
+        ]
+        assert owners == [assigned[path]]
+
+
+@pytest.mark.unit
+def test_assign_longest_first_puts_the_longest_files_on_different_shards() -> None:
+    durations = {"a.py": 50.0, "b.py": 40.0, "c.py": 30.0, "d.py": 30.0, "e.py": 10.0}
+    assigned = unit_gate_shard.assign_longest_first(durations, 3)
+    assert assigned["a.py"] != assigned["b.py"]
+    loads = [0.0, 0.0, 0.0]
+    for path, shard in assigned.items():
+        loads[shard - 1] += durations[path]
+    assert loads == [50.0, 50.0, 60.0]
+    assert assigned == unit_gate_shard.assign_longest_first(
+        dict(reversed(durations.items())), 3
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("durations", "total"),
+    [({"a.py": -1.0}, 3), ({"a.py": 1.0}, 0), ({"": 1.0}, 1)],
+)
+def test_assign_longest_first_rejects_unusable_inputs(
+    durations: dict[str, float], total: int
+) -> None:
+    with pytest.raises(ValueError):
+        unit_gate_shard.assign_longest_first(durations, total)
+
+
+@pytest.mark.unit
+def test_recorded_file_timings_are_packed_longest_first() -> None:
+    evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
+    files: dict[str, float] = evidence["files"]
+    total = evidence["shard_count"]
+    assert total == 3
+    assert len(files) > 1000
+    assigned = unit_gate_shard.assign_longest_first(files, total)
+    assert set(assigned) == set(files)
+    for path, shard in assigned.items():
+        assert shard_of(path, total) == shard
+    crc_loads = [0.0, 0.0, 0.0]
+    packed_loads = [0.0, 0.0, 0.0]
+    for path, seconds in files.items():
+        crc_loads[zlib.crc32(path.encode("utf-8")) % total] += seconds
+        packed_loads[assigned[path] - 1] += seconds
+    assert max(packed_loads) < max(crc_loads)
+    longest = max(files, key=files.__getitem__)
+    second = max((path for path in files if path != longest), key=files.__getitem__)
+    assert assigned[longest] != assigned[second]
+
+
+@pytest.mark.unit
+def test_kinetic_energy_contracts_do_not_share_the_pytest_basename() -> None:
+    """Shard packing must not collect two ``test_contracts`` modules together.
+
+    Longest-first placed ``tests/unit/segment_kinetic_energy/test_contracts.py``
+    on the same leg as ``tests/shared/python/model_generation/test_contracts.py``.
+    Pytest's prepend import mode then raised ImportPathMismatchError.
+    """
+    kinetic = (
+        REPO_ROOT
+        / "tests/unit/segment_kinetic_energy/test_segment_kinetic_energy_contracts.py"
+    )
+    other = REPO_ROOT / "tests/shared/python/model_generation/test_contracts.py"
+    assert kinetic.is_file()
+    assert kinetic.stem != other.stem
+
+
+@pytest.mark.unit
+def test_unit_gate_timeout_covers_the_35_minute_cancellation() -> None:
+    # Run 47364009666 cancelled a leg at 35m13s while pytest was still at 98%.
+    assert _unit_gate_job()["timeout-minutes"] >= 45

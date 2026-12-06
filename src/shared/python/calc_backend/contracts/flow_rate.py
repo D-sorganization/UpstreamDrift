@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class FlowRateConvertRequest(BaseModel):
+
+class FlowRateConvertRequest(FiniteRequest):
     """Request model for flow rate unit conversion."""
 
     value: float = Field(..., description="Numeric value to convert")

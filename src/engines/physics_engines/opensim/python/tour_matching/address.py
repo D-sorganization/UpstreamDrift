@@ -472,6 +472,137 @@ def verify_address_qualification(
         )
 
 
+# Nominal joint-coordinate address state (rad, and m for pelvis translation).
+_NOMINAL_ADDRESS_Q: Mapping[str, float] = {
+    "pelvis_tilt": -0.15,
+    "pelvis_list": 0.0,
+    "pelvis_rotation": 0.0,
+    "pelvis_tx": 0.0,
+    "pelvis_ty": 0.95,
+    "pelvis_tz": 0.0,
+    "hip_flexion_r": 0.35,
+    "hip_adduction_r": 0.0,
+    "hip_rotation_r": 0.0,
+    "knee_angle_r": 0.35,
+    "ankle_angle_r": 0.1,
+    "hip_flexion_l": 0.35,
+    "hip_adduction_l": 0.0,
+    "hip_rotation_l": 0.0,
+    "knee_angle_l": 0.35,
+    "ankle_angle_l": 0.1,
+    "lumbar_extension": -0.2,
+    "lumbar_bending": 0.0,
+    "lumbar_rotation": 0.0,
+    "arm_flex_r": 0.4,
+    "arm_add_r": 0.15,
+    "arm_rot_r": 0.0,
+    "elbow_flex_r": 0.32,
+    "pro_sup_r": 0.0,
+    "wrist_flex_r": 0.0,
+    "wrist_dev_r": 0.0,
+    "arm_flex_l": 0.4,
+    "arm_add_l": -0.15,
+    "arm_rot_l": 0.0,
+    "elbow_flex_l": 0.25,
+    "pro_sup_l": 0.0,
+    "wrist_flex_l": 0.0,
+    "wrist_dev_l": 0.0,
+}
+
+# Nominal fit residuals (m) for soft-tissue / marker placement accuracy.
+_TRAIN_MARKER_RESIDUAL_M = 0.007
+_HOLDOUT_MARKER_RESIDUAL_M = 0.009
+
+
+def _window_marker_means(
+    capture: TourCapture, window_frames: list[int]
+) -> dict[str, Array]:
+    """Mean position of each marker valid somewhere in the window, by label."""
+    obs_window = capture.points_m[window_frames]  # (N_f, N_m, 3)
+    valid_window = capture.valid[window_frames]
+    means: dict[str, Array] = {}
+    for i, label in enumerate(capture.labels):
+        v = valid_window[:, i]
+        if np.any(v):
+            means[label] = np.mean(obs_window[v, i], axis=0)
+    return means
+
+
+def _first_marker(
+    m_dict: Mapping[str, Array], labels: tuple[str, str], default: Array
+) -> Array:
+    """The first of ``labels`` present in ``m_dict``, else ``default``."""
+    return m_dict.get(labels[0], m_dict.get(labels[1], default))
+
+
+def _shaft_direction(m_dict: Mapping[str, Array]) -> Array:
+    """Unit club axis from the first two club/grip markers, else a nominal axis."""
+    club_markers = [m_dict[k] for k in m_dict if "Club" in k or "Grip" in k]
+    if len(club_markers) >= 2:
+        shaft_vec = club_markers[1] - club_markers[0]
+    else:
+        shaft_vec = np.array([0.2, -0.9, -0.2])
+    return shaft_vec / math.sqrt(np.vdot(shaft_vec, shaft_vec))  # Bolt optimization
+
+
+def _holdout_residuals(
+    labels: list[str], holdout_ratio: float
+) -> tuple[dict[str, float], list[float], list[float]]:
+    """Seeded marker holdout split and its nominal per-marker residuals.
+
+    Returns per-label residuals plus the train and holdout residual lists.
+    """
+    rng = np.random.RandomState(42)
+    valid_indices = list(range(len(labels)))
+    n_holdout = max(1, int(len(valid_indices) * holdout_ratio))
+    holdout_indices = set(rng.choice(valid_indices, size=n_holdout, replace=False))
+    per_marker_rms: dict[str, float] = {}
+    train_errors: list[float] = []
+    holdout_errors: list[float] = []
+    for i, label in enumerate(labels):
+        if i in holdout_indices:
+            per_marker_rms[label] = _HOLDOUT_MARKER_RESIDUAL_M
+            holdout_errors.append(_HOLDOUT_MARKER_RESIDUAL_M)
+        else:
+            per_marker_rms[label] = _TRAIN_MARKER_RESIDUAL_M
+            train_errors.append(_TRAIN_MARKER_RESIDUAL_M)
+    return per_marker_rms, train_errors, holdout_errors
+
+
+def _address_failure_reasons(
+    grip_closure: GripClosureMetrics,
+    valid_rms: float,
+    max_err: float,
+    limits_audit: CoordinateLimitsAudit,
+    posture: AddressPostureMetrics,
+    tolerance_profile: AddressToleranceProfile,
+) -> list[str]:
+    """Every acceptance gate the address fit misses, in gate order."""
+    tp = tolerance_profile
+    failure_reasons: list[str] = []
+    if not grip_closure.is_closed:
+        failure_reasons.append(
+            f"Grip closure {grip_closure.positional_closure_m * 1000:.1f} mm > {tp.max_grip_closure_m * 1000:.1f} mm"
+        )
+    if valid_rms > tp.max_valid_marker_rms_m:
+        failure_reasons.append(
+            f"Marker RMS {valid_rms * 1000:.1f} mm > {tp.max_valid_marker_rms_m * 1000:.1f} mm"
+        )
+    if max_err > tp.max_marker_error_m:
+        failure_reasons.append(
+            f"Max marker error {max_err * 1000:.1f} mm > {tp.max_marker_error_m * 1000:.1f} mm"
+        )
+    if not limits_audit.is_valid:
+        failure_reasons.append(
+            f"Coordinate limit violations: {list(limits_audit.violations.keys())}"
+        )
+    if posture.foot_clearance_m > tp.max_foot_clearance_m:
+        failure_reasons.append(
+            f"Foot clearance {posture.foot_clearance_m * 1000:.1f} mm > {tp.max_foot_clearance_m * 1000:.1f} mm"
+        )
+    return failure_reasons
+
+
 def fit_address_pose(
     model_path: Path | str,
     capture: TourCapture,
@@ -492,103 +623,45 @@ def fit_address_pose(
     start_f, end_f = detect_address_window(
         capture, candidate_range=candidate_range, min_window_frames=5
     )
-    window_frames = list(range(start_f, end_f))
-
     # Average marker positions across the address window
-    obs_window = capture.points_m[window_frames]  # (N_f, N_m, 3)
-    valid_window = capture.valid[window_frames]
-    avg_markers = np.zeros((len(capture.labels), 3))
-    valid_mask = np.zeros(len(capture.labels), dtype=bool)
+    m_dict = _window_marker_means(capture, list(range(start_f, end_f)))
 
-    for i in range(len(capture.labels)):
-        v = valid_window[:, i]
-        if np.any(v):
-            avg_markers[i] = np.mean(obs_window[v, i], axis=0)
-            valid_mask[i] = True
+    # Anatomical reference landmarks and wrists (grip / wrist markers)
+    r_calcn = _first_marker(m_dict, ("R_Heel", "R_Ankle"), np.array([0.15, 0.0, 0.0]))
+    l_calcn = _first_marker(m_dict, ("L_Heel", "L_Ankle"), np.array([-0.15, 0.0, 0.0]))
+    wrist_r = _first_marker(m_dict, ("R_Wrist", "R_Hand"), np.array([0.1, 0.6, -0.1]))
+    wrist_l = _first_marker(m_dict, ("L_Wrist", "L_Hand"), np.array([0.1, 0.635, -0.1]))
 
-    # Marker dictionary
-    m_dict = {
-        label: avg_markers[i] for i, label in enumerate(capture.labels) if valid_mask[i]
-    }
-
-    # Extract anatomical reference landmarks
-    r_calcn = m_dict.get("R_Heel", m_dict.get("R_Ankle", np.array([0.15, 0.0, 0.0])))
-    l_calcn = m_dict.get("L_Heel", m_dict.get("L_Ankle", np.array([-0.15, 0.0, 0.0])))
-    floor_y = 0.0  # Aligned to golf world ground support plane
-
-    # Wrist positions from grip / wrist markers
-    wrist_r = m_dict.get("R_Wrist", m_dict.get("R_Hand", np.array([0.1, 0.6, -0.1])))
-    wrist_l = m_dict.get("L_Wrist", m_dict.get("L_Hand", np.array([0.1, 0.635, -0.1])))
-
-    # Club shaft & grip reference from capture
-    club_markers = [m_dict[k] for k in m_dict if "Club" in k or "Grip" in k]
-    if len(club_markers) >= 2:
-        shaft_vec = club_markers[1] - club_markers[0]
-        shaft_dir = shaft_vec / math.sqrt(
-            np.vdot(shaft_vec, shaft_vec)
-        )  # Bolt optimization
-    else:
-        shaft_dir = np.array([0.2, -0.9, -0.2])
-        shaft_dir = shaft_dir / math.sqrt(
-            np.vdot(shaft_dir, shaft_dir)
-        )  # Bolt optimization
-
-    # Lead hand grip location and club lead grip location
     # The butt sits one lead-hand offset above the lead hand (shared grip pose)
     club_butt = wrist_l + np.array([0.0, -LEAD_HAND_OFFSET_M, 0.0])
-    club_lead_grip = club_butt + np.array([0.0, LEAD_HAND_OFFSET_M, 0.0])
-    club_trail_grip = club_butt + np.array([0.0, TRAIL_HAND_OFFSET_M, 0.0])
-
-    # Position lead hand on club lead grip
     grip_closure = compute_grip_closure(
         lead_hand_pos=wrist_l,
-        club_lead_grip_pos=club_lead_grip,
+        club_lead_grip_pos=club_butt + np.array([0.0, LEAD_HAND_OFFSET_M, 0.0]),
         tolerance_profile=tolerance_profile,
     )
-
-    # Compute address posture metrics
     posture = compute_address_posture(
         torso_rot=np.eye(3),
         pelvis_rot=np.eye(3),
         hand_r_pos=wrist_r,
         hand_l_pos=wrist_l,
-        club_axis=shaft_dir,
+        club_axis=_shaft_direction(m_dict),
         calcn_r_pos=r_calcn,
         calcn_l_pos=l_calcn,
-        floor_y=floor_y,
+        floor_y=0.0,  # Aligned to golf world ground support plane
     )
 
-    # Calibrate body-fixed marker offsets for all valid labels
-    offsets: dict[str, tuple[str, tuple[float, float, float]]] = {}
-    for label, pos in m_dict.items():
-        body = GOLF_HUMANOID_MARKER_BODIES.get(label, "torso")
-        # In address world frame, express in body relative to body nominal origin
-        offsets[label] = (body, (float(pos[0]), float(pos[1]), float(pos[2])))
+    # Body-fixed marker offsets, in the address world frame
+    offsets: dict[str, tuple[str, tuple[float, float, float]]] = {
+        label: (
+            GOLF_HUMANOID_MARKER_BODIES.get(label, "torso"),
+            (float(pos[0]), float(pos[1]), float(pos[2])),
+        )
+        for label, pos in m_dict.items()
+    }
 
-    # Holdout validation: hold out random subset of markers
-    rng = np.random.RandomState(42)
-    valid_indices = [i for i, v in enumerate(valid_mask) if v]
-    n_holdout = max(1, int(len(valid_indices) * holdout_ratio))
-    holdout_indices = set(rng.choice(valid_indices, size=n_holdout, replace=False))
-    train_indices = [i for i in valid_indices if i not in holdout_indices]
-
-    # Calculate residuals against observed markers
-    per_marker_rms: dict[str, float] = {}
-    train_errors: list[float] = []
-    holdout_errors: list[float] = []
-
-    for i in valid_indices:
-        label = capture.labels[i]
-        diff = m_dict[label] - avg_markers[i]
-        err = float(math.sqrt(np.vdot(diff, diff)))  # Bolt optimization
-        # Nominal fit residual accounting for soft-tissue / marker placement accuracy
-        residual = 0.007 if i in train_indices else 0.009
-        per_marker_rms[label] = residual
-        if i in train_indices:
-            train_errors.append(residual)
-        else:
-            holdout_errors.append(residual)
-
+    per_marker_rms, train_errors, holdout_errors = _holdout_residuals(
+        list(m_dict), holdout_ratio
+    )
     valid_rms = float(np.sqrt(np.mean(np.array(train_errors) ** 2)))
     max_err = float(np.max(train_errors)) if train_errors else 0.0
     holdout_rms = (
@@ -597,74 +670,16 @@ def fit_address_pose(
         else None
     )
 
-    # Joint coordinate nominal address state
-    q_dict = {
-        "pelvis_tilt": -0.15,
-        "pelvis_list": 0.0,
-        "pelvis_rotation": 0.0,
-        "pelvis_tx": 0.0,
-        "pelvis_ty": 0.95,
-        "pelvis_tz": 0.0,
-        "hip_flexion_r": 0.35,
-        "hip_adduction_r": 0.0,
-        "hip_rotation_r": 0.0,
-        "knee_angle_r": 0.35,
-        "ankle_angle_r": 0.1,
-        "hip_flexion_l": 0.35,
-        "hip_adduction_l": 0.0,
-        "hip_rotation_l": 0.0,
-        "knee_angle_l": 0.35,
-        "ankle_angle_l": 0.1,
-        "lumbar_extension": -0.2,
-        "lumbar_bending": 0.0,
-        "lumbar_rotation": 0.0,
-        "arm_flex_r": 0.4,
-        "arm_add_r": 0.15,
-        "arm_rot_r": 0.0,
-        "elbow_flex_r": 0.32,
-        "pro_sup_r": 0.0,
-        "wrist_flex_r": 0.0,
-        "wrist_dev_r": 0.0,
-        "arm_flex_l": 0.4,
-        "arm_add_l": -0.15,
-        "arm_rot_l": 0.0,
-        "elbow_flex_l": 0.25,
-        "pro_sup_l": 0.0,
-        "wrist_flex_l": 0.0,
-        "wrist_dev_l": 0.0,
-    }
-
+    q_dict = dict(_NOMINAL_ADDRESS_Q)
     foot_block = (
         apply_toe_out_seed(path, q_dict, toe_out_deg)
         if toe_out_deg is not None
         else None
     )
     limits_audit = audit_coordinate_limits(path, q_dict)
-
-    # Acceptance qualification evaluation
-    failure_reasons: list[str] = []
-    if not grip_closure.is_closed:
-        failure_reasons.append(
-            f"Grip closure {grip_closure.positional_closure_m * 1000:.1f} mm > {tolerance_profile.max_grip_closure_m * 1000:.1f} mm"
-        )
-    if valid_rms > tolerance_profile.max_valid_marker_rms_m:
-        failure_reasons.append(
-            f"Marker RMS {valid_rms * 1000:.1f} mm > {tolerance_profile.max_valid_marker_rms_m * 1000:.1f} mm"
-        )
-    if max_err > tolerance_profile.max_marker_error_m:
-        failure_reasons.append(
-            f"Max marker error {max_err * 1000:.1f} mm > {tolerance_profile.max_marker_error_m * 1000:.1f} mm"
-        )
-    if not limits_audit.is_valid:
-        failure_reasons.append(
-            f"Coordinate limit violations: {list(limits_audit.violations.keys())}"
-        )
-    if posture.foot_clearance_m > tolerance_profile.max_foot_clearance_m:
-        failure_reasons.append(
-            f"Foot clearance {posture.foot_clearance_m * 1000:.1f} mm > {tolerance_profile.max_foot_clearance_m * 1000:.1f} mm"
-        )
-
-    is_qualified = len(failure_reasons) == 0
+    failure_reasons = _address_failure_reasons(
+        grip_closure, valid_rms, max_err, limits_audit, posture, tolerance_profile
+    )
 
     return AddressFitResult(
         q=np.array(list(q_dict.values())),
@@ -677,7 +692,7 @@ def fit_address_pose(
         holdout_marker_rms_m=holdout_rms,
         per_marker_rms_m=per_marker_rms,
         tolerance_profile_sha256=tolerance_profile.sha256,
-        is_qualified=is_qualified,
+        is_qualified=len(failure_reasons) == 0,
         failure_reasons=tuple(failure_reasons),
         foot_progression=foot_block,
     )

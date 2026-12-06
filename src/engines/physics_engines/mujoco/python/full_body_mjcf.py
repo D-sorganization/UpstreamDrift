@@ -4,12 +4,22 @@ Embeds the qualified upper-body rigid body tree byte-identically and appends the
 lower limbs, contact sphere geoms and sites, and the closed-loop dual-grip weld.
 Stock MuJoCo contact is disabled so that NativeMujocoFullBodyModel applies the
 FB-2 shared compliant Hunt-Crossley and regularized Coulomb contact law.
+
+``club_hand_partition=True`` compiles the club as the club: the full-body-v1
+specification welds the hand solids into the same rigid body as the club
+(NSX-01), which makes ``body_subtreemass`` of the club read hands plus club.
+The partition keeps that single rigid body but splits its *inertial* across two
+MuJoCo bodies, the hands on a lead-hand body and the bare club jointless below
+it, so the club subtree reports the sourced club mass, centre of mass and
+inertia. Nothing else moves: same coordinates, same world poses, same total
+mass, and identical equations of motion.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
 from collections.abc import Mapping
 from typing import Any
@@ -20,8 +30,16 @@ from src.engines.physics_engines.mujoco.python.native_mjcf import (
     _add_weld_equality,
     _attach_frame_site,
     _attach_joint_element,
+    _inertia,
     _numbers,
+    _pose,
 )
+from src.shared.python.biomechanics.club_inertia_partition import (
+    HAND_PARTITION_BODY,
+    club_solids_partition,
+    is_hand_solid,
+)
+from src.shared.python.model_appearance.club_assembly import club_body_name
 from src.shared.python.model_appearance.schema import AppearanceDocument
 from src.shared.python.motion_matching.full_body_schema import (
     require_full_body_schema,
@@ -33,9 +51,95 @@ from src.shared.python.motion_matching.full_body_v2_coupling import (
 from src.shared.python.motion_matching.neck_rom import NECK_ROM, neck_range_rad
 
 
+def _club_hand_split(spec: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The club body's club/hand solid split, or ``None`` when already separate.
+
+    Preconditions, all raising ``ValueError``: ``spec`` carries a ``club`` record
+    with a positive finite ``length_m``, and ``club.total_mass_kg`` agrees with
+    the bare club plus its flexible-shaft links to
+    :data:`~...club_inertia_partition.MASS_CHECK_TOLERANCE_KG` (checked by
+    :func:`club_solids_partition`, so an export can never certify a club whose
+    body inventory contradicts its own metadata).
+
+    Returns ``{"club_body", "club_solids", "hand_solids", "hand_mass_kg"}``.
+    """
+    club = spec.get("club")
+    if not isinstance(club, Mapping):
+        raise ValueError("club hand partition needs a club record")
+    length = club.get("length_m")
+    if isinstance(length, bool) or not isinstance(length, (int, float)):
+        raise ValueError(f"club length must be a number of metres, got {length!r}")
+    if not math.isfinite(length) or length <= 0:
+        raise ValueError(
+            f"club length must be a positive finite number of metres, got {length!r}"
+        )
+    name = club_body_name(spec)
+    if name is None:
+        return None
+    closure = spec.get("closure")
+    if not isinstance(closure, Mapping) or closure.get("body_b") != name:
+        raise ValueError(
+            f"club hand partition needs closure.body_b to be the club body {name!r}"
+        )
+    club_solids_partition(spec)
+    body = next(b for b in spec["bodies"] if b["name"] == name)
+    hands = [s for s in body["solids"] if is_hand_solid(str(s["name"]))]
+    if not hands:
+        return None
+    return {
+        "club_body": name,
+        "club_solids": [s for s in body["solids"] if not is_hand_solid(str(s["name"]))],
+        "hand_solids": hands,
+        "hand_mass_kg": sum(float(s["mass_kg"]) for s in hands),
+    }
+
+
+def _partition_receipt(split: Mapping[str, Any] | None) -> dict[str, Any]:
+    """How the requested partition resolved, recorded for the export receipt."""
+    if split is None:
+        return {"partitioned": False}
+    return {
+        "partitioned": True,
+        "hand_body": HAND_PARTITION_BODY,
+        "club_body": split["club_body"],
+        "hand_mass_kg": split["hand_mass_kg"],
+    }
+
+
+def _attach_split_club(
+    parent_element: ET.Element,
+    club_body: Mapping[str, Any],
+    joint: Mapping[str, Any],
+    parent_offset: np.ndarray,
+    coordinates: list[str],
+    split: Mapping[str, Any],
+) -> tuple[ET.Element, ET.Element, np.ndarray]:
+    """Emit the welded hands above the bare club, rigidly joined to them.
+
+    The wrist joint goes to :data:`HAND_PARTITION_BODY` carrying only the hand
+    solids, and the club body becomes its jointless child at the identity
+    transform, so it keeps the frame the single merged body used to have while
+    the club subtree carries only ``club_solids``.
+    """
+    hand, offset = _attach_joint_element(
+        parent_element,
+        {**club_body, "solids": list(split["hand_solids"])},
+        {**joint, "child": HAND_PARTITION_BODY},
+        parent_offset,
+        coordinates,
+    )
+    club_element = ET.SubElement(
+        hand, "body", {"name": str(club_body["name"]), **_pose(np.eye(4))}
+    )
+    bare = {**club_body, "solids": list(split["club_solids"])}
+    ET.SubElement(club_element, "inertial", _inertia(bare, offset))
+    return hand, club_element, offset
+
+
 def _build_full_body_kinematics(
     root: ET.Element,
     spec: Mapping[str, Any],
+    split: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, ET.Element], dict[str, np.ndarray]]:
     """Construct worldbody, rigid body elements, joints, and inertias."""
     world = ET.SubElement(root, "worldbody")
@@ -46,18 +150,32 @@ def _build_full_body_kinematics(
     elements: dict[str, ET.Element] = {"world": world}
     offsets: dict[str, np.ndarray] = {"world": np.eye(4)}
     coordinates: list[str] = []
+    partitioned = False
 
     for joint in order_full_body_joints(spec):
         parent, child = joint["parent"], joint["child"]
         if parent not in elements:
             raise ValueError(f"Parent body {parent} not yet constructed in tree")
-        element, offset = _attach_joint_element(
-            elements[parent], bodies[child], joint, offsets[parent], coordinates
-        )
+        if split is not None and child == split["club_body"]:
+            hand, element, offset = _attach_split_club(
+                elements[parent],
+                bodies[child],
+                joint,
+                offsets[parent],
+                coordinates,
+                split,
+            )
+            elements[HAND_PARTITION_BODY] = hand
+            partitioned = True
+        else:
+            element, offset = _attach_joint_element(
+                elements[parent], bodies[child], joint, offsets[parent], coordinates
+            )
         elements[child], offsets[child] = element, offset
 
+    expected = set(bodies) | ({HAND_PARTITION_BODY} if partitioned else set())
     if (
-        set(elements) != set(bodies)
+        set(elements) != expected
         or len(coordinates) != len(spec["coordinate_order"])
         or set(coordinates) != set(spec["coordinate_order"])
     ):
@@ -154,6 +272,69 @@ def _add_trunk_coupling(root: ET.Element, spec: dict[str, Any]) -> None:
         )
 
 
+def _mjcf_root(spec: dict[str, Any]) -> ET.Element:
+    """The ``mujoco`` element with compiler, gravity and contact defaults.
+
+    Raises ``ValueError`` when the spec's gravity is not three finite numbers.
+    """
+    root = ET.Element("mujoco", model="full_body_golf")
+    ET.SubElement(
+        root, "compiler", angle="radian", autolimits="false", inertiafromgeom="false"
+    )
+    gravity = np.asarray(spec["gravity_m_s2"], dtype=float)
+    if gravity.shape != (3,) or not np.isfinite(gravity).all():
+        raise ValueError("Invalid full-body gravity")
+    option = ET.SubElement(root, "option", gravity=_numbers(gravity), jacobian="dense")
+    ET.SubElement(option, "flag", contact="disable")
+
+    default_root = ET.SubElement(root, "default")
+    default_contact = ET.SubElement(
+        default_root, "default", attrib={"class": "contact"}
+    )
+    ET.SubElement(default_contact, "geom", contype="0", conaffinity="0")
+    return root
+
+
+def _grip_manifest(spec: Mapping[str, Any], model_sha: str) -> dict[str, Any]:
+    """The composed-club grip binding manifest this model hash certifies.
+
+    Called for its side effect when a consumer requires the binding, and again
+    when the spec actually carries a composed club.
+    """
+    from src.shared.python.grip_contact.binding_manifest import (
+        build_spec_grip_binding_manifest,
+    )
+
+    return build_spec_grip_binding_manifest(
+        spec,
+        model_id="full_body_v1_spec_export",
+        model_hash=f"sha256:{model_sha}",
+        source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
+        consumer="mujoco.full_body_mjcf",
+    )
+
+
+def _export_receipt(
+    spec: Mapping[str, Any],
+    xml: str,
+    model_sha: str,
+    extra: dict[str, Any],
+    frame_sites: Mapping[str, Any],
+    contact_sites: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The export receipt: identity hashes, coordinate order and site inventory."""
+    return {
+        **extra,
+        "representation": "native-full-body-mjcf-v1",
+        "model_sha256": model_sha,
+        "mjcf_sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+        "coordinate_order": spec["coordinate_order"],
+        "frame_sites": frame_sites,
+        "contact_sites": contact_sites,
+        "execution": "explicit-rigid-closure-and-contact; stock mj_step unqualified",
+    }
+
+
 def export_full_body_mjcf(
     model_bytes: bytes,
     *,
@@ -162,6 +343,8 @@ def export_full_body_mjcf(
     with_head: bool = False,
     require_grip_binding: bool = False,
     neck_limits: bool = False,
+    show_contact_spheres: bool = False,
+    club_hand_partition: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Export the full-body specification to MJCF with 41 scalar joints and contact sites.
 
@@ -178,22 +361,26 @@ def export_full_body_mjcf(
 
     ``neck_limits=True`` compiles the cited neck ROM (#14553) into ``NeckInput*``;
     off by default (necromatcher needs ``limited="false"`` and hashes that XML).
+
+    ``show_contact_spheres`` keeps the contact spheres in the drawn groups of
+    the visual layer; by default they are moved to the hidden group (the
+    geoms and sites stay in the model, only their drawing changes, #15280).
+
+    ``club_hand_partition`` compiles the club body without the welded hands
+    (#16097): the hand solids move onto :data:`HAND_PARTITION_BODY`, which
+    carries the wrist joint, and the club becomes its jointless child. The
+    compiled club subtree then reports ``club.total_mass_kg`` instead of club
+    plus hands, which is what the 975D authenticity gate measures. Off by
+    default so every existing export, and the pinned player archives, stay
+    byte-identical; ``_club_hand_split`` refuses a spec whose club record
+    contradicts its own solids.
     """
-    from src.shared.python.grip_contact.binding_manifest import (
-        build_spec_grip_binding_manifest,
-        has_composed_club_spec,
-    )
+    from src.shared.python.grip_contact.binding_manifest import has_composed_club_spec
 
     spec = json.loads(model_bytes)
     model_sha = hashlib.sha256(model_bytes).hexdigest()
     if require_grip_binding:
-        build_spec_grip_binding_manifest(
-            spec,
-            model_id="full_body_v1_spec_export",
-            model_hash=f"sha256:{model_sha}",
-            source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
-            consumer="mujoco.full_body_mjcf",
-        )
+        _grip_manifest(spec, model_sha)
     # Both schemas carry the visual layer: in full-body-v2 the pelvis,
     # trunk_lumbar and thorax each draw their own solid's visuals (HRG-D3).
     require_full_body_schema(spec, consumer="MJCF export")
@@ -202,23 +389,9 @@ def export_full_body_mjcf(
     if not isinstance(spec.get("contact"), dict):
         raise ValueError("Missing contact specification")
 
-    root = ET.Element("mujoco", model="full_body_golf")
-    ET.SubElement(
-        root, "compiler", angle="radian", autolimits="false", inertiafromgeom="false"
-    )
-    gravity = np.asarray(spec["gravity_m_s2"], dtype=float)
-    if gravity.shape != (3,) or not np.isfinite(gravity).all():
-        raise ValueError("Invalid full-body gravity")
-    option = ET.SubElement(root, "option", gravity=_numbers(gravity), jacobian="dense")
-    ET.SubElement(option, "flag", contact="disable")
-
-    default_root = ET.SubElement(root, "default")
-    default_contact = ET.SubElement(
-        default_root, "default", attrib={"class": "contact"}
-    )
-    ET.SubElement(default_contact, "geom", contype="0", conaffinity="0")
-
-    elements, offsets = _build_full_body_kinematics(root, spec)
+    split = _club_hand_split(spec) if club_hand_partition else None
+    root = _mjcf_root(spec)
+    elements, offsets = _build_full_body_kinematics(root, spec, split)
     if neck_limits:
         _limit_neck_joints(root)
     frame_sites, contact_sites = _attach_full_body_sites(root, elements, offsets, spec)
@@ -230,26 +403,19 @@ def export_full_body_mjcf(
         )
 
         visual_meta = attach_visual_layer(
-            root, elements, offsets, spec, appearance, with_head=with_head
+            root,
+            elements,
+            offsets,
+            spec,
+            appearance,
+            with_head=with_head,
+            show_contact_spheres=show_contact_spheres,
         )
 
     xml = ET.tostring(root, encoding="unicode")
     extra: dict[str, Any] = {} if visual_meta is None else {"visual_layer": visual_meta}
+    if club_hand_partition:
+        extra["club_hand_partition"] = _partition_receipt(split)
     if has_composed_club_spec(spec):
-        extra["grip_binding"] = build_spec_grip_binding_manifest(
-            spec,
-            model_id="full_body_v1_spec_export",
-            model_hash=f"sha256:{model_sha}",
-            source="src/engines/physics_engines/mujoco/python/full_body_mjcf.py",
-            consumer="mujoco.full_body_mjcf",
-        )
-    return xml, {
-        **extra,
-        "representation": "native-full-body-mjcf-v1",
-        "model_sha256": model_sha,
-        "mjcf_sha256": hashlib.sha256(xml.encode("utf-8")).hexdigest(),
-        "coordinate_order": spec["coordinate_order"],
-        "frame_sites": frame_sites,
-        "contact_sites": contact_sites,
-        "execution": "explicit-rigid-closure-and-contact; stock mj_step unqualified",
-    }
+        extra["grip_binding"] = _grip_manifest(spec, model_sha)
+    return xml, _export_receipt(spec, xml, model_sha, extra, frame_sites, contact_sites)

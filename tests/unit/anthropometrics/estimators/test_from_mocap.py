@@ -18,6 +18,10 @@ from anthropometrics.estimators.from_mocap import (
     estimate_segment_lengths_from_markers,
 )
 
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so repo
+#: sources must be resolved from this file, never from the working directory.
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
 # --------------------------------------------------------------------------- #
 # Fixtures / builders.                                                        #
 # --------------------------------------------------------------------------- #
@@ -236,9 +240,8 @@ def test_production_code_references_motion_pipeline_distance_kernel() -> None:
     Guards against silent drift where someone reimplements the
     Euclidean kernel in this module instead of delegating.
     """
-    src = Path("src/shared/python/anthropometrics/estimators/from_mocap.py").read_text(
-        encoding="utf-8"
-    )
+    rel = "src/shared/python/anthropometrics/estimators/from_mocap.py"
+    src = (REPO_ROOT / rel).read_text(encoding="utf-8")
     assert "motion_pipeline.scaling.anthropometric" in src, (
         "from_mocap.py must import the per-frame distance helper from "
         "motion_pipeline.scaling.anthropometric (DRY)."

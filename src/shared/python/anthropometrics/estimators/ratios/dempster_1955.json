@@ -1,6 +1,9 @@
 {
   "method": "dempster_1955",
+  "table_kind": "coarse_eight_class",
   "citation": "Dempster, W.T. (1955). Space requirements of the seated operator. WADC Technical Report 55-159.",
+  "length_ratio_citation": "Limb and interior trunk length ratios follow Drillis & Contini (1966) / Winter (2009), applied via humanoid_character_builder model geometry (#15014).",
+  "trunk_part_mass_citation": "Thorax, lumbar (Winter abdomen), and pelvis mass ratios are Winter (2009) Table 4.1 and sum to the trunk class. Those rows store mass only; length and inertia stay on the trunk class and model geometry.",
   "segments": {
     "head": {
       "mass_ratio": 0.081,
@@ -21,6 +24,15 @@
         "transverse": 0.5,
         "longitudinal": 0.38
       }
+    },
+    "thorax": {
+      "mass_ratio": 0.216
+    },
+    "lumbar": {
+      "mass_ratio": 0.139
+    },
+    "pelvis": {
+      "mass_ratio": 0.142
     },
     "upper_arm": {
       "mass_ratio": 0.028,
@@ -82,28 +94,5 @@
         "longitudinal": 0.124
       }
     }
-  },
-  "segment_name_map": {
-    "head": "head",
-    "neck": "trunk",
-    "thorax": "trunk",
-    "lumbar": "trunk",
-    "pelvis": "trunk",
-    "left_shoulder": "upper_arm",
-    "right_shoulder": "upper_arm",
-    "left_upper_arm": "upper_arm",
-    "right_upper_arm": "upper_arm",
-    "left_forearm": "forearm",
-    "right_forearm": "forearm",
-    "left_hand": "hand",
-    "right_hand": "hand",
-    "left_hip": "thigh",
-    "right_hip": "thigh",
-    "left_thigh": "thigh",
-    "right_thigh": "thigh",
-    "left_shin": "shank",
-    "right_shin": "shank",
-    "left_foot": "foot",
-    "right_foot": "foot"
   }
 }

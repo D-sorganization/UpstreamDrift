@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import os
 
+# Host OS name for pytest report formatting when tests mutate ``os.name`` (#15103).
+_HOST_OS_NAME = os.name
+
 # ---------------------------------------------------------------------------
 # Fleet Testing Standards §5: thread-safety + headless env vars.
 # Must be set BEFORE any heavy import (numpy, matplotlib, Qt, etc.) so that
@@ -19,6 +22,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 os.environ.setdefault("MPLBACKEND", "Agg")
+os.environ.setdefault("MUJOCO_GL", "egl")
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 # ---------------------------------------------------------------------------
 # Issue #9220: generated run output must never land inside the checkout.
@@ -138,6 +143,7 @@ with contextlib.suppress(ImportError):
 
 
 def _ensure_importable_package(module_name: str, package_path: str) -> None:
+    """Register a stub package in ``sys.modules`` when the real module cannot import."""
     try:
         _early_importlib.import_module(module_name)
     except (AttributeError, ImportError):
@@ -168,6 +174,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Install before collection so the first QtAgg import in a worker is guarded.
+# Shard 3/3 co-schedules canvas tests with the launcher logo fixture (#16271).
+from tests.helpers.headless_gui_teardown import (  # noqa: E402
+    install_deleted_qtagg_idle_guard,
+)
+
+install_deleted_qtagg_idle_guard()
+
 # On Windows, missing PyQt6 DLLs can cause a fatal crash.
 # Mock them immediately before any imports happen.
 try:
@@ -187,27 +201,33 @@ if not _has_pyqt6:
 
     class DummySignal:
         def __init__(self, *args, **kwargs):
+            """Initialize an empty callback list."""
             self._callbacks = []
 
         def connect(self, callback):
+            """Register a callback to fire on emit."""
             self._callbacks.append(callback)
 
         def emit(self, *args, **kwargs):
+            """Invoke all registered callbacks."""
             for callback in list(self._callbacks):
                 callback(*args, **kwargs)
 
     class DummyQObject:
         def __init__(self, *args, **kwargs):
+            """Initialize the dummy QObject base."""
             super().__init__()
 
     class DummyQSettings:
         _values: dict[tuple[str, str, str], object] = {}
 
         def __init__(self, organization: str = "", application: str = ""):
+            """Record the organization and application names."""
             self._organization = organization
             self._application = application
 
         def value(self, key: str, defaultValue=None, type=None):
+            """Return the stored value for the key, or the default (optionally coerced)."""
             value = self._values.get(
                 (self._organization, self._application, key), defaultValue
             )
@@ -219,6 +239,7 @@ if not _has_pyqt6:
             return value
 
         def setValue(self, key: str, value):
+            """Store a value for the key under the current names."""
             self._values[(self._organization, self._application, key)] = value
 
     class DummyQStandardPaths:
@@ -227,6 +248,7 @@ if not _has_pyqt6:
 
         @staticmethod
         def writableLocation(_location):
+            """Return the current working directory as a writable location."""
             return str(Path.cwd())
 
     mock_core = MagicMock()
@@ -248,15 +270,18 @@ if not _has_pyqt6:
 
     class DummyWidget:
         def __init__(self, *args, **kwargs):
+            """Initialize an empty mock-attribute store."""
             self.__dict__["_mocks"] = {}
 
         def __getattr__(self, name):
+            """Return (creating if needed) a ``MagicMock`` for the attribute."""
             if name not in self.__dict__["_mocks"]:
                 self.__dict__["_mocks"][name] = MagicMock()
             return self.__dict__["_mocks"][name]
 
         @classmethod
         def instance(cls):
+            """Return a ``MagicMock`` singleton instance."""
             return MagicMock()
 
     DummyWidget.Shape = MagicMock()  # type: ignore[attr-defined]
@@ -328,6 +353,13 @@ def _prevent_repo_root_io(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_scene_cache(monkeypatch, tmp_path_factory):
+    """Keep built golfer scenes (#15150) out of the real user cache."""
+    root = tmp_path_factory.getbasetemp() / "golfer_scene_cache"
+    monkeypatch.setenv("UD_SCENE_CACHE_DIR", str(root))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_network_in_unit_lane(request, monkeypatch):
     """Block real outbound HTTP from unit tests by default.
 
@@ -339,6 +371,7 @@ def _no_real_network_in_unit_lane(request, monkeypatch):
         return
 
     def _refuse(*_a, **_kw):
+        """Raise on any real outbound network call from a unit test."""
         raise RuntimeError(
             "Unit test made a real network call. Mock with `responses` "
             "or `pytest-httpx`, or mark the test "
@@ -450,10 +483,12 @@ _FAKE_PYQT6_GUI_TESTS = (
 
 
 def _normalized_collection_path(path: object) -> str:
+    """Normalize a collection path to a lowercase POSIX string."""
     return Path(str(path)).as_posix().lower()
 
 
 def _matches_collection_suffix(path_text: str, suffix: str) -> bool:
+    """Return True if the path equals, starts with, ends with, or contains the suffix."""
     normalized_suffix = suffix.lower().strip("/")
     return (
         path_text == normalized_suffix
@@ -464,6 +499,7 @@ def _matches_collection_suffix(path_text: str, suffix: str) -> bool:
 
 
 def _module_available(module_name: str) -> bool:
+    """Return True if the module can be found via ``importlib``."""
     try:
         return importlib.util.find_spec(module_name) is not None
     except (ImportError, AttributeError, ValueError):
@@ -471,6 +507,7 @@ def _module_available(module_name: str) -> bool:
 
 
 def _symbol_available(module_name: str, symbol_name: str) -> bool:
+    """Return True if the module imports and exposes the requested symbol."""
     try:
         module = importlib.import_module(module_name)
     except Exception:  # noqa: BLE001
@@ -479,6 +516,7 @@ def _symbol_available(module_name: str, symbol_name: str) -> bool:
 
 
 def _rule_requirement_missing(rule: OptionalCollectionRule) -> bool:
+    """Return True if the rule's required modules or symbols are unavailable."""
     missing_module = any(not _module_available(module) for module in rule.modules)
     missing_symbol = any(
         not _symbol_available(module, symbol) for module, symbol in rule.symbols
@@ -489,6 +527,7 @@ def _rule_requirement_missing(rule: OptionalCollectionRule) -> bool:
 def _rule_missing_requirements(
     rule: OptionalCollectionRule,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the missing modules and symbols for an optional-collection rule."""
     missing_modules = tuple(
         module for module in rule.modules if not _module_available(module)
     )
@@ -501,6 +540,7 @@ def _rule_missing_requirements(
 
 
 def _should_ignore_optional_collection_path(path: object) -> bool:
+    """Return True if the path matches a rule whose optional requirements are missing."""
     path_text = _normalized_collection_path(path)
     for rule in _OPTIONAL_COLLECTION_RULES:
         if any(
@@ -512,6 +552,7 @@ def _should_ignore_optional_collection_path(path: object) -> bool:
 
 
 def _warn_optional_collection_skip(path: object) -> None:
+    """Warn once when a path is skipped for missing optional imports."""
     path_text = _normalized_collection_path(path)
     if path_text in _OPTIONAL_COLLECTION_WARNED_PATHS:
         return
@@ -541,11 +582,13 @@ def _warn_optional_collection_skip(path: object) -> None:
 
 
 def _fake_pyqt6_active() -> bool:
+    """Return True when the fake PyQt6 stub is installed in ``sys.modules``."""
     pyqt6_module = sys.modules.get("PyQt6")
     return not _has_pyqt6 and bool(getattr(pyqt6_module, "__ud_fake__", False))
 
 
 def _is_fake_pyqt6_gui_path(path: object) -> bool:
+    """Return True if the path is a GUI test that needs the fake PyQt6 stub."""
     path_text = _normalized_collection_path(path)
     return any(
         _matches_collection_suffix(path_text, suffix)
@@ -554,6 +597,7 @@ def _is_fake_pyqt6_gui_path(path: object) -> bool:
 
 
 def _skip_fake_pyqt6_gui_items(items: list[pytest.Item]) -> None:
+    """Skip GUI test items when only the fake PyQt6 stub is available."""
     if not _fake_pyqt6_active():
         return
 
@@ -628,6 +672,10 @@ def pytest_configure(config: pytest.Config) -> None:
     if hasattr(config, "addinivalue_line"):
         config.addinivalue_line(
             "markers", "cross_engine: cross-engine physics parity tests"
+        )
+        config.addinivalue_line(
+            "markers",
+            "declared_skip(reason, issue): Declared skip for required engine lanes with issue citation",
         )
     mode = config.getoption("--tools-mode")
     root_dir = Path(__file__).resolve().parent.parent
@@ -787,6 +835,29 @@ def _restore_matplotlib_rcparams() -> Generator[None, None, None]:
     mpl_after = sys.modules.get("matplotlib")
     if mpl_after is not None:
         mpl_after.rcdefaults()
+
+
+@pytest.fixture(autouse=True)
+def _reset_pil_and_mpl_font_caches() -> Generator[None, None, None]:
+    """Clear PIL and matplotlib font caches between tests to prevent order pollution.
+
+    On Linux CI, PIL's ``ImageFont.load_default`` and matplotlib's Agg renderer both
+    link the same system libfreetype2.so.  PIL's FreeType initialisation can corrupt
+    global FreeType state, causing subsequent matplotlib font lookups to silently
+    return blank glyphs.  Clearing both caches after each test restores a clean slate
+    without paying the cost when neither library is loaded.  (#15710)
+    """
+    yield
+    compositor_mod = sys.modules.get("src.tools.native_viewer_export.compositor")
+    if compositor_mod is not None:
+        getattr(compositor_mod, "_FONTS", {}).clear()
+    fm_mod = sys.modules.get("matplotlib.font_manager")
+    if fm_mod is not None:
+        for _attr in ("_findfont_cached", "findfont"):
+            _fn = getattr(fm_mod.fontManager, _attr, None)
+            if _fn is not None and hasattr(_fn, "cache_clear"):
+                _fn.cache_clear()
+                break
 
 
 @pytest.fixture(autouse=True)
@@ -1067,48 +1138,54 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
-    """Name the test that leaked a Qt stub, rather than its next-door neighbour.
+    """Qt stub guard plus headless GUI drain (#9188 / #14310).
 
     Runs ``trylast`` so it executes after pytest's own teardown hook, i.e.
     after every fixture finalizer that is due at this point — including the
     module-, class-, package- and session-scoped ones.  That makes the check
     independent of autouse fixture ordering.
     """
-    if not _qt_guard_armed:
-        return
+    try:
+        if not _qt_guard_armed:
+            return
 
-    after = _qt_module_snapshot()
-    deviates = after != _qt_baseline
-    if deviates and not _qt_dirty_since:
-        # First test at which the watched entries stopped matching the
-        # baseline: the prime suspect, recorded even though a wider scope may
-        # still legitimately restore them before the file ends.
-        _qt_dirty_since.append(item.nodeid)
-    elif not deviates:
+        after = _qt_module_snapshot()
+        deviates = after != _qt_baseline
+        if deviates and not _qt_dirty_since:
+            # First test at which the watched entries stopped matching the
+            # baseline: the prime suspect, recorded even though a wider scope may
+            # still legitimately restore them before the file ends.
+            _qt_dirty_since.append(item.nodeid)
+        elif not deviates:
+            _qt_dirty_since.clear()
+            return
+
+        current_file = item.nodeid.partition("::")[0]
+        if nextitem is not None and nextitem.nodeid.partition("::")[0] == current_file:
+            return  # still inside the same file; wider scopes may legitimately hold
+
+        problems, added_stubs = _diff_qt_modules(_qt_baseline, after)
+        if not problems:
+            _qt_dirty_since.clear()
+            return
+
+        culprit = _qt_dirty_since[0] if _qt_dirty_since else item.nodeid
+        _repair_qt_modules(_qt_baseline, added_stubs)
         _qt_dirty_since.clear()
-        return
+        pytest.fail(
+            f"Qt modules are still altered in sys.modules at the end of "
+            f"{current_file}.\nFirst test at which they diverged: {culprit}\n"
+            + "\n".join(problems)
+            + "\n\nThe stub outlived the file that installed it, so every test "
+            "collected after this one would import Qt names from the stub.\n"
+            + _QT_GUARD_REMEDY,
+            pytrace=False,
+        )
+    finally:
+        os.name = _HOST_OS_NAME
+        from tests.helpers.headless_gui_teardown import headless_test_teardown
 
-    current_file = item.nodeid.partition("::")[0]
-    if nextitem is not None and nextitem.nodeid.partition("::")[0] == current_file:
-        return  # still inside the same file; wider scopes may legitimately hold
-
-    problems, added_stubs = _diff_qt_modules(_qt_baseline, after)
-    if not problems:
-        _qt_dirty_since.clear()
-        return
-
-    culprit = _qt_dirty_since[0] if _qt_dirty_since else item.nodeid
-    _repair_qt_modules(_qt_baseline, added_stubs)
-    _qt_dirty_since.clear()
-    pytest.fail(
-        f"Qt modules are still altered in sys.modules at the end of "
-        f"{current_file}.\nFirst test at which they diverged: {culprit}\n"
-        + "\n".join(problems)
-        + "\n\nThe stub outlived the file that installed it, so every test "
-        "collected after this one would import Qt names from the stub.\n"
-        + _QT_GUARD_REMEDY,
-        pytrace=False,
-    )
+        headless_test_teardown()
 
 
 @pytest.fixture
@@ -1147,6 +1224,7 @@ def clean_pendulum_dynamics() -> Callable[..., Any]:
     )
 
     def _create(m1_kg: float = 1.0, l1_m: float = 1.0) -> Any:
+        """Build a double-pendulum dynamics model from the given link mass and length."""
         assert m1_kg is not None, "m1_kg must be provided"
         assert l1_m is not None, "l1_m must be provided"
         assert m1_kg > 0.0, "m1_kg must be positive"
@@ -1274,6 +1352,10 @@ def mock_mujoco_dependencies() -> Generator[tuple[MagicMock, MagicMock], None, N
 #
 # The classification logic lives in tests/support/suite_markers.py so it can be
 # unit-tested in isolation (see tests/unit/test_suite_marker_enforcement_7158).
+from tests.helpers.suite_marker_reach import (  # noqa: E402
+    apply_directory_suite_auto_markers,
+    summarize_gate_selectability,
+)
 from tests.support.suite_markers import (  # noqa: E402
     SUITE_MARKERS,
     find_unmarked,
@@ -1354,12 +1436,28 @@ def pytest_collection_modifyitems(
     _skip_fake_pyqt6_gui_items(items)
     _apply_unit_gate_quarantine(items)
     _apply_quarantine_marker(items)
+    apply_directory_suite_auto_markers(items)
 
     unmarked = find_unmarked(items)  # type: ignore[arg-type]
     config._ud_unmarked_suite_count = len(unmarked)  # type: ignore[attr-defined]
     config._ud_unmarked_suite_nodeids = [  # type: ignore[attr-defined]
         item.nodeid for item in unmarked
     ]
+
+    selected_count = len(items) - len(unmarked)
+    selectability = summarize_gate_selectability(len(items), selected_count)
+    config._ud_selectability_summary = selectability  # type: ignore[attr-defined]
+
+    summary_dest = os.environ.get("UD_WRITE_SELECTABILITY_SUMMARY", "").strip()
+    if summary_dest:
+        if summary_dest == "GITHUB_STEP_SUMMARY":
+            summary_dest = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+        if summary_dest:
+            try:
+                with open(summary_dest, "a", encoding="utf-8") as fh:
+                    fh.write(f"- test reach ({selectability['summary_line']})\n")
+            except OSError:
+                pass
 
     if unmarked and suite_markers_enforced():
         listing = "\n".join(f"  - {item.nodeid}" for item in unmarked)
@@ -1453,6 +1551,7 @@ _RUST_WHEEL_MODULES: tuple[str, ...] = (
 
 
 def _rust_wheels_expected() -> bool:
+    """Return True when CI expects Rust wheels to be present."""
     return os.environ.get("CI_RUST_WHEELS_EXPECTED") == "1"
 
 
@@ -1467,7 +1566,7 @@ def _skip_reason_is_missing_rust_wheel(reason: str) -> bool:
     )
 
 
-@pytest.hookimpl(hookwrapper=True)
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, Any, None]:
@@ -1478,10 +1577,27 @@ def pytest_runtest_makereport(
     Postcondition: a skip caused by a missing Rust wheel becomes a failure so
     the wheel-installing CI lane cannot pass while silently skipping parity.
     """
-    outcome = yield
+    saved_os_name: str | None = None
+    if call.when == "call":
+        saved_os_name = os.name
+        os.name = _HOST_OS_NAME
+    try:
+        outcome = yield
+    finally:
+        if saved_os_name is not None:
+            os.name = saved_os_name
     report = outcome.get_result()
     if not report.skipped:
         return
+
+    if os.environ.get("UD_REQUIRE_ENGINES", "").strip():
+        from src.shared.python.engine_core.engine_lane_guard import (
+            enforce_required_engines_on_report,
+        )
+
+        enforce_required_engines_on_report(report, nodeid=item.nodeid, item=item)
+        if not report.skipped:
+            return
 
     longrepr = report.longrepr
     reason = ""

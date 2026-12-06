@@ -1,6 +1,6 @@
 {
   "bundle": "docs/development/lifting/evidence/clean_and_jerk/clean_and_jerk_bundle.npz",
-  "bundle_spec_sha256": "403ffa3d7f21abf35938cf17227b2846749fe3f7bf2ba87a491c4726c918f639",
+  "bundle_spec_sha256": "16cca590a01489a519d00c3f5333b7a83b0dd3dcdef4ab0869a82a090b6bf26e",
   "bundle_steps": 200,
   "dt_s": 0.001,
   "engines": {

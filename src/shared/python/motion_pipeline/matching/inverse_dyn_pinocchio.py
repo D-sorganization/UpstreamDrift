@@ -277,10 +277,53 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
         if not np.all(np.isfinite(tau_all)):
             bad = int(np.argmax(~np.all(np.isfinite(tau_all), axis=1)))
             raise RuntimeError(f"RNEA produced non-finite torques at frame {bad}")
+        return PinocchioInverseDynMatchingSolver._tau_frames(times, tau_all)
+
+    @staticmethod
+    def _tau_frames(times: np.ndarray, tau_all: np.ndarray) -> list[TorqueFrame]:
+        """Package an ``(n_frames, n_dof)`` torque matrix as TorqueFrames."""
         return [
             TorqueFrame(timestamp=float(t), tau=tau_all[i].tolist())
             for i, t in enumerate(times)
         ]
+
+    @staticmethod
+    def _run_rust_outer_loop(
+        model: Any,
+        data: Any,
+        pin: Any,
+        times: np.ndarray,
+        q_c: np.ndarray,
+        v_c: np.ndarray,
+        a_c: np.ndarray,
+    ) -> list[TorqueFrame]:
+        """Drive the per-frame RNEA loop in ``upstream_pinocchio_id`` (#5218).
+
+        ``pin.rnea`` itself stays a Python callback (Pinocchio has no Rust
+        binding); non-finite taus raise inside the crate with the same
+        semantics as the Python loop.
+        """
+
+        def _rnea_callback(q_row: Any, v_row: Any, a_row: Any) -> np.ndarray:
+            return np.asarray(
+                pin.rnea(model, data, q_row, v_row, a_row), dtype=np.float64
+            ).reshape(-1)
+
+        _, _, tau_all = _rust_pin_id.inverse_dynamics(
+            q_c,
+            np.ascontiguousarray(times, dtype=np.float64),
+            _rnea_callback,
+            v_c,
+            a_c,
+        )
+        tau_arr = np.asarray(tau_all, dtype=np.float64)
+        expected = (q_c.shape[0], q_c.shape[1])
+        if tau_arr.shape != expected:
+            raise RuntimeError(
+                f"Rust inverse_dynamics returned tau shape {tau_arr.shape}, "
+                f"expected {expected}"
+            )
+        return PinocchioInverseDynMatchingSolver._tau_frames(times, tau_arr)
 
     @staticmethod
     def _compute_torque_frames(
@@ -294,16 +337,19 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
         qddot_all: np.ndarray,
     ) -> list[TorqueFrame]:
         """Run the per-frame pin.rnea driver loop (Rust or Python fallback)."""
-        q_c, v_c, a_c = q_all, qdot_all, qddot_all
-        if _use_rust_outer_loop():
+        q_c = np.ascontiguousarray(q_all, dtype=np.float64)
+        v_c = np.ascontiguousarray(qdot_all, dtype=np.float64)
+        a_c = np.ascontiguousarray(qddot_all, dtype=np.float64)
+        if _use_rust_outer_loop() and _rust_pin_id is not None:
             try:
-                assert _rust_pin_id is not None
-                q_c = np.ascontiguousarray(q_all, dtype=np.float64)
-                v_c = np.ascontiguousarray(qdot_all, dtype=np.float64)
-                a_c = np.ascontiguousarray(qddot_all, dtype=np.float64)
-            except Exception as exc:  # pragma: no cover
+                return PinocchioInverseDynMatchingSolver._run_rust_outer_loop(
+                    model, data, pin, times, q_c, v_c, a_c
+                )
+            except Exception as exc:
                 logger.warning(
-                    "upstream_pinocchio_id rust path failed (%s); fallback", exc
+                    "upstream_pinocchio_id outer loop failed (%s); "
+                    "Python RNEA fallback",
+                    exc,
                 )
         return PinocchioInverseDynMatchingSolver._execute_rnea_loop(
             model, data, pin, times, q_c, v_c, a_c

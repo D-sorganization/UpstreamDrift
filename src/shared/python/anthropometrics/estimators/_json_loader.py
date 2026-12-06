@@ -17,13 +17,21 @@ The JSON schema (shared by :file:`ratios/dempster_1955.json` and
             "longitudinal": <float>
           }
         },
-        ...
+        "<another_class_id>": "<same segment object>"
       },
       "segment_name_map": {
         "<anatomical_name>": "<class_id>",
-        ...
-      }
+        "<another_anatomical_name>": "<class_id>"
+      },
+      "table_kind": "coarse_eight_class"  # optional; Dempster / Zatsiorsky
     }
+
+Coarse eight-class tables (:attr:`COARSE_TABLE_KIND`) ship the published
+Dempster (1955) or Zatsiorsky-Seluyanov (1985) segment classes. Optional
+thorax, lumbar, and pelvis rows may store ``mass_ratio`` only; length and
+inertia are copied from the trunk row. The legacy ``segment_name_map`` that
+duplicated trunk mass across partitions is **not** used;
+:mod:`_humanoid_expansion` replaces it at estimate time (#15014).
 
 This module parses that schema into the same in-memory
 representation (:class:`SegmentRatios` + a flat name map) used by
@@ -39,6 +47,8 @@ from pathlib import Path
 from typing import Any
 
 from ._base import SegmentRatios
+
+COARSE_TABLE_KIND = "coarse_eight_class"
 
 
 @dataclass(frozen=True)
@@ -56,6 +66,35 @@ def _require_keys(obj: dict[str, Any], keys: tuple[str, ...], context: str) -> N
     missing = [k for k in keys if k not in obj]
     if missing:
         raise ValueError(f"{context} is missing required keys: {sorted(missing)}")
+
+
+_TRUNK_PART_IDS = ("thorax", "lumbar", "pelvis")
+
+
+def _segment_raw(
+    class_id: str,
+    raw: dict[str, Any],
+    trunk_raw: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Fill length and inertia on a mass-only trunk part from the trunk row.
+
+    Preconditions: *raw* is a mapping. A trunk part that omits ``length_ratio``
+    must have a trunk template. Mass on the part row replaces the template mass.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"segment {class_id!r} must be a mapping, got {type(raw).__name__}"
+        )
+    if "length_ratio" in raw or class_id not in _TRUNK_PART_IDS:
+        return raw
+    if trunk_raw is None:
+        raise ValueError(
+            f"segment {class_id!r} stores mass only and requires a trunk row "
+            "to supply length and inertia"
+        )
+    merged = dict(trunk_raw)
+    merged.update(raw)
+    return merged
 
 
 def _parse_segment_ratios(class_id: str, raw: dict[str, Any]) -> SegmentRatios:
@@ -108,22 +147,35 @@ def load_ratio_table(path: Path) -> LoadedRatioTable:
         raise ValueError(
             f"ratio table {path!s} root must be an object, got {type(data).__name__}"
         )
-    _require_keys(
-        data,
-        ("method", "citation", "segments", "segment_name_map"),
-        f"ratio table {path!s}",
-    )
+    table_kind = str(data.get("table_kind", ""))
+    coarse_table = table_kind == COARSE_TABLE_KIND
+    required_keys: tuple[str, ...] = ("method", "citation", "segments")
+    if not coarse_table:
+        required_keys = (*required_keys, "segment_name_map")
+    _require_keys(data, required_keys, f"ratio table {path!s}")
     raw_segments = data["segments"]
-    raw_name_map = data["segment_name_map"]
+    raw_name_map = data.get("segment_name_map", {})
     if not isinstance(raw_segments, dict) or not raw_segments:
         raise ValueError(f"ratio table {path!s} 'segments' must be a non-empty mapping")
-    if not isinstance(raw_name_map, dict) or not raw_name_map:
+    if not coarse_table:
+        if not isinstance(raw_name_map, dict) or not raw_name_map:
+            raise ValueError(
+                f"ratio table {path!s} 'segment_name_map' must be a non-empty mapping"
+            )
+    elif raw_name_map:
         raise ValueError(
-            f"ratio table {path!s} 'segment_name_map' must be a non-empty mapping"
+            f"ratio table {path!s} sets table_kind={COARSE_TABLE_KIND!r}; "
+            "omit segment_name_map (humanoid expansion supplies the map)"
         )
 
+    trunk_raw = raw_segments.get("trunk")
+    if not isinstance(trunk_raw, dict):
+        trunk_raw = None
     classes = {
-        class_id: _parse_segment_ratios(class_id, raw)
+        class_id: _parse_segment_ratios(
+            class_id,
+            _segment_raw(class_id, raw, trunk_raw),
+        )
         for class_id, raw in raw_segments.items()
     }
     name_map = {str(k): str(v) for k, v in raw_name_map.items()}

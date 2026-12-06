@@ -15,6 +15,12 @@ into a second marked block, ``change-log-rows-wave2``, the same way.
 
 Wave 3 (issue #14095) rotated the 369 oldest live rows (dated up to 2026-10-24)
 into a third marked block, ``change-log-rows-wave3``, the same way.
+
+Wave 4 (issue #15882) rotated the 501 oldest live rows (dated 2026-10-25 up to
+2026-11-07) into a fourth marked block, ``change-log-rows-wave4``, the same way.
+
+Wave 5 (PR #16230) rotated the 599 oldest live rows (dated 2026-11-08 up to
+2026-11-27) into a fifth marked block, ``change-log-rows-wave5``, the same way.
 """
 
 from __future__ import annotations
@@ -60,12 +66,26 @@ BASELINE = {
     "change-log-rows-wave3": (
         "1d3613addb327432fcb9524e9458551485932f93bebfa5e0c7cf8849ad69cf43"
     ),
+    # Wave 4 (#15882): the live table header plus the 501 oldest rows (dated
+    # 2026-10-25 up to 2026-11-07), verbatim from SPEC.md at origin/main
+    # 34f850d432.
+    "change-log-rows-wave4": (
+        "51e5c95267c1a30c1d473fbee5904e75f018f795943439900dea82c1ea923659"
+    ),
+    # Wave 5 (#16230): the live table header plus the 599 oldest rows (dated
+    # 2026-11-08 up to 2026-11-27), verbatim from SPEC.md at bot/collate-changes
+    # 6fcaa00a92.
+    "change-log-rows-wave5": (
+        "76c15abc2b7317193e4cbabd84e51ec0e93303ef28a42833d2fbfdd411e51bd2"
+    ),
 }
 #: Archived rows per marked block; the sum is what the archive must conserve.
 BASELINE_ROW_COUNTS = {
     "change-log-rows": 1113,
     "change-log-rows-wave2": 315,
     "change-log-rows-wave3": 369,
+    "change-log-rows-wave4": 501,
+    "change-log-rows-wave5": 599,
 }
 BASELINE_ROW_COUNT = BASELINE_ROW_COUNTS["change-log-rows"]
 _ROW = re.compile(r"^\| \d{4}-\d{2}-\d{2} \| (?:#\d+|n/a) \|", re.MULTILINE)
@@ -122,6 +142,24 @@ def test_wave3_rows_were_moved_not_copied() -> None:
 
 
 @pytest.mark.unit
+def test_wave4_rows_were_moved_not_copied() -> None:
+    """No wave-4 row may linger in the live table next to its archived copy."""
+    archived = set(_ROW_LINE.findall(_block(_read(ARCHIVE), "change-log-rows-wave4")))
+    live = set(_ROW_LINE.findall(_read(SPEC)))
+    assert len(archived) == BASELINE_ROW_COUNTS["change-log-rows-wave4"]
+    assert not archived & live
+
+
+@pytest.mark.unit
+def test_wave5_rows_were_moved_not_copied() -> None:
+    """No wave-5 row may linger in the live table next to its archived copy."""
+    archived = set(_ROW_LINE.findall(_block(_read(ARCHIVE), "change-log-rows-wave5")))
+    live = set(_ROW_LINE.findall(_read(SPEC)))
+    assert len(archived) == BASELINE_ROW_COUNTS["change-log-rows-wave5"]
+    assert not archived & live
+
+
+@pytest.mark.unit
 def test_the_duplicate_gate_reads_every_archived_row_block() -> None:
     """The change-log gate sees the wave-2 rows now that they left SPEC.md."""
     path = REPO_ROOT / "scripts" / "ci" / "check_spec_changelog_duplicates.py"
@@ -131,7 +169,12 @@ def test_the_duplicate_gate_reads_every_archived_row_block() -> None:
     sys.modules[spec.name] = gate
     spec.loader.exec_module(gate)
     keys = {row.key for row in gate._load_archive_rows(gate._load_spec_changelog())}
-    for wave in ("change-log-rows-wave2", "change-log-rows-wave3"):
+    for wave in (
+        "change-log-rows-wave2",
+        "change-log-rows-wave3",
+        "change-log-rows-wave4",
+        "change-log-rows-wave5",
+    ):
         block = _block(_read(ARCHIVE), wave)
         wave_keys = {line.split(" | ")[1] for line in _ROW_LINE.findall(block)}
         assert len(wave_keys) == BASELINE_ROW_COUNTS[wave]

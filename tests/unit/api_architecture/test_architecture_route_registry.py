@@ -9,6 +9,12 @@ Tests:
 
 from __future__ import annotations
 
+from pathlib import Path
+
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 # ── Route Registry Tests ─────────────────────────────────────────
 
 
@@ -41,9 +47,7 @@ class TestRouteRegistry:
         They are excluded from auto-discovery but must still be served —
         this test protects against accidental removal of the explicit registration.
         """
-        source = (
-            __import__("pathlib").Path("src/api/server.py").read_text(encoding="utf-8")
-        )
+        source = (REPO_ROOT / "src/api/server.py").read_text(encoding="utf-8")
         assert "chat_ws" in source, (
             "server.py does not register chat_ws router. "
             "WebSocket modules are excluded from auto-discovery and must be "

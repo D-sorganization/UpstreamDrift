@@ -80,9 +80,9 @@ def test_parse_registry_produces_valid_payloads() -> None:
     )
     assert "records" in parsed
     assert "summary" in parsed
-    assert parsed["summary"]["screenshot_records"] == 85
+    assert parsed["summary"]["screenshot_records"] == 86
     assert parsed["summary"]["captured_screenshot_records"] == 6
-    assert parsed["summary"]["pending_screenshot_records"] == 79
+    assert parsed["summary"]["pending_screenshot_records"] == 80
 
 
 def test_parse_registry_rejects_dangling_program_id() -> None:
@@ -205,3 +205,17 @@ def test_captured_assets_exist_and_match_declared_hashes_and_dimensions() -> Non
             record["capture_environment"]
             and len(record["capture_environment"].strip()) > 0
         )
+
+
+def test_representative_assets_are_keyed_by_stem_at_the_named_size(
+    tmp_path: Path,
+) -> None:
+    """Each generated PNG is keyed by its file stem and drawn at the WxH it names."""
+    pytest.importorskip("matplotlib")
+    cs = _screenshots_module()
+    generated = cs.generate_representative_assets(tmp_path / "assets")
+    assert len(generated) == 6
+    for key, path in generated.items():
+        assert key == path.stem and path.parent == tmp_path / "assets"
+        width, height = (int(v) for v in key.rsplit("_", 1)[1].split("x"))
+        assert cs.png_size(path.read_bytes()) == (width, height)
