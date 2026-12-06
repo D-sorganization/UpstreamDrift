@@ -78,6 +78,28 @@ class TestSaveJsonConfig:
         loaded = load_json_config(p)
         assert loaded == data
 
+    def test_failed_save_preserves_existing_file(self, tmp_path: Path) -> None:
+        # json.dump raises mid-write on a non-serializable value; opening the
+        # destination in "w" mode truncates first, so the old config is lost
+        # (#16312). A failed save must leave the previous bytes untouched.
+        p = tmp_path / "cfg.json"
+        p.write_text('{"keep": "me"}')
+        before = p.read_bytes()
+
+        result = save_json_config(p, {"bad": {1, 2, 3}})
+
+        assert result is not True
+        assert p.read_bytes() == before
+
+    def test_failed_save_leaves_no_temp_file(self, tmp_path: Path) -> None:
+        p = tmp_path / "cfg.json"
+        p.write_text('{"keep": "me"}')
+
+        save_json_config(p, {"bad": {1, 2, 3}})
+
+        leftovers = [f.name for f in tmp_path.iterdir() if f.name != "cfg.json"]
+        assert leftovers == []
+
 
 # ---------------------------------------------------------------------------
 # load_yaml_config / save_yaml_config
