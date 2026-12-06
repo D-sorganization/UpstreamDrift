@@ -229,6 +229,36 @@ class TestSimulationCoreMixin:
         assert np.allclose(loaded_engine.sim.data.qpos, [0.1, 0.2])
         assert np.allclose(loaded_engine.sim.data.qvel, [0.3, 0.4])
 
+    @pytest.mark.unit
+    def test_set_state_velocity_mismatch_leaves_state_and_skips_forward(
+        self, loaded_engine: MyoSuitePhysicsEngine
+    ) -> None:
+        # A matching position with a too-long velocity must not write position,
+        # leave velocity, and still step forward (#16313).
+        loaded_engine.sim.data.qpos = np.array([0.0, 0.0])
+        loaded_engine.sim.data.qvel = np.array([0.0, 0.0])
+        loaded_engine.sim.forward.reset_mock()
+
+        loaded_engine.set_state(np.array([0.1, 0.2]), np.array([0.3, 0.4, 0.5]))
+
+        assert np.allclose(loaded_engine.sim.data.qpos, [0.0, 0.0])
+        assert np.allclose(loaded_engine.sim.data.qvel, [0.0, 0.0])
+        loaded_engine.sim.forward.assert_not_called()
+
+    @pytest.mark.unit
+    def test_set_state_position_mismatch_leaves_state_and_skips_forward(
+        self, loaded_engine: MyoSuitePhysicsEngine
+    ) -> None:
+        loaded_engine.sim.data.qpos = np.array([0.0, 0.0])
+        loaded_engine.sim.data.qvel = np.array([0.0, 0.0])
+        loaded_engine.sim.forward.reset_mock()
+
+        loaded_engine.set_state(np.array([0.1, 0.2, 0.3]), np.array([0.4, 0.5]))
+
+        assert np.allclose(loaded_engine.sim.data.qpos, [0.0, 0.0])
+        assert np.allclose(loaded_engine.sim.data.qvel, [0.0, 0.0])
+        loaded_engine.sim.forward.assert_not_called()
+
     def test_set_control_none_raises(self, engine: MyoSuitePhysicsEngine) -> None:
         with pytest.raises(ValueError):
             engine.set_control(None)  # type: ignore[arg-type]
