@@ -19,12 +19,14 @@ class SimulationCoreMixin:
         _dt: float
 
         @property
-        def is_initialized(self) -> bool: ...
+        def is_initialized(self) -> bool:
+            """Declared for type checking; implemented by ``EngineInitMixin``."""
 
         _last_action: np.ndarray | None
 
     @precondition(lambda self: self.env is not None, "Environment must be loaded")
     def reset(self) -> None:
+        """Reset the environment and clear the termination latch."""
         if self.env:
             self.env.reset()
             self._terminated = False
@@ -33,6 +35,13 @@ class SimulationCoreMixin:
         lambda self, dt=None: self.env is not None, "Environment must be loaded"
     )
     def step(self, dt: float | None = None) -> None:
+        """Advance the environment one action step.
+
+        A ``dt`` override is ignored because runtime timestep changes are
+        unsafe in MuJoCo. Calls after termination are dropped until the
+        next ``reset``; the last action is replayed, or a zero action is
+        sampled when none was set.
+        """
         if not self.env:
             return
 
@@ -59,15 +68,31 @@ class SimulationCoreMixin:
 
     @precondition(lambda self: self.is_initialized, "Engine must be initialized")
     def forward(self) -> None:
+        """Recompute forward dynamics so derived state matches qpos/qvel."""
         if self.sim:
             self.sim.forward()
 
     def get_state(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return copies of the joint position and velocity arrays.
+
+        Returns:
+            ``(qpos, qvel)``; both arrays are empty when no simulation is
+            loaded.
+        """
         if not self.sim:
             return np.array([]), np.array([])
         return (np.array(self.sim.data.qpos[:]), np.array(self.sim.data.qvel[:]))
 
     def set_state(self, q: np.ndarray, v: np.ndarray) -> None:
+        """Write joint position and velocity state, then run forward dynamics.
+
+        Preconditions: ``q`` must be provided.
+
+        Postconditions: when both lengths match the simulator's qpos/qvel the
+        pair is written and forward dynamics are recomputed; when either
+        length mismatches, both writes are skipped so a fresh position never
+        drives a stale velocity (#16313).
+        """
         if q is None:
             raise ValueError("q must be provided")
         if not self.sim:
@@ -114,6 +139,14 @@ class SimulationCoreMixin:
                 )
 
     def set_control(self, u: np.ndarray) -> None:
+        """Store ``u`` as the next action and apply it to the simulator.
+
+        Preconditions: ``u`` must be provided.
+
+        Postconditions: the control vector is written only when its length
+        matches the simulator's actuator count; a mismatch leaves the stored
+        action for the next ``step`` without touching simulator state.
+        """
         if u is None:
             raise ValueError("u must be provided")
         self._last_action = np.array(u, copy=True)
@@ -139,6 +172,7 @@ class SimulationCoreMixin:
                 logger.debug(f"Fallback control assignment failed: {fallback_error}")
 
     def get_time(self) -> float:
+        """Return the current simulation time, or 0.0 when unloaded."""
         if self.sim:
             return float(self.sim.data.time)
         return 0.0

@@ -229,6 +229,7 @@ class TestSimulationCoreMixin:
         assert np.allclose(loaded_engine.sim.data.qpos, [0.1, 0.2])
         assert np.allclose(loaded_engine.sim.data.qvel, [0.3, 0.4])
 
+    @pytest.mark.unit
     def test_set_state_velocity_mismatch_leaves_state_and_skips_forward(
         self, loaded_engine: MyoSuitePhysicsEngine
     ) -> None:
@@ -244,6 +245,7 @@ class TestSimulationCoreMixin:
         assert np.allclose(loaded_engine.sim.data.qvel, [0.0, 0.0])
         loaded_engine.sim.forward.assert_not_called()
 
+    @pytest.mark.unit
     def test_set_state_position_mismatch_leaves_state_and_skips_forward(
         self, loaded_engine: MyoSuitePhysicsEngine
     ) -> None:
