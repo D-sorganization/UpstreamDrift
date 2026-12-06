@@ -20,6 +20,11 @@ number was read in the primary paper text; no value was estimated.
   T12/L1 and L5/S1) at $45^\circ$ trunk rotation, $n=10$. Angles are in degrees;
   the signs follow the paper's convention and must be mapped to the ISB
   $ZXY$ convention (X anterior, Y cranial, Z right) before use.
+\item Fujii et al.\ (2007), Table 1 author rows only: left and right
+  flexion--extension, axial rotation and lateral bending, cited to Eur Spine J
+  16(11) pages 1867--1874. The PMC HTML has no leaf page, so \texttt{page\_leaf}
+  is null. These rows are not the same numbers as the Results prose means.
+  Pearcy and Panjabi rows in that table stay unverified.
 \item Wilke et al.\ (1999): L4--L5 intradiscal pressure in MPa for 28 postures
   and tasks (single volunteer, 70\,kg), e.g.\ relaxed standing $0.50$,
   standing flexed $1.10$, lifting 20\,kg with round back $2.30$.
@@ -43,6 +48,9 @@ dynamics or scientific qualification.
 
 \paragraph{Reproduction.}
 \begin{verbatim}
+python3 -m pytest tests/shared/python/spine/test_data_extraction_citations.py -q
 python3 scripts/check_document_title_case.py
 \end{verbatim}
 The primary Wilke PDF text was extracted with \texttt{pdftotext -layout}.
+Fujii Table 1 was read from the PMC HTML; the PDF download interstitial
+was not bypassed.
