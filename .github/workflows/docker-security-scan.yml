@@ -5,16 +5,26 @@ on:
     branches: [main]
     paths:
       - "Dockerfile"
+      - "Dockerfile.*"
       - "requirements*.txt"
+      - "requirements*.lock"
       - "pyproject.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ui/package*.json"
       - "scripts/ci/install_trivy.sh"
       - ".github/workflows/docker-security-scan.yml"
   pull_request:
     branches: [main]
     paths:
       - "Dockerfile"
+      - "Dockerfile.*"
       - "requirements*.txt"
+      - "requirements*.lock"
       - "pyproject.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ui/package*.json"
       - "scripts/ci/install_trivy.sh"
       - ".github/workflows/docker-security-scan.yml"
   schedule:

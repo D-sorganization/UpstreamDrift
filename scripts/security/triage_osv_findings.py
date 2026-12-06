@@ -220,6 +220,28 @@ def classify_osv_exit(status: int) -> str:
     return "crash"
 
 
+def classify_osv_scan(status: int, report: Path) -> str:
+    """Classify a scanner status using the report it should have written.
+
+    A toolchain failure such as ``go run`` exiting 1 writes no JSON. That is
+    a crash, not a vulnerability finding.
+
+    Preconditions:
+        ``status`` is an ``int`` and is not a ``bool``.
+        ``report`` is a ``Path``.
+    Postconditions:
+        Exit 1 with no report file is ``"crash"``. Exit 1 with a report file
+        is ``"vulnerabilities"``. Every other status matches
+        :func:`classify_osv_exit`.
+    """
+    if not isinstance(report, Path):
+        raise TypeError("report must be a Path")
+    kind = classify_osv_exit(status)
+    if kind == "vulnerabilities" and not report.is_file():
+        return "crash"
+    return kind
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -245,7 +267,8 @@ def main(argv: list[str] | None = None) -> int:
     Postconditions:
         0 when the report has no findings, 1 when findings were summarized,
         and 2 when triage itself failed. ``--classify-exit`` prints the
-        status class and returns 0.
+        status class and returns 0. With ``--osv-json``, exit 1 and a missing
+        report prints ``crash``.
     """
     try:
         args = parse_args(argv)
@@ -253,7 +276,11 @@ def main(argv: list[str] | None = None) -> int:
         return _argument_status(exc)
     if args.classify_exit is not None:
         try:
-            print(classify_osv_exit(args.classify_exit))
+            if args.osv_json is not None:
+                label = classify_osv_scan(args.classify_exit, args.osv_json)
+            else:
+                label = classify_osv_exit(args.classify_exit)
+            print(label)
         except TypeError as exc:
             sys.stderr.write(f"OSV triage failed: {exc}\n")
             return 2
