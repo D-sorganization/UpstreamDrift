@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#14727 · Keep the SHOW Reference Generator's Observed Address Face When No Legal Tee Holds the Ball.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #14727
+- **Branch:** grok/14727-show-generator-face
+- **PR:** #16307
+- **Paths:** see #16307
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`cddf69fd`; collated from changes/14727-keep-the-show-reference-generator-s-obse.md)
+- **Summary:** Keep the SHOW reference generator's observed address face when no legal tee holds the ball.
+- **Next step:** independent exact-head review
+
 ### DL-#16118 · Publish the V2 Divergence Inventory After Merge Instead of Requiring Feature PRs to Commit It.
 
 - **State:** in_review
@@ -2431,10 +2444,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15014
 - **Branch:** merged via #16009
-- **PR:** #16009
+- **PR:** #16009, #16300
 - **Paths:** see #16009
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`69af12f1`; collated from changes/15014-cwd-independent-source-guards.md)
+- **Last verified:** 2026-12-06 (`22bb51a1`; collated from changes/15014-lock-dempster-thorax-mass-to-the-winter.md)
 - **Summary:** Source-inspection guard tests resolve the repository from the test file instead of the working directory
 - **Next step:** Shipped in PR #16009.
 
