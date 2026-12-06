@@ -460,15 +460,15 @@ optimal_ic = result.x
 
 ## Documentation
 
-- [Python API](python/README.md) - Python implementation details
-- [MATLAB Guide](matlab/README.md) - MATLAB implementation
+- [Python API](python/) - Python implementation details
+- [MATLAB Guide](matlab/) - MATLAB implementation
 - [JavaScript Demo](javascript/README.md) - Browser-based demos
 - [Arduino Setup](arduino/README.md) - Physical pendulum control
 - [Educational Resources](docs/README.md) - Teaching materials
 
 ## Related Documentation
 
-- [Engine Selection Guide](../../docs/engine_selection_guide.md) - Compare with full models
+- [Engine Selection Guide](../../../docs/engines/engine_selection_guide.md) - Compare with full models
 - [MuJoCo README](../physics_engines/mujoco/README.md) - Full biomechanical models
 - [Simscape Models](../Simscape_Multibody_Models/README.md) - MATLAB multibody models
 

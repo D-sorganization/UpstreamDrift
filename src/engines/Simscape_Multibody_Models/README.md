@@ -327,8 +327,8 @@ optimal = fmincon(objective, initial_guess, [], [], [], [], lb, ub, [], options)
 
 ### Related Documentation
 
-- [Engine Selection Guide](../../docs/engine_selection_guide.md) - Compare with Python engines
-- [User Guide](../../docs/user_guide/README.md) - General Golf Suite documentation
+- [Engine Selection Guide](../../../docs/engines/engine_selection_guide.md) - Compare with Python engines
+- [User Guide](../../../docs/user_guide/README.md) - General Golf Suite documentation
 - [MATLAB Simscape Docs](https://www.mathworks.com/help/sm/) - Official Simscape documentation
 
 ## Troubleshooting
@@ -383,7 +383,7 @@ Contributions to Simscape models are welcome:
 - Optimize performance
 - Add analysis scripts
 
-See [Contributing Guide](../../docs/development/contributing.md)
+See [Contributing Guide](../../../docs/development/contributing.md)
 
 ## Citation
 
@@ -401,7 +401,7 @@ If you use these models in research, please cite:
 
 ## License
 
-MIT License - See [LICENSE](../../LICENSE) for details.
+MIT License - See [LICENSE](../../../LICENSE) for details.
 
 ## Support
 

@@ -476,7 +476,7 @@ for t in np.linspace(times[0], times[-1], 100):
 - **[Pinocchio Official Docs](https://stack-of-tasks.github.io/pinocchio/)**
 - **[PINK Documentation](https://github.com/stephane-caron/pink)**
 - **[Pinocchio Tutorials](https://github.com/stack-of-tasks/pinocchio/tree/master/examples)**
-- **[Engine Selection Guide](../../../docs/engine_selection_guide.md)**
+- **[Engine Selection Guide](../../../../docs/engines/engine_selection_guide.md)**
 
 ## Citation
 
