@@ -226,6 +226,101 @@ def test_extra_arrows_and_torque_arcs_are_smoothed_and_hysteresis_stabilized() -
     assert stalls == 0, f"Extra arrow still stalling in slow-motion: stalls={stalls}"
 
 
+def _paired_magnitude_steps(
+    frames_gs: list[fg.GlyphSet], label: str
+) -> list[tuple[int, float]]:
+    """``(frame, |Δmagnitude|)`` where ``label`` is drawn on both frames."""
+    mags: list[float | None] = []
+    for gs in frames_gs:
+        match = next((a for a in gs.arrows if a.label == label), None)
+        mags.append(None if match is None else float(match.magnitude))
+    return [
+        (i, abs(b - a))
+        for i, (a, b) in enumerate(zip(mags[:-1], mags[1:], strict=True), start=1)
+        if a is not None and b is not None
+    ]
+
+
+def _torque_direction_chatter(
+    frames_gs: list[fg.GlyphSet], label: str, min_dwell: int
+) -> list[int]:
+    """Flip indices of ``label`` that reverse again inside ``min_dwell`` frames."""
+    dirs: list[np.ndarray | None] = []
+    for gs in frames_gs:
+        match = next((arc for arc in gs.torque_arcs if arc.label == label), None)
+        if match is None or float(match.magnitude) <= 0.0:
+            dirs.append(None)
+            continue
+        dirs.append(np.asarray(match.axis_unit, dtype=float))
+    return _dir_flip_chatter(dirs, min_dwell)
+
+
+def test_default_export_driver_v2_arrows_do_not_strobe() -> None:
+    """Default 60 fps export of driver_v2 must not strobe GRF length or torque.
+
+    ``native_viewer_export`` draws these arrows with segment shading off.
+    A 20 Hz cutoff still passes the bundle's ~8 Hz ground-reaction oscillation,
+    so the net GRF arrow changes by hundreds of newtons in one frame and
+    actuator torque arrows reverse and reverse back. A step larger than a
+    quarter of body weight in one frame, or a torque reversal that reverses
+    again inside ``min_dwell_frames``, is that strobe.
+    """
+    pytest.importorskip("mujoco")
+    if not BUNDLE_PATH.exists():
+        pytest.fail(f"Missing real bundle fixture: {BUNDLE_PATH}")
+
+    bundle = InputBundle.load(BUNDLE_PATH)
+    swing = SwingInput(
+        bundle,
+        bundle.reference_q,
+        "driver_v2",
+        "driver",
+        bundle.reference_engine,
+        v=bundle.reference_v,
+    )
+    feed, _ = build_overlay_feed(swing, "mujoco")
+    settings = ExportSettings(fps=60, speeds=(1.0,))
+    plan = ClipPlan(speed=1.0, suffix="1x", window=None)
+    resampled, shown_feed = _resampled(swing, feed, settings, plan)
+    assert shown_feed is not None
+    weight_n = shown_feed.style.reference_force_n
+    assert weight_n is not None and weight_n > 0.0
+    # One quarter of body weight per 1/60 s still reads as a strike, not a strobe.
+    limit_n = 0.25 * float(weight_n)
+    frames_gs = [shown_feed.glyphs_at(i) for i in range(len(resampled.sample_times_s))]
+    min_dwell = (
+        shown_feed.flicker_config or oi.FlickerSuppressionConfig()
+    ).min_dwell_frames
+
+    grf_labels = sorted(
+        lbl
+        for lbl in {a.label for gs in frames_gs for a in gs.arrows}
+        if lbl.startswith("contact:grf_")
+    )
+    assert grf_labels, "Expected GRF arrows on the default driver_v2 export"
+    bad_steps: dict[str, tuple[int, float]] = {}
+    for lbl in grf_labels:
+        steps = _paired_magnitude_steps(frames_gs, lbl)
+        assert steps, f"{lbl} was never drawn on two consecutive frames"
+        worst = max(steps, key=lambda item: item[1])
+        if worst[1] > limit_n:
+            bad_steps[lbl] = worst
+    assert not bad_steps, (
+        f"GRF arrow magnitude strobes above {limit_n:.1f} N/frame: {bad_steps}"
+    )
+
+    arc_labels = sorted({arc.label for gs in frames_gs for arc in gs.torque_arcs})
+    assert arc_labels, "Expected torque arcs on the default driver_v2 export"
+    bad_chatter = {
+        lbl: hits
+        for lbl in arc_labels
+        if (hits := _torque_direction_chatter(frames_gs, lbl, min_dwell))
+    }
+    assert not bad_chatter, (
+        f"Torque arrow direction chatter within {min_dwell} frames: {bad_chatter}"
+    )
+
+
 def test_apply_hysteresis_ramp_updates_state_for_absent_glyphs() -> None:
     """Absent glyphs must update HysteresisState so they do not freeze active=True."""
     cfg = oi.FlickerSuppressionConfig(engage_n=22.0, release_n=16.0, min_dwell_frames=3)
