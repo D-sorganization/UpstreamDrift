@@ -1,9 +1,10 @@
 """Retarget markerless image observations onto the MuJoCo Tiger Woods model.
 
 Observed image joints are projected onto the 12-coordinate bounds of
-``mujoco-tiger-woods-2000``. Grip separation is then measured from that
-model's two-hand sites. Phase labels, a physical shaft angle, a noise floor,
-and pixel reprojection are left unavailable.
+``mujoco-tiger-woods-2000``. Grip separation is measured from that model's
+two-hand sites. Ankle pixels are compared with the bound-feasible model
+coordinate when that mapping inverts. Phase labels, a physical shaft angle,
+and a noise floor stay unavailable, so the verdict stays below the gate.
 """
 
 from __future__ import annotations
@@ -52,11 +53,20 @@ _PROFILE_UNOBSERVED = frozenset({1, 2})
 _TORSO = ("left_shoulder", "right_shoulder", "left_hip", "right_hip")
 _ELEVATION = ("left_wrist", "right_wrist", "left_shoulder", "right_shoulder")
 _CLUB = frozenset({"inlier", "rejected", "missing"})
-_HONESTY = (
+_GATE_HONESTY = (
     "noise_floor_unavailable",
     "phase_annotations_unavailable",
-    "pixel_reprojection_unavailable",
     "shaft_angle_unavailable",
+)
+_PIXEL_UNAVAILABLE = "pixel_reprojection_unavailable"
+_NOT_AN_IMAGE_POINT = "model coordinate does not determine an image point"
+_PIXEL_MEASURED = (
+    "bound-feasible ankle mapping in the normalized 1280x720 image frame; "
+    "source video pixels are unavailable"
+)
+_ANKLES = {"left_ankle": (7, 0), "right_ankle": (9, 1)}
+_RENDER_SUFFIXES = frozenset(
+    {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".mp4", ".mov", ".avi"}
 )
 
 
@@ -74,6 +84,8 @@ class ResidualScorecard:
     shaft_angle: str
     noise_floor: str
     pixel_reprojection: str
+    pixel_reprojection_rmse_px: float | None
+    pixel_reprojection_reason: str
     status: str
     failure_reasons: tuple[str, ...]
     mean_observed_joint_residual_rad: float | None
@@ -101,11 +113,16 @@ class ResidualScorecard:
             or self.phase_annotations != "unavailable"
             or self.shaft_angle != "unavailable"
             or self.noise_floor != "unavailable"
-            or self.pixel_reprojection != "unavailable"
             or self.status != "below_gate"
         ):
             raise ValueError("residual scorecard broke its image-only contract")
-        if any(name not in self.failure_reasons for name in _HONESTY):
+        _require_pixel_record(
+            self.pixel_reprojection,
+            self.pixel_reprojection_rmse_px,
+            self.pixel_reprojection_reason,
+            self.failure_reasons,
+        )
+        if any(name not in self.failure_reasons for name in _GATE_HONESTY):
             raise ValueError("scorecard dropped an honesty failure")
         names = set(self.observed_columns) | set(self.unobserved_columns)
         if names != set(_COLUMNS) or set(self.observed_columns) & {
@@ -149,16 +166,10 @@ def retarget_markerless_observations(
 
     Postconditions: status is ``below_gate``. Lateral lean and axial rotation
     stay unobserved. Unobserved coordinates stay at address and are excluded
-    from the residual.
+    from the residual. Pixel reprojection is the measured ankle residual when
+    the image mapping inverts, and unavailable with a reason otherwise.
     """
-    _require_receipt(receipt)
-    checked = _require_rows(rows)
-    cfg = config or SlidingWindowFitterConfig()
-    if cfg.model_id != _MODEL_ID:
-        raise ValueError("retarget target must be the MuJoCo Tiger Woods model")
-    targets, observed = _image_targets(checked)
-    fitted = None if not observed.any() else _project(targets, observed)
-    return _scorecard(cfg, checked, targets, observed, fitted)
+    return compare_retarget_side_by_side(rows, receipt, config).scorecard
 
 
 def write_residual_scorecard(card: ResidualScorecard, destination: Path) -> None:
@@ -169,12 +180,173 @@ def write_residual_scorecard(card: ResidualScorecard, destination: Path) -> None
     destination.write_text(card.to_json() + "\n", encoding="utf-8")
 
 
+@dataclass(frozen=True, slots=True)
+class ImageLandmarkComparison:
+    """One observed landmark against the model pixel, or an explicit gap."""
+
+    frame_id: str
+    landmark: str
+    status: str
+    reason: str
+    observed_px: tuple[float, float] | None
+    model_px: tuple[float, float] | None
+    error_px: float | None
+
+    def __post_init__(self) -> None:
+        """Measured points carry both pixels. Unavailable points do not invent one."""
+        if not self.frame_id or not self.landmark or not self.reason:
+            raise ValueError("landmark comparison needs a frame, name, and reason")
+        if self.status == "measured":
+            if (
+                self.observed_px is None
+                or self.model_px is None
+                or self.error_px is None
+            ):
+                raise ValueError("measured landmark is missing pixels")
+            error = math.hypot(
+                self.observed_px[0] - self.model_px[0],
+                self.observed_px[1] - self.model_px[1],
+            )
+            if not math.isfinite(self.error_px) or abs(error - self.error_px) > 1e-9:
+                raise ValueError("landmark error does not match its pixels")
+            return
+        if (
+            self.status != "unavailable"
+            or self.model_px is not None
+            or self.error_px is not None
+        ):
+            raise ValueError("unavailable landmark must not invent a model pixel")
+
+
+@dataclass(frozen=True, slots=True)
+class SideBySideComparison:
+    """Observed swing versus the retargeted model. The gate stays closed."""
+
+    model_id: str
+    qualification: str
+    status: str
+    phase_annotations: str
+    shaft_angle: str
+    noise_floor: str
+    pixel_reprojection: str
+    pixel_reprojection_rmse_px: float | None
+    pixel_reprojection_reason: str
+    rendered_frames: str
+    source_video_pixels: str
+    points: tuple[ImageLandmarkComparison, ...]
+    scorecard: ResidualScorecard
+
+    def __post_init__(self) -> None:
+        """Lock the below-gate verdict and the pixel record to the scorecard."""
+        if self.status != "below_gate" or self.scorecard.status != "below_gate":
+            raise ValueError("side-by-side verdict must stay below_gate")
+        if (
+            self.model_id != self.scorecard.model_id
+            or self.qualification != "image_observations_only"
+            or self.phase_annotations != "unavailable"
+            or self.shaft_angle != "unavailable"
+            or self.noise_floor != "unavailable"
+            or self.rendered_frames != "not_produced"
+            or self.source_video_pixels != "unavailable"
+        ):
+            raise ValueError("side-by-side comparison broke its image-only contract")
+        if (
+            self.pixel_reprojection != self.scorecard.pixel_reprojection
+            or self.pixel_reprojection_rmse_px
+            != self.scorecard.pixel_reprojection_rmse_px
+            or self.pixel_reprojection_reason
+            != self.scorecard.pixel_reprojection_reason
+        ):
+            raise ValueError("pixel reprojection disagrees with the scorecard")
+        _require_pixel_points(
+            self.pixel_reprojection,
+            self.pixel_reprojection_rmse_px,
+            self.points,
+            self.scorecard.failure_reasons,
+        )
+
+    def to_json(self) -> str:
+        """Serialize the comparison. The payload contains no rendered frame."""
+        payload = asdict(self)
+        payload["scorecard"] = json.loads(self.scorecard.to_json())
+        return json.dumps(payload, sort_keys=True, allow_nan=False, indent=2)
+
+
+def compare_retarget_side_by_side(
+    rows: Sequence[Mapping[str, Any]],
+    receipt: Mapping[str, Any],
+    config: SlidingWindowFitterConfig | None = None,
+) -> SideBySideComparison:
+    """Compare observed landmarks with the retargeted MuJoCo Tiger Woods pose.
+
+    Preconditions: ``receipt`` is historical-capture/1.0.0, image-only, with
+    unverified time and unavailable phases. Rows carry normalized landmarks,
+    unavailable pose_3d, and a club status. Phase annotations, a measured
+    noise floor, a shaft angle, and physical time must not be supplied.
+
+    Postconditions: a pixel residual is recorded only for an ankle whose
+    bound-feasible model coordinate inverts in the normalized 1280x720 image
+    frame. Every other landmark stays unavailable and says why. Rendered
+    frames are not produced, and source-video pixels stay unavailable.
+
+    Invariant: ``status`` is ``below_gate``. A measured pixel residual,
+    including zero, does not pass the gate. Phase annotations, the noise
+    floor, and the shaft angle are still absent.
+    """
+    _require_receipt(receipt)
+    checked = _require_rows(rows)
+    cfg = config or SlidingWindowFitterConfig()
+    if cfg.model_id != _MODEL_ID:
+        raise ValueError("retarget target must be the MuJoCo Tiger Woods model")
+    targets, observed, sign, scale, origin = _image_targets(checked)
+    fitted = None if not observed.any() else _project(targets, observed)
+    points, pixel_status, rmse, reason = _pixel_reprojection(
+        checked, observed, fitted, sign, scale, origin
+    )
+    card = _scorecard(
+        cfg, checked, targets, observed, fitted, pixel_status, rmse, reason
+    )
+    comparison = SideBySideComparison(
+        model_id=card.model_id,
+        qualification=card.qualification,
+        status="below_gate",
+        phase_annotations="unavailable",
+        shaft_angle="unavailable",
+        noise_floor="unavailable",
+        pixel_reprojection=pixel_status,
+        pixel_reprojection_rmse_px=rmse,
+        pixel_reprojection_reason=reason,
+        rendered_frames="not_produced",
+        source_video_pixels="unavailable",
+        points=points,
+        scorecard=card,
+    )
+    if comparison.status != "below_gate":
+        raise ValueError("side-by-side verdict must stay below_gate")
+    return comparison
+
+
+def write_side_by_side_comparison(
+    comparison: SideBySideComparison, destination: Path
+) -> None:
+    """Write the comparison JSON. Rendered frames stay outside this file."""
+    if not isinstance(comparison, SideBySideComparison):
+        raise TypeError("comparison must be a SideBySideComparison")
+    if destination.suffix.lower() in _RENDER_SUFFIXES:
+        raise ValueError("rendered frames stay outside git; write a json comparison")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(comparison.to_json() + "\n", encoding="utf-8")
+
+
 def _scorecard(
     cfg: SlidingWindowFitterConfig,
     rows: list[dict[str, Any]],
     targets: np.ndarray,
     observed: np.ndarray,
     fitted: np.ndarray | None,
+    pixel_status: str,
+    pixel_rmse: float | None,
+    pixel_reason: str,
 ) -> ResidualScorecard:
     coverage = np.atleast_1d(np.asarray(observed.any(axis=0), dtype=bool))
     seen = [bool(coverage[index]) for index in range(int(coverage.shape[0]))]
@@ -183,7 +355,9 @@ def _scorecard(
     mean = None if fitted is None else _residual(targets, observed, fitted)
     armed = np.all(observed[:, 3:7], axis=1)
     separation = _grip(fitted, armed) if fitted is not None and armed.any() else None
-    reasons = list(_HONESTY)
+    reasons = list(_GATE_HONESTY)
+    if pixel_status != "measured":
+        reasons.append(_PIXEL_UNAVAILABLE)
     if fitted is None:
         reasons.append("observed_joints_missing")
     if _incomplete(observed):
@@ -208,7 +382,9 @@ def _scorecard(
         phase_annotations="unavailable",
         shaft_angle="unavailable",
         noise_floor="unavailable",
-        pixel_reprojection="unavailable",
+        pixel_reprojection=pixel_status,
+        pixel_reprojection_rmse_px=pixel_rmse,
+        pixel_reprojection_reason=pixel_reason,
         status="below_gate",
         failure_reasons=tuple(sorted(set(reasons))),
         mean_observed_joint_residual_rad=mean,
@@ -224,6 +400,156 @@ def _scorecard(
         club_missing_count=counts["missing"],
         fitted_angles=angles,
     )
+
+
+def _require_pixel_record(
+    status: str,
+    rmse: float | None,
+    reason: str,
+    failure_reasons: tuple[str, ...],
+) -> None:
+    """Reject a pixel field that claims a measurement it does not have."""
+    if not reason:
+        raise ValueError("pixel reprojection needs a reason")
+    if status == "unavailable":
+        if rmse is not None or _PIXEL_UNAVAILABLE not in failure_reasons:
+            raise ValueError("unavailable pixel reprojection was not recorded")
+        return
+    if status != "measured":
+        raise ValueError("pixel reprojection must be measured or unavailable")
+    if (
+        rmse is None
+        or not math.isfinite(rmse)
+        or rmse < 0.0
+        or _PIXEL_UNAVAILABLE in failure_reasons
+    ):
+        raise ValueError("measured pixel reprojection is incomplete")
+
+
+def _require_pixel_points(
+    status: str,
+    rmse: float | None,
+    points: tuple[ImageLandmarkComparison, ...],
+    failure_reasons: tuple[str, ...],
+) -> None:
+    """The aggregate pixel residual is exactly the measured landmark errors."""
+    measured = tuple(point for point in points if point.status == "measured")
+    if status == "measured":
+        if not measured or rmse is None:
+            raise ValueError("measured pixel reprojection needs residuals")
+        total = sum(float(point.error_px or 0.0) ** 2 for point in measured)
+        expected = math.sqrt(total / len(measured))
+        if abs(expected - rmse) > 1e-9:
+            raise ValueError("pixel rmse does not match the measured points")
+        return
+    if status != "unavailable" or measured or rmse is not None:
+        raise ValueError("unavailable pixel reprojection recorded a residual")
+    if _PIXEL_UNAVAILABLE not in failure_reasons:
+        raise ValueError("unavailable pixel reprojection was not recorded")
+
+
+def _pixel_reprojection(
+    rows: list[dict[str, Any]],
+    observed: np.ndarray,
+    fitted: np.ndarray | None,
+    sign: float | None,
+    scale: float | None,
+    origin: tuple[np.ndarray, np.ndarray] | None,
+) -> tuple[tuple[ImageLandmarkComparison, ...], str, float | None, str]:
+    """Invert ankle pixels. Leave every other landmark explicitly unmeasured."""
+    blocked = _pixel_block_reason(sign, scale, origin, fitted)
+    points: list[ImageLandmarkComparison] = []
+    errors: list[float] = []
+    for index, row in enumerate(rows):
+        frame_id = str(row["frame"]["frame_id"])
+        landmarks = _observation(row)["landmarks"]
+        for name in sorted(landmarks):
+            point = _landmark_point(
+                frame_id,
+                name,
+                index,
+                landmarks,
+                observed,
+                fitted,
+                sign,
+                scale,
+                origin,
+                blocked,
+            )
+            points.append(point)
+            if point.error_px is not None:
+                errors.append(point.error_px)
+    if errors:
+        rmse = math.sqrt(sum(error * error for error in errors) / len(errors))
+        return tuple(points), "measured", rmse, _PIXEL_MEASURED
+    return tuple(points), "unavailable", None, blocked or "no invertible image landmark"
+
+
+def _pixel_block_reason(
+    sign: float | None,
+    scale: float | None,
+    origin: tuple[np.ndarray, np.ndarray] | None,
+    fitted: np.ndarray | None,
+) -> str | None:
+    if sign is None or scale is None:
+        return "image scale or facing is unavailable"
+    if origin is None:
+        return "ankle origin is unavailable"
+    if fitted is None:
+        return "no fitted model pose"
+    return None
+
+
+def _landmark_point(
+    frame_id: str,
+    name: str,
+    index: int,
+    landmarks: Mapping[str, Any],
+    observed: np.ndarray,
+    fitted: np.ndarray | None,
+    sign: float | None,
+    scale: float | None,
+    origin: tuple[np.ndarray, np.ndarray] | None,
+    blocked: str | None,
+) -> ImageLandmarkComparison:
+    observed_px = _pair(_xy(landmarks, name))
+    ankle = _ANKLES.get(name)
+    if (
+        blocked is None
+        and ankle is not None
+        and fitted is not None
+        and origin is not None
+        and sign is not None
+        and scale is not None
+        and bool(observed[index, ankle[0]])
+        and bool(observed[index, ankle[0] + 1])
+    ):
+        anchor = origin[ankle[1]]
+        model_x = float(anchor[0]) + float(fitted[index, ankle[0]]) / (sign * scale)
+        model_y = float(anchor[1]) - float(fitted[index, ankle[0] + 1]) / scale
+        error = math.hypot(observed_px[0] - model_x, observed_px[1] - model_y)
+        return ImageLandmarkComparison(
+            frame_id=frame_id,
+            landmark=name,
+            status="measured",
+            reason=_PIXEL_MEASURED,
+            observed_px=observed_px,
+            model_px=(model_x, model_y),
+            error_px=error,
+        )
+    return ImageLandmarkComparison(
+        frame_id=frame_id,
+        landmark=name,
+        status="unavailable",
+        reason=blocked or _NOT_AN_IMAGE_POINT,
+        observed_px=observed_px,
+        model_px=None,
+        error_px=None,
+    )
+
+
+def _pair(point: np.ndarray) -> tuple[float, float]:
+    return float(point[0]), float(point[1])
 
 
 def _project(targets: np.ndarray, observed: np.ndarray) -> np.ndarray:
@@ -259,7 +585,15 @@ def _incomplete(observed: np.ndarray) -> bool:
     return False
 
 
-def _image_targets(rows: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
+def _image_targets(
+    rows: list[dict[str, Any]],
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    float | None,
+    float | None,
+    tuple[np.ndarray, np.ndarray] | None,
+]:
     targets = np.zeros((len(rows), _N_DOF))
     observed = np.zeros((len(rows), _N_DOF), dtype=bool)
     sign = _facing_sign(rows)
@@ -268,7 +602,7 @@ def _image_targets(rows: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
     for index, row in enumerate(rows):
         landmarks = _observation(row)["landmarks"]
         _fill_pose(targets, observed, index, landmarks, sign, scale, origin)
-    return targets, observed
+    return targets, observed, sign, scale, origin
 
 
 def _fill_pose(

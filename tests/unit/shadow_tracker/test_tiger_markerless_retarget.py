@@ -77,10 +77,16 @@ def test_full_observable_pose_closes_the_model_grip_without_a_pass() -> None:
     assert card.grip_evaluable is True
     assert card.max_grip_separation_m == pytest.approx(0.0, abs=1e-6)
     assert card.grip_gate_passed is True
-    assert card.failure_reasons == _HONESTY
+    assert card.failure_reasons == (
+        "noise_floor_unavailable",
+        "phase_annotations_unavailable",
+        "shaft_angle_unavailable",
+    )
     assert card.shaft_angle == "unavailable" and card.noise_floor == "unavailable"
     assert card.phase_annotations == "unavailable"
-    assert card.pixel_reprojection == "unavailable"
+    assert card.pixel_reprojection == "measured"
+    assert card.pixel_reprojection_rmse_px == pytest.approx(0.0, abs=1e-6)
+    assert card.status == "below_gate"
 
 
 def test_missing_body_coverage_is_not_filled_in(tmp_path: Path) -> None:
