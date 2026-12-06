@@ -260,7 +260,15 @@ def test_recorded_file_timings_are_packed_longest_first() -> None:
     assert len(files) > 1000
     assigned = unit_gate_shard.assign_longest_first(files, total)
     assert set(assigned) == set(files)
-    for path, shard in assigned.items():
+    groups = {
+        path: name
+        for path in assigned
+        if (name := unit_gate_shard.bare_pytest_basename(path, REPO_ROOT)) is not None
+    }
+    separated = unit_gate_shard.separate_bare_basename_collisions(
+        assigned, files, total, groups
+    )
+    for path, shard in separated.items():
         assert shard_of(path, total) == shard
     crc_loads = [0.0, 0.0, 0.0]
     packed_loads = [0.0, 0.0, 0.0]
@@ -363,3 +371,37 @@ def test_drifted_timings_do_not_leave_shard_three_heavy() -> None:
         loads[shard_of(path, 3) - 1] += seconds
     assert min(loads) > 0
     assert max(loads) / min(loads) <= 1.2
+
+
+@pytest.mark.unit
+def test_bare_pytest_basenames_do_not_share_a_unit_gate_shard() -> None:
+    """Prepend mode imports an unpackaged test file by its filename.
+
+    Run 47613912965 shard 2 collected
+    ``tests/launchers/shot_tracer/test_gui_e2e_15522.py`` and
+    ``tests/launchers/unified_dashboard/test_gui_e2e_15522.py`` in one
+    process and raised ImportPathMismatchError. A basename group no larger
+    than the shard count must occupy distinct shards.
+    """
+    options = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    testpaths = options["tool"]["pytest"]["ini_options"]["testpaths"]
+    groups: dict[str, list[str]] = {}
+    for testpath in testpaths:
+        root = REPO_ROOT / testpath
+        if not root.is_dir():
+            continue
+        for path in root.rglob("test_*.py"):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            basename = unit_gate_shard.bare_pytest_basename(relative, REPO_ROOT)
+            if basename is None:
+                continue
+            groups.setdefault(basename, []).append(relative)
+    total = 3
+    for basename, paths in groups.items():
+        if len(paths) > total:
+            continue
+        shards = [shard_of(path, total) for path in paths]
+        assert len(set(shards)) == len(paths), (
+            basename,
+            list(zip(paths, shards, strict=True)),
+        )
