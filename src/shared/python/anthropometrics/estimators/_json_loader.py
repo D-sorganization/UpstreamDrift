@@ -26,10 +26,12 @@ The JSON schema (shared by :file:`ratios/dempster_1955.json` and
       "table_kind": "coarse_eight_class"  # optional; Dempster / Zatsiorsky
     }
 
-Coarse eight-class tables (:attr:`COARSE_TABLE_KIND`) ship only the published
-Dempster (1955) or Zatsiorsky-Seluyanov (1985) segment classes. The legacy
-``segment_name_map`` that duplicated trunk mass across partitions is **not**
-used; :mod:`_humanoid_expansion` replaces it at estimate time (#15014).
+Coarse eight-class tables (:attr:`COARSE_TABLE_KIND`) ship the published
+Dempster (1955) or Zatsiorsky-Seluyanov (1985) segment classes. Optional
+thorax, lumbar, and pelvis rows may store ``mass_ratio`` only; length and
+inertia are copied from the trunk row. The legacy ``segment_name_map`` that
+duplicated trunk mass across partitions is **not** used;
+:mod:`_humanoid_expansion` replaces it at estimate time (#15014).
 
 This module parses that schema into the same in-memory
 representation (:class:`SegmentRatios` + a flat name map) used by
@@ -64,6 +66,35 @@ def _require_keys(obj: dict[str, Any], keys: tuple[str, ...], context: str) -> N
     missing = [k for k in keys if k not in obj]
     if missing:
         raise ValueError(f"{context} is missing required keys: {sorted(missing)}")
+
+
+_TRUNK_PART_IDS = ("thorax", "lumbar", "pelvis")
+
+
+def _segment_raw(
+    class_id: str,
+    raw: dict[str, Any],
+    trunk_raw: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Fill length and inertia on a mass-only trunk part from the trunk row.
+
+    Preconditions: *raw* is a mapping. A trunk part that omits ``length_ratio``
+    must have a trunk template. Mass on the part row replaces the template mass.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"segment {class_id!r} must be a mapping, got {type(raw).__name__}"
+        )
+    if "length_ratio" in raw or class_id not in _TRUNK_PART_IDS:
+        return raw
+    if trunk_raw is None:
+        raise ValueError(
+            f"segment {class_id!r} stores mass only and requires a trunk row "
+            "to supply length and inertia"
+        )
+    merged = dict(trunk_raw)
+    merged.update(raw)
+    return merged
 
 
 def _parse_segment_ratios(class_id: str, raw: dict[str, Any]) -> SegmentRatios:
@@ -137,8 +168,14 @@ def load_ratio_table(path: Path) -> LoadedRatioTable:
             "omit segment_name_map (humanoid expansion supplies the map)"
         )
 
+    trunk_raw = raw_segments.get("trunk")
+    if not isinstance(trunk_raw, dict):
+        trunk_raw = None
     classes = {
-        class_id: _parse_segment_ratios(class_id, raw)
+        class_id: _parse_segment_ratios(
+            class_id,
+            _segment_raw(class_id, raw, trunk_raw),
+        )
         for class_id, raw in raw_segments.items()
     }
     name_map = {str(k): str(v) for k, v in raw_name_map.items()}
