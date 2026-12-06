@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import sys
 import types
+
+# The fixtures below only build and write XML (Element/ElementTree.write); no
+# untrusted document is ever parsed, so the defusedxml rule cannot apply here.
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 import xml.etree.ElementTree as ET  # stdlib for Element/SubElement
 from pathlib import Path
 from unittest.mock import MagicMock, patch
