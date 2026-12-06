@@ -1638,10 +1638,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15692
 - **Branch:** merged via #16004
-- **PR:** #16004
+- **PR:** #16004, #16336
 - **Paths:** src/shared/python/physics/energy_ledger_viewer_linkage.py,tests/unit/physics/test_energy_ledger_viewer_linkage_15692.py,docs/shared_tools/divergence_inventory.v2.jsonl
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`73f59854`; collated from changes/15692-energy-ledger-viewer-linkage.md)
+- **Last verified:** 2026-12-06 (`58baac27`; collated from changes/15692-show-the-audited-energy-ledger-ke-pe-wor.md)
 - **Shipped:** 2026-11-29
 - **Summary:** Add 3D viewer overlay linkage, 2-family cap, ZTCF+ZVCF gating, and #15663 audit
 - **Next step:** Shipped in PR #16004 (merged 2026-11-29).
