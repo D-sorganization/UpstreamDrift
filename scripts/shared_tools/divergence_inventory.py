@@ -38,6 +38,8 @@ fragments on the base -- a record replaces the base entry of the same path, a
 shared path changes exactly one new file and cannot conflict, even when two PRs
 insert at the same position in the base. ``--check`` reads that merged view;
 ``--write`` regenerates the base and prunes the fragments it now covers.
+Feature PRs do not have to commit either update (#16118). ``--publish`` writes
+the current inventory outside the repository for the post-merge artifact.
 
 ``--report`` prints the volatile view (package totals, byte deltas, last-touch
 authorship) as markdown on stdout; it is computed on demand and never
@@ -749,6 +751,52 @@ def render_markdown(inventory: Inventory) -> str:
 # --------------------------------------------------------------------------
 
 
+def committed_v2_update_required(repo_root: Path) -> bool:
+    """Return whether a feature PR must commit a v2 inventory update.
+
+    Preconditions: ``repo_root`` is an existing directory.
+    Postcondition: returns False. Shared-path drift is published after merge
+    (#16118) and is not a feature-PR commit. ``--write`` and ``--shard`` stay
+    available for pin bumps and optional overlays. A feature PR that edits the
+    base JSONL is still rejected by ``check_no_unnecessary_base_edit``.
+    """
+    if not repo_root.is_dir():
+        raise NotADirectoryError(f"repo_root is not a directory: {repo_root}")
+    return False
+
+
+def publish_inventory(repo_root: Path, dest_dir: Path) -> Path:
+    """Write the current v2 inventory under ``dest_dir`` and return its path.
+
+    Preconditions: ``repo_root`` is an existing directory whose pinned Tools
+    tree is populated. ``dest_dir`` must not resolve inside ``repo_root``.
+    Postcondition: the returned file's stable records equal
+    ``build_inventory(repo_root, with_authorship=False).stable_core()``, and
+    no path under ``repo_root`` is created or modified.
+    """
+    if not repo_root.is_dir():
+        raise NotADirectoryError(f"repo_root is not a directory: {repo_root}")
+    resolved_repo = repo_root.resolve()
+    resolved_dest = dest_dir.resolve()
+    if resolved_dest == resolved_repo or resolved_repo in resolved_dest.parents:
+        raise ValueError(
+            "publish destination must be outside the repository; "
+            "the v2 inventory is an artifact and is not committed"
+        )
+    inventory = build_inventory(repo_root, with_authorship=False)
+    resolved_dest.mkdir(parents=True, exist_ok=True)
+    dest = resolved_dest / DEFAULT_JSON.name
+    dest.write_text(render_committed(inventory), encoding="utf-8", newline="\n")
+    header, records = load_committed(dest)
+    if header.get("tools_pin") != inventory.tools_pin or records != list(
+        inventory.stable_core()
+    ):
+        raise InventoryFormatError(
+            f"{dest} lost parity with the live shared-tools trees"
+        )
+    return dest
+
+
 def check_inventory(
     repo_root: Path, json_path: Path, fragments_dir: Path = DEFAULT_FRAGMENTS_DIR
 ) -> list[str]:
@@ -857,10 +905,11 @@ def _prune_fragments(json_path: Path, fragments_dir: Path) -> list[Path]:
 def build_arg_parser() -> argparse.ArgumentParser:
     """Return the CLI parser for this inventory tool.
 
-    ``--write``, ``--shard`` and ``--check`` are mutually exclusive modes: the
-    first owns the base JSONL, the second only the fragment directory, the
-    third compares the merged view without writing. Path options stay
-    repo-root-relative so the tool behaves identically from any cwd.
+    ``--write``, ``--shard``, ``--check`` and ``--publish`` are mutually
+    exclusive modes. ``--publish`` writes the current inventory outside the
+    repository for the post-merge artifact and does not modify the worktree.
+    Other path options stay repo-root-relative so the tool behaves identically
+    from any cwd.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo-root", type=Path, default=_REPO_ROOT)
@@ -881,8 +930,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--shard",
         action="store_true",
-        help="Default for feature PRs: write one fragment per path that "
-        "differs from the base JSONL, leaving that file untouched.",
+        help="Optional overlay: write one fragment per path that differs "
+        "from the base JSONL, leaving that file untouched.",
+    )
+    mode.add_argument(
+        "--publish",
+        type=Path,
+        metavar="DIR",
+        help="Write the current v2 inventory under DIR, outside the "
+        "repository, without modifying the worktree (UD #16118).",
     )
     mode.add_argument(
         "--check",
@@ -916,6 +972,10 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = build_arg_parser().parse_args(argv)
     repo_root = args.repo_root.resolve()
+    if args.publish is not None:
+        dest = publish_inventory(repo_root, args.publish)
+        print(f"published {dest}")
+        return 0
     if args.check:
         errors = check_inventory(repo_root, repo_root / args.json, args.fragments_dir)
         if errors:
