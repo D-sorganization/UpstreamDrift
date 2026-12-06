@@ -15,12 +15,14 @@ Design contracts
 - :class:`AgentsMdLoader` validates ``repo_root`` is a :class:`~pathlib.Path`.
 - :meth:`AgentsMdLoader.load` never raises; returns ``None`` and logs a debug
   message when the file is missing.
+- ``AGENTS.md`` is only read when it resolves inside ``repo_root``; a symlink
+  that escapes the checkout yields ``None`` (#16309).
 - Large files are truncated to ``max_chars`` to stay within LLM token budgets.
 - :func:`build_system_prompt_with_agents_md` composes the base prompt from
   :func:`~src.shared.python.ai.system_prompts.build_system_prompt` with the
   AGENTS.md section appended under a clear heading.
 
-Related issue: #5373.
+Related issue: #5373, #16309.
 """
 
 from __future__ import annotations
@@ -80,13 +82,37 @@ class AgentsMdLoader:
 
     @property
     def agents_md_path(self) -> Path:
-        """Absolute path to ``AGENTS.md``."""
+        """Absolute path to ``AGENTS.md``, before any symlink resolution."""
         return self._repo_root / _AGENTS_MD_FILENAME
+
+    def _resolved_agents_md_path(self) -> Path | None:
+        """Return the canonical ``AGENTS.md`` path when it stays in the checkout.
+
+        ``Path.is_file`` and ``Path.read_text`` both follow symlinks, so a
+        planted ``AGENTS.md -> ~/.ssh/id_rsa`` would otherwise have its
+        contents injected into every AI system prompt (#16309).  Containment
+        is delegated to the shared :func:`validate_path` so the rule lives in
+        one place; links that resolve back inside ``repo_root`` stay allowed.
+
+        Returns:
+            The resolved path, or ``None`` when it escapes ``repo_root`` or
+            cannot be canonicalised.
+        """
+        from src.shared.python.security.security_utils import validate_path
+
+        try:
+            return validate_path(self.agents_md_path, [self._repo_root], strict=True)
+        except ValueError as exc:
+            logger.warning(
+                "Refusing to load AGENTS.md at %s: %s", self.agents_md_path, exc
+            )
+            return None
 
     @property
     def is_available(self) -> bool:
-        """Return ``True`` when ``AGENTS.md`` exists on disk."""
-        return self.agents_md_path.is_file()
+        """Return ``True`` when ``AGENTS.md`` is loadable from the checkout."""
+        resolved = self._resolved_agents_md_path()
+        return resolved is not None and resolved.is_file()
 
     def load(self) -> str | None:
         """Read and return the content of ``AGENTS.md``.
@@ -94,12 +120,14 @@ class AgentsMdLoader:
         Returns:
             Stripped file content, truncated to :attr:`max_chars` when
             the file is very large.  Returns ``None`` when the file does
-            not exist or cannot be read.
+            not exist, cannot be read, or is a symlink out of the checkout.
 
         Postcondition: return value is either ``None`` or a non-empty string
         with no leading/trailing whitespace.
         """
-        path = self.agents_md_path
+        path = self._resolved_agents_md_path()
+        if path is None:
+            return None
         if not path.is_file():
             logger.debug("AGENTS.md not found at %s", path)
             return None
