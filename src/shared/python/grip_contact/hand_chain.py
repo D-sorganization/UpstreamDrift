@@ -36,7 +36,7 @@ from enum import Enum
 from typing import Final
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from src.shared.python.grip_contact.grip_geometry import GripGeometry, get_grip_preset
 from src.shared.python.grip_spec.types import GripSpec
@@ -156,11 +156,12 @@ class HandChainBuild:
     receipt: BuildReceipt
 
 
-def _unit(vector: Array, name: str) -> Array:
-    norm = float(np.linalg.norm(vector))
+def _unit(vector: ArrayLike, name: str) -> Array:
+    arr = np.asarray(vector, dtype=np.float64)
+    norm = float(np.linalg.norm(arr))
     if norm < 1e-12:
         raise ValueError(f"{name} must be non-zero")
-    return np.asarray(vector / norm, dtype=np.float64)
+    return arr / norm
 
 
 def _rotate(vector: Array, axis: Array, angle: float) -> Array:
@@ -375,7 +376,9 @@ class HandChain:
         # moves that ray from the fingers toward the palm, so less curl remains.
         rest = np.array([0.0, 0.0, 1.0], dtype=np.float64)
         palmar_w = np.array([-1.0, 0.0, 0.0], dtype=np.float64)
-        flex_axis = _unit(np.cross(rest, palmar_w), "flex axis")
+        flex_axis = _unit(
+            np.asarray(np.cross(rest, palmar_w), dtype=np.float64), "flex"
+        )
         gap = (
             mesh.pad_clearance_m
             + (1.0 - spec.lead.palm_finger_depth) * PALM_DEPTH_GAP_M
