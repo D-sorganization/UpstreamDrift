@@ -157,8 +157,8 @@ Full simulation integration requires additional setup. For quick results:
 ## References
 
 - [OpenSim Documentation](https://simtk.org/projects/opensim)
-- [Golf Modeling Suite Wiki](../../docs/README.md)
-- [Section J: OpenSim Requirements](../../docs/assessments/project_design_guidelines.qmd)
+- [Golf Modeling Suite Wiki](../../../docs/README.md)
+- [Section J: OpenSim Requirements](../../../docs/project_design_guidelines.qmd)
 
 ---
 
