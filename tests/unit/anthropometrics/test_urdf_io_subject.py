@@ -58,9 +58,7 @@ class TestWriteUrdfSubjectJoints:
 
         root = ET.parse(str(out)).getroot()
         joints = root.findall("joint")
-        assert len(joints) == 1, (
-            f"expected 1 joint for 2 segments, got {len(joints)}"
-        )
+        assert len(joints) == 1, f"expected 1 joint for 2 segments, got {len(joints)}"
 
     def test_joint_connects_consecutive_links(self, tmp_path: Path) -> None:
         """The joint must name the correct parent and child links."""
