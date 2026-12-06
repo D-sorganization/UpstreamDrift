@@ -456,6 +456,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#15275 · Mark Address, Top and Impact on the Swing Wrist and Forearm Read-Out Plot From an Anatomical Event Table
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15275
+- **Branch:** merged via #16335
+- **PR:** #16335
+- **Paths:** see #16335
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`8af20a2a`; collated from changes/15275-mark-address-top-and-impact-on-the-swing.md)
+- **Summary:** Mark address, top and impact on the swing wrist and forearm read-out plot from an anatomical event table
+- **Next step:** Shipped in PR #16335.
+
 ### DL-#16314 · Emit Fixed Joints Between Consecutive Segments in Multi-Segment URDF Export
 
 - **State:** shipped
@@ -2444,10 +2457,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15448
 - **Branch:** merged via #16002
-- **PR:** #16002, #16199
+- **PR:** #16002, #16199, #16339
 - **Paths:** see #16002
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`edd1ac24`; collated from changes/15448-scene-builders-now-load-mujoco-lighting.md)
+- **Last verified:** 2026-12-06 (`c8e085cc`; collated from changes/15448-gate-render-rig-calibration-provenance-o.md)
 - **Summary:** Add versioned RenderRigSettings schema (render-rig-v1), MuJoCo scene_lighting bridge, and reference-calibrated frame qualification
 - **Next step:** Shipped in PR #16002.
 
