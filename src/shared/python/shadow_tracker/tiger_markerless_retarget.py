@@ -176,7 +176,7 @@ def _scorecard(
     observed: np.ndarray,
     fitted: np.ndarray | None,
 ) -> ResidualScorecard:
-    seen = observed.any(axis=0)
+    seen = [bool(flag) for flag in observed.any(axis=0).tolist()]
     present = tuple(name for name, flag in zip(_COLUMNS, seen, strict=True) if flag)
     absent = tuple(name for name, flag in zip(_COLUMNS, seen, strict=True) if not flag)
     mean = None if fitted is None else _residual(targets, observed, fitted)
@@ -324,7 +324,8 @@ def _facing_sign(rows: list[dict[str, Any]]) -> float | None:
             continue
     if not votes:
         return None
-    return 1.0 if max(("left", "right"), key=votes.count) == "right" else -1.0
+    right = sum(item == "right" for item in votes)
+    return 1.0 if right > len(votes) - right else -1.0
 
 
 def _trunk_scale(rows: list[dict[str, Any]]) -> float | None:
