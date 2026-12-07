@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15245 · Relabel Cross-Engine Helper Tests, Retire Dead Forward-Sim Harness, Align CI Claims
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15245
+- **Branch:** cursor/cross-engine-helper-relabel-15245-2d97
+- **PR:** #15585
+- **Paths:** see #15585
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`e6dfee27`; collated from changes/15245-cross-engine-helper-relabel.md)
+- **Summary:** Relabel cross-engine helper tests, retire dead forward-sim harness, align CI claims
+- **Next step:** Independent exact-head review of the repaired head, then arm through the merge queue.
+
 ### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
 
 - **State:** in_review
@@ -2795,10 +2808,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15522
 - **Branch:** merged via #15543
-- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620
+- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635
 - **Paths:** see #15543
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-07 (`79d11320`; collated from changes/15522-character-builder-qtest-e2e.md)
+- **Last verified:** 2026-12-07 (`64ca4539`; collated from changes/15522-drake-native-qtest-e2e.md)
 - **Summary:** Add headless Qt end-to-end tests driving the Ball Flight GUI Simulate click through real physics
 - **Next step:** Shipped in PR #15543.
 
