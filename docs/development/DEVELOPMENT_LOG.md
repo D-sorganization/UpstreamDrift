@@ -2548,10 +2548,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15185
 - **Branch:** merged via #16043
-- **PR:** #16043
+- **PR:** #16043, #16353
 - **Paths:** see #16043
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`077b607f`; collated from changes/15185-tapered-grip-obstacle.md)
+- **Last verified:** 2026-12-07 (`88745b79`; collated from changes/15185-derive-the-tapered-grip-obstacle-profile.md)
 - **Summary:** Add TaperedGripProfile SDF, gradient, and shared surface mesh with flared butt cap for grip obstacle and rendering
 - **Next step:** Shipped in PR #16043.
 
