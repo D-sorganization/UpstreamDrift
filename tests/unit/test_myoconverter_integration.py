@@ -7,6 +7,7 @@ Refactored to use shared engine availability module (DRY principle).
 
 from __future__ import annotations
 
+import os
 import sys
 import types
 
@@ -613,3 +614,100 @@ class TestConversionReturnsFinalModel:
             )
 
         assert result == temp_output_folder / "test_model_cvt3.xml"
+
+
+def _age(path: Path) -> Path:
+    """Backdate *path* so it reads as left over from an earlier run."""
+    stale_ns = path.stat().st_mtime_ns - 10_000_000_000
+    os.utime(path, ns=(stale_ns, stale_ns))
+    return path
+
+
+def _run_conversion(
+    osim_file: Path, geometry_folder: Path, output_folder: Path, pipeline: type
+) -> Path | None:
+    """Run ``convert_osim_to_mujoco`` against a fake O2MPipeline class."""
+    pipeline_module = types.ModuleType("myoconverter.O2MPipeline")
+    pipeline_module.O2MPipeline = pipeline  # type: ignore[attr-defined]
+    with (
+        patch(
+            "src.shared.python.biomechanics.myoconverter_integration."
+            "MyoConverter._check_availability",
+            return_value=True,
+        ),
+        patch.dict(
+            sys.modules,
+            {
+                "myoconverter": types.ModuleType("myoconverter"),
+                "myoconverter.O2MPipeline": pipeline_module,
+            },
+        ),
+    ):
+        return MyoConverter().convert_osim_to_mujoco(
+            osim_file, geometry_folder, output_folder
+        )
+
+
+@pytest.mark.unit
+class TestReusedOutputFolderIsolation:
+    """A reused output folder must never leak a previous run's model (#16348)."""
+
+    def test_stale_higher_step_does_not_mask_this_runs_output(
+        self, temp_osim_file, temp_geometry_folder, temp_output_folder
+    ) -> None:
+        """Only this run's files are candidates, even if a stale step is higher."""
+        _age(_touch_xml(temp_output_folder / "previous_model_cvt3.xml"))
+
+        class _FakePipeline:
+            def __init__(self, _osim: str, _geom: str, out: str, **_cfg) -> None:
+                _touch_xml(Path(out) / "current_model_cvt2.xml")
+
+        result = _run_conversion(
+            temp_osim_file, temp_geometry_folder, temp_output_folder, _FakePipeline
+        )
+
+        assert result == temp_output_folder / "current_model_cvt2.xml"
+
+    def test_stale_output_alone_is_not_reported_as_success(
+        self, temp_osim_file, temp_geometry_folder, temp_output_folder
+    ) -> None:
+        """A run that writes nothing must fail rather than return old output."""
+        _age(_touch_xml(temp_output_folder / "previous_model_cvt3.xml"))
+
+        class _SilentPipeline:
+            def __init__(self, _osim: str, _geom: str, _out: str, **_cfg) -> None:
+                return None
+
+        with pytest.raises(RuntimeError, match="no output XML file found"):
+            _run_conversion(
+                temp_osim_file,
+                temp_geometry_folder,
+                temp_output_folder,
+                _SilentPipeline,
+            )
+
+    def test_rewritten_file_with_same_name_counts_as_this_runs_output(
+        self, temp_osim_file, temp_geometry_folder, temp_output_folder
+    ) -> None:
+        """Re-converting the same model overwrites its file; that is fresh output."""
+        reused = _age(_touch_xml(temp_output_folder / "test_model_cvt3.xml"))
+
+        class _RewritingPipeline:
+            def __init__(self, _osim: str, _geom: str, out: str, **_cfg) -> None:
+                _touch_xml(Path(out) / "test_model_cvt3.xml")
+
+        result = _run_conversion(
+            temp_osim_file,
+            temp_geometry_folder,
+            temp_output_folder,
+            _RewritingPipeline,
+        )
+
+        assert result == reused
+
+    def test_find_converted_xml_without_snapshot_is_unchanged(self, tmp_path) -> None:
+        """Callers that pass no snapshot keep the original highest-step rule."""
+        output = tmp_path / "output"
+        final = _touch_xml(output / "model_cvt3.xml")
+
+        assert MyoConverter._find_converted_xml(output) == final
