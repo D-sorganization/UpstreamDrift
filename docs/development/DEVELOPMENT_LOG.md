@@ -24,10 +24,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15494
 - **Branch:** feat/15494-rank-sensitivity
-- **PR:** #15592
+- **PR:** #15592, #15609
 - **Paths:** see #15592
 - **Started:** 2026-12-07
-- **Last verified:** 2026-12-07 (`147c9881`; collated from changes/15494-add-sampled-rank-and-tolerance-sensitivi.md)
+- **Last verified:** 2026-12-07 (`7e133c94`; collated from changes/15494-audit-declared-joint-rom-affine-coupled.md)
 - **Summary:** Add sampled rank and tolerance sensitivity research audit with synthetic controls
 - **Next step:** Review the unarmed PR; recorded baseline qualification remains open.
 
