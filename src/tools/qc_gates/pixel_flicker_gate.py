@@ -453,9 +453,10 @@ def _dropout_events(
 ) -> list[FlickerEvent]:
     """Glyph vanishing that is not an arrow ramping through zero.
 
-    Consecutive fully absent frames are one run, judged against the frames flanking
-    the *run*: a single-frame scan reads a blank's neighbour as its reference, so
-    ``[67, 67, 0, 0, 67, 67]`` measured ``min(67, 0) == 0``, fell under
+    A run starts on a depleted frame and covers the frames that keep falling away
+    from it, then is judged once against the frames flanking the run and on the run's
+    least absent frame. A single-frame scan reads a blank's neighbour as its
+    reference, so ``[67, 67, 0, 0, 67, 67]`` measured ``min(67, 0) == 0``, fell under
     ``min_glyph_px`` and certified a two-frame hole as clean (#16101 review). A run
     that never returns is still not evidence - there is no flanking frame to compare.
     """
@@ -463,11 +464,17 @@ def _dropout_events(
     last = len(counts) - 1
     index = 1
     while index < last:
+        if not _is_depleted(counts, index, th):
+            index += 1
+            continue
         end = index
-        while end + 1 < last and counts[end] == 0 and counts[end + 1] == 0:
+        while end + 1 < last and counts[end + 1] <= counts[end]:
             end += 1
         before_px, after_px = counts[index - 1], counts[end + 1]
         reference = min(before_px, after_px)
+        # The run is weakly decreasing by construction, so its first frame is its
+        # least absent one; judging max(counts[index : end + 1]) instead is an
+        # expression no test can pin.
         if _is_dropout(reference, counts[index], th):
             before, after = orientations[index - 1], orientations[end + 1]
             antiparallel = (
@@ -484,6 +491,33 @@ def _dropout_events(
 def _is_dropout(reference: int, count: int, th: FlickerThresholds) -> bool:
     """A blank frame measured against a neighbour big enough to be evidence."""
     return reference >= th.min_glyph_px and count < th.dropout_ratio * reference
+
+
+def _is_depleted(counts: Sequence[int], index: int, th: FlickerThresholds) -> bool:
+    """True when frame ``index`` shows no usable glyph: absent, or shrunk away.
+
+    ``== 0`` alone cannot start a run. A glyph that collapses to 14 px instead of
+    vanishing leaves each low frame measured against its equally low neighbour, so
+    ``[67, 67, 14, 14, 67, 67]`` judged ``min(67, 14) == 14`` and reported nothing,
+    while the same 14 px glyph held for one frame failed at ratio 0.209 - the gate was
+    blind to flicker exactly when it lasted longer (#16101 review, second non-blocking
+    item, closed for blank runs and still open for partial ones).
+
+    Seeds a run only; never use it to extend one. The reference is the peak within
+    ``_FADE_WINDOW`` frames, and a real crossing's shoulders sit below that peak too
+    (38 px against 166 px on the OpenCV golden, ratio 0.229), so extending with this
+    predicate swallows the shoulders, turns the flanks into the clip peak and reports a
+    defect on all three committed zero-crossing clips. Extension uses the fall itself.
+    A frame below ``min_glyph_px`` is not a measurable glyph either, which is what keeps
+    a 9 px compression speck beside a blank frame from becoming a second flank.
+    """
+    count = counts[index]
+    if count == 0:
+        return True
+    if count < th.min_glyph_px:
+        return False
+    window = counts[max(0, index - _FADE_WINDOW) : index + _FADE_WINDOW + 1]
+    return count < th.dropout_ratio * float(max(window))
 
 
 def _fading_into_run(

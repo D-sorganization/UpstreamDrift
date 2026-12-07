@@ -296,6 +296,47 @@ def test_real_two_frame_glyph_dropout_fails(golden: str) -> None:
     assert [ev.frame_index for ev in dropouts] == [2], result.summary
 
 
+@pytest.mark.parametrize("run_length", (1, 2))
+@pytest.mark.parametrize(
+    ("golden", "scale", "keyed"),
+    [
+        ("mujoco_pendulum_320x240.png", 0.18, 14),
+        ("opencv_pendulum_320x240.png", 0.20, 15),
+    ],
+)
+def test_real_partial_glyph_dropout_is_reported_at_any_span(
+    golden: str, scale: float, keyed: int, run_length: int
+) -> None:
+    """A real arrow that collapses instead of vanishing must not certify as clean.
+
+    Measured on the committed renders: two collapsed frames key to
+    [67, 67, 14, 14, 67, 67] on MuJoCo and [166, 166, 15, 15, 166, 166] on OpenCV -
+    ratios 0.209 and 0.090, both under ``dropout_ratio`` 0.25, both reliably above
+    ``min_glyph_px`` 12, and flanked at the local peak (flank/peak 1.000), so the fade
+    exemption cannot excuse them. The two-frame case returned ``passed=True`` because
+    the run scan merged only exactly-zero frames, so each collapsed frame was judged
+    against its equally collapsed neighbour: reference 14, and 14 is not below
+    ``0.25 * 14``. The one-frame case already failed at the identical ratio, so the
+    gate was blind to flicker precisely when it lasted longer. A partly occluded or
+    momentarily dim overlay is ordinary flicker, not a rare shape.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    scales = (1.0, 1.0) + (scale,) * run_length + (1.0, 1.0)
+    frames = [_morph(img, glyph, fill, sc, anchor) for sc in scales]
+    counts = [
+        int(_keyed(f, _key())[roi[1] : roi[3], roi[0] : roi[2]].sum()) for f in frames
+    ]
+    assert counts[2 : 2 + run_length] == [keyed] * run_length, counts
+    assert counts[0] >= 12 and all(
+        12 <= c < 0.25 * counts[0] for c in counts[2 : 2 + run_length]
+    ), counts
+    result = _audit(frames, roi)
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert dropouts[0].metric == pytest.approx(keyed / counts[0], abs=0.01)
+
+
 @pytest.mark.parametrize("golden", REAL_CLIPS)
 def test_real_sustained_zero_crossing_is_not_a_dropout(golden: str) -> None:
     """The false-positive half on real pixels: a slow crossing blanks two frames.

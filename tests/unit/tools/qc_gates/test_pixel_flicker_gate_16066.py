@@ -450,6 +450,56 @@ def test_long_steady_dropout_reports_once() -> None:
     assert [ev.frame_index for ev in dropouts] == [2], result.summary
 
 
+def test_two_frame_partial_dropout_reports_one_event() -> None:
+    """A collapse that shrinks the glyph instead of deleting it must still be a run.
+
+    Measured on this fixture: keyed counts [141, 141, 28, 28, 141, 141]. The run scan
+    only merged frames at exactly zero, so each 28 px frame judged itself against its
+    equally collapsed neighbour: ``reference = min(141, 28) = 28``, and 28 is not below
+    ``0.25 * 28``. Both frames therefore vanish from the record, so a two-frame 80%
+    collapse in a steady arrow certifies as clean while the *same* 28 px glyph held for
+    one frame fails at ratio 0.198 (#16101 review, second non-blocking item - fixed for
+    blank runs, still open for partial ones). A partly occluded or momentarily dim
+    overlay is ordinary flicker, not a rare case.
+    """
+    lengths = [36.0, 36.0, 6.0, 6.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert dropouts[0].metric == pytest.approx(28 / 141, abs=0.01)
+
+
+def test_three_frame_partial_dropout_reports_one_event() -> None:
+    """Three collapsed frames are one defect reported once, not three and not none."""
+    lengths = [36.0, 36.0, 6.0, 6.0, 6.0, 36.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert "3-frame glyph dropout: 84 px across frames 2-4" in dropouts[0].detail, (
+        dropouts[0].detail
+    )
+
+
+def test_genuine_ramp_to_a_small_measurable_glyph_stays_clean() -> None:
+    """The false-positive half for a partial run: a physical fade must stay excused.
+
+    Measured: [141, 69, 28, 28, 69, 141]. The two 28 px frames collapse by the same
+    ratio as the flicker above, but here they sit inside a taper, so the flanking
+    frames are 69 px and 28 is not below ``0.25 * 69 = 17.25``. A run rule that judged
+    each frame against the clip peak instead of the flanking evidence would report this
+    real fade.
+    """
+    lengths = [36.0, 18.0, 6.0, 6.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
 def test_long_genuine_collapse_stays_clean() -> None:
     """The fade window must span the whole run, or a real collapse reads as flicker.
 
