@@ -30,6 +30,7 @@ from src.shared.python.motion_matching.impact_force import (
 )
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.shared.python.motion_matching.same_input import reference
+from src.tools.code_quality_check import check_file
 
 pytestmark = pytest.mark.unit
 
@@ -180,3 +181,10 @@ def test_bundle_impact_plan_rearms_the_recorded_force() -> None:
 def test_bundle_impact_plan_reports_no_impact_as_none() -> None:
     """A bundle that recorded no contact yields no plan and no split."""
     assert reference.bundle_impact_plan(_source_bundle({})) == (None, None)
+
+
+def test_evidence_script_passes_the_repo_quality_gate() -> None:
+    """`code-quality` is required and audits changed product files with
+    ``check_file``; the evidence generator must clear it before CI does, so a
+    public symbol without a docstring fails here first (#16365)."""
+    assert check_file(SCRIPT) == []

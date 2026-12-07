@@ -200,6 +200,12 @@ def _write_receipt(
 
 
 def main() -> int:
+    """Export the v1 bundle, migrate the trunk to v2, and render the stills.
+
+    Re-arms the v1 ball-impact plan on the derived run, detects the event
+    frames from the v1 face-centre rules, renders the labelled stills, and
+    writes ``receipt.json`` beside them.
+    """
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmpdir:
