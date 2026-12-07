@@ -2314,10 +2314,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16055
 - **Branch:** merged via #16100
-- **PR:** #16100, #16067, #16293
+- **PR:** #16100, #16067, #16293, #16365
 - **Paths:** see #16100
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`4144be07`; collated from changes/16055-align-the-best-match-delivery-face-onto.md)
+- **Last verified:** 2026-12-07 (`9572a449`; collated from changes/16055-wire-the-source-bundle-s-ball-impact-pla.md)
 - **Summary:** Pin the driver_v2_bundle lead-foot unloading and the post-impact lead-side CoP shift as #16055 defect-2 evidence, with a net-CoP load-weighted centroid invariant on the real bundle
 - **Next step:** Shipped in PR #16100.
 
