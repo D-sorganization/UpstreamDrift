@@ -655,7 +655,10 @@ jobs:
           "$audit_python" -m pip install "pip-audit==2.10.0"
 
           set +e
-          run_with_heartbeat "pip-audit JSON report" "$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock --format json --output pip-audit-report.json
+          # The report is generated from the OSV feed. pip-audit's default
+          # PyPI/ESMS mirror carries a subset of published advisories, so an
+          # ESMS-only scan reads a vulnerable pin as a clean tree (#16370).
+          run_with_heartbeat "pip-audit JSON report" "$audit_python" -m pip_audit --timeout 60 -s osv -r requirements-dev.lock --format json --output pip-audit-report.json
           audit_status=$?
           set -e
 
@@ -669,6 +672,13 @@ jobs:
               --waiver-file scripts/config/pip_audit_waivers.json \
               --audit-report pip-audit-report.json
           )
+          # Pull requests need their own High/Critical floor: every step that
+          # declares one lives in security-scans, which only runs at full tier
+          # (#16370). requirements-dev.lock is compiled from the same
+          # pyproject.toml as requirements.lock, so it covers the runtime pins.
+          run_with_heartbeat "pip-audit High/Critical severity gate" "$audit_python" -m scripts.ci.check_pip_audit_severity \
+            --audit-report pip-audit-report.json \
+            --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
       # Code Quality Check (Issue #781 / #15765). The checker status is the

@@ -84,7 +84,7 @@ def test_standard_ci_uses_locked_python_dependencies_for_dev_and_audit() -> None
     assert "-c requirements-dev.lock" not in workflow
 
     assert (
-        '"$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock '
+        '"$audit_python" -m pip_audit --timeout 60 -s osv -r requirements-dev.lock '
         "--format json "
         "--output pip-audit-report.json"
     ) in workflow
