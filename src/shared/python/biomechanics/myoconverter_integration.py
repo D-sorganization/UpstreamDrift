@@ -92,7 +92,30 @@ class MyoConverter:
         return {**default_config, **kwargs}
 
     @staticmethod
-    def _find_converted_xml(output_folder: Path) -> Path:
+    def _snapshot_converted_xml(output_folder: Path) -> dict[Path, tuple[int, int]]:
+        """Record the ``*_cvt*.xml`` files already present before a run.
+
+        The snapshot lets :meth:`_find_converted_xml` ignore models left behind
+        by an earlier conversion that used the same output folder (#16348).
+
+        Args:
+            output_folder: Folder the MyoConverter pipeline will write to.
+
+        Returns:
+            Map of each existing ``*_cvt*.xml`` to its ``(mtime_ns, size)``.
+        """
+        return {
+            entry: (stat.st_mtime_ns, stat.st_size)
+            for entry in output_folder.glob("*_cvt*.xml")
+            if entry.is_file()
+            for stat in (entry.stat(),)
+        }
+
+    @staticmethod
+    def _find_converted_xml(
+        output_folder: Path,
+        preexisting: dict[Path, tuple[int, int]] | None = None,
+    ) -> Path:
         """Locate the final converted MuJoCo XML in the output folder.
 
         Selection is by conversion step rather than by glob order:
@@ -102,6 +125,10 @@ class MyoConverter:
 
         Args:
             output_folder: Folder written by the MyoConverter pipeline.
+            preexisting: Optional :meth:`_snapshot_converted_xml` taken before
+                the run. A file whose ``(mtime_ns, size)`` is unchanged was
+                not written by this run and is not a candidate, so a reused
+                output folder cannot hand back an earlier model.
 
         Returns:
             The ``*_cvt*.xml`` with the highest step number; ties are broken
@@ -110,8 +137,12 @@ class MyoConverter:
         Raises:
             RuntimeError: If the folder holds no convertible output XML.
         """
+        before = preexisting or {}
         candidates = [
-            entry for entry in output_folder.glob("*_cvt*.xml") if entry.is_file()
+            entry
+            for entry in output_folder.glob("*_cvt*.xml")
+            if entry.is_file()
+            and before.get(entry) != (entry.stat().st_mtime_ns, entry.stat().st_size)
         ]
         if candidates:
             return max(
@@ -172,6 +203,7 @@ class MyoConverter:
             from myoconverter.O2MPipeline import O2MPipeline
 
             config = self._build_conversion_config(**kwargs)
+            preexisting = self._snapshot_converted_xml(Path(output_folder))
 
             logger.info(f"Converting OpenSim model: {osim_file}")
             logger.info(f"Output folder: {output_folder}")
@@ -183,7 +215,7 @@ class MyoConverter:
             except (RuntimeError, ValueError, OSError) as e:
                 self._handle_conversion_error(e, osim_file, geometry_folder)
 
-            converted_file = self._find_converted_xml(Path(output_folder))
+            converted_file = self._find_converted_xml(Path(output_folder), preexisting)
             logger.info(f"Conversion successful: {converted_file}")
             return converted_file
 
