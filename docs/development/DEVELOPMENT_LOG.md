@@ -2262,10 +2262,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16066
 - **Branch:** merged via #16103
-- **PR:** #16103, #16104, #16105, #16102
+- **PR:** #16103, #16104, #16105, #16102, #16101
 - **Paths:** see #16103
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-07 (`e3962a9e`; collated from changes/16066-pr3-physics-conservation-gate.md)
+- **Last verified:** 2026-12-07 (`20fed9ae`; collated from changes/16066-pr4-pixel-flicker-gate.md)
 - **Summary:** Add Stage B3 PR 1 fresh-process production export harness, driver_v2_bundle SHA-256 pinning, and anti-mock QC ratchet.
 - **Next step:** Shipped in PR #16103.
 
