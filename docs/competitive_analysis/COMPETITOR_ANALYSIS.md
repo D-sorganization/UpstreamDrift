@@ -8,7 +8,7 @@ This document maintains a comprehensive analysis of the golf technology market, 
 
 This document covers market and product positioning only. Intellectual-property
 considerations are tracked privately and are deliberately out of scope here; see
-`D-sorganization/Copyright-and-Legal-Review`.
+`D-sorganization/Work_Copyright_and_Legal_Review`.
 
 ## Competitor Categories
 

@@ -1,7 +1,7 @@
 # See docker/README.md and ADR-0021 (docs/adr/0021-container-strategy.md) for container policy.
 # Stage 1: Builder — install all Python dependencies into an isolated venv
 # Base image pinned by digest for reproducible builds
-FROM python:3.12-slim@sha256:c2d8472b831337ab296a8ce652e1ba786e9e3034fc445dc58b50a7f5251f0003 AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -157,7 +157,7 @@ RUN set -eu; \
 
 # Stage 2: Runtime — slim production image for the API server
 # Base image pinned by digest for reproducible builds
-FROM python:3.12-slim@sha256:c2d8472b831337ab296a8ce652e1ba786e9e3034fc445dc58b50a7f5251f0003 AS runtime
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 

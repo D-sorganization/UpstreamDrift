@@ -2754,6 +2754,12 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-07 | #15609 | Audit declared joint ROM, affine coupled posture and segment speed limits on piecewise-linear angular histories |
+| 2026-12-07 | #15592 | Add sampled rank and tolerance sensitivity research audit with synthetic controls |
+| 2026-12-06 | #16339 | Gate render rig calibration provenance on a committed reference fixture |
+| 2026-12-06 | #16335 | Mark address, top and impact on the swing wrist and forearm read-out plot from an anatomical event table |
+| 2026-12-06 | #16338 | Pin the unit-gate shard balance receipt against silent drift |
+| 2026-12-06 | #16337 | Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts |
 | 2026-12-06 | #16336 | Show the audited energy ledger (KE, PE, work rate, ZTCF/ZVCF gate) as a native viewer export HUD readout by linking bind_ledger_to_viewer_frames into OverlayFeed |
 | 2026-12-06 | #16333 | Emit fixed joints between consecutive segments in multi-segment URDF export |
 | 2026-12-06 | #16323 | MyoConverter output selection now prefers the highest numbered _cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML. |

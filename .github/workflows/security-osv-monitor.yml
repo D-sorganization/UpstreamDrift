@@ -35,7 +35,10 @@ jobs:
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: "1.23"
+          # osv-scanner@v2.3.1 requires Go >= 1.25.5. setup-go sets
+          # GOTOOLCHAIN=local, so an older pin cannot fetch a newer toolchain
+          # and `go run` exits 1 with no JSON report (#15765).
+          go-version: "1.25.5"
 
       - name: Export OSV JSON for SLA triage
         shell: bash
@@ -47,7 +50,8 @@ jobs:
           scan_status=$?
           set -e
           scan_class=$(python3 scripts/security/triage_osv_findings.py \
-            --classify-exit "$scan_status")
+            --classify-exit "$scan_status" \
+            --osv-json osv-results.json)
           if [ "$scan_class" = "crash" ]; then
             echo "::error::OSV scanner crashed with exit code ${scan_status}"
             exit "$scan_status"

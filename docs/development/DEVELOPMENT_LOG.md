@@ -18,6 +18,32 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15494
+- **Branch:** feat/15494-rank-sensitivity
+- **PR:** #15592, #15609
+- **Paths:** see #15592
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`7e133c94`; collated from changes/15494-audit-declared-joint-rom-affine-coupled.md)
+- **Summary:** Add sampled rank and tolerance sensitivity research audit with synthetic controls
+- **Next step:** Review the unarmed PR; recorded baseline qualification remains open.
+
+### DL-#15249 · Scope Fleet Agent Hooks to Changed Paths so Untouched Main Lint Drift Cannot Drop Verdicts
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15249
+- **Branch:** qwen/15249-agent-hook-change-scope
+- **PR:** #16337
+- **Paths:** see #16337
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`e742aca6`; collated from changes/15249-agent-hook-change-scope.md)
+- **Summary:** Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts
+- **Next step:** Merge the PR once an independent exact-head review passes.
+
 ### DL-#16311 · MyoConverter Output Selection Now Prefers the Highest Numbered _Cvt Step Instead of the First Glob Match, so an Intermediate Model Can No Longer Mask the Final Converted XML.
 
 - **State:** in_review
@@ -443,6 +469,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#15275 · Mark Address, Top and Impact on the Swing Wrist and Forearm Read-Out Plot From an Anatomical Event Table
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15275
+- **Branch:** merged via #16335
+- **PR:** #16335
+- **Paths:** see #16335
+- **Started:** 2026-12-06
+- **Last verified:** 2026-12-06 (`8af20a2a`; collated from changes/15275-mark-address-top-and-impact-on-the-swing.md)
+- **Summary:** Mark address, top and impact on the swing wrist and forearm read-out plot from an anatomical event table
+- **Next step:** Shipped in PR #16335.
+
 ### DL-#16314 · Emit Fixed Joints Between Consecutive Segments in Multi-Segment URDF Export
 
 - **State:** shipped
@@ -605,10 +644,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263, #16278, #16287
+- **PR:** #16263, #16278, #16287, #16338
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-06 (`3ca6702e`; collated from changes/16255-refresh-drifted-unit-gate-timings.md)
+- **Last verified:** 2026-12-06 (`3baf3bf9`; collated from changes/16255-pin-the-unit-gate-shard-balance-receipt.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
 - **Next step:** Shipped in PR #16263.
 
@@ -2431,10 +2470,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15448
 - **Branch:** merged via #16002
-- **PR:** #16002, #16199
+- **PR:** #16002, #16199, #16339
 - **Paths:** see #16002
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`edd1ac24`; collated from changes/15448-scene-builders-now-load-mujoco-lighting.md)
+- **Last verified:** 2026-12-06 (`c8e085cc`; collated from changes/15448-gate-render-rig-calibration-provenance-o.md)
 - **Summary:** Add versioned RenderRigSettings schema (render-rig-v1), MuJoCo scene_lighting bridge, and reference-calibrated frame qualification
 - **Next step:** Shipped in PR #16002.
 
