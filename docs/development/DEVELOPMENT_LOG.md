@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16349 · Label the Anthropometrics URDF Export Metadata-Only and Guard Dynamics Consumption
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16349
+- **Branch:** qwen/16349-urdf-metadata-only-guard
+- **PR:** #16360
+- **Paths:** see #16360
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`536360b2`; collated from changes/16349-label-the-anthropometrics-urdf-export-me.md)
+- **Summary:** Label the anthropometrics URDF export metadata-only and guard dynamics consumption
+- **Next step:** Independent exact-head review by a non-Qwen provider, then arm
+
 ### DL-#16356 · Shadow-Module Ledger Waivers Are Now Owned and Time-Boxed
 
 - **State:** in_review
@@ -507,6 +520,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Next step:** Follow COMPLETION_HANDOFF_20260916.md: restore clean-runtime native providers, coordinate #10260 finite-weld derivative qualification, produce articulated feasibility evidence, fit0.90 s and deliver repeatable reports. Run102 remains rejected; no new compute launched by this review.
 
 ## Shipped (Last 90 Days)
+
+### DL-#16348 · MyoConverter Conversion Ignores *_Cvt*.xml Left in a Reused Output Folder by an Earlier Run.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16348
+- **Branch:** claude/16348-myoconverter-output-isolation
+- **PR:** #16361
+- **Paths:** see #16361
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`1fd34364`; collated from changes/16348-myoconverter-conversion-ignores-cvt-xml.md)
+- **Summary:** MyoConverter conversion ignores *_cvt*.xml left in a reused output folder by an earlier run.
+- **Next step:** Shipped in PR #16361.
 
 ### DL-#15275 · Mark Address, Top and Impact on the Swing Wrist and Forearm Read-Out Plot From an Anatomical Event Table
 
