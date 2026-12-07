@@ -337,6 +337,12 @@ GIRDLE_RANGE_MAX_DEG: float = 20.0
 class Lane:
     """Capture, ground, stance and bounds shared by every stage."""
 
+    #: How the tracking reference crossed impact (#16082 Option B); set by
+    #: ``smooth_lane``.
+    impulse_ramp_report: dict[str, Any] | None = None
+    #: Opt-in for that ramp; off until reference and plant latch agree (#16131).
+    impulse_ramp_enabled: bool = False
+
     def __init__(
         self,
         labels: tuple[str, ...] | None = None,
@@ -740,6 +746,8 @@ class Lane:
             report["time_s"] = float(self.times[self.impact_index] - self.times[0])
         if self.impact_time_s is not None:
             report["impact_time_s"] = float(self.impact_time_s)
+        if self.impulse_ramp_report is not None:
+            report["impulse_ramp"] = self.impulse_ramp_report
         if self.pre_contact_cutoff_hz is not None:
             report["pre_contact_cutoff_hz"] = float(self.pre_contact_cutoff_hz)
         if self.release_cutoff is not None:
@@ -837,6 +845,7 @@ class Lane:
     def pit_targets_for(
         self, frames: Sequence[int], weight: float
     ) -> dict[str, tuple[Sequence[float], Sequence[float], float]]:
+        """Elbow-pit axis targets (``LS``/``RS``) for ``frames``; sides without a pit are omitted."""
         out: dict[str, tuple[Sequence[float], Sequence[float], float]] = {}
         for side in ("L", "R"):
             pit = self.marker_pit(side, frames)
@@ -880,6 +889,7 @@ class Lane:
         q_start: np.ndarray,
         frames: Sequence[int] | None = None,
     ) -> tuple[np.ndarray, list[Any]]:
+        """IK solve over ``frames`` (pit targets only), or every frame with full axis targets."""
         if frames is not None:
             pits = self.pit_targets_per_frame(0.01) if self.anthropometric else None
             return self._solve(kin, q_start, frames, pits)
@@ -914,6 +924,7 @@ class Lane:
     def pinned_rms(
         self, spec_bytes: bytes, attachments: dict, q_start: np.ndarray
     ) -> float:
+        """Marker RMS (m) of the calibration-frame solve for this spec and attachments."""
         from src.shared.python.motion_matching.pipeline.reference import marker_errors
 
         _, kin = self.kinematics(spec_bytes, attachments)
@@ -1044,9 +1055,21 @@ def add_trajectory_convergence_arguments(parser: Any) -> None:
     )
 
 
-def apply_stance_arguments(lane: Lane, args: Any) -> None:
-    """Hand ``lane`` the stance flags of ``args`` (#15296): the free slide of
-    the first full-capture solve and the soft anchor of every planted one."""
+def add_impulse_ramp_argument(parser: Any) -> None:
+    """``--impulse-ramp``: opt in to the #16082 tracking ramp (default off)."""
+    parser.add_argument(
+        "--impulse-ramp",
+        action="store_true",
+        help="opt in to the #16082 exact impulse ramp in tracking references "
+        "(off: it leads the plant impact latch by ~7.5 ms, #16131)",
+    )
+
+
+def apply_lane_arguments(lane: Lane, args: Any) -> None:
+    """Hand ``lane`` the per-lane flags of ``args``: the free slide of the
+    first full-capture solve and the soft anchor of every planted one
+    (#15296), and the impulse-ramp opt-in (#16131)."""
+    lane.impulse_ramp_enabled = bool(getattr(args, "impulse_ramp", False))
     lane.stance_slide = bool(getattr(args, "ik_free_stance_slide", False))
     lane.set_stance_anchor(
         getattr(args, "ik_stance_anchor_weight", None),

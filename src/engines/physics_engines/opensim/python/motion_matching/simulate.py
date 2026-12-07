@@ -208,6 +208,72 @@ def _load_model(osim_path: Path) -> Any:
 # --------------------------------------------------------------------------- #
 
 
+def _check_controller_shape(coeffs: npt.NDArray[np.float64], n_actuators: int) -> None:
+    """Require a 2-D ``(n_actuators, COEFFS_PER_JOINT)`` coefficient matrix."""
+    if coeffs.ndim != 2:
+        raise ValueError(f"coeffs must be 2D; got ndim={coeffs.ndim}")
+    if coeffs.shape[1] != COEFFS_PER_JOINT:
+        msg = f"coeffs must have {COEFFS_PER_JOINT} columns; got shape {coeffs.shape}"
+        raise ValueError(msg)
+    if coeffs.shape[0] != n_actuators:
+        msg = (
+            f"coeffs has {coeffs.shape[0]} rows but "
+            f"{n_actuators} actuators were provided"
+        )
+        raise ValueError(msg)
+
+
+def _coerce_theta(
+    theta: npt.NDArray[np.float64], shape: tuple[int, ...]
+) -> npt.NDArray[np.float64]:
+    """Return ``theta`` (flat or matrix) as a float array of ``shape``."""
+    arr = np.asarray(theta, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr.reshape(shape)
+    if arr.shape != shape:
+        raise ValueError(f"theta has shape {arr.shape}; expected {shape}")
+    return arr
+
+
+@dataclass
+class _SampleBuffers:
+    """Per-sample output buffers filled by :func:`_record_sample`."""
+
+    q: npt.NDArray[np.float64]
+    qd: npt.NDArray[np.float64]
+    qdd: npt.NDArray[np.float64]
+    tau: npt.NDArray[np.float64]
+    grip: npt.NDArray[np.float64]
+    grip_quat: npt.NDArray[np.float64]
+    club: npt.NDArray[np.float64]
+    club_quat: npt.NDArray[np.float64]
+
+    @classmethod
+    def allocate(cls, n_samples: int, n_coords: int, n_act: int) -> _SampleBuffers:
+        """Allocate uninitialised buffers for ``n_samples`` samples."""
+        if min(n_samples, n_coords, n_act) < 0:
+            raise ValueError("buffer dimensions must be non-negative")
+
+        def buf(width: int) -> npt.NDArray[np.float64]:
+            return np.empty((n_samples, width), dtype=np.float64)
+
+        return cls(
+            q=buf(n_coords),
+            qd=buf(n_coords),
+            qdd=buf(n_coords),
+            tau=buf(n_act),
+            grip=buf(3),
+            grip_quat=buf(4),
+            club=buf(3),
+            club_quat=buf(4),
+        )
+
+    def fill_nan_from(self, i: int) -> None:
+        """Pad samples ``i:`` with NaN so the output shape postcondition holds."""
+        for buf in vars(self).values():
+            buf[i:] = np.nan
+
+
 def _make_controller_class() -> type:  # noqa: C901, PLR0915 -- factory holds class body
     """Build the ``PolynomialTorqueController`` subclass lazily.
 
@@ -238,21 +304,7 @@ def _make_controller_class() -> type:  # noqa: C901, PLR0915 -- factory holds cl
             self._validate_shape()
 
         def _validate_shape(self) -> None:
-            if self._coeffs.ndim != 2:
-                msg = f"coeffs must be 2D; got ndim={self._coeffs.ndim}"
-                raise ValueError(msg)
-            if self._coeffs.shape[1] != COEFFS_PER_JOINT:
-                msg = (
-                    f"coeffs must have {COEFFS_PER_JOINT} columns; "
-                    f"got shape {self._coeffs.shape}"
-                )
-                raise ValueError(msg)
-            if self._coeffs.shape[0] != len(self._actuator_names):
-                msg = (
-                    f"coeffs has {self._coeffs.shape[0]} rows but "
-                    f"{len(self._actuator_names)} actuators were provided"
-                )
-                raise ValueError(msg)
+            _check_controller_shape(self._coeffs, len(self._actuator_names))
 
         # --- Public accessors (used by tests + fit driver) --------------- #
 
@@ -264,13 +316,7 @@ def _make_controller_class() -> type:  # noqa: C901, PLR0915 -- factory holds cl
                     ``(n_joints, 7)`` matrix matching the controller's
                     actuator count.
             """
-            arr = np.asarray(theta, dtype=np.float64)
-            if arr.ndim == 1:
-                arr = arr.reshape(self._coeffs.shape)
-            if arr.shape != self._coeffs.shape:
-                msg = f"theta has shape {arr.shape}; expected {self._coeffs.shape}"
-                raise ValueError(msg)
-            self._coeffs[...] = arr
+            self._coeffs[...] = _coerce_theta(theta, self._coeffs.shape)
 
         def get_theta(self) -> npt.NDArray[np.float64]:
             """Return a copy of the current coefficient matrix."""
@@ -301,16 +347,11 @@ def _make_controller_class() -> type:  # noqa: C901, PLR0915 -- factory holds cl
             t = float(state.getTime())
             tau = evaluate_polynomial_torque(self._coeffs, t)
 
-            # Build a SimTK::Vector of length 1 for each actuator and add.
-            # The controls vector indexing is [actuator_idx_in_model];
-            # we wired the controller to actuators in order of insertion.
+            # ``controls`` is indexed by model-global control index, cached
+            # per actuator by ``_bind_indices``. SimTK::Vector has no
+            # operator+= in Python, so add via ``get``/``set``.
             for j in range(len(self._actuator_names)):
-                # ``getModel().getActuators().get(name).getControlIndex(0)``
-                # would be one-indexed safe; instead we use the controller's
-                # getActuatorSet(), which OpenSim populates from
-                # ``addActuator``. This stays LOD-2.
                 act_idx = self._actuator_index_in_controls[j]
-                # SimTK::Vector add via ``set`` (no operator+= in Python).
                 controls.set(act_idx, controls.get(act_idx) + float(tau[j]))
 
         # Internal mapping populated by the simulate harness after the
@@ -375,10 +416,8 @@ def simulate_with_coefficients(
     osim_path = _resolve_osim_path(opts.osim_path)
     model = _load_model(osim_path)
 
-    # Optional gravity override.
     if opts.gravity is not None:
-        g = np.asarray(opts.gravity, dtype=np.float64)
-        model.setGravity(osim.Vec3(float(g[0]), float(g[1]), float(g[2])))
+        model.setGravity(osim.Vec3(*(float(g) for g in opts.gravity)))
 
     # ----- Validate theta shape (CROSS_ENGINE_PARITY_SPEC.md §2.2) ----- #
     n_coords = int(model.getNumCoordinates())
@@ -387,109 +426,26 @@ def simulate_with_coefficients(
     theta_arr = validate_theta(theta, n_joints=n_act)
     coeffs = theta_arr.reshape(n_act, COEFFS_PER_JOINT)
 
-    # ----- Wire the polynomial torque controller ----------------------- #
-    Controller = _make_controller_class()
-    controller = Controller(coeffs=coeffs, actuator_names=actuator_names)
-    actuator_set = model.getActuators()
-    control_indices = []
-    for name in actuator_names:
-        actuator = actuator_set.get(name)
-        controller.addActuator(actuator)
-        # Each CoordinateActuator has exactly one control input.
-        # We rely on insertion order matching getActuators() order;
-        # fall back to a global control-vector index probe below.
-        control_indices.append(_actuator_global_control_index(model, name))
-    controller._bind_indices(control_indices)
-    model.addController(controller)
+    controller = _wire_controller(model, coeffs, actuator_names)
 
     # ----- Build the system + state ------------------------------------ #
     state = model.initSystem()
 
-    # Apply initial_pose overrides AFTER initSystem (mutating Coordinate
-    # values on the live SimTK::State is the supported path; setting the
-    # default values must happen before initSystem and would invalidate
-    # the cache).
+    # initial_pose edits the live SimTK::State, so it must follow initSystem
+    # (changing default values afterwards would invalidate the cache).
     _apply_initial_pose(model, state, initial_pose)
 
-    # ----- Allocate output buffers ------------------------------------- #
-    n_steps = int(round(opts.t_final / opts.dt))
-    if not np.isclose(n_steps * opts.dt, opts.t_final, rtol=1e-9, atol=1e-12):
-        n_steps = int(np.ceil(opts.t_final / opts.dt))
-    n_samples = n_steps + 1
-
-    time_grid = np.arange(n_samples, dtype=np.float64) * opts.dt
-    q_traj = np.empty((n_samples, n_coords), dtype=np.float64)
-    qd_traj = np.empty((n_samples, n_coords), dtype=np.float64)
-    qdd_traj = np.empty((n_samples, n_coords), dtype=np.float64)
-    tau_traj = np.empty((n_samples, n_act), dtype=np.float64)
-    grip_pos = np.empty((n_samples, 3), dtype=np.float64)
-    grip_quat = np.empty((n_samples, 4), dtype=np.float64)
-    club_pos = np.empty((n_samples, 3), dtype=np.float64)
-    club_quat = np.empty((n_samples, 4), dtype=np.float64)
+    n_steps = _step_count(opts.t_final, opts.dt)
+    time_grid = np.arange(n_steps + 1, dtype=np.float64) * opts.dt
+    bufs = _SampleBuffers.allocate(n_steps + 1, n_coords, n_act)
 
     # ----- Integrate sample-by-sample using osim.Manager --------------- #
     manager = osim.Manager(model)
     manager.setIntegratorAccuracy(opts.accuracy)
     state.setTime(0.0)
     manager.initialize(state)
-
-    solver_status = "success"
     t_start = _time.perf_counter()
-
-    # Record sample 0 (initial conditions).
-    _record_sample(
-        model,
-        state,
-        controller,
-        0,
-        time_grid,
-        q_traj,
-        qd_traj,
-        qdd_traj,
-        tau_traj,
-        grip_pos,
-        grip_quat,
-        club_pos,
-        club_quat,
-    )
-
-    try:
-        for i in range(1, n_samples):
-            target_time = float(time_grid[i])
-            state = manager.integrate(target_time)
-            _record_sample(
-                model,
-                state,
-                controller,
-                i,
-                time_grid,
-                q_traj,
-                qd_traj,
-                qdd_traj,
-                tau_traj,
-                grip_pos,
-                grip_quat,
-                club_pos,
-                club_quat,
-            )
-    except RuntimeError as err:  # pragma: no cover -- exercised by stress tests
-        solver_status = "failed"
-        # Pad un-recorded samples with NaN so postcondition shape holds.
-        for buf in (
-            q_traj,
-            qd_traj,
-            qdd_traj,
-            tau_traj,
-            grip_pos,
-            grip_quat,
-            club_pos,
-            club_quat,
-        ):
-            buf[i:] = np.nan  # noqa: PLW2901 -- intentional fill
-        meta_err: dict[str, Any] = {"integrator_error": str(err)}
-    else:
-        meta_err = {}
-
+    meta_err = _integrate(manager, model, state, controller, time_grid, bufs)
     duration_s = _time.perf_counter() - t_start
 
     meta: dict[str, Any] = {
@@ -509,15 +465,15 @@ def simulate_with_coefficients(
 
     return SimOut(
         time=time_grid,
-        q=q_traj,
-        qd=qd_traj,
-        qdd=qdd_traj,
-        tau=tau_traj,
-        grip=grip_pos,
-        grip_quat=grip_quat,
-        clubhead=club_pos,
-        club_quat=club_quat,
-        solver_status=solver_status,
+        q=bufs.q,
+        qd=bufs.qd,
+        qdd=bufs.qdd,
+        tau=bufs.tau,
+        grip=bufs.grip,
+        grip_quat=bufs.grip_quat,
+        clubhead=bufs.club,
+        club_quat=bufs.club_quat,
+        solver_status="failed" if meta_err else "success",
         duration_s=float(duration_s),
         meta=meta,
     )
@@ -610,45 +566,79 @@ def _apply_initial_pose(
     model.assemble(state)
 
 
-def _record_sample(  # noqa: PLR0913 -- buffers required for vectorised fill
-    model: Any,
-    state: Any,
-    controller: Any,
-    i: int,
-    time_grid: npt.NDArray[np.float64],
-    q_traj: npt.NDArray[np.float64],
-    qd_traj: npt.NDArray[np.float64],
-    qdd_traj: npt.NDArray[np.float64],
-    tau_traj: npt.NDArray[np.float64],
-    grip_pos: npt.NDArray[np.float64],
-    grip_quat: npt.NDArray[np.float64],
-    club_pos: npt.NDArray[np.float64],
-    club_quat: npt.NDArray[np.float64],
+def _record_sample(
+    model: Any, state: Any, controller: Any, i: int, bufs: _SampleBuffers
 ) -> None:
-    """Snapshot ``(q, qd, qdd, tau, grip, clubhead)`` into output buffers."""
+    """Snapshot ``(q, qd, qdd, tau, grip, clubhead)`` into sample ``i`` of ``bufs``."""
     # Realize to acceleration so qdd is valid.
     model.realizeAcceleration(state)
 
     coord_set = model.getCoordinateSet()
-    n = coord_set.getSize()
-    for j in range(n):
+    for j in range(coord_set.getSize()):
         c = coord_set.get(j)
-        q_traj[i, j] = c.getValue(state)
-        qd_traj[i, j] = c.getSpeedValue(state)
-        qdd_traj[i, j] = c.getAccelerationValue(state)
+        bufs.q[i, j] = c.getValue(state)
+        bufs.qd[i, j] = c.getSpeedValue(state)
+        bufs.qdd[i, j] = c.getAccelerationValue(state)
 
     # Sample torque from the controller's polynomial law (cheaper than
     # walking the actuator force outputs).
     t_now = float(state.getTime())
-    tau_traj[i, :] = evaluate_polynomial_torque(controller.get_theta(), t_now)
+    bufs.tau[i, :] = evaluate_polynomial_torque(controller.get_theta(), t_now)
 
-    # Mirror the chronology metadata.
-    time_grid[i]  # noqa: B018 -- index check
     pose = extract_full_pose(state, model)
-    grip_pos[i] = pose["grip_pos"]
-    grip_quat[i] = pose["grip_quat"]
-    club_pos[i] = pose["clubhead_pos"]
-    club_quat[i] = pose["clubhead_quat"]
+    bufs.grip[i] = pose["grip_pos"]
+    bufs.grip_quat[i] = pose["grip_quat"]
+    bufs.club[i] = pose["clubhead_pos"]
+    bufs.club_quat[i] = pose["clubhead_quat"]
+
+
+def _wire_controller(
+    model: Any, coeffs: npt.NDArray[np.float64], actuator_names: list[str]
+) -> Any:
+    """Attach a polynomial torque controller driving ``actuator_names``."""
+    controller = _make_controller_class()(coeffs=coeffs, actuator_names=actuator_names)
+    actuator_set = model.getActuators()
+    control_indices = []
+    for name in actuator_names:
+        controller.addActuator(actuator_set.get(name))
+        # Each CoordinateActuator has exactly one control input; probe its
+        # model-global control-vector index rather than trusting order.
+        control_indices.append(_actuator_global_control_index(model, name))
+    controller._bind_indices(control_indices)
+    model.addController(controller)
+    return controller
+
+
+def _step_count(t_final: float, dt: float) -> int:
+    """Number of ``dt`` steps covering ``[0, t_final]`` (rounded up off-grid)."""
+    n_steps = int(round(t_final / dt))
+    if not np.isclose(n_steps * dt, t_final, rtol=1e-9, atol=1e-12):
+        n_steps = int(np.ceil(t_final / dt))
+    return n_steps
+
+
+def _integrate(
+    manager: Any,
+    model: Any,
+    state: Any,
+    controller: Any,
+    time_grid: npt.NDArray[np.float64],
+    bufs: _SampleBuffers,
+) -> dict[str, Any]:
+    """Record every grid sample; return ``{"integrator_error": ...}`` on failure.
+
+    Postcondition: every buffer row is either recorded or NaN-padded.
+    """
+    _record_sample(model, state, controller, 0, bufs)
+    i = 1
+    try:
+        for i in range(1, time_grid.size):
+            state = manager.integrate(float(time_grid[i]))
+            _record_sample(model, state, controller, i, bufs)
+    except RuntimeError as err:
+        bufs.fill_nan_from(i)
+        return {"integrator_error": str(err)}
+    return {}
 
 
 __all__ = [

@@ -3,9 +3,11 @@
 Backends register a :class:`HandVisualBackend`; the registry never chooses a
 default backend. Built-in backends register lazily: each module path in
 ``_BUILTIN_BACKEND_MODULES`` is imported the first time the registry is read
-and its ``register()`` is called. Contact geometry is not handled here; it
-stays on the capsule pads. The shared poser (``posing.py``) is not part of
-this registry.
+and its ``register()`` is called. A module is remembered only once it returns,
+so a built-in that fails to load is retried by the next read instead of
+leaving the registry permanently short of the modules behind it. Contact
+geometry is not handled here; it stays on the capsule pads. The shared poser
+(``posing.py``) is not part of this registry.
 """
 
 from __future__ import annotations
@@ -34,10 +36,12 @@ _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 _BUILTIN_BACKEND_MODULES: tuple[str, ...] = (
     "src.shared.python.model_appearance.hand_backends.myohand",
     "src.shared.python.model_appearance.hand_backends.skinned_human",
+    "src.shared.python.model_appearance.hand_backends.procedural_skin",
+    "src.shared.python.model_appearance.hand_backends.shadow",
 )
 
 _REGISTRY: dict[str, HandVisualBackend] = {}
-_builtins_loaded = False
+_LOADED_BUILTIN_MODULES: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,7 @@ class HandVisualBackend:
     default_enabled: bool = True
 
     def __post_init__(self) -> None:
+        """Reject a non-callable builder or capabilities that are not a frozenset."""
         if not callable(self.builder):
             raise TypeError(f"builder for {self.name!r} must be callable")
         if not isinstance(self.capabilities, frozenset):
@@ -119,12 +124,17 @@ def build_hand_visual(
 
 
 def _ensure_builtin_backends() -> None:
-    global _builtins_loaded
-    if _builtins_loaded:
-        return
-    _builtins_loaded = True
+    """Import each built-in backend module that has not registered yet.
+
+    A module is recorded only once its ``register()`` returns, so a built-in
+    that fails to load stays retryable instead of freezing the registry at
+    whichever prefix happened to load first.
+    """
     for module_path in _BUILTIN_BACKEND_MODULES:
+        if module_path in _LOADED_BUILTIN_MODULES:
+            continue
         importlib.import_module(module_path).register()
+        _LOADED_BUILTIN_MODULES.add(module_path)
 
 
 __all__ = [

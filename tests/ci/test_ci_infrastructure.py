@@ -855,12 +855,9 @@ class TestCIEnvironmentCompatibility:
 
         assert "id: token-check" in workflow
         assert "gh auth status" in workflow
-        assert (
-            "for candidate in BOT_PAT_TOKEN RUNNER_CHECK_TOKEN_VALUE DEFAULT_GITHUB_TOKEN"
-            in workflow
-        )
-        assert "trying next candidate" in workflow
-        assert "BOT_TRIGGER_TOKEN=$token" in workflow
+        assert "steps.app-token.outputs.token" in workflow
+        assert "can_trigger=false" in workflow
+        assert "BOT_PAT" not in workflow
         assert "steps.token-check.outputs.can_trigger == 'true'" in workflow
 
     def test_bot_ci_trigger_never_dispatches_full_audit_ci_on_pr_heads(

@@ -62,6 +62,7 @@ def plain_rgba(key: str) -> tuple[float, float, float, float]:
 
 
 def _skin(rgb: tuple[float, float, float]) -> Material:
+    """Build a lightly textured skin swatch from an RGB triplet."""
     return Material(
         (*rgb, 1.0),
         roughness=0.55,
@@ -99,6 +100,10 @@ MATERIALS: dict[str, Material] = {
     "cap_red": Material(
         (0.62, 0.10, 0.10, 1.0), 0.85, texture=Texture("noise", noise=0.04)
     ),
+    "hat_straw": Material(
+        (0.72, 0.59, 0.35, 1.0), 0.95, texture=Texture("noise", noise=0.05)
+    ),
+    "hat_band_dark": Material((0.12, 0.08, 0.05, 1.0), 0.9),
     "eye_white": Material((0.96, 0.96, 0.94, 1.0), 0.2),
     "iris_dark": Material((0.10, 0.07, 0.05, 1.0), 0.15),
     "iris_blue_grey": Material((0.36, 0.47, 0.56, 1.0), 0.15),
@@ -170,6 +175,34 @@ for _hair in defaults.hair_palette():
     MATERIALS[f"brow_{_hair['id']}"] = Material(
         (*(c * BROW_DARKEN for c in _hair["srgb"]), 1.0), 0.9
     )
+# Close-cropped beard exposes some skin between hairs. Use the chosen skin and
+# hair swatches rather than painting every face with an opaque black patch.
+for _skin_name in (*SKIN_TONES, *defaults.skin_aliases()):
+    for _hair in defaults.hair_palette():
+        _skin_rgb = MATERIALS[_skin_name].rgba[:3]
+        _hair_rgb = _hair["srgb"]
+        MATERIALS[f"beard_{_skin_name}_{_hair['id']}"] = Material(
+            (
+                *(
+                    0.75 * s + 0.25 * h
+                    for s, h in zip(_skin_rgb, _hair_rgb, strict=True)
+                ),
+                1.0,
+            ),
+            0.9,
+        )
+        # Dense facial hair covers the skin more fully than stubble, so bias
+        # the short-beard shell toward the selected hair swatch.
+        MATERIALS[f"dense_beard_{_skin_name}_{_hair['id']}"] = Material(
+            (
+                *(
+                    0.45 * s + 0.55 * h
+                    for s, h in zip(_skin_rgb, _hair_rgb, strict=True)
+                ),
+                1.0,
+            ),
+            0.94,
+        )
 CLUB_FINISHES = ("satin_steel", "chrome", "graphite", "black_pvd")
 
 # The lower-body garment is keyed on the thigh; the pelvis always wears it.
@@ -713,6 +746,7 @@ def check_references(doc: AppearanceDocument) -> None:
 
 
 def rule_for_body(doc: AppearanceDocument, body_name: str) -> SegmentRule | None:
+    """Find the first case-insensitive appearance rule for a body."""
     lowered = body_name.lower()
     for rule in doc.segments:
         if fnmatchcase(lowered, rule.match.lower()):

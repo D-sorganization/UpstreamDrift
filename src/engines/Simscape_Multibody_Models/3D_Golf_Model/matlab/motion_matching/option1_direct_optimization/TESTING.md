@@ -151,7 +151,7 @@ function surrogateopt_completes_in_under_5min(testCase)
 end
 ```
 
-This test is marked `slow` and excluded from the fast CI pass per [CLAUDE.md — Test markers](../../../../../../CLAUDE.md). It runs on the nightly.
+This test is marked `slow` and excluded from the fast CI pass per [CLAUDE.md — Test markers](../../../../../../../CLAUDE.md). It runs on the nightly.
 
 ### `test_result_struct_contains_all_provenance_fields` — Issue #024
 
@@ -222,7 +222,7 @@ disp(table(results));
 assert(all([results.Passed]), "tests failed; do not push");
 ```
 
-And on the Python side (for the file-size budget and TODO/FIXME checks per [CLAUDE.md — CI Requirements](../../../../../../CLAUDE.md#ci-requirements-all-must-pass)):
+And on the Python side (for the file-size budget and TODO/FIXME checks per [CLAUDE.md — CI Requirements](../../../../../../../CLAUDE.md#ci-requirements-all-must-pass)):
 
 ```bash
 python3 scripts/ci/check_file_size_budget.py
@@ -231,7 +231,7 @@ python3 -m ruff check src/  # if any Python was added
 
 ## Test categorization
 
-Per the markers in [CLAUDE.md — Test markers](../../../../../../CLAUDE.md):
+Per the markers in [CLAUDE.md — Test markers](../../../../../../../CLAUDE.md):
 
 | Test                                                                  | Marker                           | Where it runs  |
 | --------------------------------------------------------------------- | -------------------------------- | -------------- |
@@ -244,4 +244,4 @@ Per the markers in [CLAUDE.md — Test markers](../../../../../../CLAUDE.md):
 | `test_result_struct_contains_all_provenance_fields`                   | `unit`                           | Every CI run   |
 | `test_cache_hit_returns_identical_result`                             | `unit`                           | Every CI run   |
 
-The `unit`-marked subset must complete in under 60 s to fit the [CLAUDE.md pytest timeout](../../../../../../CLAUDE.md#development-commands).
+The `unit`-marked subset must complete in under 60 s to fit the [CLAUDE.md pytest timeout](../../../../../../../CLAUDE.md#development-commands).

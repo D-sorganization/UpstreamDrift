@@ -1,5 +1,8 @@
 """Markdown report of a speed-continuation run (SHOW-C3c slice 3, #14559).
 
+A rung seeded from an accepted solve adds a ``Warm start:`` line under the
+table naming that source speed.  A cold start at the matched swing adds nothing.
+
 Columns per rung: target and achieved mph; face, path and AoA error (measured
 minus target, deg, ``n/a`` when unobservable); face-to-path (deg); the weighted
 squared deviation (cost) of ``ImpactTarget.deviation``, which is unitless and
@@ -46,11 +49,14 @@ _HEADER = (
 )
 
 
-def _kinematic_text(hit: KinematicBinding) -> str:
+def _kinematic_text(
+    hit: KinematicBinding, assumed: frozenset[tuple[str, str]] = frozenset()
+) -> str:
     unit = "deg" if hit.kind == "ROM" else "deg/s"
+    marker = " [assumed]" if is_assumed(hit.joint, hit.kind, hit.side, assumed) else ""
     return (
         f"{hit.joint} {hit.kind} {hit.peak:.1f} / {hit.limit:.1f} {unit} "
-        f"({hit.utilisation:.1%})"
+        f"({hit.utilisation:.1%}){marker}"
     )
 
 
@@ -70,7 +76,12 @@ def _status(
                 "an uncited limit, not a finding about the athlete"
             )
         return f"rejected: exceeds {names} limit; probable miscalibration (D29)"
-    return BLOCKED if not point.feasible else "ok"
+    base = BLOCKED if not point.feasible else "ok"
+    on_prior = [h for h in hits if is_assumed(h.joint, h.kind, h.side, assumed)]
+    if not on_prior:
+        return base
+    names = ", ".join(f"{h.joint} {h.kind}" for h in on_prior)
+    return f"{base}; binds on assumed {names} limit (D32)"
 
 
 def _signed(value: float) -> str:
@@ -84,7 +95,7 @@ def _row(
     assumed: frozenset[tuple[str, str]] = frozenset(),
 ) -> str:
     torque = ", ".join(point.solution.binding_joints) or "-"
-    kinematic = "; ".join(_kinematic_text(h) for h in hits) or "-"
+    kinematic = "; ".join(_kinematic_text(h, assumed) for h in hits) or "-"
     status = _status(point, hits, assumed)
     sol = point.solution
     return (
@@ -106,6 +117,22 @@ def _bound_joints(
     return names
 
 
+def _warm_start_line(result: ContinuationResult) -> str | None:
+    """One line naming each rung that was seeded from an accepted speed.
+
+    A cold start (matched swing) is omitted. ``None`` when every rung is cold,
+    so a report that never warm-started stays unchanged.
+    """
+    seeded = [
+        f"{point.speed_target_mph:.0f} mph seeded from {point.warm_start_mph:.0f} mph"
+        for point in result.points
+        if point.warm_start_mph is not None
+    ]
+    if not seeded:
+        return None
+    return "Warm start: " + "; ".join(seeded)
+
+
 def render_continuation_report(
     result: ContinuationResult,
     kinematic_by_rung: Sequence[Sequence[KinematicBinding]],
@@ -113,24 +140,46 @@ def render_continuation_report(
     held_joints: Sequence[str] = (),
     fidelity_note: str = "",
     assumed_limits: frozenset[tuple[str, str]] = frozenset(),
+    unchecked_rom: Sequence[str] = (),
 ) -> str:
     """Markdown table of every rung with its bindings and limit provenance.
 
     ``assumed_limits`` is ``PhysiologicalEnvelope.assumed_limits()``: a rung whose
     breaches all sit on assumed ``(joint, kind)`` limits reads assumption-limited
     (D32); by default nothing is assumed, so every breach reads as a probable miss.
+    A binding on an assumed limit is marked ``[assumed]`` and a rung that is ``ok``
+    or blocked while binding on one says so in its status (#14561), so a ladder
+    result never silently rests on an uncited prior.
+
+    ``unchecked_rom`` is ``PhysiologicalEnvelope.unbounded_rom_slots`` restricted
+    to the controlled joints: the spec declares no range for them, so ROM can
+    never bind there, and the report says so under the table.  A rung whose
+    ``warm_start_mph`` is set adds one ``Warm start:`` line naming that source.
     """
     require(
         len(kinematic_by_rung) == len(result.points),
         "need one kinematic-binding list per rung",
         (len(kinematic_by_rung), len(result.points)),
     )
+    require(
+        len(set(unchecked_rom)) == len(unchecked_rom),
+        "unchecked_rom joints must be unique",
+        tuple(unchecked_rom),
+    )
     rows = [
         _row(p, hits, assumed_limits)
         for p, hits in zip(result.points, kinematic_by_rung, strict=True)
     ]
     lines = [_HEADER, "|" + " --- |" * 10, *rows, ""]
+    warm = _warm_start_line(result)
+    if warm is not None:
+        lines.append(warm)
     lines.append(f"Held joints: {', '.join(held_joints) or 'none'}")
+    if unchecked_rom:
+        lines.append(
+            "ROM unchecked (no declared range, can never bind): "
+            + ", ".join(unchecked_rom)
+        )
     notes = [
         f"- {name}: {limit_notes[name]}"
         for name in _bound_joints(result, kinematic_by_rung)

@@ -1,0 +1,21 @@
+{
+  "issue": 16198,
+  "reason": "hip_rotation_zero and apply_hip_calibration met the architecture budget after the calibration split (PR #16198)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/hip_calibration.py",
+      "apply_hip_calibration",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/motion_matching/hip_calibration.py",
+      "hip_rotation_zero",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/motion_matching/hip_calibration.py",
+      "hip_rotation_zero",
+      "parameters"
+    ]
+  ]
+}

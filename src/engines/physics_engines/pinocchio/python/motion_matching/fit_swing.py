@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import logging
 import time as _time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -520,37 +521,22 @@ def _analytical_jacobian(
     The recovery test verifies this is sufficient for sub-1% parameter
     recovery.
     """
-    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
-
     n_jac_eval_counter[0] += 1
     n_joints = int(theta.shape[0] // COEFFS_PER_JOINT)
 
     # Forward simulate (we need the trajectory to linearise around).
     out = simulate_with_coefficients(theta, sim_options)
     n = out.t.shape[0]
-
-    # Resolve model + data fresh (cannot reuse simulate's internal data).
-    urdf_path = _resolve_urdf_path(sim_options.urdf_path)
-    model = _get_cached_model(urdf_path)
-    if sim_options.gravity is not None:
-        model = model.copy()
-        model.gravity.linear = np.asarray(sim_options.gravity, dtype=np.float64)
-    data = model.createData()
-
-    grip_id = model.getFrameId("mid_hands")
-    clubhead_id = model.getFrameId("club_head")
+    model, data = _jacobian_model(sim_options)
+    frame_ids = (model.getFrameId("mid_hands"), model.getFrameId("club_head"))
 
     # Resample target if needed for residual structure consistency.
     if n == target.time.shape[0]:
         local_target = target
     else:
         local_target = _resample_clubtarget_to_grid(target, out.t)
-    inv_sqrt_n = 1.0 / np.sqrt(n)
-    w_pos = np.sqrt(cost_options.w_position) * inv_sqrt_n
-    w_ori = np.sqrt(cost_options.w_orientation) * inv_sqrt_n
-    w_anc = np.sqrt(cost_options.w_anchor_impact)
+    w_pos, w_ori, w_anc = _residual_row_weights(cost_options, n)
 
-    # Allocate Jacobian blocks.
     nx = n_joints * COEFFS_PER_JOINT
     J_butt = np.zeros((3 * n, nx), dtype=np.float64)
     J_ch = np.zeros((3 * n, nx), dtype=np.float64)
@@ -565,52 +551,20 @@ def _analytical_jacobian(
 
     impact_k = int(local_target.impact_idx) - 1
     dt = float(sim_options.dt)
-    target_quats = local_target.club_quat
     sim_quats = rotmat_to_quat_wxyz(out.clubhead_rotation)
 
     for i in range(n):
-        q_i = out.q[i]
-        qd_i = out.qd[i]
-        tau_i = out.tau[i]
-        t_i = float(out.t[i])
-
-        # Frame-position derivatives via pin.computeFrameJacobian.
-        # WORLD_ALIGNED is the world frame (translation in world coords,
-        # so ∂p/∂q is the top 3 rows of the spatial Jacobian).
-        pin.computeJointJacobians(model, data, q_i)
-        pin.updateFramePlacements(model, data)
-        J_grip_full = pin.computeFrameJacobian(
-            model, data, q_i, grip_id, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
-        )  # (6, nv)
-        J_ch_full = pin.computeFrameJacobian(
-            model, data, q_i, clubhead_id, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
-        )  # (6, nv)
-        # Translation rows.
-        J_grip_pos = np.asarray(J_grip_full[:3, :], dtype=np.float64)
-        J_ch_pos = np.asarray(J_ch_full[:3, :], dtype=np.float64)
-        # Rotation rows (angular velocity in world).
-        J_ch_ori = np.asarray(J_ch_full[3:, :], dtype=np.float64)
-
-        # Project state-Jacobian into Cartesian residual space.
-        # NOTE: for a fixed-base model nq == nv; for floating-base we
-        # would need a config -> tangent map here. The parity spec
-        # defers floating-base to a follow-on issue.
+        # Fixed base: nq == nv (floating base needs a config->tangent map).
         S_q_v = S_q if nq == nv else S_q[-nv:, :]
-
-        dp_butt = J_grip_pos @ S_q_v  # (3, nx)
-        dp_ch = J_ch_pos @ S_q_v  # (3, nx)
+        u_axis = orientation_residual_gradient_axis(
+            sim_quats[i], local_target.club_quat[i]
+        )
+        dp_butt, dp_ch, ori_row = _project_sensitivity(
+            model, data, out.q[i], frame_ids, S_q_v, u_axis
+        )
         J_butt[3 * i : 3 * i + 3, :] = w_pos * dp_butt  # type: ignore[assignment]
         J_ch[3 * i : 3 * i + 3, :] = w_pos * dp_ch  # type: ignore[assignment]
-
-        # Orientation residual: theta = 2 * arccos(|<q_sim, q_meas>|).
-        # Under world-frame angular velocity / perturbation delta_phi of the
-        # clubhead, d theta / d phi = u^T where u is the unit rotation axis
-        # of the relative rotation R_sim @ R_tar^T.
-        q_sim_i = sim_quats[i]
-        q_tar_i = target_quats[i]
-        u_axis = orientation_residual_gradient_axis(q_sim_i, q_tar_i)
-        J_ori_row = (u_axis @ J_ch_ori) @ S_q_v  # (nx,)
-        J_ori[i, :] = w_ori * J_ori_row  # type: ignore[assignment]
+        J_ori[i, :] = w_ori * ori_row  # type: ignore[assignment]
 
         if i == impact_k:
             J_anc[:, :] = w_anc * dp_ch  # type: ignore[assignment]
@@ -618,48 +572,111 @@ def _analytical_jacobian(
         if i == n - 1:
             break
 
-        # ABA derivatives: Aq = ∂qdd/∂q, Av = ∂qdd/∂qd, Atau = ∂qdd/∂tau.
-        pin.computeABADerivatives(model, data, q_i, qd_i, tau_i)  # type: ignore[attr-defined]
-        Aq = np.asarray(data.ddq_dq, dtype=np.float64)  # (nv, nv)
-        Av = np.asarray(data.ddq_dv, dtype=np.float64)  # (nv, nv)
-        Atau = np.asarray(data.Minv, dtype=np.float64)  # (nv, nv)  d qdd / d tau
-
-        # ∂tau_i / ∂theta from the polynomial chain rule, materialised
-        # block-diagonally as in :func:`polynomial_torque_chain_rule`.
-        # We avoid the full materialisation for speed: tau_chain has the
-        # block-diagonal structure dt[j, j*7+k] = t_i**k.
-        # Atau @ tau_chain has the same shape (nv, nx); we can compute
-        # it column-block by column-block.
-        t_powers = np.array([t_i**k for k in range(COEFFS_PER_JOINT)], dtype=np.float64)
-        # For each joint j, Atau[:, j] outer t_powers gives the j-th block.
-        # Stacking horizontally: Atau_chain[:, j*7:(j+1)*7] = Atau[:, j:j+1] * t_powers
-        Atau_chain = np.empty((nv, nx), dtype=np.float64)
-        for j in range(n_joints):
-            Atau_chain[:, j * COEFFS_PER_JOINT : (j + 1) * COEFFS_PER_JOINT] = (
-                Atau[:, j : j + 1] * t_powers[np.newaxis, :]
-            )
-
         # Forward-Euler sensitivity step.
-        S_qdd = Aq @ S_q_v + Av @ S_qd + Atau_chain
+        S_qdd = _acceleration_sensitivity(model, data, out, i, S_q_v, S_qd, n_joints)
         S_q_new_v = S_q_v + dt * S_qd
-        S_qd_new = S_qd + dt * S_qdd
+        S_qd = S_qd + dt * S_qdd  # type: ignore[assignment]
         if nq == nv:
             S_q = S_q_new_v  # type: ignore[assignment]
         else:
             S_q[-nv:, :] = S_q_new_v
-        S_qd = S_qd_new  # type: ignore[assignment]
 
-    # Regulariser Jacobian row: ∂r_reg / ∂theta.
+    J_reg = _regulariser_jacobian(theta, cost_options, nx)
+    return np.vstack([J_butt, J_ch, J_anc, J_ori, J_reg])
+
+
+def _residual_row_weights(
+    cost_options: CostOptions, n: int
+) -> tuple[float, float, float]:
+    """Return the ``(position, orientation, impact-anchor)`` residual row weights."""
+    inv_sqrt_n = 1.0 / np.sqrt(n)
+    return (
+        float(np.sqrt(cost_options.w_position) * inv_sqrt_n),
+        float(np.sqrt(cost_options.w_orientation) * inv_sqrt_n),
+        float(np.sqrt(cost_options.w_anchor_impact)),
+    )
+
+
+def _jacobian_model(sim_options: SimOptions) -> tuple[Any, Any]:
+    """Resolve model + fresh data (cannot reuse simulate's internal data)."""
+    model = _get_cached_model(_resolve_urdf_path(sim_options.urdf_path))
+    if sim_options.gravity is not None:
+        model = model.copy()
+        model.gravity.linear = np.asarray(sim_options.gravity, dtype=np.float64)
+    return model, model.createData()
+
+
+def _project_sensitivity(
+    model: Any,
+    data: Any,
+    q_i: NDArray[np.float64],
+    frame_ids: tuple[int, int],
+    S_q_v: NDArray[np.float64],
+    u_axis: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Project ``d q / d theta`` into grip/clubhead position and orientation rows.
+
+    WORLD_ALIGNED frame Jacobians give ``∂p/∂q`` as the top 3 rows and the
+    world angular velocity as the bottom 3. The orientation residual
+    ``2 * arccos(|<q_sim, q_meas>|)`` has gradient ``u^T`` with respect to a
+    world-frame clubhead rotation, where ``u`` is the relative rotation axis.
+    """
+    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
+
+    grip_id, clubhead_id = frame_ids
+    pin.computeJointJacobians(model, data, q_i)
+    pin.updateFramePlacements(model, data)
+    frame = pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
+    J_grip_full = pin.computeFrameJacobian(model, data, q_i, grip_id, frame)
+    J_ch_full = pin.computeFrameJacobian(model, data, q_i, clubhead_id, frame)
+    J_grip_pos = np.asarray(J_grip_full[:3, :], dtype=np.float64)
+    J_ch_pos = np.asarray(J_ch_full[:3, :], dtype=np.float64)
+    J_ch_ori = np.asarray(J_ch_full[3:, :], dtype=np.float64)
+    return J_grip_pos @ S_q_v, J_ch_pos @ S_q_v, (u_axis @ J_ch_ori) @ S_q_v
+
+
+def _acceleration_sensitivity(
+    model: Any,
+    data: Any,
+    out: SimOut,
+    i: int,
+    S_q_v: NDArray[np.float64],
+    S_qd: NDArray[np.float64],
+    n_joints: int,
+) -> NDArray[np.float64]:
+    """Return ``d qdd_i / d theta`` from ABA derivatives and the torque chain rule."""
+    import pinocchio as pin  # noqa: PLC0415  -- optional engine dep
+
+    # ABA derivatives: Aq = ∂qdd/∂q, Av = ∂qdd/∂qd, Atau = ∂qdd/∂tau.
+    pin.computeABADerivatives(model, data, out.q[i], out.qd[i], out.tau[i])  # type: ignore[attr-defined]
+    Aq = np.asarray(data.ddq_dq, dtype=np.float64)  # (nv, nv)
+    Av = np.asarray(data.ddq_dv, dtype=np.float64)  # (nv, nv)
+    Atau = np.asarray(data.Minv, dtype=np.float64)  # (nv, nv)  d qdd / d tau
+
+    # ∂tau_i / ∂theta is block-diagonal with dt[j, j*7+k] = t_i**k (see
+    # :func:`polynomial_torque_chain_rule`); build Atau @ tau_chain one
+    # joint block at a time instead of materialising it.
+    t_i = float(out.t[i])
+    t_powers = np.array([t_i**k for k in range(COEFFS_PER_JOINT)], dtype=np.float64)
+    Atau_chain = np.empty(
+        (Atau.shape[0], n_joints * COEFFS_PER_JOINT), dtype=np.float64
+    )
+    for j in range(n_joints):
+        Atau_chain[:, j * COEFFS_PER_JOINT : (j + 1) * COEFFS_PER_JOINT] = (
+            Atau[:, j : j + 1] * t_powers[np.newaxis, :]
+        )
+    return Aq @ S_q_v + Av @ S_qd + Atau_chain
+
+
+def _regulariser_jacobian(
+    theta: NDArray[np.float64], cost_options: CostOptions, nx: int
+) -> NDArray[np.float64]:
+    """Return the ``(1, nx)`` Jacobian row of the coefficient-L2 regulariser."""
     if cost_options.lambda_ > 0.0 and cost_options.regularizer == "coeff_l2":
         norm_th = float(np.linalg.norm(theta))
         if norm_th > 1e-12:
-            J_reg = (np.sqrt(cost_options.lambda_) * (theta / norm_th)).reshape(1, -1)
-        else:
-            J_reg = np.zeros((1, nx), dtype=np.float64)
-    else:
-        J_reg = np.zeros((1, nx), dtype=np.float64)
-
-    return np.vstack([J_butt, J_ch, J_anc, J_ori, J_reg])
+            return (np.sqrt(cost_options.lambda_) * (theta / norm_th)).reshape(1, -1)
+    return np.zeros((1, nx), dtype=np.float64)
 
 
 # --------------------------------------------------------------------------- #
@@ -667,7 +684,7 @@ def _analytical_jacobian(
 # --------------------------------------------------------------------------- #
 
 
-def fit_swing_pinocchio(  # noqa: C901
+def fit_swing_pinocchio(
     target: ClubTarget,
     options: FitOptions | None = None,
 ) -> FitResult:
@@ -690,21 +707,13 @@ def fit_swing_pinocchio(  # noqa: C901
         ImportError: If ``pinocchio`` is not installed (re-raised from
             the lazy import in :mod:`.simulate`).
     """
-    from scipy.optimize import least_squares  # noqa: PLC0415  -- heavy import
-
     opts = options if options is not None else FitOptions()
 
-    # ---- Build sim_options that match the target's grid -------------- #
-    if opts.sim_options is None:
-        # Match target sample rate; honour its duration.
-        n = int(target.time.shape[0])
-        if n < 2:
-            raise ValueError(f"target.time has {n} samples; need at least 2 for LM fit")
-        dt = float(target.time[1] - target.time[0])
-        t_final = float(target.time[-1] - target.time[0])
-        sim_options = SimOptions(t_final=t_final, dt=dt, compute_energy=False)
-    else:
-        sim_options = opts.sim_options
+    sim_options = (
+        opts.sim_options
+        if opts.sim_options is not None
+        else _target_sim_options(target)
+    )
 
     # ---- n_joints from the URDF ------------------------------------- #
     urdf_path = _resolve_urdf_path(sim_options.urdf_path)
@@ -719,17 +728,7 @@ def fit_swing_pinocchio(  # noqa: C901
 
     lb, ub = polynomial_torque_bounds(n_joints)
 
-    # ---- Initial guess --------------------------------------------- #
-    if opts.theta0 is not None:
-        theta0 = np.asarray(opts.theta0, dtype=np.float64).copy()
-        if theta0.shape != (nx,):
-            raise ValueError(f"theta0 has shape {theta0.shape}; expected ({nx},)")
-        theta0 = np.clip(theta0, lb, ub)
-    else:
-        rng = np.random.default_rng(opts.rng_seed)
-        theta0 = np.clip(opts.theta0_scale * rng.standard_normal(nx), lb, ub)
-
-    # ---- Residual + Jacobian closures ----------------------------- #
+    theta0 = _initial_theta(opts, nx, lb, ub)
     history: list[float] = []
     n_jac_eval_counter = [0]
 
@@ -743,53 +742,9 @@ def fit_swing_pinocchio(  # noqa: C901
         )
         return r
 
-    if opts.jac_mode == "analytical":
+    jac_arg, method_label = _jacobian_arg(opts, target, sim_options, n_jac_eval_counter)
 
-        def _jac(theta_flat: NDArray[np.float64]) -> NDArray[np.float64]:
-            return _analytical_jacobian(
-                theta_flat,
-                target,
-                sim_options,
-                opts.cost_options,
-                n_jac_eval_counter,
-            )
-
-        jac_arg: Any = _jac
-        method_label = "trf-analytical"
-    elif opts.jac_mode == "finite_difference":
-        jac_arg = "2-point"
-        method_label = "trf-fd"
-    else:
-        raise ValueError(
-            "jac_mode must be 'analytical' or 'finite_difference'; "
-            f"got {opts.jac_mode!r}"
-        )
-
-    # ---- Run bounded least_squares (TRF) --------------------------- #
-    if opts.verbose:
-        logger.info(
-            "fit_swing_pinocchio: starting TRF (%s) with theta0 |.| = %.3e, max_iter=%d",
-            method_label,
-            float(np.linalg.norm(theta0)),
-            opts.max_iter,
-        )
-
-    t_start = _time.perf_counter()
-    # Parity spec §2.3: use bounded Trust Region Reflective ('trf') with
-    # torque-coefficient box bounds matching MuJoCo, Drake, and OpenSim.
-    result = least_squares(
-        fun=_residual,
-        x0=theta0,
-        jac=jac_arg,
-        bounds=(lb, ub),
-        method="trf",
-        max_nfev=opts.max_iter * (nx + 1),
-        ftol=opts.ftol,
-        xtol=opts.xtol,
-        gtol=opts.gtol,
-        verbose=2 if opts.verbose else 0,
-    )
-    elapsed = _time.perf_counter() - t_start
+    result, elapsed = _run_trf(_residual, theta0, jac_arg, (lb, ub), opts, method_label)
 
     # Spec §2.2: ``theta_optimal`` post-fit must satisfy length+finiteness
     # before the canonical-cost forward sim consumes it.
@@ -799,33 +754,11 @@ def fit_swing_pinocchio(  # noqa: C901
         name="theta_optimal",
     )
 
-    # DbC Postcondition: solution respects the box bounds
-    tol = 1e-8
-    if np.any(theta_opt < lb - tol) or np.any(theta_opt > ub + tol):
-        raise ValueError(
-            "Optimal theta violates polynomial torque box bounds: "
-            f"min diff {float(np.min(theta_opt - lb)):.3e}, max diff {float(np.max(theta_opt - ub)):.3e}"
-        )
+    _require_within_bounds(theta_opt, lb, ub)
 
     # ---- Canonical cost via the shared compute_cost ---------------- #
-    def _shared_cost_sim_fn(theta_flat: NDArray[np.float64]) -> SimOutput:
-        out = simulate_with_coefficients(theta_flat, sim_options)
-        if out.t.shape[0] != target.time.shape[0]:
-            # Cost wants matched grid; resample sim onto target grid.
-            return SimOutput(
-                butt=_interp_xyz_to(out.grip_position, out.t, target.time),
-                clubhead=_interp_xyz_to(out.clubhead_position, out.t, target.time),
-                club_quat=_interp_quat_to(
-                    rotmat_to_quat_wxyz(out.clubhead_rotation), out.t, target.time
-                ),
-                time=target.time.copy(),
-                tau=_interp_xyz_to(out.tau, out.t, target.time, m=out.tau.shape[1]),
-                omega=_interp_xyz_to(out.qd, out.t, target.time, m=out.qd.shape[1]),
-            )
-        return _simout_to_costinput(out)
-
     cost_total, cost_breakdown = compute_cost(
-        theta_opt, target, _shared_cost_sim_fn, opts.cost_options
+        theta_opt, target, _cost_sim_fn(target, sim_options), opts.cost_options
     )
 
     prov = make_provenance_fields(pinocchio, "pin", "pinocchio", target=target)
@@ -846,19 +779,150 @@ def fit_swing_pinocchio(  # noqa: C901
         timestamp_utc=prov["timestamp_utc"],
         cost_breakdown=cost_breakdown,
         n_jac_eval=int(n_jac_eval_counter[0]),
-        meta={
-            "n_joints": n_joints,
-            "nx": nx,
-            "sim_options": {
-                "t_final": float(sim_options.t_final),
-                "dt": float(sim_options.dt),
-                "compute_energy": bool(sim_options.compute_energy),
-            },
-            "scipy_status": int(getattr(result, "status", -1)),
-            "njev": int(getattr(result, "njev", n_jac_eval_counter[0])),
-            "final_residual_norm": float(np.linalg.norm(result.fun)),
-        },
+        meta=_fit_meta(result, n_joints, sim_options, int(n_jac_eval_counter[0])),
     )
+
+
+def _run_trf(
+    residual: Callable[[NDArray[np.float64]], NDArray[np.float64]],
+    theta0: NDArray[np.float64],
+    jac_arg: Any,
+    bounds: tuple[NDArray[np.float64], NDArray[np.float64]],
+    opts: FitOptions,
+    method_label: str,
+) -> tuple[Any, float]:
+    """Run bounded TRF ``least_squares``; return ``(result, wall-clock seconds)``.
+
+    Parity spec §2.3: bounded Trust Region Reflective ('trf') with
+    torque-coefficient box bounds matching MuJoCo, Drake, and OpenSim.
+    """
+    from scipy.optimize import least_squares  # noqa: PLC0415  -- heavy import
+
+    if opts.verbose:
+        logger.info(
+            "fit_swing_pinocchio: starting TRF (%s) with theta0 |.| = %.3e, max_iter=%d",
+            method_label,
+            float(np.linalg.norm(theta0)),
+            opts.max_iter,
+        )
+    t_start = _time.perf_counter()
+    result = least_squares(
+        fun=residual,
+        x0=theta0,
+        jac=jac_arg,
+        bounds=bounds,
+        method="trf",
+        max_nfev=opts.max_iter * (theta0.size + 1),
+        ftol=opts.ftol,
+        xtol=opts.xtol,
+        gtol=opts.gtol,
+        verbose=2 if opts.verbose else 0,
+    )
+    return result, _time.perf_counter() - t_start
+
+
+def _fit_meta(
+    result: Any, n_joints: int, sim_options: SimOptions, n_jac_eval: int
+) -> dict[str, Any]:
+    """Return the ``FitResult.meta`` bookkeeping for a finished TRF run."""
+    return {
+        "n_joints": n_joints,
+        "nx": n_joints * COEFFS_PER_JOINT,
+        "sim_options": {
+            "t_final": float(sim_options.t_final),
+            "dt": float(sim_options.dt),
+            "compute_energy": bool(sim_options.compute_energy),
+        },
+        "scipy_status": int(getattr(result, "status", -1)),
+        "njev": int(getattr(result, "njev", n_jac_eval)),
+        "final_residual_norm": float(np.linalg.norm(result.fun)),
+    }
+
+
+def _target_sim_options(target: ClubTarget) -> SimOptions:
+    """Simulation options matching the target's sample rate and duration."""
+    n = int(target.time.shape[0])
+    if n < 2:
+        raise ValueError(f"target.time has {n} samples; need at least 2 for LM fit")
+    dt = float(target.time[1] - target.time[0])
+    t_final = float(target.time[-1] - target.time[0])
+    return SimOptions(t_final=t_final, dt=dt, compute_energy=False)
+
+
+def _initial_theta(
+    opts: FitOptions, nx: int, lb: NDArray[np.float64], ub: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return the clipped initial guess: ``opts.theta0`` or a seeded random draw."""
+    if opts.theta0 is not None:
+        theta0 = np.asarray(opts.theta0, dtype=np.float64).copy()
+        if theta0.shape != (nx,):
+            raise ValueError(f"theta0 has shape {theta0.shape}; expected ({nx},)")
+        return np.clip(theta0, lb, ub)
+    rng = np.random.default_rng(opts.rng_seed)
+    return np.clip(opts.theta0_scale * rng.standard_normal(nx), lb, ub)
+
+
+def _jacobian_arg(
+    opts: FitOptions,
+    target: ClubTarget,
+    sim_options: SimOptions,
+    n_jac_eval_counter: list[int],
+) -> tuple[Any, str]:
+    """Return ``(least_squares jac argument, method label)`` for ``opts.jac_mode``."""
+    if opts.jac_mode == "analytical":
+
+        def _jac(theta_flat: NDArray[np.float64]) -> NDArray[np.float64]:
+            return _analytical_jacobian(
+                theta_flat,
+                target,
+                sim_options,
+                opts.cost_options,
+                n_jac_eval_counter,
+            )
+
+        return _jac, "trf-analytical"
+    if opts.jac_mode == "finite_difference":
+        return "2-point", "trf-fd"
+    raise ValueError(
+        f"jac_mode must be 'analytical' or 'finite_difference'; got {opts.jac_mode!r}"
+    )
+
+
+def _require_within_bounds(
+    theta: NDArray[np.float64], lb: NDArray[np.float64], ub: NDArray[np.float64]
+) -> None:
+    """DbC postcondition: the solution respects the torque box bounds."""
+    tol = 1e-8
+    if np.any(theta < lb - tol) or np.any(theta > ub + tol):
+        raise ValueError(
+            "Optimal theta violates polynomial torque box bounds: "
+            f"min diff {float(np.min(theta - lb)):.3e}, "
+            f"max diff {float(np.max(theta - ub)):.3e}"
+        )
+
+
+def _cost_sim_fn(
+    target: ClubTarget, sim_options: SimOptions
+) -> Callable[[NDArray[np.float64]], SimOutput]:
+    """Return the cost-function simulator, resampled onto the target grid."""
+
+    def _shared_cost_sim_fn(theta_flat: NDArray[np.float64]) -> SimOutput:
+        out = simulate_with_coefficients(theta_flat, sim_options)
+        if out.t.shape[0] != target.time.shape[0]:
+            # Cost wants matched grid; resample sim onto target grid.
+            return SimOutput(
+                butt=_interp_xyz_to(out.grip_position, out.t, target.time),
+                clubhead=_interp_xyz_to(out.clubhead_position, out.t, target.time),
+                club_quat=_interp_quat_to(
+                    rotmat_to_quat_wxyz(out.clubhead_rotation), out.t, target.time
+                ),
+                time=target.time.copy(),
+                tau=_interp_xyz_to(out.tau, out.t, target.time, m=out.tau.shape[1]),
+                omega=_interp_xyz_to(out.qd, out.t, target.time, m=out.qd.shape[1]),
+            )
+        return _simout_to_costinput(out)
+
+    return _shared_cost_sim_fn
 
 
 # --------------------------------------------------------------------------- #

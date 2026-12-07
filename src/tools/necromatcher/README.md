@@ -5,6 +5,16 @@ footage, source-bound models, fits and authored driving profiles. The native til
 and React route recall the same configured store. New players are data records
 that use these shared workflows.
 
+## Native Appearance Binding
+
+A full-body definition may explicitly contain an `appearance` object using the
+`appearance-v1` schema. Binding and authored-range extraction reconstruct the
+styled MuJoCo XML and verify its exact registered SHA-256, including appearance.
+A definition without that key retains the legacy physics-only export. The native
+plant uses the same physical specification; styling does not establish a player
+match, contact, or forward-dynamics qualification. No sidecar is discovered
+implicitly, and changing either physics or appearance requires a new bound hash.
+
 ## Source Review and Modeling
 
 Recall original frames with observed landmarks, compare stored native fits and
@@ -27,6 +37,14 @@ time remain unverified. This path supports no external delivery, native avatar
 or course feedback. Native review exposes retained samples; web review reuses
 the existing flight scene.
 
+## Catalog Import
+
+**Import Catalog Model** screens the selected export folder with
+`discover_catalog_imports`, lists structurally complete catalog players, and
+imports the chosen candidate through `import_catalog_model`; existing players,
+models and fitted assets are never overwritten, and repeat imports resolve to
+the already registered model.
+
 ## Procedures and Evidence
 
 - [Replay Impact Procedure](../../../docs/development/necromatcher-replay-impact.md)
@@ -36,4 +54,4 @@ the existing flight scene.
 
 Historical matching and final overall parity acceptance remain tracked in epic
 #11232. Local execution acceptance does not establish a qualified Tiger/Hogan
-model or engineering release approval.
+model or engineering release approval; import catalog exports with `import_catalog_model`.

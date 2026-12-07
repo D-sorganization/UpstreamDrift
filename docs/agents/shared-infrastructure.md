@@ -34,7 +34,7 @@ This document is split into 2 parts under [`shared-infrastructure/`](shared-infr
    - Launcher Base
    - Launcher Embedding + Cross-Tool IPC
    - Tools Sidebar (Optional)
-2. [Part 2: Sidekick (AI Chat / Agentic Assistant)](shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md) through Putting Analytics
+2. [Part 2: Sidekick (AI Chat / Agentic Assistant)](shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md) through Grip Modelling
    - Sidekick (AI Chat / Agentic Assistant)
    - Rust Kernels
    - Shared Model and Video Analysis
@@ -56,3 +56,4 @@ This document is split into 2 parts under [`shared-infrastructure/`](shared-infr
    - Segmental Spine
    - Vertical Force Plates
    - Putting Analytics
+   - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)

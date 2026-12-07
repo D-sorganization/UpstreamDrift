@@ -315,7 +315,7 @@
       "web": "ui/src/components/analysis/CounterfactualPanel.tsx",
       "status": "parity",
       "tiles": ["simulation_backends"],
-      "notes": "#7450 (closed by #7495): the analysis routes expose ZTCF/ZVCF and induced-acceleration counterfactuals, and the web CounterfactualPanel is mounted on the Analysis Tools page."
+      "notes": "#7450 (closed by #7495): the analysis routes expose ZTCF/ZVCF and induced-acceleration counterfactuals, and the web CounterfactualPanel is mounted on the Analysis Tools page. ZVCF is the applied-control acceleration with velocity and gravity off; at each recorded state ZTCF + ZVCF = total (#15711)."
     },
     "export.recordings_downloads": {
       "title": "Export/recording parity (HDF5/MAT/C3D/CSV/video, persisted recordings)",
@@ -469,7 +469,7 @@
       "status": "gap",
       "issue": 12878,
       "tiles": [],
-      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. No web equivalent yet; tracked under epic #12878."
+      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. A Slow impact check box, enabled only when the Shot card reports contact at a time inside the run, slows the timeline around the impact without moving the frame or changing the chosen speed (#15524). No web equivalent yet; tracked under epic #12878."
     },
     "tools.model_explorer.playback_shot_card": {
       "title": "Model Explorer Shot card: impact factors and ball flight beside the playback",
@@ -689,7 +689,12 @@
       "status": "exempt",
       "reason": "Desktop biomechanics dashboards; desktop-only candidate pending #7460.",
       "pending_decision": true,
-      "tiles": ["biomech_exercise", "injury_analysis", "biomech_gait", "biomech_sit_to_stand"]
+      "tiles": [
+        "biomech_exercise",
+        "injury_analysis",
+        "biomech_gait",
+        "biomech_sit_to_stand"
+      ]
     },
     "lifting.five_lift_viewing": {
       "title": "Weightlifting viewing and analysis for the five lifts (squat, deadlift, bench press, snatch, clean and jerk): lift selection, barbell, hand-force and GRF overlays, plots",
@@ -760,9 +765,7 @@
       "api": "src/api/routes/ball_flight.py",
       "web": "ui/src/pages/BallFlight.tsx",
       "status": "parity",
-      "tiles": [
-        "ball_flight_simulator"
-      ],
+      "tiles": ["ball_flight_simulator"],
       "notes": "The desktop ball-flight simulator and the web BallFlight page both drive the flight-model registry; the web page reaches it through the /tools/ball-flight API routes (#15150 E9)."
     },
     "sidekick.chat_panel": {
@@ -771,9 +774,7 @@
       "api": "src/api/routes/chat_ws.py",
       "web": "ui/src/components/ui/ChatPanel.tsx",
       "status": "parity",
-      "tiles": [
-        "sidekick"
-      ],
+      "tiles": ["sidekick"],
       "notes": "Desktop assistant panel and the web ChatPanel both talk to the shared Sidekick chat protocol (the web over the /ws/chat WebSocket route). The OS terminal, REPL, Jupyter and skills integration stays in sidekick.terminal_repl_jupyter_skills (#15150 E9)."
     },
     "simulation.swing_flight_pipeline": {
@@ -783,9 +784,7 @@
       "web": null,
       "status": "gap",
       "issue": 15150,
-      "tiles": [
-        "swing_flight_pipeline"
-      ],
+      "tiles": ["swing_flight_pipeline"],
       "notes": "No API route or React page serves the swing-to-flight pipeline yet (#15150 E9)."
     },
     "matching.tour_matching_viewer": {
@@ -795,9 +794,7 @@
       "web": null,
       "status": "gap",
       "issue": 15150,
-      "tiles": [
-        "tour_matching_viewer"
-      ],
+      "tiles": ["tour_matching_viewer"],
       "notes": "3D replay of matching candidates against tour capture is desktop-only; the web only lists the tile in workspaceNavigation.ts (#15150 E9)."
     },
     "tools.training_controller": {
@@ -807,9 +804,7 @@
       "web": null,
       "status": "gap",
       "issue": 15150,
-      "tiles": [
-        "training_controller"
-      ],
+      "tiles": ["training_controller"],
       "notes": "No API route or React page exists for the training controller (#15150 E9)."
     },
     "biomech.physics_informed_models": {
@@ -818,10 +813,7 @@
       "web": null,
       "status": "gap",
       "issue": 15150,
-      "tiles": [
-        "pinn_pure_rigid",
-        "pinn_hybrid"
-      ],
+      "tiles": ["pinn_pure_rigid", "pinn_hybrid"],
       "notes": "Engine-type tiles with no launcher path of their own; the web useEngineStore references them but no page runs them (#15150 E9)."
     },
     "tools.config_setup_wizard": {
@@ -831,9 +823,7 @@
       "web": null,
       "status": "exempt",
       "reason": "Writes the local desktop configuration of this workstation; a browser session has no equivalent of that setup.",
-      "tiles": [
-        "config_setup_wizard"
-      ]
+      "tiles": ["config_setup_wizard"]
     },
     "dev.pose_subscriber_demo": {
       "title": "Pose subscriber developer demo",
@@ -842,9 +832,7 @@
       "web": null,
       "status": "exempt",
       "reason": "Developer demonstration of the realtime pose pub-sub contract, not an end-user feature.",
-      "tiles": [
-        "pose_subscriber_demo"
-      ]
+      "tiles": ["pose_subscriber_demo"]
     },
     "external.sibling_repository_tiles": {
       "title": "Tiles that open sibling model repositories",
@@ -859,6 +847,15 @@
         "opensim_models_shared",
         "movement_optimizer"
       ]
+    },
+    "analysis.isp_dynamic_ribbon": {
+      "title": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "pyqt": "src/shared/python/dashboard/advanced_analysis.py",
+      "api": null,
+      "web": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "status": "parity",
+      "tiles": [],
+      "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes."
     }
   }
 }

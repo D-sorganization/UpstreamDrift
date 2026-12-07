@@ -1,0 +1,11 @@
+{
+  "issue": 16245,
+  "reason": "ContactForceAllocator.allocate now takes typed keyword options and met the parameters budget (#16245)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/contact_force_allocator.py",
+      "ContactForceAllocator.allocate",
+      "parameters"
+    ]
+  ]
+}

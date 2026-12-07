@@ -30,7 +30,7 @@
       "tiles": [
         "simulation_backends"
       ],
-      "notes": "#7450 (closed by #7495): the analysis routes expose ZTCF/ZVCF and induced-acceleration counterfactuals, and the web CounterfactualPanel is mounted on the Analysis Tools page.",
+      "notes": "#7450 (closed by #7495): the analysis routes expose ZTCF/ZVCF and induced-acceleration counterfactuals, and the web CounterfactualPanel is mounted on the Analysis Tools page. ZVCF is the applied-control acceleration with velocity and gravity off; at each recorded state ZTCF + ZVCF = total (#15711).",
       "id": "analysis.counterfactuals"
     },
     {
@@ -97,6 +97,20 @@
       ],
       "notes": "GCV-17 (#11723): shared card model (impact_parameters.panel_model) feeds the PyQt6 dock, GET /api/analysis/impact-parameters and the web panel; unavailable quantities are null with a reason in all three. Engine adapters are GCV-16 (#11722). Video HUD stamping is GCV-14 follow-up; matched-swing ledger entries show unavailable until candidates carry a club series.",
       "id": "analysis.impact_parameters"
+    },
+    {
+      "feature_id": "analysis.isp_dynamic_ribbon",
+      "title": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "status": "parity",
+      "pyqt": "src/shared/python/dashboard/advanced_analysis.py",
+      "api": null,
+      "web": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "issue": null,
+      "reason": null,
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes.",
+      "id": "analysis.isp_dynamic_ribbon"
     },
     {
       "feature_id": "analysis.static_plots",
@@ -1078,7 +1092,7 @@
       "reason": null,
       "pending_decision": false,
       "tiles": [],
-      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. No web equivalent yet; tracked under epic #12878.",
+      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. A Slow impact check box, enabled only when the Shot card reports contact at a time inside the run, slows the timeline around the impact without moving the frame or changing the chosen speed (#15524). No web equivalent yet; tracked under epic #12878.",
       "id": "tools.model_explorer.results_playback"
     },
     {
@@ -3649,7 +3663,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "d930b2ac9eb70533aee8bbfca997375e0023919f3f0be9999f4f33ed144575bd",
+    "src/config/feature_parity.json": "41cf2ccf8c204d04a9d48fd9ceff50f4778c216a8023f5d8be894382be073b09",
     "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
     "src/tools/capture_rig/workflow.py": "816a2932ee0bfea69aa244eb005abba3de938bdfc956b2632910258b30b1ee29"
   }

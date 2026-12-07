@@ -84,10 +84,12 @@ class HipRotationZero:
 
     @property
     def r(self) -> float:
+        """Right-hip zero twist (deg)."""
         return self.offset_r_deg
 
     @property
     def l(self) -> float:  # noqa: E743
+        """Left-hip zero twist (deg)."""
         return self.offset_l_deg
 
     def __getitem__(self, key: str) -> float:
@@ -102,6 +104,7 @@ class HipRotationZero:
         yield self.offset_l_deg
 
     def to_dict(self) -> dict[str, float]:
+        """The offsets keyed by side (``r``, ``l``)."""
         return {"r": self.offset_r_deg, "l": self.offset_l_deg}
 
 
@@ -316,19 +319,127 @@ def knee_flexion_axis(
     return new_axis
 
 
+@dataclass(frozen=True)
+class HipRotationZeroOptions:
+    """Marker labels and frame window for :func:`hip_rotation_zero`.
+
+    Each label pair is (right, left). ``superior_axis`` is only used when no
+    calibration is supplied (see :func:`functional_hip_calibration`);
+    ``max_frames`` limits the estimate to the leading frames (nonpositive: all).
+    Raises ``ValueError`` for a label pair that is not two strings.
+    """
+
+    knee_out_labels: tuple[str, str] = ("RKneeOut", "LKneeOut")
+    knee_in_labels: tuple[str, str] = ("RKneeIn", "LKneeIn")
+    ankle_out_labels: tuple[str, str] = ("RAnkleOut", "LAnkleOut")
+    superior_axis: Sequence[float] = (0.0, 0.0, 1.0)
+    max_frames: int = 24
+
+    def __post_init__(self) -> None:
+        for name in ("knee_out_labels", "knee_in_labels", "ankle_out_labels"):
+            pair = getattr(self, name)
+            if len(pair) != 2 or not all(isinstance(label, str) for label in pair):
+                raise ValueError(f"{name} must be a (right, left) pair of labels")
+
+
+@dataclass(frozen=True)
+class _TwistColumns:
+    """Capture columns of the waist and the per-side twist markers."""
+
+    waist: list[int]
+    knee_out: list[int]
+    knee_in: list[int] | None
+    ankle_out: list[int] | None
+
+
+@dataclass(frozen=True)
+class _TwistGeometry:
+    """Pelvis-frame quantities shared by every frame of the twist estimate."""
+
+    axes_t: Array
+    centres: tuple[Array, Array]
+    lateral: tuple[float, float]
+
+
+def _twist_columns(
+    pts: Array,
+    mask: NDArray[Any],
+    labels: tuple[str, ...],
+    waist_offsets: Mapping[str, Sequence[float]],
+    opts: HipRotationZeroOptions,
+) -> _TwistColumns:
+    """Validate the capture for :func:`hip_rotation_zero` and index its markers."""
+    if pts.ndim != 3 or pts.shape[2] != 3 or mask.shape != pts.shape[:2]:
+        raise ValueError("Points must be (frames, markers, 3) with matching validity")
+    waist = [label for label in waist_offsets if label in labels]
+    if len(waist) < 3:
+        raise ValueError("At least three waist markers with offsets are required")
+    if any(label not in labels for label in opts.knee_out_labels):
+        raise ValueError("Both knee_out_labels must be capture labels")
+    has_knee_in = all(label in labels for label in opts.knee_in_labels)
+    has_ankle_out = all(label in labels for label in opts.ankle_out_labels)
+    if not has_knee_in and not has_ankle_out:
+        raise ValueError(
+            "Either medial knee markers or lateral ankle markers must be present"
+        )
+    return _TwistColumns(
+        waist=[labels.index(label) for label in waist],
+        knee_out=[labels.index(label) for label in opts.knee_out_labels],
+        knee_in=[labels.index(label) for label in opts.knee_in_labels]
+        if has_knee_in
+        else None,
+        ankle_out=[labels.index(label) for label in opts.ankle_out_labels]
+        if has_ankle_out
+        else None,
+    )
+
+
+def _twist_deg(v_lat: Array, side: int) -> float:
+    """Thigh twist (deg) of a lateral axis in the anatomical pelvis frame."""
+    sign = 1.0 if side == 0 else -1.0
+    return float(np.degrees(np.arctan2(sign * v_lat[0], sign * v_lat[2])))
+
+
+def _side_twist_deg(
+    side: int,
+    frame_pts: Array,
+    frame_mask: NDArray[Any],
+    pose: tuple[Array, Array],
+    cols: _TwistColumns,
+    geometry: _TwistGeometry,
+) -> float | None:
+    """One leg's twist in one frame, or ``None`` when its markers are missing."""
+    rotation, translation = pose
+    k_out_idx = cols.knee_out[side]
+    if not frame_mask[k_out_idx]:
+        return None
+    p_k_out = rotation.T @ (frame_pts[k_out_idx] - translation)
+    if cols.knee_in is not None and frame_mask[cols.knee_in[side]]:
+        p_k_in = rotation.T @ (frame_pts[cols.knee_in[side]] - translation)
+        return _twist_deg(geometry.axes_t @ (p_k_out - p_k_in), side)
+    if cols.ankle_out is not None and frame_mask[cols.ankle_out[side]]:
+        p_a_out = rotation.T @ (frame_pts[cols.ankle_out[side]] - translation)
+        c_hip = geometry.centres[side]
+        v_lat = knee_flexion_axis(
+            (0.0, 0.0, 0.0),
+            geometry.axes_t @ (p_k_out - c_hip),
+            geometry.axes_t @ (p_a_out - c_hip),
+            side=side,
+            lateral=geometry.lateral,
+        )
+        return _twist_deg(v_lat, side)
+    return None
+
+
 def hip_rotation_zero(
     points: Array,
     valid: NDArray[Any],
     labels: Sequence[str],
     waist_offsets: Mapping[str, Sequence[float]],
     *,
-    knee_out_labels: tuple[str, str] = ("RKneeOut", "LKneeOut"),
-    knee_in_labels: tuple[str, str] = ("RKneeIn", "LKneeIn"),
-    ankle_out_labels: tuple[str, str] = ("RAnkleOut", "LAnkleOut"),
     calibration: HipCalibration | None = None,
-    superior_axis: Sequence[float] = (0.0, 0.0, 1.0),
-    max_frames: int = 24,
     lateral_marker_offsets_m: tuple[float, float] = (0.0, 0.0),
+    options: HipRotationZeroOptions | None = None,
 ) -> HipRotationZero:
     """Estimate the zero-twist rotation angle offsets (deg) for right and left hips.
 
@@ -336,7 +447,8 @@ def hip_rotation_zero(
     markers give the ankle-fallback flexion plane (:func:`knee_flexion_axis`).
     The default ``(0, 0)`` keeps the legacy plane that the canonical receipts
     were produced with; :data:`LATERAL_SEEDS_M` is the corrected estimate
-    (#11737).
+    (#11737). ``options`` carries the marker labels, the superior axis and
+    the frame window (:class:`HipRotationZeroOptions`).
 
     The angle measures the rotation of the thigh around its longitudinal axis in
     the anatomical pelvis frame (X forward, Y up, Z right). For each leg:
@@ -353,92 +465,44 @@ def hip_rotation_zero(
     - either medial knee markers or lateral ankle markers must be present in labels.
     - at least one frame must have valid waist and knee markers.
     """
+    opts = options or HipRotationZeroOptions()
     pts = np.asarray(points, dtype=float)
     mask = np.asarray(valid, dtype=bool)
     labels_tuple = tuple(labels)
-    if pts.ndim != 3 or pts.shape[2] != 3 or mask.shape != pts.shape[:2]:
-        raise ValueError("Points must be (frames, markers, 3) with matching validity")
-    waist = [label for label in waist_offsets if label in labels_tuple]
-    if len(waist) < 3:
-        raise ValueError("At least three waist markers with offsets are required")
-    if any(label not in labels_tuple for label in knee_out_labels):
-        raise ValueError("Both knee_out_labels must be capture labels")
-
-    has_knee_in = all(label in labels_tuple for label in knee_in_labels)
-    has_ankle_out = all(label in labels_tuple for label in ankle_out_labels)
-    if not has_knee_in and not has_ankle_out:
-        raise ValueError(
-            "Either medial knee markers or lateral ankle markers must be present"
-        )
-
+    cols = _twist_columns(pts, mask, labels_tuple, waist_offsets, opts)
     if calibration is None:
         calibration = functional_hip_calibration(
             points,
             valid,
             labels_tuple,
             waist_offsets,
-            knee_labels=knee_out_labels,
-            superior_axis=superior_axis,
+            knee_labels=opts.knee_out_labels,
+            superior_axis=opts.superior_axis,
         )
-
     axes = np.array(calibration.pelvis_axes).T
-    waist_cols = [labels_tuple.index(label) for label in waist]
+    geometry = _TwistGeometry(
+        axes_t=axes.T,
+        centres=(np.array(calibration.centre_r), np.array(calibration.centre_l)),
+        lateral=lateral_marker_offsets_m,
+    )
+    waist = [labels_tuple[col] for col in cols.waist]
     offsets = np.asarray([waist_offsets[label] for label in waist], dtype=float)
-    centres = (np.array(calibration.centre_r), np.array(calibration.centre_l))
-
-    k_out_cols = [labels_tuple.index(label) for label in knee_out_labels]
-    k_in_cols = (
-        [labels_tuple.index(label) for label in knee_in_labels] if has_knee_in else None
-    )
-    a_out_cols = (
-        [labels_tuple.index(label) for label in ankle_out_labels]
-        if has_ankle_out
-        else None
-    )
-
-    angles_r: list[float] = []
-    angles_l: list[float] = []
+    angles: tuple[list[float], list[float]] = ([], [])
+    max_frames = opts.max_frames
     n_frames = min(pts.shape[0], max_frames) if max_frames > 0 else pts.shape[0]
-
     for f in range(n_frames):
-        if not mask[f, waist_cols].all():
+        if not mask[f, cols.waist].all():
             continue
-        rotation, translation = rigid_pose_from_markers(offsets, pts[f, waist_cols])
-
-        for side, angles_list in enumerate((angles_r, angles_l)):
-            k_out_idx = k_out_cols[side]
-            if not mask[f, k_out_idx]:
-                continue
-            p_k_out = rotation.T @ (pts[f, k_out_idx] - translation)
-
-            if k_in_cols is not None and mask[f, k_in_cols[side]]:
-                p_k_in = rotation.T @ (pts[f, k_in_cols[side]] - translation)
-                v_lat = axes.T @ (p_k_out - p_k_in)
-                if side == 0:
-                    theta = float(np.degrees(np.arctan2(v_lat[0], v_lat[2])))
-                else:
-                    theta = float(np.degrees(np.arctan2(-v_lat[0], -v_lat[2])))
+        pose = rigid_pose_from_markers(offsets, pts[f, cols.waist])
+        for side, angles_list in enumerate(angles):
+            theta = _side_twist_deg(side, pts[f], mask[f], pose, cols, geometry)
+            if theta is not None:
                 angles_list.append(theta)
-            elif a_out_cols is not None and mask[f, a_out_cols[side]]:
-                p_a_out = rotation.T @ (pts[f, a_out_cols[side]] - translation)
-                c_hip = centres[side]
-                v_lat = knee_flexion_axis(
-                    (0.0, 0.0, 0.0),
-                    axes.T @ (p_k_out - c_hip),
-                    axes.T @ (p_a_out - c_hip),
-                    side=side,
-                    lateral=lateral_marker_offsets_m,
-                )
-                sign = 1.0 if side == 0 else -1.0
-                theta = float(np.degrees(np.arctan2(sign * v_lat[0], sign * v_lat[2])))
-                angles_list.append(theta)
-
-    if not angles_r or not angles_l:
+    if not angles[0] or not angles[1]:
         raise ValueError("Insufficient valid frames to determine hip zero twist")
-
     return HipRotationZero(
-        offset_r_deg=float(np.mean(angles_r)),
-        offset_l_deg=float(np.mean(angles_l)),
+        offset_r_deg=float(np.mean(angles[0])),
+        offset_l_deg=float(np.mean(angles[1])),
     )
 
 
@@ -512,6 +576,19 @@ def pelvis_alignment_from_spec(
     return out
 
 
+def _zero_twist_pair(
+    zero_twist_deg: HipRotationZero | Mapping[str, float] | tuple[float, float],
+) -> tuple[float, float]:
+    """(right, left) zero twist in degrees from any accepted ``zero_twist_deg`` form."""
+    if isinstance(zero_twist_deg, HipRotationZero):
+        return zero_twist_deg.offset_r_deg, zero_twist_deg.offset_l_deg
+    if isinstance(zero_twist_deg, Mapping):
+        return float(zero_twist_deg["r"]), float(zero_twist_deg["l"])
+    if isinstance(zero_twist_deg, (tuple, list)) and len(zero_twist_deg) == 2:
+        return float(zero_twist_deg[0]), float(zero_twist_deg[1])
+    raise ValueError(f"Unsupported zero_twist_deg type: {type(zero_twist_deg)}")
+
+
 def apply_hip_calibration(
     document: Mapping[str, Any],
     calibration: HipCalibration,
@@ -548,17 +625,7 @@ def apply_hip_calibration(
     twist_r = 0.0
     twist_l = 0.0
     if zero_twist_deg is not None:
-        if isinstance(zero_twist_deg, HipRotationZero):
-            twist_r = zero_twist_deg.offset_r_deg
-            twist_l = zero_twist_deg.offset_l_deg
-        elif isinstance(zero_twist_deg, Mapping):
-            twist_r = float(zero_twist_deg["r"])
-            twist_l = float(zero_twist_deg["l"])
-        elif isinstance(zero_twist_deg, (tuple, list)) and len(zero_twist_deg) == 2:
-            twist_r = float(zero_twist_deg[0])
-            twist_l = float(zero_twist_deg[1])
-        else:
-            raise ValueError(f"Unsupported zero_twist_deg type: {type(zero_twist_deg)}")
+        twist_r, twist_l = _zero_twist_pair(zero_twist_deg)
 
     joints = []
     replaced = 0

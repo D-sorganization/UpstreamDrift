@@ -411,6 +411,17 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             requirements*.lock
+      - name: Validate Reviewed Test Retirements
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # Runs before dependency installation and core-lane skip decisions.
+        # Retirements need a path, governing issue and reason in the reviewed
+        # scripts/config/reviewed_test_deletions.json, in the same PR.
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/check_deleted_test_files.py --base-ref "$BASE_SHA" --head HEAD
       - name: Validate Unit-Gate Quarantine Contract
         shell: bash
         run: |
@@ -1171,9 +1182,12 @@ jobs:
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
       'ubuntu-latest' || needs.pick-runner.outputs.runner }}
-    # Per leg: ~3 min setup (incl. a cached-registry release build of one
-    # crate) plus half the suite's collection and execution.
-    timeout-minutes: 35
+    # 45 minutes leaves headroom over run 47364009666, which cancelled a
+    # leg at 35m13s while pytest was still at 98% (#16255). Shard weights
+    # are longest-first from scripts/config/unit_gate_shard_balance.json;
+    # sums that drifted by at least 24 seconds were refreshed from
+    # merge-group run 47579142562 so shard 3 does not keep that stale share.
+    timeout-minutes: 45
     env:
       CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:
@@ -1347,6 +1361,7 @@ jobs:
             -p no:xvfb
             -p scripts.ci.pytest_unit_gate_shard
             --unit-gate-shard=${{ matrix.shard }}/3
+            --junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"
             -m "unit and not slow and not live_simulation and not requires_gl and not requires_drake and not requires_opensim and not requires_mujoco and not requires_pinocchio and not requires_myosuite and not requires_jaxsim and not requires_nimble and not requires_rerun and not requires_casadi and not requires_crocoddyl and not requires_network and not requires_gpu and not requires_mocap_fixtures"
             -n 4
             --timeout=60
@@ -1368,6 +1383,14 @@ jobs:
             exit 0
           fi
           exit "$pytest_exit_code"
+      - name: Upload Unit-Gate Timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unit-gate-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/unit-gate-${{ matrix.shard }}.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Suite Marker Reach Summary (issue #14947)
         if: always()
         run: python3 scripts/ci/check_suite_marker_reach.py >> "$GITHUB_STEP_SUMMARY"
@@ -1462,9 +1485,11 @@ jobs:
       'ubuntu-latest' || needs.pick-runner.outputs.runner }}
     timeout-minutes: 15
     steps:
+      # Depth 1: the companion check reads only `git rev-parse HEAD`, and a
+      # full-history clone alone exhausted this job's 15 minutes (PR 16170).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Fetch pinned Tools packages
         # Retired src/shared/python roots resolve to vendor/ud-tools (UD #9406);

@@ -21,6 +21,9 @@ import numpy as np
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.randomization_mixin import (
     MuJoCoDomainRandomizationMixin,
 )
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (
+    same_branch_zvcf,
+)
 from src.shared.python.body_part_viz import AxialLoadFrame
 from src.shared.python.core.contracts import (
     PreconditionError,
@@ -39,6 +42,7 @@ from src.shared.python.engine_core.capabilities import (
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.force_overlay.contracts import ForceTorqueFrame
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 if TYPE_CHECKING:  # pragma: no cover
     from src.shared.python.biomechanics.ground_reaction import GroundReactionBreakdown
@@ -987,6 +991,17 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
             self.data.qvel[:] = saved_qvel
             self.data.ctrl[:] = saved_ctrl
             mujoco.mj_forward(self.model, self.data)
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """ADR-0062 D5: soft constraints certify ``zvcf/2`` on a frozen branch."""
+        return AdapterCapability.SAME_BRANCH
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """ADR-0062 ``zvcf/2`` at ``(q, v)``; see :func:`same_branch_zvcf`."""
+        self.require_initialized("compute_zvcf_v2")
+        return same_branch_zvcf(self.model, self.data, q, v, tau)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
         """Deprecated shim → :meth:`compute_gravity_only_acceleration` (#14943)."""

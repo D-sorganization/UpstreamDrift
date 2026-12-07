@@ -1,5 +1,4 @@
 # mypy: ignore-errors
-# TRACKED_TASK: see #2310 — architecture debt extraction schedule
 
 """
 Parametric URDF builder for parameter-driven model generation.
@@ -43,6 +42,24 @@ from src.shared.python.model_generation.inertia.calculator import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SegmentJoint:
+    """How a segment attaches to its parent: joint type, axis, limits, offset.
+
+    ``limits`` are ``(lower, upper)`` in radians and apply to revolute joints;
+    ``offset`` is the joint origin ``(x, y, z)`` in the parent frame.
+    """
+
+    joint_type: JointType = JointType.REVOLUTE
+    axis: tuple[float, float, float] = (1, 0, 0)
+    limits: tuple[float, float] | None = None
+    offset: tuple[float, float, float] = (0, 0, 0)
+
+    def __post_init__(self) -> None:
+        if self.limits is not None and self.limits[0] > self.limits[1]:
+            raise ValueError(f"joint lower limit exceeds upper: {self.limits}")
 
 
 @dataclass
@@ -163,10 +180,7 @@ class ParametricBuilder(BaseURDFBuilder):
         length_ratio: float,
         geometry_type: GeometryType = GeometryType.CAPSULE,
         width_ratio: float = 0.15,
-        joint_type: JointType = JointType.REVOLUTE,
-        joint_axis: tuple[float, float, float] = (1, 0, 0),
-        joint_limits: tuple[float, float] | None = None,
-        origin_offset: tuple[float, float, float] = (0, 0, 0),
+        joint: SegmentJoint | None = None,
         material: Material | None = None,
     ) -> ParametricBuilder:
         """
@@ -179,10 +193,7 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio: Fraction of total height
             geometry_type: Shape type
             width_ratio: Width as fraction of length
-            joint_type: Type of joint connecting to parent
-            joint_axis: Joint rotation/translation axis
-            joint_limits: (lower, upper) limits in radians
-            origin_offset: (x, y, z) offset from parent
+            joint: Joint to the parent (default: revolute about x, no limits)
             material: Visual material
 
         Returns:
@@ -230,14 +241,7 @@ class ParametricBuilder(BaseURDFBuilder):
 
         # Create joint if has parent
         if parent is not None:
-            self._create_segment_joint(
-                name,
-                parent,
-                joint_type,
-                joint_axis,
-                joint_limits,
-                origin_offset,
-            )
+            self._create_segment_joint(name, parent, joint or SegmentJoint())
 
         return self
 
@@ -281,29 +285,26 @@ class ParametricBuilder(BaseURDFBuilder):
         self,
         name: str,
         parent: str,
-        joint_type: JointType,
-        joint_axis: tuple[float, float, float],
-        joint_limits: tuple[float, float] | None,
-        origin_offset: tuple[float, float, float],
+        spec: SegmentJoint,
     ) -> None:
         """Create a joint connecting a segment to its parent."""
         if name is None:
             raise ValueError("name must be provided")
         joint_name = f"{parent}_to_{name}"
         limits = None
-        if joint_limits and joint_type == JointType.REVOLUTE:
+        if spec.limits and spec.joint_type == JointType.REVOLUTE:
             limits = JointLimits(
-                lower=joint_limits[0],
-                upper=joint_limits[1],
+                lower=spec.limits[0],
+                upper=spec.limits[1],
             )
 
         joint = Joint(
             name=joint_name,
-            joint_type=joint_type,
+            joint_type=spec.joint_type,
             parent=parent,
             child=name,
-            origin=Origin(xyz=origin_offset),
-            axis=joint_axis,
+            origin=Origin(xyz=spec.offset),
+            axis=spec.axis,
             limits=limits,
             dynamics=JointDynamics(
                 damping=self._config.default_joint_damping,
@@ -399,9 +400,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("lumbar", 0.108),
             geometry_type=GeometryType.BOX,
             width_ratio=0.7,
-            joint_type=JointType.UNIVERSAL,
-            joint_limits=(-math.radians(30), math.radians(30)),
-            origin_offset=(0, 0, pelvis_height / 2),
+            joint=SegmentJoint(
+                JointType.UNIVERSAL,
+                limits=(-math.radians(30), math.radians(30)),
+                offset=(0, 0, pelvis_height / 2),
+            ),
         )
 
         lumbar_height = self._height_m * get_length("lumbar", 0.108)
@@ -414,9 +417,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("thorax", 0.170),
             geometry_type=GeometryType.BOX,
             width_ratio=0.8,
-            joint_type=JointType.UNIVERSAL,
-            joint_limits=(-math.radians(20), math.radians(20)),
-            origin_offset=(0, 0, lumbar_height),
+            joint=SegmentJoint(
+                JointType.UNIVERSAL,
+                limits=(-math.radians(20), math.radians(20)),
+                offset=(0, 0, lumbar_height),
+            ),
         )
 
         thorax_height = self._height_m * get_length("thorax", 0.170)
@@ -446,9 +451,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("neck", 0.052),
             geometry_type=GeometryType.CYLINDER,
             width_ratio=0.5,
-            joint_type=JointType.UNIVERSAL,
-            joint_limits=(-math.radians(45), math.radians(45)),
-            origin_offset=(0, 0, thorax_height),
+            joint=SegmentJoint(
+                JointType.UNIVERSAL,
+                limits=(-math.radians(45), math.radians(45)),
+                offset=(0, 0, thorax_height),
+            ),
         )
 
         neck_height = self._height_m * get_length("neck", 0.052)
@@ -460,9 +467,11 @@ class ParametricBuilder(BaseURDFBuilder):
             mass_ratio=get_mass("head", 0.069),
             length_ratio=get_length("head", 0.139),
             geometry_type=GeometryType.SPHERE,
-            joint_type=JointType.GIMBAL,
-            joint_limits=(-math.radians(60), math.radians(60)),
-            origin_offset=(0, 0, neck_height),
+            joint=SegmentJoint(
+                JointType.GIMBAL,
+                limits=(-math.radians(60), math.radians(60)),
+                offset=(0, 0, neck_height),
+            ),
         )
 
     def _add_arm_segments(
@@ -503,8 +512,10 @@ class ParametricBuilder(BaseURDFBuilder):
             mass_ratio=0.005,
             length_ratio=0.04,
             geometry_type=GeometryType.SPHERE,
-            joint_type=JointType.FIXED,
-            origin_offset=(0, y_sign * shoulder_width / 2, thorax_height * 0.9),
+            joint=SegmentJoint(
+                JointType.FIXED,
+                offset=(0, y_sign * shoulder_width / 2, thorax_height * 0.9),
+            ),
         )
 
         # Upper arm
@@ -515,9 +526,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("upper_arm", 0.186),
             geometry_type=GeometryType.CAPSULE,
             width_ratio=0.18,
-            joint_type=JointType.GIMBAL,
-            joint_limits=(-math.pi, math.pi),
-            origin_offset=(0, y_sign * 0.02, -0.02),
+            joint=SegmentJoint(
+                JointType.GIMBAL,
+                limits=(-math.pi, math.pi),
+                offset=(0, y_sign * 0.02, -0.02),
+            ),
         )
 
         upper_arm_length = self._height_m * get_length("upper_arm", 0.186)
@@ -530,10 +543,12 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("forearm", 0.146),
             geometry_type=GeometryType.CAPSULE,
             width_ratio=0.14,
-            joint_type=JointType.REVOLUTE,
-            joint_axis=(1, 0, 0),
-            joint_limits=(0, math.radians(150)),
-            origin_offset=(0, 0, -upper_arm_length),
+            joint=SegmentJoint(
+                JointType.REVOLUTE,
+                axis=(1, 0, 0),
+                limits=(0, math.radians(150)),
+                offset=(0, 0, -upper_arm_length),
+            ),
         )
 
         forearm_length = self._height_m * get_length("forearm", 0.146)
@@ -546,9 +561,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("hand", 0.108),
             geometry_type=GeometryType.BOX,
             width_ratio=0.5,
-            joint_type=JointType.UNIVERSAL,
-            joint_limits=(-math.radians(80), math.radians(80)),
-            origin_offset=(0, 0, -forearm_length),
+            joint=SegmentJoint(
+                JointType.UNIVERSAL,
+                limits=(-math.radians(80), math.radians(80)),
+                offset=(0, 0, -forearm_length),
+            ),
         )
 
     def _add_leg_segments(
@@ -590,9 +607,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("thigh", 0.245),
             geometry_type=GeometryType.CAPSULE,
             width_ratio=0.22,
-            joint_type=JointType.GIMBAL,
-            joint_limits=(-math.radians(120), math.radians(30)),
-            origin_offset=(0, y_sign * hip_width, -pelvis_height / 2),
+            joint=SegmentJoint(
+                JointType.GIMBAL,
+                limits=(-math.radians(120), math.radians(30)),
+                offset=(0, y_sign * hip_width, -pelvis_height / 2),
+            ),
         )
 
         thigh_length = self._height_m * get_length("thigh", 0.245)
@@ -605,10 +624,12 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("shin", 0.246),
             geometry_type=GeometryType.CAPSULE,
             width_ratio=0.14,
-            joint_type=JointType.REVOLUTE,
-            joint_axis=(1, 0, 0),
-            joint_limits=(-math.radians(150), 0),
-            origin_offset=(0, 0, -thigh_length),
+            joint=SegmentJoint(
+                JointType.REVOLUTE,
+                axis=(1, 0, 0),
+                limits=(-math.radians(150), 0),
+                offset=(0, 0, -thigh_length),
+            ),
         )
 
         shin_length = self._height_m * get_length("shin", 0.246)
@@ -621,9 +642,11 @@ class ParametricBuilder(BaseURDFBuilder):
             length_ratio=get_length("foot", 0.152),
             geometry_type=GeometryType.BOX,
             width_ratio=0.35,
-            joint_type=JointType.UNIVERSAL,
-            joint_limits=(-math.radians(45), math.radians(45)),
-            origin_offset=(0, 0, -shin_length),
+            joint=SegmentJoint(
+                JointType.UNIVERSAL,
+                limits=(-math.radians(45), math.radians(45)),
+                offset=(0, 0, -shin_length),
+            ),
         )
 
     def clear(self) -> None:

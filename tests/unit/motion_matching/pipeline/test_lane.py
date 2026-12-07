@@ -226,18 +226,18 @@ def test_soft_stance_anchor_is_an_opt_in_setting() -> None:
     default, calibration subsets and the receipt of a default run are unchanged."""
     from src.shared.python.motion_matching.pipeline.address_feet import planted_stance
     from src.shared.python.motion_matching.pipeline.cli import build_parser
-    from src.shared.python.motion_matching.pipeline.lane import apply_stance_arguments
+    from src.shared.python.motion_matching.pipeline.lane import apply_lane_arguments
 
     lane = _synthetic_lane()
     args = build_parser().parse_args([])
     assert (args.ik_stance_anchor_weight, args.ik_stance_slide_mm) == (None, None)
-    apply_stance_arguments(lane, args)
+    apply_lane_arguments(lane, args)
     assert lane.stance_settings() == planted_stance(lane)
     assert lane.convergence_report() == {}
     args = build_parser().parse_args(
         ["--ik-stance-anchor-weight", "10", "--ik-stance-slide-mm", "5"]
     )
-    apply_stance_arguments(lane, args)
+    apply_lane_arguments(lane, args)
     soft = lane.stance_settings()
     assert soft == planted_stance(lane) | {
         "anchor_weight": 10.0,
@@ -260,7 +260,7 @@ def test_soft_stance_anchor_is_an_opt_in_setting() -> None:
         ["--ik-free-stance-slide", "--ik-stance-slide-mm", "5"]
     )
     slid = _synthetic_lane()
-    apply_stance_arguments(slid, both)  # free first solve, soft re-solve
+    apply_lane_arguments(slid, both)  # free first solve, soft re-solve
     assert slid.stance_settings()["plant_stance"] is False
     assert "anchor_slide_m" not in slid.stance_settings()
     assert slid.stance_anchor == {"anchor_slide_m": pytest.approx(0.005)}
@@ -309,3 +309,15 @@ def test_girdle_range_is_an_opt_in_tightening() -> None:
     for bad in (0.0, -3.0, 20.5, float("nan")):
         with pytest.raises(ValueError, match="girdle range"):
             lane.set_girdle_range(bad)
+
+
+def test_impulse_ramp_flag_reaches_the_lane() -> None:
+    """``--impulse-ramp`` is the only way to opt a run in (#16131); off by default."""
+    from src.shared.python.motion_matching.pipeline.cli import build_parser
+    from src.shared.python.motion_matching.pipeline.lane import apply_lane_arguments
+
+    lane = _synthetic_lane()
+    apply_lane_arguments(lane, build_parser().parse_args([]))
+    assert lane.impulse_ramp_enabled is False
+    apply_lane_arguments(lane, build_parser().parse_args(["--impulse-ramp"]))
+    assert lane.impulse_ramp_enabled is True

@@ -13,10 +13,47 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.swing_evaluator import (
+    ContactClosureSamples,
     SwingEvaluationReport,
     SwingEvaluator,
     SwingPhase,
 )
+
+
+def _resting_contact(n_nodes: int) -> ContactClosureSamples:
+    """Six contact spheres 10 mm above flat ground with zero closure error."""
+    return ContactClosureSamples(
+        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
+        ground_height_m=0.0,
+        closure_errors_m=np.zeros(n_nodes),
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"sphere_bottom_z": np.zeros(4)}, "sphere_bottom_z must be 2-D"),
+        ({"ground_height_m": float("nan")}, "ground_height_m must be finite"),
+        ({"closure_errors_m": np.zeros((4, 2))}, "closure_errors_m must be 1-D"),
+        (
+            {"closure_rotations_rad": np.zeros((4, 2))},
+            "closure_rotations_rad must be 1-D",
+        ),
+    ],
+)
+def test_contact_closure_samples_rejects_malformed_inputs(
+    kwargs: dict[str, object], message: str
+) -> None:
+    """ContactClosureSamples enforces its shape and finiteness contract."""
+    fields: dict[str, object] = {
+        "sphere_bottom_z": np.zeros((4, 6)),
+        "ground_height_m": 0.0,
+        "closure_errors_m": np.zeros(4),
+    }
+    fields.update(kwargs)
+    with pytest.raises(ValueError, match=message):
+        ContactClosureSamples(**fields)  # type: ignore[arg-type]
 
 
 @pytest.mark.unit
@@ -53,9 +90,11 @@ def test_swing_evaluator_segment_and_phase_breakdown() -> None:
         pred_markers=pred_markers,
         target_markers=targ_markers,
         valid=valid,
-        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.001,  # 1 mm above ground
-        ground_height_m=0.0,
-        closure_errors_m=np.ones(n_nodes) * 0.002,  # 2 mm closure error
+        contact=ContactClosureSamples(
+            sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.001,  # 1 mm above ground
+            ground_height_m=0.0,
+            closure_errors_m=np.ones(n_nodes) * 0.002,  # 2 mm closure error
+        ),
     )
 
     assert isinstance(report, SwingEvaluationReport)
@@ -89,9 +128,11 @@ def test_ground_penetration_audit() -> None:
         pred_markers=pred,
         target_markers=targ,
         valid=valid,
-        sphere_bottom_z=sphere_bottom_z,
-        ground_height_m=0.0,
-        closure_errors_m=np.zeros(n_nodes),
+        contact=ContactClosureSamples(
+            sphere_bottom_z=sphere_bottom_z,
+            ground_height_m=0.0,
+            closure_errors_m=np.zeros(n_nodes),
+        ),
     )
 
     assert np.isclose(report.ground_penetration.max_penetration_mm, 15.0, atol=0.1)
@@ -115,9 +156,7 @@ def test_swing_evaluator_empty_population_fails_closed() -> None:
         pred_markers=pred,
         target_markers=targ,
         valid=valid,
-        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
-        ground_height_m=0.0,
-        closure_errors_m=np.zeros(n_nodes),
+        contact=_resting_contact(n_nodes),
     )
 
     assert np.isnan(report.overall_rmse_mm), (
@@ -147,10 +186,12 @@ def test_swing_evaluator_closure_audit_separates_translation_and_rotation() -> N
         pred_markers=pred,
         target_markers=targ,
         valid=valid,
-        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
-        ground_height_m=0.0,
-        closure_errors_m=closure_trans_m,
-        closure_rotations_rad=closure_rot_rad,
+        contact=ContactClosureSamples(
+            sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
+            ground_height_m=0.0,
+            closure_errors_m=closure_trans_m,
+            closure_rotations_rad=closure_rot_rad,
+        ),
     )
 
     assert np.isclose(report.closure.max_closure_translation_mm, 3.0, atol=1e-3)
@@ -176,9 +217,7 @@ def test_swing_evaluator_does_not_invent_impact_without_event() -> None:
         pred_markers=pred,
         target_markers=targ,
         valid=valid,
-        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
-        ground_height_m=0.0,
-        closure_errors_m=np.zeros(n_nodes),
+        contact=_resting_contact(n_nodes),
         t_events=None,
     )
     assert "impact" not in report_no_event.phases, (
@@ -191,9 +230,7 @@ def test_swing_evaluator_does_not_invent_impact_without_event() -> None:
         pred_markers=pred,
         target_markers=targ,
         valid=valid,
-        sphere_bottom_z=np.zeros((n_nodes, 6)) + 0.01,
-        ground_height_m=0.0,
-        closure_errors_m=np.zeros(n_nodes),
+        contact=_resting_contact(n_nodes),
         t_events={"impact": 0.65, "top_of_backswing": 0.40},
     )
     assert "impact" in report_with_event.phases

@@ -31,6 +31,8 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from .tapered_grip import TaperedGripProfile, tapered_grip_distance
+
 Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 #: Signed distance (metres) from points ``(N, 3)`` to the obstacle; > 0 outside.
@@ -64,6 +66,7 @@ class CoupledJoint:
             raise ValueError("coupled joint gain and limit must be non-negative")
 
     def angle(self, driver_rad: float) -> float:
+        """Compute the coupled angle from ``driver_rad``."""
         return min(self.limit_rad, max(0.0, self.gain * driver_rad))
 
 
@@ -146,12 +149,22 @@ class CurlResult:
     order: tuple[str, ...]
 
 
-def cylinder_distance(radius_m: float, taper: float = 0.0) -> ObstacleDistance:
+def cylinder_distance(
+    radius_m: float,
+    taper: float = 0.0,
+    profile: TaperedGripProfile | None = None,
+) -> ObstacleDistance:
     """Distance to the grip about ``z``: ``radius_m`` at ``z = 0``, changing
     by ``taper`` per metre of ``z`` (zero: an infinite cylinder; a golf grip
-    narrows toward the head by about 0.015). It is the true distance to the
-    cone, measured square to its surface, so a step of that length along the
-    gradient lands on it."""
+    narrows toward the head by about 0.015). When ``profile`` is provided,
+    delegates to :func:`tapered_grip_distance` for the tapered grip with butt cap."""
+    if profile is not None:
+
+        def profile_distance(points: Array) -> Array:
+            """Signed distance to the tapered grip profile."""
+            return tapered_grip_distance(points, profile)
+
+        return profile_distance
     if not math.isfinite(radius_m) or radius_m <= 0.0:
         raise ValueError("cylinder radius must be positive and finite")
     if not math.isfinite(taper):
@@ -160,6 +173,7 @@ def cylinder_distance(radius_m: float, taper: float = 0.0) -> ObstacleDistance:
     slant = math.hypot(1.0, taper)
 
     def distance(points: Array) -> Array:
+        """Signed distance to the linear-tapered infinite cylinder."""
         radius = radius_m + taper * points[:, 2]
         return (np.hypot(points[:, 0], points[:, 1]) - radius) / slant
 

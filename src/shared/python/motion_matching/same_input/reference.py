@@ -91,6 +91,55 @@ def _tracking_setup(
     return controller, q0, v0, int(round(span / DT_S))
 
 
+def _spec_ground_height_m(document: Any) -> float:
+    """The calibrated ground plane of a run spec document (metres, #16120).
+
+    ``contact.ground.height_m`` is the plane the capture's ground was
+    calibrated onto. A spec without that calibration cannot certify where the
+    ground is, so a re-address needing it fails closed rather than assuming
+    zero.
+    """
+    ground = (document.get("contact") or {}).get("ground") or {}
+    height = ground.get("height_m")
+    if height is None or not np.isfinite(float(height)):
+        raise ValueError(
+            "the run spec has no calibrated ground plane (contact.ground."
+            "height_m is null or non-finite); the replay ball cannot be "
+            "checked against the ground (#16120)"
+        )
+    return float(height)
+
+
+def readdress_reference_impact(
+    impact: ImpactForce,
+    q0: Array,
+    poses: Any,
+    *,
+    ground_height_m: float,
+) -> ImpactForce | None:
+    """Re-address a passage plan onto the observed face at ``q0``.
+
+    Preconditions: ``impact`` is an unscheduled passage plan and
+    ``ground_height_m`` is finite. ``poses(q0)`` contains ``impact.frame``.
+
+    Postconditions: a tee inside the legal range returns the plan from
+    :meth:`ImpactForce.at_address`. When the observed face is above every
+    legal tee, the result is ``None``: the reference keeps that face and the
+    ball is not moved down to fit (#14727). A buried ball still raises
+    ``ValueError`` (#16120).
+    """
+    if impact.trigger != "passage" or impact.scheduled:
+        raise ValueError("only an unscheduled passage plan is re-addressed")
+    if not np.isfinite(ground_height_m):
+        raise ValueError("ground_height_m must be finite")
+    try:
+        return impact.at_address(q0, poses, ground_height_m=ground_height_m)
+    except ValueError as exc:
+        if "no legal tee holds the ball" not in str(exc):
+            raise
+        return None
+
+
 def closed_loop(
     engine: str,
     spec_bytes: bytes,
@@ -106,7 +155,10 @@ def closed_loop(
 
     ``impact`` is the ball force plan on the bundle clock (time zero at
     ``track_time_s[0]``); an unscheduled passage plan is re-addressed to this
-    run's start pose and latched from this engine's own state.
+    run's start pose against the spec's calibrated ground (#16120). A face
+    that no legal tee can hold is kept and the ball is left unplaced
+    (#14727), so the reference is still emitted. A latched plan comes from
+    this engine's own state.
     ``split_time_s`` (same clock) splits the controller's reference rates at
     the reference's impact.  ``policy`` sets the effort hold (a bundle's
     ``step_policy()`` for a like-for-like comparison).
@@ -117,7 +169,12 @@ def closed_loop(
     plant = VectorPlant(engine, spec_bytes)
     start = project_to_closure(plant, q0, v0)
     if impact is not None and impact.trigger == "passage" and not impact.scheduled:
-        impact = impact.at_address(start.q, plant.kinematic_frames)
+        impact = readdress_reference_impact(
+            impact,
+            start.q,
+            plant.kinematic_frames,
+            ground_height_m=_spec_ground_height_m(json.loads(spec_bytes)),
+        )
     return integrate(
         plant,
         start.q,

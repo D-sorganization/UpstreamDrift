@@ -24,7 +24,7 @@ Reference:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -41,21 +41,50 @@ if not MYOSUITE_AVAILABLE:
         "Install with: pip install myosuite"
     )
 
+# Gymnasium ships with the rl/biomechanics/myosuite extras only, so the
+# environment must stay importable without it.  When it is present the class
+# inherits gymnasium.Env, which Stable-Baselines3 requires.
+if TYPE_CHECKING:
+    from gymnasium import Env as _GymnasiumEnv
+    from gymnasium import spaces as _spaces
+else:
+    try:
+        from gymnasium import Env as _GymnasiumEnv
+        from gymnasium import spaces as _spaces
+    except ImportError:  # pragma: no cover - optional extra not installed
+        _GymnasiumEnv = object
+        _spaces = None
 
-class MuscleDrivenEnv:
-    """Gym-compatible environment for muscle-driven control.
+_GYMNASIUM_PRESENT = _spaces is not None
 
-    This provides the interface expected by RL frameworks (Stable-Baselines3, RLlib).
 
-    Observation space: Joint angles,velocities + muscle states
+def _box(low: float, high: float, shape: tuple[int, ...]) -> Any:
+    """Build a float32 Box space, or None when gymnasium is not installed."""
+    if not _GYMNASIUM_PRESENT:
+        return None
+    return _spaces.Box(low=low, high=high, shape=shape, dtype=np.float32)
+
+
+class MuscleDrivenEnv(_GymnasiumEnv):
+    """Gymnasium environment for muscle-driven control.
+
+    Implements the Gymnasium API that Stable-Baselines3 and RLlib consume:
+    ``reset`` returns ``(obs, info)`` and ``step`` returns
+    ``(obs, reward, terminated, truncated, info)``.  Without the optional
+    gymnasium extra the class still runs standalone, but is not a
+    ``gymnasium.Env`` and cannot be handed to an RL framework.
+
+    Observation space: Joint angle, velocity + one activation per muscle
     Action space: Neural excitations [0,1] for each muscle
 
     Example:
         >>> env = MuscleDrivenEnv(muscle_system, task="reach")
-        >>> obs = env.reset()
+        >>> obs, info = env.reset(seed=0)
         >>> for _ in range(1000):
-        ...     action = policy.predict(obs)  # RL policy
-        ...     obs, reward, done, info = env.step(action)
+        ...     action = policy.predict(obs)[0]  # RL policy
+        ...     obs, reward, terminated, truncated, info = env.step(action)
+        ...     if terminated or truncated:
+        ...         obs, info = env.reset()
     """
 
     def __init__(
@@ -73,6 +102,7 @@ class MuscleDrivenEnv:
         """
         if muscle_system is None:
             raise ValueError("muscle_system must be provided")
+        super().__init__()
         self.muscle_system = muscle_system
         self.task = task
         self.dt = dt
@@ -88,15 +118,34 @@ class MuscleDrivenEnv:
         self.step_count = 0
         self.max_steps = 1000
 
+        # Gymnasium requires both spaces before the first reset.  The joint
+        # velocity is unbounded, so the observation box stays open.
+        n_muscles = len(self._get_muscle_names())
+        self.observation_space = _box(-np.inf, np.inf, (2 + n_muscles,))
+        self.action_space = _box(0.0, 1.0, (n_muscles,))
+
         logger.info(f"Created muscle-driven environment: task='{task}', dt={dt:.3f}s")
 
-    def reset(self) -> np.ndarray:
-        """Reset environment to initial state.
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        """Reset the environment to a fresh episode start.
+
+        Args:
+            seed: Seeds this episode's random generator so the start pose is
+                reproducible.  ``None`` continues the existing stream.
+            options: Accepted for Gymnasium compatibility; no task
+                randomisation is implemented yet, so it is unused.
 
         Returns:
-            Initial observation
+            ``(observation, info)`` with the initial observation and an
+            empty-per-episode info dict.
         """
-        self.q = np.random.uniform(-np.pi / 4, np.pi / 4)  # Random init
+        rng = self._seed_episode(seed)
+        self.q = rng.uniform(-np.pi / 4, np.pi / 4)  # Random init
         self.v = 0.0
         self.muscle_activations = dict.fromkeys(
             self._get_muscle_names(), 0.01
@@ -111,16 +160,32 @@ class MuscleDrivenEnv:
 
         self.step_count = 0
 
-        return self._get_observation()
+        return self._get_observation(), {}
 
-    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, dict]:
+    def _seed_episode(self, seed: int | None) -> np.random.Generator:
+        """Return this episode's generator, seeding the Gymnasium one if present.
+
+        Delegating to ``super().reset`` is what makes ``env.np_random`` (and the
+        checker's determinism probe) work; without gymnasium installed a local
+        generator keeps the standalone path reproducible.
+        """
+        if _GYMNASIUM_PRESENT:
+            super().reset(seed=seed)
+            return self.np_random
+        return np.random.default_rng(seed)
+
+    def step(
+        self, action: np.ndarray
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         """Execute one timestep.
 
         Args:
             action: Neural excitations [0,1] for each muscle (n_muscles,)
 
         Returns:
-            (observation, reward, done, info)
+            ``(observation, reward, terminated, truncated, info)`` where
+            *terminated* reports the joint leaving its reachable range and
+            *truncated* reports the episode horizon being reached.
         """
         # Convert action to muscle excitations
         if action is None:
@@ -170,7 +235,8 @@ class MuscleDrivenEnv:
         reward = self._compute_reward()
 
         # Check termination
-        done = self.step_count >= self.max_steps or abs(self.q) > np.pi
+        terminated = abs(self.q) > np.pi
+        truncated = self.step_count >= self.max_steps
 
         self.step_count += 1
 
@@ -180,7 +246,7 @@ class MuscleDrivenEnv:
             "activations": self.muscle_activations.copy(),
         }
 
-        return self._get_observation(), reward, done, info
+        return self._get_observation(), reward, bool(terminated), bool(truncated), info
 
     def _get_observation(self) -> np.ndarray:
         """Construct observation vector.
@@ -334,17 +400,18 @@ if __name__ == "__main__":
 
     # Test manual control (no training)
     logger.info("\\nTesting manual control (no RL):")
-    obs = env.reset()
+    obs, _info = env.reset(seed=0)
     logger.info(f"  Initial obs: {obs}")
 
     # Apply constant excitation
     action = np.array([0.5, 0.3, 0.1])  # Biceps, brachialis, triceps
-    obs, reward, done, info = env.step(action)
+    obs, reward, terminated, truncated, info = env.step(action)
 
     logger.info("  After step:")
     logger.info(f"    Observation: {obs}")
     logger.info(f"    Reward: {reward:.4f}")
     logger.info(f"    Torque: {info['tau_muscle']:.2f} N·m")
+    logger.info(f"    Episode over: {terminated or truncated}")
 
     logger.info("\\n" + "=" * 60)
     logger.info("✓ MyoSuite integration test complete")

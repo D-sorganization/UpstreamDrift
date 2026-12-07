@@ -29,6 +29,12 @@ from src.shared.python.spine.coupling_data import (
     load_coupling_law,
     load_coupling_laws,
 )
+from src.shared.python.spine.coupling_report import (
+    AXIS_NAMES,
+    AxisRegionalFractionReport,
+    RegionalFractionReport,
+    compare_regional_fractions,
+)
 from src.shared.python.spine.distribution import (
     ChainOffsets,
     DistributionResult,
@@ -83,7 +89,9 @@ from src.shared.python.spine.viz_data import (
 )
 
 __all__ = [
+    "AXIS_NAMES",
     "REQUIRED_PROVENANCE_KEYS",
+    "AxisRegionalFractionReport",
     "ChainOffsets",
     "ContextBand",
     "ContextComparison",
@@ -100,6 +108,7 @@ __all__ = [
     "MovementVariant",
     "ObservabilityReport",
     "PolynomialCouplingLaw",
+    "RegionalFractionReport",
     "SegmentalKinematicsSeries",
     "SegmentalPose",
     "SpinalAxialLoadProvider",
@@ -113,6 +122,7 @@ __all__ = [
     "annotate",
     "apply_variant",
     "check_undeclared_terms",
+    "compare_regional_fractions",
     "evaluate_rotation_terms",
     "available_laws",
     "context_bands",

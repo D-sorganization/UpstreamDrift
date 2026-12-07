@@ -17,6 +17,7 @@ import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
 import { GroundReactionCharts } from '@/components/analysis/GroundReactionCharts';
 import { LoopNullSpacePanel } from '@/components/analysis/LoopNullSpacePanel';
 import { AnatomicalEventTablePanel } from '@/components/analysis/anatomicalEventTable/AnatomicalEventTablePanel';
+import { IspDynamicPanel } from '@/components/analysis/IspDynamicPanel';
 import { PlotsSection } from '@/components/analysis/PlotsSection';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 export type {
@@ -123,6 +124,9 @@ export function AnalysisToolsPage() {
           <div className="max-w-3xl mx-auto space-y-6">
             {/* Static Plots (post-run analysis, issue #7449) */}
             <PlotsSection />
+
+            {/* Dynamic ISP ribbon and MacKenzie force arrows (#16020) */}
+            <IspDynamicPanel />
 
             {/* Statistics Summary */}
             <div className="bg-gray-800 rounded-lg border border-gray-700 p-4">

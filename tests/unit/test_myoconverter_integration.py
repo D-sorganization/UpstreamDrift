@@ -7,6 +7,12 @@ Refactored to use shared engine availability module (DRY principle).
 
 from __future__ import annotations
 
+import sys
+import types
+
+# The fixtures below only build and write XML (Element/ElementTree.write); no
+# untrusted document is ever parsed, so the defusedxml rule cannot apply here.
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 import xml.etree.ElementTree as ET  # stdlib for Element/SubElement
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -468,3 +474,142 @@ class TestEdgeCases:
         converter._validate_inputs(temp_osim_file, temp_geometry_folder, output_folder)
 
         assert output_folder.exists()
+
+
+def _touch_xml(path: Path) -> Path:
+    """Write a placeholder MuJoCo XML at *path* and return it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("<mujoco/>", encoding="utf-8")
+    return path
+
+
+@pytest.mark.unit
+class TestFindConvertedXml:
+    """_find_converted_xml must return the final model, not the first match.
+
+    MyoConverter writes one ``*_cvt<N>.xml`` per pipeline step, so the highest
+    numbered step is the documented final model. ``Path.glob`` returns entries
+    in filesystem order, which lets an intermediate step mask the final model.
+    """
+
+    def test_final_step_wins_over_intermediate(self, tmp_path) -> None:
+        """An intermediate cvt1 must not be returned when cvt3 exists."""
+        output = tmp_path / "output"
+        _touch_xml(output / "model_cvt1.xml")
+        final = _touch_xml(output / "model_cvt3.xml")
+
+        assert MyoConverter._find_converted_xml(output) == final
+
+    def test_final_step_wins_when_it_sorts_after_the_intermediate(
+        self, tmp_path
+    ) -> None:
+        """Guards the alphabetical-glob case where the intermediate sorts first."""
+        output = tmp_path / "output"
+        _touch_xml(output / "aaa_cvt2.xml")
+        final = _touch_xml(output / "zzz_cvt3.xml")
+
+        assert MyoConverter._find_converted_xml(output) == final
+
+    def test_step_numbers_compare_numerically(self, tmp_path) -> None:
+        """Step 10 is later than step 2 even though it sorts before it by name."""
+        output = tmp_path / "output"
+        final = _touch_xml(output / "model_cvt10.xml")
+        _touch_xml(output / "model_cvt2.xml")
+
+        assert MyoConverter._find_converted_xml(output) == final
+
+    def test_result_is_independent_of_creation_order(self, tmp_path) -> None:
+        """The same folder content yields the same model in either write order."""
+        forward = tmp_path / "forward"
+        _touch_xml(forward / "model_cvt1.xml")
+        _touch_xml(forward / "model_cvt3.xml")
+        reverse = tmp_path / "reverse"
+        _touch_xml(reverse / "model_cvt3.xml")
+        _touch_xml(reverse / "model_cvt1.xml")
+
+        first = MyoConverter._find_converted_xml(forward).name
+        second = MyoConverter._find_converted_xml(reverse).name
+
+        assert first == second == "model_cvt3.xml"
+
+    def test_highest_available_step_returned_when_final_missing(self, tmp_path) -> None:
+        """With no step 3, the furthest completed step is the best available."""
+        output = tmp_path / "output"
+        _touch_xml(output / "model_cvt1.xml")
+        furthest = _touch_xml(output / "model_cvt2.xml")
+
+        assert MyoConverter._find_converted_xml(output) == furthest
+
+    def test_unnumbered_file_alone_is_still_found(self, tmp_path) -> None:
+        """A single unnumbered *_cvt*.xml stays usable for backward compat."""
+        output = tmp_path / "output"
+        only = _touch_xml(output / "model_cvt.xml")
+
+        assert MyoConverter._find_converted_xml(output) == only
+
+    def test_unnumbered_file_does_not_mask_numbered_model(self, tmp_path) -> None:
+        """A stray unnumbered *_cvt*.xml must not hide a completed pipeline."""
+        output = tmp_path / "output"
+        _touch_xml(output / "model_cvt.xml")
+        final = _touch_xml(output / "model_cvt3.xml")
+
+        assert MyoConverter._find_converted_xml(output) == final
+
+    def test_directory_matching_pattern_is_ignored(self, tmp_path) -> None:
+        """A folder named like a model is not returned as the converted file."""
+        output = tmp_path / "output"
+        _touch_xml(output / "model_cvt2.xml")
+        (output / "model_cvt9.xml").mkdir()
+
+        assert MyoConverter._find_converted_xml(output).name == "model_cvt2.xml"
+
+    def test_raises_when_no_output_present(self, tmp_path) -> None:
+        """An empty output folder still raises the troubleshooting error."""
+        output = tmp_path / "output"
+        output.mkdir()
+
+        with pytest.raises(RuntimeError, match="no output XML file found"):
+            MyoConverter._find_converted_xml(output)
+
+
+@pytest.mark.unit
+class TestConversionReturnsFinalModel:
+    """The public conversion path must hand back the final model."""
+
+    def test_convert_osim_to_mujoco_returns_final_step(
+        self,
+        temp_osim_file,
+        temp_geometry_folder,
+        temp_output_folder,
+    ) -> None:
+        """A pipeline run that leaves intermediates returns the highest step."""
+
+        class _FakePipeline:
+            def __init__(self, _osim: str, _geom: str, out: str, **_cfg) -> None:
+                output = Path(out)
+                for step in (1, 2, 3):
+                    _touch_xml(output / f"test_model_cvt{step}.xml")
+
+        pipeline_module = types.ModuleType("myoconverter.O2MPipeline")
+        pipeline_module.O2MPipeline = _FakePipeline  # type: ignore[attr-defined]
+
+        with (
+            patch(
+                "src.shared.python.biomechanics.myoconverter_integration."
+                "MyoConverter._check_availability",
+                return_value=True,
+            ),
+            patch.dict(
+                sys.modules,
+                {
+                    "myoconverter": types.ModuleType("myoconverter"),
+                    "myoconverter.O2MPipeline": pipeline_module,
+                },
+            ),
+        ):
+            converter = MyoConverter()
+            result = converter.convert_osim_to_mujoco(
+                temp_osim_file, temp_geometry_folder, temp_output_folder
+            )
+
+        assert result == temp_output_folder / "test_model_cvt3.xml"
