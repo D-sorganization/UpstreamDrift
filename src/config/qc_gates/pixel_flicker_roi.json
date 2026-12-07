@@ -59,6 +59,12 @@
       "keyed_counts_sustained_crossing": [67, 34, 14, 0, 0, 14, 34, 67],
       "sustained_crossing_scales": [1.0, 0.5, 0.2, 0.0, 0.0, 0.2, 0.5, 1.0],
       "sustained_crossing_max_flank_over_local_peak": 0.412,
+      "blind_partial_collapse_scales": [1.0, 1.0, 0.17, 0.22, 1.0, 1.0],
+      "blind_partial_collapse_counts": [67, 67, 14, 16, 67, 67],
+      "blind_partial_collapse_contrast_scales": [1.0, 1.0, 0.17, 1.0, 1.0, 1.0],
+      "blind_speck_flank_scales": [1.0, 1.0, 1.0, 0.0, 0.1, 1.0, 1.0],
+      "blind_speck_flank_counts": [67, 67, 67, 0, 10, 67, 67],
+      "blind_speck_flank_contrast_scales": [1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0],
       "orientation_verdict": "resolvable at full size (+/-0.141); mid-ramp frames measure 0.000-0.033 and are correctly reported unresolvable",
       "mirror_margin_normal": 0.141,
       "mirror_margin_reversed": -0.141
@@ -79,6 +85,12 @@
       "keyed_counts_sustained_crossing": [166, 38, 15, 0, 0, 15, 38, 166],
       "sustained_crossing_scales": [1.0, 0.5, 0.2, 0.0, 0.0, 0.2, 0.5, 1.0],
       "sustained_crossing_max_flank_over_local_peak": 0.395,
+      "blind_partial_collapse_scales": [1.0, 1.0, 0.19, 0.24, 1.0, 1.0],
+      "blind_partial_collapse_counts": [166, 166, 15, 17, 166, 166],
+      "blind_partial_collapse_contrast_scales": [1.0, 1.0, 0.19, 1.0, 1.0, 1.0],
+      "blind_speck_flank_scales": [1.0, 1.0, 1.0, 0.0, 0.12, 1.0, 1.0],
+      "blind_speck_flank_counts": [166, 166, 166, 0, 9, 166, 166],
+      "blind_speck_flank_contrast_scales": [1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0],
       "keyed_directions_after_180deg_reversal": [
         [0.0, -1.0],
         [0.0, -1.0],
@@ -101,7 +113,9 @@
     "Orientation is certified only when at least three frames resolve a heading. Measured on the committed goldens, all three DO resolve it at full size (joint_reaction largest component: 57 px MuJoCo, 165 px OpenCV, 36 px matplotlib; a constant five-frame clip reports orientation_observable=true for each), so no shipped render demonstrates the orientation-unobservable branch at full size - it only appears mid-ramp, where the collapsed frames measure mirror margin 0.000-0.033. An earlier revision of this file attributed that branch to a '27 px MuJoCo arrow'; no such render is committed and the MuJoCo arrow measures 57 px. The OpenCV crossing ramp is exactly that case: it passes with orientation unresolved, so direction_flip never ran on it. FlickerAuditResult.direction_certified now carries that fact as data instead of only as the summary sentence; the verdict itself is unchanged, because promoting it to a distinct status or to passed=false is the owner's call, not a threshold.",
     "A dropout run is reported only when the glyph comes back: a blank tail has no returning frame to measure against, so an overlay that stopped being drawn at the end of a clip cannot be told from a flicker and is left to the visibility check rather than this gate.",
     "Flicker at or above the frame rate cannot be resolved by this gate at all: a sequence that alternates glyph/no-glyph every frame is a sampling limit, not a threshold.",
-    "Calibrated on 320x240 still renders of the pendulum fixtures, not on a full-rate video of a fitted swing. The video QC pass must re-measure dropout_ratio and fade_ratio on real clips before gating on them."
+    "Calibrated on 320x240 still renders of the pendulum fixtures, not on a full-rate video of a fitted swing. The video QC pass must re-measure dropout_ratio and fade_ratio on real clips before gating on them.",
+    "A two-frame partial collapse whose second frame is even slightly larger is not reported. The run stops on the first rise, so the reference becomes min(before_px, after_px) and the collapse supplies its own flank: measured on the committed renders through audit_decoded_roi_flicker, [67, 67, 14, 16, 67, 67] (MuJoCo, scales 0.17/0.22) and [166, 166, 15, 17, 166, 166] (OpenCV, 0.19/0.24) certify clean, while the equal-height pair recorded in dropout_runs - [67, 67, 14, 14, 67, 67] and [166, 166, 15, 15, 166, 166] - reports, and so does a single 14 px or 15 px frame. The gate is blind precisely when the flicker lasts longer and the glyph ticks back up by a pixel. Left open rather than tuned: the committed OpenCV zero crossing is [166, 38, 15, 0, 0, 15, 38, 166], whose 38 px shoulder is 0.229 of the peak and sits just inside dropout_ratio 0.25, so that golden is clean today only because a depleted flank counts as part of the collapse. Extending a run across such a flank is recorded in dropout_runs as reporting a defect on all three committed crossing clips, so closing this class needs dropout_ratio and fade_ratio re-measured on real clips, which the preceding entry defers to the video QC pass. That is an owner calibration decision, not a constant to pick until one golden passes.",
+    "A blank whose returning frame is smaller than min_glyph_px is not reported either. _is_depleted returns False for 0 < count < min_glyph_px, so a sub-threshold frame cannot start a run and min(before_px, after_px) reads it as the flank: [67, 67, 67, 0, 10, 67, 67] (MuJoCo, scale 0.10 after the blank) and [166, 166, 166, 0, 9, 166, 166] (OpenCV, 0.12) certify clean, where the same clips with two fully blank frames report coverage_dropout. The floor is deliberate - it is what stops 9 px of anti-aliasing beside a blank frame from becoming a second flank and failing a clean render, as dropout_runs records - but the consequence belongs in this list: an overlay that flickers back too small to measure is left to the visibility check rather than to this gate."
   ],
   "reproduce": [
     "python -m pytest tests/unit/tools/qc_gates -q",

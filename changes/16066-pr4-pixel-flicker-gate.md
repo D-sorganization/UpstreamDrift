@@ -217,3 +217,64 @@ removes excuses, so nothing that failed before can now pass. No threshold moved.
   Suite `tests/unit/tools/qc_gates` 113 → 121 passed, 0 skipped; ruff lint and format clean;
   `pre-commit run mypy --hook-stage pre-push` on the gate Passed; architecture budget and
   divergence inventory unchanged.
+
+## Round 8 — The Remaining Blindness Is Recorded in the Calibration, Not Tuned
+
+Every item the changes-requested review at `4bf00258` raised is closed at
+`5ce25e711f8` and was re-derived by replaying `_dropout_events` on the pushed blob:
+the whole-clip-peak repro `[136, 136, 0, 136, 136, 450, 450]`, the flat-sided
+`[34, 34, 0, 34, 34, 67]`, both two-frame holes, both unequal-partial shapes and the
+`taper` clause all report, while every committed clean shape stays silent. What the
+review did not name, and what Rounds 5-7 each narrowed rather than closed, is still a
+silent pass and had been recorded nowhere a reader of the gate's contract would look:
+Round 7 deleted the residual paragraph because it no longer described the shipped rule,
+and the new boundary was admitted only inside a docstring.
+
+The class is **a flank that belongs to the same collapse**. The run stops on the first
+rise and the reference then becomes `min(before_px, after_px)`, so the collapse supplies
+its own excuse. Measured on the committed renders through the public
+`audit_decoded_roi_flicker`, in both directions:
+
+| keyed counts                      | render                            | verdict       |
+| --------------------------------- | --------------------------------- | ------------- |
+| `[67, 67, 14, 16, 67, 67]`        | MuJoCo, scales 0.17 / 0.22        | `passed=True` |
+| `[166, 166, 15, 17, 166, 166]`    | OpenCV, scales 0.19 / 0.24        | `passed=True` |
+| `[67, 67, 14, 14, 67, 67]`        | MuJoCo, equal pair                | reports       |
+| `[67, 67, 14, 67, 67, 67]`        | MuJoCo, one frame at 14 px        | reports       |
+| `[67, 67, 67, 0, 10, 67, 67]`     | MuJoCo, sub-`min_glyph_px` return | `passed=True` |
+| `[166, 166, 166, 0, 9, 166, 166]` | OpenCV, sub-`min_glyph_px` return | `passed=True` |
+
+So a 14 px glyph is caught for one frame and for two equal frames and missed the moment
+the second frame ticks up by one pixel — the gate is blind precisely when the flicker
+lasts longer. The second row pair is the same mechanism through the depletion floor:
+`_is_depleted` is False for `0 < count < min_glyph_px`, which is deliberate (it is what
+keeps 9 px of anti-aliasing beside a blank from becoming a second flank) but leaves a
+blank that returns too small to measure unreported.
+
+This round records that rather than tuning it away, because closing it is a
+re-calibration and not a fix. Extending a run across a depleted flank was already
+measured in Round 6 and reports a defect on all three committed zero-crossing clips: the
+OpenCV crossing is `[166, 38, 15, 0, 0, 15, 38, 166]`, whose 38 px shoulder is 0.229 of
+the peak — inside `dropout_ratio` 0.25 — so that golden is clean today **because** its
+flank counts as part of the collapse. Any rule that treats the flank differently needs
+`dropout_ratio` and `fade_ratio` re-measured on real clips, which the file's last
+limitation defers to the video QC pass. Picking a constant to make one committed clip
+pass would repeat the defect Round 4 was raised to remove.
+
+- **Calibration.** Two `limitations` entries now name both classes with their measured
+  vectors, and `measured.<clip>` carries the six new `blind_*` keys (scales, resulting
+  counts, contrast scales) so the claim is regenerable rather than asserted.
+- **Guard.** `test_calibration_discloses_each_blind_shape_on_real_pixels`
+  (2 clips x 2 shapes) recomputes each vector from the committed PNG, asserts the blind
+  clip really passes with no event, asserts the contrast clip reports
+  `coverage_dropout`, and asserts the prose carries both the anchor phrase and the exact
+  vector. If a later re-calibration closes a class the pass assertion fails, so a stale
+  limitation cannot survive it. Red before the JSON changed (4 failed), green after.
+- **No behaviour change.** `src/tools/qc_gates/pixel_flicker_gate.py` is untouched and
+  still 812 lines, so the monolith register row from `ff215f07e00` stands. No threshold,
+  no verdict and no status moved; `load_calibration` ignores `limitations`, which is why
+  nothing pinned it before this round.
+- Suite `tests/unit/tools/qc_gates` 121 → 125 passed, 0 skipped; ruff lint and format
+  clean; `pre-commit run prettier` on the calibration Passed;
+  `pre-commit run mypy --hook-stage pre-push` reports "no files to check" because this
+  diff touches no `src/` Python; `tests/scripts/test_monolith_register.py` Passed.

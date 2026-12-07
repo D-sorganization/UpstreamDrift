@@ -587,3 +587,70 @@ def test_calibration_dropout_run_counts_reproduce_from_the_committed_png(
     ), (
         f"{clip}: the recorded crossing ratio must sit inside fade_ratio or it is a false positive"
     )
+
+
+BLIND_SHAPES = ("partial_collapse", "speck_flank")
+BLIND_SHAPE_ANCHORS = {
+    "partial_collapse": "min(before_px, after_px)",
+    "speck_flank": "min_glyph_px",
+}
+
+
+@pytest.mark.parametrize("shape", BLIND_SHAPES)
+@pytest.mark.parametrize(("clip", "golden"), MEASURED_BLOCKS.items())
+def test_calibration_discloses_each_blind_shape_on_real_pixels(
+    clip: str, golden: str, shape: str
+) -> None:
+    """A shape the gate certifies clean has to be named in the record it ships.
+
+    The #16101 review closed the whole-clip fade peak, then the blank-run clause, then
+    the taper clause, and every round left a narrower collapse still reporting nothing:
+    a two-frame partial collapse whose second frame rises, and a blank that returns too
+    small to measure. Both reproduce on the committed renders through
+    ``audit_decoded_roi_flicker``, so the calibration file - not a docstring inside the
+    gate - is where a reader of the shipped contract can find them.
+
+    Both directions are pinned deliberately. Asserting the clip passes records the
+    blindness as measured rather than claimed; asserting that the same glyph is reported
+    once the escape clause stops applying proves the miss is about the shape and not
+    about pixel resolution. Asserting the prose keeps the record true: if a later
+    re-calibration closes a class, the pass assertion fails and the stale limitation has
+    to be removed in the same change.
+    """
+    measured = json.loads(Path(gate.CALIBRATION_PATH).read_text(encoding="utf-8"))
+    record = measured["measured"][clip]
+    scales = record[f"blind_{shape}_scales"]
+    recorded_counts = record[f"blind_{shape}_counts"]
+    contrast = record[f"blind_{shape}_contrast_scales"]
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+
+    counts = _keyed_counts(img, glyph, fill, anchor, roi, scales)
+    assert counts == recorded_counts, (
+        f"{clip}/{shape}: calibration records {recorded_counts} but the render "
+        f"gives {counts}"
+    )
+
+    result = _audit([_morph(img, glyph, fill, scale, anchor) for scale in scales], roi)
+    assert result.passed is True, (
+        f"{clip}/{shape}: {counts} now reports ({result.summary}), so the "
+        f"limitation in pixel_flicker_roi.json is stale"
+    )
+    assert _kinds(result) == [], result.summary
+
+    caught = _audit(
+        [_morph(img, glyph, fill, scale, anchor) for scale in contrast], roi
+    )
+    assert caught.passed is False, (
+        f"{clip}/{shape}: contrast {contrast} must report, or the shape above is "
+        f"merely below resolution and not excused by the rule"
+    )
+    assert "coverage_dropout" in _kinds(caught), caught.summary
+
+    text = " ".join(measured["limitations"])
+    anchor_phrase = BLIND_SHAPE_ANCHORS[shape]
+    assert anchor_phrase in text, (
+        f"limitations does not disclose the {shape} blindness ({anchor_phrase!r})"
+    )
+    assert str(counts) in text, (
+        f"limitations does not carry the measured {shape} vector {counts}"
+    )
