@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16356 · Shadow-Module Ledger Waivers Are Now Owned and Time-Boxed
+
+- **State:** in_review
+- **Owner:** @D-sorganization/core-maintainers
+- **Issue:** #16356
+- **Branch:** chore/16356-shadow-waiver-owner-expiry
+- **PR:** #16359
+- **Paths:** docs/shared_tools/README.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`8ab8a4fb`; collated from changes/16356-shadow-waiver-owner-expiry.md)
+- **Summary:** scripts/config/shadow_modules.yaml now names a CODEOWNERS-backed owner for every shadow waiver, and tests/unit/repo_hygiene/test_no_shadow_of_tools_shared.py fails closed when a waiver is unowned, when its owner is not listed in .github/CODEOWNERS, or when its sunset_date sits more than 90 days out, so renewing a shadow waiver costs the same deliberate review as granting one (Repository_Management#3193 Phase 0).
+- **Next step:** Independent exact-head review, then arm through the merge queue.
+
 ### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
 
 - **State:** in_review
