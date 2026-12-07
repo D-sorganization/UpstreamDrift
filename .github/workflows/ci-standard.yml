@@ -655,7 +655,11 @@ jobs:
           "$audit_python" -m pip install "pip-audit==2.10.0"
 
           set +e
-          run_with_heartbeat "pip-audit JSON report" "$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock --format json --output pip-audit-report.json
+          # OSV, not the default PyPI/ESMS source: on requirements.lock the PyPI
+          # advisory API reports zero findings while OSV reports mako 1.3.12
+          # (PYSEC-2026-4243 / GHSA-5639-2j2p-m4mx). The green check was a blind
+          # spot, not an accepted-risk decision (RM#3193 Phase 0).
+          run_with_heartbeat "pip-audit JSON report" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock --format json --output pip-audit-report.json
           audit_status=$?
           set -e
 
@@ -669,7 +673,7 @@ jobs:
               --waiver-file scripts/config/pip_audit_waivers.json \
               --audit-report pip-audit-report.json
           )
-          run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
+          run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
       # Code Quality Check (Issue #781 / #15765). The checker status is the
       # gate. Review events check changed Python files; schedule and manual
@@ -1778,6 +1782,7 @@ jobs:
         dependency-consistency,
         alembic-postgres-round-trip,
         rust-quality-gate,
+        rust-advisory-audit,
         rust-quickstart,
         local-only-workflows,
         pinned-actions,
@@ -1837,6 +1842,7 @@ jobs:
           DEPENDENCY_CONSISTENCY: ${{ needs.dependency-consistency.result }}
           ALEMBIC_POSTGRES_ROUND_TRIP: ${{ needs.alembic-postgres-round-trip.result }}
           RUST_QUALITY_GATE: ${{ needs.rust-quality-gate.result }}
+          RUST_ADVISORY_AUDIT: ${{ needs.rust-advisory-audit.result }}
           RUST_QUICKSTART: ${{ needs.rust-quickstart.result }}
           LOCAL_ONLY_WORKFLOWS: ${{ needs.local-only-workflows.result }}
           PINNED_ACTIONS: ${{ needs.pinned-actions.result }}
@@ -1908,6 +1914,7 @@ jobs:
           fleet_gates="$fleet_gates dependency-consistency=$DEPENDENCY_CONSISTENCY"
           fleet_gates="$fleet_gates alembic-postgres-round-trip=$ALEMBIC_POSTGRES_ROUND_TRIP"
           fleet_gates="$fleet_gates rust-quality-gate=$RUST_QUALITY_GATE"
+          fleet_gates="$fleet_gates rust-advisory-audit=$RUST_ADVISORY_AUDIT"
           fleet_gates="$fleet_gates rust-quickstart=$RUST_QUICKSTART"
           fleet_gates="$fleet_gates local-only-workflows=$LOCAL_ONLY_WORKFLOWS"
           fleet_gates="$fleet_gates pinned-actions=$PINNED_ACTIONS"
@@ -2183,7 +2190,7 @@ jobs:
             python scripts/ci/check_pip_audit_waivers.py \
               --waiver-file scripts/config/pip_audit_waivers.json
           )
-          python -m pip_audit --timeout 60 -r requirements.lock "${pip_audit_waiver_flags[@]}"
+          python -m pip_audit --timeout 60 --vulnerability-service osv -r requirements.lock "${pip_audit_waiver_flags[@]}"
 
   tests:
     needs: [pick-runner, changed-paths]
@@ -3436,6 +3443,91 @@ jobs:
       - name: Verify Build
         working-directory: ./arduino
         run: pio run -e uno
+
+  # =============================================================================
+  # RUST ADVISORY AUDIT (RM#3193 Phase 0)
+  # =============================================================================
+  # `cargo audit` across the Rust workspace. Deliberately NOT gated on Rust
+  # files changing the way the sibling Tools job is: RustSec publishes advisories
+  # against dependencies a PR never touches, and RUSTSEC-2026-0459 (the advisory
+  # this repository's rusqlite bump remediates) is exactly such an advisory.
+  # Cargo.lock is untracked here, so the lockfile is generated from the current
+  # manifests before auditing. Wired into the required `quality-gate` aggregate.
+  rust-advisory-audit:
+    needs: [pick-runner, changed-paths]
+    # Fork PRs never run on the self-hosted fleet (RM#1989).
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository) &&
+      (needs.changed-paths.outputs.code == 'true')
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    timeout-minutes: 25
+    env:
+      # Per-job rustup/cargo state: the runner image's ~/.rustup can hold a
+      # partially installed toolchain that rustup cannot upgrade in place (#11595).
+      RUSTUP_HOME: ${{ github.workspace }}/.rustup-home
+      CARGO_HOME: ${{ github.workspace }}/.cargo-home
+      CARGO_NET_GIT_FETCH_WITH_CLI: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set Up Rust Toolchain
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+
+      - name: Put Cargo On PATH
+        run: |
+          # dtolnay/rust-toolchain installs rustup WITHOUT --no-modify-path when
+          # rustup is not on PATH (always true with a per-job CARGO_HOME), which
+          # would otherwise leave cargo invisible on the self-hosted fleet.
+          echo "${CARGO_HOME}/bin" >> "$GITHUB_PATH"
+
+      - name: Cache cargo-audit Binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          # `bin/` rather than the binary itself: Windows lands cargo-audit.exe.
+          path: ${{ env.CARGO_HOME }}/bin
+          key: cargo-audit-${{ runner.os }}-0.23.0
+
+      - name: Security Audit (cargo-audit)
+        run: |
+          set -euo pipefail
+          command -v cargo-audit >/dev/null 2>&1 \
+            || cargo install cargo-audit --locked --version 0.23.0
+          # The workspace deliberately does not commit Cargo.lock, so without
+          # this cargo audit would have nothing to audit.
+          cargo generate-lockfile
+          # The public RustSec database must not inherit a runner-global GitHub
+          # App URL rewrite or credential helper: those credentials are
+          # repository-scoped and GitHub correctly rejects them for
+          # RustSec/advisory-db. Isolate only the public database fetch.
+          export GIT_CONFIG_GLOBAL=/dev/null
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_ASKPASS=/bin/false
+          # Baseline pass first, purely to learn the current finding set: cargo
+          # audit exits non-zero on any vulnerability, so this run must not be
+          # the gate. The gate is the waiver-enforced run below.
+          set +e
+          cargo audit --json > cargo-audit-report.json
+          set -e
+          if [ ! -s cargo-audit-report.json ]; then
+            echo "::error::cargo audit produced no JSON report to validate waivers against"
+            exit 1
+          fi
+          # Every ignored advisory must be an exact RUSTSEC id that is dated,
+          # issue-tracked and still actually reported; #16376 owns clearing them.
+          # Without this the gate would be green because it looks away, which is
+          # the defect #16371 was filed for. Run as a module: the checker imports
+          # the shared pip-waiver validator, which needs the repo root on sys.path.
+          mapfile -t cargo_audit_waiver_flags < <(
+            python3 -m scripts.ci.check_cargo_audit_waivers \
+              --waiver-file scripts/config/cargo_audit_waivers.json \
+              --audit-report cargo-audit-report.json
+          )
+          cargo audit "${cargo_audit_waiver_flags[@]}"
 
   # =============================================================================
   # RUST QUALITY GATE

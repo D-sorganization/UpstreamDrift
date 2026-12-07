@@ -33,6 +33,7 @@ QUALITY_GATE_FLEET_GATES = (
     "dependency-consistency",
     "alembic-postgres-round-trip",
     "rust-quality-gate",
+    "rust-advisory-audit",
     "rust-quickstart",
     "local-only-workflows",
     "pinned-actions",
