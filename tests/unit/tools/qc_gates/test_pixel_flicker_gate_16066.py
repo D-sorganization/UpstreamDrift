@@ -560,6 +560,100 @@ def test_run_that_starts_on_the_first_frame_has_no_left_flank() -> None:
     assert "coverage_dropout" not in {ev.kind for ev in result.events}, result.summary
 
 
+def test_flat_flank_before_a_blank_is_not_a_fade() -> None:
+    """A steady arrow that blanks inside a growing clip is flicker.
+
+    Measured on this fixture: keyed counts [69, 69, 0, 69, 141]. The 141 px frame two
+    steps on is the local peak, so both flanks (69 px) sit under ``fade_ratio`` 0.6 at
+    69 / 141 = 0.489 and the run was excused. That ratio is *identical* to the genuine
+    fade ``[141, 69, 0, 69, 141]``, which must stay clean, so the size of the flanks
+    cannot separate a taper through zero from a blank in a steady glyph. Only the
+    direction of the sequence can, and here the glyph was flat as it approached the
+    blank - the ramp clause of the #16101 review's blocking finding.
+    """
+    lengths = [18.0, 18.0, 0.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+def test_flat_flank_after_a_blank_is_not_a_fade() -> None:
+    """The mirror case: the taper must be demonstrated on both sides of the run.
+
+    Measured: keyed counts [141, 69, 0, 69, 69] - the glyph rises into the blank and
+    then stalls, which is a flicker returning to a steady size, not a fade leaving it.
+    """
+    lengths = [36.0, 18.0, 0.0, 18.0, 18.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+
+def test_tapering_flanks_on_both_sides_stay_excused_at_the_same_ratio() -> None:
+    """The exemption still works: direction, not size, is what the rule now needs.
+
+    Measured: keyed counts [141, 69, 0, 69, 141] - the same 0.489 flank ratio the two
+    tests above report, but the glyph is genuinely shrinking into the blank and
+    growing back out of it, so it is a physical fade through zero. Deleting the fade
+    exemption would report this clip and make the gate unusable on real crossings.
+    """
+    lengths = [36.0, 18.0, 0.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
+def test_blank_run_at_the_frame_edge_has_no_taper_to_check() -> None:
+    """A blank on frame 1 cannot show a ramp in, so no defect is claimed either.
+
+    Measured: keyed counts [69, 0, 69, 141]. There is no frame before the 69 px flank,
+    so the taper test has nothing to measure on that side. Reporting it would invent a
+    reference, which is the same reasoning that leaves a blank tail and a first-frame
+    blank unreported.
+    """
+    lengths = [18.0, 0.0, 18.0, 36.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.observability[0].observable is True, result.summary
+    assert "coverage_dropout" not in {ev.kind for ev in result.events}, result.summary
+
+
+def test_blank_run_before_the_last_frame_has_no_taper_to_check() -> None:
+    """The mirror edge: a run whose return is the final frame has no ramp out either.
+
+    Measured: keyed counts [141, 69, 0, 69]. The 141 px frame at the head of the clip
+    still makes the fade excuse legitimate on size (69 <= 0.6 * 141), and the left taper
+    is demonstrable, but there is no frame behind the returning flank, so the run stays
+    excused rather than being indexed past the end of the sequence.
+    """
+    lengths = [36.0, 18.0, 0.0, 18.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.observability[0].observable is True, result.summary
+    assert "coverage_dropout" not in {ev.kind for ev in result.events}, result.summary
+
+
+def test_missing_left_taper_evidence_is_not_read_from_the_clip_end() -> None:
+    """The bound on the left check is load-bearing, not decoration.
+
+    Measured: keyed counts [69, 0, 69, 141, 69, 69]. The run starts on frame 1, so its
+    left flank is frame 0 and there is nothing before it. Indexing ``counts[start - 2]``
+    unguarded reads the *last* frame through Python's negative indexing - 69 px here,
+    level with the flank - and the clip would be reported as flicker while still being a
+    fade with demonstrated evidence on the side that has it.
+    """
+    lengths = [18.0, 0.0, 18.0, 36.0, 18.0, 18.0]
+    frames = [_draw_arrow_frame(angle_rad=0.3, length=length) for length in lengths]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is True, result.summary
+    assert result.events == (), result.summary
+
+
 def test_direction_certified_true_on_a_certified_pass() -> None:
     """A clean clip whose orientation resolved is direction-certified, in data."""
     frames = [_draw_arrow_frame(angle_rad=0.0) for _ in range(5)]

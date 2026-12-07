@@ -59,6 +59,25 @@ def _clip(*, dropout_frame: int | None = None) -> list[np.ndarray]:
     return frames
 
 
+def _taper_clip() -> list[np.ndarray]:
+    """A glyph shrinking through a blank frame and growing back: [317, 257, 0, 257, 317].
+
+    Measured on this fixture inside ``ROI``. The flank/peak ratio is 0.811, which is
+    above the shipped ``fade_ratio`` 0.6 and at or below 1.0, so this is the shape on
+    which that threshold alone decides. A flat-sided blank could not show it: since
+    #16101 the fade exemption also needs the sequence to taper, so a steady arrow is
+    reported whatever ``fade_ratio`` says.
+    """
+    blank = np.full((120, 120, 3), BG_RGB, dtype=np.uint8)
+    return [
+        _arrow_frame(length=36.0),
+        _arrow_frame(length=24.0),
+        blank,
+        _arrow_frame(length=24.0),
+        _arrow_frame(length=36.0),
+    ]
+
+
 def _thresholds_over(**overrides: Any) -> dict[str, Any]:
     """The shipped threshold block with the named values replaced."""
     shipped = json.loads(gate.CALIBRATION_PATH.read_text(encoding="utf-8"))
@@ -178,13 +197,13 @@ def test_default_audit_uses_the_thresholds_from_the_calibration_file(
     caller passed nothing, while the shipped JSON restated the same seven numbers, so
     every threshold in the file was dead data and re-measuring one changed nothing.
 
-    ``fade_ratio`` is the discriminating knob: a one-frame dropout keeps its
-    neighbours parallel, so only the fade exemption can excuse it, and that exempts
-    the frame exactly when ``fade_ratio`` reaches 1.0. ``dropout_ratio`` cannot
-    discriminate here because a fully blank frame reads ratio 0.0 against any
-    positive threshold.
+    ``fade_ratio`` is the discriminating knob. On ``_taper_clip`` the blank's own ratio
+    is 0.0 and its neighbours are parallel and tapering, so the size test inside the
+    fade exemption is the only clause left that can excuse it - and it excuses exactly
+    when ``fade_ratio`` reaches 0.811. ``dropout_ratio`` cannot discriminate here because
+    a fully blank frame reads ratio 0.0 against any positive threshold.
     """
-    frames = _clip(dropout_frame=2)
+    frames = _taper_clip()
     glyph = GlyphKey(rgb=FG_RGB, tolerance=60.0)
 
     monkeypatch.setattr(
@@ -211,3 +230,17 @@ def test_default_audit_uses_the_thresholds_from_the_calibration_file(
         f"fade_ratio=0.6 must report the dropout the 1.0 calibration excused: {caught.summary}"
     )
     assert "coverage_dropout" in sorted({e.kind for e in caught.events})
+
+    # No calibration value may re-open the direction clause: a flat-sided blank stays a
+    # defect at fade_ratio=1.0, so the file cannot be used to switch the #16101 fix off.
+    monkeypatch.setattr(
+        gate,
+        "CALIBRATION_PATH",
+        _write_calibration(
+            tmp_path / "flat", _payload(thresholds=_thresholds_over(fade_ratio=1.0))
+        ),
+    )
+    flat = audit_decoded_roi_flicker(_clip(dropout_frame=2), ROI, glyph=glyph)
+    assert flat.passed is False, (
+        f"a steady arrow that blanks was excused again: {flat.summary}"
+    )

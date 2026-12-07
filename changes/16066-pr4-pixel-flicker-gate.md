@@ -173,3 +173,47 @@ open at `aefb7086`, and both were reachable on the committed real renders:
   `tests/unit/tools/qc_gates` 87 → 106 passed, 0 skipped; ruff lint and format clean;
   architecture budget and divergence inventory unchanged (`--check` current, no new
   module).
+
+## Round 7 — A Smaller Fade Window Still Excused a Steady Arrow That Blanked
+
+Round 5 narrowed the fade reference to a plus-two-frame window and Round 6 recorded that a
+materially larger glyph _inside_ that window still excused a flat-sided blank. That clause of
+the same blocking finding was verifiably open at `a388e29f218`, on the committed renders:
+`[34, 34, 0, 34, 67, 67]` (MuJoCo) and `[38, 38, 0, 38, 166, 166]` (OpenCV) — a real arrow at
+half size that blanks for one frame and returns at full size two frames later — certified
+`passed=True`, as did the two-frame hole `[34, 34, 0, 0, 34, 67]`.
+
+No reference statistic can close it, which is why narrowing the window did not. A genuine
+trough `[67, 34, 0, 34, 67]` and a steady arrow that blanks `[34, 34, 0, 34, 67]` both read
+0.507, and on the synthetic fixture `[141, 69, 0, 69, 141]` and `[69, 69, 0, 69, 141]` share the
+flank ratio 0.489 _exactly_. Direction is the only thing that separates them — the review named
+it beside the local peak ("the exemption also never checks that the neighbours are actually
+ramping toward the blank frame"), so this is the review's own second remedy rather than a new
+owner decision. Round 6's claim that closing it "changes what existing clean clips report" was
+never measured and is wrong: no committed clean clip changed verdict.
+
+`_fading_into_run` now needs both clauses — the flank ratio inside `fade_ratio` **and**
+`_tapering_into_run`, the frame behind each flank being larger than the flank itself. A flank
+with no frame behind it has no taper to show, so a run against the clip edge stays excused, the
+same reasoning that already leaves a blank tail and a blank head unreported. The change only
+removes excuses, so nothing that failed before can now pass. No threshold moved.
+
+- **Reported now:** the three real shapes above, plus synthetic `[141, 69, 0, 69, 69]`,
+  `[97, 97, 0, 0, 97, 235, 235]` and `[69, 69, 0, 0, 69, 141]`.
+- **Still clean:** `[67, 34, 0, 34, 67, 67]`, `[141, 69, 0, 69, 141]`, `[141, 69, 0, 0, 69, 141]`,
+  `[137, 93, 53, 0, 48, 92, 136]` and all three committed zero-crossing clips.
+- **Calibration.** `fade_ratio` now states both clauses with these measurements and the
+  "Residual, measured" paragraph is gone, because it no longer describes the shipped rule.
+- **The calibration-integrity test needed a new shape.** It proved `fade_ratio` was operative on
+  a steady arrow, which the direction clause now reports whatever the file says, so it runs on a
+  tapering clip (`[317, 257, 0, 257, 317]`, flank 0.811 of the peak) where that threshold alone
+  decides, plus a leg asserting that no calibration value re-excuses a flat-sided blank.
+- **8 tests** — 6 synthetic shapes, 2 real renders. Mutation control, 8 mutants all killed:
+  ignoring direction, treating a plateau as a taper on the left or the right, deleting the right
+  clause, dropping either index bound, turning the exemption off, and narrowing the window to
+  the run. The left bound survived the first pass: unguarded, `counts[start - 2]` reads the
+  clip's _last_ frame through negative indexing, so a fade starting on frame 1 was reported —
+  that mutant is what `test_missing_left_taper_evidence_is_not_read_from_the_clip_end` pins.
+  Suite `tests/unit/tools/qc_gates` 113 → 121 passed, 0 skipped; ruff lint and format clean;
+  `pre-commit run mypy --hook-stage pre-push` on the gate Passed; architecture budget and
+  divergence inventory unchanged.

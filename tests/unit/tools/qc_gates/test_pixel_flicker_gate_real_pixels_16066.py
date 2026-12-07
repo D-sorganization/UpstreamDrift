@@ -273,6 +273,43 @@ def test_real_mid_size_dropout_is_not_excused_by_a_later_peak(golden: str) -> No
 
 
 @pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_real_flat_dropout_two_frames_before_a_larger_glyph_fails(golden: str) -> None:
+    """The residual the local-peak fix left open, measured on real pixels.
+
+    Narrowing the fade reference from the clip peak to a plus-two-frame window moved
+    the boundary, it did not close the class: at scales (0.5, 0.5, 0.0, 0.5, 1.0, 1.0)
+    the keyed counts are [34, 34, 0, 34, 67, 67] on MuJoCo and [38, 38, 0, 38, 166,
+    166] on OpenCV, so the larger glyph still sits inside the window and excuses the
+    blank (34 / 67 = 0.507 and 38 / 166 = 0.229 against ``fade_ratio`` 0.6). A real
+    arrow at half size that blanks for one frame and then returns at full size is
+    exactly the flicker this gate exists to catch, and the force overlay does grow
+    mid-swing. The tapering shape (1.0, 0.5, 0.0, 0.5, 1.0, 1.0) has the same flank
+    ratio and must stay clean, so the pair pins direction as the deciding clause.
+    """
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+    flicker = [
+        _morph(img, glyph, fill, scale, anchor)
+        for scale in (0.5, 0.5, 0.0, 0.5, 1.0, 1.0)
+    ]
+    counts = [
+        int(_keyed(f, _key())[roi[1] : roi[3], roi[0] : roi[2]].sum()) for f in flicker
+    ]
+    assert counts[0] == counts[1] > 0 and counts[2] == 0, counts
+    assert counts[4] > counts[3], counts
+    result = _audit(flicker, roi)
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+
+    fade = [
+        _morph(img, glyph, fill, scale, anchor)
+        for scale in (1.0, 0.5, 0.0, 0.5, 1.0, 1.0)
+    ]
+    clean = _audit(fade, roi)
+    assert clean.passed is True, clean.summary
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
 def test_real_two_frame_glyph_dropout_fails(golden: str) -> None:
     """A real arrow missing for two consecutive frames must not certify as clean.
 

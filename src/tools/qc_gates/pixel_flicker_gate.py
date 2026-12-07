@@ -530,17 +530,40 @@ def _fading_into_run(
 ) -> bool:
     """True when the run reads as a magnitude ramp through zero, not a flicker.
 
-    The reference is the peak inside the run plus ``_FADE_WINDOW`` frames either
-    side - the frames that can actually show a ramp into it. Not the median, because
-    a ramp lowers its own reference with it; not the whole-clip peak, because force
-    arrows scale with magnitude, so a clip that grows later excuses a steady arrow
-    that blanks while the force is small (#16101 review at ``4bf00258``). The local
-    peak never exceeds the clip peak, so this can only report what the clip peak
-    rule excused.
+    Two clauses, because neither decides alone. The reference is the peak inside the run
+    plus ``_FADE_WINDOW`` frames either side - the frames that can actually show a ramp
+    into it. Not the median, because a ramp lowers its own reference with it; not the
+    whole-clip peak, because force arrows scale with magnitude, so a clip that grows
+    later excuses a steady arrow that blanks while the force is small (#16101 review at
+    ``4bf00258``). The local peak never exceeds the clip peak, so that rule alone can
+    only report what the clip peak rule excused - and it still excuses too much:
+    ``[67, 34, 0, 34, 67]`` and ``[34, 34, 0, 34, 67]`` both measure 0.507, so size
+    cannot separate a genuine crossing from a steady glyph that blanks.
+    ``_tapering_into_run`` adds the direction the review named beside the local peak.
     """
     window = counts[max(0, start - _FADE_WINDOW) : end + 1 + _FADE_WINDOW]
     baseline = float(max(window))
-    return max(before_px, after_px) <= th.fade_ratio * baseline
+    return max(before_px, after_px) <= th.fade_ratio * baseline and _tapering_into_run(
+        counts, start, end
+    )
+
+
+def _tapering_into_run(counts: Sequence[int], start: int, end: int) -> bool:
+    """True when the glyph was shrinking into the run and grows back out of it.
+
+    The flank that bounds a fade is itself on the way down, so the frame behind it is
+    larger; the flank that bounds a flicker is level with its own predecessor. Measured
+    on the synthetic fixture, ``[69, 69, 0, 69, 141]`` and ``[141, 69, 0, 69, 141]`` share
+    the flank ratio 0.489, so without this clause the first certified as clean (#16101
+    review, blocking finding 1: "the exemption also never checks that the neighbours are
+    actually ramping toward the blank frame"). A flank with no frame behind it has no
+    taper to show, so a run against the clip edge stays excused - the same reasoning that
+    leaves a blank tail unreported.
+    """
+    left, right = start - 1, end + 1
+    left_tapers = left - 1 < 0 or counts[left - 1] > counts[left]
+    right_tapers = right + 1 >= len(counts) or counts[right + 1] > counts[right]
+    return left_tapers and right_tapers
 
 
 def _dropout_event(
