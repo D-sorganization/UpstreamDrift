@@ -2,7 +2,8 @@
 
 Build a subject-specific biomechanical model from nothing more than a
 height and a mass, view every segment's mass / length / inertia in
-the UI, and export a URDF that any URDF-aware engine can load.
+the UI, and export a URDF property sheet that any URDF-aware engine
+can read — metadata only, not an articulated model (#16349).
 
 > **Background.** Design rationale lives in
 > [ADR-0010](../../adr/0010-anthropometrics-pipeline.md). For the
@@ -115,7 +116,7 @@ Files written to `output_dir`:
 output_dir/
 ├── subject.json        # canonical record (schema-versioned)
 ├── report.html         # deterministic validation report
-├── drake.urdf          # URDF (consumed by Drake & Pinocchio)
+├── drake.urdf          # metadata-only URDF (fixed joints, no mobility)
 ├── pinocchio.urdf      # same content, distinct filename
 ├── mujoco.xml          # MJCF (MyoSuite / plain MuJoCo)
 └── opensim.osim        # OpenSim model file
