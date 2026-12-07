@@ -5,16 +5,26 @@ on:
     branches: [main]
     paths:
       - "Dockerfile"
+      - "Dockerfile.*"
       - "requirements*.txt"
+      - "requirements*.lock"
       - "pyproject.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ui/package*.json"
       - "scripts/ci/install_trivy.sh"
       - ".github/workflows/docker-security-scan.yml"
   pull_request:
     branches: [main]
     paths:
       - "Dockerfile"
+      - "Dockerfile.*"
       - "requirements*.txt"
+      - "requirements*.lock"
       - "pyproject.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ui/package*.json"
       - "scripts/ci/install_trivy.sh"
       - ".github/workflows/docker-security-scan.yml"
   schedule:
@@ -37,7 +47,10 @@ jobs:
     if: >-
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository)
-    timeout-minutes: 40
+    # A rotated base digest means the first image build is cold (uncached);
+    # the 40m cap cancelled run 47632612505 mid-build.  Match the build
+    # budgets used by docker-size-gates (90) and docker-smoke (120).
+    timeout-minutes: 90
     name: Trivy Container Scan
     runs-on: d-sorg-fleet-docker
     # Per-run tag: concurrent refs on one host must not share upstreamdrift:ci (#13761).

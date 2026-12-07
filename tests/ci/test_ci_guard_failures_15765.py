@@ -17,6 +17,15 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI_STANDARD = REPO_ROOT / ".github/workflows/ci-standard.yml"
 OSV_MONITOR = REPO_ROOT / ".github/workflows/security-osv-monitor.yml"
+DOCKER_SCAN = REPO_ROOT / ".github/workflows/docker-security-scan.yml"
+OSV_SCANNER_GO = (1, 25, 5)
+DOCKER_SCAN_PATHS = (
+    "requirements*.lock",
+    "Cargo.toml",
+    "Cargo.lock",
+    "ui/package*.json",
+    "Dockerfile.*",
+)
 CLASSIFIER = REPO_ROOT / "scripts/ci/classify_event_tier.py"
 TRIAGE = REPO_ROOT / "scripts/security/triage_osv_findings.py"
 QUALITY_RUNNER = REPO_ROOT / "scripts/ci/run_code_quality_check.py"
@@ -73,6 +82,74 @@ def test_osv_export_distinguishes_findings_from_crashes() -> None:
     assert '[ "$triage_class" = "crash" ]' in script
     assert 'exit "$scan_status"' in script
     assert 'exit "$triage_status"' in script
+    scanner_call = script.split("scan_class=$(", 1)[1].split(")", 1)[0]
+    assert "--osv-json osv-results.json" in scanner_call
+
+
+def _go_version(workflow_path: Path) -> tuple[int, ...]:
+    """Return the setup-go version pinned by an OSV monitor workflow."""
+    loaded = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    step = next(
+        item
+        for item in loaded["jobs"]["osv-monitor"]["steps"]
+        if str(item.get("uses", "")).startswith("actions/setup-go@")
+    )
+    return tuple(int(part) for part in str(step["with"]["go-version"]).split("."))
+
+
+def test_osv_monitor_go_can_build_the_pinned_scanner() -> None:
+    """osv-scanner v2.3.1 needs Go 1.25.5; an older pin exits 1 with no report."""
+    assert _go_version(OSV_MONITOR) >= OSV_SCANNER_GO
+
+
+def test_classify_exit_without_a_report_is_a_crash(tmp_path: Path) -> None:
+    """Exit 1 and a missing JSON report is a scanner crash, not a finding."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(TRIAGE),
+            "--classify-exit",
+            "1",
+            "--osv-json",
+            str(tmp_path / "osv-results.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "crash"
+
+
+def test_classify_exit_with_a_report_stays_a_finding(tmp_path: Path) -> None:
+    """Exit 1 with a written report remains a vulnerability finding."""
+    report = tmp_path / "osv-results.json"
+    report.write_text("{}\n", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(TRIAGE),
+            "--classify-exit",
+            "1",
+            "--osv-json",
+            str(report),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "vulnerabilities"
+
+
+def test_docker_security_scan_covers_lockfiles_and_dockerfiles() -> None:
+    """Lockfiles, Cargo, UI manifests, and Dockerfile.* must trigger the scan."""
+    loaded = yaml.safe_load(DOCKER_SCAN.read_text(encoding="utf-8"))
+    triggers = loaded.get(True, loaded.get("on"))
+    for event in ("push", "pull_request"):
+        paths = triggers[event]["paths"]
+        missing = [pattern for pattern in DOCKER_SCAN_PATHS if pattern not in paths]
+        assert missing == [], event
 
 
 def test_classify_osv_exit_separates_findings_from_crashes() -> None:
