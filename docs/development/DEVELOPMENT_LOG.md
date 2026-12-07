@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16369 · Unit-Test-Gate Installs the Upstream-Physics Rust Wheel Built Once
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16369
+- **Branch:** chore/unit-gate-rust-wheel-once-16369
+- **PR:** #16372
+- **Paths:** .github/workflows/ci-standard.yml,tests/ci/test_unit_gate_rust_kernel.py,tests/ci/test_ci_infrastructure.py,docs/development/feedback_controls/CI_RUST_STATE_TURNOVER.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`0ff9c7d4`; collated from changes/16369-the-3-leg-unit-test-gate-matrix-each-ins.md)
+- **Summary:** The 3-leg unit-test-gate matrix each installed a Rust toolchain and ran its own maturin --release build of rust_core/upstream-physics, recompiling byte-identical output three times per run inside the legs' setup budget. A new unit-gate-rust-wheel job now builds that one crate once and publishes it as an artifact; each leg downloads it, installs it into its own unit-gate venv and still runs the fail-closed import probe before pytest (#9411 preserved). The builder resolves the same runner expression and Python 3.11 as the legs, because the wheel is a cp311 manylinux binary with no abi3 fallback.
+- **Next step:** Independent exact-head review of the PR for #16369, then arm via automerge_guard.py.
+
 ### DL-#16349 · Label the Anthropometrics URDF Export Metadata-Only and Guard Dynamics Consumption
 
 - **State:** in_review
@@ -709,12 +722,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263, #16278, #16287, #16338
+- **PR:** #16263, #16278, #16287, #16338, #16366
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-06 (`3baf3bf9`; collated from changes/16255-pin-the-unit-gate-shard-balance-receipt.md)
+- **Last verified:** 2026-12-07 (`0cccf0ac`; collated from changes/16255-scope-golf-simulator-session-state-to-th.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
-- **Next step:** Shipped in PR #16263.
+- **Next step:** Independent exact-head review by a non-Qwen provider, then arm
 
 ### DL-#16202 · Every Registered Calculator Request Rejects NaN and Infinity and the 422 Body Stays JSON-Safe Instead of Becoming an HTTP 500; Calc_Backend Converges on Tools (Registry, Agent_Api, Syngas-Compression and Water-Vapor-Pressure Routers Ported) With Vendor/Ud-Tools Bumped; Pairs Tools#6237
 
@@ -2314,10 +2327,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16055
 - **Branch:** merged via #16100
-- **PR:** #16100, #16067, #16293
+- **PR:** #16100, #16067, #16293, #16365
 - **Paths:** see #16100
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`4144be07`; collated from changes/16055-align-the-best-match-delivery-face-onto.md)
+- **Last verified:** 2026-12-07 (`9572a449`; collated from changes/16055-wire-the-source-bundle-s-ball-impact-pla.md)
 - **Summary:** Pin the driver_v2_bundle lead-foot unloading and the post-impact lead-side CoP shift as #16055 defect-2 evidence, with a net-CoP load-weighted centroid invariant on the real bundle
 - **Next step:** Shipped in PR #16100.
 

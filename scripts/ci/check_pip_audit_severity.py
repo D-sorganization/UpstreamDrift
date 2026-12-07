@@ -3,10 +3,11 @@
 
 pip-audit's default PyPI/ESMS feed mirrors only part of the published advisories, so a
 scan built on it can call a locked dependency clean while OSV still lists an advisory
-for it. This gate reads the OSV-backed pip-audit JSON report (``pip_audit -s osv
---format json``) and fails when an advisory that no active waiver covers resolves to
-High or Critical. Severity is the worst the OSV record asserts: the CVSS v3 base score
-of each published vector, or the source's ``database_specific.severity`` label.
+for it. This gate reads the OSV-backed pip-audit JSON report (``pip_audit
+--vulnerability-service osv --format json``) and fails when an advisory that no
+active waiver covers resolves to High or Critical. Severity is the worst the OSV
+record asserts: the CVSS v3 base score of each published vector, or the source's
+``database_specific.severity`` label.
 
 Exit codes match ``scripts/security/triage_osv_findings.py`` so a toolchain problem
 cannot read as a pass: 0 clean, 1 blocked, 2 the check itself failed. ``OSV_API_BASE``
