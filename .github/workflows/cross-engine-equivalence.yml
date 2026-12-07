@@ -4,9 +4,10 @@
 # agreement via tests/motion_matching/test_cross_engine_equivalence.py (5 mm
 # grip RMSE among installed engines, requires_* skips), plus JaxSim/Pinocchio
 # dynamics parity, flex-shaft, JaxSim forward-sim, and impact-parameter adapter
-# checks. This is not the unused actuated forward-sim harness formerly
-# The retired forward-sim harness module was removed in #15245; helper smoke
-# tests live in tests/cross_engine/test_cross_engine_equivalence_helpers.py.
+# checks. This is not the actuated forward-sim harness formerly driven by
+# tests/cross_engine/test_cross_engine_equivalence.py: that module was removed
+# in #15245 and its helper smoke tests now live in
+# tests/cross_engine/test_cross_engine_equivalence_helpers.py.
 #
 # Claim-to-CI mapping: docs/testing/integration-testing-strategy.md.
 #

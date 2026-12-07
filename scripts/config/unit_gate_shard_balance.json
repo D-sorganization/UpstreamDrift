@@ -308,7 +308,6 @@
     "tests/config/wave5_config/test_load_provider_tiles.py": 0.37,
     "tests/config/wave5_config/test_provider_adapter.py": 0.97,
     "tests/cross_engine/test_baseline_provenance.py": 0.22,
-    "tests/cross_engine/test_cross_engine_equivalence.py": 0.32,
     "tests/cross_engine/test_flex_shaft_evidence_assets.py": 0.24,
     "tests/cross_engine/test_flex_shaft_parity.py": 0.2,
     "tests/cross_engine/test_four_engine_parity.py": 0.59,

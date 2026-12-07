@@ -434,6 +434,38 @@ class TestCIEnvironmentCompatibility:
         pytest_block = workflow[run_idx : run_idx + 900]
         assert "test_cross_engine_equivalence_helpers.py" not in pytest_block
 
+    def test_retired_cross_engine_harness_deletion_is_reviewed(self) -> None:
+        """Issue #15245: retiring a tests/**/*.py module needs an allowlist entry.
+
+        The merge_group tier runs scripts/ci/check_deleted_test_files.py inside
+        the core pytest step, where the pull_request tier leaves it out. An
+        unregistered deletion therefore ejects every queue build that carries
+        this branch while the PR tier stays green, so pin the registration here.
+        """
+        retired = "tests/cross_engine/test_cross_engine_equivalence.py"
+        assert not (REPO_ROOT / retired).exists(), f"{retired} must stay retired"
+
+        from scripts.ci import check_deleted_test_files as guard
+
+        allowlist = REPO_ROOT / "scripts" / "config" / "reviewed_test_deletions.json"
+        assert retired in guard.load_reviewed_deletions(allowlist)
+
+        entries = json.loads(allowlist.read_text(encoding="utf-8"))[
+            "reviewed_deletions"
+        ]
+        entry = next(item for item in entries if item["path"] == retired)
+        assert entry["issue"].endswith("15245"), entry["issue"]
+        assert "test_cross_engine_equivalence_helpers.py" in entry["reason"]
+
+        for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            lines = workflow.read_text(encoding="utf-8").splitlines()
+            callers = [
+                line
+                for line in lines
+                if retired in line and not line.lstrip().startswith("#")
+            ]
+            assert not callers, f"{workflow.name} still runs the retired harness"
+
     def test_cross_engine_equivalence_hardens_against_skipped_parity(self) -> None:
         """The required parity gate must fail when JaxSim parity is all-skipped.
 

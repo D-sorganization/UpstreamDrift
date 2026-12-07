@@ -95,6 +95,11 @@
       "path": "tests/ci/test_jules_push_pr_noise_retirement.py",
       "issue": "#13575",
       "reason": "Retired with scripts/ci/jules_push_pr_noise_retirement.py and scripts/config/jules_push_pr_noise_retirement.json when the Jules push/PR noise workflows were removed (#13575). Replacement coverage: tests/ci/test_workflow_cancellation_semantics.py::test_retired_jules_noise_workflow_not_on_cancel_false_allowlist."
+    },
+    {
+      "path": "tests/cross_engine/test_cross_engine_equivalence.py",
+      "issue": "#15245",
+      "reason": "Dead actuated forward-sim reporting harness (_run_engine/_format_report) retired by #15245: no workflow ran it, so its claims were unverifiable. Replacement coverage: tests/cross_engine/test_cross_engine_equivalence_helpers.py (helper smoke tests, not a CI gate) plus the contact-free gravity-only gate tests/motion_matching/test_cross_engine_equivalence.py that cross-engine-equivalence.yml actually executes."
     }
   ]
 }

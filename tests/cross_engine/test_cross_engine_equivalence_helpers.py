@@ -11,6 +11,18 @@ The contact-free **gravity-only cross-engine equivalence gate** executed in CI i
 ``tests/motion_matching/test_cross_engine_equivalence.py`` (see
 ``.github/workflows/cross-engine-equivalence.yml`` job ``equivalence``). See
 ``docs/testing/integration-testing-strategy.md`` (Cross-Engine CI Claim Matrix).
+
+Scope of the module-level helpers (#15245): ``_generate_theta_truth``,
+``_coerce_simout``, ``_rmse_position`` and ``_quat_angle_deg`` are *not*
+production code and have no production counterpart. They are the reporting
+contract carried over verbatim from the retired harness
+``tests/cross_engine/test_cross_engine_equivalence.py``, kept here so the
+retirement does not silently drop the arithmetic the parity specs describe.
+The production surfaces these tests do exercise are the four engine polynomial
+evaluators and the governed per-coefficient envelope
+``src.shared.python.motion_matching.synthesize_target_from_coefficients``
+``THETA_BOUNDS``, which the local amplitude table is derived from instead of
+duplicating.
 """
 
 from __future__ import annotations
@@ -24,16 +36,16 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.motion_matching.synthesize_target_from_coefficients import (
+    THETA_BOUNDS,
+)
+
 logger = logging.getLogger(__name__)
 
+_COEFF_AMPLITUDES = np.asarray(THETA_BOUNDS, dtype=float)
+_COEFFS_PER_JOINT = len(THETA_BOUNDS)
 _N_JOINTS = 25
-_COEFFS_PER_JOINT = 7
 _THETA_LEN = _N_JOINTS * _COEFFS_PER_JOINT  # 175
-
-_COEFF_AMPLITUDES = np.array(
-    [1000.0, 1000.0, 500.0, 500.0, 100.0, 100.0, 25.0],
-    dtype=float,
-)
 
 
 def _generate_theta_truth(seed: int = 42) -> np.ndarray:
@@ -224,6 +236,13 @@ def test_nonzero_theta_polynomial_order_matches_across_engine_helpers() -> None:
 
 
 @pytest.mark.unit
+def test_theta_envelope_matches_production_bounds() -> None:
+    """The local amplitude table is derived from the governed production bounds."""
+    np.testing.assert_allclose(_COEFF_AMPLITUDES, THETA_BOUNDS)
+    assert _COEFFS_PER_JOINT == len(THETA_BOUNDS) == 7
+
+
+@pytest.mark.unit
 def test_quat_angle_zero() -> None:
     """test quat angle zero."""
     q = np.array([1.0, 0.0, 0.0, 0.0])
@@ -231,10 +250,18 @@ def test_quat_angle_zero() -> None:
 
 
 @pytest.mark.unit
-def test_quat_angle_180() -> None:
-    """test quat angle 180."""
+def test_quat_angle_sign_invariant() -> None:
+    """``q`` and ``-q`` are the same rotation, so their distance is 0 deg."""
     q = np.array([1.0, 0.0, 0.0, 0.0])
     assert _quat_angle_deg(q, -q) < 1e-9
+
+
+@pytest.mark.unit
+def test_quat_angle_180() -> None:
+    """Orthogonal unit quaternions are a genuine 180 deg apart."""
+    qa = np.array([1.0, 0.0, 0.0, 0.0])
+    qb = np.array([0.0, 1.0, 0.0, 0.0])
+    assert _quat_angle_deg(qa, qb) == pytest.approx(180.0, abs=1e-9)
 
 
 @pytest.mark.unit
