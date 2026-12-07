@@ -17,9 +17,11 @@ breaks or NUL, missing temporary roots, and invalid destinations fail explicitly
 The destination opens before allocation; existing installations are neither
 selected nor deleted. The Actions runner owns temporary-state cleanup.
 
-Only `unit-test-gate` adopts the new preparation step. Other Rust jobs retain
-their existing isolation. Toolchain action, version verification, Cargo cache,
-Rust wheel build and fail-closed import probe remain in place. No model,
+Only the unit-gate path adopts the new preparation step. Other Rust jobs retain
+their existing isolation. Since #16369 the toolchain action, version
+verification, Cargo cache and Rust wheel build run once in the
+`unit-gate-rust-wheel` job, whose wheel the legs install; the fail-closed import
+probe still runs in every `unit-test-gate` leg before pytest. No model,
 controller, parity denominator or scientific acceptance requirement changes.
 
 ## Validation and Handoff

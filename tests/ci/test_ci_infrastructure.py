@@ -1053,6 +1053,7 @@ class TestCIEnvironmentCompatibility:
             "security-scans",
             "repo-structure-gates",
             "tests",
+            "unit-gate-rust-wheel",
             "unit-test-gate",
             "publication-quality",
             "docs-governance-gates",
