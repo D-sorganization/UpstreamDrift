@@ -2,9 +2,9 @@
 
 This separate research reference implements the parameterization part of
 issue 15493, Slice 3. The editable calculation reference is
-[residual_spline.tex](residual_spline.tex); it is separate from the engineering
-design manual. No plant, contact, flight, reference trajectory, or PD gains
-change here.
+[optimization_residual_spline.tex](optimization_residual_spline.tex);
+it is separate from the engineering design manual. No plant, contact,
+flight, reference trajectory, or PD gains change here.
 
 `scripts.research.optimization_residual_spline.sample_residual` accepts physical
 sample times, distinct breakpoints, cubic control coefficients, per-joint
