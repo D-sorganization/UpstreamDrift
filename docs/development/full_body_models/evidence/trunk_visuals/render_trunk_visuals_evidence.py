@@ -17,8 +17,10 @@ mutable repository default. The v2 trunk is derived from the run's committed
 uncalibrated base (``full_body_v1_source_spec.json``), because L5/S1 placement
 refuses a hip-calibrated spec. The run's calibration is then carried onto the
 v2 spec, so the run's coordinates drive the body they were tracked on (#15670). The derived bundle records source/derived spec,
-input bundle and migration implementation hashes. Stills are visual evidence
-only, not physics validation.
+input bundle and migration implementation hashes. The v1 bundle's ball-impact
+plan and reference split are re-armed onto the derived run, so the evidence
+bundle records a contact instead of ``ball_impact: null`` (#16055). Stills are
+visual evidence only, not physics validation.
 """
 
 from __future__ import annotations
@@ -89,6 +91,7 @@ def _build_v2_bundle(v1_bundle: Path) -> tuple[bytes, Path]:
     )
     from src.shared.python.motion_matching.same_input import InputBundle
     from src.shared.python.motion_matching.same_input.reference import (
+        bundle_impact_plan,
         generate_reference_bundle,
     )
 
@@ -104,10 +107,13 @@ def _build_v2_bundle(v1_bundle: Path) -> tuple[bytes, Path]:
         loaded.reference_q, loaded.coordinate_order
     )
     times = loaded.dt_s * np.arange(len(q_v2))
+    impact, split = bundle_impact_plan(loaded)
     bundle = generate_reference_bundle(
         v2_bytes,
         times,
         q_v2,
+        impact=impact,
+        split_time_s=split,
         provenance={
             "issue": "13174",
             "source_run": "ground_support/anthro_driver_drake",
@@ -115,6 +121,8 @@ def _build_v2_bundle(v1_bundle: Path) -> tuple[bytes, Path]:
             "source_v1_spec_sha256": loaded.spec_sha256,
             "derived_v2_spec_sha256": hashlib.sha256(v2_bytes).hexdigest(),
             "migration_source_sha256": _sha256(Path(migration.__file__)),
+            "impact_plan_source": "v1 bundle plan re-armed; the v2 run latches "
+            "its own contact (#16055)",
             "event_frames_source": (
                 "v1 MuJoCo face-centre rules on the same-input export"
             ),

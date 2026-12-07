@@ -187,6 +187,24 @@ def closed_loop(
     )
 
 
+def bundle_impact_plan(bundle: InputBundle) -> tuple[ImpactForce | None, float | None]:
+    """The ball plan and reference split a derived run inherits from ``bundle``.
+
+    ``scripts.same_input_bundle`` re-arms a run's plan the same way before a
+    closed-loop replay, so a bundle that is regenerated from another bundle
+    (a trunk migration, an engine cross-check) carries its contact instead of
+    silently recording ``ball_impact: null`` (#16055).  Re-arming keeps the
+    derived run's own latched force as the recorded evidence rather than
+    copying the source run's, and both times stay on the bundle clock, which
+    the derived run shares: bundle times start at zero and a derived bundle
+    keeps ``dt_s`` and the sample count.
+    """
+    record = bundle.provenance.get("ball_impact")
+    split = bundle.provenance.get("impact_split_time_s")
+    plan = None if record is None else ImpactForce.from_record(record).rearmed()
+    return plan, None if split is None else float(split)
+
+
 def generate_reference_bundle(
     spec_bytes: bytes,
     track_time_s: Array,
