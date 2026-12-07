@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-07 | #16366 | Scope golf-simulator session state to the app so a unit-gate client releases it |
 | 2026-12-07 | #16365 | Wire the source bundle's ball-impact plan and reference split into the trunk-visuals evidence bundle generator (#16055 slice A) |
 | 2026-12-07 | #16101 | recalibrated the decoded-pixel ROI flicker gate on real renders: colour-keyed glyph isolation, mirror-template orientation, fail-closed certification |
 | 2026-12-07 | #16360 | Label the anthropometrics URDF export metadata-only and guard dynamics consumption |

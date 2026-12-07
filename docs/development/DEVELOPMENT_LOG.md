@@ -709,12 +709,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16255
 - **Branch:** fix/unit-gate-shard3-rebalance
-- **PR:** #16263, #16278, #16287, #16338
+- **PR:** #16263, #16278, #16287, #16338, #16366
 - **Paths:** see #16263
 - **Started:** 2026-12-05
-- **Last verified:** 2026-12-06 (`3baf3bf9`; collated from changes/16255-pin-the-unit-gate-shard-balance-receipt.md)
+- **Last verified:** 2026-12-07 (`0cccf0ac`; collated from changes/16255-scope-golf-simulator-session-state-to-th.md)
 - **Summary:** Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change)
-- **Next step:** Shipped in PR #16263.
+- **Next step:** Independent exact-head review by a non-Qwen provider, then arm
 
 ### DL-#16202 · Every Registered Calculator Request Rejects NaN and Infinity and the 422 Body Stays JSON-Safe Instead of Becoming an HTTP 500; Calc_Backend Converges on Tools (Registry, Agent_Api, Syngas-Compression and Water-Vapor-Pressure Routers Ported) With Vendor/Ud-Tools Bumped; Pairs Tools#6237
 
