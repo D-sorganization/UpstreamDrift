@@ -59,7 +59,11 @@ exactly the `src.shared.python.` spelling and vanish as shadows are deleted.
 ## Ratchets
 
 - `scripts/config/shadow_modules.yaml` — one entry per UD name that still
-  shadows a Tools module (was 33, now 23); entries may only be removed.
+  shadows a Tools module (was 33, now 16); entries may only be removed. Each
+  entry names the `owner` (an identity listed in `.github/CODEOWNERS`)
+  accountable for retiring it, and a dated waiver must expire within 90 days, so
+  renewal stays a deliberate act rather than a standing amnesty
+  (Repository_Management#3193 Phase 0, UD #16356).
 - `docs/shared_tools/seam_rulings.v1.json` — `status` may only move from
   `pending-cleanup` to `cleaned`; the gate then enforces it.
 
