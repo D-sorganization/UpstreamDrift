@@ -172,6 +172,28 @@ def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
     assert record.spelling_only is False
 
 
+_WRIST_EVENT_MARKER_PATH = "anatomical_angles/swing_wrist_event_markers.py"
+
+
+def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
+    """#16335 added the module without registering it, so --check went stale.
+
+    #16118 deliberately retired a repo-wide --check gate, so this pins one path:
+    whichever way the committed view drifts from the live trees for it, the
+    shared predicate that ``--check`` uses must report that drift here.
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+
+    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
+    assert not [error for error in errors if _WRIST_EVENT_MARKER_PATH in error], (
+        f"run `python -m scripts.shared_tools.divergence_inventory --shard` "
+        f"to register {_WRIST_EVENT_MARKER_PATH}"
+    )
+
+
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:
     ud = tmp_path / inv.DEFAULT_UD_ROOT
     tools = tmp_path / inv.DEFAULT_TOOLS_ROOT
