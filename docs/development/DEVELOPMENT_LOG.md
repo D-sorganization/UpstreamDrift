@@ -1985,10 +1985,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15765
 - **Branch:** merged via #15806, #15867
-- **PR:** #15806, #15867
+- **PR:** #15806, #15867, #16305
 - **Paths:** see #15806
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`08a56e12`; collated from changes/15765-public-docstring-and-qt-destroyed.md)
+- **Last verified:** 2026-12-07 (`72400540`; collated from changes/15765-osv-monitor-fails-closed-on-a-scanner-cr.md)
 - **Shipped:** 2026-11-28
 - **Summary:** CI Standard runs workflow pushes, code-quality failures fail the job, and OSV crashes are no longer swallowed
 - **Next step:** Shipped in PR #15806, #15867 (merged 2026-11-28).
@@ -2795,10 +2795,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15522
 - **Branch:** merged via #15543
-- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632
+- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620
 - **Paths:** see #15543
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-05 (`9d781853`; collated from changes/15522-launch-monitor-qtest-e2e.md)
+- **Last verified:** 2026-12-07 (`79d11320`; collated from changes/15522-character-builder-qtest-e2e.md)
 - **Summary:** Add headless Qt end-to-end tests driving the Ball Flight GUI Simulate click through real physics
 - **Next step:** Shipped in PR #15543.
 
