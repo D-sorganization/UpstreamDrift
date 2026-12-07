@@ -2754,6 +2754,8 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-07 | #16305 | OSV monitor fails closed on a scanner crash with no JSON report, and Docker security scan watches lockfiles and Dockerfiles. |
+| 2026-12-07 | #15620 | Add native headless Character Builder QTest launch/edit/export coverage and clear stale preset attribution on Custom selection. |
 | 2026-12-07 | #15609 | Audit declared joint ROM, affine coupled posture and segment speed limits on piecewise-linear angular histories |
 | 2026-12-07 | #15592 | Add sampled rank and tolerance sensitivity research audit with synthetic controls |
 | 2026-12-06 | #16339 | Gate render rig calibration provenance on a committed reference fixture |
