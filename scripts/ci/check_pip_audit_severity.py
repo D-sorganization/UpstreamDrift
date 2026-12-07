@@ -17,12 +17,13 @@ points the lookup at a mirror.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
 import sys
 import time
-import urllib.request
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -167,21 +168,37 @@ def fetch_advisory(
     -- an unreachable service must not read as a clean dependency tree.
     """
     url = f"{api_base.rstrip('/')}/{vuln_id.strip()}"
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"unsupported OSV API URL: {url!r}")
+    target = parsed.path or "/"
+    if parsed.query:
+        target = f"{target}?{parsed.query}"
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
     last: Exception | None = None
     for attempt in range(max(retries, 1)):
+        conn = conn_cls(parsed.netloc, timeout=timeout)
         try:
-            request = urllib.request.Request(
-                url, headers={"User-Agent": "upstreamdrift-ci-severity-gate"}
+            conn.request(
+                "GET", target, headers={"User-Agent": "upstreamdrift-ci-severity-gate"}
             )
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                record = json.load(response)
+            response = conn.getresponse()
+            if response.status >= 400:
+                raise OSError(f"HTTP {response.status} {response.reason}")
+            record = json.load(response)
             if isinstance(record, dict):
                 return record
             raise ValueError(f"OSV record for {vuln_id} is not an object")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             last = exc
             if attempt + 1 < retries:
                 time.sleep(2**attempt)
+        finally:
+            conn.close()
     raise OSError(
         f"advisory {vuln_id} could not be resolved after {retries} attempts: {last}"
     )

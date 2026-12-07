@@ -299,9 +299,9 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
     shutil.copytree(REPO_ROOT / "scripts" / "config", tmp_path / "scripts" / "config")
     # MSYS only execs a script when the owner-execute bit survives, and the step calls
     # both ``python3`` and bare ``python``.
-    os.chmod(stub, 0o755)
+    os.chmod(stub, 0o700)
     shutil.copyfile(stub, tmp_path / "bin" / "python")
-    os.chmod(tmp_path / "bin" / "python", 0o755)
+    os.chmod(tmp_path / "bin" / "python", 0o700)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AdvisoryHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
@@ -358,3 +358,8 @@ def test_step_fails_when_only_osv_sees_the_high_advisory(tmp_path: Path) -> None
 def test_step_passes_when_the_feed_is_clean(tmp_path: Path) -> None:
     status, _text = _run_step(tmp_path, "clean")
     assert status == 0
+
+
+def test_fetch_advisory_rejects_non_http_scheme() -> None:
+    with pytest.raises(ValueError, match="unsupported OSV API URL"):
+        gate.fetch_advisory("GHSA-test-0001", api_base="file:///etc")
