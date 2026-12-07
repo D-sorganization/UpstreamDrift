@@ -1153,6 +1153,103 @@ jobs:
             exit 1
           fi
 
+  # The shard legs below all need the same cp311 upstream-physics kernel. Each
+  # used to install a Rust toolchain and run its own `maturin build --release`,
+  # so three legs compiled byte-identical output and charged it to the setup
+  # budget that sharding (#13314) exists to protect (#16369). Build it once
+  # here; the legs install the artifact and still probe it fail-closed
+  # themselves (#9411).
+  unit-gate-rust-wheel:
+    name: unit-gate-rust-wheel
+    needs: [pick-runner, changed-paths]
+    if: needs.changed-paths.outputs.code == 'true'
+    # Must resolve to the same runner class as the legs: a manylinux wheel
+    # carries the glibc tag of the machine that compiled it, and the legs
+    # install it with plain `pip`.
+    runs-on: >-
+      ${{ github.event.pull_request &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      'ubuntu-latest' || needs.pick-runner.outputs.runner }}
+    timeout-minutes: 20
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clean corrupt git objects
+        run: |
+          if [ -d .git ]; then
+            if find .git/objects -type f -empty | grep -q .; then
+              echo "Found empty/corrupt git objects, purging .git..."
+              rm -rf .git
+            elif ! git fsck --quick >/dev/null 2>&1; then
+              echo "git fsck failed, purging .git..."
+              rm -rf .git
+            fi
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Unit Gate Python
+        # The legs build their venv on 3.11 and pyo3 is not abi3 here, so this
+        # interpreter decides the wheel tag the legs must accept.
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            pyproject.toml
+            requirements*.lock
+      - name: Prepare job-owned Rust environment
+        # Same isolation the legs used for it (#11977): a shared or
+        # workspace-local home inherits partially installed toolchains from
+        # earlier jobs on these runners.
+        run: python scripts/ci/prepare_rust_environment.py
+      - name: Bootstrap rustup without editing shell profiles
+        if: runner.os != 'Windows'
+        run: |
+          # dtolnay/rust-toolchain installs rustup WITHOUT --no-modify-path when
+          # rustup is not on PATH (always true with a per-job CARGO_HOME). On
+          # self-hosted runners that appends `. "$CARGO_HOME/env"` to the host's
+          # ~/.bashrc and ~/.bash_profile on every job (RM#2064).
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused --location --silent --show-error --fail https://sh.rustup.rs | sh -s -- --default-toolchain none --no-modify-path -y
+            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+      - name: Verify Rust toolchain
+        run: |
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$CARGO_HOME/bin:$PATH"
+          rustc --version
+          cargo --version
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            ${{ env.CARGO_HOME }}/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Build upstream-physics Rust wheel
+        # Only this crate: the parity suite's other wheels belong to
+        # rust-wheel-parity, and the unit gate needs just this one (#9411).
+        run: |
+          python -m pip install maturin
+          python -m maturin build -m rust_core/upstream-physics/Cargo.toml --interpreter python --features python --release --out "$RUNNER_TEMP/unit-gate-wheels"
+          # cargo writes an untracked workspace Cargo.lock that the
+          # root-clutter gate (tests/ci) rightly rejects, and a reused
+          # self-hosted workspace passes it on to the jobs that follow.
+          git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1 || rm -f Cargo.lock
+      - name: Upload upstream-physics Rust wheel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unit-gate-upstream-physics-wheel
+          path: ${{ runner.temp }}/unit-gate-wheels/
+          if-no-files-found: error
+          retention-days: 1
+
   # Green-suite unit gate (issue #7042). Runs the full collection of
   # dependency-light `unit` tests and FAILS the build on ANY non-skip failure.
   # Before this gate, ~36 red unit tests slipped onto `main` because no job
@@ -1172,7 +1269,7 @@ jobs:
   # consecutive pull-request and merge-queue runs, so nothing could merge.
   unit-test-gate:
     name: unit-test-gate (${{ matrix.shard }}/3)
-    needs: [pick-runner, changed-paths]
+    needs: [pick-runner, changed-paths, unit-gate-rust-wheel]
     if: needs.changed-paths.outputs.code == 'true'
     strategy:
       fail-fast: false
@@ -1188,8 +1285,6 @@ jobs:
     # sums that drifted by at least 24 seconds were refreshed from
     # merge-group run 47579142562 so shard 3 does not keep that stale share.
     timeout-minutes: 45
-    env:
-      CARGO_NET_GIT_FETCH_WITH_CLI: true
     steps:
       - name: Clean corrupt git objects
         shell: bash
@@ -1263,57 +1358,23 @@ jobs:
       # The ball simulator enforces strict Rust parity (it raises when the
       # upstream-physics kernel is missing), so without the wheel every
       # BunkerShot workbench/GUI unit test failed on Linux and sat in the
-      # quarantine ledger (#9411). Build and install exactly that one crate
-      # into the unit-gate venv, mirroring rust-wheel-parity's toolchain,
-      # cache and maturin invocation.
-      - name: Prepare job-owned Rust environment
-        # Fresh state after dependency setup: workspace-local homes also
-        # exhibited missing stable manifests in merge groups (#11977).
-        run: python scripts/ci/prepare_rust_environment.py
-      - name: Bootstrap rustup without editing shell profiles
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          # dtolnay/rust-toolchain installs rustup WITHOUT --no-modify-path when
-          # rustup is not on PATH (always true with a per-job CARGO_HOME). On
-          # self-hosted runners that appends `. "$CARGO_HOME/env"` to the host's
-          # ~/.bashrc and ~/.bash_profile on every job (RM#2064).
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused --location --silent --show-error --fail https://sh.rustup.rs | sh -s -- --default-toolchain none --no-modify-path -y
-            echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
-          fi
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
-      - name: Verify Rust toolchain
-        shell: bash
-        run: |
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          export PATH="$CARGO_HOME/bin:$PATH"
-          rustc --version
-          cargo --version
-      - name: Cache Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      # quarantine ledger (#9411). The kernel is compiled once for all legs in
+      # `unit-gate-rust-wheel` (#16369); each leg installs that wheel into its
+      # own venv and still probes it here, before pytest, so a broken artifact
+      # reds the leg that consumed it instead of hiding inside a test failure.
+      - name: Download upstream-physics Rust wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          path: |
-            ${{ env.CARGO_HOME }}/registry
-            ${{ env.CARGO_HOME }}/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-      - name: Build and install upstream-physics Rust kernel
-        # Fail closed: the import probe must load the installed wheel and
-        # exercise its bindings, or the job stops before pytest runs.
+          name: unit-gate-upstream-physics-wheel
+          path: ${{ runner.temp }}/unit-gate-wheels/
+      - name: Install upstream-physics Rust kernel
+        # Fail closed: an unmatched glob or an unloadable wheel stops the leg
+        # before pytest starts.
         shell: bash
         run: |
           python="$RUNNER_TEMP/unit-gate-venv/bin/python"
-          "$python" -m pip install maturin
-          rm -f target/wheels/upstream_physics-*.whl
-          (cd rust_core/upstream-physics && "$python" -m maturin build --interpreter "$python" --features python --release)
-          "$python" -m pip install --force-reinstall --no-deps target/wheels/upstream_physics-*.whl
+          "$python" -m pip install --force-reinstall --no-deps "$RUNNER_TEMP/unit-gate-wheels"/upstream_physics-*.whl
           "$python" scripts/ci/import_built_rust_wheels.py upstream_physics
-          # cargo writes an untracked workspace Cargo.lock that the
-          # root-clutter gate (tests/ci) rightly rejects.
-          git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1 || rm -f Cargo.lock
       - name: Run Green-Suite Unit Gate
         # No `|| true` / `continue-on-error`: any non-skip unit failure must
         # red this job and, via the `quality-gate` aggregate below, block merge.
@@ -1702,6 +1763,7 @@ jobs:
         repo-structure-gates,
         tests,
         always-on-unit-lane,
+        unit-gate-rust-wheel,
         unit-test-gate,
         publication-quality,
         docs-governance-gates,
@@ -1760,6 +1822,7 @@ jobs:
           SECURITY_SCANS: ${{ needs.security-scans.result }}
           REPO_STRUCTURE_GATES: ${{ needs.repo-structure-gates.result }}
           TESTS: ${{ needs.tests.result }}
+          UNIT_GATE_RUST_WHEEL: ${{ needs.unit-gate-rust-wheel.result }}
           UNIT_TEST_GATE: ${{ needs.unit-test-gate.result }}
           PUBLICATION_QUALITY: ${{ needs.publication-quality.result }}
           DOCS_GOVERNANCE_GATES: ${{ needs.docs-governance-gates.result }}
@@ -1828,6 +1891,7 @@ jobs:
           gates="$gates security-scans:$SECURITY_SCANS"
           gates="$gates repo-structure-gates:$REPO_STRUCTURE_GATES"
           gates="$gates tests:$TESTS"
+          gates="$gates unit-gate-rust-wheel:$UNIT_GATE_RUST_WHEEL"
           gates="$gates unit-test-gate:$UNIT_TEST_GATE"
           gates="$gates rust-wheel-parity:$RUST_WHEEL_PARITY"
           gates="$gates shared-tools-consumer-contracts:$SHARED_TOOLS_CONSUMER_CONTRACTS"
