@@ -501,10 +501,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15275
 - **Branch:** merged via #16335
-- **PR:** #16335
+- **PR:** #16335, #16358
 - **Paths:** see #16335
 - **Started:** 2026-12-06
-- **Last verified:** 2026-12-06 (`8af20a2a`; collated from changes/15275-mark-address-top-and-impact-on-the-swing.md)
+- **Last verified:** 2026-12-07 (`ef3e4f52`; collated from changes/15275-register-wrist-event-marker-inventory-ro.md)
 - **Summary:** Mark address, top and impact on the swing wrist and forearm read-out plot from an anatomical event table
 - **Next step:** Shipped in PR #16335.
 
@@ -2223,10 +2223,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16066
 - **Branch:** merged via #16103
-- **PR:** #16103, #16104, #16105
+- **PR:** #16103, #16104, #16105, #16102
 - **Paths:** see #16103
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`a1531735`; collated from changes/16066-pr5-visual-contact-sheet.md)
+- **Last verified:** 2026-12-07 (`e3962a9e`; collated from changes/16066-pr3-physics-conservation-gate.md)
 - **Summary:** Add Stage B3 PR 1 fresh-process production export harness, driver_v2_bundle SHA-256 pinning, and anti-mock QC ratchet.
 - **Next step:** Shipped in PR #16103.
 
