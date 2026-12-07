@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15494 · Add Sampled Rank and Tolerance Sensitivity Research Audit With Synthetic Controls
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15494
+- **Branch:** feat/15494-rank-sensitivity
+- **PR:** #15592
+- **Paths:** see #15592
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`147c9881`; collated from changes/15494-add-sampled-rank-and-tolerance-sensitivi.md)
+- **Summary:** Add sampled rank and tolerance sensitivity research audit with synthetic controls
+- **Next step:** Review the unarmed PR; recorded baseline qualification remains open.
+
 ### DL-#15249 · Scope Fleet Agent Hooks to Changed Paths so Untouched Main Lint Drift Cannot Drop Verdicts
 
 - **State:** in_review
