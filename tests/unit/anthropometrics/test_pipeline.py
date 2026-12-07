@@ -430,6 +430,7 @@ def test_slugify_replaces_unsafe_chars() -> None:
 # --------------------------------------------------------------------------- #
 # Engine-export labelling (issue #16349).                                     #
 # --------------------------------------------------------------------------- #
+@pytest.mark.unit
 def test_pipeline_warns_when_urdf_export_is_not_dynamics_ready(
     tmp_path: Path,
     fake_c3d: Path,

@@ -32,4 +32,5 @@ class PinocchioAdapter:
         write_urdf_subject(anthropometrics, Path(output_path))
 
     def import_back(self, input_path: Path) -> SubjectAnthropometrics:
+        """Re-load a previously exported subject from *input_path*."""
         return read_urdf_subject(Path(input_path))
