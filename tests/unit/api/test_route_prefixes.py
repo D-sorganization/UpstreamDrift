@@ -14,7 +14,13 @@ so that legacy "/api/launcher/..." clients still work.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+#: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so the
+#: sources these guards inspect must be found from this file, not from CWD.
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class TestRouterPrefixesNoHardcodedApiSegment:
@@ -95,9 +101,8 @@ class TestVersionedRoutePathsNoDoubleApi:
     def test_data_explorer_prefix_under_versioned_no_double(self) -> None:
         """data_explorer router prefix literal must not start with /api (source-level check)."""
         import ast
-        from pathlib import Path
 
-        source = Path("src/api/routes/data_explorer.py").read_text()
+        source = (REPO_ROOT / "src/api/routes/data_explorer.py").read_text()
         tree = ast.parse(source)
         for node in ast.walk(tree):
             if (

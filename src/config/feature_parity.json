@@ -469,7 +469,7 @@
       "status": "gap",
       "issue": 12878,
       "tiles": [],
-      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. No web equivalent yet; tracked under epic #12878."
+      "notes": "File > Open Swing Result... lists swing-datastore runs (MuJoCo fit records and same-input closed-loop rollouts for Drake, OpenSim, Pinocchio and MyoSuite) and plays them on the MuJoCo golfer built from the run's own specification, with a timeline, joint-angle and club-head-speed plots and MP4 export (#12915). File > Open Matched Swing lists the user-configured matched swings (UD_DEFAULT_MATCH_BUNDLE or matched_swings.json; otherwise a labelled demo bundle), and opening the tile from the launcher loads the default one (#15150). Non-MuJoCo results are labelled as playback of that engine's result. A Slow impact check box, enabled only when the Shot card reports contact at a time inside the run, slows the timeline around the impact without moving the frame or changing the chosen speed (#15524). No web equivalent yet; tracked under epic #12878."
     },
     "tools.model_explorer.playback_shot_card": {
       "title": "Model Explorer Shot card: impact factors and ball flight beside the playback",
@@ -847,6 +847,15 @@
         "opensim_models_shared",
         "movement_optimizer"
       ]
+    },
+    "analysis.isp_dynamic_ribbon": {
+      "title": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "pyqt": "src/shared/python/dashboard/advanced_analysis.py",
+      "api": null,
+      "web": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "status": "parity",
+      "tiles": [],
+      "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes."
     }
   }
 }

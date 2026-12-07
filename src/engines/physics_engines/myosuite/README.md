@@ -226,7 +226,7 @@ MyoSuite models are validated against:
 - Motion capture studies
 - Biomechanics literature
 
-See `docs/MYOSUITE_INTEGRATION.md` for detailed validation results.
+See `docs/development/MYOSUITE_INTEGRATION.md` for detailed validation results.
 
 ## Examples
 
@@ -245,7 +245,7 @@ python examples/myosuite_optimization.py
 
 ## Documentation
 
-- **[MyoSuite Integration Guide](../../../docs/MYOSUITE_INTEGRATION.md)**: Complete integration documentation
+- **[MyoSuite Integration Guide](../../../../docs/development/MYOSUITE_INTEGRATION.md)**: Complete integration documentation
 - **[MuJoCo README](../mujoco/README.md)**: MuJoCo engine documentation
 - **[MyoSuite Official Docs](https://github.com/MyoHub/myosuite)**: Upstream MyoSuite documentation
 - **[Muscle Analysis API](python/muscle_analysis.py)**: Python API documentation

@@ -96,3 +96,37 @@ the seven-day window. Revert the workflow and classifier adoption together;
 do not alter branch protection, disable required checks, widen tolerances or
 cancel other sessions' CI as a workaround. Post-deployment evaluation is not
 a merge gate and remains outstanding until measured evidence is attached.
+
+## Reviewed Test Retirements and Shard Balance
+
+The code-quality job runs `scripts/ci/check_deleted_test_files.py` on PRs before
+installing dependencies, independently of core-test selection and skip decisions.
+The existing core-lane check still enforces the merged result in the merge queue.
+For an intentional retirement, include its exact path, governing issue and review
+rationale in `scripts/config/reviewed_test_deletions.json` in the deleting PR.
+Review that record together with replacement coverage or the retirement reason;
+missing records, malformed records and unrelated deletions fail closed. No blanket
+label exempts unlisted files.
+
+Three-shard assignment packs every file recorded in
+`scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
+receipt stores the full per-file JUnit sums from the cited merge-group run,
+plus the source commit, job IDs and the four-worker xdist width. Those sums
+are not wall-clock. Files whose sums later moved by at least 24 seconds were
+refreshed from merge-group run 47579142562 so shard 3 does not keep that
+stale heavy share. After that pack, an unpackaged test file that shares its
+filename with another moves to a shard that does not already hold the
+filename, so pytest prepend mode does not raise ImportPathMismatchError.
+Files absent from the table, and any shard count other
+than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,
+ten minutes above the 35-minute cancellation in run 47364009666.
+
+That fallback is why the receipt and the matrix must never drift apart on
+their own: `evidence_weights` returns nothing once `shard_count` and the
+matrix disagree, so raising the leg count without re-measuring discards every
+recorded sum at once. `tests/ci/test_unit_gate_shard.py` pins the state #16287
+bought: the receipt matches the matrix, every recorded module still exists in
+the tree, at least 60% of collectable modules carry a measured weight, and the
+heaviest planned leg still fits `timeout-minutes` at the receipt's recorded
+xdist width. Those checks fail a pull request in seconds; before them the only
+signal was a merge queue evicted 45 minutes into a leg.

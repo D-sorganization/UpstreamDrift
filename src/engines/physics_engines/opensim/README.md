@@ -380,8 +380,8 @@ results.save_report("validation_report.pdf")
 
 ## Documentation
 
-- **[OpenSim Integration Guide](../../../docs/OPENSIM_INTEGRATION.md)**: Complete integration documentation
-- **[Cross-Engine Validation](../../../docs/engine_selection_guide.md)**: Engine comparison guide
+- **[OpenSim Integration Guide](../../../../docs/development/OPENSIM_INTEGRATION.md)**: Complete integration documentation
+- **[Cross-Engine Validation](../../../../docs/engines/engine_selection_guide.md)**: Engine comparison guide
 - **[OpenSim Official Docs](https://simtk-confluence.stanford.edu/display/OpenSim/Documentation)**: Upstream OpenSim documentation
 - **[OpenSim Scripting Guide](https://simtk-confluence.stanford.edu/display/OpenSim/Scripting+in+Python)**: Python API documentation
 

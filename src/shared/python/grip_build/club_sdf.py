@@ -45,7 +45,11 @@ class ClubSDF:
         *,
         samples: int = 12,
     ) -> float:
-        """Minimum signed distance from a capsule solid to the club grip."""
+        """Minimum signed distance from a capsule solid to the club grip.
+
+        Postcondition: the result is the smallest sampled clearance, so it is
+        never larger than the clearance of either endpoint (#15124 B3).
+        """
         if samples < 4:
             raise ValueError("samples must be >= 4")
         if not math.isfinite(radius_m) or radius_m <= 0.0:
@@ -53,12 +57,9 @@ class ClubSDF:
         p0 = np.asarray(p0, dtype=np.float64)
         p1 = np.asarray(p1, dtype=np.float64)
         ts = np.linspace(0.0, 1.0, samples)
-        best = -math.inf
-        for t in ts:
-            centre = p0 + t * (p1 - p0)
-            d = self.signed_distance_point(centre) - radius_m
-            best = max(best, d)
-        return best
+        return min(
+            self.signed_distance_point(p0 + t * (p1 - p0)) - radius_m for t in ts
+        )
 
     def axis_segment(self) -> tuple[np.ndarray, np.ndarray]:
         """Finite club axis segment used for flat-start alignment checks."""

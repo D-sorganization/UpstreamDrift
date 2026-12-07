@@ -48,6 +48,101 @@ def test_split_mesh_keeps_the_whole_mesh_and_makes_the_level_set_edges() -> None
         mesh.split_mesh(points, faces, np.ones(4))
 
 
+def test_cut_mesh_labels_every_row_it_made() -> None:
+    """Each created row keeps the input edge and fraction it was cut at."""
+    points = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
+    faces = np.array([[0, 1, 2], [1, 3, 2]])
+    level = 0.25 - points[:, 0]
+    cut = mesh.cut_mesh(points, faces, level)
+    assert np.array_equal(cut.edge, [[1, 2], [0, 1], [2, 3]])
+    assert np.allclose(cut.share, [0.75, 0.25, 0.25])
+    assert np.array_equal(cut.row, [2, 3, 4])
+    ends = points[cut.edge]
+    assert np.allclose(
+        cut.rows[cut.row], ends[:, 0] + cut.share[:, None] * (ends[:, 1] - ends[:, 0])
+    )
+    assert np.array_equal(cut.kept, [0, -1, 1, -1])
+    # clip_mesh is this cut with the labels dropped, row for row
+    rows, made = mesh.clip_mesh(points, faces, level)
+    assert np.array_equal(rows, cut.rows) and np.array_equal(made, cut.faces)
+    with pytest.raises(ValueError):
+        mesh.cut_mesh(points, faces, np.ones(3))
+
+
+def test_cut_rows_carry_the_weights_of_their_own_source_edge() -> None:
+    """A cut row's whole column is the convex blend of that edge's two rows."""
+    points = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
+    faces = np.array([[0, 1, 2], [1, 3, 2]])
+    weights = np.array([[1.0, 0.0], [0.0, 1.0], [0.8, 0.2], [0.2, 0.8]])
+    columns = np.column_stack([points, weights])
+    cut = mesh.cut_mesh(columns, faces, 0.25 - points[:, 0])
+    first, last = weights[cut.edge[:, 0]], weights[cut.edge[:, 1]]
+    blend = first + cut.share[:, None] * (last - first)
+    assert np.allclose(cut.rows[cut.row, 3:], blend)
+    assert np.allclose(cut.rows[cut.row, 3:].sum(axis=1), 1.0)
+
+
+def test_open_loops_walks_a_closed_boundary_by_edge_connectivity() -> None:
+    points = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 0, 0]])
+    faces = np.array([[0, 1, 2], [1, 3, 2], [2, 3, 4]])
+    (loop,) = mesh.open_loops(points, faces)
+    assert loop.closed and not loop.branching
+    assert sorted(loop.vertices.tolist()) == [0, 1, 2, 3, 4]
+    order = loop.vertices.tolist()
+    ring = list(zip(order, np.roll(order, -1), strict=True))
+    walked = {(min(a, b), max(a, b)) for a, b in ring}
+    assert walked == {(min(a, b), max(a, b)) for a, b in loop.edges.tolist()}
+    assert len(loop.edges) == len(loop.vertices)  # a ring: one step per vertex
+    steps = np.linalg.norm(points[loop.edges[:, 1]] - points[loop.edges[:, 0]], axis=1)
+    assert np.isclose(loop.length_m, steps.sum())
+    assert len(mesh.open_loops(points, np.array([[0, 1, 2], [1, 0, 2]]))) == 0
+
+
+def test_open_loops_separate_a_crack_from_a_pinch() -> None:
+    """Free ends leave a chain open; a vertex of four ends makes it branch."""
+    points = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]])
+    crack = np.array([[0, 1, 2], [1, 0, 2], [0, 2, 3]])  # one edge lies on three faces
+    (chain,) = mesh.open_loops(points, crack)
+    assert chain.vertices.tolist() == [0, 3, 2]
+    assert not chain.closed and not chain.branching
+
+    pinched = np.array(
+        [[0.0, 0, 1], [1, 0, 0.9], [0, 1, 0.95], [0, -1, 0.9], [1, 1, 0.85]]
+    )
+    (bud,) = mesh.open_loops(pinched, np.array([[0, 1, 2], [0, 3, 4]]))
+    assert bud.branching and not bud.closed
+    assert set(bud.vertices.tolist()) <= {0, 1, 2, 3, 4}
+    assert np.isclose(bud.height_m, 1.0)
+
+
+def test_open_loops_shortest_step_finds_a_degenerate_cut() -> None:
+    """A step of no width is reported: it cannot carry a shared boundary."""
+    points = np.array(
+        [[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.4], [2, 0, 0], [2, 0.0004, 0]]
+    )
+    faces = np.array([[0, 1, 2], [1, 3, 2], [1, 4, 3], [4, 5, 3]])
+    (loop,) = mesh.open_loops(points, faces)
+    assert loop.closed and loop.shortest_m < 1e-3 and loop.length_m > 5.0
+    assert loop.vertices.tolist() == [0, 1, 4, 5, 3, 2]
+
+
+def test_open_loops_report_each_ring_of_a_tube_in_height_order() -> None:
+    turn = np.array([[1.0, 0], [0, 1], [-1, 0], [0, -1]]) * 0.03
+    low = np.column_stack([turn, np.zeros(4)])
+    high = np.column_stack([turn, np.full(4, 0.5)])
+    points = np.vstack([low, high])
+    sides = [
+        edge
+        for i in range(4)
+        for edge in ([i, (i + 1) % 4, 4 + (i + 1) % 4], [i, 4 + (i + 1) % 4, 4 + i])
+    ]
+    rings = mesh.open_loops(points, np.array(sides))
+    assert [len(r.vertices) for r in rings] == [4, 4]
+    assert all(r.closed and not r.branching for r in rings)
+    assert np.isclose(rings[0].height_m, 0.5) and np.isclose(rings[1].height_m, 0.0)
+    assert np.isclose(rings[0].length_m, 4 * 0.03 * np.sqrt(2.0))
+
+
 def test_open_edges_normals_and_relaxation_of_a_fan() -> None:
     rim = np.array([[1.0, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
     points = np.vstack([[[0.3, 0.2, 0.0]], rim])

@@ -2,7 +2,7 @@
   "backend": "mujoco",
   "ik_backend": "lm",
   "tracking_backend": "kkt",
-  "base_spec_sha256": "138f038c6377b3c14629321b2dbe8bd232deda73753f48099194e19ec1fa7df5",
+  "base_spec_sha256": "28d7525e8dbb3b20a05bf9d4c5b2c23aa044cdd5e8776354e5c283be26e4ef5c",
   "foot_progression_mode": "style",
   "foot_seed_deg": {
     "hip_rotation_l": -4.6027308924966395,

@@ -7,6 +7,7 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 from .models import create_impact_model
 from .rigid_gear import rigid_gear_spin
 from .types import (
+    ClubheadProperties,
     ImpactEvent,
     ImpactModelType,
     ImpactParameters,
@@ -137,6 +138,39 @@ class ImpactRecorder:
         self._impact_counter = 0
 
 
+_DEFAULT_CLUBHEAD = ClubheadProperties()
+
+
+def _pre_impact_state(
+    clubhead_velocity: np.ndarray,
+    clubhead_orientation: np.ndarray,
+    ball_velocity: np.ndarray | None,
+    ball_angular_velocity: np.ndarray | None,
+    impact_offset: np.ndarray | None,
+    clubhead: ClubheadProperties,
+) -> PreImpactState:
+    """A pre-impact state for a ball at the origin, zero where a vector is unset.
+
+    Unset ``clubhead`` face-geometry fields keep the ``PreImpactState`` defaults.
+    """
+    return PreImpactState(
+        clubhead_velocity=np.asarray(clubhead_velocity),
+        clubhead_angular_velocity=clubhead.angular_velocity_or_zero(),
+        clubhead_orientation=np.asarray(clubhead_orientation),
+        ball_position=np.zeros(3),
+        ball_velocity=_vector_or_zero(ball_velocity),
+        ball_angular_velocity=_vector_or_zero(ball_angular_velocity),
+        clubhead_mass=clubhead.mass,
+        impact_offset=None if impact_offset is None else np.asarray(impact_offset),
+        **clubhead.optional_state_fields(),
+    )
+
+
+def _vector_or_zero(vector: np.ndarray | None) -> np.ndarray:
+    """``vector`` as an array, or the zero 3-vector when it is ``None``."""
+    return np.zeros(3) if vector is None else np.asarray(vector)
+
+
 class ImpactSolverAPI:
     """Engine-agnostic API for impact solving.
 
@@ -207,17 +241,8 @@ class ImpactSolverAPI:
 
         return post_state
 
-    # fmt: off
-    @precondition(  # fmt: skip
-        lambda self, timestamp, clubhead_velocity, clubhead_orientation, ball_velocity=None, ball_angular_velocity=None, clubhead_mass=0.200, record=True, impact_offset=None, clubhead_angular_velocity=None, clubhead_loft=None, clubhead_lie=None, clubhead_moi=None: (
-            clubhead_mass > 0
-        ),
-        "Clubhead mass must be positive",
-    )
-    @precondition(  # fmt: skip
-        lambda self, timestamp, clubhead_velocity, clubhead_orientation, ball_velocity=None, ball_angular_velocity=None, clubhead_mass=0.200, record=True, impact_offset=None, clubhead_angular_velocity=None, clubhead_loft=None, clubhead_lie=None, clubhead_moi=None: (
-            timestamp >= 0
-        ),
+    @precondition(
+        lambda self, timestamp, *args, **kwargs: timestamp >= 0,
         "Timestamp must be non-negative",
     )
     def solve_impact(
@@ -227,75 +252,45 @@ class ImpactSolverAPI:
         clubhead_orientation: np.ndarray,
         ball_velocity: np.ndarray | None = None,
         ball_angular_velocity: np.ndarray | None = None,
-        clubhead_mass: float = 0.200,
         record: bool = True,
         impact_offset: np.ndarray | None = None,
-        clubhead_angular_velocity: np.ndarray | None = None,
-        clubhead_loft: float | None = None,
-        clubhead_lie: float | None = None,
-        clubhead_moi: float | None = None,
+        clubhead: ClubheadProperties = _DEFAULT_CLUBHEAD,
     ) -> PostImpactState:
-    # fmt: on
         """Solve impact and optionally record event.
 
         Simplified API for common use case, preserving all pre-impact parameters.
 
         Args:
-            timestamp: Current simulation time [s]
+            timestamp: Current simulation time [s]; non-negative
             clubhead_velocity: Clubhead velocity [m/s] (3,)
             clubhead_orientation: Clubface normal [unitless] (3,)
             ball_velocity: Ball velocity (default: stationary) [m/s] (3,)
             ball_angular_velocity: Ball spin (default: zero) [rad/s] (3,)
-            clubhead_mass: Clubhead mass [kg]
             record: Whether to record this impact
             impact_offset: Impact offset from face center [m] (2,)
                 [horizontal, vertical]; enables the MOI effective-mass
                 reduction for off-center strikes
-            clubhead_angular_velocity: Clubhead angular velocity [rad/s] (3,)
-            clubhead_loft: Clubface loft angle [rad]
-            clubhead_lie: Clubface lie angle [rad]
-            clubhead_moi: Clubhead moment of inertia about CG [kg·m²]
+            clubhead: Clubhead mass, angular velocity, loft, lie and MOI
 
         Returns:
-            Post-impact state
+            Post-impact state (no gear-effect spin; see
+            ``solve_with_gear_effect``)
         """
         if timestamp is None:
             raise ValueError("timestamp must be provided")
-        if ball_velocity is None:
-            ball_velocity = np.zeros(3)
-        if ball_angular_velocity is None:
-            ball_angular_velocity = np.zeros(3)
-        if clubhead_angular_velocity is None:
-            clubhead_angular_velocity = np.zeros(3)
-
-        pre_state_kwargs: dict[str, object] = {
-            "clubhead_velocity": np.asarray(clubhead_velocity),
-            "clubhead_angular_velocity": np.asarray(clubhead_angular_velocity),
-            "clubhead_orientation": np.asarray(clubhead_orientation),
-            "ball_position": np.zeros(3),
-            "ball_velocity": np.asarray(ball_velocity),
-            "ball_angular_velocity": np.asarray(ball_angular_velocity),
-            "clubhead_mass": clubhead_mass,
-            "impact_offset": (
-                np.asarray(impact_offset) if impact_offset is not None else None
-            ),
-        }
-        if clubhead_loft is not None:
-            pre_state_kwargs["clubhead_loft"] = clubhead_loft
-        if clubhead_lie is not None:
-            pre_state_kwargs["clubhead_lie"] = clubhead_lie
-        if clubhead_moi is not None:
-            pre_state_kwargs["clubhead_moi"] = clubhead_moi
-
-        pre_state = PreImpactState(**pre_state_kwargs)  # type: ignore[arg-type]
-
+        pre_state = _pre_impact_state(
+            clubhead_velocity,
+            clubhead_orientation,
+            ball_velocity,
+            ball_angular_velocity,
+            impact_offset,
+            clubhead,
+        )
         post_state = self.model.solve(pre_state, self.params)
-
         if record:
             self.recorder.record_impact(
                 timestamp, pre_state, post_state, self.params, self.model_type
             )
-
         return post_state
 
     def _gear_spin(self, pre_state: PreImpactState) -> np.ndarray:
@@ -321,12 +316,8 @@ class ImpactSolverAPI:
         clubhead_orientation: np.ndarray,
         impact_offset: np.ndarray,
         ball_velocity: np.ndarray | None = None,
-        clubhead_mass: float = 0.200,
         record: bool = True,
-        clubhead_angular_velocity: np.ndarray | None = None,
-        clubhead_loft: float | None = None,
-        clubhead_lie: float | None = None,
-        clubhead_moi: float | None = None,
+        clubhead: ClubheadProperties = _DEFAULT_CLUBHEAD,
     ) -> PostImpactState:
         """Solve impact with gear effect spin from offset impact.
 
@@ -335,46 +326,28 @@ class ImpactSolverAPI:
             clubhead_velocity: Clubhead velocity [m/s] (3,)
             clubhead_orientation: Clubface normal [unitless] (3,)
             impact_offset: Offset from face center [m] (2,) [horizontal, vertical]
-            ball_velocity: Ball velocity [m/s] (3,)
-            clubhead_mass: Clubhead mass [kg]
+            ball_velocity: Ball velocity [m/s] (3,); stationary when omitted
             record: Whether to record this impact
-            clubhead_angular_velocity: Clubhead angular velocity [rad/s] (3,)
-            clubhead_loft: Clubface loft angle [rad]
-            clubhead_lie: Clubface lie angle [rad]
-            clubhead_moi: Clubhead moment of inertia about CG [kg·m²]
+            clubhead: Clubhead mass, angular velocity, loft, lie and MOI
 
         Returns:
             Post-impact state with gear effect spin added
         """
         if timestamp is None:
             raise ValueError("timestamp must be provided")
-
-        if clubhead_angular_velocity is None:
-            clubhead_angular_velocity = np.zeros(3)
-
-        pre_kwargs: dict[str, object] = {
-            "clubhead_velocity": np.asarray(clubhead_velocity),
-            "clubhead_angular_velocity": np.asarray(clubhead_angular_velocity),
-            "clubhead_orientation": np.asarray(clubhead_orientation),
-            "ball_position": np.zeros(3),
-            "ball_velocity": (
-                np.asarray(ball_velocity)
-                if ball_velocity is not None
-                else np.zeros(3)
-            ),
-            "ball_angular_velocity": np.zeros(3),
-            "clubhead_mass": clubhead_mass,
-            "impact_offset": np.asarray(impact_offset),
-        }
-        if clubhead_loft is not None:
-            pre_kwargs["clubhead_loft"] = clubhead_loft
-        if clubhead_lie is not None:
-            pre_kwargs["clubhead_lie"] = clubhead_lie
-        if clubhead_moi is not None:
-            pre_kwargs["clubhead_moi"] = clubhead_moi
-
-        pre_state = PreImpactState(**pre_kwargs)  # type: ignore[arg-type]
-        return self.solve_pre_impact_state(timestamp=timestamp, pre_state=pre_state, record=record)
+        if impact_offset is None:
+            raise ValueError("impact_offset must be provided")
+        pre_state = _pre_impact_state(
+            clubhead_velocity,
+            clubhead_orientation,
+            ball_velocity,
+            None,
+            impact_offset,
+            clubhead,
+        )
+        return self.solve_pre_impact_state(
+            timestamp=timestamp, pre_state=pre_state, record=record
+        )
 
     def get_energy_report(self) -> dict:
         """Get energy balance report for all recorded impacts.
@@ -437,10 +410,23 @@ class ImpactSolverAPI:
 
         for event in self.recorder.events:
             # Compute effective COR from velocities
-            v_club_pre = math.sqrt(np.dot(event.pre_state.clubhead_velocity, event.pre_state.clubhead_velocity))  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
-            v_ball_pre = math.sqrt(np.dot(event.pre_state.ball_velocity, event.pre_state.ball_velocity))  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
-            v_club_post = math.sqrt(np.dot(event.post_state.clubhead_velocity, event.post_state.clubhead_velocity))  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
-            v_ball_post = math.sqrt(np.dot(event.post_state.ball_velocity, event.post_state.ball_velocity))  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
+            v_club_pre = math.sqrt(
+                np.dot(
+                    event.pre_state.clubhead_velocity, event.pre_state.clubhead_velocity
+                )
+            )  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
+            v_ball_pre = math.sqrt(
+                np.dot(event.pre_state.ball_velocity, event.pre_state.ball_velocity)
+            )  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
+            v_club_post = math.sqrt(
+                np.dot(
+                    event.post_state.clubhead_velocity,
+                    event.post_state.clubhead_velocity,
+                )
+            )  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
+            v_ball_post = math.sqrt(
+                np.dot(event.post_state.ball_velocity, event.post_state.ball_velocity)
+            )  # ⚡ Bolt: math.sqrt(np.dot) is ~3x faster than np.linalg.norm
 
             # COR = (v_ball_post - v_club_post) / (v_club_pre - v_ball_pre)
             approach = v_club_pre - v_ball_pre
@@ -489,7 +475,7 @@ class ImpactSolverAPI:
             math.hypot(
                 event.post_state.ball_angular_velocity[0],
                 event.post_state.ball_angular_velocity[1],
-                event.post_state.ball_angular_velocity[2]
+                event.post_state.ball_angular_velocity[2],
             )
             for event in self.recorder.events
         ]

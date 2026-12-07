@@ -122,3 +122,22 @@ def test_workflow_uses_the_size_aware_entry_point() -> None:
         if s.get("name") == "Archive terminal development-log entries"
     )
     assert "scripts/ci/archive_devlog_with_headroom.py" in step["run"]
+
+
+def test_committed_archives_hold_one_entry_per_issue() -> None:
+    """Archived DL entries are unique: re-archiving must not re-copy them.
+
+    Regression for PR #15852, whose collation prepended 18 ``### DL-#`` blocks
+    that were already in ``DEVELOPMENT_LOG_ARCHIVE_2026.md``.
+    """
+    log = REPO_ROOT / CANONICAL_RELATIVE_PATH
+    archives = sorted(log.parent.glob(f"{log.stem}_ARCHIVE_*.md"))
+    assert archives
+    for archive in archives:
+        headings = [
+            line
+            for line in archive.read_text(encoding="utf-8").splitlines()
+            if line.startswith("### DL-#")
+        ]
+        duplicates = sorted({h for h in headings if headings.count(h) > 1})
+        assert not duplicates, f"{archive.name}: {duplicates}"

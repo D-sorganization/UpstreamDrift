@@ -457,7 +457,7 @@ class SwingOptimizer:
 - **[Drake Python API](https://drake.mit.edu/pydrake/)**
 - **[Trajectory Optimization Guide](https://drake.mit.edu/doxygen_cxx/group__planning__trajectory__optimization.html)**
 - **[Contact Modeling](https://drake.mit.edu/doxygen_cxx/group__multibody__contact.html)**
-- **[Engine Selection Guide](../../../docs/engine_selection_guide.md)**
+- **[Engine Selection Guide](../../../../docs/engines/engine_selection_guide.md)**
 
 ## Citation
 

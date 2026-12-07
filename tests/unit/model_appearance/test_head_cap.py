@@ -12,10 +12,13 @@ from src.shared.python.model_appearance import (
 )
 from src.shared.python.model_appearance import head as head_model
 from src.shared.python.model_appearance import library
+from src.shared.python.model_appearance.head_detail import HeadDetail
+from src.shared.python.model_appearance.schema import HeadSettings
 
 LENGTH = 0.2429
 CAP = {"cap_style": "baseball_cap"}
 FLAT_CAP = {"cap_style": "flat_cap"}
+STRUCTURED_BASEBALL = {"cap_style": "baseball_cap_structured"}
 
 
 def _doc(**head):
@@ -84,6 +87,20 @@ def test_cap_parts_are_closed_and_use_the_cap_colour_setting() -> None:
 
 
 @pytest.mark.unit
+def test_structured_baseball_cap_has_a_visible_drooping_bill() -> None:
+    """Offer a separately selectable cap with a readable front bill."""
+    doc = _doc(**STRUCTURED_BASEBALL)
+    assert doc.head.cap_style == "baseball_cap_structured"
+    parts = {part.name: part.mesh for part in build_head_parts(LENGTH, doc.head)}
+    legacy = dict(head_cap.build_cap(head_mesh._default_asset().skin, 0.3))["cap_brim"]
+    bill = parts["cap_brim"]
+    assert _volume_and_closed(bill)[1]
+    assert _volume_and_closed(bill)[0] > 0.0
+    legacy_drop = np.ptp(legacy.vertices[:, 2]) * LENGTH
+    assert np.ptp(bill.vertices[:, 2]) > legacy_drop * 1.8
+
+
+@pytest.mark.unit
 def test_flat_cap_is_a_distinct_closed_low_profile_style() -> None:
     """Give flat cap its own lower crown and forward upper crown shape."""
     doc = _doc(**FLAT_CAP)
@@ -112,7 +129,7 @@ def test_flat_cap_hair_is_cropped_below_the_crown() -> None:
     parts = {p.name: p for p in build_head_parts(LENGTH, settings)}
     assert "hair_mesh" in parts
     crop = head_cap.flat_cap_crop()
-    crown = head_cap.build_cap(skin, settings.cap_brim, crop)[0][1]
+    crown = head_cap.build_period_cap(skin, settings.cap_brim, crop)[0][1]
     hair = head_hair.build_short_crop(skin, settings.hair_part, crop.hair_under)
     _assert_hair_under_crown(crown, hair, np.array([crop.centre_x, 0.0, 0.55]))
     assert hair.vertices[:, 2].max() < crown.vertices[:, 2].max()
@@ -143,6 +160,27 @@ def test_hair_never_pokes_through_the_crown_and_shows_below_it() -> None:
 
 
 @pytest.mark.unit
+def test_maximum_face_detail_and_structured_cap_keep_hair_clear() -> None:
+    """Keep the detailed skin, structured cap and cropped hair geometrically valid."""
+    settings = HeadSettings(
+        cap_style="baseball_cap_structured",
+        detail=HeadDetail(nose_curve=1, cheek_bones=1),
+    )
+    parts = {
+        name: mesh
+        for name, mesh, _ in head_mesh.build_mesh_parts(1.0, "hair", settings)
+    }
+    crop = head_mesh._cap_crop(settings)
+    assert {"skin_mesh", "hair_mesh", "cap_crown", "cap_brim"} <= set(parts)
+    for name, mesh in parts.items():
+        assert head_mesh._closed(mesh.faces), name
+        assert mesh.volume() > 0, name
+    _assert_hair_under_crown(
+        parts["cap_crown"], parts["hair_mesh"], np.array([crop.centre_x, 0.0, 0.2])
+    )
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("brim", [0.0, 0.05, 2.0, float("nan")])
 def test_bad_cap_brim_is_refused(brim: float) -> None:
     """Reject cap-brim lengths outside the supported finite range."""
@@ -161,3 +199,23 @@ def test_bad_cap_style_material_and_model_are_refused() -> None:
         _doc(**CAP, model="parametric")
     with pytest.raises(ValueError, match="cap_material"):
         library.check_references(_doc(**CAP, cap_material="no_such_material"))
+
+
+@pytest.mark.unit
+def test_newsboy_hair_is_cropped_below_the_crown() -> None:
+    """Keep the fuller newsboy crown outside the existing cap hair crop."""
+    skin = head_mesh._default_asset().skin
+    crop = head_cap.newsboy_cap_crop()
+    crown = dict(head_cap.build_period_cap(skin, 0.3, crop))["cap_crown"]
+    hair = head_hair.build_short_crop(skin, "left", crop.hair_under)
+    _assert_hair_under_crown(crown, hair, np.array([crop.centre_x, 0.0, 0.55]))
+
+
+@pytest.mark.unit
+def test_short_snapped_caps_clear_hair() -> None:
+    """Check actual reshaped crowns at the short period-peak setting."""
+    skin = head_mesh._default_asset().skin
+    for crop in (head_cap.flat_cap_crop(), head_cap.newsboy_cap_crop()):
+        crown = dict(head_cap.build_period_cap(skin, 0.12, crop))["cap_crown"]
+        hair = head_hair.build_short_crop(skin, "left", crop.hair_under)
+        _assert_hair_under_crown(crown, hair, np.array([crop.centre_x, 0.0, 0.55]))

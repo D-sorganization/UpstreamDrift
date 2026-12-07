@@ -1,6 +1,6 @@
 {
   "bundle": "docs/development/lifting/evidence/deadlift/deadlift_bundle.npz",
-  "bundle_spec_sha256": "330326d1847f605fe9f3b54d1e797b21b9b580edb5bca7f4307e6ed51ab8b27b",
+  "bundle_spec_sha256": "baf751316d345965f8346888817fbfa1a4e51e00133cfb8b039254e436c82304",
   "bundle_steps": 200,
   "dt_s": 0.001,
   "engines": {

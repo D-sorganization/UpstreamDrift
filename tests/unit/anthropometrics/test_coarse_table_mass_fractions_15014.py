@@ -100,6 +100,34 @@ def test_zatsiorsky_limb_mass_fractions_match_biomechanics_ix_b(
     )
 
 
+# Winter (2009) Table 4.1 thorax row (Dempster, greater-trochanter to
+# glenohumeral trunk partition). Shoulder links are carved from this mass.
+_WINTER_THORAX_FRACTION = 0.216
+
+
+def test_dempster_thorax_mass_matches_winter_table() -> None:
+    """Dempster thorax recovers Winter Table 4.1's 21.6 % of body mass.
+
+    The sourced thorax mass is the anatomical thorax plus both shoulder
+    links, because those links are carved out of the published thorax.
+    """
+    record = DempsterEstimator().estimate(
+        subject_id="dempster-thorax-mass",
+        height_m=_REFERENCE_HEIGHT_M,
+        mass_kg=_REFERENCE_MASS_KG,
+        sex="M",
+    )
+    by_name = dict(record.segments)
+    sourced_thorax_kg = (
+        by_name["thorax"].mass_kg
+        + by_name["left_shoulder"].mass_kg
+        + by_name["right_shoulder"].mass_kg
+    )
+    assert sourced_thorax_kg == pytest.approx(
+        _REFERENCE_MASS_KG * _WINTER_THORAX_FRACTION, abs=PUBLISHED_TOL
+    )
+
+
 def test_dempster_total_mass_closes_without_renormalization() -> None:
     """Expansion must preserve input body mass (no 0.364 scale factor)."""
     record = DempsterEstimator().estimate(

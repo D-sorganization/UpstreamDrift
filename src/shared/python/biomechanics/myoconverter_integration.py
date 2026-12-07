@@ -18,6 +18,7 @@ Note: MyoConverter requires specific dependencies. Install via:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,27 @@ from src.shared.python.data_io.io_utils import ensure_directory
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+#: Matches the MyoConverter pipeline step embedded in an output filename.
+_CONVERSION_STEP_PATTERN = re.compile(r"_cvt(\d+)", re.IGNORECASE)
+
+
+def _conversion_step(xml_file: Path) -> int:
+    """Return the MyoConverter pipeline step encoded in *xml_file*'s name.
+
+    MyoConverter writes one XML per conversion step (``model_cvt1.xml``,
+    ``model_cvt2.xml``, ...), where the highest step is the final model.  A
+    name without a parseable step sorts below every numbered model, so a
+    stray ``model_cvt.xml`` can never mask a completed pipeline.
+
+    Args:
+        xml_file: Candidate converted MuJoCo XML path.
+
+    Returns:
+        The step number, or ``-1`` when the name carries none.
+    """
+    match = _CONVERSION_STEP_PATTERN.search(xml_file.stem)
+    return int(match.group(1)) if match else -1
 
 
 class MyoConverter:
@@ -71,10 +93,31 @@ class MyoConverter:
 
     @staticmethod
     def _find_converted_xml(output_folder: Path) -> Path:
-        """Locate the converted MuJoCo XML in the output folder."""
-        xml_files = list(output_folder.glob("*_cvt*.xml"))
-        if xml_files:
-            return xml_files[0]
+        """Locate the final converted MuJoCo XML in the output folder.
+
+        Selection is by conversion step rather than by glob order:
+        ``Path.glob`` yields entries in filesystem order, so an intermediate
+        ``*_cvt1*.xml`` would otherwise be handed back instead of the
+        documented final model.
+
+        Args:
+            output_folder: Folder written by the MyoConverter pipeline.
+
+        Returns:
+            The ``*_cvt*.xml`` with the highest step number; ties are broken
+            by name so the result is reproducible across filesystems.
+
+        Raises:
+            RuntimeError: If the folder holds no convertible output XML.
+        """
+        candidates = [
+            entry for entry in output_folder.glob("*_cvt*.xml") if entry.is_file()
+        ]
+        if candidates:
+            return max(
+                candidates,
+                key=lambda entry: (_conversion_step(entry), entry.name),
+            )
         raise RuntimeError(
             "Conversion completed but no output XML file found\\n"
             f"Expected file pattern: *_cvt*.xml in {output_folder}\\n"

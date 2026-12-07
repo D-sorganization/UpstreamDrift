@@ -50,7 +50,8 @@ __all__ = [
 
 #: ``--ztcf-zvcf-hands``: both hands or one.
 #: ``midhands`` draws no hand: both reduce to one force + couple (#15720)
-HAND_CHOICES = ("both", *HANDS, "midhands")
+#: ``compare`` draws both hands beside that reduction (#15720)
+HAND_CHOICES = ("both", *HANDS, "midhands", "compare")
 _HAND_LABEL = {"lead": "Lead", "trail": "Trail"}
 _VIEW_TEXT = {
     "tip_to_tail": "ZTCF drift + ZVCF control = total, tip to tail",
@@ -97,12 +98,16 @@ def hands_colour_key(
 
 
 def hands_of(choice: str) -> tuple[str, ...]:
-    """The hands a ``--ztcf-zvcf-hands`` choice draws; ``ValueError`` otherwise."""
+    """The hands a ``--ztcf-zvcf-hands`` choice draws; ``ValueError`` otherwise.
+
+    ``compare`` draws both hands and, beside them, the midhands equivalent
+    (:func:`src.tools.native_viewer_export.midhands.compare_glyphs`).
+    """
     if choice not in HAND_CHOICES:
         raise ValueError(f"hands must be one of {HAND_CHOICES}, got {choice!r}")
     if choice == "midhands":
         return ()
-    return HANDS if choice == "both" else (choice,)
+    return HANDS if choice in ("both", "compare") else (choice,)
 
 
 def _hands_text(hands: Sequence[str]) -> str:
@@ -110,10 +115,12 @@ def _hands_text(hands: Sequence[str]) -> str:
     return " and ".join(names).capitalize()
 
 
-def _legend(view: str, quantity: str, hands: Sequence[str]) -> str:
+def _legend(
+    view: str, quantity: str, hands: Sequence[str], null_space: str = _NULL_SPACE
+) -> str:
     return (
         f"{_hands_text(hands)} hand {quantity} on club: {_VIEW_TEXT[view]}; "
-        f"{_NULL_SPACE}"
+        f"{null_space}"
     )
 
 
@@ -150,9 +157,10 @@ def legend_for(
     view: str = "tip_to_tail",
     quantity: str = "force",
     hands: Sequence[str] = HANDS,
+    null_space: str = _NULL_SPACE,
 ) -> str:
     """The legend, naming hands, view, quantity and any arrow gain."""
-    text = _legend(view, quantity, hands)
+    text = _legend(view, quantity, hands, null_space)
     if _checked_gain(gain) == 1.0:
         return text
     return f"{text}; hand arrows drawn {gain:g}x"
@@ -208,6 +216,8 @@ class SplitProvider(NamedTuple):
     #: shaft joint points and axes, and per-link loads (``shaft_load_split``)
     stations: Callable[[Any], Any] | None = None
     link_loads: Callable[..., Any] | None = None
+    #: ``q, v, a ->`` the bare club's Newton-Euler state (NSX-01, #16057)
+    club_newton_euler: Callable[..., Any] | None = None
 
 
 def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
@@ -239,6 +249,7 @@ def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
             adapter.ground_wrench_points,
             adapter.shaft_stations,
             adapter.shaft_link_loads,
+            adapter.club_newton_euler,
         )
     take = np.array([order.index(n) for n in native])
 
@@ -256,6 +267,9 @@ def split_provider(spec_bytes: bytes, order: tuple[str, ...]) -> SplitProvider:
         lambda q: adapter.shaft_stations(native_of(q)),
         lambda q, v, a, gravity: adapter.shaft_link_loads(
             native_of(q), native_of(v), native_of(a), gravity
+        ),
+        lambda q, v, a: adapter.club_newton_euler(
+            native_of(q), native_of(v), native_of(a)
         ),
     )
 
@@ -277,12 +291,16 @@ def _states(swing: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def split_glyphs(
-    swing: Any, draw: Callable[[Any], tuple[Any, ...]]
+    swing: Any,
+    draw: Callable[[Any], tuple[Any, ...]],
+    builder: Callable[[Any, Any, Any, Any], Any] | None = None,
 ) -> Callable[[int], tuple[Any, ...]]:
     """``draw(split)`` by source state index, evaluated lazily and cached.
 
     ``split`` is the one-row hand-wrench split of the state, with the feet
-    planted (:func:`ztcf_zvcf_arrows` draws the hands from it).
+    planted (:func:`ztcf_zvcf_arrows` draws the hands from it). ``builder``
+    (``(split_provider, q, v, tau) -> split``) replaces the default weld
+    split with another null-space member (#16057).
 
     Raises:
         ValueError: the bundle has no efforts (a kinematic replay), or its
@@ -300,20 +318,21 @@ def split_glyphs(
         )
     if "closure" not in json.loads(bundle.spec_bytes):
         raise ValueError("the specification declares no hand-club closure")
-    provider, frame_at, club_load, lead_point = split_provider(
-        bundle.spec_bytes, tuple(bundle.coordinate_order)
-    )[:4]
+    sp = split_provider(bundle.spec_bytes, tuple(bundle.coordinate_order))
+    if builder is None:
+
+        def builder(_sp: Any, q: Any, v: Any, tau: Any) -> Any:
+            return hand_wrench_split(
+                _sp.provider, _sp.frame_at, _sp.club_load, _sp.lead_point, q, v, tau
+            )
+
     q, v, tau = _states(swing)
     cache: dict[int, tuple[Any, ...]] = {}
 
     def glyphs(index: int) -> tuple[Any, ...]:
         k = min(max(int(index), 0), q.shape[0] - 1)
         if k not in cache:
-            cache[k] = draw(
-                hand_wrench_split(
-                    provider, frame_at, club_load, lead_point, q[k], v[k], tau[k]
-                )
-            )
+            cache[k] = draw(builder(sp, q[k], v[k], tau[k]))
         return cache[k]
 
     return glyphs

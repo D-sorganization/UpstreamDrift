@@ -114,7 +114,12 @@
     "constant_girth_tolerance_m": 0.0002,
     "max_junction_step_m": 0.002,
     "reference_twist_deg": { "lead": 22.8, "trail": 5.2 },
-    "sleeve": { "seam_m": 0.010, "lap_m": 0.005, "inset_m": 0.0015, "cap_lip_m": 0.0001 },
+    "sleeve": {
+      "seam_m": 0.01,
+      "lap_m": 0.005,
+      "inset_m": 0.0015,
+      "cap_lip_m": 0.0001
+    },
     "ball": { "flexion_deg": 45.0, "deviation_deg": 30.0, "steps": 5 },
     "elbow": [0.833, 0.2],
     "max_past_joint_m": 0.005,
@@ -135,7 +140,13 @@
   "metacarpal_arch_skin": {
     "edge_stretch_range": [0.55, 3.2],
     "palm_edge_stretch_range": [0.75, 1.8],
-    "palm_bones": ["wrist", "meta_index", "meta_middle", "meta_ring", "meta_little"]
+    "palm_bones": [
+      "wrist",
+      "meta_index",
+      "meta_middle",
+      "meta_ring",
+      "meta_little"
+    ]
   },
   "trail_wrist_offset_range_m": [0.015, 0.05],
   "min_wrist_extension_deg": 12.0,
@@ -213,6 +224,9 @@
   "max_pinched_knuckle_edges": 6,
   "contact_band_m": 0.0005,
   "min_grip_contact_area_m2": 0.0018,
+  "_min_surface_contact_area_m2": "#15180: skin lying on the grip (gap at most contact_band_m outside and at most penetration_tolerance_m inside), so skin passing into the grip does not count as contact. Measured 2026-12-03 on the owner's grip: 26.1 (lead) and 24.9 cm2 (trail) with the press corrective (correctives.lift_out in skinned_human_hand.json), 10.0 and 9.1 with its max_depth_m at 0, where the same skin lies up to 3.4 mm inside the grip. min_press_contact_gain is the factor the press must raise that area by.",
+  "min_surface_contact_area_m2": 0.0022,
+  "min_press_contact_gain": 2.0,
   "min_bone_grip_clearance_m": 0.0015,
   "max_thumb_first_segment_median_gap_m": 0.005,
   "min_palm_cup_thenar_approach_m": 0.01,
@@ -237,6 +251,26 @@
   "_palm_fold_wrap_gain": "#15270: the least the palm fold joint must add to the mean thumb wrap share (all stations) over the same grip with pair.palm_fold.max_deg 0. Measured 2026-11-17: 0.20 without, 0.24 with; the stations under the middle of the palm rise from 0.40 to 0.50. min_thumb_wrap_share is still not met.",
   "min_palm_fold_wrap_gain": 0.02,
   "min_thumb_wrap_share": 0.5,
+  "_trail_open_space": "Owner, 2026-11-18 (#15278): the trail hand shows a lot of open space; it should be more closed and compressed on the grip. qa.open_space_gaps_m: for the trail skin of trail_open_space_bones whose normal has at least trail_open_space_facing of its length toward the grip axis, each vertex's gap to the nearer of the grip and the lead hand's skin. Skin standing more than trail_open_space_m off is open. Measured 2026-12-03 on the default pair (origin/main f7b4d01190): 1318 vertices, median 8.73 mm (14.48 mm with the lead hand taken away), 10th/75th/90th percentiles 0.65/15.33/18.15 mm, share open 0.64; on the palm bones alone median 12.1 mm. The two max_ values are that measurement rounded up in its last digit: a ceiling so the hand opens no further. NOT MET: the owner wants the hand more closed than this, and closing the palm further meets the corrective skin travel limit (see _thumb_wrap and #15270).",
+  "trail_open_space_bones": [
+    "wrist",
+    "meta_index",
+    "meta_middle",
+    "meta_ring",
+    "meta_little",
+    "index_prox",
+    "index_mid",
+    "middle_prox",
+    "middle_mid",
+    "ring_prox",
+    "ring_mid",
+    "little_prox",
+    "little_mid"
+  ],
+  "trail_open_space_facing": 0.3,
+  "trail_open_space_m": 0.005,
+  "max_trail_open_space_median_m": 0.0088,
+  "max_trail_open_space_share": 0.65,
   "thumb_wrap_trial_pad": {
     "reach_m": 0.03,
     "facing_full": 0.2,

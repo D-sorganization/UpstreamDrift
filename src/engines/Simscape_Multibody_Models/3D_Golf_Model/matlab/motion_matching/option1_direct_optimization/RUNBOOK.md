@@ -210,4 +210,4 @@ python3 scripts/ci/check_file_size_budget.py
 python3 -m ruff check src/  # only if you touched Python
 ```
 
-Per [CLAUDE.md — CI Requirements](../../../../../../CLAUDE.md#ci-requirements-all-must-pass).
+Per [CLAUDE.md — CI Requirements](../../../../../../../CLAUDE.md#ci-requirements-all-must-pass).

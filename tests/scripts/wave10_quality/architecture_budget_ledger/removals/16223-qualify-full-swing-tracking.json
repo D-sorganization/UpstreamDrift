@@ -1,0 +1,11 @@
+{
+  "issue": 16223,
+  "reason": "qualify_full_swing_tracking was split into helpers and met the function-lines budget (#16223)",
+  "removed": [
+    [
+      "src/engines/physics_engines/opensim/python/tour_matching/full_swing_tracking.py",
+      "qualify_full_swing_tracking",
+      "function-lines"
+    ]
+  ]
+}

@@ -248,7 +248,11 @@ def replay(
     v0 = sim.consistent_velocity(q0, np.gradient(q_track, lane.times, axis=0)[0])
     impact = getattr(lane, "ball_impact", None)
     if impact is not None:
-        impact = impact.at_address(q0, sim.frame_poses)
+        # The ball must rest on the lane's calibrated ground or a legal tee;
+        # at_address fails closed otherwise (#16120).
+        impact = impact.at_address(
+            q0, sim.frame_poses, ground_height_m=lane.ground.height_m
+        )
     split = getattr(lane, "impact_time_s", None) if tracking_backend == "kkt" else None
     controller = build_tracking_controller(
         sim,
@@ -481,7 +485,7 @@ def shooting_fit(
             axis_targets_per_frame=lane_axis_targets(lane),
             marker_weights=lane_split_weights(lane),
         )
-        q_track = smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ)
+        q_track = smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ, sim=sim)
     zmp = lane_reference_zmp(sim, lane, best_q)
     report = {
         "locked": list(SHOOTING_LOCKED),
@@ -558,7 +562,7 @@ def zmp_filter(
             axis_targets_per_frame=lane_axis_targets(lane),
             marker_weights=lane_split_weights(lane),
         )
-        q_track = smooth_lane(q_new, lane, TRACKING_CUTOFF_HZ)
+        q_track = smooth_lane(q_new, lane, TRACKING_CUTOFF_HZ, sim=sim)
         zmp = lane_reference_zmp(sim, lane, q_track)
         errors = marker_errors(kin, q_track, lane.points)
         passes.append(

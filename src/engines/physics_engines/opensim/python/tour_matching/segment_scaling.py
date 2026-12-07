@@ -103,8 +103,29 @@ def apply_segment_scaling(
     """
     if isinstance(policy, str):
         policy = ScalingPolicy(policy)
+    _require_scale_factors(scale_factors)
+    tree = _load_model_tree(model_source)
+    root = tree.getroot()
+    require(root is not None, "Model document has no root element")
+    assert root is not None
+    model_elem = _unscaled_model_element(root)
 
-    # Validate scale factors
+    body_scales = _body_scales(scale_factors)
+    _scale_joint_frames(root, body_scales)
+    for body in root.findall(".//BodySet/objects/Body"):
+        bname = body.get("name", "")
+        if bname in body_scales:
+            _scale_body(body, body_scales[bname], policy)
+    _stamp_scaling_metadata(model_elem, policy, scale_factors)
+
+    out_target = _output_target(model_source, out_path)
+    saved_path = write_model(tree, out_target)
+    ensure(saved_path.is_file(), "Scaled model must exist after writing")
+    return saved_path
+
+
+def _require_scale_factors(scale_factors: Mapping[str, float]) -> None:
+    """Precondition: at least one factor, each a positive finite float."""
     require(len(scale_factors) > 0, "At least one scale factor must be provided")
     for seg, s in scale_factors.items():
         require(
@@ -112,41 +133,42 @@ def apply_segment_scaling(
             f"Scale factor for {seg} must be a positive finite float; got {s}",
         )
 
+
+def _load_model_tree(model_source: Path | str | ET.ElementTree) -> ET.ElementTree:
+    """The given tree, or the parsed model file (which must exist)."""
     if isinstance(model_source, ET.ElementTree):
-        tree = model_source
-    else:
-        src_path = Path(model_source)
-        require(src_path.is_file(), f"Model file not found: {src_path}")
-        tree = parse_model(src_path)
+        return model_source
+    src_path = Path(model_source)
+    require(src_path.is_file(), f"Model file not found: {src_path}")
+    return parse_model(src_path)
 
-    root = tree.getroot()
-    require(root is not None, "Model document has no root element")
-    assert root is not None
 
+def _unscaled_model_element(root: ET.Element) -> ET.Element:
+    """The document's Model element; refuses a model that is already scaled."""
     model_elem = root.find("Model")
     if model_elem is None and root.tag == "Model":
         model_elem = root
     require(model_elem is not None, "Document has no Model element")
     assert model_elem is not None
-
-    # Check repeat scaling protection
     if model_elem.find(".//ScalingMetadata") is not None:
         raise ValueError(
             "Model document is already scaled (ScalingMetadata element present). "
             "Refusing repeat scaling to prevent corrupt compounding."
         )
+    return model_elem
 
-    # Resolve target body scales from segment scale factors
+
+def _body_scales(scale_factors: Mapping[str, float]) -> dict[str, float]:
+    """Per-body factors: a mapped segment scales each of its bodies."""
     body_scales: dict[str, float] = {}
     for seg, s in scale_factors.items():
-        if seg in SEGMENT_BODY_MAP:
-            for bname in SEGMENT_BODY_MAP[seg]:
-                body_scales[bname] = s
-        else:
-            body_scales[seg] = s
+        for bname in SEGMENT_BODY_MAP.get(seg, (seg,)):
+            body_scales[bname] = s
+    return body_scales
 
-    # 1. Scale Joint PhysicalOffsetFrame translations
-    frames_updated = 0
+
+def _scale_joint_frames(root: ET.Element, body_scales: Mapping[str, float]) -> None:
+    """Scale each joint offset-frame translation by its parent body's factor."""
     for joint in root.findall(".//JointSet/objects/*"):
         for frame in joint.findall("frames/PhysicalOffsetFrame"):
             parent_elem = frame.find("socket_parent")
@@ -157,78 +179,66 @@ def apply_segment_scaling(
                 and trans_elem is not None
                 and trans_elem.text
             ):
-                parent_path = parent_elem.text.strip()
-                bname = parent_path.split("/")[-1]
+                bname = parent_elem.text.strip().split("/")[-1]
                 if bname in body_scales:
-                    s = body_scales[bname]
-                    coords = _parse_vec(trans_elem.text)
-                    scaled_coords = [c * s for c in coords]
-                    trans_elem.text = _format_vec(scaled_coords)
-                    frames_updated += 1
+                    _scale_vec_text(trans_elem, body_scales[bname])
 
-    # 2. Scale Attached Meshes, Body COM, Mass, and Inertia
-    meshes_updated = 0
-    bodies_scaled: list[str] = []
 
-    for body in root.findall(".//BodySet/objects/Body"):
-        bname = body.get("name", "")
-        if bname in body_scales:
-            s = body_scales[bname]
-            bodies_scaled.append(bname)
+def _scale_vec_text(elem: ET.Element, factor: float) -> None:
+    """Multiply every component of ``elem``'s whitespace vector by ``factor``."""
+    assert elem.text is not None
+    elem.text = _format_vec([c * factor for c in _parse_vec(elem.text)])
 
-            # Update mesh scale factors
-            for mesh in body.findall(".//Mesh"):
-                scale_elem = mesh.find("scale_factors")
-                if scale_elem is None:
-                    scale_elem = ET.SubElement(mesh, "scale_factors")
-                current_scales = (
-                    _parse_vec(scale_elem.text) if scale_elem.text else [1.0, 1.0, 1.0]
-                )
-                new_scales = [c * s for c in current_scales]
-                scale_elem.text = _format_vec(new_scales)
-                meshes_updated += 1
 
-            # Update Body center of mass (mass_center)
-            mc_elem = body.find("mass_center")
-            if mc_elem is not None and mc_elem.text:
-                coords = _parse_vec(mc_elem.text)
-                mc_elem.text = _format_vec([c * s for c in coords])
+def _scale_body(body: ET.Element, s: float, policy: ScalingPolicy) -> None:
+    """Scale one body's meshes, mass centre, and mass and inertia per ``policy``.
 
-            # Update Mass & Inertia according to policy
-            if policy == ScalingPolicy.FIXED_MASS:
-                inertia_scale = s * s
-            elif policy == ScalingPolicy.DENSITY_PRESERVING:
-                mass_elem = body.find("mass")
-                if mass_elem is not None and mass_elem.text:
-                    mass_elem.text = f"{float(mass_elem.text) * (s**3):.8g}"
-                inertia_scale = s**5
-            else:
-                inertia_scale = s * s
+    Fixed mass scales inertia by s^2; density preserving scales mass by s^3
+    and inertia by s^5.
+    """
+    for mesh in body.findall(".//Mesh"):
+        scale_elem = mesh.find("scale_factors")
+        if scale_elem is None:
+            scale_elem = ET.SubElement(mesh, "scale_factors")
+        current_scales = (
+            _parse_vec(scale_elem.text) if scale_elem.text else [1.0, 1.0, 1.0]
+        )
+        scale_elem.text = _format_vec([c * s for c in current_scales])
 
-            inertia_elem = body.find("inertia")
-            if inertia_elem is not None and inertia_elem.text:
-                vals = _parse_vec(inertia_elem.text)
-                # Format: Ixx Iyy Izz Ixy Ixz Iyz
-                scaled_vals = [v * inertia_scale for v in vals]
-                inertia_elem.text = _format_vec(scaled_vals)
+    mc_elem = body.find("mass_center")
+    if mc_elem is not None and mc_elem.text:
+        _scale_vec_text(mc_elem, s)
 
-    # 3. Add ScalingMetadata record to document
+    inertia_scale = s * s
+    if policy == ScalingPolicy.DENSITY_PRESERVING:
+        mass_elem = body.find("mass")
+        if mass_elem is not None and mass_elem.text:
+            mass_elem.text = f"{float(mass_elem.text) * (s**3):.8g}"
+        inertia_scale = s**5
+
+    inertia_elem = body.find("inertia")
+    if inertia_elem is not None and inertia_elem.text:
+        # Format: Ixx Iyy Izz Ixy Ixz Iyz
+        _scale_vec_text(inertia_elem, inertia_scale)
+
+
+def _stamp_scaling_metadata(
+    model_elem: ET.Element, policy: ScalingPolicy, scale_factors: Mapping[str, float]
+) -> None:
+    """Record the policy and segment factors so the model refuses rescaling."""
     meta = ET.SubElement(model_elem, "ScalingMetadata")
     ET.SubElement(meta, "policy").text = policy.value
     scales_sub = ET.SubElement(meta, "scale_factors")
     for k, v in scale_factors.items():
         ET.SubElement(scales_sub, k).text = f"{v:.8g}"
 
-    if out_path is None:
-        if isinstance(model_source, (str, Path)):
-            out_target = Path(model_source)
-        else:
-            raise ValueError(
-                "out_path must be specified when model_source is an ElementTree"
-            )
-    else:
-        out_target = Path(out_path)
 
-    saved_path = write_model(tree, out_target)
-    ensure(saved_path.is_file(), "Scaled model must exist after writing")
-    return saved_path
+def _output_target(
+    model_source: Path | str | ET.ElementTree, out_path: Path | str | None
+) -> Path:
+    """``out_path``, else the source file; a tree source requires ``out_path``."""
+    if out_path is not None:
+        return Path(out_path)
+    if isinstance(model_source, (str, Path)):
+        return Path(model_source)
+    raise ValueError("out_path must be specified when model_source is an ElementTree")

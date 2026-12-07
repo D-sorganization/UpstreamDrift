@@ -400,3 +400,60 @@ class TestResidualAndBoundsUD02:
             np.testing.assert_allclose(b_ub, ub)
             assert np.all(fit_res.theta_optimal >= lb)
             assert np.all(fit_res.theta_optimal <= ub)
+
+
+def test_fit_driver_option_helpers_enforce_their_contracts() -> None:
+    """Initial guess, Jacobian mode, bounds and grid helpers fail loudly."""
+    from types import SimpleNamespace
+
+    fit_options = fit_swing_mod.FitOptions
+    lb, ub = -np.ones(2), np.ones(2)
+    clipped = fit_swing_mod._initial_theta(
+        fit_options(theta0=np.array([5.0, -5.0])), 2, lb, ub
+    )
+    np.testing.assert_array_equal(clipped, [1.0, -1.0])
+    with pytest.raises(ValueError, match="theta0 has shape"):
+        fit_swing_mod._initial_theta(fit_options(theta0=np.zeros(3)), 2, lb, ub)
+    seeded = [
+        fit_swing_mod._initial_theta(fit_options(rng_seed=3), 2, lb, ub)
+        for _ in range(2)
+    ]
+    np.testing.assert_array_equal(seeded[0], seeded[1])
+
+    fd = fit_options(jac_mode="finite_difference")
+    assert fit_swing_mod._jacobian_arg(fd, None, None, [0]) == ("2-point", "trf-fd")
+    with pytest.raises(ValueError, match="jac_mode"):
+        fit_swing_mod._jacobian_arg(fit_options(jac_mode="bogus"), None, None, [0])
+
+    fit_swing_mod._require_within_bounds(np.array([1.0 + 1e-9, 0.0]), lb, ub)
+    with pytest.raises(ValueError, match="box bounds"):
+        fit_swing_mod._require_within_bounds(np.array([1.1, 0.0]), lb, ub)
+
+    target = SimpleNamespace(time=np.array([0.0, 0.002, 0.004]))
+    sim_options = fit_swing_mod._target_sim_options(target)
+    assert (sim_options.dt, sim_options.t_final) == (0.002, 0.004)
+    with pytest.raises(ValueError, match="at least 2"):
+        fit_swing_mod._target_sim_options(SimpleNamespace(time=np.zeros(1)))
+
+
+def test_residual_row_weights_scale_by_inverse_sqrt_samples() -> None:
+    """Position/orientation rows scale by 1/sqrt(n); the impact anchor does not."""
+    from src.shared.python.motion_matching.cost import CostOptions
+
+    opts = CostOptions(w_position=4.0, w_orientation=9.0, w_anchor_impact=16.0)
+    assert fit_swing_mod._residual_row_weights(opts, 4) == (1.0, 1.5, 4.0)
+
+
+def test_regulariser_jacobian_is_unit_direction_or_zero() -> None:
+    """Only the coeff_l2 regulariser contributes; a zero theta gives a zero row."""
+    from src.shared.python.motion_matching.cost import CostOptions
+
+    theta = np.array([3.0, 4.0])
+    l2 = CostOptions(regularizer="coeff_l2", lambda_=4.0)
+    np.testing.assert_allclose(
+        fit_swing_mod._regulariser_jacobian(theta, l2, 2), [[1.2, 1.6]]
+    )
+    assert not fit_swing_mod._regulariser_jacobian(np.zeros(2), l2, 2).any()
+    other = CostOptions(regularizer="total_work", lambda_=4.0)
+    assert fit_swing_mod._regulariser_jacobian(theta, other, 2).shape == (1, 2)
+    assert not fit_swing_mod._regulariser_jacobian(theta, other, 2).any()
