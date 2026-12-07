@@ -108,7 +108,11 @@ def cvss_v3_base_score(vector: str) -> float:
         if scope == "unchanged"
         else 7.52 * (subscore - 0.029) - 3.25 * (subscore - 0.02) ** 15
     )
-    return math.ceil(min(impact + expl, 10.0) * 10) / 10
+    total = impact + expl
+    if scope == "changed":
+        # CVSS v3.1 spec 2.2.1: a changed scope raises the base score by 8 %.
+        total *= 1.08
+    return math.ceil(min(total, 10.0) * 10) / 10
 
 
 def severity_from_osv_record(record: dict[str, Any]) -> str:

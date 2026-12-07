@@ -35,6 +35,11 @@ pytestmark = pytest.mark.unit
 MAKO_VECTOR = "AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"
 #: An 8.8 High vector, used as the blocking fixture.
 HIGH_VECTOR = "AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+#: CVSS v3.1 changed-scope vectors. A changed scope adds a 1.08 multiplier to the
+#: base score, so both land a full severity band above what an unchanged-scope
+#: reading of the same metrics yields.
+SCOPE_CHANGED_HIGH = "AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+SCOPE_CHANGED_CRITICAL = "AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:N"
 HIGH_ID = "GHSA-test-high-0001"
 HIGH_RECORD = {"severity": [{"type": "CVSS_V3", "score": f"CVSS:3.1/{HIGH_VECTOR}"}]}
 MEDIUM_RECORD = {"database_specific": {"severity": "MODERATE"}}
@@ -56,10 +61,29 @@ LOCKED = {
         (HIGH_VECTOR, 8.8),
         (MAKO_VECTOR, 6.5),
         ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+        (SCOPE_CHANGED_HIGH, 7.2),
+        (SCOPE_CHANGED_CRITICAL, 9.6),
     ],
 )
 def test_cvss_v3_base_score_matches_published_scores(vector, expected) -> None:
     assert gate.cvss_v3_base_score(f"CVSS:3.1/{vector}") == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("vector", "expected"),
+    [(SCOPE_CHANGED_HIGH, "high"), (SCOPE_CHANGED_CRITICAL, "critical")],
+)
+def test_changed_scope_vectors_reach_their_published_severity_band(
+    vector, expected
+) -> None:
+    """A changed-scope advisory must not be downgraded below its published band.
+
+    Without the 1.08 scope multiplier the vectors below resolve one band low (6.7 ->
+    medium, 8.9 -> high), so a PYSEC-style record that carries only a CVSS vector would
+    clear the default ``--fail-on high`` floor.
+    """
+    record = {"severity": [{"type": "CVSS_V3", "score": f"CVSS:3.1/{vector}"}]}
+    assert gate.severity_from_osv_record(record) == expected
 
 
 def test_cvss_v3_base_score_rejects_an_unsupported_version() -> None:
