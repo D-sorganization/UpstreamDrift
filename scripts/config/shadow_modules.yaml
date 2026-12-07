@@ -18,9 +18,13 @@
 #   * Entries may be REMOVED (the shadow was resolved). That is the goal.
 #   * Entries may NOT be ADDED without a deliberate policy exception — a new
 #     shadow means new divergence and must be justified in review.
-#   * Every entry MUST carry a positive-int `tracking_issue` and either a
-#     parseable ISO `sunset_date` (which fails once passed) or an `adr_ruling`
-#     path under `docs/adr/` for a permanent architectural split ruling.
+#   * Every entry MUST carry a positive-int `tracking_issue`, an `owner` drawn
+#     from the identities in `.github/CODEOWNERS`, and either a parseable ISO
+#     `sunset_date` no more than 90 days out (which fails once passed) or an
+#     `adr_ruling` path under `docs/adr/` for a permanent architectural split
+#     ruling. The owner and the 90-day horizon are Repository_Management#3193
+#     Phase 0 (UD #16356): a waiver nobody owns simply expires on a cliff
+#     nobody acts on.
 #
 # The correct way to clear an entry is to move the canonical implementation
 # into Tools, land it there, bump the `vendor/ud-tools` pin, delete the UD-side
@@ -49,44 +53,65 @@
 
 schema_version: 1
 
+# OWNER (UD #16356, Repository_Management#3193 Phase 0)
+# -----------------------------------------------------
+# `owner` is the identity accountable for paying the shadow down, and the guard
+# requires it to be listed in `.github/CODEOWNERS`. `src/shared/python/` is
+# core-maintainer-owned, so that is the default; the golfer-model and plotting
+# roots name the physics team, which owns the engine-side consumers those
+# UD copies exist to serve. Dated waivers must expire within 90 days, so a
+# renewal costs the same deliberate review as granting the waiver did.
+
 shadows:
   # ── Original #5623 baseline (28 entries, recorded 2026-05-16) ──────────────
   ai:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   calc_backend:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   chat:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   config:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   contracts.py:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   gui_launcher:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   humanoid_character_builder:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/physics-team"
   model_generation:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/physics-team"
   reporting:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   sidekick:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   theme:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   ui:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
 
   # ── Regressions introduced by #8322 while the guard was disabled ───────────
   # These four UD-side copies were added by commit 0575fb4b8 on 2026-08-01,
@@ -96,9 +121,11 @@ shadows:
   import_aliases.py:
     tracking_issue: 8322
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
   lifecycle.py:
     tracking_issue: 14934
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/core-maintainers"
 
   # ── Pre-existing UD package surfaced by the Tools #4872 pin ───────────────
   # UpstreamDrift's plotting package predates the provider package added to
@@ -107,6 +134,7 @@ shadows:
   plotting:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
+    owner: "@D-sorganization/physics-team"
 
   # Explicit ADR-0061 split ruling (#12046). UD's realtime package owns the
   # publish/subscribe facade, channel registry, protocol, and WebSocket
@@ -116,6 +144,7 @@ shadows:
   realtime:
     tracking_issue: 12046
     adr_ruling: "docs/adr/0061-realtime-provider-split-ruling.md"
+    owner: "@D-sorganization/core-maintainers"
 
   # ── ADR-0046 Stage 1 canonical launch-monitor layer — CLEARED 2026-09-02 ──
   #
