@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-07 | #16353 | Derive the tapered grip obstacle profile from GolfGrip settings so the solver and drawing share one grip definition |
 | 2026-12-07 | #15635 | Add headless native QTest launch, recording, run/pause/reset and kinematic joint-edit coverage for the built-in Drake golf model. |
 | 2026-12-07 | #15585 | Relabel cross-engine helper tests, retire dead forward-sim harness, align CI claims |
 | 2026-12-07 | #16305 | OSV monitor fails closed on a scanner crash with no JSON report, and Docker security scan watches lockfiles and Dockerfiles. |
