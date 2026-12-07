@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16378 · Divergence Inventory Main-Tier Gate
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16378
+- **Branch:** fix/ci-divergence-inventory-main-gate-16378
+- **PR:** #16379
+- **Paths:** .github/workflows/divergence-inventory-artifact.yml,tests/unit/scripts/test_post_merge_divergence_inventory.py,.github/WORKFLOWS.md,docs/shared_tools/README.md
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`0741ab40`; collated from changes/16378-gate-the-committed-v2-divergence-invento.md)
+- **Summary:** Gate the committed v2 divergence inventory on main: the post-merge publication workflow now runs the committed-state check (base plus overlays) as a blocking step, so a shared path landed without a shard fails the same push instead of surfacing only in a manual audit (RM #3193 Phase 0).
+- **Next step:** Independent exact-head review; arm only after the Divergence Inventory Artifact run is green.
+
 ### DL-#16371 · Phase 0 Dependency-Advisory Hardening
 
 - **State:** in_review
