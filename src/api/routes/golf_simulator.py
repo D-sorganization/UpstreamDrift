@@ -377,28 +377,29 @@ async def create_or_update_session(
 ) -> SessionStatusResponse:
     """Create a new session or switch destination for an existing session."""
     runtime = simulator_runtime(request.app)
+    service = runtime.service
     outgoing = runtime.adapter
-    if runtime.service is not None and runtime.service.current_state in (
-        SessionState.ARMED,
-        SessionState.SUBMITTING,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot switch destination while in state '{runtime.service.current_state.value}'",
-        )
+    if service is not None:
+        active_state = service.current_state
+        if active_state in (SessionState.ARMED, SessionState.SUBMITTING):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot switch destination while in state '{active_state.value}'",
+            )
 
     adapter = _create_adapter(req.destination_id)
     runtime.adapter = adapter
-    runtime.service = GolfSessionService(
+    service = GolfSessionService(
         session_id=req.session_id,
         adapter=adapter,
         journal=runtime.journal,
     )
-    await runtime.service.select_destination(adapter, req.config)
+    runtime.service = service
+    await service.select_destination(adapter, req.config)
 
     runtime.clock = MonotonicReplayClock()
     runtime.coordinator = ReplaySubmissionCoordinator(
-        session_service=runtime.service,
+        session_service=service,
         clock=runtime.clock,
     )
 
@@ -409,9 +410,9 @@ async def create_or_update_session(
 
     caps = adapter.capabilities()
     return SessionStatusResponse(
-        session_id=runtime.service.session_id,
+        session_id=service.session_id,
         destination_id=req.destination_id,
-        state=runtime.service.current_state.value,
+        state=service.current_state.value,
         capabilities=_capabilities_to_dict(caps),
     )
 

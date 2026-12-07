@@ -267,6 +267,11 @@ def test_destination_switch_rejected_when_armed(client: TestClient) -> None:
         json={"destination_id": "gspro", "session_id": "sess-test-01"},
     )
     assert switch_resp.status_code == 409
+    # The conflict names the state that blocked the switch; the LOD rewrite of
+    # this endpoint must keep that text identical.
+    assert switch_resp.json()["detail"] == (
+        "Cannot switch destination while in state 'armed'"
+    )
 
 
 def test_replay_transport_controls(client: TestClient) -> None:
