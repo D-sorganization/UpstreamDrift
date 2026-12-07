@@ -1,19 +1,18 @@
 # Agent Handoff
 
-Current state only. History is not deleted: every per-slice section that used to live here is in
-[`docs/development/AGENT_HANDOFF_ARCHIVE.md`](docs/development/AGENT_HANDOFF_ARCHIVE.md) (moved verbatim by #12416).
-Keep this file at or under 150 lines (AGENTS.md policy). Add one line per active item, with its issue number, and move the
-detail of a finished slice to the archive instead of growing this file.
+Keep this index under 150 lines, with one line and issue number per active item.
+Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCHIVE.md), which preserves the history from #12416.
 
 ## Must-Read Pointers
 
-- #15834: Shared `straw_hat` visual style and its [calculation reference](docs/development/full_body_models/appearance_reference/straw_hat.tex); preserve physical model and existing cap meshes.
+- #15848/#15853/#15854/#15909/#15966: Period hair, hats, frame inertia and Watson's 1980 palette; see the [player model reference](docs/development/player-models.tex).
 
 - `AGENTS.md`, `CLAUDE.md`: binding policy, discovery workflow and the shared-infrastructure directory.
 - `docs/development/DEVELOPMENT_LOG.md`: one `DL-#<issue>` state row per feature. `docs/development/HANDOFF.md`: canonical fleet handoff.
 - `SPEC.md`: architecture contract; the change log is written by the fragment collate step, one row per PR.
 - `scripts/config/design_manual_governance.json` and `manuals/upstreamdrift/calculation-registry.json`: design-manual authority.
 - `docs/development/AGENT_HANDOFF_ARCHIVE.md`: full detail, branches and verification commands for every slice listed below.
+- #15900/#15947/#15954/#15959/#15958: Visual build, physical frame priors and source-guided face detail; see the [player model reference](docs/development/player-models.tex) and linked issue receipts.
 
 ## Gate Commands
 
@@ -40,6 +39,8 @@ detail of a finished slice to the archive instead of growing this file.
 
 ## CI Throughput (RM Epic #2215)
 
+- #16139: PR-time reviewed test retirement guard and measured three-shard balance; complete JUnit timings uploaded per shard. Review pending; auto-merge stays off by owner instruction.
+
 - UD-CI-010b #13577: `codex/13577-ci-fast-full` retains required ancestor `8a5c5b0`; actual main including #13599 is merge-integrated. Root-level CI contract tests moved to `tests/ci/` after live repo-structure CI found the layout violation; focused validation passed and the fix is committed. Full pre-PR validation/publication remains parent-owned; live canary and seven-day latency evidence remain open.
 - UD-CI-032 #13573: PR #13584 (`cursor/cancel-merge-queue-audit-1f01`) — merge-queue-safe `cancel-in-progress` audit; RM #2216 landed — arm auto-merge once `quality-gate` is green.
 - UD-CI-033 #13595: `codex/13595-ci-lint` fixes Actionlint/ShellCheck blockers and adds the governed RM #2253 policy consumer with protected baseline proof, a Repository_Management contents-read App token, trusted event forwarding, and `d-sorg-fleet-docker` routing. Actual CI found Semgrep `python.lang.security.audit.eval-detected` in the test-only fork-skip expression evaluator; the evaluator now interprets only the required GitHub expression AST nodes and rejects arithmetic/call syntax (including a side-effect fixture). Focused CI tests pass; Semgrep 1.182.0 with the CI rulesets reports 0 findings across all four scanned CI test files. The exact published-provider `pre_pr` invocation passed all eight gates, including whole-repository consistency and Fleet Policy Gate; 22 policy-consumer tests passed. Existing action pin, inventory, local-runner, central-policy, and publication detector contracts remain covered. Do not push; parent owns final push after queue/registry confirmation.
@@ -53,11 +54,10 @@ detail of a finished slice to the archive instead of growing this file.
 
 ## Active Epics and Slices (One Line Each; Detail in the Archive)
 
-
 - Simulation Backends GUI E2E #15703: `codex-ct-1/15703-gui-e2e` uses MuJoCo CPU-only mode on Windows and handles optional backend import runtime failures; the focused four-worker suite passes.
 - Output I/O #15189: `fix/async-save-io-errors` reports filesystem failures through async/background save callbacks and default logging; regression tests preserve the original future exception. Review through Barb's pipeline.
 - Reproducibility #15191: `fix/seed-validation-atomic` rejects non-integer seeds before modifying Python or NumPy RNG state; `validate=False` continues to bypass only the range check. Review through Barb's pipeline.
-- Player profiles #15816/#15832/#15833: `player_models.export_player` supports source-attributed Tiger/Hogan and five legend candidates; appearance is illustrative and motion remains unqualified.
+- Portrait sculpt #15847/#15849: bounded visual face controls and optional moustache preserve the neck/skull envelope and native physics; see `docs/development/portrait-sculpt.tex`. Likeness needs reference review.
 - Player delivery #15819: `scripts/export_player_models.py` and `assets/player_models/` provide native sized/reference-skin bundles, hash-bound review poses and desktop/phone previews; motion remains unqualified.
 - Historical player delivery #15836: five sized and five reference-physics skins, catalog-driven batch previews and native verification under epic #15832; historical motion remains unqualified.
 - Import Utilities #15193: `fix/dotted-module-imports` resolves dotted names to the requested module and reads its own version for dependency checks. Review through Barb's pipeline.
@@ -110,7 +110,7 @@ Golf Chain Visualisation, Epic #11706 (GCV):
 - Native export backends, quarter-speed variants, impact time, high-FPS schedule GCV-14: #11720; MyoSuite v3 export worker #11997.
 - ClubheadSeries adapters GCV-16 #11722; impact parameters panel GCV-17 #11723; ground reaction manual slice GCV-18 #11724.
 - Clubhead speed timing GCV-20: #11767; MyoSuite hip retarget #12052; right knee flexes negative like the left #12057.
-- Visual flat-cap appearance #15822 adds a low-profile CC0 headwear style; the crown geometry stays in the appearance layer.
+- Visual flat-cap #15822 and short beard #15903 are appearance-only; see [short beard geometry](docs/development/full_body_models/appearance_reference/short_beard.tex).
 
 Open Swing Visualisation grip and gaze (OSV, Epic #11726):
 
@@ -140,10 +140,10 @@ Necromatcher and matching:
 
 Motion matching and tour baselines:
 
-- Exception-identity split at shared contracts #11175; reduced-model and club-only claims MMR-11 #11097; best-candidate viewer fixes MMR-16 #11102.
+- Exception-identity split #11175; reduced-model claims #11097; viewer fixes #11102 and viewport timer teardown #15964.
 - `vendor/ud-tools` bump with K0 and K3a #10944; neural-model program NM-09 to NM-12: #10624, #10625, #10626, #10627.
 - Tour baselines (exact-capture matching, fail-closed qualification): #10829, #10830, #10831, #10799, #10800, #10844, #10849; TB-12 #10597 merged.
 - Hip-calibrated receipt provenance #10271; GolfSwingVisualizer MATLAB consolidation #9225; docs-consistency cross-repo paths #10743.
 - Tiger 2000 and Ben Hogan baselines: see the archive section of that name.
 
-- #15821: Neutral shoe-to-head stature calibration uses bounded trunk scaling; see `docs/development/player-stature.tex`. New anatomy requires motion refitting.
+- #15821/#15919: Stature and limb-inertia calibration are sized-candidate estimates; see [limb inertia](docs/development/player-limb-inertia.tex). New anatomy requires refitting.

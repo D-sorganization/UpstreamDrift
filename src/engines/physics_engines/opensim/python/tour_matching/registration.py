@@ -210,68 +210,17 @@ def align_tour_capture_to_golf_world(
     2. Stance yaw orientation: Rotate around vertical axis Y so that the golfer stands
        with the target line pointing along +X and chest facing -Z.
     """
-    pts0 = capture.points_m[0]
-    valid0 = capture.valid[0]
-
-    # Ground alignment: find min Y across valid ground support markers at frame 0
-    ground_indices = [
-        capture.index(lbl)
-        for lbl in ground_labels
-        if lbl in capture.labels and valid0[capture.index(lbl)]
-    ]
-    require(
-        len(ground_indices) > 0, "No valid ground support markers at address frame 0"
-    )
-    ground_y = float(np.min(pts0[ground_indices, 1]))
-
-    # Midpoint of waist at address frame 0
-    w_l = (
-        pts0[capture.index("WaistLeft")]
-        if "WaistLeft" in capture.labels and valid0[capture.index("WaistLeft")]
-        else None
-    )
-    w_r = (
-        pts0[capture.index("WaistRight")]
-        if "WaistRight" in capture.labels and valid0[capture.index("WaistRight")]
-        else None
-    )
+    ground_y = _address_ground_height(capture, ground_labels)
+    w_l = _address_marker(capture, "WaistLeft")
+    w_r = _address_marker(capture, "WaistRight")
     if w_l is not None and w_r is not None:
         pelvis_origin = 0.5 * (w_l + w_r)
+        theta_y = _stance_yaw(w_l - w_r)
     else:
-        valid_pts = pts0[valid0]
-        pelvis_origin = np.mean(valid_pts, axis=0)
-
-    # Stance lateral axis: vector from Right to Left hip/waist
-    if w_l is not None and w_r is not None:
-        lateral_vec = w_l - w_r
-        lateral_vec[1] = 0.0  # project onto horizontal plane
-        norm_lat = float(
-            math.sqrt(np.vdot(lateral_vec, lateral_vec))
-        )  # Bolt optimization
-        if norm_lat > 1e-4:
-            lateral_dir = lateral_vec / norm_lat
-            # For a right-handed golfer at address facing the ball:
-            # Stance vector (WaistRight -> WaistLeft) points approximately along target direction (+X)
-            yaw_angle = math.atan2(lateral_dir[2], lateral_dir[0])
-            # Desired: lateral_dir aligned with +X (yaw = 0)
-            theta_y = -yaw_angle
-        else:
-            theta_y = 0.0
-    else:
+        pelvis_origin = np.mean(capture.points_m[0][capture.valid[0]], axis=0)
         theta_y = 0.0
 
-    # Construct rigid rotation around Y
-    cos_t = math.cos(theta_y)
-    sin_t = math.sin(theta_y)
-    R_align = np.array(
-        [
-            [cos_t, 0.0, sin_t],
-            [0.0, 1.0, 0.0],
-            [-sin_t, 0.0, cos_t],
-        ],
-        dtype=np.float64,
-    )
-
+    R_align = _yaw_rotation(theta_y)
     # Translation to center pelvis over origin in X and Z, and place feet on Y=0
     # First apply rotation to center
     rot_pelvis = pelvis_origin @ R_align.T
@@ -283,24 +232,81 @@ def align_tour_capture_to_golf_world(
         source_frame="capture",
         target_frame="world_aligned",
     )
+    return _registered_capture(capture, registration), registration
 
-    # Apply registration to all frames of TourCapture
+
+def _address_ground_height(capture: TourCapture, ground_labels: Sequence[str]) -> float:
+    """Lowest vertical coordinate of the valid ground markers at address frame 0.
+
+    Precondition: at least one ground label is present and valid at frame 0.
+    """
+    valid0 = capture.valid[0]
+    ground_indices = [
+        capture.index(lbl)
+        for lbl in ground_labels
+        if lbl in capture.labels and valid0[capture.index(lbl)]
+    ]
+    require(
+        len(ground_indices) > 0, "No valid ground support markers at address frame 0"
+    )
+    return float(np.min(capture.points_m[0][ground_indices, 1]))
+
+
+def _address_marker(capture: TourCapture, label: str) -> NDArray[np.float64] | None:
+    """``label``'s address-frame point, or ``None`` when missing or invalid there."""
+    if label not in capture.labels or not capture.valid[0][capture.index(label)]:
+        return None
+    return capture.points_m[0][capture.index(label)]
+
+
+def _stance_yaw(lateral_vec: NDArray[np.float64]) -> float:
+    """Yaw about +Y that turns the WaistRight -> WaistLeft vector onto +X.
+
+    The vector is projected onto the horizontal plane first; a projection
+    shorter than 0.1 mm gives no rotation.
+    """
+    lateral_vec = lateral_vec.copy()
+    lateral_vec[1] = 0.0  # project onto horizontal plane
+    norm_lat = float(math.sqrt(np.vdot(lateral_vec, lateral_vec)))  # Bolt optimization
+    if norm_lat <= 1e-4:
+        return 0.0
+    lateral_dir = lateral_vec / norm_lat
+    # For a right-handed golfer at address facing the ball the stance vector
+    # (WaistRight -> WaistLeft) points approximately along the target (+X).
+    return -math.atan2(lateral_dir[2], lateral_dir[0])
+
+
+def _yaw_rotation(theta_y: float) -> NDArray[np.float64]:
+    """Rigid rotation by ``theta_y`` radians about the vertical +Y axis."""
+    cos_t = math.cos(theta_y)
+    sin_t = math.sin(theta_y)
+    return np.array(
+        [
+            [cos_t, 0.0, sin_t],
+            [0.0, 1.0, 0.0],
+            [-sin_t, 0.0, cos_t],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _registered_capture(
+    capture: TourCapture, registration: CaptureRegistration
+) -> TourCapture:
+    """``capture`` with every valid point registered; invalid points become NaN."""
     aligned_points = np.zeros_like(capture.points_m)
     for f in range(capture.frames):
         v = capture.valid[f]
         if np.any(v):
             aligned_points[f, v] = register_points(capture.points_m[f, v], registration)
         aligned_points[f, ~v] = np.nan
-
-    aligned_capture = TourCapture(
+    return TourCapture(
         time_s=capture.time_s,
         labels=capture.labels,
         points_m=aligned_points,
         valid=capture.valid,
         source_sha256=capture.source_sha256,
     )
-
-    return aligned_capture, registration
 
 
 def get_golf_camera_view(

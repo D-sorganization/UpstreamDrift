@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from .base import FiniteRequest
 
-class ScrubberRequest(BaseModel):
+
+class ScrubberRequest(FiniteRequest):
     """Request model for packed-bed scrubber column sizing."""
 
     gas_flow_kg_hr: float = Field(..., gt=0, description="Gas mass flow rate [kg/hr]")

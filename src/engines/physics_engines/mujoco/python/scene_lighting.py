@@ -19,6 +19,12 @@ import numpy as np
 SETTINGS_PATH = Path(__file__).with_name("scene_lighting.json")
 _SHARES = ("max_ragged_shadow_share", "max_clipped_share")
 _MAP = ("haze", "znear", "zfar", "shadowclip", "shadowscale")
+#: MuJoCo skin group used to show or hide the native body as one surface.
+NATIVE_BODY_SKIN_GROUP = 5
+_OTHER_SKIN_GROUP = 0
+_NATIVE_BODY_SKIN_PREFIX = "body_skin_"
+#: Depth must be closer by more than this (metres) to count as the body.
+_DEPTH_CLOSER_M = 1e-5
 
 
 def _colour(values: Any, label: str) -> tuple[float, float, float]:
@@ -155,3 +161,83 @@ def add_render_quality(visual: ET.Element, settings: SceneLighting, mode: str) -
     quality = {k: str(getattr(settings, k)) for k in ("shadowsize", "offsamples")}
     ET.SubElement(visual, "quality", quality)
     ET.SubElement(visual, "map", {k: _numbers(getattr(settings, k)) for k in _MAP})
+
+
+def native_body_group_ids(names: Sequence[str]) -> tuple[int, ...]:
+    """Group id per skin so every native body layer shares one visibility bit.
+
+    The showpiece body is ``body_skin_skin``, ``body_skin_shirt`` and
+    ``body_skin_trousers``. Counting only the bare skin layer leaves the
+    clothed surface out of the lighting metric.
+
+    Preconditions: ``names`` is a sequence of strings, not a bare string
+    (``TypeError`` otherwise).
+    Postcondition: each ``body_skin_*`` name maps to ``NATIVE_BODY_SKIN_GROUP``
+    and every other skin maps to 0. ``ValueError`` when no native body skin
+    is named, so the metric cannot count an empty body.
+    """
+    if isinstance(names, (str, bytes)) or not isinstance(names, Sequence):
+        raise TypeError("names must be a sequence of skin names")
+    groups: list[int] = []
+    found = False
+    for name in names:
+        if not isinstance(name, str):
+            raise TypeError(f"skin name must be str, got {type(name).__name__}")
+        if name.startswith(_NATIVE_BODY_SKIN_PREFIX):
+            groups.append(NATIVE_BODY_SKIN_GROUP)
+            found = True
+        else:
+            groups.append(_OTHER_SKIN_GROUP)
+    if not found:
+        raise ValueError("native body skin is missing")
+    return tuple(groups)
+
+
+def _as_depth(image: np.ndarray, label: str) -> np.ndarray:
+    """Finite 2-D depth image; ``ValueError`` otherwise."""
+    depth = np.asarray(image, dtype=float)
+    if depth.ndim != 2:
+        raise ValueError(f"{label} must be a 2-D depth image, got shape {depth.shape}")
+    if not np.isfinite(depth).all():
+        raise ValueError(f"{label} must be finite")
+    return depth
+
+
+def visible_native_body_mask(
+    with_body: np.ndarray, without_body: np.ndarray
+) -> np.ndarray:
+    """Pixels where the native body is strictly closer than the scene without it.
+
+    Preconditions: both arguments are finite 2-D depth images in metres of
+    the same shape (``ValueError`` otherwise).
+    Postcondition: a boolean mask. A pixel is True only when ``with_body``
+    is closer by more than 1e-5 m. Occluded and unchanged pixels are False.
+    """
+    shown = _as_depth(with_body, "with_body")
+    hidden = _as_depth(without_body, "without_body")
+    if shown.shape != hidden.shape:
+        raise ValueError(
+            f"depth images must share a shape, got {shown.shape} and {hidden.shape}"
+        )
+    return shown < hidden - _DEPTH_CLOSER_M
+
+
+def union_skin_pixels(geom_mask: np.ndarray, native_mask: np.ndarray) -> np.ndarray:
+    """Skin pixels the lighting metric counts: geom skin plus the native body.
+
+    Preconditions: boolean arrays of the same 2-D shape (``ValueError``
+    otherwise).
+    Postcondition: True wherever either mask is True, so every native body
+    pixel is in the count. ``ValueError`` if a native pixel is missing.
+    """
+    geom = np.asarray(geom_mask, dtype=bool)
+    native = np.asarray(native_mask, dtype=bool)
+    if geom.ndim != 2 or geom.shape != native.shape:
+        raise ValueError(
+            "skin masks must be matching 2-D arrays, "
+            f"got {geom.shape} and {native.shape}"
+        )
+    counted = geom | native
+    if int(native.sum()) > int(counted.sum()):
+        raise ValueError("native body pixels were excluded from the skin count")
+    return counted

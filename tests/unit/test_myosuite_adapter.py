@@ -40,7 +40,7 @@ class TestMuscleDrivenEnv:
     def test_myosuite_adapter_reset(self, mock_muscle_system) -> None:
         """Test environment reset."""
         env = MuscleDrivenEnv(mock_muscle_system)
-        obs = env.reset()
+        obs, _info = env.reset()
 
         assert isinstance(obs, np.ndarray)
         assert len(obs) == 2 + 2  # q, v, + 2 muscles
@@ -57,11 +57,12 @@ class TestMuscleDrivenEnv:
         env.reset()
 
         action = np.array([0.5, 0.5])
-        obs, reward, done, info = env.step(action)
+        obs, reward, terminated, truncated, info = env.step(action)
 
         assert isinstance(obs, np.ndarray)
         assert isinstance(reward, float)
-        assert isinstance(done, bool | np.bool_)
+        assert isinstance(terminated, bool)
+        assert isinstance(truncated, bool)
         assert isinstance(info, dict)
 
         assert "tau_muscle" in info
@@ -133,3 +134,105 @@ class TestTrainMusclePolicy:
             assert model == mock_model
             mock_sac.assert_called_once()
             mock_model.learn.assert_called_with(total_timesteps=100)
+
+
+def _require_gymnasium():
+    """Import gymnasium, skipping the caller when the optional extra is absent."""
+    try:
+        import gymnasium
+    except (ImportError, OSError) as exc:  # pragma: no cover - env dependent
+        pytest.skip(f"gymnasium not usable in this environment: {exc}")
+    return gymnasium
+
+
+@pytest.mark.unit
+class TestGymnasiumApi:
+    """MuscleDrivenEnv must follow the Gymnasium five-value API, not old Gym.
+
+    Stable-Baselines3 consumes ``reset() -> (obs, info)`` and
+    ``step() -> (obs, reward, terminated, truncated, info)``; the four-value
+    form silently breaks rollout collection.
+    """
+
+    def test_step_returns_five_values(self, mock_muscle_system) -> None:
+        """step must yield obs, reward, terminated, truncated and info."""
+        env = MuscleDrivenEnv(mock_muscle_system)
+        env.reset()
+
+        result = env.step(np.array([0.5, 0.5], dtype=np.float32))
+
+        assert isinstance(result, tuple)
+        assert len(result) == 5
+        obs, reward, terminated, truncated, info = result
+        assert isinstance(obs, np.ndarray)
+        assert isinstance(reward, float)
+        assert isinstance(terminated, bool)
+        assert isinstance(truncated, bool)
+        assert isinstance(info, dict)
+
+    def test_reset_returns_observation_and_info(self, mock_muscle_system) -> None:
+        """reset must yield a two-tuple of observation and info dict."""
+        env = MuscleDrivenEnv(mock_muscle_system)
+
+        result = env.reset()
+
+        assert isinstance(result, tuple)
+        assert len(result) == 2
+        obs, info = result
+        assert isinstance(obs, np.ndarray)
+        assert obs.dtype == np.float32
+        assert isinstance(info, dict)
+
+    def test_horizon_truncates_without_terminating(self, mock_muscle_system) -> None:
+        """Reaching max_steps is truncation, not a terminal state."""
+        env = MuscleDrivenEnv(mock_muscle_system)
+        env.reset(seed=3)
+        env.max_steps = 0
+
+        _, _, terminated, truncated, _ = env.step(
+            np.array([0.5, 0.5], dtype=np.float32)
+        )
+
+        assert terminated is False
+        assert truncated is True
+
+    def test_reset_seed_makes_the_episode_reproducible(
+        self, mock_muscle_system
+    ) -> None:
+        """A seeded reset must drive q from the env's own generator."""
+        env = MuscleDrivenEnv(mock_muscle_system)
+
+        first, _ = env.reset(seed=11)
+        second, _ = env.reset(seed=11)
+
+        np.testing.assert_array_equal(first, second)
+
+    def test_declared_spaces_match_the_observation(self, mock_muscle_system) -> None:
+        """Spaces are required for SB3 and must bound the real vectors."""
+        _require_gymnasium()
+        env = MuscleDrivenEnv(mock_muscle_system)
+
+        obs, _ = env.reset(seed=1)
+
+        assert env.observation_space.shape == (4,)
+        assert env.action_space.shape == (2,)
+        assert env.observation_space.contains(obs)
+        assert env.action_space.contains(env.action_space.sample())
+
+    def test_is_a_gymnasium_env(self, mock_muscle_system) -> None:
+        """SB3 only accepts a gymnasium.Env (or VecEnv) instance."""
+        gymnasium = _require_gymnasium()
+        env = MuscleDrivenEnv(mock_muscle_system)
+
+        assert isinstance(env, gymnasium.Env)
+
+    def test_gymnasium_env_checker_accepts_the_environment(
+        self, mock_muscle_system
+    ) -> None:
+        """The acceptance check named in issue #16310."""
+        _require_gymnasium()
+        from gymnasium.utils.env_checker import check_env
+
+        env = MuscleDrivenEnv(mock_muscle_system)
+
+        check_env(env, skip_render_check=True)

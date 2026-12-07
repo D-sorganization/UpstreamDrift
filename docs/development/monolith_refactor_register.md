@@ -13,7 +13,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 4849 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/scripts/dataset_generator/Dataset_GUI.m` |
 | 4082 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/2D GUI/main_scripts/golf_swing_analysis_gui.m` |
 | 4074 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/2D GUI/main_scripts/golf_swing_analysis_gui.m` |
-| 1593 | `src/shared/python/motion_matching/pipeline/cli.py` |
+| 1618 | `src/shared/python/motion_matching/pipeline/cli.py` |
 | 1591 | `src/shared/python/motion_matching/full_body_forward_dynamics.py` |
 | 1515 | `src/shared/python/motion_matching/acceptance.py` |
 | 1319 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/scripts/dataset_generator/runSimulation.m` |
@@ -22,8 +22,8 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1200 | `src/tools/shot_pattern_analysis/matched_lean_control.py` |
 | 1199 | `src/api/services/simulation_service.py` |
 | 1199 | `src/launchers/model_card.py` |
-| 1198 | `src/api/local_server.py` |
 | 1198 | `src/launchers/launcher_simulation.py` |
+| 1198 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1198 | `src/tools/capture_rig/gui.py` |
 | 1197 | `src/bunkershot3d/solvers/mpm/verification.py` |
 | 1197 | `src/launchers/launcher_diagnostics.py` |
@@ -35,23 +35,26 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1195 | `src/tools/shot_pattern_analysis/matched_supplement_figures.py` |
 | 1193 | `src/shared/python/motion_matching/execution/spec_builder.py` |
 | 1191 | `src/config/launcher_manifest_loader.py` |
+| 1191 | `src/shared/python/analysis/orchestrator.py` |
 | 1185 | `src/engines/Simscape_Multibody_Models/shared/+golfviz/GolfSwingVisualizer.m` |
+| 1185 | `src/tools/native_viewer_export/core.py` |
 | 1184 | `src/bunkershot3d/ball/splash.py` |
 | 1183 | `src/engines/physics_engines/opensim/python/msk_lift_ik_id.py` |
 | 1182 | `src/launchers/launcher_model_handlers.py` |
 | 1182 | `src/tools/bunker_shot_gui/gui.py` |
 | 1181 | `src/shared/python/grip_contact/parity.py` |
-| 1178 | `src/engines/physics_engines/pinocchio/python/full_body_fit.py` |
+| 1175 | `src/tools/native_viewer_export/cli.py` |
 | 1174 | `src/shared/python/lifting/bundles.py` |
+| 1172 | `src/api/local_server.py` |
 | 1172 | `src/engines/physics_engines/pinocchio/python/native_model.py` |
+| 1169 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py` |
 | 1168 | `src/api/routes/data_explorer.py` |
 | 1168 | `src/shared/python/shadow_tracker/ingestion.py` |
 | 1167 | `src/launchers/settings_dialog.py` |
-| 1166 | `src/shared/python/analysis/orchestrator.py` |
 | 1165 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/python/src/apps/ui/tabs/viewer_3d_tab.py` |
+| 1164 | `src/engines/physics_engines/pinocchio/python/full_body_fit.py` |
 | 1164 | `src/shared/python/physics/terrain_representation.py` |
 | 1156 | `src/tools/bunker_shot_gui/model.py` |
-| 1154 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/physics_engine.py` |
 | 1153 | `src/tools/motion_matching/gui.py` |
 | 1152 | `src/shared/python/motion_matching/full_body_ik.py` |
 | 1147 | `src/api/routes/launch_monitor_analytics.py` |
@@ -59,15 +62,16 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1146 | `src/engines/physics_engines/myosuite/python/native_direct_model_replay.py` |
 | 1146 | `src/tools/model_explorer/model_loader_dialog.py` |
 | 1136 | `src/engines/feedback_native_execution.py` |
+| 1135 | `src/shared/python/force_overlay/glyphs.py` |
 | 1134 | `src/shared/python/shadow_tracker/segmentation.py` |
 | 1134 | `src/tools/model_explorer/model_library.py` |
 | 1131 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py` |
 | 1129 | `src/engines/physics_engines/drake/python/motion_matching/humanoid_urdf.py` |
 | 1128 | `src/tools/starting_pose_matcher/gui_main_widget.py` |
 | 1127 | `src/shared/python/swing_comparison/metrics.py` |
+| 1122 | `src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py` |
 | 1118 | `src/motion_capture/rig/__main__.py` |
 | 1115 | `src/bunkershot3d/ball/qualification.py` |
-| 1115 | `src/tools/native_viewer_export/core.py` |
 | 1113 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/functions/dataset_generator/PostProcessingModule.m` |
 | 1110 | `src/tools/shot_pattern_analysis/academic_plots.py` |
 | 1106 | `src/shared/python/motion_matching/leaderboard.py` |
@@ -76,19 +80,19 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1100 | `src/shared/python/motion_matching/club_only/control_replay.py` |
 | 1098 | `src/tools/shot_pattern_analysis/matched_supplement_pipeline.py` |
 | 1096 | `src/learning/retargeting/retargeter.py` |
+| 1092 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
 | 1089 | `src/shared/python/motion_pipeline/contracts.py` |
 | 1089 | `src/shared/python/physics/flight_models.py` |
 | 1078 | `src/engines/physics_engines/drake/python/full_body_model.py` |
-| 1076 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
+| 1077 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1073 | `src/shared/python/sidekick/calculators/thermo/steam_engine.py` |
 | 1072 | `src/shared/python/grip_contact/binding.py` |
 | 1071 | `src/tools/bunker_shot_gui/viewport_widgets.py` |
-| 1069 | `src/shared/python/force_overlay/glyphs.py` |
 | 1066 | `src/tools/bunker_shot_gui/crosstier.py` |
 | 1065 | `src/shared/python/pendulum_simulator/gui/toolstrip_widget.py` |
 | 1064 | `src/shared/python/grip_contact/contact_topology.py` |
 | 1063 | `src/bunkershot3d/metrics/divot.py` |
-| 1054 | `src/shared/python/motion_matching/pipeline/lane.py` |
+| 1063 | `src/shared/python/biomechanics/cf_cp_perturbation.py` |
 | 1053 | `src/engines/model_inventory.py` |
 | 1053 | `src/shared/python/motion_matching/pinocchio_g2_g3.py` |
 | 1053 | `src/tools/tour_matching_viewer/core.py` |
@@ -96,22 +100,24 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1046 | `src/tools/tour_matching_viewer/gui.py` |
 | 1042 | `src/shared/python/grip_contact/matlab_kernel.py` |
 | 1040 | `src/bunkershot3d/solvers/mpm/order_of_accuracy.py` |
+| 1040 | `src/shared/python/workspace/necromatcher_video.py` |
 | 1037 | `src/tools/bunker_shot_gui/shot3d.py` |
 | 1036 | `src/tools/bunker_shot_gui/report.py` |
 | 1035 | `src/engines/physics_engines/opensim/python/opensim_physics_engine.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
+| 1021 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1021 | `src/tools/bunker_shot_gui/slices.py` |
 | 1020 | `src/shared/python/optimization/casadi_backend.py` |
 | 1020 | `src/tools/bunker_shot_gui/render3d_vtk.py` |
 | 1018 | `src/tools/bunker_shot_gui/widgets.py` |
 | 1017 | `src/shared/python/shadow_tracker/contracts.py` |
-| 1017 | `src/tools/native_viewer_export/cli.py` |
 | 1015 | `src/shared/python/motion_matching/gs3dx_variants.py` |
+| 1015 | `src/tools/native_viewer_export/overlay.py` |
+| 1009 | `src/shared/python/config/model_pack_manifest.py` |
 | 1008 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
 | 1007 | `src/shared/python/grip_contact/simscape_grip_contact.py` |
-| 1001 | `src/engines/physics_engines/drake/python/motion_matching/fit_swing_autodiff.py` |
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
 | 998 | `src/engines/physics_engines/myosuite/python/myohand_grip_controller.py` |
@@ -119,15 +125,14 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 994 | `src/api/models/responses.py` |
 | 990 | `src/shared/python/estimation/map_estimator.py` |
 | 988 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_data_core.py` |
-| 981 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
-| 981 | `src/shared/python/workspace/necromatcher_video.py` |
+| 980 | `src/engines/physics_engines/mujoco/python/humanoid_grip_adapter.py` |
+| 979 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 975 | `src/api/routes/simulation_ws.py` |
-| 975 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 974 | `src/launchers/embedded_host.py` |
 | 973 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/golf_gui_r0/golf_camera_system.py` |
 | 973 | `src/shared/python/estimation/dime_observation_factors.py` |
 | 973 | `src/shared/python/motion_matching/club_only/fast_matching.py` |
-| 971 | `src/engines/physics_engines/mujoco/python/humanoid_grip_adapter.py` |
+| 970 | `src/shared/python/shadow_tracker/service.py` |
 | 967 | `src/shared/python/motion_matching/club_only/matrix_qualification.py` |
 | 965 | `src/shared/python/sidekick/process_calculators/pressure_drop_calculator/utils/gas_properties.py` |
 | 964 | `src/shared/python/loop_nullspace/plot_model.py` |
@@ -135,6 +140,8 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 962 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_whole_body_ik.m` |
 | 961 | `src/engines/physics_engines/opensim/python/muscle_analysis.py` |
 | 959 | `src/engines/physics_engines/mujoco/docker/gui/deepmind_control_suite_MuJoCo_GUI.py` |
+| 959 | `src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py` |
+| 958 | `src/tools/matched_swing_browser/gui.py` |
 | 957 | `src/bunkershot3d/solvers/mpm/solver.py` |
 | 956 | `src/shared/python/pendulum_simulator/gui/simulation_panel.py` |
 | 954 | `src/shared/python/grip_contact/pair_contact.py` |
@@ -142,7 +149,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 952 | `src/shared/python/pendulum_simulator/gui/panel_builders.py` |
 | 950 | `src/deployment/safety/monitor.py` |
 | 950 | `src/engines/physics_engines/pinocchio/python/force_adapter.py` |
-| 950 | `src/shared/python/dashboard/widgets.py` |
+| 948 | `src/shared/python/dashboard/widgets.py` |
 | 948 | `src/shared/python/motion_matching/pipeline/address.py` |
 | 948 | `src/shared/python/sidekick/process_calculators/acid_gas_dewpoint_calculator.py` |
 | 948 | `src/shared/python/signal_toolkit/signal_processing.py` |
@@ -157,9 +164,10 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
 | 924 | `src/research/differentiable/engine.py` |
 | 923 | `src/tools/bunker_shot_gui/export.py` |
-| 922 | `src/shared/python/shadow_tracker/service.py` |
 | 919 | `src/bunkershot3d/vandv/ledger.py` |
+| 917 | `src/shared/python/workspace/necromatcher.py` |
 | 913 | `src/engines/physics_engines/opensim/python/tour_matching/native_diagnostic_contract.py` |
+| 913 | `src/shared/python/motion_matching/anthropometric_geometry.py` |
 | 908 | `src/engines/physics_engines/opensim/python/grip_contact_osim_sim.py` |
 | 907 | `src/shared/python/model_appearance/body_meshes.py` |
 | 907 | `src/unreal_integration/mesh_loader.py` |
@@ -168,10 +176,8 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 897 | `src/shared/python/motion_matching/surrogate/compact/training.py` |
 | 896 | `src/bunkershot3d/solvers/mpm/ballreach.py` |
 | 896 | `src/launchers/launcher_layout_manager.py` |
-| 895 | `src/engines/physics_engines/pinocchio/python/motion_matching/fit_swing.py` |
+| 894 | `src/tools/model_explorer/gui.py` |
 | 892 | `src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/2D GUI/visualization/SkeletonPlotter.m` |
-| 892 | `src/shared/python/config/model_pack_manifest.py` |
-| 892 | `src/tools/matched_swing_browser/gui.py` |
 | 890 | `src/engines/physics_engines/opensim/python/msk_lift_predictive.py` |
 | 890 | `src/shared/python/sidekick/process_calculators/scrubber_calculator.py` |
 | 889 | `src/bunkershot3d/io/schema.py` |
@@ -179,11 +185,12 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 888 | `src/engines/pendulum_models/python/double_pendulum_model/ui/double_pendulum_gui.py` |
 | 887 | `src/shared/python/sidekick/process_calculators/syngas_compression_calculator.py` |
 | 887 | `src/tools/bunker_shot_gui/bridge.py` |
-| 886 | `src/tools/model_explorer/gui.py` |
 | 885 | `src/shared/python/estimation/dime_report_integration.py` |
 | 884 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/grip_modelling_tab.py` |
 | 884 | `src/shared/python/estimation/dime_learned_initializers.py` |
 | 883 | `src/shared/python/model_generation/converters/mjcf_converter.py` |
+| 882 | `src/shared/python/dashboard/advanced_analysis.py` |
+| 881 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
 | 879 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/2D GUI/visualization/SkeletonPlotter.m` |
 | 878 | `src/shared/python/grip_contact/simscape_grip_topology.py` |
 | 875 | `src/shared/python/sidekick/process_calculators/pressure_drop_calculator/pressure_drop_interface.py` |
@@ -191,7 +198,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 873 | `src/shared/python/pendulum_simulator/gui/base_pendulum_widget.py` |
 | 870 | `src/shared/python/model_generation/cli/main.py` |
 | 869 | `src/tools/simulation_backends_launcher/gui.py` |
-| 868 | `src/shared/python/workspace/necromatcher_video_jobs.py` |
+| 868 | `src/api/routes/bunker_workbench.py` |
 | 867 | `src/api/services/chat_service.py` |
 | 867 | `src/tools/training_controller/gui.py` |
 | 866 | `src/engines/feedback_observation_qualification.py` |
@@ -206,7 +213,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 853 | `src/shared/python/sidekick/process_calculators/constants.py` |
 | 852 | `src/engines/physics_engines/opensim/python/tour_matching/native_muscle_effort_adapter.py` |
 | 848 | `src/shared/python/motion_matching/club_only/reproduction.py` |
-| 847 | `src/api/routes/bunker_workbench.py` |
 | 846 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_render.m` |
 | 843 | `src/shared/python/motion_pipeline/orchestrator.py` |
 | 842 | `src/engines/physics_engines/opensim/python/msk_lift_model.py` |
@@ -214,6 +220,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 842 | `src/shared/python/gui_pkg/help_content.py` |
 | 842 | `src/shared/python/perturbation/cross_engine_runner.py` |
 | 841 | `src/engines/physics_engines/opensim/python/tour_matching/native_constrained_muscle.py` |
+| 841 | `src/shared/python/model_appearance/library.py` |
 | 841 | `src/shared/python/sidekick/ui/mixins/calculator_state_mixin.py` |
 | 840 | `src/api/routes/dataset.py` |
 | 840 | `src/tools/bunker_shot_gui/sandvolume.py` |
@@ -228,6 +235,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 830 | `src/research/deformable/objects.py` |
 | 830 | `src/shared/python/motion_pipeline/preprocessing/gap_fill.py` |
 | 827 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/MachineLearning/evaluate_matching_workflow.py` |
+| 827 | `src/shared/python/model_appearance/hand_backends/shadow_solver.py` |
 | 822 | `src/engines/physics_engines/mujoco/python/grip_lab_adapter.py` |
 | 822 | `src/shared/python/gui_pkg/help_system.py` |
 | 822 | `src/tools/capture_rig/layout_editor.py` |
@@ -243,7 +251,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 810 | `src/shared/python/humanoid_character_builder/mesh/mesh_processor.py` |
 | 809 | `src/shared/python/model_generation/converters/urdf_parser.py` |
 | 809 | `src/shared/python/pose_editor/widgets.py` |
-| 807 | `src/shared/python/model_appearance/library.py` |
+| 807 | `src/shared/python/shadow_tracker/tiger_markerless_retarget.py` |
 | 806 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/golf_gui_r0/golf_main_application.py` |
 | 806 | `src/launchers/_launcher_navigation_ui.py` |
 | 804 | `src/shared/python/spine/movement_variants.py` |

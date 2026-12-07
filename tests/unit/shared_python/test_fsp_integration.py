@@ -24,13 +24,17 @@ from src.shared.python.biomechanics.fsp_integration import (
 
 
 def make_synthetic_frames(n: int = 100) -> list[dict]:
-    """100 frames with clubhead velocity peaking at frame 50."""
+    """100 frames with clubhead velocity peaking at frame 50.
+
+    The Y wobble keeps the clubhead path non-collinear: both FSP dispatch
+    paths reject a line by contract since #16157.
+    """
     frames: list[dict] = []
     for i in range(n):
         vel = np.exp(-0.02 * (i - 50) ** 2)  # Gaussian peak at 50
         frames.append(
             {
-                "clubhead": np.array([float(i), 0.0, float(i) * 0.1]),
+                "clubhead": np.array([float(i), 0.5 * np.sin(0.1 * i), float(i) * 0.1]),
                 "clubhead_velocity": np.array([0.0, 0.0, vel]),
                 "lead_hand": np.array([float(i) * 0.5, 0.0, float(i) * 0.05]),
             }
@@ -192,10 +196,16 @@ class TestComputeSwingFsp:
         assert hasattr(result.plane, "centroid")
 
     def test_fsp_slope_planar_swing(self) -> None:
-        """Clubhead on z=0 plane -> slope approx 0 degrees."""
+        """Clubhead on z=0 plane -> slope approx 0 degrees.
+
+        Y varies non-linearly so the trajectory is planar but not collinear
+        (degenerate fits raise ValueError since #16157).
+        """
         frames = [
             {
-                "clubhead": np.array([float(i), float(i) * 0.1, 0.0]),
+                "clubhead": np.array(
+                    [float(i), float(i) * 0.1 + 0.5 * np.sin(0.2 * i), 0.0]
+                ),
                 "clubhead_velocity": np.array([0.0, 0.0, float(i)]),
                 "lead_hand": np.array([float(i) * 0.5, 0.0, 0.0]),
             }

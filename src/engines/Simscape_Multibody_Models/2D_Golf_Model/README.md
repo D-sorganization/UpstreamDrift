@@ -407,7 +407,7 @@ fprintf('  Wrist start: %.3f s\n', optimal_params.wrist_start);
 
 - [Parent Simscape README](../README.md) - Simscape models overview
 - [3D Model README](../3D_Golf_Model/README.md) - Full 3D model
-- [Engine Selection Guide](../../../docs/engine_selection_guide.md) - Compare engines
+- [Engine Selection Guide](../../../../docs/engines/engine_selection_guide.md) - Compare engines
 - [MATLAB Simscape Docs](https://www.mathworks.com/help/sm/) - Official documentation
 
 ## Citation
@@ -424,7 +424,7 @@ fprintf('  Wrist start: %.3f s\n', optimal_params.wrist_start);
 
 ## License
 
-MIT License - See [LICENSE](../../../LICENSE)
+MIT License - See [LICENSE](../../../../LICENSE)
 
 ## Support
 

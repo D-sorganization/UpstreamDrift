@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.shared.python.contracts import ensure, require
 from src.shared.python.core.handedness import (
@@ -39,6 +39,9 @@ from src.shared.python.grip_spec.validation import (
     require_fields_in_range,
     validate_grip_style_fields,
 )
+
+if TYPE_CHECKING:
+    from src.shared.python.grip_spec.landmarks import GripLandmarks
 
 
 def _default_hand_breadth_m() -> float:
@@ -191,7 +194,30 @@ class GripSpec:
             return -raw
         return raw
 
+    def grip_landmarks(self) -> GripLandmarks:
+        """Named anatomical landmarks and seating lines for this spec's hand size.
+
+        Derived from :attr:`hand_size`, so the same description drives every engine
+        and scales with the subject (#16113). It is deliberately *not* a hashed
+        field: the landmark scaffold is geometry, not authoring input, and PR-1 must
+        leave :attr:`spec_sha256` untouched.
+        """
+        from src.shared.python.grip_spec.landmarks import (
+            grip_landmarks,
+            stature_from_hand_length,
+        )
+
+        return grip_landmarks(
+            stature_from_hand_length(self.hand_size.length_m),
+            hand_length_m=self.hand_size.length_m,
+        )
+
     def to_grip_pose(self):
+        """Project this authoring spec to the mesh-facing :class:`GripPose`.
+
+        Resolves the per-hand force limits and delegates to
+        :mod:`grip_spec.projection`; recomputed on every call, never stored.
+        """
         from src.shared.python.grip_spec.projection import grip_pose_from_authoring_spec
         from src.shared.python.grip_spec.providers import resolve_grip_force_limits
 
@@ -202,11 +228,13 @@ class GripSpec:
 
     @property
     def spec_sha256(self) -> str:
+        """Hash of the canonical dict, the authoring identity used by run bundles."""
         from src.shared.python.grip_spec.serialization import canonical_spec_sha256
 
         return canonical_spec_sha256(self)
 
     def to_dict(self) -> dict[str, Any]:
+        """Canonical field dict (schema-tagged) that :meth:`from_dict` accepts."""
         from src.shared.python.grip_spec.serialization import (
             authoring_spec_to_canonical_dict,
         )
@@ -214,18 +242,21 @@ class GripSpec:
         return authoring_spec_to_canonical_dict(self)
 
     def to_json(self) -> str:
+        """Compact, key-sorted JSON of :meth:`to_dict` for fixtures and bundles."""
         import json
 
         return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> GripSpec:
+        """Rebuild a validated spec from a canonical :meth:`to_dict` payload."""
         from src.shared.python.grip_spec.serialization import authoring_spec_from_dict
 
         return authoring_spec_from_dict(payload)
 
     @classmethod
     def from_json(cls, text: str) -> GripSpec:
+        """Rebuild a validated spec from :meth:`to_json` text."""
         import json
 
         return cls.from_dict(json.loads(text))

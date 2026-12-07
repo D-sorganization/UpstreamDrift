@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,7 @@ LEG_MARKER_BODIES = {
 
 
 def sha(path: Path) -> str:
+    """SHA-256 hex digest of a file's bytes."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -84,6 +86,7 @@ def body_fixed_xyz(angles: np.ndarray) -> np.ndarray:
 
 
 def transform(rotation: np.ndarray, translation: np.ndarray) -> np.ndarray:
+    """Homogeneous 4x4 transform from a rotation and a translation."""
     t = np.eye(4)
     t[:3, :3] = rotation
     t[:3, 3] = translation
@@ -102,6 +105,7 @@ KNEE_PERMUTATION = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]], dtype=float)
 
 
 def read_osim(osim: Path) -> tuple[dict, dict]:
+    """Body inertial properties and joint offset frames from an OpenSim model file."""
     model = ET.parse(str(osim)).getroot().find("Model")
     bodies = {}
     for body in model.findall("BodySet/objects/Body"):
@@ -134,6 +138,7 @@ def read_osim(osim: Path) -> tuple[dict, dict]:
 
 
 def frame(entry: dict, which: str) -> np.ndarray:
+    """A joint's ``parent`` or ``child`` offset frame as a 4x4 transform."""
     return transform(
         body_fixed_xyz(entry[f"{which}_orientation"]), entry[f"{which}_translation"]
     )
@@ -142,6 +147,7 @@ def frame(entry: dict, which: str) -> np.ndarray:
 def leg_extension(
     bodies: dict, joints: dict, pelvis_body: str, hip_frame_in_pelvis: np.ndarray
 ) -> tuple[LowerLimbExtension, list[str]]:
+    """Rajagopal lower limbs hung from the pelvis body, with simplification notes."""
     specs: list[BodySpec] = []
     edges: list[JointSpec] = []
     notes = [
@@ -229,39 +235,44 @@ def leg_extension(
     )
 
 
-def main() -> int:
+@dataclass(frozen=True)
+class PelvisAlignment:
+    """Rigid registration of the OpenSim pelvis frame onto the native Hip frame."""
+
+    hip_from_pelvis: np.ndarray
+    residual_m: float
+    native_offsets: dict[str, list[float]]
+    opensim_offsets: dict[str, list[float]]
+
+
+def _parse_args() -> argparse.Namespace:
+    """Command-line inputs: the four source documents and the output directory."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upper", type=Path, required=True)
     parser.add_argument("--osim", type=Path, required=True)
     parser.add_argument("--native-candidate", type=Path, required=True)
     parser.add_argument("--os3-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    upper = json.loads(args.upper.read_text())
-    candidate = json.loads(args.native_candidate.read_text())
-    os3 = json.loads(args.os3_receipt.read_text())
-    bodies, joints = read_osim(args.osim)
+    return parser.parse_args()
 
-    # Pelvis alignment: OpenSim pelvis frame -> native Hip frame -> LowerTorso body.
+
+def _pelvis_alignment(candidate: dict, os3: dict) -> PelvisAlignment:
+    """Register the four waist markers; they must all sit on the native Hip frame."""
+    labels = candidate["marker_labels"]
     native_offsets = {
-        label: candidate["marker_offsets_m"][candidate["marker_labels"].index(label)]
-        for label in WAIST
+        label: candidate["marker_offsets_m"][labels.index(label)] for label in WAIST
     }
-    native_bodies = {
-        candidate["marker_bodies"][candidate["marker_labels"].index(label)]
-        for label in WAIST
-    }
+    native_bodies = {candidate["marker_bodies"][labels.index(label)] for label in WAIST}
     if native_bodies != {"Hip"}:
         raise ValueError("Waist markers must all sit on the native Hip frame")
     opensim_offsets = {label: os3["offsets"][label]["offset_m"] for label in WAIST}
     hip_from_pelvis, residual = pelvis_alignment(native_offsets, opensim_offsets)
-    hip_frame = next(f for f in upper["frames"] if f["name"] == "Hip")
-    lower_torso_from_pelvis = np.asarray(hip_frame["placement"]) @ hip_from_pelvis
-    extension, notes = leg_extension(
-        bodies, joints, hip_frame["body"], lower_torso_from_pelvis
-    )
+    return PelvisAlignment(hip_from_pelvis, residual, native_offsets, opensim_offsets)
 
-    contact = ContactSpec(
+
+def _contact_spec() -> ContactSpec:
+    """Placeholder Hunt-Crossley contact: heel and forefoot spheres on each calcaneus."""
+    return ContactSpec(
         law="hunt_crossley_coulomb",
         parameters={
             "stiffness_n_m": 5.0e4,
@@ -285,71 +296,51 @@ def main() -> int:
         "calcaneus geometry (mtp joint at x=0.162 m); FB-3/FB-4 calibrate them",
     )
 
-    markers: dict[str, MarkerAttachment] = {}
-    for label in tracked_labels():
-        if label in candidate["marker_labels"]:
-            i = candidate["marker_labels"].index(label)
-            markers[label] = MarkerAttachment(
-                candidate["marker_bodies"][i], tuple(candidate["marker_offsets_m"][i])
-            )
-        elif label in MARKER_SEGMENTS["left_leg"] + MARKER_SEGMENTS["right_leg"]:
-            side = "l" if label.startswith("L") else "r"
-            body = LEG_MARKER_BODIES[label[1:]]
-            markers[label] = MarkerAttachment(f"{body}_{side}", None)
-        else:
-            # Same segment as a native-attached marker (e.g. RShoulderTop, which
-            # the native lane excluded for having only 128 valid samples).
-            segment = next(
-                g for g, labels in MARKER_SEGMENTS.items() if label in labels
-            )
-            sibling = next(
-                (
-                    sib
-                    for sib in MARKER_SEGMENTS[segment]
-                    if sib in candidate["marker_labels"]
-                ),
-                None,
-            )
-            if sibling is None:
-                raise ValueError(f"No attachment source for tracked label {label}")
-            body = candidate["marker_bodies"][candidate["marker_labels"].index(sibling)]
-            markers[label] = MarkerAttachment(body, None)
 
-    document = derive_full_body_spec(
-        upper,
-        extension,
-        contact,
-        markers,
-        provenance=(
-            "full-body-v1 built by build_full_body_spec.py from the qualified native "
-            "upper-body spec and Rajagopal lower limbs; pelvis alignment by rigid "
-            f"registration of four waist markers (RMS {residual:.4f} m)"
-        ),
-    )
-    args.output.mkdir(parents=True, exist_ok=True)
-    spec_path = save_full_body_spec(document, args.output / "full_body_spec_v2.json")
-    receipt = {
+def _marker_attachment(label: str, candidate: dict) -> MarkerAttachment:
+    """Native offset when the candidate has one, else the leg body or a sibling's body."""
+    labels, bodies = candidate["marker_labels"], candidate["marker_bodies"]
+    if label in labels:
+        i = labels.index(label)
+        return MarkerAttachment(bodies[i], tuple(candidate["marker_offsets_m"][i]))
+    if label in MARKER_SEGMENTS["left_leg"] + MARKER_SEGMENTS["right_leg"]:
+        side = "l" if label.startswith("L") else "r"
+        return MarkerAttachment(f"{LEG_MARKER_BODIES[label[1:]]}_{side}", None)
+    # Same segment as a native-attached marker (e.g. RShoulderTop, which the
+    # native lane excluded for having only 128 valid samples).
+    segment = next(g for g, members in MARKER_SEGMENTS.items() if label in members)
+    sibling = next((s for s in MARKER_SEGMENTS[segment] if s in labels), None)
+    if sibling is None:
+        raise ValueError(f"No attachment source for tracked label {label}")
+    return MarkerAttachment(bodies[labels.index(sibling)], None)
+
+
+def _receipt(
+    args: argparse.Namespace,
+    document: dict,
+    spec_path: Path,
+    alignment: PelvisAlignment,
+    notes: list[str],
+    candidate: dict,
+) -> dict:
+    """Build receipt: spec digests, input hashes, sizes and the pelvis alignment."""
+    sources = (args.upper, args.osim, args.native_candidate, args.os3_receipt)
+    return {
         "spec_sha256": canonical_sha256(document),
         "spec_file_sha256": sha(spec_path),
         "inputs": {
             str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p): sha(p)
-            for p in (
-                args.upper,
-                args.osim,
-                args.native_candidate,
-                args.os3_receipt,
-                Path(__file__),
-            )
+            for p in (*sources, Path(__file__))
         },
         "native_candidate_sha256": candidate.get("source_sha256"),
         "coordinates": len(document["coordinate_order"]),
         "bodies": len(document["bodies"]),
         "joints": len(document["joints"]),
         "pelvis_alignment": {
-            "hip_from_opensim_pelvis": hip_from_pelvis.tolist(),
-            "rms_residual_m": residual,
-            "native_offsets_hip_frame_m": native_offsets,
-            "opensim_offsets_pelvis_frame_m": opensim_offsets,
+            "hip_from_opensim_pelvis": alignment.hip_from_pelvis.tolist(),
+            "rms_residual_m": alignment.residual_m,
+            "native_offsets_hip_frame_m": alignment.native_offsets,
+            "opensim_offsets_pelvis_frame_m": alignment.opensim_offsets,
             "note": "OS-3 offsets came from a 6.5 cm RMS unscaled fit; FB-4 recalibrates",
         },
         "simplifications": notes,
@@ -359,6 +350,42 @@ def main() -> int:
             if m["offset_m"] is not None
         ),
     }
+
+
+def main() -> int:
+    """Build the full-body spec and its receipt from the four source documents."""
+    args = _parse_args()
+    upper = json.loads(args.upper.read_text())
+    candidate = json.loads(args.native_candidate.read_text())
+    os3 = json.loads(args.os3_receipt.read_text())
+    bodies, joints = read_osim(args.osim)
+
+    # Pelvis alignment: OpenSim pelvis frame -> native Hip frame -> LowerTorso body.
+    alignment = _pelvis_alignment(candidate, os3)
+    hip_frame = next(f for f in upper["frames"] if f["name"] == "Hip")
+    lower_torso_from_pelvis = (
+        np.asarray(hip_frame["placement"]) @ alignment.hip_from_pelvis
+    )
+    extension, notes = leg_extension(
+        bodies, joints, hip_frame["body"], lower_torso_from_pelvis
+    )
+    markers = {
+        label: _marker_attachment(label, candidate) for label in tracked_labels()
+    }
+    document = derive_full_body_spec(
+        upper,
+        extension,
+        _contact_spec(),
+        markers,
+        provenance=(
+            "full-body-v1 built by build_full_body_spec.py from the qualified native "
+            "upper-body spec and Rajagopal lower limbs; pelvis alignment by rigid "
+            f"registration of four waist markers (RMS {alignment.residual_m:.4f} m)"
+        ),
+    )
+    args.output.mkdir(parents=True, exist_ok=True)
+    spec_path = save_full_body_spec(document, args.output / "full_body_spec_v2.json")
+    receipt = _receipt(args, document, spec_path, alignment, notes, candidate)
     (args.output / "build_receipt_v2.json").write_text(
         json.dumps(receipt, indent=2) + "\n"
     )

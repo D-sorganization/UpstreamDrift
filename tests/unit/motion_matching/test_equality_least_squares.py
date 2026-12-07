@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.equality_least_squares import (
+    EqualityLeastSquaresOptions,
     solve_equality_least_squares,
 )
 
@@ -18,18 +19,17 @@ def jacobian(x: np.ndarray) -> np.ndarray:
     return np.array([[1.0, 0.0], [-1.0, 1.0], [-2.0, 2.0], [0.0, 1.0]])
 
 
-def solve(**kwargs):
-    return solve_equality_least_squares(
-        residual,
-        jacobian,
-        np.zeros(2),
-        np.zeros(2),
-        np.full(2, 4.0),
-        equality_start=1,
-        projection=np.array([[0.2, 0.4]]),
-        max_iterations=20,
-        max_evaluations=kwargs.pop("max_evaluations", 30),
+def solve(*problem, **kwargs):
+    settings = {
+        "equality_start": 1,
+        "projection": np.array([[0.2, 0.4]]),
+        "max_iterations": 20,
+        "max_evaluations": 30,
         **kwargs,
+    }
+    return solve_equality_least_squares(
+        *(problem or (residual, jacobian, np.zeros(2), np.zeros(2), np.full(2, 4.0))),
+        options=EqualityLeastSquaresOptions(**settings),
     )
 
 
@@ -55,17 +55,7 @@ def test_hard_evaluation_budget_returns_unaccepted_evaluated_point() -> None:
 )
 def test_invalid_or_dependent_projection_is_rejected(projection: np.ndarray) -> None:
     with pytest.raises(ValueError, match="projection"):
-        solve_equality_least_squares(
-            residual,
-            jacobian,
-            np.zeros(2),
-            np.zeros(2),
-            np.full(2, 4.0),
-            equality_start=1,
-            projection=projection,
-            max_iterations=20,
-            max_evaluations=30,
-        )
+        solve(projection=projection)
 
 
 def test_objective_and_constraint_jacobians_match_centered_differences(
@@ -110,14 +100,12 @@ def test_scaled_units_return_physical_solution_and_budget_fallback(budget: int) 
         assert np.all(x >= 0) and np.all(x <= 4 * units)
         return residual(x / units)
 
-    result = solve_equality_least_squares(
+    result = solve(
         physical_residual,
         lambda x: jacobian(x / units) / units,
         initial,
         np.zeros(2),
         4 * units,
-        equality_start=1,
-        projection=np.array([[0.2, 0.4]]),
         max_iterations=30,
         max_evaluations=budget,
         variable_scales=2 * units,
@@ -172,17 +160,146 @@ def test_scaled_derivatives_and_bounds_use_affine_chain_rule(monkeypatch) -> Non
         return original(fun, y0, **kwargs)
 
     monkeypatch.setattr(module, "minimize", checked)
-    result = solve_equality_least_squares(
+    result = solve(
         residual,
         jacobian,
         initial,
         np.zeros(2),
         np.full(2, 4.0),
-        equality_start=1,
-        projection=np.array([[0.2, 0.4]]),
         max_iterations=40,
         max_evaluations=60,
         variable_scales=scales,
     )
     assert result.success
     np.testing.assert_allclose(result.x, [2.5, 2.5], atol=1e-7)
+
+
+def _quadratic_residual(x: np.ndarray) -> np.ndarray:
+    return np.array([x[0] - 2, x[1] ** 2 - x[0], x[1] - 3])
+
+
+def _quadratic_jacobian(x: np.ndarray) -> np.ndarray:
+    return np.array([[1.0, 0.0], [-1.0, 2 * x[1]], [0.0, 1.0]])
+
+
+def _bounded(res, jac, x0=(1.0, 0.5), lower=(0.0, 0.0), upper=(4.0, 4.0)) -> tuple:
+    return res, jac, np.array(x0), np.array(lower), np.array(upper)
+
+
+def test_golden_linear_converged_result_fields() -> None:
+    result = solve()
+    np.testing.assert_allclose(result.x, [2.5, 2.5], rtol=0, atol=1e-12)
+    assert result.fun == pytest.approx(0.5, abs=1e-12)
+    assert (result.nfev, result.status, result.nit) == (3, 0, 3)
+    np.testing.assert_array_equal(result.active_mask, [0, 0])
+
+
+@pytest.mark.parametrize(
+    ("budget", "expected_x", "expected_fun", "converged"),
+    [
+        (2, [1.0, 0.5], 7.25, False),
+        (3, [1.0, 0.5], 7.25, False),
+        (4, [2.6611098263697253, 1.6532587556409042], 2.250778181780494, False),
+        (6, [2.442526324242744, 1.577153858288416], 2.2203206906313357, False),
+        (100, [2.456957627224266, 1.567468541466892], 2.2609566527654246, True),
+    ],
+)
+def test_golden_nonlinear_budget_selects_smallest_projected_violation(
+    budget: int, expected_x: list[float], expected_fun: float, converged: bool
+) -> None:
+    """Infeasible fallbacks prefer smaller violation over lower cost."""
+    problem = _bounded(_quadratic_residual, _quadratic_jacobian)
+    result = solve(
+        *problem, projection=np.eye(1), max_iterations=50, max_evaluations=budget
+    )
+    assert bool(result.success) is converged
+    assert result.status == (0 if converged else 9)
+    assert result.nfev == (8 if converged else budget)
+    np.testing.assert_allclose(result.x, expected_x, rtol=1e-12, atol=0)
+    assert result.fun == pytest.approx(expected_fun, rel=1e-12)
+
+
+@pytest.mark.parametrize(("target", "expected_x", "mask"), [(-5, 0, -1), (5, 1, 1)])
+def test_active_mask_marks_lower_and_upper_bounds(
+    target: float, expected_x: float, mask: int
+) -> None:
+    result = solve(
+        lambda x: np.array([x[0] - target, x[1] - x[0], x[1] - target]),
+        lambda x: np.array([[1.0, 0.0], [-1.0, 1.0], [0.0, 1.0]]),
+        np.full(2, 0.5),
+        np.zeros(2),
+        np.ones(2),
+        projection=np.eye(1),
+        max_evaluations=100,
+    )
+    assert result.success
+    np.testing.assert_allclose(result.x, [expected_x, expected_x], atol=1e-10)
+    np.testing.assert_array_equal(result.active_mask, [mask, mask])
+
+
+def _never_called(x: np.ndarray) -> np.ndarray:
+    raise AssertionError("residual must not be evaluated for invalid inputs")
+
+
+@pytest.mark.parametrize(
+    ("x0", "lower", "upper"),
+    [
+        ([[0.0, 0.0]], [[0.0, 0.0]], [[1.0, 1.0]]),
+        ([], [], []),
+        ([0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0]),
+        ([0.0, np.nan], [0.0, 0.0], [1.0, 1.0]),
+        ([0.0, 0.0], [0.0, -np.inf], [1.0, 1.0]),
+        ([0.0, 0.0], [0.0, 0.0], [1.0, 0.0]),
+        ([-0.1, 0.0], [0.0, 0.0], [1.0, 1.0]),
+        ([0.0, 1.1], [0.0, 0.0], [1.0, 1.0]),
+    ],
+)
+def test_invalid_bounded_initial_variables_are_rejected(x0, lower, upper) -> None:
+    with pytest.raises(ValueError, match="^Invalid bounded initial variables$"):
+        solve(*_bounded(_never_called, jacobian, x0, lower, upper))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"projection": v}, "projection")
+        for v in ([1.0], np.ones((3, 2)), np.zeros((0, 2)))
+    ]
+    + [
+        ({key: value}, "location, budget or tolerance")
+        for key, value in [
+            ("equality_start", True),
+            ("equality_start", -1),
+            ("equality_start", 1.0),
+            ("max_iterations", 0),
+            ("max_evaluations", 2.0),
+            ("constraint_tolerance", 0.0),
+            ("constraint_tolerance", float("nan")),
+        ]
+    ],
+)
+def test_options_contract_rejects_invalid_settings(overrides, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        solve(*_bounded(_never_called, jacobian, (0.0, 0.0)), **overrides)
+
+
+def test_unrepresentable_scaled_bounds_are_rejected() -> None:
+    problem = _bounded(_never_called, jacobian, (0.0, 0.0), (-1e300, 0.0), (1e300, 4.0))
+    with pytest.raises(ValueError, match="^Unrepresentable bounds for variable"):
+        solve(*problem, variable_scales=np.array([1e-300, 1.0]))
+
+
+@pytest.mark.parametrize(
+    ("res", "jac", "start", "message"),
+    [
+        (lambda x: np.zeros((1, 4)), jacobian, 1, "residual or equality row range"),
+        (lambda x: np.zeros(2), jacobian, 1, "residual or equality row range"),
+        (lambda x: np.array([0.0, 0.0, np.inf]), jacobian, 1, "residual or equality"),
+        (residual, jacobian, 3, "residual or equality row range"),
+        (residual, lambda x: np.ones((4, 3)), 1, "residual Jacobian"),
+        (residual, lambda x: np.full((4, 2), np.nan), 1, "residual Jacobian"),
+    ],
+)
+def test_invalid_residual_or_jacobian_is_rejected(res, jac, start, message) -> None:
+    with pytest.raises(ValueError, match=f"Invalid finite {message}"):
+        solve(*_bounded(res, jac, (0.0, 0.0)), equality_start=start)

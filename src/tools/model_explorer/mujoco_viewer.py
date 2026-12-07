@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import defusedxml.ElementTree as ET
 import numpy as np
+from PyQt6 import sip
 from PyQt6.QtCore import QPointF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QMouseEvent, QPixmap, QWheelEvent
 from PyQt6.QtWidgets import (
@@ -97,10 +98,11 @@ class MuJoCoViewerWidget(QWidget):
         self._setup_ui()
         self._setup_renderer()
 
-        # Render timer, parented so it dies with the widget: an orphan timer
-        # would keep firing _update_render on an already-deleted viewport.
+        # The viewport can die before the parented timer during Qt teardown.
+        # Stop promptly; _update_render also rejects callbacks already queued.
         self._render_timer = QTimer(self)
         self._render_timer.timeout.connect(self._update_render)
+        self._viewport.destroyed.connect(self._render_timer.stop)
         self._render_timer.start(50)  # 20 FPS
 
     def _setup_ui(self) -> None:
@@ -348,31 +350,42 @@ class MuJoCoViewerWidget(QWidget):
         return errors
 
     def _update_render(self) -> None:
-        """Update the rendered image."""
-        if not self._renderer:
+        """Update the rendered image.
+
+        Design by Contract
+        ------------------
+        Post: every viewport touch is adjacent to its own liveness check; a
+        teardown landing while ``render()`` is in flight ends the slot
+        silently instead of raising into the Qt event loop (merge-group run
+        46265745529 evicted queue group pr-16041 through this gap).
+        """
+        if not self._renderer or sip.isdeleted(self._viewport):
             return
 
+        viewport_size = self._viewport.size()
         image = self._renderer.render()
-        if image is not None:
-            # Convert numpy array to QImage
-            h, w, c = image.shape
-            bytes_per_line = c * w
-            q_image = QImage(
-                image.data,
-                w,
-                h,
-                bytes_per_line,
-                QImage.Format.Format_RGB888,
-            )
-            pixmap = QPixmap.fromImage(q_image)
+        if image is None or sip.isdeleted(self._viewport):
+            return
 
-            # Scale to fit viewport
-            scaled = pixmap.scaled(
-                self._viewport.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._viewport.setPixmap(scaled)
+        # Convert numpy array to QImage
+        h, w, c = image.shape
+        bytes_per_line = c * w
+        q_image = QImage(
+            image.data,
+            w,
+            h,
+            bytes_per_line,
+            QImage.Format.Format_RGB888,
+        )
+        pixmap = QPixmap.fromImage(q_image)
+
+        # Scale to fit the size captured before the render call
+        scaled = pixmap.scaled(
+            viewport_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._viewport.setPixmap(scaled)
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:
         """Handle mouse press for camera control."""

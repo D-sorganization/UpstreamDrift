@@ -4,12 +4,12 @@
   "epic": 9546,
   "audit_snapshot": {
     "upstreamdrift": "1f69a51fce997932f04a6ad1dd95bf4d065ba971",
-    "tools": "3d93bb2c89813e17551814d3be7e895f791e29af",
+    "tools": "33801e4c9d7922d92a86d24da5b1a1a51e33ff93",
     "recorded_on": "2026-09-04"
   },
   "reconciled_against": {
     "upstreamdrift": "31dee3780bc70a05988ef7b6a9732fdb5a88e86f",
-    "tools": "f468d80f3e0a78e611051edaf95fea43bdf75973",
+    "tools": "33801e4c9d7922d92a86d24da5b1a1a51e33ff93",
     "reconciled_on": "2026-11-23"
   },
   "release_claim": "code_verified_only",

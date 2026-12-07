@@ -232,7 +232,7 @@
           "inertia_com_kg_m2": [
             [0.0009362094734777109, 0.0, 0.0],
             [0.0, 0.0010155456440247505, 0.0],
-            [0.0, 0.0, 0.00019518751016286455]
+            [0.0, 0.0, 0.0007807500406514582]
           ],
           "mass_kg": 0.6317999999999999,
           "name": "solid_reference:GolfSwing3D_Kinetic/Left Elbow Joint/Spherical Solid/forearm_proximal",
@@ -253,7 +253,7 @@
           "inertia_com_kg_m2": [
             [0.0009362094734777109, 0.0, 0.0],
             [0.0, 0.0010155456440247505, 0.0],
-            [0.0, 0.0, 0.00019518751016286455]
+            [0.0, 0.0, 0.0007807500406514582]
           ],
           "mass_kg": 0.6317999999999999,
           "name": "solid_reference:GolfSwing3D_Kinetic/Left Forearm/LLowerForearm/forearm_distal",
@@ -421,7 +421,7 @@
           "inertia_com_kg_m2": [
             [0.0009362094734777109, 0.0, 0.0],
             [0.0, 0.0010155456440247505, 0.0],
-            [0.0, 0.0, 0.00019518751016286455]
+            [0.0, 0.0, 0.0007807500406514582]
           ],
           "mass_kg": 0.6317999999999999,
           "name": "solid_reference:GolfSwing3D_Kinetic/Right Elbow Joint/Spherical Solid1/forearm_proximal",
@@ -442,7 +442,7 @@
           "inertia_com_kg_m2": [
             [0.0009362094734777109, 0.0, 0.0],
             [0.0, 0.0010155456440247505, 0.0],
-            [0.0, 0.0, 0.00019518751016286455]
+            [0.0, 0.0, 0.0007807500406514582]
           ],
           "mass_kg": 0.6317999999999999,
           "name": "solid_reference:GolfSwing3D_Kinetic/Right Forearm/RLowerForearm/forearm_distal",
@@ -1934,7 +1934,7 @@
   },
   "upper_body_qualification": "anthropometric geometry (AN-1); unqualified until Simscape parity",
   "upper_body_schema_version": 1,
-  "upper_body_sha256": "77ff2c88ccbfc4ceb2c59500fa60affd916cdf73b665cf441f1c6920f185c440",
+  "upper_body_sha256": "6f0ab8c6a2d73bbd2494a937aa035c8c9d2e2d644f76e803fcde9b038d694a2b",
   "visual_hints": {
     "capsule_radius_m": {
       "femur_l": 0.072,

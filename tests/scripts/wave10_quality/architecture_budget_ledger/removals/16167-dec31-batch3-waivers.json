@@ -1,0 +1,21 @@
+{
+  "issue": 16167,
+  "reason": "generate_representative_assets, ParametricBuilder.add_segment, and load_club_target_c3d met the architecture budget (PR #16167)",
+  "removed": [
+    [
+      "scripts/companion_screenshots.py",
+      "generate_representative_assets",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/model_generation/builders/parametric_builder.py",
+      "ParametricBuilder.add_segment",
+      "parameters"
+    ],
+    [
+      "src/shared/python/motion_matching/loaders/c3d.py",
+      "load_club_target_c3d",
+      "function-lines"
+    ]
+  ]
+}

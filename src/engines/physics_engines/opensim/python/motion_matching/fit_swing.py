@@ -225,6 +225,85 @@ def _check_target(target: ClubTarget) -> None:
         )
 
 
+def _coefficient_box(
+    options: FitOptions, d: int
+) -> tuple[float, NDArray[np.float64], NDArray[np.float64]]:
+    """Return ``(bound, lb, ub)`` for the symmetric ``+/-coeff_bound`` box.
+
+    Raises:
+        ValueError: If ``options.coeff_bound`` is not a positive finite scalar.
+    """
+    bound = float(options.coeff_bound)
+    if not (np.isfinite(bound) and bound > 0):
+        raise ValueError(
+            f"FitOptions.coeff_bound must be a positive finite scalar, got {bound}"
+        )
+    lb = np.full(d, -bound, dtype=np.float64)
+    ub = np.full(d, +bound, dtype=np.float64)
+    return bound, lb, ub
+
+
+def _recording_cost(
+    target: ClubTarget,
+    simulate_fn: Callable[[NDArray[np.float64]], SimOutput],
+    options: FitOptions,
+    history: list[float],
+    n_eval: dict[str, int],
+) -> Callable[[NDArray[np.float64]], float]:
+    """Return the SLSQP objective, appending every cost to ``history``.
+
+    ``n_eval["count"]`` counts calls; a raising ``compute_cost`` is logged
+    with the call index and re-raised.
+    """
+
+    def J(theta: NDArray[np.float64]) -> float:
+        n_eval["count"] += 1
+        try:
+            cost, _ = compute_cost(
+                np.asarray(theta, dtype=np.float64),
+                target,
+                simulate_fn,
+                options.cost_options,
+            )
+        except Exception:  # noqa: BLE001 - logged + re-raised
+            logger.exception("compute_cost raised at iter=%d", n_eval["count"])
+            raise
+        history.append(cost)
+        if options.verbose:
+            logger.info("fit_swing_opensim iter=%d J=%.6e", n_eval["count"], cost)
+        return cost
+
+    return J
+
+
+def _validated_optimum(res: Any, n_joints: int, bound: float) -> NDArray[np.float64]:
+    """Validate the optimizer's ``x`` against the per-letter coefficient box.
+
+    Spec §2.2: post-fit ``theta_optimal`` must satisfy length+finiteness
+    before downstream code consumes it. The box is symmetric
+    ``[-coeff_bound, +coeff_bound]`` per letter, so any infeasible solver
+    step surfaces here.
+    """
+    bound_table = {
+        chr(ord("A") + col): (-bound, bound) for col in range(POLY_ORDER_PER_JOINT)
+    }
+    return validate_theta(
+        np.asarray(res.x, dtype=np.float64),
+        n_joints=n_joints,
+        bounds=bound_table,
+        name="theta_optimal",
+    )
+
+
+def _check_fit_postconditions(result: FitResult, d: int) -> None:
+    """History is non-empty, the cost finite, and ``theta`` has length ``d``."""
+    assert result.history, "FitResult.history must not be empty"
+    assert np.isfinite(result.final_cost), "FitResult.cost must be finite"
+    assert result.theta_optimal.shape == (d,), (
+        f"FitResult.theta shape {result.theta_optimal.shape} != ({d},)"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Public driver
 # --------------------------------------------------------------------------- #
@@ -268,13 +347,7 @@ def fit_swing_opensim(
     n_joints = _resolve_n_joints(options)
     d = n_joints * POLY_ORDER_PER_JOINT
 
-    bound = float(options.coeff_bound)
-    if not (np.isfinite(bound) and bound > 0):
-        raise ValueError(
-            f"FitOptions.coeff_bound must be a positive finite scalar, got {bound}"
-        )
-    lb = np.full(d, -bound, dtype=np.float64)
-    ub = np.full(d, +bound, dtype=np.float64)
+    bound, lb, ub = _coefficient_box(options, d)
 
     simulate_fn = _resolve_simulate_fn(options)
     theta0 = _resolve_theta0(options, lb, ub)
@@ -282,22 +355,7 @@ def fit_swing_opensim(
     history: list[float] = []
     n_eval = {"count": 0}
 
-    def J(theta: NDArray[np.float64]) -> float:
-        n_eval["count"] += 1
-        try:
-            cost, _ = compute_cost(
-                np.asarray(theta, dtype=np.float64),
-                target,
-                simulate_fn,
-                options.cost_options,
-            )
-        except Exception:  # noqa: BLE001 - logged + re-raised
-            logger.exception("compute_cost raised at iter=%d", n_eval["count"])
-            raise
-        history.append(cost)
-        if options.verbose:
-            logger.info("fit_swing_opensim iter=%d J=%.6e", n_eval["count"], cost)
-        return cost
+    J = _recording_cost(target, simulate_fn, options, history, n_eval)
 
     bounds: list[tuple[float, float]] = list(zip(lb.tolist(), ub.tolist(), strict=True))
 
@@ -316,19 +374,7 @@ def fit_swing_opensim(
     if not np.isfinite(final_cost):
         status = "failed"
 
-    # Spec §2.2: post-fit ``theta_optimal`` must satisfy length+finiteness
-    # before downstream code consumes it. The optimizer's box bounds are
-    # symmetric ``[-coeff_bound, +coeff_bound]`` per letter, so we pass
-    # the same bounds to surface any infeasible solver step.
-    bound_table = {
-        chr(ord("A") + col): (-bound, bound) for col in range(POLY_ORDER_PER_JOINT)
-    }
-    theta_opt = validate_theta(
-        np.asarray(res.x, dtype=np.float64),
-        n_joints=n_joints,
-        bounds=bound_table,
-        name="theta_optimal",
-    )
+    theta_opt = _validated_optimum(res, n_joints, bound)
 
     prov = make_provenance_fields(opensim, "opensim", target=target)
     result = FitResult(
@@ -348,11 +394,5 @@ def fit_swing_opensim(
         timestamp_utc=prov["timestamp_utc"],
     )
 
-    # Postcondition: history should be non-empty and end at the reported cost
-    # within floating-point tolerance.
-    assert result.history, "FitResult.history must not be empty"
-    assert np.isfinite(result.final_cost), "FitResult.cost must be finite"
-    assert result.theta_optimal.shape == (d,), (
-        f"FitResult.theta shape {result.theta_optimal.shape} != ({d},)"
-    )
+    _check_fit_postconditions(result, d)
     return result

@@ -6,6 +6,7 @@ import pytest
 
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.impact_optimization.speed_continuation import (
+    ContinuationPoint,
     LadderSpec,
     binding_report,
     source_band_from_capacity,
@@ -330,3 +331,100 @@ def test_source_band_from_capacity_refuses_a_capacity_without_references() -> No
     assert cap.tau_lower_reference_positive_nm is None
     with pytest.raises(ContractViolationError):
         source_band_from_capacity(dataclasses.replace(cap), env)
+
+
+def _scripted(monkeypatch, decide):
+    """Run 100, 105, 110 mph with a scripted solver. ``decide`` returns knots."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.shared.python.impact_optimization import speed_continuation as mod
+
+    seeds: list[np.ndarray | None] = []
+
+    def fake(
+        rollout,
+        baseline_torque_nm,
+        times_s,
+        target,
+        envelope,
+        trust_region,
+        config=None,
+        initial_knots=None,
+    ):
+        seeds.append(
+            None if initial_knots is None else np.array(initial_knots, copy=True)
+        )
+        knots, ok, achieved = decide(float(target.speed_mph))
+        return SimpleNamespace(
+            knots=np.array(knots, dtype=float, copy=True),
+            tolerances_met=ok,
+            achieved_speed_mph=achieved,
+        )
+
+    monkeypatch.setattr(mod, "solve_impact_trajectory", fake)
+    res = run_speed_continuation(
+        rollout=plant,
+        baseline_torque_nm=BASE,
+        times_s=TIMES,
+        envelope=_envelope(),
+        trust_region=_trust(2000.0),
+        config=OptimiserConfig(n_knots=5, seed=0, max_iterations=5),
+        ladder=LadderSpec(start_mph=100.0, stop_mph=110.0, step_mph=5.0),
+    )
+    return res, seeds
+
+
+def test_real_ladder_records_a_warm_start_from_the_previous_accepted_rung() -> None:
+    """Each accepted rung of 100 -> 110 mph seeds the next solve."""
+    res = _run(_envelope(), start_mph=100.0, stop_mph=110.0, step_mph=5.0)
+    assert [p.speed_target_mph for p in res.points] == [100.0, 105.0, 110.0]
+    assert all(p.feasible for p in res.points)
+    assert [p.warm_start_mph for p in res.points] == [None, 100.0, 105.0]
+
+
+def test_a_rejected_rung_does_not_poison_the_next_warm_start(monkeypatch) -> None:
+    """A failed solve is kept on the ladder, but it does not become the seed."""
+    import numpy as np
+
+    accepted = np.full((5, 3), 1.0)
+    rejected = np.full((5, 3), 9.0)
+
+    def decide(speed: float):
+        if speed == 105.0:
+            return rejected, False, 80.0
+        return accepted, True, speed
+
+    res, seeds = _scripted(monkeypatch, decide)
+    assert seeds[0] is None
+    np.testing.assert_allclose(seeds[1], accepted)
+    np.testing.assert_allclose(seeds[2], accepted)
+    assert res.points[1].feasible is False
+    assert [p.warm_start_mph for p in res.points] == [None, 100.0, 100.0]
+
+
+def test_rungs_stay_cold_until_one_is_accepted(monkeypatch) -> None:
+    """Before the first accepted rung, every solve starts at the matched swing."""
+    import numpy as np
+
+    rejected = np.full((5, 3), 9.0)
+    accepted = np.full((5, 3), 1.0)
+
+    def decide(speed: float):
+        if speed == 100.0:
+            return rejected, False, 80.0
+        return accepted, True, speed
+
+    res, seeds = _scripted(monkeypatch, decide)
+    assert seeds[0] is None
+    assert seeds[1] is None
+    np.testing.assert_allclose(seeds[2], accepted)
+    assert [p.warm_start_mph for p in res.points] == [None, None, 105.0]
+
+
+def test_warm_start_from_the_same_rung_is_rejected() -> None:
+    from types import SimpleNamespace
+
+    with pytest.raises(ContractViolationError):
+        ContinuationPoint(100.0, SimpleNamespace(), True, 100.0)

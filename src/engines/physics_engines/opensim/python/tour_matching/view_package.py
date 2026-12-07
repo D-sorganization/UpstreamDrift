@@ -26,7 +26,7 @@ Provides:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import enum
 import hashlib
@@ -329,29 +329,120 @@ def _render_scene_still(
     plt.close(fig)
 
 
+@dataclass(frozen=True)
+class ViewPackageOptions:
+    """Options for :func:`build_golf_view_package`; mistyped fields raise ValueError."""
+
+    motion_status: MotionStatus = MotionStatus.ACCEPTED_DYNAMIC
+    camera_preset: CameraPreset = CameraPreset.FRONT_VIEW
+    output_dir: Path | str | None = None
+    export_video: bool = False
+    expected_model_sha256: str | None = None
+    expected_motion_hash: str | None = None
+    asset_base_dir: Path | str | None = None
+    swing_events: SwingEvents | None = None
+
+    def __post_init__(self) -> None:
+        """Fail closed on mistyped options (Design by Contract)."""
+        for name, allowed in _OPTION_TYPES.items():
+            value = getattr(self, name)
+            if not isinstance(value, allowed):
+                kinds = ", ".join(t.__name__ for t in allowed)
+                raise ValueError(f"{name} must be one of ({kinds}), got {value!r}")
+
+
+_OPTION_TYPES: dict[str, tuple[type, ...]] = {
+    "motion_status": (MotionStatus,),
+    "camera_preset": (CameraPreset,),
+    "output_dir": (str, Path, type(None)),
+    "export_video": (bool,),
+    "expected_model_sha256": (str, type(None)),
+    "expected_motion_hash": (str, type(None)),
+    "asset_base_dir": (str, Path, type(None)),
+    "swing_events": (SwingEvents, type(None)),
+}
+
+_KEYFRAME_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("address", "01_address", "Address Pose", "address_s"),
+    ("top", "02_top_of_backswing", "Top of Backswing (G1)", "top_of_backswing_s"),
+    ("impact", "03_impact", "Ball Impact (G2)", "impact_s"),
+    ("finish", "04_finish", "Follow-Through Finish (G3)", "finish_s"),
+)
+
+
+def _resolve_swing_events(times: Array, events: SwingEvents | None) -> SwingEvents:
+    """Return supplied swing events or proportional milestones over the time span."""
+    if events is not None:
+        return events
+    t_start_s, t_finish_s = float(times[0]), float(times[-1])
+    dt_span = t_finish_s - t_start_s
+    return SwingEvents(
+        address_s=t_start_s,
+        takeaway_s=t_start_s + 0.35 * dt_span,
+        top_of_backswing_s=t_start_s + 0.65 * dt_span,
+        impact_s=t_start_s + 0.80 * dt_span,
+        finish_s=t_finish_s,
+    )
+
+
+def _render_keyframe_stills(
+    motion_name: str,
+    events: SwingEvents,
+    club_name: str,
+    opts: ViewPackageOptions,
+) -> KeyframeStillsPackage:
+    """Render the four milestone stills under ``output_dir`` and record them."""
+    stills_dir = Path(str(opts.output_dir)) / "keyframe_stills"
+    stills_dir.mkdir(parents=True, exist_ok=True)
+    cam_view = get_golf_camera_view(opts.camera_preset)
+    paths: dict[str, str] = {}
+    for key, suffix, title, event_attr in _KEYFRAME_SPECS:
+        still_path = stills_dir / f"{motion_name}_{suffix}.png"
+        time_s = getattr(events, event_attr)
+        status_name = opts.motion_status.name
+        _render_scene_still(still_path, title, cam_view, status_name, time_s, club_name)
+        paths[key] = str(still_path)
+    return KeyframeStillsPackage(
+        address_still_path=paths["address"],
+        top_still_path=paths["top"],
+        impact_still_path=paths["impact"],
+        finish_still_path=paths["finish"],
+        camera_preset=opts.camera_preset,
+        event_timestamps_s={k: getattr(events, a) for k, _, _, a in _KEYFRAME_SPECS},
+    )
+
+
+def _export_package_video(
+    package: GolfNativeViewPackage,
+    trajectory: FullSwingTrajectory,
+    opts: ViewPackageOptions,
+) -> str:
+    """Export the swing video from a ``pkg_``-prefixed preview of ``package``."""
+    name = package.motion_name
+    preview = replace(package, package_id=f"pkg_{name}", package_sha256="")
+    video_out = Path(str(opts.output_dir)) / f"{name}_full_swing.mp4"
+    return str(export_reproducible_video(preview, trajectory, video_out, fps=30))
+
+
 def build_golf_view_package(
     model_variant: GolfModelVariant,
     motion_trajectory: FullSwingTrajectory,
     motion_name: str,
     frame_range: tuple[int, int],
-    motion_status: MotionStatus = MotionStatus.ACCEPTED_DYNAMIC,
-    camera_preset: CameraPreset = CameraPreset.FRONT_VIEW,
-    output_dir: Path | str | None = None,
-    export_video: bool = False,
-    expected_model_sha256: str | None = None,
-    expected_motion_hash: str | None = None,
-    asset_base_dir: Path | str | None = None,
-    swing_events: SwingEvents | None = None,
+    options: ViewPackageOptions | None = None,
 ) -> GolfNativeViewPackage:
     """Build and package native viewer release evidence for OpenSim golf humanoid."""
+    opts = options if options is not None else ViewPackageOptions()
+    motion_status = opts.motion_status
+    camera_preset = opts.camera_preset
     validate_view_package_specification(
         model_variant=model_variant,
         motion_trajectory=motion_trajectory,
         motion_name=motion_name,
         frame_range=frame_range,
-        expected_model_sha256=expected_model_sha256,
-        expected_motion_hash=expected_motion_hash,
-        asset_base_dir=asset_base_dir,
+        expected_model_sha256=opts.expected_model_sha256,
+        expected_motion_hash=opts.expected_motion_hash,
+        asset_base_dir=opts.asset_base_dir,
     )
 
     times = motion_trajectory.time_s
@@ -386,118 +477,18 @@ def build_golf_view_package(
         else "UNVERIFIED",
     }
 
-    # Extract swing milestone events
-    if swing_events is not None:
-        events = swing_events
-    else:
-        t_start_s = float(times[0])
-        t_finish_s = float(times[-1])
-        dt_span = t_finish_s - t_start_s
-        events = SwingEvents(
-            address_s=t_start_s,
-            takeaway_s=t_start_s + 0.35 * dt_span,
-            top_of_backswing_s=t_start_s + 0.65 * dt_span,
-            impact_s=t_start_s + 0.80 * dt_span,
-            finish_s=t_finish_s,
-        )
-    cam_view = get_golf_camera_view(camera_preset)
-
-    stills_package: KeyframeStillsPackage | None = None
-    video_path: str | None = None
-
-    if output_dir is not None:
-        out_root = Path(output_dir)
-        stills_dir = out_root / "keyframe_stills"
-        stills_dir.mkdir(parents=True, exist_ok=True)
-
-        club = model_variant.equipment
-        c_name = club.club_name if club else "Club"
-
-        addr_path = stills_dir / f"{motion_name}_01_address.png"
-        top_path = stills_dir / f"{motion_name}_02_top_of_backswing.png"
-        imp_path = stills_dir / f"{motion_name}_03_impact.png"
-        fin_path = stills_dir / f"{motion_name}_04_finish.png"
-
-        _render_scene_still(
-            addr_path,
-            "Address Pose",
-            cam_view,
-            motion_status.name,
-            events.address_s,
-            c_name,
-        )
-        _render_scene_still(
-            top_path,
-            "Top of Backswing (G1)",
-            cam_view,
-            motion_status.name,
-            events.top_of_backswing_s,
-            c_name,
-        )
-        _render_scene_still(
-            imp_path,
-            "Ball Impact (G2)",
-            cam_view,
-            motion_status.name,
-            events.impact_s,
-            c_name,
-        )
-        _render_scene_still(
-            fin_path,
-            "Follow-Through Finish (G3)",
-            cam_view,
-            motion_status.name,
-            events.finish_s,
-            c_name,
-        )
-
-        stills_package = KeyframeStillsPackage(
-            address_still_path=str(addr_path),
-            top_still_path=str(top_path),
-            impact_still_path=str(imp_path),
-            finish_still_path=str(fin_path),
-            camera_preset=camera_preset,
-            event_timestamps_s={
-                "address": events.address_s,
-                "top": events.top_of_backswing_s,
-                "impact": events.impact_s,
-                "finish": events.finish_s,
-            },
-        )
-
-        if export_video:
-            vid_out = out_root / f"{motion_name}_full_swing.mp4"
-            actual_video_path = export_reproducible_video(
-                view_package=GolfNativeViewPackage(
-                    package_id=f"pkg_{motion_name}",
-                    model_variant_id=model_variant.variant_id,
-                    model_sha256=model_variant.skeleton.base_model_sha256,
-                    motion_name=motion_name,
-                    motion_hash=compute_trajectory_hash(motion_trajectory),
-                    motion_status=motion_status,
-                    frame_range=frame_range,
-                    duration_s=duration_s,
-                    fps=fps,
-                    club_name=c_name,
-                    club_asset_path=club.geometry_asset_path if club else "",
-                    camera_preset=camera_preset,
-                    layers=layers,
-                    muscles_available=muscles_avail,
-                    receipt_status_summary=status_summary,
-                    keyframe_stills=stills_package,
-                    video_export_path=None,
-                ),
-                trajectory=motion_trajectory,
-                output_path=vid_out,
-                fps=30,
-            )
-            video_path = str(actual_video_path)
-
     equip = model_variant.equipment
     club_name_str = equip.club_name if equip else "Club"
     club_path_str = equip.geometry_asset_path if equip else ""
 
-    return GolfNativeViewPackage(
+    stills_package: KeyframeStillsPackage | None = None
+    if opts.output_dir is not None:
+        events = _resolve_swing_events(times, opts.swing_events)
+        stills_package = _render_keyframe_stills(
+            motion_name, events, club_name_str, opts
+        )
+
+    package = GolfNativeViewPackage(
         package_id=f"view_pkg_{motion_name}",
         model_variant_id=model_variant.variant_id,
         model_sha256=model_variant.skeleton.base_model_sha256,
@@ -514,8 +505,12 @@ def build_golf_view_package(
         muscles_available=muscles_avail,
         receipt_status_summary=status_summary,
         keyframe_stills=stills_package,
-        video_export_path=video_path,
+        video_export_path=None,
     )
+    if opts.output_dir is not None and opts.export_video:
+        video_path = _export_package_video(package, motion_trajectory, opts)
+        package = replace(package, video_export_path=video_path)
+    return package
 
 
 def reset_viewer_to_address(
