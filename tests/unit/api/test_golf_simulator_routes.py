@@ -10,7 +10,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.api.routes.golf_simulator import router, reset_simulator_state
+from src.api.routes import golf_simulator
+from src.api.routes.golf_simulator import (
+    router,
+    simulator_lifespan,
+    simulator_runtime,
+)
+from src.api.routes.golf_simulator import reset_simulator_state
+from src.shared.python.golf_simulator.adapters.fake import FakeSimulatorAdapter
 
 pytestmark = pytest.mark.unit
 
@@ -18,13 +25,33 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(autouse=True)
 def _reset_state() -> None:
     reset_simulator_state()
+    yield
+    reset_simulator_state()
+
+
+def _build_app() -> FastAPI:
+    app = FastAPI(lifespan=simulator_lifespan)
+    app.include_router(router)
+    return app
 
 
 @pytest.fixture
 def client() -> TestClient:
-    app = FastAPI()
-    app.include_router(router)
-    return TestClient(app)
+    with TestClient(_build_app()) as result:
+        yield result
+
+
+def _spy_adapters(monkeypatch: pytest.MonkeyPatch) -> list[FakeSimulatorAdapter]:
+    """Route every destination through a tracked fake adapter."""
+    created: list[FakeSimulatorAdapter] = []
+
+    def factory(destination_id: str) -> FakeSimulatorAdapter:
+        adapter = FakeSimulatorAdapter(destination_id=destination_id)
+        created.append(adapter)
+        return adapter
+
+    monkeypatch.setattr(golf_simulator, "_create_adapter", factory)
+    return created
 
 
 def _sample_shot_payload(
@@ -324,3 +351,92 @@ def test_resolve_uncertain_submission(client: TestClient) -> None:
 
     # Session returned to idle
     assert client.get("/tools/golf-simulator/session").json()["state"] == "idle"
+
+
+# --------------------------------------------------------------------------- #
+# #16255: an xdist worker died on this module because the simulator session
+# outlived the client that opened it, so whatever module shared the worker
+# inherited a live 'local_in_memory' session it never connected.
+# --------------------------------------------------------------------------- #
+
+
+def test_client_teardown_clears_the_active_session() -> None:
+    """Exiting the client context must release the session it owned."""
+    with TestClient(_build_app()) as client:
+        client.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "local", "session_id": "sess-test-01"},
+        )
+        assert golf_simulator.get_current_session_service() is not None
+
+    assert golf_simulator.get_current_session_service() is None
+
+
+def test_session_state_is_scoped_to_its_application() -> None:
+    """Two mounted apps must not see each other's session."""
+    with TestClient(_build_app()) as client_a, TestClient(_build_app()) as client_b:
+        client_a.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "fake", "session_id": "sess-a"},
+        )
+        assert client_a.get("/tools/golf-simulator/session").json()["session_id"] == (
+            "sess-a"
+        )
+        assert client_b.get("/tools/golf-simulator/session").json()["session_id"] != (
+            "sess-a"
+        )
+
+
+def test_client_teardown_disconnects_the_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Teardown must close the destination connection, not just drop it."""
+    adapters = _spy_adapters(monkeypatch)
+    with TestClient(_build_app()) as client:
+        client.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "fake", "session_id": "sess-test-01"},
+        )
+        assert adapters[0].connected is True
+
+    assert adapters[0].connected is False
+
+
+def test_close_endpoint_disconnects_the_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DELETE /session must release the adapter it was holding."""
+    adapters = _spy_adapters(monkeypatch)
+    with TestClient(_build_app()) as client:
+        client.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "fake", "session_id": "sess-test-01"},
+        )
+        assert client.delete("/tools/golf-simulator/session").status_code == 200
+        assert adapters[0].connected is False
+
+
+def test_switching_destination_disconnects_the_previous_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replacing the destination must not leave the old connection open."""
+    adapters = _spy_adapters(monkeypatch)
+    with TestClient(_build_app()) as client:
+        client.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "fake", "session_id": "sess-test-01"},
+        )
+        client.post(
+            "/tools/golf-simulator/session",
+            json={"destination_id": "gspro", "session_id": "sess-test-01"},
+        )
+        assert len(adapters) == 2
+        assert adapters[1].connected is True
+        assert adapters[0].connected is False
+
+
+def test_runtime_is_owned_by_the_application() -> None:
+    """The runtime lives on app.state, so a client owns its lifetime."""
+    app = _build_app()
+    assert simulator_runtime(app) is simulator_runtime(app)
+    assert simulator_runtime(app) is not simulator_runtime(_build_app())
