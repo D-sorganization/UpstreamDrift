@@ -350,17 +350,21 @@ def _colour_block(side: int) -> np.ndarray:
 
 
 def test_dropout_needs_a_reliable_neighbour() -> None:
-    """A 9 px speck beside a blank frame is not evidence of a dropout.
+    """The frame a dropout is measured against has to be a measurable glyph.
 
-    ``min_glyph_px`` also gates the *reference*: comparing against a neighbour that
-    is itself below the glyph floor turns compression specks into flicker findings.
-    The sequence below must stay clean, and it only stays clean while that clause is
-    in force - without it the blank frame "drops out" against a 9 px reference.
+    ``min_glyph_px`` gates the *reference*, not the absent frame: comparing against a
+    neighbour that is itself below the glyph floor turns compression specks into
+    flicker findings. Measured on this fixture: keyed counts [141, 141, 0, 9, 141,
+    141] - the arrow comes back as a 9 px anti-aliasing speck, so the run has no
+    reliable return flank and the clip must stay clean. It only stays clean while the
+    reference clause in ``_is_dropout`` is in force; the absent frame needs no such
+    proof (see ``test_glyph_collapse_below_the_glyph_floor_is_the_dropout``).
     """
     frames = [
         _draw_arrow_frame(angle_rad=0.2, length=36.0),
-        _colour_block(3),  # 9 keyed px, below min_glyph_px
+        _draw_arrow_frame(angle_rad=0.2, length=36.0),
         _draw_arrow_frame(angle_rad=0.2, length=0.0),
+        _colour_block(3),  # 9 keyed px, below min_glyph_px
         _draw_arrow_frame(angle_rad=0.2, length=36.0),
         _draw_arrow_frame(angle_rad=0.2, length=36.0),
     ]
@@ -368,6 +372,33 @@ def test_dropout_needs_a_reliable_neighbour() -> None:
     assert "coverage_dropout" not in {event.kind for event in result.events}, (
         result.summary
     )
+
+
+@pytest.mark.parametrize("side", (1, 2, 3, 4, 5))
+@pytest.mark.parametrize("run_length", (1, 2))
+def test_glyph_collapse_below_the_glyph_floor_is_the_dropout(
+    side: int, run_length: int
+) -> None:
+    """A sub-floor frame is the absent measurement, so it cannot excuse itself.
+
+    Bounding a run by the fall (the #16101 fix for the unreported 2-frame hole) also
+    refused to let a frame below ``min_glyph_px`` *start* one, which applies the floor
+    to the dropout instead of to the reference and inverts severity. Measured on this
+    fixture against 141 keyed px and ``dropout_ratio`` 0.25: a one-frame dip reported
+    at 0 px, certified clean at 1, 4 and 9 px, then reported again from 12 px - so an
+    arrow that lost 94% of its pixels passed while a milder 21 px collapse failed, and
+    the gate was blind in exactly the band where a flicker is most obvious.
+    """
+    deep = _colour_block(
+        side
+    )  # side**2 keyed px: 1, 4, 9, 16, 25 - all under 0.25 * 141
+    full = _draw_arrow_frame(angle_rad=0.3, length=36.0)
+    frames = [full, full] + [deep] * run_length + [full, full]
+    result = _audit(frames, {"grf_right": (15, 15, 105, 105)})
+    assert result.passed is False, result.summary
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert dropouts[0].metric == pytest.approx(side**2 / 141, abs=0.01), result.summary
 
 
 def test_template_is_the_fullest_glyph_not_the_first_frame() -> None:

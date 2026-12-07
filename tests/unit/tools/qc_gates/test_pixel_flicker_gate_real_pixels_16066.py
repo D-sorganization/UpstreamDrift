@@ -654,3 +654,49 @@ def test_calibration_discloses_each_blind_shape_on_real_pixels(
     assert str(counts) in text, (
         f"limitations does not carry the measured {shape} vector {counts}"
     )
+
+
+@pytest.mark.parametrize(("clip", "golden"), MEASURED_BLOCKS.items())
+@pytest.mark.parametrize(("shape", "run_length"), (("dip", 1), ("pair", 2)))
+def test_real_glyph_collapse_below_min_glyph_px_reports(
+    clip: str, golden: str, shape: str, run_length: int
+) -> None:
+    """A real arrow that collapses under the measurement floor is still a flicker.
+
+    Bounding a dropout run by the fall (the fix for the #16101 review's 2-frame hole)
+    also refused to let a frame below ``min_glyph_px`` *start* a run, which applied the
+    floor to the dropout instead of to the reference and inverted severity: measured on
+    the committed renders through ``audit_decoded_roi_flicker``, [67, 67, 10, 67, 67]
+    certified clean at 0.149 of the glyph while the 14 px collapse recorded in
+    ``dropout_runs`` reported. The floor belongs on the reference, which has to prove
+    the glyph was there; an absent frame has nothing to prove. Both spans are pinned so
+    a one-frame and a two-frame collapse of equal severity cannot be separated by the
+    seed predicate.
+    """
+    measured = json.loads(Path(gate.CALIBRATION_PATH).read_text(encoding="utf-8"))
+    record = measured["measured"][clip]
+    scales = record[f"sub_floor_{shape}_scales"]
+    recorded = record[f"sub_floor_{shape}_counts"]
+    img, glyph, fill, anchor, roi = _clip_setup(golden)
+
+    counts = _keyed_counts(img, glyph, fill, anchor, roi, scales)
+    assert counts == recorded, (
+        f"{clip}/{shape}: calibration records {recorded} but the render gives {counts}"
+    )
+    th = gate.default_thresholds()
+    assert counts[0] >= th.min_glyph_px, counts
+    assert all(
+        0 < c < min(th.min_glyph_px, th.dropout_ratio * counts[0])
+        for c in counts[2 : 2 + run_length]
+    ), counts
+
+    result = _audit([_morph(img, glyph, fill, scale, anchor) for scale in scales], roi)
+    assert result.passed is False, (
+        f"{clip}/{shape}: {counts} certified clean - a collapse deeper than the "
+        f"reported 14/15 px case cannot be excused by the seed predicate"
+    )
+    dropouts = [ev for ev in result.events if ev.kind == "coverage_dropout"]
+    assert [ev.frame_index for ev in dropouts] == [2], result.summary
+    assert dropouts[0].metric == pytest.approx(counts[2] / counts[0], abs=0.01), (
+        result.summary
+    )

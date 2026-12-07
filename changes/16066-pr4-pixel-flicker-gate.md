@@ -271,10 +271,64 @@ pass would repeat the defect Round 4 was raised to remove.
   vector. If a later re-calibration closes a class the pass assertion fails, so a stale
   limitation cannot survive it. Red before the JSON changed (4 failed), green after.
 - **No behaviour change.** `src/tools/qc_gates/pixel_flicker_gate.py` is untouched and
-  still 812 lines, so the monolith register row from `ff215f07e00` stands. No threshold,
+  still 870 lines, so the monolith register row from `ff215f07e00` stands. No threshold,
   no verdict and no status moved; `load_calibration` ignores `limitations`, which is why
   nothing pinned it before this round.
 - Suite `tests/unit/tools/qc_gates` 121 → 125 passed, 0 skipped; ruff lint and format
   clean; `pre-commit run prettier` on the calibration Passed;
   `pre-commit run mypy --hook-stage pre-push` reports "no files to check" because this
   diff touches no `src/` Python; `tests/scripts/test_monolith_register.py` Passed.
+
+## Round 9 — Round 7's Seed Floor Inverted Severity and Hid the Deepest Collapses
+
+Round 8 recorded two blind shapes and changed no code. Round 7's run-bounding commits
+(`a388e29f218`, `5ce25e711f8`) had meanwhile introduced a third one, and it was a
+regression against `ff215f07e00` — the last head an independent review approved.
+
+`_is_depleted` refused to let a frame below `min_glyph_px` start a run. That applies the
+floor to the **dropout** rather than to the **reference**, and `min_glyph_px` lives in
+`_is_dropout` precisely because a _flank_ has to prove the glyph was there. The absent
+frame is what the gate looks for; flooring it inverts severity. Measured on the shipped
+rule by replaying `_dropout_events` against 67 keyed px with full-size flanks: a
+one-frame dip reported at 0 px, certified clean at 1, 4, 5, 9 and 11 px, then reported
+again from 12 px. An arrow that lost 93% of its pixels for a frame passed while the
+milder 14 px collapse Round 7 added the rule to catch failed — the same "blind when the
+flicker is worse" shape the changes-requested review blocked at `4bf00258`. On the
+reviewed head the same sweep reported every depth from 0 to 16 px.
+
+Nothing in the 125-test suite could see it: on the synthetic arrow fixture the smallest
+non-zero glyph is 21 px (`length=2`), so no committed test produced a count inside
+1-11 px. That is the third consecutive round a green suite sat over an unpinned branch of
+this one predicate.
+
+- **Fix.** The seed predicate is now one monotone test — `count < dropout_ratio` times
+  the peak within `_FADE_WINDOW` frames — with no floor on the dropout. The seed floor is
+  deleted, not narrowed, and no threshold moved.
+- **No false positives.** Every committed clean shape stays clean, because the reference
+  floor alone refuses the unmeasurable flank: the sustained crossings
+  `[67, 34, 14, 0, 0, 14, 34, 67]` and `[166, 38, 15, 0, 0, 15, 38, 166]`, the troughs,
+  the ramps and both Round 8 blind shapes still report nothing. A 9 px compression speck
+  beside a blank frame stays clean for the reason its own test docstring already gave —
+  the speck is the flank, so `min(141, 9) = 9` falls under the floor.
+- **One fixture relocated.** `test_dropout_needs_a_reliable_neighbour` put the speck
+  _before_ the blank, where it is the dropout rather than the reference, so the fix makes
+  it report. That is the right verdict for a glyph that spends two frames at 9 px of 141
+  and comes back, so the fixture now places the speck on the return flank — the position
+  the test's docstring describes — and its assertion is unchanged.
+- **Detection is monotone again:** depths 0-16 px report against a 67 px glyph and 17 px
+  (0.254) does not, for both the one-frame and two-frame spans.
+- **Calibration.** `dropout_runs` and `min_glyph_px` now state that the floor gates the
+  reference and not the seed, with these measurements; the `speck_flank` limitation keeps
+  its vectors and anchor phrase but names the reference floor as the mechanism, which is
+  what actually holds it. Four new `sub_floor_*` keys per clip carry the dip and pair
+  vectors so the claim regenerates from the PNG.
+- **Guards, red first.** 14 tests: 10 synthetic (sides 1-5 × spans 1-2, asserting the
+  reported metric) and 4 on the committed renders through
+  `audit_decoded_roi_flicker` (`[67, 67, 10, 67, 67]`, `[67, 67, 10, 10, 67, 67]`,
+  `[166, 166, 9, 166, 166]`, `[166, 166, 9, 9, 166, 166]`), each regenerating its counts
+  from the tracked PNG. 10 failed before the fix — exactly the sub-floor band, with sides
+  4 and 5 (16, 25 px) already passing, which pins the boundary at the floor rather than
+  at the ratio.
+- Suite `tests/unit/tools/qc_gates` 125 → 139 passed, 0 skipped; ruff lint and format
+  clean; mypy with the hook's arguments clean on the gate module;
+  `scripts/ci/check_architecture_budget.py` OK; `scripts/gen_monolith_register` in sync.

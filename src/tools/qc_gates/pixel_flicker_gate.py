@@ -501,23 +501,26 @@ def _is_depleted(counts: Sequence[int], index: int, th: FlickerThresholds) -> bo
     ``[67, 67, 14, 14, 67, 67]`` judged ``min(67, 14) == 14`` and reported nothing,
     while the same 14 px glyph held for one frame failed at ratio 0.209 - the gate was
     blind to flicker exactly when it lasted longer (#16101 review, second non-blocking
-    item, closed for blank runs and still open for partial ones).
+    item - closed for equal-height runs; the unequal-flank case is recorded in the
+    calibration limitations).
+
+    ``min_glyph_px`` qualifies the *reference* in ``_is_dropout`` - a flank has to prove
+    the glyph was there - and never the absent frame, which is the thing being looked
+    for. Used as a seed floor it inverts severity: measured against 141 keyed px, a
+    one-frame dip reported at 0 px, certified clean at 1-11 px and reported again from
+    12 px, so the deepest collapses passed. Real shapes stay clean on the reference
+    floor alone - ``[67, 34, 14, 0, 0, 14, 34, 67]`` seeds at 14 px and is judged against
+    ``min(34, 14) == 14``, where 14 is not below ``0.25 * 14``, and a 9 px speck return
+    ``[141, 141, 0, 9, 141, 141]`` is refused the same way.
 
     Seeds a run only; never use it to extend one. The reference is the peak within
     ``_FADE_WINDOW`` frames, and a real crossing's shoulders sit below that peak too
     (38 px against 166 px on the OpenCV golden, ratio 0.229), so extending with this
     predicate swallows the shoulders, turns the flanks into the clip peak and reports a
     defect on all three committed zero-crossing clips. Extension uses the fall itself.
-    A frame below ``min_glyph_px`` is not a measurable glyph either, which is what keeps
-    a 9 px compression speck beside a blank frame from becoming a second flank.
     """
-    count = counts[index]
-    if count == 0:
-        return True
-    if count < th.min_glyph_px:
-        return False
     window = counts[max(0, index - _FADE_WINDOW) : index + _FADE_WINDOW + 1]
-    return count < th.dropout_ratio * float(max(window))
+    return counts[index] < th.dropout_ratio * float(max(window))
 
 
 def _fading_into_run(
