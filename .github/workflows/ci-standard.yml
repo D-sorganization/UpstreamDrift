@@ -3439,11 +3439,31 @@ jobs:
           # App URL rewrite or credential helper: those credentials are
           # repository-scoped and GitHub correctly rejects them for
           # RustSec/advisory-db. Isolate only the public database fetch.
-          GIT_CONFIG_GLOBAL=/dev/null \
-            GIT_CONFIG_NOSYSTEM=1 \
-            GIT_TERMINAL_PROMPT=0 \
-            GIT_ASKPASS=/bin/false \
-            cargo audit
+          export GIT_CONFIG_GLOBAL=/dev/null
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_ASKPASS=/bin/false
+          # Baseline pass first, purely to learn the current finding set: cargo
+          # audit exits non-zero on any vulnerability, so this run must not be
+          # the gate. The gate is the waiver-enforced run below.
+          set +e
+          cargo audit --json > cargo-audit-report.json
+          set -e
+          if [ ! -s cargo-audit-report.json ]; then
+            echo "::error::cargo audit produced no JSON report to validate waivers against"
+            exit 1
+          fi
+          # Every ignored advisory must be an exact RUSTSEC id that is dated,
+          # issue-tracked and still actually reported; #16376 owns clearing them.
+          # Without this the gate would be green because it looks away, which is
+          # the defect #16371 was filed for. Run as a module: the checker imports
+          # the shared pip-waiver validator, which needs the repo root on sys.path.
+          mapfile -t cargo_audit_waiver_flags < <(
+            python3 -m scripts.ci.check_cargo_audit_waivers \
+              --waiver-file scripts/config/cargo_audit_waivers.json \
+              --audit-report cargo-audit-report.json
+          )
+          cargo audit "${cargo_audit_waiver_flags[@]}"
 
   # =============================================================================
   # RUST QUALITY GATE
