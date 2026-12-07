@@ -6,7 +6,7 @@ The current durable guardrail is a no-growth cap at 78 active workflows. The
 consolidation target for issue #3835 remains 25 active workflows or fewer after
 owners validate low-risk removals.
 
-## Security Audit: `pull_request_target` Workflows (issue #5915)
+## Security Audit: `pull_request_target` Workflows (Issue #5915)
 
 Audited 2026-10-24 (RM `docs/security/public-repo-exposure-audit-2026-10.md`).
 One workflow uses `pull_request_target`:
@@ -70,7 +70,7 @@ guardrails until the active workflow count reaches the 25-workflow target:
 | Code-Metrics.yml                     | workflow_dispatch                                         | @core     | contents/pull-requests: write                               | KEEP: advisory code metrics reporting; blocking DRY ratchet lives in ci-standard.                      | n/a                      |
 | conflict-disarm.yml                  | push/schedule/workflow_dispatch                           | @infra    | contents/pull-requests: write                               | KEEP: dry-run conflict auto-disarm caller for merge-queue conflicts (RM #2195; UD #12634 excluded).  | n/a                      |
 | critical-files-guard.yml             | pull_request                                              | @core     | contents: read                                              | KEEP: protect critical file changes.                                                                   | n/a                      |
-| divergence-inventory-artifact.yml    | push/workflow_dispatch                                    | @core     | contents: read                                              | KEEP: publish the v2 divergence inventory after merge without committing it (#16118).                  | n/a                      |
+| divergence-inventory-artifact.yml    | push/workflow_dispatch                                    | @core     | contents: read                                              | KEEP: publish the v2 divergence inventory after merge; gate its committed freshness on main (#16118, #16378). | n/a                      |
 | docker-security-scan.yml             | pull_request/workflow_dispatch                            | @security | contents/security-events: write                             | KEEP: Docker image security scan.                                                                      | n/a                      |
 | docker-size-gates.yml                | push/pull_request/workflow_dispatch                       | @infra    | contents: read                                              | KEEP: Docker artifact size gates; builds on host `ud-buildkit` (#13208).                               | n/a                      |
 | docker-smoke.yml                     | push/pull_request/workflow_dispatch                       | @infra    | contents: read                                              | KEEP: modular-profile smoke tests; shared BuildKit builder per host (#13208).                           | n/a                      |

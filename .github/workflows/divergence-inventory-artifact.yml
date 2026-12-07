@@ -62,3 +62,17 @@ jobs:
           path: ${{ runner.temp }}/divergence-inventory/divergence_inventory.v2.jsonl
           if-no-files-found: error
           retention-days: 14
+
+      # The --check above compares the copy this job just generated, so it can
+      # only prove --publish is deterministic. RM #3193 Phase 0 requires the
+      # committed base plus its overlays to stay current with the trees; without
+      # this step main drifts stale in silence (UD #16335, found by audit,
+      # repaired by #16358). Runs last so a drift still leaves the artifact
+      # uploaded for the shard PR that repairs it.
+      - name: Verify the committed divergence inventory is current
+        run: |
+          set -euo pipefail
+          if ! python3 -m scripts.shared_tools.divergence_inventory --check; then
+            echo "::error::docs/shared_tools/divergence_inventory.v2.jsonl is stale on main; run \`python3 -m scripts.shared_tools.divergence_inventory --shard\` and commit the fragments under docs/shared_tools/divergence_inventory.d/ (UD #16065, RM #3193 Phase 0)."
+            exit 1
+          fi

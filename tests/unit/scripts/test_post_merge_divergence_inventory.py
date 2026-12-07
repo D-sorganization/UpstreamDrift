@@ -1,16 +1,59 @@
-"""Post-merge v2 divergence inventory publication (UD #16118)."""
+"""Post-merge v2 divergence inventory publication (UD #16118).
+
+Also guards the main-tier committed-inventory gate (RM #3193 Phase 0): the
+published-copy ``--check`` proves only that ``--publish`` is deterministic, so
+without a second invocation the committed inventory can go stale on ``main``
+with no CI signal (UD #16335, repaired by #16358).
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
+import yaml
 from scripts.shared_tools import divergence_inventory as inv
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 _WORKFLOW = Path(".github/workflows/divergence-inventory-artifact.yml")
 _INVENTORY_DOC = Path(".github/WORKFLOWS.md")
+_PUBLISH_JOB = "publish"
+
+
+def _repo() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _publish_steps(document: dict[str, object]) -> list[dict[str, object]]:
+    """Return every step of the publication job.
+
+    Precondition: ``document`` is a parsed workflow that carries ``publish``.
+    """
+    return document["jobs"][_PUBLISH_JOB]["steps"]  # type: ignore[index]
+
+
+def _run_steps(document: dict[str, object]) -> list[dict[str, object]]:
+    """Return the ``run:`` steps of the publication job."""
+    return [step for step in _publish_steps(document) if "run" in step]
+
+
+def _committed_inventory_checks(
+    steps: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Return steps whose ``--check`` reads the committed base + fragments.
+
+    ``--json`` redirects the comparison at a generated copy, which is current
+    by construction and therefore cannot report committed staleness.
+    """
+    return [
+        step
+        for step in steps
+        if "run" in step
+        and "divergence_inventory" in str(step["run"])
+        and "--check" in str(step["run"])
+        and "--json" not in str(step["run"])
+    ]
 
 
 def _write(path: Path, text: str) -> None:
@@ -84,6 +127,78 @@ def test_publish_cli_leaves_the_worktree_clean(tmp_path: Path) -> None:
             ]
         )
         == 0
+    )
+
+
+def test_committed_inventory_checks_ignore_a_redirected_json() -> None:
+    """A ``--check`` pointed at a generated copy is not a committed-state gate.
+
+    Synthetic input so the distinction the main-tier guard relies on cannot be
+    lost by loosening the helper.
+    """
+    steps: list[dict[str, object]] = [
+        {
+            "name": "published copy",
+            "run": "python3 -m scripts.shared_tools.divergence_inventory --check "
+            "--json /tmp/artifact/divergence_inventory.v2.jsonl",
+        },
+        {
+            "name": "committed base",
+            "run": "python3 -m scripts.shared_tools.divergence_inventory --check",
+        },
+        {
+            "name": "not a check",
+            "run": "python3 -m scripts.shared_tools.divergence_inventory --write",
+        },
+        {"name": "no shell", "uses": "actions/checkout@v1"},
+    ]
+
+    gates = _committed_inventory_checks(steps)
+
+    assert [str(step["name"]) for step in gates] == ["committed base"]
+
+
+def test_post_merge_workflow_gates_the_committed_inventory_on_main() -> None:
+    """The publication workflow must fail ``main`` on a stale committed inventory.
+
+    RM #3193 Phase 0 restored green ``divergence_inventory --check`` on ``main``;
+    this makes that state enforced instead of accidental, remediating through the
+    ``--shard`` overlay shipped in UD #16065 and exercised by #16358.
+    """
+    document = yaml.safe_load((_repo() / _WORKFLOW).read_text(encoding="utf-8"))
+    steps = _run_steps(document)
+
+    gates = _committed_inventory_checks(steps)
+
+    assert gates, (
+        f"{_WORKFLOW} must run `divergence_inventory --check` against the committed "
+        "base and fragments (no ``--json`` override); checking only the copy the job "
+        "just published proves determinism, not that main is current "
+        "(RM #3193 Phase 0)."
+    )
+    gate = gates[0]
+    run = str(gate["run"])
+    assert gate.get("continue-on-error") is not True, "the gate must not be advisory"
+    assert "|| true" not in run, "the gate must not swallow the checker's exit code"
+    assert "--shard" in run, "the failure must name the shard remediation"
+    assert "::error::" in run, "the failure must surface as a GitHub error annotation"
+
+
+def test_committed_inventory_gate_runs_after_publication() -> None:
+    """A stale committed inventory must not cost the repair PR its artifact."""
+    document = yaml.safe_load((_repo() / _WORKFLOW).read_text(encoding="utf-8"))
+    steps = _publish_steps(document)
+    gates = _committed_inventory_checks(steps)
+
+    assert gates
+    publish_at = next(
+        index
+        for index, step in enumerate(steps)
+        if "--publish" in str(step.get("run", ""))
+    )
+    assert steps.index(gates[0]) > publish_at, (
+        "the committed-inventory gate must run after --publish so the artifact is "
+        "still uploaded when main has drifted"
     )
 
 
