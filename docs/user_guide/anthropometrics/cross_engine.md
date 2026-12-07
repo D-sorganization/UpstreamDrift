@@ -51,9 +51,27 @@ drake.export(subject, Path("./out/ta_driver/drake.urdf"))
 
 The Drake adapter writes a URDF whose `<inertial>` blocks express
 mass, CoM, and the 3 × 3 inertia tensor in SI units, expressed at
-the link CoM (the URDF spec requirement). Drake's
-`MultibodyPlant.AddModelFromUrdf` consumes it without further
-massaging.
+the link CoM (the URDF spec requirement).
+
+**The file is metadata-only, not a dynamics model** (#16349). Every
+`<joint>` in it is `type="fixed"` with a zero origin and exists only so
+the document is single-rooted: a `SubjectAnthropometrics` records no
+joint axes, ranges, or segment offsets. Drake's
+`MultibodyPlant.AddModelFromUrdf` parses it without complaint and
+yields a rigid assembly with zero generalized coordinates, so gate an
+engine load through the guard:
+
+```python
+from pathlib import Path
+
+from anthropometrics import require_dynamics_ready_urdf
+
+require_dynamics_ready_urdf(Path("./out/ta_driver/drake.urdf"))
+```
+
+That raises for every adapter export. Read the properties back with
+`ADAPTER_REGISTRY["drake"].import_back(...)` and build the kinematic
+tree from the recovered record when you need a model that moves.
 
 ---
 
@@ -78,8 +96,7 @@ for (n_a, p_a), (n_b, p_b) in zip(subject.segments, recovered.segments):
     )
 ```
 
-If you only need the Pinocchio `Model` for dynamics work (and not the
-canonical record), bypass the adapter:
+To see what Pinocchio makes of the exported file, bypass the adapter:
 
 ```python
 import pinocchio
@@ -88,8 +105,11 @@ model = pinocchio.buildModelFromUrdf(str(Path("./out/ta_driver/drake.urdf")))
 data = model.createData()
 ```
 
-The URDF emitted by the Drake adapter is a drop-in for any
-URDF-aware Pinocchio entry point.
+The build succeeds because the URDF is structurally valid — but
+`model.nq == 0`, since every joint in the export is `fixed`. The file
+is a property sheet, not an articulated subject (#16349): call
+`require_dynamics_ready_urdf()` before any URDF-aware entry point, and
+only hand a loader a URDF whose joints you built yourself.
 
 ---
 
