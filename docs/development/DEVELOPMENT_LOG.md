@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15493 · Add Bounded Cubic Feedforward Residual Parameterization With Minimum Breakpoint Spacing and Analytic Slew.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15493
+- **Branch:** codex/15493-spline-guard
+- **PR:** #15616
+- **Paths:** see #15616
+- **Started:** 2026-12-07
+- **Last verified:** 2026-12-07 (`adeee741`; collated from changes/15493-residual-spline.md)
+- **Summary:** Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew.
+- **Next step:** Independent review of the unarmed PR; controller integration and total applied-torque feasibility remain separate.
+
 ### DL-#15245 · Relabel Cross-Engine Helper Tests, Retire Dead Forward-Sim Harness, Align CI Claims
 
 - **State:** in_review
