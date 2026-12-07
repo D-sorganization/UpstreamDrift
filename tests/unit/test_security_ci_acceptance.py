@@ -83,16 +83,23 @@ def test_standard_ci_uses_locked_python_dependencies_for_dev_and_audit() -> None
     )
     assert "-c requirements-dev.lock" not in workflow
 
+    # OSV, not the default PyPI/ESMS advisory source: the PyPI API reported no
+    # findings on a lock that OSV reports mako 1.3.12 against (RM#3193 Phase 0).
     assert (
-        '"$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock '
+        '"$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv '
+        "-r requirements-dev.lock "
         "--format json "
         "--output pip-audit-report.json"
     ) in workflow
     assert (
-        '"$audit_python" -m pip_audit --timeout 60 -r requirements-dev.lock '
+        '"$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv '
+        "-r requirements-dev.lock "
         '"${pip_audit_waiver_flags[@]}"'
     ) in workflow
-    assert "python -m pip_audit --timeout 60 -r requirements.lock" in workflow
+    assert (
+        "python -m pip_audit --timeout 60 --vulnerability-service osv "
+        "-r requirements.lock"
+    ) in workflow
 
     assert 'pip install --no-cache-dir -e ".[dev]"' not in workflow
     assert 'pip install --no-cache-dir -e ".[dev,gui-test]"' not in workflow
