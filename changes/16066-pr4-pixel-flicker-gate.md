@@ -332,3 +332,52 @@ this one predicate.
 - Suite `tests/unit/tools/qc_gates` 125 → 139 passed, 0 skipped; ruff lint and format
   clean; mypy with the hook's arguments clean on the gate module;
   `scripts/ci/check_architecture_budget.py` OK; `scripts/gen_monolith_register` in sync.
+
+## Round 10 — The Calibration's Schema Field Was Decorative
+
+Independent exact-head review at `8a91ee8c3ffd` (FIX-NEEDED) blocked one defect and listed
+four nits. The defect was stated as `schema.startswith(...)` accepting a v2 document; the
+shipped loader was in fact worse than that — it never read the field at all, so there was no
+version pin to loosen.
+
+- **Reproduced at the head before changing anything.** Three documents loaded through
+  `load_calibration`: `"schema": "...v2"`, `"schema": "...v1-evil"` and one with the key
+  removed. All three returned a `GateCalibration`. The consequence is silent rather than
+  loud: a v2 file that renames the threshold block loads every field the layout no longer
+  supplies as a `FlickerThresholds` default — measured, a document carrying only
+  `thresholds={"fade_ratio": 1.0}` came back with `dropout_ratio=0.25`,
+  `min_glyph_px=12` and the rest at defaults, i.e. the gate audits with numbers nobody
+  measured, which is the defect Round 4 was raised to remove.
+- **Fix.** `CALIBRATION_SCHEMA` is now the single pinned string and `_check_schema` compares
+  it exactly (missing field and non-string included), naming the path it rejected so a stale
+  copy is findable from the message. Exact rather than prefix because `...v10` and
+  `...v1-rc2` both satisfy a `startswith` pin while describing different documents.
+- **GlyphKey precondition.** The review's `glyph_key="unset"` nit had a source-side half:
+  `audit_decoded_roi_flicker` accepted any object as `glyph` and died on `glyph.rgb` inside
+  the pixel arithmetic. The public entry now raises `TypeError` for anything that is not a
+  `GlyphKey` or `None`. Verified safe: the module has no production caller, so no existing
+  call site can see the new failure.
+- **Fixture guard that could fail.** `_clip_setup` compared `glyph.sum()` with
+  `keyed[roi].sum()` — and `glyph` is assigned _from_ `keyed[roi]`, so it held for every
+  box. Measured against an ROI deliberately clipped through the glyph: the old assertion
+  still returned True (MuJoCo and OpenCV both), while the new `_roi_integrity` reports
+  cut=2 and cut=1. It also returns the fringe the docstring claims (10 px MuJoCo, 1 px
+  OpenCV). The review's suggested `keyed.sum() == keyed[roi].sum()` is **not** satisfiable:
+  the OpenCV golden keys 217 further pixels of scene geometry outside the box (76
+  components), so that invariant is recorded in the docstring instead of asserted falsely.
+- **Nits documented where they were silent.** `_morph` now states that integer rounding makes
+  the map many-to-one below unit scale — measured, the 57 px MuJoCo arrow keeps 36 distinct
+  destinations at scale 0.6 and 12 at 0.2, which is why the suite pins measured counts — and
+  `FlickerAuditResult.direction_certified` states that it is an audit-wide conjunction, so one
+  unobservable ROI un-certifies the whole result and per-ROI evidence lives in
+  `observability[i].orientation_observable`.
+- **Guards, red first.** 10 tests: 5 calibration-schema refusals plus the constant-vs-data
+  cross-check, the `GlyphKey` precondition at the public boundary, two fixture-ROI integrity
+  tests, and a sentinel test that the helper rejects a string key. 8 failed before the fix;
+  mutation control afterwards kills exactly the 4 schema refusals when the guard call is
+  deleted and exactly the boundary test when the precondition is deleted.
+- Suite `tests/unit/tools/qc_gates` 139 → 149 passed, 0 skipped; ruff lint and format clean;
+  `pre-commit run mypy --hook-stage pre-push` Passed on the gate module;
+  `scripts/ci/check_architecture_budget.py` OK; `tests/scripts/test_monolith_register.py`
+  Passed (the register compares file sets, not counts). No threshold, verdict or status
+  moved; the shipped calibration is unchanged because it already declares the pinned schema.

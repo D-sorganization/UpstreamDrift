@@ -7,16 +7,19 @@ ignored". Per-field validation cannot see a contradiction *between* fields, so t
 module cross-checks the file against the code that consumes it:
 
 * every declared kind must actually resolve to a :class:`GlyphKey`;
-* the file's thresholds must be the numbers the audit really runs with.
+* the file's thresholds must be the numbers the audit really runs with;
+* the file must declare the schema version the loader can actually read.
 
-Both were unpinned on the previous head, which listed six glyph kinds that
-``GlyphKey.for_kind`` raises on and left the default audit path reading the
-dataclass defaults instead of the calibration.
+The kind list and the operative thresholds were unpinned on the previous head, which
+listed six glyph kinds that ``GlyphKey.for_kind`` raises on and left the default audit
+path reading the dataclass defaults instead of the calibration. The schema field was
+read and thrown away, so a differently-shaped document loaded as if it were certified.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -96,9 +99,15 @@ def _write_calibration(tmp_path: Path, payload: dict[str, Any]) -> Path:
 
 
 def _payload(**overrides: Any) -> dict[str, Any]:
-    """The shipped calibration with top-level sections replaced for a negative control."""
+    """The shipped calibration with top-level sections replaced for a negative control.
+
+    ``schema`` is carried verbatim from the shipped file: a control that differs from
+    the real document in the clause under test *and* in its schema version dies on the
+    schema guard first, so it would pass for the wrong reason.
+    """
     shipped = json.loads(gate.CALIBRATION_PATH.read_text(encoding="utf-8"))
     merged: dict[str, Any] = {
+        "schema": shipped["schema"],
         "glyph_key": dict(shipped["glyph_key"]),
         "thresholds": dict(shipped["thresholds"]),
     }
@@ -166,6 +175,67 @@ def test_load_calibration_refuses_an_empty_kind_list(tmp_path: Path) -> None:
     payload = _payload(glyph_key={"tolerance": 60.0, "kinds": []})
     with pytest.raises(ValueError, match="at least one"):
         load_calibration(_write_calibration(tmp_path, payload))
+
+
+def test_load_calibration_refuses_a_future_schema_version(tmp_path: Path) -> None:
+    """A v2 document must not load as though it were the v1 layout.
+
+    Measured on the previous head: ``load_calibration`` read ``payload["schema"]`` for
+    nothing at all, so rewriting the field to ``...v2`` loaded unchanged. The damage is
+    silent rather than loud — a v2 file that renames the threshold block loads every
+    threshold as a ``FlickerThresholds`` default (a document carrying only
+    ``thresholds={"fade_ratio": 1.0}`` came back with ``dropout_ratio=0.25``,
+    ``min_glyph_px=12``, ...), i.e. the gate audits with numbers nobody measured.
+    """
+    payload = _payload(schema="upstreamdrift.qc.pixel_flicker_roi.v2")
+    with pytest.raises(ValueError, match="schema"):
+        load_calibration(_write_calibration(tmp_path, payload))
+
+
+def test_load_calibration_refuses_a_schema_that_only_shares_the_v1_prefix(
+    tmp_path: Path,
+) -> None:
+    """The pin is an exact string, not a prefix match.
+
+    ``startswith("upstreamdrift.qc.pixel_flicker_roi.v1")`` accepts the two shapes a
+    version bump actually produces — ``...v10`` and ``...v1-rc2`` both measured as
+    loading on the previous head — while rejecting nothing useful.
+    """
+    for schema in (
+        "upstreamdrift.qc.pixel_flicker_roi.v10",
+        "upstreamdrift.qc.pixel_flicker_roi.v1-rc2",
+        "upstreamdrift.qc.pixel_flicker_roi.v1.evil",
+    ):
+        payload = _payload(schema=schema)
+        with pytest.raises(ValueError, match="schema"):
+            load_calibration(_write_calibration(tmp_path / schema, payload))
+
+
+def test_load_calibration_refuses_a_calibration_without_a_schema_field(
+    tmp_path: Path,
+) -> None:
+    """An unversioned file is not the governed calibration either."""
+    payload = {key: value for key, value in _payload().items() if key != "schema"}
+    with pytest.raises(ValueError, match="schema"):
+        load_calibration(_write_calibration(tmp_path, payload))
+
+
+def test_pinned_schema_matches_the_shipped_calibration_file() -> None:
+    """The code's pin and the data's declaration cannot drift apart.
+
+    A pin that disagrees with the shipped file rejects the only calibration the gate
+    is certified for, which reads as a broken checkout rather than a version mismatch.
+    """
+    shipped = json.loads(gate.CALIBRATION_PATH.read_text(encoding="utf-8"))
+    assert shipped["schema"] == gate.CALIBRATION_SCHEMA
+
+
+def test_load_calibration_reports_the_path_it_rejected(tmp_path: Path) -> None:
+    """The refusal says which file, so a stale copy is findable from the error."""
+    payload = _payload(schema="upstreamdrift.qc.pixel_flicker_roi.v2")
+    path = _write_calibration(tmp_path, payload)
+    with pytest.raises(ValueError, match=re.escape(str(path))):
+        load_calibration(path)
 
 
 def test_calibration_reproduce_commands_name_existing_targets() -> None:

@@ -51,6 +51,9 @@ CALIBRATION_PATH = (
     / "qc_gates"
     / "pixel_flicker_roi.json"
 )
+# The one document layout this loader reads. Held as a constant so the shipped file and
+# the guard are cross-checked (see test_pinned_schema_matches_the_shipped_calibration_file).
+CALIBRATION_SCHEMA = "upstreamdrift.qc.pixel_flicker_roi.v1"
 # Smallest channel spread among the chromatic ADR-0052 entries is 83
 # (joint_reaction #CC79A7). The achromatic entries are external #000000 and
 # gravity #999999, which key the background itself (76,231 and 393 px of a
@@ -187,14 +190,35 @@ class GateCalibration:
         return GlyphKey.for_kind(kind, tolerance=self.tolerance)
 
 
+def _check_schema(payload: Mapping[str, Any], source: Path) -> None:
+    """Pin the calibration to the one schema this loader reads.
+
+    A prefix match is not a pin: ``...v1-rc2`` and ``...v10`` both start with the v1
+    string while describing different documents. An exact compare is also what makes a
+    version bump an error at the file that caused it, instead of a ``KeyError`` for a
+    renamed field further down or — worse — a silent load of dataclass defaults for
+    every field the new layout no longer supplies.
+    """
+    if "schema" not in payload:
+        raise ValueError(f"{source}: calibration is missing its 'schema' field")
+    schema = payload["schema"]
+    if not isinstance(schema, str) or schema != CALIBRATION_SCHEMA:
+        raise ValueError(
+            f"{source}: calibration schema {schema!r} is not the schema this gate "
+            f"reads ({CALIBRATION_SCHEMA!r})"
+        )
+
+
 def load_calibration(path: Path | None = None) -> GateCalibration:
     """Read the measured calibration shipped with the gate.
 
-    Raises for a file that names a threshold the dataclass does not have or a glyph
-    kind the governed palette cannot key, so a stale calibration fails loudly instead
-    of being quietly half-ignored.
+    Raises for a file on a schema other than :data:`CALIBRATION_SCHEMA`, for a threshold
+    the dataclass does not have, and for a glyph kind the governed palette cannot key, so
+    a stale calibration fails loudly instead of being quietly half-ignored.
     """
-    payload = json.loads((path or CALIBRATION_PATH).read_text(encoding="utf-8"))
+    source = path or CALIBRATION_PATH
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    _check_schema(payload, source)
     glyph_key = payload["glyph_key"]
     return GateCalibration(
         thresholds=FlickerThresholds.from_dict(payload["thresholds"]),
@@ -248,6 +272,12 @@ class FlickerAuditResult:
     mid-swing never gives them. The verdict stays ``pass`` either way (failing every
     ramping arrow was judged unusable, not honest), so without this flag the difference
     is only readable by parsing ``summary`` prose.
+
+    The flag is an **audit-wide conjunction, not a per-ROI record**: it is true only
+    when the clip passed *and* every ROI resolved orientation, so one unobservable ROI
+    un-certifies direction for the whole result even where the other ROIs were fully
+    observed. Per-ROI evidence is ``observability[i].orientation_observable``; consumers
+    that need to know *which* ROI cost the certification read that, not this flag.
     """
 
     passed: bool
@@ -841,7 +871,16 @@ def audit_decoded_roi_flicker(
     shorter than three frames, the result is ``passed is False``: the gate cannot
     certify what it cannot see, and a silent pass on an inert metric was the defect
     this audit exists to catch.
+
+    Precondition: ``glyph`` is a :class:`GlyphKey` or ``None``. A kind *name* is not a
+    key — the detector reads ``glyph.rgb`` and ``glyph.tolerance``, so a string that gets
+    through fails inside the pixel arithmetic instead of at this call.
     """
+    if glyph is not None and not isinstance(glyph, GlyphKey):
+        raise TypeError(
+            f"glyph must be a GlyphKey or None, got {type(glyph).__name__}; build one "
+            f"with GlyphKey.for_kind(kind, tolerance=...) from the calibration"
+        )
     norm_frames = _normalize_frames(frames)
     frame_hw = (int(norm_frames[0].shape[0]), int(norm_frames[0].shape[1]))
     norm_rois = _normalize_rois(rois, frame_hw)

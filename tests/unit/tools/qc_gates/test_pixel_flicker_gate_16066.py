@@ -753,6 +753,28 @@ def test_direction_certified_requires_every_roi() -> None:
     assert result.direction_certified is False
 
 
+def test_a_key_that_is_not_a_glyphkey_is_rejected_at_the_boundary() -> None:
+    """``glyph`` is a :class:`GlyphKey` or ``None``; anything else fails loudly.
+
+    A string kind name reads as a plausible argument and then dies inside the
+    detector, where the traceback points at pixel arithmetic instead of the call. The
+    audit is the public boundary, so the precondition belongs there.
+    """
+    frames = [_draw_arrow_frame(angle_rad=0.12 * t) for t in range(5)]
+    with pytest.raises(TypeError, match="GlyphKey"):
+        audit_decoded_roi_flicker(
+            frames, {"a": (15, 15, 105, 105)}, glyph="joint_reaction"
+        )
+    with pytest.raises(TypeError, match="GlyphKey"):
+        audit_decoded_roi_flicker(
+            frames, {"a": (15, 15, 105, 105)}, glyph=(240, 80, 40)
+        )
+    keyed = audit_decoded_roi_flicker(frames, {"a": (15, 15, 105, 105)}, glyph=KEY)
+    assert keyed.passed is True, keyed.summary
+    unkeyed = audit_decoded_roi_flicker(frames, {"a": (15, 15, 105, 105)}, glyph=None)
+    assert unkeyed.passed is False, unkeyed.summary
+
+
 def test_thresholds_actually_gate_the_verdict() -> None:
     """The knobs are wired: loosening dropout_ratio must change the outcome."""
     frames = [

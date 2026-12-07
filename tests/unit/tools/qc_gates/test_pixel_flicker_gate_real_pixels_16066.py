@@ -17,7 +17,11 @@ import numpy as np
 import pytest
 
 import src.tools.qc_gates.pixel_flicker_gate as gate
-from src.tools.qc_gates.pixel_flicker_gate import GlyphKey, audit_decoded_roi_flicker
+from src.tools.qc_gates.pixel_flicker_gate import (
+    GlyphKey,
+    RoiBox,
+    audit_decoded_roi_flicker,
+)
 from src.tools.qc_gates.pixel_flicker_gate import load_calibration as _load_calibration
 
 # opencv-python-headless is a declared dev dependency ("Required for video/image
@@ -90,6 +94,15 @@ def _morph(
     ``scale=0`` deletes the arrow for one frame; ``scale=-1`` turns it 180 degrees.
     Both act on real anti-aliased pixels of a real render, so the test measures the
     gate against the artwork the QC pass will actually see.
+
+    Not area-preserving. Destinations are rounded to integer pixels with ``np.rint`` and
+    written by fancy indexing, so the map is many-to-one whenever ``abs(scale) < 1``:
+    several source pixels land on the same destination and the last write wins, leaving
+    both collisions and gaps. Measured on the MuJoCo arrow (57 source px): 36 distinct
+    destinations at scale 0.6 and 12 at scale 0.2. Only ``abs(scale) == 1`` (and
+    ``scale=0``, which clears the glyph outright) is exact. Tests therefore pin the
+    pixel counts they measure off this morph rather than assuming ``57 * scale``, and a
+    change here invalidates those recorded counts on both goldens.
     """
     src_y, src_x = np.nonzero(glyph)
     out = img.copy()
@@ -103,6 +116,27 @@ def _morph(
     return out
 
 
+def _roi_integrity(keyed: np.ndarray, core: np.ndarray, roi: RoiBox) -> tuple[int, int]:
+    """``(cut, fringe)`` for one fixture ROI.
+
+    ``cut`` counts keyed pixels in the 1 px band just outside the box; nonzero means the
+    box slices the glyph, so the injected erasure would leave glyph pixels behind and
+    erase scene instead. ``fringe`` counts keyed pixels inside the box beyond the largest
+    connected component — the anti-aliasing that has to be removed as well.
+    """
+    x0, y0, x1, y1 = roi
+    band = np.zeros_like(keyed)
+    band[
+        max(y0 - 1, 0) : min(y1 + 1, keyed.shape[0]),
+        max(x0 - 1, 0) : min(x1 + 1, keyed.shape[1]),
+    ] = True
+    inside = np.zeros_like(keyed)
+    inside[y0:y1, x0:x1] = True
+    cut = int((keyed & (band & ~inside)).sum())
+    fringe = int(keyed[inside].sum()) - int(core.sum())
+    return cut, fringe
+
+
 def _clip_setup(name: str):
     """Real frame, the whole in-ROI glyph, scene fill, centroid and a padded ROI.
 
@@ -110,6 +144,15 @@ def _clip_setup(name: str):
     main connected component. Erasing only the component left 10 anti-aliased fringe
     pixels behind, which models a partly transparent arrow rather than the missing
     overlay this gate has to catch.
+
+    The two guards below are what makes that claim checkable. ``glyph`` is assigned from
+    ``keyed[roi]``, so comparing the two is true for every box and proves nothing; the
+    load-bearing facts are that the box does not cut the glyph (no keyed pixel in the
+    band just outside it) and that it holds keyed pixels beyond the largest component.
+    Measured: cut 0 and fringe 10 on the MuJoCo arrow, cut 0 and fringe 1 on the OpenCV
+    arrow. The OpenCV render also keys 217 further pixels elsewhere in the frame (scene
+    geometry inside the same colour band, 76 components), so a "no keyed pixels outside
+    the ROI" assertion is not available here and is deliberately not made.
     """
     key = _key()
     img = _golden(name)
@@ -125,18 +168,37 @@ def _clip_setup(name: str):
         min(int(xs.max()) + pad + 1, width),
         min(int(ys.max()) + pad + 1, height),
     )
+    cut, fringe = _roi_integrity(keyed, core, roi)
+    assert cut == 0, f"{name}: ROI {roi} cuts {cut} keyed pixels off the glyph"
+    assert fringe > 0, f"{name}: ROI {roi} holds no keyed fringe beyond the core glyph"
     glyph = np.zeros_like(keyed)
     glyph[roi[1] : roi[3], roi[0] : roi[2]] = keyed[roi[1] : roi[3], roi[0] : roi[2]]
-    assert int(glyph.sum()) == int(keyed[roi[1] : roi[3], roi[0] : roi[2]].sum())
     gy, gx = np.nonzero(glyph)
     anchor = (float(gx.mean()), float(gy.mean()))
     fill = _scene_fill(img, glyph)
     return img, glyph, fill, anchor, roi
 
 
-def _audit(frames, roi, *, glyph_key="unset", thresholds=None):
+_CALIBRATED_KEY = object()
+
+
+def _audit(frames, roi, *, glyph_key=_CALIBRATED_KEY, thresholds=None):
+    """Audit one ROI of a real render with the shipped calibration by default.
+
+    ``glyph_key`` takes a :class:`GlyphKey`, or ``None`` for the documented keyless
+    control. It used to default to the string ``"unset"``, which meant an accidental
+    string argument was silently read as "use the calibrated key" and any other string
+    reached the detector where a ``GlyphKey`` was expected.
+    """
     cal = _calibration()
-    key = cal.key_for(KIND) if glyph_key == "unset" else glyph_key
+    if glyph_key is _CALIBRATED_KEY:
+        key = cal.key_for(KIND)
+    elif glyph_key is None or isinstance(glyph_key, GlyphKey):
+        key = glyph_key
+    else:
+        raise TypeError(
+            f"glyph_key must be a GlyphKey or None, got {type(glyph_key).__name__}"
+        )
     th = cal.thresholds if thresholds is None else thresholds
     return audit_decoded_roi_flicker(frames, {"g": roi}, glyph=key, thresholds=th)
 
@@ -146,6 +208,53 @@ def _kinds(result) -> list[str]:
 
 
 REAL_CLIPS = ["mujoco_pendulum_320x240.png", "opencv_pendulum_320x240.png"]
+
+
+@pytest.mark.parametrize("golden", REAL_CLIPS)
+def test_fixture_roi_contains_the_whole_glyph(golden: str) -> None:
+    """The fixture's own box must be trustworthy before the gate is judged on it.
+
+    The check this replaces compared ``glyph`` with ``keyed[roi]``, and ``glyph`` is
+    assigned *from* ``keyed[roi]``, so it held for every box and certified nothing.
+    These are the two numbers that actually vary: no keyed pixel may sit against the
+    outside of the box, and the box must hold keyed pixels beyond the largest component
+    (measured fringe 10 px on the MuJoCo arrow, 1 px on the OpenCV arrow — the exact
+    residue that made a component-only erasure leave a partly transparent arrow behind).
+    """
+    key = _key()
+    img = _golden(golden)
+    keyed = _keyed(img, key)
+    core = _largest(keyed)
+    _img, glyph, _fill, _anchor, roi = _clip_setup(golden)
+    cut, fringe = _roi_integrity(keyed, core, roi)
+    assert cut == 0, f"{golden}: the ROI cuts {cut} keyed pixels off the glyph"
+    assert fringe > 0, (
+        f"{golden}: the ROI holds no keyed fringe beyond the largest component, so "
+        f"erasing it no longer models a whole-glyph dropout"
+    )
+    assert int(glyph.sum()) == int(keyed[roi[1] : roi[3], roi[0] : roi[2]].sum())
+
+
+def test_fixture_roi_catches_a_box_that_cuts_the_glyph() -> None:
+    """The integrity helper must be capable of failing.
+
+    A box clipped at the largest component's own bottom row leaves that row outside,
+    which is exactly the shape the old tautology could not see: it compared ``glyph``
+    against ``keyed[roi]`` and ``glyph`` is built from ``keyed[roi]``, so every box —
+    including this one — passed it.
+    """
+    key = _key()
+    img = _golden("mujoco_pendulum_320x240.png")
+    keyed = _keyed(img, key)
+    core = _largest(keyed)
+    ys, _xs = np.nonzero(core)
+    _img, _glyph, _fill, _anchor, roi = _clip_setup("mujoco_pendulum_320x240.png")
+    assert _roi_integrity(keyed, core, roi)[0] == 0
+    cut_box = (roi[0], roi[1], roi[2], int(ys.max()))
+    cut, _fringe = _roi_integrity(keyed, core, cut_box)
+    assert cut > 0, (
+        "clipping the box through the glyph did not register: check is vacuous"
+    )
 
 
 @pytest.mark.parametrize("golden", REAL_CLIPS)
@@ -427,6 +536,22 @@ def test_scene_differencing_without_a_key_cannot_certify() -> None:
     assert result.passed is False, result.summary
     assert result.status == "not_observable"
     assert "roi_not_observable" in _kinds(result)
+
+
+def test_audit_helper_refuses_a_string_glyph_key() -> None:
+    """``"unset"`` used to be the helper's "use the calibrated key" signal.
+
+    A sentinel that is a plausible value is not a sentinel: passing the literal string
+    by accident — or any non-``GlyphKey`` — reached the audit, which reads ``glyph.rgb``
+    and so either raised from inside the detector or measured the wrong thing. The
+    helper now takes a ``GlyphKey``, ``None`` (the documented keyless control), or
+    nothing at all.
+    """
+    img, _glyph, _fill, _anchor, roi = _clip_setup("mujoco_pendulum_320x240.png")
+    with pytest.raises(TypeError, match="GlyphKey"):
+        _audit([img] * 5, roi, glyph_key="unset")
+    with pytest.raises(TypeError, match="GlyphKey"):
+        _audit([img] * 5, roi, glyph_key="joint_reaction")
 
 
 def test_roi_with_no_glyph_is_not_a_vacuous_pass() -> None:
