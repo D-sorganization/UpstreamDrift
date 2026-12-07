@@ -108,6 +108,10 @@ def cvss_v3_base_score(vector: str) -> float:
         if scope == "unchanged"
         else 7.52 * (subscore - 0.029) - 3.25 * (subscore - 0.02) ** 15
     )
+    if impact <= 0.0:
+        # CVSS v3.1 spec 2.2.1: an advisory that touches no CIA property scores 0.0,
+        # however easy it is to exploit. The changed-scope term also goes negative.
+        return 0.0
     total = impact + expl
     if scope == "changed":
         # CVSS v3.1 spec 2.2.1: a changed scope raises the base score by 8 %.

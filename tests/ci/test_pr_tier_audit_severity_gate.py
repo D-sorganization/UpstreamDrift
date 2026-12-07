@@ -63,6 +63,9 @@ LOCKED = {
         ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
         (SCOPE_CHANGED_HIGH, 7.2),
         (SCOPE_CHANGED_CRITICAL, 9.6),
+        # No CIA impact means no base score, even though exploitability is maximal.
+        ("AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", 0.0),
+        ("AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:N/A:N", 0.0),
     ],
 )
 def test_cvss_v3_base_score_matches_published_scores(vector, expected) -> None:
