@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-08 | #16401 | Refresh the PyO3 0.29 doc comments in ai_backend and upstream-muscle to reference py.detach instead of the removed py.allow_threads. |
 | 2026-12-08 | #16404 | Keep OSV crash evidence by uploading the triage artifact on failure and confine continue-on-error to the scanner action step. |
 | 2026-12-08 | #16403 | Module docstring no longer advertises C3D as a supported export; labelled placeholder (C6) |
 | 2026-12-08 | #16398 | Upgrade pyo3 0.24 to 0.29 (numpy 0.29, ndarray 0.17) across the Rust workspace and drop the two pyo3 RustSec waivers (Group 3 of 3) |

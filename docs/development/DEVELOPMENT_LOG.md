@@ -24,12 +24,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16376
 - **Branch:** claude/16376-quick-xml-0-41
-- **PR:** #16392, #16396, #16398
+- **PR:** #16392, #16396, #16398, #16401
 - **Paths:** see #16392
 - **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`d74b6733`; collated from changes/16376-upgrade-pyo3-0-24-to-0-29-numpy-0-29-nda.md)
+- **Last verified:** 2026-12-08 (`8c5e61a8`; collated from changes/16376-bump-pyo3-to-0-29-and-numpy-to-0-29-to-c.md)
 - **Summary:** Upgrade quick-xml 0.36 to 0.41 in upstream-urdf and drop its two RustSec waivers (Group 1 of 3)
-- **Next step:** Groups 2 (reqwest 0.12) and 3 (pyo3 0.29) remain open on #16376.
+- **Next step:** Review the PyO3 0.29 doc-comment refresh and merge.
 
 ### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
 
