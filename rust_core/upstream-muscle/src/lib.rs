@@ -37,7 +37,7 @@
 //! - Numpy-backed batched APIs (`activation_step_batch`,
 //!   `muscle_force_batch`, `joint_torques_batch`, `step_full`).
 //!
-//! Batched entry points release the GIL via `py.allow_threads`.
+//! Batched entry points release the GIL via `py.detach`.
 //!
 //! Numerical parity vs the Python source is asserted within 1e-6 in
 //! `tests/parity_*.rs`. Pure-Python fallback lives in
