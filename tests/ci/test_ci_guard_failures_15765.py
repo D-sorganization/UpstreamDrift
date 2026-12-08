@@ -290,6 +290,22 @@ def test_secret_scan_step_fails_closed_on_a_scanner_crash() -> None:
     assert "scripts/ci/count_detect_secrets.py" in script
 
 
+def test_secret_scan_passes_no_baseline_to_the_scanner() -> None:
+    """``--baseline /dev/null`` makes detect-secrets exit 2, not run clean.
+
+    ``--only-allowlisted`` returns before any baseline is loaded, yet argparse
+    still validates the flag with ``os.path.isfile``. On the Windows
+    self-hosted runner Git Bash rewrites ``/dev/null`` to ``nul``, which is not
+    a file, so the scan aborts with "Invalid path: nul". The failure was
+    invisible until this PR stopped masking the exit status (#15765).
+    """
+    script = str(
+        _step(CI_STANDARD, "security-scans", "Secret Scanning (detect-secrets)")["run"]
+    )
+    assert "--baseline /dev/null" not in script
+    assert "--only-allowlisted" in script
+
+
 def test_detect_secrets_count_reads_every_result_set() -> None:
     """The counter sums the findings recorded for each scanned file."""
     counter = _load_module("count_detect_secrets_15765", SECRET_COUNTER)

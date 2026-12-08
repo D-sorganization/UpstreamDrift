@@ -903,10 +903,14 @@ jobs:
             # `detect-secrets scan` exits 0 even when it records findings, so
             # a non-zero status is a tool crash. `set -e` must fail the step
             # rather than let `|| true` report a clean diff (#15765).
-            detect-secrets scan --only-allowlisted --baseline /dev/null "${changed_files[@]}" \
+            #
+            # No `--baseline`: `--only-allowlisted` never reads a baseline,
+            # but argparse still validates the path, and `/dev/null` is not a
+            # file to Python on the Windows runner ("Invalid path: nul").
+            detect-secrets scan --only-allowlisted "${changed_files[@]}" \
               > /tmp/secrets-baseline.json
           else
-            detect-secrets scan --only-allowlisted --baseline /dev/null \
+            detect-secrets scan --only-allowlisted \
               > /tmp/secrets-baseline.json
           fi
 
