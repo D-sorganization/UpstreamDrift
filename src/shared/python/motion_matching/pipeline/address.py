@@ -44,6 +44,7 @@ from src.shared.python.motion_matching.closure_fit import (
     fit_closure_placement,
 )
 from src.shared.python.motion_matching.pipeline.address_club import (
+    driver_sole_clearance_target_m,
     lane_has_club_markers,
 )
 from src.shared.python.motion_matching.pipeline.constants import (
@@ -246,6 +247,7 @@ def best_address(
             axis_targets=axis_targets,
             balance_weight=balance,
             club_sole_weight=club_sole_weight,
+            club_sole_clearance_m=lane.club_sole_clearance_m,
             **knee_terms,
         )
 
@@ -398,6 +400,7 @@ def fit_closure_from_address(
         axis_targets=lane.pit_targets_for(list(range(STATIC_FRAMES)), ELBOW_PIT_WEIGHT),
         closure_rotation_weight=0.0,
         club_sole_weight=club_sole_weight,
+        club_sole_clearance_m=lane.club_sole_clearance_m,
     )
     kin._set(fit.q)
     # LoD: Use delegating property closure_sites
@@ -707,7 +710,9 @@ def calibrated_address_summary(
         )
     from src.shared.python.motion_matching.pipeline.address_club import (
         assert_club_sole_at_ground,
+        assert_driver_sole_clearance,
         club_sole_report,
+        driver_sole_clearance_band_m,
     )
     from src.shared.python.motion_matching.pipeline.dynamics import (
         com_report,
@@ -722,7 +727,12 @@ def calibrated_address_summary(
         else {"available": False, "reason": "no specification for club sole"}
     )
     if club_sole.get("available") and isinstance(document, Mapping):
-        assert_club_sole_at_ground(kin, address.q, document, lane.ground)
+        band = driver_sole_clearance_band_m(document)
+        if band is None:  # irons rest the sole on the ground (#12969)
+            assert_club_sole_at_ground(kin, address.q, document, lane.ground)
+        else:  # a teed driver hovers inside its band (#16386)
+            assert_driver_sole_clearance(kin, address.q, document, lane.ground)
+            club_sole["driver_clearance_band_m"] = list(band)
 
     return {
         "marker_rms_m": address.marker_rms_m,
@@ -878,6 +888,8 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
 
     lane = inputs.lane
     base_spec = inputs.base_spec
+    # A driver is teed at address, so its sole hovers (#16386); irons stay at 0.
+    lane.club_sole_clearance_m = driver_sole_clearance_target_m(base_spec)
     hip_spec = dict(inputs.hip_spec)
     hip_bytes = inputs.hip_bytes
     fixed = dict(inputs.fixed)

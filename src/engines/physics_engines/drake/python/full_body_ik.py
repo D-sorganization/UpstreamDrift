@@ -383,9 +383,11 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         jacs: list[Array],
         ground: GroundPlane,
         weight: float,
+        clearance_m: float = 0.0,
     ) -> None:
         """Pull a hovering club sole to the ground (#12969), as MuJoCo does.
 
+        A teed driver targets ``clearance_m`` above the ground instead (#16386).
         The base class is a no-op, which left the Drake address solve ignoring
         ``club_sole_weight`` with the sole 126.7 mm above ground (D20).
         """
@@ -404,11 +406,11 @@ class DrakeFullBodyIK(BaseFullBodyIK):
             )
             pos = pose.multiply(np.asarray(stated))
             jp = self._translational_jacobian(frame, stated)
-        hover = float(pos @ n - ground.height_m)
-        if hover <= 0.0:
+        residual = float(pos @ n - ground.height_m) - float(clearance_m)
+        if residual <= 0.0 and clearance_m <= 0.0:
             return
         w = np.sqrt(weight)
-        rows.append(np.array([w * hover]))
+        rows.append(np.array([w * residual]))
         jacs.append(w * (n @ jp)[None, :])
 
     def _append_anchors(

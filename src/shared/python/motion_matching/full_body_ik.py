@@ -9,6 +9,7 @@ convergence across dense kinematic captures. Consolidates ground-support IK (MS-
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import Any, Literal, TypeAlias
@@ -101,6 +102,9 @@ class SolvePoseOptions:
     posture_prior: Mapping[str, tuple[float, float]] | None = None
     #: Penalise the club-body sole (spec origin) hovering above ``ground`` (#12969).
     club_sole_weight: float = 0.0
+    #: Height the sole is pulled to instead of the ground plane (#16386): a
+    #: driver head is teed, so its address sole hovers. Zero keeps contact.
+    club_sole_clearance_m: float = 0.0
     empty_marker_rms: float = float("nan")
     #: Soft stance anchor (#15296, ``stance_anchor.SoftAnchor``): weight of a
     #: planted sphere's in-plane slide (``None``: the legacy anchor at
@@ -586,8 +590,10 @@ class BaseFullBodyIK:
         jacs: list[Array],
         ground: Any,
         weight: float,
+        clearance_m: float = 0.0,
     ) -> None:
-        """Append club-body sole resting on the ground plane (#12969)."""
+        """Append club-body sole resting on the ground plane (#12969), or
+        hovering ``clearance_m`` above it for a teed driver (#16386)."""
         return
 
     def _append_anchors(
@@ -767,6 +773,11 @@ class BaseFullBodyIK:
             raise ValueError("Iterations must be positive and weights nonnegative")
         if opts.balance_weight < 0:
             raise ValueError("Iterations must be positive and weights nonnegative")
+        if not (
+            math.isfinite(opts.club_sole_clearance_m)
+            and opts.club_sole_clearance_m >= 0.0
+        ):
+            raise ValueError("Club sole clearance must be finite and nonnegative")
         com_goal: tuple[Array, float] | None = None
         if opts.com_target is not None:
             goal = np.asarray(opts.com_target[0], dtype=float)
@@ -875,7 +886,13 @@ class BaseFullBodyIK:
         )
         self._append_closure(rows, jacs, opts.closure_weight, rot_w)
         self._append_ground(rows, jacs, ground, opts.ground_weight, prep.pinned)
-        self._append_club_sole(rows, jacs, ground, opts.club_sole_weight)
+        self._append_club_sole(
+            rows,
+            jacs,
+            ground,
+            opts.club_sole_weight,
+            clearance_m=opts.club_sole_clearance_m,
+        )
         soft = soft_anchor(opts, ground)
         self._append_anchors(rows, jacs, prep.planted, opts.ground_weight, soft)
         self._append_balance(rows, jacs, ground, opts.balance_weight)

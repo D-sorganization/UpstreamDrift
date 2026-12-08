@@ -533,6 +533,7 @@ class FullBodyMarkerKinematics(BaseFullBodyIK):
         jacs: list[Array],
         ground: GroundPlane,
         weight: float,
+        clearance_m: float = 0.0,
     ) -> None:
         if weight <= 0:
             return
@@ -542,15 +543,15 @@ class FullBodyMarkerKinematics(BaseFullBodyIK):
         n = np.asarray(ground.normal, dtype=float)
         n = n / np.linalg.norm(n)
         pos = self._club_sole_world()
-        hover = float(pos @ n - ground.height_m)
-        if hover <= 0.0:
+        residual = float(pos @ n - ground.height_m) - float(clearance_m)
+        if residual <= 0.0 and clearance_m <= 0.0:
             return
         body_id = self._club_body_id(name)
         nv = self.model.nv
         jp = np.zeros((3, nv))
         self._mj.mj_jac(self.model, self.data, jp, None, pos, body_id)
         w = np.sqrt(weight)
-        rows.append(np.array([w * hover]))
+        rows.append(np.array([w * residual]))
         jacs.append(w * (n @ jp)[None, self._dof])
 
     def sphere_ground_points(self, q: Array, ground: GroundPlane) -> dict[str, Array]:

@@ -443,6 +443,9 @@ class Lane:
         self.thorax_weight = 0.0
         self.split_marker_weights: dict[str, float] = {}
         self.shoulder_girdle_weight = 1.0
+        #: Sole height the address IK pulls to (#16386): 10 mm for a teed
+        #: driver, zero (ground contact) for every other club.
+        self.club_sole_clearance_m: float = 0.0
 
     def set_restart_policy(self, policy: str) -> None:
         """Select the trajectory IK restart policy (#12042), one of

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,9 @@ class BallStrikeSettings:
     search_window_s: float
     max_shift_m: float
     max_tee_height_m: Mapping[str, float]
+    #: Least tee height per club head (#16386): a driver addresses the ball on
+    #: a tee 35-55 mm up, so a path that misses the band is lifted onto it.
+    min_tee_height_m: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.placement not in PLACEMENTS:
@@ -54,17 +57,38 @@ class BallStrikeSettings:
             raise ValueError(f"max_tee_height_m needs a {DEFAULT_CLUB!r} entry")
         if not all(math.isfinite(v) and v >= 0.0 for v in limits.values()):
             raise ValueError("max_tee_height_m values must be finite and not negative")
+        floors = {str(k): float(v) for k, v in dict(self.min_tee_height_m).items()}
+        if not all(math.isfinite(v) and v >= 0.0 for v in floors.values()):
+            raise ValueError("min_tee_height_m values must be finite and not negative")
+        for club, low in floors.items():
+            high = limits.get(club, limits[DEFAULT_CLUB])
+            if low > high:
+                raise ValueError(
+                    f"min_tee_height_m for {club!r} is {low} m, above "
+                    f"max_tee_height_m {high} m"
+                )
         object.__setattr__(self, "max_tee_height_m", limits)
+        object.__setattr__(self, "min_tee_height_m", floors)
 
     def tee_limit_m(self, club: str) -> float:
         """Greatest tee height of ``club`` (its head name), else the default."""
         return self.max_tee_height_m.get(club, self.max_tee_height_m[DEFAULT_CLUB])
 
+    def tee_min_m(self, club: str) -> float:
+        """Least tee height of ``club`` (its head name), else zero."""
+        return self.min_tee_height_m.get(club, 0.0)
+
 
 def load_ball_strike_settings(path: Path | None = None) -> BallStrikeSettings:
     """Read the settings file; ``KeyError`` for a missing key, else as the class."""
     raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
-    keys = ("placement", "search_window_s", "max_shift_m", "max_tee_height_m")
+    keys = (
+        "placement",
+        "search_window_s",
+        "max_shift_m",
+        "max_tee_height_m",
+        "min_tee_height_m",
+    )
     return BallStrikeSettings(*(raw[key] for key in keys))
 
 
@@ -118,6 +142,7 @@ def strike_ball_centre(
     *,
     max_tee_height_m: float,
     max_shift_m: float,
+    min_tee_height_m: float = 0.0,
     ground_height_m: float = 0.0,
     radius_m: float = BALL_RADIUS_M,
 ) -> StrikePlacement:
@@ -126,13 +151,17 @@ def strike_ball_centre(
     The contact point is the point of the path (world, Z up, straight lines
     between samples) nearest ``nominal_m``, the address ball centre; the ball
     centre lies one radius ahead of it along the face normal, then is held
-    between the ground and the tee limit.
+    between the ground and the tee limit. A tee minimum (#16386) lifts a ball
+    that sits lower than the realistic band, so a teed driver addresses the
+    ball 35-55 mm up rather than at the face centre.
 
     Preconditions (``ValueError``): at least 2 samples, finite ``(N, 3)``
     arrays, nonzero normals, a finite 3-vector ``nominal_m``, positive
-    ``radius_m`` and ``max_shift_m``, ``max_tee_height_m`` not negative, and a
-    move of at most ``max_shift_m``. Postcondition: with ``height_limited_m ==
-    0`` the ball touches the face at its centre at ``contact_time_s``.
+    ``radius_m`` and ``max_shift_m``, tee heights not negative with the
+    minimum at most the maximum, and a move of at most ``max_shift_m``.
+    Postcondition: with ``height_limited_m == 0`` the ball touches the face at
+    its centre at ``contact_time_s``; positive means the minimum tee lifted it
+    and negative that the maximum held it down.
     """
     t, centre, normal = _path(times_s, face_centre_m, face_normal)
     nominal = np.asarray(nominal_m, dtype=float)
@@ -141,13 +170,18 @@ def strike_ball_centre(
     radius = _positive(radius_m, "radius_m")
     limit = _positive(max_shift_m, "max_shift_m")
     tee = float(max_tee_height_m)
+    lift = float(min_tee_height_m)
     if not math.isfinite(tee) or tee < 0.0 or not math.isfinite(ground_height_m):
         raise ValueError("max_tee_height_m must be >= 0 and the ground finite")
+    if not math.isfinite(lift) or lift < 0.0:
+        raise ValueError("min_tee_height_m must be >= 0 and finite")
+    if lift > tee:
+        raise ValueError(f"min_tee_height_m {lift} m is above max_tee_height_m {tee} m")
     when, contact, unit = _nearest_pass(t, centre, normal, nominal)
     ball = contact + radius * unit
     floor = ground_height_m + radius
     free_height = float(ball[2])
-    ball[2] = min(max(free_height, floor), floor + tee)
+    ball[2] = min(max(free_height, floor + lift), floor + tee)
     shift = ball - nominal
     moved = float(np.linalg.norm(shift))
     if moved > limit:
