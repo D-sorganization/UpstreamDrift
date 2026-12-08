@@ -36,6 +36,14 @@ def _positive(value: float, name: str) -> float:
 
 
 @dataclass(frozen=True)
+class TeeBand:
+    """Tee height band (m) the ball centre is held between (#16386)."""
+
+    min_m: float = 0.0
+    max_m: float = 0.0
+
+
+@dataclass(frozen=True)
 class BallStrikeSettings:
     """Validated ``ball_strike_settings.json`` (``ValueError`` when invalid)."""
 
@@ -77,6 +85,10 @@ class BallStrikeSettings:
     def tee_min_m(self, club: str) -> float:
         """Least tee height of ``club`` (its head name), else zero."""
         return self.min_tee_height_m.get(club, 0.0)
+
+    def tee_band_m(self, club: str) -> TeeBand:
+        """Tee band of ``club`` (its head name), else the default/zero."""
+        return TeeBand(self.tee_min_m(club), self.tee_limit_m(club))
 
 
 def load_ball_strike_settings(path: Path | None = None) -> BallStrikeSettings:
@@ -140,9 +152,8 @@ def strike_ball_centre(
     face_normal: object,
     nominal_m: object,
     *,
-    max_tee_height_m: float,
+    tee_band_m: TeeBand,
     max_shift_m: float,
-    min_tee_height_m: float = 0.0,
     ground_height_m: float = 0.0,
     radius_m: float = BALL_RADIUS_M,
 ) -> StrikePlacement:
@@ -169,14 +180,13 @@ def strike_ball_centre(
         raise ValueError("nominal_m must be a finite 3-vector")
     radius = _positive(radius_m, "radius_m")
     limit = _positive(max_shift_m, "max_shift_m")
-    tee = float(max_tee_height_m)
-    lift = float(min_tee_height_m)
+    tee, lift = float(tee_band_m.max_m), float(tee_band_m.min_m)
     if not math.isfinite(tee) or tee < 0.0 or not math.isfinite(ground_height_m):
-        raise ValueError("max_tee_height_m must be >= 0 and the ground finite")
+        raise ValueError("tee_band_m.max_m must be >= 0 and the ground finite")
     if not math.isfinite(lift) or lift < 0.0:
-        raise ValueError("min_tee_height_m must be >= 0 and finite")
+        raise ValueError("tee_band_m.min_m must be >= 0 and finite")
     if lift > tee:
-        raise ValueError(f"min_tee_height_m {lift} m is above max_tee_height_m {tee} m")
+        raise ValueError(f"tee_band_m.min_m {lift} m is above max_m {tee} m")
     when, contact, unit = _nearest_pass(t, centre, normal, nominal)
     ball = contact + radius * unit
     floor = ground_height_m + radius

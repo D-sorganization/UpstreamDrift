@@ -45,6 +45,7 @@ from src.shared.python.motion_matching.trajectory_ik_options import (
     TrajectoryIkOptions,
     resolve_trajectory_options,
 )
+from src.shared.python.simulation_backends.exceptions import BackendCapabilityError
 
 Array: TypeAlias = NDArray[np.float64]
 PoseFn: TypeAlias = Callable[[Array], Mapping[str, Pose]]
@@ -508,37 +509,33 @@ class BaseFullBodyIK:
 
     def pose_fn(self, q: Array) -> dict[str, Pose]:
         """Compute world poses (R, t) for all bodies referenced by markers."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native world poses are unsupported")
 
     def closure_residuals(self, q: Array) -> Array:
         """Evaluate position residual between dual-grip weld frames/sites in world."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native dual-grip residuals are unsupported")
 
     def constraint_residual_jacobian(
         self, q: Array, options: ConstraintOptions
     ) -> ConstraintLinearization:
         """Linearize declared geometry, or explicitly reject unsupported engines."""
-        raise NotImplementedError(  # tracked: #10330
-            "Native constraint linearization is unsupported"
-        )
+        raise BackendCapabilityError("Native constraint linearization is unsupported")
 
     def marker_linearization(self, q: Array) -> MarkerLinearization:
         """Optional public point derivatives; unsupported adapters reject explicitly."""
-        raise NotImplementedError(  # tracked: #11359
-            "Native marker linearization is unsupported"
-        )
+        raise BackendCapabilityError("Native marker linearization is unsupported")
 
     def _set(self, q: Array) -> None:
         """Set generalized coordinates on underlying physics model."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native coordinate setting is unsupported")
 
     def _positions(self) -> Array:
         """Forward kinematics returning marker positions as (M, 3) array."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native forward kinematics is unsupported")
 
     def _marker_jacobian(self, positions: Array) -> Array:
         """Jacobian of marker positions with respect to generalized coordinates."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native marker Jacobians are unsupported")
 
     def shaft_rest_coordinates(self) -> tuple[str, ...]:
         """Chain-shaft coordinates the IK holds at rest (0 rad), #12686.

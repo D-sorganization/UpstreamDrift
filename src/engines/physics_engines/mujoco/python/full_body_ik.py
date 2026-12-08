@@ -33,6 +33,7 @@ from src.shared.python.motion_matching.stance_anchor import (
     SoftAnchor,
     soft_anchor_rows,
 )
+from src.shared.python.simulation_backends.exceptions import BackendCapabilityError
 
 Array: TypeAlias = NDArray[np.float64]
 Attachment = tuple[str, tuple[float, float, float]]
@@ -338,7 +339,7 @@ class FullBodyMarkerKinematics(BaseFullBodyIK):
         if not isinstance(options, ConstraintOptions):
             raise ValueError("Constraint options must be validated ConstraintOptions")
         if len(self._closure) != 2 or not self._spheres:
-            raise NotImplementedError(  # tracked: #11235
+            raise BackendCapabilityError(
                 "Native grip/ground constraints are unavailable"
             )
         pinned = frozenset(options.pinned_spheres)

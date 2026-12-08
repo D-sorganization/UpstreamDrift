@@ -14,6 +14,7 @@ import pytest
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M
 from src.shared.python.model_appearance.ball_strike import (
     BallStrikeSettings,
+    TeeBand,
     load_ball_strike_settings,
     strike_ball_centre,
 )
@@ -31,8 +32,7 @@ def _strike(face_z_m: float, *, min_m: float, max_m: float):
         np.array([[0.0, 0.0, face_z_m], [0.0, 0.0, face_z_m]]),
         np.array([NORMAL, NORMAL]),
         nominal,
-        min_tee_height_m=min_m,
-        max_tee_height_m=max_m,
+        tee_band_m=TeeBand(min_m=min_m, max_m=max_m),
         max_shift_m=0.15,
     )
 

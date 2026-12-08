@@ -107,18 +107,22 @@ class DrakeFullBodyIK(BaseFullBodyIK):
 
     @property
     def nq(self) -> int:
+        """Number of generalized coordinates in the adapter's coordinate order."""
         return len(self.coordinate_order)
 
     @property
     def sphere_names(self) -> tuple[str, ...]:
+        """Names of the native contact spheres declared by the specification."""
         return tuple(self._spheres.keys())
 
     @property
     def closure_sites(self) -> tuple[str, str]:
+        """Pair of native frame names used for the dual-grip weld."""
         return ("native_closure_a", "native_closure_b")
 
     @property
     def marker_bodies_and_offsets(self) -> dict[str, tuple[str, Array]]:
+        """Marker body/frame names and their local offsets."""
         return {
             label: (body, offset.copy())
             for label, (body, offset) in self._marker_info.items()
@@ -158,6 +162,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         return self.model.named_columns(jac)
 
     def marker_positions(self, q: Array) -> Array:
+        """World marker positions ``(M, 3)`` at generalized coordinates ``q``."""
         self._set(q)
         return self._positions()
 
@@ -182,6 +187,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
     def body_poses(
         self, q: Array, bodies: Sequence[str]
     ) -> dict[str, tuple[Array, Array]]:
+        """World rotation/translation pairs for the named bodies at ``q``."""
         self._set(q)
         poses: dict[str, tuple[Array, Array]] = {}
         for b in bodies:
@@ -200,6 +206,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         return poses
 
     def pose_fn(self, q: Array) -> dict[str, Pose]:
+        """World poses ``(R, t)`` for every body referenced by a marker at ``q``."""
         return self.body_poses(q, self.marker_bodies)
 
     def _closure_transforms(self) -> tuple[Any, Any]:
@@ -213,11 +220,13 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         )
 
     def closure_residuals(self, q: Array) -> Array:
+        """Translation residual between the two dual-grip weld frames at ``q``."""
         self._set(q)
         x_wa, x_wb = self._closure_transforms()
         return np.asarray(x_wa.translation() - x_wb.translation(), dtype=float)
 
     def closure_error(self, q: Array) -> tuple[float, float]:
+        """Position and rotation error magnitudes of the dual-grip weld at ``q``."""
         self._set(q)
         x_wa, x_wb = self._closure_transforms()
         pos = np.linalg.norm(x_wa.translation() - x_wb.translation())
@@ -225,6 +234,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         return float(pos), float(np.linalg.norm(rot))
 
     def sphere_heights(self, q: Array, ground: GroundPlane) -> dict[str, float]:
+        """Height of each native sphere centre above ``ground``, minus its radius."""
         self._set(q)
         return self._sphere_heights(ground)
 
@@ -244,6 +254,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         }
 
     def sphere_ground_points(self, q: Array, ground: GroundPlane) -> dict[str, Array]:
+        """Closest point on ``ground`` beneath each native sphere centre at ``q``."""
         self._set(q)
         n = np.asarray(ground.normal, dtype=float)
         n = n / np.linalg.norm(n)
@@ -470,11 +481,13 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         jacs.append(w * (basis @ jac_com))
 
     def com_plane_position(self, q: Array, ground: GroundPlane) -> Array:
+        """In-plane coordinates of the centre of mass at ``q``."""
         self._set(q)
         com, _ = self._com_and_jac()
         return np.asarray(self._plane_basis(ground) @ com)
 
     def support_offset(self, q: Array, ground: GroundPlane) -> float:
+        """Horizontal distance from the mean sphere centre to the centre of mass."""
         self._set(q)
         com, _ = self._com_and_jac()
         n = np.asarray(ground.normal, dtype=float)
@@ -493,6 +506,7 @@ class DrakeFullBodyIK(BaseFullBodyIK):
         return float(np.linalg.norm(offset))
 
     def posture_summary(self, q: Array) -> dict[str, Any]:
+        """Joint-angle summary of the standing posture at ``q``."""
         self._set(q)
 
         def site_pos(frame_name: str) -> Array:
