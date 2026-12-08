@@ -214,10 +214,14 @@ import sys
 
 argv = sys.argv[1:]
 out = argv[argv.index("--output") + 1] if "--output" in argv else None
-high = "osv" in argv and os.environ["UD_STUB_MODE"] == "high"
+report_call = out is not None or (
+    "--format" in argv and argv[argv.index("--format") + 1] == "json"
+)
+high = report_call and "osv" in argv and os.environ["UD_STUB_MODE"] == "high"
 report = json.loads(os.environ["UD_STUB_REPORT"]) if high else {"dependencies": []}
 if out:
-    json.dump(report, open(out, "w", encoding="utf-8"))
+    with open(out, "w", encoding="utf-8") as handle:
+        json.dump(report, handle)
 print(json.dumps(report))
 raise SystemExit(1 if high else 0)
 '''
@@ -318,7 +322,7 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
         "UD_STUB_AUDIT": (tmp_path / "stub_pip_audit.py").as_posix(),
         "UD_STUB_MODE": mode,
         "UD_STUB_REPORT": json.dumps(LOCKED),
-        "OSV_API_BASE": f"http://{host}:{port}",
+        "OSV_API_BASE": f"http://{host}:{port}/v1/vulns",
         "RUNNER_TEMP": (tmp_path / "temp").as_posix(),
         "PYTHONPATH": REPO_ROOT.as_posix(),
     }
@@ -349,10 +353,10 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
 
 @pytest.mark.skipif(BASH is None, reason="a usable bash shell is required")
 def test_step_fails_when_only_osv_sees_the_high_advisory(tmp_path: Path) -> None:
-    """The ESMS scan passes while OSV reports a High advisory -> the step is red."""
+    """The severity gate fails the step on a High OSV advisory even if the scan passes."""
     status, text = _run_step(tmp_path, "high")
     assert status != 0
-    assert HIGH_ID in text
+    assert f"High-severity advisory {HIGH_ID}" in text
 
 
 @pytest.mark.skipif(BASH is None, reason="a usable bash shell is required")
