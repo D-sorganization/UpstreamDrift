@@ -50,7 +50,7 @@ fn finite_diff_q_to_qdot_qddot_py(
     q: Vec<Vec<f64>>,
     dt: f64,
 ) -> PyResult<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
-    py.allow_threads(|| {
+    py.detach(|| {
         finite_diff::finite_diff_uniform(&q, dt)
             .map(|r| (r.qdot, r.qddot))
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))

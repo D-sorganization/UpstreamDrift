@@ -30,10 +30,9 @@ pytestmark = pytest.mark.unit
 # waived: RUSTSEC-2026-0459 is the proof that the gate is load-bearing.
 REMEDIATED_ADVISORY = "RUSTSEC-2026-0459"
 
-BASELINE_ADVISORIES = {
-    "RUSTSEC-2026-0176",  # pyo3 0.24.2
-    "RUSTSEC-2026-0177",  # pyo3 0.24.2
-}
+# #16376 is fully remediated: quick-xml (Group 1), reqwest (Group 2) and pyo3
+# (Group 3) are upgraded, so the shipped baseline is empty like the pip-audit one.
+BASELINE_ADVISORIES: set[str] = set()
 
 
 def _waiver_dict(**over: object) -> dict:
@@ -84,7 +83,6 @@ def test_shipped_baseline_does_not_waive_the_remediated_advisory() -> None:
 
 def test_shipped_baseline_entries_are_tracked_and_not_expired() -> None:
     waivers = mod.load_waivers(DEFAULT_WAIVER_FILE)
-    assert waivers, "baseline should carry the measured #16376 advisories"
     for waiver in waivers:
         assert waiver.tracked_in.startswith("#"), waiver.tracked_in
         assert len(waiver.reason) > 20, f"{waiver.vuln} reason is not explanatory"
@@ -93,7 +91,7 @@ def test_shipped_baseline_entries_are_tracked_and_not_expired() -> None:
 
 def test_shipped_baseline_matches_the_documented_tracking_issue() -> None:
     waivers = mod.load_waivers(DEFAULT_WAIVER_FILE)
-    assert {w.tracked_in for w in waivers} == {"#16376"}
+    assert {w.tracked_in for w in waivers} <= {"#16376"}
 
 
 # --- validation reuse and cargo-specific behaviour -------------------------
@@ -104,7 +102,6 @@ def test_validation_is_shared_with_the_pip_waiver_checker() -> None:
     from scripts.ci import check_pip_audit_waivers as pip_mod
 
     assert mod.Waiver is pip_mod.Waiver
-    assert mod.load_waivers(DEFAULT_WAIVER_FILE)[0].__class__ is pip_mod.Waiver
 
 
 @pytest.mark.parametrize(

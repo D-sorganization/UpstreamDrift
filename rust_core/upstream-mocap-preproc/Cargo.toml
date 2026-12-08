@@ -17,8 +17,8 @@ python = ["dep:pyo3", "dep:numpy"]
 
 [dependencies]
 pyo3 = { workspace = true, optional = true }
-numpy = { version = "0.24", optional = true }
-ndarray = "0.16"
+numpy = { version = "0.29", optional = true }
+ndarray = "0.17"
 nalgebra = { workspace = true }
 rayon = "1.10"
 

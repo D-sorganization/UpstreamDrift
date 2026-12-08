@@ -10,7 +10,7 @@ use crate::hill::{f_l_with_width, f_p, f_v};
 
 /// Parameters defining a specific muscle.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "python", pyclass(get_all, set_all))]
+#[cfg_attr(feature = "python", pyclass(from_py_object, get_all, set_all))]
 pub struct MuscleParameters {
     pub f_max: f64,
     pub l_opt: f64,
@@ -166,7 +166,7 @@ impl MuscleParameters {
 
 /// Current muscle state.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "python", pyclass(get_all, set_all))]
+#[cfg_attr(feature = "python", pyclass(from_py_object, get_all, set_all))]
 pub struct MuscleState {
     pub activation: f64,
     pub l_ce: f64,
@@ -202,7 +202,7 @@ impl MuscleState {
 
 /// Standard state-bearing Hill-type muscle model.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "python", pyclass(get_all, set_all))]
+#[cfg_attr(feature = "python", pyclass(from_py_object, get_all, set_all))]
 pub struct HillMuscleModel {
     pub params: MuscleParameters,
     pub force_length_width: f64,
