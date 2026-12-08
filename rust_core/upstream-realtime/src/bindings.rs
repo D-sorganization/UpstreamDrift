@@ -100,7 +100,7 @@ impl PySubscriber {
     #[pyo3(signature = (timeout=None))]
     fn recv(&self, py: Python<'_>, timeout: Option<f64>) -> PyResult<Option<String>> {
         let sub = self.inner.clone();
-        py.allow_threads(move || sub.recv_blocking(timeout))
+        py.detach(move || sub.recv_blocking(timeout))
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }
 }

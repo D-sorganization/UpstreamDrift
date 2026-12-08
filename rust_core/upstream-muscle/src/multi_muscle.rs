@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use crate::model::{HillMuscleModel, MuscleState};
 
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "python", pyclass(get_all, set_all))]
+#[cfg_attr(feature = "python", pyclass(from_py_object, get_all, set_all))]
 pub struct MuscleAttachment {
     pub muscle_name: String,
     pub moment_arm: f64,
@@ -32,7 +32,7 @@ impl MuscleAttachment {
 }
 
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "python", pyclass)]
+#[cfg_attr(feature = "python", pyclass(from_py_object))]
 pub struct MuscleGroup {
     pub name: String,
     pub muscles: HashMap<String, HillMuscleModel>,
@@ -154,7 +154,7 @@ impl MuscleGroup {
 }
 
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "python", pyclass)]
+#[cfg_attr(feature = "python", pyclass(from_py_object))]
 pub struct AntagonistPair {
     pub agonist: MuscleGroup,
     pub antagonist: MuscleGroup,

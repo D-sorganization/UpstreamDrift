@@ -32,7 +32,7 @@ use crate::wind::WindModel;
 /// Each individual toggle is gated by `enabled` (master switch),
 /// matching the Python `AerodynamicsConfig.is_*_active()` semantics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct AeroEngineConfig {
     /// Master switch — turns off all aerodynamic forces when false.
     pub enabled: bool,
@@ -69,7 +69,7 @@ impl AeroEngineConfig {
 /// The engine owns its ball/air parameters by value; callers that want
 /// to change parameters mid-simulation should build a fresh engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct AerodynamicsEngine {
     pub config: AeroEngineConfig,
     pub ball: AeroBallProperties,

@@ -205,8 +205,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn with_python(test: impl FnOnce(Python<'_>)) {
-        pyo3::prepare_freethreaded_python();
-        Python::with_gil(test);
+        Python::initialize();
+        Python::attach(test);
     }
 
     fn unique_temp_path(name: &str) -> PathBuf {
