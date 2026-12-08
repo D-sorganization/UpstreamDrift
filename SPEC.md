@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-08 | #16284 | Mount pressure-drop-v2 on the shared calc_backend registry as the companion for Tools#6159 |
 | 2026-12-08 | #16414 | Add offscreen PyQt6 E2E smoke test for VideoAnalyzerWindow |
 | 2026-12-08 | #16410 | Add offscreen PyQt6 E2E smoke test for CaptureRigWindow |
 | 2026-12-08 | #16400 | Hold the driver address ball on its 35-55 mm tee band through a TeeBand value object, document the Drake IK adapter surface, and report unsupported native capabilities as BackendCapabilityError. |
