@@ -94,6 +94,32 @@ def test_osv_export_distinguishes_findings_from_crashes() -> None:
     assert "--osv-json osv-results.json" in scanner_call
 
 
+def test_osv_crash_evidence_is_uploaded_even_when_the_export_fails() -> None:
+    """A crash must keep its report: the artifact step runs on failure (#15765)."""
+    step = _step(OSV_MONITOR, "osv-monitor", "Upload OSV triage summary")
+    assert step.get("if") == "always()"
+    paths = str(step["with"]["path"])
+    assert "osv-results.json" in paths
+    assert "osv-triage.jsonl" in paths
+
+
+def test_only_the_scanner_action_step_continues_on_error() -> None:
+    """continue-on-error stays confined to the non-authoritative action step.
+
+    The action cannot publish the scanner exit code, so it may be tolerant.
+    Every later step must propagate failure or the monitor swallows crashes
+    again (#15765).
+    """
+    loaded = yaml.safe_load(OSV_MONITOR.read_text(encoding="utf-8"))
+    tolerant = [
+        str(step.get("name") or step.get("uses"))
+        for step in loaded["jobs"]["osv-monitor"]["steps"]
+        if step.get("continue-on-error")
+    ]
+    assert len(tolerant) == 1
+    assert tolerant[0].startswith("Run OSV scanner action")
+
+
 def _go_version(workflow_path: Path) -> tuple[int, ...]:
     """Return the setup-go version pinned by an OSV monitor workflow."""
     loaded = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
