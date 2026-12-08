@@ -839,10 +839,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16202
 - **Branch:** merged via #16206
-- **PR:** #16206
+- **PR:** #16206, #16284
 - **Paths:** see #16206
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`be04dc73`; collated from changes/16202-every-calculator-request-rejects-nan-and.md)
+- **Last verified:** 2026-12-08 (`12254c3c`; collated from changes/16202-mount-pressure-drop-v2-on-the-shared-cal.md)
 - **Summary:** every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237
 - **Next step:** Shipped in PR #16206.
 
