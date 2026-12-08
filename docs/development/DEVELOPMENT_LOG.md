@@ -24,10 +24,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16376
 - **Branch:** claude/16376-quick-xml-0-41
-- **PR:** #16392
+- **PR:** #16392, #16396
 - **Paths:** see #16392
 - **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`f0c4c3ce`; collated from changes/16376-upgrade-quick-xml-0-36-to-0-41-in-upstre.md)
+- **Last verified:** 2026-12-08 (`664da2ab`; collated from changes/16376-upgrade-reqwest-0-11-to-0-12-in-ai-backe.md)
 - **Summary:** Upgrade quick-xml 0.36 to 0.41 in upstream-urdf and drop its two RustSec waivers (Group 1 of 3)
 - **Next step:** Groups 2 (reqwest 0.12) and 3 (pyo3 0.29) remain open on #16376.
 
