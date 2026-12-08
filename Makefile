@@ -129,7 +129,7 @@ sbom:
 
 # ── Code-map (chat / MCP) ─────────────────────────────────────────────────────
 # One-shot rebuild of the local .codemap/index.db used by the in-app chat and
-# external MCP agents. See docs/codemap-integration.md.
+# external MCP agents. See docs/codemap/integration.md.
 codemap:
 	@echo "Rebuilding .codemap/index.db ..."
 	@if command -v codemap >/dev/null 2>&1; then \
