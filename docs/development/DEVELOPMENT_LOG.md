@@ -625,6 +625,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#16386 · Hold the Driver Address Ball on Its 35-55 mm Tee Band Through a TeeBand Value Object, Document the Drake IK Adapter Surface, and Report Unsupported Native Capabilities as BackendCapabilityError.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16386
+- **Branch:** merged via #16400
+- **PR:** #16400
+- **Paths:** see #16400
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`45e27204`; collated from changes/16386-driver-address-tee-band.md)
+- **Summary:** Hold the driver address ball on its 35-55 mm tee band through a TeeBand value object, document the Drake IK adapter surface, and report unsupported native capabilities as BackendCapabilityError.
+- **Next step:** Shipped in PR #16400.
+
 ### DL-#16348 · MyoConverter Conversion Ignores *_Cvt*.xml Left in a Reused Output Folder by an Earlier Run.
 
 - **State:** shipped
@@ -2096,10 +2109,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15522
 - **Branch:** merged via #15543
-- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635, #16393
+- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635, #16393, #16407
 - **Paths:** see #15543
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-08 (`aedc68dd`; collated from changes/15522-add-a-headless-qtest-launch-and-interact.md)
+- **Last verified:** 2026-12-08 (`e9a826f2`; collated from changes/15522-add-offscreen-pyqt6-e2e-gui-smoke-test-f.md)
 - **Summary:** Add headless Qt end-to-end tests driving the Ball Flight GUI Simulate click through real physics
 - **Next step:** Shipped in PR #15543.
 
