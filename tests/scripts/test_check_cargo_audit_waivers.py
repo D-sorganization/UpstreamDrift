@@ -30,16 +30,12 @@ pytestmark = pytest.mark.unit
 # waived: RUSTSEC-2026-0459 is the proof that the gate is load-bearing.
 REMEDIATED_ADVISORY = "RUSTSEC-2026-0459"
 
-BASELINE_ADVISORIES = {
-    "RUSTSEC-2026-0258",  # h2 0.3.27
-    "RUSTSEC-2026-0346",  # rustls 0.21.12
-    "RUSTSEC-2026-0349",  # rustls 0.21.12
-    "RUSTSEC-2026-0098",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0099",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0104",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0382",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0381",  # webpki-roots 0.25.4
-}
+# Both sets this file once carried are now remediated: the pyo3 advisories
+# (RUSTSEC-2026-0176/0177) by the 0.29 upgrade on this branch, and the
+# reqwest/rustls transitives by the reqwest 0.12 upgrade on main. An empty
+# baseline is the desired end state, so the tests below guard the remaining
+# invariants for any entry that later reappears instead of pinning a count.
+BASELINE_ADVISORIES: set[str] = set()
 
 
 def _waiver_dict(**over: object) -> dict:
@@ -90,7 +86,8 @@ def test_shipped_baseline_does_not_waive_the_remediated_advisory() -> None:
 
 def test_shipped_baseline_entries_are_tracked_and_not_expired() -> None:
     waivers = mod.load_waivers(DEFAULT_WAIVER_FILE)
-    assert waivers, "baseline should carry the measured #16376 advisories"
+    # An empty baseline is legitimate once both measured sets are fixed; this
+    # test constrains only the entries that are still present.
     for waiver in waivers:
         assert waiver.tracked_in.startswith("#"), waiver.tracked_in
         assert len(waiver.reason) > 20, f"{waiver.vuln} reason is not explanatory"
@@ -99,18 +96,19 @@ def test_shipped_baseline_entries_are_tracked_and_not_expired() -> None:
 
 def test_shipped_baseline_matches_the_documented_tracking_issue() -> None:
     waivers = mod.load_waivers(DEFAULT_WAIVER_FILE)
-    assert {w.tracked_in for w in waivers} == {"#16376"}
+    assert {w.tracked_in for w in waivers} <= {"#16376"}
 
 
 # --- validation reuse and cargo-specific behaviour -------------------------
 
 
-def test_validation_is_shared_with_the_pip_waiver_checker() -> None:
+def test_validation_is_shared_with_the_pip_waiver_checker(tmp_path: Path) -> None:
     """Same governance contract as pip-audit: schema, fields, issue ref, expiry."""
     from scripts.ci import check_pip_audit_waivers as pip_mod
 
     assert mod.Waiver is pip_mod.Waiver
-    assert mod.load_waivers(DEFAULT_WAIVER_FILE)[0].__class__ is pip_mod.Waiver
+    path = _write_manifest(tmp_path / "w.json", [_waiver_dict()])
+    assert mod.load_waivers(path)[0].__class__ is pip_mod.Waiver
 
 
 @pytest.mark.parametrize(
