@@ -75,6 +75,9 @@ jobs:
           fi
 
       - name: Upload OSV triage summary
+        # Keep the reports when the export step fails on a scanner crash;
+        # without `always()` the evidence a failing monitor needs is discarded (#15765).
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: osv-triage
