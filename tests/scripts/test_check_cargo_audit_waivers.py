@@ -34,8 +34,6 @@ BASELINE_ADVISORIES = {
     "RUSTSEC-2026-0258",  # h2 0.3.27
     "RUSTSEC-2026-0176",  # pyo3 0.24.2
     "RUSTSEC-2026-0177",  # pyo3 0.24.2
-    "RUSTSEC-2026-0194",  # quick-xml 0.36.2
-    "RUSTSEC-2026-0195",  # quick-xml 0.36.2
     "RUSTSEC-2026-0346",  # rustls 0.21.12
     "RUSTSEC-2026-0349",  # rustls 0.21.12
     "RUSTSEC-2026-0098",  # rustls-webpki 0.101.7
