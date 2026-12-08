@@ -9,11 +9,22 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import Qt
-from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QPushButton
 
-from src.shared.python.model_generation.explorer.model_explorer import (
+if getattr(sys.modules.get("PyQt6"), "__ud_fake__", False):
+    pytest.skip("Real PyQt6 required", allow_module_level=True)
+
+try:
+    import PyQt6.QtCore as _qtcore
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication, QPushButton
+except (ImportError, OSError) as exc:
+    pytest.skip(f"PyQt6 not loadable: {exc}", allow_module_level=True)
+
+if not isinstance(getattr(_qtcore, "PYQT_VERSION_STR", None), str):
+    pytest.skip("Real PyQt6 required", allow_module_level=True)
+
+from src.shared.python.model_generation.explorer.model_explorer import (  # noqa: E402
     DisplayPreviewPanel,
     ModelExplorerWindow,
 )
