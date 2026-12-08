@@ -60,7 +60,7 @@ fn py_activation_step_batch<'py>(
     let m = u_slice.len();
     let dyns = vec![dyn_params; m];
     let mut out = vec![0.0_f64; m];
-    py.allow_threads(|| batch::activation_step_batch(u_slice, a_slice, dt, &dyns, &mut out))
+    py.detach(|| batch::activation_step_batch(u_slice, a_slice, dt, &dyns, &mut out))
         .map_err(PyValueError::new_err)?;
     Ok(out.into_pyarray(py))
 }
@@ -128,7 +128,7 @@ fn py_muscle_force_batch<'py>(
         });
     }
     let mut out = vec![0.0_f64; m];
-    py.allow_threads(|| batch::muscle_force_batch(&models, &states, &mut out))
+    py.detach(|| batch::muscle_force_batch(&models, &states, &mut out))
         .map_err(PyValueError::new_err)?;
     Ok(out.into_pyarray(py))
 }
@@ -151,7 +151,7 @@ fn py_joint_torques_batch<'py>(
     }
     let r_owned: Vec<f64> = r_view.iter().copied().collect();
     let mut out = vec![0.0_f64; j];
-    py.allow_threads(|| batch::joint_torques_batch(&r_owned, j, m, f, &mut out))
+    py.detach(|| batch::joint_torques_batch(&r_owned, j, m, f, &mut out))
         .map_err(PyValueError::new_err)?;
     Ok(out.into_pyarray(py))
 }
@@ -221,7 +221,7 @@ fn py_step_full<'py>(
     let dyns = vec![dyn_params; m];
     let mut a_out = vec![0.0_f64; m];
     let mut tau_out = vec![0.0_f64; j];
-    py.allow_threads(|| {
+    py.detach(|| {
         batch::step_full(
             u,
             a,
