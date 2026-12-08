@@ -63,12 +63,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15765
 - **Branch:** fix/ci-honesty-15765-ds
-- **PR:** #16385, #16404
+- **PR:** #16385, #16404, #16421
 - **Paths:** see #16385
 - **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`20f5213e`; collated from changes/15765-osv-crash-evidence.md)
+- **Last verified:** 2026-12-08 (`d8952525`; collated from changes/15765-fail-the-code-quality-gate-on-matlab-che.md)
 - **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
-- **Next step:** Merge the PR after CI.
+- **Next step:** Merge PR.
 
 ### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
 
@@ -1914,10 +1914,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15014
 - **Branch:** merged via #16009
-- **PR:** #16009, #16300, #16403
+- **PR:** #16009, #16300, #16403, #16411
 - **Paths:** see #16009
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-08 (`ca713761`; collated from changes/15014-module-docstring-no-longer-advertises-c3.md)
+- **Last verified:** 2026-12-08 (`37356df9`; collated from changes/15014-mjcf-exporter-writes-multi-axis-urdf-rpy.md)
 - **Summary:** Source-inspection guard tests resolve the repository from the test file instead of the working directory
 - **Next step:** Shipped in PR #16009.
 
