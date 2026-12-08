@@ -13,6 +13,7 @@ import http.server
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -299,9 +300,9 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
     shutil.copytree(REPO_ROOT / "scripts" / "config", tmp_path / "scripts" / "config")
     # MSYS only execs a script when the owner-execute bit survives, and the step calls
     # both ``python3`` and bare ``python``.
-    os.chmod(stub, 0o700)
+    os.chmod(stub, stat.S_IRWXU)
     shutil.copyfile(stub, tmp_path / "bin" / "python")
-    os.chmod(tmp_path / "bin" / "python", 0o700)
+    os.chmod(tmp_path / "bin" / "python", stat.S_IRWXU)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AdvisoryHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
