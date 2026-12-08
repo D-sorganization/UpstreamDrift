@@ -2754,6 +2754,7 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-08 | #16384 | Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0) |
 | 2026-12-08 | #16375 | PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories |
 | 2026-12-08 | #16385 | Run security-scans on push to main despite the fast tier and enforce it in quality-gate. |
 | 2026-12-08 | #15142 | Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.; Add a unit guard that replays the grip-hand render receipt from live geometry so stale evidence fails CI.; Grip hand mesh: thumb wraps opposite the fingers, proximal phalanges clear the palm shell, equal-aspect previews, regenerated OpenSim hand STLs.; Replace grip-hand vertex proximity with signed triangle penetration; trim rounded MCP shell ends and rebake appearance assets. |
