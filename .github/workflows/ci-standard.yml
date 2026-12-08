@@ -900,20 +900,22 @@ jobs:
               echo "No changed files; skipping detect-secrets PR scan."
               exit 0
             fi
+            # `detect-secrets scan` exits 0 even when it records findings, so
+            # a non-zero status is a tool crash. `set -e` must fail the step
+            # rather than let `|| true` report a clean diff (#15765).
             detect-secrets scan --only-allowlisted --baseline /dev/null "${changed_files[@]}" \
-              > /tmp/secrets-baseline.json || true
+              > /tmp/secrets-baseline.json
           else
             detect-secrets scan --only-allowlisted --baseline /dev/null \
-              > /tmp/secrets-baseline.json || true
+              > /tmp/secrets-baseline.json
           fi
 
-          # Fail if high-confidence secrets found
-          secret_count=$(python -c "
-          import json, sys
-          data = json.load(open('/tmp/secrets-baseline.json'))
-          total = sum(len(v) for v in data.get('results', {}).values())
-          print(total)
-          " 2>/dev/null || echo "0")
+          # Fail closed: an unreadable report means the scanner crashed, not
+          # that the diff is clean (#15765).
+          if ! secret_count=$(python scripts/ci/count_detect_secrets.py /tmp/secrets-baseline.json); then
+            echo "::error::detect-secrets report is unreadable; failing closed (#15765)."
+            exit 1
+          fi
 
           echo "detect-secrets: $secret_count potential secret(s) found"
           echo "## Secret Scan Results" >> "$GITHUB_STEP_SUMMARY"

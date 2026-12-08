@@ -270,6 +270,76 @@ def test_code_quality_runner_preserves_checker_status(
     assert result.returncode == status, result.stderr
 
 
+SECRET_COUNTER = REPO_ROOT / "scripts/ci/count_detect_secrets.py"
+
+
+def test_secret_scan_step_fails_closed_on_a_scanner_crash() -> None:
+    """A detect-secrets crash must fail the step instead of reporting clean.
+
+    ``detect-secrets scan`` exits 0 even when it records findings, so any
+    non-zero status is a tool crash. The old ``|| true`` masked that crash,
+    and the ``2>/dev/null || echo "0"`` count fallback turned an unreadable
+    report into "zero secrets found" (#15765).
+    """
+    script = str(
+        _step(CI_STANDARD, "security-scans", "Secret Scanning (detect-secrets)")["run"]
+    )
+    assert "set -euo pipefail" in script
+    assert "/tmp/secrets-baseline.json || true" not in script
+    assert '|| echo "0"' not in script
+    assert "scripts/ci/count_detect_secrets.py" in script
+
+
+def test_detect_secrets_count_reads_every_result_set() -> None:
+    """The counter sums the findings recorded for each scanned file."""
+    counter = _load_module("count_detect_secrets_15765", SECRET_COUNTER)
+    payload = {"results": {"a.py": [{"type": "Secret Keyword"}], "b.py": []}}
+    assert counter.count_secrets(payload) == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [[], {"results": []}, {"results": {"a.py": "not-a-list"}}],
+)
+def test_detect_secrets_count_rejects_malformed_reports(payload: object) -> None:
+    """A report outside the documented shape is a crash, not a clean scan."""
+    counter = _load_module("count_detect_secrets_shape_15765", SECRET_COUNTER)
+    with pytest.raises(TypeError):
+        counter.count_secrets(payload)
+
+
+def test_detect_secrets_counter_prints_the_count(tmp_path: Path) -> None:
+    """A readable report prints its total and exits zero."""
+    report = tmp_path / "secrets.json"
+    report.write_text(json.dumps({"results": {"a.py": [{}, {}]}}), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SECRET_COUNTER), str(report)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "2"
+
+
+@pytest.mark.parametrize("content", [None, "", "{not json", '{"results": 3}'])
+def test_detect_secrets_counter_fails_closed(
+    tmp_path: Path, content: str | None
+) -> None:
+    """A missing or malformed report exits non-zero instead of printing zero."""
+    report = tmp_path / "secrets.json"
+    if content is not None:
+        report.write_text(content, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SECRET_COUNTER), str(report)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "detect-secrets report" in result.stderr
+
+
 def test_python_paths_skip_the_test_corpus() -> None:
     """Changed test modules are not product inputs to the quality checker.
 
