@@ -19,6 +19,8 @@ from src.shared.python.ai.memory_manager import (
     MemoryPathError,
 )
 
+pytestmark = pytest.mark.unit
+
 MEMORY_FILE_NAME = "user_memory.json"
 
 
