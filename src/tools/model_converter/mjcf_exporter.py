@@ -54,8 +54,9 @@ def _rpy_to_quat_attr(rpy: tuple[float, float, float]) -> str:
 
     MuJoCo ``euler`` is intrinsic x-y-z by default, so URDF ``rpy`` (R = Rz Ry Rx)
     cannot be written into it directly when more than one angle is non-zero.
+    scipy's lowercase ``"xyz"`` is the extrinsic (fixed-axis) sequence.
     """
-    x, y, z, w = Rotation.from_euler("XYZ", rpy).as_quat()
+    x, y, z, w = Rotation.from_euler("xyz", rpy).as_quat()
     return f"{w:g} {x:g} {y:g} {z:g}"
 
 

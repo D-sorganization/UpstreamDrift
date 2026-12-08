@@ -53,9 +53,23 @@ def _body_rotation(xml: str, name: str) -> Rotation:
     return Rotation.from_quat([x, y, z, w])
 
 
+def _urdf_rotation_matrix(rpy: tuple[float, float, float]) -> np.ndarray:
+    """URDF rpy by definition: R = Rz(yaw) @ Ry(pitch) @ Rx(roll)."""
+    roll, pitch, yaw = rpy
+    cr, sr = np.cos(roll), np.sin(roll)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    rx = np.array([[1, 0, 0], [0, cr, -sr], [0, sr, cr]])
+    ry = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
+    rz = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
+    return rz @ ry @ rx
+
+
 def test_segment_rpy_is_written_as_fixed_axis_quaternion() -> None:
     model, name = _rotated_model()
     got = _body_rotation(export_mjcf(model), name)
-    # URDF rpy: R = Rz(y) Ry(p) Rx(r), i.e. extrinsic x-y-z.
-    want = Rotation.from_euler("XYZ", RPY)
-    assert np.allclose(got.as_matrix(), want.as_matrix(), atol=1e-5)
+    # Independent of scipy's euler-sequence letters: build Rz @ Ry @ Rx by hand.
+    assert np.allclose(got.as_matrix(), _urdf_rotation_matrix(RPY), atol=1e-5)
+    # ... and it is not the intrinsic x-y-z rotation MuJoCo's default euler means.
+    intrinsic = Rotation.from_euler("XYZ", RPY).as_matrix()
+    assert not np.allclose(got.as_matrix(), intrinsic, atol=1e-3)
