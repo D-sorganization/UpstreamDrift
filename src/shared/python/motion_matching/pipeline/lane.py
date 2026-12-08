@@ -342,6 +342,9 @@ class Lane:
     impulse_ramp_report: dict[str, Any] | None = None
     #: Opt-in for that ramp; off until reference and plant latch agree (#16131).
     impulse_ramp_enabled: bool = False
+    #: Sole height the address IK pulls to (#16386): 10 mm for a teed
+    #: driver, zero (ground contact) for every other club.
+    club_sole_clearance_m: float = 0.0
 
     def __init__(
         self,

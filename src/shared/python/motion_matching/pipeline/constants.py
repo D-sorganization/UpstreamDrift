@@ -259,6 +259,12 @@ ADDRESS_BALANCE_WEIGHT: float = 3.0
 ADDRESS_CLUB_SOLE_WEIGHT: float = 1.0e3
 #: Acceptance band for sole height above the calibrated ground plane (metres).
 CLUB_SOLE_GROUND_TOLERANCE_M: float = 0.01
+#: A driver head is teed, so its address sole hovers instead of resting on the
+#: ground (#16386). The solve targets the middle of the 5-15 mm band; the
+#: receipt rejects a pose outside it. Irons keep the ground-contact target.
+DRIVER_SOLE_CLEARANCE_MIN_M: float = 0.005
+DRIVER_SOLE_CLEARANCE_MAX_M: float = 0.015
+DRIVER_SOLE_CLEARANCE_TARGET_M: float = 0.010
 ELBOW_PIT_WEIGHTS_NEUTRAL: tuple[float, ...] = (0.02,)
 
 CALIBRATION_ITERATIONS: int = 3

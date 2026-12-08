@@ -212,7 +212,9 @@ _HELD_PREFIXES = (
 )
 
 
-def test_best_match_delivery_meets_a_legal_ball() -> None:
+def test_best_match_delivery_meets_a_legal_ball(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The best-match face meets a legally teed ball at its post-top pass.
 
     On ``driver_v2_bundle.npz`` that pass is about 90 mm above the tallest
@@ -223,8 +225,17 @@ def test_best_match_delivery_meets_a_legal_ball() -> None:
     pytest.importorskip("mujoco")
     if not DEMO_BUNDLE.is_file():
         pytest.skip("demo bundle not present")
+    from src.shared.python.model_appearance.ball_strike import BallStrikeSettings
+    from src.tools.native_viewer_export import ball as export_ball_mod
     from src.tools.native_viewer_export.core import load_swing_input, prepare_shot
 
+    monkeypatch.setattr(
+        export_ball_mod,
+        "load_ball_strike_settings",
+        lambda: BallStrikeSettings(
+            "strike", 0.02, 0.15, {"driver": 0.1016, "default": 0.0}
+        ),
+    )
     swing = load_swing_input(DEMO_BUNDLE, None, swing="driver", club="driver")
     prepared, settings, record = prepare_shot(swing, ExportSettings())
     assert prepared.ball is not None and record is not None
