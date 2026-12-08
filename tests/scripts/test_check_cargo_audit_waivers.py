@@ -30,17 +30,11 @@ pytestmark = pytest.mark.unit
 # waived: RUSTSEC-2026-0459 is the proof that the gate is load-bearing.
 REMEDIATED_ADVISORY = "RUSTSEC-2026-0459"
 
+# The quick-xml (#16392) and reqwest 0.12 groups have been remediated and their
+# waivers deleted; only the workspace-wide pyo3 migration remains in the baseline.
 BASELINE_ADVISORIES = {
-    "RUSTSEC-2026-0258",  # h2 0.3.27
     "RUSTSEC-2026-0176",  # pyo3 0.24.2
     "RUSTSEC-2026-0177",  # pyo3 0.24.2
-    "RUSTSEC-2026-0346",  # rustls 0.21.12
-    "RUSTSEC-2026-0349",  # rustls 0.21.12
-    "RUSTSEC-2026-0098",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0099",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0104",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0382",  # rustls-webpki 0.101.7
-    "RUSTSEC-2026-0381",  # webpki-roots 0.25.4
 }
 
 
