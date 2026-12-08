@@ -18,6 +18,32 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16370 · PR-Tier Dependency Audit Now Reads the OSV Feed and Blocks Unwaived High/Critical Advisories
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16370
+- **Branch:** fix/pr-tier-security-audit-osv-severity-16370
+- **PR:** #16375
+- **Paths:** see #16375
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`e1a8fbdf`; collated from changes/16370-pr-tier-dependency-audit-now-reads-the-o.md)
+- **Summary:** PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories
+- **Next step:** Independent exact-head review by a non-Qwen provider, then arm.
+
+### DL-#15765 · Run Security-Scans on Push to Main Despite the Fast Tier and Enforce It in Quality-Gate.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15765
+- **Branch:** fix/ci-honesty-15765-ds
+- **PR:** #16385
+- **Paths:** see #16385
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`0d20a153`; collated from changes/15765-security-scans-on-main-push.md)
+- **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
+- **Next step:** Merge the PR after CI.
+
 ### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
 
 - **State:** in_review
