@@ -80,9 +80,8 @@ class AdapterLifecycleManager(QObject):
         # Degrade gracefully: try_create returns None (rather than raising)
         # when the ai_backend Rust wheel is not installed, so a missing wheel
         # transparently falls back to the pure-Python Ollama adapter.
-        placeholder_token = "ollama"
         adapter = RustAgentAdapter.try_create(
-            api_key=placeholder_token,
+            api_key="ollama",  # pragma: allowlist secret
             base_url=settings.ollama_host,
             model=settings.model,
             chat_path="/v1/chat/completions",
