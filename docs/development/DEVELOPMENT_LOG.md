@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16376 · Upgrade Quick-Xml 0.36 to 0.41 in Upstream-Urdf and Drop Its Two RustSec Waivers (Group 1 Of 3)
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16376
+- **Branch:** claude/16376-quick-xml-0-41
+- **PR:** #16392, #16396, #16398
+- **Paths:** see #16392
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`d74b6733`; collated from changes/16376-upgrade-pyo3-0-24-to-0-29-numpy-0-29-nda.md)
+- **Summary:** Upgrade quick-xml 0.36 to 0.41 in upstream-urdf and drop its two RustSec waivers (Group 1 of 3)
+- **Next step:** Groups 2 (reqwest 0.12) and 3 (pyo3 0.29) remain open on #16376.
+
 ### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
 
 - **State:** in_review
@@ -2083,10 +2096,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15522
 - **Branch:** merged via #15543
-- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635
+- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635, #16393
 - **Paths:** see #15543
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-07 (`64ca4539`; collated from changes/15522-drake-native-qtest-e2e.md)
+- **Last verified:** 2026-12-08 (`aedc68dd`; collated from changes/15522-add-a-headless-qtest-launch-and-interact.md)
 - **Summary:** Add headless Qt end-to-end tests driving the Ball Flight GUI Simulate click through real physics
 - **Next step:** Shipped in PR #15543.
 

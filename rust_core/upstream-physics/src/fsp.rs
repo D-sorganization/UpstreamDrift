@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Both fields use the same coordinate system as the input points.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass(get_all))]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object, get_all))]
 pub struct Plane {
     /// Unit normal vector of the best-fit plane.
     pub normal: [f64; 3],

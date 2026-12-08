@@ -40,7 +40,7 @@ const SPHERE_INERTIA_FACTOR: f64 = 2.0 / 5.0;
 
 /// Parameters for a contact surface.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct ContactParameters {
     /// Coefficient of restitution (0 = perfectly inelastic, 1 = perfectly elastic).
     pub cor: f64,
@@ -144,7 +144,7 @@ impl ContactParameters {
 
 /// Result of a contact calculation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct ContactResult {
     /// Post-impact velocity.
     pub velocity: Vector3,
