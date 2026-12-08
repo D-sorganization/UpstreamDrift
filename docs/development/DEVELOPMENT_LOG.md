@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#16384 · Refuse Linked or Non-Regular AI Memory Paths on Every Platform and Export MemoryPathError, Pairing Tools#6288 (RM#3193 Phase 0)
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16384
+- **Branch:** claude/ud-ai-memory-link-guard
+- **PR:** #16384
+- **Paths:** see #16384
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`80248160`; collated from changes/16384-refuse-linked-or-non-regular-ai-memory-p.md)
+- **Summary:** Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0)
+- **Next step:** Independent exact-head review, then arm through the merge queue.
+
 ### DL-#16370 · PR-Tier Dependency Audit Now Reads the OSV Feed and Blocks Unwaived High/Critical Advisories
 
 - **State:** in_review
