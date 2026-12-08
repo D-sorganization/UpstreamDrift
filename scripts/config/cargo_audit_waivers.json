@@ -2,20 +2,6 @@
   "schema_version": 1,
   "waivers": [
     {
-      "vuln": "RUSTSEC-2026-0194",
-      "package": "quick-xml",
-      "reason": "Pre-existing direct dependency of rust_core/upstream-urdf at 0.36.2; patched in 0.41.0, which needs a URDF-parser API pass. Tracked, not accepted.",
-      "tracked_in": "#16376",
-      "expires_on": "2027-01-31"
-    },
-    {
-      "vuln": "RUSTSEC-2026-0195",
-      "package": "quick-xml",
-      "reason": "Pre-existing direct dependency of rust_core/upstream-urdf at 0.36.2; memory-exhaustion DoS in NsReader, patched in 0.41.0. Tracked, not accepted.",
-      "tracked_in": "#16376",
-      "expires_on": "2027-01-31"
-    },
-    {
       "vuln": "RUSTSEC-2026-0258",
       "package": "h2",
       "reason": "Transitive of reqwest 0.11 -> hyper 0.14; cleared by the reqwest 0.12 upgrade planned in #16376, not by a direct pin.",

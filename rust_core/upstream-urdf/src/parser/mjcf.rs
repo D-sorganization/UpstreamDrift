@@ -45,6 +45,7 @@ pub fn parse_mjcf_str(xml: &str) -> UrdfResult<MujocoDocument> {
             | Event::PI(_)
             | Event::DocType(_)
             | Event::Text(_)
+            | Event::GeneralRef(_)
             | Event::CData(_) => {}
             Event::Start(e) => {
                 let name = tag_name(&e)?;
@@ -165,7 +166,10 @@ fn collect_attrs(e: &BytesStart<'_>) -> UrdfResult<HashMap<String, String>> {
     for a in e.attributes() {
         let a = a?;
         let key = std::str::from_utf8(a.key.as_ref())?.to_string();
-        let val = a.unescape_value().map_err(UrdfError::from)?.into_owned();
+        let val = a
+            .normalized_value(quick_xml::XmlVersion::default())
+            .map_err(UrdfError::from)?
+            .into_owned();
         out.insert(key, val);
     }
     Ok(out)
@@ -176,7 +180,10 @@ fn ordered_attrs(e: &BytesStart<'_>) -> UrdfResult<Vec<(String, String)>> {
     for a in e.attributes() {
         let a = a?;
         let key = std::str::from_utf8(a.key.as_ref())?.to_string();
-        let val = a.unescape_value().map_err(UrdfError::from)?.into_owned();
+        let val = a
+            .normalized_value(quick_xml::XmlVersion::default())
+            .map_err(UrdfError::from)?
+            .into_owned();
         out.push((key, val));
     }
     Ok(out)
@@ -257,8 +264,18 @@ fn capture_subtree<B: std::io::BufRead>(
                 }
             }
             Event::Text(t) => {
-                let s = t.unescape().map_err(UrdfError::from)?;
+                let s = t
+                    .xml10_content()
+                    .map_err(|e| UrdfError::Xml(e.to_string()))?;
                 out.push_str(&xml_escape(&s));
+            }
+            Event::GeneralRef(r) => {
+                // Entity and character references are emitted as their own
+                // events since quick-xml 0.37; re-emit them verbatim so the
+                // round-tripped document keeps the same content.
+                out.push('&');
+                out.push_str(&r.decode().map_err(|e| UrdfError::Xml(e.to_string()))?);
+                out.push(';');
             }
             Event::CData(c) => {
                 out.push_str("<![CDATA[");
@@ -288,7 +305,9 @@ fn write_open_tag(out: &mut String, e: &BytesStart<'_>, self_close: bool) {
     out.push_str(std::str::from_utf8(e.name().as_ref()).unwrap_or("?"));
     for a in e.attributes().flatten() {
         let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("?");
-        let val = a.unescape_value().unwrap_or_default();
+        let val = a
+            .normalized_value(quick_xml::XmlVersion::default())
+            .unwrap_or_default();
         out.push(' ');
         out.push_str(key);
         out.push_str("=\"");
