@@ -472,6 +472,28 @@ def test_detect_secrets_driver_fails_closed_on_a_scanner_error(
     assert not report.exists()
 
 
+def test_detect_secrets_driver_fails_closed_on_unreadable_target(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    """A target whose metadata cannot be read is a crash, not a skipped file."""
+    scanner = _load_module("scan_detect_secrets_unreadable_15765", SECRET_SCANNER)
+    target = tmp_path / "unreadable.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    report = tmp_path / "report.json"
+
+    original_is_file = Path.is_file
+
+    def unreadable_is_file(self: Path) -> bool:
+        if self.resolve() == target.resolve():
+            raise PermissionError(13, "permission denied")
+        return original_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", unreadable_is_file)
+    assert scanner.main(["--report", str(report), str(target)]) == 2
+    assert "::error::" in capsys.readouterr().err
+    assert not report.exists()
+
+
 def test_allowlist_pragmas_do_not_mark_public_hex_action_pins() -> None:
     """Allowlist verification re-flags any 40-hex literal it is pointed at.
 

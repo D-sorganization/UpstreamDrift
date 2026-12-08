@@ -30,17 +30,16 @@ def scannable(paths: Iterable[str]) -> list[str]:
 
     Preconditions: every element is a path string.
     Postcondition: preserves order; zero-byte and missing files are dropped.
+    Raises OSError: if a target's metadata cannot be read, so the caller can
+    fail closed rather than silently skipping a potentially-secret file.
     """
     kept: list[str] = []
     for path in paths:
         if not isinstance(path, str):
             raise TypeError("scan target must be a string")
-        try:
-            candidate = Path(path)
-            if candidate.is_file() and candidate.stat().st_size > 0:
-                kept.append(path)
-        except OSError:
-            continue
+        candidate = Path(path)
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            kept.append(path)
     return kept
 
 
