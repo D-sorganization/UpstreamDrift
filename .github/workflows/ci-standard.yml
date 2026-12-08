@@ -673,6 +673,13 @@ jobs:
               --waiver-file scripts/config/pip_audit_waivers.json \
               --audit-report pip-audit-report.json
           )
+          # Pull requests need their own High/Critical floor: every step that
+          # declares one lives in security-scans, which only runs at full tier
+          # (#16370). requirements-dev.lock is compiled from the same
+          # pyproject.toml as requirements.lock, so it covers the runtime pins.
+          run_with_heartbeat "pip-audit High/Critical severity gate" "$audit_python" -m scripts.ci.check_pip_audit_severity \
+            --audit-report pip-audit-report.json \
+            --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
       # Code Quality Check (Issue #781 / #15765). The checker status is the
