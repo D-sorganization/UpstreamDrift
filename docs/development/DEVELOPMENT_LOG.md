@@ -18,6 +18,19 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15141
+- **Branch:** cursor/grip-hand-render-mesh-fix-8498
+- **PR:** #15142
+- **Paths:** see #15142
+- **Started:** 2026-12-08
+- **Last verified:** 2026-12-08 (`698cb4c7`; collated from changes/15141-signed-triangle-penetration-repair.md)
+- **Summary:** Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.
+- **Next step:** Independent exact-head review, protected CI, and human visual disposition of the grip-hand appearance.
+
 ### DL-#16378 · Divergence Inventory Main-Tier Gate
 
 - **State:** in_review
