@@ -891,28 +891,23 @@ jobs:
           python -m ensurepip --upgrade || true
           python -m pip install --ignore-installed detect-secrets==1.5.0 -q
 
+          scan_args=()
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-            mapfile -d '' changed_files < <(
-              git diff --name-only --diff-filter=ACMRT -z "origin/${{ github.base_ref }}" HEAD
-            )
-            if [ "${#changed_files[@]}" -eq 0 ]; then
-              echo "No changed files; skipping detect-secrets PR scan."
-              exit 0
-            fi
-            # `detect-secrets scan` exits 0 even when it records findings, so
-            # a non-zero status is a tool crash. `set -e` must fail the step
-            # rather than let `|| true` report a clean diff (#15765).
-            #
-            # No `--baseline`: `--only-allowlisted` never reads a baseline,
-            # but argparse still validates the path, and `/dev/null` is not a
-            # file to Python on the Windows runner ("Invalid path: nul").
-            detect-secrets scan --only-allowlisted "${changed_files[@]}" \
-              > /tmp/secrets-baseline.json
-          else
-            detect-secrets scan --only-allowlisted \
-              > /tmp/secrets-baseline.json
+            scan_args=(--diff-base "origin/${{ github.base_ref }}")
           fi
+
+          # detect-secrets 1.5.0 raises `ValueError: not enough values to
+          # unpack` on any zero-byte file (`zip(*[])`), which evicted #16409
+          # from the merge queue. The driver drops empty targets and calls the
+          # pinned library in-process, so no scanner command line is built at
+          # all; it fails closed on a scanner crash (#15765).
+          #
+          # No `--baseline`: `--only-allowlisted` never reads a baseline, but
+          # argparse still validates the path, and `/dev/null` is not a file
+          # to Python on the Windows runner ("Invalid path: nul").
+          python scripts/ci/scan_detect_secrets.py \
+            --report /tmp/secrets-baseline.json "${scan_args[@]}"
 
           # Fail closed: an unreadable report means the scanner crashed, not
           # that the diff is clean (#15765).

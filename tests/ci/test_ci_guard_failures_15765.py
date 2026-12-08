@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -303,7 +304,6 @@ def test_secret_scan_passes_no_baseline_to_the_scanner() -> None:
         _step(CI_STANDARD, "security-scans", "Secret Scanning (detect-secrets)")["run"]
     )
     assert "--baseline /dev/null" not in script
-    assert "--only-allowlisted" in script
 
 
 def test_detect_secrets_count_reads_every_result_set() -> None:
@@ -399,3 +399,96 @@ def test_review_events_diff_and_other_events_audit_the_tree() -> None:
             before_sha="",
             merge_group_base_sha="",
         )
+
+
+SECRET_SCANNER = REPO_ROOT / "scripts/ci/scan_detect_secrets.py"
+
+
+def test_secret_scan_step_delegates_to_the_in_process_driver() -> None:
+    """The step must use the driver, never an argv-sized scanner invocation.
+
+    detect-secrets 1.5.0 crashes on zero-byte files (``zip(*[])``), and the
+    full tracked-path list overflows the Windows 32 KiB command line, so the
+    step goes through a driver that drops empty targets and calls the pinned
+    library in-process (#16409).
+    """
+    script = str(
+        _step(CI_STANDARD, "security-scans", "Secret Scanning (detect-secrets)")["run"]
+    )
+    assert "scripts/ci/scan_detect_secrets.py" in script
+    assert "detect-secrets scan" not in script
+    assert "--exclude-files" not in script
+
+
+def test_detect_secrets_driver_skips_zero_byte_files(tmp_path: Path) -> None:
+    """Empty targets are dropped; the scanner crashes on them (#16409)."""
+    scanner = _load_module("scan_detect_secrets_empty_15765", SECRET_SCANNER)
+    empty = tmp_path / "empty.py"
+    empty.write_text("", encoding="utf-8")
+    filled = tmp_path / "filled.py"
+    filled.write_text("x = 1\n", encoding="utf-8")
+    missing = tmp_path / "missing.py"
+    assert scanner.scannable([str(empty), str(filled), str(missing)]) == [str(filled)]
+    not_strings: list[Any] = [filled]
+    with pytest.raises(TypeError, match="string"):
+        scanner.scannable(not_strings)
+
+
+def test_detect_secrets_driver_reports_allowlisted_lines_in_process(
+    tmp_path: Path,
+) -> None:
+    """A pragma'd secret is reported without ever building a scanner argv."""
+    pytest.importorskip("detect_secrets")
+    scanner = _load_module("scan_detect_secrets_api_15765", SECRET_SCANNER)
+    target = tmp_path / "leak.py"
+    # Assemble the pragma at runtime: a literal `pragma: allowlist secret` on
+    # a line holding a credential makes the whole-tree merge_group scan report
+    # this test module itself (#16409).
+    pragma = "# pragma: allowlist" + " secret"
+    target.write_text(
+        f'AWS_KEY = "AKIAIOSFODNN7EXAMPLE"  {pragma}\n',
+        encoding="utf-8",
+    )
+    report = scanner.scan([str(target)])
+    assert report["results"][str(target)]
+
+
+def test_detect_secrets_driver_fails_closed_on_a_scanner_error(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    """An unexpected scanner failure exits 2 and writes no report (#15765)."""
+    scanner = _load_module("scan_detect_secrets_fail_15765", SECRET_SCANNER)
+    assert not hasattr(scanner, "SCANNER_ARGS"), "no scanner argv is needed in-process"
+    target = tmp_path / "filled.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    report = tmp_path / "report.json"
+
+    def explode(_targets: object) -> object:
+        raise RuntimeError("scanner crashed")
+
+    monkeypatch.setattr(scanner, "scan", explode)
+    assert scanner.main(["--report", str(report), str(target)]) == 2
+    assert "::error::" in capsys.readouterr().err
+    assert not report.exists()
+
+
+def test_allowlist_pragmas_do_not_mark_public_hex_action_pins() -> None:
+    """Allowlist verification re-flags any 40-hex literal it is pointed at.
+
+    ``detect_secrets scan --only-allowlisted`` disables the inline allowlist
+    filter on purpose, so a pragma on a public commit SHA makes the
+    whole-tree merge_group step fail (#16409). Keep such pins unpragma'd.
+    """
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}:{number}"
+        for path in (REPO_ROOT / "tests").rglob("*.py")
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+        )
+        if "pragma: allowlist secret" in line
+        and any(
+            len(piece) == 40 and all(char in "0123456789abcdefABCDEF" for char in piece)
+            for piece in line.replace('"', " ").split()
+        )
+    ]
+    assert offenders == []
