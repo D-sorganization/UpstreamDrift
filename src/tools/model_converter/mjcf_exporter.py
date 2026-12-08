@@ -16,6 +16,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only
 
 from defusedxml import minidom
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from scipy.spatial.transform import Rotation
 from tools.model_converter.schema_validator import (
     CanonicalModel,
@@ -91,7 +92,7 @@ def _add_preamble(root_elem: ET.Element) -> None:
         root_elem,
         "option",
         timestep="0.002",
-        gravity="0 0 -9.80665",
+        gravity=f"0 0 {-float(GRAVITY_M_S2):g}",
         integrator="RK4",
     )
 
