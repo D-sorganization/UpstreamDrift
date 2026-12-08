@@ -7,7 +7,7 @@
 use std::str::FromStr;
 
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::{Reader, XmlVersion};
 
 use crate::ast::{
     Geometry, GeometryKind, Inertial, Joint, JointDynamics, JointKind, JointLimits, Link, Material,
@@ -69,6 +69,7 @@ pub fn parse_urdf_str_lenient(xml: &str) -> UrdfResult<Robot> {
             | Event::Comment(_)
             | Event::PI(_)
             | Event::Text(_)
+            | Event::GeneralRef(_)
             | Event::CData(_) => {}
             Event::DocType(_) => {}
             Event::Start(e) => {
@@ -467,7 +468,10 @@ fn collect_attrs(e: &BytesStart<'_>) -> UrdfResult<std::collections::HashMap<Str
     for a in e.attributes() {
         let a = a?;
         let key = std::str::from_utf8(a.key.as_ref())?.to_string();
-        let val = a.unescape_value().map_err(UrdfError::from)?.into_owned();
+        let val = a
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(UrdfError::from)?
+            .into_owned();
         out.insert(key, val);
     }
     Ok(out)
