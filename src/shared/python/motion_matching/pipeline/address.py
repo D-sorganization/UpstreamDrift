@@ -247,7 +247,7 @@ def best_address(
             axis_targets=axis_targets,
             balance_weight=balance,
             club_sole_weight=club_sole_weight,
-            club_sole_clearance_m=lane.club_sole_clearance_m,
+            club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
             **knee_terms,
         )
 
@@ -400,7 +400,7 @@ def fit_closure_from_address(
         axis_targets=lane.pit_targets_for(list(range(STATIC_FRAMES)), ELBOW_PIT_WEIGHT),
         closure_rotation_weight=0.0,
         club_sole_weight=club_sole_weight,
-        club_sole_clearance_m=lane.club_sole_clearance_m,
+        club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
     )
     kin._set(fit.q)
     # LoD: Use delegating property closure_sites
