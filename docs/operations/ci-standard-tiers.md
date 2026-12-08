@@ -11,15 +11,17 @@ Collected 2026-10-24 UTC:
 UpstreamDrift's exported required context is `quality-gate`. No repository
 settings are changed by this implementation.
 
-| Event                                           | Tier | Full-Only Jobs            |
-| ----------------------------------------------- | ---- | ------------------------- |
-| `pull_request`                                  | Fast | Expected to be skipped    |
-| `push`                                          | Fast | Expected to be skipped    |
-| `merge_group`                                   | Full | Required for code changes |
-| `schedule`, `workflow_dispatch`, unknown events | Full | Required for code changes |
+| Event                                           | Tier | Full-Only Jobs                  |
+| ----------------------------------------------- | ---- | ------------------------------- |
+| `pull_request`                                  | Fast | Expected to be skipped          |
+| `push`                                          | Fast | Skipped except `security-scans` |
+| `merge_group`                                   | Full | Required for code changes       |
+| `schedule`, `workflow_dispatch`, unknown events | Full | Required for code changes       |
 
 The full-only jobs are `security-scans`, `tests` (the integration matrix),
 `rust-wheel-parity`, `core-only-install` and `alembic-postgres-round-trip`.
+`security-scans` is the deliberate exception: it also runs on `push` to `main`
+(#15765) because a direct or queue-less main commit must still be scanned.
 Their existing steps, dependency installation and tests are unchanged. Lint,
 structure and pinning guards, the sharded unit gate, the always-on minimal lane,
 frontend tests, Rust quality checks and consumer/contract checks remain on PRs.
@@ -37,7 +39,8 @@ retains every path-specific gate; a failed diff or classifier fails its job.
 One `quality-gate` job runs with `always()` on PR and merge-group events. Its
 static dependency graph includes both tiers, so failed prerequisites and
 unexpected child conclusions reach the aggregate. Expected fast-tier skips are
-allowed only for the five named full-only jobs. A failed or cancelled child is
+allowed only for the five named full-only jobs, except `security-scans` on
+`push`, which the gate requires to succeed. A failed or cancelled child is
 never excused as an expected skip; a skipped required full-tier child fails.
 Missing or invalid tier output also fails. The aggregate checks that the tier
 matches the actual event and rejects docs-only code waivers on non-PR events. The always-on lane and agent-context

@@ -63,6 +63,14 @@ def test_push_paths_ignore_matches_docs_only_patterns() -> None:
     assert ".github/**" not in ignored
 
 
+def test_security_scans_run_on_push_to_main() -> None:
+    """A push to main must run the scanners even though push is the fast tier."""
+    loaded = yaml.safe_load(CI_STANDARD.read_text(encoding="utf-8"))
+    condition = loaded["jobs"]["security-scans"]["if"]
+    assert "needs.changed-paths.outputs.tier == 'full'" in condition
+    assert "github.event_name == 'push'" in condition
+
+
 def test_code_quality_check_propagates_its_exit_status() -> None:
     """The code-quality step must not turn checker failures into warnings."""
     script = str(_step(CI_STANDARD, "code-quality", "Code Quality Check")["run"])
