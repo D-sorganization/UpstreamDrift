@@ -1,7 +1,7 @@
 ---
 issue: 16376
-summary: "Bump pyo3 to 0.29 and numpy to 0.29 to clear the last two RustSec advisories, leaving the waiver list empty."
+summary: "Refresh the PyO3 0.29 doc comments in ai_backend and upstream-muscle to reference py.detach instead of the removed py.allow_threads."
 dl_state: "in_review"
-next_step: "Review the pyo3/numpy 0.29 migration and merge."
+next_step: "Review the PyO3 0.29 doc-comment refresh and merge."
 branch: "claude/ud16376-pyo3-029"
 ---
