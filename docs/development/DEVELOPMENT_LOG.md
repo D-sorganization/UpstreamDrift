@@ -63,10 +63,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15765
 - **Branch:** fix/ci-honesty-15765-ds
-- **PR:** #16385
+- **PR:** #16385, #16404
 - **Paths:** see #16385
 - **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`0d20a153`; collated from changes/15765-security-scans-on-main-push.md)
+- **Last verified:** 2026-12-08 (`20f5213e`; collated from changes/15765-osv-crash-evidence.md)
 - **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
 - **Next step:** Merge the PR after CI.
 
