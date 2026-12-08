@@ -19,7 +19,7 @@ use tools_core::Vector3;
 
 /// A single point in the simulated trajectory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct TrajectoryPoint {
     /// Time [s]
     pub t: f64,
@@ -72,7 +72,7 @@ impl TrajectoryPoint {
 
 /// Per-step force snapshot evaluated at the integrated state (issue #14937).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct IntegratedStepForces {
     /// Gravitational force [N]
     pub gravity: [f64; 3],
@@ -107,7 +107,7 @@ impl IntegratedStepForces {
 
 /// Result of a ball trajectory simulation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct BallTrajectoryResult {
     /// Trajectory points from launch to ground impact.
     pub points: Vec<TrajectoryPoint>,
