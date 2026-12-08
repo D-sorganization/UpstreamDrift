@@ -1901,10 +1901,10 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15014
 - **Branch:** merged via #16009
-- **PR:** #16009, #16300
+- **PR:** #16009, #16300, #16403
 - **Paths:** see #16009
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`22bb51a1`; collated from changes/15014-lock-dempster-thorax-mass-to-the-winter.md)
+- **Last verified:** 2026-12-08 (`ca713761`; collated from changes/15014-module-docstring-no-longer-advertises-c3.md)
 - **Summary:** Source-inspection guard tests resolve the repository from the test file instead of the working directory
 - **Next step:** Shipped in PR #16009.
 
