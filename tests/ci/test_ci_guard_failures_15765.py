@@ -315,7 +315,7 @@ def test_detect_secrets_count_reads_every_result_set() -> None:
 
 @pytest.mark.parametrize(
     "payload",
-    [[], {"results": []}, {"results": {"a.py": "not-a-list"}}],
+    [[], {}, {"results": []}, {"results": {"a.py": "not-a-list"}}],
 )
 def test_detect_secrets_count_rejects_malformed_reports(payload: object) -> None:
     """A report outside the documented shape is a crash, not a clean scan."""

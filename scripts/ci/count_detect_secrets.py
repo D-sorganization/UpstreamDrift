@@ -25,7 +25,9 @@ def count_secrets(payload: object) -> int:
     """
     if not isinstance(payload, dict):
         raise TypeError("detect-secrets report must be a JSON object")
-    results = payload.get("results", {})
+    if "results" not in payload:
+        raise TypeError("detect-secrets report must contain a 'results' key")
+    results = payload["results"]
     if not isinstance(results, dict):
         raise TypeError("detect-secrets 'results' must be a JSON object")
     total = 0
