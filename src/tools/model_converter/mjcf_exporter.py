@@ -16,6 +16,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only
 
 from defusedxml import minidom
+from scipy.spatial.transform import Rotation
 from tools.model_converter.schema_validator import (
     CanonicalModel,
     Inertia,
@@ -45,6 +46,16 @@ _SEGMENT_SITES: dict[str, tuple[str, str]] = {
 
 def _format_floats(values: tuple[float, ...] | list[float]) -> str:
     return " ".join(f"{v:g}" for v in values)
+
+
+def _rpy_to_quat_attr(rpy: tuple[float, float, float]) -> str:
+    """MJCF ``quat`` (w x y z) from URDF fixed-axis roll-pitch-yaw (#15014 C4).
+
+    MuJoCo ``euler`` is intrinsic x-y-z by default, so URDF ``rpy`` (R = Rz Ry Rx)
+    cannot be written into it directly when more than one angle is non-zero.
+    """
+    x, y, z, w = Rotation.from_euler("XYZ", rpy).as_quat()
+    return f"{w:g} {x:g} {y:g} {z:g}"
 
 
 def _add_attrs(parent: ET.Element, tag: str, **attrs: str) -> ET.Element:
@@ -205,8 +216,10 @@ def _add_segment_body(
     child_body = _add_attrs(
         parent_body, "body", name=seg.name, pos=_format_floats(seg.origin.xyz)
     )
-    if any(r != 0 for r in seg.origin.rpy):
-        child_body.set("euler", _format_floats(seg.origin.rpy))
+    if sum(r != 0 for r in seg.origin.rpy) > 1:
+        child_body.set("quat", _rpy_to_quat_attr(seg.origin.rpy))
+    elif any(r != 0 for r in seg.origin.rpy):
+        child_body.set("euler", _format_floats(seg.origin.rpy))  # single axis: same
     joints = _add_segment_joints(child_body, seg)
     _add_inertial(child_body, seg.mass, seg.inertia)
     _add_segment_geom(child_body, seg)
