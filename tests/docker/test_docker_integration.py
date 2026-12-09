@@ -290,7 +290,13 @@ class TestContainerEnvironment(unittest.TestCase):
         self.assertGreaterEqual(
             Version(locked_versions["cryptography"]), Version("46.0.7")
         )
-        self.assertIn("apt-get update && apt-get upgrade -y", content)
+        runtime_stage = content[content.index("AS runtime") :]
+        self.assertIn("apt-get update", runtime_stage)
+        self.assertIn("&& apt-get upgrade -y --no-install-recommends", runtime_stage)
+        self.assertLess(
+            runtime_stage.index("apt-get install -y"),
+            runtime_stage.index("apt-get upgrade -y"),
+        )
         self.assertGreaterEqual(Version(locked_versions["idna"]), Version("3.15"))
 
 
