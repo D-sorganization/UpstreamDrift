@@ -22,6 +22,7 @@ __all__ = [
     "arrow_style_names",
     "head_span_shaft_radii",
     "load_arrow_style",
+    "occluded_glyph_alpha",
 ]
 
 ARROW_STYLE_PATH = Path(__file__).with_name("arrow_style_settings.json")
@@ -83,6 +84,27 @@ def head_span_shaft_radii(path: Path | None = None) -> float:
     """Arrow head length as a multiple of the arrow's shaft radius."""
     doc = _document(Path(path) if path is not None else ARROW_STYLE_PATH)
     return float(doc["head_span_shaft_radii"])
+
+
+def occluded_glyph_alpha(path: Path | None = None) -> float:
+    """Opacity in ``[0, 1]`` of the part of a glyph hidden behind the body (#16054).
+
+    The glyphs are depth-tested scene geoms, so a limb sweeping in front of one
+    hides it for a few frames and it reads as flicker. The renderer blends the
+    glyph back over the frame at this opacity; ``0`` turns the ghost pass off.
+    Raises ``ValueError`` for a missing, non-numeric or out-of-range setting.
+    """
+    path = Path(path) if path is not None else ARROW_STYLE_PATH
+    value = _document(path).get("occluded_glyph_alpha")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0.0 <= value <= 1.0
+    ):
+        raise ValueError(
+            f"{path}: occluded_glyph_alpha must be a number in [0, 1], got {value!r}"
+        )
+    return float(value)
 
 
 def load_arrow_style(name: str | None = None, path: Path | None = None) -> ArrowStyle:
