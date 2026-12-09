@@ -318,6 +318,7 @@ def update_provenance(files: dict[str, Path], triangle_count: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Build and validate the zero-offset 460cc driver head assets."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--skip-forma", action="store_true", help="reuse the committed visual STL"
