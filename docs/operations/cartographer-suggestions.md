@@ -120,3 +120,38 @@ cartographer edit)
 `codemap_tools.py` still defines both `_try_tools_api()` (line 80) and
 `_try_local_api()` (line 114), so that entry stays Logged. `PROJECT_MAP.md`
 has not changed, so that entry also stays Logged.
+
+### 2026-12-08 — UpstreamDrift — CodeMap Docs Drifted From the CLI
+
+**Current state**: `docs/codemap/README.md` documented `codemap summary`
+(no such command; the CLI and Rust binary expose `info`) and a
+`codemap rebuild --rust` opt-in that no Python CLI flag implements.
+`agents.md` invoked `export --jsonl` without its required path argument.
+`integration.md` labelled the external-agent box "(gh CLI)" and pointed at
+`chat_codemap_design.md`, which is not in the tree. The `Makefile` and
+post-commit hook comments pointed at the nonexistent
+`docs/codemap-integration.md`.
+**Suggested improvement**: Implemented this pass — commands, flags,
+diagram label and pointers corrected; the `vendor/ud-tools` submodule
+prerequisite is now stated. A future pass could add a tiny CI assertion
+that every `codemap <verb>` mentioned in `docs/codemap/` exists in
+`codemap --help`.
+**Rationale**: These pages are the first stop for agents wiring the MCP
+server; a command that errors on first use costs a debugging detour.
+**Priority**: Medium
+**Status**: Implemented
+
+### 2026-12-08 — UpstreamDrift — Re-Check of the 2026-10-11 CodeMap Entries
+
+**Current state**: `codemap_tools.py` still defines both
+`_try_tools_api()` and `_try_local_api()`, and both import the same
+`shared.python.codemap.api`, so the "local" fallback is dead weight. The
+module docstring that claimed a live in-tree shadow copy is stale; the fix
+is deferred to `D-sorganization/Tools` because this file is a Tools-owned
+child copy.
+**Suggested improvement**: Unchanged — remove the duplicate resolver once
+callers are audited. The source change is out of scope for a docs pass.
+**Rationale**: Two resolvers over one import path imply a distinction that
+no longer exists after #9406.
+**Priority**: Low
+**Status**: Logged (docstring fix deferred to D-sorganization/Tools; code unchanged)

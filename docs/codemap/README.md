@@ -32,13 +32,21 @@ codemap search "Solver"
 # Find callers
 codemap who-calls "calculate_entropy"
 
-# Index summary
-codemap summary
+# Index statistics
+codemap info
+
+# Export the index as JSONL
+codemap export
 ```
 
 The canonical console-script entry points are `codemap` (CLI) and
 `codemap-mcp` (MCP server). The equivalent module-form invocations are
 `python -m codemap.cli ...` and `python -m codemap.mcp_server`.
+
+The `vendor/ud-tools/` submodule is a gitlink and must be initialized
+(`git submodule update --init vendor/ud-tools`) before the `PYTHONPATH`
+form below resolves; otherwise the `codemap` / `codemap-mcp` console scripts
+come from an installed `ud-tools` package on `PATH`.
 
 ## Optional Rust binary (`upstream-codemap`)
 
@@ -53,12 +61,9 @@ directly:
 ./target/release/upstream-codemap watch --debounce-ms 500
 ```
 
-…or opt-in to it from the Python CLI:
-
-```bash
-codemap rebuild --rust   # delegates to upstream-codemap if on PATH, else
-                         # falls back transparently to the Python indexer
-```
+There is no `--rust` flag on the Python CLI; the Rust binary is a separate
+executable and is opted into by invoking it directly (or by putting it on
+`PATH` under a distinct name and calling it from your own wrapper).
 
 On a clean checkout the cold rebuild walks the entire repo in ~30s vs the
 Python implementation's minutes. Tracked under
