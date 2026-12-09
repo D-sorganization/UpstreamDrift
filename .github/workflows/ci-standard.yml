@@ -700,9 +700,13 @@ jobs:
           python3 scripts/ci/run_code_quality_check.py
 
       - name: MATLAB Quality Check
-        continue-on-error: true
+        # This step is part of the required code-quality gate, so a non-zero
+        # checker status must fail the job. `continue-on-error`/`|| touch`
+        # previously turned a real failure into a green run (#15765).
+        shell: bash
         run: |
-          PYTHONPATH=. python src/tools/matlab_utilities/scripts/matlab_quality_check.py > matlab_quality_report.txt || touch matlab_quality_report.txt
+          set -euo pipefail
+          PYTHONPATH=. python src/tools/matlab_utilities/scripts/matlab_quality_check.py > matlab_quality_report.txt
           cat matlab_quality_report.txt
 
       - name: Upload MATLAB Report

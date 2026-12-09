@@ -2754,6 +2754,10 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-08 | #16423 | Add offscreen PyQt6 E2E smoke test for SwingReportWindow |
+| 2026-12-08 | #16421 | Fail the code-quality gate on MATLAB checker failure instead of continuing on error (#15765) |
+| 2026-12-08 | #16411 | MJCF exporter writes multi-axis URDF rpy as a fixed-axis quat instead of intrinsic euler (C4) |
+| 2026-12-08 | #16412 | Add offscreen PyQt6 E2E smoke test for AnatomicalEventTablePanel |
 | 2026-12-08 | #16284 | Mount pressure-drop-v2 on the shared calc_backend registry as the companion for Tools#6159 |
 | 2026-12-08 | #16414 | Add offscreen PyQt6 E2E smoke test for VideoAnalyzerWindow |
 | 2026-12-08 | #16410 | Add offscreen PyQt6 E2E smoke test for CaptureRigWindow |
