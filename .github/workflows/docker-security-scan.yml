@@ -95,6 +95,11 @@ jobs:
           load: true
           tags: ${{ env.IMAGE }}
           labels: org.upstreamdrift.ci=docker-security-scan
+          # Re-run the runtime apt upgrade on every scan: a cached layer would
+          # hide Debian security uploads and fail the Trivy gate on CVEs whose
+          # fixes are already published (see the ARG in the Dockerfile).
+          build-args: |
+            APT_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
           builder: ${{ steps.buildkit.outputs.builder || steps.buildx-fallback.outputs.name }}
 
       - name: Run Trivy vulnerability scanner

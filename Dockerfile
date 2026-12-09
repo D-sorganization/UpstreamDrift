@@ -168,7 +168,16 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+#
+# Debian security uploads land continuously, but BuildKit keys this layer on
+# the Dockerfile text and base digest alone: without a changing input the
+# upgrade is served from cache forever and Trivy reports CVEs whose fixes are
+# already published. docker-security-scan.yml passes a per-run value so the
+# gate always scans a freshly upgraded image; other builds keep the default
+# and their cache.
+ARG APT_CACHE_BUST=0
+RUN echo "apt cache bust: ${APT_CACHE_BUST}" && \
+    apt-get update && apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \
