@@ -54,7 +54,7 @@ if _PYQT_AVAILABLE:
             self._arm_token: str | None = None
 
             self._init_ui()
-            self._update_state_ui("IDLE")
+            self._update_state_ui("DISCONNECTED")
 
         def _init_ui(self) -> None:
             layout = QtWidgets.QVBoxLayout(self)
@@ -207,7 +207,7 @@ if _PYQT_AVAILABLE:
         def _on_cancel_clicked(self) -> None:
             self._prepared_shot_id = None
             self._arm_token = None
-            self._update_state_ui("IDLE")
+            self._update_state_ui("CONNECTED")
 
         def _on_submit_clicked(self) -> None:
             self._arm_token = None
@@ -227,7 +227,6 @@ if _PYQT_AVAILABLE:
                     "DISCONNECTED",
                     "background-color: #4b5563; color: white;",
                 ),
-                "IDLE": ("CONNECTED", "background-color: #10b981; color: white;"),
                 "CONNECTED": ("CONNECTED", "background-color: #10b981; color: white;"),
                 "PREPARED": ("PREPARED", "background-color: #3b82f6; color: white;"),
                 "ARMED": (
@@ -259,6 +258,7 @@ if _PYQT_AVAILABLE:
             is_prepared = state == "PREPARED"
             is_uncertain = state == "SENT_UNCONFIRMED"
 
+            self._btn_prepare.setEnabled(not is_armed)
             self._btn_arm.setEnabled(is_prepared)
             self._btn_disarm.setEnabled(is_armed)
             self._btn_cancel.setEnabled(is_prepared or is_armed)
