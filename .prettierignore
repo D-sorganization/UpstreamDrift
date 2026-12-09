@@ -160,3 +160,6 @@ src/shared/python/model_appearance/appearance_v1.schema.json
 # UpstreamDrift#16065: generator-written per-entry divergence inventory fragments
 # (one compact JSON line per file); Prettier would reflow them across lines.
 docs/shared_tools/divergence_inventory.d/
+
+# UpstreamDrift#16432: byte-pinned Gemini Tasks appearance drops (MANIFEST.json SHA-256).
+assets/player_models/gemini_tasks/
