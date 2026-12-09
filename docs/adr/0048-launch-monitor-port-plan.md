@@ -550,31 +550,27 @@ Tools, and `launch_monitor_canonical_v2.py` (397 lines) is a pinned client copy
 of UD's v2 schemas.
 
 If the canonical layer lands in Tools, roughly 664 lines of client seam become
-either redundant or ambiguous, and the UD API routes become a server for
-contracts whose definitions live downstream of them. That is not a reason to
-reject ADR-0046 — the DRY-leaf argument still holds and the alternative was
-already rejected as inverting the fleet dependency — but it is a decision the
-ADR did not record. The owner should state whether the v2 HTTP seam survives the
-port, and if so what it is for.
+redundant or ambiguous, and the UD API serves contracts defined downstream.
+That does not reject ADR-0046 — the DRY-leaf argument still holds — but the
+ADR did not record it. The owner should state whether the v2 HTTP seam
+survives the port, and if so what it is for.
 
 ### Name Collisions Will Merge Silently if the Namespace Is Flattened
 
-Beyond the two G0 pinned cases, reading turned up `LaunchMonitorProject`
-(different retention posture), `load_private_corpus` (different validation),
-`CONTRACT_VERSION` (three different values), and six identically named frozen
-dataclasses shared between UD's `flexible_analysis` and Tools'
-`_launch_monitor_analysis_types`. Mirroring UD's filenames into a new
-`src/shared/python/launch_monitor/` package in Tools keeps these in a different
-package from `rate_of_closure`, which contains the colliding definitions — this
-is the main reason to prefer that target path over merging into
-`rate_of_closure`. The containment lasts exactly as long as nobody adds a
-convenience re-export.
+Beyond the two G0 pinned cases: `LaunchMonitorProject` (different retention),
+`load_private_corpus` (different validation), `CONTRACT_VERSION` (three
+values), and six identically named frozen dataclasses shared between UD's
+`flexible_analysis` and Tools' `_launch_monitor_analysis_types`. Mirroring
+UD's filenames into a new `src/shared/python/launch_monitor/` package in
+Tools keeps these apart from `rate_of_closure`, which holds the colliding
+definitions — the main reason to prefer that path over merging into
+`rate_of_closure`. Containment lasts until someone adds a re-export.
 
 ### ADR-0046's Status Line Is Stale
 
-The ADR file still reads `Status: Proposed`, while #9348 and this plan's task
-framing describe it as accepted. Whoever ratifies this document should update
-that line in the same review, so the two do not disagree in the record.
+The ADR still reads `Status: Proposed`, while #9348 and this plan describe
+it as accepted. Whoever ratifies this document should update that line in
+the same review, so the record does not disagree with itself.
 
 ## Corrections to ADR-0046
 
@@ -590,8 +586,8 @@ record is the owner's call.
    verification are confirmed UD-only.
 2. **"Tools stack (vendored): `rate_of_closure/launch_monitor_*` (~12 Python
    modules)."** The count is 18 modules and 4,240 lines — the ADR's pattern
-   misses the two private `_launch_monitor_analysis_*` modules and the three
-   `player_covariation*` modules, which is why correction 1 was missed.
+   misses the private `_launch_monitor_analysis_*` and `player_covariation*`
+   modules, which is why correction 1 was missed.
 3. **The UD module list is complete but omits `_scoring_statistics.py`**, the
    127-line shared uncertainty and grouping helper that is the actual
    implementation behind divergences D2, D3, and D4. It has no Tools
