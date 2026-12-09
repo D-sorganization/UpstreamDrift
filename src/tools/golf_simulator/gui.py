@@ -35,10 +35,11 @@ class FallbackWidget:
         self.parent = parent
 
     def is_dirty(self) -> bool:
+        """Return whether the fallback holds unsaved state (it never does)."""
         return False
 
     def cleanup(self) -> None:
-        pass
+        """Release widget resources; the fallback holds none."""
 
 
 if _PYQT_AVAILABLE:
@@ -218,7 +219,8 @@ if _PYQT_AVAILABLE:
             self._update_state_ui("VISUALLY_VERIFIED")
 
         def _on_replay_action(self, action: str) -> None:
-            pass
+            """Log a replay transport request (play, pause, stop)."""
+            logger.debug("Replay transport action requested: %s", action)
 
         def _update_state_ui(self, state: str) -> None:
             self._current_state = state
@@ -267,10 +269,11 @@ if _PYQT_AVAILABLE:
             self._destination_combo.setEnabled(not is_armed)
 
         def is_dirty(self) -> bool:
+            """Return whether a shot is prepared or armed and needs attention."""
             return self._current_state in ("PREPARED", "ARMED")
 
         def cleanup(self) -> None:
-            pass
+            """Release widget resources; Qt owns the child widgets."""
 
 else:
     # If PyQt6 is missing in runtime
