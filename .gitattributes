@@ -80,3 +80,7 @@ docs/shared_tools/divergence_inventory.d/*.json text eol=lf linguist-generated
 # UpstreamDrift#16432: byte-pinned Gemini Tasks drops keep their CRLF bytes;
 # MANIFEST.json pins SHA-256 over the exact working-tree content.
 assets/player_models/gemini_tasks/** -text
+
+# UpstreamDrift#12553: byte-pinned Gemini Tasks torque-capacity drop;
+# MANIFEST.json pins SHA-256 and byte counts over the exact working-tree content.
+docs/research/loop_nullspace/evidence/torque_capacity_rev1/** -text
