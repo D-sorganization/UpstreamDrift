@@ -1,0 +1,118 @@
+{
+  "schema_version": "2.0.0",
+  "issue": "UpstreamDrift #16432",
+  "character_id": "bobby_jones",
+  "display_name": "Bobby Jones",
+  "version": "hm08",
+  "period": "1920s-30s",
+  "target_rig": "full_body_skinned_flex_v2",
+  "simulation_contract": {
+    "appearance_only": true,
+    "modifies_joints": false,
+    "modifies_masses": false,
+    "modifies_inertia": false,
+    "units": "SI_meters",
+    "coordinate_frame": {
+      "up": "+Z",
+      "forward": "+X",
+      "left": "+Y"
+    },
+    "image_textures_count": 0,
+    "brand_logos_count": 0,
+    "third_party_media_count": 0
+  },
+  "variants": {
+    "cap_on": {
+      "default": true,
+      "submeshes": [
+        "head_skin",
+        "hair_submesh",
+        "eyebrows",
+        "eyes",
+        "flat_cap",
+        "collar_trim"
+      ],
+      "total_triangles": 11362,
+      "files": {
+        "glb": "meshes/bobby_jones_head.glb",
+        "obj": "meshes/bobby_jones_head.obj",
+        "mtl": "meshes/bobby_jones_head.mtl",
+        "stl": "meshes/bobby_jones_head.stl"
+      }
+    },
+    "cap_off": {
+      "default": false,
+      "submeshes": [
+        "head_skin",
+        "hair_submesh",
+        "eyebrows",
+        "eyes",
+        "collar_trim"
+      ],
+      "total_triangles": 10634,
+      "files": {
+        "glb": "meshes/bobby_jones_head_cap_off.glb",
+        "obj": "meshes/bobby_jones_head_cap_off.obj",
+        "mtl": "meshes/bobby_jones_head_cap_off.mtl",
+        "stl": "meshes/bobby_jones_head_cap_off.stl"
+      }
+    }
+  },
+  "submesh_topology_audit": {
+    "head_skin": {
+      "vertices": 4319,
+      "edges": 12951,
+      "faces": 8634,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "hair_submesh": {
+      "vertices": 366,
+      "edges": 1092,
+      "faces": 728,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "eyebrows": {
+      "vertices": 220,
+      "edges": 648,
+      "faces": 432,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "eyes": {
+      "vertices": 172,
+      "edges": 504,
+      "faces": 336,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "flat_cap": {
+      "vertices": 366,
+      "edges": 1092,
+      "faces": 728,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "collar_trim": {
+      "vertices": 256,
+      "edges": 756,
+      "faces": 504,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    }
+  },
+  "qc_preview": "previews/bobby_jones_hm08_qc.png"
+}
