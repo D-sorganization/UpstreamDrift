@@ -168,16 +168,13 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
-#
-# Debian security uploads land continuously, but BuildKit keys this layer on
-# the Dockerfile text and base digest alone: without a changing input the
-# upgrade is served from cache forever and Trivy reports CVEs whose fixes are
-# already published. docker-security-scan.yml passes a per-run value so the
-# gate always scans a freshly upgraded image; other builds keep the default
-# and their cache.
-ARG APT_CACHE_BUST=0
-RUN echo "apt cache bust: ${APT_CACHE_BUST}" && \
-    apt-get update && apt-get upgrade -y --no-install-recommends && \
+# Upgrade AFTER the install: a pre-install upgrade only refreshes packages
+# already in the base, so transitive security fixes pulled in by the new
+# packages (e.g. libdbus via libglib2.0, libc-bin) stay at base versions and
+# the Trivy HIGH/CRITICAL gate fails on fixed CVEs (#16437). Running the
+# upgrade last also changes this layer's cache key, so the shared BuildKit
+# cache cannot resurrect a stale pre-fix apt layer.
+RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \
@@ -192,6 +189,7 @@ RUN echo "apt cache bust: ${APT_CACHE_BUST}" && \
     patchelf \
     sed \
     ffmpeg \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG USER_NAME=golfer
