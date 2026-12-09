@@ -169,20 +169,23 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
 #
-# BuildKit reuses this layer until the instruction text or the base digest
-# changes, so a pinned base can keep serving stale Debian packages for days
-# after a point/security upload (PR #16438: libc6 2.41-12+deb13u5 and
-# libdbus-1-3 1.16.2-2 were flagged as fixed). The Trivy scan passes a
-# per-run token, which changes this layer's cache key and makes apt resolve
-# the current suite before the scanner runs.
+# Upgrade AFTER the install: a pre-install upgrade only refreshes packages
+# already in the base, so transitive security fixes pulled in by the new
+# packages (e.g. libdbus via libglib2.0, libc-bin) stay at base versions and
+# the Trivy HIGH/CRITICAL gate fails on fixed CVEs (#16437).
+#
+# BuildKit also reuses this layer until the instruction text or the base
+# digest changes, so a pinned base can keep serving stale Debian packages
+# for days after a point/security upload. The CI build passes a per-run
+# token, which changes this layer's cache key and makes apt resolve the
+# current suite before the scanner runs (#16438).
 ARG APT_REFRESH_TOKEN=steady-state
 RUN echo "apt-refresh:${APT_REFRESH_TOKEN}" && \
-    apt-get update && apt-get upgrade -y --no-install-recommends && \
+    apt-get update && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \
     libcap2 \
-    libdbus-1-3 \
     libsystemd0 \
     libudev1 \
     libgl1 \
@@ -193,6 +196,7 @@ RUN echo "apt-refresh:${APT_REFRESH_TOKEN}" && \
     patchelf \
     sed \
     ffmpeg \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG USER_NAME=golfer
