@@ -1,7 +1,8 @@
 """Codemap LLM-callable tools for the in-app AI chat.
 
-This module registers the six code-map query functions from the Tools
-``codemap`` package as tools that the LLM can invoke via ``ToolRegistry``:
+This module registers the six code-map query functions described in
+``chat_codemap_design.md`` Part 2 §5 as tools that the LLM can invoke via
+``ToolRegistry``:
 
 * ``search_code(query, k=20, kind=None)`` — BM25 full-text search.
 * ``get_symbol(qualified_name)`` — exact / suffix lookup.
@@ -15,14 +16,13 @@ returning a friendly "code-map not yet built" message instead of raising.
 
 API resolution order
 --------------------
-The canonical six-function surface is implemented in the Tools repo at
-``src/shared/python/codemap/api.py``. The byte-identical in-tree copy that
-UpstreamDrift used to carry was retired in
-`#9406 <https://github.com/D-sorganization/UpstreamDrift/issues/9406>`_; the
-CLI, watcher and MCP server resolve from the pinned ``vendor/ud-tools/``
-tree (or an installed ``ud-tools`` package). This adapter imports
-``shared.python.codemap.api`` from whichever of those is on the import
-path and does not vendor its own copy.
+The canonical six-function surface is defined in
+``chat_codemap_design.md`` §5 and implemented in the Tools repo at
+``src/shared/python/codemap/api.py``. UpstreamDrift carries a
+byte-identical copy under ``src.shared.python.codemap`` so the two are
+fungible. We try the top-level ``codemap`` distribution first (the case
+when Tools is installed as a sibling package) and fall through to the
+in-tree shadow copy.
 """
 
 from __future__ import annotations
@@ -112,12 +112,10 @@ def _try_tools_api() -> _ApiHandle | None:
 
 
 def _try_local_api() -> _ApiHandle | None:
-    """Legacy fallback that imports the same ``shared.python.codemap.api``.
+    """Use the in-tree ``src.shared.python.codemap.api`` (canonical surface).
 
-    The former in-tree copy was retired in #9406, so this now resolves the
-    canonical module from the pinned Tools tree or installed package. The
-    duplicate resolver is retained for compatibility and is a candidate for
-    removal once callers are audited.
+    After the consolidation PR (Closes #5206) this module is a byte-identical
+    copy of the Tools canonical, so the six functions are imported directly.
     """
     try:
         from shared.python.codemap import api as local_api
