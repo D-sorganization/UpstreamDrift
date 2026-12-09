@@ -1,0 +1,45 @@
+{
+  "schema": "upstreamdrift-clubhead-candidate-staging/v1",
+  "issue": 16387, "rev": "rev1",
+  "source_drop": "OpenBot/Shared/gemini-tasks/16387/rev1",
+  "source_manifest_sha256": "2b739f6391690134beb2d804056d52d3d04150a3efa0dcdd71cea9470093cd54",
+  "status": "pending_owner_visual_approval",
+  "promoted_to_canonical": false, "canonical_assembly_touched": false,
+  "strict_hold": "Do not swap either candidate head into the canonical MuJoCo golfer assembly until the owner visually approves the multi-view preview PNGs.",
+  "clean_room_attestation": "100% brand-free parametric geometry; zero textures, zero logos, zero proprietary meshes.",
+  "notes": "Per-material OBJ sub-meshes were converted losslessly to binary STL and the MJCF retargeted to them. Generators and source READMEs/manifests stay in the drop, recorded by SHA-256, never committed or executed.",
+  "candidates": {
+    "driver_460cc_v2": {
+      "display": "460 cc right-handed driver, v2 (interactive 3D viewer)", "source_drop_path": "driver_v2/driver_460cc_v2",
+      "source_manifest_sha256": "99f2095f2c425dbb087d0ef9cbfe4332dc0704ad4d61092b282211395e311e72",
+      "source_readme_sha256": "3707aa69e5cae0842d5c2f87ae5f3713b7321a056e4272a4d72ce4da60a1ca3a",
+      "preview": "docs/development/club_head_rendering/evidence/driver_460cc_candidates_16387/driver_460cc_v2_6views.png", "preview_sha256": "6d6bcbd48b5a0a1a798e79240317a45221378243aebcdf92217da0ccf2ce021a", "preview_bytes": 1562512,
+      "generator": {"sha256": "afba8965f1bfdfaecba75da1c469ac55e06ff3035511676ce6e11c0c837e0604", "bytes": 46899, "committed": false, "executed": false},
+      "specs": {"triangle_count": 12732, "visual_vertices": 6368, "collision_vertices": 60, "volume_cm3": 458.99, "mass_kg": 0.2, "loft_deg": 10.5, "lie_deg": 58.0, "handedness": "right_handed", "textures_used": 0, "brand_free_verified": true, "materials": ["satin_titanium_body", "matte_composite_crown", "dark_scorelines"], "part_triangles": {"satin_titanium_body": 9620, "matte_composite_crown": 2464, "dark_scorelines": 648}, "frame": {"x_axis": "+X target-ward square clubface normal", "y_axis": "+Y heel / golfer side; -Y toe side", "z_axis": "+Z vertical / shaft-bore up reference", "origin": "hosel_origin (0, 0, 0) m", "units": "metres"}}
+    },
+    "driver_460cc_v3": {
+      "display": "460 cc right-handed driver, v3 (G2 hosel fillet, pear crown)", "source_drop_path": "driver_v3/driver_460cc_v3",
+      "source_manifest_sha256": "d154b78ab48cca125200aa70ba6131d60ba40ef6294d73aa0eeea03a3eb405aa",
+      "source_readme_sha256": "daa2356ae9c86c2be61cf86d35c921f673e5d773d13ff1494cf2ea0071619883",
+      "preview": "docs/development/club_head_rendering/evidence/driver_460cc_candidates_16387/driver_460cc_v3_6views.png", "preview_sha256": "9ca4cf221ffaeded476975bfe912077e4c215c3cb9414eb5bcbafa47a90c6007", "preview_bytes": 2049593,
+      "generator": {"sha256": "f24757a995e15a709d1a7fff3b81a94875b8441e2e8fe1cd92fdce9c1647b98b", "bytes": 47315, "committed": false, "executed": false},
+      "specs": {"triangle_count": 11484, "visual_vertices": 5744, "collision_vertices": 60, "volume_cm3": 458.87, "mass_kg": 0.2, "loft_deg": 10.5, "lie_deg": 58.0, "handedness": "right_handed", "textures_used": 0, "brand_free_verified": true, "materials": ["satin_titanium_body", "matte_composite_crown", "dark_scorelines"], "part_triangles": {"satin_titanium_body": 8220, "matte_composite_crown": 2580, "dark_scorelines": 684}, "frame": {"x_axis": "+X target-ward square clubface normal", "y_axis": "+Y heel / golfer side; -Y toe side", "z_axis": "+Z vertical / shaft-bore up reference", "origin": "hosel_origin (0, 0, 0) m", "units": "metres"}}
+    }
+  },
+  "files": {
+    "driver_460cc_v2/meshes/driver_460cc_head.stl": {"sha256": "24779965ff9839402db6ac670016eedfbcb9c93c680f24769c3fe8d07ac27616", "bytes": 636684},
+    "driver_460cc_v2/meshes/driver_460cc_head.glb": {"sha256": "373cd56906b55a9e6cfd7989964c2f7d5dfa1d1df701dd03cacaf21d83a60bc6", "bytes": 338760},
+    "driver_460cc_v2/meshes/driver_460cc_head_collision.stl": {"sha256": "76f330701af25f26d238506dff77a68ea1846b365577333bdd58fe4c93a19088", "bytes": 5884},
+    "driver_460cc_v2/meshes/driver_460cc_head_satin_titanium_body.stl": {"sha256": "857d1445a904858d217fd54ec91e52ee031edacb9456d8fb4090ee525d4769af", "bytes": 481084},
+    "driver_460cc_v2/meshes/driver_460cc_head_matte_composite_crown.stl": {"sha256": "7fc921a17bbcfe50194f6f8d670f42fa2f3f2436bcfbddc446277dbf9728d6ca", "bytes": 123284},
+    "driver_460cc_v2/meshes/driver_460cc_head_dark_scorelines.stl": {"sha256": "ef21d4c190b9c33befd491f2582dd6c2a16781f4ee393894b1c5039ee8b83576", "bytes": 32484},
+    "driver_460cc_v2/mjcf/driver_460cc.xml": {"sha256": "1bd04584e9b53e6e462f6a48337c2247e14d70cb85b8bc919a5160d32140c06f", "bytes": 2897},
+    "driver_460cc_v3/meshes/driver_460cc_head.stl": {"sha256": "d9d259a3d33362b50920a4d93e3fc27e500657c7f23c88ddf9577e72b3286224", "bytes": 574284},
+    "driver_460cc_v3/meshes/driver_460cc_head.glb": {"sha256": "8700f6addaa9352ca6a0eab37dbb2459ba54d235023ec8ab33e437051ddc0fe6", "bytes": 306188},
+    "driver_460cc_v3/meshes/driver_460cc_head_collision.stl": {"sha256": "832c86c5419ab7e7eca7ae168217804280c9ad0c91be010085a85570b597d977", "bytes": 5884},
+    "driver_460cc_v3/meshes/driver_460cc_head_satin_titanium_body.stl": {"sha256": "d07c1064272e828621c304a26afece2a19d47a6966a4e826f094d13bc0f6bdf5", "bytes": 411084},
+    "driver_460cc_v3/meshes/driver_460cc_head_matte_composite_crown.stl": {"sha256": "786cae376ac29e1df41605ff9b8aa65a33cadd1b4b1167de2bfd8223d7c3d57f", "bytes": 129084},
+    "driver_460cc_v3/meshes/driver_460cc_head_dark_scorelines.stl": {"sha256": "f9aaf511560ae7b4567003c600624a13ce4e890abb908e6fca0c59d35370ff12", "bytes": 34284},
+    "driver_460cc_v3/mjcf/driver_460cc.xml": {"sha256": "71eedb0b625715666bf711ab45e73de0c05dc5b212effad5b8decf0f12784dda", "bytes": 2897}
+  }
+}

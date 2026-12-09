@@ -1,0 +1,42 @@
+<mujoco model="driver_460cc">
+  <!-- Clean-Room Parametric 460cc Right-Handed Tour Driver Head (v3)
+       License: CC0-1.0 / MIT / Apache-2.0 (Brand-free procedural geometry)
+       Coordinate Frame: hosel_origin (0, 0, 0)
+         +X : square clubface target-ward normal
+         +Y : heel / golfer-ward (+Z x +X)
+         -Y : toe-ward (right-handed clubhead body extends into -Y)
+         +Z : shaft-bore / vertical up reference -->
+  <compiler angle="radian" meshdir="../meshes" autolimits="true"/>
+  <option timestep="0.001" gravity="0 0 -9.80665"/>
+
+  <asset>
+    <mesh name="driver_460cc_titanium_mesh" file="driver_460cc_head_satin_titanium_body.stl"/>
+    <mesh name="driver_460cc_crown_mesh" file="driver_460cc_head_matte_composite_crown.stl"/>
+    <mesh name="driver_460cc_scoreline_mesh" file="driver_460cc_head_dark_scorelines.stl"/>
+    <mesh name="driver_460cc_collision_hull" file="driver_460cc_head_collision.stl"/>
+
+    <material name="satin_titanium_body" rgba="0.760 0.780 0.810 1.0" specular="0.84" shininess="0.74" reflectance="0.35"/>
+    <material name="matte_composite_crown" rgba="0.130 0.140 0.160 1.0" specular="0.20" shininess="0.18" reflectance="0.03"/>
+    <material name="dark_scorelines" rgba="0.090 0.100 0.120 1.0" specular="0.22" shininess="0.22" reflectance="0.02"/>
+  </asset>
+
+  <worldbody>
+    <body name="driver_460cc_head" pos="0 0 0.05">
+      <freejoint name="driver_460cc_free"/>
+      <inertial pos="-0.035 -0.040 -0.005" mass="0.2" fullinertia="3.651517e-04 3.171636e-04 5.591824e-04 -5.963294e-05 -1.133377e-05 -1.568101e-05"/>
+
+      <!-- Visual multi-material PBR geoms (non-colliding, group 1) -->
+      <geom name="driver_460cc_visual_titanium" type="mesh" mesh="driver_460cc_titanium_mesh" material="satin_titanium_body" contype="0" conaffinity="0" group="1"/>
+      <geom name="driver_460cc_visual_crown" type="mesh" mesh="driver_460cc_crown_mesh" material="matte_composite_crown" contype="0" conaffinity="0" group="1"/>
+      <geom name="driver_460cc_visual_scorelines" type="mesh" mesh="driver_460cc_scoreline_mesh" material="dark_scorelines" contype="0" conaffinity="0" group="1"/>
+
+      <!-- Smooth groove-free <=64-vertex convex collision hull (group 3) -->
+      <geom name="driver_460cc_collision" type="mesh" mesh="driver_460cc_collision_hull" rgba="0.20 0.75 0.45 0.25" contype="1" conaffinity="1" group="3" friction="0.30 0.005 0.0001"/>
+
+      <!-- Canonical kinematics & contact reference sites -->
+      <site name="hosel_origin" pos="0.000000 0.000000 0.000000" size="0.003" rgba="0.20 0.55 0.95 1.0"/>
+      <site name="sweet_spot_site" pos="0.005671 -0.052000 -0.005000" euler="0 -0.183260 0" size="0.0035" rgba="0.95 0.25 0.20 1.0"/>
+      <site name="club_sole_site" pos="-0.010343 -0.063478 -0.031552" size="0.004" rgba="0.18 0.80 0.42 1.0"/>
+    </body>
+  </worldbody>
+</mujoco>
