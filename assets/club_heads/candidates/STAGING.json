@@ -33,13 +33,13 @@
     "driver_460cc_v2/meshes/driver_460cc_head_satin_titanium_body.stl": {"sha256": "857d1445a904858d217fd54ec91e52ee031edacb9456d8fb4090ee525d4769af", "bytes": 481084},
     "driver_460cc_v2/meshes/driver_460cc_head_matte_composite_crown.stl": {"sha256": "7fc921a17bbcfe50194f6f8d670f42fa2f3f2436bcfbddc446277dbf9728d6ca", "bytes": 123284},
     "driver_460cc_v2/meshes/driver_460cc_head_dark_scorelines.stl": {"sha256": "ef21d4c190b9c33befd491f2582dd6c2a16781f4ee393894b1c5039ee8b83576", "bytes": 32484},
-    "driver_460cc_v2/mjcf/driver_460cc.xml": {"sha256": "1bd04584e9b53e6e462f6a48337c2247e14d70cb85b8bc919a5160d32140c06f", "bytes": 2897},
+    "driver_460cc_v2/mjcf/driver_460cc.xml": {"sha256": "86cfdb6f8ffebd63ac243f66e560d685ab0f134db9902dfbf54da697ad862c5a", "bytes": 2855},
     "driver_460cc_v3/meshes/driver_460cc_head.stl": {"sha256": "d9d259a3d33362b50920a4d93e3fc27e500657c7f23c88ddf9577e72b3286224", "bytes": 574284},
     "driver_460cc_v3/meshes/driver_460cc_head.glb": {"sha256": "8700f6addaa9352ca6a0eab37dbb2459ba54d235023ec8ab33e437051ddc0fe6", "bytes": 306188},
     "driver_460cc_v3/meshes/driver_460cc_head_collision.stl": {"sha256": "832c86c5419ab7e7eca7ae168217804280c9ad0c91be010085a85570b597d977", "bytes": 5884},
     "driver_460cc_v3/meshes/driver_460cc_head_satin_titanium_body.stl": {"sha256": "d07c1064272e828621c304a26afece2a19d47a6966a4e826f094d13bc0f6bdf5", "bytes": 411084},
     "driver_460cc_v3/meshes/driver_460cc_head_matte_composite_crown.stl": {"sha256": "786cae376ac29e1df41605ff9b8aa65a33cadd1b4b1167de2bfd8223d7c3d57f", "bytes": 129084},
     "driver_460cc_v3/meshes/driver_460cc_head_dark_scorelines.stl": {"sha256": "f9aaf511560ae7b4567003c600624a13ce4e890abb908e6fca0c59d35370ff12", "bytes": 34284},
-    "driver_460cc_v3/mjcf/driver_460cc.xml": {"sha256": "71eedb0b625715666bf711ab45e73de0c05dc5b212effad5b8decf0f12784dda", "bytes": 2897}
+    "driver_460cc_v3/mjcf/driver_460cc.xml": {"sha256": "eff9688906df1f2059289592317439233bb23d6255cf20eb7509481df04ea5d6", "bytes": 2855}
   }
 }

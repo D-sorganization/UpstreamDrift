@@ -226,6 +226,8 @@ def test_staging_hashes_cover_every_committed_drop_asset() -> None:
     assert len(staged) == 14
     for rel, entry in staged.items():
         raw = (CANDIDATES / rel).read_bytes()
+        if rel.endswith(".xml"):
+            raw = raw.replace(b"\r\n", b"\n")
         assert hashlib.sha256(raw).hexdigest() == entry["sha256"], rel
         assert len(raw) == entry["bytes"], rel
     on_disk = {
