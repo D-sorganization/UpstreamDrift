@@ -50,7 +50,7 @@ if _PYQT_AVAILABLE:
         def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
             super().__init__(parent)
             self._destination_id = "local"
-            self._current_state = "IDLE"
+            self._current_state = "DISCONNECTED"
             self._prepared_shot_id: str | None = None
             self._arm_token: str | None = None
 

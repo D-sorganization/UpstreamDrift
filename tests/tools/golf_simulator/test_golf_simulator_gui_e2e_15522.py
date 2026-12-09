@@ -1,7 +1,7 @@
 """Native headless QTest E2E for the Golf Simulator console (Refs #15522).
 
 Run explicitly with ``QT_QPA_PLATFORM=offscreen PYTEST_QT_API=pyqt6
-python3 -m pytest tests/tools/golf_simulator/test_gui_e2e_15522.py -m e2e``.
+python3 -m pytest tests/tools/golf_simulator/test_golf_simulator_gui_e2e_15522.py -m e2e``.
 Qt, widgets, signals and visible-state gating are real; only the platform
 plugin is offscreen. This is not a claim about physical shot delivery.
 """
