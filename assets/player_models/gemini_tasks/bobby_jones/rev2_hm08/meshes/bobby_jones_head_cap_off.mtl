@@ -1,0 +1,40 @@
+# UpstreamDrift #16432 Ben Hogan v2 Material Library
+newmtl skin_tan
+Ka 0.2125 0.1675 0.1400
+Kd 0.8500 0.6700 0.5600
+Ks 0.1540 0.1540 0.1540
+Ns 42.59
+d 1.0
+illum 2
+
+newmtl hair_dark_brown
+Ka 0.0525 0.0375 0.0275
+Kd 0.2100 0.1500 0.1100
+Ks 0.1890 0.1890 0.1890
+Ns 64.15
+d 1.0
+illum 2
+
+newmtl brow_dark_brown
+Ka 0.0475 0.0350 0.0250
+Kd 0.1900 0.1400 0.1000
+Ks 0.1680 0.1680 0.1680
+Ns 50.69
+d 1.0
+illum 2
+
+newmtl eye_sclera
+Ka 0.2375 0.2350 0.2300
+Kd 0.9500 0.9400 0.9200
+Ks 0.2730 0.2730 0.2730
+Ns 133.85
+d 1.0
+illum 2
+
+newmtl cardigan_slate
+Ka 0.0625 0.0600 0.0575
+Kd 0.2500 0.2400 0.2300
+Ks 0.0840 0.0840 0.0840
+Ns 12.67
+d 1.0
+illum 2
