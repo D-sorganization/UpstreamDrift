@@ -76,3 +76,6 @@ docs/development/evidence/devlog_reconciliation_11935_20261011/** -text
 docs/shared_tools/divergence_inventory.v2.jsonl text eol=lf linguist-generated
 # UD #16065: generated per-entry divergence inventory fragments.
 docs/shared_tools/divergence_inventory.d/*.json text eol=lf linguist-generated
+
+# UD #16432: preserve byte-exact Gemini Tasks byron_nelson rev2_hm08 appearance drop.
+assets/player_models/gemini_tasks/byron_nelson/rev2_hm08/** -text
