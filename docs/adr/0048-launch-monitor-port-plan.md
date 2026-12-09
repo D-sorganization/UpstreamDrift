@@ -130,12 +130,9 @@ them.
 cheap: 16 of the 26 external import statements resolve through the facade, so
 Stage 2 re-pointing is mostly a rewrite of this one file rather than 26 edits.
 
-`launch_monitor_data.py` is `app-local` (#8365): it imports the public
-Launch-Monitor-Data exports and has no Tools twin.
-
-`multisense_golf.py` is `app-local` for the same reason (#16344): it imports
-the CC0 MultiSenseGolf shot-outcome table (Harvard Dataverse
-doi:10.7910/DVN/LCCLLW) into canonical SI shots and has no Tools twin.
+`launch_monitor_data.py` (#8365) and `multisense_golf.py` (#16344, CC0
+doi:10.7910/DVN/LCCLLW) are `app-local`: both import public datasets and have no
+Tools twin.
 
 `trends.py` and `dispersion.py` both collide by name with Tools functions that
 compute something else. G0 pinned the dispersion case numerically (D7: Tools'
