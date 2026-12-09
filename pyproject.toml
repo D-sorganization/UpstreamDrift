@@ -513,6 +513,9 @@ exclude = [
     "vendor/**",
     "src/shared/python/sidekick/process_calculators/psa_package/**/*.ipynb",
     "src/shared/python/sidekick/process_calculators/psa_package/*.ipynb",
+    # Verbatim validated appearance drops (UD #16432): byte-pinned by each
+    # rev's MANIFEST.json, so lint/format fixes would break the drop contract.
+    "assets/player_models/gemini_tasks/**",
 ]
 
 [tool.ruff.lint]
