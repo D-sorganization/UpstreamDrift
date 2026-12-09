@@ -168,11 +168,21 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+#
+# BuildKit reuses this layer until the instruction text or the base digest
+# changes, so a pinned base can keep serving stale Debian packages for days
+# after a point/security upload (PR #16438: libc6 2.41-12+deb13u5 and
+# libdbus-1-3 1.16.2-2 were flagged as fixed). The Trivy scan passes a
+# per-run token, which changes this layer's cache key and makes apt resolve
+# the current suite before the scanner runs.
+ARG APT_REFRESH_TOKEN=steady-state
+RUN echo "apt-refresh:${APT_REFRESH_TOKEN}" && \
+    apt-get update && apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \
     libcap2 \
+    libdbus-1-3 \
     libsystemd0 \
     libudev1 \
     libgl1 \
