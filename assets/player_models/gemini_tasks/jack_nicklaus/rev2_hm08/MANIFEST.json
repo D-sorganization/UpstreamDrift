@@ -1,0 +1,80 @@
+{
+  "issue": 16432,
+  "golfer_slug": "jack_nicklaus",
+  "rev": "rev2_hm08",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T10:47:22Z",
+  "era_notes": "1970s Golden Bear look: strong square jaw, fuller golden-blond swept hair, cream/navy golf cap, gold-accent sweater over crisp collar.",
+  "upstream_provenance": {
+    "repo": "https://github.com/makehumancommunity/mpfb2",
+    "commit_sha": "3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+    "license": "CC0 1.0 Universal",
+    "license_url": "https://github.com/makehumancommunity/mpfb2/blob/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/LICENSE.ASSETS.md",
+    "base_mesh_url": "https://raw.githubusercontent.com/makehumancommunity/mpfb2/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/src/mpfb/data/3dobjs/base.obj",
+    "targets_used": [
+      "caucasian-male-young.target.gz",
+      "caucasian-male-old.target.gz",
+      "head-square.target.gz",
+      "head-rectangular.target.gz",
+      "head-fat-decr.target.gz",
+      "chin-bones-incr.target.gz",
+      "chin-prominent-incr.target.gz",
+      "l-cheek-bones-incr.target.gz",
+      "r-cheek-bones-incr.target.gz"
+    ],
+    "gplv3_code_used": false
+  },
+  "clean_room_attestation": "CC0 1.0 Universal data assets from makehumancommunity/mpfb2 (LICENSE.ASSETS.md) + procedural headwear/hair; zero GPLv3 code, zero raw third-party photos/videos, zero brand logos, appearance-only.",
+  "files": [
+    {
+      "path": "appearance.json",
+      "sha256": "808954b04da158642727a11337a15027dafa7e00ad7e699cdc473f0c1e520740",
+      "bytes": 2829
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head.glb",
+      "sha256": "da4ca725e9d645a739151ca06397c896604cddae7eb851522a0530ae20316373",
+      "bytes": 370868
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head.mtl",
+      "sha256": "0024f29de533aff12da5e681ba79b60a96cb5bd07be1b2255d68cdef134deaca",
+      "bytes": 801
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head.obj",
+      "sha256": "928081ff6f3553f073939e8190d9a1095858f3e9676deec593a9c4a62118436d",
+      "bytes": 756398
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head.stl",
+      "sha256": "b7d6b2df8902d41a19f13b622dd63050bb385ed883f70343853649299f43236e",
+      "bytes": 568984
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head_cap_off.glb",
+      "sha256": "03f1e12f049a7f9c95a079e741a067360da5512b07207eaaf9f2f113ec7829bf",
+      "bytes": 346524
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head_cap_off.mtl",
+      "sha256": "4ff88b6f4c36394aade827bbd2e0a7a2246a3b0d2dafd6d733b9ddf94ca45c4f",
+      "bytes": 675
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head_cap_off.obj",
+      "sha256": "c1da0c69024defcb6f97216ec460f33c46e29ce94cdc5fab945e14e613abf47b",
+      "bytes": 706969
+    },
+    {
+      "path": "meshes\\jack_nicklaus_head_cap_off.stl",
+      "sha256": "6e9185520ddcfaa5c7324b4ba4e5889647045a34800aa96481d3b754716f52eb",
+      "bytes": 532584
+    },
+    {
+      "path": "previews\\jack_nicklaus_hm08_qc.png",
+      "sha256": "016b6359969919afbbad001c4a2f2012cb47b0f33948e492ae6e33cd1ef88926",
+      "bytes": 730779
+    }
+  ]
+}

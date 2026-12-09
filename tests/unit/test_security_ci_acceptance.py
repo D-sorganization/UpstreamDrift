@@ -155,12 +155,22 @@ def test_docker_security_scan_blocks_high_and_critical() -> None:
         if step["name"] == "Run Trivy (table output for PR comments)"
     )
 
-    assert 'severity: "CRITICAL,HIGH"' in workflow
-    assert "SARIF upload above still reports unfixed OS findings" in workflow
-    assert sarif_scan["with"]["exit-code"] == "0"
-    assert "ignore-unfixed" not in sarif_scan["with"]
-    assert table_scan["with"]["exit-code"] == "1"
-    assert str(table_scan["with"]["ignore-unfixed"]).lower() == "true"
+    # PR #16437 runs the installer-provided Trivy CLI against the exported
+    # image tarball instead of the trivy-action (a loaded image is not
+    # reliably visible under the shared docker-container builder). The
+    # blocking contract is unchanged: both scans gate on CRITICAL,HIGH,
+    # the SARIF scan never fails and reports unfixed findings, and the
+    # table scan fails while ignoring CVEs with no fixed version.
+    sarif_run = str(sarif_scan.get("run", ""))
+    table_run = str(table_scan.get("run", ""))
+    assert "--severity CRITICAL,HIGH" in sarif_run
+    assert "--severity CRITICAL,HIGH" in table_run
+    assert "SARIF scan above still reports unfixed OS findings" in workflow
+    assert "--exit-code 0" in sarif_run
+    assert "--ignore-unfixed" not in sarif_run
+    assert "--exit-code 1" in table_run
+    assert "--ignore-unfixed" in table_run
+    assert "--vuln-type os,library" in table_run
 
 
 def test_codeowners_has_two_owners_for_critical_paths() -> None:
