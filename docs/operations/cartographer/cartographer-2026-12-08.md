@@ -46,8 +46,9 @@ indexer copy was retired (#9406). Corrected in this PR, docs only:
   `docs/codemap/integration.md`. No behaviour change.
 - **`src/shared/python/ai/tools/codemap_tools.py`**: module docstring claimed
   UpstreamDrift still carried a byte-identical in-tree copy of the canonical
-  API, which #9406 retired. Corrected the docstring and the
-  `_try_local_api()` note. Docstring only; no logic change.
+  API, which #9406 retired. That file is a Tools-owned child copy, so the
+  docstring correction was deferred to `D-sorganization/Tools` and is not
+  part of this PR's diff.
 
 The `_try_local_api()` / `_try_tools_api()` duplication itself is unchanged
 and remains a Logged suggestion, because removing it is a source change.

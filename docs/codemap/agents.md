@@ -52,7 +52,7 @@ For AI platforms supporting JSONL ingestion, you can perform a full export of th
 # Initialize the submodule once, then export. `--jsonl` takes a path, so the
 # default (`.codemap/exports/code_map.jsonl.gz`) is used when it is omitted.
 git submodule update --init vendor/ud-tools
-PYTHONPATH=vendor/ud-tools/src python -m shared.python.codemap export
+PYTHONPATH=vendor/ud-tools/src python -m shared.python.codemap.cli export
 ```
 
 This generates `.codemap/exports/code_map.jsonl.gz`, which includes all indexed functions, classes, and docstrings. Pass `--jsonl <path>` to write elsewhere.

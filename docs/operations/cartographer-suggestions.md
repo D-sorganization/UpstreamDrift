@@ -146,11 +146,12 @@ server; a command that errors on first use costs a debugging detour.
 **Current state**: `codemap_tools.py` still defines both
 `_try_tools_api()` and `_try_local_api()`, and both import the same
 `shared.python.codemap.api`, so the "local" fallback is dead weight. The
-module docstring that claimed a live in-tree shadow copy was corrected this
-pass (docstring only).
+module docstring that claimed a live in-tree shadow copy is stale; the fix
+is deferred to `D-sorganization/Tools` because this file is a Tools-owned
+child copy.
 **Suggested improvement**: Unchanged — remove the duplicate resolver once
 callers are audited. The source change is out of scope for a docs pass.
 **Rationale**: Two resolvers over one import path imply a distinction that
 no longer exists after #9406.
 **Priority**: Low
-**Status**: Logged (docstring corrected; code unchanged)
+**Status**: Logged (docstring fix deferred to D-sorganization/Tools; code unchanged)
