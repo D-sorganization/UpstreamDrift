@@ -1,0 +1,34 @@
+# Staged Golf Clubhead Candidates (UD #16387)
+
+Two candidate 460 cc right-handed driver heads from the Gemini Tasks drop
+`16387/rev1`, staged for owner visual review only. **Strict hold:** do not wire
+either head into the canonical MuJoCo golfer assembly until the owner approves
+the multi-view preview sheets.
+
+| Candidate | Preview sheet | Triangles | Collision hull | Volume |
+|---|---|---|---|---|
+| `driver_460cc_v2` | `docs/.../driver_460cc_candidates_16387/driver_460cc_v2_6views.png` | 12,732 | 60 verts | 458.99 cm³ |
+| `driver_460cc_v3` | `docs/.../driver_460cc_candidates_16387/driver_460cc_v3_6views.png` | 11,484 | 60 verts | 458.87 cm³ |
+
+## Contract
+
+- Metres, `hosel_origin (0, 0, 0)`; `+X` target-ward face normal, `+Y` heel,
+  `-Y` toe, `+Z` up, right-handed (`+Z x +X = +Y`).
+- Watertight genus-0 visual mesh with ~30° split feature normals.
+- Convex, groove-free collision hull with at most 64 vertices.
+- Three neutral, texture-free PBR materials; zero brand marks or logos.
+- Inertial block and `sweet_spot_site` / `club_sole_site` values locked in the
+  MJCF, never auto-computed from mesh volume.
+
+## Provenance
+
+`STAGING.json` records the SHA-256 of every committed asset, the source drop
+manifest, and the source READMEs and generators. The 1,100-line generators are
+reference-only: they run in the Gemini sandbox, are not committed here, and
+are never imported or executed by this repository.
+
+## Promotion Gate
+
+Owner approves both preview sheets, then a follow-up change promotes one head
+into `assets/club_heads/` and the canonical assembly. Contract tests:
+`tests/unit/assets/test_driver_460cc_candidates_16387.py`.

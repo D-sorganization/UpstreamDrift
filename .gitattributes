@@ -77,6 +77,6 @@ docs/shared_tools/divergence_inventory.v2.jsonl text eol=lf linguist-generated
 # UD #16065: generated per-entry divergence inventory fragments.
 docs/shared_tools/divergence_inventory.d/*.json text eol=lf linguist-generated
 
-# UD #16432/#16437: verbatim Gemini Tasks drop, byte-pinned by MANIFEST.json
-# (CRLF text encodings included); git must not normalize it on commit/checkout.
-assets/player_models/gemini_tasks/jack_nicklaus/rev2_hm08/** -text -eol
+# UpstreamDrift#16432: byte-pinned Gemini Tasks drops keep their CRLF bytes;
+# MANIFEST.json pins SHA-256 over the exact working-tree content.
+assets/player_models/gemini_tasks/** -text

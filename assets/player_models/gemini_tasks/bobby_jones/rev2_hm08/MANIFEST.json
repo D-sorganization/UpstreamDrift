@@ -1,0 +1,79 @@
+{
+  "issue": 16432,
+  "golfer_slug": "bobby_jones",
+  "rev": "rev2_hm08",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T10:47:34Z",
+  "era_notes": "1920s-30s Grand Slam look: classic side-parted dark brown hair, oatmeal tweed newsboy flat cap, white shirt collar & charcoal knit.",
+  "upstream_provenance": {
+    "repo": "https://github.com/makehumancommunity/mpfb2",
+    "commit_sha": "3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+    "license": "CC0 1.0 Universal",
+    "license_url": "https://github.com/makehumancommunity/mpfb2/blob/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/LICENSE.ASSETS.md",
+    "base_mesh_url": "https://raw.githubusercontent.com/makehumancommunity/mpfb2/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/src/mpfb/data/3dobjs/base.obj",
+    "targets_used": [
+      "caucasian-male-young.target.gz",
+      "caucasian-male-old.target.gz",
+      "head-rectangular.target.gz",
+      "head-square.target.gz",
+      "head-fat-decr.target.gz",
+      "chin-bones-incr.target.gz",
+      "l-cheek-bones-incr.target.gz",
+      "r-cheek-bones-incr.target.gz"
+    ],
+    "gplv3_code_used": false
+  },
+  "clean_room_attestation": "CC0 1.0 Universal data assets from makehumancommunity/mpfb2 (LICENSE.ASSETS.md) + procedural headwear/hair; zero GPLv3 code, zero raw third-party photos/videos, zero brand logos, appearance-only.",
+  "files": [
+    {
+      "path": "appearance.json",
+      "sha256": "45be2bd6eb3a3be0fa433832c72b4c172c31eb3834ca8539f5415cdf87a447aa",
+      "bytes": 2811
+    },
+    {
+      "path": "meshes\\bobby_jones_head.glb",
+      "sha256": "e328d6cb2dde449235940b138f0d13b60c4f25234b3e0bef8e6b386464f7c6a5",
+      "bytes": 370356
+    },
+    {
+      "path": "meshes\\bobby_jones_head.mtl",
+      "sha256": "72ec3b794edb857ec35e5e51f84bbee845b5df9ed6a1a3fcc6e427560c1f5a79",
+      "bytes": 801
+    },
+    {
+      "path": "meshes\\bobby_jones_head.obj",
+      "sha256": "05fe20c176e5a3bb032d419bc319e25cd46468c88aba659dc771f72d985e2fbb",
+      "bytes": 755375
+    },
+    {
+      "path": "meshes\\bobby_jones_head.stl",
+      "sha256": "f7c590edc1ee34afb511a6c170c48359968684389d96a2f43ade94b9586c4982",
+      "bytes": 568184
+    },
+    {
+      "path": "meshes\\bobby_jones_head_cap_off.glb",
+      "sha256": "aac19f3f6cc03703b7c0f7de3d48f208a4b4ee73a91ae194d716f8362225b12d",
+      "bytes": 346008
+    },
+    {
+      "path": "meshes\\bobby_jones_head_cap_off.mtl",
+      "sha256": "4d772cf5c1f6bff781ad3620d2c8ebaa743c22fac57b81ffe05d171df482bfd7",
+      "bytes": 675
+    },
+    {
+      "path": "meshes\\bobby_jones_head_cap_off.obj",
+      "sha256": "88f40d13430736b2528fe153489279f5ccf73414c7c1872094446d7dc8e0d1b3",
+      "bytes": 705966
+    },
+    {
+      "path": "meshes\\bobby_jones_head_cap_off.stl",
+      "sha256": "82aa38f0558d040106f87375b9b004f9d3b78a4e1ae11e098fd3149b3cf3cb6e",
+      "bytes": 531784
+    },
+    {
+      "path": "previews\\bobby_jones_hm08_qc.png",
+      "sha256": "554a930ddd09134fe1bee1a14c66126487b40f84a4cc8cab1a6e02105ca26506",
+      "bytes": 671038
+    }
+  ]
+}
