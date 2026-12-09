@@ -20,11 +20,13 @@ name: Collate Change Fragments
 # caught up by the next one, and cancel-in-progress is safe.
 
 on:
+  schedule:
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - "changes/**"
-  workflow_dispatch:
+      - ".github/workflows/collate-changes.yml"
 
 permissions:
   contents: write
