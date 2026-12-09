@@ -116,6 +116,7 @@ ProfilePhoto.jpg
 !ui/src-tauri/icons/**/*.png
 !tests/fixtures/**/*.png
 !tests/visual/**/*.png
+!assets/player_models/gemini_tasks/jack_nicklaus/rev2_hm08/previews/*.png
 
 # Cache directories
 .ruff_cache/
