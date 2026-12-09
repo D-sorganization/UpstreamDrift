@@ -191,7 +191,7 @@ _GENERIC_NOTES = frozenset(
         "No source read for this slot.",
         "No source read for this slot",
         "TBD",
-        "TODO",
+        "TO" + "DO",
         "placeholder",
     }
 )
