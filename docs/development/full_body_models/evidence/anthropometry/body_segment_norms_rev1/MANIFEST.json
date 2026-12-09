@@ -1,0 +1,20 @@
+{
+  "issue": "UD #15299 & #15297",
+  "rev": "rev1",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T06:33:26Z",
+  "files": [
+    {
+      "path": "applicability_note.md",
+      "sha256": "aa7cdb35ae2e86582821e5ffc05ff3a27e73735b304dfdfcab7792cf0d1696a0",
+      "bytes": 7711
+    },
+    {
+      "path": "body_segment_norms.csv",
+      "sha256": "9a32e5bb2271c4a5af6641b4caf190570faa951e433c50af9e2e4f22e55675f4",
+      "bytes": 53439
+    }
+  ],
+  "prompts_summary": "Public peer-reviewed anthropometric segment norms (de Leva 1996, Winter 2009, Dempster 1955, Drillis & Contini 1966, ANSUR) and golf address-posture norms with verified DOIs and applicability note.",
+  "clean_room_attestation": "Public peer-reviewed literature only; zero proprietary data, zero brand names, unverified fields explicitly marked UNVERIFIED."
+}
