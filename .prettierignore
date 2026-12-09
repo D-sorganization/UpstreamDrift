@@ -160,3 +160,7 @@ src/shared/python/model_appearance/appearance_v1.schema.json
 # UpstreamDrift#16065: generator-written per-entry divergence inventory fragments
 # (one compact JSON line per file); Prettier would reflow them across lines.
 docs/shared_tools/divergence_inventory.d/
+
+# UpstreamDrift#16432: validated Gemini Tasks appearance drops are verbatim,
+# byte-pinned by each rev's MANIFEST.json; Prettier must not reflow them.
+assets/player_models/gemini_tasks/

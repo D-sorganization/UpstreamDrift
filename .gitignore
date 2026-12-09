@@ -116,6 +116,8 @@ ProfilePhoto.jpg
 !ui/src-tauri/icons/**/*.png
 !tests/fixtures/**/*.png
 !tests/visual/**/*.png
+# UD #16432: Gemini Tasks appearance drops ship a MANIFEST-pinned QC preview.
+!assets/player_models/gemini_tasks/**/*.png
 
 # Cache directories
 .ruff_cache/
