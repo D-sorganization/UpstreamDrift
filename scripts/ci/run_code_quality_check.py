@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "src/tools/code_quality_check.py"
+PINNED_TOOLS = PurePosixPath("vendor/ud-tools")
 ZERO_SHA = "0" * 40
 GIT_TIMEOUT_SECONDS = 120
 CHECKER_TIMEOUT_SECONDS = 1200
@@ -76,6 +77,46 @@ def python_paths(changed_paths: list[str]) -> list[str]:
         if is_product_python(path):
             selected.append(path)
     return selected
+
+
+def _child_copy_text(path: Path) -> str:
+    """Return ``path`` text without the allowed UD/Tools import-prefix difference.
+
+    ``read_text`` applies universal newlines, so CRLF and LF copies compare equal.
+    """
+    text = path.read_text(encoding="utf-8")
+    return text.replace("src.shared.python", "shared.python")
+
+
+def is_pinned_tools_copy(path: str, *, repo_root: Path = REPO_ROOT) -> bool:
+    """Return whether ``path`` is identical to its pinned Tools counterpart.
+
+    Such a child copy is quality-gated in Tools, and UD may not edit it
+    (``test_tools_child_copy_contract``), so the UD gate must not demand
+    changes that would make it drift (#16449).
+
+    Preconditions: ``path`` is a string relative to ``repo_root``.
+    Postcondition: False for absolute paths and files without a counterpart.
+    """
+    if not isinstance(path, str):
+        raise TypeError("changed path must be a string")
+    relative = PurePosixPath(path.replace("\\", "/"))
+    if relative.is_absolute() or Path(path).is_absolute() or ".." in relative.parts:
+        return False
+    child = repo_root / relative
+    canonical = repo_root / PINNED_TOOLS / relative
+    if not child.is_file() or not canonical.is_file():
+        return False
+    return _child_copy_text(child) == _child_copy_text(canonical)
+
+
+def drop_pinned_tools_copies(
+    paths: list[str], *, repo_root: Path = REPO_ROOT
+) -> list[str]:
+    """Return ``paths`` without child copies identical to pinned Tools sources."""
+    return [
+        path for path in paths if not is_pinned_tools_copy(path, repo_root=repo_root)
+    ]
 
 
 def changed_python_files(base: str) -> list[str]:
@@ -151,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     """Check changed Python files, or the whole tree outside review events."""
     args = _parse_args(argv)
     if args.changed_file is not None:
-        return run_checker(python_paths(args.changed_file), checker=args.checker)
+        selected = drop_pinned_tools_copies(python_paths(args.changed_file))
+        return run_checker(selected, checker=args.checker)
     base = diff_base_for_event(
         args.event or "workflow_dispatch",
         base_ref=args.base_ref,
@@ -160,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if base is None:
         return run_checker(None, checker=args.checker)
-    return run_checker(changed_python_files(base), checker=args.checker)
+    selected = drop_pinned_tools_copies(changed_python_files(base))
+    return run_checker(selected, checker=args.checker)
 
 
 if __name__ == "__main__":

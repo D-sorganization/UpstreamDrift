@@ -682,6 +682,11 @@ jobs:
             --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
+      # Child copies identical to the pinned Tools source are quality-gated in
+      # Tools; the runner compares them against this tree (#16449).
+      - name: Initialize Pinned Tools Tree
+        run: git submodule update --init vendor/ud-tools
+
       # Code Quality Check (Issue #781 / #15765). The checker status is the
       # gate. Review events check changed Python files; schedule and manual
       # runs audit the tree and do not mask a non-zero status.
