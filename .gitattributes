@@ -80,3 +80,11 @@ docs/shared_tools/divergence_inventory.d/*.json text eol=lf linguist-generated
 # UpstreamDrift#16432: byte-pinned Gemini Tasks drops keep their CRLF bytes;
 # MANIFEST.json pins SHA-256 over the exact working-tree content.
 assets/player_models/gemini_tasks/** -text
+# UpstreamDrift#16438 review: mesh/preview payloads are byte-pinned binary
+# artifacts, not source text. The ``binary`` macro (-diff -merge -text)
+# keeps the OBJ encodings (~43.9k lines) out of changed-line counts while
+# preserving their exact bytes; JSON/MTL documents stay diffed as text.
+assets/player_models/gemini_tasks/**/*.obj binary
+assets/player_models/gemini_tasks/**/*.stl binary
+assets/player_models/gemini_tasks/**/*.glb binary
+assets/player_models/gemini_tasks/**/*.png binary

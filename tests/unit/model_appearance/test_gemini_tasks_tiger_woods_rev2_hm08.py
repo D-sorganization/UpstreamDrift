@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import struct
+import subprocess
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -605,3 +607,44 @@ def test_stl_encodes_the_same_surface() -> None:
         assert {tuple(round(c, 4) for c in v) for v in vertices} <= {
             tuple(round(c, 4) for c in v) for v in obj_vertices
         }
+
+
+def test_mesh_files_are_git_binary_so_the_drop_is_not_line_counted() -> None:
+    # PR #16438 review (WP-1 @ a4655b4d): the OBJ encodings alone were
+    # ~43.9k of the ~44.9k counted additions. Mesh/preview payloads are
+    # byte-pinned artifacts (MANIFEST.json hashes over exact bytes), so
+    # .gitattributes must mark them binary: ``-diff`` keeps them out of
+    # line counts and text conversion, while ``-text`` preserves bytes.
+    if shutil.which("git") is None:
+        pytest.skip("git not available to query attributes")
+    payloads = sorted(
+        path
+        for path in _DROP.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".obj", ".stl", ".glb", ".png"}
+    )
+    assert payloads, "drop carries no mesh payloads to attribute-check"
+    rel_paths = [path.relative_to(_REPO_ROOT).as_posix() for path in payloads]
+    proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(_REPO_ROOT),
+            "check-attr",
+            "binary",
+            "diff",
+            "--",
+            *rel_paths,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    attrs: dict[str, dict[str, str]] = {}
+    for line in proc.stdout.splitlines():
+        # "<path>: <attr>: <value>"
+        path_part, _, attr_part = line.rpartition(": ")
+        path, _, attr_name = path_part.rpartition(": ")
+        attrs.setdefault(path, {})[attr_name] = attr_part
+    for rel_path in rel_paths:
+        assert attrs[rel_path]["binary"] == "set", rel_path
+        assert attrs[rel_path]["diff"] == "unset", rel_path
