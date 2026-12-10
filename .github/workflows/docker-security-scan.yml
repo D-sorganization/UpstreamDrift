@@ -99,6 +99,10 @@ jobs:
           outputs: type=docker,dest=${{ runner.temp }}/upstreamdrift-image.tar
           tags: ${{ env.IMAGE }}
           labels: org.upstreamdrift.ci=docker-security-scan
+          # Force the runtime apt layer to re-resolve Debian point/security
+          # packages instead of reusing the host's cached layer (#16438).
+          build-args: |
+            APT_REFRESH_TOKEN=${{ github.run_id }}-${{ github.run_attempt }}
           builder: ${{ steps.buildkit.outputs.builder || steps.buildx-fallback.outputs.name }}
 
       - name: Run Trivy vulnerability scanner

@@ -115,6 +115,11 @@ jobs:
           load: true # Load image into local docker engine
           tags: ${{ env.IMAGE }}
           labels: org.upstreamdrift.ci=docker-size-gates
+          # Same per-run apt refresh as docker-security-scan.yml: CI must not
+          # build an image with a staler Debian layer than the scanned one
+          # (#16438, tests/ci/test_trivy_scan_apt_refresh.py).
+          build-args: |
+            APT_REFRESH_TOKEN=${{ github.run_id }}-${{ github.run_attempt }}
           builder: ${{ steps.buildkit.outputs.builder || steps.buildx-fallback.outputs.name }}
 
       - name: Verify Image Size Budget
