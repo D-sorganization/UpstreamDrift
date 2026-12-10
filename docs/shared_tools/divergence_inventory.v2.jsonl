@@ -442,7 +442,7 @@
 {"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/thermo_properties.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/routers/wgs_reactor.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/wgs_reactor.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/__init__.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -470,7 +470,7 @@
 {"path": "chat/_qt/exports.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/history_sidebar.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/input.py", "classification": "identical", "package": "chat", "spelling_only": false}
-{"path": "chat/_qt/messaging.py", "classification": "diverged", "package": "chat", "spelling_only": false}
+{"path": "chat/_qt/messaging.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/queue_panel.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/sessions.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/streaming.py", "classification": "identical", "package": "chat", "spelling_only": false}
@@ -515,7 +515,7 @@
 {"path": "chat/tests/__init__.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/tests/test_attachment_upload_rejection.py", "classification": "ud-only", "package": "chat", "spelling_only": false}
 {"path": "chat/tests/test_chat.py", "classification": "identical", "package": "chat", "spelling_only": false}
-{"path": "chat/tests/test_chat_drift.py", "classification": "diverged", "package": "chat", "spelling_only": false}
+{"path": "chat/tests/test_chat_drift.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/tests/test_chat_routing_lifecycle.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/tests/test_chat_ws_error_handling.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/tests/test_credentials.py", "classification": "identical", "package": "chat", "spelling_only": false}
@@ -677,6 +677,7 @@
 {"path": "dataset_tools/__init__.py", "classification": "ud-only", "package": "dataset_tools", "spelling_only": false}
 {"path": "dataset_tools/canonical.py", "classification": "ud-only", "package": "dataset_tools", "spelling_only": false}
 {"path": "dataset_tools/load_compact.py", "classification": "ud-only", "package": "dataset_tools", "spelling_only": false}
+{"path": "dataset_tools/registry.py", "classification": "ud-only", "package": "dataset_tools", "spelling_only": false}
 {"path": "deprecation.py", "classification": "tools-only", "package": "deprecation.py", "spelling_only": false}
 {"path": "diagnostics/__init__.py", "classification": "ud-only", "package": "diagnostics", "spelling_only": false}
 {"path": "diagnostics/_collector.py", "classification": "ud-only", "package": "diagnostics", "spelling_only": false}
@@ -1667,6 +1668,10 @@
 {"path": "model_generation/tests/test_unified_loader.py", "classification": "identical", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tests/test_urdf_roundtrip.py", "classification": "identical", "package": "model_generation", "spelling_only": false}
 {"path": "model_generation/tree_equivalence.py", "classification": "ud-only", "package": "model_generation", "spelling_only": false}
+{"path": "motion_datasets/__init__.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/canonical.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/cli.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/inspect_html.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_matching/__init__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/__main__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/_checkpoint_artifacts.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -1770,6 +1775,7 @@
 {"path": "motion_matching/diagnostics/observability_receipts.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/diagnostics/reference_pose.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/distributed_feedback.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/dtw_comparison.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/dynamics_filter.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/engine_grip_roll.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/engine_init_profiler.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -2807,6 +2813,11 @@
 {"path": "shadow_tracker/tiger_trajectory_fitter.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/track_a_pose_pipeline.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/track_b_observation_export.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "showcase/__init__.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
+{"path": "showcase/keyframe_strip.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
+{"path": "showcase/manifest.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
+{"path": "showcase/mjcf_guard.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
+{"path": "showcase/spec.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
 {"path": "sidekick/__init__.py", "classification": "identical", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/__main__.py", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/agent/__init__.py", "classification": "identical", "package": "sidekick", "spelling_only": false}
