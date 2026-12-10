@@ -113,6 +113,19 @@ Categories=Science;Education;
 
 The `icon.ico` file should be used for Windows shortcuts and executables.
 
+## Social Preview Image
+
+The GitHub social preview (`social-preview-upstreamdrift.png`, exact
+1280x640, under 1 MB) is generated deterministically from the
+checked-in LaTeX/mathtext source `social_preview_source.tex`:
+
+```bash
+python assets/branding/generate_social_preview.py
+```
+
+Edit the `.tex` source, regenerate, and commit both. Upload the
+generated PNG under Repository Settings → Social preview.
+
 ## File Checklist
 
 Required files in this directory:
