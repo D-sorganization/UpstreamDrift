@@ -9,6 +9,7 @@ from ..contracts.financial import (
     FinancialResponse,
     FinancialResultsOut,
 )
+from ..nonfinite import require_finite_outputs
 
 router = APIRouter(prefix="/api/calc/financial", tags=["financial"])
 
@@ -60,7 +61,7 @@ def calculate_financial(request: FinancialRequest) -> FinancialResponse:
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    return FinancialResponse(
+    response = FinancialResponse(
         results=FinancialResultsOut(
             annual_feedstock_tons=results.annual_feedstock_tons,
             annual_product_tons=results.annual_product_tons,
@@ -78,3 +79,5 @@ def calculate_financial(request: FinancialRequest) -> FinancialResponse:
         ),
         projections=projections,
     )
+    require_finite_outputs(response.model_dump(), context="Financial")
+    return response
