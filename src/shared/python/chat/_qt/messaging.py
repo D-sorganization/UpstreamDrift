@@ -49,20 +49,24 @@ def attachment_bubble_implies_accepted(text: str) -> bool:
 
 
 def format_attachment_pending_bubble(filename: str) -> str:
+    """Render the pending-delivery bubble text for an attached file."""
     return f"{ATTACHMENT_PENDING_PREFIX} {filename}]"
 
 
 def format_attachment_deduplicated_bubble(filename: str, *, delivered: bool) -> str:
+    """Render the deduplicated bubble, claiming delivery only when delivered."""
     if delivered:
         return f"[Uploaded file (deduplicated): {filename}]"
     return f"{ATTACHMENT_DEDUP_PREFIX} {filename}]"
 
 
 def format_attachment_rejection_bubble(filename: str, detail: str) -> str:
+    """Render the rejection bubble with the backend's failure detail."""
     return f"{ATTACHMENT_REJECTED_PREFIX} {filename}] {detail}"
 
 
 def format_attachment_accepted_bubble(filename: str) -> str:
+    """Render the accepted-upload bubble for a delivered file."""
     return f"[Uploaded file: {filename}]"
 
 
@@ -201,9 +205,11 @@ class MessagingMixin:
         return entry, is_dup
 
     def attachment_manifest(self) -> list[dict[str, Any]]:
+        """Return the recorded attachment intake manifest entries."""
         return list(getattr(self, "_attachment_manifest_by_sha", {}).values())
 
     def add_action_chip(self, chip: ActionChipModel) -> ChatMessageBubble:
+        """Append a structured action chip to the conversation."""
         return self._add_bubble("assistant", format_action_chip_text(chip))
 
     def _on_upload(self) -> None:
@@ -410,6 +416,7 @@ class MessagingMixin:
         _sessions.remove_context_session(self, session_id)
 
     def breadcrumb_labels(self) -> list[str]:
+        """Return the context-session breadcrumb labels."""
         return _sessions.breadcrumb_labels(self)
 
     def _refresh_breadcrumb(self) -> None:
