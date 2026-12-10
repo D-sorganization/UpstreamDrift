@@ -55,6 +55,14 @@ def test_expected_skips_and_successes_pass_the_real_aggregate(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_push_fast_tier_accepts_a_security_scan_that_ran(tmp_path: Path) -> None:
+    """Security scans run on push to main, so the aggregate expects success."""
+    result = run_aggregate(
+        tmp_path, event="push", tier="fast", overrides={"security-scans": "success"}
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_empty_pr_diff_does_not_silently_skip_code_gates(tmp_path: Path) -> None:
     detect = next(
         step

@@ -342,6 +342,43 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// RUSTSEC-2026-0459 (`CVE-2026-119375`) is an uninitialized page-cache
+    /// memory disclosure in the C SQLite amalgamation < 3.54.0. The only
+    /// defence this crate has is the SQLite version compiled in by the
+    /// `bundled` feature, so pin that version here rather than trusting the
+    /// dependency requirement alone.
+    #[test]
+    fn test_bundled_sqlite_remediates_rustsec_2026_0459() {
+        assert!(
+            rusqlite::version_number() >= 3_054_000,
+            "RUSTSEC-2026-0459 requires bundled SQLite >= 3.54.0, got {}",
+            rusqlite::version()
+        );
+    }
+
+    /// File-backed reopen is both the scenario RUSTSEC-2026-0459 describes (an
+    /// existing DB alongside a sibling `-wal`) and the path that exercises the
+    /// duplicate-`ALTER TABLE` ignore under rusqlite >= 0.32, which enables
+    /// `SQLITE_OPEN_EXRESCODE` and therefore reports extended error codes.
+    #[test]
+    fn test_file_backed_reopen_idempotent_schema_init() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("ai_memory.sqlite3");
+        let db_str = db_file.to_str().unwrap().to_string();
+
+        let mgr1 = MemoryManager::try_new(db_str.clone()).unwrap();
+        mgr1.try_initialize().unwrap();
+        mgr1.try_store_embedding("chunk_1".to_string(), vec![1.0, 0.0])
+            .unwrap();
+        drop(mgr1);
+
+        let mgr2 = MemoryManager::try_new(db_str).unwrap();
+        mgr2.try_initialize().unwrap();
+        assert_eq!(mgr2.try_count().unwrap(), 1);
+        let hits = mgr2.try_search(vec![1.0, 0.0], 1).unwrap();
+        assert_eq!(hits, vec!["chunk_1".to_string()]);
+    }
+
     #[test]
     fn test_store_embedding_validation() {
         let manager = MemoryManager::try_new(":memory:".to_string()).unwrap();

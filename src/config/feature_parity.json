@@ -847,6 +847,15 @@
         "opensim_models_shared",
         "movement_optimizer"
       ]
+    },
+    "analysis.isp_dynamic_ribbon": {
+      "title": "Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts",
+      "pyqt": "src/shared/python/dashboard/advanced_analysis.py",
+      "api": null,
+      "web": "ui/src/components/analysis/IspDynamicPanel.tsx",
+      "status": "parity",
+      "tiles": [],
+      "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes."
     }
   }
 }

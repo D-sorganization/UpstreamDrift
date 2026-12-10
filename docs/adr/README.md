@@ -70,6 +70,7 @@ This directory tracks architecture-impacting decisions for UpstreamDrift.
 | [0060](0060-opensim-humanoid-scaling-and-fit-fidelity.md)               | OpenSim Humanoid Scaling and Fit Fidelity — Panel Plan and TDD Slices             | Proposed                                 | 2026-11-06 |
 | [0061](0061-realtime-provider-split-ruling.md)                          | Realtime Provider Split Ruling Between UpstreamDrift and Tools                    | Accepted                                 | 2026-11-13 |
 | [0062](0062-canonical-zvcf-v2-affine-decomposition.md)                  | Canonical ZVCF Version 2 and the Affine Counterfactual Contract                   | Accepted                                 | 2026-12-02 |
+| [0063](0063-hrg-hx6-hand-shape-and-size-licensing.md)                   | HRG-HX6 Hand Shape and Size Asset Licensing Decision                              | Proposed                                 | 2026-12-09 |
 
 Note: ADR 0013 was amended on 2026-05-31 to document the CC-32
 canonical-core app-shell registry reuse of the embeddable-tool contract.
@@ -87,3 +88,4 @@ canonical-core app-shell registry reuse of the embeddable-tool contract.
 - **2026-10-19:** [ADR-0054](0054-closed-loop-null-space-exploration.md) gains a References entry for the after-one-solution workflow mapping, `docs/research/loop_nullspace/after_one_solution.md` (NSE-UD-4a, #13464). The decision and acceptance status are unchanged.
 - **2026-11-15:** [ADR-0057](0057-hrg-hx5-articulated-hand-option.md) gains a Proposed addendum for HRG-GB1 versioned `GripSpec` authoring and `GripPose` projection (epic #15122, #15123). Acceptance status is unchanged until GB-3 builder goldens land.
 - **2026-11-16:** [ADR-0057](0057-hrg-hx5-articulated-hand-option.md) gains a Proposed amendment defining the shared `hand_backends` visual interface: backend protocol, registry API (duplicate names rejected, MyoHand disabled by default), and the conformance contract every hand backend must pass. Contact stays on capsules; `posing.py` stays with #15149 (epic #15150). Acceptance status is unchanged.
+- **2026-12-09:** [ADR-0048](0048-launch-monitor-port-plan.md) notes `multisense_golf.py` as `app-local` (#16344): it imports the CC0 MultiSenseGolf shot-outcome table into canonical SI shots and has no Tools twin. The decision and acceptance status are unchanged.

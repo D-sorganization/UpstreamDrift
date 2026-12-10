@@ -3,8 +3,10 @@
 Runs a planned package (:func:`~.catalog.plan_package`): each video job is
 one ``native_viewer_export`` subprocess with its own temporary folder (wiped
 after the run) and a free-disk check first; then the grids and phase sheets
-are composed from those clips. ``manifest.json`` records every job, its
-settings, its inputs hash, its status and its outputs. A rerun skips a
+are composed from those clips. Chart and summary jobs run only when the
+caller passes a built swing report; otherwise they stay unavailable.
+``manifest.json`` records every job, its settings, its inputs hash, its
+status and its outputs. A rerun skips a
 finished output only when its recorded settings and inputs hash still match,
 so a long package resumes after a failure and re-renders when anything it was
 made from changed. Before any render, every video's options are parsed by the
@@ -40,6 +42,7 @@ __all__ = [
     "exporter_command",
     "job_dir",
     "load_runner_settings",
+    "PackageSources",
     "plan_manifest",
     "planned_outputs",
     "run_package",
@@ -58,6 +61,20 @@ _HEADLESS_ENV = {
 }
 Render = Callable[[Job, Path, Path], None]
 Preflight = Callable[[Sequence[Job]], Mapping[str, str]]
+
+
+@dataclass(frozen=True)
+class PackageSources:
+    """Qualifiers for one package run.
+
+    ``preflight`` names the videos that cannot run (default
+    :func:`unavailable_jobs`). ``report`` is the built swing report for
+    chart and summary jobs. They share one argument so :func:`run_package`
+    stays within the parameter budget.
+    """
+
+    preflight: Preflight | None = None
+    report: Any = None
 
 
 class DiskSpaceError(RuntimeError):
@@ -108,20 +125,37 @@ def content_hash(path: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
-def stamp_inputs(jobs: Iterable[Job], bundle: Path) -> list[Job]:
-    """``jobs`` with the rendered bundle recorded as each video's input."""
-    return [
-        replace(job, inputs=(bundle,)) if job.kind == "video" else job for job in jobs
-    ]
+def stamp_inputs(
+    jobs: Iterable[Job], bundle: Path, results: Path | None = None
+) -> list[Job]:
+    """``jobs`` with each video's bundle, and report jobs' results file.
+
+    ``results`` is the swing-report results document. Report jobs keep empty
+    inputs when it is omitted, so a run without one cannot claim a hash.
+    """
+    stamped: list[Job] = []
+    for job in jobs:
+        if job.kind == "video":
+            stamped.append(replace(job, inputs=(bundle,)))
+        elif results is not None and job.kind in ("chart_set", "summary"):
+            stamped.append(replace(job, inputs=(results,)))
+        else:
+            stamped.append(job)
+    return stamped
 
 
-def planned_outputs(job: Job, swing: str) -> list[str]:
+def planned_outputs(job: Job, swing: str, *, report: Any = None) -> list[str]:
     """Where ``job``'s files land under the package root, as run names them.
 
     The one naming source for the dry-run plan (:func:`plan_manifest`), the
     video clip path and the composite outputs. A phase sheet also gains one
     still per case and phase when it runs; its primary file is listed here.
+    Chart names need ``report``; without it a chart lists nothing.
     """
+    if job.kind in ("chart_set", "summary"):
+        from src.tools.swing_report_package.report_jobs import output_names
+
+        return output_names(job, swing, report)
     if job.kind == "video":
         engine = str(job.args.get("engines", "mujoco"))
         name = f"{swing}_{engine}_{job.view}{speed_suffix(job.speed)}.mp4"
@@ -248,6 +282,7 @@ class _Run:
     composite: Any
     min_free_gb: float
     manifest: dict[str, Any]
+    report: Any = None
     by_key: dict[str, Job] = field(default_factory=dict)
     clips: dict[str, Path] = field(default_factory=dict)
     #: manifest entries of an earlier run into the same folder, by job key
@@ -340,7 +375,9 @@ def _compose_job(job: Job, run: _Run) -> list[Path]:
     return [out, *comp.phase_sheet(cases, phases, out, run.composite)]
 
 
-def _entry(job: Job, reason: str | None, swing: str) -> dict[str, Any]:
+def _entry(
+    job: Job, reason: str | None, swing: str, report: Any = None
+) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "key": job.key,
         "item": job.item,
@@ -349,7 +386,7 @@ def _entry(job: Job, reason: str | None, swing: str) -> dict[str, Any]:
         "status": "planned" if reason is None else "unavailable",
         "settings": dict(job.args),
         "inputs_hash": None,
-        "outputs": planned_outputs(job, swing) if reason is None else [],
+        "outputs": planned_outputs(job, swing, report=report) if reason is None else [],
     }
     if reason is not None:
         entry["error"] = reason
@@ -368,16 +405,21 @@ def _merged(path: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def plan_manifest(
-    jobs: Sequence[Job], *, swing: str, preflight: Preflight | None = None
+    jobs: Sequence[Job],
+    *,
+    swing: str,
+    preflight: Preflight | None = None,
+    report: Any = None,
 ) -> dict[str, Any]:
     """The manifest of ``jobs`` before any render (a dry run); writes nothing.
 
     Each job is ``planned`` (with its output names as a run will record
     them), or ``unavailable`` with the reason ``preflight`` (default
-    :func:`unavailable_jobs`) gives.
+    :func:`unavailable_jobs`) gives. ``report`` names chart files when a
+    chart job is planned.
     """
     reasons = (preflight or unavailable_jobs)(jobs)
-    entries = [_entry(j, reasons.get(j.key), swing) for j in jobs]
+    entries = [_entry(j, reasons.get(j.key), swing, report) for j in jobs]
     return {"swing": swing, "jobs": entries, "phases": []}
 
 
@@ -404,7 +446,7 @@ def run_package(
     phases_of: Callable[[str], Sequence[Any]] | None,
     composite: Any = None,
     min_free_gb: float | None = None,
-    preflight: Preflight | None = None,
+    sources: PackageSources | None = None,
 ) -> dict[str, Any]:
     """Run ``jobs`` into ``root`` and write ``root/manifest.json``.
 
@@ -413,17 +455,33 @@ def run_package(
     still run (:func:`plan_manifest` is the dry run). Jobs recorded by an
     earlier run into ``root`` (another view, say) stay in the manifest, and
     an output of an earlier run is reused only while its recorded settings
-    and inputs hash still match the job's. ``preflight``
-    (default :func:`unavailable_jobs`) names the videos that cannot run.
+    and inputs hash still match the job's. ``sources`` carries the preflight
+    (default :func:`unavailable_jobs`) and the built swing report for chart
+    and summary jobs.
 
     Raises:
         DiskSpaceError: less than ``min_free_gb`` free before a render.
+        TypeError: ``sources`` is not a :class:`PackageSources`.
     """
-    manifest = plan_manifest(jobs, swing=swing, preflight=preflight)
+    if sources is not None and not isinstance(sources, PackageSources):
+        raise TypeError("sources must be a PackageSources or None")
+    chosen = sources or PackageSources()
+    manifest = plan_manifest(
+        jobs, swing=swing, preflight=chosen.preflight, report=chosen.report
+    )
     entries = manifest["jobs"]
     root.mkdir(parents=True, exist_ok=True)
     gb = load_runner_settings()["min_free_gb"] if min_free_gb is None else min_free_gb
-    run = _Run(root, swing, render, phases_of, composite, float(gb), manifest)
+    run = _Run(
+        root,
+        swing,
+        render,
+        phases_of,
+        composite,
+        float(gb),
+        manifest,
+        chosen.report,
+    )
     run.by_key = {j.key: j for j in jobs}
     run.prev = _prior_entries(root / MANIFEST)
     try:
@@ -459,6 +517,36 @@ def _resumed(job: Job, entry: dict[str, Any], run: _Run) -> bool:
     return True
 
 
+def _report_outputs(job: Job, entry: dict[str, Any], run: _Run) -> list[Path] | None:
+    """Write a chart or summary. ``None`` means ``entry`` is already final.
+
+    A missing report leaves the job unavailable (the same reason as a run
+    that never grew an executor). A chart with no renderable plot is
+    unavailable and writes nothing.
+    """
+    from src.tools.swing_report_package.report_jobs import (
+        chart_unavailable_reason,
+        write_report_job,
+    )
+
+    if run.report is None:
+        entry.update(
+            status="unavailable",
+            error=f"not available yet: no executor for kind {job.kind!r}",
+            outputs=[],
+        )
+        return None
+    outs = write_report_job(job, run.root, run.swing, run.report)
+    if outs is None:
+        entry.update(
+            status="unavailable",
+            error=chart_unavailable_reason(run.report),
+            outputs=[],
+        )
+        return None
+    return outs
+
+
 def _run_one(job: Job, entry: dict[str, Any], run: _Run) -> None:
     if _resumed(job, entry, run):
         return
@@ -469,6 +557,11 @@ def _run_one(job: Job, entry: dict[str, Any], run: _Run) -> None:
         if job.kind == "video":
             outs = [run.render_clip(job)]
             run.clips[job.key] = outs[0]
+        elif job.kind in ("chart_set", "summary"):
+            written = _report_outputs(job, entry, run)
+            if written is None:
+                return
+            outs = written
         else:
             outs = _compose_job(job, run)
     except (subprocess.SubprocessError, OSError, ValueError) as exc:

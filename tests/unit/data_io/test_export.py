@@ -400,3 +400,13 @@ class TestProvenanceBackedAtomicExports:
         assert outcome.checksum_sha256 == expected_checksum
         assert outcome.provenance_path == sidecar_path
         assert sidecar["artifact"]["checksum_sha256"] == expected_checksum
+
+
+def test_module_docstring_does_not_advertise_c3d_as_supported() -> None:
+    """#15014 C6: the module header must not list C3D as a working format."""
+    from src.shared.python.data_io import export as export_module
+
+    doc = export_module.__doc__ or ""
+    c3d_lines = [line for line in doc.splitlines() if "C3D" in line]
+    assert c3d_lines, "module docstring should still mention C3D"
+    assert all("placeholder" in line.lower() for line in c3d_lines)

@@ -11,8 +11,8 @@
 
 use std::collections::HashMap;
 
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 
 use crate::error::{UrdfError, UrdfResult};
 use crate::mjcf_ast::{
@@ -45,6 +45,7 @@ pub fn parse_mjcf_str(xml: &str) -> UrdfResult<MujocoDocument> {
             | Event::PI(_)
             | Event::DocType(_)
             | Event::Text(_)
+            | Event::GeneralRef(_)
             | Event::CData(_) => {}
             Event::Start(e) => {
                 let name = tag_name(&e)?;
@@ -165,7 +166,10 @@ fn collect_attrs(e: &BytesStart<'_>) -> UrdfResult<HashMap<String, String>> {
     for a in e.attributes() {
         let a = a?;
         let key = std::str::from_utf8(a.key.as_ref())?.to_string();
-        let val = a.unescape_value().map_err(UrdfError::from)?.into_owned();
+        let val = a
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(UrdfError::from)?
+            .into_owned();
         out.insert(key, val);
     }
     Ok(out)
@@ -176,7 +180,10 @@ fn ordered_attrs(e: &BytesStart<'_>) -> UrdfResult<Vec<(String, String)>> {
     for a in e.attributes() {
         let a = a?;
         let key = std::str::from_utf8(a.key.as_ref())?.to_string();
-        let val = a.unescape_value().map_err(UrdfError::from)?.into_owned();
+        let val = a
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(UrdfError::from)?
+            .into_owned();
         out.push((key, val));
     }
     Ok(out)
@@ -257,8 +264,14 @@ fn capture_subtree<B: std::io::BufRead>(
                 }
             }
             Event::Text(t) => {
-                let s = t.unescape().map_err(UrdfError::from)?;
+                let s = t.decode().map_err(|err| UrdfError::Xml(err.to_string()))?;
                 out.push_str(&xml_escape(&s));
+            }
+            Event::GeneralRef(r) => {
+                // quick-xml 0.41 reports `&amp;` / `&#38;` as their own events instead of
+                // unescaping them inside `Text`; resolve here so the subtree text and its
+                // re-escaped form match what `Text::unescape` produced before.
+                out.push_str(&xml_escape(&resolve_entity_ref(&r)?));
             }
             Event::CData(c) => {
                 out.push_str("<![CDATA[");
@@ -288,7 +301,9 @@ fn write_open_tag(out: &mut String, e: &BytesStart<'_>, self_close: bool) {
     out.push_str(std::str::from_utf8(e.name().as_ref()).unwrap_or("?"));
     for a in e.attributes().flatten() {
         let key = std::str::from_utf8(a.key.as_ref()).unwrap_or("?");
-        let val = a.unescape_value().unwrap_or_default();
+        let val = a
+            .normalized_value(XmlVersion::Implicit1_0)
+            .unwrap_or_default();
         out.push(' ');
         out.push_str(key);
         out.push_str("=\"");
@@ -306,6 +321,24 @@ fn write_close_tag(out: &mut String, tag: &str) {
     out.push_str("</");
     out.push_str(tag);
     out.push('>');
+}
+
+/// Resolve a general entity reference (`&amp;`, `&#38;`) to the text it stands for.
+fn resolve_entity_ref(r: &BytesRef<'_>) -> UrdfResult<String> {
+    if let Some(ch) = r.resolve_char_ref()? {
+        return Ok(ch.to_string());
+    }
+    let name = r.decode().map_err(|err| UrdfError::Xml(err.to_string()))?;
+    match name.as_ref() {
+        "lt" => Ok("<".to_string()),
+        "gt" => Ok(">".to_string()),
+        "amp" => Ok("&".to_string()),
+        "quot" => Ok("\"".to_string()),
+        "apos" => Ok("'".to_string()),
+        other => Err(UrdfError::Xml(format!(
+            "unknown entity reference &{other};"
+        ))),
+    }
 }
 
 fn xml_escape(s: &str) -> String {

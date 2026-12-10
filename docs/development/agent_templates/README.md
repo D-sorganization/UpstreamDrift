@@ -202,7 +202,7 @@ For complex tasks, combine multiple agents:
 
 - [Development Guide](../README.md) - General development workflow
 - [Contributing Guide](../contributing.md) - Contribution standards
-- [AI Agents Overview](../AGENTS.md) - AI agent system overview
+- [AI Agents Overview](../../../AGENTS.md) - AI agent system overview
 - [Testing Guide](../../testing/testing-guide.md) - Quality assurance practices
 
 ## Questions?
@@ -210,5 +210,5 @@ For complex tasks, combine multiple agents:
 For questions about agent templates:
 
 - Review the specific agent template for detailed guidance
-- See [AI Agents Overview](../AGENTS.md) for system-level information
+- See [AI Agents Overview](../../../AGENTS.md) for system-level information
 - Ask in GitHub Discussions for template improvements

@@ -1,7 +1,27 @@
 #!/usr/bin/env python3
-"""Fleet agent hook entrypoint (slice 1). Adapters call this script unchanged."""
+"""Fleet agent hook entrypoint (slice 1). Adapters call this script unchanged.
 
+Adapters invoke this file as ``python3 <root>/scripts/agent-check`` from the
+repository root. Python puts ``scripts/`` — not the repo root — on
+``sys.path`` for a direct script run, so the root must be registered before
+the ``shared_scripts`` import (same bootstrap as
+``scripts/pre_push_agent_check.py``, #15249). The repository-scoped change
+resolver is installed whenever the fleet resolver module is absent from this
+tree, keeping hook checks confined to changed paths.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.fleet_agent_hook_scope import install_change_resolver
 from shared_scripts.agent_check import main
 
 if __name__ == "__main__":
+    install_change_resolver()
     raise SystemExit(main())

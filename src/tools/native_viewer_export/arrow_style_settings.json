@@ -2,6 +2,8 @@
   "description": "Force arrow looks for rendered overlays (#15150 Z8 review, #16082 PR-D1). shaft_radius_m is the arrow shaft radius; min_height_px is the lowest output height at which the style still meets min_shaft_px (the NV-9 legibility floor, #11697). head_span_shaft_radii fixes the arrow head length at that many shaft radii, so a long arrow keeps a slim shaft instead of a long spike. slim is for high-resolution shareable renders. bold is the thick high-contrast set requested by the #16082 expert panel: an 80 % larger shaft than standard with fully opaque, saturated kind colours that stay readable against turf, sky and the amber FSP / magenta ISP plane discs.",
   "default_style": "standard",
   "head_span_shaft_radii": 20.0,
+  "occluded_glyph_alpha_note": "Opacity of the part of a force arrow or torque arc hidden behind the body (#16054). Depth-tested glyphs blinked out for one to three frames whenever a forearm or thigh swept across them on the driver_v2 export; the hidden part is now blended back at this opacity. 0.7 keeps the governed kind colour within the 60-level pixel-gate key over skin and trousers while still reading as behind the body. 0 turns the ghost pass off.",
+  "occluded_glyph_alpha": 0.7,
   "styles": {
     "standard": {
       "shaft_radius_m": 0.015,

@@ -1,0 +1,56 @@
+"""Code-quality gates must fail the job, never warn and pass green (#15765).
+
+The ``code-quality`` job is a required aggregate gate. A step carrying
+``continue-on-error: true``, or a shell command ending in ``|| touch``, turns a
+real checker failure into a green job, which is precisely the failure mode
+#15765 exists to remove. Every step in the job is therefore expected to
+propagate its non-zero status.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CI_STANDARD = REPO_ROOT / ".github/workflows/ci-standard.yml"
+
+
+def _code_quality_steps() -> list[dict[str, Any]]:
+    """Return the steps of the ``code-quality`` job."""
+    loaded = yaml.safe_load(CI_STANDARD.read_text(encoding="utf-8"))
+    return loaded["jobs"]["code-quality"]["steps"]
+
+
+def _step(name: str) -> dict[str, Any]:
+    """Return one named step from the ``code-quality`` job."""
+    found = next(step for step in _code_quality_steps() if step.get("name") == name)
+    if not isinstance(found, dict):
+        raise AssertionError(f"missing step {name!r}")
+    return found
+
+
+def test_no_code_quality_step_continues_on_error() -> None:
+    """A tolerant step inside the gate can hide a real failure (#15765)."""
+    tolerant = [
+        str(step.get("name") or step.get("uses"))
+        for step in _code_quality_steps()
+        if step.get("continue-on-error")
+    ]
+    assert tolerant == [], tolerant
+
+
+def test_matlab_quality_check_fails_the_job() -> None:
+    """A non-zero MATLAB check must fail code-quality instead of being touched."""
+    step = _step("MATLAB Quality Check")
+    script = str(step["run"])
+    assert "matlab_quality_check.py" in script
+    assert "||" not in script, script
+    assert "set -euo pipefail" in script, script
+    assert step.get("shell") == "bash"
+    assert step.get("continue-on-error") is None

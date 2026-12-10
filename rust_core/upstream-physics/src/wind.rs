@@ -35,7 +35,7 @@ pub const TURBULENCE_MODES: usize = 10;
 /// from Python or unit tests. Validation runs in `validate()` and is
 /// also invoked by every `pyclass` constructor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct WindConfig {
     /// Constant base wind velocity [m/s] (world frame).
     pub base_velocity: Vector3,
@@ -164,7 +164,7 @@ impl TurbulenceModel {
 /// stochastic gust spawner is intentionally excluded from the Rust
 /// kernel — see module docs for rationale.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct WindModel {
     pub config: WindConfig,
     pub turbulence: TurbulenceModel,

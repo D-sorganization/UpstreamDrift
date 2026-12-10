@@ -113,7 +113,28 @@ Security and retention rationale for dataset jobs:
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/shot-pattern-analysis.html): *Shot Pattern Analysis*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/shot-pattern-analysis.html): _Shot Pattern Analysis_.
+
+## MultiSenseGolf Reference Dataset
+
+`import_multisense_golf_annotations(path)` imports the shot-outcome table
+(`Documentation/Annotation Data.csv`) of MultiSenseGolf (Oh et al., _Scientific
+Data_ 2026; Harvard Dataverse doi:10.7910/DVN/LCCLLW, **CC0 1.0**). Fetch the
+85 KB `Documentation.zip` from Dataverse yourself; no dataset bytes are
+committed here, and the multi-GB per-swing HDF5/video archives are out of scope.
+
+- Every channel must carry its published unit (`Ball Speed (m/s)`,
+  `Backspin (rpm)`, ...). A different unit or an absent channel raises
+  `ValueError`; values are converted to canonical SI.
+- `-` cells stay NaN with `status::<metric> = "missing"`. `R`/`L` horizontal
+  launch angles are stored right-positive; an unsigned non-zero direction is
+  NaN with status `"unparseable"`. Nothing is coerced to zero, and raw cells
+  are kept under `source::<header>`.
+- `Lateral Distance (m)` is retained only as `source::`, because the dataset
+  does not say whether it is a carry or total lateral.
+- `multisense_golf_analysis_context(session)` returns the `AnalysisContextV2`
+  lineage: dataset `multisense_golf`, rights `public_redistributable`, and one
+  session per participant `P01`-`P24`.
 
 ## Limitations
 

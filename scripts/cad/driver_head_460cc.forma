@@ -1,0 +1,34 @@
+# Offline Forma-Pipe source for a brand-free 460 cc modern pro-line tour driver head.
+# Frame: hosel_origin (0,0,0), +Z along the shaft bore, +X face normal (target-ward),
+# +Y toe-ward. Units: metres. Evaluate outside this repository (GPL-3.0 process
+# boundary, nothing vendored or linked):
+#   ~/.local/bin/forma eval driver_head_460cc.forma --unit m --strict --no-fs
+#
+# loft() resamples every ring to 24 radial segments; ring count P controls density.
+Z0 = -0.048
+Z1 = 0.018
+CX = -0.037
+RX = 0.050
+CY = 0.040
+RY = 0.050
+P = 44
+FACE_X = 0.0077
+HOSEL_R = 0.0072
+GROOVE_X = 0.0076
+GROOVE_R = 0.0004
+SWEET_Y = 0.036
+SWEET_Z = -0.015
+
+def fz(u) = sqrt(sqrt(1 - u*u*u*u))
+def uu(j, p) = -0.999 + 1.998 * j / (p - 1)
+def tip(u) = 1 - 0.85 * (abs(u + 0.92) - u - 0.92) / 0.16
+def ring(cx, cy, rx, ry, n, s) = [((cx + s*rx*(cos((j+0.5)*2*pi/n)/abs(cos((j+0.5)*2*pi/n)))*sqrt(abs(cos((j+0.5)*2*pi/n)))), (cy + s*ry*(sin((j+0.5)*2*pi/n)/abs(sin((j+0.5)*2*pi/n)))*sqrt(abs(sin((j+0.5)*2*pi/n))))) for j in range(n)]
+
+_body = loft([(Z0 + (Z1-Z0)*(uu(j,P)+1)/2, ring(CX - 0.005*uu(j,P), CY, RX, RY, 24, fz(uu(j,P))*tip(uu(j,P)))) for j in range(P)]) | subsurf(levels=1)
+_face = _body | bisect(normal=(1,0,0), offset=FACE_X)
+_hosel = cyl(HOSEL_R, 0.044, 48) | move(0, 0, 0.012)
+_joined = _face | add(_hosel, at=(0,0,0))
+_g0 = torus(0.020, GROOVE_R) | rot(0, 90, 0) | move(GROOVE_X, SWEET_Y, SWEET_Z)
+_g1 = torus(0.016, GROOVE_R) | rot(0, 90, 0) | move(GROOVE_X, SWEET_Y, SWEET_Z)
+_g2 = torus(0.012, GROOVE_R) | rot(0, 90, 0) | move(GROOVE_X, SWEET_Y, SWEET_Z)
+driver_head_460cc = _joined | cut(_g0) | cut(_g1) | cut(_g2)

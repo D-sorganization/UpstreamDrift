@@ -18,11 +18,28 @@ Adapters are registered in :data:`ADAPTER_REGISTRY` keyed by
     from anthropometrics.engine_adapters import ADAPTER_REGISTRY
     adapter = ADAPTER_REGISTRY["drake"]
     adapter.export(subject, Path("subject.urdf"))
+
+The URDF adapters (:class:`DrakeAdapter`, :class:`PinocchioAdapter`
+and the ``.urdf`` sibling of :class:`MyoSuiteAdapter`) emit a
+**metadata-only** document: per-segment ``<inertial>`` blocks plus the
+``ud:`` sidecar, joined by zero-origin ``fixed`` joints. An engine that
+loads one reports no error and silently assembles a rigid,
+zero-degrees-of-freedom body, so verify any URDF before engine
+consumption::
+
+    from anthropometrics.engine_adapters import require_dynamics_ready_urdf
+    require_dynamics_ready_urdf(Path("subject.urdf"))  # raises for an export
 """
 
 from __future__ import annotations
 
 from ..contracts import EngineAdapter
+from ._urdf_io import (
+    MODEL_KIND_DYNAMICS,
+    MODEL_KIND_METADATA_ONLY,
+    require_dynamics_ready_urdf,
+    urdf_dynamics_blockers,
+)
 from .drake import DrakeAdapter
 from .myosuite import MyoSuiteAdapter
 from .opensim import OpenSimAdapter
@@ -39,9 +56,13 @@ ADAPTER_REGISTRY: dict[str, EngineAdapter] = {
 
 __all__ = [
     "ADAPTER_REGISTRY",
+    "MODEL_KIND_DYNAMICS",
+    "MODEL_KIND_METADATA_ONLY",
     "DrakeAdapter",
     "MyoSuiteAdapter",
     "OpenSimAdapter",
     "PinocchioAdapter",
     "SimscapeAdapter",
+    "require_dynamics_ready_urdf",
+    "urdf_dynamics_blockers",
 ]

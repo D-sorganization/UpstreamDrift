@@ -76,48 +76,48 @@
     ],
     "femur_l": [
       {
+        "bbox_max": [0.095745, 0.09586, 0.096185],
+        "bbox_min": [-0.095745, -0.09586, -0.096185],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.095745, -0.09586, -0.096185],
-        "bbox_max": [0.095745, 0.09586, 0.096185]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.088051, 0.091943, 0.237998],
+        "bbox_min": [-0.091542, -0.111412, -0.001748],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.091542, -0.111412, -0.001748],
-        "bbox_max": [0.088051, 0.091943, 0.237998]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.081298, 0.084866, 0.440075],
+        "bbox_min": [-0.08481, -0.10414, -0.046874],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.08481, -0.10414, -0.046874],
-        "bbox_max": [0.081298, 0.084866, 0.440075]
+        "n_vertices": 794
       }
     ],
     "femur_r": [
       {
+        "bbox_max": [0.095745, 0.09586, 0.096185],
+        "bbox_min": [-0.095745, -0.09586, -0.096185],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.095745, -0.09586, -0.096185],
-        "bbox_max": [0.095745, 0.09586, 0.096185]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.091489, 0.111311, 0.001738],
+        "bbox_min": [-0.088021, -0.091827, -0.2451],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.088021, -0.091827, -0.2451],
-        "bbox_max": [0.091489, 0.111311, 0.001738]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.084761, 0.104034, 0.046874],
+        "bbox_min": [-0.081279, -0.084742, -0.451912],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.081279, -0.084742, -0.451912],
-        "bbox_max": [0.084761, 0.104034, 0.046874]
+        "n_vertices": 794
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector": [
@@ -136,11 +136,11 @@
         "n_vertices": 1956
       },
       {
-        "bbox_max": [0.044401, 0.030845, 0.067816],
-        "bbox_min": [-0.029392, -0.060055, -0.024161],
+        "bbox_max": [0.045658, 0.031504, 0.067814],
+        "bbox_min": [-0.03075, -0.05925, -0.023507],
         "label": "lead_hand",
         "material": "mat_skin_2",
-        "n_vertices": 7844
+        "n_vertices": 7732
       },
       {
         "bbox_max": [0.010406, 0.649891, 0.812473],
@@ -150,11 +150,11 @@
         "n_vertices": 50
       },
       {
-        "bbox_max": [0.043752, 0.081174, 0.117938],
-        "bbox_min": [-0.03551, -0.015191, 0.013139],
+        "bbox_max": [0.042189, 0.071269, 0.118112],
+        "bbox_min": [-0.036744, -0.015399, 0.012909],
         "label": "trail_hand",
         "material": "mat_skin_2",
-        "n_vertices": 6210
+        "n_vertices": 6098
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/COMRod": [
@@ -176,14 +176,14 @@
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/LowerTorso": [
       {
         "bbox_max": [0.106191, 0.18191, 0.138182],
-        "bbox_min": [-0.106191, -0.18191, -0.078],
+        "bbox_min": [-0.114686, -0.18191, -0.078],
         "label": "garment0",
         "material": "mat_shorts_khaki",
         "n_vertices": 758
       },
       {
         "bbox_max": [0.098325, 0.168435, 0.135182],
-        "bbox_min": [-0.098325, -0.168435, -0.078],
+        "bbox_min": [-0.106191, -0.168435, -0.078],
         "label": "skin0",
         "material": "mat_skin_2",
         "n_vertices": 758
@@ -262,20 +262,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Elbow Joint/Spherical Solid": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.044821, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.145262],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Forearm/LLowerForearm": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.036132, 0.036132, 0.0],
+        "bbox_min": [-0.036132, -0.036132, -0.173774],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/RUpperArm": [
@@ -303,20 +303,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Elbow Joint/Spherical Solid1": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.044821, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.145262],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Forearm/RLowerForearm": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.163262],
-        "bbox_min": [-0.032929, -0.032929, -0.018],
+        "bbox_max": [0.036132, 0.036132, 0.173774],
+        "bbox_min": [-0.036132, -0.036132, 0.0],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "talus_l": [
@@ -493,48 +493,48 @@
     ],
     "femur_l": [
       {
+        "bbox_max": [0.095745, 0.09586, 0.096185],
+        "bbox_min": [-0.095745, -0.09586, -0.096185],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.095745, -0.09586, -0.096185],
-        "bbox_max": [0.095745, 0.09586, 0.096185]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.088051, 0.091943, 0.237998],
+        "bbox_min": [-0.091542, -0.111412, -0.001748],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.091542, -0.111412, -0.001748],
-        "bbox_max": [0.088051, 0.091943, 0.237998]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.081298, 0.084866, 0.440075],
+        "bbox_min": [-0.08481, -0.10414, -0.046874],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.08481, -0.10414, -0.046874],
-        "bbox_max": [0.081298, 0.084866, 0.440075]
+        "n_vertices": 794
       }
     ],
     "femur_r": [
       {
+        "bbox_max": [0.095745, 0.09586, 0.096185],
+        "bbox_min": [-0.095745, -0.09586, -0.096185],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.095745, -0.09586, -0.096185],
-        "bbox_max": [0.095745, 0.09586, 0.096185]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.091489, 0.111311, 0.001738],
+        "bbox_min": [-0.088021, -0.091827, -0.2451],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.088021, -0.091827, -0.2451],
-        "bbox_max": [0.091489, 0.111311, 0.001738]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.084761, 0.104034, 0.046874],
+        "bbox_min": [-0.081279, -0.084742, -0.451912],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.081279, -0.084742, -0.451912],
-        "bbox_max": [0.084761, 0.104034, 0.046874]
+        "n_vertices": 794
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector": [
@@ -553,11 +553,11 @@
         "n_vertices": 948
       },
       {
-        "bbox_max": [0.046599, 0.040599, 0.067268],
-        "bbox_min": [-0.037498, -0.056688, -0.021005],
+        "bbox_max": [0.046594, 0.040024, 0.067272],
+        "bbox_min": [-0.037758, -0.057533, -0.020961],
         "label": "lead_hand",
         "material": "mat_skin_2",
-        "n_vertices": 7844
+        "n_vertices": 7732
       },
       {
         "bbox_max": [0.453971, 0.597233, 0.363166],
@@ -567,11 +567,11 @@
         "n_vertices": 50
       },
       {
-        "bbox_max": [0.085661, 0.088917, 0.095651],
-        "bbox_min": [-0.005675, -0.017437, -0.002524],
+        "bbox_max": [0.080516, 0.089739, 0.095049],
+        "bbox_min": [-0.006538, -0.01746, -0.002953],
         "label": "trail_hand",
         "material": "mat_skin_2",
-        "n_vertices": 6210
+        "n_vertices": 6098
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/COMRod": [
@@ -593,14 +593,14 @@
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/LowerTorso": [
       {
         "bbox_max": [0.106191, 0.18191, 0.138182],
-        "bbox_min": [-0.106191, -0.18191, -0.078],
+        "bbox_min": [-0.114686, -0.18191, -0.078],
         "label": "garment0",
         "material": "mat_shorts_khaki",
         "n_vertices": 758
       },
       {
         "bbox_max": [0.098325, 0.168435, 0.135182],
-        "bbox_min": [-0.098325, -0.168435, -0.078],
+        "bbox_min": [-0.106191, -0.168435, -0.078],
         "label": "skin0",
         "material": "mat_skin_2",
         "n_vertices": 758
@@ -679,20 +679,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Elbow Joint/Spherical Solid": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.044821, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.145262],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Forearm/LLowerForearm": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.036132, 0.036132, 0.0],
+        "bbox_min": [-0.036132, -0.036132, -0.173774],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/RUpperArm": [
@@ -720,20 +720,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Elbow Joint/Spherical Solid1": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.018],
-        "bbox_min": [-0.032929, -0.032929, -0.163262],
+        "bbox_max": [0.044821, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.145262],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Forearm/RLowerForearm": [
       {
-        "bbox_max": [0.032929, 0.032929, 0.163262],
-        "bbox_min": [-0.032929, -0.032929, -0.018],
+        "bbox_max": [0.036132, 0.036132, 0.173774],
+        "bbox_min": [-0.036132, -0.036132, 0.0],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "talus_l": [
@@ -868,48 +868,48 @@
     ],
     "femur_l": [
       {
+        "bbox_max": [0.102372, 0.101904, 0.102026],
+        "bbox_min": [-0.102372, -0.101904, -0.102026],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.102372, -0.101904, -0.102026],
-        "bbox_max": [0.102372, 0.101904, 0.102026]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.001868, 0.095607, 0.113954],
+        "bbox_min": [-0.238053, -0.094755, -0.099881],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.238053, -0.094755, -0.099881],
-        "bbox_max": [0.001868, 0.095607, 0.113954]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.049889, 0.088566, 0.106061],
+        "bbox_min": [-0.44309, -0.087701, -0.092276],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.44309, -0.087701, -0.092276],
-        "bbox_max": [0.049889, 0.088566, 0.106061]
+        "n_vertices": 794
       }
     ],
     "femur_r": [
       {
+        "bbox_max": [0.102372, 0.101904, 0.102026],
+        "bbox_min": [-0.102372, -0.101904, -0.102026],
         "label": "blend0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 338,
-        "bbox_min": [-0.102372, -0.101904, -0.102026],
-        "bbox_max": [0.102372, 0.101904, 0.102026]
+        "n_vertices": 338
       },
       {
+        "bbox_max": [0.001857, 0.09421, 0.113891],
+        "bbox_min": [-0.245153, -0.096199, -0.099832],
         "label": "garment0",
         "material": "mat_shorts_khaki",
-        "n_vertices": 794,
-        "bbox_min": [-0.245153, -0.096199, -0.099832],
-        "bbox_max": [0.001857, 0.09421, 0.113891]
+        "n_vertices": 794
       },
       {
+        "bbox_max": [0.049889, 0.087146, 0.105988],
+        "bbox_min": [-0.454927, -0.089114, -0.092206],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794,
-        "bbox_min": [-0.454927, -0.089114, -0.092206],
-        "bbox_max": [0.049889, 0.087146, 0.105988]
+        "n_vertices": 794
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector": [
@@ -928,11 +928,11 @@
         "n_vertices": 1956
       },
       {
-        "bbox_max": [0.04077, 0.024, 0.058818],
-        "bbox_min": [-0.034514, -0.06275, -0.008018],
+        "bbox_max": [0.042056, 0.01265, 0.060214],
+        "bbox_min": [-0.035848, -0.06275, -0.008718],
         "label": "lead_hand",
         "material": "mat_skin_2",
-        "n_vertices": 7812
+        "n_vertices": 7700
       },
       {
         "bbox_max": [0.006152, 0.988192, 0.031552],
@@ -942,11 +942,11 @@
         "n_vertices": 50
       },
       {
-        "bbox_max": [0.040384, 0.1002, 0.06627],
-        "bbox_min": [-0.044477, -0.0023, -0.007701],
+        "bbox_max": [0.041669, 0.07595, 0.066345],
+        "bbox_min": [-0.044038, -0.0023, -0.009193],
         "label": "trail_hand",
         "material": "mat_skin_2",
-        "n_vertices": 6210
+        "n_vertices": 6098
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/COMRod": [
@@ -967,15 +967,15 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/LowerTorso": [
       {
-        "bbox_max": [0.060892, 0.256088, 0.269441],
-        "bbox_min": [-0.159867, -0.082921, -0.09129],
+        "bbox_max": [0.060892, 0.257221, 0.270095],
+        "bbox_min": [-0.181509, -0.082921, -0.096332],
         "label": "garment0",
         "material": "mat_shorts_khaki",
         "n_vertices": 758
       },
       {
-        "bbox_max": [0.052716, 0.247758, 0.2629],
-        "bbox_min": [-0.151691, -0.07487, -0.088118],
+        "bbox_max": [0.052716, 0.248777, 0.263489],
+        "bbox_min": [-0.171729, -0.07487, -0.09229],
         "label": "skin0",
         "material": "mat_skin_2",
         "n_vertices": 758
@@ -1054,20 +1054,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Elbow Joint/Spherical Solid": [
       {
-        "bbox_max": [0.1704, 0.03292, 0.03292],
-        "bbox_min": [-0.018, -0.03292, -0.03292],
+        "bbox_max": [0.1524, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.044821],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Left Forearm/LLowerForearm": [
       {
-        "bbox_max": [0.03292, 0.03292, 0.1704],
-        "bbox_min": [-0.03292, -0.03292, -0.018],
+        "bbox_max": [0.036132, 0.036132, 0.180912],
+        "bbox_min": [-0.036132, -0.036132, 0.0],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/RUpperArm": [
@@ -1095,20 +1095,20 @@
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Elbow Joint/Spherical Solid1": [
       {
-        "bbox_max": [0.1704, 0.03292, 0.03292],
-        "bbox_min": [-0.018, -0.03292, -0.03292],
+        "bbox_max": [0.1524, 0.044821, 0.044821],
+        "bbox_min": [-0.044821, -0.044821, -0.044821],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "solid_reference:GolfSwing3D_Kinetic/Right Forearm/RLowerForearm": [
       {
-        "bbox_max": [0.03292, 0.03292, 0.1704],
-        "bbox_min": [-0.03292, -0.03292, -0.018],
+        "bbox_max": [0.036132, 0.036132, 0.180912],
+        "bbox_min": [-0.036132, -0.036132, 0.0],
         "label": "skin0",
         "material": "mat_skin_2",
-        "n_vertices": 794
+        "n_vertices": 470
       }
     ],
     "talus_l": [

@@ -37,7 +37,7 @@
 //! - Numpy-backed batched APIs (`activation_step_batch`,
 //!   `muscle_force_batch`, `joint_torques_batch`, `step_full`).
 //!
-//! Batched entry points release the GIL via `py.allow_threads`.
+//! Batched entry points release the GIL via `py.detach`.
 //!
 //! Numerical parity vs the Python source is asserted within 1e-6 in
 //! `tests/parity_*.rs`. Pure-Python fallback lives in
@@ -71,7 +71,7 @@ use pyo3::prelude::*;
 #[pyfunction]
 #[pyo3(name = "f_l", signature = (l_norm, width = None))]
 fn py_f_l(py: Python<'_>, l_norm: f64, width: Option<f64>) -> f64 {
-    py.allow_threads(|| match width {
+    py.detach(|| match width {
         Some(w) => hill::f_l_with_width(l_norm, w),
         None => hill::f_l(l_norm),
     })
@@ -83,7 +83,7 @@ fn py_f_l(py: Python<'_>, l_norm: f64, width: Option<f64>) -> f64 {
 #[pyfunction]
 #[pyo3(name = "f_p")]
 fn py_f_p(py: Python<'_>, l_norm: f64) -> f64 {
-    py.allow_threads(|| hill::f_p(l_norm))
+    py.detach(|| hill::f_p(l_norm))
 }
 
 /// Force-velocity curve. Equivalent to `HillMuscleModel.force_velocity`.
@@ -91,7 +91,7 @@ fn py_f_p(py: Python<'_>, l_norm: f64) -> f64 {
 #[pyfunction]
 #[pyo3(name = "f_v")]
 fn py_f_v(py: Python<'_>, v_norm: f64) -> f64 {
-    py.allow_threads(|| hill::f_v(v_norm))
+    py.detach(|| hill::f_v(v_norm))
 }
 
 /// Tendon (SEE) force-length curve. Equivalent to
@@ -100,7 +100,7 @@ fn py_f_v(py: Python<'_>, v_norm: f64) -> f64 {
 #[pyfunction]
 #[pyo3(name = "f_t")]
 fn py_f_t(py: Python<'_>, l_tendon_norm: f64) -> f64 {
-    py.allow_threads(|| hill::f_t(l_tendon_norm))
+    py.detach(|| hill::f_t(l_tendon_norm))
 }
 
 /// `upstream_muscle` Python module.

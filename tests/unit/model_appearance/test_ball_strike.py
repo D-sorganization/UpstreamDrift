@@ -12,6 +12,7 @@ from src.shared.python.model_appearance.ball import BALL_RADIUS_M
 from src.shared.python.model_appearance.ball_strike import (
     SETTINGS_PATH,
     BallStrikeSettings,
+    TeeBand,
     load_ball_strike_settings,
     strike_ball_centre,
 )
@@ -33,7 +34,7 @@ def _pass(height_m: float = 0.060):
 def _place(nominal, *, tee=0.1016, shift=0.15, **kw):
     t, centre, normal = _pass(**kw)
     return strike_ball_centre(
-        t, centre, normal, nominal, max_tee_height_m=tee, max_shift_m=shift
+        t, centre, normal, nominal, tee_band_m=TeeBand(max_m=tee), max_shift_m=shift
     )
 
 
@@ -72,10 +73,10 @@ def test_a_swing_that_misses_by_more_than_the_limit_is_refused() -> None:
 def test_bad_limits_and_paths_are_rejected() -> None:
     t, centre, normal = _pass()
     at = [0.1, 0.0, 0.02]
-    ok = {"max_tee_height_m": 0.05, "max_shift_m": 0.1}
+    ok = {"tee_band_m": TeeBand(max_m=0.05), "max_shift_m": 0.1}
     for bad in (
-        {"max_tee_height_m": -0.01, "max_shift_m": 0.1},
-        {"max_tee_height_m": 0.05, "max_shift_m": 0.0},
+        {"tee_band_m": TeeBand(max_m=-0.01), "max_shift_m": 0.1},
+        {"tee_band_m": TeeBand(max_m=0.05), "max_shift_m": 0.0},
         {**ok, "radius_m": 0.0},
         {**ok, "ground_height_m": math.nan},
     ):

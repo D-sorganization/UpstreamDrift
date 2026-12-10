@@ -1,7 +1,7 @@
 # See docker/README.md and ADR-0021 (docs/adr/0021-container-strategy.md) for container policy.
 # Stage 1: Builder — install all Python dependencies into an isolated venv
 # Base image pinned by digest for reproducible builds
-FROM python:3.12-slim@sha256:c2d8472b831337ab296a8ce652e1ba786e9e3034fc445dc58b50a7f5251f0003 AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -157,7 +157,7 @@ RUN set -eu; \
 
 # Stage 2: Runtime — slim production image for the API server
 # Base image pinned by digest for reproducible builds
-FROM python:3.12-slim@sha256:c2d8472b831337ab296a8ce652e1ba786e9e3034fc445dc58b50a7f5251f0003 AS runtime
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -168,7 +168,13 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
+# Upgrade AFTER the install: a pre-install upgrade only refreshes packages
+# already in the base, so transitive security fixes pulled in by the new
+# packages (e.g. libdbus via libglib2.0, libc-bin) stay at base versions and
+# the Trivy HIGH/CRITICAL gate fails on fixed CVEs (#16437). Running the
+# upgrade last also changes this layer's cache key, so the shared BuildKit
+# cache cannot resurrect a stale pre-fix apt layer.
+RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \
@@ -183,6 +189,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
     patchelf \
     sed \
     ffmpeg \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG USER_NAME=golfer

@@ -19,12 +19,16 @@ from types import ModuleType
 
 import pytest
 
+from shared_scripts import changes_fragment
+
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "check_spec_freshness.py"
 VALID = '---\nissue: 1976\nsummary: "Vendor change fragments"\n---\n'
 INVALID = "---\nissue: 1976\n---\n"
+PR_FRAGMENT = Path("changes") / "15522-character-builder-qtest-e2e.md"
+PR_ISSUE = 15522
 
 
 def _load() -> ModuleType:
@@ -133,3 +137,27 @@ def test_cli_reports_a_fragment_only_pull_request_as_fresh(repo: Path) -> None:
         "fragment_valid=true",
         "needs_update=false",
     ]
+
+
+def test_live_pull_request_fragment_keeps_the_gate_green() -> None:
+    """The branch's own fragment must satisfy the gate against the real log.
+
+    The tmp fixtures above carry no development log, so they cannot catch a
+    fragment that regresses a shipped ``DL-#`` entry -- exactly the failure
+    that turned ``Verify SPEC.md freshness`` red on #15620.
+    """
+    path = REPO_ROOT / PR_FRAGMENT
+    if not path.is_file():
+        pytest.skip("fragment was collated into the development log after merge")
+    findings = changes_fragment.validate_fragment_file(path)
+    assert not findings, f"{PR_FRAGMENT}: {findings}"
+    assert changes_fragment.load_fragment(path).issue == PR_ISSUE
+    outputs = freshness.decide(
+        [PR_FRAGMENT.as_posix(), "src/tools/character_builder/gui.py"], REPO_ROOT
+    )
+    assert outputs == {
+        "source_changed": True,
+        "spec_changed": False,
+        "fragment_valid": True,
+        "needs_update": False,
+    }

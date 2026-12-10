@@ -128,21 +128,25 @@ def test_authorship_without_git_repo_is_none(fake_repo: Path) -> None:
     assert entry.ud.commit is None or isinstance(entry.ud.commit, str)
 
 
-def test_committed_inventory_is_current_when_vendor_present() -> None:
-    """Fail closed unless opted out via SEAM_TESTS_ALLOW_SKIP=1."""
+def test_feature_prs_do_not_commit_a_v2_inventory_update(
+    tmp_path: Path,
+) -> None:
+    """The unit gate does not require a committed v2 refresh (#16118).
+
+    When the pinned Tools tree is present, the post-merge publisher matches
+    the live trees and leaves the committed JSONL untouched.
+    """
     from tests.helpers.seam_guards import require_vendor_path
 
     repo_root = Path(__file__).resolve().parents[3]
-    vendor_root = repo_root / inv.DEFAULT_TOOLS_ROOT
-    require_vendor_path(vendor_root)
-
-    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
-    assert errors == [], (
-        "Divergence inventory is stale; update fragments with "
-        "`python3 -m scripts.shared_tools.divergence_inventory --shard` "
-        "(--write is for compaction and vendor/ud-tools pin bumps only):\n"
-        + "\n".join(errors[:20])
-    )
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+    assert inv.committed_v2_update_required(repo_root) is False
+    committed = (repo_root / inv.DEFAULT_JSON).read_bytes()
+    published = inv.publish_inventory(repo_root, tmp_path)
+    _, records = inv.load_committed(published)
+    current = inv.build_inventory(repo_root, with_authorship=False)
+    assert records == list(current.stable_core())
+    assert (repo_root / inv.DEFAULT_JSON).read_bytes() == committed
 
 
 _PANEL_GLYPH_PATH = "force_overlay/panel_glyph.py"
@@ -151,8 +155,32 @@ _PANEL_GLYPH_PATH = "force_overlay/panel_glyph.py"
 def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
     """#16068 moved PanelGlyph into its own module.
 
-    ``check_inventory`` is the CI contract: a ud-only path missing from the
-    committed view (base JSONL plus fragments) fails the unit gate.
+    The live trees classify the path. A feature PR does not commit a v2 row
+    for it (#16118).
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+    assert inv.committed_v2_update_required(repo_root) is False
+
+    inventory = inv.build_inventory(repo_root, with_authorship=False)
+    record = next(item for item in inventory.files if item.path == _PANEL_GLYPH_PATH)
+    assert record.path == _PANEL_GLYPH_PATH
+    assert record.classification == "ud-only"
+    assert record.package == "force_overlay"
+    assert record.spelling_only is False
+
+
+_WRIST_EVENT_MARKER_PATH = "anatomical_angles/swing_wrist_event_markers.py"
+
+
+def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
+    """#16335 added the module without registering it, so --check went stale.
+
+    #16118 deliberately retired a repo-wide --check gate, so this pins one path:
+    whichever way the committed view drifts from the live trees for it, the
+    shared predicate that ``--check`` uses must report that drift here.
     """
     from tests.helpers.seam_guards import require_vendor_path
 
@@ -160,18 +188,10 @@ def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
     require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
 
     errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
-    missing = [error for error in errors if _PANEL_GLYPH_PATH in error]
-    assert missing == [], "\n".join(missing)
-    _, records = inv.load_merged(
-        repo_root / inv.DEFAULT_JSON, repo_root / inv.DEFAULT_FRAGMENTS_DIR
+    assert not [error for error in errors if _WRIST_EVENT_MARKER_PATH in error], (
+        f"run `python -m scripts.shared_tools.divergence_inventory --shard` "
+        f"to register {_WRIST_EVENT_MARKER_PATH}"
     )
-    record = next(item for item in records if item["path"] == _PANEL_GLYPH_PATH)
-    assert record == {
-        "path": _PANEL_GLYPH_PATH,
-        "classification": "ud-only",
-        "package": "force_overlay",
-        "spelling_only": False,
-    }
 
 
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:

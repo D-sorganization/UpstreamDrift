@@ -7,9 +7,11 @@ Acceptance criteria from Issue #10196 (GS-07).
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, FastAPI, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from src.shared.python.golf_simulator.adapters.fake import FakeSimulatorAdapter
@@ -43,48 +45,115 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tools/golf-simulator", tags=["golf-simulator"])
 
-# --- In-memory Service and Coordinator Singletons ---
-_GLOBAL_JOURNAL: ShotJournal = ShotJournal()
-_CURRENT_SERVICE: GolfSessionService | None = None
-_CURRENT_COORDINATOR: ReplaySubmissionCoordinator | None = None
-_CURRENT_CLOCK: MonotonicReplayClock | None = None
+# --- Per-application in-memory service, coordinator and clock ---
+_RUNTIME_STATE_KEY = "golf_simulator_runtime"
+
+
+@dataclass
+class SimulatorRuntime:
+    """Golf-simulator session state owned by exactly one FastAPI application.
+
+    As module globals the session outlived the app that opened it, so anything
+    else sharing the process inherited a live ``local_in_memory`` session it
+    never connected and no client could release (#16255).
+    """
+
+    journal: ShotJournal = field(default_factory=ShotJournal)
+    service: GolfSessionService | None = None
+    adapter: SimulatorAdapter | None = None
+    coordinator: ReplaySubmissionCoordinator | None = None
+    clock: MonotonicReplayClock | None = None
+
+    def reset(self) -> None:
+        """Drop the session and replay state, keeping no adapter reference."""
+        self.service = None
+        self.adapter = None
+        self.coordinator = None
+        self.clock = None
+        self.journal = ShotJournal()
+
+    async def release(self) -> None:
+        """Clear the session first, so a failing ``disconnect`` cannot leave it
+        reachable, then disconnect the destination."""
+        adapter = self.adapter
+        self.reset()
+        if adapter is not None:
+            await adapter.disconnect()
+
+
+_ACTIVE_RUNTIME: SimulatorRuntime | None = None
+
+
+def simulator_runtime(app: FastAPI) -> SimulatorRuntime:
+    """Return the state owned by *app*, creating it on first use.
+
+    Postcondition: one app always yields the same object; different apps never
+    share state.
+    """
+    global _ACTIVE_RUNTIME
+    runtime: SimulatorRuntime | None = getattr(app.state, _RUNTIME_STATE_KEY, None)
+    if runtime is None:
+        runtime = SimulatorRuntime()
+        setattr(app.state, _RUNTIME_STATE_KEY, runtime)
+    _ACTIVE_RUNTIME = runtime
+    return runtime
+
+
+@asynccontextmanager
+async def simulator_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Bind a runtime to the application and release it when the app stops.
+
+    ``TestClient`` only runs a lifespan when used as a context manager.
+    """
+    global _ACTIVE_RUNTIME
+    previous = _ACTIVE_RUNTIME
+    runtime = simulator_runtime(app)
+    try:
+        yield
+    finally:
+        await runtime.release()
+        _ACTIVE_RUNTIME = previous
 
 
 def get_current_session_service() -> GolfSessionService | None:
-    """Accessor for the active session service singleton."""
-    return _CURRENT_SERVICE
+    """Service of the app that most recently served a simulator request.
+
+    Compatibility bridge: ``src/api/routes/golf_research.py`` reads the active
+    session without a Request and compares its identity across an await to
+    detect a mid-admission swap. Prefer :func:`simulator_runtime` in new code.
+    """
+    return None if _ACTIVE_RUNTIME is None else _ACTIVE_RUNTIME.service
 
 
 def reset_simulator_state() -> None:
-    """Reset service and replay coordinator state (primarily for tests)."""
-    global _CURRENT_SERVICE, _CURRENT_COORDINATOR, _CURRENT_CLOCK, _GLOBAL_JOURNAL
-    _CURRENT_SERVICE = None
-    _CURRENT_COORDINATOR = None
-    _CURRENT_CLOCK = None
-    _GLOBAL_JOURNAL = ShotJournal()
+    """Reset active session and replay state (for hosts without a lifespan)."""
+    if _ACTIVE_RUNTIME is not None:
+        _ACTIVE_RUNTIME.reset()
 
 
 def _get_or_create_service(
-    session_id: str | None = None, destination_id: str = "local"
+    runtime: SimulatorRuntime,
+    session_id: str | None = None,
+    destination_id: str = "local",
 ) -> GolfSessionService:
-    global _CURRENT_SERVICE, _CURRENT_COORDINATOR, _CURRENT_CLOCK
-    if _CURRENT_SERVICE is not None:
-        if session_id is None or _CURRENT_SERVICE.session_id == session_id:
-            return _CURRENT_SERVICE
+    if runtime.service is not None and (
+        session_id is None or runtime.service.session_id == session_id
+    ):
+        return runtime.service
 
-    target_session_id = session_id or "default-session"
     adapter = _create_adapter(destination_id)
-    _CURRENT_SERVICE = GolfSessionService(
-        session_id=target_session_id,
+    runtime.adapter = adapter
+    runtime.service = GolfSessionService(
+        session_id=session_id or "default-session",
         adapter=adapter,
-        journal=_GLOBAL_JOURNAL,
+        journal=runtime.journal,
     )
-    _CURRENT_CLOCK = MonotonicReplayClock()
-    _CURRENT_COORDINATOR = ReplaySubmissionCoordinator(
-        session_service=_CURRENT_SERVICE,
-        clock=_CURRENT_CLOCK,
+    runtime.clock = MonotonicReplayClock()
+    runtime.coordinator = ReplaySubmissionCoordinator(
+        session_service=runtime.service,
+        clock=runtime.clock,
     )
-    return _CURRENT_SERVICE
+    return runtime.service
 
 
 def _create_adapter(destination_id: str) -> SimulatorAdapter:
@@ -303,46 +372,56 @@ def _receipt_to_response(receipt: SubmissionReceipt) -> SubmissionReceiptRespons
 
 @router.post("/session", response_model=SessionStatusResponse)
 async def create_or_update_session(
+    request: Request,
     req: CreateSessionRequest,
 ) -> SessionStatusResponse:
     """Create a new session or switch destination for an existing session."""
-    global _CURRENT_SERVICE, _CURRENT_COORDINATOR, _CURRENT_CLOCK
-    if _CURRENT_SERVICE is not None and _CURRENT_SERVICE.current_state in (
-        SessionState.ARMED,
-        SessionState.SUBMITTING,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot switch destination while in state '{_CURRENT_SERVICE.current_state.value}'",
-        )
+    runtime = simulator_runtime(request.app)
+    service = runtime.service
+    outgoing = runtime.adapter
+    if service is not None:
+        active_state = service.current_state
+        if active_state in (SessionState.ARMED, SessionState.SUBMITTING):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot switch destination while in state '{active_state.value}'",
+            )
 
     adapter = _create_adapter(req.destination_id)
-    _CURRENT_SERVICE = GolfSessionService(
+    runtime.adapter = adapter
+    service = GolfSessionService(
         session_id=req.session_id,
         adapter=adapter,
-        journal=_GLOBAL_JOURNAL,
+        journal=runtime.journal,
     )
-    await _CURRENT_SERVICE.select_destination(adapter, req.config)
+    runtime.service = service
+    await service.select_destination(adapter, req.config)
 
-    _CURRENT_CLOCK = MonotonicReplayClock()
-    _CURRENT_COORDINATOR = ReplaySubmissionCoordinator(
-        session_service=_CURRENT_SERVICE,
-        clock=_CURRENT_CLOCK,
+    runtime.clock = MonotonicReplayClock()
+    runtime.coordinator = ReplaySubmissionCoordinator(
+        session_service=service,
+        clock=runtime.clock,
     )
+
+    # The replacement is connected before the outgoing destination is released,
+    # so a failed connect cannot leave the app holding two sessions.
+    if outgoing is not None and outgoing is not adapter:
+        await outgoing.disconnect()
 
     caps = adapter.capabilities()
     return SessionStatusResponse(
-        session_id=_CURRENT_SERVICE.session_id,
+        session_id=service.session_id,
         destination_id=req.destination_id,
-        state=_CURRENT_SERVICE.current_state.value,
+        state=service.current_state.value,
         capabilities=_capabilities_to_dict(caps),
     )
 
 
 @router.get("/session", response_model=SessionStatusResponse)
-async def get_session() -> SessionStatusResponse:
+async def get_session(request: Request) -> SessionStatusResponse:
     """Get status and capabilities of the active session."""
-    service = _get_or_create_service()
+    runtime = simulator_runtime(request.app)
+    service = _get_or_create_service(runtime)
     caps = service._adapter.capabilities()
     return SessionStatusResponse(
         session_id=service.session_id,
@@ -353,16 +432,19 @@ async def get_session() -> SessionStatusResponse:
 
 
 @router.delete("/session")
-async def close_session() -> dict[str, str]:
+async def close_session(request: Request) -> dict[str, str]:
     """Close active session and reset state to idle."""
-    reset_simulator_state()
+    runtime = simulator_runtime(request.app)
+    await runtime.release()
     return {"status": "closed"}
 
 
 @router.post("/shot/prepare", response_model=PreparedShotResponse)
-async def prepare_shot(req: PrepareShotRequest) -> PreparedShotResponse:
+async def prepare_shot(
+    request: Request, req: PrepareShotRequest
+) -> PreparedShotResponse:
     """Prepare a shot for arming and submission."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     if req.shot.session_id != service.session_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -416,9 +498,9 @@ async def prepare_shot(req: PrepareShotRequest) -> PreparedShotResponse:
 
 
 @router.post("/shot/arm", response_model=ArmShotResponse)
-async def arm_shot(req: ArmShotRequest) -> ArmShotResponse:
+async def arm_shot(request: Request, req: ArmShotRequest) -> ArmShotResponse:
     """Arm a prepared shot with context revision verification."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     try:
         token = service.arm(req.prepared_shot_id, context_revision=req.context_revision)
     except ValueError as exc:
@@ -438,9 +520,9 @@ async def arm_shot(req: ArmShotRequest) -> ArmShotResponse:
 
 
 @router.post("/shot/disarm")
-async def disarm_shot(req: DisarmShotRequest) -> dict[str, str]:
+async def disarm_shot(request: Request, req: DisarmShotRequest) -> dict[str, str]:
     """Disarm an armed shot, returning session to PREPARED."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     try:
         service.disarm(req.prepared_shot_id)
     except ValueError as exc:
@@ -452,9 +534,9 @@ async def disarm_shot(req: DisarmShotRequest) -> dict[str, str]:
 
 
 @router.post("/shot/cancel")
-async def cancel_shot(req: CancelShotRequest) -> dict[str, str]:
+async def cancel_shot(request: Request, req: CancelShotRequest) -> dict[str, str]:
     """Cancel a prepared or armed shot, returning session to IDLE."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     try:
         service.cancel(req.prepared_shot_id)
     except ValueError as exc:
@@ -466,9 +548,11 @@ async def cancel_shot(req: CancelShotRequest) -> dict[str, str]:
 
 
 @router.post("/shot/submit", response_model=SubmissionReceiptResponse)
-async def submit_shot(req: SubmitShotRequest) -> SubmissionReceiptResponse:
+async def submit_shot(
+    request: Request, req: SubmitShotRequest
+) -> SubmissionReceiptResponse:
     """Execute single-impact submission to the simulator destination."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     try:
         receipt = await service.submit_at_impact(req.prepared_shot_id, req.arm_token)
     except (ValueError, RuntimeError) as exc:
@@ -480,9 +564,9 @@ async def submit_shot(req: SubmitShotRequest) -> SubmissionReceiptResponse:
 
 
 @router.get("/shot/{shot_id}/status", response_model=SubmissionReceiptResponse)
-async def get_shot_status(shot_id: str) -> SubmissionReceiptResponse:
+async def get_shot_status(request: Request, shot_id: str) -> SubmissionReceiptResponse:
     """Query submission status for a previously submitted shot."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     receipt = service.delivery_status(shot_id)
     if receipt is None:
         raise HTTPException(
@@ -495,10 +579,10 @@ async def get_shot_status(shot_id: str) -> SubmissionReceiptResponse:
 
 @router.post("/shot/{shot_id}/resolve", response_model=SubmissionReceiptResponse)
 async def resolve_uncertain_delivery(
-    shot_id: str, req: ResolveUncertainRequest
+    request: Request, shot_id: str, req: ResolveUncertainRequest
 ) -> SubmissionReceiptResponse:
     """Operator reconciliation for an UNCERTAIN submission."""
-    service = _get_or_create_service()
+    service = _get_or_create_service(simulator_runtime(request.app))
     try:
         receipt = service.resolve_uncertain(
             shot_id=shot_id,
@@ -514,11 +598,14 @@ async def resolve_uncertain_delivery(
 
 
 @router.post("/replay/action", response_model=ReplayStatusResponse)
-async def replay_action(req: ReplayActionRequest) -> ReplayStatusResponse:
+async def replay_action(
+    request: Request, req: ReplayActionRequest
+) -> ReplayStatusResponse:
     """Control monotonic replay clock playback."""
-    _get_or_create_service()
-    assert _CURRENT_CLOCK is not None
-    clock = _CURRENT_CLOCK
+    runtime = simulator_runtime(request.app)
+    _get_or_create_service(runtime)
+    assert runtime.clock is not None
+    clock = runtime.clock
 
     if req.action == "play":
         clock.play()

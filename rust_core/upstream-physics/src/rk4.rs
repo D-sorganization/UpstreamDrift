@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 /// Configuration for the RK4 integrator.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub struct IntegratorConfig {
     /// Fixed time step [s].
@@ -70,7 +70,7 @@ impl IntegratorConfig {
 
 /// Result of an RK4 integration run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct IntegrationResult {
     /// Time values at each recorded step.
     pub times: Vec<f64>,

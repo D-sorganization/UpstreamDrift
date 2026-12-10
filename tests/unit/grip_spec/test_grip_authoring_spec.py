@@ -40,7 +40,12 @@ _REQUIRED_SHELLS_13997 = {
     "trail": frozenset({"thumb_web"}),
 }
 # 14 mm overlap pose, including palm_index and both thumb_web shells.
-_GOLDEN_MESH_DIGEST = "1b061c73a1cd6b344d1f93f0aa9adba5ad301a963af44fcb521aa1b79b02a688"
+# The merge of #15141 onto the shell work adds the knuckle-shell inset, the
+# palm axial inset and the wrapped tangential thumb; the proximal radial
+# offset integrates to 0 against the tightened 0-3 mm patch invariant
+# (tests/unit/model_appearance/test_grip_hand_shells.py). Digest regenerated
+# from build_grip_hand_mesh after the merge.
+_GOLDEN_MESH_DIGEST = "3ea5578a2ed0abc2e9fd2836f7cc853f0c71e6afb48d030389be348cfcc397f6"
 
 
 def _mesh_summary(pose: GripPose | None = None) -> dict[str, object]:

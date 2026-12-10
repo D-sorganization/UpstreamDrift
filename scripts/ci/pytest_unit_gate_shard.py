@@ -8,8 +8,10 @@ neither imports nor runs them, which splits collection time as well as run
 time. CRC32 is independent of ``PYTHONHASHSEED``, so every xdist worker
 computes the same collection, as xdist requires. When the balance file's
 ``shard_count`` matches the requested total, files in that table are packed
-longest-first (#16255). New files and other shard counts keep the CRC32
-fallback.
+longest-first (#16255). A file that pytest would import by its bare filename
+is then moved onto a shard that does not already hold that filename, so
+prepend mode does not raise ``ImportPathMismatchError``. New files and other
+shard counts keep the CRC32 fallback.
 
 Postcondition: for any ``N``, the union of shards ``1..N`` is the full
 unsharded collection and the shards are pairwise disjoint.
@@ -31,6 +33,9 @@ import pytest
 OPTION = "--unit-gate-shard"
 SHARD_KEY = pytest.StashKey[tuple[int, int]]()
 _TEST_MODULE_PATTERN = "test_*.py"
+EVIDENCE_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "unit_gate_shard_balance.json"
+)
 
 
 def parse_shard(spec: str) -> tuple[int, int]:
@@ -79,18 +84,110 @@ def assign_longest_first(durations: Mapping[str, float], total: int) -> dict[str
     return assigned
 
 
-@lru_cache(maxsize=4)
-def _longest_first_assignment(total: int) -> dict[str, int]:
-    evidence_path = (
-        Path(__file__).resolve().parents[1] / "config/unit_gate_shard_balance.json"
-    )
-    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+def bare_pytest_basename(relative_path: str, root: Path) -> str | None:
+    """Return the filename when pytest prepend mode imports this file by it.
+
+    Preconditions: *relative_path* is relative to *root*. Pytest stops the
+    package walk at the first directory without ``__init__.py``. When that
+    directory is the test file's parent, the module name is the filename, and
+    two such files on one shard raise ``ImportPathMismatchError``. A parent
+    that is itself a package returns ``None``.
+    """
+    path = Path(relative_path)
+    if path.is_absolute() or path.suffix != ".py" or not path.name.startswith("test_"):
+        return None
+    parent = (root / path.parent).resolve()
+    if not parent.is_relative_to(root.resolve()):
+        raise ValueError(f"{relative_path!r} is outside {root}")
+    if (parent / "__init__.py").is_file():
+        return None
+    return path.name
+
+
+def separate_bare_basename_collisions(
+    assigned: Mapping[str, int],
+    durations: Mapping[str, float],
+    total: int,
+    groups: Mapping[str, str],
+) -> dict[str, int]:
+    """Move the lightest file in a shared bare basename onto a free shard.
+
+    Preconditions: *assigned* values are in ``1..total``; every grouped path
+    is in *assigned* and *durations*. Other paths keep the packed shard.
+    Postcondition: a group no larger than *total* occupies distinct shards.
+    """
+    if total < 1:
+        raise ValueError(f"total shards must be >= 1, got {total}")
+    result = dict(assigned)
+    by_group: dict[str, list[str]] = {}
+    for path, group in groups.items():
+        if path not in result:
+            raise ValueError(f"grouped path {path!r} is not assigned")
+        by_group.setdefault(group, []).append(path)
+    for paths in by_group.values():
+        if len(paths) <= 1:
+            continue
+        while True:
+            members: dict[int, list[str]] = {index: [] for index in range(1, total + 1)}
+            for path in paths:
+                members[result[path]].append(path)
+            crowded = [
+                index for index, group_paths in members.items() if len(group_paths) > 1
+            ]
+            free = [index for index, group_paths in members.items() if not group_paths]
+            if not crowded or not free:
+                break
+            donor = min(crowded)
+            victim = min(members[donor], key=lambda path: (durations[path], path))
+            result[victim] = min(free)
+    return result
+
+
+def evidence_weights(evidence: Mapping[str, Any], total: int) -> dict[str, float]:
+    """Return the recorded per-module seconds that apply to a *total*-shard run.
+
+    Preconditions: ``total >= 1``; *evidence* is a parsed
+    ``unit_gate_shard_balance.json`` receipt. The receipt was measured under
+    one matrix, so any other ``total`` yields ``{}`` and the caller keeps the
+    CRC32 hash. Postcondition: every value is the receipt's own seconds.
+    """
+    if total < 1:
+        raise ValueError(f"total shards must be >= 1, got {total}")
     if evidence.get("shard_count") != total:
         return {}
     files = evidence.get("files")
     if not isinstance(files, dict):
         raise ValueError("unit-gate balance files must map paths to seconds")
-    return assign_longest_first(files, total)
+    return {str(path): float(seconds) for path, seconds in files.items()}
+
+
+def leg_seconds(weights: Mapping[str, float], total: int) -> list[float]:
+    """Return the packed case seconds carried by each leg, legs ``1..total`` in order.
+
+    Preconditions: same as :func:`assign_longest_first`. The sums are case
+    seconds, not wall-clock: a leg divides its share by its xdist width.
+    """
+    loads = [0.0] * total
+    for path, shard in assign_longest_first(weights, total).items():
+        loads[shard - 1] += weights[path]
+    return loads
+
+
+@lru_cache(maxsize=4)
+def _longest_first_assignment(total: int) -> dict[str, int]:
+    files = evidence_weights(
+        json.loads(EVIDENCE_PATH.read_text(encoding="utf-8")), total
+    )
+    if not files:
+        return {}
+    packed = assign_longest_first(files, total)
+    root = Path(__file__).resolve().parents[2]
+    groups = {
+        path: name
+        for path in packed
+        if (name := bare_pytest_basename(path, root)) is not None
+    }
+    return separate_bare_basename_collisions(packed, files, total, groups)
 
 
 def shard_of(relative_path: str, total: int) -> int:

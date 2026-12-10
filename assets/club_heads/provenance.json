@@ -115,5 +115,46 @@
       "club_type": "Wedge",
       "triangles": 1792
     }
+  },
+  "cad_pipeline_assets": {
+    "driver-head-460cc": {
+      "generator": "scripts/build_driver_head_460cc.py",
+      "source": "scripts/cad/driver_head_460cc.forma",
+      "units": "m",
+      "head_frame": "hosel_origin (0,0,0), +Z shaft bore up, +X face target-ward, +Y toe-ward",
+      "face_x_m": 0.0077,
+      "hosel_radius_m": 0.0072,
+      "face_proud_m": 0.0005000000000000004,
+      "rearward_offset_m": 0.0,
+      "groove_depth_m": 0.0005,
+      "triangle_count": 8950,
+      "materials": ["body_satin", "crown_matte", "grooves_dark"],
+      "files": {
+        "visual": {
+          "path": "assets/club_heads/driver-head-460cc.stl",
+          "sha256": "d243cca11ca0daa5339c27ef8bd19a34c1062871dfb740267c18b62484cbe3d6"
+        },
+        "body_satin": {
+          "path": "assets/club_heads/driver-head-460cc-body_satin.stl",
+          "sha256": "817594ae3949a8d3a569627961716711ddd7c9af16ca83e8387d5916f228011d"
+        },
+        "crown_matte": {
+          "path": "assets/club_heads/driver-head-460cc-crown_matte.stl",
+          "sha256": "9da180d3198ebc3155abe16033d22743143057b844947b9a9125fa3edb2f55c3"
+        },
+        "grooves_dark": {
+          "path": "assets/club_heads/driver-head-460cc-grooves_dark.stl",
+          "sha256": "7795aa8ab78bbccbadd4ef21aca787ee07b3b86b2d0c6f64248f95299b71973f"
+        },
+        "collision": {
+          "path": "assets/club_heads/driver-head-460cc-collision.stl",
+          "sha256": "8e31562021a4fa6559ce8c1d754f5301c054e47906ce925ecd0e6bcdc2573ffc"
+        },
+        "glb": {
+          "path": "assets/club_heads/driver-head-460cc.glb",
+          "sha256": "272b17bed02f6f7f86b0e0118f6424ae23eea2f6f152387db3715263498cc8a6"
+        }
+      }
+    }
   }
 }

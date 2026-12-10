@@ -9,6 +9,7 @@ convergence across dense kinematic captures. Consolidates ground-support IK (MS-
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import Any, Literal, TypeAlias
@@ -44,6 +45,7 @@ from src.shared.python.motion_matching.trajectory_ik_options import (
     TrajectoryIkOptions,
     resolve_trajectory_options,
 )
+from src.shared.python.simulation_backends.exceptions import BackendCapabilityError
 
 Array: TypeAlias = NDArray[np.float64]
 PoseFn: TypeAlias = Callable[[Array], Mapping[str, Pose]]
@@ -101,6 +103,9 @@ class SolvePoseOptions:
     posture_prior: Mapping[str, tuple[float, float]] | None = None
     #: Penalise the club-body sole (spec origin) hovering above ``ground`` (#12969).
     club_sole_weight: float = 0.0
+    #: Height the sole is pulled to instead of the ground plane (#16386): a
+    #: driver head is teed, so its address sole hovers. Zero keeps contact.
+    club_sole_clearance_m: float = 0.0
     empty_marker_rms: float = float("nan")
     #: Soft stance anchor (#15296, ``stance_anchor.SoftAnchor``): weight of a
     #: planted sphere's in-plane slide (``None``: the legacy anchor at
@@ -504,37 +509,33 @@ class BaseFullBodyIK:
 
     def pose_fn(self, q: Array) -> dict[str, Pose]:
         """Compute world poses (R, t) for all bodies referenced by markers."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native world poses are unsupported")
 
     def closure_residuals(self, q: Array) -> Array:
         """Evaluate position residual between dual-grip weld frames/sites in world."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native dual-grip residuals are unsupported")
 
     def constraint_residual_jacobian(
         self, q: Array, options: ConstraintOptions
     ) -> ConstraintLinearization:
         """Linearize declared geometry, or explicitly reject unsupported engines."""
-        raise NotImplementedError(  # tracked: #10330
-            "Native constraint linearization is unsupported"
-        )
+        raise BackendCapabilityError("Native constraint linearization is unsupported")
 
     def marker_linearization(self, q: Array) -> MarkerLinearization:
         """Optional public point derivatives; unsupported adapters reject explicitly."""
-        raise NotImplementedError(  # tracked: #11359
-            "Native marker linearization is unsupported"
-        )
+        raise BackendCapabilityError("Native marker linearization is unsupported")
 
     def _set(self, q: Array) -> None:
         """Set generalized coordinates on underlying physics model."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native coordinate setting is unsupported")
 
     def _positions(self) -> Array:
         """Forward kinematics returning marker positions as (M, 3) array."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native forward kinematics is unsupported")
 
     def _marker_jacobian(self, positions: Array) -> Array:
         """Jacobian of marker positions with respect to generalized coordinates."""
-        raise NotImplementedError  # tracked: #10330
+        raise BackendCapabilityError("Native marker Jacobians are unsupported")
 
     def shaft_rest_coordinates(self) -> tuple[str, ...]:
         """Chain-shaft coordinates the IK holds at rest (0 rad), #12686.
@@ -586,8 +587,10 @@ class BaseFullBodyIK:
         jacs: list[Array],
         ground: Any,
         weight: float,
+        clearance_m: float = 0.0,
     ) -> None:
-        """Append club-body sole resting on the ground plane (#12969)."""
+        """Append club-body sole resting on the ground plane (#12969), or
+        hovering ``clearance_m`` above it for a teed driver (#16386)."""
         return
 
     def _append_anchors(
@@ -767,6 +770,11 @@ class BaseFullBodyIK:
             raise ValueError("Iterations must be positive and weights nonnegative")
         if opts.balance_weight < 0:
             raise ValueError("Iterations must be positive and weights nonnegative")
+        if not (
+            math.isfinite(opts.club_sole_clearance_m)
+            and opts.club_sole_clearance_m >= 0.0
+        ):
+            raise ValueError("Club sole clearance must be finite and nonnegative")
         com_goal: tuple[Array, float] | None = None
         if opts.com_target is not None:
             goal = np.asarray(opts.com_target[0], dtype=float)
@@ -875,7 +883,13 @@ class BaseFullBodyIK:
         )
         self._append_closure(rows, jacs, opts.closure_weight, rot_w)
         self._append_ground(rows, jacs, ground, opts.ground_weight, prep.pinned)
-        self._append_club_sole(rows, jacs, ground, opts.club_sole_weight)
+        self._append_club_sole(
+            rows,
+            jacs,
+            ground,
+            opts.club_sole_weight,
+            clearance_m=opts.club_sole_clearance_m,
+        )
         soft = soft_anchor(opts, ground)
         self._append_anchors(rows, jacs, prep.planted, opts.ground_weight, soft)
         self._append_balance(rows, jacs, ground, opts.balance_weight)

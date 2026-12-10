@@ -12,7 +12,7 @@ use tools_core::Vector3;
 
 /// Result of a swing plane fit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct SwingPlaneResult {
     /// Plane normal vector (unit).
     pub normal: Vector3,

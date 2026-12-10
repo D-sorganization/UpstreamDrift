@@ -12,6 +12,7 @@ import pytest
 from scripts import plot_swing_wrist_readout as plot_mod
 from src.shared.python.anatomical_angles import swing_wrist_readout as swr
 from src.shared.python.motion_matching.arm_mirror import mirror_document_arm
+from tests.unit.anatomical_angles.test_event_table import EVENTS, TIME, _table
 
 pytestmark = pytest.mark.unit
 
@@ -20,6 +21,7 @@ CROSS_TALK_LIMIT_DEG = 0.5
 ROOT = Path(__file__).resolve().parents[3]
 SPEC_REL = "docs/development/full_body_models/evidence/ground_support/anthro_driver_seeds/full_body_spec_hipcal_scaled.json"
 _SERIES = ("flexion_deg", "ulnar_deg", "pronation_deg")
+_MARKED = ("address", "top", "impact")
 
 
 def _spec(*, mirrored_right: bool = True) -> dict[str, Any]:
@@ -125,3 +127,71 @@ def test_bad_inputs_are_refused() -> None:
     ):
         with pytest.raises(ValueError, match=match):
             swr.swing_wrist_readout(spec, valid_q, settings=bad_cfg)
+
+
+def _event_readout() -> swr.SwingWristReadout:
+    """A read-out on the event table's time base (one frame per table sample)."""
+    spec = _spec()
+    zeros = np.zeros((len(TIME), len(spec["coordinate_order"])))
+    cfg = swr.SwingWristReadoutSettings(dt_s=float(TIME[1] - TIME[0]))
+    return swr.swing_wrist_readout(spec, zeros, settings=cfg)
+
+
+def _marker_xs(fig: Any) -> list[list[float]]:
+    return [
+        sorted(
+            float(line.get_xdata()[0])
+            for line in ax.lines
+            if line.get_gid() == plot_mod.EVENT_MARKER_GID
+        )
+        for ax in fig.axes
+    ]
+
+
+def test_plot_marks_address_top_and_impact_at_the_event_table_frames() -> None:
+    readout, table = _event_readout(), _table()
+    markers = plot_mod.event_marker_positions(readout, table)
+    assert tuple(markers) == _MARKED
+    for name, x_val in markers.items():
+        frame, time_s = table.events[name]
+        assert frame == EVENTS[name]
+        assert x_val == pytest.approx(time_s)
+        assert x_val == pytest.approx(readout.time_s[frame])
+    fig = plot_mod.build_readout_figure(readout, events=table)
+    try:
+        assert len(fig.axes) == 3
+        for xs in _marker_xs(fig):
+            assert xs == pytest.approx(sorted(markers.values()))
+    finally:
+        plot_mod.plt.close(fig)
+
+
+def test_plot_without_a_table_draws_no_marker_and_absent_events_are_not_guessed() -> (
+    None
+):
+    readout = _event_readout()
+    fig = plot_mod.build_readout_figure(readout)
+    try:
+        assert all(xs == [] for xs in _marker_xs(fig))
+    finally:
+        plot_mod.plt.close(fig)
+    partial = _table(events={"address": 0, "impact": 4})
+    assert tuple(plot_mod.event_marker_positions(readout, partial)) == (
+        "address",
+        "impact",
+    )
+
+
+def test_event_markers_refuse_unknown_names_and_frames_beyond_the_readout() -> None:
+    readout = _event_readout()
+    with pytest.raises(ValueError, match="unknown marker event"):
+        plot_mod.event_marker_positions(
+            readout,
+            _table(),
+            plot_settings=plot_mod.PlotSettings(marker_events=("address", "swing")),
+        )
+    short = swr.swing_wrist_readout(
+        _spec(), np.zeros((3, len(_spec()["coordinate_order"])))
+    )
+    with pytest.raises(ValueError, match="outside the read-out"):
+        plot_mod.event_marker_positions(short, _table())

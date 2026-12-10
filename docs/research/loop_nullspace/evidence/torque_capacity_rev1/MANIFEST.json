@@ -1,0 +1,15 @@
+{
+  "issue": "UD #12553",
+  "rev": "rev1",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T06:33:26Z",
+  "files": [
+    {
+      "path": "torque_capacity_table.csv",
+      "sha256": "1dab59bc5bf652bdd55c8a8da1457d1812de8c364d8d0260f25c020c33a16f07",
+      "bytes": 59165
+    }
+  ],
+  "prompts_summary": "Public peer-reviewed isometric and isokinetic joint torque-capacity norms across hip, knee, ankle, lumbar/trunk, shoulder, elbow, and wrist with verified DOIs.",
+  "clean_room_attestation": "Public peer-reviewed literature only; zero proprietary data, unverified fields explicitly marked UNVERIFIED."
+}

@@ -9,7 +9,7 @@ the wiring works end-to-end and how to keep the index fresh.
 
 ```
 ┌─────────────────────────────┐         ┌─────────────────────────────┐
-│  In-app chat (PyQt6 dock)   │         │  External agents (gh CLI)   │
+│  In-app chat (PyQt6 dock)   │         │  External CLI agents        │
 │  ChatDockWidget (WebSocket) │         │  Claude Code / Codex        │
 └──────────────┬──────────────┘         └──────────────┬──────────────┘
                │ WS                                    │ stdio MCP
@@ -118,6 +118,7 @@ simply can't answer code-search questions until the index exists.
 - Tracker: [#5169 — chat code-map integration](https://github.com/D-sorganization/UpstreamDrift/issues/5169)
 - Sub-issues: #5172 (consumer wiring), #5173 (incremental updates),
   #5174 (MCP config), #5175 (tests + perf budgets).
-- Design: `chat_codemap_design.md` Part 2 §5 (Query API) & §6 (Agent
-  integration).
+- Design: the early `chat_codemap_design.md` draft referenced by this page
+  is not checked into the tree; the query-API and agent-integration design
+  now lives in the tracker issue above.
 - Upstream package: `D-sorganization/Tools` PR #2563.

@@ -84,7 +84,11 @@ dependencies = [
     "alembic>=1.13.0",
     # Alembic imports Mako for migration templates; keep a direct floor so
     # container pip-audit cannot resolve vulnerable transitive releases.
-    "Mako>=1.3.12",
+    # 1.4.2 is the first release clearing GHSA-5639-2j2p-m4mx /
+    # PYSEC-2026-4243 (CVE-2026-102991: path traversal via drive-letter URI on
+    # Windows in TemplateLookup) — the floor had been sitting on the exact
+    # vulnerable release, defeating its own purpose (RM#3193 Phase 0).
+    "Mako>=1.4.2",
     "sqlalchemy>=2.0.0",
     "bcrypt>=4.1.0",
     # 2.15.0 is the first release clearing CVE-2026-101918 (#11191-reported
@@ -509,6 +513,9 @@ exclude = [
     "vendor/**",
     "src/shared/python/sidekick/process_calculators/psa_package/**/*.ipynb",
     "src/shared/python/sidekick/process_calculators/psa_package/*.ipynb",
+    # Verbatim validated appearance drops (UD #16432): byte-pinned by each
+    # rev's MANIFEST.json, so lint/format fixes would break the drop contract.
+    "assets/player_models/gemini_tasks/**",
 ]
 
 [tool.ruff.lint]

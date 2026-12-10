@@ -51,15 +51,18 @@ def run_aggregate(
         "changed-paths",
         "always-on-unit-lane",
     }
+    effective_event = event or ("pull_request" if tier == "fast" else "merge_group")
     conclusions = {}
     for job in gate["needs"]:
         fleet_only = "head.repo.full_name == github.repository" in jobs[job].get(
             "if", ""
         )
+        # Push-to-main also runs security-scans despite the fast tier (#15765).
+        runs_on_push = job == "security-scans" and effective_event == "push"
         expected_run = job in prerequisite_jobs or (
             code
             and not (fork and fleet_only)
-            and not (tier == "fast" and job in FULL_TIER_JOBS)
+            and (runs_on_push or not (tier == "fast" and job in FULL_TIER_JOBS))
         )
         conclusions[job] = "success" if expected_run else "skipped"
     docs = not code if docs is None else docs
@@ -74,7 +77,7 @@ def run_aggregate(
                 env[name] = conclusions[match.group(1)]
     env.update(
         CI_TIER=tier,
-        EVENT_NAME=event or ("pull_request" if tier == "fast" else "merge_group"),
+        EVENT_NAME=effective_event,
         CODE_CHANGED=str(code).lower(),
         DOCS_CHANGED=str(docs).lower(),
         PUBLICATION_CHANGED=str(publication).lower(),

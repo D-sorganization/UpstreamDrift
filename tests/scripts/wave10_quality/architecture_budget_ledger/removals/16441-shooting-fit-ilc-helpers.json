@@ -1,0 +1,11 @@
+{
+  "issue": 16441,
+  "reason": "shooting_fit ILC loop split into root-error, reference-drift, logging, pelvis-command and pinned-pelvis refit helpers; the symbol meets the function-lines budget, clearing the earliest-expiring (2027-01-01) waiver (#16441)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/pipeline/dynamics.py",
+      "shooting_fit",
+      "function-lines"
+    ]
+  ]
+}

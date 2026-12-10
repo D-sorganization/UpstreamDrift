@@ -497,7 +497,7 @@ even when the inventory source row is MyoSuite; official MyoSuite runtime and
 production driver/iron binding remain unqualified. All six-engine and
 physiological acceptance gates stay open. See
 [`F01F-COMPILED-COMMAND-ADMISSION.md`](F01F-COMPILED-COMMAND-ADMISSION.md) and
-[`manuals/upstreamdrift/chapters/37-compiled-actuator-command-admission.qmd`](../../../../manuals/upstreamdrift/chapters/37-compiled-actuator-command-admission.qmd).
+[`manuals/upstreamdrift/chapters/37-compiled-actuator-command-admission.qmd`](../../../manuals/upstreamdrift/chapters/37-compiled-actuator-command-admission.qmd).
 
 The exact Tools feature pin adds nine `sidekick.lab` API files to the
 shared-tools divergence inventory. The supported generator also corrected
