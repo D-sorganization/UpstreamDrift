@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/model_generation/core/physics_validation.py",
-      "symbol": "PhysicsValidator.validate_inertia_tensor",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9411: Pinned vendor copy of PhysicsValidator.validate_inertia_tensor performs comprehensive inertia checks across 101 lines (> 100 budget) (101 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/simscape_tour_matching/native_evidence/two_window_fit_9967_100/two_window_fit_100.py",
       "symbol": "main",
       "rule": "function-lines",
