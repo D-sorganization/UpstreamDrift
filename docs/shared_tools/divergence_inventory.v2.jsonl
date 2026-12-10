@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "c7cb0af681225a78aa712a55742ed894dd4b1abf", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "a5def5b1756a505dfc49047fb806cfeaeda95053", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -449,6 +449,7 @@
 {"path": "calc_backend/tests/test_calc_backend_properties.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_request_finite_inputs.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_endpoint_inventory.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_flare_nonfinite_6206.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_scrubber_convergence_3181.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_standard_response.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}

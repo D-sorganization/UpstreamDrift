@@ -1,5 +1,7 @@
 """REST adapter for the shared water saturation-pressure correlations."""
 
+import math
+
 from fastapi import APIRouter, HTTPException
 
 from src.shared.python.sidekick.process_calculators.syngas_water_calculator import (
@@ -32,4 +34,11 @@ def calculate_water_vapor_pressure(
         )
     except (ValueError, ArithmeticError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not math.isfinite(pressure_pa) or pressure_pa < 0:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Non-physical saturation pressure from {method_used}: {pressure_pa}"
+            ),
+        )
     return WaterVaporPressureResponse(pressure_pa=pressure_pa, method_used=method_used)

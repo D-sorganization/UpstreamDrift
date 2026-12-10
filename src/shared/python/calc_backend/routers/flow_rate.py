@@ -7,6 +7,8 @@ instead of duplicating conversion factors.
 
 from __future__ import annotations
 
+import math
+
 from fastapi import APIRouter, HTTPException
 
 from src.shared.python.sidekick.calculators.conversion.flow_rate_converter import (
@@ -54,6 +56,18 @@ def convert_flow_rate(request: FlowRateConvertRequest) -> FlowRateConvertRespons
     # Convert: source -> base SI -> target
     base = request.value * table[request.from_unit]
     result = base / table[request.to_unit]
+
+    # Postcondition (#6206): a finite input can overflow the float range
+    # during conversion; fail closed instead of reporting success with a
+    # non-finite result.
+    if not math.isfinite(result):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Conversion of {request.value} {request.from_unit} to "
+                f"{request.to_unit} exceeds the finite numeric range"
+            ),
+        )
 
     return FlowRateConvertResponse(
         result=result,
