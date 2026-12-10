@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "c7cb0af681225a78aa712a55742ed894dd4b1abf", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "a239d250d3bf9a3856a90644d419bec260783e8d", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -428,8 +428,8 @@
 {"path": "calc_backend/routers/baghouse.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/electrode_advancement.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/financial.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/routers/flare.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/routers/flow_rate.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
+{"path": "calc_backend/routers/flare.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/flow_rate.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/ode_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
@@ -441,8 +441,8 @@
 {"path": "calc_backend/routers/syngas_water.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/thermal_profile.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/thermo_properties.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/wgs_reactor.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/wgs_reactor.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/__init__.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_backend_gaps.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -470,7 +470,7 @@
 {"path": "chat/_qt/exports.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/history_sidebar.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/input.py", "classification": "identical", "package": "chat", "spelling_only": false}
-{"path": "chat/_qt/messaging.py", "classification": "diverged", "package": "chat", "spelling_only": true}
+{"path": "chat/_qt/messaging.py", "classification": "diverged", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/queue_panel.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/sessions.py", "classification": "identical", "package": "chat", "spelling_only": false}
 {"path": "chat/_qt/streaming.py", "classification": "identical", "package": "chat", "spelling_only": false}
