@@ -36,21 +36,28 @@ find_denylist_violations = _load_registry().find_denylist_violations
 
 
 def _changed_paths() -> list[str]:
-    """Return paths changed on this branch relative to ``origin/main``."""
+    """Return non-deleted paths changed on this branch relative to ``origin/main``."""
     out = subprocess.run(
-        ["git", "diff", "--name-only", "origin/main...HEAD"],
+        ["git", "diff", "--name-only", "--diff-filter=d", "origin/main...HEAD"],
         cwd=_REPO_ROOT,
         capture_output=True,
         text=True,
         check=False,
     )
+    if out.returncode != 0:
+        detail = out.stderr.strip() or out.stdout.strip() or f"exit {out.returncode}"
+        raise RuntimeError(f"git diff failed: {detail}")
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Return 1 if any checked path is denylisted, else 0."""
+    """Return 1 if any checked path is denylisted, 2 on git error, else 0."""
     args = list(sys.argv[1:] if argv is None else argv)
-    paths = args or _changed_paths()
+    try:
+        paths = args or _changed_paths()
+    except RuntimeError as exc:
+        print(f"Dataset denylist error: {exc}", file=sys.stderr)
+        return 2
     violations = find_denylist_violations(paths)
     if violations:
         print("Dataset denylist violation(s) (#16461):")

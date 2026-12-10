@@ -152,11 +152,61 @@ class TestArtifactSink:
         with pytest.raises(LocalOnlyError):
             sink.write_bytes(str(tmp_path / "abs.txt"), b"x")
 
+    def test_dot_name_and_url_root_rejected_without_tmp_leak(
+        self,
+        tmp_path,
+        monkeypatch,  # type: ignore[no-untyped-def]
+    ) -> None:
+        from pathlib import Path
+
+        with pytest.raises(LocalOnlyError):
+            ArtifactSink(Path("https://example.com/data"))
+        sink = ArtifactSink(tmp_path / "sink")
+        for bad in (".", "sub/..", "https://example.com/a.json"):
+            with pytest.raises(LocalOnlyError):
+                sink.write_bytes(bad, b"x")
+        assert not (tmp_path / "sink.tmp").exists()
+
+        # Simulate replace failure and verify .tmp is cleaned up.
+        def _boom(self, target):  # type: ignore[no-untyped-def]
+            raise OSError("disk full")
+
+        monkeypatch.setattr(Path, "replace", _boom)
+        with pytest.raises(OSError, match="disk full"):
+            sink.write_bytes("ok.json", b"x")
+        assert not (tmp_path / "sink" / "ok.json.tmp").exists()
+
+
+class TestDenylistGitGuard:
+    def test_git_diff_failure_fails_closed_and_ignores_deletions(
+        self,
+        monkeypatch,  # type: ignore[no-untyped-def]
+    ) -> None:
+        import subprocess
+        from types import SimpleNamespace
+
+        import scripts.check_dataset_denylist as mod
+
+        calls: list[list[str]] = []
+
+        def _fake_run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            calls.append(list(cmd))
+            return SimpleNamespace(returncode=128, stdout="", stderr="bad revision")
+
+        monkeypatch.setattr(subprocess, "run", _fake_run)
+        assert mod.main([]) == 2
+        assert "--diff-filter=d" in calls[0]
+
 
 class TestGoldenSwing:
     def test_deterministic_and_hash_pinned(self) -> None:
         first = golden_swing()
         assert golden_swing() == first
+        assert len(GOLDEN_SWING_SHA256) == 64
+        assert (
+            GOLDEN_SWING_SHA256
+            == "92cd2fea19db817e513af5b99ca45087099104f534f7a35e889a2803315f74f7"
+        )
         assert golden_swing_sha256() == GOLDEN_SWING_SHA256
         assert len(first["timestamps_s"]) >= 2
         assert first["units"] == "SI"

@@ -107,6 +107,14 @@ class DatasetSpec:
         return bool(self.hold_reason)
 
 
+def _reject_url(value: str | Path, label: str) -> None:
+    """Fail closed when ``value`` carries a URL scheme (even after Path normalization)."""
+    text = str(value)
+    scheme = urlparse(text).scheme
+    if _URL_SCHEME.match(text) or len(scheme) > 1:
+        raise LocalOnlyError(f"{label} must be local, got URL: {value!r}")
+
+
 class DatasetRegistry:
     def __init__(self) -> None:
         self._specs: dict[str, DatasetSpec] = {}
@@ -148,8 +156,7 @@ class DatasetRegistry:
             raise DatasetNotFoundError(
                 f"env var {spec.env_var} is not set for dataset {dataset_id!r}"
             )
-        if _URL_SCHEME.match(raw) or urlparse(raw).scheme in {"http", "https", "ftp"}:
-            raise LocalOnlyError(f"dataset root must be local, got URL: {raw!r}")
+        _reject_url(raw, "dataset root")
         root = Path(raw).expanduser().resolve()
         target = (root / spec.relative_subpath).resolve()
         if target != root and root not in target.parents:
@@ -168,17 +175,17 @@ class ArtifactRecord:
 
 class ArtifactSink:
     def __init__(self, root: Path) -> None:
-        if _URL_SCHEME.match(str(root)):
-            raise LocalOnlyError(f"artifact sink root must be local: {root!r}")
+        _reject_url(root, "artifact sink root")
         self._root = Path(root).expanduser().resolve()
         self._root.mkdir(parents=True, exist_ok=True)
         self._manifest: dict[str, str] = {}
 
     def _contained(self, name: str) -> Path:
-        if not name or Path(name).is_absolute() or _URL_SCHEME.match(name):
+        if not name or Path(name).is_absolute():
             raise LocalOnlyError(f"artifact name must be relative and local: {name!r}")
+        _reject_url(name, "artifact name")
         target = (self._root / name).resolve()
-        if target != self._root and self._root not in target.parents:
+        if self._root not in target.parents:
             raise LocalOnlyError(f"artifact escapes sink root: {name!r}")
         return target
 
@@ -189,8 +196,12 @@ class ArtifactSink:
         target = self._contained(name)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(target.suffix + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(target)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         rel = target.relative_to(self._root).as_posix()
         record = ArtifactRecord(rel, hashlib.sha256(data).hexdigest(), len(data))
         self._manifest[rel] = record.sha256
@@ -237,7 +248,9 @@ def _canonical_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-GOLDEN_SWING_SHA256: str = _canonical_hash(golden_swing())
+GOLDEN_SWING_SHA256: str = (
+    "92cd2fea19db817e513af5b99ca45087099104f534f7a35e889a2803315f74f7"
+)
 
 
 def golden_swing_sha256() -> str:
