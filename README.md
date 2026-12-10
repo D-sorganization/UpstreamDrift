@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/D-sorganization/UpstreamDrift/actions/workflows/ci-standard.yml"><img src="https://github.com/D-sorganization/UpstreamDrift/actions/workflows/ci-standard.yml/badge.svg" alt="CI Standard"></a>
+  <a href="https://github.com/D-sorganization/UpstreamDrift/releases"><img src="https://img.shields.io/github/v/release/D-sorganization/UpstreamDrift?include_prereleases" alt="Latest release"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg" alt="Python 3.11 and 3.12"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT"></a>
@@ -24,6 +25,17 @@ checked against an independent implementation rather than taken on trust. It
 covers forward and inverse dynamics, inverse kinematics, trajectory
 optimization, motion-capture retargeting, and cross-engine comparison, with a
 web interface and a desktop application over the top.
+
+<p align="center">
+  <img src="evidence/matched/driver_full_mujoco_replay/kinematic-playback.gif" alt="MuJoCo kinematic playback of the full-body driver swing" width="480"/>
+</p>
+
+<p align="center">
+  MuJoCo kinematic playback of the full-body driver swing — IK playback only;
+  see the <a href="evidence/matched/driver_full_mujoco_replay/README.md">evidence receipt</a>.
+  Reproduce showcase clips with
+  <a href="scripts/render_forces_showcase.py"><code>scripts/render_forces_showcase.py</code></a>.
+</p>
 
 - **Audience**: biomechanics researchers, robotics engineers, and golf
   instruction technologists.
@@ -87,6 +99,22 @@ Pick the entry point that matches what you want to do.
   speed, accuracy, and efficiency.
 - **Cross-engine validation** running one model definition through several
   engines and reporting the deviation.
+
+### Biomechanics
+
+<p align="center">
+  <img src="assets/readme/forces_torques_split_pane.gif" alt="Forces and torques 60/40 split-pane: swing playback beside the showcase impact frame with ground-reaction and club-force tiles" width="720"/>
+</p>
+
+Forces and torques, 60/40 split-pane: the swing tracking playback (left
+60%) beside the GCV-19 showcase impact frame, whose tiles carry the
+ground-reaction and club-force overlays (right 40%); see
+[gcv19 showcase frames](docs/development/evidence/gcv19_showcase_frames.md).
+Regenerate the panel with
+`python -m scripts.build_readme_showcase_assets` from the committed
+evidence; the source clips come from
+[render_forces_showcase.py](scripts/render_forces_showcase.py). This is
+presentation evidence only, not physical acceptance of the replay.
 
 ### Control and Robotics
 
@@ -333,6 +361,15 @@ For OpenSim and MyoSuite, initialize the optional model submodules (see
 [Install](#install)) and prefer a **dedicated virtual environment**: the
 `biomechanics` extra pulls heavy native stacks that can conflict with the
 default MuJoCo-focused workspace.
+
+<p align="center">
+  <img src="docs/development/full_body_models/evidence/fb6_parity/replays/overlay_mujoco_3f94aa92f28a.gif" alt="MuJoCo overlay replay of the same swing shown through Drake and Pinocchio" width="480"/>
+</p>
+
+The same swing replayed through MuJoCo (shown), Drake, and Pinocchio —
+the multi-backend architecture behind
+`python launch_upstream_drift.py --engine <name>`. Compare the overlays
+in the [cross-engine parity evidence](docs/development/full_body_models/evidence/fb6_parity/parity_report.json).
 
 | Engine                                                       | Strengths                                                                   |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
