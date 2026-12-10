@@ -1,0 +1,189 @@
+{
+  "tag": "after",
+  "legacy_camera": false,
+  "stills": {
+    "after_lead_palm.png": {
+      "half_x_m": 0.058271942063397295,
+      "half_y_m": 0.05827194206339725,
+      "half_z_m": 0.058271942063397295,
+      "equal_aspect": true
+    },
+    "after_lead_back.png": {
+      "half_x_m": 0.058271942063397295,
+      "half_y_m": 0.05827194206339725,
+      "half_z_m": 0.058271942063397295,
+      "equal_aspect": true
+    },
+    "after_lead_side.png": {
+      "half_x_m": 0.058271942063397295,
+      "half_y_m": 0.05827194206339725,
+      "half_z_m": 0.058271942063397295,
+      "equal_aspect": true
+    },
+    "after_trail_palm.png": {
+      "half_x_m": 0.0624519536074916,
+      "half_y_m": 0.06245195360749156,
+      "half_z_m": 0.06245195360749161,
+      "equal_aspect": true
+    },
+    "after_trail_back.png": {
+      "half_x_m": 0.0624519536074916,
+      "half_y_m": 0.06245195360749156,
+      "half_z_m": 0.06245195360749161,
+      "equal_aspect": true
+    },
+    "after_trail_side.png": {
+      "half_x_m": 0.0624519536074916,
+      "half_y_m": 0.06245195360749156,
+      "half_z_m": 0.06245195360749161,
+      "equal_aspect": true
+    },
+    "after_grip_region.png": {
+      "half_x_m": 0.18229166666666666,
+      "half_y_m": 0.18229166666666669,
+      "half_z_m": 0.18229166666666666,
+      "equal_aspect": true
+    }
+  },
+  "acceptance_views": {
+    "acceptance_palm_roll_-20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": -20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_back_roll_-20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": -20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_side_roll_-20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": -20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_palm_roll_+0.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 0,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_back_roll_+0.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 0,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_side_roll_+0.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 0,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_palm_roll_+20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_back_roll_+20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    },
+    "acceptance_side_roll_+20.png": {
+      "pixels": [
+        1200,
+        1200
+      ],
+      "roll_deg": 20,
+      "half_widths_m": [
+        0.10113541666666663,
+        0.10113541666666659,
+        0.10113541666666663
+      ],
+      "club_present": true
+    }
+  },
+  "provenance": {
+    "renderer": "render_grip_hand_evidence.py",
+    "generated_from_commit": "64d12864a7499021139cdc8f329e75512a05b34c",
+    "png_sha256": {
+      "acceptance_back_roll_+0.png": "6efd9b67594d36a66dbf57715b86a365b5df8017a873b75e1185e8944a7fa242",
+      "acceptance_back_roll_+20.png": "6b64db67097eefc9dfb8b13d4ee26671918144af0d97a75b782a34fe1e6aa904",
+      "acceptance_back_roll_-20.png": "e823e2c7add2e6424cc8e0e277e0c2e5e0351b75383ce1c2e51810238f375298",
+      "acceptance_palm_roll_+0.png": "f7f028cd9269c37e3af38f5c7d88a2e60d6d0c3bed2e50c8199f40ba0e893854",
+      "acceptance_palm_roll_+20.png": "3cf085a30bf16994f7db2ae826a42c465d43992055e9880ca4b7d3f26d59c2b9",
+      "acceptance_palm_roll_-20.png": "f456a29d03a6bba3e21f3d0627d6b86dd2e2d394dad1c5795d298c7796d8efcb",
+      "acceptance_side_roll_+0.png": "07aa4a02c2b8fc10a0ce4c335ab1fd24886a485594a35b2db4f41174f8a00280",
+      "acceptance_side_roll_+20.png": "d085a4e32e8fc4d3d656e13f43a32caa803bf29cb012bb1b17401ac50cc4c921",
+      "acceptance_side_roll_-20.png": "7732c3135f6b3495efb5885163afacf99909ddb3aff988543e183f6acbb30639",
+      "after_grip_region.png": "489db89c2aa8de29c2b264d9f9ca21c6ea59d84cd14a1d7726db8f105a81949e",
+      "after_lead_back.png": "ee5a09b8fc892c300ddaff26b21d9c191a55da3fa1760844f49550fd17d3511e",
+      "after_lead_palm.png": "48e1b483486808192df23662450c6e2035810e3ee49d2b1b903eee7376416555",
+      "after_lead_side.png": "848ce9dbd94e78c131a6335c0aa15c6d8c7761a7a065e05305a9c549bb2574d6",
+      "after_trail_back.png": "4c240323e41495d95d5318d0cd1a4b37959889feec8e9689e5d095361d4ef2d1",
+      "after_trail_palm.png": "98fb0d954fa5eb49d229c5d5fe9cfe5b5c837e564bc6455a670eb3e4ea6ee7e1",
+      "after_trail_side.png": "cc57bf0648b91d17ebf471374b70a63305862002137a4544cecdfb7eaf467c3c"
+    }
+  }
+}

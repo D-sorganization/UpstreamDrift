@@ -26,6 +26,30 @@ Invariants enforced in CI:
   `rationale` (see `test_every_unverified_slot_has_a_specific_reason` in
   `tests/unit/loop_nullspace/test_capacity.py`).
 
+## Evidence Intake: Rev1 Torque-Capacity Drop
+
+The Gemini Tasks `rev1` drop is checked in verbatim at
+`docs/research/loop_nullspace/evidence/torque_capacity_rev1/`:
+
+| Measure | Value |
+| --- | --- |
+| Data rows | 97 |
+| Distinct DOIs | 17 |
+| `N·m` / `N·m/kg` / normalized rows | 63 / 18 / 16 |
+| Rows with an `UNVERIFIED` value | 29 |
+| Rows with a verified ISB frame | 0 |
+
+`MANIFEST.json` pins the SHA-256 and byte count of
+`torque_capacity_table.csv`; `tests/unit/loop_nullspace/test_gemini_tasks_12553_torque_capacity_rev1.py`
+enforces the byte pins, the 14-column schema, DOI and locator completeness, the
+per-unit ranges, and an explicit paywall/truncation/plot reason on every
+`UNVERIFIED` value.
+
+The drop is evidence only. Every row leaves `isb_frame` `UNVERIFIED`, so no row
+can yet be mapped onto a registry joint slot. Registry statuses, `capacity_for`
+and the reward-side schema are unchanged; promoting a slot still requires
+reading the cited table and recording the verified frame.
+
 ## Open Work
 
 Per issue **#12553**: all 16 anatomical lower-limb slots (hip adduction,

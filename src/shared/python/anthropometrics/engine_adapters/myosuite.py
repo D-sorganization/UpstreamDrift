@@ -12,6 +12,13 @@ expects.
 (MJCF) path — the dispatch is driven solely by the file
 extension — and recovers the canonical
 :class:`SubjectAnthropometrics`.
+
+Neither sibling is an articulated model (issue #16349). The URDF is
+labelled ``model_kind="metadata_only"`` and its joints are all
+``fixed``, so :func:`require_dynamics_ready_urdf` refuses it; the MJCF
+carries ``<inertial>`` blocks on unjointed ``<body>`` elements, which
+MuJoCo parses as bodies welded to the world. Pick a format for its
+metadata, not because a MyoSuite environment can simulate it.
 """
 
 from __future__ import annotations

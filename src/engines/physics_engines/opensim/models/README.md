@@ -126,7 +126,7 @@ single ForceSet additive operation, with no rip-and-replace.
 
 ## Coordinate-Name Alignment With the Simscape Body Chain
 
-The cross-engine parity spec ([CROSS_ENGINE_PARITY_SPEC.md](../../CROSS_ENGINE_PARITY_SPEC.md)
+The cross-engine parity spec ([CROSS_ENGINE_PARITY_SPEC.md](../../../CROSS_ENGINE_PARITY_SPEC.md)
 §2.6) requires the OpenSim coordinate names to round-trip with the
 Simscape body chain. The Rajagopal coordinate names (which we keep
 unchanged) align with the Simscape chain as follows; the runtime mapping

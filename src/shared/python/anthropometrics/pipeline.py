@@ -40,7 +40,7 @@ import numpy as np
 
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
 from ._subject_anthropometrics import SubjectAnthropometrics
-from .engine_adapters import ADAPTER_REGISTRY
+from .engine_adapters import ADAPTER_REGISTRY, urdf_dynamics_blockers
 from .estimators.from_de_leva import DeLevaEstimator
 from .estimators.from_dempster import DempsterEstimator
 from .estimators.from_mocap import SegmentDef, estimate_segment_lengths_from_markers
@@ -430,6 +430,25 @@ def _export_to_engines(
         ext = _ENGINE_EXTENSIONS.get(raw_name, _ENGINE_EXTENSIONS.get(canonical, "out"))
         out_path = output_dir / f"{raw_name}.{ext}"
         adapter.export(record, out_path)
+        _warn_if_export_is_not_a_model(out_path)
+
+
+def _warn_if_export_is_not_a_model(out_path: Path) -> None:
+    """Say so when an artefact named like an engine model is not one.
+
+    Only URDF is classified: the guard lives in the URDF I/O module and
+    the other formats carry no equivalent declaration (issue #16349).
+    """
+    if out_path.suffix.lower() != ".urdf":
+        return
+    blockers = urdf_dynamics_blockers(out_path)
+    if blockers:
+        logger.warning(
+            "%s is a metadata-only URDF, not a dynamics model: %s. Call "
+            "require_dynamics_ready_urdf() before engine consumption.",
+            out_path.name,
+            "; ".join(blockers),
+        )
 
 
 # --------------------------------------------------------------------------- #

@@ -83,7 +83,7 @@ fn spin_parameter_transverse(
 
 /// Air properties at given atmospheric conditions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct AirProperties {
     /// Air density [kg/m³]
     pub density: f64,
@@ -140,7 +140,7 @@ impl AirProperties {
 
 /// Golf ball physical properties.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct AeroBallProperties {
     /// Ball mass [kg]
     pub mass: f64,
@@ -207,7 +207,7 @@ impl AeroBallProperties {
 
 /// Result of an aerodynamics force computation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "python", pyo3::prelude::pyclass)]
+#[cfg_attr(feature = "python", pyo3::prelude::pyclass(from_py_object))]
 pub struct AeroForces {
     /// Drag force vector [N] (opposes velocity)
     pub drag: Vector3,

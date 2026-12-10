@@ -33,6 +33,7 @@ QUALITY_GATE_FLEET_GATES = (
     "dependency-consistency",
     "alembic-postgres-round-trip",
     "rust-quality-gate",
+    "rust-advisory-audit",
     "rust-quickstart",
     "local-only-workflows",
     "pinned-actions",
@@ -48,6 +49,7 @@ def test_pre_push_hook_keeps_pytest_failure_and_gives_repair_guidance(
     invocation: list[list[str]] = []
 
     def failed_pytest(args: list[str], *, check: bool) -> subprocess.CompletedProcess:
+        """failed pytest."""
         invocation.append(args)
         assert check is False
         return subprocess.CompletedProcess(args, returncode=1)
@@ -419,6 +421,51 @@ class TestCIEnvironmentCompatibility:
 
         assert 'pip install -e ".[jaxsim]"' in workflow
         assert "tests/cross_engine/test_jaxsim_vs_pinocchio.py" in workflow
+
+    def test_cross_engine_equivalence_job_names_contact_free_gate(self) -> None:
+        """Issue #15245: the heavy job must name the contact-free gate explicitly."""
+        workflow = (
+            REPO_ROOT / ".github" / "workflows" / "cross-engine-equivalence.yml"
+        ).read_text(encoding="utf-8")
+
+        assert "Run contact-free cross-engine equivalence and parity tests" in workflow
+        assert "contact-free gravity-only" in workflow
+        assert "tests/motion_matching/test_cross_engine_equivalence.py" in workflow
+        run_idx = workflow.index("Run contact-free cross-engine equivalence")
+        pytest_block = workflow[run_idx : run_idx + 900]
+        assert "test_cross_engine_equivalence_helpers.py" not in pytest_block
+
+    def test_retired_cross_engine_harness_deletion_is_reviewed(self) -> None:
+        """Issue #15245: retiring a tests/**/*.py module needs an allowlist entry.
+
+        The merge_group tier runs scripts/ci/check_deleted_test_files.py inside
+        the core pytest step, where the pull_request tier leaves it out. An
+        unregistered deletion therefore ejects every queue build that carries
+        this branch while the PR tier stays green, so pin the registration here.
+        """
+        retired = "tests/cross_engine/test_cross_engine_equivalence.py"
+        assert not (REPO_ROOT / retired).exists(), f"{retired} must stay retired"
+
+        from scripts.ci import check_deleted_test_files as guard
+
+        allowlist = REPO_ROOT / "scripts" / "config" / "reviewed_test_deletions.json"
+        assert retired in guard.load_reviewed_deletions(allowlist)
+
+        entries = json.loads(allowlist.read_text(encoding="utf-8"))[
+            "reviewed_deletions"
+        ]
+        entry = next(item for item in entries if item["path"] == retired)
+        assert entry["issue"].endswith("15245"), entry["issue"]
+        assert "test_cross_engine_equivalence_helpers.py" in entry["reason"]
+
+        for workflow in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+            lines = workflow.read_text(encoding="utf-8").splitlines()
+            callers = [
+                line
+                for line in lines
+                if retired in line and not line.lstrip().startswith("#")
+            ]
+            assert not callers, f"{workflow.name} still runs the retired harness"
 
     def test_cross_engine_equivalence_hardens_against_skipped_parity(self) -> None:
         """The required parity gate must fail when JaxSim parity is all-skipped.
@@ -841,12 +888,9 @@ class TestCIEnvironmentCompatibility:
 
         assert "id: token-check" in workflow
         assert "gh auth status" in workflow
-        assert (
-            "for candidate in BOT_PAT_TOKEN RUNNER_CHECK_TOKEN_VALUE DEFAULT_GITHUB_TOKEN"
-            in workflow
-        )
-        assert "trying next candidate" in workflow
-        assert "BOT_TRIGGER_TOKEN=$token" in workflow
+        assert "steps.app-token.outputs.token" in workflow
+        assert "can_trigger=false" in workflow
+        assert "BOT_PAT" not in workflow
         assert "steps.token-check.outputs.can_trigger == 'true'" in workflow
 
     def test_bot_ci_trigger_never_dispatches_full_audit_ci_on_pr_heads(
@@ -1010,6 +1054,7 @@ class TestCIEnvironmentCompatibility:
             "security-scans",
             "repo-structure-gates",
             "tests",
+            "unit-gate-rust-wheel",
             "unit-test-gate",
             "publication-quality",
             "docs-governance-gates",
@@ -1998,6 +2043,7 @@ class TestReleaseAttestationRetry:
 
     @staticmethod
     def _protected_main_steps() -> list[dict[str, Any]]:
+        """protected main steps."""
         workflow = yaml.safe_load(
             (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(
                 encoding="utf-8"
@@ -2006,6 +2052,7 @@ class TestReleaseAttestationRetry:
         return workflow["jobs"]["companion-protected-main"]["steps"]
 
     def test_each_attestation_has_one_bounded_retry(self) -> None:
+        """test each attestation has one bounded retry."""
         steps = self._protected_main_steps()
         attest_indexes = [
             index
@@ -2031,6 +2078,7 @@ class TestReleaseAttestationRetry:
             assert "sleep" in pause["run"]
 
     def test_record_reads_attestation_from_either_attempt(self) -> None:
+        """test record reads attestation from either attempt."""
         steps = self._protected_main_steps()
         record = next(
             step
@@ -2049,6 +2097,7 @@ class TestPyprojectTomlConsistency:
 
     @staticmethod
     def _load_pyproject() -> dict[str, Any]:
+        """load pyproject."""
         try:
             import tomllib  # Python 3.11+
         except ImportError:
@@ -2117,6 +2166,7 @@ class TestPyprojectTomlConsistency:
         data = self._load_pyproject()
 
         def _dist_name(requirement: str) -> str:
+            """dist name."""
             return (
                 requirement.split("[", 1)[0].split(">", 1)[0].split("=", 1)[0].lower()
             )

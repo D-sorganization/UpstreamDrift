@@ -25,7 +25,7 @@ pub const DEFAULT_MAX_ACTIVATION_INTEGRATION_DT: f64 = 0.0025075;
 
 /// First-order neural excitation to muscle activation dynamics.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "python", pyclass(get_all, set_all))]
+#[cfg_attr(feature = "python", pyclass(from_py_object, get_all, set_all))]
 pub struct ActivationDynamics {
     pub tau_act: f64,
     pub tau_deact: f64,

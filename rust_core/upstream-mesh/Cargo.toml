@@ -22,8 +22,8 @@ parry3d = "0.17"
 nalgebra = { workspace = true }
 serde = { workspace = true }
 pyo3 = { workspace = true, optional = true }
-numpy = { version = "0.24", optional = true }
-ndarray = "0.16"
+numpy = { version = "0.29", optional = true }
+ndarray = "0.17"
 
 [dev-dependencies]
 approx = "0.5"

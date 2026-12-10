@@ -4,7 +4,7 @@
 
 [Open the Interactive Reference](../../ui/public/capability-atlas/index.html)
 
-**73 launcher tiles · 87 feature contracts.**
+**73 launcher tiles · 88 feature contracts.**
 This catalog follows the existing launcher and parity registries. A registry
 status is not a runtime health check or scientific validation.
 
@@ -198,6 +198,7 @@ flowchart LR
 | Per-hand grip wrench on the club (weld multipliers and efc_force): overlay glyphs and force/couple plots | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/grip_wrench_plots/gui.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/analysis.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/GripWrenchCharts.tsx) |
 | Ground reaction plots: per-foot and net force (N and body weights), vertical load share, CoP path, free moment and moment about CoM | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/ground_reaction_plots/gui.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/analysis.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/GroundReactionCharts.tsx) |
 | Impact parameters panel (speed, attack angle, path, face, face-to-path, dynamic loft, spin loft) relative to a target line | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/impact_parameters_panel/gui.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/analysis.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/ImpactParametersPanel.tsx) |
+| Dynamic ISP Ribbon, MacKenzie Force Arrows, and Live Readouts | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/dashboard/advanced_analysis.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/IspDynamicPanel.tsx) |
 | Static analysis plots (20+ plot types) | parity | [pyqt](https://github.com/D-sorganization/Tools/blob/main/src/shared/python/plot_engine/pyqt6_widget.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/analysis_plots.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/PlotsSection.tsx) |
 | Exercise + injury-risk biomechanics dashboards | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/exercise_dashboard.py) |
 | Physics-informed biomechanics models | gap |  |

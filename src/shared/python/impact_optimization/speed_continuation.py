@@ -1,19 +1,23 @@
 """Speed continuation 100 -> 125 mph with warm starts (SHOW-C5, #14561).
 
-Raises the target clubhead/ball speed in small steps, warm-starting each
-solve from the previous knots, and records every step's solution.  125 mph is
-FIRM: a step that cannot be met is never relabelled as a cap.  When a torque
-limit binds, :func:`binding_report` names the joint with the evidence and
-treats the limit as probably miscalibrated, so it is surfaced, not silently
-raised or silently obeyed.
+Raises the target clubhead/ball speed in small steps.  Each solve after an
+accepted rung warm-starts from that rung's knots.  A rejected solve is
+recorded and named, but it does not replace the seed: a failed step must not
+poison the next start.  Until the first rung is accepted, every solve starts
+at the matched swing.  125 mph is FIRM: a step that cannot be met is never
+relabelled as a cap.  When a torque limit binds, :func:`binding_report` names
+the joint with the evidence and treats the limit as probably miscalibrated,
+so it is surfaced, not silently raised or silently obeyed.
 
 Design by Contract:
     Preconditions: ``step_mph > 0`` and ``stop_mph >= start_mph``.
     Postconditions: one point per ladder speed, in order; ``reached_mph`` is
     the highest speed whose point met the angle tolerances and the speed
-    within ``speed_tol_mph`` (0.0 when none did).  This function does not see
-    joint angles; ``kinematic_binding.enforce_kinematic_limits`` further demotes
-    rungs that break a ROM or velocity limit and recomputes ``reached_mph``.
+    within ``speed_tol_mph`` (0.0 when none did).  ``warm_start_mph`` on each
+    point is the last accepted target before it, or ``None`` for a cold start.
+    This function does not see joint angles;
+    ``kinematic_binding.enforce_kinematic_limits`` further demotes rungs that
+    break a ROM or velocity limit and recomputes ``reached_mph``.
 """
 
 from __future__ import annotations
@@ -60,6 +64,7 @@ class LadderSpec:
 
     @property
     def n_steps(self) -> int:
+        """Number of ``step_mph`` intervals from ``start_mph`` up to ``stop_mph``."""
         return int(math.floor((self.stop_mph - self.start_mph) / self.step_mph + 1e-9))
 
 
@@ -70,9 +75,24 @@ class ContinuationPoint:
     speed_target_mph: float
     solution: ImpactSolution
     feasible: bool
+    #: Target mph of the last accepted rung this solve was seeded from.
+    #: ``None`` is a cold start at the matched swing.
+    warm_start_mph: float | None = None
+
+    def __post_init__(self) -> None:
+        require(
+            self.warm_start_mph is None
+            or (
+                math.isfinite(self.warm_start_mph)
+                and self.warm_start_mph < self.speed_target_mph
+            ),
+            "warm_start_mph must be an earlier rung",
+            self.warm_start_mph,
+        )
 
     @property
     def achieved_mph(self) -> float:
+        """Achieved speed of this rung, in mph (delegates)."""
         return self.solution.achieved_speed_mph
 
     @property
@@ -123,8 +143,10 @@ def run_speed_continuation(
     n_steps = spec.n_steps
     points: list[ContinuationPoint] = []
     warm: np.ndarray | None = None
+    warm_mph: float | None = None
     for k in range(n_steps + 1):
         speed = spec.start_mph + k * spec.step_mph
+        seed = None if warm is None else np.array(warm, dtype=float, copy=True)
         sol = solve_impact_trajectory(
             rollout,
             baseline_torque_nm,
@@ -133,15 +155,31 @@ def run_speed_continuation(
             envelope,
             trust_region,
             config,
-            initial_knots=warm,
+            initial_knots=seed,
         )
-        warm = sol.knots
         ok = sol.tolerances_met and (
             abs(sol.achieved_speed_mph - speed) <= spec.speed_tol_mph
         )
-        points.append(ContinuationPoint(speed, sol, ok))
+        points.append(ContinuationPoint(speed, sol, ok, warm_mph))
+        if ok:
+            warm = np.array(sol.knots, dtype=float, copy=True)
+            warm_mph = speed
     ensure(len(points) == n_steps + 1, "one point per ladder speed")
+    _ensure_warm_chain(points)
     return ContinuationResult(tuple(points), reached_mph(points))
+
+
+def _ensure_warm_chain(points: Sequence[ContinuationPoint]) -> None:
+    """Each rung is seeded from the last accepted target, else cold."""
+    last: float | None = None
+    for point in points:
+        ensure(
+            point.warm_start_mph == last,
+            "warm start must be the last accepted rung",
+            (point.speed_target_mph, point.warm_start_mph, last),
+        )
+        if point.feasible:
+            last = point.speed_target_mph
 
 
 def pareto_front(

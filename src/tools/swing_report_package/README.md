@@ -52,9 +52,19 @@ Add an entry under `items` in `package_catalog.json` with a `kind` (`video`,
 `grid`, `phase_sheet`, `chart_set` or `summary`) and a `title`. A video
 lists `native_viewer_export` options in `args` (underscored names, `true`
 for a bare flag); a composite lists its videos in `needs`. Add it to
-`default_package` or `packages`. The `chart_set` and `summary` deliverables
-have no executor yet: the planner schedules them and the runner lists them
-`unavailable` until one lands.
+`default_package` or `packages`.
+
+## Charts and Summary
+
+`report_charts` and `swing_summary` call the existing swing report
+(`reporting/swing_report`). Pass `--results FILE`, the results document that
+report already accepts: a capture (id and visibility) and one object per
+engine run. `--timestamp-utc` fixes the report timestamp. Without
+`--results` both jobs are `unavailable`. A chart job is `done` only when the
+report has a renderable plot, which needs comparable series from at least
+two engines; one engine stays `unavailable` and writes no chart folder. The
+summary is still written from that report. A rerun skips either output while
+its settings and the results file's hash still match.
 
 ## Outputs and Statuses
 
@@ -64,10 +74,13 @@ phase `<item>_<phase id>.png` (phase title, every case under its banner) and
 each case still `<case>_<phase id>.png`. Tile gutters (`gutter_px`) and the
 typeface (`font_path`, a `.ttf`/`.otf` relative to the settings file, `null`
 for the default) live in `composite_settings.json`.
+Charts land in `<item>/<view>_<speed>/plots/` and the summary at
+`<item>/<view>_<speed>/summary.md`. Their inputs hash is the results file.
 `manifest.json` records each job's key, settings, inputs hash, status,
 outputs and error, and the key phases. A video's inputs hash is its bundle's
 SHA-256; a composite's covers the clips and frame-time sidecars it was built
 from, so a re-run can tell a finished output is still current.
 Statuses: `planned` (dry run), `done`, `failed`, `blocked` (an
 input video did not finish), `unavailable` (the exporter does not accept its
-options yet). Exit status: 1 when a job failed, 2 on bad input or low disk.
+options yet, or a chart has no renderable plot). Exit status: 1 when a job
+failed, 2 on bad input or low disk.

@@ -367,6 +367,102 @@ def score_reference(
     }
 
 
+def _root_error_m(sim_q: np.ndarray, q_ref: np.ndarray) -> np.ndarray:
+    """Per-frame pelvis translation distance between replay and reference."""
+    diff = sim_q[:, :3] - q_ref[:, :3]
+    # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~2.4x
+    # faster than np.linalg.norm(..., axis=1) (#10591).
+    return np.sqrt(np.einsum("ij,ij->i", diff, diff))
+
+
+def _root_error_at(
+    root_err: np.ndarray, rate_hz: float, time_s: float = 1.4
+) -> float | None:
+    """``root_err`` at ``time_s`` on a ``rate_hz`` grid, ``None`` past the end."""
+    idx = int(round(time_s * rate_hz))
+    return float(root_err[idx]) if idx < len(root_err) else None
+
+
+def _reference_drift(
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    q_track: np.ndarray,
+    q_ref: np.ndarray,
+) -> dict[str, float]:
+    """Marker fit of the current reference and its joint change from ``q_ref``."""
+    errors = marker_errors(kin, q_track, lane.points)[lane.valid]
+    return {
+        "reference_marker_rms_m": float(np.sqrt(np.mean(errors**2))),
+        "reference_change_max_rad": float(np.abs(q_track[:, 6:] - q_ref[:, 6:]).max()),
+    }
+
+
+def _log_shooting_iteration(log: logging.Logger, row: Mapping[str, Any]) -> None:
+    """Log one ILC iteration's history row."""
+    at_1_4s = row["root_error_1_4s_m"]
+    log.info(
+        "shooting %d: replay markers %.1f mm, root max %.0f mm (1.4 s %s), "
+        "wf min %.2f, zmp outside 1.0-1.5 s %.2f",
+        row["iteration"],
+        row["replay_marker_rms_m"] * 1e3,
+        row["root_error_max_m"] * 1e3,
+        f"{at_1_4s * 1e3:.0f}" if at_1_4s is not None else "n/a",
+        row["weight_fraction_min"],
+        row["outside_fraction_1s_to_1_5s"],
+    )
+
+
+def _next_pelvis_command(
+    command: np.ndarray, root_diff: np.ndarray, config: ShootingFitConfig
+) -> np.ndarray:
+    """Shift the pinned pelvis command against the measured drift.
+
+    The ``HipInputZ`` (yaw) column of the drift is scaled by
+    ``config.root_yaw_weight`` when that weight is positive. ``root_diff`` is
+    not mutated.
+
+    Raises:
+        ValueError: when ``command`` and ``root_diff`` differ in shape.
+    """
+    if command.shape != root_diff.shape:
+        raise ValueError(
+            f"command {command.shape} and root_diff {root_diff.shape} must match"
+        )
+    drift = root_diff.copy()
+    if config.root_yaw_weight > 0.0 and "HipInputZ" in SHOOTING_LOCKED:
+        drift[:, SHOOTING_LOCKED.index("HipInputZ")] *= config.root_yaw_weight
+    return command - config.gain * drift
+
+
+def _refit_with_pinned_pelvis(
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    sim: fs.FullBodySimulator,
+    q_track: np.ndarray,
+    command: np.ndarray,
+) -> np.ndarray:
+    """Re-solve the joints against the markers with the pelvis command pinned."""
+    locked = [
+        {name: float(command[j, i]) for i, name in enumerate(SHOOTING_LOCKED)}
+        for j in range(len(lane.times))
+    ]
+    q_fit, _ = kin.solve_trajectory(
+        lane.points,
+        lane.valid,
+        q_track[0],
+        ground=lane.ground,
+        prior_weight=CONSISTENCY_PRIOR,
+        iterations=30,
+        **planted_stance(lane),
+        prior_trajectory=q_track,
+        bounds=lane.bounds,
+        locked_per_frame=locked,
+        axis_targets_per_frame=lane_axis_targets(lane),
+        marker_weights=lane_split_weights(lane),
+    )
+    return smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ, sim=sim)
+
+
 def shooting_fit(
     lane: Lane,
     kin: FullBodyMarkerKinematics,
@@ -389,107 +485,52 @@ def shooting_fit(
     Returns:
         (best_q, zmp, report): optimized reference, ZMP result, and iteration history.
     """
-    from src.shared.python.motion_matching import full_body_forward_dynamics as fs
-
-    iterations = config.iterations
-    gain = config.gain
-    tracking_backend = config.tracking_backend
+    backend = config.tracking_backend
     root = [kin.coordinate_order.index(name) for name in SHOOTING_LOCKED]
     target = q_track[:, root].copy()
     command = target.copy()
     history: list[dict[str, Any]] = []
     best_q, best_rms = q_track, np.inf
-    rate_hz = lane.rate_hz
-    for k in range(iterations + 1):
-        record, sim_q = replay(sim, lane, q_track, tracking_backend=tracking_backend)
+    for k in range(config.iterations + 1):
+        record, sim_q = replay(sim, lane, q_track, tracking_backend=backend)
         scores = score_reference(
             lane,
             kin,
             sim,
             q_track,
-            tracking_backend=tracking_backend,
+            tracking_backend=backend,
             record=record,
             sim_q=sim_q,
         )
         rms = scores["replay_marker_rms_m"]
-        diff = sim_q[:, :3] - q_ref[:, :3]
-        root_err = np.sqrt(
-            np.einsum("ij,ij->i", diff, diff)
-        )  # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is ~2.4x faster than np.linalg.norm(..., axis=1)
+        root_err = _root_error_m(sim_q, q_ref)
         zmp = lane_reference_zmp(sim, lane, q_track)
-        idx_1_4s = int(round(1.4 * rate_hz))
-        root_error_1_4s_m = (
-            float(root_err[idx_1_4s]) if idx_1_4s < len(root_err) else None
-        )
         history.append(
             {
                 "iteration": k,
                 "replay_marker_rms_m": rms,
                 "replay_segment_rms_m": scores["replay_segment_rms_m"],
                 "root_error_max_m": float(root_err.max()),
-                "root_error_1_4s_m": root_error_1_4s_m,
+                "root_error_1_4s_m": _root_error_at(root_err, lane.rate_hz),
                 "weight_fraction_min": scores["weight_fraction_min"],
-                "reference_marker_rms_m": float(
-                    np.sqrt(
-                        np.mean(
-                            marker_errors(kin, q_track, lane.points)[lane.valid] ** 2
-                        )
-                    )
-                ),
-                "reference_change_max_rad": float(
-                    np.abs(q_track[:, 6:] - q_ref[:, 6:]).max()
-                ),
+                **_reference_drift(lane, kin, q_track, q_ref),
                 "pelvis_command_offset_max_m": float(
                     np.abs(command[:, :2] - target[:, :2]).max()
                 ),
                 **zmp_summary(zmp, lane.times),
             }
         )
-        root_error_1_4s_label = (
-            f"{root_error_1_4s_m * 1e3:.0f}" if root_error_1_4s_m is not None else "n/a"
-        )
-        log.info(
-            "shooting %d: replay markers %.1f mm, root max %.0f mm (1.4 s %s), "
-            "wf min %.2f, zmp outside 1.0-1.5 s %.2f",
-            k,
-            rms * 1e3,
-            root_err.max() * 1e3,
-            root_error_1_4s_label,
-            history[-1]["weight_fraction_min"],
-            history[-1]["outside_fraction_1s_to_1_5s"],
-        )
+        _log_shooting_iteration(log, history[-1])
         if rms < best_rms:
             best_q, best_rms = q_track, rms
-        if k == iterations:
+        if k == config.iterations:
             break
-        root_diff = sim_q[:, root] - target
-        if config.root_yaw_weight > 0.0 and "HipInputZ" in SHOOTING_LOCKED:
-            yaw_col = SHOOTING_LOCKED.index("HipInputZ")
-            root_diff[:, yaw_col] *= config.root_yaw_weight
-        command = command - gain * root_diff
-        locked = [
-            {name: float(command[j, i]) for i, name in enumerate(SHOOTING_LOCKED)}
-            for j in range(len(lane.times))
-        ]
-        q_fit, _ = kin.solve_trajectory(
-            lane.points,
-            lane.valid,
-            q_track[0],
-            ground=lane.ground,
-            prior_weight=CONSISTENCY_PRIOR,
-            iterations=30,
-            **planted_stance(lane),
-            prior_trajectory=q_track,
-            bounds=lane.bounds,
-            locked_per_frame=locked,
-            axis_targets_per_frame=lane_axis_targets(lane),
-            marker_weights=lane_split_weights(lane),
-        )
-        q_track = smooth_lane(q_fit, lane, TRACKING_CUTOFF_HZ, sim=sim)
+        command = _next_pelvis_command(command, sim_q[:, root] - target, config)
+        q_track = _refit_with_pinned_pelvis(lane, kin, sim, q_track, command)
     zmp = lane_reference_zmp(sim, lane, best_q)
     report = {
         "locked": list(SHOOTING_LOCKED),
-        "relaxation": gain,
+        "relaxation": config.gain,
         "root_yaw_weight": config.root_yaw_weight,
         "iterations": history,
         "best_iteration": int(

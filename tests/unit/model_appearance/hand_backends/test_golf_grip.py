@@ -15,6 +15,11 @@ from src.shared.python.model_appearance.hand_backends.golf_grip import (
     load_golf_grip,
 )
 from src.shared.python.model_appearance.hand_backends.posing import cylinder_distance
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+    tapered_grip_distance,
+    tapered_grip_radius,
+)
 from src.shared.python.model_appearance.hand_backends.qa import (
     load_hand_visual_quality,
     max_grip_cylinder_penetration_m,
@@ -119,6 +124,49 @@ def test_the_hands_hold_the_tapered_grip_by_default_and_it_can_be_switched_off()
     raw["grip"] = {**raw["grip"], "shape": "cone"}
     with pytest.raises(ValueError):
         settings_from_mapping(raw)
+
+
+def test_the_obstacle_profile_is_derived_from_the_grip_settings() -> None:
+    """One grip definition (#15185): the SDF profile is a view of ``GolfGrip``."""
+    grip = load_golf_grip()
+    profile = grip.to_tapered_profile()
+    assert isinstance(profile, TaperedGripProfile)
+    assert profile.length_m == grip.length_m
+    assert profile.butt_cap_height_m == grip.cap_height_m
+    assert profile.butt_radius_m + profile.butt_cap_flare_m == pytest.approx(
+        grip.cap_radius_m
+    )
+
+
+def test_the_profile_and_the_grip_agree_on_radius_along_the_shaft() -> None:
+    """The profile's ``z`` runs from the cap edge (0) toward the head (-length)."""
+    grip = load_golf_grip()
+    profile = grip.to_tapered_profile()
+    stations = np.linspace(0.0, grip.length_m, 17)
+    expected = [grip.radius_at_m(float(s)) for s in stations]
+    assert tapered_grip_radius(-stations, profile) == pytest.approx(expected, abs=1e-12)
+    # A point on the published 2 in station lies on the obstacle surface.
+    on_surface = np.array([[grip.radius_at_m(2.0 * _INCH), 0.0, -2.0 * _INCH]])
+    assert tapered_grip_distance(on_surface, profile)[0] == pytest.approx(
+        0.0, abs=1e-12
+    )
+
+
+def test_the_derived_cap_reaches_the_cap_radius_at_its_top() -> None:
+    grip = load_golf_grip()
+    profile = grip.to_tapered_profile()
+    assert float(tapered_grip_radius(grip.cap_height_m, profile)) == pytest.approx(
+        grip.cap_radius_m
+    )
+
+
+def test_a_cap_as_wide_as_the_grip_gives_a_flat_cap() -> None:
+    raw = json.loads(GRIP_PATH.read_text(encoding="utf-8"))
+    edge_diameter = 2.0 * GolfGrip.from_mapping(raw).edge_radius_m
+    raw["cap_diameter_m"] = edge_diameter
+    profile = GolfGrip.from_mapping(raw).to_tapered_profile()
+    assert profile.butt_cap_flare_m == pytest.approx(0.0, abs=1e-15)
+    assert profile.butt_cap_flare_m >= 0.0
 
 
 def test_the_evidence_radius_is_the_grip_at_the_lead_hand() -> None:

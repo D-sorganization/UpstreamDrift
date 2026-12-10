@@ -3,9 +3,9 @@
 CI audits a changed product package in two places that no unit test of the
 physics itself exercises: ``code-quality`` runs
 ``src/tools/code_quality_check.py`` whole-file over each changed product
-file, and ``unit-test-gate`` requires every new ``src/shared/python`` path
-to be registered in the committed shared-tools divergence inventory. Both
-were red on the first head of this PR, so both are asserted here.
+file, and the post-merge divergence publisher records every
+``src/shared/python`` path without a feature-PR commit (#16118). Both were
+red on the first head of the code-quality review, so both are asserted here.
 """
 
 from __future__ import annotations
@@ -41,9 +41,20 @@ def _registered_inventory_paths(repo_root: Path) -> set[str]:
     return {str(record["path"]) for record in records}
 
 
-def test_every_module_is_registered_in_the_divergence_inventory() -> None:
-    """A new shared path must be inventoried or ``unit-test-gate`` fails."""
-    registered = _registered_inventory_paths(_REPO_ROOT)
+def test_every_module_is_registered_in_the_divergence_inventory(
+    tmp_path: Path,
+) -> None:
+    """The published inventory includes every impact module (#16118).
+
+    A feature PR does not commit that registration into the v2 JSONL.
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    require_vendor_path(_REPO_ROOT / inv.DEFAULT_TOOLS_ROOT)
+    assert inv.committed_v2_update_required(_REPO_ROOT) is False
+    published = inv.publish_inventory(_REPO_ROOT, tmp_path)
+    _, records = inv.load_committed(published)
+    registered = {str(record["path"]) for record in records}
     expected = {
         path.relative_to(_REPO_ROOT / "src" / "shared" / "python").as_posix()
         for path in _modules()

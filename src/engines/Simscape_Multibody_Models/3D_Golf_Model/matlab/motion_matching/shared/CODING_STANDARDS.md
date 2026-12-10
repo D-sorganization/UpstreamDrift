@@ -181,7 +181,7 @@ The top-level docs in this tree are the source of truth for scope and architectu
 
 **Watched subtrees and their docs:**
 
-- `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/motion_matching/` — [`PROJECT_SPEC.md`](../../PROJECT_SPEC.md), [`MATLAB_GOLF_MODEL_GUIDE.md`](../../matlab/MATLAB_GOLF_MODEL_GUIDE.md), [`GRIP_FIT_PLAYBOOK.md`](GRIP_FIT_PLAYBOOK.md)
+- `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/motion_matching/` — [`PROJECT_SPEC.md`](../../../PROJECT_SPEC.md), [`MATLAB_GOLF_MODEL_GUIDE.md`](../../MATLAB_GOLF_MODEL_GUIDE.md), [`GRIP_FIT_PLAYBOOK.md`](GRIP_FIT_PLAYBOOK.md)
 - `src/engines/physics_engines/mujoco/` — `MUJOCO_PARITY_SPEC.md`
 - `src/engines/physics_engines/drake/` — `DRAKE_PARITY_SPEC.md`
 - `src/engines/physics_engines/pinocchio/` — `PINOCCHIO_PARITY_SPEC.md`

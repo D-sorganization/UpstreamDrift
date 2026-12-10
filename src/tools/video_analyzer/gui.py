@@ -115,11 +115,14 @@ class MainWidget(QWidget):
             path: Filesystem path to the video.
 
         Raises:
-            ValueError: If ``path`` does not exist.
+            ValueError: If ``path`` does not exist or is not a regular
+                file (a directory is not a video).
         """
         resolved = Path(path)
         if not resolved.exists():
             raise ValueError(f"video file not found: {resolved}")
+        if not resolved.is_file():
+            raise ValueError(f"not a video file: {resolved}")
         self._video_path = resolved
         self.path_label.setText(str(resolved))
         self.analyze_button.setEnabled(True)

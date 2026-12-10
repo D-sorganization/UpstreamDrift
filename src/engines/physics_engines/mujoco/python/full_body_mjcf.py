@@ -314,6 +314,110 @@ def _grip_manifest(spec: Mapping[str, Any], model_sha: str) -> dict[str, Any]:
     )
 
 
+def _sourced_975d(spec: Mapping[str, Any]) -> Any | None:
+    """The Titleist 975D spec when ``spec`` carries that club, else ``None``.
+
+    Preconditions: ``spec["club"]`` length and shaft mass equal
+    :data:`~src.shared.python.motion_matching.club_models.TIGER_2000_975D_X100`.
+    A catalogue driver returns ``None``, so its export stays byte-identical.
+    """
+    from src.shared.python.motion_matching.club_models import TIGER_2000_975D_X100
+
+    club = spec.get("club")
+    if not isinstance(club, Mapping):
+        return None
+    try:
+        length = float(club["length_m"])
+        shaft = float(club["shaft_mass_kg"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    sourced = TIGER_2000_975D_X100
+    if (
+        abs(length - sourced.length_m) > 1e-9
+        or abs(shaft - sourced.shaft_mass_kg) > 1e-9
+    ):
+        return None
+    return sourced
+
+
+def _shaft_station(parent: ET.Element, name: str, pos: np.ndarray, mass: float) -> None:
+    """One jointless shaft station with positive mass and a small sphere inertia."""
+    if not math.isfinite(mass) or mass <= 0:
+        raise ValueError(f"shaft station mass must be positive, got {mass!r}")
+    moment = mass * 1e-6
+    body = ET.SubElement(parent, "body", {"name": name, "pos": _numbers(pos)})
+    ET.SubElement(
+        body,
+        "inertial",
+        {
+            "pos": "0 0 0",
+            "mass": _numbers([mass]),
+            "diaginertia": _numbers([moment, moment, moment]),
+        },
+    )
+
+
+def _attach_975d_shaft_stations(
+    elements: Mapping[str, ET.Element],
+    offsets: Mapping[str, np.ndarray],
+    spec: Mapping[str, Any],
+    split: Mapping[str, Any] | None,
+) -> None:
+    """Compile the sourced X100 shaft onto a Titleist 975D club body.
+
+    The rigid shaft solid is the mass source. That mass moves onto two
+    jointless stations one installed-shaft span apart, so the club subtree
+    mass is unchanged, the span plus the grip is the 43.5 in playing length,
+    and the non-tip station over that span is the Dynamic Gold X100 linear
+    density (about 0.128 kg/m). No shaft joint is added: steel bending
+    stiffness is still unmeasured.
+
+    Preconditions, raising ``ValueError``: a 975D club record whose club body
+    still carries that spec's rigid shaft solid and an inertial element.
+    Postcondition: station mass / span matches the X100 linear density and the
+    span is ``length_m - grip_length_m``.
+    """
+    from src.shared.python.motion_matching.club_models import X100_LINEAR_DENSITY_KG_M
+
+    sourced = _sourced_975d(spec)
+    if sourced is None:
+        return
+    name = club_body_name(spec)
+    if name is None or name not in elements:
+        raise ValueError("Titleist 975D compile needs the club body")
+    body = next(item for item in spec["bodies"] if item["name"] == name)
+    solids = list(split["club_solids"]) if split is not None else list(body["solids"])
+    shaft = next((s for s in solids if str(s["name"]).endswith("Rigid Shaft")), None)
+    if shaft is None:
+        raise ValueError("Titleist 975D compile needs the rigid shaft solid")
+    shaft_mass = float(shaft["mass_kg"])
+    if abs(shaft_mass - sourced.shaft_mass_kg) > 1e-9:
+        raise ValueError(
+            f"Titleist 975D shaft solid is {shaft_mass} kg, not the sourced X100 shaft"
+        )
+    span = sourced.length_m - sourced.grip_length_m
+    if not math.isfinite(span) or span <= 0:
+        raise ValueError(f"Titleist 975D shaft span must be positive, got {span!r}")
+    element = elements[name]
+    inertial = element.find("inertial")
+    if inertial is None:
+        raise ValueError("Titleist 975D club body has no inertial")
+    kept = {**body, "solids": [s for s in solids if s is not shaft]}
+    inertial.attrib.clear()
+    inertial.attrib.update(_inertia(kept, offsets[name]))
+    tip_mass = 1e-6
+    butt_mass = shaft_mass - tip_mass
+    _shaft_station(
+        element, f"{name}/Shaft Link 0", np.array([0.0, -span, 0.0]), butt_mass
+    )
+    _shaft_station(element, f"{name}/Shaft Link 1", np.zeros(3), tip_mass)
+    density = butt_mass / span
+    if abs(density - X100_LINEAR_DENSITY_KG_M) > X100_LINEAR_DENSITY_KG_M * 1e-4:
+        raise ValueError(
+            f"compiled X100 density {density} kg/m is not the sourced linear density"
+        )
+
+
 def _export_receipt(
     spec: Mapping[str, Any],
     xml: str,
@@ -392,6 +496,7 @@ def export_full_body_mjcf(
     split = _club_hand_split(spec) if club_hand_partition else None
     root = _mjcf_root(spec)
     elements, offsets = _build_full_body_kinematics(root, spec, split)
+    _attach_975d_shaft_stations(elements, offsets, spec, split)
     if neck_limits:
         _limit_neck_joints(root)
     frame_sites, contact_sites = _attach_full_body_sites(root, elements, offsets, spec)

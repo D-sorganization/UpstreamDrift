@@ -529,7 +529,10 @@ def test_fixture_series_uses_the_true_face() -> None:
 def test_strike_between_samples_through_the_face_centre_reads_zero_zero() -> None:
     """An open face meets the ball between samples: travel is not a toe miss (#15150)."""
     from src.shared.python.impact_parameters import ClubheadSeries
-    from src.shared.python.model_appearance.ball_strike import strike_ball_centre
+    from src.shared.python.model_appearance.ball_strike import (
+        TeeBand,
+        strike_ball_centre,
+    )
     from src.tools.native_viewer_export.ball import BallPlacement
 
     t = np.arange(0.0, 0.2, 0.001)
@@ -543,7 +546,11 @@ def test_strike_between_samples_through_the_face_centre_reads_zero_zero() -> Non
         toe_axis=np.tile([0.0, 0.0, -1.0], rows),
         grip_axis=np.tile([0.0, 0.0, 1.0], rows),
     )
-    limits = {"max_tee_height_m": 1.0, "max_shift_m": 0.15, "ground_height_m": -1.0}
+    limits = {
+        "tee_band_m": TeeBand(max_m=1.0),
+        "max_shift_m": 0.15,
+        "ground_height_m": -1.0,
+    }
     past = [40.0 * 0.15 + 0.030, 0.0, 0.0]  # 30 mm past the sample at 0.15 s
     path = (t, series.face_center_m, series.face_normal)
     strike = strike_ball_centre(*path, past, **limits)

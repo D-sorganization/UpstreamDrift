@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .tapered_grip import TaperedGripProfile
+
 GRIP_PATH = Path(__file__).resolve().parents[5] / "scripts/config/golf_grip.json"
 
 
@@ -91,6 +93,26 @@ class GolfGrip:
         return (
             (-hand_below_cap_edge_m, self.edge_radius_m),
             (self.length_m - hand_below_cap_edge_m, self.radius_at_m(self.length_m)),
+        )
+
+    def to_tapered_profile(self) -> TaperedGripProfile:
+        """The obstacle profile of this grip, so the SDF has no second source.
+
+        The profile's frame puts the cap edge at ``z = 0`` with the club head
+        toward ``-z``, so ``r(-s)`` equals :meth:`radius_at_m` ``(s)`` along
+        the shaft. Its cap flares from the edge radius to ``cap_radius_m`` over
+        ``cap_height_m``; ``cap_round_m`` and the vent are drawing details the
+        profile does not model.
+
+        Postcondition: the profile's flare is non-negative, because
+        :meth:`from_mapping` refuses a cap narrower than the grip.
+        """
+        return TaperedGripProfile(
+            butt_radius_m=self.edge_radius_m,
+            tip_radius_m=self.radius_at_m(self.length_m),
+            length_m=self.length_m,
+            butt_cap_height_m=self.cap_height_m,
+            butt_cap_flare_m=max(0.0, self.cap_radius_m - self.edge_radius_m),
         )
 
 

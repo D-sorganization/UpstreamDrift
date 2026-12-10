@@ -2,7 +2,7 @@
 
 Supports:
 - MATLAB .mat files
-- C3D motion capture format
+- C3D: placeholder only (no marker data written; see canonical_c3d_exporter)
 - HDF5 hierarchical data
 - JSON/CSV
 """

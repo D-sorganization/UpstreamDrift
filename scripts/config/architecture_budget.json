@@ -12,15 +12,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/model_generation/core/physics_validation.py",
-      "symbol": "PhysicsValidator.validate_inertia_tensor",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/core-maintainers",
-      "issue": 15029,
-      "reason": "Issue #9411: Pinned vendor copy of PhysicsValidator.validate_inertia_tensor performs comprehensive inertia checks across 101 lines (> 100 budget) (101 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "docs/development/simscape_tour_matching/native_evidence/two_window_fit_9967_100/two_window_fit_100.py",
       "symbol": "main",
       "rule": "function-lines",
@@ -156,15 +147,6 @@
       "expires_on": "2027-01-31"
     },
     {
-      "path": "src/shared/python/motion_matching/anthropometric_candidate.py",
-      "symbol": "anthropometric_candidate",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 15029,
-      "reason": "Issue #10186: anthropometric candidate constructor landing in HO-0; scheduled for decomposition in HO-1 under epic #10162 (114 > 100 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
-      "expires_on": "2027-01-31"
-    },
-    {
       "path": "scripts/match_pinocchio_c3d.py",
       "symbol": "match_pinocchio_c3d",
       "rule": "function-lines",
@@ -208,15 +190,6 @@
       "issue": 15029,
       "reason": "Issue #10329: _simulate_and_receipt orchestrates trajectory simulation, marker metrics, receipt schema emission, and artifact bundle export (11 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/shared/python/motion_matching/pipeline/dynamics.py",
-      "symbol": "shooting_fit",
-      "rule": "function-lines",
-      "owner": "@dieterolson @D-sorganization/simulation-team",
-      "issue": 10591,
-      "reason": "Issue #10591: Bolt optimization added extra lines to replace np.linalg.norm with np.sqrt(np.einsum) causing function line count to marginally exceed 100.",
-      "expires_on": "2027-01-01"
     },
     {
       "path": "shared_scripts/development_log_validator.py",

@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts.ci.check_architecture_budget import analyze_python_file
 from src.tools.native_viewer_export.frame_times import write_frame_times
 from src.tools.swing_report_package import runner
 from src.tools.swing_report_package.catalog import (
@@ -68,8 +69,23 @@ def _kwargs(calls):
         "phases_of": _phases,
         "composite": composite,
         "min_free_gb": 0.0,
-        "preflight": lambda jobs: {},  # the fake renderer takes every option
+        # the fake renderer takes every option
+        "sources": runner.PackageSources(preflight=lambda jobs: {}),
     }
+
+
+def test_run_package_stays_within_the_parameter_budget() -> None:
+    """Chart inputs must not push ``run_package`` past eight parameters."""
+    findings = [
+        item
+        for item in analyze_python_file(
+            Path(runner.__file__),
+            max_function_lines=100,
+            max_parameters=8,
+        )
+        if item.symbol == "run_package" and item.rule == "parameters"
+    ]
+    assert findings == []
 
 
 def test_a_package_renders_composes_and_records_a_manifest(tmp_path) -> None:
@@ -194,7 +210,7 @@ def test_an_unsupported_video_is_unavailable_and_blocks_its_composites(
     """A video whose options the exporter rejects fails closed before any
     render instead of hours into a package, and blocks what composes it."""
     calls: list[str] = []
-    kwargs = {**_kwargs(calls), "preflight": None}
+    kwargs = {**_kwargs(calls), "sources": runner.PackageSources()}
     args = {"ztcf_zvcf_view": "total", "ztcf_zvcf_hands": "elbows", "no_grid": True}
     video = Job("elbows", "video", "Elbows", "face_on", 0.25, args)
     grid = Job("elbows_grid", "grid", "Grid", "face_on", 0.25, needs=(video.key,))
@@ -268,7 +284,7 @@ def test_planned_names_are_the_run_outputs(tmp_path) -> None:
 
 def test_unfinished_jobs_claim_no_outputs(tmp_path) -> None:
     calls: list[str] = []
-    kwargs = {**_kwargs(calls), "preflight": None}
+    kwargs = {**_kwargs(calls), "sources": runner.PackageSources()}
     args = {"ztcf_zvcf_view": "total", "ztcf_zvcf_hands": "elbows", "no_grid": True}
     video = Job("elbows", "video", "Elbows", "face_on", 0.25, args)
     grid = Job("elbows_grid", "grid", "Grid", "face_on", 0.25, needs=(video.key,))
@@ -287,7 +303,9 @@ def test_a_chart_job_is_unavailable_not_run(tmp_path) -> None:
     the run neither renders nor writes anything for them."""
     calls: list[str] = []
     manifest = runner.run_package(
-        _jobs("report_charts"), tmp_path, **{**_kwargs(calls), "preflight": None}
+        _jobs("report_charts"),
+        tmp_path,
+        **{**_kwargs(calls), "sources": runner.PackageSources()},
     )
     (entry,) = manifest["jobs"]
     assert entry["status"] == "unavailable"

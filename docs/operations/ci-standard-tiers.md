@@ -11,15 +11,17 @@ Collected 2026-10-24 UTC:
 UpstreamDrift's exported required context is `quality-gate`. No repository
 settings are changed by this implementation.
 
-| Event                                           | Tier | Full-Only Jobs            |
-| ----------------------------------------------- | ---- | ------------------------- |
-| `pull_request`                                  | Fast | Expected to be skipped    |
-| `push`                                          | Fast | Expected to be skipped    |
-| `merge_group`                                   | Full | Required for code changes |
-| `schedule`, `workflow_dispatch`, unknown events | Full | Required for code changes |
+| Event                                           | Tier | Full-Only Jobs                  |
+| ----------------------------------------------- | ---- | ------------------------------- |
+| `pull_request`                                  | Fast | Expected to be skipped          |
+| `push`                                          | Fast | Skipped except `security-scans` |
+| `merge_group`                                   | Full | Required for code changes       |
+| `schedule`, `workflow_dispatch`, unknown events | Full | Required for code changes       |
 
 The full-only jobs are `security-scans`, `tests` (the integration matrix),
 `rust-wheel-parity`, `core-only-install` and `alembic-postgres-round-trip`.
+`security-scans` is the deliberate exception: it also runs on `push` to `main`
+(#15765) because a direct or queue-less main commit must still be scanned.
 Their existing steps, dependency installation and tests are unchanged. Lint,
 structure and pinning guards, the sharded unit gate, the always-on minimal lane,
 frontend tests, Rust quality checks and consumer/contract checks remain on PRs.
@@ -37,7 +39,8 @@ retains every path-specific gate; a failed diff or classifier fails its job.
 One `quality-gate` job runs with `always()` on PR and merge-group events. Its
 static dependency graph includes both tiers, so failed prerequisites and
 unexpected child conclusions reach the aggregate. Expected fast-tier skips are
-allowed only for the five named full-only jobs. A failed or cancelled child is
+allowed only for the five named full-only jobs, except `security-scans` on
+`push`, which the gate requires to succeed. A failed or cancelled child is
 never excused as an expected skip; a skipped required full-tier child fails.
 Missing or invalid tier output also fails. The aggregate checks that the tier
 matches the actual event and rejects docs-only code waivers on non-PR events. The always-on lane and agent-context
@@ -97,7 +100,6 @@ do not alter branch protection, disable required checks, widen tolerances or
 cancel other sessions' CI as a workaround. Post-deployment evaluation is not
 a merge gate and remains outstanding until measured evidence is attached.
 
-
 ## Reviewed Test Retirements and Shard Balance
 
 The code-quality job runs `scripts/ci/check_deleted_test_files.py` on PRs before
@@ -113,6 +115,21 @@ Three-shard assignment packs every file recorded in
 `scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
 receipt stores the full per-file JUnit sums from the cited merge-group run,
 plus the source commit, job IDs and the four-worker xdist width. Those sums
-are not wall-clock. Files absent from the table, and any shard count other
+are not wall-clock. Files whose sums later moved by at least 24 seconds were
+refreshed from merge-group run 47579142562 so shard 3 does not keep that
+stale heavy share. After that pack, an unpackaged test file that shares its
+filename with another moves to a shard that does not already hold the
+filename, so pytest prepend mode does not raise ImportPathMismatchError.
+Files absent from the table, and any shard count other
 than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,
 ten minutes above the 35-minute cancellation in run 47364009666.
+
+That fallback is why the receipt and the matrix must never drift apart on
+their own: `evidence_weights` returns nothing once `shard_count` and the
+matrix disagree, so raising the leg count without re-measuring discards every
+recorded sum at once. `tests/ci/test_unit_gate_shard.py` pins the state #16287
+bought: the receipt matches the matrix, every recorded module still exists in
+the tree, at least 60% of collectable modules carry a measured weight, and the
+heaviest planned leg still fits `timeout-minutes` at the receipt's recorded
+xdist width. Those checks fail a pull request in seconds; before them the only
+signal was a merge queue evicted 45 minutes into a leg.

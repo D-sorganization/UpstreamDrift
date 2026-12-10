@@ -20,8 +20,10 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Callable, TypeVar
 
 from src.shared.python.core.error_decorators import log_errors
 from src.shared.python.logging_pkg.logging_config import get_logger
@@ -73,6 +75,52 @@ def load_json_config(
     return config
 
 
+def _atomic_write(path_obj: Path, writer: Callable[[Any], None]) -> None:
+    """Serialize through a sibling temp file, then ``os.replace`` it into place.
+
+    ``open(dest, "w")`` truncates the destination before serialization starts,
+    so a failure mid-``json.dump`` leaves a truncated (or empty) config where
+    valid data used to be. Writing to a temp file in the same directory keeps
+    the original bytes untouched until a complete payload is ready; the rename
+    then swaps it in atomically (#16312).
+
+    The temp file lives beside the target so the replace stays on one
+    filesystem (atomic on POSIX and Windows). On failure it is removed and the
+    exception propagates; on success the existing file's mode is carried over
+    so an atomic save is not a silent permission change.
+    """
+    dest_mode: int | None
+    try:
+        dest_mode = path_obj.stat().st_mode
+    except OSError:
+        dest_mode = None
+
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=str(path_obj.parent),
+            prefix=path_obj.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_name = tmp.name
+            writer(tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        if dest_mode is not None:
+            os.chmod(tmp_name, dest_mode & 0o7777)
+        os.replace(tmp_name, path_obj)
+    except BaseException:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
+
+
 @log_errors("Failed to save JSON configuration", reraise=False)
 def save_json_config(
     path: str | Path,
@@ -101,8 +149,7 @@ def save_json_config(
     if create_dirs:
         path_obj.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(path_obj, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=indent)
+    _atomic_write(path_obj, lambda f: json.dump(config, f, indent=indent))
 
     logger.debug(f"Saved configuration to {path}")
     return True

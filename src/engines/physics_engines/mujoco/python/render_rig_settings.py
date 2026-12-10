@@ -3,15 +3,26 @@
 Provides fail-closed validation for camera depth bounds, light-role ratios,
 shadow resolution, units, provenance, and reference-calibrated luminance and
 contrast qualification floors (follow-up to #15383 / #15392).
+
+The provenance also records how far the calibration has actually reached:
+``provisional`` anchors were asserted by hand, while ``fixture_derived`` ones
+were measured on the committed reference still named under
+``reference_fixture_path`` and pinned by ``reference_fixture_sha256``. A rig
+cannot claim the latter without the fixture in the tree, so qualification
+evidence always says whether its floors are traceable.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,8 +33,10 @@ from src.engines.physics_engines.mujoco.python.scene_lighting import (
     load_scene_lighting,
 )
 
-SCHEMA_VERSION = "render-rig-v1"
+SCHEMA_VERSION = "render-rig-v2"
 SETTINGS_PATH = Path(__file__).with_name("render_rig_settings.json")
+#: Repository root used to resolve the declared reference fixture.
+_REPO_ROOT = Path(__file__).resolve().parents[5]
 EXPECTED_UNITS: dict[str, str] = {
     "length": "m",
     "angle": "deg",
@@ -34,6 +47,12 @@ EXPECTED_UNITS: dict[str, str] = {
 _REC709_WEIGHTS = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
 #: studio light roles the rig's key/fill and key/rim ratio bounds depend on
 _STUDIO_ROLES = ("key", "fill", "rim")
+#: the anchors were asserted by hand and are not yet traceable to a fixture
+CALIBRATION_PROVISIONAL = "provisional"
+#: the anchors were derived from the committed fixture pinned under ``provenance``
+CALIBRATION_FIXTURE_DERIVED = "fixture_derived"
+_CALIBRATION_STATUSES = (CALIBRATION_PROVISIONAL, CALIBRATION_FIXTURE_DERIVED)
+_SHA256_HEX = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 def _require_pos(value: float, label: str) -> None:
@@ -61,6 +80,61 @@ def _rgb_luma(rgb: tuple[float, float, float]) -> float:
     return float(np.dot(_REC709_WEIGHTS, rgb))
 
 
+def _require_iso_date(value: str, label: str) -> None:
+    """Raise ValueError unless ``value`` parses as an ISO calendar date."""
+    try:
+        date.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} must be an ISO date YYYY-MM-DD, got {value!r}"
+        ) from exc
+
+
+def reference_fixture_path(provenance: ProvenanceSpec) -> Path | None:
+    """Resolve the declared reference fixture, or ``None`` when it is absent.
+
+    Preconditions: ``provenance.reference_fixture_path`` is empty or names a
+    path inside the repository (``ValueError`` when it escapes).
+    Postcondition: a readable ``Path`` when the named fixture is committed,
+    otherwise ``None``, so a claimed calibration cannot rest on a file that
+    is not in the tree.
+    """
+    raw = str(provenance.reference_fixture_path).strip()
+    if not raw:
+        return None
+    root = _REPO_ROOT.resolve()
+    candidate = (root / raw).resolve()
+    if root not in candidate.parents:
+        raise ValueError(f"reference_fixture_path escapes the repository: {raw!r}")
+    return candidate if candidate.is_file() else None
+
+
+def _require_pinned_fixture(provenance: ProvenanceSpec) -> None:
+    """Raise ValueError unless ``provenance`` pins a committed fixture digest."""
+    if not str(provenance.reference_fixture_path).strip():
+        raise ValueError(
+            "reference_fixture_path must name the committed fixture when "
+            f"calibration_status is {CALIBRATION_FIXTURE_DERIVED!r}"
+        )
+    digest = str(provenance.reference_fixture_sha256)
+    if not _SHA256_HEX.match(digest):
+        raise ValueError(
+            f"reference_fixture_sha256 must be 64 hex chars, got {digest!r}"
+        )
+    fixture = reference_fixture_path(provenance)
+    if fixture is None:
+        raise ValueError(
+            f"reference_fixture_path is not a tracked file: "
+            f"{provenance.reference_fixture_path!r}"
+        )
+    actual = hashlib.sha256(fixture.read_bytes()).hexdigest()
+    if actual != digest:
+        raise ValueError(
+            f"reference fixture digest mismatch: {actual} != {digest} "
+            f"for {provenance.reference_fixture_id!r}"
+        )
+
+
 @dataclass(frozen=True)
 class ProvenanceSpec:
     """Provenance metadata identifying calibration source and reference fixture."""
@@ -69,12 +143,28 @@ class ProvenanceSpec:
     calibrated_on: str
     reference_fixture_id: str
     notes: str
+    calibration_status: str
+    reference_fixture_path: str = ""
+    reference_fixture_sha256: str = ""
 
     def __post_init__(self) -> None:
-        """Validate non-empty provenance metadata fields."""
+        """Validate provenance fields; fail closed on an unprovable calibration."""
         for attr in ("source", "calibrated_on", "reference_fixture_id", "notes"):
             if not str(getattr(self, attr)).strip():
                 raise ValueError(f"provenance.{attr} must be non-empty")
+        _require_iso_date(self.calibrated_on, "calibrated_on")
+        if self.calibration_status not in _CALIBRATION_STATUSES:
+            raise ValueError(
+                f"calibration_status {self.calibration_status!r} must be one of "
+                f"{_CALIBRATION_STATUSES}"
+            )
+        if self.calibration_status == CALIBRATION_FIXTURE_DERIVED:
+            _require_pinned_fixture(self)
+        elif self.reference_fixture_path or self.reference_fixture_sha256:
+            raise ValueError(
+                "reference_fixture_path and reference_fixture_sha256 must stay "
+                f"empty while calibration_status is {CALIBRATION_PROVISIONAL!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -209,6 +299,7 @@ class LightingQualificationVerdict:
     calibrated_min_luma: float
     calibrated_min_contrast: float
     max_clipped_share: float
+    calibration_status: str
     reasons: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -242,18 +333,54 @@ def _role_ratio(lights: tuple[Light, ...], role: str, fallback: float) -> float:
     return _rgb_luma(key.diffuse) / other_luma
 
 
+def _floors_from_scene(
+    acceptance: Mapping[str, Any], ref: ReferenceCalibrationFixture
+) -> tuple[float, float, bool]:
+    """Scene clip floors plus whether they override the fixture-derived anchors."""
+    max_clip = float(acceptance.get("max_clipped_share", ref.max_clipped_share))
+    clip_thr = float(acceptance.get("clip_level", ref.clip_threshold_luma))
+    overridden = not (
+        math.isclose(max_clip, ref.max_clipped_share, abs_tol=0.0)
+        and math.isclose(clip_thr, ref.clip_threshold_luma, abs_tol=0.0)
+    )
+    return max_clip, clip_thr, overridden
+
+
+def _provenance_for_floors(
+    provenance: ProvenanceSpec, overridden: bool
+) -> ProvenanceSpec:
+    """Downgrade derivation when the floors came from the scene's own constants.
+
+    ``from_scene_lighting`` lets ``scene_lighting.json`` override the rig's clip
+    floors. Those are arbitrary constants, not fixture measurements, so a
+    fixture-derived provenance cannot survive the override.
+    """
+    if not overridden or provenance.calibration_status != CALIBRATION_FIXTURE_DERIVED:
+        return provenance
+    return replace(
+        provenance,
+        calibration_status=CALIBRATION_PROVISIONAL,
+        reference_fixture_path="",
+        reference_fixture_sha256="",
+    )
+
+
 def from_scene_lighting(
     scene_lighting: SceneLighting,
     base: RenderRigSettings | None = None,
 ) -> RenderRigSettings:
-    """Bridge ``SceneLighting`` into a validated ``RenderRigSettings`` instance."""
+    """Bridge ``SceneLighting`` into a validated ``RenderRigSettings`` instance.
+
+    Postcondition: the result reports ``fixture_derived`` only while the scene
+    leaves the rig's calibrated clip floors untouched.
+    """
     tpl = base or load_render_rig_settings()
     sl = scene_lighting
     ratios, acc, ref = tpl.lighting_ratios, sl.acceptance, tpl.reference_calibration
-    max_clip = float(acc.get("max_clipped_share", ref.max_clipped_share))
-    clip_thr = float(acc.get("clip_level", ref.clip_threshold_luma))
+    max_clip, clip_thr, overridden = _floors_from_scene(acc, ref)
     return replace(
         tpl,
+        provenance=_provenance_for_floors(tpl.provenance, overridden),
         camera=replace(tpl.camera, znear_m=sl.znear, zfar_m=sl.zfar),
         lighting_ratios=replace(
             ratios,
@@ -355,5 +482,6 @@ def qualify_rendered_frame(
         calibrated_min_luma=min_luma,
         calibrated_min_contrast=min_ctr,
         max_clipped_share=ref.max_clipped_share,
+        calibration_status=settings.provenance.calibration_status,
         reasons=reasons,
     )

@@ -200,8 +200,8 @@ np.allclose(opensim_forces, myosuite_forces, rtol=0.2)
 
 - [MyoSuite Documentation](https://myosuite.readthedocs.io/)
 - [MuJoCo Documentation](https://mujoco.readthedocs.io/)
-- [Golf Modeling Suite Wiki](../../docs/README.md)
-- [Section K: Muscle Requirements](../../docs/assessments/project_design_guidelines.qmd)
+- [Golf Modeling Suite Wiki](../../../docs/README.md)
+- [Section K: Muscle Requirements](../../../docs/project_design_guidelines.qmd)
 
 ---
 

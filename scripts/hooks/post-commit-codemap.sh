@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Post-commit hook: incrementally refresh the code-map index.
 #
-# This is the fallback path described in `chat_codemap_design.md` Part 2 §6
+# This is the fallback path described in `docs/codemap/integration.md`
 # for developers who do not run `codemap-watch` as a background daemon.
 #
 # It runs in the background so commit latency is not affected.
@@ -12,7 +12,7 @@
 #   ln -s ../../scripts/hooks/post-commit-codemap.sh .git/hooks/post-commit
 #
 # or add it via your preferred hook manager (pre-commit's `local` stanza,
-# husky, lefthook, etc.). See `docs/codemap-integration.md` for details.
+# husky, lefthook, etc.). See `docs/codemap/integration.md` for details.
 # ───────────────────────────────────────────────────────────────────────────
 
 set -euo pipefail

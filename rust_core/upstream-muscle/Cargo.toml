@@ -19,10 +19,10 @@ python = ["dep:pyo3", "dep:numpy"]
 
 [dependencies]
 nalgebra = { workspace = true }
-ndarray = "0.16"
+ndarray = "0.17"
 rayon = "1.10"
 pyo3 = { workspace = true, optional = true }
-numpy = { version = "0.24", optional = true }
+numpy = { version = "0.29", optional = true }
 
 [dev-dependencies]
 approx = "0.5"

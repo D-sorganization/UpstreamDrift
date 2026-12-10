@@ -425,3 +425,31 @@ def test_slugify_replaces_unsafe_chars() -> None:
     """_slugify produces a non-empty filesystem-safe id."""
     assert pipeline_module._slugify("a b c!") == "a_b_c"
     assert pipeline_module._slugify("***") == "subject"
+
+
+# --------------------------------------------------------------------------- #
+# Engine-export labelling (issue #16349).                                     #
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_pipeline_warns_when_urdf_export_is_not_dynamics_ready(
+    tmp_path: Path,
+    fake_c3d: Path,
+    stub_c3d_metadata: C3DSubjectMetadata,
+    stub_marker_loader: dict[str, np.ndarray],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A file named ``drake.urdf`` must not silently look like a model."""
+    out = tmp_path / "out"
+    with caplog.at_level("WARNING", logger="anthropometrics.pipeline"):
+        run_pipeline(
+            fake_c3d,
+            subject_height_m=1.80,
+            subject_mass_kg=75.0,
+            target_engines=("drake", "opensim"),
+            output_dir=out,
+        )
+    warnings = [rec.message for rec in caplog.records if rec.levelname == "WARNING"]
+    assert any("drake.urdf" in msg and "dynamics" in msg for msg in warnings)
+    assert not any("opensim.osim" in msg and "dynamics" in msg for msg in warnings), (
+        "the URDF guard must stay out of other formats"
+    )

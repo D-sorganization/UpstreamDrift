@@ -64,4 +64,4 @@ stubbed and gated on issue #6656.
 
 - [`docs/engines/jaxsim.md`](../../../../docs/engines/jaxsim.md) — full engine notes.
 - [`docs/adr/0025-jaxsim-backend-home.md`](../../../../docs/adr/0025-jaxsim-backend-home.md) — ADR.
-- [`docs/tutorials/same_swing_three_engines.md`](../../../../docs/tutorials/same_swing_three_engines.md) — cross-engine tutorial.
+- [`docs/tutorials/content/05_same_swing_three_engines.md`](../../../../docs/tutorials/content/05_same_swing_three_engines.md) — cross-engine tutorial.
