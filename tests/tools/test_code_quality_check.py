@@ -213,6 +213,39 @@ def test_docstring_rule_matches_public_api_only() -> None:
     assert not any("test_example" in message for message in messages)
 
 
+def test_check_ast_issues_skips_pinned_tools_child_copy_docstrings(
+    tmp_path,
+) -> None:
+    """A child copy mirroring pinned Tools must not gain UD-only docstrings."""
+    shared = tmp_path / "src" / "shared" / "python" / "chat" / "_qt"
+    shared.mkdir(parents=True)
+    target = shared / "messaging.py"
+    target.write_text("def undocumented():\n    return 1\n")
+    vendor = (
+        tmp_path / "vendor" / "ud-tools" / "src" / "shared" / "python" / "chat" / "_qt"
+    )
+    vendor.mkdir(parents=True)
+    (vendor / "messaging.py").write_text("def undocumented():\n    return 1\n")
+
+    issues = check_ast_issues(target.read_text(encoding="utf-8"), target)
+
+    assert not any("missing docstring" in issue[1] for issue in issues)
+
+
+def test_check_ast_issues_flags_shared_path_without_tools_counterpart(
+    tmp_path,
+) -> None:
+    """Without a pinned counterpart the docstring gate stays fail-closed."""
+    shared = tmp_path / "src" / "shared" / "python" / "chat"
+    shared.mkdir(parents=True)
+    target = shared / "local_only.py"
+    target.write_text("def undocumented():\n    return 1\n")
+
+    issues = check_ast_issues(target.read_text(encoding="utf-8"), target)
+
+    assert any("missing docstring" in issue[1] for issue in issues)
+
+
 def test_check_ast_issues_syntax_error() -> None:
     content = "def :"
     issues = check_ast_issues(content, Path("bad.py"))

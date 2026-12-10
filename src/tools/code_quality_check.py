@@ -233,6 +233,36 @@ def _missing_public_docstrings(tree: ast.AST) -> list[tuple[int, str]]:
     return found
 
 
+def _is_pinned_tools_child_copy(filepath: Path) -> bool:
+    """Return whether ``filepath`` mirrors a file in the pinned Tools tree.
+
+    A child copy under ``src/shared/python`` must stay byte-identical to its
+    canonical Tools counterpart (modulo seam import spelling), so forcing
+    UpstreamDrift-only docstrings into it would itself be drift that the
+    child-copy contract forbids (#16450). The docstring gate therefore
+    leaves pinned child copies to the canonical repo; when the vendor tree
+    is absent the check stays fail-closed.
+
+    Preconditions: ``filepath`` is a Path.
+    Postconditions: True only for a ``src/shared/python`` path whose
+    ``vendor/ud-tools`` counterpart exists.
+    """
+    if not isinstance(filepath, Path):
+        raise TypeError("filepath must be a Path")
+    resolved = filepath.resolve()
+    for ancestor in resolved.parents:
+        marker = ancestor / "src" / "shared" / "python"
+        try:
+            relative = resolved.relative_to(marker)
+        except ValueError:
+            continue
+        counterpart = (
+            ancestor / "vendor" / "ud-tools" / "src" / "shared" / "python" / relative
+        )
+        return counterpart.is_file()
+    return False
+
+
 def check_ast_issues(content: str, filepath: Path) -> list[tuple[int, str, str]]:
     """Check AST for quality issues."""
     if content is None:
@@ -254,8 +284,9 @@ def check_ast_issues(content: str, filepath: Path) -> list[tuple[int, str, str]]
         return issues
     try:
         tree = ast.parse(content)
-        for lineno, name in _missing_public_docstrings(tree):
-            issues.append((lineno, f"Function '{name}' missing docstring", ""))
+        if not _is_pinned_tools_child_copy(filepath):
+            for lineno, name in _missing_public_docstrings(tree):
+                issues.append((lineno, f"Function '{name}' missing docstring", ""))
     except SyntaxError as e:
         issues.append((0, f"Syntax error: {e}", ""))
     return issues
