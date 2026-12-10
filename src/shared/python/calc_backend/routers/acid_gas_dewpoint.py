@@ -33,10 +33,10 @@ def _safe_float(value: float) -> float | None:
 def _require_finite_outputs(
     result: acid_gas_dewpoint_calculator.DewpointResult,
 ) -> None:
-    """Postcondition (#16453): fail closed when a pressure output is non-finite.
+    """Postcondition (#6206): fail closed when a pressure output is non-finite.
 
     A finite request can still overflow inside the engine (``pressure_bar=1e308``).
-    Reporting success would serialize ``inf`` as JSON ``null`` and imply success.
+    Reporting HTTP 200 would serialize ``inf`` as JSON ``null`` and imply success.
     Component dewpoints may legitimately be NaN for a zero mole fraction, so they
     keep the ``None`` mapping of ``_safe_float``.
     """
