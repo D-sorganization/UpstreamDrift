@@ -9,6 +9,8 @@ See issue #613 (calc backend) and #2411 (API standardization).
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Mapping
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException
@@ -41,6 +43,36 @@ class _PressureDropApiResponse(dict[str, Any]):
         raise AttributeError(name)
 
 
+def _require_finite_outputs(
+    builder: StandardResponseBuilder, values: Mapping[str, Any]
+) -> None:
+    """Postcondition (#6206): fail closed when an engine output is non-finite.
+
+    A finite request can still overflow inside Darcy-Weisbach (for example
+    ``flow_rate_kg_s=1e308``). JSON renders ``inf``/``nan`` as ``null``, so
+    answering HTTP 200 would report success without numbers.
+
+    Raises:
+        HTTPException: 422 naming every non-finite numeric field.
+    """
+    bad = sorted(
+        name
+        for name, value in values.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    )
+    if not bad:
+        return
+    response = builder.error(
+        code=ErrorCode.CALCULATION_ERROR,
+        message=(
+            "Pressure drop result exceeds the finite numeric range "
+            f"(non-finite: {', '.join(bad)})"
+        ),
+        details={"non_finite_fields": bad},
+    )
+    raise HTTPException(status_code=422, detail=response.to_dict())
+
+
 @router.post("")
 def calculate_pressure_drop(
     request: PressureDropRequest,
@@ -56,8 +88,10 @@ def calculate_pressure_drop(
         request: PressureDropRequest with pipe and flow parameters.
 
     Returns:
-        StandardResponse with status="success" and calculated values, or
-        status="error" with error details and HTTP 422 status code.
+        StandardResponse with status="success" and finite calculated values,
+        or status="error" with error details and HTTP 422 status code. A
+        result that overflows to a non-finite number is HTTP 422
+        (``CALCULATION_ERROR``), never a success.
 
     Example request:
         ```json
@@ -127,6 +161,7 @@ def calculate_pressure_drop(
         density_kg_m3=result.density,
         viscosity_pa_s=result.viscosity,
     ).model_dump()
+    _require_finite_outputs(builder, response_data)
 
     response = builder.success(
         data=response_data,
