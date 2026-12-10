@@ -22,7 +22,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
-from src.shared.python.ui.owned_timer import restart_owned_single_shot
+from shared.python.ui.owned_timer import restart_owned_single_shot
 
 from . import exports as _exports
 from . import sessions as _sessions
@@ -49,24 +49,20 @@ def attachment_bubble_implies_accepted(text: str) -> bool:
 
 
 def format_attachment_pending_bubble(filename: str) -> str:
-    """Return the bubble text for an upload awaiting backend delivery."""
     return f"{ATTACHMENT_PENDING_PREFIX} {filename}]"
 
 
 def format_attachment_deduplicated_bubble(filename: str, *, delivered: bool) -> str:
-    """Return the bubble text for an upload already in the manifest."""
     if delivered:
         return f"[Uploaded file (deduplicated): {filename}]"
     return f"{ATTACHMENT_DEDUP_PREFIX} {filename}]"
 
 
 def format_attachment_rejection_bubble(filename: str, detail: str) -> str:
-    """Return the bubble text for an upload the backend rejected."""
     return f"{ATTACHMENT_REJECTED_PREFIX} {filename}] {detail}"
 
 
 def format_attachment_accepted_bubble(filename: str) -> str:
-    """Return the bubble text for an upload the backend accepted."""
     return f"[Uploaded file: {filename}]"
 
 
@@ -205,11 +201,9 @@ class MessagingMixin:
         return entry, is_dup
 
     def attachment_manifest(self) -> list[dict[str, Any]]:
-        """Return the manifest entries for attachments sent this session."""
         return list(getattr(self, "_attachment_manifest_by_sha", {}).values())
 
     def add_action_chip(self, chip: ActionChipModel) -> ChatMessageBubble:
-        """Render ``chip`` as an assistant bubble and return it."""
         return self._add_bubble("assistant", format_action_chip_text(chip))
 
     def _on_upload(self) -> None:
@@ -416,7 +410,6 @@ class MessagingMixin:
         _sessions.remove_context_session(self, session_id)
 
     def breadcrumb_labels(self) -> list[str]:
-        """Return the session breadcrumb labels."""
         return _sessions.breadcrumb_labels(self)
 
     def _refresh_breadcrumb(self) -> None:
