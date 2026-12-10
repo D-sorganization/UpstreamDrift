@@ -7,13 +7,37 @@ This page restates it for review; the JSON is authoritative.
 | Field                                               | Value                                                                                                                                 |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Audit snapshot (UpstreamDrift / Tools)              | `1f69a51fce997932f04a6ad1dd95bf4d065ba971` / `3d93bb2c89813e17551814d3be7e895f791e29af` (2026-09-04)                                  |
-| Reconciled against (UpstreamDrift source / Tools pin) | `9aca8f299e5fec003942640d15978f53b8d79fc0` / `a239d250d3bf9a3856a90644d419bec260783e8d` (2026-12-10 UTC; Tools PR #6314) |
+| Reconciled against (UpstreamDrift source / Tools pin) | `3be90869ed62733271ca45de6691f9e1c4d96f15` / `193348d69f4a95dbfbab7f9db36b82f6044541ae` (2026-12-10 UTC; Tools PR #6315) |
 | Release claim                                       | `code_verified_only`; no predictive-accuracy claim                                                                                    |
 | Supported Python matrix                             | 3.11 and 3.12 (CI Standard); 3.12 for the lock and Docker image                                                                       |
 
 ## Model-Capability Matrix
 
 ### Current Provider Pin Reconciliation
+
+Tools PR #6315 publishes `193348d69f4a95dbfbab7f9db36b82f6044541ae`, which carries the baghouse finite-output guard consumed by UpstreamDrift PR #16482. From UpstreamDrift source `3be90869ed62733271ca45de6691f9e1c4d96f15`, all 28 applicable matrix/capability probes passed before advancing the reconciliation metadata; the exact-pin probe was excluded until that advance. The exact pinned checkout was built with Node 22.24.0/npm 10.9.9, then served and verified with Python 3.12.13, FastAPI 0.142.2 and httpx 0.28.1 from the repository virtual environment.
+
+Verification covered 76 assets, five JavaScript assets, 2,804,364 bytes, exact revision/mount/digests and the missing-file 404. The served receipt is [`PR_16482_IMPACT_SERVED_RECEIPT.json`](feedback_controls/PR_16482_IMPACT_SERVED_RECEIPT.json). The complete matrix and repository-standard checks are rerun after the reconciliation update; results are recorded in the PR validation receipt. No asset-count or byte-count measurement is copied from the historical receipts below.
+
+Reproduce from the pinned revision:
+
+```bash
+cd vendor/ud-tools/src/rate_of_closure/web
+npm ci --no-audit --no-fund
+rm -rf dist
+export ROC_RELEASE_REVISION=193348d69f4a95dbfbab7f9db36b82f6044541ae
+npm run build -- --base=/impact-explorer-app/
+node release/generateReleaseArtifacts.mjs
+cd ../../../../..
+python scripts/ci/verify_impact_explorer_bundle.py \
+  --dist vendor/ud-tools/src/rate_of_closure/web/dist \
+  --expected-revision 193348d69f4a95dbfbab7f9db36b82f6044541ae
+python -m pytest tests/config/impact_acceptance/test_impact_acceptance_matrix.py
+```
+
+Use a clean build directory: the release producer fails closed if descriptors already exist. This software recheck does not advance predictive accuracy, physical qualification, packaging installation, restart or offline acceptance. Historical evidence and claim scope remain unchanged.
+
+### Previous #6314 Provider Pin Reconciliation
 
 Tools PR #6314 publishes `a239d250d3bf9a3856a90644d419bec260783e8d`, which carries the pressure-drop finite-output guard consumed by UpstreamDrift PR #16470. From UpstreamDrift source `9aca8f299e5fec003942640d15978f53b8d79fc0`, all 28 applicable matrix/capability probes passed before advancing the reconciliation metadata; the exact-pin probe was excluded until that advance. The exact pinned checkout was built with Node 22.24.0/npm 10.9.9, then served and verified with Python 3.12.13, FastAPI 0.142.2 and httpx 0.28.1 from the repository virtual environment.
 
