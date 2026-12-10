@@ -194,6 +194,26 @@ def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
     )
 
 
+def test_committed_header_tracks_the_pinned_tools_gitlink() -> None:
+    """A vendor/ud-tools pin bump must regenerate the committed header.
+
+    #16476: main's base header still named the old Tools commit after the pin
+    moved, and --shard cannot repair a header, so the post-merge publisher
+    stayed red. Pin only the tools_pin predicate: a repo-wide --check gate was
+    deliberately retired by #16118.
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+
+    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
+    assert not [error for error in errors if error.startswith("tools_pin drift:")], (
+        "vendor/ud-tools moved without regenerating the committed inventory; run "
+        "`python -m scripts.shared_tools.divergence_inventory --write`"
+    )
+
+
 def test_spelling_only_divergence_is_flagged(tmp_path: Path) -> None:
     ud = tmp_path / inv.DEFAULT_UD_ROOT
     tools = tmp_path / inv.DEFAULT_TOOLS_ROOT
