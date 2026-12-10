@@ -139,3 +139,22 @@ def test_analysis_context_round_trips_the_v2_contract(tmp_path: Path) -> None:
     assert restored.authority.dataset_id == MULTISENSE_GOLF_DATASET_ID
     assert restored.player_identity.identifier_column == "player"
     assert restored.source_units["back_spin"] == "rpm"
+
+
+def test_non_finite_numeric_cells_are_unparseable_not_reported(
+    tmp_path: Path,
+) -> None:
+    """``nan``/``inf`` cells must never be reported as measured values."""
+    cells = ROWS[0].split(",")
+    cells[11] = "inf"  # Ball Speed (m/s)
+    cells[16] = "nan"  # Backspin (rpm)
+    shots = import_multisense_golf_annotations(
+        _write(tmp_path, rows=(",".join(cells),))
+    ).shots
+
+    first = shots.iloc[0]
+    assert np.isnan(first["ball_speed"])
+    assert first["status::ball_speed"] == "unparseable"
+    assert np.isnan(first["back_spin"])
+    assert first["status::back_spin"] == "unparseable"
+    assert first["source::Ball Speed (m/s)"] == "inf"
