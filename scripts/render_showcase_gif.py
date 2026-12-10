@@ -17,6 +17,7 @@ from src.shared.python.showcase.spec import lower_third_rows, validate_run_state
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI parser for the showcase GIF pipeline."""
     p = argparse.ArgumentParser(prog="python -m scripts.render_showcase_gif")
     p.add_argument("--mjcf", type=Path, required=True)
     p.add_argument("--asset", action="append", default=[])
@@ -27,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_pipeline(args: argparse.Namespace) -> Path:
+    """Run guards, emit the QC strip and manifest, and return the output dir."""
     mjcf = args.mjcf.resolve()
     root = mjcf.parent
     if not args.asset:
@@ -57,6 +59,7 @@ def run_pipeline(args: argparse.Namespace) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point: run the pipeline and report showcase errors on stderr."""
     args = build_parser().parse_args(argv)
     try:
         out_dir = run_pipeline(args)
