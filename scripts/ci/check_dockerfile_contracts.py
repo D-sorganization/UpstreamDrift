@@ -239,6 +239,28 @@ def explorer_contract_failures(root: Path) -> list[str]:
     return failures
 
 
+def _maturin_build_fails_closed(run_cmd: str) -> bool:
+    """Return True when a maturin crate failure cannot poison the ``/wheels`` cache.
+
+    Two shapes are accepted:
+
+    * a direct guard: ``maturin build ... || exit 1``;
+    * a bounded retry loop that runs the build under ``if ...; then``, records
+      success with ``built=1`` and exits 1 once the loop drains without a
+      successful attempt (``built=0`` is initialised per crate).
+    """
+    if re.search(r"maturin build\b[^;|]*\|\|\s*exit\s+1\b", run_cmd):
+        return True
+    retried = re.search(r"if\s+maturin build\b[^;]*;\s*then\b", run_cmd)
+    initialised = re.search(r"\bbuilt=0\b", run_cmd)
+    recorded = re.search(r"\bbuilt=1\b", run_cmd)
+    exhausted = re.search(
+        r"if\s+\[\s*\"?\$\{?built\}?\"?\s*-ne\s+1\s*\]\s*;\s*then\b.*?exit\s+1",
+        run_cmd,
+    )
+    return bool(retried and initialised and recorded and exhausted)
+
+
 def dockerfile_maturin_loop_failures(dockerfile: str) -> list[str]:
     """Ensure Dockerfile maturin crate builds fail closed on any crate error.
 
@@ -267,10 +289,12 @@ def dockerfile_maturin_loop_failures(dockerfile: str) -> list[str]:
                 "Dockerfile maturin build loop must not chain 'done &&' (POSIX "
                 "/bin/sh disables set -e inside compound commands before &&)"
             )
-        if not re.search(r"maturin build\b[^;|]*\|\|\s*exit\s+1\b", run_cmd):
+        if not _maturin_build_fails_closed(run_cmd):
             failures.append(
-                "Dockerfile maturin build invocation must guard each crate with "
-                "'|| exit 1' to prevent partial /wheels cache poisoning"
+                "Dockerfile maturin build invocation must fail closed per crate: "
+                "either '|| exit 1' or a bounded retry loop with built=0 / "
+                "built=1 and 'exit 1' on exhaustion, to prevent partial /wheels "
+                "cache poisoning"
             )
     return failures
 
