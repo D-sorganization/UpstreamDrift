@@ -1,14 +1,8 @@
 """Unified local-only motion-dataset registry (issue #16461).
 
-One registry for every locally provisioned motion dataset (MultiSenseGolf,
-NYCU GolfPose, synthetic fixtures): datasets are located only through a
-per-dataset environment variable naming a local directory. Resolution never
-fetches from a network -- a URL root, a missing env var, or a subpath that
-escapes the root all fail closed. Datasets under a hold (``hold_reason``)
-are registered for discovery but refuse resolution unless the caller passes
-``allow_held=True`` explicitly. Raw proprietary/binary dumps are kept out of
-git by :data:`CI_DENYLIST_EXTENSIONS`, shared with the ArtifactSink and the
-CI denylist script (DRY).
+Datasets resolve only via a per-dataset env var naming a local directory:
+URLs, missing env vars, escaping subpaths, and held datasets fail closed.
+The CI denylist here is shared by ArtifactSink and scripts/check_dataset_denylist.py.
 """
 
 from __future__ import annotations
@@ -41,8 +35,7 @@ __all__ = [
     "golden_swing_sha256",
 ]
 
-#: Extensions that must never land in git as dataset payloads (archives and
-#: opaque binary dumps). Checked case-insensitively, suffix-wise.
+#: Extensions that must never land in git as dataset payloads (case-insensitive).
 CI_DENYLIST_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".zip",
@@ -62,48 +55,41 @@ CI_DENYLIST_EXTENSIONS: frozenset[str] = frozenset(
         ".c3d",
     }
 )
-
 _URL_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
 class UnknownDatasetError(KeyError):
-    """Raised when a dataset id is not in the registry."""
+    """Dataset id not in the registry."""
 
 
 class DatasetNotFoundError(FileNotFoundError):
-    """Raised when a local-only dataset root cannot be located."""
+    """Local-only dataset root cannot be located."""
 
 
 class LocalOnlyError(ValueError):
-    """Raised when a path would leave the local dataset root or go remote."""
+    """Path would leave the local dataset root or go remote."""
 
 
 class HeldDatasetError(RuntimeError):
-    """Raised when a held dataset is used without explicit override."""
+    """Held dataset used without explicit override."""
 
 
 class DenylistViolationError(ValueError):
-    """Raised when an artifact name hits the CI denylist."""
+    """Artifact name hits the CI denylist."""
 
 
 def _is_denylisted(path: str) -> bool:
-    name = path.replace("\\", "/").lower()
-    return name.endswith(tuple(CI_DENYLIST_EXTENSIONS))
+    return path.replace("\\", "/").lower().endswith(tuple(CI_DENYLIST_EXTENSIONS))
 
 
 def find_denylist_violations(paths: list[str] | tuple[str, ...]) -> list[str]:
-    """Return the subset of *paths* violating the CI denylist, in order."""
+    """Subset of *paths* violating the CI denylist, in input order."""
     return [p for p in paths if _is_denylisted(p)]
 
 
 @dataclass(frozen=True)
 class DatasetSpec:
-    """One registered local-only dataset.
-
-    Preconditions: ``dataset_id`` non-blank; ``env_var`` names the environment
-    variable holding the local root (no downloads ever); ``relative_subpath``
-    must stay inside that root after resolution.
-    """
+    """One local-only dataset. Precondition: non-blank ``dataset_id``."""
 
     dataset_id: str
     display_name: str
@@ -151,11 +137,7 @@ class DatasetRegistry:
         return self.get(dataset_id).held
 
     def resolve(self, dataset_id: str, *, allow_held: bool = False) -> Path:
-        """Resolve the local root for *dataset_id*; never touches network.
-
-        Postcondition: the result is inside the env-var root (or strictly
-        the registered subpath under it).
-        """
+        """Local root for *dataset_id* (inside env root). Never uses network."""
         spec = self.get(dataset_id)
         if spec.held and not allow_held:
             raise HeldDatasetError(
@@ -163,7 +145,7 @@ class DatasetRegistry:
             )
         if not spec.env_var:
             raise DatasetNotFoundError(
-                f"dataset {dataset_id!r} has no local root env var configured"
+                f"dataset {dataset_id!r} has no local root env var"
             )
         raw = os.environ.get(spec.env_var, "")
         if not raw:
@@ -183,20 +165,13 @@ class DatasetRegistry:
 
 @dataclass(frozen=True)
 class ArtifactRecord:
-    """One written artifact: sink-relative name, SHA-256 hex, byte size."""
-
     name: str
     sha256: str
     size: int
 
 
 class ArtifactSink:
-    """Contained, atomic writer for run artifacts under one root.
-
-    Preconditions: *root* is a local directory (created on demand).
-    Postconditions: every written file stays under the root, is not
-    denylisted, and appears atomically (``*.tmp`` sibling then replace).
-    """
+    """Contained atomic writer under one local root; denylist enforced."""
 
     def __init__(self, root: Path) -> None:
         if _URL_SCHEME.match(str(root)):
@@ -226,9 +201,7 @@ class ArtifactSink:
         tmp.write_bytes(data)
         tmp.replace(target)
         rel = target.relative_to(self._root).as_posix()
-        record = ArtifactRecord(
-            name=rel, sha256=hashlib.sha256(data).hexdigest(), size=len(data)
-        )
+        record = ArtifactRecord(rel, hashlib.sha256(data).hexdigest(), len(data))
         self._manifest[rel] = record.sha256
         return record
 
@@ -237,27 +210,23 @@ class ArtifactSink:
 
 
 def golden_swing() -> dict[str, Any]:
-    """Deterministic synthetic golden swing (SI, Z-up metres/seconds).
-
-    A tiny pure-Python fixture: pelvis bobbing and a club-head arc over a
-    1.2 s backswing-to-finish at 60 Hz. No dataset files, fully reproducible.
-    """
-    joint_names = ("pelvis", "chest", "left_wrist", "right_wrist", "club_head")
+    """Deterministic synthetic golden swing (SI, Z-up, 60 Hz, 1.2 s)."""
+    names = ("pelvis", "chest", "left_wrist", "right_wrist", "club_head")
     timestamps = [round(i / 60.0, 6) for i in range(73)]
-    joints: dict[str, list[list[float]]] = {name: [] for name in joint_names}
+    joints: dict[str, list[list[float]]] = {n: [] for n in names}
     for t in timestamps:
         phase = 2.0 * math.pi * (t / 1.2)
-        pelvis = [0.0, 0.0, 0.95 + 0.02 * math.sin(phase)]
-        chest = [0.05 * math.sin(phase), 0.0, pelvis[2] + 0.45]
+        z = 0.95 + 0.02 * math.sin(phase)
+        chest_z = z + 0.45
         wrist_y = -0.25 * (1.0 - math.cos(phase))
-        left_wrist = [0.35, wrist_y, chest[2] - 0.15]
-        right_wrist = [0.35, wrist_y - 0.06, chest[2] - 0.18]
-        club_head = [0.35, wrist_y - 0.55 * (1.0 - math.cos(phase)), 1.05]
-        for name, point in zip(
-            joint_names,
-            (pelvis, chest, left_wrist, right_wrist, club_head),
-            strict=True,
-        ):
+        points = (
+            [0.0, 0.0, z],
+            [0.05 * math.sin(phase), 0.0, chest_z],
+            [0.35, wrist_y, chest_z - 0.15],
+            [0.35, wrist_y - 0.06, chest_z - 0.18],
+            [0.35, wrist_y - 0.55 * (1.0 - math.cos(phase)), 1.05],
+        )
+        for name, point in zip(names, points, strict=True):
             joints[name].append([round(float(v), 6) for v in point])
     return {
         "dataset_id": "golden_swing_synthetic",
@@ -265,7 +234,7 @@ def golden_swing() -> dict[str, Any]:
         "frame": "Z-up",
         "sample_rate_hz": 60,
         "timestamps_s": timestamps,
-        "joint_names": list(joint_names),
+        "joint_names": list(names),
         "joints": joints,
     }
 
@@ -283,30 +252,27 @@ def golden_swing_sha256() -> str:
 
 
 def build_default_registry() -> DatasetRegistry:
-    """Registry seeded with the #16461 built-ins (epics #16344 / #16430)."""
+    """Built-ins for #16461 (epics #16344 MultiSenseGolf, #16430 GolfPose)."""
     registry = DatasetRegistry()
     registry.register(
         DatasetSpec(
-            dataset_id="golden_swing_synthetic",
-            display_name="Golden Swing (Synthetic)",
+            "golden_swing_synthetic",
+            "Golden Swing (Synthetic)",
             kind="builtin_synthetic",
         )
     )
     registry.register(
         DatasetSpec(
-            dataset_id="multisense_golf_raw",
-            display_name="MultiSenseGolf Raw (Local Only)",
+            "multisense_golf_raw",
+            "MultiSenseGolf Raw (Local Only)",
             env_var="MULTISENSE_GOLF_ROOT",
-            hold_reason=(
-                "raw MultiSenseGolf dumps held pending license/provenance "
-                "review (#16344, #16461)"
-            ),
+            hold_reason="raw MultiSenseGolf dumps held pending license/provenance review (#16344, #16461)",
         )
     )
     registry.register(
         DatasetSpec(
-            dataset_id="golfpose_nycu_local",
-            display_name="NYCU GolfPose 17+5 (Local Only)",
+            "golfpose_nycu_local",
+            "NYCU GolfPose 17+5 (Local Only)",
             env_var="GOLFPOSE_ROOT",
         )
     )

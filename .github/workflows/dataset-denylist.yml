@@ -3,29 +3,11 @@ name: Dataset Denylist
 # Issue #16461: raw dataset payloads (archives / opaque binaries) must never
 # land in git. The shared denylist lives in
 # src/shared/python/dataset_tools/registry.py; this workflow only invokes
-# the thin script wrapper so local and CI decisions cannot drift.
+# the thin script wrapper so local and CI decisions cannot drift. The script
+# scans only paths changed against origin/main, so it runs on every PR.
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "scripts/check_dataset_denylist.py"
-      - "src/shared/python/dataset_tools/**"
-      - ".github/workflows/dataset-denylist.yml"
-      - "**/*.zip"
-      - "**/*.7z"
-      - "**/*.rar"
-      - "**/*.tar"
-      - "**/*.gz"
-      - "**/*.bz2"
-      - "**/*.xz"
-      - "**/*.npy"
-      - "**/*.npz"
-      - "**/*.mat"
-      - "**/*.h5"
-      - "**/*.hdf5"
-      - "**/*.pkl"
-      - "**/*.pickle"
-      - "**/*.c3d"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

@@ -1,10 +1,4 @@
-"""CI denylist gate for dataset payloads (issue #16461).
-
-Fails (exit 1) when any listed path matches the shared denylist in
-``src.shared.python.dataset_tools.registry`` (archives / opaque binary
-dumps that must never land in git). With no paths, checks the files
-changed against ``origin/main`` via ``git diff``.
-"""
+"""CI denylist gate (#16461): exit 1 if any changed path is denylisted."""
 
 from __future__ import annotations
 
