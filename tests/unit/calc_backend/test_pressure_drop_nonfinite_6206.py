@@ -36,7 +36,6 @@ def _error_detail(exc_info: pytest.ExceptionInfo[HTTPException]) -> dict[str, An
     assert detail["status"] == "error"
     error = detail["error"]
     assert error["code"] == "CALCULATION_ERROR"
-    assert error["details"]["reason"] == "NON_FINITE_OUTPUT"
     return error
 
 

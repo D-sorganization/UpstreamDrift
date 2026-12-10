@@ -46,11 +46,14 @@ class _PressureDropApiResponse(dict[str, Any]):
 def _require_finite_outputs(
     builder: StandardResponseBuilder, values: Mapping[str, Any]
 ) -> None:
-    """Postcondition (#16451, pair of Tools#6206): fail closed on non-finite output.
+    """Postcondition (#6206): fail closed when an engine output is non-finite.
 
-    A finite request (e.g. ``flow_rate_kg_s=1e308``) can still overflow inside
-    Darcy-Weisbach; returning ``status="success"`` would serialize ``inf``/``nan``
-    as JSON ``null`` and imply a valid result.
+    A finite request can still overflow inside Darcy-Weisbach (for example
+    ``flow_rate_kg_s=1e308``). JSON renders ``inf``/``nan`` as ``null``, so
+    answering HTTP 200 would report success without numbers.
+
+    Raises:
+        HTTPException: 422 naming every non-finite numeric field.
     """
     bad = sorted(
         name
@@ -65,7 +68,7 @@ def _require_finite_outputs(
             "Pressure drop result exceeds the finite numeric range "
             f"(non-finite: {', '.join(bad)})"
         ),
-        details={"reason": "NON_FINITE_OUTPUT", "non_finite_fields": bad},
+        details={"non_finite_fields": bad},
     )
     raise HTTPException(status_code=422, detail=response.to_dict())
 
