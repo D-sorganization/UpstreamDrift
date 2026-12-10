@@ -171,6 +171,7 @@ def run_actionlint(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run actionlint over workflow files and return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "paths",
