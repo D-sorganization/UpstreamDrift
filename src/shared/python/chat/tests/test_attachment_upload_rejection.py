@@ -121,6 +121,7 @@ def test_apply_file_upload_rejection_drops_manifest_so_retry_is_not_deduped(
     host._ingest_attachment_path(path)
 
     assert entry.sha256 in host._attachment_manifest_by_sha
+    assert host._attachment_bubbles_pending_delivery[0][0] == entry.sha256
     pending_bubble = host._attachment_bubbles_pending_delivery[0][2]
     assert pending_bubble.content.startswith(ATTACHMENT_PENDING_PREFIX)
 
