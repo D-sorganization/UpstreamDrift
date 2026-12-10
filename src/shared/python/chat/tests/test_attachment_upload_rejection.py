@@ -41,6 +41,7 @@ class _FakeBubble:
         self.content = ""
 
     def set_content(self, text: str) -> None:
+        """Record the rendered bubble text."""
         self.content = text
 
 
@@ -51,7 +52,7 @@ def _upload_host_class(ud_mixin: type) -> type:
         def __init__(self) -> None:
             self._attachment_manifest_by_sha: dict[str, dict[str, Any]] = {}
             self._attachment_bubbles_pending_delivery: list[
-                tuple[str, str | None, _FakeBubble]
+                tuple[str | None, str, _FakeBubble]
             ] = []
             self.sent_ws: list[dict[str, Any]] = []
             self.bubbles: list[tuple[str, str]] = []
@@ -90,7 +91,7 @@ def test_apply_file_upload_rejection_updates_pending_bubble() -> None:
     host = _upload_host_class(UdAttachmentManifestMixin)()
     bubble = _FakeBubble()
     bubble.content = format_attachment_pending_bubble("notes.txt")
-    host._attachment_bubbles_pending_delivery.append(("notes.txt", "deadbeef", bubble))
+    host._attachment_bubbles_pending_delivery.append(("deadbeef", "notes.txt", bubble))
 
     detail = "Unknown action: file_upload"
     assert host._apply_file_upload_rejection(detail) is True

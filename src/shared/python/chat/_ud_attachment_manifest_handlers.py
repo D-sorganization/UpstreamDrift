@@ -21,7 +21,7 @@ class AttachmentManifestHost(Protocol):
 
     _attachment_manifest_by_sha: dict[str, dict[str, Any]]
     _attachment_bubbles_pending_delivery: list[
-        tuple[str, str | None, ChatMessageBubble] | tuple[str, ChatMessageBubble]
+        tuple[str | None, str, ChatMessageBubble] | tuple[str, ChatMessageBubble]
     ]
 
     def _send_ws(self, payload: dict[str, Any]) -> None: ...
@@ -30,22 +30,25 @@ class AttachmentManifestHost(Protocol):
 
 
 def drop_attachment_manifest_sha(host: AttachmentManifestHost, sha256: str) -> None:
+    """Drop a manifest entry so a rejected upload can be retried."""
     manifest = getattr(host, "_attachment_manifest_by_sha", None)
     if manifest is not None:
         manifest.pop(sha256, None)
 
 
 def _pending_item_sha256(
-    item: tuple[str, str | None, ChatMessageBubble] | tuple[str, ChatMessageBubble],
+    item: tuple[str | None, str, ChatMessageBubble] | tuple[str, ChatMessageBubble],
 ) -> tuple[str, str | None, ChatMessageBubble]:
+    """Normalize a pending entry to ``(filename, sha256, bubble)``."""
     if len(item) == 2:
         filename, bubble = item
         return filename, None, bubble
-    filename, sha256, bubble = item
+    sha256, filename, bubble = item
     return filename, sha256, bubble
 
 
 def apply_file_upload_rejection(host: AttachmentManifestHost, detail: str) -> bool:
+    """Update pending attachment bubbles when the backend rejects file_upload."""
     if FILE_UPLOAD_BACKEND_DELIVERED:
         return False
     if not file_upload_error_detail(detail):
@@ -66,6 +69,7 @@ def ingest_attachment_path(
     path: Path,
     max_bytes: int = MAX_ATTACHMENT_BYTES,
 ) -> tuple[AttachmentIntakeEntry, bool]:
+    """Ingest an attachment and record its sha256 on the pending bubble."""
     entry, is_dup = MessagingMixin._ingest_attachment_path(host, path, max_bytes)
     if is_dup or FILE_UPLOAD_BACKEND_DELIVERED:
         return entry, is_dup
@@ -74,5 +78,5 @@ def ingest_attachment_path(
         return entry, is_dup
     last = pending[-1]
     if len(last) == 2 and last[0] == entry.filename:
-        pending[-1] = (entry.filename, entry.sha256, last[1])
+        pending[-1] = (entry.sha256, entry.filename, last[1])
     return entry, is_dup
