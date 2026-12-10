@@ -10,6 +10,8 @@ from src.shared.python.motion_matching.dtw_comparison import (
     render_rmse_heatmap,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _two_site_series(n: int = 8) -> np.ndarray:
     """Two sites (S=2) moving on distinct smooth paths, shape (n, 2, 3)."""
