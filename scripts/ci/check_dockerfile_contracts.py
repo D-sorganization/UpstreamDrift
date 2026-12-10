@@ -320,6 +320,7 @@ def dockerfile_lockfile_pin_drift_failures(dockerfile: str, lockfile: str) -> li
 
 
 def docker_contract_failures(root: Path = Path(".")) -> list[str]:
+    """Check all Dockerfile, compose, and explorer build contracts under ``root``."""
     failures = _root_context_dockerignore_failures(root)
     pin_by_file: dict[str, set[str]] = {}
     for rel_path in ROOT_DOCKERFILES:
@@ -397,6 +398,7 @@ def docker_contract_failures(root: Path = Path(".")) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run Docker contract checks from the CLI and return an exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("."))
     args = parser.parse_args(argv)
