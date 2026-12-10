@@ -23,6 +23,9 @@ from src.shared.python.calc_backend.contracts.pressure_drop_v2 import (
     PressureDropRequestV2,
     PressureDropResponseV2,
 )
+from src.shared.python.calc_backend.routers.pressure_drop import (
+    _require_finite_outputs,
+)
 from src.shared.python.sidekick.process_calculators.pressure_drop_calculator import (
     PressureDropCalculator,
     PressureDropResult,
@@ -143,6 +146,10 @@ def calculate_pressure_drop(
         density_kg_m3=result.density,
         viscosity_pa_s=result.viscosity,
     )
+    # Postcondition (#6206): reuse the v1 guard so a finite request that
+    # overflows in the engine fails closed (HTTP 422) instead of answering
+    # success with null numbers.
+    _require_finite_outputs(builder, data.model_dump())
     return cast(dict[str, Any], builder.success(data=data))
 
 
