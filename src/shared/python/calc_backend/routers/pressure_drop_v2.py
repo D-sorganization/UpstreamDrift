@@ -23,13 +23,12 @@ from src.shared.python.calc_backend.contracts.pressure_drop_v2 import (
     PressureDropRequestV2,
     PressureDropResponseV2,
 )
-from src.shared.python.calc_backend.routers.pressure_drop import (
-    _require_finite_outputs,
-)
 from src.shared.python.sidekick.process_calculators.pressure_drop_calculator import (
     PressureDropCalculator,
     PressureDropResult,
 )
+
+from .pressure_drop import _require_finite_outputs
 
 logger = logging.getLogger(__name__)
 
