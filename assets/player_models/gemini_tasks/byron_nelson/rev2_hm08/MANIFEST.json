@@ -1,0 +1,79 @@
+{
+  "issue": 16432,
+  "golfer_slug": "byron_nelson",
+  "rev": "rev2_hm08",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T10:47:57Z",
+  "era_notes": "1940s Lord Byron look: lean rectangular profile, neat side-parted dark brown hair, 1940s pinched-crown soft wool golf fedora, crisp white collar & forest knit.",
+  "upstream_provenance": {
+    "repo": "https://github.com/makehumancommunity/mpfb2",
+    "commit_sha": "3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+    "license": "CC0 1.0 Universal",
+    "license_url": "https://github.com/makehumancommunity/mpfb2/blob/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/LICENSE.ASSETS.md",
+    "base_mesh_url": "https://raw.githubusercontent.com/makehumancommunity/mpfb2/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/src/mpfb/data/3dobjs/base.obj",
+    "targets_used": [
+      "caucasian-male-young.target.gz",
+      "caucasian-male-old.target.gz",
+      "head-rectangular.target.gz",
+      "head-fat-decr.target.gz",
+      "chin-bones-incr.target.gz",
+      "chin-prominent-incr.target.gz",
+      "l-cheek-bones-incr.target.gz",
+      "r-cheek-bones-incr.target.gz"
+    ],
+    "gplv3_code_used": false
+  },
+  "clean_room_attestation": "CC0 1.0 Universal data assets from makehumancommunity/mpfb2 (LICENSE.ASSETS.md) + procedural headwear/hair; zero GPLv3 code, zero raw third-party photos/videos, zero brand logos, appearance-only.",
+  "files": [
+    {
+      "path": "appearance.json",
+      "sha256": "094bb4fcbff7b7f916523769c567807f4509b5484c3a9bf2d054c54d210b20c8",
+      "bytes": 2822
+    },
+    {
+      "path": "meshes\\byron_nelson_head.glb",
+      "sha256": "47ad05a5400863a4e5bd329f69d5e91167ca67f3a2bf44be6c2bc3dd45858170",
+      "bytes": 370360
+    },
+    {
+      "path": "meshes\\byron_nelson_head.mtl",
+      "sha256": "e9c960be1810599433d636550f4dc6e23a7f7228590ac7d051be91bba9238295",
+      "bytes": 801
+    },
+    {
+      "path": "meshes\\byron_nelson_head.obj",
+      "sha256": "7eaee9d739da75ec9054e85d4f06fc3d5be58cdf84eacdcebd48772cd592f37d",
+      "bytes": 755344
+    },
+    {
+      "path": "meshes\\byron_nelson_head.stl",
+      "sha256": "46487d32ad627649f086bb50589cb0bec2eac83f33d6343ebe21b6d7e2233fca",
+      "bytes": 568184
+    },
+    {
+      "path": "meshes\\byron_nelson_head_cap_off.glb",
+      "sha256": "1c49fa2b7f52047d80e452e1f8221d85841cf0616911b8c42435621245bf3538",
+      "bytes": 346008
+    },
+    {
+      "path": "meshes\\byron_nelson_head_cap_off.mtl",
+      "sha256": "726963f21ce44d407ccdc7ed5f055c40ae990013c8a25cc797eb9e545c6936b5",
+      "bytes": 675
+    },
+    {
+      "path": "meshes\\byron_nelson_head_cap_off.obj",
+      "sha256": "48fa60948d15e4000e94ceaf94df9d2ecd7388733a80c710a07d490ac0212ef3",
+      "bytes": 705892
+    },
+    {
+      "path": "meshes\\byron_nelson_head_cap_off.stl",
+      "sha256": "3e23d39e009d8b7cebf2a117c91a2e918dee6388ea40203ada2e79c6f5df0c4b",
+      "bytes": 531784
+    },
+    {
+      "path": "previews\\byron_nelson_hm08_qc.png",
+      "sha256": "9cf97baa7bc0cc36c45a9bec44f5814b23891f56768653436e1b28b19ef8bf2a",
+      "bytes": 656478
+    }
+  ]
+}

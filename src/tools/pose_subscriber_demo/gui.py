@@ -33,16 +33,16 @@ __all__ = ["MainWidget"]
 # landmarks to draw a line between. Names match what
 # :func:`forward_kinematics` actually emits.
 _SKELETON_SEGMENTS: tuple[tuple[str, str], ...] = (
-    ("pelvis", "spine"),
-    ("spine", "torso"),
-    ("torso", "left_shoulder"),
-    ("torso", "right_shoulder"),
-    ("left_shoulder", "left_elbow"),
-    ("left_elbow", "left_wrist"),
-    ("left_wrist", "left_hand"),
-    ("right_shoulder", "right_elbow"),
-    ("right_elbow", "right_wrist"),
-    ("right_wrist", "right_hand"),
+    ("pelvis", "spine_top"),
+    ("spine_top", "torso_top"),
+    ("torso_top", "l_shoulder"),
+    ("torso_top", "r_shoulder"),
+    ("l_shoulder", "l_elbow"),
+    ("l_elbow", "l_wrist"),
+    ("l_wrist", "l_hand"),
+    ("r_shoulder", "r_elbow"),
+    ("r_elbow", "r_wrist"),
+    ("r_wrist", "r_hand"),
 )
 
 
@@ -141,6 +141,10 @@ class MainWidget(QtWidgets.QWidget):
 
     @QtCore.pyqtSlot(object)
     def _on_pose_received(self, payload: Any) -> None:
+        if self._subscription is None:
+            # Paused or cleaned up: a payload already queued from the transport
+            # thread must not repaint a backgrounded or torn-down widget.
+            return
         if not isinstance(payload, dict):
             logger.debug(
                 "pose_subscriber_demo: dropping non-dict payload of type %s",

@@ -439,3 +439,36 @@ def test_main_with_as_of_and_expiring_within_days(
             ]
         )
     assert code == 0 and "EXPIRING SOON" in caplog.text and "src/m.py:f" in caplog.text
+
+
+@pytest.mark.unit
+def test_checked_in_architecture_budget_exceptions_all_suppress_a_current_violation() -> (
+    None
+):
+    """A stale exception is dead weight and silently re-permits a future regression.
+
+    If the function it names is already back within budget, the exception is no
+    longer doing anything - and it would hide the next overshoot without review.
+    Tracked by issue #16441 alongside expiry renewal.
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    config = mod._load_config(
+        repo_root, Path("scripts/config/architecture_budget.json")
+    )
+    active, _invalid = mod._collect_active_exceptions(config)
+    max_function_lines = int(config.get("max_function_lines", 100))
+    max_parameters = int(config.get("max_parameters", 8))
+
+    findings: set[tuple[str, str, str]] = set()
+    for path in mod._tracked_python_files(repo_root):
+        if not mod._is_production_python(path, repo_root):
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        for finding in mod.analyze_python_file(
+            path,
+            max_function_lines=max_function_lines,
+            max_parameters=max_parameters,
+        ):
+            findings.add((rel, finding.symbol, finding.rule))
+
+    assert sorted(active - findings) == []

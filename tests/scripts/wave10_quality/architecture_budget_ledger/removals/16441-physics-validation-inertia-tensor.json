@@ -1,0 +1,11 @@
+{
+  "issue": 16441,
+  "reason": "PhysicsValidator.validate_inertia_tensor is back at the 100-line budget, so its stale function-lines exception was dropped (#16441)",
+  "removed": [
+    [
+      "src/shared/python/model_generation/core/physics_validation.py",
+      "PhysicsValidator.validate_inertia_tensor",
+      "function-lines"
+    ]
+  ]
+}
