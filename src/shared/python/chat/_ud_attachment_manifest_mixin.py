@@ -21,9 +21,7 @@ from chat._ud_attachment_manifest_handlers import (
 class UdAttachmentManifestMixin:
     """Release dedup manifest entries when the backend rejects ``file_upload``."""
 
-    def _track_pending_attachment_bubble(
-        self, sha256: str | None, filename: str, bubble
-    ) -> None:
+    def _track_pending_attachment_bubble(self, filename: str, bubble) -> None:
         """Track pending bubbles using the dock's pending-delivery list."""
         if FILE_UPLOAD_BACKEND_DELIVERED:
             return
@@ -31,7 +29,7 @@ class UdAttachmentManifestMixin:
         if pending is None:
             pending = []
             self._attachment_bubbles_pending_delivery = pending
-        pending.append((filename, sha256, bubble))
+        pending.append((filename, bubble))
 
     def _drop_attachment_manifest_sha(self, sha256: str) -> None:
         drop_attachment_manifest_sha(self, sha256)

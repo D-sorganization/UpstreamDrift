@@ -49,24 +49,20 @@ def attachment_bubble_implies_accepted(text: str) -> bool:
 
 
 def format_attachment_pending_bubble(filename: str) -> str:
-    """Return the bubble text shown while an attachment awaits delivery."""
     return f"{ATTACHMENT_PENDING_PREFIX} {filename}]"
 
 
 def format_attachment_deduplicated_bubble(filename: str, *, delivered: bool) -> str:
-    """Return the bubble text for an attachment already in the manifest."""
     if delivered:
         return f"[Uploaded file (deduplicated): {filename}]"
     return f"{ATTACHMENT_DEDUP_PREFIX} {filename}]"
 
 
 def format_attachment_rejection_bubble(filename: str, detail: str) -> str:
-    """Return the bubble text for a rejected attachment with backend detail."""
     return f"{ATTACHMENT_REJECTED_PREFIX} {filename}] {detail}"
 
 
 def format_attachment_accepted_bubble(filename: str) -> str:
-    """Return the bubble text for an attachment accepted by the backend."""
     return f"[Uploaded file: {filename}]"
 
 
@@ -132,9 +128,7 @@ class MessagingMixin:
 
     # ── Input affordances ───────────────────────────────────────────
 
-    def _pending_attachment_bubbles(
-        self,
-    ) -> list[tuple[str, str, ChatMessageBubble]]:
+    def _pending_attachment_bubbles(self) -> list[tuple[str, ChatMessageBubble]]:
         pending = getattr(self, "_attachment_bubbles_pending_delivery", None)
         if pending is None:
             pending = []
@@ -142,11 +136,11 @@ class MessagingMixin:
         return pending
 
     def _track_pending_attachment_bubble(
-        self, sha256: str | None, filename: str, bubble: ChatMessageBubble
+        self, filename: str, bubble: ChatMessageBubble
     ) -> None:
         if FILE_UPLOAD_BACKEND_DELIVERED:
             return
-        self._pending_attachment_bubbles().append((sha256, filename, bubble))
+        self._pending_attachment_bubbles().append((filename, bubble))
 
     def _apply_file_upload_rejection(self, detail: str) -> bool:
         """Update pending attachment bubbles when the backend rejects file_upload."""
@@ -157,13 +151,8 @@ class MessagingMixin:
         pending = self._pending_attachment_bubbles()
         if not pending:
             return False
-        manifest = getattr(self, "_attachment_manifest_by_sha", None)
         while pending:
-            sha256, filename, bubble = pending.pop(0)
-            # A rejected upload was never delivered: forget it so the same
-            # file is resent instead of being reported as deduplicated.
-            if sha256 is not None and manifest is not None:
-                manifest.pop(sha256, None)
+            filename, bubble = pending.pop(0)
             bubble.set_content(format_attachment_rejection_bubble(filename, detail))
         return True
 
@@ -177,6 +166,7 @@ class MessagingMixin:
             self._attachment_manifest_by_sha = manifest
         is_dup = entry.sha256 in manifest
         if not is_dup:
+            manifest[entry.sha256] = asdict(entry)
             b64 = base64.b64encode(data).decode("ascii")
             self._send_ws(
                 {
@@ -186,7 +176,6 @@ class MessagingMixin:
                     "content": b64,
                 }
             )
-            manifest[entry.sha256] = asdict(entry)
             if FILE_UPLOAD_BACKEND_DELIVERED:
                 accepted = format_attachment_accepted_bubble(entry.filename)
                 self._add_bubble("user", accepted)
@@ -194,9 +183,7 @@ class MessagingMixin:
                 bubble = self._add_bubble(
                     "user", format_attachment_pending_bubble(entry.filename)
                 )
-                self._track_pending_attachment_bubble(
-                    entry.sha256, entry.filename, bubble
-                )
+                self._track_pending_attachment_bubble(entry.filename, bubble)
         else:
             text = format_attachment_deduplicated_bubble(
                 entry.filename, delivered=FILE_UPLOAD_BACKEND_DELIVERED
@@ -205,11 +192,9 @@ class MessagingMixin:
         return entry, is_dup
 
     def attachment_manifest(self) -> list[dict[str, Any]]:
-        """Return the delivered attachment manifest entries."""
         return list(getattr(self, "_attachment_manifest_by_sha", {}).values())
 
     def add_action_chip(self, chip: ActionChipModel) -> ChatMessageBubble:
-        """Render ``chip`` as an assistant bubble and return the bubble."""
         return self._add_bubble("assistant", format_action_chip_text(chip))
 
     def _on_upload(self) -> None:
@@ -247,7 +232,7 @@ class MessagingMixin:
         else:
             pending_text = format_attachment_pending_bubble(filename)
             bubble = self._add_bubble("user", pending_text)
-            self._track_pending_attachment_bubble(None, filename, bubble)
+            self._track_pending_attachment_bubble(filename, bubble)
 
     def _on_mic_toggle(self) -> None:
         if self._voice_manager.is_recording:
@@ -416,7 +401,6 @@ class MessagingMixin:
         _sessions.remove_context_session(self, session_id)
 
     def breadcrumb_labels(self) -> list[str]:
-        """Return the breadcrumb labels for the current context stack."""
         return _sessions.breadcrumb_labels(self)
 
     def _refresh_breadcrumb(self) -> None:
