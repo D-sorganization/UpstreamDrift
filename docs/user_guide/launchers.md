@@ -32,6 +32,7 @@ Installed console scripts in `pyproject.toml`:
 - `sidekick`: Standalone Sidekick assistant (`sidekick.__main__:main`)
 - `ud-sim`: Headless simulation runner (`src.sim_run.cli:main`)
 - `ud-sim-mcp`: Stdio MCP server for `sim_run` (`src.sim_run.mcp:main`)
+- `ud-swing`: Motion dataset inspector (`src.shared.python.motion_datasets.cli:main`)
 
 _Note: `launch_golf_suite.py` is retained only as a deprecated compatibility shim for older scripts._
 
