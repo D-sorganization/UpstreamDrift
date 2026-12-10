@@ -5,7 +5,12 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from typing import Final
-import xml.etree.ElementTree as ET
+
+# nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
+from xml.etree.ElementTree import Element  # type-only; all parsing is defused
+
+import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 HELD_DRIVER_HEAD: Final[str] = "assets/club_heads/driver-head-460cc.xml"
 _HAND_TOKENS: Final[tuple[str, ...]] = ("hand", "finger", "thumb", "palm")
@@ -24,16 +29,16 @@ class ShaftError(RuntimeError):
     """Shaft is not jointed segments with logged tip deflection."""
 
 
-def _parse(path: Path) -> ET.Element:
+def _parse(path: Path) -> Element:
     try:
         return ET.parse(path).getroot()
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise HeldAssetError(f"unparseable MJCF {path}: {exc}") from exc
 
 
-def _capsule_hands(root_el: ET.Element, source: Path) -> list[str]:
+def _capsule_hands(root_el: Element, source: Path) -> list[str]:
     found: list[str] = []
-    stack: list[tuple[ET.Element, str | None]] = [(root_el, None)]
+    stack: list[tuple[Element, str | None]] = [(root_el, None)]
     while stack:
         el, body = stack.pop()
         name = (el.get("name") or "").lower()

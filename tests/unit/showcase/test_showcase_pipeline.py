@@ -62,6 +62,18 @@ def test_include_tree_guards(tmp_path: Path) -> None:
         mg.resolve_include_tree(main)
 
 
+def test_include_tree_rejects_dtd_and_entities(tmp_path: Path) -> None:
+    bomb = (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE mujoco [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;">]>'
+        '<mujoco><worldbody><body name="left_hand">'
+        '<geom type="mesh" mesh="&lol2;"/></body></worldbody></mujoco>\n'
+    )
+    path = _write(tmp_path / "bomb.xml", bomb)
+    with pytest.raises(mg.HeldAssetError, match="unparseable"):
+        mg.resolve_include_tree(path)
+
+
 def _shaft_model(tmp_path: Path, segments: int = 2) -> Path:
     seg = '<body name="shaft_segment_{}"><joint type="hinge"/></body>'
     bodies = "".join(seg.format(i) for i in range(segments))
