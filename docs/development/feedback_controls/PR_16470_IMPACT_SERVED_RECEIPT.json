@@ -1,0 +1,15 @@
+{
+  "mount": "/impact-explorer-app",
+  "release_revision": "a239d250d3bf9a3856a90644d419bec260783e8d",
+  "assets_verified": 76,
+  "javascript_assets": 5,
+  "total_bytes": 2804364,
+  "index_references": [
+    "/impact-explorer-app/assets/index-CU-UuABX.js",
+    "/impact-explorer-app/assets/react-vendor-DjFNwwcj.js",
+    "/impact-explorer-app/assets/katex-iVNSI_mN.js",
+    "/impact-explorer-app/assets/katex-x_CSpnfL.css",
+    "/impact-explorer-app/assets/index-ByQMvKwJ.css"
+  ],
+  "missing_artifact_status": 404
+}
