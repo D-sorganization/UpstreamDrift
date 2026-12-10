@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from fastapi import APIRouter, HTTPException
 
 from ..contracts.flare import (
@@ -36,6 +38,25 @@ def calculate_flare(request: FlareRequest) -> FlareResponse:
         )
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    non_finite = sorted(
+        name
+        for name, value in {
+            "height_m": design.height,
+            "diameter_m": design.diameter,
+            "exit_velocity_m_s": design.exit_velocity,
+            "heat_release_kw": design.heat_release,
+            "radiation_intensity_kw_m2": design.radiation_intensity,
+            "combustion_efficiency": efficiency,
+            **{f"{zone}_m": distance for zone, distance in zones.items()},
+        }.items()
+        if not math.isfinite(value)
+    )
+    if non_finite:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Non-finite flare outputs: {', '.join(non_finite)}",
+        )
 
     return FlareResponse(
         design=FlareDesignOut(
