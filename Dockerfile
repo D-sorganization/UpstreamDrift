@@ -53,7 +53,12 @@ RUN set -eu;     case "$(dpkg --print-architecture)" in       amd64) triple=x86_
 RUN pip install --upgrade pip==26.2.1 && pip install maturin==1.13.3
 
 # Cargo needs the git CLI to fetch the tools-core git dependency reliably.
-ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+# Raise Cargo's network retry/timeout above its defaults (retry=2,
+# http timeout=30s): transient crates.io stalls otherwise abort the
+# maturin build below (UD #16485).
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    CARGO_NET_RETRY=10 \
+    CARGO_HTTP_TIMEOUT=120
 
 # Build each PyO3 crate's wheel into /wheels. Keep this list in lock-step with
 # the maturin build loop in .github/workflows/ci-standard.yml.
@@ -69,8 +74,20 @@ RUN set -eu; \
         rust_core/upstream-muscle \
         rust_core/upstream-motion-matching \
         rust_core/ai_backend; do \
-        maturin build --release --features python \
-            -m "$crate/Cargo.toml" --out /wheels || exit 1; \
+        built=0; \
+        for attempt in 1 2 3; do \
+            if maturin build --release --features python \
+                -m "$crate/Cargo.toml" --out /wheels; then \
+                built=1; \
+                break; \
+            fi; \
+            echo "maturin build for ${crate} attempt ${attempt} failed; retrying..." >&2; \
+            if [ "${attempt}" -lt 3 ]; then sleep $((attempt * 10)); fi; \
+        done; \
+        if [ "${built}" -ne 1 ]; then \
+            echo "maturin build for ${crate} failed after 3 attempts" >&2; \
+            exit 1; \
+        fi; \
     done; \
     ls -1 /wheels; \
     test -n "$(ls /wheels/upstream_physics-*.whl 2>/dev/null)" || { \

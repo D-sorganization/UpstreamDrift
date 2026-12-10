@@ -581,6 +581,35 @@ def test_dockerfile_maturin_loop_rejects_done_and_and_compound_chain(
     assert any("done &&" in f for f in _failures(tmp_path))
 
 
+def test_dockerfile_maturin_loop_accepts_bounded_retry_loop() -> None:
+    """Issue #16485: a bounded retry loop with exit 1 on exhaustion fails closed."""
+    dockerfile = (
+        "RUN set -eu; for crate in rust_core/upstream-physics; do "
+        "built=0; for attempt in 1 2 3; do "
+        'if maturin build --release -m "$crate/Cargo.toml" --out /wheels; then '
+        "built=1; break; fi; "
+        'if [ "${attempt}" -lt 3 ]; then sleep $((attempt * 10)); fi; done; '
+        'if [ "${built}" -ne 1 ]; then echo "failed after 3 attempts" >&2; '
+        "exit 1; fi; done; ls -1 /wheels"
+    )
+
+    assert guard.dockerfile_maturin_loop_failures(dockerfile) == []
+
+
+def test_dockerfile_maturin_loop_rejects_retry_loop_without_exhaustion_guard() -> None:
+    """A retry loop that never fails the layer still poisons /wheels."""
+    dockerfile = (
+        "RUN set -eu; for crate in rust_core/upstream-physics; do "
+        "built=0; for attempt in 1 2 3; do "
+        'if maturin build --release -m "$crate/Cargo.toml" --out /wheels; then '
+        "built=1; break; fi; done; done; ls -1 /wheels"
+    )
+
+    assert any(
+        "fail closed" in f for f in guard.dockerfile_maturin_loop_failures(dockerfile)
+    )
+
+
 def test_dockerfile_lockfile_pin_drift_rejects_downgraded_pin() -> None:
     """Dockerfile must not downgrade packages pinned in requirements.lock."""
     failures = guard.dockerfile_lockfile_pin_drift_failures(
