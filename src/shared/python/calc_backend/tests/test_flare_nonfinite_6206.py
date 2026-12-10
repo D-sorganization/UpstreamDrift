@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import math
 
+import pytest
 from calc_backend.app import app
 from fastapi.testclient import TestClient
+
+pytestmark = pytest.mark.unit
 
 PATH = "/api/calc/flare"
 OVERFLOW_INPUTS = {
