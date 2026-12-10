@@ -386,6 +386,8 @@ sidekick = "sidekick.__main__:main"
 ud-sim = "src.sim_run.cli:main"
 # Stdio MCP adapter for the sim_run Agent API (#15020).
 ud-sim-mcp = "src.sim_run.mcp:main"
+# Motion dataset inspector CLI (Motion Datasets 2/5, #16462).
+ud-swing = "src.shared.python.motion_datasets.cli:main"
 
 [project.entry-points."upstream_drift.engines"]
 # Third-party engines register here via pyproject.toml:

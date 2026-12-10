@@ -1,0 +1,10 @@
+"""Shared motion dataset schemas, guards and tooling.
+
+Part of the Motion Datasets series serving the MultiSenseGolf (#16344) and
+NYCU GolfPose (#16430) integrations:
+
+* :mod:`canonical` -- SI-unit, Z-up ``CanonicalSwingTrajectory`` schema.
+* :mod:`inspect_html` -- deterministic static HTML inspector for a canonical
+  trajectory.
+* :mod:`cli` -- the ``ud-swing`` command line entry point.
+"""
