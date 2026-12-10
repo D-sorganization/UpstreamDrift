@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from pathlib import Path
 
 ACTIONLINT_VERSION = "1.7.7"
@@ -40,8 +42,60 @@ def _fetch_download_script() -> bytes:
     return result.stdout
 
 
+def _cached_binary_path() -> Path:
+    """Return the shared cache path for the pinned release (``RUNNER_TEMP`` or tmp)."""
+    base = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir()))
+    return base / f"actionlint-{ACTIONLINT_VERSION}"
+
+
+def _is_usable_binary(candidate: Path) -> bool:
+    return candidate.is_file() and candidate.stat().st_size > 0
+
+
+def _publish_to_cache(downloaded: Path, dest: Path) -> Path:
+    """Atomically publish ``downloaded`` at ``dest`` so readers never see a partial copy.
+
+    The first publisher wins: a caller that loses the race (or cannot replace
+    the destination while another process holds it open, which Windows
+    reports as ``PermissionError``) reuses the already-published binary.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staging = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copy2(downloaded, staging)
+        staging.chmod(0o755)
+        last_error: PermissionError | None = None
+        for attempt in range(5):
+            if _is_usable_binary(dest):
+                return dest
+            try:
+                os.replace(staging, dest)
+                last_error = None
+                break
+            except PermissionError as exc:
+                last_error = exc
+                if _is_usable_binary(dest):
+                    return dest
+                time.sleep(0.05 * (attempt + 1))
+        if last_error is not None:
+            raise last_error
+    finally:
+        staging.unlink(missing_ok=True)
+    if not _is_usable_binary(dest):
+        raise RuntimeError("actionlint download completed but binary is missing")
+    return dest
+
+
 def resolve_actionlint_binary(root: Path | None = None) -> Path:
-    """Return an actionlint executable path, downloading a pinned release if needed."""
+    """Return an actionlint executable path, downloading a pinned release if needed.
+
+    Parallel callers (for example pytest-xdist workers sharing one checkout)
+    must never download into the same target: concurrent extraction into a
+    shared ``root/actionlint`` corrupts the tarball mid-read. Each download
+    therefore runs in its own temporary directory, and the finished binary is
+    published to the cache with an atomic replace. A previously published
+    cache entry is reused without re-downloading.
+    """
     root = root or _repo_root()
     env_path = os.environ.get("ACTIONLINT_PATH")
     if env_path:
@@ -49,6 +103,10 @@ def resolve_actionlint_binary(root: Path | None = None) -> Path:
         if not candidate.is_file():
             raise FileNotFoundError(f"ACTIONLINT_PATH does not exist: {candidate}")
         return candidate
+
+    cached = _cached_binary_path()
+    if _is_usable_binary(cached):
+        return cached
 
     for name in ("actionlint", "./actionlint"):
         found = shutil.which(name)
@@ -63,21 +121,21 @@ def resolve_actionlint_binary(root: Path | None = None) -> Path:
         tmp.write(script_body)
         script_path = Path(tmp.name)
     try:
-        subprocess.run(
-            ["bash", str(script_path), ACTIONLINT_VERSION],
-            cwd=root,
-            check=True,
-        )
+        with tempfile.TemporaryDirectory(prefix="actionlint-download-") as dl_dir:
+            dl_root = Path(dl_dir)
+            subprocess.run(
+                ["bash", str(script_path), ACTIONLINT_VERSION],
+                cwd=dl_root,
+                check=True,
+            )
+            downloaded = dl_root / "actionlint"
+            if not _is_usable_binary(downloaded):
+                raise RuntimeError(
+                    "actionlint download completed but binary is missing"
+                )
+            return _publish_to_cache(downloaded, cached)
     finally:
         script_path.unlink(missing_ok=True)
-    downloaded = root / "actionlint"
-    if not downloaded.is_file():
-        raise RuntimeError("actionlint download completed but binary is missing")
-    dest = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "actionlint"
-    shutil.copy2(downloaded, dest)
-    dest.chmod(0o755)
-    downloaded.unlink(missing_ok=True)
-    return dest
 
 
 def run_actionlint(
