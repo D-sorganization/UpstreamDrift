@@ -197,10 +197,11 @@ def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
 def test_committed_header_tracks_the_pinned_tools_gitlink() -> None:
     """A vendor/ud-tools pin bump must regenerate the committed header.
 
-    #16476: main's base header still named the old Tools commit after the pin
-    moved, and --shard cannot repair a header, so the post-merge publisher
-    stayed red. Pin only the tools_pin predicate: a repo-wide --check gate was
-    deliberately retired by #16118.
+    A pin bump that skips ``--write`` leaves the header's ``tools_pin`` behind
+    the gitlink, and ``--shard`` cannot repair a header, so the post-merge
+    publisher stays red. Pin only the ``tools_pin`` predicate: a repo-wide
+    ``--check`` gate was deliberately retired by #16118. The #16476 v2
+    regeneration itself shipped in #16481; this keeps the invariant guarded.
     """
     from tests.helpers.seam_guards import require_vendor_path
 
