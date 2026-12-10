@@ -30,7 +30,7 @@ class AttachmentManifestHost(Protocol):
 
 
 def drop_attachment_manifest_sha(host: AttachmentManifestHost, sha256: str) -> None:
-    """Drop a manifest entry so a rejected upload can be retried."""
+    """Drop the tracked manifest entry for ``sha256`` so a retry is not deduped."""
     manifest = getattr(host, "_attachment_manifest_by_sha", None)
     if manifest is not None:
         manifest.pop(sha256, None)
@@ -47,7 +47,10 @@ def _pending_item_sha256(
 
 
 def apply_file_upload_rejection(host: AttachmentManifestHost, detail: str) -> bool:
-    """Update pending attachment bubbles when the backend rejects file_upload."""
+    """Rewrite pending attachment bubbles as rejected and drop their manifest entries.
+
+    Return True when at least one pending delivery was rewritten.
+    """
     if FILE_UPLOAD_BACKEND_DELIVERED:
         return False
     if not file_upload_error_detail(detail):
@@ -68,7 +71,10 @@ def ingest_attachment_path(
     path: Path,
     max_bytes: int = MAX_ATTACHMENT_BYTES,
 ) -> tuple[AttachmentIntakeEntry, bool]:
-    """Ingest an attachment and record its sha256 on the pending bubble."""
+    """Ingest an attachment path and record its hash on the pending bubble.
+
+    Return the intake entry and whether the upload was deduplicated.
+    """
     entry, is_dup = MessagingMixin._ingest_attachment_path(host, path, max_bytes)
     if is_dup or FILE_UPLOAD_BACKEND_DELIVERED:
         return entry, is_dup
