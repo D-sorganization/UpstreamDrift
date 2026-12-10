@@ -213,6 +213,7 @@ def test_docstring_rule_matches_public_api_only() -> None:
     assert not any("test_example" in message for message in messages)
 
 
+@pytest.mark.unit
 def test_check_ast_issues_skips_pinned_tools_child_copy_docstrings(
     tmp_path,
 ) -> None:
@@ -232,6 +233,7 @@ def test_check_ast_issues_skips_pinned_tools_child_copy_docstrings(
     assert not any("missing docstring" in issue[1] for issue in issues)
 
 
+@pytest.mark.unit
 def test_check_ast_issues_flags_shared_path_without_tools_counterpart(
     tmp_path,
 ) -> None:
