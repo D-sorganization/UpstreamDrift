@@ -19,6 +19,8 @@ from src.shared.python.calc_backend.routers.pressure_drop import (
     calculate_pressure_drop,
 )
 
+pytestmark = pytest.mark.unit
+
 _BASE: dict[str, Any] = {
     "pipe_diameter_m": 0.1,
     "pipe_length_m": 100.0,
