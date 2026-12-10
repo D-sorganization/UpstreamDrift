@@ -9,6 +9,7 @@ fields instead of reporting success without numbers.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from src.shared.python.calc_backend.contracts.acid_gas_dewpoint import (
     AcidGasDewpointRequest,
 )
 from src.shared.python.calc_backend.routers.acid_gas_dewpoint import (
+    _require_finite_outputs,
     calculate_acid_gas_dewpoint,
 )
 
@@ -57,5 +59,24 @@ class TestAcidGasDewpointNonFinite6206:
             )
 
     def test_zero_fraction_component_keeps_null_dewpoint(self) -> None:
-        response = calculate_acid_gas_dewpoint(_request())
+        response = calculate_acid_gas_dewpoint(_request(hf_fraction=0.0))
         assert response.components["HF"].dewpoint_c is None
+
+    def test_component_only_non_finite_pressure_fails_closed(self) -> None:
+        result = SimpleNamespace(
+            pressure_pa=101325.0,
+            h2o_vapor_pressure_pa=1.0,
+            h2o_partial_pressure_pa=1.0,
+            hf_vapor_pressure_pa=float("inf"),
+            hf_partial_pressure_pa=1.0,
+            hcl_vapor_pressure_pa=1.0,
+            hcl_partial_pressure_pa=1.0,
+            h2s_vapor_pressure_pa=1.0,
+            h2s_partial_pressure_pa=1.0,
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            _require_finite_outputs(result)  # type: ignore[arg-type]
+        assert exc_info.value.status_code == 422
+        detail = str(exc_info.value.detail)
+        assert "hf.vapor_pressure_pa" in detail
+        assert "pressure_pa" not in detail.replace("hf.vapor_pressure_pa", "")
