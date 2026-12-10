@@ -33,19 +33,15 @@ def _parse(path: Path) -> ET.Element:
 
 def _capsule_hands(root_el: ET.Element, source: Path) -> list[str]:
     found: list[str] = []
-
-    def walk(el: ET.Element, hand_body: str | None) -> None:
-        body = hand_body
-        if el.tag == "body" and any(
-            t in (el.get("name") or "").lower() for t in _HAND_TOKENS
-        ):
+    stack: list[tuple[ET.Element, str | None]] = [(root_el, None)]
+    while stack:
+        el, body = stack.pop()
+        name = (el.get("name") or "").lower()
+        if el.tag == "body" and any(t in name for t in _HAND_TOKENS):
             body = el.get("name") or "<unnamed hand body>"
         if el.tag == "geom" and body is not None and el.get("type") == "capsule":
             found.append(f"{body} in {source.name}")
-        for child in el:
-            walk(child, body)
-
-    walk(root_el, None)
+        stack.extend((child, body) for child in el)
     return found
 
 
@@ -60,8 +56,7 @@ def resolve_include_tree(root_file: Path) -> tuple[Path, ...]:
     def visit(path: Path, stack: tuple[Path, ...]) -> None:
         resolved = path.resolve()
         if resolved in stack:
-            chain = " -> ".join(p.name for p in (*stack, resolved))
-            raise HeldAssetError(f"include cycle detected: {chain}")
+            raise HeldAssetError(f"include cycle detected at {resolved.name}")
         if resolved in seen:
             return
         seen.add(resolved)
@@ -75,9 +70,7 @@ def resolve_include_tree(root_file: Path) -> tuple[Path, ...]:
             target = (resolved.parent / ref).resolve()
             held = HELD_DRIVER_HEAD
             if target.as_posix().endswith(held) or Path(ref).as_posix().endswith(held):
-                raise HeldAssetError(
-                    f"held asset in MJCF include tree: {ref} (UD#16429)"
-                )
+                raise HeldAssetError(f"held asset in include tree: {ref} (UD#16429)")
             if not target.is_file():
                 raise HeldAssetError(f"missing include {ref} referenced by {resolved}")
             visit(target, (*stack, resolved))
@@ -85,8 +78,7 @@ def resolve_include_tree(root_file: Path) -> tuple[Path, ...]:
     visit(root_file, ())
     if capsule_hands:
         raise ProceduralHandError(
-            f"procedural capsule hand geometry is not canonical skinned hand "
-            f"(PR #16162): {', '.join(capsule_hands)}"
+            f"procedural capsule hand (PR #16162): {capsule_hands}"
         )
     return tuple(ordered)
 

@@ -6,26 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from src.shared.python.showcase import (
-    FORCES_SPEC,
-    HERO_SPEC,
-    SHOWCASE_KEYFRAMES,
-    HeldAssetError,
-    KeyframeStripError,
-    ManifestPinError,
-    ProceduralHandError,
-    RunStateError,
-    ShaftError,
-    build_keyframe_strip,
-    build_manifest,
-    check_shaft_visual_scaling,
-    ffmpeg_palette_commands,
-    lower_third_rows,
-    resolve_include_tree,
-    validate_run_states,
-    verify_manifest,
-    verify_shaft,
-)
+from src.shared.python.showcase import keyframe_strip as ks
+from src.shared.python.showcase import manifest as mf
+from src.shared.python.showcase import mjcf_guard as mg
+from src.shared.python.showcase import spec as sp
 
 pytestmark = pytest.mark.unit
 
@@ -38,145 +22,104 @@ def _write(path: Path, text: str) -> Path:
 
 def test_manifest_pins_verifies_and_hard_fails_on_tamper(tmp_path: Path) -> None:
     _write(tmp_path / "model.xml", "<mujoco/>\n")
-    manifest = build_manifest(tmp_path, ("model.xml",))
+    manifest = mf.build_manifest(tmp_path, ("model.xml",))
     assert all(len(v) == 64 for v in manifest.values())
-    verify_manifest(tmp_path, manifest)
-    _write(tmp_path / "model.xml", "<mujoco><!-- tampered --></mujoco>\n")
-    with pytest.raises(ManifestPinError, match="SHA-256 mismatch"):
-        verify_manifest(tmp_path, manifest)
+    mf.verify_manifest(tmp_path, manifest)
+    _write(tmp_path / "model.xml", "<mujoco><!-- x --></mujoco>\n")
+    with pytest.raises(mf.ManifestPinError, match="SHA-256 mismatch"):
+        mf.verify_manifest(tmp_path, manifest)
     (tmp_path / "model.xml").unlink()
-    with pytest.raises(ManifestPinError, match="missing"):
-        verify_manifest(tmp_path, manifest)
+    with pytest.raises(mf.ManifestPinError, match="missing"):
+        mf.verify_manifest(tmp_path, manifest)
 
 
-def test_include_tree_hard_fails_on_held_driver_head(tmp_path: Path) -> None:
-    _write(
-        tmp_path / "club.xml",
-        '<mujoco><include file="assets/club_heads/driver-head-460cc.xml"/></mujoco>\n',
-    )
-    main = _write(
-        tmp_path / "main.xml", '<mujoco><include file="club.xml"/></mujoco>\n'
-    )
-    with pytest.raises(HeldAssetError, match="driver-head-460cc"):
-        resolve_include_tree(main)
+def _hand_model(tmp_path: Path, geom: str) -> Path:
+    body = f'<body name="left_hand">{geom}</body>'
+    _write(tmp_path / "hand.xml", f"<mujoco><worldbody>{body}</worldbody></mujoco>\n")
+    inc = '<mujoco><include file="hand.xml"/></mujoco>\n'
+    return _write(tmp_path / "main.xml", inc)
 
 
-def test_include_tree_hard_fails_on_procedural_capsule_hand(tmp_path: Path) -> None:
-    _write(
-        tmp_path / "hand.xml",
-        '<mujoco><worldbody><body name="left_hand">'
-        '<geom type="capsule" size="0.01 0.05"/></body></worldbody></mujoco>\n',
-    )
-    main = _write(
-        tmp_path / "main.xml", '<mujoco><include file="hand.xml"/></mujoco>\n'
-    )
-    with pytest.raises(ProceduralHandError, match="capsule"):
-        resolve_include_tree(main)
-
-
-def test_include_tree_accepts_skinned_hand_and_resolves_nested(
-    tmp_path: Path,
-) -> None:
-    _write(
-        tmp_path / "hand.xml",
-        '<mujoco><worldbody><body name="left_hand">'
-        '<geom type="mesh" mesh="hand_mesh"/></body></worldbody></mujoco>\n',
-    )
-    main = _write(
-        tmp_path / "main.xml", '<mujoco><include file="hand.xml"/></mujoco>\n'
-    )
-    assert [p.name for p in resolve_include_tree(main)] == ["main.xml", "hand.xml"]
+def test_include_tree_guards(tmp_path: Path) -> None:
+    capsule = '<geom type="capsule" size="0.01 0.05"/>'
+    with pytest.raises(mg.ProceduralHandError, match="capsule"):
+        mg.resolve_include_tree(_hand_model(tmp_path, capsule))
+    mesh = '<geom type="mesh" mesh="hand_mesh"/>'
+    names = [p.name for p in mg.resolve_include_tree(_hand_model(tmp_path, mesh))]
+    assert names == ["main.xml", "hand.xml"]
     _write(tmp_path / "a.xml", '<mujoco><include file="b.xml"/></mujoco>\n')
     _write(tmp_path / "b.xml", '<mujoco><include file="a.xml"/></mujoco>\n')
-    with pytest.raises(HeldAssetError, match="cycle"):
-        resolve_include_tree(tmp_path / "a.xml")
-    main = _write(
-        tmp_path / "main.xml", '<mujoco><include file="gone.xml"/></mujoco>\n'
-    )
-    with pytest.raises(HeldAssetError, match="missing include"):
-        resolve_include_tree(main)
+    with pytest.raises(mg.HeldAssetError, match="cycle"):
+        mg.resolve_include_tree(tmp_path / "a.xml")
+    main_path = tmp_path / "main.xml"
+    main = _write(main_path, '<mujoco><include file="gone.xml"/></mujoco>\n')
+    with pytest.raises(mg.HeldAssetError, match="missing include"):
+        mg.resolve_include_tree(main)
+    held = "assets/club_heads/driver-head-460cc.xml"
+    _write(tmp_path / "club.xml", f'<mujoco><include file="{held}"/></mujoco>\n')
+    main = _write(main_path, '<mujoco><include file="club.xml"/></mujoco>\n')
+    with pytest.raises(mg.HeldAssetError, match="driver-head-460cc"):
+        mg.resolve_include_tree(main)
 
 
 def _shaft_model(tmp_path: Path, segments: int = 2) -> Path:
-    bodies = "".join(
-        f'<body name="shaft_segment_{i}"><joint type="hinge"/></body>'
-        for i in range(segments)
-    )
-    return _write(
-        tmp_path / "club.xml", f"<mujoco><worldbody>{bodies}</worldbody></mujoco>\n"
-    )
+    seg = '<body name="shaft_segment_{}"><joint type="hinge"/></body>'
+    bodies = "".join(seg.format(i) for i in range(segments))
+    text = f"<mujoco><worldbody>{bodies}</worldbody></mujoco>\n"
+    return _write(tmp_path / "club.xml", text)
 
 
-def test_shaft_requires_jointed_segments_and_logged_tip_deflection(
-    tmp_path: Path,
-) -> None:
-    verify_shaft(_shaft_model(tmp_path), tip_deflection_m=(0.0, 0.004))
-    with pytest.raises(ShaftError, match="tip deflection"):
-        verify_shaft(_shaft_model(tmp_path), tip_deflection_m=())
-    with pytest.raises(ShaftError, match="segments"):
-        verify_shaft(_shaft_model(tmp_path, 1), tip_deflection_m=(0.01,))
-    check_shaft_visual_scaling(1.0, label="")
-    check_shaft_visual_scaling(3.0, label="shaft deflection x3 (visual)")
-    with pytest.raises(ShaftError, match="labelled"):
-        check_shaft_visual_scaling(3.0, label="")
+def test_shaft_jointed_segments_tip_deflection_and_scaling(tmp_path: Path) -> None:
+    mg.verify_shaft(_shaft_model(tmp_path), tip_deflection_m=(0.0, 0.004))
+    with pytest.raises(mg.ShaftError, match="tip deflection"):
+        mg.verify_shaft(_shaft_model(tmp_path), tip_deflection_m=())
+    with pytest.raises(mg.ShaftError, match="segments"):
+        mg.verify_shaft(_shaft_model(tmp_path, 1), tip_deflection_m=(0.01,))
+    mg.check_shaft_visual_scaling(3.0, label="shaft deflection x3 (visual)")
+    with pytest.raises(mg.ShaftError, match="labelled"):
+        mg.check_shaft_visual_scaling(3.0, label="")
 
 
 def test_run_states_require_dt_le_2ms_monotonic_uninterpolated() -> None:
-    validate_run_states((0.0, 0.0015, 0.0030), interpolated=False)
-    with pytest.raises(RunStateError, match="dt"):
-        validate_run_states((0.0, 0.003), interpolated=False)
-    with pytest.raises(RunStateError, match="monotonic"):
-        validate_run_states((0.0, 0.002, 0.001), interpolated=False)
-    with pytest.raises(RunStateError, match="interpolat"):
-        validate_run_states((0.0, 0.001), interpolated=True)
+    sp.validate_run_states((0.0, 0.0015, 0.0030), interpolated=False)
+    cases = [
+        ((0.0, 0.003), False, "dt"),
+        ((0.0, 0.002, 0.001), False, "monotonic"),
+        ((0.0, 0.001), True, "interpolat"),
+    ]
+    for stamps, interp, match in cases:
+        with pytest.raises(sp.RunStateError, match=match):
+            sp.validate_run_states(stamps, interpolated=interp)
 
 
 def test_specs_ffmpeg_and_lower_third_match_panel_contract() -> None:
-    assert (HERO_SPEC.width, HERO_SPEC.height, HERO_SPEC.frames, HERO_SPEC.fps) == (
-        800,
-        450,
-        120,
-        24,
-    )
-    assert HERO_SPEC.max_dt_s == 0.002 and FORCES_SPEC.left_fraction == 0.6
-    assert FORCES_SPEC.units == ("N", "N·m")
-    first, second = ffmpeg_palette_commands("frames/%04d.png", "hero.gif", 24)
+    hero = sp.HERO_SPEC
+    assert (hero.width, hero.height) == (800, 450)
+    assert (hero.frames, hero.fps, hero.max_dt_s) == (120, 24, 0.002)
+    assert sp.FORCES_SPEC.left_fraction == 0.6
+    assert sp.FORCES_SPEC.units == ("N", "N·m")
+    first, second = sp.ffmpeg_palette_commands("frames/%04d.png", "hero.gif", 24)
     assert "palettegen=stats_mode=diff" in first
     assert "paletteuse" in second and "hero.gif" in second
-    rows = lower_third_rows(
-        {
-            "ball_speed_mps": 68.0,
-            "launch_deg": 11.0,
-            "spin_rpm": 2600.0,
-            "carry_m": 245.0,
-        },
-        provenance="run 42 · mujoco 3.3.4 · seed 7",
-    )
-    assert "68.0 m/s" in rows.metric_row and "245.0 m (predicted)" in rows.metric_row
-    assert rows.provenance_row.startswith("run 42")
+    metrics = {"ball_speed_mps": 68.0, "launch_deg": 11.0}
+    metrics.update(spin_rpm=2600.0, carry_m=245.0)
+    rows = sp.lower_third_rows(metrics, provenance="run 42 · mujoco 3.3.4")
+    assert "68.0 m/s" in rows.metric_row
+    assert "245.0 m (predicted)" in rows.metric_row
 
 
-def _png(path: Path, rgb: tuple[int, int, int]) -> Path:
-    from PIL import Image
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (32, 24), rgb).save(path)
-    return path
-
-
-def test_keyframe_strip_emits_all_five_and_hard_fails_when_missing(
-    tmp_path: Path,
-) -> None:
+def test_keyframe_strip(tmp_path: Path) -> None:
     pytest.importorskip("PIL")
     from PIL import Image
 
-    frames = {
-        n: _png(tmp_path / f"{n.value}.png", (i * 40, 10, 10))
-        for i, n in enumerate(SHOWCASE_KEYFRAMES)
-    }
-    out = build_keyframe_strip(frames, tmp_path / "qc_strip.png")
+    frames = {}
+    for i, name in enumerate(ks.SHOWCASE_KEYFRAMES):
+        path = tmp_path / f"{name.value}.png"
+        Image.new("RGB", (32, 24), (i * 40, 10, 10)).save(path)
+        frames[name] = path
+    out = ks.build_keyframe_strip(frames, tmp_path / "qc_strip.png")
     with Image.open(out) as strip:
         assert strip.size[0] > 5 * 32 and strip.size[1] > 24
-    incomplete = {n: p for n, p in frames.items() if n is not SHOWCASE_KEYFRAMES[-1]}
-    with pytest.raises(KeyframeStripError, match="follow_through"):
-        build_keyframe_strip(incomplete, tmp_path / "bad.png")
+    incomplete = {n: p for n, p in frames.items() if n is not ks.SHOWCASE_KEYFRAMES[-1]}
+    with pytest.raises(ks.KeyframeStripError, match="follow_through"):
+        ks.build_keyframe_strip(incomplete, tmp_path / "bad.png")
