@@ -21,7 +21,7 @@ class AttachmentManifestHost(Protocol):
 
     _attachment_manifest_by_sha: dict[str, dict[str, Any]]
     _attachment_bubbles_pending_delivery: list[
-        tuple[str, str | None, ChatMessageBubble] | tuple[str, ChatMessageBubble]
+        tuple[str | None, str, ChatMessageBubble] | tuple[str, ChatMessageBubble]
     ]
 
     def _send_ws(self, payload: dict[str, Any]) -> None: ...
@@ -36,13 +36,13 @@ def drop_attachment_manifest_sha(host: AttachmentManifestHost, sha256: str) -> N
 
 
 def _pending_item_sha256(
-    item: tuple[str, str | None, ChatMessageBubble] | tuple[str, ChatMessageBubble],
-) -> tuple[str, str | None, ChatMessageBubble]:
+    item: tuple[str | None, str, ChatMessageBubble] | tuple[str, ChatMessageBubble],
+) -> tuple[str | None, str, ChatMessageBubble]:
     if len(item) == 2:
         filename, bubble = item
-        return filename, None, bubble
-    filename, sha256, bubble = item
-    return filename, sha256, bubble
+        return None, filename, bubble
+    sha256, filename, bubble = item
+    return sha256, filename, bubble
 
 
 def apply_file_upload_rejection(host: AttachmentManifestHost, detail: str) -> bool:
@@ -54,7 +54,7 @@ def apply_file_upload_rejection(host: AttachmentManifestHost, detail: str) -> bo
     if not pending:
         return False
     while pending:
-        filename, sha256, bubble = _pending_item_sha256(pending.pop(0))
+        sha256, filename, bubble = _pending_item_sha256(pending.pop(0))
         bubble.set_content(format_attachment_rejection_bubble(filename, detail))
         if sha256:
             drop_attachment_manifest_sha(host, sha256)
@@ -74,5 +74,5 @@ def ingest_attachment_path(
         return entry, is_dup
     last = pending[-1]
     if len(last) == 2 and last[0] == entry.filename:
-        pending[-1] = (entry.filename, entry.sha256, last[1])
+        pending[-1] = (entry.sha256, entry.filename, last[1])
     return entry, is_dup
