@@ -78,10 +78,9 @@ def _assert_non_finite_422(
 ) -> None:
     assert exc_info.value.status_code == 422
     detail = exc_info.value.detail
-    assert isinstance(detail, dict)
-    assert detail["code"] == "NON_FINITE_OUTPUT"
-    assert detail["field"] == field
-    assert "non-finite" in str(detail["message"]).lower()
+    assert isinstance(detail, str)
+    assert field in detail
+    assert "non-finite" in detail.lower()
 
 
 def test_wgs_reactor_finite_outputs_succeed(monkeypatch: pytest.MonkeyPatch) -> None:

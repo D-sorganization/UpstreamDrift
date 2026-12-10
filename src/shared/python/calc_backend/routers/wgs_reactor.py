@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 
 from fastapi import APIRouter, HTTPException
 
@@ -16,24 +17,21 @@ from ..contracts.wgs_reactor import (
 router = APIRouter(prefix="/api/calc/wgs-reactor", tags=["wgs-reactor"])
 
 
-def _require_finite(value: float, field_name: str) -> float:
-    """Fail closed when an engine output is NaN or +/-Infinity (Tools#6309).
+def _require_finite_outputs(stage: str, values: Mapping[str, float]) -> None:
+    """Postcondition (#6206): fail closed when an engine output is non-finite.
 
-    Pydantic serializes non-finite floats as JSON ``null``, so without this
-    guard a finite request that overflowed inside the engine would still
-    answer HTTP 200 with missing numbers.
+    A finite request can still overflow inside the engine; reporting HTTP 200
+    would serialize ``inf``/``nan`` as JSON ``null`` and imply success.
     """
-    if not math.isfinite(value):
+    bad = sorted(name for name, value in values.items() if not math.isfinite(value))
+    if bad:
         raise HTTPException(
             status_code=422,
-            detail={
-                "status": "NUMERICAL_FAILURE",
-                "code": "NON_FINITE_OUTPUT",
-                "field": field_name,
-                "message": f"non-finite {field_name} in WGS reactor result: {value!r}",
-            },
+            detail=(
+                f"WGS {stage} result exceeds the finite numeric range "
+                f"(non-finite: {', '.join(bad)})"
+            ),
         )
-    return value
 
 
 @router.post("", response_model=WGSReactorResponse)
@@ -68,17 +66,23 @@ def calculate_wgs(request: WGSReactorRequest) -> WGSReactorResponse:
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    equilibrium = WGSEquilibriumOut(
-        conversion_pct=_require_finite(eq["conversion"], "conversion_pct"),
-        composition={
-            species: _require_finite(value, f"composition.{species}")
-            for species, value in eq["composition"].items()
+    _require_finite_outputs(
+        "equilibrium",
+        {
+            "conversion_pct": eq["conversion"],
+            "h2_co_ratio": eq["h2_co_ratio"],
+            "equilibrium_constant": eq["equilibrium_constant"],
+            "heat_released_kj": eq["heat_released"],
+            **{f"composition.{k}": v for k, v in eq["composition"].items()},
         },
-        h2_co_ratio=_require_finite(eq["h2_co_ratio"], "h2_co_ratio"),
-        equilibrium_constant=_require_finite(
-            eq["equilibrium_constant"], "equilibrium_constant"
-        ),
-        heat_released_kj=_require_finite(eq["heat_released"], "heat_released_kj"),
+    )
+
+    equilibrium = WGSEquilibriumOut(
+        conversion_pct=eq["conversion"],
+        composition=eq["composition"],
+        h2_co_ratio=eq["h2_co_ratio"],
+        equilibrium_constant=eq["equilibrium_constant"],
+        heat_released_kj=eq["heat_released"],
     )
 
     sizing = None
@@ -90,19 +94,17 @@ def calculate_wgs(request: WGSReactorRequest) -> WGSReactorResponse:
                 temperature=request.temperature_k,
                 catalyst_type=request.catalyst_type,
             )
-            sizing = WGSSizingOut(
-                reactor_volume_m3=_require_finite(
-                    sz["reactor_volume"], "reactor_volume_m3"
-                ),
-                catalyst_volume_m3=_require_finite(
-                    sz["catalyst_volume"], "catalyst_volume_m3"
-                ),
-                diameter_m=_require_finite(sz["diameter"], "diameter_m"),
-                length_m=_require_finite(sz["length"], "length_m"),
-                heat_duty_kw=_require_finite(sz["heat_duty"], "heat_duty_kw"),
-                ghsv=_require_finite(sz["ghsv"], "ghsv"),
-            )
+            sizing_values = {
+                "reactor_volume_m3": sz["reactor_volume"],
+                "catalyst_volume_m3": sz["catalyst_volume"],
+                "diameter_m": sz["diameter"],
+                "length_m": sz["length"],
+                "heat_duty_kw": sz["heat_duty"],
+                "ghsv": sz["ghsv"],
+            }
         except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _require_finite_outputs("sizing", sizing_values)
+        sizing = WGSSizingOut(**sizing_values)
 
     return WGSReactorResponse(equilibrium=equilibrium, sizing=sizing)
