@@ -707,6 +707,36 @@ class _PinkFrameFit:
         self.marker_rms_m = float(marker_rms_m)
 
 
+def _pink_frame_fits(frame_residuals: Any) -> list[_PinkFrameFit]:
+    """Build per-frame fits from Pink residuals (#16441).
+
+    DbC:
+        precondition: each residual exposes ``weld_translation_error_m``
+            (float) and ``marker_errors_m`` (mapping of str to float).
+        postcondition: non-finite closure errors and empty/non-finite
+            marker errors contribute 0.0, matching the former inlined
+            blocks in ``_solve_pink_ik``.
+    """
+    fits: list[_PinkFrameFit] = []
+    for residual in frame_residuals:
+        values = list(residual.marker_errors_m.values())
+        fits.append(
+            _PinkFrameFit(
+                closure_error_m=(
+                    float(residual.weld_translation_error_m)
+                    if np.isfinite(residual.weld_translation_error_m)
+                    else 0.0
+                ),
+                marker_rms_m=(
+                    float(np.mean(values))
+                    if values and all(np.isfinite(values))
+                    else 0.0
+                ),
+            )
+        )
+    return fits
+
+
 def _solve_pink_ik(
     ctx: PipelineContext,
     lane: Lane,
@@ -750,22 +780,7 @@ def _solve_pink_ik(
     q_ik = pink_result.configurations
     errors = marker_errors(kin, q_ik, lane.points)
 
-    fits = [
-        _PinkFrameFit(
-            closure_error_m=(
-                float(r.weld_translation_error_m)
-                if np.isfinite(r.weld_translation_error_m)
-                else 0.0
-            ),
-            marker_rms_m=(
-                float(np.mean(list(r.marker_errors_m.values())))
-                if r.marker_errors_m
-                and all(np.isfinite(list(r.marker_errors_m.values())))
-                else 0.0
-            ),
-        )
-        for r in pink_result.frame_residuals
-    ]
+    fits = _pink_frame_fits(pink_result.frame_residuals)
     q_smooth = smooth_lane(q_ik, lane, REFERENCE_CUTOFF_HZ)
     audit_result = pink_service.audit_trajectory(q_smooth, solve_req, ik_opts)
     all_converged = bool(pink_result.passed)
@@ -817,22 +832,7 @@ def _solve_pink_ik(
         "qualification_state": "qualified" if is_qualified else "disqualified",
     }
     q_ref = q_smooth
-    ref_fits = [
-        _PinkFrameFit(
-            closure_error_m=(
-                float(r.weld_translation_error_m)
-                if np.isfinite(r.weld_translation_error_m)
-                else 0.0
-            ),
-            marker_rms_m=(
-                float(np.mean(list(r.marker_errors_m.values())))
-                if r.marker_errors_m
-                and all(np.isfinite(list(r.marker_errors_m.values())))
-                else 0.0
-            ),
-        )
-        for r in audit_result.frame_residuals
-    ]
+    ref_fits = _pink_frame_fits(audit_result.frame_residuals)
     ref_errors = marker_errors(kin, q_ref, lane.points)
     return q_ik, q_ref, fits, ref_fits, errors, ref_errors, constrained_ik_dict
 
@@ -1270,18 +1270,20 @@ def _maybe_replay_sensitivity(
 def _simulate_and_receipt(
     ctx: PipelineContext,
     lane: Lane,
-    kin: Any,
-    sim: Any,
-    adapter: Any,
+    cal_res: _CalibrateAndScaleResult,
     labels: tuple[str, ...],
     q_ref: np.ndarray,
-    cal_res: _CalibrateAndScaleResult,
     base_spec: dict[str, Any],
     ik_report: dict[str, Any],
     provenance: BaseSpecProvenance | None = None,
 ) -> dict[str, Any]:
-    """Execute forward dynamics tracking replay, renders, and receipt generation."""
+    """Execute forward dynamics tracking replay, renders, and receipt generation.
+
+    ``kin``/``sim``/``adapter`` are read from ``cal_res`` (#16441) so the
+    signature stays within the parameters budget without a new bundle type.
+    """
     args = ctx.args
+    kin, sim, adapter = cal_res.kin, cal_res.sim, cal_res.adapter
     tracking = getattr(args, "tracking", "kkt")
     q_track = smooth_lane_into_receipt(q_ref, lane, TRACKING_CUTOFF_HZ, sim, ik_report)
     zmp = lane_reference_zmp(sim, lane, q_track)
@@ -1592,12 +1594,9 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     return _simulate_and_receipt(
         ctx,
         lane,
-        cal_res.kin,
-        cal_res.sim,
-        cal_res.adapter,
+        cal_res,
         labels,
         q_ref,
-        cal_res,
         base_spec,
         ik_report,
         run.provenance,

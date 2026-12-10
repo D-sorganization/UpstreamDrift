@@ -1,0 +1,16 @@
+{
+  "issue": 16441,
+  "reason": "_solve_pink_ik met the function-lines budget after extracting the duplicated _pink_frame_fits block, and _simulate_and_receipt met the parameters budget by reading kin/sim/adapter from the existing _CalibrateAndScaleResult bundle (#16441)",
+  "removed": [
+    [
+      "src/shared/python/motion_matching/pipeline/cli.py",
+      "_solve_pink_ik",
+      "function-lines"
+    ],
+    [
+      "src/shared/python/motion_matching/pipeline/cli.py",
+      "_simulate_and_receipt",
+      "parameters"
+    ]
+  ]
+}
