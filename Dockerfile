@@ -168,13 +168,20 @@ RUN python -m pip install --upgrade --no-cache-dir pip==26.2.1 && \
 
 # MuJoCo headless rendering + health check
 # X11/XCB/PyQt6 libs removed — not needed in a headless API server
+#
 # Upgrade AFTER the install: a pre-install upgrade only refreshes packages
 # already in the base, so transitive security fixes pulled in by the new
 # packages (e.g. libdbus via libglib2.0, libc-bin) stay at base versions and
-# the Trivy HIGH/CRITICAL gate fails on fixed CVEs (#16437). Running the
-# upgrade last also changes this layer's cache key, so the shared BuildKit
-# cache cannot resurrect a stale pre-fix apt layer.
-RUN apt-get update && \
+# the Trivy HIGH/CRITICAL gate fails on fixed CVEs (#16437).
+#
+# BuildKit also reuses this layer until the instruction text or the base
+# digest changes, so a pinned base can keep serving stale Debian packages
+# for days after a point/security upload. The CI build passes a per-run
+# token, which changes this layer's cache key and makes apt resolve the
+# current suite before the scanner runs (#16438).
+ARG APT_REFRESH_TOKEN=steady-state
+RUN echo "apt-refresh:${APT_REFRESH_TOKEN}" && \
+    apt-get update && \
     apt-get install -y --no-install-recommends \
     libc-bin \
     libc6 \

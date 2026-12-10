@@ -1,0 +1,80 @@
+{
+  "issue": 16432,
+  "golfer_slug": "tiger_woods",
+  "rev": "rev2_hm08",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-09T10:47:00Z",
+  "era_notes": "Circa 2000 tour look: athletic jawline, close-cropped fade, Sunday red mock/polo collar, black tour cap.",
+  "upstream_provenance": {
+    "repo": "https://github.com/makehumancommunity/mpfb2",
+    "commit_sha": "3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+    "license": "CC0 1.0 Universal",
+    "license_url": "https://github.com/makehumancommunity/mpfb2/blob/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/LICENSE.ASSETS.md",
+    "base_mesh_url": "https://raw.githubusercontent.com/makehumancommunity/mpfb2/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/src/mpfb/data/3dobjs/base.obj",
+    "targets_used": [
+      "african-male-young.target.gz",
+      "asian-male-young.target.gz",
+      "caucasian-male-young.target.gz",
+      "head-rectangular.target.gz",
+      "head-fat-decr.target.gz",
+      "chin-bones-incr.target.gz",
+      "chin-prominent-incr.target.gz",
+      "l-cheek-bones-incr.target.gz",
+      "r-cheek-bones-incr.target.gz"
+    ],
+    "gplv3_code_used": false
+  },
+  "clean_room_attestation": "CC0 1.0 Universal data assets from makehumancommunity/mpfb2 (LICENSE.ASSETS.md) + procedural headwear/hair; zero GPLv3 code, zero raw third-party photos/videos, zero brand logos, appearance-only.",
+  "files": [
+    {
+      "path": "appearance.json",
+      "sha256": "fa6ad6921731473b4834c1cd1173fa140a98a60d14199d9b90c2ea9c0739fdf6",
+      "bytes": 2812
+    },
+    {
+      "path": "meshes\\tiger_woods_head.glb",
+      "sha256": "e4f41a02dec1e591fdb0595acc33f9d69f17f9b89d1e2393b7a49a841bdcadfe",
+      "bytes": 368756
+    },
+    {
+      "path": "meshes\\tiger_woods_head.mtl",
+      "sha256": "09e027aaa3f3ecc5984ccf4b095b59f7ab5b9eeca79fa7b2cdd2c2a48ca38c95",
+      "bytes": 801
+    },
+    {
+      "path": "meshes\\tiger_woods_head.obj",
+      "sha256": "527ab10e20666e2112092fb8116380eaaa9cb3c2d10cf584752e129061f9846a",
+      "bytes": 751846
+    },
+    {
+      "path": "meshes\\tiger_woods_head.stl",
+      "sha256": "b089ffdf180cec9cdad6146c86ad3d4a0146bf60271ac6e906ec1b3597a509ff",
+      "bytes": 565684
+    },
+    {
+      "path": "meshes\\tiger_woods_head_cap_off.glb",
+      "sha256": "6ba921fd347725d71bd9aa0e081c429aa9ce8a3daa142cf9b4bee18d052179eb",
+      "bytes": 344404
+    },
+    {
+      "path": "meshes\\tiger_woods_head_cap_off.mtl",
+      "sha256": "7f5d8d3bf31e8f7ace5a38e9670b9d436fc718db42875469cce33ddf9046faaa",
+      "bytes": 675
+    },
+    {
+      "path": "meshes\\tiger_woods_head_cap_off.obj",
+      "sha256": "66f4f9d87e17169f425a63826a7b39ff20694ae7cd865e9b0812f460f6249ea8",
+      "bytes": 702426
+    },
+    {
+      "path": "meshes\\tiger_woods_head_cap_off.stl",
+      "sha256": "106560807786541e6969a5c6ddfea14628930c4a92d58fc6cd51ae1e657acf40",
+      "bytes": 529284
+    },
+    {
+      "path": "previews\\tiger_woods_hm08_qc.png",
+      "sha256": "1fb31554ca34b6a1c1c288d25e163c5d383558c8b43c176ff6d99eb136f35b55",
+      "bytes": 541450
+    }
+  ]
+}
