@@ -21,9 +21,11 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.core.constants import GRAVITY_M_S2
+
 SCHEMA_VERSION = "canonical_swing_v1"
 CANONICAL_FRAME_ID = "z_up_rh"
-STANDARD_GRAVITY_M_S2 = 9.80665
+STANDARD_GRAVITY_M_S2 = GRAVITY_M_S2
 _GRAVITY_MAGNITUDE_TOLERANCE = 0.05
 _GRAVITY_AXIS_TOLERANCE = 1e-9
 _TIME_TOLERANCE_S = 1e-9
@@ -463,7 +465,7 @@ class CanonicalSwingTrajectory:
     gravity_m_s2: tuple[float, float, float] = (
         0.0,
         0.0,
-        -STANDARD_GRAVITY_M_S2,
+        -GRAVITY_M_S2,
     )
 
     def __post_init__(self) -> None:
@@ -509,10 +511,10 @@ class CanonicalSwingTrajectory:
                 f"{gravity.tolist()}"
             )
         magnitude = float(np.linalg.norm(gravity))
-        if abs(magnitude - STANDARD_GRAVITY_M_S2) > _GRAVITY_MAGNITUDE_TOLERANCE:
+        if abs(magnitude - GRAVITY_M_S2) > _GRAVITY_MAGNITUDE_TOLERANCE:
             raise GravityContractError(
                 f"gravity magnitude {magnitude:.6f} m/s^2 is not "
-                f"{STANDARD_GRAVITY_M_S2} +/- {_GRAVITY_MAGNITUDE_TOLERANCE}"
+                f"{GRAVITY_M_S2} +/- {_GRAVITY_MAGNITUDE_TOLERANCE}"
             )
         object.__setattr__(
             self, "gravity_m_s2", tuple(float(value) for value in gravity)
@@ -547,6 +549,11 @@ class CanonicalSwingTrajectory:
             }
             if self.force_plates.moment_nm is not None:
                 force_plates["moment_nm"] = self.force_plates.moment_nm
+        provenance = self.provenance
+        native_frame = provenance.native_frame
+        native_length_unit = provenance.native_length_unit
+        native_angle_unit = provenance.native_angle_unit
+        native_force_unit = provenance.native_force_unit
         return {
             "schema_version": self.schema_version,
             "frame_id": self.frame_id,
@@ -561,12 +568,12 @@ class CanonicalSwingTrajectory:
             "keypoints": keypoints,
             "force_plates": force_plates,
             "provenance": {
-                "dataset_id": self.provenance.dataset_id,
-                "native_frame": self.provenance.native_frame.value,
-                "native_length_unit": self.provenance.native_length_unit.value,
-                "native_angle_unit": self.provenance.native_angle_unit.value,
-                "native_force_unit": self.provenance.native_force_unit.value,
-                "notes": self.provenance.notes,
+                "dataset_id": provenance.dataset_id,
+                "native_frame": native_frame.value,
+                "native_length_unit": native_length_unit.value,
+                "native_angle_unit": native_angle_unit.value,
+                "native_force_unit": native_force_unit.value,
+                "notes": provenance.notes,
             },
         }
 

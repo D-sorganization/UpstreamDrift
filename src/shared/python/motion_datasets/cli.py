@@ -110,12 +110,13 @@ def _summary_payload(
     force_plate_names = (
         [] if trajectory.force_plates is None else list(trajectory.force_plates.names)
     )
+    keypoint_times = trajectory.keypoints.time_s
     return {
         "schema_version": trajectory.schema_version,
         "dataset_id": trajectory.provenance.dataset_id,
         "frame_id": trajectory.frame_id,
         "sha256": trajectory.canonical_sha256(),
-        "keypoint_frames": int(trajectory.keypoints.time_s.size),
+        "keypoint_frames": int(keypoint_times.size),
         "keypoint_count": len(trajectory.keypoints.names),
         "keypoint_rate_hz": round(trajectory.keypoint_rate_hz, 6),
         "duration_s": trajectory.duration_s,
