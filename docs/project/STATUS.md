@@ -2,6 +2,30 @@
 
 # UpstreamDrift Project Status
 
+Refreshed by project-steward on 2026-12-10 from GitHub, CI and the
+deferred-validation catalog. `docs/development/planning/catalog.json` has no
+commits since 2026-11-27, so the same 15 records stand and all 15 Board
+decisions remain pending. No charter feature status changed.
+
+Since 2026-11-27, 483 pull requests have merged. Against the P1 grip
+directive: grip epic #15122 (HRG-GB, specifiable procedural grip builder)
+closed on 2026-12-09. Follow-ups #16162 (seat the trail arm on the grip
+closure in every export) and #16114 (closed-loop grip projection in the MuJoCo
+worker) merged, together with grip-spec work (#16115, #16207, #16237, #16247,
+#16296, #16353) and the grip subsystem map (#16327). The GRIP-SEAM pass/fail
+acceptance (trail-arm/hand seating on grip closure without mesh gaps or
+clipping across all export poses) is still open for evidence: #15893 (HRG-GB5
+frozen grip template export) is a draft and has not merged. These merges are
+software evidence only and supply no external-validation evidence.
+
+GitHub shows 108 open issues and 5 open PRs (2 ready, 3 drafts). The two ready
+PRs (#16468, #16470) are calc_backend fail-closed fixes. Main CI is healthy:
+the latest completed workflows on `fbad183ae4` (#16474, 2026-12-10), including
+CI Requires OpenSim, succeeded; only a Development Admission Report was still
+queued at the time of reading. The role's `submit_proposal` tool is not exposed
+in this session, so the cross-cutting resourcing proposal below is still
+unsubmitted; no proposal link or approval is claimed.
+
 Refreshed by project-steward on 2026-11-27 from GitHub, the Runner Dashboard
 and the deferred-validation catalog. The catalog at
 `docs/development/planning/catalog.json` still holds the same 15 records, and
@@ -109,8 +133,8 @@ none of it supplies the missing external evidence.
 
 ## Decisions Needed
 
-- Queue (first recorded 2026-11-27): PRs for P1 grip epic #15122 have stalled. Since 2026-11-06/15, #14745, #15142, #15143, #15146, #15153, #15154 and #15161 have merge conflicts (three of them drafts), and #14798 and #15140 are blocked. Decide which to rebase onto `main` and which to close as superseded. This is routine and stays here.
-- Queue (first recorded 2026-11-27): null-space epic #15494 closed on 2026-11-25 through #15750, but #15546, #15592 and #15609 still reference it and are open. Decide whether they are still in scope or superseded. This is routine and stays here.
+- Queue (first recorded 2026-11-27, updated 2026-12-10): the stalled grip-epic PRs listed on 2026-11-27 (#14745, #15142, #15143, #15146, #15153, #15154, #15161, #14798, #15140) are no longer open; #15142 merged; the others are no longer in the open list. Remaining grip item: draft #15893 (HRG-GB5) is mergeable; decide whether to ready it, since GRIP-SEAM acceptance evidence depends on it. Routine; stays here.
+- Queue (first recorded 2026-11-27, updated 2026-12-10): #15546, #15592 and #15609, which referenced closed null-space epic #15494, are no longer open. Draft #15610 (Refs #15493) and #15584 are still open and mergeable; decide whether they are in scope or superseded. Routine; stays here.
 - Cross-cutting (first recorded 2026-11-27): the DV-9546/9613/9619/9700/10375/10382 items below were first recorded on 2026-09-23 and DV-11408 on 2026-10-04, so all are past the 14-day proposal age. They should go to the Board as one resourcing proposal for external-validation work, filed against UpstreamDrift. The proposal was requested as a staff action in the 2026-11-27 run, but no fleet tool was available in that session, so it has not been submitted and there is no link yet.
 - DV-11408: Board decision pending on whether to resource the [Owner Plan](https://github.com/D-sorganization/UpstreamDrift/blob/main/docs/development/planning/DV-11408.md) (first recorded 2026-10-04); accountable owner, access dates, funding and execution capacity remain unverified.
 - DV-11408: Decide how to obtain and qualify simultaneous physical optical marker capture and multi-camera video of golf swings with calibrated time synchronization; prerequisite evidence remains unavailable.
