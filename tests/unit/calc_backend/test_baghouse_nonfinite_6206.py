@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -11,7 +12,7 @@ from src.shared.python.calc_backend.routers.baghouse import calculate_baghouse
 
 pytestmark = pytest.mark.unit
 
-_OVERFLOW_INPUTS = {
+_OVERFLOW_INPUTS: dict[str, Any] = {
     "gas_flow_kg_s": 1e308,
     "inlet_temp_k": 500.0,
     "pressure_pa": 101325.0,
