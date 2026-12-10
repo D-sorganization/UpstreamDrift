@@ -414,18 +414,10 @@ _PROCESS_CALCULATOR_TESTS = (
     "tests/unit/sidekick/test_ui_modules_importable.py",
     "tests/unit/sidekick/test_wgs_reactor_calculator.py",
 )
-_CALC_BACKEND_TESTS = (
-    "tests/unit/calc_backend",
-    "tests/unit/test_calc_backend_protocols.py",
-)
 _OPTIONAL_COLLECTION_RULES = (
     OptionalCollectionRule(
         path_suffixes=_PROCESS_CALCULATOR_TESTS,
         modules=(_PROCESS_CALCULATOR_ANCHOR,),
-    ),
-    OptionalCollectionRule(
-        path_suffixes=_CALC_BACKEND_TESTS,
-        modules=("src.shared.python.calc_backend.contracts.acid_gas_dewpoint",),
     ),
     OptionalCollectionRule(
         path_suffixes=(

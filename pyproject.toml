@@ -588,7 +588,6 @@ max-complexity = 10
 "src/shared/python/optimization/examples/**" = ["T201"]
 # Runnable docs examples are CLI-style scripts: stdout is how they report results.
 "docs/examples/**" = ["T201"]
-"tests/unit/test_calc_backend_protocols.py" = ["I"]
 "src/shared/python/humanoid_character_builder/__main__.py" = ["T201"]
 # Deferred: mypy follows this file's huge mujoco GUI transitive import
 # tree (209 pre-existing errors across 20 unrelated dependency files --
@@ -749,7 +748,6 @@ testpaths = [
     "src/engines/physics_engines/tests",
     "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/motion_matching/option4_python_bridge/tests",
     "src/shared/python/ai/tests",
-    "src/shared/python/calc_backend/tests",
     "src/shared/python/chat/tests",
     "src/shared/python/humanoid_character_builder/tests",
     "src/shared/python/model_generation/tests",

@@ -29,7 +29,6 @@ __all__ = [
 _SHARED_ROOTS = frozenset(
     {
         "ai",
-        "calc_backend",
         "chat",
         "chat_contracts",
         "compatibility",

@@ -17,10 +17,6 @@
       "max_unmarked_tests": 73,
       "reason": "Unmarked legacy suite failing collection on SUITE_ROOT ImportError (#15106)."
     },
-    "src/shared/python/calc_backend/tests": {
-      "max_unmarked_tests": 170,
-      "reason": "Unmarked legacy suite with pre-existing assertion failures on main (#15106)."
-    },
     "src/shared/python/chat/tests": {
       "max_unmarked_tests": 139,
       "reason": "Unmarked legacy suite with Tools drift mismatch and QtWebSockets dependency (#15106)."

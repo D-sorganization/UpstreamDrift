@@ -548,11 +548,6 @@
       "rule": "function-lines"
     },
     {
-      "path": "src/shared/python/calc_backend/routers/pressure_drop_v2.py",
-      "symbol": "calculate_pressure_drop",
-      "rule": "function-lines"
-    },
-    {
       "path": "src/shared/python/chat/_qt/bubbles.py",
       "symbol": "ChatMessageBubble.__init__",
       "rule": "function-lines"

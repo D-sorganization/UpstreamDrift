@@ -7,8 +7,6 @@
   "measurement": "Per-file sum of JUnit testcase seconds from unit-gate-timings-1/2/3 on the cited merge_group run. Nested test classes are folded into their test module. Files whose sum moved by at least 24 seconds were refreshed from merge_group run 47579142562 (commit a808b94b01c7a202bcfe60a432f929faaa06c29f, jobs 145859485249, 145859485165, 145859485207) so shard 3 does not keep a stale heavy share (#16255). The sum for tests/unit/test_unreal_integration.py was dropped: that module no longer exists, and a weight for an absent module reserves leg time the leg never pays. The gate packs these files longest-first across shard_count legs. workers is the xdist width of that run; these sums are not wall-clock.",
   "files": {
     "src/engines/lower_body_model/tests/test_simulator.py": 0.01,
-    "src/shared/python/calc_backend/tests/test_syngas_water_unknown_preset.py": 0.23,
-    "src/shared/python/calc_backend/tests/test_thermal_profile_physical_guards.py": 0.13,
     "src/shared/python/chat/tests/test_attachment_upload_rejection.py": 0.02,
     "src/shared/python/humanoid_character_builder/tests/test_body_parameters_override_serialization.py": 0.04,
     "src/shared/python/model_generation/tests/test_inertia_principal_triangle.py": 0.02,
@@ -1472,8 +1470,6 @@
     "tests/unit/body_part_viz/test_viewer_strobe_controls_15663.py": 0.4,
     "tests/unit/body_segment_parameters/test_consumer_tables_are_whole_rows.py": 0.02,
     "tests/unit/body_segment_parameters/test_de_leva_1996_table4.py": 0.94,
-    "tests/unit/calc_backend/test_syngas_water_nonfinite_oracle6.py": 0.46,
-    "tests/unit/calc_backend/test_syngas_water_router_units.py": 0.18,
     "tests/unit/character_builder/test_character_mass_total.py": 4.0,
     "tests/unit/character_builder/test_cmb11_cross_engine_export_parity.py": 2.41,
     "tests/unit/character_builder/test_cmb12_desktop_walkthrough.py": 2.9,

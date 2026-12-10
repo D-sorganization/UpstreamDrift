@@ -1,1 +1,1 @@
-{"schema_version": 2, "path": "calc_backend/routers/flare.py", "record": {"path": "calc_backend/routers/flare.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}}
+{"schema_version": 2, "path": "calc_backend/routers/flare.py", "record": {"path": "calc_backend/routers/flare.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}}

@@ -435,14 +435,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/shared/python/calc_backend/tests/test_calc_backend.py",
-      "line": 102,
-      "column": null,
-      "severity": "error",
-      "message": "\"Callable[[MutableMapping[str, Any], Callable[[], Awaitable[MutableMapping[str, Any]]], Callable[[MutableMapping[str, Any]], Awaitable[None]]], Awaitable[None]]\" has no attribute \"router\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/_constraint_manager.py",
       "line": 102,
       "column": null,
@@ -2723,14 +2715,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/shared/python/calc_backend/tests/test_calc_backend.py",
-      "line": 83,
-      "column": null,
-      "severity": "error",
-      "message": "\"Callable[[MutableMapping[str, Any], Callable[[], Awaitable[MutableMapping[str, Any]]], Callable[[MutableMapping[str, Any]], Awaitable[None]]], Awaitable[None]]\" has no attribute \"routes\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py",
       "line": 841,
       "column": null,
@@ -2739,27 +2723,11 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/shared/python/calc_backend/tests/test_calc_backend.py",
-      "line": 85,
-      "column": null,
-      "severity": "error",
-      "message": "\"Callable[[MutableMapping[str, Any], Callable[[], Awaitable[MutableMapping[str, Any]]], Callable[[MutableMapping[str, Any]], Awaitable[None]]], Awaitable[None]]\" has no attribute \"router\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_session_mixin.py",
       "line": 85,
       "column": null,
       "severity": "error",
       "message": "\"_SessionMixin\" has no attribute \"_notify\"",
-      "code": "attr-defined"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_calc_backend.py",
-      "line": 87,
-      "column": null,
-      "severity": "error",
-      "message": "\"Callable[[MutableMapping[str, Any], Callable[[], Awaitable[MutableMapping[str, Any]]], Callable[[MutableMapping[str, Any]], Awaitable[None]]], Awaitable[None]]\" has no attribute \"routes\"",
       "code": "attr-defined"
     },
     {
@@ -2776,14 +2744,6 @@
       "column": null,
       "severity": "error",
       "message": "\"_RenderMixin\" has no attribute \"ax\"",
-      "code": "attr-defined"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_calc_backend.py",
-      "line": 92,
-      "column": null,
-      "severity": "error",
-      "message": "\"Callable[[MutableMapping[str, Any], Callable[[], Awaitable[MutableMapping[str, Any]]], Callable[[MutableMapping[str, Any]], Awaitable[None]]], Awaitable[None]]\" has no attribute \"routes\"",
       "code": "attr-defined"
     },
     {
@@ -2936,14 +2896,6 @@
       "column": null,
       "severity": "error",
       "message": "Invalid index type \"str\" for \"dict[tuple[str, str | None, str | None, str | None, float | None], BaseAgentAdapter]\"; expected type \"tuple[str, str | None, str | None, str | None, float | None]\"",
-      "code": "index"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 288,
-      "column": null,
-      "severity": "error",
-      "message": "Value of type \"Any | None\" is not indexable",
       "code": "index"
     },
     {
@@ -3427,76 +3379,12 @@
       "code": "union-attr"
     },
     {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 155,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"code\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 219,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"code\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 220,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"message\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 221,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"details\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 303,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"code\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 304,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"message\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 330,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"ErrorDetail | None\" has no attribute \"code\"",
-      "code": "union-attr"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/pinocchio_golf/ui/simulation_mixin.py",
       "line": 377,
       "column": null,
       "severity": "error",
       "message": "Item \"None\" of \"QWidget | None\" has no attribute \"deleteLater\"",
       "code": "union-attr"
-    },
-    {
-      "path": "src/shared/python/calc_backend/tests/test_standard_response.py",
-      "line": 147,
-      "column": null,
-      "severity": "error",
-      "message": "Need type annotation for \"response\"",
-      "code": "var-annotated"
     },
     {
       "path": "src/engines/physics_engines/pinocchio/python/pinocchio_golf/ui/simulation_mixin.py",
