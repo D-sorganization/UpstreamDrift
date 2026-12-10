@@ -20,6 +20,8 @@ EXPECTED_WIDTH = 1280
 EXPECTED_HEIGHT = 640
 ONE_MB_BYTES = 1_000_000
 
+pytestmark = pytest.mark.unit
+
 
 def _load_generator() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
