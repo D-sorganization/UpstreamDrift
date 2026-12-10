@@ -1,10 +1,6 @@
 name: Dataset Denylist
 
-# Issue #16461: raw dataset payloads (archives / opaque binaries) must never
-# land in git. The shared denylist lives in
-# src/shared/python/dataset_tools/registry.py; this workflow only invokes
-# the thin script wrapper so local and CI decisions cannot drift. The script
-# scans only paths changed against origin/main, so it runs on every PR.
+# #16461: denylisted payloads must never land in git; script scans changed paths.
 on:
   pull_request:
     branches: [main]

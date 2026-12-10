@@ -43,17 +43,13 @@ class TestRegistryContract:
         assert reg.get("synth") is spec
         assert reg.ids() == ("synth",)
 
-    def test_duplicate_registration_fails_closed(self) -> None:
+    def test_registration_fails_closed(self) -> None:
         reg = DatasetRegistry()
         reg.register(_spec())
         with pytest.raises(ValueError, match="duplicate"):
             reg.register(_spec())
-
-    def test_unknown_id_raises(self) -> None:
         with pytest.raises(UnknownDatasetError):
-            DatasetRegistry().get("nope")
-
-    def test_empty_id_rejected(self) -> None:
+            reg.get("nope")
         with pytest.raises(ValueError, match="dataset_id"):
             _spec(dataset_id="  ")
 
@@ -104,15 +100,11 @@ class TestHoldGuards:
 
 
 class TestDenylist:
-    def test_archive_and_binary_artifacts_denied(self) -> None:
+    def test_archive_and_binary_artifacts_denied(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         paths = ["data/raw/dump.zip", "data/x.NPY", "ok/swing.json", "notes.md"]
-        violations = find_denylist_violations(paths)
-        assert violations == ["data/raw/dump.zip", "data/x.NPY"]
-
-    def test_sink_rejects_denylisted_name(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
-        sink = ArtifactSink(tmp_path)
+        assert find_denylist_violations(paths) == ["data/raw/dump.zip", "data/x.NPY"]
         with pytest.raises(DenylistViolationError):
-            sink.write_bytes("pack.tar.gz", b"x")
+            ArtifactSink(tmp_path).write_bytes("pack.tar.gz", b"x")
 
 
 class TestArtifactSink:
@@ -125,13 +117,10 @@ class TestArtifactSink:
         assert sink.manifest()["run/a.json"] == record.sha256
         assert not list((tmp_path / "run").glob("*.tmp"))
 
-    def test_traversal_rejected(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    def test_traversal_and_absolute_rejected(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         sink = ArtifactSink(tmp_path)
         with pytest.raises(LocalOnlyError):
             sink.write_bytes("../escape.txt", b"x")
-
-    def test_absolute_path_rejected(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
-        sink = ArtifactSink(tmp_path)
         with pytest.raises(LocalOnlyError):
             sink.write_bytes(str(tmp_path / "abs.txt"), b"x")
 

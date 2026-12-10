@@ -21,16 +21,6 @@ def _changed_paths() -> list[str]:
         text=True,
         check=False,
     )
-    if out.returncode != 0:
-        # Fall back to the working tree (local pre-push use).
-        out = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=_REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return [line[3:].strip() for line in out.stdout.splitlines() if line.strip()]
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
 
 

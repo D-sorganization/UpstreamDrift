@@ -1,8 +1,7 @@
-"""Unified local-only motion-dataset registry (issue #16461).
+"""Unified local-only motion-dataset registry (#16461).
 
-Datasets resolve only via a per-dataset env var naming a local directory:
-URLs, missing env vars, escaping subpaths, and held datasets fail closed.
-The CI denylist here is shared by ArtifactSink and scripts/check_dataset_denylist.py.
+Datasets resolve only via an env var naming a local directory; URLs,
+missing env vars, escaping subpaths, and held datasets fail closed.
 """
 
 from __future__ import annotations
@@ -59,23 +58,23 @@ _URL_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
 class UnknownDatasetError(KeyError):
-    """Dataset id not in the registry."""
+    pass
 
 
 class DatasetNotFoundError(FileNotFoundError):
-    """Local-only dataset root cannot be located."""
+    pass
 
 
 class LocalOnlyError(ValueError):
-    """Path would leave the local dataset root or go remote."""
+    pass
 
 
 class HeldDatasetError(RuntimeError):
-    """Held dataset used without explicit override."""
+    pass
 
 
 class DenylistViolationError(ValueError):
-    """Artifact name hits the CI denylist."""
+    pass
 
 
 def _is_denylisted(path: str) -> bool:
@@ -83,13 +82,12 @@ def _is_denylisted(path: str) -> bool:
 
 
 def find_denylist_violations(paths: list[str] | tuple[str, ...]) -> list[str]:
-    """Subset of *paths* violating the CI denylist, in input order."""
     return [p for p in paths if _is_denylisted(p)]
 
 
 @dataclass(frozen=True)
 class DatasetSpec:
-    """One local-only dataset. Precondition: non-blank ``dataset_id``."""
+    # Precondition: non-blank dataset_id.
 
     dataset_id: str
     display_name: str
@@ -108,8 +106,6 @@ class DatasetSpec:
 
 
 class DatasetRegistry:
-    """Fail-closed registry of :class:`DatasetSpec` by id."""
-
     def __init__(self) -> None:
         self._specs: dict[str, DatasetSpec] = {}
 
@@ -127,17 +123,10 @@ class DatasetRegistry:
     def ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._specs))
 
-    def __contains__(self, dataset_id: object) -> bool:
-        return dataset_id in self._specs
-
-    def __len__(self) -> int:
-        return len(self._specs)
-
     def is_held(self, dataset_id: str) -> bool:
         return self.get(dataset_id).held
 
     def resolve(self, dataset_id: str, *, allow_held: bool = False) -> Path:
-        """Local root for *dataset_id* (inside env root). Never uses network."""
         spec = self.get(dataset_id)
         if spec.held and not allow_held:
             raise HeldDatasetError(
@@ -171,18 +160,12 @@ class ArtifactRecord:
 
 
 class ArtifactSink:
-    """Contained atomic writer under one local root; denylist enforced."""
-
     def __init__(self, root: Path) -> None:
         if _URL_SCHEME.match(str(root)):
             raise LocalOnlyError(f"artifact sink root must be local: {root!r}")
         self._root = Path(root).expanduser().resolve()
         self._root.mkdir(parents=True, exist_ok=True)
         self._manifest: dict[str, str] = {}
-
-    @property
-    def root(self) -> Path:
-        return self._root
 
     def _contained(self, name: str) -> Path:
         if not name or Path(name).is_absolute() or _URL_SCHEME.match(name):
@@ -210,7 +193,7 @@ class ArtifactSink:
 
 
 def golden_swing() -> dict[str, Any]:
-    """Deterministic synthetic golden swing (SI, Z-up, 60 Hz, 1.2 s)."""
+    # Deterministic synthetic golden swing (SI, Z-up, 60 Hz, 1.2 s).
     names = ("pelvis", "chest", "left_wrist", "right_wrist", "club_head")
     timestamps = [round(i / 60.0, 6) for i in range(73)]
     joints: dict[str, list[list[float]]] = {n: [] for n in names}
@@ -252,7 +235,7 @@ def golden_swing_sha256() -> str:
 
 
 def build_default_registry() -> DatasetRegistry:
-    """Built-ins for #16461 (epics #16344 MultiSenseGolf, #16430 GolfPose)."""
+    # Built-ins for #16461 (epics #16344 MultiSenseGolf, #16430 GolfPose).
     registry = DatasetRegistry()
     registry.register(
         DatasetSpec(
