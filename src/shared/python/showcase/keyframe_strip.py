@@ -36,19 +36,19 @@ def build_keyframe_strip(frames: Mapping[KeyframeName, Path], out_path: Path) ->
         from PIL import Image, ImageDraw
     except ImportError as exc:
         raise KeyframeStripError(f"Pillow is required for the QC strip: {exc}") from exc
-    images = []
+    images: list[Image.Image] = []
     for name in SHOWCASE_KEYFRAMES:
-        with Image.open(frames[name]) as img:
-            images.append(img.convert("RGB").copy())
+        with Image.open(frames[name]) as opened:
+            images.append(opened.convert("RGB").copy())
     width = sum(i.width for i in images) + _PAD_PX * (len(images) - 1)
     height = max(i.height for i in images) + _LABEL_BAND_PX
     strip = Image.new("RGB", (width, height), (18, 18, 20))
     draw = ImageDraw.Draw(strip)
     x = 0
-    for label, img in zip(_LABELS, images, strict=True):
-        strip.paste(img, (x, 0))
-        draw.text((x + 2, img.height + 3), label, fill=(230, 230, 230))
-        x += img.width + _PAD_PX
+    for label, frame in zip(_LABELS, images, strict=True):
+        strip.paste(frame, (x, 0))
+        draw.text((x + 2, frame.height + 3), label, fill=(230, 230, 230))
+        x += frame.width + _PAD_PX
     out_path.parent.mkdir(parents=True, exist_ok=True)
     strip.save(out_path)
     return out_path
