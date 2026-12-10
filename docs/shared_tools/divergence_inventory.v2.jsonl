@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "73a794069bce0b46abcafe3b30b2d39e0d368e1c", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "bf775c15f8ae5f75a69d9242cacbb7aa7c615a1e", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -397,7 +397,7 @@
 {"path": "calc_backend/contracts/base.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/electrode_advancement.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/financial.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/contracts/flare.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/contracts/flare.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/flow_rate.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/ode_solver.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/pressure_drop.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -424,7 +424,7 @@
 {"path": "calc_backend/registry/store.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/wire.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/__init__.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
-{"path": "calc_backend/routers/acid_gas_dewpoint.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/acid_gas_dewpoint.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/baghouse.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/electrode_advancement.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/financial.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -432,7 +432,7 @@
 {"path": "calc_backend/routers/flow_rate.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/ode_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/pressure_drop.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
-{"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
+{"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/psa_mass_balance.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/rotation_converter.py", "classification": "diverged", "package": "calc_backend", "spelling_only": true}
 {"path": "calc_backend/routers/scrubber.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
@@ -450,6 +450,8 @@
 {"path": "calc_backend/tests/test_calc_backend_properties.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_calc_request_finite_inputs.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_endpoint_inventory.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_financial_scrubber_nonfinite_6316.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/tests/test_flare_nonfinite_6206.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_scrubber_convergence_3181.py", "classification": "identical", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_standard_response.py", "classification": "ud-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/tests/test_symbolic_solver.py", "classification": "diverged", "package": "calc_backend", "spelling_only": false}

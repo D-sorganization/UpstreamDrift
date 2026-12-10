@@ -7,8 +7,8 @@ from typing import Any, Final
 
 from fastapi import APIRouter, HTTPException
 
+from ..contracts.base import NonFiniteOutputError, require_finite_outputs
 from ..contracts.scrubber import ScrubberRequest, ScrubberResponse
-from ..nonfinite import require_finite_outputs
 
 router = APIRouter(prefix="/api/calc/scrubber", tags=["scrubber"])
 
@@ -30,7 +30,10 @@ def _as_float(value: Any, field_name: str) -> float:
             status_code=422,
             detail=f"Invalid type for {field_name}: {type(value).__name__}",
         )
-    require_finite_outputs({field_name: converted}, context="Scrubber")
+    try:
+        require_finite_outputs({field_name: converted}, context="Scrubber")
+    except NonFiniteOutputError as exc:
+        raise HTTPException(status_code=422, detail=exc.as_detail()) from exc
     return converted
 
 
@@ -172,5 +175,8 @@ def calculate_scrubber(request: ScrubberRequest) -> ScrubberResponse:
         ),
         caustic_requirement=caustic_result,
     )
-    require_finite_outputs(response.model_dump(), context="Scrubber")
+    try:
+        require_finite_outputs(response.model_dump(), context="Scrubber")
+    except NonFiniteOutputError as exc:
+        raise HTTPException(status_code=422, detail=exc.as_detail()) from exc
     return response

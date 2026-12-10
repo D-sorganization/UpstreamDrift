@@ -62,23 +62,28 @@ class TestRequireFiniteOutputs:
     """The shared postcondition reports nested paths."""
 
     def test_reports_nested_paths(self) -> None:
-        from calc_backend.nonfinite import require_finite_outputs
+        from calc_backend.contracts.base import (
+            NonFiniteOutputError,
+            require_finite_outputs,
+        )
 
         payload = {
             "results": {"ok": 1.0, "bad": float("inf")},
             "projections": [{"year": 1, "value": float("nan")}],
         }
-        with pytest.raises(HTTPException) as exc_info:
+        with pytest.raises(NonFiniteOutputError) as exc_info:
             require_finite_outputs(payload)
-        detail = cast(dict[str, Any], exc_info.value.detail)
-        assert exc_info.value.status_code == 422
-        assert detail["non_finite_fields"] == [
+        assert exc_info.value.non_finite_fields == [
+            "projections[0].value",
+            "results.bad",
+        ]
+        assert exc_info.value.as_detail()["non_finite_fields"] == [
             "projections[0].value",
             "results.bad",
         ]
 
     def test_accepts_finite_payload(self) -> None:
-        from calc_backend.nonfinite import require_finite_outputs
+        from calc_backend.contracts.base import require_finite_outputs
 
         require_finite_outputs({"a": 1.0, "b": [2, {"c": 3.5}]})
 
