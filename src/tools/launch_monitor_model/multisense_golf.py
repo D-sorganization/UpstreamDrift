@@ -110,7 +110,11 @@ def _require_channels(headers: list[str]) -> None:
 
 
 def _parse_cell(raw: str, *, directional: bool) -> tuple[float, str]:
-    """Return ``(value, status)`` for one published cell, never inventing zero."""
+    """Return ``(value, status)`` for one published cell, never inventing zero.
+
+    A non-finite literal (``nan``, ``inf`` or a float overflow) is not a
+    measurement: it is reported as unparseable rather than as a value.
+    """
     text = raw.strip()
     if text in {"", _MISSING}:
         return math.nan, "missing"
@@ -118,10 +122,15 @@ def _parse_cell(raw: str, *, directional: bool) -> tuple[float, str]:
         match = _DIRECTION_PATTERN.match(text)
         if match:
             sign = 1.0 if match.group(1).upper() == "R" else -1.0
-            return sign * float(match.group(2)), "reported"
+            value = sign * float(match.group(2))
+            if math.isfinite(value):
+                return value, "reported"
+            return math.nan, "unparseable"
     try:
         value = float(text)
     except ValueError:
+        return math.nan, "unparseable"
+    if not math.isfinite(value):
         return math.nan, "unparseable"
     if directional and value != 0.0:
         return math.nan, "unparseable"
