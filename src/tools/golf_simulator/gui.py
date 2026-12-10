@@ -35,10 +35,11 @@ class FallbackWidget:
         self.parent = parent
 
     def is_dirty(self) -> bool:
+        """Return whether the fallback holds unsaved state (it never does)."""
         return False
 
     def cleanup(self) -> None:
-        pass
+        """Release widget resources; the fallback holds none."""
 
 
 if _PYQT_AVAILABLE:
@@ -49,12 +50,12 @@ if _PYQT_AVAILABLE:
         def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
             super().__init__(parent)
             self._destination_id = "local"
-            self._current_state = "IDLE"
+            self._current_state = "DISCONNECTED"
             self._prepared_shot_id: str | None = None
             self._arm_token: str | None = None
 
             self._init_ui()
-            self._update_state_ui("IDLE")
+            self._update_state_ui("DISCONNECTED")
 
         def _init_ui(self) -> None:
             layout = QtWidgets.QVBoxLayout(self)
@@ -207,7 +208,7 @@ if _PYQT_AVAILABLE:
         def _on_cancel_clicked(self) -> None:
             self._prepared_shot_id = None
             self._arm_token = None
-            self._update_state_ui("IDLE")
+            self._update_state_ui("CONNECTED")
 
         def _on_submit_clicked(self) -> None:
             self._arm_token = None
@@ -218,7 +219,8 @@ if _PYQT_AVAILABLE:
             self._update_state_ui("VISUALLY_VERIFIED")
 
         def _on_replay_action(self, action: str) -> None:
-            pass
+            """Log a replay transport request (play, pause, stop)."""
+            logger.debug("Replay transport action requested: %s", action)
 
         def _update_state_ui(self, state: str) -> None:
             self._current_state = state
@@ -227,7 +229,6 @@ if _PYQT_AVAILABLE:
                     "DISCONNECTED",
                     "background-color: #4b5563; color: white;",
                 ),
-                "IDLE": ("CONNECTED", "background-color: #10b981; color: white;"),
                 "CONNECTED": ("CONNECTED", "background-color: #10b981; color: white;"),
                 "PREPARED": ("PREPARED", "background-color: #3b82f6; color: white;"),
                 "ARMED": (
@@ -259,6 +260,7 @@ if _PYQT_AVAILABLE:
             is_prepared = state == "PREPARED"
             is_uncertain = state == "SENT_UNCONFIRMED"
 
+            self._btn_prepare.setEnabled(not is_armed)
             self._btn_arm.setEnabled(is_prepared)
             self._btn_disarm.setEnabled(is_armed)
             self._btn_cancel.setEnabled(is_prepared or is_armed)
@@ -267,10 +269,11 @@ if _PYQT_AVAILABLE:
             self._destination_combo.setEnabled(not is_armed)
 
         def is_dirty(self) -> bool:
+            """Return whether a shot is prepared or armed and needs attention."""
             return self._current_state in ("PREPARED", "ARMED")
 
         def cleanup(self) -> None:
-            pass
+            """Release widget resources; Qt owns the child widgets."""
 
 else:
     # If PyQt6 is missing in runtime
