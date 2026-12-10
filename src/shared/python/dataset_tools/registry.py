@@ -82,6 +82,7 @@ def _is_denylisted(path: str) -> bool:
 
 
 def find_denylist_violations(paths: list[str] | tuple[str, ...]) -> list[str]:
+    """Return the subset of ``paths`` whose extension is denylisted."""
     return [p for p in paths if _is_denylisted(p)]
 
 
@@ -102,6 +103,7 @@ class DatasetSpec:
 
     @property
     def held(self) -> bool:
+        """True when this spec is held pending review."""
         return bool(self.hold_reason)
 
 
@@ -110,23 +112,28 @@ class DatasetRegistry:
         self._specs: dict[str, DatasetSpec] = {}
 
     def register(self, spec: DatasetSpec) -> None:
+        """Register ``spec``; raise ValueError on a duplicate id."""
         if spec.dataset_id in self._specs:
             raise ValueError(f"duplicate dataset_id: {spec.dataset_id!r}")
         self._specs[spec.dataset_id] = spec
 
     def get(self, dataset_id: str) -> DatasetSpec:
+        """Return the spec for ``dataset_id`` or raise UnknownDatasetError."""
         try:
             return self._specs[dataset_id]
         except KeyError:
             raise UnknownDatasetError(dataset_id) from None
 
     def ids(self) -> tuple[str, ...]:
+        """Return registered dataset ids in sorted order."""
         return tuple(sorted(self._specs))
 
     def is_held(self, dataset_id: str) -> bool:
+        """True when ``dataset_id`` is registered and held."""
         return self.get(dataset_id).held
 
     def resolve(self, dataset_id: str, *, allow_held: bool = False) -> Path:
+        """Resolve ``dataset_id`` to a local path under its env-var root."""
         spec = self.get(dataset_id)
         if spec.held and not allow_held:
             raise HeldDatasetError(
@@ -176,6 +183,7 @@ class ArtifactSink:
         return target
 
     def write_bytes(self, name: str, data: bytes) -> ArtifactRecord:
+        """Atomically write ``data`` under the sink root and record its hash."""
         if _is_denylisted(name):
             raise DenylistViolationError(f"denylisted artifact name: {name!r}")
         target = self._contained(name)
@@ -189,10 +197,12 @@ class ArtifactSink:
         return record
 
     def manifest(self) -> dict[str, str]:
+        """Return a copy of the name-to-sha256 manifest."""
         return dict(self._manifest)
 
 
 def golden_swing() -> dict[str, Any]:
+    """Return the deterministic synthetic golden-swing fixture."""
     # Deterministic synthetic golden swing (SI, Z-up, 60 Hz, 1.2 s).
     names = ("pelvis", "chest", "left_wrist", "right_wrist", "club_head")
     timestamps = [round(i / 60.0, 6) for i in range(73)]
@@ -231,10 +241,12 @@ GOLDEN_SWING_SHA256: str = _canonical_hash(golden_swing())
 
 
 def golden_swing_sha256() -> str:
+    """Return the canonical SHA-256 of :func:`golden_swing`."""
     return _canonical_hash(golden_swing())
 
 
 def build_default_registry() -> DatasetRegistry:
+    """Build the default registry with the built-in #16461 datasets."""
     # Built-ins for #16461 (epics #16344 MultiSenseGolf, #16430 GolfPose).
     registry = DatasetRegistry()
     registry.register(

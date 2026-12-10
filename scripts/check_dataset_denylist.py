@@ -2,18 +2,41 @@
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+_REGISTRY_PATH = (
+    _REPO_ROOT / "src" / "shared" / "python" / "dataset_tools" / "registry.py"
+)
 
-from src.shared.python.dataset_tools.registry import find_denylist_violations
+
+def _load_registry() -> ModuleType:
+    """Load ``registry.py`` by file path, bypassing package ``__init__`` chains.
+
+    CI checks out without the ``vendor/ud-tools`` submodule, so importing
+    ``src.shared.python...`` triggers the seam redirect and fails. Loading
+    the leaf module directly keeps this gate standalone (stdlib only).
+    """
+    spec = importlib.util.spec_from_file_location(
+        "_dataset_registry_denylist", _REGISTRY_PATH
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        raise ImportError(f"cannot load registry module from {_REGISTRY_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+find_denylist_violations = _load_registry().find_denylist_violations
 
 
 def _changed_paths() -> list[str]:
+    """Return paths changed on this branch relative to ``origin/main``."""
     out = subprocess.run(
         ["git", "diff", "--name-only", "origin/main...HEAD"],
         cwd=_REPO_ROOT,
@@ -25,6 +48,7 @@ def _changed_paths() -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Return 1 if any checked path is denylisted, else 0."""
     args = list(sys.argv[1:] if argv is None else argv)
     paths = args or _changed_paths()
     violations = find_denylist_violations(paths)

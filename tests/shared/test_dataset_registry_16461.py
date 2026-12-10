@@ -107,6 +107,34 @@ class TestDenylist:
             ArtifactSink(tmp_path).write_bytes("pack.tar.gz", b"x")
 
 
+class TestDenylistScript:
+    def test_script_cli_exit_codes(self) -> None:
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        script = (
+            Path(__file__).resolve().parents[2]
+            / "scripts"
+            / "check_dataset_denylist.py"
+        )
+        clean = subprocess.run(
+            [sys.executable, str(script), "ok/swing.json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert clean.returncode == 0, clean.stderr
+        denied = subprocess.run(
+            [sys.executable, str(script), "data/raw/dump.zip"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert denied.returncode == 1
+        assert "dump.zip" in denied.stdout
+
+
 class TestArtifactSink:
     def test_write_roundtrip_with_hash_manifest(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         sink = ArtifactSink(tmp_path)
