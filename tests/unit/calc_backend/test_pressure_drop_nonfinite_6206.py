@@ -7,6 +7,8 @@ from fastapi import HTTPException
 from src.shared.python.calc_backend.models.pressure_drop import PressureDropRequest
 from src.shared.python.calc_backend.routers import pressure_drop as router_module
 
+pytestmark = pytest.mark.unit
+
 
 def _request(**overrides: float) -> PressureDropRequest:
     values: dict[str, float] = {
