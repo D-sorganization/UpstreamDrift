@@ -9,6 +9,8 @@ See issue #613 (calc backend) and #2411 (API standardization).
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Mapping
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException
@@ -39,6 +41,33 @@ class _PressureDropApiResponse(dict[str, Any]):
         if isinstance(data, dict) and name in data:
             return data[name]
         raise AttributeError(name)
+
+
+def _require_finite_outputs(
+    builder: StandardResponseBuilder, values: Mapping[str, Any]
+) -> None:
+    """Postcondition (#16451, pair of Tools#6206): fail closed on non-finite output.
+
+    A finite request (e.g. ``flow_rate_kg_s=1e308``) can still overflow inside
+    Darcy-Weisbach; returning ``status="success"`` would serialize ``inf``/``nan``
+    as JSON ``null`` and imply a valid result.
+    """
+    bad = sorted(
+        name
+        for name, value in values.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    )
+    if not bad:
+        return
+    response = builder.error(
+        code=ErrorCode.CALCULATION_ERROR,
+        message=(
+            "Pressure drop result exceeds the finite numeric range "
+            f"(non-finite: {', '.join(bad)})"
+        ),
+        details={"reason": "NON_FINITE_OUTPUT", "non_finite_fields": bad},
+    )
+    raise HTTPException(status_code=422, detail=response.to_dict())
 
 
 @router.post("")
@@ -127,6 +156,7 @@ def calculate_pressure_drop(
         density_kg_m3=result.density,
         viscosity_pa_s=result.viscosity,
     ).model_dump()
+    _require_finite_outputs(builder, response_data)
 
     response = builder.success(
         data=response_data,
