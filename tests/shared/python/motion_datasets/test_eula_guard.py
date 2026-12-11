@@ -205,6 +205,8 @@ class TestExtensionDeclaration:
             ("archives/data.bz2", b"BZh" + b"\x00" * 8),
             ("archives/data.xz", b"\xfd7zXZ\x00" + b"\x00" * 8),
             ("models/weights.pkl", b"\x80\x04" + b"\x00" * 8),
+            ("models/weights.pt", b"PK\x03\x04" + b"\x00" * 8),
+            ("models/weights.pth", b"PK\x03\x04" + b"\x00" * 8),
         ],
     )
     def test_declared_container_is_clean(

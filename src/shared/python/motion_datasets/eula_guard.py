@@ -105,6 +105,8 @@ _DECLARED_EXTENSIONS: Final[dict[str, frozenset[str]]] = {
             ".odp",
             ".vsix",
             ".nupkg",
+            ".pt",
+            ".pth",
         }
     ),
     "gzip archive": frozenset({".gz", ".tgz", ".svgz"}),
