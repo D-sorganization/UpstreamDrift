@@ -201,6 +201,11 @@ class _ReducedCoordinates:
             lumbar, thoracic = (int(model.jnt_qposadr[i]) for i in ids)
             lower[lumbar] = max(lower[lumbar], lower[thoracic] / ratio)
             upper[lumbar] = min(upper[lumbar], upper[thoracic] / ratio)
+            require(
+                lower[lumbar] <= upper[lumbar],
+                f"infeasible coupled trunk limits for {names[0]}/{names[1]}: "
+                f"[{lower[lumbar]}, {upper[lumbar]}] is empty",
+            )
             pairs.append((lumbar, thoracic, float(ratio)))
             leader, follower = (int(model.jnt_dofadr[i]) for i in ids)
             followers[follower] = (leader, ratio)

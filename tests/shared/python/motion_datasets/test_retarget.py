@@ -202,6 +202,21 @@ def test_collinear_address_keypoints_fail_closed(model) -> None:
         retarget_two_stage(model, _swing(on_a_line), SITE_MAP)
 
 
+def test_infeasible_coupled_limits_fail_closed(truth) -> None:
+    mjcf = FIXTURE_MJCF.replace(
+        '<joint name="lumbar_flexion" axis="0 1 0"/>',
+        '<joint name="lumbar_flexion" axis="0 1 0" '
+        'range="0.00872665 0.01047198" limited="true"/>',
+    ).replace(
+        '<joint name="thoracic_flexion" axis="0 1 0"/>',
+        '<joint name="thoracic_flexion" axis="0 1 0" '
+        'range="-0.00174533 0.00174533" limited="true"/>',
+    )
+    model = mujoco.MjModel.from_xml_string(mjcf)
+    with pytest.raises(PreconditionError, match="infeasible coupled"):
+        retarget_two_stage(model, _swing(truth / TRUE_SCALE), SITE_MAP)
+
+
 def test_empty_coupling_is_rejected() -> None:
     with pytest.raises(PreconditionError, match="None to disable"):
         RetargetOptions(trunk_coupling={})
