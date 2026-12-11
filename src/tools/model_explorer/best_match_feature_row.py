@@ -112,9 +112,11 @@ class BestMatchFeatureRow(QHBoxLayout):
         self.impact_button.setEnabled(when is not None)
 
     def jump_to_impact(self) -> None:
+        """Seek the playback panel to the detected impact frame, if any."""
         if self._impact_index is not None:
             self._panel.show_frame(self._impact_index)
 
     def close(self) -> None:
+        """Stop the GRF poll timer and release the GRF overlay worker."""
         self._poll.stop()
         self._grf.close()

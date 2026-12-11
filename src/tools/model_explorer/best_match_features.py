@@ -148,6 +148,7 @@ class GroundReactionOverlay:
         return ground_contact_glyphs(future.result().glyphs_at(int(index)))
 
     def readout(self, index: int) -> str:
+        """Return the GRF/CoP status text for playback frame ``index``."""
         glyphs = self.glyphs(index)
         if glyphs is None:
             return "Computing GRF/CoP..."
@@ -183,6 +184,7 @@ class GroundReactionOverlay:
             geom.pos[:] = cop
 
     def close(self) -> None:
+        """Cancel pending GRF work and shut the background executor down."""
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -295,6 +297,7 @@ class FlexibleShaftOverlay:
         return butt + s * (tip - butt) + self._offsets[index]
 
     def readout(self, index: int) -> str:
+        """Return the shaft tip-deflection text for frame ``index``, flagging clamped frames."""
         text = f"Shaft tip deflection {1000.0 * self.tip_deflection_m[index]:.0f} mm"
         capped = " (capped: beyond the linear beam range)"
         return text + capped if self.clamped[index] else text
