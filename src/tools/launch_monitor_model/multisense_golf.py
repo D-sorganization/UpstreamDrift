@@ -144,6 +144,25 @@ def _participant_label(raw: pd.Series) -> pd.Series:
     return "P" + numbers.astype(int).map("{:02d}".format)
 
 
+def _swing_label(raw: pd.Series) -> pd.Series:
+    """Return the canonical integer swing labels; ``01`` and ``1`` are the same."""
+    swings = raw.str.strip()
+    if not swings.str.fullmatch(r"[0-9]+").all():
+        raise ValueError("MultiSenseGolf Swing Number must be an integer")
+    numbers = swings.astype(int)
+    if (numbers < 1).any():
+        raise ValueError("MultiSenseGolf Swing Number must be positive")
+    return numbers.astype(str)
+
+
+def _start_seconds(raw: pd.Series) -> pd.Series:
+    """Return finite swing start times in seconds; never a silent ``NaT``."""
+    start = pd.to_numeric(raw.str.strip(), errors="coerce")
+    if not np.isfinite(start.to_numpy(dtype=float)).all():
+        raise ValueError(f"MultiSenseGolf '{_START_TIME}' must be a finite number")
+    return start
+
+
 def _shot_id(player: str, swing: str) -> str:
     key = "\x1f".join((MULTISENSE_GOLF_DATASET_ID, player, swing))
     return hashlib.sha256(key.encode()).hexdigest()[:20]
@@ -151,14 +170,14 @@ def _shot_id(player: str, swing: str) -> str:
 
 def _identity_frame(raw: pd.DataFrame) -> pd.DataFrame:
     players = _participant_label(raw[_PARTICIPANT])
-    swings = raw[_SWING].str.strip()
+    swings = _swing_label(raw[_SWING])
     pairs = pd.Series(list(zip(players, swings, strict=True)))
     if pairs.duplicated().any():
         raise ValueError(
             "MultiSenseGolf annotations repeat a (participant, swing): "
             f"duplicate {sorted(set(pairs[pairs.duplicated()]))}"
         )
-    start = pd.to_numeric(raw[_START_TIME], errors="coerce")
+    start = _start_seconds(raw[_START_TIME])
     return pd.DataFrame(
         {
             "shot_id": [_shot_id(p, s) for p, s in zip(players, swings, strict=True)],

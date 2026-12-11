@@ -124,6 +124,36 @@ def test_duplicate_swing_identity_fails_closed(tmp_path: Path) -> None:
         import_multisense_golf_annotations(path)
 
 
+def test_non_integer_swing_number_fails_closed(tmp_path: Path) -> None:
+    """A swing label is not a swing identity and must not reach ``shot_id``."""
+    cells = ROWS[0].split(",")
+    cells[1] = "swing-1"
+
+    with pytest.raises(ValueError, match="Swing Number"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
+def test_swing_numbers_are_canonicalized_before_identity(tmp_path: Path) -> None:
+    """``01`` and ``1`` are the same published swing, not two identities."""
+    first = ROWS[0].split(",")
+    second = ROWS[0].split(",")
+    second[1] = "01"
+
+    with pytest.raises(ValueError, match="duplicate"):
+        import_multisense_golf_annotations(
+            _write(tmp_path, rows=(",".join(first), ",".join(second)))
+        )
+
+
+def test_non_numeric_start_time_fails_closed(tmp_path: Path) -> None:
+    """A malformed start time must not silently become ``NaT``."""
+    cells = ROWS[0].split(",")
+    cells[2] = "not-a-timestamp"
+
+    with pytest.raises(ValueError, match="Swing Start Time"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
 def test_analysis_context_round_trips_the_v2_contract(tmp_path: Path) -> None:
     session = import_multisense_golf_annotations(_write(tmp_path))
 
