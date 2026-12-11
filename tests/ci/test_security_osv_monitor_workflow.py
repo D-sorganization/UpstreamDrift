@@ -34,3 +34,17 @@ def test_findings_do_not_fail_the_monitor() -> None:
     step = _scanner_step()
     assert step.get("continue-on-error") is True
     assert "fail-on-vuln" not in step.get("with", {})
+
+
+def _export_step() -> dict[str, Any]:
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["osv-monitor"]["steps"]
+    return next(s for s in steps if s.get("name") == "Export OSV JSON for SLA triage")
+
+
+def test_export_scan_is_recursive() -> None:
+    # Non-recursive `scan .` only sees the root requirements-tools.txt
+    # (0 packages) and osv-scanner exits 128 ("No package sources found"),
+    # which the monitor reports as a crash. Nested lockfiles need --recursive.
+    run = _export_step()["run"]
+    assert "scan --recursive" in run
+    assert "--output osv-results.json ./" in run
