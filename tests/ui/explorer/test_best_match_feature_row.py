@@ -1,0 +1,138 @@
+"""Offscreen QTest: best-match model features in the live playback (#16382).
+
+The Model Explorer's Results Playback panel (the one the launcher's Model
+Explorer tile opens a matched swing in) carries a feature row: GRF/CoP,
+flexible shaft, advanced graphics and a jump to the impact the Shot card
+reports. Each switch is clicked with QTest and must change the rendered frame.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Generator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+mujoco = pytest.importorskip("mujoco", reason="golfer playback needs mujoco")
+pytest.importorskip("PyQt6", reason="the panel needs PyQt6")
+
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtTest import QTest  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from src.shared.python.motion_matching.same_input.bundle import (  # noqa: E402
+    InputBundle,
+)
+from src.tools.model_explorer.default_match import DEMO_BUNDLE  # noqa: E402
+from src.tools.model_explorer.results_playback_panel import (  # noqa: E402
+    ResultsPlaybackPanel,
+)
+from src.tools.model_explorer.results_session import ResultsSession  # noqa: E402
+
+pytestmark = [pytest.mark.integration, pytest.mark.ui]
+
+STRIDE = 20
+WAIT_S = 120.0
+
+
+def _require_offscreen_gl() -> None:
+    model = mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>")
+    try:
+        mujoco.Renderer(model, 16, 16).close()
+    except Exception as exc:  # noqa: BLE001 - any GL backend failure means skip
+        pytest.skip(f"no offscreen OpenGL for mujoco.Renderer: {exc}")
+
+
+@pytest.fixture(scope="module")
+def panel(tmp_path_factory: pytest.TempPathFactory) -> Generator[Any, None, None]:
+    _require_offscreen_gl()
+    app = QApplication.instance() or QApplication(["features"])
+    assert isinstance(app, QApplication)
+    demo = InputBundle.load(DEMO_BUNDLE)
+    q = np.asarray(demo.reference_q[::STRIDE], dtype=float)
+    rest = np.zeros_like(q)
+    order, dt_s = demo.coordinate_order, float(demo.dt_s) * STRIDE
+    path = tmp_path_factory.mktemp("features") / "demo_small.npz"
+    InputBundle(
+        demo.spec_bytes, order, dt_s, q[0], rest[0], rest[1:], q, rest, "mujoco"
+    ).save(path)
+    widget = ResultsPlaybackPanel(ResultsSession.load(Path(path)))
+    widget.resize(900, 700)
+    widget.show()
+    yield widget
+    widget.stop()
+    widget.deleteLater()
+
+
+def _click(box: Any) -> None:
+    QTest.mouseClick(box, Qt.MouseButton.LeftButton)
+
+
+def test_feature_row_has_every_switch(panel: Any) -> None:
+    row = panel.features
+    for name in ("grf_check", "shaft_check", "graphics_check", "impact_button"):
+        assert getattr(row, name).objectName().startswith("BestMatch")
+    assert row.graphics_check.isChecked(), "advanced graphics are on by default"
+    assert not row.impact_button.isEnabled(), "no impact before the Shot card"
+
+
+def test_grf_cop_draws_the_contact_wrenches(panel: Any) -> None:
+    row = panel.features
+    panel.show_frame(panel.slider.maximum() // 2)
+    before = panel.current_image()
+    _click(row.grf_check)
+    assert row.grf_check.isChecked()
+    row.wait_until_ready(WAIT_S)
+    after = panel.current_image()
+    assert not np.array_equal(before, after)
+    assert "GRF" in row.status_label.text() and "CoP" in row.status_label.text()
+    _click(row.grf_check)
+    assert np.array_equal(before, panel.current_image())
+
+
+def test_flexible_shaft_bends_the_club(panel: Any) -> None:
+    row = panel.features
+    panel.show_frame(panel.slider.maximum() // 2)
+    before = panel.current_image()
+    _click(row.shaft_check)
+    assert row.shaft_check.isChecked()
+    after = panel.current_image()
+    assert not np.array_equal(before, after)
+    assert "Shaft tip deflection" in row.status_label.text()
+    _click(row.shaft_check)
+
+
+def test_advanced_graphics_switches_the_look(panel: Any) -> None:
+    row = panel.features
+    lit = panel.current_image()
+    _click(row.graphics_check)
+    assert not row.graphics_check.isChecked()
+    assert not np.array_equal(lit, panel.current_image())
+    _click(row.graphics_check)
+    assert np.array_equal(lit, panel.current_image())
+
+
+def test_jump_to_impact_follows_the_shot_card(panel: Any) -> None:
+    times = np.asarray(panel.session.pose_source.time_s, dtype=float)
+    impact_s = float(times[len(times) * 2 // 3])
+    summary = SimpleNamespace(
+        contact=True,
+        impact_time_s=impact_s,
+        club_speed_mph=101.0,
+        ball_speed_mph=148.0,
+    )
+    panel.show_shot(summary)
+    row = panel.features
+    assert row.impact_button.isEnabled()
+    assert "101" in row.impact_label.text()
+    panel.show_frame(0)
+    _click(row.impact_button)
+    assert panel.current_frame == int(np.argmin(np.abs(times - impact_s)))
+    panel.show_shot(SimpleNamespace(**{**vars(summary), "contact": False}))
+    assert row.impact_button.isEnabled(), "a miss still has its closest approach"
+    assert "closest approach" in row.impact_label.text()

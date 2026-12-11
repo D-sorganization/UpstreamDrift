@@ -37,6 +37,36 @@ def test_classic_help_passes_parent_contract_guard() -> None:
 
 
 @pytest.mark.unit
+def test_installed_tools_distribution_skips_the_vendor_guard() -> None:
+    """With ``ud-tools`` pip-installed the vendored tree is off ``sys.path`` by
+    design (UD #9406), so an initialised submodule must not fail the guard
+    (UD #16382: the launcher died on DeskComputer before any window opened)."""
+    code = (
+        "import sys; sys.argv=['x'];"
+        "import launch_upstream_drift as L;"
+        "L._ud_tools_distribution_installed = lambda: True;"
+        "print(L._load_parent_contracts())"
+    )
+    result = _run_launcher(code=code)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().splitlines()[-1] == "None"
+
+
+def _tools_distribution_installed() -> bool:
+    from importlib import metadata
+
+    try:
+        metadata.distribution("ud-tools")
+    except metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(
+    _tools_distribution_installed(),
+    reason="an installed ud-tools distribution is the Tools source, not vendor/",
+)
 def test_load_parent_contracts_resolves_to_tools_module() -> None:
     """The guard returns the Tools-owned contracts module, not UD's shadow copy."""
     code = (

@@ -142,7 +142,14 @@ _PARENT_CONTRACTS: ModuleType | None = None
 
 
 def _load_parent_contracts() -> ModuleType | None:
-    """Load the selected Tools contract before downstream aliases exist."""
+    """Load the selected Tools contract before downstream aliases exist.
+
+    Returns ``None`` when no vendored or explicit Tools tree is in use: none is
+    initialised, or the installed ``ud-tools`` distribution is the source and
+    the vendored tree is deliberately left off ``sys.path`` (UD #9406, #16382).
+    """
+    if _TOOLS_ROOT is None and _ud_tools_distribution_installed():
+        return None
     parent_root = _TOOLS_ROOT or (_REPO_ROOT / "vendor" / "ud-tools")
     expected_paths = {
         (parent_root / "src" / "shared" / "python" / "contracts.py").resolve(),
