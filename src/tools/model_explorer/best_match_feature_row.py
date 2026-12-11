@@ -29,10 +29,11 @@ class BestMatchFeatureRow(QHBoxLayout):
         self._panel, self._playback, self._pose = panel, playback, pose
         self._settings = bmf.FeatureSettings()
         self._grf = bmf.GroundReactionOverlay(pose, self._settings)
-        self._shaft_future: Future[bmf.FlexibleShaftOverlay] | None = None
+        self._shaft_future: Future[bmf.FlexibleShaftOverlay | None] | None = None
         self._shaft_executor = ThreadPoolExecutor(1, thread_name_prefix="flex-shaft")
         self._shaft_missing = False
         self._shaft_failure: str | None = None
+        self._closed = False
         self._impact_index: int | None = None
         self._poll = QTimer(panel)
         self._poll.setInterval(100)
@@ -64,7 +65,8 @@ class BestMatchFeatureRow(QHBoxLayout):
         return box
 
     def _redraw(self) -> None:
-        self._panel.show_frame(self._panel.current_frame)
+        if not self._closed:
+            self._panel.show_frame(self._panel.current_frame)
 
     def _changed(self) -> None:
         if self.grf_check.isChecked() and not self._grf.request().done():
@@ -95,15 +97,19 @@ class BestMatchFeatureRow(QHBoxLayout):
                 wait([self._shaft_future], timeout=timeout_s)
         self._poll_grf()
 
+    def _build_shaft_overlay(self) -> bmf.FlexibleShaftOverlay | None:
+        """Worker: track the club geoms and build the cantilever overlay."""
+        track = bmf.shaft_track(self._playback.geom_tracks(bmf.CLUB_GEOMS))
+        if track is None:
+            return None
+        return bmf.FlexibleShaftOverlay(track, self._pose, self._settings)
+
     def _shaft_overlay(self) -> bmf.FlexibleShaftOverlay | None:
         """The bent-shaft overlay once built; it is built off the GUI thread."""
+        if self._closed:
+            return None
         if self._shaft_future is None and not self._shaft_missing:
-            track = bmf.shaft_track(self._playback.geom_tracks(bmf.CLUB_GEOMS))
-            self._shaft_missing = track is None
-            if track is not None:
-                self._shaft_future = self._shaft_executor.submit(
-                    bmf.FlexibleShaftOverlay, track, self._pose, self._settings
-                )
+            self._shaft_future = self._shaft_executor.submit(self._build_shaft_overlay)
         future = self._shaft_future
         if future is None or not future.done() or future.cancelled():
             return None
@@ -113,7 +119,10 @@ class BestMatchFeatureRow(QHBoxLayout):
                 logger.error("flexible shaft failed: %s", error, exc_info=error)
             self._shaft_failure = f"{type(error).__name__}: {error}"
             return None
-        return future.result()
+        overlay = future.result()
+        if overlay is None:
+            self._shaft_missing = True
+        return overlay
 
     def decorate(self, scene: Any, index: int) -> None:
         """Scene hook: render flags, then the GRF/CoP and bent-shaft geoms."""
@@ -154,7 +163,8 @@ class BestMatchFeatureRow(QHBoxLayout):
             self._panel.show_frame(self._impact_index)
 
     def close(self) -> None:
-        """Stop the GRF poll timer and release the GRF overlay worker."""
+        """Stop the GRF poll timer and release the GRF and shaft workers."""
+        self._closed = True
         self._poll.stop()
         self._grf.close()
         self._shaft_executor.shutdown(wait=False, cancel_futures=True)

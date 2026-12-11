@@ -140,27 +140,53 @@ def test_jump_to_impact_follows_the_shot_card(panel: Any) -> None:
 
 
 def test_shaft_overlay_is_built_off_the_gui_thread(panel: Any) -> None:
-    """The cantilever build runs on a worker; the GUI shows a computing status."""
+    """The kinematics pass and the cantilever build run on a worker."""
     import threading
 
     from src.tools.model_explorer import best_match_features as bmf
 
     row = panel.features
     main = threading.get_ident()
-    seen: list[int] = []
-    original = bmf.FlexibleShaftOverlay.__init__
+    built: list[int] = []
+    tracked: list[int] = []
+    original_init = bmf.FlexibleShaftOverlay.__init__
+    original_tracks = row._playback.geom_tracks
 
-    def spy(self: Any, *args: Any, **kwargs: Any) -> None:
-        seen.append(threading.get_ident())
-        original(self, *args, **kwargs)
+    def init_spy(self: Any, *args: Any, **kwargs: Any) -> None:
+        built.append(threading.get_ident())
+        original_init(self, *args, **kwargs)
+
+    def tracks_spy(pattern: str) -> Any:
+        tracked.append(threading.get_ident())
+        return original_tracks(pattern)
 
     row._shaft_future = None
     row._shaft_missing = False
-    bmf.FlexibleShaftOverlay.__init__ = spy  # type: ignore[method-assign]
+    bmf.FlexibleShaftOverlay.__init__ = init_spy  # type: ignore[method-assign]
+    row._playback.geom_tracks = tracks_spy
     try:
         _click(row.shaft_check)
         row.wait_until_ready(WAIT_S)
     finally:
-        bmf.FlexibleShaftOverlay.__init__ = original  # type: ignore[method-assign]
+        bmf.FlexibleShaftOverlay.__init__ = original_init  # type: ignore[method-assign]
+        row._playback.geom_tracks = original_tracks
         _click(row.shaft_check)
-    assert seen and main not in seen
+    assert tracked and main not in tracked
+    assert built and main not in built
+
+
+def test_shaft_overlay_after_close_is_a_no_op(
+    panel: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Late overlay/redraw calls after close() must not touch the shut-down worker."""
+    from src.tools.model_explorer.best_match_feature_row import BestMatchFeatureRow
+
+    host = panel.features
+    row = BestMatchFeatureRow(panel, host._playback, host._pose)
+    redrawn: list[int] = []
+    monkeypatch.setattr(panel, "show_frame", redrawn.append)
+    row.close()
+    row.close()  # idempotent
+    assert row._shaft_overlay() is None
+    row._redraw()
+    assert redrawn == []
