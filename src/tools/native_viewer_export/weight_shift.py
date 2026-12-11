@@ -192,7 +192,8 @@ def shift_weight(swing: SwingInput) -> SwingInput:
         ),
     )
     move = np.array([LEAD_SHIFT_M * aim[0], LEAD_SHIFT_M * aim[1], -PELVIS_DROP_M])
-    out, worst = q.copy(), np.zeros(2)
+    out = q.copy()
+    worst: Array = np.zeros(2)
     for i in np.nonzero(weight > 0.0)[0]:
         pts = source.contact_sphere_points(_coords(names, q[i]))
         now = _load(pts, lead) / max(_load(pts), 1e-12)
