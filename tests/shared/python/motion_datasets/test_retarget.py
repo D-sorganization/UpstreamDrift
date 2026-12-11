@@ -202,19 +202,32 @@ def test_collinear_address_keypoints_fail_closed(model) -> None:
         retarget_two_stage(model, _swing(on_a_line), SITE_MAP)
 
 
+def _limited(**ranges: tuple[float, float]) -> mujoco.MjModel:
+    """The fixture with ``joint=(lo, hi)`` radian limits on the named hinges."""
+    mjcf = FIXTURE_MJCF.replace("<worldbody>", '<compiler angle="radian"/><worldbody>')
+    for joint, (lo, hi) in ranges.items():
+        tag = f'<joint name="{joint}" axis="{_AXES[joint.split("_", 1)[1]]}"'
+        mjcf = mjcf.replace(f"{tag}/>", f'{tag} limited="true" range="{lo} {hi}"/>')
+    return mujoco.MjModel.from_xml_string(mjcf)
+
+
 def test_infeasible_coupled_limits_fail_closed(truth) -> None:
-    mjcf = FIXTURE_MJCF.replace(
-        '<joint name="lumbar_flexion" axis="0 1 0"/>',
-        '<joint name="lumbar_flexion" axis="0 1 0" '
-        'range="0.00872665 0.01047198" limited="true"/>',
-    ).replace(
-        '<joint name="thoracic_flexion" axis="0 1 0"/>',
-        '<joint name="thoracic_flexion" axis="0 1 0" '
-        'range="-0.00174533 0.00174533" limited="true"/>',
+    model = _limited(
+        lumbar_flexion=(0.0087, 0.0105), thoracic_flexion=(-0.0017, 0.0017)
     )
-    model = mujoco.MjModel.from_xml_string(mjcf)
     with pytest.raises(PreconditionError, match="infeasible coupled"):
         retarget_two_stage(model, _swing(truth / TRUE_SCALE), SITE_MAP)
+
+
+def test_coupled_pair_stays_inside_both_joint_ranges(truth) -> None:
+    # 0.01 / ratio * ratio rounds one ulp above 0.01 for the axial ratio.
+    model = _limited(thoracic_axial_rotation=(-0.01, 0.01))
+    result = retarget_two_stage(model, _swing(truth / TRUE_SCALE), SITE_MAP)
+    ratio = default_trunk_coupling()["axial_rotation"]
+    lumbar = result.qpos[:, _qadr(model, "lumbar_axial_rotation")]
+    thoracic = result.qpos[:, _qadr(model, "thoracic_axial_rotation")]
+    assert thoracic.max() == 0.01 and np.all(np.abs(thoracic) <= 0.01)
+    np.testing.assert_allclose(thoracic, ratio * lumbar, atol=1e-12)
 
 
 def test_empty_coupling_is_rejected() -> None:
