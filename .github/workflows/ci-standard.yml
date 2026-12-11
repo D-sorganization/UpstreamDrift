@@ -1634,6 +1634,18 @@ jobs:
           python-version: "3.11"
       - name: Seam drift gate
         run: python3 scripts/shared_tools/check_seam_drift.py
+      # The post-merge publish job only sees a stale committed inventory after
+      # it has landed on main (run 48760804003, UD #16476). The same committed
+      # base + fragments --check on the queue's merge commit stops the group
+      # first; PR runs stay exempt because feature branches can be behind main.
+      - name: Committed divergence inventory (merge queue)
+        if: github.event_name == 'merge_group'
+        run: |
+          set -euo pipefail
+          if ! python3 -m scripts.shared_tools.divergence_inventory --check; then
+            echo "::error::committed divergence inventory is stale for this merge group; run \`python3 -m scripts.shared_tools.divergence_inventory --shard\` on the PR and commit the fragments under docs/shared_tools/divergence_inventory.d/ (UD #16476, RM #3193 Phase 0)."
+            exit 1
+          fi
 
   # -- Always-on minimal lane (issue #9409) ------------------------------------
   # Every substantive gate below keys off `changed-paths.outputs.code`, so a

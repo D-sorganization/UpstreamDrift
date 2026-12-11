@@ -219,3 +219,69 @@ def test_post_merge_workflow_publishes_an_artifact_without_committing() -> None:
     assert "git push" not in workflow
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in workflow
     assert _WORKFLOW.name in inventory
+
+
+_CI_STANDARD = Path(".github/workflows/ci-standard.yml")
+_MERGE_GROUP_JOB = "seam-drift-gate"
+_MERGE_GROUP_ONLY = "github.event_name == 'merge_group'"
+
+
+def _merge_group_inventory_gates(
+    document: dict[str, object],
+) -> list[dict[str, object]]:
+    """Return committed-inventory ``--check`` steps gated to the merge queue.
+
+    Precondition: ``document`` is the parsed ``ci-standard.yml``.
+    """
+    steps = document["jobs"][_MERGE_GROUP_JOB]["steps"]  # type: ignore[index]
+    return [
+        step
+        for step in _committed_inventory_checks(steps)
+        if str(step.get("if", "")).strip() == _MERGE_GROUP_ONLY
+    ]
+
+
+def test_check_fails_when_a_new_ud_path_has_no_fragment(tmp_path: Path) -> None:
+    """Negative case: a merged tree adding a ud-only path without its fragment.
+
+    This is exactly the red-main shape of run 48760804003 (UD #16476): the
+    queue landed ``motion_datasets/retarget.py`` with no shard fragment, so
+    the post-merge committed ``--check`` failed. ``--shard`` is the repair.
+    """
+    repo = _repo_with_committed_inventory(tmp_path)
+    _write(repo / inv.DEFAULT_UD_ROOT / "motion_datasets/retarget.py", "r = 1\n")
+    check = ["--repo-root", str(repo), "--check", "--no-authorship"]
+
+    errors = inv.check_inventory(repo, repo / inv.DEFAULT_JSON)
+    assert any("motion_datasets/retarget.py" in error for error in errors)
+    assert inv.main(check) == 1
+
+    assert inv.main(["--repo-root", str(repo), "--shard", "--no-authorship"]) == 0
+    fragments = list((repo / inv.DEFAULT_FRAGMENTS_DIR).rglob("*.json"))
+    assert fragments, "--shard must write the missing fragment"
+    assert inv.main(check) == 0
+
+
+def test_merge_queue_gates_the_committed_inventory() -> None:
+    """The merge queue must reject a group whose committed inventory is stale.
+
+    The post-merge gate only reports after the drift has landed on ``main``
+    (run 48760804003, UD #16476). Running the same committed ``--check`` on
+    ``merge_group`` inside an aggregated ``quality-gate`` dependency stops the
+    group before it merges.
+    """
+    document = yaml.safe_load((_repo() / _CI_STANDARD).read_text(encoding="utf-8"))
+    quality_needs = document["jobs"]["quality-gate"]["needs"]
+    assert _MERGE_GROUP_JOB in quality_needs
+
+    gates = _merge_group_inventory_gates(document)
+
+    assert len(gates) == 1, (
+        f"{_CI_STANDARD}:{_MERGE_GROUP_JOB} must run exactly one committed "
+        f"`divergence_inventory --check` step with `if: {_MERGE_GROUP_ONLY}`"
+    )
+    run = str(gates[0]["run"])
+    assert gates[0].get("continue-on-error") is not True
+    assert "|| true" not in run
+    assert "--shard" in run
+    assert "::error::" in run
