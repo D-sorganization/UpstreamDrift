@@ -389,10 +389,11 @@ Contact, margin and grip loss, `src/shared/python/grip_contact/`:
 - `grip_geometry` is the one source of club grip sizes. `grip_force_limit` holds the per-hand `grip_force_limit_n` (HX4), and `friction_band` the cited friction regimes.
 - `grip_margin` and `grip_margin_swing` give the Coulomb margin over a swing. GB-5b (#15128) is the offline slip and release predictor: `grip_loss_loads` → `grip_loss_state` (hysteretic breakaway) → `grip_loss_evaluator`, configured by `grip_loss_config`.
 - `capability_inventory` (data in `src/config/grip_capability_inventory.json`) and `binding` connect each engine's hand-bearing models to the topology.
+- `src/shared/python/grip_control/` (GB-7 #15131) is the pluggable per-finger clamp controller: `FingerClampController` protocol, name registry (`constant_squeeze`, `pd_closure`, `impedance`, `mujoco_pd`), and provider-resolved per-segment force limits (default `"unlimited"`). See `docs/development/grip_clamp_controller.md`.
 
 Visual hands, `src/shared/python/model_appearance/`: `grip_pose` (legacy pose), `grip_hand_mesh` and `grip_hands` (the analytic curled capsule hand), and `hand_backends/` (registry of capsule, skinned human, Shadow and MyoHand backends, with their own contact and finger solvers such as `contact_solver` and `procedural_finger_solve`). Grip roll convention: `motion_matching.grip_roll`, enforced by `grip_roll_guard` (`src/config/grip_roll_guard.json`). Fitted grip from capture: `motion_matching.grip_fit`, `grip_fit_modes` and `grip_contract`.
 
-Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) or per-finger clamp controller (GB-7 #15131) exists on `main` yet; the weld stays the default everywhere.
+Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) exists on `main` yet; the per-finger clamp controller (GB-7 #15131) ships in `grip_control/` with a MuJoCo reference implementation, and the weld stays the default everywhere.
 
 ## Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
 

@@ -38,6 +38,13 @@ HAND_BEARING_TILE_TYPES = frozenset(
 )
 EXCLUDED_TILE_TYPES = frozenset({"putting_green", "putting_green_gui"})
 
+#: Feature keys every inventory model must declare (mirrors the loader contract).
+REQUIRED_FEATURES = frozenset(
+    {"visual_style", "allocated_hand_hand", "physical_pad_grip", "physical_hand_hand"}
+)
+#: Optional feature keys a model may additionally declare.
+OPTIONAL_FEATURES = frozenset({"finger_clamp_controller"})
+
 
 def _is_hand_bearing_package(pkg: dict[str, Any]) -> bool:
     """Detection rule for engine_model_inventory.json packages.
@@ -153,13 +160,6 @@ def test_inventory_schema_and_path_existence() -> None:
     assert inv.schema == "grip-capability-inventory/v1"
     assert len(inv.models) >= 16
 
-    required_features = {
-        "visual_style",
-        "allocated_hand_hand",
-        "physical_pad_grip",
-        "physical_hand_hand",
-    }
-
     for model_id, model in inv.models.items():
         assert model.id == model_id
         assert model.engine in {
@@ -177,7 +177,9 @@ def test_inventory_schema_and_path_existence() -> None:
             f"Missing asset_path: {model.asset_path}"
         )
         assert model.fingers in {"none", "rigid_proxy", "articulated"}
-        assert set(model.features.keys()) == required_features
+        feature_keys = set(model.features.keys())
+        assert feature_keys >= REQUIRED_FEATURES
+        assert feature_keys <= REQUIRED_FEATURES | OPTIONAL_FEATURES
 
         for fname, feat in model.features.items():
             assert feat.tracking_issue.startswith("#")
@@ -194,20 +196,31 @@ def test_inventory_schema_and_path_existence() -> None:
 
 
 def test_evidence_policy_only_spec_export_path_has_available_features() -> None:
-    """Today only full-body-v1 spec export paths may have available=True (with evidence_test)."""
+    """Available features need evidence and an approved reference implementation.
+
+    Only full-body-v1 spec export paths may claim ``physical_pad_grip``; the
+    per-finger clamp controller is available solely on the MuJoCo reference
+    fixture documented in HANDS_AUDIT.md.
+    """
     inv = load_grip_capability_inventory()
 
     for model_id, model in inv.models.items():
         for fname, feat in model.features.items():
-            if feat.available:
-                assert feat.evidence_test is not None
-                # Allowed only for full_body_spec export models on physical_pad_grip
-                assert fname == "physical_pad_grip"
-                assert (
-                    "spec" in model.asset_path
-                    or "driver" in model_id
-                    or "anthro" in model.asset_path
+            if not feat.available:
+                continue
+            assert feat.evidence_test is not None
+            if fname == "finger_clamp_controller":
+                assert model.engine == "mujoco", (
+                    f"{model_id} claims finger_clamp_controller outside MuJoCo"
                 )
+                continue
+            # Allowed only for full_body_spec export models on physical_pad_grip
+            assert fname == "physical_pad_grip"
+            assert (
+                "spec" in model.asset_path
+                or "driver" in model_id
+                or "anthro" in model.asset_path
+            )
 
 
 # ---------------------------------------------------------------------------

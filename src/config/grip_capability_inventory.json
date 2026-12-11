@@ -125,6 +125,12 @@
           "available": false,
           "reason": "Inter-hand contact pairs between Shadow/Allegro phalanges pending; tracked in #13328",
           "tracking_issue": "#13328"
+        },
+        "finger_clamp_controller": {
+          "available": true,
+          "reason": "MuJoCo reference clamp controller (GB-7) sets per-segment actuator force ranges from provider-resolved limits and fails closed elsewhere",
+          "tracking_issue": "#15131",
+          "evidence_test": "tests/unit/grip_control/test_finger_clamp_controller.py"
         }
       }
     },
