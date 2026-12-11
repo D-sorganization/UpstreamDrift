@@ -113,6 +113,12 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: golfpose-eula-leak-scan
+        name: "GolfPose EULA leak scan"
+        entry: python3 src/shared/python/motion_datasets/eula_guard.py
+        language: system
+        pass_filenames: true
+
   # -------------------------------------------------------------------------
   # Stage 3: Config File Formatting - ALWAYS RUNS
   # -------------------------------------------------------------------------
