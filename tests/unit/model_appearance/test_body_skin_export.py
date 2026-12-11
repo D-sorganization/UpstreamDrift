@@ -255,3 +255,66 @@ def test_the_head_base_is_held_round_the_neck_axis() -> None:
             dataclasses.replace(SETTINGS, **change)
     with pytest.raises(TypeError, match="head_base"):
         dataclasses.replace(SETTINGS, head_base_side_m="0.03")
+
+
+#: The driver bundle's body tree (#16082): the arms hang from girdle links on
+#: the midline and, at the bind pose, its left foot lies right of the midline.
+_TREE = [
+    ("world", "LowerTorso"),
+    ("LowerTorso", "trunk_lumbar"),
+    ("trunk_lumbar", "COMRod"),
+    ("COMRod", "Head"),
+    *[
+        (a, b)
+        for s in "LR"
+        for a, b in (
+            ("COMRod", f"Hubto{s}S"),
+            (f"Hubto{s}S", f"{s}UpperArm"),
+            (f"{s}UpperArm", f"{s} Elbow Joint"),
+            (f"{s} Elbow Joint", f"{s}LowerForearm"),
+            (f"{s}LowerForearm", "Clubface Vector" if s == "L" else "RHandStandoff"),
+        )
+    ],
+    *[(a, f"{b}_{s}") for s in "rl" for a, b in (("LowerTorso", "femur"),)],
+    *[(f"{a}_{s}", f"{b}_{s}") for s in "rl" for a, b in (("femur", "tibia"),)],
+    *[(f"{a}_{s}", f"{b}_{s}") for s in "rl" for a, b in (("tibia", "talus"),)],
+]
+_DRIVER_ORIGINS = {
+    "LowerTorso": (0, 0, 0),
+    "COMRod": (0, 0, 0.319),
+    "Head": (0, 0, 0.601),
+    "HubtoLS": (0, 0, 0.561),
+    "HubtoRS": (0, 0, 0.561),
+    **{f"{s}UpperArm": (0, y, 0.561) for s, y in (("L", 0.195), ("R", -0.195))},
+    **{f"{s} Elbow Joint": (0, y, 0.256) for s, y in (("L", 0.195), ("R", -0.195))},
+    **{f"{s}LowerForearm": (0, y, 0.111) for s, y in (("L", 0.195), ("R", -0.195))},
+    "Clubface Vector": (0, 0.195, -0.034),
+    "RHandStandoff": (0, -0.195, -0.034),
+    "femur_r": (-0.009, -0.102, -0.059),
+    "tibia_r": (-0.015, -0.171, -0.458),
+    "talus_r": (-0.015, -0.247, -0.873),
+    "femur_l": (-0.015, 0.114, -0.098),
+    "tibia_l": (-0.018, 0.039, -0.484),
+    "talus_l": (-0.019, -0.035, -0.895),
+}
+
+
+def test_a_limb_takes_its_side_from_its_root_not_its_far_end() -> None:
+    """Hip and shoulder centres name the side: a foot across the midline at the
+    bind pose (the driver bundle's left talus, y = -0.035) keeps its leg left."""
+    spec = {"joints": [{"parent": p, "child": c} for p, c in _TREE]}
+    origins = {k: np.asarray(v, dtype=float) for k, v in _DRIVER_ORIGINS.items()}
+    roles = export.body_roles(spec, origins)
+    assert (roles["thigh_l"], roles["foot_l"]) == ("femur_l", "talus_l")
+    assert (roles["thigh_r"], roles["foot_r"]) == ("femur_r", "talus_r")
+    assert (roles["upper_arm_l"], roles["hand_l"]) == ("LUpperArm", "Clubface Vector")
+    assert (roles["upper_arm_r"], roles["hand_r"]) == ("RUpperArm", "RHandStandoff")
+
+
+def test_two_limbs_on_one_side_are_refused() -> None:
+    spec = {"joints": [{"parent": p, "child": c} for p, c in _TREE]}
+    origins = {k: np.asarray(v, dtype=float) for k, v in _DRIVER_ORIGINS.items()}
+    origins |= {"femur_l": np.array([0.0, -0.08, -0.1])}
+    origins |= {"tibia_l": np.array([0.0, -0.09, -0.5])}
+    with pytest.raises(ValueError, match="one left and one right"):
+        export.body_roles(spec, origins)

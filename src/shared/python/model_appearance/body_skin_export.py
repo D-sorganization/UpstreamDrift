@@ -220,13 +220,20 @@ def body_roles(spec: Mapping[str, Any], origins: Mapping[str, Array]) -> dict[st
             chain = [body]
             while len(chain) < len(names):
                 chain.append(children[chain[-1]][0])
-            left = origins[chain[-1]][1] > origins[pelvis][1]
+            # the root (girdle and shoulder, hip and knee) names the side: a
+            # far end may cross the midline (#16082: a foot at the bind pose)
+            root = np.mean([origins[b][1] for b in chain[:2]])
+            left = root > origins[pelvis][1]
             roles |= {
                 f"{n}_{'l' if left else 'r'}": b
                 for n, b in zip(names, chain, strict=True)
             }
     except (StopIteration, KeyError, IndexError) as missing:
         raise ValueError("the spec lacks a body the skin follows") from missing
+    for part in (_ARM[0], _LEG[0]):
+        sided = [r for r in roles if r.rpartition("_")[0] == part]
+        if sorted(sided) != [f"{part}_l", f"{part}_r"]:
+            raise ValueError(f"want one left and one right {part}, got {sided}")
     return roles
 
 
