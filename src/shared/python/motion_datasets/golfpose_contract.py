@@ -1,0 +1,313 @@
+"""NYCU GolfPose (17+5) interchange contract ``golfpose_v1`` (#16431).
+
+Part of the Motion Datasets series serving the NYCU GolfPose integration
+(#16430). The EULA-protected capture is never committed to this repository:
+an external converter emits this document and :mod:`golfpose_adapter`
+converts it into the canonical SI Z-up trajectory. Every contract failure
+is fail-closed.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import numpy as np
+
+from src.shared.python.motion_datasets.canonical import (
+    LengthUnit,
+    NativeFrameId,
+    SwingEventsV1,
+)
+
+GOLFPOSE_SCHEMA_VERSION: Final = "golfpose_v1"
+# COCO-17 body keypoints in the published order.
+BODY_KEYPOINTS_17: Final[tuple[str, ...]] = (
+    "nose",
+    "left_eye",
+    "right_eye",
+    "left_ear",
+    "right_ear",
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle",
+)
+# The five golf-channel keypoints: both hands and three points along the club.
+CLUB_KEYPOINTS_5: Final[tuple[str, ...]] = (
+    "left_hand",
+    "right_hand",
+    "club_grip",
+    "club_shaft",
+    "club_head",
+)
+GOLFPOSE_KEYPOINTS: Final[tuple[str, ...]] = BODY_KEYPOINTS_17 + CLUB_KEYPOINTS_5
+N_BODY_KEYPOINTS: Final = len(BODY_KEYPOINTS_17)
+N_CLUB_KEYPOINTS: Final = len(CLUB_KEYPOINTS_5)
+N_KEYPOINTS: Final = len(GOLFPOSE_KEYPOINTS)
+
+_FRAME_KEYS = frozenset({"frame_index", "time_s", "positions", "confidence"})
+_SEQUENCE_KEYS = frozenset(
+    {
+        "schema_version",
+        "subject_id",
+        "swing_id",
+        "keypoint_names",
+        "native_frame",
+        "native_length_unit",
+        "events",
+        "frames",
+        "notes",
+    }
+)
+
+
+class GolfPoseContractError(ValueError):
+    """Base class for ``golfpose_v1`` contract failures."""
+
+
+class GolfPoseKeypointError(GolfPoseContractError):
+    """The keypoint channel set or ordering violates the 17+5 contract."""
+
+
+class GolfPoseFrameError(GolfPoseContractError):
+    """A frame index, timestamp or sample array violates the contract."""
+
+
+def _float_array(name: str, values: Any) -> np.ndarray:
+    try:
+        array = np.asarray(values, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise GolfPoseFrameError(f"{name}: not a numeric array: {exc}") from exc
+    if not np.all(np.isfinite(array)):
+        raise GolfPoseFrameError(f"{name}: contains non-finite values")
+    return array
+
+
+def _coerce_enum(name: str, enum_type: Any, value: Any) -> Any:
+    try:
+        return enum_type(value)
+    except ValueError as exc:
+        allowed = ", ".join(member.value for member in enum_type)
+        raise GolfPoseContractError(
+            f"{name}: {value!r} is not one of [{allowed}]"
+        ) from exc
+
+
+def _mapping(value: Any, name: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise GolfPoseContractError(f"{name}: expected a mapping")
+    return value
+
+
+def _require_keys(
+    mapping: Mapping[str, Any], name: str, required: Any, optional: Any = ()
+) -> None:
+    missing = sorted(set(required) - set(mapping))
+    extra = sorted(set(mapping) - set(required) - set(optional))
+    if missing:
+        raise GolfPoseContractError(f"{name}: missing required key(s) {missing}")
+    if extra:
+        raise GolfPoseContractError(f"{name}: unknown key(s) {extra}")
+
+
+@dataclass(frozen=True)
+class GolfPoseFrameV1:
+    """One GolfPose sample: 22 keypoints in native units on the native frame."""
+
+    frame_index: int
+    time_s: float
+    positions: np.ndarray
+    confidence: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.frame_index, bool)
+            or not isinstance(self.frame_index, int)
+            or self.frame_index < 0
+        ):
+            raise GolfPoseFrameError(
+                f"frame_index must be a non-negative int, got {self.frame_index!r}"
+            )
+        if not math.isfinite(float(self.time_s)):
+            raise GolfPoseFrameError(f"time_s must be finite, got {self.time_s!r}")
+        positions = _float_array("positions", self.positions)
+        if positions.shape != (N_KEYPOINTS, 3):
+            raise GolfPoseFrameError(
+                f"positions: shape {positions.shape} != {(N_KEYPOINTS, 3)}"
+            )
+        object.__setattr__(self, "time_s", float(self.time_s))
+        object.__setattr__(self, "positions", positions)
+        if self.confidence is not None:
+            confidence = _float_array("confidence", self.confidence)
+            if confidence.shape != (N_KEYPOINTS,):
+                raise GolfPoseFrameError(
+                    f"confidence: shape {confidence.shape} != {(N_KEYPOINTS,)}"
+                )
+            if np.any((confidence < 0.0) | (confidence > 1.0)):
+                raise GolfPoseFrameError("confidence: values must lie in [0, 1]")
+            object.__setattr__(self, "confidence", confidence)
+
+
+@dataclass(frozen=True)
+class GolfPoseSequenceV1:
+    """One converted GolfPose swing: frames, events and native conventions."""
+
+    subject_id: str
+    swing_id: str
+    frames: tuple[GolfPoseFrameV1, ...]
+    events: SwingEventsV1
+    native_frame: NativeFrameId = NativeFrameId.CAM_OPTICAL_RH
+    native_length_unit: LengthUnit = LengthUnit.MILLIMETRE
+    keypoint_names: tuple[str, ...] = GOLFPOSE_KEYPOINTS
+    notes: str = ""
+    schema_version: str = GOLFPOSE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("subject_id", self.subject_id),
+            ("swing_id", self.swing_id),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise GolfPoseContractError(f"{name} must be a non-empty string")
+        if self.schema_version != GOLFPOSE_SCHEMA_VERSION:
+            raise GolfPoseContractError(
+                f"schema_version must be {GOLFPOSE_SCHEMA_VERSION!r}, got "
+                f"{self.schema_version!r}"
+            )
+        if tuple(self.keypoint_names) != GOLFPOSE_KEYPOINTS:
+            raise GolfPoseKeypointError(
+                "keypoint_names must be the 17 body keypoints followed by the 5 "
+                f"golf keypoints in order; got {tuple(self.keypoint_names)}"
+            )
+        object.__setattr__(self, "keypoint_names", GOLFPOSE_KEYPOINTS)
+        object.__setattr__(
+            self,
+            "native_frame",
+            _coerce_enum("native_frame", NativeFrameId, self.native_frame),
+        )
+        object.__setattr__(
+            self,
+            "native_length_unit",
+            _coerce_enum("native_length_unit", LengthUnit, self.native_length_unit),
+        )
+        frames = tuple(self.frames)
+        if len(frames) < 2:
+            raise GolfPoseFrameError(f"frames: expected at least 2, got {len(frames)}")
+        if any(not isinstance(frame, GolfPoseFrameV1) for frame in frames):
+            raise GolfPoseFrameError("frames: every entry must be a GolfPoseFrameV1")
+        indices = [frame.frame_index for frame in frames]
+        if indices != list(range(len(frames))):
+            raise GolfPoseFrameError(
+                f"frames: frame_index must be contiguous from 0, got {indices}"
+            )
+        time_s = np.array([frame.time_s for frame in frames], dtype=np.float64)
+        if np.any(np.diff(time_s) <= 0.0):
+            raise GolfPoseFrameError("frames: time_s must be strictly increasing")
+        if not isinstance(self.events, SwingEventsV1):
+            raise GolfPoseContractError("events must be a SwingEventsV1")
+        self.events.require_within(float(time_s[0]), float(time_s[-1]))
+        object.__setattr__(self, "frames", frames)
+        if not isinstance(self.notes, str):
+            raise GolfPoseContractError("notes must be a string")
+
+    @property
+    def time_s(self) -> np.ndarray:
+        """Frame timestamps in seconds."""
+        return np.array([frame.time_s for frame in self.frames], dtype=np.float64)
+
+    @property
+    def positions(self) -> np.ndarray:
+        """Stacked ``(frames, 22, 3)`` samples in native length units."""
+        return np.stack([frame.positions for frame in self.frames])
+
+    @property
+    def confidence(self) -> np.ndarray | None:
+        """Stacked ``(frames, 22)`` confidence, or None when any frame omits it."""
+        if any(frame.confidence is None for frame in self.frames):
+            return None
+        return np.stack([frame.confidence for frame in self.frames])  # type: ignore[misc]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a plain JSON-serializable copy of the contract payload."""
+        return {
+            "schema_version": self.schema_version,
+            "subject_id": self.subject_id,
+            "swing_id": self.swing_id,
+            "keypoint_names": list(self.keypoint_names),
+            "native_frame": self.native_frame.value,
+            "native_length_unit": self.native_length_unit.value,
+            "events": {
+                "address_s": self.events.address_s,
+                "top_s": self.events.top_s,
+                "impact_s": self.events.impact_s,
+                "finish_s": self.events.finish_s,
+            },
+            "frames": [
+                {
+                    "frame_index": frame.frame_index,
+                    "time_s": frame.time_s,
+                    "positions": frame.positions.tolist(),
+                    "confidence": (
+                        None if frame.confidence is None else frame.confidence.tolist()
+                    ),
+                }
+                for frame in self.frames
+            ],
+            "notes": self.notes,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> GolfPoseSequenceV1:
+        """Validate an external mapping into a GolfPose sequence."""
+        mapping = _mapping(payload, "payload")
+        _require_keys(mapping, "payload", _SEQUENCE_KEYS)
+        raw_frames = mapping["frames"]
+        if isinstance(raw_frames, (str, bytes)) or not isinstance(raw_frames, Sequence):
+            raise GolfPoseFrameError("frames: expected a sequence")
+        frames = []
+        for index, raw in enumerate(raw_frames):
+            frame = _mapping(raw, f"frames[{index}]")
+            _require_keys(
+                frame, f"frames[{index}]", _FRAME_KEYS - {"confidence"}, {"confidence"}
+            )
+            frames.append(
+                GolfPoseFrameV1(
+                    frame_index=frame["frame_index"],
+                    time_s=frame["time_s"],
+                    positions=frame["positions"],
+                    confidence=frame.get("confidence"),
+                )
+            )
+        events = _mapping(mapping["events"], "events")
+        _require_keys(events, "events", {"address_s", "top_s", "impact_s", "finish_s"})
+        try:
+            swing_events = SwingEventsV1(
+                address_s=float(events["address_s"]),
+                top_s=float(events["top_s"]),
+                impact_s=float(events["impact_s"]),
+                finish_s=float(events["finish_s"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GolfPoseContractError(f"events: invalid landmark: {exc}") from exc
+        return cls(
+            subject_id=str(mapping["subject_id"]),
+            swing_id=str(mapping["swing_id"]),
+            frames=tuple(frames),
+            events=swing_events,
+            native_frame=mapping.get("native_frame", "cam_optical_rh"),
+            native_length_unit=mapping.get("native_length_unit", "mm"),
+            keypoint_names=tuple(mapping["keypoint_names"]),
+            notes=str(mapping.get("notes", "")),
+            schema_version=str(mapping["schema_version"]),
+        )
