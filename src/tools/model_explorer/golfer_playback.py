@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ __all__ = [
     "CLUB_HEAD_SPEED",
     "DEFAULT_LOOKAT_M",
     "DEFAULT_SIZE",
+    "GeomTrack",
     "GolferPlayback",
     "TimeSeries",
     "build_golfer_scene_xml",
@@ -49,6 +51,20 @@ DEFAULT_SIZE = (960, 540)
 CLUB_HEAD_SPEED = "Club-head speed"
 _MPS_TO_MPH = 2.2369362920544
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class GeomTrack:
+    """World pose of one model geom at every run sample (#16382).
+
+    ``pos_m`` is (T, 3), ``mat`` (T, 3, 3) and ``aabb`` the geom's local
+    bounding box ``(cx, cy, cz, hx, hy, hz)``.
+    """
+
+    geom_id: int
+    pos_m: NDArray[np.float64]
+    mat: NDArray[np.float64]
+    aabb: NDArray[np.float64]
 
 
 @dataclass(frozen=True)
@@ -308,6 +324,30 @@ class GolferPlayback:
         if self.scene_hook is not None:
             self.scene_hook(self._renderer.scene, index)
         return np.asarray(self._renderer.render(), dtype=np.uint8).copy()
+
+    def geom_tracks(self, pattern: str) -> dict[str, GeomTrack]:
+        """Poses at every sample of the geoms whose name matches ``pattern``.
+
+        Uses its own ``MjData`` (kinematics only), so the rendered pose is
+        untouched. Empty when no geom name matches.
+        """
+        model, mj = self._model, self._mj
+        regex = re.compile(pattern)
+        ids = [i for i in range(model.ngeom) if regex.search(model.geom(i).name)]
+        frames = self.source.frame_count
+        pos, mat = np.zeros((len(ids), frames, 3)), np.zeros((len(ids), frames, 3, 3))
+        data = mj.MjData(model)
+        for index in range(frames if ids else 0):
+            data.qpos[self._qpos_adr] = self.source.q[index]
+            mj.mj_kinematics(model, data)
+            pos[:, index] = data.geom_xpos[ids]
+            mat[:, index] = data.geom_xmat[ids].reshape(-1, 3, 3)
+        return {
+            model.geom(g).name: GeomTrack(
+                g, pos[k], mat[k], np.asarray(model.geom_aabb[g], dtype=float)
+            )
+            for k, g in enumerate(ids)
+        }
 
     def scene_depth(self) -> NDArray[np.float64]:
         """Depth (metres per pixel) of the scene last rendered, for occlusion."""

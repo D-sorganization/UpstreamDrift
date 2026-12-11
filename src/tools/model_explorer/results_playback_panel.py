@@ -6,7 +6,8 @@ a time-series plot (club-head speed and every joint angle) with a cursor at
 the current time, an ``Export MP4...`` button and the export's ball, ball
 flight, shot shape and finish aim line (:mod:`playback_ball_overlay`), and a
 "Slow impact" switch that slows the timeline around the Shot card's impact
-(#15524). All state lives in the
+(#15524), and the best-match model feature row: GRF/CoP, flexible shaft,
+advanced graphics and a jump to impact (#16382). All state lives in the
 Qt-free :class:`ResultsSession`; this widget only draws it.
 """
 
@@ -39,6 +40,7 @@ from PyQt6.QtWidgets import (
 from src.shared.python.golf_view_presets.presets import VIEW_ORDER
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.ui.qt.plotting import MplCanvas
+from src.tools.model_explorer.best_match_feature_row import BestMatchFeatureRow
 from src.tools.model_explorer.golfer_playback import (
     CLUB_HEAD_SPEED,
     TimeSeries,
@@ -184,6 +186,8 @@ class ResultsPlaybackPanel(QWidget):
         layout.addWidget(splitter, 1)
         layout.addLayout(self._build_timeline())
         layout.addLayout(self._build_ball_row())
+        self.features = BestMatchFeatureRow(self, self._playback, self._pose)
+        layout.addLayout(self.features)
 
     def showEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         """First show: split the height by the settings ratio (size hints
@@ -354,6 +358,9 @@ class ResultsPlaybackPanel(QWidget):
         return layout
 
     def _decorate_scene(self, scene: Any, index: int) -> None:
+        features = getattr(self, "features", None)
+        if features is not None:
+            features.decorate(scene, index)
         if self.ball_check.isChecked():
             time_s = float(self._pose.time_s[index])
             self.ball_overlay.decorate_scene(scene, time_s, self._shot_layout())
@@ -388,6 +395,7 @@ class ResultsPlaybackPanel(QWidget):
         """
         speed, when = summary.club_speed_mph, summary.impact_time_s
         self._set_impact_window(summary.contact, when)
+        self.features.show_impact(summary)
         if speed is None or when is None:
             self._impact_speed = None
         else:
@@ -584,9 +592,21 @@ class ResultsPlaybackPanel(QWidget):
         QMessageBox.information(self, "Export MP4", f"Exported video to:\n{out}")
         return out
 
+    def fit_pending(self) -> bool:
+        """True while a debounced viewport re-fit is queued."""
+        return self._fit_timer.isActive()
+
     def stop(self) -> None:
-        """Stop playback (called before the panel is discarded)."""
+        """Stop playback (called before the panel is discarded).
+
+        Post: no timer of this panel can render again, so the owner may then
+        release the renderer.
+        """
         self._timer.stop()
+        self._fit_timer.stop()
         self._ball_poll.stop()
         self._playback.scene_hook = None
         self.ball_overlay.close()
+        features = getattr(self, "features", None)
+        if features is not None:
+            features.close()
