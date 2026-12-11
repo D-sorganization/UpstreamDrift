@@ -99,9 +99,9 @@ class TestAnthropicConfig:
         assert key is None or isinstance(key, str)
 
     def test_env_var_overrides_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("ANTHROPIC_MODEL", "claude-3-opus-20240229")
+        monkeypatch.setenv("ANTHROPIC_MODEL", "claude-opus-4-5")
         model = get_anthropic_model()
-        assert model == "claude-3-opus-20240229"
+        assert model == "claude-opus-4-5"
 
 
 class TestGeminiConfig:

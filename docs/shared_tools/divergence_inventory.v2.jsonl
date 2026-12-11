@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "73a794069bce0b46abcafe3b30b2d39e0d368e1c", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "d800cc9a178d64262c88d7c135b4a5cea652f068", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -14,7 +14,7 @@
 {"path": "ai/_settings_model.py", "classification": "diverged", "package": "ai", "spelling_only": true}
 {"path": "ai/access_policy.py", "classification": "diverged", "package": "ai", "spelling_only": true}
 {"path": "ai/adapters/__init__.py", "classification": "diverged", "package": "ai", "spelling_only": false}
-{"path": "ai/adapters/anthropic_adapter.py", "classification": "diverged", "package": "ai", "spelling_only": false}
+{"path": "ai/adapters/anthropic_adapter.py", "classification": "diverged", "package": "ai", "spelling_only": true}
 {"path": "ai/adapters/antigravity_cli_adapter.py", "classification": "tools-only", "package": "ai", "spelling_only": false}
 {"path": "ai/adapters/base.py", "classification": "diverged", "package": "ai", "spelling_only": true}
 {"path": "ai/adapters/bitnet_adapter.py", "classification": "diverged", "package": "ai", "spelling_only": true}
@@ -1667,6 +1667,7 @@
 {"path": "motion_datasets/canonical.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/cli.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/inspect_html.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/retarget.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_matching/__init__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/__main__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/_checkpoint_artifacts.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -1888,6 +1889,7 @@
 {"path": "motion_matching/ledger_schema.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/legacy_spec_inventory.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/legacy_spec_migration.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
+{"path": "motion_matching/legend_swing_replay.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/limb_proportion_audit.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_body_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
 {"path": "motion_matching/load_club_target.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -2983,13 +2985,6 @@
 {"path": "sidekick/process_calculators/pressure_drop_calculator/utils/pipe_database.py", "classification": "diverged", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/PSA System PFD.jpg", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/README.md", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/Design Basis for PSA Unit.JPG", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/ICR PSA Logic Summary.docx", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/PSA Control Narrative.docx", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/PSA Status Update July 2018.docx", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/PSA System PFD.jpg", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/psa_email_lessons_learned_and_large_scale_plan.md", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/References/psa_stage_removal_sensitivity.ipynb", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/__init__.py", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/o2_removal_sweep.png", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/o2_safety_analysis.png", "classification": "tools-only", "package": "sidekick", "spelling_only": false}

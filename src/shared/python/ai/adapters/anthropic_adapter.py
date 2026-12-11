@@ -1,4 +1,4 @@
-"""Anthropic adapter for Claude 3.x models.
+"""Anthropic adapter for current Claude models.
 
 This adapter provides integration with Anthropic's Claude API,
 including tool use and streaming support.
@@ -8,8 +8,8 @@ Requirements:
     - anthropic package: pip install anthropic
 
 Cost Model:
-    - Claude 3 Opus: ~$15/million input, ~$75/million output
-    - Claude 3 Sonnet: ~$3/million input, ~$15/million output
+    - Claude Opus 4.5: ~$5/million input, ~$25/million output
+    - Claude Sonnet 4.5: ~$3/million input, ~$15/million output
     - Typical workflow: ~$0.30-0.70
 
 Example:
@@ -91,7 +91,7 @@ class AnthropicAdapter(BaseAgentAdapter):
         """Initialize Anthropic adapter.
 
         Configuration is loaded from environment variables if not provided:
-            - ANTHROPIC_MODEL: Model name (default: claude-3-sonnet-20240229)
+            - ANTHROPIC_MODEL: Model name (default: claude-sonnet-4-5)
             - ANTHROPIC_TIMEOUT: Timeout in seconds (default: 60.0)
 
         Args:
@@ -278,10 +278,9 @@ class AnthropicAdapter(BaseAgentAdapter):
 
     # Static fallback catalogue used when the live API is unreachable.
     _STATIC_MODELS: tuple[str, ...] = (
-        "claude-3-5-sonnet-20240620",
-        "claude-3-opus-20240229",
-        "claude-3-sonnet-20240229",
-        "claude-3-haiku-20240307",
+        "claude-sonnet-4-5",
+        "claude-opus-4-5",
+        "claude-haiku-4-5",
     )
 
     def list_models(self) -> list[str]:
@@ -309,13 +308,13 @@ class AnthropicAdapter(BaseAgentAdapter):
         """Return reasoning-budget levels for the current Anthropic model."""
         # Local imports to avoid the chat package depending on adapters at
         # module-import time.
-        from shared.python.chat_contracts.models import (
+        from src.shared.python.chat_contracts.models import (
             make_full_thinking_capabilities,
             make_none_only_capabilities,
         )
 
         model = (self._model or "").lower()
-        # Claude 3.5/3 Sonnet + Opus support extended thinking budgets.
+        # Claude Sonnet + Opus support extended thinking budgets.
         if "sonnet" in model or "opus" in model:
             return make_full_thinking_capabilities(provider="anthropic")
         return make_none_only_capabilities(provider="anthropic")
@@ -417,13 +416,19 @@ class AnthropicAdapter(BaseAgentAdapter):
                 }
             )
 
-        # Add current message
-        messages.append(
-            {
-                "role": "user",
-                "content": current_message,
-            }
-        )
+        # Add current message.
+        #
+        # `chat_service` calls with `current_message=""` when the message the
+        # user just sent is already the tail of `context.messages`. Appending
+        # an empty trailing user turn there corrupts the request: providers
+        # either reject it or answer the blank turn instead of the real one.
+        if current_message.strip():
+            messages.append(
+                {
+                    "role": "user",
+                    "content": current_message,
+                }
+            )
 
         # Ensure alternating roles (Anthropic requirement)
         messages = self._ensure_alternating_roles(messages)
@@ -494,7 +499,7 @@ class AnthropicAdapter(BaseAgentAdapter):
             raise ValueError("context must be provided")
         if context is None:
             raise ValueError("context must be provided")
-        from shared.python.ai.system_prompts import build_system_prompt
+        from src.shared.python.ai.system_prompts import build_system_prompt
 
         expertise = context.user_expertise.name.lower()
         context_instructions = self.build_context_instruction_section(context)
