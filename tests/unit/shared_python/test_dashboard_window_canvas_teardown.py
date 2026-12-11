@@ -80,3 +80,27 @@ def test_close_releases_every_embedded_canvas(window) -> None:
     assert not unclosed, f"{len(unclosed)} dashboard canvas(es) survived close unclosed"
     for canvas in canvases:
         assert canvas._draw_pending is False
+
+
+def test_close_releases_biomechanics_canvas(window) -> None:
+    """The biomechanics tab canvas participates in dashboard teardown.
+
+    It previously embedded a raw ``FigureCanvasQTAgg``, so the
+    ``findChildren(MplCanvas)`` sweep in ``closeEvent`` missed it and a
+    queued idle draw could outlive the deleted widget (#14310).
+    """
+    from src.shared.python.plotting.mpl_canvas import MplCanvas
+
+    dashboard, app = window
+    canvas = dashboard.biomechanics_tab.canvas
+    assert isinstance(canvas, MplCanvas), (
+        "precondition: biomechanics canvas must be a closable MplCanvas"
+    )
+    canvas.draw_idle()
+    assert canvas._draw_pending is True, "precondition: a draw is queued"
+
+    dashboard.close()
+    app.processEvents()
+
+    assert canvas._canvas_closed is True
+    assert canvas._draw_pending is False
