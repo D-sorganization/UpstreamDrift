@@ -182,13 +182,17 @@ class _ReducedCoordinates:
     ) -> _ReducedCoordinates:
         """Build scalar joint limits and ADR-0059 coupled-trunk pairs.
 
-        Postcondition: ``lower <= upper`` elementwise over ``model.nq``.
+        Precondition: every limited scalar joint has ``lo <= hi`` (no NaN);
+        ``jnt_range`` is writable after compile. Postcondition: ``lower <=
+        upper`` elementwise over ``model.nq``.
         """
         lower, upper = np.full(model.nq, -np.inf), np.full(model.nq, np.inf)
         for j in np.flatnonzero(model.jnt_limited):
             if model.jnt_type[j] in _SCALAR_JOINTS:
+                lo, hi = model.jnt_range[j]
+                require(lo <= hi, f"invalid range for joint {model.joint(j).name}")
                 adr = model.jnt_qposadr[j]
-                lower[adr], upper[adr] = model.jnt_range[j]
+                lower[adr], upper[adr] = lo, hi
         pairs, followers, joint = [], {}, mujoco.mjtObj.mjOBJ_JOINT
         for stem, ratio in (coupling or {}).items():
             names = (f"lumbar_{stem}", f"thoracic_{stem}")
