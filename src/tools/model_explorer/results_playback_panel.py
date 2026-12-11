@@ -358,7 +358,9 @@ class ResultsPlaybackPanel(QWidget):
         return layout
 
     def _decorate_scene(self, scene: Any, index: int) -> None:
-        self.features.decorate(scene, index)
+        features = getattr(self, "features", None)
+        if features is not None:
+            features.decorate(scene, index)
         if self.ball_check.isChecked():
             time_s = float(self._pose.time_s[index])
             self.ball_overlay.decorate_scene(scene, time_s, self._shot_layout())
@@ -605,4 +607,6 @@ class ResultsPlaybackPanel(QWidget):
         self._ball_poll.stop()
         self._playback.scene_hook = None
         self.ball_overlay.close()
-        self.features.close()
+        features = getattr(self, "features", None)
+        if features is not None:
+            features.close()
