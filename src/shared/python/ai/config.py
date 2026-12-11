@@ -17,7 +17,7 @@ Environment Variables:
     OPENAI_ORGANIZATION: OpenAI organization ID (optional)
 
     ANTHROPIC_API_KEY: Anthropic API key (no default - must be provided)
-    ANTHROPIC_MODEL: Default Anthropic model (default: claude-3-sonnet-20240229)
+    ANTHROPIC_MODEL: Default Anthropic model (default: claude-sonnet-4-5)
     ANTHROPIC_TIMEOUT: Anthropic request timeout in seconds (default: 60.0)
 
     GEMINI_API_KEY: Google Gemini API key (no default - must be provided)
@@ -85,9 +85,9 @@ DEFAULT_OPENAI_TIMEOUT = 60.0  # [s]
 DEFAULT_OPENAI_MAX_TOKENS = 128000  # GPT-4 Turbo context window
 
 # Anthropic defaults
-DEFAULT_ANTHROPIC_MODEL = "claude-3-sonnet-20240229"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-5"
 DEFAULT_ANTHROPIC_TIMEOUT = 60.0  # [s]
-DEFAULT_ANTHROPIC_MAX_TOKENS = 200000  # Claude 3 context window
+DEFAULT_ANTHROPIC_MAX_TOKENS = 200000  # Claude Sonnet 4.5 context window
 
 # Gemini defaults
 DEFAULT_GEMINI_MODEL = "gemini-pro"

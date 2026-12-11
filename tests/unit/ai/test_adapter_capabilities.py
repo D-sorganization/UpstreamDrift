@@ -119,7 +119,7 @@ class TestAnthropicAdapterCapabilities:
 
         _assert_thinking_capabilities(adapter.thinking_capabilities())
 
-    @pytest.mark.parametrize("model", ["claude-3-5-sonnet-20241022", "claude-3-opus"])
+    @pytest.mark.parametrize("model", ["claude-sonnet-4-5", "claude-opus-4-5"])
     def test_sonnet_and_opus_expose_extended_thinking(self, model: str) -> None:
         """Sonnet/Opus models expose the four-level extended-thinking budget."""
         from src.shared.python.ai.adapters.anthropic_adapter import AnthropicAdapter
@@ -137,7 +137,7 @@ class TestAnthropicAdapterCapabilities:
 
         adapter = AnthropicAdapter(
             api_key="test-key-anthropic",
-            model="claude-3-haiku-20240307",
+            model="claude-haiku-4-5",
         )
         caps = adapter.thinking_capabilities()
 
