@@ -1,11 +1,12 @@
-"""Fail-closed 40-case wrist regression (Expert Panel th_c1d77e90703a; #15251).
+"""Fail-closed 40-case wrist regression (Expert Panel th_c1d77e90703a; #15251, #16082).
 
 4 exports x 5 phases x 2 wrists. Each export's settings come from its own
 command line and run through the real MuJoCo worker loop; the wrists are
-measured from the meshes the worker hands the renderer (``wrist_fit``).
-Joint gap (2 mm) and forearm length (+-2 %) are the panel's limits; the
-end-to-cuff limit is calibrated on ``hands_closed_loop`` (<= 10.6 mm, rigid
-loft forearm on a rigid hand) and the ring tilt must match it per case.
+measured from the surfaces the worker hands the renderer (``wrist_fit``):
+the canonical skinned body (``skinned_cc0``), whose forearm ends on a ring
+rigid with the hand, and the sleeved skinned hands on the club. Every case
+meets the Board's bar: 2 mm end to cuff and flush (ring and cuff planes
+within 1 degree), with the panel's 2 mm joint gap and +-2 % forearm length.
 """
 
 from __future__ import annotations
@@ -53,9 +54,11 @@ CLI_EXPORTS = {
     "hands_closed_loop": "--views hands_closeup --closed-loop-grip",
     "ball_flight": "--views face_on --ball-flight",
 }
-# absolute tilt is reported; parity with hands_closed_loop is asserted below
-LIMITS = wrist_fit.WristFitLimits(12e-3, 180.0, 0.02, 2e-3)
-TILT_PARITY_DEG, CASES = 1.0, (len(CLI_EXPORTS) + 1) * len(PHASES) * 2
+#: The Board's bar (#16082): 2 mm end to cuff, flush to a degree.
+LIMITS = wrist_fit.WristFitLimits(2e-3, 1.0, 0.02, 2e-3)
+CASES = (len(CLI_EXPORTS) + 1) * len(PHASES) * 2
+#: Frames of the swing sweep: every 1/60 s of the bundle's 1 ms reference rows.
+SWEEP_STEP = 17
 
 
 def _export_closed_loop() -> dict[str, bool]:
@@ -75,9 +78,12 @@ def driver() -> dict[str, Any]:
     """The bundle's rendered scene, its phase poses and the drawn rest hands."""
     bundle = InputBundle.load(BUNDLE)
     assert len(bundle.reference_q) > max(PHASES.values())
-    drawn = ensure_modern_grip_spec(bundle.spec_bytes, include_skinned_body=False)
+    drawn = ensure_modern_grip_spec(bundle.spec_bytes)
+    scene = mujoco_worker.build_scene_xml(bundle.spec_bytes, modern_grip=True)
+    assert scene[1]["visual_layer"]["body_skin"]["wrists_blended"] == ["l", "r"]
     return {
-        "scene": mujoco_worker.build_scene_xml(bundle.spec_bytes, modern_grip=True),
+        "bundle": bundle,
+        "scene": scene,
         "spec": drawn,
         "rests": wrist_fit.hand_rests(json.loads(drawn)),
         "q": bundle.reference_q[list(PHASES.values())],
@@ -123,7 +129,7 @@ def _render_export(
 def test_forty_wrist_cases_meet_on_every_export(
     driver: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """All 40 drawn wrists close; no export diverges from hands_closed_loop."""
+    """All 40 drawn wrists meet the bar on every export."""
     cases: dict[tuple[str, ...], wrist_fit.WristFit | None] = {}
     for export, closed_loop in _export_closed_loop().items():
         frames = _render_export(driver, closed_loop, tmp_path / export, monkeypatch)
@@ -132,14 +138,27 @@ def test_forty_wrist_cases_meet_on_every_export(
                 fit = frames[position][side] if position < len(frames) else None
                 cases[(export, phase, side)] = fit
     failures = wrist_fit.failed_cases(cases, CASES, LIMITS)
-    for (export, phase, side), fit in cases.items():
-        reference = cases[("hands_closed_loop", phase, side)]
-        if (
-            fit
-            and reference
-            and abs(fit.tilt_deg - reference.tilt_deg) > TILT_PARITY_DEG
-        ):
-            failures.append(f"{export}/{phase}/{side}: tilt diverges ({fit})")
+    assert not failures, "\n".join(failures)
+
+
+def test_every_frame_of_the_swing_meets_the_bar(driver: dict[str, Any]) -> None:
+    """Not only the five key frames: both wrists at every 1/60 s of the swing,
+    seated as every export seats them."""
+    bundle = driver["bundle"]
+    model = mujoco.MjModel.from_xml_string(driver["scene"][0])
+    data = mujoco.MjData(model)
+    order = bundle.coordinate_order
+    address = [int(model.joint(name).qposadr[0]) for name in order]
+    rows = range(0, len(bundle.reference_q), SWEEP_STEP)
+    cases: dict[tuple[str, ...], wrist_fit.WristFit | None] = {}
+    for row in rows:
+        q = seat_grip_closure(model, data, bundle.reference_q[row], order)
+        data.qpos[address] = q
+        mujoco.mj_forward(model, data)
+        fits = wrist_fit.measure_wrists(model, data, driver["spec"], driver["rests"])
+        for side, fit in fits.items():
+            cases[(str(row), side)] = fit
+    failures = wrist_fit.failed_cases(cases, 2 * len(rows), LIMITS)
     assert not failures, "\n".join(failures)
 
 
