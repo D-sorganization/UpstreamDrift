@@ -40,6 +40,8 @@ The legacy MuJoCo model has one hinge for each finger proxy and a club weld to `
 
 The contact columns distinguish pad-to-grip contact from physical hand-to-hand contact. The shared grip topology can describe hand-hand pairs, but the inventory reports no physical hand-hand contact implementation for any listed asset. `allocated_hand_hand` is a separate inventory capability and is also unavailable for every engine entry. Shared `GripPose` geometry does not imply that an engine's native exporter supports visual grip-style switching.
 
+The per-finger clamp controller (GB-7 #15131, `src/shared/python/grip_control/`) is listed in the inventory as the `finger_clamp_controller` feature for `mujoco/shadow-allegro-lab` only. Its MuJoCo reference implementation fails closed on every other engine, and the weld stays the default attachment.
+
 ## Wrist Frame Contract
 
 In the full-body specification, `child_to_follower` is a homogeneous transform. Let `N` be its native rotation block and `G(e)` the extrinsic x-y-z rotation matrix from `subject.grip_rotation_deg`. The builder composes the wrist rotation as:
