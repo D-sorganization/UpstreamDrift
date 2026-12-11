@@ -1,17 +1,11 @@
-"""Replay a measured, capture-fitted swing on a Necromatcher legend model.
+"""Engine-neutral helpers to replay a measured swing on a Necromatcher legend.
 
-Motion-matching demonstration for #15837 / #16432: the C3D_TA_Driver
-capture-fitted swing (500 Hz, tests/fixtures/club_face) is replayed on a legend
-golfer's sized MuJoCo archive. Joint angles carry over (same full-body MJCF
-exporter), root travel is scaled by stature and grounded at address, and the
-trail hand is re-closed on the club per frame by damped least squares. This is
-the anonymous capture swing worn by the legend, never that golfer's own swing.
+The C3D_TA_Driver capture swing (500 Hz, tests/fixtures/club_face) worn by the
+legend's sized model: the anonymous capture swing, never that golfer's own swing.
 """
 
 from __future__ import annotations
 
-import json
-import zipfile
 from itertools import pairwise
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -161,93 +155,3 @@ class LegendSwingReplay:
             closure_mm=self.closure_mm,
             min_foot_z_m=self.min_foot_z_m,
         )
-
-
-def _forward_kinematics(model: Any, data: Any) -> None:
-    """Positions plus the com/cdof terms ``mj_jacSite`` reads."""
-    import mujoco
-
-    mujoco.mj_kinematics(model, data)
-    mujoco.mj_comPos(model, data)
-
-
-def _close_grip(model: Any, data: Any, dofs: np.ndarray, iters: int = 12) -> float:
-    """Re-close the trail hand on the club (position + orientation); return mm."""
-    import mujoco
-
-    a, b = (
-        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, s) for s in CLOSURE_SITES
-    )
-    jp, jr = np.zeros((3, model.nv)), np.zeros((3, model.nv))
-    qa, qb, qe, rot = np.zeros(4), np.zeros(4), np.zeros(4), np.zeros(3)
-    for _ in range(iters):
-        mujoco.mju_mat2Quat(qa, data.site_xmat[a])
-        mujoco.mju_mat2Quat(qb, data.site_xmat[b])
-        mujoco.mju_negQuat(qe, qa)
-        mujoco.mju_mulQuat(qe, qb, qe)
-        mujoco.mju_quat2Vel(rot, qe, 1.0)
-        err = np.concatenate([data.site_xpos[b] - data.site_xpos[a], rot])
-        mujoco.mj_jacSite(model, data, jp, jr, a)
-        jac = np.vstack([jp, jr])[:, dofs]
-        data.qpos[dofs] += damped_least_squares_step(jac, err, damping=0.05)
-        _forward_kinematics(model, data)
-    return 1000.0 * float(np.linalg.norm(data.site_xpos[b] - data.site_xpos[a]))
-
-
-def replay_legend_swing(golfer: str, repo: Path = REPO) -> LegendSwingReplay:
-    """Retarget the measured swing onto ``golfer`` and measure every frame."""
-    import mujoco
-
-    if golfer not in LEGEND_MODELS:
-        raise ValueError(f"unknown legend {golfer!r}; known: {sorted(LEGEND_MODELS)}")
-    archive, entry = LEGEND_MODELS[golfer]
-    with zipfile.ZipFile(repo / archive) as z:
-        xml = z.read(entry + "model.xml").decode("utf-8")
-        review = json.loads(z.read(entry + "review_pose.json"))
-        subject = json.loads(z.read(entry + "model.json"))["subject"]
-    spec = json.loads((repo / SOURCE_SPEC).read_text("utf-8"))
-    order = tuple(spec["coordinate_order"])
-    model = mujoco.MjModel.from_xml_string(xml)
-    data = mujoco.MjData(model)
-    jnt = {model.joint(j).name: j for j in range(model.njnt)}
-    adr = coordinate_addresses(
-        {n: int(model.jnt_qposadr[j]) for n, j in jnt.items()}, order
-    )
-    base = dict(zip(review["coordinate_order"], review["q"], strict=True))
-    scale = float(subject["stature_m"]) / float(spec["subject"]["stature_m"])
-    rows = retarget_rows(
-        np.load(repo / SOURCE_SWING)["q"],
-        order,
-        base_translation={n: base[n] for n in order if n.startswith("Translation")},
-        scale=scale,
-    )
-    feet = [model.site(s).id for s in FOOT_SITES]
-    data.qpos[:] = 0.0
-    data.qpos[adr] = rows[0]
-    _forward_kinematics(model, data)
-    # Ground the address: lowest foot contact site on z = 0 (world z is up).
-    rows[:, order.index("TranslationInputZ")] -= data.site_xpos[feet, 2].min()
-    dofs = np.array([int(model.jnt_dofadr[jnt[n]]) for n in TRAIL_ARM])
-    head = model.body(CLUBHEAD_BODY).id
-    qpos, club, gap, foot = [], [], [], []
-    for row in rows:
-        data.qpos[:] = 0.0
-        data.qpos[adr] = row
-        _forward_kinematics(model, data)
-        gap.append(_close_grip(model, data, dofs))
-        qpos.append(data.qpos.copy())
-        club.append(data.xpos[head].copy())
-        foot.append(float(data.site_xpos[feet, 2].min()))
-    clubhead = np.array(club)
-    keys = detect_swing_keyframes(clubhead, SOURCE_DT_S)
-    return LegendSwingReplay(
-        golfer=golfer,
-        model_xml=xml,
-        qpos=np.array(qpos),
-        clubhead_xyz=clubhead,
-        keyframes=keys,
-        closure_mm={k: gap[i] for k, i in keys.items()},
-        min_foot_z_m={k: foot[i] for k, i in keys.items()},
-        max_closure_mm_all_frames=float(max(gap)),
-        stature_scale=scale,
-    )

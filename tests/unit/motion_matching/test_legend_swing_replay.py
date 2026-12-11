@@ -7,6 +7,8 @@ import pytest
 
 from src.shared.python.motion_matching import legend_swing_replay as lsr
 
+pytestmark = pytest.mark.unit
+ENGINE = "src.engines.physics_engines.mujoco.python.legend_swing_replay"
 DT = 0.002
 
 
@@ -106,8 +108,7 @@ def test_visual_qc_rejects_open_grip_and_ground_penetration() -> None:
 
 @pytest.mark.parametrize("golfer", sorted(lsr.LEGEND_MODELS))
 def test_measured_swing_replays_on_each_legend_with_a_closed_grip(golfer: str) -> None:
-    pytest.importorskip("mujoco")
-    replay = lsr.replay_legend_swing(golfer)
+    replay = pytest.importorskip(ENGINE).replay_legend_swing(golfer)
     impact_s = replay.keyframes["impact"] * lsr.SOURCE_DT_S
     assert 1.31 <= impact_s <= 1.34  # capture impact window 1.322-1.328 s
     assert replay.keyframe_qc()["passed"], replay.keyframe_qc()

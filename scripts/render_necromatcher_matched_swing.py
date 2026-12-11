@@ -27,6 +27,7 @@ if str(REPO) not in sys.path:
 import cv2  # noqa: E402
 import mujoco  # noqa: E402
 
+from src.engines.physics_engines.mujoco.python import legend_swing_replay as mj  # noqa: E402
 from src.shared.python.motion_matching import legend_swing_replay as lsr  # noqa: E402
 
 WIDTH, HEIGHT, BAND = 960, 720, 40
@@ -66,7 +67,7 @@ def _stage(replay: lsr.LegendSwingReplay) -> Callable[[int, float], np.ndarray]:
 
 def render_golfer(golfer: str, out: Path) -> dict:
     """Replay, render and QC one legend; return its receipt."""
-    replay = lsr.replay_legend_swing(golfer)
+    replay = mj.replay_legend_swing(golfer)
     frame, files, tiles = _stage(replay), [], []
     for n, key in enumerate(lsr.KEYFRAMES):
         i = replay.keyframes[key]
@@ -100,6 +101,7 @@ def render_golfer(golfer: str, out: Path) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Render every requested legend and write the receipt; 0 when QC passes."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--golfer", choices=sorted(lsr.LEGEND_MODELS), action="append")
