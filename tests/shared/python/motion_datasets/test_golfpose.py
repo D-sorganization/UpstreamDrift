@@ -146,6 +146,16 @@ class TestDocumentContract:
         with pytest.raises(GolfPoseContractError, match="subject_id"):
             _sequence(subject_id="  ")
 
+    @pytest.mark.parametrize("field", ["subject_id", "swing_id", "schema_version"])
+    @pytest.mark.parametrize("bad", [None, 123])
+    def test_non_string_document_fields_are_rejected(
+        self, field: str, bad: object
+    ) -> None:
+        payload = _sequence().to_dict()
+        payload[field] = bad
+        with pytest.raises(GolfPoseContractError, match=field):
+            GolfPoseSequenceV1.from_dict(payload)
+
 
 class TestAdapter:
     """Native units and frames are converted explicitly into the canonical form."""

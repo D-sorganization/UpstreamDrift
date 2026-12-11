@@ -110,6 +110,14 @@ def _mapping(value: Any, name: str) -> Mapping[str, Any]:
     return value
 
 
+def _string(value: Any, name: str) -> str:
+    if not isinstance(value, str):
+        raise GolfPoseContractError(
+            f"{name}: expected a string, got {type(value).__name__}"
+        )
+    return value
+
+
 def _require_keys(
     mapping: Mapping[str, Any], name: str, required: Any, optional: Any = ()
 ) -> None:
@@ -301,13 +309,13 @@ class GolfPoseSequenceV1:
         except (KeyError, TypeError, ValueError) as exc:
             raise GolfPoseContractError(f"events: invalid landmark: {exc}") from exc
         return cls(
-            subject_id=str(mapping["subject_id"]),
-            swing_id=str(mapping["swing_id"]),
+            subject_id=_string(mapping["subject_id"], "subject_id"),
+            swing_id=_string(mapping["swing_id"], "swing_id"),
             frames=tuple(frames),
             events=swing_events,
             native_frame=mapping.get("native_frame", "cam_optical_rh"),
             native_length_unit=mapping.get("native_length_unit", "mm"),
             keypoint_names=tuple(mapping["keypoint_names"]),
-            notes=str(mapping.get("notes", "")),
-            schema_version=str(mapping["schema_version"]),
+            notes=_string(mapping.get("notes", ""), "notes"),
+            schema_version=_string(mapping["schema_version"], "schema_version"),
         )
