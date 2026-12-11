@@ -333,6 +333,7 @@ def test_compute_impulse_metrics(sample_data) -> None:
     assert metrics.net_impulse == pytest.approx(0.0, abs=1.0)  # approx
 
 
+@pytest.mark.unit
 def test_compute_impulse_metrics_non_uniform_sample_times() -> None:
     """FC-025 (#16514): integrate with per-interval dt, not the mean dt.
 
@@ -357,6 +358,7 @@ def test_compute_impulse_metrics_non_uniform_sample_times() -> None:
     assert metrics.negative_impulse == pytest.approx(0.0)
 
 
+@pytest.mark.unit
 def test_compute_impulse_metrics_split_non_uniform_sample_times() -> None:
     """FC-025 (#16514): the signed split also uses per-interval dt."""
     times = np.array([0.0, 1.0, 4.0])
