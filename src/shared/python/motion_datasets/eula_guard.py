@@ -6,11 +6,14 @@ repository. Two scanners run over a path list:
 
 * :func:`scan_paths` -- a GolfPose identity token in the path plus a
   protected suffix anywhere in the file name (compound suffixes included).
-* :func:`scan_payloads` -- magic-byte detection of a protected container even
-  when the suffix was renamed. Payload detection is decoupled from the
-  identity token: a renamed payload with no GolfPose name is still caught.
+* :func:`scan_payloads` -- magic-byte detection of a protected container that
+  is either GolfPose-named or disguised behind an extension that does not
+  declare its container (for example HDF5 bytes in ``.bin``). Containers
+  behind their declared extension (``.npz``/``.slx``/``.docx`` for ZIP,
+  ``.h5`` for HDF5, ``.mp4`` for MP4, ...) are the repository's legitimate
+  media and are not flagged.
 
-Identity scoping still applies to the path scan only, so the repository's
+Identity scoping still applies to the path scan, so the repository's
 legitimate GolfPose-free media names are not flagged by name alone.
 """
 
@@ -72,13 +75,53 @@ _MAGIC_PREFIXES: Final[tuple[tuple[bytes, str], ...]] = (
     (b"7z\xbc\xaf'\x1c", "7z archive"),
     (b"\x1a\x45\xdf\xa3", "Matroska (MKV/WebM) video"),
     (b"version https://git-lfs.github.com/spec/v1", "Git LFS pointer"),
-    (b"\x80\x00", "pickle"),
-    (b"\x80\x01", "pickle"),
     (b"\x80\x02", "pickle"),
     (b"\x80\x03", "pickle"),
     (b"\x80\x04", "pickle"),
     (b"\x80\x05", "pickle"),
 )
+# Extensions that legitimately declare each detected container. A container
+# behind one of these is repository media, not a renamed EULA payload.
+_DECLARED_EXTENSIONS: Final[dict[str, frozenset[str]]] = {
+    "HDF5": frozenset({".h5", ".hdf5", ".he5", ".hdf", ".nc", ".nc4", ".mat"}),
+    "NumPy array": frozenset({".npy"}),
+    "MATLAB": frozenset({".mat", ".fig"}),
+    "ZIP archive": frozenset(
+        {
+            ".zip",
+            ".npz",
+            ".slx",
+            ".docx",
+            ".pptx",
+            ".xlsx",
+            ".whl",
+            ".jar",
+            ".egg",
+            ".apk",
+            ".epub",
+            ".kmz",
+            ".odt",
+            ".ods",
+            ".odp",
+            ".vsix",
+            ".nupkg",
+        }
+    ),
+    "gzip archive": frozenset({".gz", ".tgz", ".svgz"}),
+    "bzip2 archive": frozenset({".bz2", ".tbz2", ".tbz"}),
+    "xz archive": frozenset({".xz", ".txz"}),
+    "7z archive": frozenset({".7z"}),
+    "Matroska (MKV/WebM) video": frozenset({".mkv", ".webm"}),
+    # A Git LFS pointer stands in for the real file and keeps its name, so its
+    # extension cannot be "disguised"; only a GolfPose identity token flags it.
+    "Git LFS pointer": frozenset(),
+    "pickle": frozenset({".pkl", ".pickle", ".pt", ".pth", ".joblib", ".sav"}),
+    "MP4 video": frozenset(
+        {".mp4", ".m4v", ".m4a", ".mov", ".3gp", ".3g2", ".heic", ".heif", ".avif"}
+    ),
+    "AVI video": frozenset({".avi"}),
+    "tar archive": frozenset({".tar"}),
+}
 _MP4_FTYP_OFFSET: Final = 4
 _MP4_FTYP: Final = b"ftyp"
 _RIFF: Final = b"RIFF"
@@ -128,6 +171,21 @@ def _payload_format(head: bytes) -> str | None:
     return None
 
 
+def _payload_is_disguised(path: str | Path, payload_format: str) -> bool:
+    """Return True when the extension does not declare the detected container.
+
+    Fail-closed: a container missing from :data:`_DECLARED_EXTENSIONS` counts
+    as disguised. An empty declared set is extension-agnostic (Git LFS
+    pointer) and is never disguised.
+    """
+    declared = _DECLARED_EXTENSIONS.get(payload_format)
+    if declared is None:
+        return True
+    if not declared:
+        return False
+    return Path(_normalized(path)).suffix not in declared
+
+
 def _protected_suffixes_in_name(path: str | Path) -> tuple[str, ...]:
     """Return every protected suffix component in the file name, in order."""
     name = Path(_normalized(path)).name
@@ -156,8 +214,9 @@ def scan_payloads(
 ) -> tuple[EulaLeak, ...]:
     """Return files whose magic bytes are a protected container.
 
-    Deliberately decoupled from the identity token: a payload renamed to
-    shed every GolfPose name is still caught by its container magic.
+    A payload is a leak when its path carries a GolfPose identity token or
+    when its extension does not declare the detected container, so a renamed
+    payload that shed every GolfPose name is still caught.
     """
     leaks: list[EulaLeak] = []
     for path in paths:
@@ -167,7 +226,9 @@ def scan_payloads(
         with target.open("rb") as handle:
             head = handle.read(_HEAD_BYTES)
         payload_format = _payload_format(head)
-        if payload_format is not None:
+        if payload_format is None:
+            continue
+        if _has_identity_token(path) or _payload_is_disguised(path, payload_format):
             leaks.append(EulaLeak(str(path), f"protected payload ({payload_format})"))
     return tuple(leaks)
 

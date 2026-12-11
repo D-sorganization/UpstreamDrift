@@ -167,12 +167,6 @@ class TestExtendedPayloadMagics:
             (_tar_bytes(), "tar"),
             (b"RIFF\x24\x08\x00\x00AVI " + b"\x00" * 8, "AVI"),
             (b"\x1a\x45\xdf\xa3" + b"\x00" * 28, "Matroska"),
-            (
-                b"version https://git-lfs.github.com/spec/v1\n"
-                b"oid sha256:0123456789abcdef0123456789abcdef"
-                b"0123456789abcdef0123456789abcdef\nsize 1234\n",
-                "Git LFS",
-            ),
         ],
     )
     def test_extended_magic_is_a_leak(
@@ -184,6 +178,125 @@ class TestExtendedPayloadMagics:
         leaks = scan_payloads(["assets/capture.bin"], tmp_path)
         assert len(leaks) == 1
         assert label.lower() in leaks[0].reason.lower()
+
+
+class TestExtensionDeclaration:
+    """A container behind its declared extension is not a leak."""
+
+    @pytest.mark.parametrize(
+        ("name", "payload"),
+        [
+            ("assets/model.npz", b"PK\x03\x04" + b"\x00" * 8),
+            ("models/swing.slx", b"PK\x03\x04" + b"\x00" * 8),
+            ("docs/report.docx", b"PK\x03\x04" + b"\x00" * 8),
+            ("docs/slides.pptx", b"PK\x03\x04" + b"\x00" * 8),
+            ("assets/archive.zip", b"PK\x03\x04" + b"\x00" * 8),
+            ("data/snapshot.tar.gz", b"\x1f\x8b" + b"\x00" * 8),
+            ("assets/skin.h5", HDF5_MAGIC),
+            ("matlab/figure.fig", b"MATLAB 5.0 MAT-file" + b"\x00" * 8),
+            ("matlab/data.mat", b"MATLAB 5.0 MAT-file" + b"\x00" * 8),
+            ("video/demo.mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 4),
+            ("video/clip.avi", b"RIFF\x24\x08\x00\x00AVI " + b"\x00" * 8),
+            ("video/clip.mkv", b"\x1a\x45\xdf\xa3" + b"\x00" * 28),
+            ("video/clip.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 28),
+            ("arrays/data.npy", b"\x93NUMPY" + b"\x00" * 8),
+            ("archives/data.tar", _tar_bytes()),
+            ("archives/data.7z", b"7z\xbc\xaf'\x1c" + b"\x00" * 8),
+            ("archives/data.bz2", b"BZh" + b"\x00" * 8),
+            ("archives/data.xz", b"\xfd7zXZ\x00" + b"\x00" * 8),
+            ("models/weights.pkl", b"\x80\x04" + b"\x00" * 8),
+        ],
+    )
+    def test_declared_container_is_clean(
+        self, tmp_path: Path, name: str, payload: bytes
+    ) -> None:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        assert find_eula_leaks([name], tmp_path) == ()
+
+    @pytest.mark.parametrize(
+        ("name", "payload", "label"),
+        [
+            ("assets/body.bin", HDF5_MAGIC, "HDF5"),
+            ("assets/body.dat", b"PK\x03\x04" + b"\x00" * 8, "ZIP"),
+            ("assets/notes.txt", b"MATLAB 5.0 MAT-file" + b"\x00" * 8, "MATLAB"),
+            ("assets/blob.json", b"\x1f\x8b" + b"\x00" * 8, "gzip"),
+            (
+                "assets/capture.bin",
+                b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 4,
+                "MP4",
+            ),
+            ("assets/capture.pkl", b"\x1a\x45\xdf\xa3" + b"\x00" * 28, "Matroska"),
+            ("assets/capture.npz", b"\x1a\x45\xdf\xa3" + b"\x00" * 28, "Matroska"),
+        ],
+    )
+    def test_disguised_container_is_a_leak(
+        self, tmp_path: Path, name: str, payload: bytes, label: str
+    ) -> None:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        leaks = scan_payloads([name], tmp_path)
+        assert len(leaks) == 1
+        assert label.lower() in leaks[0].reason.lower()
+
+    def test_identity_token_flags_a_declared_container(self, tmp_path: Path) -> None:
+        target = tmp_path / "golfpose" / "capture.mp4"
+        target.parent.mkdir()
+        target.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 4)
+        leaks = scan_payloads(["golfpose/capture.mp4"], tmp_path)
+        assert len(leaks) == 1
+        assert "MP4" in leaks[0].reason
+
+    @pytest.mark.parametrize("payload", [b"\x80\x00", b"\x80\x01"])
+    def test_invalid_pickle_protocol_prefix_is_not_a_leak(
+        self, tmp_path: Path, payload: bytes
+    ) -> None:
+        target = tmp_path / "assets" / "blob.dat"
+        target.parent.mkdir()
+        target.write_bytes(payload + b"\x00" * 8)
+        assert scan_payloads(["assets/blob.dat"], tmp_path) == ()
+
+    def test_git_lfs_pointer_is_flagged_only_by_identity_token(
+        self, tmp_path: Path
+    ) -> None:
+        pointer = (
+            b"version https://git-lfs.github.com/spec/v1\n"
+            b"oid sha256:0123456789abcdef0123456789abcdef"
+            b"0123456789abcdef0123456789abcdef\nsize 1234\n"
+        )
+        target = tmp_path / "assets" / "capture.bin"
+        target.parent.mkdir()
+        target.write_bytes(pointer)
+        assert scan_payloads(["assets/capture.bin"], tmp_path) == ()
+        named = tmp_path / "golfpose" / "capture.bin"
+        named.parent.mkdir()
+        named.write_bytes(pointer)
+        leaks = scan_payloads(["golfpose/capture.bin"], tmp_path)
+        assert len(leaks) == 1
+        assert "Git LFS" in leaks[0].reason
+
+
+class TestTrackedRepositoryContainers:
+    """Real tracked repo containers must not be flagged as leaks."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "assets/body_skin_cc0/body_skin_cc0.npz",
+            "tests/fixtures/neural_motion/ml_ws4_mujoco_corpus_ci/"
+            "shards/f626bc8317db360c.h5",
+            "src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/"
+            "GolfSwing - Copy.slx",
+            "src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/"
+            "Skeleton Plotter/DemoVideo.mp4",
+        ],
+    )
+    def test_tracked_container_is_clean(self, path: str) -> None:
+        if not (eula_guard.REPO_ROOT / path).is_file():
+            pytest.skip(f"{path} is not present in this checkout")
+        assert find_eula_leaks([path]) == ()
 
 
 class TestChangedPathsFailClosed:
