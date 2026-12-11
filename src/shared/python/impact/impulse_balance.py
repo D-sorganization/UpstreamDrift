@@ -77,6 +77,26 @@ def _stick_impulse(
     return slip_speed / compliance
 
 
+def _tangential_impulse(
+    face_point_velocity: Array,
+    normal: Array,
+    normal_impulse_n_s: float,
+    params: ImpactModelParams,
+    lever_ball: Array,
+    lever_club: Array,
+) -> tuple[Array, str]:
+    """Return the friction impulse and its stick/slide state."""
+    slip = face_point_velocity - float(face_point_velocity @ normal) * normal
+    slip_speed = float(np.linalg.norm(slip))
+    if slip_speed <= 1e-12:
+        return np.zeros(3), "stick"
+    slip_dir = slip / slip_speed
+    stick = _stick_impulse(slip_dir, slip_speed, params, lever_ball, lever_club)
+    cone = params.friction_coefficient * normal_impulse_n_s
+    tangent = np.asarray(slip_dir * min(cone, stick), dtype=float)
+    return tangent, "slide" if cone < stick else "stick"
+
+
 @dataclass(frozen=True)
 class ImpactModelParams:
     """SI parameters for one face/ball impulse (defaults: driver)."""
@@ -176,6 +196,30 @@ class ResolvedImpact:
         return -self.impulse_on_ball_n_s
 
 
+def _ensure_contact_point_separation(impact: ResolvedImpact, lever_club: Array) -> None:
+    """Enforce the emitted separation speed is the contact-point normal velocity."""
+    normal = impact.contact.contact_normal_m
+    ensure(
+        impact.separation_speed_mps > 0.0,
+        "the ball must separate from the face at the contact point "
+        f"(separation {impact.separation_speed_mps:.6f} m/s)",
+        value=impact.separation_speed_mps,
+    )
+    club_point_after = impact.club_velocity_after_mps + np.cross(
+        impact.club_spin_after_radps, lever_club
+    )
+    ensure(
+        abs(
+            impact.separation_speed_mps
+            - float((impact.ball_velocity_after_mps - club_point_after) @ normal)
+        )
+        <= 1e-9,
+        "separation_speed_mps must be the contact-point relative normal velocity, "
+        "not the club centre-of-mass velocity",
+        value=impact.separation_speed_mps,
+    )
+
+
 def resolve_single_impact(
     contact: SweptContact,
     params: ImpactModelParams | None = None,
@@ -233,17 +277,9 @@ def resolve_single_impact(
     )
     j_normal = collision.impulse_magnitude_n_s
 
-    slip = face_point_velocity - float(face_point_velocity @ normal) * normal
-    slip_speed = float(np.linalg.norm(slip))
-    tangent: Array = np.zeros(3)
-    friction_state = "stick"
-    if slip_speed > 1e-12:
-        stick = _stick_impulse(
-            slip / slip_speed, slip_speed, params, lever_ball, lever_club
-        )
-        cone = params.friction_coefficient * j_normal
-        tangent = np.asarray((slip / slip_speed) * min(cone, stick), dtype=float)
-        friction_state = "slide" if cone < stick else "stick"
+    tangent, friction_state = _tangential_impulse(
+        face_point_velocity, normal, j_normal, params, lever_ball, lever_club
+    )
 
     impulse_on_ball = j_normal * normal + tangent
     ball_velocity_after = impulse_on_ball / m_ball
@@ -278,25 +314,7 @@ def resolve_single_impact(
             + _kinetic(i_club, club_spin_after)
         ),
     )
-    ensure(
-        impact.separation_speed_mps > 0.0,
-        "the ball must separate from the face at the contact point "
-        f"(separation {impact.separation_speed_mps:.6f} m/s)",
-        value=impact.separation_speed_mps,
-    )
-    club_point_after = impact.club_velocity_after_mps + np.cross(
-        impact.club_spin_after_radps, lever_club
-    )
-    ensure(
-        abs(
-            impact.separation_speed_mps
-            - float((impact.ball_velocity_after_mps - club_point_after) @ normal)
-        )
-        <= 1e-9,
-        "separation_speed_mps must be the contact-point relative normal velocity, "
-        "not the club centre-of-mass velocity",
-        value=impact.separation_speed_mps,
-    )
+    _ensure_contact_point_separation(impact, lever_club)
     return impact
 
 
