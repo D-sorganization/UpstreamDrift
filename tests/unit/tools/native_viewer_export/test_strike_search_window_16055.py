@@ -196,46 +196,36 @@ def test_strike_contact_gate_is_numeric() -> None:
 
 # --- evidence: the best-match delivery must meet a legal ball (#16055) ------
 
-#: Root, trunk and legs. The arm solve may not move these, so the lead-side
-#: ground reaction of this bundle stays the later slice.
+#: Pelvis orientation, trunk turn and side bend, neck. Neither the weight
+#: shift (root translation, legs) nor the delivery solve (arms, trunk
+#: flexion) may move these.
 _HELD_PREFIXES = (
-    "Translation",
     "HipInput",
-    "lumbar_",
-    "thoracic_",
-    "hip_",
-    "knee_",
-    "ankle_",
-    "subtalar_",
-    "mtp_",
+    "lumbar_lateral",
+    "lumbar_axial",
+    "thoracic_lateral",
+    "thoracic_axial",
     "Neck",
 )
 
 
-def test_best_match_delivery_meets_a_legal_ball(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The best-match face meets a legally teed ball at its post-top pass.
+def test_best_match_delivery_meets_a_legal_ball() -> None:
+    """The best-match face meets a realistically teed ball at its post-top pass.
 
-    On ``driver_v2_bundle.npz`` that pass is about 90 mm above the tallest
-    legal tee (``closest approach, no contact (miss 90 mm)``). ``prepare_shot``
-    is the export entry point. A strike the face reached counts as contact
-    near that pass, and the root, trunk and legs are the same samples.
+    On ``driver_v2_bundle.npz`` that pass is about 90 mm above the tee
+    (``closest approach, no contact (miss 90 mm)``). ``prepare_shot`` is the
+    export entry point and runs with the shipped strike settings, whose driver
+    tee band (35-55 mm, #16386) holds the ball: the delivery alignment must aim
+    inside that band, not at the 4-inch rules ceiling, or the strike is held
+    below the face pass and reported as a miss. A strike the face reached
+    counts as contact near that pass, and the pelvis orientation, trunk
+    turn and neck are the same samples.
     """
     pytest.importorskip("mujoco")
     if not DEMO_BUNDLE.is_file():
         pytest.skip("demo bundle not present")
-    from src.shared.python.model_appearance.ball_strike import BallStrikeSettings
-    from src.tools.native_viewer_export import ball as export_ball_mod
     from src.tools.native_viewer_export.core import load_swing_input, prepare_shot
 
-    monkeypatch.setattr(
-        export_ball_mod,
-        "load_ball_strike_settings",
-        lambda: BallStrikeSettings(
-            "strike", 0.02, 0.15, {"driver": 0.1016, "default": 0.0}
-        ),
-    )
     swing = load_swing_input(DEMO_BUNDLE, None, swing="driver", club="driver")
     prepared, settings, record = prepare_shot(swing, ExportSettings())
     assert prepared.ball is not None and record is not None
@@ -247,3 +237,14 @@ def test_best_match_delivery_meets_a_legal_ball(
     held = [i for i, name in enumerate(order) if name.startswith(_HELD_PREFIXES)]
     assert held
     assert np.array_equal(prepared.q[:, held], swing.q[:, held])
+    # a functional straight strike: square path and face (single-frame solve:
+    # path -10 deg, face to path 11 deg, spin outside the flight envelope)
+    from src.tools.native_viewer_export.core import impact_time_s
+    from src.tools.native_viewer_export.impact_card import impact_card_for
+
+    card = impact_card_for(
+        prepared, impact_time_s(prepared, settings), prepared.ball, "mph"
+    )
+    d_plane = card.to_dict()["d_plane"]  # type: ignore[union-attr]
+    assert abs(d_plane["club_path_deg"]) <= 3.0, d_plane
+    assert abs(d_plane["face_to_path_deg"]) <= 2.0, d_plane
