@@ -9,6 +9,7 @@ reports. Each switch is clicked with QTest and must change the rendered frame.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,6 +74,21 @@ def _click(box: Any) -> None:
     QTest.mouseClick(box, Qt.MouseButton.LeftButton)
 
 
+def _settle(panel: Any, timeout_s: float = 60.0) -> None:
+    """Process events until the debounced fit and the ball layout finish.
+
+    ``current_image`` re-renders the playback, so a queued viewport fit or a
+    pending ball layout would change the frame between two captures.
+    """
+    deadline = time.monotonic() + timeout_s
+    while (panel.fit_pending() or panel._ball_poll.isActive()) and (
+        time.monotonic() < deadline
+    ):
+        QTest.qWait(10)
+    assert not panel.fit_pending(), "the debounced viewport fit did not settle"
+    assert not panel._ball_poll.isActive(), "the ball layout did not settle"
+
+
 def test_feature_row_has_every_switch(panel: Any) -> None:
     row = panel.features
     for name in ("grf_check", "shaft_check", "graphics_check", "impact_button"):
@@ -84,37 +100,46 @@ def test_feature_row_has_every_switch(panel: Any) -> None:
 def test_grf_cop_draws_the_contact_wrenches(panel: Any) -> None:
     row = panel.features
     panel.show_frame(panel.slider.maximum() // 2)
+    _settle(panel)
     before = panel.current_image()
     _click(row.grf_check)
     assert row.grf_check.isChecked()
     row.wait_until_ready(WAIT_S)
+    _settle(panel)
     after = panel.current_image()
     assert not np.array_equal(before, after)
     assert "GRF" in row.status_label.text() and "CoP" in row.status_label.text()
     _click(row.grf_check)
+    _settle(panel)
     assert np.array_equal(before, panel.current_image())
 
 
 def test_flexible_shaft_bends_the_club(panel: Any) -> None:
     row = panel.features
     panel.show_frame(panel.slider.maximum() // 2)
+    _settle(panel)
     before = panel.current_image()
     _click(row.shaft_check)
     assert row.shaft_check.isChecked()
     row.wait_until_ready(WAIT_S)
+    _settle(panel)
     after = panel.current_image()
     assert not np.array_equal(before, after)
     assert "Shaft tip deflection" in row.status_label.text()
     _click(row.shaft_check)
+    _settle(panel)
 
 
 def test_advanced_graphics_switches_the_look(panel: Any) -> None:
     row = panel.features
+    _settle(panel)
     lit = panel.current_image()
     _click(row.graphics_check)
     assert not row.graphics_check.isChecked()
+    _settle(panel)
     assert not np.array_equal(lit, panel.current_image())
     _click(row.graphics_check)
+    _settle(panel)
     assert np.array_equal(lit, panel.current_image())
 
 
