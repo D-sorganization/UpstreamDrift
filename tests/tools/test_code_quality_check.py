@@ -109,6 +109,7 @@ def test_check_banned_patterns_clean() -> None:
     assert issues == []
 
 
+@pytest.mark.unit
 def test_check_banned_patterns_allows_ellipsis_in_docstring() -> None:
     """A ``...`` line inside a docstring is prose, not a code placeholder."""
     lines = [
@@ -125,12 +126,14 @@ def test_check_banned_patterns_allows_ellipsis_in_docstring() -> None:
     assert not any("Ellipsis" in issue[1] for issue in issues)
 
 
+@pytest.mark.unit
 def test_check_banned_patterns_flags_ellipsis_in_code() -> None:
     lines = ["def example() -> None:", "    ..."]
     issues = check_banned_patterns(lines, Path("example.py"))
     assert any("Ellipsis" in issue[1] for issue in issues)
 
 
+@pytest.mark.unit
 def test_check_banned_patterns_still_flags_markers_in_docstrings() -> None:
     lines = ["def example() -> None:", '    """Docs with TRACKED_TASK marker."""']
     issues = check_banned_patterns(lines, Path("example.py"))
