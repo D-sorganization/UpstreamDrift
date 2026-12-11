@@ -8,6 +8,8 @@ line. The panel's scene hook calls :meth:`decorate`; the Shot card calls
 
 from __future__ import annotations
 
+import logging
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Any
 
 import numpy as np
@@ -15,6 +17,8 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton
 
 from src.tools.model_explorer import best_match_features as bmf
+
+logger = logging.getLogger(__name__)
 
 
 class BestMatchFeatureRow(QHBoxLayout):
@@ -25,8 +29,10 @@ class BestMatchFeatureRow(QHBoxLayout):
         self._panel, self._playback, self._pose = panel, playback, pose
         self._settings = bmf.FeatureSettings()
         self._grf = bmf.GroundReactionOverlay(pose, self._settings)
-        self._shaft: bmf.FlexibleShaftOverlay | None = None
+        self._shaft_future: Future[bmf.FlexibleShaftOverlay] | None = None
+        self._shaft_executor = ThreadPoolExecutor(1, thread_name_prefix="flex-shaft")
         self._shaft_missing = False
+        self._shaft_failure: str | None = None
         self._impact_index: int | None = None
         self._poll = QTimer(panel)
         self._poll.setInterval(100)
@@ -63,27 +69,51 @@ class BestMatchFeatureRow(QHBoxLayout):
     def _changed(self) -> None:
         if self.grf_check.isChecked() and not self._grf.request().done():
             self._poll.start()
+        if self.shaft_check.isChecked():
+            self._shaft_overlay()
+            if self._shaft_pending():
+                self._poll.start()
         self._redraw()
 
+    def _shaft_pending(self) -> bool:
+        future = self._shaft_future
+        return future is not None and not future.done()
+
     def _poll_grf(self) -> None:
-        if self._grf.request().done():
+        grf_waiting = self.grf_check.isChecked() and not self._grf.request().done()
+        if not grf_waiting and not self._shaft_pending():
             self._poll.stop()
             self._redraw()
 
     def wait_until_ready(self, timeout_s: float) -> None:
-        """Block until the GRF/CoP feed is built, then redraw (audits)."""
-        self._grf.request().result(timeout=timeout_s)
+        """Block until the enabled overlays are built, then redraw (audits)."""
+        if self.grf_check.isChecked():
+            self._grf.request().result(timeout=timeout_s)
+        if self.shaft_check.isChecked():
+            self._shaft_overlay()
+            if self._shaft_future is not None:
+                wait([self._shaft_future], timeout=timeout_s)
         self._poll_grf()
 
     def _shaft_overlay(self) -> bmf.FlexibleShaftOverlay | None:
-        if self._shaft is None and not self._shaft_missing:
+        """The bent-shaft overlay once built; it is built off the GUI thread."""
+        if self._shaft_future is None and not self._shaft_missing:
             track = bmf.shaft_track(self._playback.geom_tracks(bmf.CLUB_GEOMS))
             self._shaft_missing = track is None
             if track is not None:
-                self._shaft = bmf.FlexibleShaftOverlay(
-                    track, self._pose, self._settings
+                self._shaft_future = self._shaft_executor.submit(
+                    bmf.FlexibleShaftOverlay, track, self._pose, self._settings
                 )
-        return self._shaft
+        future = self._shaft_future
+        if future is None or not future.done() or future.cancelled():
+            return None
+        error = future.exception()
+        if error is not None:
+            if self._shaft_failure is None:
+                logger.error("flexible shaft failed: %s", error, exc_info=error)
+            self._shaft_failure = f"{type(error).__name__}: {error}"
+            return None
+        return future.result()
 
     def decorate(self, scene: Any, index: int) -> None:
         """Scene hook: render flags, then the GRF/CoP and bent-shaft geoms."""
@@ -97,8 +127,15 @@ class BestMatchFeatureRow(QHBoxLayout):
             shaft.decorate(scene, index)
             lines.append(shaft.readout(index))
         elif self.shaft_check.isChecked():
-            lines.append("Flexible shaft unavailable: no club shaft in this scene")
+            lines.append(self._shaft_status())
         self.status_label.setText("; ".join(lines))
+
+    def _shaft_status(self) -> str:
+        if self._shaft_failure is not None:
+            return f"Flexible shaft unavailable ({self._shaft_failure})"
+        if self._shaft_missing:
+            return "Flexible shaft unavailable: no club shaft in this scene"
+        return "Computing flexible shaft..."
 
     def show_impact(self, summary: Any) -> None:
         """The exporter's impact verdict; the jump needs its time (the contact,
@@ -120,3 +157,4 @@ class BestMatchFeatureRow(QHBoxLayout):
         """Stop the GRF poll timer and release the GRF overlay worker."""
         self._poll.stop()
         self._grf.close()
+        self._shaft_executor.shutdown(wait=False, cancel_futures=True)

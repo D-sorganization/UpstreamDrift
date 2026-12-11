@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -27,6 +28,7 @@ from src.shared.python.physics.flexible_shaft import (
     create_standard_shaft,
 )
 
+logger = logging.getLogger(__name__)
 Array = NDArray[np.float64]
 GRAPHICS_FLAGS = ("mjRND_SHADOW", "mjRND_REFLECTION", "mjRND_SKYBOX", "mjRND_HAZE")
 GRF_PREFIX, NET_GRF = "contact:grf", "contact:grf_net"
@@ -122,6 +124,8 @@ class GroundReactionOverlay:
         self._pose, self._settings = pose, settings
         self._executor = ThreadPoolExecutor(1, thread_name_prefix="grf-cop")
         self._future: Future[Any] | None = None
+        self._closed = False
+        self._failure: str | None = None
 
     def _build(self) -> Any:
         from src.tools.model_explorer.playback_ball_overlay import swing_for_source
@@ -135,15 +139,36 @@ class GroundReactionOverlay:
         return build_overlay_feed(swing, self._pose.engine, options=options)[0]
 
     def request(self) -> Future[Any]:
-        """Start (once) building the feed; the future holds it."""
+        """Start (once) building the feed; the future holds it.
+
+        After :meth:`close` no work is submitted: the future is cancelled.
+        """
         if self._future is None:
-            self._future = self._executor.submit(self._build)
+            if self._closed:
+                self._future = Future()
+                self._future.cancel()
+            else:
+                self._future = self._executor.submit(self._build)
         return self._future
 
+    @property
+    def failure(self) -> str | None:
+        """Why the feed is unavailable (build error or closed), else ``None``."""
+        return self._failure
+
     def glyphs(self, index: int) -> Any | None:
-        """GRF arrows of frame ``index``; ``None`` while the feed is computing."""
+        """GRF arrows of frame ``index``; ``None`` while computing or unavailable."""
         future = self.request()
         if not future.done():
+            return None
+        if future.cancelled():
+            self._failure = "overlay closed"
+            return None
+        error = future.exception()
+        if error is not None:
+            if self._failure is None:
+                logger.error("GRF/CoP feed failed: %s", error, exc_info=error)
+            self._failure = f"{type(error).__name__}: {error}"
             return None
         return ground_contact_glyphs(future.result().glyphs_at(int(index)))
 
@@ -151,6 +176,8 @@ class GroundReactionOverlay:
         """Return the GRF/CoP status text for playback frame ``index``."""
         glyphs = self.glyphs(index)
         if glyphs is None:
+            if self._failure is not None:
+                return f"GRF/CoP unavailable ({self._failure})"
             return "Computing GRF/CoP..."
         force = {a.label: a.magnitude for a in glyphs.arrows}
         parts = [
@@ -185,6 +212,7 @@ class GroundReactionOverlay:
 
     def close(self) -> None:
         """Cancel pending GRF work and shut the background executor down."""
+        self._closed = True
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -220,6 +248,11 @@ def head_tip_loads(
     if axis.shape != head.shape:
         raise ValueError(f"axis must match head: {axis.shape} vs {head.shape}")
     _check_positive(head_mass_kg, "head_mass_kg")
+    if not (np.all(np.isfinite(t)) and np.all(np.diff(t) > 0.0)):
+        raise ValueError("time_s must be finite and strictly increasing")
+    norms = np.linalg.norm(axis, axis=1)
+    if not (np.all(np.isfinite(norms)) and np.all(norms > 0.0)):
+        raise ValueError("axis must be finite and non-zero at every frame")
     accel = np.gradient(np.gradient(head, t, axis=0), t, axis=0)
     window = max(1, int(round(smooth_s / float(np.median(np.diff(t))))))
     if window > 1:

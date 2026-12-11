@@ -101,6 +101,7 @@ def test_flexible_shaft_bends_the_club(panel: Any) -> None:
     before = panel.current_image()
     _click(row.shaft_check)
     assert row.shaft_check.isChecked()
+    row.wait_until_ready(WAIT_S)
     after = panel.current_image()
     assert not np.array_equal(before, after)
     assert "Shaft tip deflection" in row.status_label.text()
@@ -136,3 +137,30 @@ def test_jump_to_impact_follows_the_shot_card(panel: Any) -> None:
     panel.show_shot(SimpleNamespace(**{**vars(summary), "contact": False}))
     assert row.impact_button.isEnabled(), "a miss still has its closest approach"
     assert "closest approach" in row.impact_label.text()
+
+
+def test_shaft_overlay_is_built_off_the_gui_thread(panel: Any) -> None:
+    """The cantilever build runs on a worker; the GUI shows a computing status."""
+    import threading
+
+    from src.tools.model_explorer import best_match_features as bmf
+
+    row = panel.features
+    main = threading.get_ident()
+    seen: list[int] = []
+    original = bmf.FlexibleShaftOverlay.__init__
+
+    def spy(self: Any, *args: Any, **kwargs: Any) -> None:
+        seen.append(threading.get_ident())
+        original(self, *args, **kwargs)
+
+    row._shaft_future = None
+    row._shaft_missing = False
+    bmf.FlexibleShaftOverlay.__init__ = spy  # type: ignore[method-assign]
+    try:
+        _click(row.shaft_check)
+        row.wait_until_ready(WAIT_S)
+    finally:
+        bmf.FlexibleShaftOverlay.__init__ = original  # type: ignore[method-assign]
+        _click(row.shaft_check)
+    assert seen and main not in seen

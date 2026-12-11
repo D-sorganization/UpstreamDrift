@@ -124,3 +124,44 @@ def test_impact_text_reads_the_exporters_verdict() -> None:
     assert "closest approach at 0.810 s" in text and "ball" not in text
     none = SimpleNamespace(**{**vars(miss), "impact_time_s": None})
     assert bmf.impact_text(none) == "Impact: no contact in this run"
+
+
+def test_head_loads_reject_non_increasing_time_and_zero_axis() -> None:
+    t = np.linspace(0.0, 0.2, 21)
+    head = np.zeros((t.size, 3))
+    axis = np.tile([0.0, 0.0, 1.0], (t.size, 1))
+    bad_t = t.copy()
+    bad_t[5] = bad_t[4]
+    with pytest.raises(ValueError, match="strictly increasing"):
+        bmf.head_tip_loads(head, axis, bad_t, head_mass_kg=0.2)
+    zero_axis = axis.copy()
+    zero_axis[3] = 0.0
+    with pytest.raises(ValueError, match="non-zero"):
+        bmf.head_tip_loads(head, zero_axis, t, head_mass_kg=0.2)
+
+
+def _overlay(build: Any) -> bmf.GroundReactionOverlay:
+    overlay = bmf.GroundReactionOverlay(SimpleNamespace(), bmf.FeatureSettings())
+    overlay._build = build  # type: ignore[method-assign]
+    return overlay
+
+
+def test_grf_build_failure_is_reported_not_raised() -> None:
+    def boom() -> Any:
+        raise RuntimeError("no contacts")
+
+    overlay = _overlay(boom)
+    overlay.request().exception(timeout=10)
+    assert overlay.glyphs(0) is None
+    assert "RuntimeError: no contacts" in (overlay.failure or "")
+    assert "unavailable" in overlay.readout(0)
+    overlay.close()
+
+
+def test_grf_overlay_request_after_close_does_not_raise() -> None:
+    overlay = _overlay(lambda: None)
+    overlay.close()
+    future = overlay.request()
+    assert future.cancelled()
+    assert overlay.glyphs(0) is None
+    assert "unavailable" in overlay.readout(0)
