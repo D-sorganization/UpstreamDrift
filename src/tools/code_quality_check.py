@@ -118,6 +118,43 @@ def is_legitimate_pass_context(lines: list[str], line_num: int) -> bool:  # noqa
     return False
 
 
+def _docstring_line_numbers(lines: list[str]) -> set[int]:
+    """Return the line numbers occupied by module, class and function docstrings.
+
+    A lone ``...`` inside documentation is prose (JSON shorthand or a doctest
+    ELLIPSIS marker), not a code placeholder, so the banned-pattern scan must
+    not flag it there. Unparseable input yields no exemptions.
+
+    Preconditions: ``lines`` is a list of strings.
+    """
+    if not isinstance(lines, list):
+        raise TypeError("lines must be a list")
+    try:
+        tree = ast.parse("\n".join(lines))
+    except (SyntaxError, ValueError):
+        return set()
+
+    numbers: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(
+            node,
+            (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+        ):
+            continue
+        body = node.body
+        if not body:
+            continue
+        first = body[0]
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+        ):
+            end = first.end_lineno if first.end_lineno is not None else first.lineno
+            numbers.update(range(first.lineno, end + 1))
+    return numbers
+
+
 def check_banned_patterns(
     lines: list[str],
     filepath: Path,
@@ -141,9 +178,12 @@ def check_banned_patterns(
     ):
         return issues
 
+    docstring_lines = _docstring_line_numbers(lines)
     for line_num, line in enumerate(lines, 1):
         # Check for basic banned patterns
         for pattern, message in BANNED_PATTERNS:
+            if message == "Ellipsis placeholder" and line_num in docstring_lines:
+                continue
             if pattern.search(line):
                 issues.append((line_num, message, line.strip()))
 
