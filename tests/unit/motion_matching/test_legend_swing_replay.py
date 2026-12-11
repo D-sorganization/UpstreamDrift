@@ -34,22 +34,22 @@ def test_keyframes_are_ordered_and_land_on_the_measured_events() -> None:
     speed = np.linalg.norm(np.gradient(xyz, DT, axis=0), axis=1)
     assert keys["impact"] == int(np.argmax(speed))
     assert abs(keys["top"] - 449) <= 3
-    assert keys["follow_through"] == keys["impact"] + int(
-        np.argmax(xyz[keys["impact"] :, 2])
-    )
+    assert xyz[keys["follow_through"], 2] == xyz[keys["impact"] :, 2].max()
 
 
-def test_keyframes_refuse_a_moving_address() -> None:
-    xyz = _synthetic_clubhead()[300:]
-    with pytest.raises(ValueError, match="address"):
-        lsr.detect_swing_keyframes(xyz, DT)
-
-
-def test_keyframes_refuse_bad_shapes() -> None:
-    with pytest.raises(ValueError, match="N x 3"):
-        lsr.detect_swing_keyframes(np.zeros((10, 2)), DT)
-    with pytest.raises(ValueError, match="dt"):
-        lsr.detect_swing_keyframes(_synthetic_clubhead(), 0.0)
+@pytest.mark.parametrize(
+    ("xyz", "dt", "match"),
+    [
+        (_synthetic_clubhead()[300:], DT, "address"),
+        (np.zeros((10, 2)), DT, "N x 3"),
+        (_synthetic_clubhead(), 0.0, "dt"),
+        (np.zeros((20, 3)), DT, "no backswing"),  # impact at frame 0
+        (np.delete(_synthetic_clubhead(), np.s_[451:569], 0), DT, "swing order"),
+    ],
+)
+def test_keyframes_fail_closed(xyz: np.ndarray, dt: float, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        lsr.detect_swing_keyframes(xyz, dt)
 
 
 def test_retarget_keeps_angles_and_scales_root_travel_about_the_base() -> None:
