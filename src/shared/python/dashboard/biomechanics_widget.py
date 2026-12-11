@@ -7,8 +7,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
-from matplotlib.figure import Figure
+from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from PyQt6 import QtCore, QtWidgets
 
 from src.shared.python.analysis.biomechanics_display import (
@@ -16,6 +15,7 @@ from src.shared.python.analysis.biomechanics_display import (
     prepare_biomechanics_plot,
     render_biomechanics_figure,
 )
+from src.shared.python.plotting.mpl_canvas import MplCanvas
 
 
 class BiomechanicsWidget(QtWidgets.QWidget):
@@ -65,8 +65,10 @@ class BiomechanicsWidget(QtWidgets.QWidget):
         self.channels.setMaximumHeight(150)
         self.channels.itemChanged.connect(self._redraw)
         layout.addWidget(self.channels)
-        self.figure = Figure(figsize=(8, 5))
-        self.canvas = FigureCanvasQTAgg(self.figure)
+        # MplCanvas (not a raw FigureCanvasQTAgg) so the dashboard's
+        # close-time sweep releases this canvas too (#14310).
+        self.canvas = MplCanvas(width=8, height=5, dpi=100)
+        self.figure = self.canvas.fig
         # Standard toolbar exposes pan, zoom, axis customization and PNG/SVG/PDF.
         layout.addWidget(NavigationToolbar2QT(self.canvas, self))
         layout.addWidget(self.canvas)
