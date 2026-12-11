@@ -20,6 +20,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import mujoco
@@ -57,17 +58,88 @@ _SCAPULA_KEY, _SCAPULA_STAY_WEIGHT = "ScapInput", 2.0
 _MAX_EVALUATIONS = 600
 #: Factor on the club and weld errors in the second, closing pass.
 _CLOSING_STIFFNESS = 1000.0
-#: Address posture (deg, flexion positive), owner 2026-11-18 (#15277): the lower
-#: back near neutral and a slight forward bend in the thoracic region, not an
-#: arch in the lumbar joint. Pass ``address_posture()`` as ``posture``.
-ADDRESS_POSTURE_DEG: dict[str, float] = {
-    "lumbar_flexion": 2.0,
-    "thoracic_flexion": 10.0,
-}
-#: Default pull of a posture coordinate toward its target (per radian): a
-#: degree off counts like a third of a millimetre of club error, far more than
-#: the forearm pull, far less than closing the hands.
-POSTURE_WEIGHT = 20.0
+_DEFAULT_POSTURE_CONFIG = (
+    Path(__file__).resolve().parents[4] / "config" / "address_posture.json"
+)
+_FOOT_BODIES = ("calcn_l", "calcn_r")
+
+
+@dataclass(frozen=True)
+class AddressPostureSettings:
+    """Configured address posture targets, allowed bands (deg), and weight."""
+
+    targets_deg: dict[str, float]
+    bands_deg: dict[str, tuple[float, float]]
+    posture_weight: float
+
+
+@dataclass(frozen=True)
+class AddressPostureReadout:
+    """Measured lumbar/thoracic flexion before and after address refit (#15277)."""
+
+    before_deg: dict[str, float]
+    after_deg: dict[str, float]
+    bands_deg: dict[str, tuple[float, float]]
+    within_bands_before: dict[str, bool]
+    within_bands_after: dict[str, bool]
+    all_within_bands_after: bool
+    closure_m: float
+    closure_deg: float
+    feet_moved_m: float
+
+
+def load_address_posture_settings(
+    path: Path | None = None,
+) -> AddressPostureSettings:
+    """Load and validate address posture settings from JSON (#15277).
+
+    Preconditions: ``path`` exists and contains finite ``targets_deg``,
+    valid ``[low, high]`` ``bands_deg`` containing each target, and
+    ``posture_weight >= 0``.
+    """
+    config_path = path if path is not None else _DEFAULT_POSTURE_CONFIG
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw_targets = raw.get("targets_deg")
+    raw_bands = raw.get("bands_deg")
+    weight = float(raw.get("posture_weight", -1.0))
+    if not isinstance(raw_targets, Mapping) or not raw_targets:
+        raise ValueError("address posture config requires non-empty targets_deg")
+    if not isinstance(raw_bands, Mapping):
+        raise ValueError("address posture config requires bands_deg mapping")
+    if not math.isfinite(weight) or weight < 0.0:
+        raise ValueError("posture_weight must be finite and non-negative")
+    targets: dict[str, float] = {}
+    bands: dict[str, tuple[float, float]] = {}
+    for name, val in raw_targets.items():
+        t_deg = float(val)
+        if not math.isfinite(t_deg):
+            raise ValueError(f"target for {name!r} must be finite")
+        band_raw = raw_bands.get(name)
+        if not isinstance(band_raw, Sequence) or len(band_raw) != 2:
+            raise ValueError(f"band for {name!r} must be a 2-element [low, high]")
+        low, high = float(band_raw[0]), float(band_raw[1])
+        if not (math.isfinite(low) and math.isfinite(high) and low <= high):
+            raise ValueError(f"band for {name!r} must satisfy low <= high")
+        if not (low <= t_deg <= high):
+            raise ValueError(
+                f"target {t_deg} for {name!r} lies outside band [{low}, {high}]"
+            )
+        targets[str(name)] = t_deg
+        bands[str(name)] = (low, high)
+    return AddressPostureSettings(
+        targets_deg=targets, bands_deg=bands, posture_weight=weight
+    )
+
+
+_DEFAULT_POSTURE_SETTINGS = load_address_posture_settings()
+#: Address posture (deg, flexion positive), loaded from ``src/config/address_posture.json``.
+ADDRESS_POSTURE_DEG: dict[str, float] = dict(_DEFAULT_POSTURE_SETTINGS.targets_deg)
+#: Allowed address bands (deg) from ``src/config/address_posture.json``.
+ADDRESS_POSTURE_BANDS_DEG: dict[str, tuple[float, float]] = dict(
+    _DEFAULT_POSTURE_SETTINGS.bands_deg
+)
+#: Default pull of a posture coordinate toward its target (per radian).
+POSTURE_WEIGHT: float = _DEFAULT_POSTURE_SETTINGS.posture_weight
 
 
 def _forearm_joints(handedness: Handedness) -> dict[str, tuple[str, str]]:
@@ -271,9 +343,94 @@ def _report(
     )
 
 
-def address_posture() -> dict[str, float]:
-    """``ADDRESS_POSTURE_DEG`` in radians, as ``refit_arms_to_club`` takes it."""
-    return {name: math.radians(deg) for name, deg in ADDRESS_POSTURE_DEG.items()}
+def address_posture(
+    settings: AddressPostureSettings | None = None,
+) -> dict[str, float]:
+    """Configured address posture targets in radians for ``refit_arms_to_club``."""
+    targets = settings.targets_deg if settings is not None else ADDRESS_POSTURE_DEG
+    return {name: math.radians(deg) for name, deg in targets.items()}
+
+
+def _foot_positions(model_wrap: _Model, q: Array) -> dict[str, Array]:
+    """Return world positions of available foot bodies at ``q``."""
+    model_wrap.pose(q)
+    positions: dict[str, Array] = {}
+    for body_name in _FOOT_BODIES:
+        bid = mujoco.mj_name2id(model_wrap.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+        if bid >= 0:
+            positions[body_name] = np.array(model_wrap.data.xpos[bid], dtype=float)
+    return positions
+
+
+def refit_address_posture(
+    spec_from: Mapping[str, Any],
+    spec_to: Mapping[str, Any],
+    q: Array,
+    *,
+    settings: AddressPostureSettings | None = None,
+    alignment_weight: float = 1.0,
+    hold_club: bool = True,
+) -> tuple[ArmRefit, AddressPostureReadout]:
+    """Refit arms and trunk to configured address posture with before/after readout.
+
+    Args:
+        spec_from: Source golfer spec.
+        spec_to: Target golfer spec (e.g. with skinned hand wrists).
+        q: Starting coordinate vector in ``coordinate_order`` (radians, metres).
+        settings: Optional ``AddressPostureSettings``; defaults to
+            ``load_address_posture_settings()``.
+        alignment_weight: Forearm alignment weight passed to ``refit_arms_to_club``.
+        hold_club: Whether to hold the club frame at ``q``'s pose.
+
+    Returns:
+        Tuple of ``(ArmRefit, AddressPostureReadout)`` measuring lumbar and
+        thoracic flexion before/after against the configured bands and
+        verifying zero foot displacement.
+    """
+    cfg = settings if settings is not None else load_address_posture_settings()
+    refit = refit_arms_to_club(
+        spec_from,
+        spec_to,
+        q,
+        alignment_weight=alignment_weight,
+        hold_club=hold_club,
+        posture=address_posture(cfg),
+        posture_weight=cfg.posture_weight,
+    )
+    order = list(spec_to["coordinate_order"])
+    start = np.asarray(q, dtype=float)
+    before_deg: dict[str, float] = {}
+    after_deg: dict[str, float] = {}
+    within_before: dict[str, bool] = {}
+    within_after: dict[str, bool] = {}
+    for name, (low, high) in cfg.bands_deg.items():
+        idx = order.index(name)
+        b_deg = float(np.degrees(start[idx]))
+        a_deg = float(np.degrees(refit.q[idx]))
+        before_deg[name] = b_deg
+        after_deg[name] = a_deg
+        within_before[name] = low <= b_deg <= high
+        within_after[name] = low <= a_deg <= high
+
+    target_model = _Model(spec_to)
+    feet_before = _foot_positions(target_model, start)
+    feet_after = _foot_positions(target_model, refit.q)
+    feet_moved_m = max(
+        (float(np.linalg.norm(feet_after[k] - feet_before[k])) for k in feet_before),
+        default=0.0,
+    )
+    readout = AddressPostureReadout(
+        before_deg=before_deg,
+        after_deg=after_deg,
+        bands_deg=dict(cfg.bands_deg),
+        within_bands_before=within_before,
+        within_bands_after=within_after,
+        all_within_bands_after=all(within_after.values()),
+        closure_m=refit.closure_m,
+        closure_deg=refit.closure_deg,
+        feet_moved_m=feet_moved_m,
+    )
+    return refit, readout
 
 
 def refit_arms_to_club(

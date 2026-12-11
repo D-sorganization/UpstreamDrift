@@ -186,3 +186,54 @@ def test_the_address_posture_is_a_neutral_lower_back_and_a_slight_thoracic_bend(
     assert abs(deg["lumbar_flexion"]) <= 5.0
     assert 5.0 <= deg["thoracic_flexion"] <= 15.0
     assert refit.address_posture() == {k: np.radians(v) for k, v in deg.items()}
+
+
+def test_address_posture_settings_load_from_config_and_validate(tmp_path: Path) -> None:
+    from src.engines.physics_engines.mujoco.python import skinned_arm_refit as refit
+
+    settings = refit.load_address_posture_settings()
+    assert dict(settings.targets_deg) == refit.ADDRESS_POSTURE_DEG
+    assert settings.posture_weight == pytest.approx(refit.POSTURE_WEIGHT)
+    assert settings.bands_deg["lumbar_flexion"] == (-5.0, 5.0)
+    assert settings.bands_deg["thoracic_flexion"] == (5.0, 15.0)
+
+    bad = tmp_path / "bad_posture.json"
+    bad.write_text(
+        json.dumps(
+            {
+                "targets_deg": {"lumbar_flexion": 12.0},
+                "bands_deg": {"lumbar_flexion": [-5.0, 5.0]},
+                "posture_weight": 20.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="band"):
+        refit.load_address_posture_settings(bad)
+
+
+def test_refit_address_posture_measures_before_after_and_keeps_feet_fixed(
+    base: dict[str, Any], closed: ArmRefit
+) -> None:
+    from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (
+        refit_address_posture,
+    )
+
+    order = base["coordinate_order"]
+    arched_q = closed.q.copy()
+    arched_q[order.index("lumbar_flexion")] = np.radians(-10.0)
+    arched_q[order.index("thoracic_flexion")] = np.radians(0.0)
+    moved = apply_skinned_hand_wrists(base)
+
+    posed, readout = refit_address_posture(base, moved, arched_q)
+    assert readout.before_deg["lumbar_flexion"] == pytest.approx(-10.0, abs=1e-6)
+    assert readout.before_deg["thoracic_flexion"] == pytest.approx(0.0, abs=1e-6)
+    assert readout.within_bands_before["lumbar_flexion"] is False
+    assert readout.within_bands_before["thoracic_flexion"] is False
+    assert readout.all_within_bands_after is True
+    assert readout.within_bands_after["lumbar_flexion"] is True
+    assert readout.within_bands_after["thoracic_flexion"] is True
+    assert posed.closure_m <= TIGHT_M
+    assert posed.closure_deg <= TIGHT_DEG
+    assert posed.club_offset_m <= TIGHT_M
+    assert readout.feet_moved_m == pytest.approx(0.0, abs=1e-12)

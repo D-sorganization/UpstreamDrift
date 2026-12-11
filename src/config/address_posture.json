@@ -1,0 +1,12 @@
+{
+  "_comment": "Owner-set address posture targets, bands, and solver weight (#15277, 2026-11-18). Positive is flexion (deg).",
+  "targets_deg": {
+    "lumbar_flexion": 2.0,
+    "thoracic_flexion": 10.0
+  },
+  "bands_deg": {
+    "lumbar_flexion": [-5.0, 5.0],
+    "thoracic_flexion": [5.0, 15.0]
+  },
+  "posture_weight": 20.0
+}
