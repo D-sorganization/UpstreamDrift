@@ -73,6 +73,13 @@ class TestPayloadScanner:
         assert len(leaks) == 1
         assert "MP4" in leaks[0].reason
 
+    def test_matlab_signature_is_detected(self, tmp_path: Path) -> None:
+        target = tmp_path / "golfpose_annotations.dat"
+        target.write_bytes(b"MATLAB 5.0 MAT-file, Platform: GLNXA64" + b"\x00" * 8)
+        leaks = scan_payloads(["golfpose_annotations.dat"], tmp_path)
+        assert len(leaks) == 1
+        assert "MATLAB" in leaks[0].reason
+
     def test_missing_file_is_skipped(self, tmp_path: Path) -> None:
         assert scan_payloads(["golfpose/missing.h5"], tmp_path) == ()
 

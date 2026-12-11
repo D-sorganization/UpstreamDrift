@@ -66,7 +66,7 @@ _MAGIC_PREFIXES: Final[tuple[tuple[bytes, str], ...]] = (
 )
 _MP4_FTYP_OFFSET: Final = 4
 _MP4_FTYP: Final = b"ftyp"
-_HEAD_BYTES: Final = 16
+_HEAD_BYTES: Final = max(32, max(len(prefix) for prefix, _ in _MAGIC_PREFIXES))
 
 
 @dataclass(frozen=True)
