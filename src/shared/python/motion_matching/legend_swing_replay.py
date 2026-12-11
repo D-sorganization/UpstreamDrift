@@ -60,12 +60,12 @@ def detect_swing_keyframes(clubhead_xyz: np.ndarray, dt: float) -> dict[str, int
         raise ValueError(f"address is not static: {speed[0]:.2f} m/s at frame 0")
     z = xyz[:, 2]
     impact = int(np.argmax(speed))
-    raised = np.flatnonzero(z[:impact] > z[0] + 0.5 * (z[:impact].max() - z[0]))
+    raised = np.flatnonzero(z[:impact] > z[0] + 0.5 * (z[: impact + 1].max() - z[0]))
     if raised.size == 0:
         raise ValueError("no backswing rises above address before impact")
     top = int(raised[np.argmin(speed[raised])])
     drop = z[top] - 0.25 * (z[top] - z[impact])
-    early = top + 1 + int(np.argmax(z[top + 1 : impact] <= drop))
+    early = top + 1 + int(np.argmax(z[top + 1 : impact + 1] <= drop))
     frames = [0, top, early, impact, impact + int(np.argmax(z[impact:]))]
     if any(b <= a for a, b in pairwise(frames)):
         raise ValueError(f"keyframes out of swing order: {frames}")
