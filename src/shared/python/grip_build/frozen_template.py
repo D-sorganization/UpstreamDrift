@@ -44,6 +44,59 @@ class FrozenTemplateStampError(FrozenTemplateError):
     """The template's provenance stamp does not match the caller's expectation."""
 
 
+_CAPSULE_FIELDS: Final[frozenset[str]] = frozenset(
+    {"owner", "segment", "p0", "p1", "radius_m"}
+)
+_HAND_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "role",
+        "curl_sign",
+        "flat_lateral_offset_m",
+        "hand_length_m",
+        "joints",
+        "thumb",
+        "thumb_azimuth_rad",
+        "palm_wrap_rad",
+        "grip_radius_m",
+        "axial_shift_m",
+        "dip_over_pip",
+        "capsules",
+    }
+)
+_TEMPLATE_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "schema",
+        "schema_version",
+        "spec_sha256",
+        "builder_version",
+        "grip_build_builder_version",
+        "handedness",
+        "style",
+        "status",
+        "hands",
+        "contact_clearances_m",
+        "active_contact_pairs",
+    }
+)
+
+
+def _reject_unknown_fields(
+    raw: dict[str, Any], allowed: frozenset[str], where: str
+) -> None:
+    extra = sorted(set(raw) - allowed)
+    if extra:
+        raise FrozenTemplateError(f"{where} has fields outside the schema: {extra}")
+
+
+def _finite_float(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise FrozenTemplateError(f"{label} must be a finite number, got {value!r}")
+    out = float(value)
+    if not np.isfinite(out):
+        raise FrozenTemplateError(f"{label} must be a finite number, got {value!r}")
+    return out
+
+
 @dataclass(frozen=True)
 class CapsulePose:
     """One frozen phalanx capsule core segment in the hand-grip frame."""
@@ -69,6 +122,7 @@ class CapsulePose:
         """Rebuild a capsule from *raw*, raising :class:`FrozenTemplateError` on bad data."""
         if not isinstance(raw, dict):
             raise FrozenTemplateError("capsule entry must be a JSON object")
+        _reject_unknown_fields(raw, _CAPSULE_FIELDS, "capsule entry")
         owner = raw.get("owner")
         segment = raw.get("segment")
         radius = raw.get("radius_m")
@@ -134,6 +188,7 @@ class HandTemplate:
         """Rebuild a hand from *raw*, rejecting any field outside the schema."""
         if not isinstance(raw, dict):
             raise FrozenTemplateError("hand template must be a JSON object")
+        _reject_unknown_fields(raw, _HAND_FIELDS, "hand template")
         role = raw.get("role")
         if role not in TEMPLATE_HAND_ROLES:
             raise FrozenTemplateError(
@@ -161,16 +216,39 @@ class HandTemplate:
                 raise FrozenTemplateError(
                     f"{role} joint row must be [name, mcp, pip, dip], got {row!r}"
                 )
-            joints.append((row[0], float(row[1]), float(row[2]), float(row[3])))
+            joints.append(
+                (
+                    row[0],
+                    _finite_float(row[1], f"{role} {row[0]} mcp"),
+                    _finite_float(row[2], f"{role} {row[0]} pip"),
+                    _finite_float(row[3], f"{role} {row[0]} dip"),
+                )
+            )
         thumb_raw = raw.get("thumb")
         if not isinstance(thumb_raw, list) or len(thumb_raw) != 3:
             raise FrozenTemplateError(
                 f"{role} thumb must be [cmc, mcp, ip], got {thumb_raw!r}"
             )
+        thumb = tuple(
+            _finite_float(value, f"{role} thumb[{index}]")
+            for index, value in enumerate(thumb_raw)
+        )
         coupling_raw = raw.get("dip_over_pip")
         if not isinstance(coupling_raw, list):
             raise FrozenTemplateError(f"{role} dip_over_pip must be a list")
-        coupling = tuple((str(row[0]), float(row[1])) for row in coupling_raw)
+        coupling: list[tuple[str, float]] = []
+        for row in coupling_raw:
+            if (
+                not isinstance(row, list)
+                or len(row) != 2
+                or not isinstance(row[0], str)
+            ):
+                raise FrozenTemplateError(
+                    f"{role} dip_over_pip row must be [finger, ratio], got {row!r}"
+                )
+            coupling.append(
+                (row[0], _finite_float(row[1], f"{role} dip_over_pip[{row[0]}]"))
+            )
         for key in (
             "flat_lateral_offset_m",
             "hand_length_m",
@@ -179,23 +257,19 @@ class HandTemplate:
             "grip_radius_m",
             "axial_shift_m",
         ):
-            value = raw.get(key)
-            if not isinstance(value, (int, float)) or not np.isfinite(value):
-                raise FrozenTemplateError(
-                    f"{role} {key} must be a finite number, got {value!r}"
-                )
+            _finite_float(raw.get(key), f"{role} {key}")
         return cls(
             role=role,
             curl_sign=int(curl_sign),
             flat_lateral_offset_m=float(raw["flat_lateral_offset_m"]),
             hand_length_m=float(raw["hand_length_m"]),
             joints=tuple(joints),
-            thumb=(float(thumb_raw[0]), float(thumb_raw[1]), float(thumb_raw[2])),
+            thumb=(float(thumb[0]), float(thumb[1]), float(thumb[2])),
             thumb_azimuth_rad=float(raw["thumb_azimuth_rad"]),
             palm_wrap_rad=float(raw["palm_wrap_rad"]),
             grip_radius_m=float(raw["grip_radius_m"]),
             axial_shift_m=float(raw["axial_shift_m"]),
-            dip_over_pip=coupling,
+            dip_over_pip=tuple(coupling),
             capsules=capsules,
         )
 
@@ -275,9 +349,18 @@ class FrozenGripTemplate:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> FrozenGripTemplate:
-        """Rebuild a template from *raw*; :meth:`__post_init__` still validates the stamp."""
+        """Rebuild a template from *raw*, rejecting fields outside the schema.
+
+        :meth:`__post_init__` still validates the stamp and schema version.
+        """
         if not isinstance(raw, dict):
             raise FrozenTemplateError("frozen template must be a JSON object")
+        _reject_unknown_fields(raw, _TEMPLATE_FIELDS, "frozen template")
+        schema_version = raw.get("schema_version")
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+            raise FrozenTemplateError(
+                f"frozen template schema_version must be an int, got {schema_version!r}"
+            )
         hands_raw = raw.get("hands")
         if not isinstance(hands_raw, list):
             raise FrozenTemplateError("frozen template hands must be a list")
@@ -286,14 +369,37 @@ class FrozenGripTemplate:
             raise FrozenTemplateError(
                 "frozen template contact_clearances_m must be a list"
             )
+        clearances: list[tuple[str, float]] = []
+        for row in clearances_raw:
+            if (
+                not isinstance(row, list)
+                or len(row) != 2
+                or not isinstance(row[0], str)
+            ):
+                raise FrozenTemplateError(
+                    "frozen template contact_clearances_m row must be "
+                    f"[name, clearance], got {row!r}"
+                )
+            clearances.append(
+                (
+                    row[0],
+                    _finite_float(row[1], f"contact_clearances_m[{row[0]}]"),
+                )
+            )
         pairs_raw = raw.get("active_contact_pairs")
         if not isinstance(pairs_raw, list):
             raise FrozenTemplateError(
                 "frozen template active_contact_pairs must be a list"
             )
+        for pair in pairs_raw:
+            if not isinstance(pair, str):
+                raise FrozenTemplateError(
+                    "frozen template active_contact_pairs entries must be str, "
+                    f"got {pair!r}"
+                )
         return cls(
             schema=str(raw.get("schema", "")),
-            schema_version=int(raw.get("schema_version", -1)),
+            schema_version=schema_version,
             spec_sha256=str(raw.get("spec_sha256", "")),
             builder_version=str(raw.get("builder_version", "")),
             grip_build_builder_version=str(raw.get("grip_build_builder_version", "")),
@@ -301,16 +407,20 @@ class FrozenGripTemplate:
             style=str(raw.get("style", "")),
             status=str(raw.get("status", "")),
             hands=tuple(HandTemplate.from_dict(h) for h in hands_raw),
-            contact_clearances_m=tuple(
-                (str(row[0]), float(row[1])) for row in clearances_raw
-            ),
-            active_contact_pairs=tuple(str(p) for p in pairs_raw),
+            contact_clearances_m=tuple(clearances),
+            active_contact_pairs=tuple(pairs_raw),
         )
 
     @classmethod
     def from_json(cls, blob: str) -> FrozenGripTemplate:
         """Parse a JSON *blob* into a template via :meth:`from_dict`."""
-        return cls.from_dict(json.loads(blob))
+        try:
+            raw = json.loads(blob)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise FrozenTemplateError(
+                f"frozen template is not valid JSON: {exc}"
+            ) from exc
+        return cls.from_dict(raw)
 
 
 def _vec3(raw: Any, name: str, owner: str) -> tuple[float, float, float]:
@@ -457,6 +567,11 @@ def build_frozen_template(
     """
     if not isinstance(spec, GripSpec):
         raise TypeError(f"spec must be GripSpec, got {type(spec).__name__}")
+    if result is not None and result.receipt.spec_sha256 != spec.spec_sha256:
+        raise FrozenTemplateStampError(
+            f"build result was produced from spec {result.receipt.spec_sha256[:12]}, "
+            f"not the requested {spec.spec_sha256[:12]}; rebuild the grip"
+        )
     build = result if result is not None else build_full_grip(spec)
     hands = tuple(
         _hand_template(spec, role, build.joint_angles_rad[role])

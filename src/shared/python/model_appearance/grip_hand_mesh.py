@@ -465,29 +465,8 @@ def build_grip_hand_mesh(
     radius = float(grip_radius_m)
     curl = -1 if hand is Hand.LEAD else 1
     v = math.radians(placement.v_azimuth_deg)
-    mcp = v + curl * math.radians(params.mcp_from_v_deg)
-    stack = _stack_z(params)
-    k = params.scale
-
-    parts, knuckles = _finger_components(hand, pose, radius, curl, mcp, stack, params)
-    inset = params.palm_axial_inset_fraction
-    z_lo = min(stack.values()) - k * params.finger_radius_m["little"] * inset
-    z_hi = max(stack.values()) + k * params.finger_radius_m["index"] * inset
-    shell_end = mcp - curl * _KNUCKLE_SHELL_INSET_RAD
-    parts += _palm_strip("", radius, (v, shell_end), (z_lo, z_hi), params, dorsum=True)
-    for finger, (mcp_finger, z, r) in knuckles.items():
-        end = v + curl * ((curl * (mcp_finger - v)) % (2.0 * math.pi))
-        if abs(end - mcp) > _OWN_PALM_MIN_OFFSET_RAD or not z_lo <= z <= z_hi:
-            band = (
-                z - r - 0.5 * params.finger_gap_m,
-                z + r + 0.5 * params.finger_gap_m,
-            )
-            parts += _palm_strip(f"_{finger}", radius, (v, end), band, params)
     roll_deg = placement.v_azimuth_deg - NEUTRAL_V_AZIMUTH_DEG
     thumb_azimuth_deg = placement.thumb_offset_deg + roll_deg
-    thumb_azimuth = math.radians(thumb_azimuth_deg)
-    parts += _thumb(radius, thumb_azimuth, params, curl)
-    parts += _thumb_web(radius, thumb_azimuth, (v, mcp), (z_lo, z_hi), params)
 
     if frozen_template is not None:
         role = "lead" if hand is Hand.LEAD else "trail"
@@ -511,6 +490,28 @@ def build_grip_hand_mesh(
             mesh=concat_meshes(*(p.mesh for p in template_parts)),
             min_pad_clearance_m=template_gap,
         )
+
+    mcp = v + curl * math.radians(params.mcp_from_v_deg)
+    stack = _stack_z(params)
+    k = params.scale
+
+    parts, knuckles = _finger_components(hand, pose, radius, curl, mcp, stack, params)
+    inset = params.palm_axial_inset_fraction
+    z_lo = min(stack.values()) - k * params.finger_radius_m["little"] * inset
+    z_hi = max(stack.values()) + k * params.finger_radius_m["index"] * inset
+    shell_end = mcp - curl * _KNUCKLE_SHELL_INSET_RAD
+    parts += _palm_strip("", radius, (v, shell_end), (z_lo, z_hi), params, dorsum=True)
+    for finger, (mcp_finger, z, r) in knuckles.items():
+        end = v + curl * ((curl * (mcp_finger - v)) % (2.0 * math.pi))
+        if abs(end - mcp) > _OWN_PALM_MIN_OFFSET_RAD or not z_lo <= z <= z_hi:
+            band = (
+                z - r - 0.5 * params.finger_gap_m,
+                z + r + 0.5 * params.finger_gap_m,
+            )
+            parts += _palm_strip(f"_{finger}", radius, (v, end), band, params)
+    thumb_azimuth = math.radians(thumb_azimuth_deg)
+    parts += _thumb(radius, thumb_azimuth, params, curl)
+    parts += _thumb_web(radius, thumb_azimuth, (v, mcp), (z_lo, z_hi), params)
 
     on_grip_vertices = np.vstack([p.mesh.vertices for p in parts if p.on_grip])
     gap = float(np.min(np.hypot(on_grip_vertices[:, 0], on_grip_vertices[:, 1])))

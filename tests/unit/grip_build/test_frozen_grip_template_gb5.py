@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +16,7 @@ from src.shared.python.grip_build.frozen_template import (
     FROZEN_TEMPLATE_SCHEMA_VERSION,
     TEMPLATE_BUILDER_VERSION,
     FrozenGripTemplate,
+    FrozenTemplateError,
     FrozenTemplateStampError,
     build_frozen_template,
     load_frozen_template,
@@ -262,3 +265,106 @@ def test_rejects_non_spec_input() -> None:
     """Precondition: only a GripSpec may be exported."""
     with pytest.raises(TypeError):
         build_frozen_template("not-a-spec")  # type: ignore[arg-type]
+
+
+def test_template_rejects_result_from_other_spec() -> None:
+    """A prebuilt result from a different spec is refused, never mis-stamped."""
+    spec = GripSpec.neutral()
+    other = replace(spec, lead=replace(spec.lead, palm_finger_depth=0.8))
+    assert other.spec_sha256 != spec.spec_sha256
+    result = build_full_grip(other)
+    with pytest.raises(FrozenTemplateStampError, match="spec"):
+        build_frozen_template(spec, result=result)
+
+
+def test_mesh_template_path_skips_analytic_solve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The frozen path must not build the analytic shells and throw them away."""
+    from src.shared.python.model_appearance import grip_hand_mesh as mesh_module
+
+    def _analytic_path_forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("analytic construction ran on the frozen-template path")
+
+    for name in ("_finger_components", "_palm_strip", "_thumb", "_thumb_web"):
+        monkeypatch.setattr(mesh_module, name, _analytic_path_forbidden)
+    template = build_frozen_template(GripSpec.neutral())
+    built = mesh_module.build_grip_hand_mesh(
+        Hand.LEAD,
+        grip_radius_m=0.015,
+        pose=DEFAULT_GRIP_POSE,
+        frozen_template=template,
+    )
+    assert built.components
+
+
+@pytest.fixture(scope="module")
+def raw_template() -> dict:
+    """One valid template as raw JSON data, deep-copied by each mutation test."""
+    return json.loads(build_frozen_template(GripSpec.neutral()).to_json())
+
+
+def _unknown_template_field(raw: dict) -> None:
+    raw["extra"] = 1
+
+
+def _unknown_hand_field(raw: dict) -> None:
+    raw["hands"][0]["extra"] = 1
+
+
+def _unknown_capsule_field(raw: dict) -> None:
+    raw["hands"][0]["capsules"][0]["extra"] = 1
+
+
+def _non_int_schema_version(raw: dict) -> None:
+    raw["schema_version"] = "1"
+
+
+def _short_coupling_row(raw: dict) -> None:
+    raw["hands"][0]["dip_over_pip"][0] = ["index"]
+
+
+def _short_clearance_row(raw: dict) -> None:
+    raw["contact_clearances_m"][0] = ["_lead_thumb_club_clearance"]
+
+
+def _non_numeric_joint(raw: dict) -> None:
+    raw["hands"][0]["joints"][0][1] = "not-a-number"
+
+
+def _non_numeric_thumb(raw: dict) -> None:
+    raw["hands"][0]["thumb"][0] = None
+
+
+def _non_str_contact_pair(raw: dict) -> None:
+    raw["active_contact_pairs"][0] = 3
+
+
+_MALFORMED_TEMPLATES = (
+    pytest.param(_unknown_template_field, id="unknown-template-field"),
+    pytest.param(_unknown_hand_field, id="unknown-hand-field"),
+    pytest.param(_unknown_capsule_field, id="unknown-capsule-field"),
+    pytest.param(_non_int_schema_version, id="non-int-schema-version"),
+    pytest.param(_short_coupling_row, id="short-coupling-row"),
+    pytest.param(_short_clearance_row, id="short-clearance-row"),
+    pytest.param(_non_numeric_joint, id="non-numeric-joint"),
+    pytest.param(_non_numeric_thumb, id="non-numeric-thumb"),
+    pytest.param(_non_str_contact_pair, id="non-str-contact-pair"),
+)
+
+
+@pytest.mark.parametrize("mutate", _MALFORMED_TEMPLATES)
+def test_from_dict_wraps_malformed_data(
+    raw_template: dict, mutate: Callable[[dict], None]
+) -> None:
+    """Malformed rows fail closed as FrozenTemplateError, not raw builtin errors."""
+    raw = copy.deepcopy(raw_template)
+    mutate(raw)
+    with pytest.raises(FrozenTemplateError):
+        FrozenGripTemplate.from_dict(raw)
+
+
+def test_from_json_wraps_decode_error() -> None:
+    """Invalid JSON is a FrozenTemplateError, not a bare JSONDecodeError."""
+    with pytest.raises(FrozenTemplateError, match="JSON"):
+        FrozenGripTemplate.from_json("{not json")
