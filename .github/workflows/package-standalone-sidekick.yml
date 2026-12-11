@@ -134,12 +134,18 @@ jobs:
       # Keep the source archive available for inspection without forcing every
       # matrix smoke job to transfer it. The wheel is already hundreds of MB;
       # combining both distributions exhausted the smoke-job transfer budget.
+      # The wheel is already a zip archive and the sdist is already
+      # gzipped tar; recompressing either at upload time only burns
+      # runner CPU and stretches the blob-storage transfer window
+      # (the 2026-12-11 sidekick-wheel upload died on a DNS lookup
+      # after minutes of pointless recompression of a 180 MB wheel).
       - name: Upload wheel artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sidekick-wheel
           path: dist/${{ steps.build-dist.outputs.wheel_filename }}
           if-no-files-found: error
+          compression-level: 0
 
       - name: Upload source artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -147,6 +153,7 @@ jobs:
           name: sidekick-sdist
           path: dist/*.tar.gz
           if-no-files-found: error
+          compression-level: 0
 
   smoke-test-wheel:
     # Fork PRs never run on the self-hosted fleet (RM#1989).
