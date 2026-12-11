@@ -526,14 +526,19 @@ def test_the_skin_neck_is_drawn_in_and_closed_by_a_plug_of_its_own() -> None:
             dataclasses.replace(cap, **change)
 
 
-def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]:
-    """Front collar lag (mm) relative to head frame and rim-to-skin gap (mm) at address."""
+def _address_collar_lag_mm(
+    settings: dress.DressSettings,
+) -> tuple[float, float, tuple[float, float], tuple[float, float]]:
+    """Front collar lag (mm), rim-to-skin gap (mm), and rest/address edge gap bands (mm)."""
     posing = pose.load_pose_settings()
     weights = pose.smooth_shoulder_weights(SKIN, FITTED, posing)
     layers = dress.dress_skin(SKIN, FITTED, weights, settings)
     shirt, bare = layers["shirt"], layers["skin"]
     rim_idx = _rim(shirt)
     collar_idx = rim_idx[shirt.vertices[rim_idx, 2] > FITTED.joints["shoulder_l"][2]]
+    adjacent = shirt.faces[np.isin(shirt.faces, collar_idx).any(axis=1)]
+    edge_idx = np.setdiff1d(np.unique(adjacent), collar_idx)
+    rest_gap = 1.0e3 * cKDTree(bare.vertices).query(shirt.vertices[edge_idx])[0]
     neck = FITTED.joints["neck"]
     front = collar_idx[shirt.vertices[collar_idx, 0] > neck[0]]
     hip_mid = 0.5 * (FITTED.joints["hip_l"] + FITTED.joints["hip_r"])
@@ -556,15 +561,25 @@ def _address_collar_lag_mm(settings: dress.DressSettings) -> tuple[float, float]
         head_m.apply(shirt.vertices[front]) - posed_shirt[front], axis=1
     )
     seam = cKDTree(posed_skin).query(posed_shirt[collar_idx])[0]
-    return 1.0e3 * float(lag.max()), 1.0e3 * float(seam.max())
+    addr_gap = 1.0e3 * cKDTree(posed_skin).query(posed_shirt[edge_idx])[0]
+    return (
+        1.0e3 * float(lag.max()),
+        1.0e3 * float(seam.max()),
+        (float(rest_gap.min()), float(rest_gap.max())),
+        (float(addr_gap.min()), float(addr_gap.max())),
+    )
 
 
 def test_collar_follows_head_at_address_pose() -> None:
-    """At address forward flexion, the front collar follows the head within 5 mm."""
-    lag_mm, seam_mm = _address_collar_lag_mm(SETTINGS)
+    """At address forward flexion, the front collar follows the head within 5 mm
+    and the all-round collar gap stays within the default-pose band."""
+    lag_mm, seam_mm, rest_band, addr_band = _address_collar_lag_mm(SETTINGS)
+    slack_mm = LIMITS["collar_address_gap_slack_mm"]
     assert lag_mm <= LIMITS["collar_address_lag_mm"]
     assert seam_mm <= LIMITS["hem_seam_mm"]
-    unblended_lag_mm, _ = _address_collar_lag_mm(
+    assert rest_band[0] - slack_mm <= addr_band[0]
+    assert addr_band[1] <= rest_band[1] + slack_mm
+    unblended_lag_mm, _, _, _ = _address_collar_lag_mm(
         dataclasses.replace(SETTINGS, collar_head_follow=0.0)
     )
     assert unblended_lag_mm > LIMITS["collar_address_lag_mm"]

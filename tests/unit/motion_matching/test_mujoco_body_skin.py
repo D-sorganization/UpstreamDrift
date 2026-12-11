@@ -690,3 +690,75 @@ def test_the_forearms_keep_their_depth_at_a_swing_wrist(
         assert len(ids) > 40 and np.isfinite(depth).all(), side
         thin[side] = float(np.quantile(ratio, WRIST_LIMITS["thin_share"]))
     assert min(thin.values()) >= WRIST_LIMITS["depth_ratio"], thin
+
+
+def _collar_gap_and_front_mm(
+    model: Any,
+) -> tuple[tuple[float, float], tuple[float, float], float]:
+    """Rest/address collar-edge-to-neck gap bands (mm) and front neck protrusion (mm)."""
+    head_id = model.geom("visual_head_skin_mesh").bodyid[0]
+    rest_data = mujoco.MjData(model)
+    mujoco.mj_forward(model, rest_data)
+    rest = layer.posed_skin_layers(model, rest_data)
+    shirt_v0, shirt_f0 = rest["body_skin_shirt"]
+    loops = mesh.open_loops(shirt_v0, shirt_f0)
+    collar_loop = min(
+        loops,
+        key=lambda lp: float(
+            np.linalg.norm(
+                shirt_v0[np.unique(lp.edges)].mean(axis=0) - rest_data.xpos[head_id]
+            )
+        ),
+    )
+    rim_idx = np.unique(collar_loop.edges)
+    adjacent = shirt_f0[np.isin(shirt_f0, rim_idx).any(axis=1)]
+    edge_idx = np.setdiff1d(np.unique(adjacent), rim_idx)
+
+    def _measure(pose_dict: dict[str, float]) -> tuple[np.ndarray, float]:
+        data = mujoco.MjData(model)
+        for joint_name, value in pose_dict.items():
+            joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
+            if joint_id >= 0:
+                data.qpos[model.jnt_qposadr[joint_id]] = value
+        mujoco.mj_forward(model, data)
+        posed = layer.posed_skin_layers(model, data)
+        shirt_v, _ = posed["body_skin_shirt"]
+        skin_v, _ = posed["body_skin_skin"]
+        head_pos = data.xpos[head_id]
+        head_mat = data.xmat[head_id].reshape(3, 3)
+        edge_local = (shirt_v[edge_idx] - head_pos) @ head_mat
+        skin_local = (skin_v - head_pos) @ head_mat
+        neck_skin = skin_local[np.linalg.norm(skin_local[:, :2], axis=1) < 0.15]
+        gap_mm = 1.0e3 * cKDTree(neck_skin).query(edge_local)[0]
+        front_edge = edge_local[np.argmax(edge_local[:, 0])]
+        near_neck = neck_skin[np.abs(neck_skin[:, 2] - front_edge[2]) < 0.01]
+        ahead_mm = 1.0e3 * float(near_neck[:, 0].max() - front_edge[0])
+        return gap_mm, ahead_mm
+
+    rest_gap, _ = _measure({})
+    addr_gap, addr_ahead_mm = _measure(ADDRESS)
+    return (
+        (float(rest_gap.min()), float(rest_gap.max())),
+        (float(addr_gap.min()), float(addr_gap.max())),
+        addr_ahead_mm,
+    )
+
+
+def test_the_collar_follows_the_head_at_address(
+    skinned: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At address on skinned_cc0, the neck front is <= 5 mm ahead of the collar
+    opening and the all-round gap stays within the default-pose band (#15295)."""
+    limits = DRESS["limits"]
+    slack_mm = limits["collar_address_gap_slack_mm"]
+    rest_band, addr_band, ahead_mm = _collar_gap_and_front_mm(skinned[0])
+    assert ahead_mm <= limits["collar_address_lag_mm"], ahead_mm
+    assert rest_band[0] - slack_mm <= addr_band[0], (rest_band, addr_band)
+    assert addr_band[1] <= rest_band[1] + slack_mm, (rest_band, addr_band)
+
+    plain = layer.dress.load_dress_settings()
+    unblended = dataclasses.replace(plain, collar_head_follow=0.0)
+    monkeypatch.setattr(layer.dress, "load_dress_settings", lambda: unblended)
+    plain_model = mujoco.MjModel.from_xml_string(_export(export.SKINNED_BACKEND)[0])
+    plain_rest, plain_addr, _ = _collar_gap_and_front_mm(plain_model)
+    assert plain_addr[1] > plain_rest[1] + slack_mm, (plain_rest, plain_addr)
