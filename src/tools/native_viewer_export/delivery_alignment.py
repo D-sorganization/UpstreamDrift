@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -209,26 +209,39 @@ def _tracked(pose: tuple[Array, Array, Array, Array]) -> tuple[Array, Array]:
     return centre, hand - grip
 
 
-def _solve_frame(
-    model: ClubPoseModel,
-    order: list[str],
-    row: Array,
-    arms: list[int],
-    ranges: dict[str, tuple[float, float]],
-    trail_hand: str,
-    ball: Array,
-    offset: Array,
-    goal: Array | None = None,
-    base: Array | None = None,
-) -> Array | None:
-    """``row`` with the face on ``ball`` (or ``goal``), or None when it cannot.
+@dataclass(frozen=True)
+class _SolveContext:
+    """Static per-swing inputs shared by every frame solve."""
+
+    model: ClubPoseModel
+    order: list[str]
+    arms: list[int]
+    ranges: dict[str, tuple[float, float]]
+    trail_hand: str
+
+
+@dataclass(frozen=True)
+class _FrameTarget:
+    """Per-frame solve target: ball, trail-hand offset, optional path goal."""
+
+    ball: Array
+    offset: Array
+    goal: Array | None = None
+    base: Array | None = None
+
+
+def _solve_frame(ctx: _SolveContext, row: Array, target: _FrameTarget) -> Array | None:
+    """``row`` with the face on ``target.ball`` (or ``target.goal``), or None.
 
     The step follows the face centre and the trail-hand grip offset. The face
     target is recomputed from the normal at the start of each step. A solve
     that meets the face and loses the hand is refused.
     """
+    model, order, arms = ctx.model, ctx.order, ctx.arms
+    ranges, trail_hand = ctx.ranges, ctx.trail_hand
+    ball, offset, goal = target.ball, target.offset, target.goal
     solved = np.array(row, dtype=float, copy=True)
-    limit_base = row if base is None else base  # caps count from the sample
+    limit_base = row if target.base is None else target.base  # caps from sample
 
     def residual(pose: tuple[Array, Array, Array, Array]) -> Array:
         centre, normal, grip, hand = pose
@@ -333,10 +346,9 @@ def _solve_zone(
     ``None`` when a frame cannot be solved.
     """
     ranges = _ranges_rad(model.spec)
+    ctx = _SolveContext(model, order, arms, ranges, trail_hand)
     _centre, _normal, grip, hand = _pose(model, order, q[delivery], trail_hand)
-    first = _solve_frame(
-        model, order, q[delivery], arms, ranges, trail_hand, ball, hand - grip
-    )
+    first = _solve_frame(ctx, q[delivery], _FrameTarget(ball, hand - grip))
     if first is None:
         return None
     gap = times - times[delivery]
@@ -362,9 +374,7 @@ def _solve_zone(
             row[arms] += (solved[prev] - q[prev])[arms]  # warm start
             _c, _n, g, h = _pose(model, order, q[index], trail_hand)
             goal = contact + speed * float(times[index] - times[delivery]) * line
-            row = _solve_frame(
-                model, order, row, arms, ranges, trail_hand, ball, h - g, goal, q[index]
-            )
+            row = _solve_frame(ctx, row, _FrameTarget(ball, h - g, goal, q[index]))
             if row is None:
                 return None
             solved[index], prev = row, index
