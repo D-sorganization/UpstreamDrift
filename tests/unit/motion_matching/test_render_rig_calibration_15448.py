@@ -228,8 +228,10 @@ def test_reference_anchors_match_measured_still_within_tolerance() -> None:
         fixture_path.with_suffix(".provenance.json").read_text(encoding="utf-8")
     )
     rgb = np.asarray(pil_image.open(fixture_path).convert("RGB"), dtype=np.uint8)
-    mask = np.load(fixture_path.with_name(str(meta["skin_mask_file"])))["skin_mask"]
+    mask_path = fixture_path.with_name(str(meta["skin_mask_file"]))
+    mask = np.asarray(pil_image.open(mask_path).convert("L"), dtype=np.uint8) > 0
     assert mask.shape == rgb.shape[:2]
+    assert int(mask.sum()) == meta["skin_pixel_count"]
 
     weights = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
     luma_all = rgb.astype(np.float64) @ weights
