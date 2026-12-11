@@ -274,11 +274,121 @@ _CITED = {
         (f"hip_rotation_{s}", "positive"): ("CIT-GONCALVES-2021", _HIP_ROT_POS)
         for s in "lr"
     },
+    **{
+        (f"hip_flexion_{s}", "negative"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.161))
+        for s in "lr"
+    },
+    **{
+        (f"hip_flexion_{s}", "positive"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.113))
+        for s in "lr"
+    },
+    **{
+        (f"knee_angle_{s}", "negative"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.087))
+        for s in "lr"
+    },
+    **{
+        (f"knee_angle_{s}", "positive"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.163))
+        for s in "lr"
+    },
+    **{
+        (f"ankle_angle_{s}", "negative"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.095))
+        for s in "lr"
+    },
+    **{
+        (f"ankle_angle_{s}", "positive"): ("CIT-ANDERSON-2007", _bw_ref_tau(0.033))
+        for s in "lr"
+    },
+    **{(f"{s}EInput", "negative"): ("CIT-LEBLANC-2015", 67.9) for s in "LR"},
+    **{(f"{s}EInput", "positive"): ("CIT-LEBLANC-2015", 59.6) for s in "LR"},
+    ("LFInput", "positive"): ("CIT-GULECYUZ-2017", 10.68),
+    ("RFInput", "positive"): ("CIT-GULECYUZ-2017", 11.33),
+    **{(f"{s}WInputY", "negative"): ("CIT-SAUL-2015", 12.0) for s in "LR"},
+    **{(f"{s}WInputY", "positive"): ("CIT-SAUL-2015", 12.0) for s in "LR"},
+    ("NeckInputX", "negative"): ("CIT-VASAVADA-2001", 36.0),
+    ("NeckInputX", "positive"): ("CIT-VASAVADA-2001", 36.0),
+    ("NeckInputY", "negative"): ("CIT-VASAVADA-2001", 52.0),
+    ("NeckInputY", "positive"): ("CIT-VASAVADA-2001", 30.0),
+    ("NeckInputZ", "negative"): ("CIT-VASAVADA-2001", 15.0),
+    ("NeckInputZ", "positive"): ("CIT-VASAVADA-2001", 15.0),
+    ("TorsoInput", "negative"): ("CIT-KIMURA-2026", 68.7),
+    ("TorsoInput", "positive"): ("CIT-KIMURA-2026", 68.7),
+    ("SpineInputY", "negative"): ("CIT-ISHIDA-2019", 422.8),
+    ("SpineInputY", "positive"): ("CIT-ISHIDA-2019", 325.0),
+    **{
+        (f"{seg}_flexion", "negative"): ("CIT-ISHIDA-2019", 422.8)
+        for seg in ("lumbar", "thoracic")
+    },
+    **{
+        (f"{seg}_flexion", "positive"): ("CIT-ISHIDA-2019", 325.0)
+        for seg in ("lumbar", "thoracic")
+    },
+    **{
+        (f"{seg}_axial_rotation", "negative"): ("CIT-ISHIDA-2019", 75.7)
+        for seg in ("lumbar", "thoracic")
+    },
+    **{
+        (f"{seg}_axial_rotation", "positive"): ("CIT-ISHIDA-2019", 72.4)
+        for seg in ("lumbar", "thoracic")
+    },
+    **{
+        (f"{seg}_lateral_bending", "negative"): ("CIT-PAN-2025", 71.3)
+        for seg in ("lumbar", "thoracic")
+    },
+    **{
+        (f"{seg}_lateral_bending", "positive"): ("CIT-PAN-2025", 63.2)
+        for seg in ("lumbar", "thoracic")
+    },
 }
 
 
 def _torque_entries() -> list[dict]:
     return json.loads(_REGISTRY.read_text("utf-8"))["torque_capacity"]
+
+
+def test_every_verified_entry_is_in_the_cited_value_table() -> None:
+    """Every VERIFIED (joint_slot, direction) entry in the registry must have
+    a reproducing case in _CITED (#12553 acceptance item 2)."""
+    verified = {
+        (e["joint_slot"], e["direction"])
+        for e in _torque_entries()
+        if e["verification_status"] == "VERIFIED"
+    }
+    assert verified == set(_CITED)
+
+
+def test_kotte_2018_table_3_frame_sign_mapping() -> None:
+    """Confirm frame/sign mapping for Kotte et al. 2018 (doi:10.1177/1758573217748643,
+    Table 3) in the rev1 evidence CSV against coordinate_sign_map."""
+    import csv
+
+    from src.shared.python.motion_matching.coordinate_sign_map import sign_for
+
+    csv_path = (
+        ROOT
+        / "docs/research/loop_nullspace/evidence/torque_capacity_rev1"
+        / "torque_capacity_table.csv"
+    )
+    with csv_path.open(encoding="utf-8", newline="") as handle:
+        kotte_rows = [
+            row
+            for row in csv.DictReader(handle)
+            if row["doi"] == "10.1177/1758573217748643"
+        ]
+    assert len(kotte_rows) == 12
+    assert {r["page_table_fig"] for r in kotte_rows} == {"Table 3 (pp. 207-215)"}
+    assert {r["parameter"] for r in kotte_rows} == {
+        "elbow_flexion_peak_torque",
+        "elbow_extension_peak_torque",
+        "forearm_pronation_peak_torque",
+        "forearm_supination_peak_torque",
+    }
+
+    for slot in ("LEInput", "REInput"):
+        meaning = sign_for(slot).meaning.lower()
+        assert "extension" in meaning and "flexion is negative" in meaning
+    for slot in ("LFInput", "RFInput"):
+        meaning = sign_for(slot).meaning.lower()
+        assert "supination" in meaning and "pronation" not in meaning
 
 
 @pytest.mark.parametrize(("slot", "direction"), sorted(_CITED))
@@ -292,7 +402,7 @@ def test_capacity_reproduces_cited_value(slot: str, direction: str) -> None:
     assert entry["verification_status"] == "VERIFIED"
     assert entry["assumed"] is False
     assert entry["source"]["citation_id"] == citation
-    assert entry["source"]["location"].startswith(("Table", "Results"))
+    assert entry["source"]["location"].startswith(("Table", "Results", "Abstract"))
     vec = capacity_for((slot,), CapacitySubject(78.0, 1.71), actuated=(slot,))
     got = (
         vec.tau_max_positive_nm if direction == "positive" else vec.tau_max_negative_nm
