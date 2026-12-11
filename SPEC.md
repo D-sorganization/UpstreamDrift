@@ -417,7 +417,7 @@ import name 'ai' from partially initialized module`. The script now loads
   `unit-test-gate` does so before invoking pytest.
 
 - **2026-08-15** - Restored input validation on the symbolic solver router
-  (`src/shared/python/calc_backend/routers/symbolic_solver.py`, issue #8675).
+  (symbolic solver router, issue #8675; later retired to Tools-canonical in #16497).
   This file is a shadow copy of a module owned by the Tools repository. Tools
   hardened its copy on 2026-07-22 by guarding every `parse_expr` call with
   `validate_expression`; the shadow was forked on 2026-05-20 and never received

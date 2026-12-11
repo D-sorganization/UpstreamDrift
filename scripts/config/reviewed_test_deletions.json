@@ -100,6 +100,101 @@
       "path": "tests/cross_engine/test_cross_engine_equivalence.py",
       "issue": "#15245",
       "reason": "Dead actuated forward-sim reporting harness (_run_engine/_format_report) retired by #15245: no workflow ran it, so its claims were unverifiable. Replacement coverage: tests/cross_engine/test_cross_engine_equivalence_helpers.py (helper smoke tests, not a CI gate) plus the contact-free gravity-only gate tests/motion_matching/test_cross_engine_equivalence.py that cross-engine-equivalence.yml actually executes."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_acid_gas_dewpoint_nonfinite_6206.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_acid_gas_dewpoint.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_baghouse.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_financial.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_flare.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_flow_rate.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_ode_solver.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_pressure_drop.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_rotation_converter.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_scrubber.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_syngas_water.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_thermal_profile.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_contracts_wgs_reactor.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_pressure_drop_nonfinite_6206.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_syngas_water_nonfinite_oracle6.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_syngas_water_router_units.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/calc_backend/test_wgs_reactor_router_finite.py",
+      "issue": "#16497",
+      "reason": "Mirrored the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage ships with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/api/test_rotation_converter_mocked.py",
+      "issue": "#16497",
+      "reason": "Mocked the rotation converter of the UD calc_backend copy stripped by #16497 because Tools is canonical (docs/shared_tools/seam_rulings.v1.json); the test has no subject left and its coverage lives in Tools."
+    },
+    {
+      "path": "tests/unit/test_calc_backend_protocols.py",
+      "issue": "#16497",
+      "reason": "Protocol contract mirror for the UD calc_backend copy stripped by #16497 because Tools is canonical; the protocol tests ship with the canonical tree in Tools."
     }
   ]
 }

@@ -68,10 +68,6 @@ shadows:
     tracking_issue: 5623
     sunset_date: "2026-12-31"
     owner: "@D-sorganization/core-maintainers"
-  calc_backend:
-    tracking_issue: 5623
-    sunset_date: "2026-12-31"
-    owner: "@D-sorganization/core-maintainers"
   chat:
     tracking_issue: 5623
     sunset_date: "2026-12-31"

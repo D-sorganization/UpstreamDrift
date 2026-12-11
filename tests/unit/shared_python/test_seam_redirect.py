@@ -113,4 +113,7 @@ def test_redirected_roots_match_cleaned_rulings() -> None:
     # spelling (REVERTED-retirement note in seam_rulings.v1.json), so it is
     # not a SeamRedirectFinder root.
     cleaned.discard("upstream_drift_tools")
+    # calc_backend was permanently retired from UpstreamDrift (Tools#6324 / UD#16497)
+    # with zero UpstreamDrift consumers, so it is intentionally absent from REDIRECTED_ROOTS.
+    cleaned.discard("calc_backend")
     assert cleaned == set(_seam_redirect.REDIRECTED_ROOTS)

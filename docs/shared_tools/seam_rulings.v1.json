@@ -64,9 +64,9 @@
       }
     },
     "calc_backend": {
-      "ruling": "split",
-      "status": "pending-cleanup",
-      "rationale": "Tools is newer on app.py/health.py/thermal_profile.py; but routers/symbolic_solver.py (+290, UD 2026-08-18) and its test (+12378) are a UD fix that must be upstreamed first (ud-canonical for that pair)."
+      "ruling": "tools-canonical",
+      "status": "cleaned",
+      "rationale": "UD copy stripped permanently per Dieter approval 2026-12-10 (#16497, child of #16492); Tools is canonical. Recurrence is fail-closed by tests/unit/repo_hygiene/test_no_calc_backend_recurrence.py."
     },
     "chat": {
       "ruling": "tools-canonical",
