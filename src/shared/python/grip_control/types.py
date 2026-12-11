@@ -98,7 +98,8 @@ class SegmentCommand:
 class SegmentForceProvider(Protocol):
     """Resolves a per-segment limit: ``"unlimited"`` or finite > 0 N."""
 
-    def segment_force_limit(self, segment: str) -> GripForceLimit: ...
+    def segment_force_limit(self, segment: str) -> GripForceLimit:
+        """Return the validated force limit for ``segment``."""
 
 
 @dataclass(frozen=True)
@@ -108,4 +109,5 @@ class MappingSegmentForceProvider:
     limits: Mapping[str, GripForceLimit]
 
     def segment_force_limit(self, segment: str) -> GripForceLimit:
+        """Return the mapped limit for ``segment``, unlimited when absent."""
         return validate_grip_force_limit(self.limits.get(segment, UNLIMITED), segment)

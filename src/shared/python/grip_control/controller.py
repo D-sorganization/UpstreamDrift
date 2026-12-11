@@ -8,6 +8,7 @@ machine on margin ``(limit - required) / limit``. Nothing is welded.
 from __future__ import annotations
 
 import math
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
@@ -37,19 +38,22 @@ from src.shared.python.grip_spec.types import GripSpec
 class FingerClampController(Protocol):
     """Engine-agnostic per-segment clamp controller."""
 
-    def reset(self, spec: GripSpec, built_grip: BuiltGrip) -> None: ...
+    def reset(self, spec: GripSpec, built_grip: BuiltGrip) -> None:
+        """Bind the controller to a grip spec and its built segment inventory."""
 
     def command(
         self,
         state: ControllerObservation,
         contacts: Mapping[str, ContactReading],
         t: float,
-    ) -> dict[str, SegmentCommand]: ...
+    ) -> dict[str, SegmentCommand]:
+        """Return per-segment closure targets and actuation forces at ``t``."""
 
-    def status(self) -> dict[str, SegmentStatus]: ...
+    def status(self) -> dict[str, SegmentStatus]:
+        """Return the current grip state per segment."""
 
 
-class _BaseClampController:
+class _BaseClampController(ABC):
     """Shared lifecycle, provider clipping and hysteretic release."""
 
     def __init__(self, config: GripClampConfig | None = None) -> None:
@@ -62,9 +66,11 @@ class _BaseClampController:
 
     @property
     def config(self) -> GripClampConfig:
+        """Return the clamp configuration in use."""
         return self._config
 
     def reset(self, spec: GripSpec, built_grip: BuiltGrip) -> None:
+        """Rebind segments, provider limits and hysteretic runtime state."""
         if not isinstance(spec, GripSpec):
             raise TypeError(f"spec must be a GripSpec, got {type(spec).__name__}")
         if not isinstance(built_grip, BuiltGrip):
@@ -88,18 +94,21 @@ class _BaseClampController:
             )
 
     def segment_limit(self, segment: str) -> GripForceLimit:
+        """Return the validated force limit for ``segment``."""
         self._require_ready()
         require(segment in self._limits, f"unknown segment {segment!r}")
         return self._limits[segment]
 
     def status(self) -> dict[str, SegmentStatus]:
+        """Return the current grip state per segment."""
         self._require_ready()
         return {s: self._runtime[s].state for s in self._segments}
 
+    @abstractmethod
     def _requested(
         self, segment: str, closure: float, dt_s: float | None
     ) -> tuple[float, float]:
-        raise NotImplementedError
+        """Return ``(target_closure, requested_force_n)`` for one segment."""
 
     def command(
         self,
@@ -107,6 +116,7 @@ class _BaseClampController:
         contacts: Mapping[str, ContactReading],
         t: float,
     ) -> dict[str, SegmentCommand]:
+        """Return per-segment commands, clipped to provider limits."""
         self._require_ready()
         if not isinstance(state, ControllerObservation):
             raise TypeError("state must be a ControllerObservation")
@@ -119,6 +129,7 @@ class _BaseClampController:
         unknown = (set(state.closures) | set(contacts)) - set(self._segments)
         require(not unknown, f"unknown segments {sorted(unknown)!r}")
         dt_s = None if self._last_t is None else t - self._last_t
+        thresholds = self._config.thresholds
         out: dict[str, SegmentCommand] = {}
         for segment in self._segments:
             limit = finite_limit_n(self._limits[segment])
@@ -127,7 +138,7 @@ class _BaseClampController:
             )
             if dt_s is not None and dt_s > 0.0:
                 margin = (
-                    self._config.thresholds.slip_exit_margin
+                    thresholds.slip_exit_margin
                     if limit is None
                     else (limit - required) / limit
                 )
@@ -135,7 +146,7 @@ class _BaseClampController:
                     self._runtime[segment],
                     margin,
                     dt_s=dt_s,
-                    thresholds=self._config.thresholds,
+                    thresholds=thresholds,
                 )
             if self._runtime[segment].state == GripPatchState.RELEASED:
                 out[segment] = SegmentCommand(0.0, 0.0)

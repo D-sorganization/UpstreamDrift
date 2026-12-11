@@ -34,6 +34,7 @@ class _SpecSegmentForceProvider:
     hand: str = "lead"
 
     def segment_force_limit(self, segment: str) -> GripForceLimit:
+        """Return the hand-level limit resolved from the grip spec."""
         return validate_grip_force_limit(
             resolve_grip_force_limits(self.spec)[self.hand], f"{self.hand}_force_limit"
         )
@@ -79,4 +80,5 @@ class GripClampConfig:
             raise TypeError("force_provider must implement SegmentForceProvider")
 
     def segment_provider_for(self, spec: GripSpec) -> SegmentForceProvider:
+        """Return the explicit provider, or one resolved from ``spec``."""
         return self.force_provider or _SpecSegmentForceProvider(spec, hand=self.hand)

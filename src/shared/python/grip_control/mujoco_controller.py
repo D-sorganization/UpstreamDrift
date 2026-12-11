@@ -30,6 +30,7 @@ class MujocoFingerClampController(PdClosureController):
 
     @property
     def engine(self) -> str:
+        """Return the engine this controller is bound to."""
         return self._engine
 
     def actuator_force_range(self, segment: str) -> tuple[float, float]:

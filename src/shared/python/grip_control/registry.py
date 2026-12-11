@@ -19,18 +19,21 @@ _REGISTRY: dict[str, ControllerFactory] = {}
 
 
 def register_finger_clamp_controller(name: str, factory: ControllerFactory) -> None:
+    """Register ``factory`` under ``name`` for later lookup."""
     require(bool(isinstance(name, str) and name.strip()), "controller name required")
     require(callable(factory), "factory must be callable")
     _REGISTRY[name] = factory
 
 
 def registered_controller_names() -> tuple[str, ...]:
+    """Return the registered controller names, sorted."""
     return tuple(sorted(_REGISTRY))
 
 
 def create_finger_clamp_controller(
     name: str, config: GripClampConfig | None = None
 ) -> FingerClampController:
+    """Build the controller registered under ``name``, or raise ``ValueError``."""
     if name not in _REGISTRY:
         raise ValueError(
             f"unknown finger clamp controller {name!r}; "
