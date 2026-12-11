@@ -219,6 +219,27 @@ def test_infeasible_coupled_limits_fail_closed(truth) -> None:
         retarget_two_stage(model, _swing(truth / TRUE_SCALE), SITE_MAP)
 
 
+@pytest.mark.parametrize(
+    ("joint", "bad", "coupling"),
+    [
+        ("thoracic_flexion", (np.nan, 0.5), default_trunk_coupling()),
+        ("lumbar_flexion", (0.5, -0.5), default_trunk_coupling()),
+        ("lumbar_flexion", (0.5, -0.5), None),
+    ],
+)
+def test_invalid_model_joint_range_fails_closed(truth, joint, bad, coupling) -> None:
+    # The MJCF compiler rejects such ranges; a runtime edit of jnt_range does not.
+    model = _limited(**{joint: (-0.5, 0.5)})
+    model.jnt_range[model.joint(joint).id] = bad
+    with pytest.raises(PreconditionError, match=f"invalid range for joint {joint}"):
+        retarget_two_stage(
+            model,
+            _swing(truth / TRUE_SCALE),
+            SITE_MAP,
+            options=RetargetOptions(trunk_coupling=coupling),
+        )
+
+
 def test_coupled_pair_stays_inside_both_joint_ranges(truth) -> None:
     # 0.01 / ratio * ratio rounds one ulp above 0.01 for the axial ratio.
     model = _limited(thoracic_axial_rotation=(-0.01, 0.01))
