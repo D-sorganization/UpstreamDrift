@@ -349,8 +349,16 @@ class UnifiedDashboardWindow(QtWidgets.QMainWindow):
         self.status_label.setText("Reset complete.")
 
     def closeEvent(self, event: QtGui.QCloseEvent | None) -> None:
-        """Join the simulation thread before the dashboard can be destroyed."""
+        """Join the simulation thread and release embedded canvases.
+
+        A queued matplotlib idle draw that outlives its canvas raises inside
+        the timer slot and can take down a shared xdist worker (#14310).
+        ``close_canvas`` defuses the queue before Qt deletes the C++ objects.
+        """
         self.runner.stop()
+        for canvas in self.findChildren(MplCanvas):
+            if isinstance(canvas, MplCanvas):
+                canvas.close_canvas()
         super().closeEvent(event)
 
     def refresh_static_plot(self) -> None:
