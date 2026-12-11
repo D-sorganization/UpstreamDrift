@@ -13,7 +13,7 @@ from src.shared.python.analysis.dataclasses import (
     JointPowerMetrics,
     JointStiffnessMetrics,
 )
-from src.shared.python.core.contracts import ensure
+from src.shared.python.core.contracts import ensure, require
 
 
 def _closed_angle_cycle(
@@ -330,6 +330,17 @@ class PowerWorkMetricsMixin:
     ) -> ImpulseMetrics | None:
         """Compute impulse metrics (integral of force/torque over time).
 
+        The integral uses the per-interval sample spacing, so non-uniform
+        sample times are integrated exactly (#16514).
+
+        Design by Contract:
+            Preconditions:
+                - sample times are monotonically non-decreasing
+            Postconditions:
+                - positive_impulse >= 0
+                - negative_impulse <= 0
+                - net_impulse is finite
+
         Args:
             data_type: 'torque' or 'force'
             joint_idx: Index of joint or force component
@@ -355,14 +366,37 @@ class PowerWorkMetricsMixin:
             return None
 
         data = data[:n_samples]
-        dt = self.dt
+        times = np.asarray(self.times[:n_samples], dtype=float)
+        # Per-interval spacing: sample times may be non-uniform (#16514).
+        dt = np.diff(times)
+        require(
+            bool(np.all(dt >= 0)),
+            "sample times must be monotonically non-decreasing",
+            times,
+        )
 
         if hasattr(np, "trapezoid"):
-            net_impulse = float(np.trapezoid(data, dx=dt))
+            net_impulse = float(np.trapezoid(data, x=times))
         else:
             trapz_func = getattr(np, "trapz")  # noqa: B009
-            net_impulse = float(trapz_func(data, dx=dt))
+            net_impulse = float(trapz_func(data, x=times))
         pos_impulse, neg_impulse = _split_trapezoid(data, dt)
+
+        ensure(
+            pos_impulse >= 0,
+            "positive impulse must be non-negative",
+            pos_impulse,
+        )
+        ensure(
+            neg_impulse <= 0,
+            "negative impulse must be non-positive",
+            neg_impulse,
+        )
+        ensure(
+            np.isfinite(net_impulse),
+            "net impulse must be finite",
+            net_impulse,
+        )
 
         return ImpulseMetrics(
             net_impulse=net_impulse,
