@@ -370,7 +370,7 @@ class PowerWorkMetricsMixin:
         # Per-interval spacing: sample times may be non-uniform (#16514).
         dt = np.diff(times)
         require(
-            np.all(dt >= 0),
+            bool(np.all(dt >= 0)),
             "sample times must be monotonically non-decreasing",
             times,
         )
