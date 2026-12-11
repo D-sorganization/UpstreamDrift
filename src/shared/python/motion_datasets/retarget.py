@@ -214,13 +214,16 @@ class _ReducedCoordinates:
         basis[kept, np.arange(len(kept))] = 1.0
         for dof, (leader, ratio) in followers.items():
             basis[dof, kept.index(leader)] = ratio
+        ensure(bool(np.all(lower <= upper)), "joint limits must satisfy lower <= upper")
         return cls(basis, tuple(pairs), lower, upper)
 
     def project(self, qpos: np.ndarray) -> None:
         """Clamp to joint limits, then impose the coupling exactly (in place)."""
         np.clip(qpos, self.lower, self.upper, out=qpos)
+        lo, hi = self.lower, self.upper
         for lumbar, thoracic, ratio in self.pairs:
-            qpos[thoracic] = ratio * qpos[lumbar]
+            # ratio * (bound / ratio) can round one ulp past bound: re-clip.
+            qpos[thoracic] = np.clip(ratio * qpos[lumbar], lo[thoracic], hi[thoracic])
 
 
 @dataclass(frozen=True, eq=False)
@@ -272,7 +275,8 @@ def retarget_two_stage(
     Preconditions (``PreconditionError``): free-joint model root; >= 3
     ``site_map`` entries naming trajectory keypoints and model sites, >= 3
     non-collinear with positive address confidence; with coupling on,
-    ``lumbar_<axis>``/``thoracic_<axis>`` hinges for every coupled axis.
+    ``lumbar_<axis>``/``thoracic_<axis>`` hinges for every coupled axis, with
+    a non-empty lumbar range intersected with ``thoracic_range / ratio``.
     Postconditions: finite ``(T, nq)`` qpos, thoracic = ratio * lumbar exactly.
     """
     options = options or RetargetOptions()
