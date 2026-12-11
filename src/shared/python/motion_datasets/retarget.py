@@ -271,8 +271,8 @@ def retarget_two_stage(
     qpos[:3], qpos[3:7] = alignment.root_pos_m, alignment.root_quat
     reduced.project(qpos)
     qpos_out, sites_out = np.empty((targets.shape[0], model.nq)), np.empty_like(targets)
-    for frame, (target, weights) in enumerate(zip(targets, sel.weights, strict=True)):
-        sites_out[frame] = solver.solve(qpos, target, weights)
+    for frame in range(targets.shape[0]):
+        sites_out[frame] = solver.solve(qpos, targets[frame], sel.weights[frame])
         qpos_out[frame] = qpos
     ensure(bool(np.all(np.isfinite(qpos_out))), "retargeted qpos must be finite")
     coupling = options.trunk_coupling
