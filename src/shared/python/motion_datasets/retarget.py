@@ -104,6 +104,11 @@ class _Selection:
         swing: CanonicalSwingTrajectory,
         site_map: Mapping[str, str],
     ) -> _Selection:
+        """Resolve mapped MuJoCo sites to ids, positions and weights.
+
+        Preconditions: ``site_map`` has at least the minimum keypoint count
+        and every mapped site and marker exists in ``model`` and ``swing``.
+        """
         require(
             len(site_map) >= _MIN_KEYPOINTS,
             f"site_map needs at least {_MIN_KEYPOINTS} keypoints, got {len(site_map)}",
@@ -175,6 +180,10 @@ class _ReducedCoordinates:
     def build(
         cls, model: mujoco.MjModel, coupling: Mapping[str, float] | None
     ) -> _ReducedCoordinates:
+        """Build scalar joint limits and ADR-0059 coupled-trunk pairs.
+
+        Postcondition: ``lower <= upper`` elementwise over ``model.nq``.
+        """
         lower, upper = np.full(model.nq, -np.inf), np.full(model.nq, np.inf)
         for j in np.flatnonzero(model.jnt_limited):
             if model.jnt_type[j] in _SCALAR_JOINTS:
