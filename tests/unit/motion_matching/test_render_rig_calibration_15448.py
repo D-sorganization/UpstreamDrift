@@ -87,9 +87,20 @@ def test_calibrated_on_must_be_an_iso_date() -> None:
 @pytest.mark.parametrize(
     ("overrides", "match"),
     [
-        ({"calibration_status": DERIVED}, "reference_fixture_path"),
         (
-            {"calibration_status": DERIVED, "reference_fixture_path": "still.png"},
+            {
+                "calibration_status": DERIVED,
+                "reference_fixture_path": "",
+                "reference_fixture_sha256": "",
+            },
+            "reference_fixture_path",
+        ),
+        (
+            {
+                "calibration_status": DERIVED,
+                "reference_fixture_path": "still.png",
+                "reference_fixture_sha256": "",
+            },
             "reference_fixture_sha256",
         ),
         (
@@ -103,6 +114,7 @@ def test_calibrated_on_must_be_an_iso_date() -> None:
         (
             {
                 "calibration_status": PROVISIONAL,
+                "reference_fixture_path": "",
                 "reference_fixture_sha256": "a" * 64,
             },
             "reference_fixture_sha256",
@@ -162,8 +174,9 @@ def test_scene_override_downgrades_fixture_derivation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Floors taken from the scene's constants are not fixture-derived."""
+    shipped = rig.load_render_rig_settings()
     derived = _fixture_derived(tmp_path, monkeypatch)
-    tpl = dataclasses.replace(rig.load_render_rig_settings(), provenance=derived)
+    tpl = dataclasses.replace(shipped, provenance=derived)
     scene = lighting.load_scene_lighting()
 
     bridged = rig.from_scene_lighting(scene, base=tpl)
@@ -178,3 +191,69 @@ def test_scene_override_downgrades_fixture_derivation(
     )
     overridden = rig.from_scene_lighting(drifted, base=tpl)
     assert overridden.provenance.calibration_status == PROVISIONAL
+
+
+def test_shipped_rig_is_fixture_derived_with_pinned_still() -> None:
+    """The shipped rig pins a committed reference still with matching SHA-256."""
+    settings = rig.load_render_rig_settings()
+    assert settings.provenance.calibration_status == DERIVED
+    fixture_path = rig.reference_fixture_path(settings.provenance)
+    assert fixture_path is not None and fixture_path.is_file()
+    digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    assert digest == settings.provenance.reference_fixture_sha256
+
+
+def test_reference_fixture_carries_provenance_metadata() -> None:
+    """The committed reference still has a companion provenance record and mask."""
+    settings = rig.load_render_rig_settings()
+    fixture_path = rig.reference_fixture_path(settings.provenance)
+    assert fixture_path is not None
+    meta_path = fixture_path.with_suffix(".provenance.json")
+    assert meta_path.is_file()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["reference_fixture_id"] == settings.provenance.reference_fixture_id
+    for key in ("model_sha256", "scene_lighting_sha256", "mujoco_version"):
+        assert str(meta.get(key, "")).strip()
+    mask_path = fixture_path.with_name(str(meta["skin_mask_file"]))
+    assert mask_path.is_file()
+
+
+def test_reference_anchors_match_measured_still_within_tolerance() -> None:
+    """Configured luminance/contrast anchors match measurements on the still."""
+    pil_image = pytest.importorskip("PIL.Image")
+    settings = rig.load_render_rig_settings()
+    fixture_path = rig.reference_fixture_path(settings.provenance)
+    assert fixture_path is not None
+    meta = json.loads(
+        fixture_path.with_suffix(".provenance.json").read_text(encoding="utf-8")
+    )
+    rgb = np.asarray(pil_image.open(fixture_path).convert("RGB"), dtype=np.uint8)
+    mask = np.load(fixture_path.with_name(str(meta["skin_mask_file"])))["skin_mask"]
+    assert mask.shape == rgb.shape[:2]
+
+    weights = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
+    luma_all = rgb.astype(np.float64) @ weights
+    luma_skin = rgb[mask].astype(np.float64) @ weights
+    cal = settings.reference_calibration
+    assert cal.reference_skin_target_luma == pytest.approx(
+        float(np.mean(luma_skin)), abs=0.5
+    )
+    assert cal.reference_contrast_spread == pytest.approx(
+        float(np.percentile(luma_skin, 95) - np.percentile(luma_skin, 5)), abs=0.5
+    )
+    assert cal.reference_mid_gray_luma == pytest.approx(
+        float(np.percentile(luma_all, 50)), abs=0.5
+    )
+    assert cal.reference_white_luma == pytest.approx(
+        float(np.percentile(luma_all, 99)), abs=0.5
+    )
+
+    verdict = rig.qualify_rendered_frame(rgb, mask, settings)
+    assert verdict.passed, verdict.reasons
+    assert verdict.calibration_status == DERIVED
+
+
+def test_shipped_from_scene_lighting_preserves_fixture_derivation() -> None:
+    """Bridging shipped scene_lighting.json keeps fixture_derived provenance."""
+    bridged = rig.from_scene_lighting(lighting.load_scene_lighting())
+    assert bridged.provenance.calibration_status == DERIVED

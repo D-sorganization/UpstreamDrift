@@ -1,0 +1,16 @@
+{
+  "reference_fixture_id": "showpiece_v2_studio_impact_still",
+  "model_path": "docs/development/full_body_models/full_body_spec_anthro_driver_v2.json",
+  "model_sha256": "7a8a2bbf839f1a9e98b1e11d015e32707f4dd41d399af11af4b319b4ff10ca54",
+  "scene_lighting_sha256": "d262253fd8a058b016b80ee1962165dec918013c43cd486c98b50fecec2e95d2",
+  "mujoco_version": "3.8.0",
+  "camera_azimuth_deg": -45.0,
+  "camera_elevation_deg": -10.0,
+  "camera_distance_m": 2.2,
+  "image_size_px": [
+    960,
+    720
+  ],
+  "skin_mask_file": "showpiece_v2_studio_impact_still_skin_mask.npz",
+  "skin_pixel_count": 39281
+}
