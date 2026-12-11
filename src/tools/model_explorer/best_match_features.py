@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.physics.flexible_shaft import (
     ShaftMaterial,
     compute_static_deflection,
@@ -29,7 +30,7 @@ from src.shared.python.physics.flexible_shaft import (
 Array = NDArray[np.float64]
 GRAPHICS_FLAGS = ("mjRND_SHADOW", "mjRND_REFLECTION", "mjRND_SKYBOX", "mjRND_HAZE")
 GRF_PREFIX, NET_GRF = "contact:grf", "contact:grf_net"
-GRAVITY_M_S2 = np.array([0.0, 0.0, -9.81])
+GRAVITY_VECTOR_M_S2 = np.array([0.0, 0.0, -float(GRAVITY_M_S2)])
 #: the club meshes of the shared appearance (``visual_vmesh_<n>_shaft`` / ``_head``)
 CLUB_GEOMS = r"_vmesh_\d+_(shaft|head)$"
 
@@ -223,7 +224,7 @@ def head_tip_loads(
         pad = np.pad(accel, ((window // 2, window - 1 - window // 2), (0, 0)), "edge")
         kernel = np.ones(window) / window
         accel = np.stack([np.convolve(pad[:, k], kernel, "valid") for k in range(3)], 1)
-    load = head_mass_kg * (GRAVITY_M_S2 - accel)
+    load = head_mass_kg * (GRAVITY_VECTOR_M_S2 - accel)
     unit = axis / np.linalg.norm(axis, axis=1, keepdims=True)
     return load - np.sum(load * unit, axis=1, keepdims=True) * unit
 
