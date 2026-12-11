@@ -19,7 +19,7 @@ CURRENT_MODELS = ("claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5")
 
 def test_default_anthropic_model_is_current() -> None:
     """The shared Anthropic default is the current Sonnet model."""
-    from src.shared.python.ai.config import DEFAULT_ANTHROPIC_MODEL, get_anthropic_model
+    from src.shared.python.ai.config import DEFAULT_ANTHROPIC_MODEL
 
     assert DEFAULT_ANTHROPIC_MODEL == "claude-sonnet-4-5"
     assert not DEFAULT_ANTHROPIC_MODEL.startswith("claude-3")
@@ -65,9 +65,15 @@ def test_provider_registry_has_no_retired_claude3_defaults() -> None:
 
     for provider in (AIProvider.ANTHROPIC, AIProvider.CLAUDE_CLI, AIProvider.CLINE_CLI):
         assert provider_default_model(provider) == "claude-sonnet-4-5"
-        models = [str(m) for m in PROVIDER_INFO[provider].get("models", [])]  # type: ignore[attr-defined]
+        provider_info = PROVIDER_INFO[provider]
+        assert isinstance(provider_info, dict)
+        raw_models = provider_info.get("models", [])
+        assert isinstance(raw_models, list)
+        models = [str(m) for m in raw_models]
         claude_models = [m for m in models if m.startswith("claude-")]
         assert claude_models
         assert all(not m.startswith("claude-3") for m in claude_models)
 
-    assert tuple(PROVIDER_INFO[AIProvider.ANTHROPIC]["models"]) == CURRENT_MODELS  # type: ignore[arg-type]
+    anthropic_models = PROVIDER_INFO[AIProvider.ANTHROPIC]["models"]
+    assert isinstance(anthropic_models, (list, tuple))
+    assert tuple(anthropic_models) == CURRENT_MODELS
