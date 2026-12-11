@@ -45,8 +45,11 @@ jobs:
         run: |
           set -euo pipefail
           set +e
+          # --recursive is required: a non-recursive scan of "." only sees the
+          # root requirements-tools.txt (0 packages) and osv-scanner exits 128
+          # ("No package sources found"), reported here as a crash.
           go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.3.1 \
-            scan --format json --output osv-results.json .
+            scan --recursive --format json --output osv-results.json ./
           scan_status=$?
           set -e
           scan_class=$(python3 scripts/security/triage_osv_findings.py \
