@@ -37,6 +37,7 @@ from src.tools.native_viewer_export.overlay import (
     detect_impact_time_s,
 )
 from src.tools.qc_gates.export_wiring import ExporterWiring, verify_export_wiring
+from src.tools.native_viewer_export.weight_shift import shift_weight
 
 logger = logging.getLogger(__name__)
 GRIP_PLOT_STRIDE = 4  # one grip sample per 4 bundle steps in the plot payload
@@ -133,7 +134,8 @@ def run_export(
             logger.warning("skipping %s: %s", engine, reason)
             results.append(ExportResult(engine, {}, 0, skipped_reason=reason))
             continue
-        swing = _swing_for(job, bundle, engine)
+        # the overlay GRF and the render share one weight-shifted swing (#16055)
+        swing = shift_weight(_swing_for(job, bundle, engine))
         if settings.shading_enabled and engine not in SHADING_ENGINES:
             logger.warning(
                 "segment shading is not supported by %s (supported: %s); "

@@ -433,6 +433,8 @@ class SwingInput:
     #: world ball centre per clip position once the modelled flight is on,
     #: ``None`` where the ball is not flying (visible launch, #16082 PR-D1)
     flight_ball_m: list[list[float] | None] | None = None
+    #: the early-downswing lead-side weight shift is applied (#16055)
+    weight_shifted: bool = False
 
     @property
     def reference_shape(self) -> tuple[int, ...]:
@@ -1063,15 +1065,17 @@ def prepare_shot(
 ) -> tuple[SwingInput, ExportSettings, dict[str, Any] | None]:
     """``swing`` set up for its shot: shape solved, club rolled, ball placed.
 
-    Returns the swing (club roll applied, delivery face aligned onto a legal
-    ball, ball attached and hidden from the contact instant), the settings
+    Returns the swing (club roll applied, early-downswing weight shift,
+    delivery face aligned onto a teed ball, ball attached and hidden from the contact instant), the settings
     (solved roll, contact ``impact_time_s``) and the ball manifest record.
     Shared by the export and the live playback overlay (#15150), so both show
     the same ball and shot.
     """
     from src.tools.native_viewer_export.ball import attach_ball, with_strike_contact
     from src.tools.native_viewer_export.delivery_alignment import align_delivery_swing
+    from src.tools.native_viewer_export.weight_shift import shift_weight
 
+    swing = shift_weight(swing)  # first: the shape solve flies this delivery
     settings, setup_record = shot_setup.solve_shot_shape(swing, settings)
     swing = shot_setup.apply_club_roll(swing, settings.club_roll_in_hands_deg)
     swing = align_delivery_swing(swing)

@@ -263,6 +263,25 @@ class NativeMujocoFullBodyModel:
         a, b = self._closure
         return np.asarray(self.data.site_xpos[a] - self.data.site_xpos[b], dtype=float)
 
+    def contact_sphere_points(
+        self, coordinates: Mapping[str, float]
+    ) -> dict[str, tuple[np.ndarray, float]]:
+        """Deepest point and signed depth (m, negative: clearance) of each sphere.
+
+        Kinematics only: the geometry of :meth:`evaluate_contact_samples`
+        without rates, Jacobians or forces, for pose solvers.
+        """
+        self.data.qpos[:] = self._vector(coordinates)
+        self._mj.mj_kinematics(self.model, self.data)
+        out: dict[str, tuple[np.ndarray, float]] = {}
+        for name, info in self._spheres.items():
+            plane = self._support_planes.get(name, self.ground_plane)
+            normal = np.asarray(plane.normal, dtype=float)
+            centre = self.data.site_xpos[info["site_id"]]
+            depth = plane.height_m + info["radius"] - float(normal @ centre)
+            out[name] = (centre - normal * info["radius"], depth)
+        return out
+
     def evaluate_contact_samples(
         self,
         coordinates: Mapping[str, float],

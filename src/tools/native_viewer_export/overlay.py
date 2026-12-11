@@ -577,6 +577,7 @@ def build_overlay_feed(
         source,
         engine=engine,
         q=swing.q,
+        v=swing.v if swing.weight_shifted else None,  # rates of the edited q
     )
     if grip_source is not None:
         provider.with_grip(grip_source, grip_name)
