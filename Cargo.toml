@@ -30,7 +30,7 @@ repository = "https://github.com/D-sorganization/UpstreamDrift"
 # Shared kernel from D-sorganization/Tools repository.
 # Pin the git revision so a clean UpstreamDrift clone can build Rust crates
 # without requiring a sibling Tools checkout or ad hoc CI symlinks.
-tools-core = { git = "https://github.com/D-sorganization/Tools.git", rev = "bf775c15f8ae5f75a69d9242cacbb7aa7c615a1e" }
+tools-core = { git = "https://github.com/D-sorganization/Tools.git", rev = "c79cb609a0ef2a08e518bea186eedb4412f01d7c" }
 pyo3 = { version = "0.29", features = ["extension-module"] }
 wasm-bindgen = "0.2"
 serde-wasm-bindgen = "0.6"
