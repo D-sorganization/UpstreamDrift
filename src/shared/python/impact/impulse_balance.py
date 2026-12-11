@@ -31,6 +31,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.core.contracts import ensure
 from src.shared.python.core.physics_constants import (
     DRIVER_COR,
     DRIVER_MOI_KG_M2,
@@ -74,6 +75,26 @@ def _stick_impulse(
         + _rotational_compliance(lever_club, slip_dir, params.club_moi_kg_m2)
     )
     return slip_speed / compliance
+
+
+def _tangential_impulse(
+    face_point_velocity: Array,
+    normal: Array,
+    normal_impulse_n_s: float,
+    params: ImpactModelParams,
+    lever_ball: Array,
+    lever_club: Array,
+) -> tuple[Array, str]:
+    """Return the friction impulse and its stick/slide state."""
+    slip = face_point_velocity - float(face_point_velocity @ normal) * normal
+    slip_speed = float(np.linalg.norm(slip))
+    if slip_speed <= 1e-12:
+        return np.zeros(3), "stick"
+    slip_dir = slip / slip_speed
+    stick = _stick_impulse(slip_dir, slip_speed, params, lever_ball, lever_club)
+    cone = params.friction_coefficient * normal_impulse_n_s
+    tangent = np.asarray(slip_dir * min(cone, stick), dtype=float)
+    return tangent, "slide" if cone < stick else "stick"
 
 
 @dataclass(frozen=True)
@@ -141,6 +162,25 @@ class ResolvedImpact:
             if arr.shape != (3,) or not np.isfinite(arr).all():
                 raise ValueError(f"{name} must be a finite 3-vector")
             object.__setattr__(self, name, arr)
+        for name in (
+            "normal_impulse_n_s",
+            "closing_speed_mps",
+            "separation_speed_mps",
+            "energy_before_j",
+            "energy_after_j",
+        ):
+            value = float(getattr(self, name))
+            if not np.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+            object.__setattr__(self, name, value)
+        if self.normal_impulse_n_s < 0.0:
+            raise ValueError("normal_impulse_n_s must be non-negative")
+        if self.closing_speed_mps <= 0.0:
+            raise ValueError("closing_speed_mps must be positive")
+        if self.separation_speed_mps < 0.0:
+            raise ValueError("separation_speed_mps must be non-negative")
+        if self.energy_before_j < 0.0 or self.energy_after_j < 0.0:
+            raise ValueError("energies must be non-negative")
 
     @property
     def impulse_on_ball_n_s(self) -> Array:
@@ -156,6 +196,30 @@ class ResolvedImpact:
         return -self.impulse_on_ball_n_s
 
 
+def _ensure_contact_point_separation(impact: ResolvedImpact, lever_club: Array) -> None:
+    """Enforce the emitted separation speed is the contact-point normal velocity."""
+    normal = impact.contact.contact_normal_m
+    ensure(
+        impact.separation_speed_mps > 0.0,
+        "the ball must separate from the face at the contact point "
+        f"(separation {impact.separation_speed_mps:.6f} m/s)",
+        value=impact.separation_speed_mps,
+    )
+    club_point_after = impact.club_velocity_after_mps + np.cross(
+        impact.club_spin_after_radps, lever_club
+    )
+    ensure(
+        abs(
+            impact.separation_speed_mps
+            - float((impact.ball_velocity_after_mps - club_point_after) @ normal)
+        )
+        <= 1e-9,
+        "separation_speed_mps must be the contact-point relative normal velocity, "
+        "not the club centre-of-mass velocity",
+        value=impact.separation_speed_mps,
+    )
+
+
 def resolve_single_impact(
     contact: SweptContact,
     params: ImpactModelParams | None = None,
@@ -169,8 +233,10 @@ def resolve_single_impact(
     the ball) and the ball at rest (the epic's tee-shot scope).
     Postconditions: the normal magnitude equals the governed primitive's
     for the same face state; the tangential impulse respects the friction
-    cone; the emitted states satisfy :func:`audit_impulse_balance` to
-    floating point.
+    cone; ``separation_speed_mps`` is the relative normal velocity at the
+    contact point (including the head's post-impact spin), not at the club
+    centre of mass; the emitted states satisfy
+    :func:`audit_impulse_balance` to floating point.
     """
     params = ImpactModelParams() if params is None else params
     if contact.closing_speed_mps <= 0.0:
@@ -211,17 +277,9 @@ def resolve_single_impact(
     )
     j_normal = collision.impulse_magnitude_n_s
 
-    slip = face_point_velocity - float(face_point_velocity @ normal) * normal
-    slip_speed = float(np.linalg.norm(slip))
-    tangent: Array = np.zeros(3)
-    friction_state = "stick"
-    if slip_speed > 1e-12:
-        stick = _stick_impulse(
-            slip / slip_speed, slip_speed, params, lever_ball, lever_club
-        )
-        cone = params.friction_coefficient * j_normal
-        tangent = np.asarray((slip / slip_speed) * min(cone, stick), dtype=float)
-        friction_state = "slide" if cone < stick else "stick"
+    tangent, friction_state = _tangential_impulse(
+        face_point_velocity, normal, j_normal, params, lever_ball, lever_club
+    )
 
     impulse_on_ball = j_normal * normal + tangent
     ball_velocity_after = impulse_on_ball / m_ball
@@ -230,7 +288,10 @@ def resolve_single_impact(
     )
     club_velocity_after = club_velocity - impulse_on_ball / m_eff
     club_spin_after = club_spin - np.cross(lever_club, impulse_on_ball) / i_club
-    return ResolvedImpact(
+    club_point_velocity_after = club_velocity_after + np.cross(
+        club_spin_after, lever_club
+    )
+    impact = ResolvedImpact(
         contact=contact,
         params=params,
         normal_impulse_n_s=j_normal,
@@ -243,7 +304,7 @@ def resolve_single_impact(
         club_spin_after_radps=club_spin_after,
         closing_speed_mps=float(face_point_velocity @ normal),
         separation_speed_mps=float(
-            (ball_velocity_after - club_velocity_after) @ normal
+            (ball_velocity_after - club_point_velocity_after) @ normal
         ),
         energy_before_j=_kinetic(m_eff, club_velocity) + _kinetic(i_club, club_spin),
         energy_after_j=(
@@ -253,6 +314,8 @@ def resolve_single_impact(
             + _kinetic(i_club, club_spin_after)
         ),
     )
+    _ensure_contact_point_separation(impact, lever_club)
+    return impact
 
 
 @dataclass(frozen=True)
