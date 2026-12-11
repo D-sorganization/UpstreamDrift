@@ -2,12 +2,12 @@
   "schema_version": "render-rig-v2",
   "provenance": {
     "source": "scene_lighting.json + showpiece_lighting_settings.json",
-    "calibrated_on": "2026-11-28",
+    "calibrated_on": "2026-12-11",
     "reference_fixture_id": "showpiece_v2_studio_impact_still",
-    "notes": "Versioned render rig settings and calibrated qualification (#15448; follow-up to #15383 / #15392). The luminance and contrast anchors are asserted from the studio rig on this date; no rendered reference fixture is committed yet, so the calibration stays provisional until an EGL render of the named still is pinned under reference_fixture_path.",
-    "calibration_status": "provisional",
-    "reference_fixture_path": "",
-    "reference_fixture_sha256": ""
+    "notes": "Versioned render rig settings and calibrated qualification (#15448; follow-up to #15383 / #15392). Luminance and contrast anchors are measured from the committed EGL render of showpiece_v2_studio_impact_still pinned under reference_fixture_path.",
+    "calibration_status": "fixture_derived",
+    "reference_fixture_path": "tests/fixtures/render_rig/showpiece_v2_studio_impact_still.png",
+    "reference_fixture_sha256": "b0c21aa03c670d9906e8016dbabbcf14a0f2d00fb5004ef8a0ca5543e36e95d5"
   },
   "units": {
     "length": "m",
@@ -42,10 +42,10 @@
     "offsamples": 8
   },
   "reference_calibration": {
-    "reference_white_luma": 235.0,
-    "reference_mid_gray_luma": 118.0,
-    "reference_skin_target_luma": 171.0,
-    "reference_contrast_spread": 80.0,
+    "reference_white_luma": 207.15,
+    "reference_mid_gray_luma": 50.32,
+    "reference_skin_target_luma": 168.05,
+    "reference_contrast_spread": 153.63,
     "min_skin_luma_fraction_of_reference": 0.55,
     "min_contrast_fraction_of_reference": 0.4,
     "max_clipped_share": 0.03,
