@@ -590,9 +590,18 @@ class ResultsPlaybackPanel(QWidget):
         QMessageBox.information(self, "Export MP4", f"Exported video to:\n{out}")
         return out
 
+    def fit_pending(self) -> bool:
+        """True while a debounced viewport re-fit is queued."""
+        return self._fit_timer.isActive()
+
     def stop(self) -> None:
-        """Stop playback (called before the panel is discarded)."""
+        """Stop playback (called before the panel is discarded).
+
+        Post: no timer of this panel can render again, so the owner may then
+        release the renderer.
+        """
         self._timer.stop()
+        self._fit_timer.stop()
         self._ball_poll.stop()
         self._playback.scene_hook = None
         self.ball_overlay.close()

@@ -306,6 +306,24 @@ def test_viewport_image_scales_with_the_widget(
 
 
 @pytest.mark.unit
+def test_stop_cancels_a_pending_viewport_fit(
+    explorer: MainWidget, runs: dict[str, Path], boxes: list[str]
+) -> None:
+    """A debounced re-fit must not fire once the run is discarded (#16382).
+
+    The fit re-renders, and discarding the run releases the renderer, so a
+    fit still queued when the panel stops would render with no renderer.
+    """
+    assert explorer.load_results(runs["mujoco"]) is True, boxes
+    panel = explorer.playback_panel
+    panel.view_label.resized.emit()  # a resize queues the debounced fit
+
+    panel.stop()
+
+    assert not panel.fit_pending()
+
+
+@pytest.mark.unit
 def test_playback_opens_behind_the_golfer_and_follows_the_anchor(
     explorer: MainWidget, runs: dict[str, Path], boxes: list[str]
 ) -> None:
