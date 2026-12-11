@@ -5,12 +5,13 @@ redistribution, so no capture, annotation or derived payload may enter this
 repository. Two scanners run over a path list:
 
 * :func:`scan_paths` -- a GolfPose identity token in the path plus a
-  protected suffix.
+  protected suffix anywhere in the file name (compound suffixes included).
 * :func:`scan_payloads` -- magic-byte detection of a protected container even
-  when the suffix was renamed.
+  when the suffix was renamed. Payload detection is decoupled from the
+  identity token: a renamed payload with no GolfPose name is still caught.
 
-Identity scoping keeps the gate free of false positives on the repository's
-legitimate media and mocap assets (``.mp4``, ``.c3d``, ``.npz``, ...).
+Identity scoping still applies to the path scan only, so the repository's
+legitimate GolfPose-free media names are not flagged by name alone.
 """
 
 from __future__ import annotations
@@ -51,6 +52,12 @@ PROTECTED_SUFFIXES: Final[frozenset[str]] = frozenset(
         ".webm",
         ".zip",
         ".7z",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".tgz",
+        ".tbz2",
+        ".txz",
     }
 )
 REPO_ROOT: Final = Path(__file__).resolve().parents[4]
@@ -60,13 +67,29 @@ _MAGIC_PREFIXES: Final[tuple[tuple[bytes, str], ...]] = (
     (b"MATLAB 5.0 MAT-file", "MATLAB"),
     (b"PK\x03\x04", "ZIP archive"),
     (b"\x1f\x8b", "gzip archive"),
+    (b"BZh", "bzip2 archive"),
+    (b"\xfd7zXZ\x00", "xz archive"),
+    (b"7z\xbc\xaf'\x1c", "7z archive"),
+    (b"\x1a\x45\xdf\xa3", "Matroska (MKV/WebM) video"),
+    (b"version https://git-lfs.github.com/spec/v1", "Git LFS pointer"),
+    (b"\x80\x00", "pickle"),
+    (b"\x80\x01", "pickle"),
     (b"\x80\x02", "pickle"),
+    (b"\x80\x03", "pickle"),
     (b"\x80\x04", "pickle"),
     (b"\x80\x05", "pickle"),
 )
 _MP4_FTYP_OFFSET: Final = 4
 _MP4_FTYP: Final = b"ftyp"
-_HEAD_BYTES: Final = max(32, max(len(prefix) for prefix, _ in _MAGIC_PREFIXES))
+_RIFF: Final = b"RIFF"
+_AVI: Final = b"AVI "
+_AVI_OFFSET: Final = 8
+_TAR_MAGIC: Final = b"ustar"
+_TAR_MAGIC_OFFSET: Final = 257
+_TAR_MAGIC_END: Final = _TAR_MAGIC_OFFSET + len(_TAR_MAGIC)
+_HEAD_BYTES: Final = max(
+    _TAR_MAGIC_END, 32, max(len(prefix) for prefix, _ in _MAGIC_PREFIXES)
+)
 
 
 @dataclass(frozen=True)
@@ -92,10 +115,26 @@ def _has_identity_token(path: str | Path) -> bool:
 def _payload_format(head: bytes) -> str | None:
     if head[_MP4_FTYP_OFFSET : _MP4_FTYP_OFFSET + len(_MP4_FTYP)] == _MP4_FTYP:
         return "MP4 video"
+    if (
+        head[: len(_RIFF)] == _RIFF
+        and head[_AVI_OFFSET : _AVI_OFFSET + len(_AVI)] == _AVI
+    ):
+        return "AVI video"
+    if head[_TAR_MAGIC_OFFSET:_TAR_MAGIC_END] == _TAR_MAGIC:
+        return "tar archive"
     for prefix, label in _MAGIC_PREFIXES:
         if head.startswith(prefix):
             return label
     return None
+
+
+def _protected_suffixes_in_name(path: str | Path) -> tuple[str, ...]:
+    """Return every protected suffix component in the file name, in order."""
+    name = Path(_normalized(path)).name
+    parts = name.split(".")
+    return tuple(
+        f".{part}" for part in parts[1:] if part and f".{part}" in PROTECTED_SUFFIXES
+    )
 
 
 def scan_paths(paths: Iterable[str | Path]) -> tuple[EulaLeak, ...]:
@@ -104,20 +143,24 @@ def scan_paths(paths: Iterable[str | Path]) -> tuple[EulaLeak, ...]:
     for path in paths:
         if not _has_identity_token(path):
             continue
-        suffix = Path(_normalized(path)).suffix
-        if suffix in PROTECTED_SUFFIXES:
-            leaks.append(EulaLeak(str(path), f"protected GolfPose {suffix} payload"))
+        suffixes = _protected_suffixes_in_name(path)
+        if suffixes:
+            leaks.append(
+                EulaLeak(str(path), f"protected GolfPose {'/'.join(suffixes)} payload")
+            )
     return tuple(leaks)
 
 
 def scan_payloads(
     paths: Iterable[str | Path], root: Path = REPO_ROOT
 ) -> tuple[EulaLeak, ...]:
-    """Return GolfPose-named files whose magic bytes are a protected container."""
+    """Return files whose magic bytes are a protected container.
+
+    Deliberately decoupled from the identity token: a payload renamed to
+    shed every GolfPose name is still caught by its container magic.
+    """
     leaks: list[EulaLeak] = []
     for path in paths:
-        if not _has_identity_token(path):
-            continue
         target = Path(root) / path
         if not target.is_file():
             continue
@@ -125,9 +168,7 @@ def scan_payloads(
             head = handle.read(_HEAD_BYTES)
         payload_format = _payload_format(head)
         if payload_format is not None:
-            leaks.append(
-                EulaLeak(str(path), f"protected GolfPose payload ({payload_format})")
-            )
+            leaks.append(EulaLeak(str(path), f"protected payload ({payload_format})"))
     return tuple(leaks)
 
 
@@ -139,18 +180,56 @@ def find_eula_leaks(
     return scan_paths(path_list) + scan_payloads(path_list, root)
 
 
-def _changed_paths() -> list[str]:
-    result = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=d", "origin/main...HEAD"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _git_text(args: Sequence[str]) -> str:
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise RuntimeError(f"git {' '.join(args)} could not run: {exc}") from exc
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(detail or f"git diff failed with {result.returncode}")
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        raise RuntimeError(detail or f"git {' '.join(args)} failed")
+    return result.stdout
+
+
+def _changed_paths(base_ref: str = "origin/main") -> list[str]:
+    """Return paths changed between the merge base of ``base_ref`` and HEAD.
+
+    Fail-closed: a blank or unresolvable base ref, a missing merge base, or
+    any git failure raises :class:`RuntimeError` instead of returning an
+    empty (vacuously clean) path list.
+    """
+    base = base_ref.strip()
+    if not base:
+        raise RuntimeError("base ref must be a non-empty ref (fail-closed)")
+    try:
+        base_sha = _git_text(
+            ["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"]
+        ).strip()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"base ref {base!r} is not resolvable; refusing to scan an "
+            f"unknown diff (fail-closed): {exc}"
+        ) from exc
+    if not base_sha:
+        raise RuntimeError(f"base ref {base!r} is not resolvable (fail-closed)")
+    try:
+        merge_base = _git_text(["merge-base", base_sha, "HEAD"]).strip()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"no merge base between base ref {base!r} and HEAD (fail-closed): {exc}"
+        ) from exc
+    if not merge_base:
+        raise RuntimeError(
+            f"no merge base between base ref {base!r} and HEAD (fail-closed)"
+        )
+    stdout = _git_text(["diff", "--name-only", "--diff-filter=d", merge_base, "HEAD"])
+    return [line.strip() for line in stdout.splitlines() if line.strip()]
 
 
 def _emit(message: str, *, error: bool = False) -> None:
@@ -163,9 +242,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="Paths to scan (default: changed)")
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument(
+        "--base",
+        default="origin/main",
+        help="Base ref for the changed-paths diff (default: origin/main)",
+    )
     args = parser.parse_args(argv)
     try:
-        paths = args.paths or _changed_paths()
+        paths = args.paths or _changed_paths(args.base)
     except RuntimeError as exc:
         _emit(f"GolfPose EULA scan error: {exc}", error=True)
         return 2

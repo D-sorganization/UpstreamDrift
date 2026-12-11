@@ -196,6 +196,8 @@ class TestAdapter:
         trajectory = adapt_golfpose(sequence)
         assert trajectory.provenance.dataset_id == "nycu_golfpose:P01/S001"
         assert trajectory.provenance.native_length_unit.value == "mm"
+        assert trajectory.keypoints.confidence is not None
+        assert sequence.confidence is not None
         np.testing.assert_allclose(trajectory.keypoints.confidence, sequence.confidence)
         assert trajectory.keypoints.names == GOLFPOSE_KEYPOINTS
         assert trajectory.events == sequence.events
@@ -204,3 +206,69 @@ class TestAdapter:
         trajectory = adapt_golfpose(_sequence())
         restored = type(trajectory).from_dict(trajectory.to_dict())
         assert restored.canonical_sha256() == trajectory.canonical_sha256()
+
+
+class TestBoolCoercionRejected:
+    """Booleans and strings are never silently coerced into floats."""
+
+    @pytest.mark.parametrize("bad_time", [True, False])
+    def test_bool_time_s_is_rejected(self, bad_time: bool) -> None:
+        with pytest.raises(GolfPoseFrameError, match="time_s"):
+            GolfPoseFrameV1(0, bad_time, np.zeros((N_KEYPOINTS, 3)))
+
+    @pytest.mark.parametrize("bad_time", ["1.0", "soon", None, [1.0]])
+    def test_non_numeric_time_s_is_rejected_as_frame_error(
+        self, bad_time: object
+    ) -> None:
+        with pytest.raises(GolfPoseFrameError, match="time_s"):
+            GolfPoseFrameV1(0, bad_time, np.zeros((N_KEYPOINTS, 3)))  # type: ignore[arg-type]
+
+    def test_bool_positions_are_rejected(self) -> None:
+        with pytest.raises(GolfPoseFrameError, match="positions"):
+            GolfPoseFrameV1(0, 0.0, np.ones((N_KEYPOINTS, 3), dtype=bool))
+
+    def test_bool_confidence_is_rejected(self) -> None:
+        with pytest.raises(GolfPoseFrameError, match="confidence"):
+            GolfPoseFrameV1(
+                0,
+                0.0,
+                np.zeros((N_KEYPOINTS, 3)),
+                np.ones(N_KEYPOINTS, dtype=bool),
+            )
+
+    def test_bool_event_landmark_is_rejected(self) -> None:
+        payload = _sequence().to_dict()
+        payload["events"]["address_s"] = True
+        with pytest.raises(GolfPoseContractError, match="address_s"):
+            GolfPoseSequenceV1.from_dict(payload)
+
+
+class TestKeypointNamesGuard:
+    """A bare string or non-iterable is never treated as keypoint names."""
+
+    def test_string_keypoint_names_are_rejected(self) -> None:
+        with pytest.raises(GolfPoseKeypointError, match="keypoint_names"):
+            _sequence(keypoint_names=",".join(GOLFPOSE_KEYPOINTS))
+
+    @pytest.mark.parametrize("bad", [123, None, "nose,left_eye"])
+    def test_bad_document_keypoint_names_are_rejected(self, bad: object) -> None:
+        payload = _sequence().to_dict()
+        payload["keypoint_names"] = bad
+        with pytest.raises(GolfPoseKeypointError, match="keypoint_names"):
+            GolfPoseSequenceV1.from_dict(payload)
+
+
+class TestConfidenceHomogeneity:
+    """Confidence is present on every frame or on none."""
+
+    def test_mixed_confidence_frames_are_rejected(self) -> None:
+        frames = list(_frames(confidence=True))
+        frames[1] = GolfPoseFrameV1(1, frames[1].time_s, frames[1].positions, None)
+        with pytest.raises(GolfPoseContractError, match="confidence"):
+            _sequence(frames=tuple(frames))
+
+    def test_mixed_confidence_document_is_rejected(self) -> None:
+        payload = _sequence().to_dict()
+        payload["frames"][0]["confidence"] = None
+        with pytest.raises(GolfPoseContractError, match="confidence"):
+            GolfPoseSequenceV1.from_dict(payload)

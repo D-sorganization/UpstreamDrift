@@ -85,6 +85,28 @@ class GolfPoseFrameError(GolfPoseContractError):
 
 
 def _float_array(name: str, values: Any) -> np.ndarray:
+    if isinstance(values, (bool, str, bytes)):
+        raise GolfPoseFrameError(f"{name}: expected a numeric array, got {values!r}")
+    if isinstance(values, (list, tuple)):
+        try:
+            object_array = np.asarray(values, dtype=object)
+        except (TypeError, ValueError) as exc:
+            raise GolfPoseFrameError(f"{name}: not a numeric array: {exc}") from exc
+        if any(
+            isinstance(item, (bool, str, bytes))
+            for item in object_array.ravel().tolist()
+        ):
+            raise GolfPoseFrameError(
+                f"{name}: expected a numeric array, got bool/string element"
+            )
+    try:
+        raw = np.asarray(values)
+    except (TypeError, ValueError) as exc:
+        raise GolfPoseFrameError(f"{name}: not a numeric array: {exc}") from exc
+    if raw.dtype == bool or raw.dtype.kind in "USO":
+        raise GolfPoseFrameError(
+            f"{name}: expected a numeric array, got dtype {raw.dtype}"
+        )
     try:
         array = np.asarray(values, dtype=np.float64)
     except (TypeError, ValueError) as exc:
@@ -92,6 +114,19 @@ def _float_array(name: str, values: Any) -> np.ndarray:
     if not np.all(np.isfinite(array)):
         raise GolfPoseFrameError(f"{name}: contains non-finite values")
     return array
+
+
+def _finite_float(name: str, value: Any, error: type[GolfPoseContractError]) -> float:
+    """Coerce a real (non-bool, non-string) number to a finite float."""
+    if isinstance(value, (bool, str, bytes)):
+        raise error(f"{name}: expected a number, got {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise error(f"{name}: expected a number, got {value!r}") from exc
+    if not math.isfinite(number):
+        raise error(f"{name}: must be finite, got {value!r}")
+    return number
 
 
 def _coerce_enum(name: str, enum_type: Any, value: Any) -> Any:
@@ -108,6 +143,17 @@ def _mapping(value: Any, name: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise GolfPoseContractError(f"{name}: expected a mapping")
     return value
+
+
+def _keypoint_names(value: Any) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, (Sequence, np.ndarray)):
+        raise GolfPoseKeypointError(
+            f"keypoint_names: expected a sequence of names, got {type(value).__name__}"
+        )
+    names = tuple(value)
+    if any(not isinstance(name, str) for name in names):
+        raise GolfPoseKeypointError("keypoint_names: every entry must be a string")
+    return names
 
 
 def _string(value: Any, name: str) -> str:
@@ -147,14 +193,13 @@ class GolfPoseFrameV1:
             raise GolfPoseFrameError(
                 f"frame_index must be a non-negative int, got {self.frame_index!r}"
             )
-        if not math.isfinite(float(self.time_s)):
-            raise GolfPoseFrameError(f"time_s must be finite, got {self.time_s!r}")
+        time_s = _finite_float("time_s", self.time_s, GolfPoseFrameError)
         positions = _float_array("positions", self.positions)
         if positions.shape != (N_KEYPOINTS, 3):
             raise GolfPoseFrameError(
                 f"positions: shape {positions.shape} != {(N_KEYPOINTS, 3)}"
             )
-        object.__setattr__(self, "time_s", float(self.time_s))
+        object.__setattr__(self, "time_s", time_s)
         object.__setattr__(self, "positions", positions)
         if self.confidence is not None:
             confidence = _float_array("confidence", self.confidence)
@@ -193,10 +238,11 @@ class GolfPoseSequenceV1:
                 f"schema_version must be {GOLFPOSE_SCHEMA_VERSION!r}, got "
                 f"{self.schema_version!r}"
             )
-        if tuple(self.keypoint_names) != GOLFPOSE_KEYPOINTS:
+        keypoint_names = _keypoint_names(self.keypoint_names)
+        if keypoint_names != GOLFPOSE_KEYPOINTS:
             raise GolfPoseKeypointError(
                 "keypoint_names must be the 17 body keypoints followed by the 5 "
-                f"golf keypoints in order; got {tuple(self.keypoint_names)}"
+                f"golf keypoints in order; got {keypoint_names}"
             )
         object.__setattr__(self, "keypoint_names", GOLFPOSE_KEYPOINTS)
         object.__setattr__(
@@ -222,6 +268,11 @@ class GolfPoseSequenceV1:
         time_s = np.array([frame.time_s for frame in frames], dtype=np.float64)
         if np.any(np.diff(time_s) <= 0.0):
             raise GolfPoseFrameError("frames: time_s must be strictly increasing")
+        has_confidence = [frame.confidence is not None for frame in frames]
+        if any(has_confidence) and not all(has_confidence):
+            raise GolfPoseFrameError(
+                "frames: confidence must be present on every frame or on none"
+            )
         if not isinstance(self.events, SwingEventsV1):
             raise GolfPoseContractError("events must be a SwingEventsV1")
         self.events.require_within(float(time_s[0]), float(time_s[-1]))
@@ -241,8 +292,12 @@ class GolfPoseSequenceV1:
 
     @property
     def confidence(self) -> np.ndarray | None:
-        """Stacked ``(frames, 22)`` confidence, or None when any frame omits it."""
-        if any(frame.confidence is None for frame in self.frames):
+        """Stacked ``(frames, 22)`` confidence, or None when no frame carries it.
+
+        ``__post_init__`` guarantees confidence is homogeneous, so a mixed
+        sequence can never reach here.
+        """
+        if all(frame.confidence is None for frame in self.frames):
             return None
         return np.stack([frame.confidence for frame in self.frames])  # type: ignore[misc]
 
@@ -301,12 +356,20 @@ class GolfPoseSequenceV1:
         _require_keys(events, "events", {"address_s", "top_s", "impact_s", "finish_s"})
         try:
             swing_events = SwingEventsV1(
-                address_s=float(events["address_s"]),
-                top_s=float(events["top_s"]),
-                impact_s=float(events["impact_s"]),
-                finish_s=float(events["finish_s"]),
+                address_s=_finite_float(
+                    "address_s", events["address_s"], GolfPoseContractError
+                ),
+                top_s=_finite_float("top_s", events["top_s"], GolfPoseContractError),
+                impact_s=_finite_float(
+                    "impact_s", events["impact_s"], GolfPoseContractError
+                ),
+                finish_s=_finite_float(
+                    "finish_s", events["finish_s"], GolfPoseContractError
+                ),
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except GolfPoseContractError:
+            raise
+        except ValueError as exc:
             raise GolfPoseContractError(f"events: invalid landmark: {exc}") from exc
         return cls(
             subject_id=_string(mapping["subject_id"], "subject_id"),
@@ -315,7 +378,7 @@ class GolfPoseSequenceV1:
             events=swing_events,
             native_frame=mapping.get("native_frame", "cam_optical_rh"),
             native_length_unit=mapping.get("native_length_unit", "mm"),
-            keypoint_names=tuple(mapping["keypoint_names"]),
+            keypoint_names=_keypoint_names(mapping["keypoint_names"]),
             notes=_string(mapping.get("notes", ""), "notes"),
             schema_version=_string(mapping["schema_version"], "schema_version"),
         )
