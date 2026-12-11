@@ -333,6 +333,54 @@ def test_compute_impulse_metrics(sample_data) -> None:
     assert metrics.net_impulse == pytest.approx(0.0, abs=1.0)  # approx
 
 
+def test_compute_impulse_metrics_non_uniform_sample_times() -> None:
+    """FC-025 (#16514): integrate with per-interval dt, not the mean dt.
+
+    times = [0, 1, 4] s give a scalar mean dt of 2 s, so the old integration
+    reported 6 N*s; the true trapezoid integral is 7 N*s.
+    """
+    times = np.array([0.0, 1.0, 4.0])
+    torques = np.array([[1.0], [1.0], [3.0]])
+    analyzer = StatisticalAnalyzer(
+        times,
+        np.zeros((3, 1)),
+        np.zeros((3, 1)),
+        torques,
+    )
+    assert analyzer.dt == pytest.approx(2.0)
+
+    metrics = analyzer.compute_impulse_metrics("torque", 0)
+
+    assert metrics is not None
+    assert metrics.net_impulse == pytest.approx(7.0)
+    assert metrics.positive_impulse == pytest.approx(7.0)
+    assert metrics.negative_impulse == pytest.approx(0.0)
+
+
+def test_compute_impulse_metrics_split_non_uniform_sample_times() -> None:
+    """FC-025 (#16514): the signed split also uses per-interval dt."""
+    times = np.array([0.0, 1.0, 4.0])
+    torques = np.array([[1.0], [-1.0], [3.0]])
+    analyzer = StatisticalAnalyzer(
+        times,
+        np.zeros((3, 1)),
+        np.zeros((3, 1)),
+        torques,
+    )
+
+    metrics = analyzer.compute_impulse_metrics("torque", 0)
+
+    assert metrics is not None
+    assert metrics.net_impulse == pytest.approx(3.0)
+    # Generated: 0.25 (first segment) + 3.375 (second segment)
+    # Absorbed: -0.25 (first segment) - 0.375 (second segment)
+    assert metrics.positive_impulse == pytest.approx(3.625)
+    assert metrics.negative_impulse == pytest.approx(-0.625)
+    assert metrics.positive_impulse + metrics.negative_impulse == pytest.approx(
+        metrics.net_impulse
+    )
+
+
 @pytest.mark.parametrize(
     "source_type,joint_idx",
     [
