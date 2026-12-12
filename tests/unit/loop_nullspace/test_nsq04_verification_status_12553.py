@@ -47,6 +47,7 @@ def test_torque_capacity_registry_inventory_matches_status_doc() -> None:
 
     for entry in verified:
         assert entry["source"].get("citation_id"), entry["joint_slot"]
+        assert (entry["source"].get("location") or "").strip(), entry["joint_slot"]
         assert entry["assumed"] is False
 
     for entry in unverified:

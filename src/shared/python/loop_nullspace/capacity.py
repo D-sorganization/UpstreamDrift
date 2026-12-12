@@ -92,11 +92,30 @@ class CapacityVector:
         return bool(self.assumed_slots)
 
 
+def _validate_entry(entry: Mapping[str, Any]) -> None:
+    label = f"{entry['joint_slot']}:{entry['direction']}"
+    status = entry.get("verification_status")
+    assumed = entry.get("assumed")
+    source = entry.get("source") or {}
+    if status == "VERIFIED":
+        if assumed is not False:
+            raise ValueError(f"{label}: VERIFIED entry must have assumed=False")
+        citation_id = source.get("citation_id")
+        if not isinstance(citation_id, str) or not citation_id.strip():
+            raise ValueError(f"{label}: VERIFIED entry requires non-empty citation_id")
+        location = source.get("location")
+        if not isinstance(location, str) or not location.strip():
+            raise ValueError(f"{label}: VERIFIED entry requires non-empty location")
+    elif assumed is not True:
+        raise ValueError(f"{label}: non-VERIFIED entry must have assumed=True")
+
+
 @lru_cache(maxsize=1)
 def _entries() -> dict[tuple[str, str], dict[str, Any]]:
     registry = load_raw_registry()
     table: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in registry["torque_capacity"]:
+        _validate_entry(entry)
         table[(entry["joint_slot"], entry["direction"])] = entry
     return table
 
