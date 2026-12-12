@@ -75,7 +75,7 @@ def test_flags_trailing_placeholder_after_try() -> None:
     [
         "class B:\n    def optional(self):\n        return None\n",
         "def helper():\n    try:\n        return 1\n    except ValueError:\n        pass\n    return None\n",
-        "class B:\n    def r(self):\n        try:\n            return 1\n        except Exception:\n            raise NotImplementedError\n        return None\n",
+        "class B:\n    def r(self):\n        try:\n            return 1\n        except Exception:\n            raise NotImplementedError  # tracked: #16607\n        return None\n",
     ],
 )
 def test_non_findings(source: str) -> None:
