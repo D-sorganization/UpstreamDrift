@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "0a1fb7629b24b708518046ef3c3a4f9285047abb3688b642f2bd65d18dc8df5e",
+      "fingerprint": "65ed88305f75dced976b94aa12c3d5576cb90d78a43b3bf413229885ea952733",
       "inputs": {
         "docs/agent_context/contracts/pipeline-api.md": "f9402d270806ae313e121d36387e396302ffd5484a593f071ed3b0f042921079",
         "src/shared/python/motion_pipeline/api.py": "b59c3943cad230dab987b033b97b1957c39fd6019a03186a6c807b71518b1a83",
-        "src/shared/python/motion_pipeline/contracts.py": "9c8a9ac26c0d63b174e43093e3c53e1dea6422b82918c7ef79be05cf2097837c",
+        "src/shared/python/motion_pipeline/contracts.py": "945196675dc0136aa494980f148a5002be8e4f9055a9a07c31c8e131208693bf",
         "src/shared/python/motion_pipeline/orchestrator.py": "a99ef34d57df202ad4bc5e2f4b7a04b974e80d559e47f9c97b0dece57ca9b1b8",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #12846 behaviour-preserving refactor of motion_pipeline/api.py: create_app nested route closures lifted to module-level handlers (health_check, run_pipeline, run_pipeline_with_config) registered via _register_*_routes helpers. Routes, response models, status codes, error mapping (ValueError 400, RuntimeError 500), temp-file cleanup and OpenAPI schema are unchanged; verified by tests/unit/motion_pipeline/orchestrator (test_api.py and new test_api_routes_characterization.py) and an identical openapi.json before and after. No scientific approval is implied."
+      "rationale": "Reviewed #16522 tightening of JointStateFrame.model_config in contracts.py with extra='forbid' so a misspelled kwarg such as qd= raises instead of being silently dropped and losing generalized velocities. Boundary impact: JointStateFrame is a stage payload shared with the REST API mapping; no code in api.py or orchestrator.py constructs it, and every in-tree constructor (adapters, IK backends, estimation fixtures, pose_interchange, trajopt_drake) passes only declared fields timestamp/q/qdot/qddot/frame_index, so request and response translation is unchanged. trajopt_drake now passes qdot= and is covered by tests/unit/motion_pipeline/matching/test_trajopt_drake.py; contracts and API tests pass (tests/unit/motion_pipeline/test_contracts.py, tests/unit/motion_pipeline/orchestrator/test_api.py). No scientific approval is implied."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",

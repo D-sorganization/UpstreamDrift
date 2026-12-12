@@ -239,7 +239,7 @@ class DrakeTrajoptMatchingSolver(BaseMotionMatchingSolver):
                 timestamp=float(times[0] + (sample_times[k] - sample_times[0])),
                 frame_index=k,
                 q=[float(v) for v in states[:nq, k]],
-                qd=[float(v) for v in states[nq:, k]],
+                qdot=[float(v) for v in states[nq:, k]],
             )
             for k in range(num_knots)
         ]
