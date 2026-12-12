@@ -491,9 +491,7 @@ def test_compare_passes_marker_evidence_to_both_sides() -> None:
     assert comp.improved_joints == []
 
 
-def test_a_subtalar_joint_at_its_limit_is_a_limit_risk_unless_markers_show_it() -> (
-    None
-):
+def test_a_subtalar_joint_at_its_limit_is_a_limit_risk_unless_markers_show_it() -> None:
     """The matched driver address has the lead subtalar joint at 20 of 20 deg."""
     angles = _reference_address()
     angles["subtalar_angle_l"] = 20.0

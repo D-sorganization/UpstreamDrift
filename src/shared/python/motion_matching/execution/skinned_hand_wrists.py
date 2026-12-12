@@ -7,6 +7,10 @@ centimetres away, so a model forearm stopped short of the hand it should carry.
 :func:`apply_skinned_hand_wrists` returns a revision whose wrist joints sit at
 the skinned wrists. Only placements move: no mass or inertia changes, and the
 point of the trail weld on the club stays where it was.
+
+The move keeps each wrist joint's turn, so a wrist at zero leaves the forearm
+tens of degrees from the forearm the skinned hand is posed with (#15297).
+:func:`align_wrist_zero_to_forearm_cuffs` turns the joint frames onto it.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from src.shared.python.core.handedness import (
     Handedness,
@@ -27,7 +32,10 @@ from src.shared.python.core.handedness import (
 from src.shared.python.model_appearance.club_assembly import assembly_from_spec
 from src.shared.python.model_appearance.hand_spec import spec_grip_pose
 from src.shared.python.model_appearance.schema import physics_spec_sha256
-from src.shared.python.model_appearance.skinned_club_hands import wrist_joints_m
+from src.shared.python.model_appearance.skinned_club_hands import (
+    forearm_reach_m,
+    wrist_joints_m,
+)
 from src.shared.python.motion_matching.full_body_spec import canonical_sha256
 
 Array = NDArray[np.float64]
@@ -123,6 +131,128 @@ def _skinned_wrist_targets(document: Mapping[str, Any]) -> dict[str, Array]:
     return wrist_joints_m(
         club, spec_grip_pose(document), handedness=subject_handedness(document)
     )
+
+
+def _forearm_cuffs(document: Mapping[str, Any]) -> dict[str, Array]:
+    """Unit wrist-to-elbow direction of each posed skinned hand, club frame."""
+    club = assembly_from_spec(document)
+    if club is None:
+        raise ValueError("document has no club to hold")
+    reach = forearm_reach_m(
+        club, spec_grip_pose(document), handedness=subject_handedness(document)
+    )
+    return {side: along for side, (_, along) in reach.items()}
+
+
+def _wrist_joints(document: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The lead and trail wrist joints of ``document``."""
+    trail = _trail_hand_suffix(subject_handedness(document))
+    return {
+        "lead": _wrist_joint(document, _CLUB_SUFFIX),
+        "trail": _wrist_joint(document, trail),
+    }
+
+
+def _forearm_in_base(document: Mapping[str, Any], wrist: Mapping[str, Any]) -> Array:
+    """Unit wrist-to-elbow direction in a wrist joint's base frame.
+
+    The elbow is where the forearm body's own parent joint attaches to it. At
+    zero wrist angles the follower frame coincides with the base frame, so
+    this is also the forearm's direction in the follower frame at wrist zero.
+    """
+    elbows = [j for j in document["joints"] if j["child"] == wrist["parent"]]
+    if len(elbows) != 1:
+        raise ValueError(f"{wrist['parent']} needs exactly one parent joint")
+    base = _matrix(wrist["parent_to_base"])
+    line = _matrix(elbows[0]["child_to_follower"])[:3, 3] - base[:3, 3]
+    length = float(np.linalg.norm(line))
+    if length < 1e-9:
+        raise ValueError(f"{wrist['parent']} has no length from wrist to elbow")
+    return np.asarray(base[:3, :3].T @ (line / length), dtype=float)
+
+
+def _wrist_zero_lines(document: Mapping[str, Any]) -> dict[str, Array]:
+    """Unit wrist-to-elbow direction of each forearm at wrist zero, club frame."""
+    joints = _wrist_joints(document)
+    frames = {
+        "lead": _matrix(joints["lead"]["child_to_follower"]),
+        "trail": _trail_wrist_in_club(document),
+    }
+    return {
+        side: frames[side][:3, :3] @ _forearm_in_base(document, joints[side])
+        for side in frames
+    }
+
+
+def _least_turn(start: Array, end: Array) -> Array:
+    """The smallest rotation taking unit vector ``start`` onto ``end``."""
+    axis = np.cross(start, end)
+    sine, cosine = float(np.linalg.norm(axis)), float(start @ end)
+    if sine < 1e-12:
+        if cosine < 0.0:
+            raise ValueError("a forearm opposite its cuff has no least turn")
+        return np.eye(3)
+    turn = Rotation.from_rotvec(axis / sine * np.arctan2(sine, cosine))
+    return np.asarray(turn.as_matrix(), dtype=float)
+
+
+def wrist_zero_to_cuff_deg(document: Mapping[str, Any]) -> dict[str, float]:
+    """Angle (deg) per hand between the forearm at wrist zero and its cuff.
+
+    The cuff is the forearm direction the posed skinned hand carries
+    (:func:`skinned_club_hands.forearm_reach_m`). Zero means a wrist at zero
+    angles continues the hand's own forearm. Preconditions: as
+    :func:`apply_skinned_hand_wrists`.
+    """
+    lines, cuffs = _wrist_zero_lines(document), _forearm_cuffs(document)
+    return {
+        side: float(
+            np.degrees(np.arccos(np.clip(float(lines[side] @ cuffs[side]), -1.0, 1.0)))
+        )
+        for side in cuffs
+    }
+
+
+def align_wrist_zero_to_forearm_cuffs(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy of a skinned-hand ``document`` with wrist zero on the forearm cuffs.
+
+    Each wrist joint's follower frame is turned, about the joint centre and by
+    the least rotation, so the forearm at zero wrist angles lies along the
+    posed skinned hand's cuff (#15297). Wrist angles are then read from the
+    hand's own forearm and an address sits mid-range instead of near a limit.
+
+    A pose fitted before the turn no longer holds the club the same way:
+    solve its arms again (``skinned_arm_refit.refit_arms_to_club``). This is
+    why the turn is a separate step and not part of the wrist revision.
+
+    Preconditions: ``document`` declares ``skinned_human`` hands and has a
+    club, wrist joints and a closure consistent with its handedness; neither
+    forearm points opposite its cuff (``ValueError`` otherwise).
+    Postconditions: the input is not mutated; only the rotations of the two
+    wrist joints' ``child_to_follower`` change and stay proper rotations; the
+    joint centres, the weld, bodies and frames are unchanged;
+    :func:`wrist_zero_to_cuff_deg` of the result is zero for both hands, so
+    aligning an aligned document returns an equal one.
+    """
+    if not uses_skinned_hands(document):
+        raise ValueError("document does not declare skinned_human hands")
+    out = copy.deepcopy(dict(document))
+    lines, cuffs = _wrist_zero_lines(document), _forearm_cuffs(document)
+    closure = out["closure"]
+    # The trail wrist frame reaches the club through the weld; a turn in the
+    # club frame is the same turn carried into the trail hand body.
+    weld = (
+        _matrix(closure["placement_b"]) @ np.linalg.inv(_matrix(closure["placement_a"]))
+    )[:3, :3]
+    carriers = {"lead": np.eye(3), "trail": weld}
+    for side, joint in _wrist_joints(out).items():
+        turn = _least_turn(lines[side], cuffs[side])
+        if np.allclose(turn, np.eye(3), atol=1e-12):
+            continue
+        follower = _matrix(joint["child_to_follower"])
+        follower[:3, :3] = carriers[side].T @ turn @ carriers[side] @ follower[:3, :3]
+        joint["child_to_follower"] = follower.tolist()
+    return out
 
 
 def uses_skinned_hands(document: Mapping[str, Any]) -> bool:

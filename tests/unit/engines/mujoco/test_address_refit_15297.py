@@ -71,10 +71,10 @@ def aligned(bundle) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def before(bundle) -> ArmRefit:
-    """The refit as it was: wrist zero as moved, no pull on the humeral twist."""
+    """The refit as it was: wrist zero as moved, the twist nearly free (0.05)."""
     spec, q = bundle
     return refit_arms_to_club(
-        spec, apply_skinned_hand_wrists(spec), q, twist_weight=0.0
+        spec, apply_skinned_hand_wrists(spec), q, twist_weight=0.05
     )
 
 
