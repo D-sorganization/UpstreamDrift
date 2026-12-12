@@ -13,6 +13,7 @@ ALLOWLIST: frozenset[str] = frozenset(
         "LICENSE",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
+        "CITATION.cff",  # GitHub citation metadata (UD #16550)
         # Fleet agent-handoff policy (Repository_Management#1390) puts the
         # current-state handoff document at the repo root.
         "AGENT_HANDOFF.md",
@@ -116,6 +117,7 @@ def check_root_clutter(root: Path | None = None) -> list[str]:
 
 
 def main(root: Path | None = None) -> int:
+    """Run root clutter check and return 0 when clean, 1 on violations."""
     bad = check_root_clutter(root)
     if bad:
         print("Disallowed files or directories at repo root:", file=sys.stderr)
