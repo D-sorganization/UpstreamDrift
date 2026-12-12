@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/counterfactual_bundle_v2.schema.json",
+  "title": "Counterfactual Bundle (v2)",
+  "description": "Fixed-state coupled acceleration/power ledger and matched forward-rollout bundle (Panel th_8192b541f815, ADR-0062, #15824).",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "coordinate_frame", "units", "contact_convention", "hand_wrench_frame", "wrench_convention", "fixed_state_ledger", "rollouts"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "counterfactual_bundle/2.0.0" },
+    "coordinate_frame": { "type": "string", "const": "z_up_rh" }, "units": { "type": "string", "const": "SI_float64" },
+    "contact_convention": { "type": "string", "enum": ["frozen_reaction", "resolved_contact"] },
+    "hand_wrench_frame": { "type": "string", "enum": ["world_z_up", "grip_local", "club_hosel_local"] },
+    "wrench_convention": { "type": "string", "const": "force_on_club_by_hands" },
+    "fixed_state_ledger": { "$ref": "#/$defs/fixedStateLedger" },
+    "rollouts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["baseline", "ztcf_zero_torque", "single_joint_torque_removal", "gravity_off_copied_state", "gravity_off_earlier_start", "rigidified_shaft"],
+      "properties": { "baseline": { "$ref": "#/$defs/rollout" }, "ztcf_zero_torque": { "$ref": "#/$defs/rollout" }, "single_joint_torque_removal": { "$ref": "#/$defs/rollout" }, "gravity_off_copied_state": { "$ref": "#/$defs/rollout" }, "gravity_off_earlier_start": { "$ref": "#/$defs/rollout" }, "rigidified_shaft": { "$ref": "#/$defs/rollout" } }
+    }
+  },
+  "$defs": {
+    "v1": { "type": "array", "items": { "type": "number" }, "minItems": 1 },
+    "m2": { "type": "array", "items": { "$ref": "#/$defs/v1" }, "minItems": 1 },
+    "w6": { "type": "array", "items": { "type": "number" }, "minItems": 6, "maxItems": 6 },
+    "fixedStateLedger": {
+      "type": "object", "additionalProperties": false,
+      "required": ["time_s", "a_full", "a_act", "a_coriolis", "a_gravity", "a_shaft_elastic", "a_shaft_damping", "a_constraint", "a_other", "a_drift", "a_zvcf_v2", "a_ztcf_v1", "a_zvbl_v1", "power_elastic_w", "power_damping_w", "power_act_w", "power_gravity_w", "power_constraint_w", "normalized_closure_residual"],
+      "properties": { "time_s": { "type": "number" }, "a_full": { "$ref": "#/$defs/v1" }, "a_act": { "$ref": "#/$defs/v1" }, "a_coriolis": { "$ref": "#/$defs/v1" }, "a_gravity": { "$ref": "#/$defs/v1" }, "a_shaft_elastic": { "$ref": "#/$defs/v1" }, "a_shaft_damping": { "$ref": "#/$defs/v1" }, "a_constraint": { "$ref": "#/$defs/v1" }, "a_other": { "$ref": "#/$defs/v1" }, "a_drift": { "$ref": "#/$defs/v1" }, "a_zvcf_v2": { "$ref": "#/$defs/v1" }, "a_ztcf_v1": { "$ref": "#/$defs/v1" }, "a_zvbl_v1": { "$ref": "#/$defs/v1" }, "power_elastic_w": { "type": "number" }, "power_damping_w": { "type": "number", "maximum": 1e-15 }, "power_act_w": { "type": "number" }, "power_gravity_w": { "type": "number" }, "power_constraint_w": { "type": "number" }, "power_other_w": { "type": "number" }, "normalized_closure_residual": { "type": "number", "minimum": 0, "maximum": 1e-10 } }
+    },
+    "playerMetrics": {
+      "type": "object", "additionalProperties": false,
+      "required": ["impact_clubhead_speed_m_s", "impact_lead_deflection_m", "impact_toe_droop_m", "t_peak_elastic_power_s", "peak_elastic_power_w", "t_unloading_sign_change_s", "peak_hand_wrench_n", "peak_hand_torque_nm", "net_hand_work_j"],
+      "properties": { "impact_clubhead_speed_m_s": { "type": "number", "minimum": 0 }, "impact_lead_deflection_m": { "type": ["number", "null"] }, "impact_toe_droop_m": { "type": ["number", "null"] }, "t_peak_elastic_power_s": { "type": ["number", "null"] }, "peak_elastic_power_w": { "type": ["number", "null"] }, "t_unloading_sign_change_s": { "type": ["number", "null"] }, "peak_hand_wrench_n": { "type": "number", "minimum": 0 }, "peak_hand_torque_nm": { "type": "number", "minimum": 0 }, "net_hand_work_j": { "type": "number" } }
+    },
+    "rollout": {
+      "type": "object", "additionalProperties": false,
+      "required": ["time_s", "q", "qdot", "u", "hand_wrench_6d", "player_metrics"],
+      "properties": { "time_s": { "$ref": "#/$defs/v1" }, "q": { "$ref": "#/$defs/m2" }, "qdot": { "$ref": "#/$defs/m2" }, "u": { "$ref": "#/$defs/m2" }, "hand_wrench_6d": { "type": "array", "items": { "$ref": "#/$defs/w6" }, "minItems": 1 }, "player_metrics": { "$ref": "#/$defs/playerMetrics" }, "switch_time_s": { "type": ["number", "null"] }, "initial_preload_j": { "type": ["number", "null"] }, "ablated_actuator_index": { "type": ["integer", "null"], "minimum": 0 } }
+    }
+  }
+}
