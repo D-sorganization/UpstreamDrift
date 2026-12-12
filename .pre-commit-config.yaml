@@ -119,6 +119,14 @@ repos:
         language: system
         pass_filenames: true
 
+      # WP-3 asset governance (#15829): ui/assets files stay under 512 KB.
+      - id: ui-asset-size-guard
+        name: "ui/assets 512 KB guard"
+        entry: python tools/assets/fetch.py check-size --root ui/assets
+        language: system
+        pass_filenames: false
+        files: ^ui/assets/
+
   # -------------------------------------------------------------------------
   # Stage 3: Config File Formatting - ALWAYS RUNS
   # -------------------------------------------------------------------------
