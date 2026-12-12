@@ -10,6 +10,8 @@ import pytest
 from src.engines.physics_engines.pinocchio.python import (
     pinocchio_physics_engine as engine_module,
 )
+from src.shared.python.core.contracts.exceptions import PreconditionError
+from src.shared.python.engine_core import zvcf_adapter as zc
 
 pytestmark = pytest.mark.unit
 
@@ -84,6 +86,59 @@ def test_compute_zvcf_v2_constrained_symmetrizes_crba(
     result = engine.compute_zvcf_v2(np.zeros(2), np.zeros(2), tau)
     # With J = [1, -1] (a0 == a1), (4 + 1.5 + 1.5 + 2) * a = 1 + 2 => a = 1/3.
     np.testing.assert_allclose(result, np.array([1.0 / 3.0, 1.0 / 3.0]), atol=1e-12)
+
+
+def test_compute_zvcf_v2_rejects_a_non_square_actuation_matrix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model with fewer actuators than joints cannot certify B = I_nv."""
+    fake_pin = SimpleNamespace(crba=lambda m, d, q: np.eye(2))
+    monkeypatch.setattr(engine_module, "pin", fake_pin, raising=False)
+
+    engine = engine_module.PinocchioPhysicsEngine()
+    engine.model = SimpleNamespace(nq=2, nv=2, nu=1, createData=lambda: object())
+    engine.data = object()
+
+    with pytest.raises(zc.ZvcfUnsupportedError, match="actuation"):
+        engine.compute_zvcf_v2(np.zeros(2), np.zeros(2), np.ones(1))
+
+
+def test_compute_zvcf_v2_rejects_a_non_spd_mass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An indefinite mass matrix must fail closed, never reach np.linalg.solve."""
+    indefinite_upper = np.array([[1.0, 3.0], [0.0, -1.0]])
+    fake_pin = SimpleNamespace(crba=lambda m, d, q: indefinite_upper.copy())
+    monkeypatch.setattr(engine_module, "pin", fake_pin, raising=False)
+
+    engine = engine_module.PinocchioPhysicsEngine()
+    engine.model = SimpleNamespace(nq=2, nv=2, createData=lambda: object())
+    engine.data = object()
+
+    with pytest.raises(zc.ZvcfNonSPDError):
+        engine.compute_zvcf_v2(np.zeros(2), np.zeros(2), np.ones(2))
+
+
+def test_compute_zvcf_v2_rejects_an_ill_conditioned_mass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """kappa_2(M) above the ADR-0062 budget must raise the typed error."""
+    fake_pin = SimpleNamespace(crba=lambda m, d, q: np.diag([1e-13, 1.0]))
+    monkeypatch.setattr(engine_module, "pin", fake_pin, raising=False)
+
+    engine = engine_module.PinocchioPhysicsEngine()
+    engine.model = SimpleNamespace(nq=2, nv=2, createData=lambda: object())
+    engine.data = object()
+
+    with pytest.raises(zc.ZvcfUnsupportedError, match="condition number"):
+        engine.compute_zvcf_v2(np.zeros(2), np.zeros(2), np.ones(2))
+
+
+def test_compute_zvcf_keeps_the_initialization_precondition() -> None:
+    """compute_zvcf carries the same DbC decorators as the other diagnostics."""
+    engine = engine_module.PinocchioPhysicsEngine()
+    with pytest.raises(PreconditionError):
+        engine.compute_zvcf(np.zeros(1))
 
 
 TWO_LINK_URDF = """<robot name="two_link">
