@@ -594,7 +594,9 @@ class SkeletonRig(BaseModel):
 class JointStateFrame(BaseModel):
     """Single frame of joint states."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # extra="forbid" (#16522): a misspelled kwarg such as ``qd=`` must raise
+    # instead of being silently dropped and losing generalized velocities.
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     timestamp: float = Field(..., description="Frame timestamp (seconds)", ge=0)
     q: list[float] = Field(..., description="Joint positions", min_length=1)
