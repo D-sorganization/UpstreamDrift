@@ -258,6 +258,227 @@ def _attach_club_subtree(
     )
 
 
+@dataclass(frozen=True)
+class _SegmentInertia:
+    """Mass and principal moments of inertia for one rigid body segment."""
+
+    mass_kg: float
+    moments: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class _GolferSegments:
+    """de Leva (1996) Table 4 male segment inertias for the assembled golfer."""
+
+    pelvis: _SegmentInertia
+    lumbar: _SegmentInertia
+    thorax: _SegmentInertia
+    scapula: _SegmentInertia
+    head: _SegmentInertia
+    upper_arm: _SegmentInertia
+    forearm: _SegmentInertia
+    hand: _SegmentInertia
+    thigh: _SegmentInertia
+    shank: _SegmentInertia
+    foot: _SegmentInertia
+
+
+def _de_leva_segment(
+    row_id: str,
+    total_mass_kg: float,
+    *,
+    mass_override_kg: float | None = None,
+) -> _SegmentInertia:
+    """Return one segment's mass and principal moments from de Leva Table 4."""
+    mass, moments = _de_leva_principal_moments(
+        row_id, total_mass_kg, mass_override_kg=mass_override_kg
+    )
+    return _SegmentInertia(mass_kg=mass, moments=moments)
+
+
+def _scapula_solid_box_moments(mass_kg: float) -> tuple[float, float, float]:
+    """Return solid-box principal moments for half-extents (0.06, 0.04, 0.025) m.
+
+    The physical 3D box moments strictly satisfy the rigid-body triangle
+    inequality ``I_a + I_b > I_c``.
+    """
+    return (
+        mass_kg * (0.04**2 + 0.025**2) / 3.0,
+        mass_kg * (0.06**2 + 0.025**2) / 3.0,
+        mass_kg * (0.06**2 + 0.04**2) / 3.0,
+    )
+
+
+def _golfer_segments(total_mass_kg: float) -> _GolferSegments:
+    """Resolve every assembled-golfer segment from de Leva (1996) Table 4."""
+    upper_trunk_row = table4_row("upt_supr_xyph", "male")
+    scapula_m = total_mass_kg * SCAPULA_MASS_FRACTION_EACH
+    thorax_m_override = total_mass_kg * (
+        upper_trunk_row.mass_fraction - 2.0 * SCAPULA_MASS_FRACTION_EACH
+    )
+    return _GolferSegments(
+        pelvis=_de_leva_segment("lpt_omph_midh", total_mass_kg),
+        lumbar=_de_leva_segment("mpt_xyph_omph", total_mass_kg),
+        thorax=_de_leva_segment(
+            "upt_supr_xyph", total_mass_kg, mass_override_kg=thorax_m_override
+        ),
+        scapula=_SegmentInertia(
+            mass_kg=scapula_m, moments=_scapula_solid_box_moments(scapula_m)
+        ),
+        head=_de_leva_segment("head_vert_cerv", total_mass_kg),
+        upper_arm=_de_leva_segment("upper_arm_sjc_ejc", total_mass_kg),
+        forearm=_de_leva_segment("forearm_ejc_wjc", total_mass_kg),
+        hand=_de_leva_segment("hand_wjc_met3", total_mass_kg),
+        thigh=_de_leva_segment("thigh_hjc_kjc", total_mass_kg),
+        shank=_de_leva_segment("shank_kjc_ajc", total_mass_kg),
+        foot=_de_leva_segment("foot_heel_ttip", total_mass_kg),
+    )
+
+
+def _build_trunk_chain(
+    world: ET.Element, segments: _GolferSegments
+) -> tuple[ET.Element, ET.Element]:
+    """Build the pelvis -> lumbar -> thorax -> head chain; return (pelvis, thorax)."""
+    # Pelvis at z = 0.94 m (upright neutral pose: head > thorax > pelvis > feet >= 0)
+    pelvis = _add_body(
+        world,
+        name="pelvis",
+        pos=(0.0, 0.0, 0.94),
+        mass_kg=segments.pelvis.mass_kg,
+        diaginertia=segments.pelvis.moments,
+    )
+    lumbar = _add_body(
+        pelvis,
+        name="lumbar",
+        pos=(0.0, 0.0, 0.16),
+        mass_kg=segments.lumbar.mass_kg,
+        diaginertia=segments.lumbar.moments,
+    )
+    _add_hinge(lumbar, name="lumbar_flexion", axis=(0.0, 1.0, 0.0))
+    _add_hinge(lumbar, name="lumbar_lateral", axis=(1.0, 0.0, 0.0))
+
+    thorax = _add_body(
+        lumbar,
+        name="thorax",
+        pos=(0.0, 0.0, 0.22),
+        mass_kg=segments.thorax.mass_kg,
+        diaginertia=segments.thorax.moments,
+    )
+    _add_hinge(thorax, name="thorax_twist", axis=(0.0, 0.0, 1.0))
+
+    head = _add_body(
+        thorax,
+        name="head",
+        pos=(0.0, 0.0, 0.32),
+        mass_kg=segments.head.mass_kg,
+        diaginertia=segments.head.moments,
+    )
+    _add_hinge(head, name="neck_flexion", axis=(0.0, 1.0, 0.0))
+    return pelvis, thorax
+
+
+def _build_arm_chain(
+    thorax: ET.Element,
+    *,
+    side: str,
+    y_sign: float,
+    segments: _GolferSegments,
+    club: _ClubPhysicsParams | None,
+) -> None:
+    """Build one scapula -> upper arm -> forearm -> hand chain on ``thorax``."""
+    # Scapula body origin sits laterally at the acromion (y = +/-0.18 m);
+    # sternoclavicular elevation hinge sits medially at (0, -/+0.14, 0).
+    # Left axis = +X (+1, 0, 0): (+X) x (+Y) = +Z (superior elevation).
+    # Right axis = -X (-1, 0, 0): (-X) x (-Y) = +Z (mirrored superior elevation).
+    scap = _add_body(
+        thorax,
+        name=f"{side}_scapula",
+        pos=(0.0, y_sign * 0.18, 0.20),
+        mass_kg=segments.scapula.mass_kg,
+        diaginertia=segments.scapula.moments,
+    )
+    _add_hinge(
+        scap,
+        name=f"{side}_scapula_elevation",
+        pos=(0.0, -y_sign * SCAPULA_PIVOT_OFFSET_M, 0.0),
+        axis=(y_sign, 0.0, 0.0),
+        jrange=(-0.35, 0.60),
+    )
+    _add_hinge(
+        scap,
+        name=f"{side}_scapula_protraction",
+        pos=(0.0, -y_sign * SCAPULA_PIVOT_OFFSET_M, 0.0),
+        axis=(0.0, 0.0, y_sign),
+        jrange=(-0.50, 0.50),
+    )
+    uarm = _add_body(
+        scap,
+        name=f"{side}_upper_arm",
+        pos=(0.0, y_sign * 0.02, -0.02),
+        mass_kg=segments.upper_arm.mass_kg,
+        diaginertia=segments.upper_arm.moments,
+        com_pos=(0.0, 0.0, -0.14),
+    )
+    _add_hinge(uarm, name=f"{side}_shoulder_flexion", axis=(0.0, 1.0, 0.0))
+    farm = _add_body(
+        uarm,
+        name=f"{side}_forearm",
+        pos=(0.0, 0.0, -0.28),
+        mass_kg=segments.forearm.mass_kg,
+        diaginertia=segments.forearm.moments,
+        com_pos=(0.0, 0.0, -0.13),
+    )
+    _add_hinge(farm, name=f"{side}_elbow_flexion", axis=(0.0, 1.0, 0.0))
+    hand = _add_body(
+        farm,
+        name=f"{side}_hand",
+        pos=(0.0, 0.0, -0.27),
+        mass_kg=segments.hand.mass_kg,
+        diaginertia=segments.hand.moments,
+        com_pos=(0.0, 0.0, -0.043),
+    )
+    _add_hinge(hand, name=f"{side}_wrist_flexion", axis=(0.0, 1.0, 0.0))
+    if side == "left" and club is not None:
+        _attach_club_subtree(hand, club)
+
+
+def _build_leg_chain(
+    pelvis: ET.Element,
+    *,
+    side: str,
+    y_sign: float,
+    segments: _GolferSegments,
+) -> None:
+    """Build one thigh -> shank -> foot chain on ``pelvis``."""
+    thigh = _add_body(
+        pelvis,
+        name=f"{side}_thigh",
+        pos=(0.0, y_sign * 0.09, -0.04),
+        mass_kg=segments.thigh.mass_kg,
+        diaginertia=segments.thigh.moments,
+        com_pos=(0.0, 0.0, -0.18),
+    )
+    _add_hinge(thigh, name=f"{side}_hip_flexion", axis=(0.0, 1.0, 0.0))
+    shank = _add_body(
+        thigh,
+        name=f"{side}_shank",
+        pos=(0.0, 0.0, -0.42),
+        mass_kg=segments.shank.mass_kg,
+        diaginertia=segments.shank.moments,
+        com_pos=(0.0, 0.0, -0.19),
+    )
+    _add_hinge(shank, name=f"{side}_knee_flexion", axis=(0.0, 1.0, 0.0))
+    foot = _add_body(
+        shank,
+        name=f"{side}_foot",
+        pos=(0.0, 0.0, -0.40),
+        mass_kg=segments.foot.mass_kg,
+        diaginertia=segments.foot.moments,
+        com_pos=(0.06, 0.0, -0.03),
+    )
+    _add_hinge(foot, name=f"{side}_ankle_flexion", axis=(0.0, 1.0, 0.0))
+
+
 def _build_golfer_mjcf_xml(
     *,
     total_mass_kg: float,
@@ -281,147 +502,13 @@ def _build_golfer_mjcf_xml(
     )
     world = ET.SubElement(root, "worldbody")
 
-    pelvis_m, pelvis_i = _de_leva_principal_moments("lpt_omph_midh", total_mass_kg)
-    lumbar_m, lumbar_i = _de_leva_principal_moments("mpt_xyph_omph", total_mass_kg)
-    upper_trunk_row = table4_row("upt_supr_xyph", "male")
-    scapula_m = total_mass_kg * SCAPULA_MASS_FRACTION_EACH
-    thorax_m_override = total_mass_kg * (
-        upper_trunk_row.mass_fraction - 2.0 * SCAPULA_MASS_FRACTION_EACH
-    )
-    thorax_m, thorax_i = _de_leva_principal_moments(
-        "upt_supr_xyph", total_mass_kg, mass_override_kg=thorax_m_override
-    )
-    head_m, head_i = _de_leva_principal_moments("head_vert_cerv", total_mass_kg)
-    uarm_m, uarm_i = _de_leva_principal_moments("upper_arm_sjc_ejc", total_mass_kg)
-    farm_m, farm_i = _de_leva_principal_moments("forearm_ejc_wjc", total_mass_kg)
-    hand_m, hand_i = _de_leva_principal_moments("hand_wjc_met3", total_mass_kg)
-    thigh_m, thigh_i = _de_leva_principal_moments("thigh_hjc_kjc", total_mass_kg)
-    shank_m, shank_i = _de_leva_principal_moments("shank_kjc_ajc", total_mass_kg)
-    foot_m, foot_i = _de_leva_principal_moments("foot_heel_ttip", total_mass_kg)
+    segments = _golfer_segments(total_mass_kg)
 
-    # Pelvis at z = 0.94 m (upright neutral pose: head > thorax > pelvis > feet >= 0)
-    pelvis = _add_body(
-        world,
-        name="pelvis",
-        pos=(0.0, 0.0, 0.94),
-        mass_kg=pelvis_m,
-        diaginertia=pelvis_i,
-    )
-    lumbar = _add_body(
-        pelvis,
-        name="lumbar",
-        pos=(0.0, 0.0, 0.16),
-        mass_kg=lumbar_m,
-        diaginertia=lumbar_i,
-    )
-    _add_hinge(lumbar, name="lumbar_flexion", axis=(0.0, 1.0, 0.0))
-    _add_hinge(lumbar, name="lumbar_lateral", axis=(1.0, 0.0, 0.0))
-
-    thorax = _add_body(
-        lumbar,
-        name="thorax",
-        pos=(0.0, 0.0, 0.22),
-        mass_kg=thorax_m,
-        diaginertia=thorax_i,
-    )
-    _add_hinge(thorax, name="thorax_twist", axis=(0.0, 0.0, 1.0))
-
-    head = _add_body(
-        thorax, name="head", pos=(0.0, 0.0, 0.32), mass_kg=head_m, diaginertia=head_i
-    )
-    _add_hinge(head, name="neck_flexion", axis=(0.0, 1.0, 0.0))
-
-    # Physical 3D solid-box principal moments (half-extents a=0.06, b=0.04, c=0.025 m)
-    # strictly satisfy the rigid-body triangle inequality I_a + I_b > I_c.
-    scap_i = (
-        scapula_m * (0.04**2 + 0.025**2) / 3.0,
-        scapula_m * (0.06**2 + 0.025**2) / 3.0,
-        scapula_m * (0.06**2 + 0.04**2) / 3.0,
-    )
+    pelvis, thorax = _build_trunk_chain(world, segments)
 
     for side, y_sign in (("left", 1.0), ("right", -1.0)):
-        # Scapula body origin sits laterally at the acromion (y = +/-0.18 m);
-        # sternoclavicular elevation hinge sits medially at (0, -/+0.14, 0).
-        # Left axis = +X (+1, 0, 0): (+X) x (+Y) = +Z (superior elevation).
-        # Right axis = -X (-1, 0, 0): (-X) x (-Y) = +Z (mirrored superior elevation).
-        scap = _add_body(
-            thorax,
-            name=f"{side}_scapula",
-            pos=(0.0, y_sign * 0.18, 0.20),
-            mass_kg=scapula_m,
-            diaginertia=scap_i,
-        )
-        _add_hinge(
-            scap,
-            name=f"{side}_scapula_elevation",
-            pos=(0.0, -y_sign * SCAPULA_PIVOT_OFFSET_M, 0.0),
-            axis=(y_sign, 0.0, 0.0),
-            jrange=(-0.35, 0.60),
-        )
-        _add_hinge(
-            scap,
-            name=f"{side}_scapula_protraction",
-            pos=(0.0, -y_sign * SCAPULA_PIVOT_OFFSET_M, 0.0),
-            axis=(0.0, 0.0, y_sign),
-            jrange=(-0.50, 0.50),
-        )
-        uarm = _add_body(
-            scap,
-            name=f"{side}_upper_arm",
-            pos=(0.0, y_sign * 0.02, -0.02),
-            mass_kg=uarm_m,
-            diaginertia=uarm_i,
-            com_pos=(0.0, 0.0, -0.14),
-        )
-        _add_hinge(uarm, name=f"{side}_shoulder_flexion", axis=(0.0, 1.0, 0.0))
-        farm = _add_body(
-            uarm,
-            name=f"{side}_forearm",
-            pos=(0.0, 0.0, -0.28),
-            mass_kg=farm_m,
-            diaginertia=farm_i,
-            com_pos=(0.0, 0.0, -0.13),
-        )
-        _add_hinge(farm, name=f"{side}_elbow_flexion", axis=(0.0, 1.0, 0.0))
-        hand = _add_body(
-            farm,
-            name=f"{side}_hand",
-            pos=(0.0, 0.0, -0.27),
-            mass_kg=hand_m,
-            diaginertia=hand_i,
-            com_pos=(0.0, 0.0, -0.043),
-        )
-        _add_hinge(hand, name=f"{side}_wrist_flexion", axis=(0.0, 1.0, 0.0))
-        if side == "left" and club is not None:
-            _attach_club_subtree(hand, club)
-
-        thigh = _add_body(
-            pelvis,
-            name=f"{side}_thigh",
-            pos=(0.0, y_sign * 0.09, -0.04),
-            mass_kg=thigh_m,
-            diaginertia=thigh_i,
-            com_pos=(0.0, 0.0, -0.18),
-        )
-        _add_hinge(thigh, name=f"{side}_hip_flexion", axis=(0.0, 1.0, 0.0))
-        shank = _add_body(
-            thigh,
-            name=f"{side}_shank",
-            pos=(0.0, 0.0, -0.42),
-            mass_kg=shank_m,
-            diaginertia=shank_i,
-            com_pos=(0.0, 0.0, -0.19),
-        )
-        _add_hinge(shank, name=f"{side}_knee_flexion", axis=(0.0, 1.0, 0.0))
-        foot = _add_body(
-            shank,
-            name=f"{side}_foot",
-            pos=(0.0, 0.0, -0.40),
-            mass_kg=foot_m,
-            diaginertia=foot_i,
-            com_pos=(0.06, 0.0, -0.03),
-        )
-        _add_hinge(foot, name=f"{side}_ankle_flexion", axis=(0.0, 1.0, 0.0))
+        _build_arm_chain(thorax, side=side, y_sign=y_sign, segments=segments, club=club)
+        _build_leg_chain(pelvis, side=side, y_sign=y_sign, segments=segments)
 
     return ET.tostring(root, encoding="unicode")
 

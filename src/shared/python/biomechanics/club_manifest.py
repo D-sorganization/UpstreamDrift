@@ -158,6 +158,95 @@ def _read_binary_stl_vertices(path: Path) -> Array:
     return verts
 
 
+def _require_manifest_fields(raw_manifest: Mapping[str, Any]) -> None:
+    """Fail closed when a required raw manifest field is missing or null."""
+    for field_name in REQUIRED_RAW_FIELDS:
+        if field_name not in raw_manifest or raw_manifest[field_name] is None:
+            raise ValueError(f"Missing required manifest field: {field_name}")
+
+
+def _validate_source_unit_scale(raw_manifest: Mapping[str, Any]) -> tuple[str, float]:
+    """Validate ``length_unit`` and its consistency with ``scale_to_meters``."""
+    source_unit = raw_manifest["length_unit"]
+    if not isinstance(source_unit, str) or source_unit not in UNIT_TO_METERS:
+        raise ValueError(
+            f"length_unit must be one of {sorted(UNIT_TO_METERS)}, got {source_unit!r}"
+        )
+
+    scale_to_m = _require_positive_float(
+        raw_manifest["scale_to_meters"], "scale_to_meters"
+    )
+    expected_scale = UNIT_TO_METERS[source_unit]
+    if not math.isclose(scale_to_m, expected_scale, rel_tol=SCALE_MATCH_REL_TOL):
+        raise ValueError(
+            f"scale_to_meters ({scale_to_m}) inconsistent with length_unit "
+            f"{source_unit!r} (expected {expected_scale})"
+        )
+    return source_unit, scale_to_m
+
+
+def _validate_source_frame_id(raw_manifest: Mapping[str, Any]) -> str:
+    """Return the trimmed, non-empty source frame identifier."""
+    source_frame_id = str(raw_manifest["frame_id"]).strip()
+    if not source_frame_id:
+        raise ValueError("frame_id must be a non-empty string")
+    return source_frame_id
+
+
+def _normalized_axis_transform(raw_manifest: Mapping[str, Any]) -> tuple[Array, str]:
+    """Validate that ``axis_transform_R`` maps up_axis to +Z and target to an allowed axis."""
+    rot = _validate_rotation_matrix(
+        raw_manifest["axis_transform_R"], "axis_transform_R"
+    )
+    up_src = _axis_vector(raw_manifest["up_axis"], "up_axis")
+    target_src = _axis_vector(raw_manifest["target_axis"], "target_axis")
+    if abs(float(np.dot(up_src, target_src))) > ORTHO_TOL:
+        raise ValueError("up_axis and target_axis must be orthogonal")
+
+    norm_up = _vector_to_axis_label(rot @ up_src)
+    norm_target = _vector_to_axis_label(rot @ target_src)
+    if norm_up != "+Z":
+        raise ValueError(f"axis_transform_R must map up_axis to '+Z', got {norm_up!r}")
+    if norm_target not in ALLOWED_TARGET_AXES:
+        raise ValueError(
+            f"axis_transform_R must map target_axis to {sorted(ALLOWED_TARGET_AXES)}, "
+            f"got {norm_target!r}"
+        )
+    return rot, norm_target
+
+
+def _verified_mesh_fields(
+    mesh_path: Path,
+    *,
+    expected_sha256: str | None,
+    scale_to_m: float,
+    rot: Array,
+    provenance: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify clubhead mesh SHA-256 and SI bounding box; return normalized mesh fields."""
+    fields: dict[str, Any] = {}
+    if expected_sha256 is not None:
+        actual_sha = hashlib.sha256(mesh_path.read_bytes()).hexdigest()
+        if actual_sha != expected_sha256:
+            raise ValueError(
+                f"Clubhead mesh SHA-256 mismatch for {mesh_path}: "
+                f"expected {expected_sha256}, got {actual_sha}"
+            )
+        provenance["mesh_sha256"] = actual_sha
+    verts_src = _read_binary_stl_vertices(mesh_path)
+    verts_norm = (verts_src * scale_to_m) @ rot.T
+    bbox_extents = np.ptp(verts_norm, axis=0)
+    bbox_max = float(np.max(bbox_extents))
+    if not (BBOX_EXTENT_MIN_M <= bbox_max <= BBOX_EXTENT_MAX_M):
+        raise ValueError(
+            f"Normalized clubhead bbox max extent {bbox_max:.4f} m outside "
+            f"physical bounds [{BBOX_EXTENT_MIN_M:.3f}, {BBOX_EXTENT_MAX_M:.3f}] m"
+        )
+    fields["normalized_bbox_extents_m"] = [float(v) for v in bbox_extents]
+    fields["normalized_bbox_max_extent_m"] = bbox_max
+    return fields
+
+
 def normalize_clubhead_manifest(
     raw_manifest: Mapping[str, Any],
     *,
@@ -183,47 +272,10 @@ def normalize_clubhead_manifest(
     """
     if not isinstance(raw_manifest, Mapping):
         raise ValueError("raw_manifest must be a mapping")
-    for field_name in REQUIRED_RAW_FIELDS:
-        if field_name not in raw_manifest or raw_manifest[field_name] is None:
-            raise ValueError(f"Missing required manifest field: {field_name}")
-
-    source_unit = raw_manifest["length_unit"]
-    if not isinstance(source_unit, str) or source_unit not in UNIT_TO_METERS:
-        raise ValueError(
-            f"length_unit must be one of {sorted(UNIT_TO_METERS)}, got {source_unit!r}"
-        )
-
-    scale_to_m = _require_positive_float(
-        raw_manifest["scale_to_meters"], "scale_to_meters"
-    )
-    expected_scale = UNIT_TO_METERS[source_unit]
-    if not math.isclose(scale_to_m, expected_scale, rel_tol=SCALE_MATCH_REL_TOL):
-        raise ValueError(
-            f"scale_to_meters ({scale_to_m}) inconsistent with length_unit "
-            f"{source_unit!r} (expected {expected_scale})"
-        )
-
-    source_frame_id = str(raw_manifest["frame_id"]).strip()
-    if not source_frame_id:
-        raise ValueError("frame_id must be a non-empty string")
-
-    rot = _validate_rotation_matrix(
-        raw_manifest["axis_transform_R"], "axis_transform_R"
-    )
-    up_src = _axis_vector(raw_manifest["up_axis"], "up_axis")
-    target_src = _axis_vector(raw_manifest["target_axis"], "target_axis")
-    if abs(float(np.dot(up_src, target_src))) > ORTHO_TOL:
-        raise ValueError("up_axis and target_axis must be orthogonal")
-
-    norm_up = _vector_to_axis_label(rot @ up_src)
-    norm_target = _vector_to_axis_label(rot @ target_src)
-    if norm_up != "+Z":
-        raise ValueError(f"axis_transform_R must map up_axis to '+Z', got {norm_up!r}")
-    if norm_target not in ALLOWED_TARGET_AXES:
-        raise ValueError(
-            f"axis_transform_R must map target_axis to {sorted(ALLOWED_TARGET_AXES)}, "
-            f"got {norm_target!r}"
-        )
+    _require_manifest_fields(raw_manifest)
+    source_unit, scale_to_m = _validate_source_unit_scale(raw_manifest)
+    source_frame_id = _validate_source_frame_id(raw_manifest)
+    rot, norm_target = _normalized_axis_transform(raw_manifest)
 
     provenance: dict[str, Any] = {
         "source_unit": source_unit,
@@ -246,25 +298,15 @@ def normalize_clubhead_manifest(
     }
 
     if mesh_path is not None:
-        if expected_sha256 is not None:
-            actual_sha = hashlib.sha256(mesh_path.read_bytes()).hexdigest()
-            if actual_sha != expected_sha256:
-                raise ValueError(
-                    f"Clubhead mesh SHA-256 mismatch for {mesh_path}: "
-                    f"expected {expected_sha256}, got {actual_sha}"
-                )
-            provenance["mesh_sha256"] = actual_sha
-        verts_src = _read_binary_stl_vertices(mesh_path)
-        verts_norm = (verts_src * scale_to_m) @ rot.T
-        bbox_extents = np.ptp(verts_norm, axis=0)
-        bbox_max = float(np.max(bbox_extents))
-        if not (BBOX_EXTENT_MIN_M <= bbox_max <= BBOX_EXTENT_MAX_M):
-            raise ValueError(
-                f"Normalized clubhead bbox max extent {bbox_max:.4f} m outside "
-                f"physical bounds [{BBOX_EXTENT_MIN_M:.3f}, {BBOX_EXTENT_MAX_M:.3f}] m"
+        normalized.update(
+            _verified_mesh_fields(
+                mesh_path,
+                expected_sha256=expected_sha256,
+                scale_to_m=scale_to_m,
+                rot=rot,
+                provenance=provenance,
             )
-        normalized["normalized_bbox_extents_m"] = [float(v) for v in bbox_extents]
-        normalized["normalized_bbox_max_extent_m"] = bbox_max
+        )
 
     return normalized
 
