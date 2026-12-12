@@ -17,6 +17,8 @@ records more than the default eight.  Both arrive as one ``StepPolicy``
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 import json
 from typing import Any
 
@@ -55,12 +57,24 @@ def hold_policy(
     return StepPolicy(substeps=substeps, effort_holds=holds)
 
 
+@dataclass(frozen=True)
+class TrackingOptions:
+    """Optional controls for a closed-loop tracked rollout (#15685)."""
+
+    duration_s: float | None = None
+    impact: ImpactForce | None = None
+    split_time_s: float | None = None
+    policy: StepPolicy = DEFAULT_POLICY
+    tracker_gains: Mapping[str, Any] | None = None
+
+
 def _tracking_setup(
     spec_bytes: bytes,
     track_time_s: Array,
     q_track: Array,
     duration_s: float | None,
     split_time_s: float | None = None,
+    tracker_gains: Mapping[str, Any] | None = None,
 ) -> tuple[Any, Array, Array, int]:
     """Controller, start state and step count shared by every closed-loop run.
 
@@ -74,6 +88,7 @@ def _tracking_setup(
     )
     from src.shared.python.motion_matching import full_body_forward_dynamics as fs
     from src.shared.python.motion_matching.pipeline.dynamics import (
+        TrackerGains,
         build_tracking_controller,
     )
 
@@ -87,7 +102,13 @@ def _tracking_setup(
     sim = fs.FullBodySimulator(NativeMujocoFullBodyModel(spec_bytes))
     q0 = fs.preload_feet(sim, track[0])
     v0 = sim.consistent_velocity(q0, np.gradient(track, times, axis=0)[0])
-    controller = build_tracking_controller(sim, times, track, split_time_s=split_time_s)
+    controller = build_tracking_controller(
+        sim,
+        times,
+        track,
+        split_time_s=split_time_s,
+        gains=TrackerGains.from_mapping(tracker_gains),
+    )
     return controller, q0, v0, int(round(span / DT_S))
 
 
@@ -140,6 +161,44 @@ def readdress_reference_impact(
         return None
 
 
+def _closed_loop_rollout(
+    engine: str,
+    spec_bytes: bytes,
+    track_time_s: Array,
+    q_track: Array,
+    options: TrackingOptions,
+) -> Rollout:
+    """Shared closed-loop rollout honoring :class:`TrackingOptions`."""
+    controller, q0, v0, steps = _tracking_setup(
+        spec_bytes,
+        track_time_s,
+        q_track,
+        options.duration_s,
+        options.split_time_s,
+        options.tracker_gains,
+    )
+    plant = VectorPlant(engine, spec_bytes)
+    start = project_to_closure(plant, q0, v0)
+    impact = options.impact
+    if impact is not None and impact.trigger == "passage" and not impact.scheduled:
+        impact = readdress_reference_impact(
+            impact,
+            start.q,
+            plant.kinematic_frames,
+            ground_height_m=_spec_ground_height_m(json.loads(spec_bytes)),
+        )
+    return integrate(
+        plant,
+        start.q,
+        start.v,
+        lambda _k, t, q, v: controller(t, q, v),
+        steps=steps,
+        dt_s=DT_S,
+        policy=options.policy,
+        impact=impact,
+    )
+
+
 def closed_loop(
     engine: str,
     spec_bytes: bytes,
@@ -163,27 +222,17 @@ def closed_loop(
     the reference's impact.  ``policy`` sets the effort hold (a bundle's
     ``step_policy()`` for a like-for-like comparison).
     """
-    controller, q0, v0, steps = _tracking_setup(
-        spec_bytes, track_time_s, q_track, duration_s, split_time_s
-    )
-    plant = VectorPlant(engine, spec_bytes)
-    start = project_to_closure(plant, q0, v0)
-    if impact is not None and impact.trigger == "passage" and not impact.scheduled:
-        impact = readdress_reference_impact(
-            impact,
-            start.q,
-            plant.kinematic_frames,
-            ground_height_m=_spec_ground_height_m(json.loads(spec_bytes)),
-        )
-    return integrate(
-        plant,
-        start.q,
-        start.v,
-        lambda _k, t, q, v: controller(t, q, v),
-        steps=steps,
-        dt_s=DT_S,
-        policy=policy,
-        impact=impact,
+    return _closed_loop_rollout(
+        engine,
+        spec_bytes,
+        track_time_s,
+        q_track,
+        TrackingOptions(
+            duration_s=duration_s,
+            impact=impact,
+            split_time_s=split_time_s,
+            policy=policy,
+        ),
     )
 
 
@@ -203,6 +252,64 @@ def bundle_impact_plan(bundle: InputBundle) -> tuple[ImpactForce | None, float |
     split = bundle.provenance.get("impact_split_time_s")
     plan = None if record is None else ImpactForce.from_record(record).rearmed()
     return plan, None if split is None else float(split)
+
+
+def generate_tracked_bundle(
+    spec_bytes: bytes,
+    track_time_s: Array,
+    q_track: Array,
+    *,
+    options: TrackingOptions | None = None,
+    provenance: dict[str, Any] | None = None,
+) -> InputBundle:
+    """Track ``q_track`` in MuJoCo with explicit :class:`TrackingOptions`.
+
+    Delegates to :func:`closed_loop` when no custom ``tracker_gains`` are set,
+    preserving the default reference-bundle contract, and runs the same
+    computed-torque tracker with custom gains when supplied (#15685).
+    """
+    resolved = options if options is not None else TrackingOptions()
+    policy = StepPolicy(
+        substeps=resolved.policy.substeps, effort_holds=resolved.policy.effort_holds
+    )
+    if resolved.tracker_gains is None:
+        rollout = closed_loop(
+            "mujoco",
+            spec_bytes,
+            track_time_s,
+            q_track,
+            duration_s=resolved.duration_s,
+            impact=resolved.impact,
+            split_time_s=resolved.split_time_s,
+            policy=policy,
+        )
+    else:
+        rollout = _closed_loop_rollout(
+            "mujoco",
+            spec_bytes,
+            track_time_s,
+            q_track,
+            TrackingOptions(
+                duration_s=resolved.duration_s,
+                impact=resolved.impact,
+                split_time_s=resolved.split_time_s,
+                policy=policy,
+                tracker_gains=resolved.tracker_gains,
+            ),
+        )
+    gains_manifest = (
+        {"tracker_gains": dict(resolved.tracker_gains)}
+        if resolved.tracker_gains
+        else {}
+    )
+    manifest = {
+        "ball_impact": rollout.ball_impact,
+        "impact_split_time_s": resolved.split_time_s,
+        **gains_manifest,
+    }
+    return _rollout_bundle(
+        spec_bytes, rollout, policy, manifest, provenance, track_time_s, q_track
+    )
 
 
 def generate_reference_bundle(
@@ -234,20 +341,17 @@ def generate_reference_bundle(
             contract (eight substeps, one 1 ms hold).  The manifest records
             both, and the run always projects and raises on failure.
     """
-    policy = StepPolicy(substeps=policy.substeps, effort_holds=policy.effort_holds)
-    rollout = closed_loop(
-        "mujoco",
+    return generate_tracked_bundle(
         spec_bytes,
         track_time_s,
         q_track,
-        duration_s=duration_s,
-        impact=impact,
-        split_time_s=split_time_s,
-        policy=policy,
-    )
-    manifest = {"ball_impact": rollout.ball_impact, "impact_split_time_s": split_time_s}
-    return _rollout_bundle(
-        spec_bytes, rollout, policy, manifest, provenance, track_time_s, q_track
+        options=TrackingOptions(
+            duration_s=duration_s,
+            impact=impact,
+            split_time_s=split_time_s,
+            policy=policy,
+        ),
+        provenance=provenance,
     )
 
 
