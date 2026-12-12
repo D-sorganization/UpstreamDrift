@@ -1,9 +1,9 @@
 """Kinetic match as an Agent API capability, shared by REST and MCP (#15150 D10).
 
-The request is ``{"bundle": str, "out": str, "shaft_source"?: str}``:
-``bundle`` is a saved kinematic bundle below the input roots, ``out`` the
-output bundle (``.npz``) below the output root and ``shaft_source`` an optional
-override of the settings' value (one of ``SHAFT_SOURCES``). The solve is
+The request is ``{"bundle": str, "out": str, "shaft_source"?: str,
+"method"?: str}``: paths below the input/output roots, plus optional
+``shaft_source`` (one of ``SHAFT_SOURCES``) and ``method`` (one of
+``METHODS``, #15685) overrides. The solve is
 :func:`~src.shared.python.motion_matching.kinetic_match.run_kinetic_match`,
 the same function the command line calls; this module only checks the request
 and shapes the response (``RESPONSE_FIELDS``).
@@ -19,7 +19,7 @@ from typing import Any
 from .remote_paths import contained_below, resolve_roots
 
 _SETTINGS_PATH = Path(__file__).with_name("kinetic_match_capability_settings.json")
-REQUEST_FIELDS = ("bundle", "out", "shaft_source")
+REQUEST_FIELDS = ("bundle", "out", "shaft_source", "method")
 #: Fields of a succeeded response (the capability record's delivery value).
 RESPONSE_FIELDS: tuple[str, ...] = ("bundle", "out_bundle", "receipt_path", "method")
 RESPONSE_FIELDS += ("verdict", "reasons", "peaks", "receipt")
@@ -40,7 +40,7 @@ def validate_request(request: Any) -> dict[str, Any]:
             bundle does not exist, the output is not a bundle file, or
             ``shaft_source`` is not one of ``SHAFT_SOURCES``.
     """
-    from src.shared.python.motion_matching.kinetic_match import SHAFT_SOURCES
+    from src.shared.python.motion_matching.kinetic_match import METHODS, SHAFT_SOURCES
 
     if not isinstance(request, dict):
         raise TypeError("kinetic match request must be an object")
@@ -61,7 +61,15 @@ def validate_request(request: Any) -> dict[str, Any]:
     shaft_source = request.get("shaft_source")
     if shaft_source is not None and shaft_source not in SHAFT_SOURCES:
         raise ValueError(f"shaft_source must be one of {SHAFT_SOURCES}")
-    return {"bundle": bundle, "out": out, "shaft_source": shaft_source}
+    method = request.get("method")
+    if method is not None and method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}")
+    return {
+        "bundle": bundle,
+        "out": out,
+        "shaft_source": shaft_source,
+        "method": method,
+    }
 
 
 def run_kinetic_match_capability(request: dict[str, Any] | None) -> dict[str, Any]:
@@ -76,7 +84,10 @@ def run_kinetic_match_capability(request: dict[str, Any] | None) -> dict[str, An
     out: Path = checked["out"]
     out.parent.mkdir(parents=True, exist_ok=True)
     result = kinetic_match.run_kinetic_match(
-        checked["bundle"], out, shaft_source=checked["shaft_source"]
+        checked["bundle"],
+        out,
+        shaft_source=checked["shaft_source"],
+        method=checked["method"],
     )
     receipt = result["receipt"]
     return {

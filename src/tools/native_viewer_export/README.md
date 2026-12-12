@@ -585,6 +585,33 @@ simulated. The mode is determined from the bundle, never guessed
 
 `--no-hud` removes the line; the manifest field stays.
 
+### How to Get Forces and Torques for a New Best Match
+
+A kinematic best match carries no efforts. Run the kinetic match on its
+saved bundle (#15685 K1; settings in `src/config/kinetic_match.json`):
+
+```text
+python -m src.shared.python.motion_matching.kinetic_match \
+    <kinematic-bundle.npz> <kinetic-bundle.npz> \
+    --method feedback_tracked_dynamics
+```
+
+`--method feedback_tracked_dynamics` low-passes the reference at
+`tracker_cutoff_hz` and tracks it in forward dynamics with the pipeline
+computed-torque controller (`tracker_upper_body_omega_rad_s`,
+`tracker_leg_omega_rad_s`, `tracker_zeta`, `tracker_balance`,
+`tracker_root_regulation`); the output carries the actual states
+(flexible-shaft deflection included), held efforts and the tracked target.
+Without `--method`, `inverse_dynamics_allocation` allocates torques on the
+recorded motion instead. Either receipt records the settings, peak
+efforts, closure residual and a verdict; the tracked receipt also scores
+joint and pelvis tracking error over time and at impact against
+`tracking_joint_limit_rad` / `tracking_pelvis_limit_m`, and settings that
+miss are `implausible` with reasons, never hidden (K2). The result is one
+null-space solution chosen by the settings, never unique or measured.
+REST/MCP take the same entry point (`method` request field, K6); the
+Model Explorer surface is still to come.
+
 ## Model Card
 
 Every engine row of the manifest also carries `"model_card"`, a

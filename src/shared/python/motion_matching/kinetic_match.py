@@ -41,7 +41,7 @@ import json
 import logging
 import warnings
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import MISSING, asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -58,8 +58,11 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_PATH = Path(__file__).resolve().parents[3] / "config" / "kinetic_match.json"
 METHOD = "inverse_dynamics_allocation"
+TRACKED_METHOD = "feedback_tracked_dynamics"
 #: provenance ``replay_mode`` the native export labels (recorded motion, ID efforts)
 REPLAY_MODE = "inverse_dynamics"
+TRACKED_REPLAY_MODE = "feedback_tracked_dynamics"
+METHODS = (METHOD, TRACKED_METHOD)
 NULL_SPACE_NOTE = (
     "One minimum-effort solution in the null space of the closed arm loop; "
     "not unique and not measured."
@@ -80,12 +83,34 @@ _FLOATS = (
 SHAFT_SOURCES = ("response", "reference")
 
 __all__ = [
+    "METHODS",
     "SHAFT_SOURCES",
+    "TRACKED_METHOD",
     "KineticMatchSettings",
+    "feedback_tracked_kinetic_match",
     "kinetic_match",
     "load_settings",
     "run_kinetic_match",
 ]
+
+_TRACKER_POSITIVE = (
+    "tracker_cutoff_hz",
+    "tracker_upper_body_omega_rad_s",
+    "tracker_leg_omega_rad_s",
+    "tracker_zeta",
+    "tracking_joint_limit_rad",
+    "tracking_pelvis_limit_m",
+)
+
+
+def _gain_pair(name: str, value: Any) -> tuple[float, float] | None:
+    """A validated ``(kp, kd)`` gain pair, or ``None`` when unset."""
+    if value is None:
+        return None
+    pair = tuple(float(v) for v in value)
+    if len(pair) != 2 or not np.isfinite(pair).all() or min(pair) < 0:
+        raise ValueError(f"tracker {name} must be two nonnegative finite gains")
+    return pair
 
 
 @dataclass(frozen=True)
@@ -104,10 +129,30 @@ class KineticMatchSettings:
     closure_tolerance_m: float
     passive_substep_s: float
     shaft_source: str
+    tracker_cutoff_hz: float = 20.0
+    tracker_upper_body_omega_rad_s: float = 30.0
+    tracker_leg_omega_rad_s: float = 30.0
+    tracker_zeta: float = 1.0
+    tracker_balance: tuple[float, float] | None = (60.0, 15.0)
+    tracker_root_regulation: tuple[float, float] | None = None
+    tracking_joint_limit_rad: float = 0.20
+    tracking_pelvis_limit_m: float = 0.10
 
     def __post_init__(self) -> None:
-        if self.method != METHOD:
+        if self.method not in METHODS:
             raise ValueError(f"unsupported method {self.method!r}")
+        object.__setattr__(
+            self, "tracker_balance", _gain_pair("balance", self.tracker_balance)
+        )
+        object.__setattr__(
+            self,
+            "tracker_root_regulation",
+            _gain_pair("root_regulation", self.tracker_root_regulation),
+        )
+        for name in _TRACKER_POSITIVE:
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"tracker {name} must be finite and positive")
         if self.shaft_source not in SHAFT_SOURCES:
             raise ValueError(f"shaft_source must be one of {SHAFT_SOURCES}")
         if int(self.stride) != self.stride or self.stride < 1:
@@ -122,7 +167,11 @@ def load_settings(path: Path | str = SETTINGS_PATH) -> KineticMatchSettings:
     """Read the settings file; ``ValueError`` on a missing or invalid field."""
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     fields = KineticMatchSettings.__dataclass_fields__
-    missing = [name for name in fields if name not in document]
+    missing = [
+        name
+        for name, field in fields.items()
+        if name not in document and field.default is MISSING
+    ]
     if missing:
         raise ValueError(f"kinetic match settings miss {missing}")
     return KineticMatchSettings(**{name: document[name] for name in fields})
@@ -393,20 +442,192 @@ def kinetic_match(
     return out, receipt
 
 
+TrackFn = Callable[[bytes, np.ndarray, np.ndarray, dict[str, Any]], Any]
+
+
+def _tracker_gains(settings: KineticMatchSettings) -> dict[str, Any]:
+    """The tracker settings of ``settings`` as one controller gains dict."""
+    return {
+        "cutoff_hz": settings.tracker_cutoff_hz,
+        "upper_body_omega_rad_s": settings.tracker_upper_body_omega_rad_s,
+        "lower_limb_omega_rad_s": settings.tracker_leg_omega_rad_s,
+        "zeta": settings.tracker_zeta,
+        "balance": settings.tracker_balance,
+        "root_regulation": settings.tracker_root_regulation,
+    }
+
+
+def _tracking_receipt(
+    tracked: Any, settings: KineticMatchSettings, bundle: Any
+) -> dict[str, Any]:
+    """Tracking error of the actual states against the kept target."""
+    actual = np.asarray(tracked.reference_q, dtype=float)
+    times = np.arange(actual.shape[0]) * float(tracked.dt_s)
+    target_q = getattr(tracked, "target_q", None)
+    target_t = getattr(tracked, "target_time_s", None)
+    if target_q is None or target_t is None:
+        raise ValueError("tracked bundle carries no target to score against")
+    target = np.column_stack(
+        [
+            np.interp(times, np.asarray(target_t, dtype=float), target_q[:, j])
+            for j in range(actual.shape[1])
+        ]
+    )
+    error = actual - target
+    joint = (
+        np.abs(error[:, 6:]).max(axis=1)
+        if actual.shape[1] > 6
+        else np.zeros(len(times))
+    )
+    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    impact_time = bundle.provenance.get("impact_time_s")
+    at_impact = None
+    if impact_time is not None:
+        k = int(np.argmin(np.abs(times - float(impact_time))))
+        at_impact = {
+            "time_s": float(times[k]),
+            "joint_max_abs_rad": float(joint[k]),
+            "pelvis_translation_m": float(pelvis[k]),
+        }
+    stride = max(1, len(times) // 200)
+    reasons: list[str] = []
+    if float(joint.max()) > settings.tracking_joint_limit_rad:
+        reasons.append(
+            f"joint tracking error {joint.max():.3f} rad over "
+            f"{settings.tracking_joint_limit_rad} rad limit"
+        )
+    if float(pelvis.max()) > settings.tracking_pelvis_limit_m:
+        reasons.append(
+            f"pelvis tracking error {pelvis.max():.3f} m over "
+            f"{settings.tracking_pelvis_limit_m} m limit"
+        )
+    return {
+        "joint_max_abs_rad": float(joint.max()),
+        "pelvis_translation_max_m": float(pelvis.max()),
+        "at_impact": at_impact,
+        "series": {
+            "time_s": [float(t) for t in times[::stride]],
+            "joint_max_abs_rad": [float(v) for v in joint[::stride]],
+            "pelvis_translation_m": [float(v) for v in pelvis[::stride]],
+        },
+        "reasons": reasons,
+    }
+
+
+def feedback_tracked_kinetic_match(
+    bundle: Any,
+    settings: KineticMatchSettings,
+    track: TrackFn,
+    *,
+    passive_names: tuple[str, ...] = (),
+) -> tuple[Any, dict[str, Any]]:
+    """Return ``(tracked bundle, receipt)`` for a kinematic bundle (#15685 K1).
+
+    Low-pass the reference at ``tracker_cutoff_hz``, reorder it into spec
+    order and hand it to ``track`` (by default the pipeline computed-torque
+    tracker). The tracked bundle carries the actual states (flexible-shaft
+    deflection included), held efforts and the target; the receipt scores
+    tracking over time and at impact, records peak effort and the closure
+    residual, and labels the replay ``feedback_tracked_dynamics`` — one
+    null-space solution chosen by the tracker settings, never unique.
+    """
+    native = list(getattr(bundle, "spec_order", ())) or None
+    if native is None:
+        spec = json.loads(bundle.spec_bytes)
+        native = list(spec["coordinate_order"])
+    order = list(bundle.coordinate_order)
+    if sorted(order) != sorted(native):
+        raise ValueError("bundle and spec coordinate sets differ")
+    perm = [order.index(name) for name in native]
+    frames = bundle.reference_q.shape[0]
+    if frames < MIN_FRAMES:
+        raise ValueError(f"need at least {MIN_FRAMES} frames, got {frames}")
+    times = np.arange(frames) * bundle.dt_s
+    q = condition(bundle.reference_q, times, settings.tracker_cutoff_hz)[:, perm]
+    tracked = track(
+        bundle.spec_bytes, times, np.ascontiguousarray(q), _tracker_gains(settings)
+    )
+    tracking = _tracking_receipt(tracked, settings, bundle)
+    efforts = np.asarray(tracked.efforts, dtype=float)
+    frame, column = np.unravel_index(int(np.argmax(np.abs(efforts))), efforts.shape)
+    reasons = list(tracking.pop("reasons"))
+    peaks = {
+        "effort_n_m": float(abs(efforts[frame, column])),
+        "effort_coordinate": tracked.coordinate_order[column],
+        "effort_time_s": float(frame * tracked.dt_s),
+    }
+    if peaks["effort_n_m"] > settings.max_joint_torque_n_m:
+        reasons.append(f"peak effort {peaks['effort_n_m']:.0f} N m over limit")
+    receipt: dict[str, Any] = {
+        "method": TRACKED_METHOD,
+        "replay_mode": TRACKED_REPLAY_MODE,
+        "settings": asdict(settings),
+        "tracker_gains": _tracker_gains(settings),
+        "null_space": NULL_SPACE_NOTE,
+        "impact_time_s": bundle.provenance.get("impact_time_s"),
+        "tracking_error": tracking,
+        "peaks": peaks,
+        "closure_residual_m": tracked.provenance.get("max_pose_drift_m"),
+        "shaft_coordinates": list(passive_names),
+        "verdict": "implausible" if reasons else "plausible",
+        "reasons": reasons,
+    }
+    provenance = {
+        **tracked.provenance,
+        "kinetic_match": receipt,
+        "replay_mode": TRACKED_REPLAY_MODE,
+    }
+    if hasattr(tracked, "__dataclass_fields__"):
+        out = replace(tracked, provenance=provenance)
+    else:
+        out = tracked
+        out.provenance = provenance
+    return out, receipt
+
+
+def _default_track(
+    spec_bytes: bytes,
+    times: np.ndarray,
+    q_native: np.ndarray,
+    gains: dict[str, Any],
+    bundle: Any,
+) -> Any:
+    """The pipeline computed-torque tracker (``generate_tracked_bundle``)."""
+    from src.shared.python.motion_matching.same_input.reference import (
+        TrackingOptions,
+        bundle_impact_plan,
+        generate_tracked_bundle,
+    )
+
+    impact, split = bundle_impact_plan(bundle)
+    return generate_tracked_bundle(
+        spec_bytes,
+        times,
+        q_native,
+        options=TrackingOptions(
+            impact=impact,
+            split_time_s=split,
+            tracker_gains=gains,
+        ),
+    )
+
+
 def run_kinetic_match(
     bundle: Path,
     out: Path,
     *,
     settings_path: Path | str = SETTINGS_PATH,
     shaft_source: str | None = None,
+    method: str | None = None,
 ) -> dict[str, Any]:
     """Kinetic match of a saved bundle: the one entry for CLI, REST and MCP.
 
-    Loads the settings (``shaft_source`` overrides theirs when given) and the
-    bundle, runs :func:`kinetic_match` on the MuJoCo adapter, saves the bundle
-    with efforts to ``out`` and the receipt beside it. Returns ``{"receipt",
-    "out", "receipt_path"}``. ``ValueError`` for an unwired engine or an
-    invalid ``shaft_source``.
+    Loads the settings (``shaft_source`` and ``method`` override theirs when
+    given) and the bundle, runs :func:`kinetic_match` (inverse dynamics) or
+    :func:`feedback_tracked_kinetic_match` on the MuJoCo adapter, saves the
+    bundle with efforts to ``out`` and the receipt beside it. Returns
+    ``{"receipt", "out", "receipt_path"}``. ``ValueError`` for an unwired
+    engine or an invalid ``shaft_source``/``method``.
     """
     from src.shared.python.motion_matching.multi_engine_torque_allocator import (
         MujocoForceAdapter,
@@ -416,12 +637,24 @@ def run_kinetic_match(
     settings = load_settings(settings_path)
     if shaft_source is not None:
         settings = replace(settings, shaft_source=shaft_source)
+    if method is not None:
+        settings = replace(settings, method=method)
     if settings.engine != "mujoco":
         raise ValueError("only the mujoco engine is wired")
     loaded = InputBundle.load(bundle)
-    matched, receipt = kinetic_match(
-        loaded, settings, MujocoForceAdapter(loaded.spec_bytes)
-    )
+    if settings.method == TRACKED_METHOD:
+        adapter = MujocoForceAdapter(loaded.spec_bytes)
+        passive = tuple(adapter.coordinate_order[i] for i in passive_indices(adapter))
+        matched, receipt = feedback_tracked_kinetic_match(
+            loaded,
+            settings,
+            lambda spec, t, q, g: _default_track(spec, t, q, g, loaded),
+            passive_names=passive,
+        )
+    else:
+        matched, receipt = kinetic_match(
+            loaded, settings, MujocoForceAdapter(loaded.spec_bytes)
+        )
     matched.save(out)
     receipt_path = out.with_suffix(".kinetic_receipt.json")
     receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
@@ -434,8 +667,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("bundle", type=Path, help="kinematic input bundle (.npz)")
     parser.add_argument("out", type=Path, help="output bundle with efforts (.npz)")
     parser.add_argument("--settings", type=Path, default=SETTINGS_PATH)
+    parser.add_argument(
+        "--method",
+        choices=METHODS,
+        default=None,
+        help="inverse_dynamics_allocation (default) or feedback_tracked_dynamics",
+    )
     args = parser.parse_args(argv)
-    result = run_kinetic_match(args.bundle, args.out, settings_path=args.settings)
+    result = run_kinetic_match(
+        args.bundle, args.out, settings_path=args.settings, method=args.method
+    )
     receipt = result["receipt"]
     logging.basicConfig(level=logging.INFO)
     logger.info("kinetic match %s: %s", receipt["verdict"], receipt["reasons"])

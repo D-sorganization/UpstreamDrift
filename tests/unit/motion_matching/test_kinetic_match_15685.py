@@ -61,6 +61,7 @@ def _bundle(frames: int = 40, dt: float = 0.01):
     q[:, 8] = 0.5 * t  # c, breaks the closure c == a
     return SimpleNamespace(
         coordinate_order=ORDER,
+        spec_order=NATIVE,
         dt_s=dt,
         reference_q=q,
         efforts=np.zeros((frames - 1, 9)),
@@ -255,6 +256,94 @@ def test_the_response_shaft_reports_no_mismatch() -> None:
     assert receipt["shaft_mismatch_n_m"] == 0.0
 
 
+def _fake_track(drift_root: float = 0.0, drift_joint: float = 0.01, peak: float = 12.0):
+    calls = {}
+
+    def track(spec_bytes, times, q_native, gains):
+        calls.update(spec_bytes=spec_bytes, times=times, q=q_native, gains=gains)
+        actual = np.array(q_native, dtype=float)
+        actual[:, 0] += drift_root
+        actual[:, 6] += drift_joint
+        efforts = np.zeros((len(times) - 1, q_native.shape[1]))
+        efforts[:, 7] = peak
+        return SimpleNamespace(
+            spec_bytes=spec_bytes,
+            coordinate_order=NATIVE,
+            dt_s=float(times[1] - times[0]),
+            reference_q=actual,
+            reference_v=np.zeros_like(actual),
+            efforts=efforts,
+            target_time_s=np.array(times, dtype=float),
+            target_q=np.array(q_native, dtype=float),
+            provenance={"max_pose_drift_m": 1e-9},
+        )
+
+    return track, calls
+
+
+def test_feedback_tracked_match_keeps_target_and_reports_tracking() -> None:
+    """K1 (#15685): tracked dynamics bundle out, target kept, receipt honest."""
+    track, calls = _fake_track(drift_root=0.02, drift_joint=0.03)
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    settings = _settings(
+        tracker_upper_body_omega_rad_s=40.0,
+        tracker_leg_omega_rad_s=15.0,
+        tracker_root_regulation=(100.0, 20.0),
+    )
+    out, receipt = km.feedback_tracked_kinetic_match(
+        bundle, settings, track, passive_names=("b",)
+    )
+    gains = calls["gains"]
+    assert gains["upper_body_omega_rad_s"] == 40.0
+    assert gains["lower_limb_omega_rad_s"] == 15.0
+    assert gains["root_regulation"] == (100.0, 20.0)
+    assert gains["balance"] == (60.0, 15.0)
+    assert receipt["replay_mode"] == "feedback_tracked_dynamics"
+    assert receipt["method"] == km.TRACKED_METHOD
+    assert "null space" in receipt["null_space"]
+    assert receipt["closure_residual_m"] == pytest.approx(1e-9)
+    assert receipt["shaft_coordinates"] == ["b"]
+    # Actual (drifted) states are the bundle reference; the target is kept.
+    assert out.reference_q[:, 0].mean() == pytest.approx(0.02, abs=0.01)
+    assert out.target_q is not None
+    np.testing.assert_allclose(out.target_q[:, 7], bundle.reference_q[:, 6], atol=0.05)
+    err = receipt["tracking_error"]
+    assert err["joint_max_abs_rad"] == pytest.approx(0.03, abs=1e-9)
+    assert err["pelvis_translation_max_m"] == pytest.approx(0.02, abs=1e-9)
+    assert err["at_impact"]["joint_max_abs_rad"] == pytest.approx(0.03, abs=1e-9)
+    assert err["at_impact"]["pelvis_translation_m"] == pytest.approx(0.02, abs=1e-9)
+    assert len(err["series"]["time_s"]) == len(err["series"]["joint_max_abs_rad"])
+    assert receipt["peaks"]["effort_n_m"] == pytest.approx(12.0)
+    assert receipt["peaks"]["effort_coordinate"] == "a"
+    assert out.provenance["replay_mode"] == "feedback_tracked_dynamics"
+    assert out.provenance["kinetic_match"] == receipt
+    json.dumps(receipt)
+
+
+def test_feedback_tracked_receipt_records_missed_bands_not_hidden() -> None:
+    """K2 (#15685): settings that miss the stated bands are recorded."""
+    track, _ = _fake_track(drift_root=0.5, drift_joint=0.01)
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    assert receipt["verdict"] == "implausible"
+    assert any("pelvis" in r for r in receipt["reasons"])
+
+
+def test_tracker_settings_are_committed_and_validated() -> None:
+    settings = km.load_settings()
+    assert settings.tracker_upper_body_omega_rad_s > 0
+    assert settings.tracker_leg_omega_rad_s > 0
+    assert settings.tracker_balance == (60.0, 15.0)
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_leg_omega_rad_s=0.0)
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_balance=(1.0,))
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_root_regulation=(-1.0, 2.0))
+
+
 def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
     """The allocator scatters ``tau[actuated_indices]``; a tuple of ints would
     be read as one index per axis and fail on the 1-D torque vector."""
@@ -263,3 +352,113 @@ def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
     tau = np.zeros(adapter.nv)
     tau[wrapped.actuated_indices] = (1.0, 2.0, 3.0)
     np.testing.assert_array_equal(tau[6:], (1.0, 2.0, 3.0))
+
+
+def test_tracker_gains_defaults_and_build_tracking_controller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TrackerGains preserves pipeline BALANCE default and feeds kkt controller."""
+    from src.shared.python.motion_matching import full_body_forward_dynamics as fs
+    from src.shared.python.motion_matching.pipeline import dynamics
+    from src.shared.python.motion_matching.pipeline.constants import (
+        BALANCE,
+        OMEGA_RAD_S,
+    )
+
+    default_gains = dynamics.TrackerGains.from_mapping(None)
+    assert default_gains.omega_rad_s == OMEGA_RAD_S
+    assert default_gains.zeta == 1.0
+    assert default_gains.balance == BALANCE
+    assert default_gains.root_regulation is None
+
+    disabled_balance = dynamics.TrackerGains.from_mapping({"balance": None})
+    assert disabled_balance.balance is None
+
+    captured: dict[str, object] = {}
+
+    def fake_freqs(sim, *, upper_body: float, lower_limb: float) -> np.ndarray:
+        captured["upper_body"] = upper_body
+        captured["lower_limb"] = lower_limb
+        return np.array([upper_body, lower_limb])
+
+    def fake_controller(sim, times, q_track, **kwargs: object) -> str:
+        captured.update(kwargs)
+        return "controller"
+
+    monkeypatch.setattr(fs, "joint_natural_frequencies", fake_freqs)
+    monkeypatch.setattr(fs, "tracking_controller", fake_controller)
+
+    custom = dynamics.TrackerGains.from_mapping(
+        {
+            "upper_body_omega_rad_s": 42.0,
+            "lower_limb_omega_rad_s": 18.0,
+            "zeta": 0.9,
+            "balance": [50.0, 10.0],
+            "root_regulation": [80.0, 12.0],
+        }
+    )
+    out = dynamics.build_tracking_controller(
+        SimpleNamespace(),
+        np.array([0.0, 0.01]),
+        np.zeros((2, 9)),
+        gains=custom,
+    )
+    assert out == "controller"
+    assert captured["upper_body"] == 42.0
+    assert captured["lower_limb"] == 18.0
+    assert captured["zeta"] == 0.9
+    assert captured["balance"] == (50.0, 10.0)
+    assert captured["root_regulation"] == (80.0, 12.0)
+
+
+def test_generate_tracked_bundle_forwards_tracker_gains_and_keeps_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TrackingOptions threads tracker_gains while keeping reference APIs <= 8 params."""
+    import inspect
+
+    from src.shared.python.motion_matching.pipeline import dynamics
+    from src.shared.python.motion_matching.same_input import reference
+    from src.shared.python.motion_matching.same_input.integrator import Rollout
+
+    for fn in (
+        dynamics.build_tracking_controller,
+        reference.closed_loop,
+        reference.generate_reference_bundle,
+        reference.generate_tracked_bundle,
+    ):
+        assert len(inspect.signature(fn).parameters) <= 8
+
+    captured: dict[str, object] = {}
+    rollout = Rollout(
+        time_s=np.arange(3) * 0.001,
+        q=np.zeros((3, 1)),
+        v=np.zeros((3, 1)),
+        efforts=np.zeros((2, 1)),
+        pose_drift=np.zeros(3),
+    )
+
+    def fake_rollout(
+        engine: str,
+        spec_bytes: bytes,
+        track_time_s: np.ndarray,
+        q_track: np.ndarray,
+        options: reference.TrackingOptions,
+    ) -> Rollout:
+        captured["engine"] = engine
+        captured["options"] = options
+        return rollout
+
+    monkeypatch.setattr(reference, "_closed_loop_rollout", fake_rollout)
+    gains = {"upper_body_omega_rad_s": 35.0, "lower_limb_omega_rad_s": 15.0}
+    bundle = reference.generate_tracked_bundle(
+        b'{"coordinate_order": ["joint"]}',
+        np.arange(3) * 0.001,
+        np.zeros((3, 1)),
+        options=reference.TrackingOptions(tracker_gains=gains),
+    )
+    assert captured["engine"] == "mujoco"
+    seen_options = captured["options"]
+    assert isinstance(seen_options, reference.TrackingOptions)
+    assert seen_options.tracker_gains == gains
+    assert bundle.provenance["tracker_gains"] == gains
