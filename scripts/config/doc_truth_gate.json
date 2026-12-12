@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "path": "README.md",
+      "receipts": []
+    },
+    {
+      "path": "reports/PRODUCTION_READINESS_REPORT.md",
+      "receipts": [
+        "docs/development/full_body_models/evidence/fb6_parity/parity_report.json",
+        "src/config/impact_acceptance.json"
+      ]
+    },
+    {
+      "path": "docs/engines/engine_capabilities.md",
+      "receipts": [
+        "src/config/engine_capability_matrix.v2.json"
+      ]
+    }
+  ],
+  "disqualifying_statuses": ["blocked", "rejected"],
+  "disqualifying_release_claims": ["code_verified_only"],
+  "unverified_statuses": ["claimed", "open", "partial", "unverified", "pending"],
+  "deployment_claim_patterns": [
+    "production[- ]ready",
+    "approved for production",
+    "ready for (?:immediate )?production deployment",
+    "suitable for (?:immediate )?deployment",
+    "physically accepted",
+    "parity (?:is )?accepted"
+  ],
+  "qualifier_patterns": [
+    "\\bnot\\b",
+    "\\bno longer\\b",
+    "\\brejected\\b",
+    "\\bblocked\\b",
+    "\\bcode_verified_only\\b",
+    "\\bwithheld\\b",
+    "\\bdisqualified\\b",
+    "\\bcannot\\b",
+    "\\bnever\\b"
+  ],
+  "disclosure_tokens": [
+    "blocked",
+    "rejected",
+    "code_verified_only",
+    "claimed",
+    "not verified",
+    "not accepted",
+    "withheld",
+    "disqualified",
+    "unverified"
+  ]
+}

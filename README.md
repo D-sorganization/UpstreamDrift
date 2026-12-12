@@ -363,13 +363,16 @@ For OpenSim and MyoSuite, initialize the optional model submodules (see
 default MuJoCo-focused workspace.
 
 <p align="center">
-  <img src="docs/development/full_body_models/evidence/fb6_parity/replays/overlay_mujoco_3f94aa92f28a.gif" alt="MuJoCo overlay replay of the same swing shown through Drake and Pinocchio" width="480"/>
+  <img src="docs/development/full_body_models/evidence/fb6_parity/replays/overlay_mujoco_3f94aa92f28a.gif" alt="REJECTED MuJoCo overlay replay of the same swing shown through Drake and Pinocchio" width="480"/>
 </p>
 
-The same swing replayed through MuJoCo (shown), Drake, and Pinocchio —
-the multi-backend architecture behind
-`python launch_upstream_drift.py --engine <name>`. Compare the overlays
-in the [cross-engine parity evidence](docs/development/full_body_models/evidence/fb6_parity/parity_report.json).
+REJECTED parity evidence: the same swing replayed through MuJoCo (shown),
+Drake, and Pinocchio. The
+[cross-engine parity receipt](docs/development/full_body_models/evidence/fb6_parity/parity_report.json)
+records `status: REJECTED` and `is_physically_accepted: false` (whole-marker
+RMSE 2.4–2.8 m, closure residuals up to 2.7 m), so the overlay illustrates the
+multi-backend architecture behind
+`python launch_upstream_drift.py --engine <name>` and is not parity evidence.
 
 | Engine                                                       | Strengths                                                                   |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------- |

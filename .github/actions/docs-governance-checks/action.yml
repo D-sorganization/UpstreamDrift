@@ -45,6 +45,10 @@ runs:
       shell: bash
       run: python3 scripts/check_doc_size_budget.py
 
+    - name: Validate document claims against JSON receipts
+      shell: bash
+      run: python3 scripts/check_doc_truth_gate.py
+
     - name: Validate document title capitalization
       shell: bash
       env:
@@ -61,5 +65,6 @@ runs:
       run: >-
         python -m pytest
         tests/scripts/test_doc_governance_checks.py
+        tests/scripts/test_doc_truth_gate.py
         tests/scripts/test_design_manual_governance_contract.py
         tests/scripts/test_document_title_case.py -q
