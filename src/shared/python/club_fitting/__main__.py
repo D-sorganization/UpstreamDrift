@@ -16,7 +16,11 @@ import logging
 from pathlib import Path
 import sys
 
-from src.shared.python.club_fitting.flex_sweep import FlexRow, run_flex_sweep
+from src.shared.python.club_fitting.flex_sweep import (
+    DISCLOSURES,
+    FlexRow,
+    run_flex_sweep,
+)
 
 logger = logging.getLogger(__name__)
 OUTPUT_STEM = "flex_sweep"
@@ -55,7 +59,13 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
     traces = {r.flex: r.bend.to_dict() for r in rows if r.bend is not None}
     flights = {r.flex: r.flight.to_dict() for r in rows if r.flight is not None}
     shapes = {r.flex: r.shape.to_dict() for r in rows if r.shape is not None}
-    payload = {"rows": records, "traces": traces, "flights": flights}
+    payload = {
+        "rows": records,
+        "traces": traces,
+        "flights": flights,
+        "ei_profile_provenance": rows[0].ei_profile_provenance,
+        "disclosures": dict(DISCLOSURES),
+    }
     payload["shapes"] = shapes
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     csv_path = out_dir / f"{OUTPUT_STEM}.csv"
