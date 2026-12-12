@@ -102,7 +102,8 @@ TWO_LINK_URDF = """<robot name="two_link">
 @pytest.mark.requires_pinocchio
 def test_compute_zvcf_v2_matches_coupled_mass_solve_on_real_two_dof_model() -> None:
     """A real 2-DOF model with off-diagonal inertia must solve against full M."""
-    pytest.importorskip("pinocchio")
+    if not engine_module.PINOCCHIO_AVAILABLE or "pin" not in vars(engine_module):
+        pytest.skip("Pinocchio bindings are not available")
     engine = engine_module.PinocchioPhysicsEngine()
     engine.load_from_string(TWO_LINK_URDF, "urdf")
 
