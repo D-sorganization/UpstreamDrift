@@ -88,10 +88,17 @@ def test_assumed_slots_are_surfaced_not_silent(spec: dict) -> None:
     assert not set(vec.assumed_slots) & set(vec.verified_slots)
     assert "TorsoInput" in vec.verified_slots
     assert "LEInput" in vec.verified_slots and "knee_angle_r" in vec.verified_slots
-    # Neck and sagittal spine axes resolved from the model frames (NSX-04 review).
-    for name in ("NeckInputX", "NeckInputY", "NeckInputZ", "SpineInputY", "LWInputY"):
+    # Neck and spine axes resolved from the model frames or a cited source.
+    for name in (
+        "NeckInputX",
+        "NeckInputY",
+        "NeckInputZ",
+        "SpineInputX",
+        "SpineInputY",
+        "LWInputY",
+    ):
         assert name in vec.verified_slots, name
-    for name in ("SpineInputX", "LSInputX", "LSInputY", "LSInputZ", "LFInput"):
+    for name in ("LSInputX", "LSInputY", "LSInputZ", "LFInput"):
         assert name in vec.assumed_slots, name
     assert "mtp_angle_r" in vec.assumed_slots
     assert vec.warnings and "ASSUMED" in vec.warnings[0]
@@ -298,6 +305,30 @@ def test_capacity_reproduces_cited_value(slot: str, direction: str) -> None:
         vec.tau_max_positive_nm if direction == "positive" else vec.tau_max_negative_nm
     )
     assert got[0] == pytest.approx(nm, abs=0.01)
+
+
+def test_spine_input_x_cites_pan_2025_lateral_bending() -> None:
+    """SpineInputX (L5/S1 lateral bend) is CIT-PAN-2025, not a placeholder.
+
+    Pan 2025 reports male median absolute isometric trunk torques of 71.3 Nm
+    for left and 63.2 Nm for right lateral bending. Positive SpineInputX is
+    right lateral bend (rotation about forward +X), so positive = 63.2 and
+    negative = 71.3. The values are Nm, not rescaled, from 61 asymptomatic
+    men under a seated isometric MVC protocol.
+    """
+    entries = {(e["joint_slot"], e["direction"]): e for e in _torque_entries()}
+    expected = {"negative": (71.3, "left"), "positive": (63.2, "right")}
+    for direction, (nm, side) in expected.items():
+        entry = entries[("SpineInputX", direction)]
+        assert entry["verification_status"] == "VERIFIED"
+        assert entry["assumed"] is False
+        assert entry["source"]["citation_id"] == "CIT-PAN-2025"
+        assert entry["source"]["location"].startswith("Results")
+        assert side in entry["motion"]
+        assert entry["tau_max_nm"] == pytest.approx(nm)
+        assert entry["scaling_rule"]["rule"] == "none"
+        assert entry["population"]["n"] == 61
+        assert "median" in entry["population"]["measurement"].lower()
 
 
 def test_every_anatomical_slot_is_verified_or_states_what_was_not_found() -> None:
