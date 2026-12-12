@@ -20,6 +20,7 @@ from src.shared.python.physics.rust_kernel import (
     create_contact_parameters,
     create_integrator_config,
     get_kernel_info,
+    is_rust_available,
 )
 
 
@@ -54,9 +55,10 @@ class TestParityRK4:
 
     def test_integrator_config_consistency(self) -> None:
         """IntegratorConfig from adapter should have valid defaults."""
+        if not is_rust_available():
+            pytest.skip("upstream_physics Rust wheel not available (#16535)")
         config = create_integrator_config()
         assert config is not None
-        # Should work whether Rust or fallback
         if isinstance(config, dict):
             assert config["dt"] > 0
             assert config["max_steps"] > 0
@@ -95,6 +97,8 @@ class TestParityContactModel:
 
     def test_contact_params_consistency(self) -> None:
         """ContactParameters from adapter should have valid defaults."""
+        if not is_rust_available():
+            pytest.skip("upstream_physics Rust wheel not available (#16535)")
         params = create_contact_parameters()
         assert params is not None
         if isinstance(params, dict):
@@ -160,7 +164,7 @@ class TestKernelDiagnostics:
     def test_kernel_info_reports_backend(self) -> None:
         """Kernel info should report which backend is active."""
         info = get_kernel_info()
-        assert info["backend"] in ("rust", "python-fallback")
+        assert info["backend"] in ("rust", "unavailable")
 
     def test_backend_consistency(self) -> None:
         """Backend string should match rust_available flag."""
@@ -168,7 +172,7 @@ class TestKernelDiagnostics:
         if info["rust_available"]:
             assert info["backend"] == "rust"
         else:
-            assert info["backend"] == "python-fallback"
+            assert info["backend"] == "unavailable"
 
 
 if __name__ == "__main__":
