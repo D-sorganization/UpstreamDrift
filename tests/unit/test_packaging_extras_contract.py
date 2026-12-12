@@ -154,6 +154,73 @@ def test_rust_extra_covers_all_maturin_crates() -> None:
         )
 
 
+def _requirement_name(spec: str) -> str:
+    """Return the normalized distribution name from a PEP 508 requirement."""
+    match = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+    assert match is not None, f"Unparseable requirement: {spec!r}"
+    return match.group(1).lower().replace("_", "-")
+
+
+def _expand_extra(optional_deps: dict[str, list[str]], extra: str) -> set[str]:
+    """Return every distribution name reachable from ``extra``, following self-extras."""
+    names: set[str] = set()
+    pending = [extra]
+    seen: set[str] = set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for spec in optional_deps[current]:
+            name = _requirement_name(spec)
+            names.add(name)
+            extras_match = re.match(r"^[^\[]+\[([^\]]+)\]", spec)
+            # Only self-references name our own extras; imageio[ffmpeg] and
+            # uvicorn[standard] are third-party package extras, not groups.
+            if extras_match is not None and name == "upstream-drift":
+                pending.extend(
+                    part.strip() for part in extras_match.group(1).split(",")
+                )
+    return names
+
+
+def test_all_extra_excludes_unpublished_maturin_crates() -> None:
+    """``pip install -e '.[all]'`` must not look up unpublished PyPI Rust crates.
+
+    The Maturin extension crates under ``rust_core/`` are built locally with
+    maturin; they are not published to PyPI. Pulling the ``rust`` extra into
+    ``all`` therefore breaks a clean install with
+    ``No matching distribution found for upstream-physics`` (#16550).
+    """
+    pyproject_path = REPO_ROOT / "pyproject.toml"
+    with open(pyproject_path, "rb") as f:
+        data = tomllib.load(f)
+
+    optional_deps = data.get("project", {}).get("optional-dependencies", {})
+    assert "all" in optional_deps, "pyproject.toml must define an 'all' extra"
+
+    all_closure = _expand_extra(optional_deps, "all")
+
+    local_crates: set[str] = set()
+    for crate_pyproject in sorted((REPO_ROOT / "rust_core").glob("*/pyproject.toml")):
+        with open(crate_pyproject, "rb") as f:
+            crate_data = tomllib.load(f)
+        crate_name = crate_data.get("project", {}).get("name")
+        assert crate_name, f"Missing [project].name in {crate_pyproject}"
+        local_crates.add(crate_name.lower().replace("_", "-"))
+
+    unpublished = sorted(all_closure & local_crates)
+    assert not unpublished, (
+        "The 'all' extra pulls unpublished PyPI Rust crates: "
+        f"{unpublished}. Remove the 'rust' extra from 'all'; build the Rust "
+        "kernel locally with maturin instead (see CONTRIBUTING.md)."
+    )
+
+    # Guard against a trivial fix that empties `all` instead of dropping `rust`.
+    assert "upstream-drift" in all_closure
+    assert "pytest" in all_closure, "'all' must still aggregate the dev extra"
+
+
 def test_deploy_directory_is_populated() -> None:
     deploy_dir = REPO_ROOT / "deploy"
     readme_path = deploy_dir / "README.md"

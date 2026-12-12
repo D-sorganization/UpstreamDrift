@@ -22,6 +22,10 @@ This guide focuses on contribution flow and the minimum local steps to prepare a
 git clone https://github.com/D-sorganization/UpstreamDrift.git
 cd UpstreamDrift
 
+# Initialize the pinned shared Tools submodule (required by build_hooks.py
+# during the editable install; an empty vendor/ud-tools breaks the build)
+git submodule update --init --recursive vendor/ud-tools
+
 # Create virtual environment
 python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
@@ -53,6 +57,10 @@ Adding a new Python dependency starts in `pyproject.toml`. Run
 the canonical source and generated artifacts together.
 
 ### Rust kernel development
+
+The Maturin extension crates under `rust_core/` are not published to PyPI, so
+the `rust` extra is excluded from `pip install -e ".[all]"`; install it only
+against a local build (or a private index). Build the kernel with maturin.
 
 The Rust workspace no longer requires a sibling `../Tools` checkout just to
 build `upstream-physics`. `tools-core` is fetched automatically from a pinned
