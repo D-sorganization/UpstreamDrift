@@ -526,6 +526,48 @@ def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
     }
 
 
+def _curl_fields(curl: Mapping) -> dict[str, Any]:
+    """The curl settings: step, limits, synergy and arch passes."""
+    return {
+        "curl": CurlSettings(
+            step_rad=math.radians(float(curl["step_deg"])),
+            bisection_steps=int(curl["bisection_steps"]),
+            contact_tolerance_m=float(curl["contact_tolerance_m"]),
+            penetration_allowance_m=float(curl["penetration_allowance_m"]),
+        ),
+        "limits_deg": tuple(
+            (k, _pair(v, f"limits_deg.{k}")) for k, v in curl["limits_deg"].items()
+        ),
+        "pip_per_mcp": float(curl["synergy"]["pip_per_mcp"]),
+        "dip_per_pip": float(curl["synergy"]["dip_per_pip"]),
+        "wrap_scan_samples": int(curl["wrap_scan_samples"]),
+        "arch_passes": int(curl["arch_passes"]),
+        "arch_gain": tuple((k, float(v)) for k, v in curl["arch_gain"].items()),
+        "arch_limit_deg": tuple(
+            (k, float(v)) for k, v in curl["arch_limit_deg"].items()
+        ),
+    }
+
+
+def _thumb_fields(thumb: Mapping) -> dict[str, Any]:
+    """The thumb's swing, press and palm-cup settings."""
+    return {
+        "thumb_max_swing_deg": float(thumb["max_swing_deg"]),
+        "thumb_max_twist_deg": float(thumb["max_twist_deg"]),
+        "thumb_press_range_deg": _pair(thumb["press_range_deg"], "press_range_deg"),
+        "thumb_mcp_limits_deg": _pair(thumb["mcp_limits_deg"], "mcp_limits_deg"),
+        "thumb_ip_limits_deg": _pair(thumb["ip_limits_deg"], "ip_limits_deg"),
+        "thumb_straight_ip_limit_deg": float(thumb["straight_ip_limit_deg"]),
+        "palm_cup_max_deg": _non_negative(
+            thumb["palm_cup_max_deg"], "palm_cup_max_deg"
+        ),
+        "palm_cup_step_deg": _positive(thumb["palm_cup_step_deg"], "palm_cup_step_deg"),
+        "palm_cup_pivot_fraction": _non_negative(
+            thumb["palm_cup_pivot_fraction"], "palm_cup_pivot_fraction"
+        ),
+    }
+
+
 def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
     """Validate a settings mapping. Raises ``ValueError``/``KeyError`` if bad."""
     rgb = tuple(_unit_interval(x, "skin_rgb") for x in raw["skin_rgb"])
@@ -571,32 +613,8 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         index_knuckle_flexion_deg=_non_negative(
             pre["index_knuckle_flexion_deg"], "index_knuckle_flexion_deg"
         ),
-        curl=CurlSettings(
-            step_rad=math.radians(float(curl["step_deg"])),
-            bisection_steps=int(curl["bisection_steps"]),
-            contact_tolerance_m=float(curl["contact_tolerance_m"]),
-            penetration_allowance_m=float(curl["penetration_allowance_m"]),
-        ),
-        limits_deg=tuple(
-            (k, _pair(v, f"limits_deg.{k}")) for k, v in curl["limits_deg"].items()
-        ),
-        pip_per_mcp=float(curl["synergy"]["pip_per_mcp"]),
-        dip_per_pip=float(curl["synergy"]["dip_per_pip"]),
-        wrap_scan_samples=int(curl["wrap_scan_samples"]),
-        arch_passes=passes,
-        arch_gain=tuple((k, float(v)) for k, v in curl["arch_gain"].items()),
-        arch_limit_deg=tuple((k, float(v)) for k, v in curl["arch_limit_deg"].items()),
-        thumb_max_swing_deg=float(thumb["max_swing_deg"]),
-        thumb_max_twist_deg=float(thumb["max_twist_deg"]),
-        thumb_press_range_deg=_pair(thumb["press_range_deg"], "press_range_deg"),
-        thumb_mcp_limits_deg=_pair(thumb["mcp_limits_deg"], "mcp_limits_deg"),
-        thumb_ip_limits_deg=_pair(thumb["ip_limits_deg"], "ip_limits_deg"),
-        thumb_straight_ip_limit_deg=float(thumb["straight_ip_limit_deg"]),
-        palm_cup_max_deg=_non_negative(thumb["palm_cup_max_deg"], "palm_cup_max_deg"),
-        palm_cup_step_deg=_positive(thumb["palm_cup_step_deg"], "palm_cup_step_deg"),
-        palm_cup_pivot_fraction=_non_negative(
-            thumb["palm_cup_pivot_fraction"], "palm_cup_pivot_fraction"
-        ),
+        **_curl_fields(curl),
+        **_thumb_fields(thumb),
         **_thumb_turn_fields(thumb),
         **_pair_fields(raw["pair"]),
         frame_excluded_bones=tuple(
@@ -647,4 +665,5 @@ def load_settings_mapping() -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def default_settings() -> SkinnedHumanSettings:
+    """The shipped settings, loaded from the JSON config."""
     return settings_from_mapping(load_settings_mapping())

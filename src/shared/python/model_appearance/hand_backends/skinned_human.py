@@ -819,16 +819,33 @@ def _arched_hand(
     return hand, settings
 
 
-def _solve_right_hand(
+@dataclass(frozen=True)
+class _RightHandSetup:
+    """The sized, arched hand and grip obstacles one right-hand solve needs."""
+
+    hand: _GripHand
+    settings: SkinnedHumanSettings
+    skin: SkinnedHandAsset
+    targets: _RightHandTargets
+    grip: ObstacleDistance
+    other: ObstacleDistance | None
+    soft: ObstacleDistance
+    mine: ObstacleDistance
+    thumb_radius_m: float
+    crook: dict[str, float]
+    obstacle: ObstacleDistance
+    pad: ObstacleDistance | None
+    points: Array | None
+
+
+def _right_hand_setup(
     spec: GripSpec,
     side: HandSide,
     grip_radius_m: float,
     settings: SkinnedHumanSettings,
-    given: Mapping[str, float] | None,
-    pair: _Scene | None = None,
-) -> _SolvedHand:
-    """Pose one hand as a right hand, around ``pair`` if it is one of a pair
-    (default: the bare grip)."""
+    pair: _Scene | None,
+) -> _RightHandSetup:
+    """Size and arch the hand for ``side`` and build its grip obstacles."""
     paired = pair is not None
     size = spec.hand_size
     solve, skin = _sized_assets(size.length_m, size.breadth_m, settings)
@@ -853,11 +870,50 @@ def _solve_right_hand(
     other = scene(settings.squeeze_palm_depth_m, palm=True) if paired else None
     soft = scene(settings.squeeze_finger_depth_m)
     thumb_radius_m = grip_radius_m - settings.squeeze_finger_depth_m
-    arch = {f"meta_{f}": 0.0 for f in FINGERS}
     # The hand is seated with the forefinger knuckle already flexed, so the
     # club lies in the crook of that finger and the finger can wrap (#15182).
     knuckle = math.radians(settings.index_knuckle_flexion_deg)
     crook = {} if spec.trigger_finger else {"index_prox": knuckle}
+    mine = bare(settings.squeeze_finger_depth_m)
+    return _RightHandSetup(
+        hand,
+        settings,
+        skin,
+        targets,
+        grip,
+        other,
+        soft,
+        mine,
+        thumb_radius_m,
+        crook,
+        obstacle,
+        pad,
+        points,
+    )
+
+
+def _solve_right_hand(
+    spec: GripSpec,
+    side: HandSide,
+    grip_radius_m: float,
+    settings: SkinnedHumanSettings,
+    given: Mapping[str, float] | None,
+    pair: _Scene | None = None,
+) -> _SolvedHand:
+    """Pose one hand as a right hand, around ``pair`` if it is one of a pair
+    (default: the bare grip)."""
+    paired = pair is not None
+    setup = _right_hand_setup(spec, side, grip_radius_m, settings, pair)
+    hand, settings, skin, targets = (
+        setup.hand,
+        setup.settings,
+        setup.skin,
+        setup.targets,
+    )
+    grip, other, soft, mine = setup.grip, setup.other, setup.soft, setup.mine
+    thumb_radius_m, crook = setup.thumb_radius_m, setup.crook
+    obstacle, pad, points = setup.obstacle, setup.pad, setup.points
+    arch = {f"meta_{f}": 0.0 for f in FINGERS}
     if given is not None:
         arch = {k: float(given.get(k, 0.0)) for k in arch}
         _seat_flat_hand(hand, targets, grip, {**arch, **crook}, other)
@@ -875,7 +931,6 @@ def _solve_right_hand(
     # Of a pair, the fingers that hold the grip aim for the grip itself; the
     # other hand is only in their way. The rest may come to rest on it.
     held = settings.pair_grip_fingers if paired else ()
-    mine = bare(settings.squeeze_finger_depth_m)
 
     def wrap(start: Mapping[str, float], samples: int | None = None) -> dict:
         """Wrap the fingers; with ``samples`` given, the first pass, on which
