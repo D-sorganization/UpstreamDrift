@@ -594,6 +594,7 @@ class ClubInHands:
         self.data.qvel[dof + 3 : dof + 6] = state.rotation.T @ state.omega_rad_s
 
     def club_state(self) -> RigidBodyState:
+        """Return the current world-frame rigid-body state of the club."""
         from src.engines.physics_engines.mujoco.python.grip_bushing import body_state
 
         return body_state(self._mj, self.model, self.data, self._club)
