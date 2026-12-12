@@ -39,6 +39,11 @@ ENFORCE_ENV_VAR = "UD_ENFORCE_SUITE_MARKERS"
 #: Environment variable that allows current baseline debt but rejects drift.
 RATCHET_ENV_VAR = "UD_RATCHET_SUITE_MARKERS"
 
+#: Environment variable that flips pytest collection errors from reported to
+#: hard-failing in the suite-marker baseline workflow (issue #16611). The
+#: flip is armed by that workflow now that the #16552 shadow pilot has landed.
+HARD_FAIL_COLLECTION_ERRORS_ENV_VAR = "UD_HARD_FAIL_COLLECTION_ERRORS"
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_PATH = REPO_ROOT / "scripts" / "config" / "suite_marker_baseline.json"
 
@@ -70,6 +75,22 @@ def suite_markers_enforced() -> bool:
 def suite_marker_ratchet_enabled() -> bool:
     """Return True when missing suite markers should be checked against baseline."""
     return os.environ.get(RATCHET_ENV_VAR, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def collection_errors_hard_fail() -> bool:
+    """Return True when pytest collection errors should fail the baseline job.
+
+    Report-only by default; opt in with
+    ``UD_HARD_FAIL_COLLECTION_ERRORS`` set to a truthy value
+    (``1``/``true``/``yes``/``on``). Unmarked tests never fail under this
+    flag alone -- it only governs collection errors (issue #16611).
+    """
+    return os.environ.get(HARD_FAIL_COLLECTION_ERRORS_ENV_VAR, "").strip().lower() in {
         "1",
         "true",
         "yes",
