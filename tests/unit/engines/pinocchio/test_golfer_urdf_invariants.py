@@ -8,10 +8,16 @@ parity-spec §2.6 contract that the club is welded to a virtual
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import defusedxml.ElementTree as ElementTree  # type: ignore[import-untyped]
 import pytest
+
+if TYPE_CHECKING:  # annotations only; XML is parsed by defusedxml
+    import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - type annotations only
+
+pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).parents[4]
 GOLFER_URDF = (
@@ -26,14 +32,14 @@ GOLFER_IK_URDF = (
 def golfer_root() -> ET.Element:
     if not GOLFER_URDF.exists():
         pytest.skip(f"{GOLFER_URDF} not found")
-    return ET.parse(GOLFER_URDF).getroot()
+    return ElementTree.parse(GOLFER_URDF).getroot()
 
 
 @pytest.fixture(scope="module")
 def golfer_ik_root() -> ET.Element:
     if not GOLFER_IK_URDF.exists():
         pytest.skip(f"{GOLFER_IK_URDF} not found")
-    return ET.parse(GOLFER_IK_URDF).getroot()
+    return ElementTree.parse(GOLFER_IK_URDF).getroot()
 
 
 def _link_names(root: ET.Element) -> set[str]:
@@ -121,3 +127,95 @@ class TestHeaderDocumentation:
         text = GOLFER_IK_URDF.read_text(encoding="utf-8")
         assert "ik" in text.lower()
         assert "no club" in text.lower() or "club is tracked externally" in text.lower()
+
+
+def _inertia_tensor(link: ET.Element) -> tuple[float, ...]:
+    inertia = link.find("inertial/inertia")
+    assert inertia is not None, f"link {link.attrib.get('name')} has no inertia"
+    return tuple(
+        float(inertia.attrib[k]) for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+    )
+
+
+def _principal_moments(values: tuple[float, ...]) -> tuple[float, ...]:
+    np = pytest.importorskip("numpy")
+    ixx, iyy, izz, ixy, ixz, iyz = values
+    tensor = np.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]])
+    assert np.allclose(tensor, tensor.T), "inertia tensor must be symmetric"
+    return tuple(sorted(float(v) for v in np.linalg.eigvalsh(tensor)))
+
+
+class TestInertiaTensorGate:
+    """Every link tensor must be physically realizable (#16540)."""
+
+    @pytest.mark.parametrize("urdf_path", [GOLFER_URDF, GOLFER_IK_URDF])
+    def test_principal_moments_positive(self, urdf_path: Path) -> None:
+        root = ElementTree.parse(urdf_path).getroot()
+        for link in root.findall("link"):
+            if link.find("inertial") is None:
+                continue
+            for moment in _principal_moments(_inertia_tensor(link)):
+                assert moment > 0, f"{link.attrib['name']} non-positive moment"
+
+    @pytest.mark.parametrize("urdf_path", [GOLFER_URDF, GOLFER_IK_URDF])
+    def test_triangle_inequality_on_principal_moments(self, urdf_path: Path) -> None:
+        root = ElementTree.parse(urdf_path).getroot()
+        for link in root.findall("link"):
+            if link.find("inertial") is None:
+                continue
+            lo, mid, hi = _principal_moments(_inertia_tensor(link))
+            assert hi <= lo + mid + 1e-12, (
+                f"{link.attrib['name']}: I_max {hi} > sum of others {lo + mid}"
+            )
+
+    def test_shank_inertias_match_canonical_spec(self, golfer_ik_root) -> None:
+        """Both shanks: transverse moments equal (rod along Z), axial small."""
+        for name in ("left_shank", "right_shank"):
+            link = next(
+                el for el in golfer_ik_root.findall("link") if el.attrib["name"] == name
+            )
+            ixx, iyy, izz, ixy, ixz, iyz = _inertia_tensor(link)
+            assert (ixx, iyy, izz) == (0.0401, 0.0401, 0.0042), name
+            assert (ixy, ixz, iyz) == (0.0, 0.0, 0.0), name
+
+
+class TestExporterRejectsBadInertia:
+    def test_triangle_violation_raises(self) -> None:
+        from src.engines.physics_engines.pinocchio.python.dtack.utils.urdf_exporter import (  # noqa: E501
+            URDFExporter,
+        )
+
+        exporter = URDFExporter.__new__(URDFExporter)
+        body = {
+            "mass": 3.53,
+            "inertia": {
+                "ixx": 0.0401,
+                "iyy": 0.0042,
+                "izz": 0.0042,
+                "ixy": 0.0,
+                "ixz": 0.0,
+                "iyz": 0.0,
+            },
+        }
+        with pytest.raises(ValueError, match="triangle"):
+            exporter._generate_inertial(body)
+
+    def test_nonpositive_moment_raises(self) -> None:
+        from src.engines.physics_engines.pinocchio.python.dtack.utils.urdf_exporter import (  # noqa: E501
+            URDFExporter,
+        )
+
+        exporter = URDFExporter.__new__(URDFExporter)
+        body = {
+            "mass": 1.0,
+            "inertia": {
+                "ixx": -0.1,
+                "iyy": 0.01,
+                "izz": 0.01,
+                "ixy": 0.0,
+                "ixz": 0.0,
+                "iyz": 0.0,
+            },
+        }
+        with pytest.raises(ValueError, match="positive"):
+            exporter._generate_inertial(body)
