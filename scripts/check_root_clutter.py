@@ -117,6 +117,7 @@ def check_root_clutter(root: Path | None = None) -> list[str]:
 
 
 def main(root: Path | None = None) -> int:
+    """Run root clutter check and return 0 when clean, 1 on violations."""
     bad = check_root_clutter(root)
     if bad:
         print("Disallowed files or directories at repo root:", file=sys.stderr)
