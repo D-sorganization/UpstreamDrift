@@ -61,6 +61,7 @@ from src.shared.python.grip_contact.topology_contact import (
     topology_side_wrench,
 )
 from src.shared.python.motion_matching.contact_kernel import friction_secant_gain
+from src.shared.python.showcase.contact_guard import require_contact_geometry
 
 ENGINE = "mujoco_contact"
 DEFAULT_TIMESTEP_S = 1.0e-5
@@ -449,6 +450,7 @@ class ClubInHands:
             self.friction_time_s,
             third_arg,
         )
+        require_contact_geometry(xml, source="grip contact model")
         self.model = mj.MjModel.from_xml_string(xml)
         self.data = mj.MjData(self.model)
         self._stepped = False
