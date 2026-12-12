@@ -104,3 +104,18 @@ def test_contracts() -> None:
         affine.ZvcfCapabilitySpec("same_branch", True, True, "").require_supported(
             active_set=(1,), zero_active_set=(2,)
         )
+
+
+def test_fixed_state_guards() -> None:
+    for bad in ([False], [np.nan], [np.inf]):
+        with pytest.raises(affine.ZvcfNonFiniteInputError):
+            affine.validate_affine_inputs(bad, [0], [0], [[1]], 1)
+    with pytest.raises(affine.ZvcfShapeMismatchError):
+        affine.validate_affine_inputs([0, 0], [0], [0], [[1]], 1)
+    with pytest.raises(affine.ZvcfUnsupportedError):
+        affine.ZvcfCapabilitySpec(
+            "direct_operator", True, False, ""
+        ).require_supported()
+    affine.ZvcfCapabilitySpec("same_branch", False, True, "").require_supported(
+        active_set=(), zero_active_set=()
+    )

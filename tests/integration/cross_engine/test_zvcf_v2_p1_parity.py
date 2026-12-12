@@ -1,6 +1,7 @@
 """Compare the ODE backend with the pendulum engine on identical parameters."""
 
 import numpy as np
+import pytest
 
 from src.engines.physics_engines.pendulum.python.pendulum_physics_engine import (
     PendulumPhysicsEngine,
@@ -9,6 +10,7 @@ from src.shared.python.simulation_backends import GolfModelParams, ztcf_zvcf
 from src.shared.python.simulation_backends.ode_backend import ODEBackend
 
 
+@pytest.mark.integration
 def test_pendulum_parity() -> None:
     params = GolfModelParams.default()
     ode = ODEBackend(params)
