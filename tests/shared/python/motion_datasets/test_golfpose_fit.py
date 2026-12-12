@@ -8,6 +8,9 @@ and any RMSE above solver tolerance is the fit's own error.
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import mujoco
 import numpy as np
 import pytest
@@ -239,3 +242,18 @@ def test_invalid_confidence_threshold_fails_closed(model) -> None:
         fit_golfpose_sequence(
             model, _sequence(model), SITE_MAP, min_mean_confidence=1.5
         )
+
+
+def test_render_keyframes_script_public_functions_have_docstrings() -> None:
+    """The code-quality gate requires docstrings on public functions."""
+    script_path = (
+        Path(__file__).resolve().parents[4] / "scripts" / "render_golfpose_keyframes.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "render_golfpose_keyframes", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.render_keyframes.__doc__
+    assert module.main.__doc__

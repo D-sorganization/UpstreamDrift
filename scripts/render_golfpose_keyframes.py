@@ -53,6 +53,7 @@ def _nearest(time_s: np.ndarray, target: float) -> int:
 
 
 def render_keyframes(sequence: GolfPoseSequenceV1, out_dir: Path) -> list[Path]:
+    """Render one PNG per swing event and return the written paths."""
     trajectory = adapt_golfpose(sequence)
     names = list(trajectory.keypoints.names)
     positions = trajectory.keypoints.positions_m
@@ -97,6 +98,7 @@ def render_keyframes(sequence: GolfPoseSequenceV1, out_dir: Path) -> list[Path]:
 
 
 def main() -> int:
+    """Run the keyframe-render CLI and return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sequence", required=True, help="golfpose_v1 JSON file")
     parser.add_argument("--out-dir", required=True, help="PNG output directory")
