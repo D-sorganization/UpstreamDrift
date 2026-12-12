@@ -39,22 +39,24 @@ main() {
 
     echo "Detected: $OS $ARCH"
 
-    # Check for Python 3.11+
+    # Check for Python 3.11-3.12 (pyproject: requires-python = ">=3.11,<3.13")
     if command -v python3 &> /dev/null; then
         PY_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
         PY_MAJOR=$(echo "$PY_VERSION" | cut -d. -f1)
         PY_MINOR=$(echo "$PY_VERSION" | cut -d. -f2)
 
-        if [ "$PY_MAJOR" -ge 3 ] && [ "$PY_MINOR" -ge 11 ]; then
+        if [ "$PY_MAJOR" -eq 3 ] && [ "$PY_MINOR" -ge 11 ] && [ "$PY_MINOR" -lt 13 ]; then
             echo "✓ Python $PY_VERSION found"
         else
             echo "✗ Python 3.11+ required (found $PY_VERSION)"
-            echo "  Please install Python 3.11 or newer"
+            echo "  3.13 and newer are not supported yet"
+            echo "  Please install Python 3.11 or 3.12"
             exit 1
         fi
     else
         echo "✗ Python 3 not found"
-        echo "  Please install Python 3.11 or newer"
+        echo "  Python 3.11+ required; 3.13 and newer are not supported yet"
+        echo "  Please install Python 3.11 or 3.12"
         exit 1
     fi
 
