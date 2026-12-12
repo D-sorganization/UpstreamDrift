@@ -41,6 +41,7 @@ from src.shared.python.evidence_integrity.validators import (
     validate_evidence_manifest,
     validate_sha256_digest,
     validate_waiver_path,
+    validate_waiver_registry,
 )
 
 pytestmark = pytest.mark.unit
@@ -277,6 +278,23 @@ def test_c24_t03_accepts_canonical_repo_relative_posix_waiver_paths(
         tracking_issue="th_c36e4573bb7a",
     )
     assert waiver.target_path == good_path
+
+
+def test_c24_t03_waiver_registry_rejects_machine_local_paths(tmp_path: Path) -> None:
+    registry = tmp_path / "waivers.json"
+    registry.write_text(
+        json.dumps({"waivers": [{"id": "w1", "path": r"C:\Users\dev\clip.mp4"}]}),
+        encoding="utf-8",
+    )
+    failures = validate_waiver_registry(registry)
+    assert failures
+    assert "MachineLocalWaiverPathError" in failures[0]
+
+    registry.write_text(
+        json.dumps({"waivers": [{"id": "w2", "path": "evidence/captures/ok.bin"}]}),
+        encoding="utf-8",
+    )
+    assert validate_waiver_registry(registry) == []
 
 
 # ---------------------------------------------------------------------------
