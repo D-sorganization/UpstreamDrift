@@ -153,6 +153,8 @@ class SweepResult:
     traces: dict[str, BendTrace]
     flights: dict[str, FlightTrace] = field(default_factory=dict)
     shapes: dict[str, ShaftShape] = field(default_factory=dict)
+    ei_profile_provenance: str = ""
+    disclosures: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.rows:
@@ -162,13 +164,21 @@ class SweepResult:
 
 
 def load_sweep_result(path: Path) -> SweepResult:
-    """Read ``flex_sweep.json``; ``traces``, ``flights`` and ``shapes`` (absent
-    from sweeps written before #15150 C5b) are optional."""
+    """Read ``flex_sweep.json``; ``traces``, ``flights``, ``shapes``,
+    ``ei_profile_provenance`` and ``disclosures`` (absent from sweeps written
+    before #15684's provenance contract) are optional."""
     data = json.loads(path.read_text(encoding="utf-8"))
     traces = {k: BendTrace.from_dict(v) for k, v in data.get("traces", {}).items()}
     flights = {k: FlightTrace.from_dict(v) for k, v in data.get("flights", {}).items()}
     shapes = {k: ShaftShape.from_dict(v) for k, v in data.get("shapes", {}).items()}
-    return SweepResult(tuple(data.get("rows", ())), traces, flights, shapes)
+    return SweepResult(
+        tuple(data.get("rows", ())),
+        traces,
+        flights,
+        shapes,
+        str(data.get("ei_profile_provenance", "")),
+        dict(data.get("disclosures", {})),
+    )
 
 
 def summary_rows(result: SweepResult, settings: ReportSettings) -> list[dict]:
@@ -293,7 +303,19 @@ def markdown_table(
 def write_report(
     result: SweepResult, out_dir: Path, settings: ReportSettings | None = None
 ) -> list[Path]:
-    """Write one PNG page per flex, then ``<stem>.json`` and ``<stem>.md``."""
+    """Write one PNG page per flex, then ``<stem>.json`` and ``<stem>.md``.
+
+    The EI provenance and the owner's disclosures are written beside the table;
+    a sweep without a provenance is refused, so no report can omit them.
+
+    Raises:
+        ValueError: ``result`` carries no ``ei_profile_provenance``.
+    """
+    if not result.ei_profile_provenance:
+        raise ValueError(
+            "the sweep result has no ei_profile_provenance; regenerate it with "
+            "the #15684 fitting CLI so the report can state its EI source"
+        )
     s = settings or load_report_settings()
     out_dir.mkdir(parents=True, exist_ok=True)
     records = summary_rows(result, s)
@@ -309,12 +331,21 @@ def write_report(
     rate = {f: {"flagged": None if c is None else c.flagged, "lines": lines[f]}
             for f, c in checks.items()}  # fmt: skip
     table = {"columns": ["flex", *(m.key for m in s.metrics)], "rows": records,
+             "ei_profile_provenance": result.ei_profile_provenance,
+             "disclosures": result.disclosures,
              "bend_rate": rate}  # fmt: skip
     json_path, md_path = out_dir / f"{s.page_stem}.json", out_dir / f"{s.page_stem}.md"
     json_path.write_text(json.dumps(table, indent=2), encoding="utf-8")
     notes = "".join(f"\n- {f}: " + " ".join(t) for f, t in lines.items())
+    provenance = f"\n\nEI profile provenance: `{result.ei_profile_provenance}`\n"
+    disclosures = "".join(
+        f"- {key}: {text}\n" for key, text in result.disclosures.items()
+    )
     md_path.write_text(
-        markdown_table(records, s.metrics, s.missing_text) + notes + "\n",
+        markdown_table(records, s.metrics, s.missing_text)
+        + notes
+        + provenance
+        + disclosures,
         encoding="utf-8",
     )
     return [*paths, json_path, md_path]

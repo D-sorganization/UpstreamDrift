@@ -12,6 +12,10 @@ import pytest
 pytest.importorskip("matplotlib")
 
 from src.shared.python.club_fitting.bend_trace import BendTrace, bend_trace  # noqa: E402
+from src.shared.python.club_fitting.flex_sweep import (  # noqa: E402
+    DISCLOSURES,
+    EI_PROVENANCE_DEFAULT,
+)
 from src.shared.python.club_fitting.grip_driven_shaft import (  # noqa: E402
     HeadGeometry,
     ShaftRun,
@@ -83,7 +87,17 @@ def sweep_json(tmp_path: Path) -> Path:
         for i, f in enumerate(FLEXES)
     }
     path = tmp_path / "flex_sweep.json"
-    path.write_text(json.dumps({"rows": rows, "traces": traces}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "rows": rows,
+                "traces": traces,
+                "ei_profile_provenance": EI_PROVENANCE_DEFAULT,
+                "disclosures": DISCLOSURES,
+            }
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -147,7 +161,12 @@ def _rate_trace(cycles_per_mode: float) -> BendTrace:
 def rate_result() -> SweepResult:
     """Clear: one free mode at the rated frequency; Flagged: three times faster."""
     rows = tuple({"flex": f, "flex_cpm": RATE_CPM} for f in ("Clear", "Flagged"))
-    return SweepResult(rows, {"Clear": _rate_trace(0.5), "Flagged": _rate_trace(3.0)})
+    return SweepResult(
+        rows,
+        {"Clear": _rate_trace(0.5), "Flagged": _rate_trace(3.0)},
+        ei_profile_provenance=EI_PROVENANCE_DEFAULT,
+        disclosures=DISCLOSURES,
+    )
 
 
 def test_bend_rate_checks_flag_only_the_fast_trace(rate_result) -> None:

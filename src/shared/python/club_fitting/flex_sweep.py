@@ -39,6 +39,27 @@ RIGID = "Rigid"
 MPH_PER_MPS = 2.2369362920544
 ShotFn = Callable[["ShaftRun | None"], dict[str, Any]]
 
+#: EI provenance of the synthesized chain profile (#15684, #15150 C8): it is
+#: calibrated from the flex frequency ratings, never measured on a bend bench,
+#: so it stays ``default_not_measured`` until 3-point bend EI telemetry exists.
+EI_PROVENANCE_DEFAULT = cs.PROFILE_STATUS
+EI_PROVENANCES: tuple[str, ...] = (EI_PROVENANCE_DEFAULT, "measured_bench_ei_v1")
+#: Limits the owner requires beside every fitting result (#15684).
+DISCLOSURES: dict[str, str] = {
+    "open_loop_same_motion_assumption": (
+        "Open-loop, same-motion answer: every flex replays one identical grip "
+        "track, so the golfer does not adapt (no re-timed release, no speed "
+        "potential) to the shaft's load or kick."
+    ),
+    "capture_absorbed_bend_caveat": (
+        "The capture was recorded with a physical club, so its hand and grip "
+        "markers already contain real shaft bend that the rigid fit absorbed; "
+        "re-driving a flexible chain with those kinematics can double-count or "
+        "phase-shift the transient deflection until the bend is fitted to the "
+        "shaft markers (C9)."
+    ),
+}
+
 
 @dataclass(frozen=True)
 class FlexRow:
@@ -65,8 +86,10 @@ class FlexRow:
     bend: BendTrace | None = field(default=None, compare=False, repr=False)
     flight: FlightTrace | None = field(default=None, compare=False, repr=False)
     shape: ShaftShape | None = field(default=None, compare=False, repr=False)
+    ei_profile_provenance: str = EI_PROVENANCE_DEFAULT
 
     def record(self) -> dict[str, object]:
+        """Return the row as a flat record with ``shot`` fields expanded."""
         flat = asdict(self)
         flat.pop("bend")
         flat.pop("flight")
@@ -82,6 +105,7 @@ def _row(
     impact_s: float,
     shot: ShotFn | None,
     head: HeadGeometry | None = None,
+    ei_profile_provenance: str = EI_PROVENANCE_DEFAULT,
 ) -> FlexRow:
     mph = MPH_PER_MPS
     values = None if shot is None else dict(shot(run))
@@ -100,6 +124,7 @@ def _row(
         None if head is None else bend_trace(run, head, impact_s),
         flight,
         None if head is None else shaft_shape_from_run(run, head, impact_s),
+        ei_profile_provenance,
     )
 
 
@@ -136,7 +161,15 @@ def run_flex_sweep(
         chain = cs.build_shaft_chain(club, cfg.chain_links, flex=flex)
         run = simulate_grip_driven_shaft(track, chain, head, impact_time_s, cfg)
         rows.append(
-            _row(flex, chain.record["flex_cpm"], run, impact_time_s, shot, head)
+            _row(
+                flex,
+                chain.record["flex_cpm"],
+                run,
+                impact_time_s,
+                shot,
+                head,
+                chain.record["profile_status"],
+            )
         )
         logger.info(
             "%s: impact head speed %.2f mph (rigid %.2f)",
