@@ -116,6 +116,7 @@ def generate_all(out_dir: Path = _HERE) -> dict[str, int]:
 
 
 def main() -> None:
+    """Regenerate all default meshes and print per-shape triangle counts."""
     counts = generate_all()
     width = max(len(n) for n in counts)
     for name, tris in counts.items():

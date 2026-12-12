@@ -84,9 +84,11 @@ class MeshShape:
     # ---- BodyPartShape Protocol ----------------------------------------
 
     def vertices_at_rest(self) -> np.ndarray:
+        """Return the rest-pose vertices as a contiguous ``(V, 3)`` array."""
         return self._vertices
 
     def faces(self) -> np.ndarray:
+        """Return the triangle indices as a contiguous ``(F, 3)`` array."""
         return self._faces
 
     def transform(self, fitted: FittedShape) -> np.ndarray:
