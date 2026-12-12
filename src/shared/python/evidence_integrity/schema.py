@@ -114,6 +114,7 @@ class CaptureArtifactEvidenceV1:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """Return this artifact record as a JSON-ready mapping."""
         return {
             "schema_version": self.schema_version,
             "artifact_relpath": self.artifact_relpath,
@@ -152,6 +153,7 @@ class EvidenceWaiverEntryV1:
             )
 
     def to_dict(self) -> dict[str, Any]:
+        """Return this waiver entry as a JSON-ready mapping."""
         return {
             "waiver_id": self.waiver_id,
             "target_path": self.target_path,
@@ -196,6 +198,7 @@ class CaptureTimelineRecordV1:
         object.__setattr__(self, "timestamps_utc", timestamps)
 
     def to_dict(self) -> dict[str, Any]:
+        """Return this timeline record as a JSON-ready mapping."""
         return {
             "time_basis": self.time_basis,
             "capture_epoch_utc": self.capture_epoch_utc,
@@ -267,6 +270,7 @@ class EvidenceManifestV1:
 
     @classmethod
     def from_dict(cls, payload: object) -> EvidenceManifestV1:
+        """Parse and validate a manifest mapping into a frozen record."""
         data = _require_mapping(payload, "manifest")
         _reject_unknown_fields(data, _MANIFEST_FIELDS, "manifest")
         if data.get("schema_version") != SCHEMA_VERSION:
@@ -294,6 +298,7 @@ class EvidenceManifestV1:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """Return this manifest as a JSON-ready mapping."""
         return {
             "schema_version": self.schema_version,
             "artifacts": [artifact.to_dict() for artifact in self.artifacts],

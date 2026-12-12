@@ -34,6 +34,7 @@ def _capture_evidence_failures(repo_root: Path) -> list[str]:
 
 
 def main() -> int:
+    """Validate committed evidence and return a process exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--repo-root",
