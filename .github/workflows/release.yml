@@ -253,6 +253,16 @@ jobs:
           wheels=(dist/upstream_drift-*.whl)
           test "${#wheels[@]}" -eq 1
           echo "wheel_filename=$(basename "${wheels[0]}")" >> "$GITHUB_OUTPUT"
+      # Held dataset payloads may stay in git history but must never ship in
+      # a wheel or sdist (see docs/legal/licenses.md).
+      - name: Check package legal content
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifacts=(dist/*.whl dist/*.tar.gz)
+          test "${#artifacts[@]}" -gt 0
+          python3 scripts/legal/check_package_legal_content.py "${artifacts[@]}"
       - name: Generate SBOM
         shell: bash
         run: |

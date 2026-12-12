@@ -455,6 +455,11 @@ jobs:
           python -m ensurepip --upgrade || true
           python -m pip install --no-cache-dir --ignore-installed ruff==0.15.17 "mypy==1.20.1" bandit==1.7.7 pydocstyle==6.3.0 semgrep
 
+      # #6781: every direct dependency needs a commercial-readiness row, so
+      # an unledgered dependency fails the required quality-gate aggregate.
+      - name: License Ledger Coverage
+        run: python3 scripts/legal/check_license_ledger.py
+
       - name: Lint
         shell: bash
         run: |

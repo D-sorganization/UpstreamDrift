@@ -24,6 +24,7 @@ from src.shared.python.dataset_tools import (  # noqa: E402
     UnknownDatasetError,
     build_default_registry,
     find_denylist_violations,
+    find_held_content_violations,
     golden_swing,
     golden_swing_sha256,
 )
@@ -93,9 +94,19 @@ class TestHoldGuards:
         assert reg.is_held("synth") is True
         assert reg.resolve("synth", allow_held=True) == tmp_path
 
-    def test_default_registry_holds_raw_multisense(self) -> None:
+    def test_default_registry_holds_permission_only_golfpose(self) -> None:
         reg = build_default_registry()
-        assert reg.is_held("multisense_golf_raw") is True
+        assert reg.is_held("golfpose_nycu_local") is True
+        assert "permission" in reg.get("golfpose_nycu_local").hold_reason.lower()
+        with pytest.raises(HeldDatasetError):
+            reg.resolve("golfpose_nycu_local")
+
+    def test_multisense_hold_cleared_after_exact_cc0_verification(self) -> None:
+        # CC0-1.0 coverage verified 2026-12-11 through the Harvard Dataverse API:
+        # dataset license CC0 1.0, 34 files, no per-file license overrides and
+        # no terms of use. Evidence is recorded in docs/legal/licenses.md.
+        reg = build_default_registry()
+        assert reg.is_held("multisense_golf_raw") is False
         assert reg.is_held("golden_swing_synthetic") is False
 
 
@@ -105,6 +116,32 @@ class TestDenylist:
         assert find_denylist_violations(paths) == ["data/raw/dump.zip", "data/x.NPY"]
         with pytest.raises(DenylistViolationError):
             ArtifactSink(tmp_path).write_bytes("pack.tar.gz", b"x")
+
+
+class TestHeldPackageContent:
+    def test_held_dataset_payloads_are_flagged(self) -> None:
+        held = [
+            "src/engines/physics_engines/pinocchio/data/club_swing_dataset/GW_ProV1.mat",
+            "src/engines/physics_engines/pinocchio/data/club_swing_dataset/Old Revs/TW_wiffle_data.mat",
+            "src/engines/physics_engines/pinocchio/data/club_swing_dataset/.MATLABDriveTag",
+        ]
+        assert find_held_content_violations(held) == held
+
+    def test_sdist_root_prefix_is_detected(self) -> None:
+        name = (
+            "upstream_drift-2.1.3/src/engines/physics_engines/pinocchio/data/"
+            "club_swing_dataset/TW_ProV1.mat"
+        )
+        assert find_held_content_violations([name]) == [name]
+
+    def test_non_held_matlab_assets_are_not_flagged(self) -> None:
+        paths = [
+            "src/engines/Simscape_Multibody_Models/2D_Golf_Model/matlab/Tables/BASE.mat",
+            "src/engines/physics_engines/pinocchio/data/club_swing_dataset/ClubDataGUI_v2.m",
+            "src/engines/physics_engines/pinocchio/data/club_swing_dataset/__init__.py",
+            "src/shared/python/dataset_tools/registry.py",
+        ]
+        assert find_held_content_violations(paths) == []
 
 
 class TestDenylistScript:
