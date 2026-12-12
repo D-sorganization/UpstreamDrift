@@ -32,7 +32,6 @@ ALLOWED_STORAGE = frozenset({"git", "external"})
 HEAVY_SUFFIXES = frozenset({".glb", ".gltf", ".hdr", ".hdri", ".blend", ".ktx2"})
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-_CHUNK = 1024 * 64
 
 Fetcher = Callable[[str], bytes]
 
@@ -58,11 +57,8 @@ class AssetEntry:
 def sha256_file(path: Path) -> str:
     """Return the SHA-256 hex digest of *path* (must be an existing file)."""
     assert path.is_file(), f"sha256_file needs a file, got {path}"
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _require_str(raw: dict[str, object], key: str, asset: str) -> str:
