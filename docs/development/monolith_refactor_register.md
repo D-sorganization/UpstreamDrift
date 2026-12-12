@@ -83,6 +83,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1098 | `src/tools/shot_pattern_analysis/matched_supplement_pipeline.py` |
 | 1096 | `src/learning/retargeting/retargeter.py` |
 | 1092 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
+| 1089 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 1089 | `src/shared/python/physics/flight_models.py` |
 | 1080 | `src/shared/python/motion_matching/pipeline/lane.py` |
 | 1078 | `src/engines/physics_engines/drake/python/full_body_model.py` |
@@ -109,15 +110,14 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1022 | `src/tools/bunker_shot_gui/render3d.py` |
 | 1021 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |
 | 1021 | `src/tools/bunker_shot_gui/slices.py` |
-| 1020 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 1020 | `src/shared/python/optimization/casadi_backend.py` |
 | 1020 | `src/tools/bunker_shot_gui/render3d_vtk.py` |
 | 1018 | `src/tools/bunker_shot_gui/widgets.py` |
 | 1017 | `src/shared/python/shadow_tracker/contracts.py` |
 | 1016 | `src/tools/native_viewer_export/overlay.py` |
 | 1015 | `src/shared/python/motion_matching/gs3dx_variants.py` |
+| 1011 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
 | 1009 | `src/shared/python/config/model_pack_manifest.py` |
-| 1008 | `src/engines/physics_engines/mujoco/python/grip_contact_sim.py` |
 | 1007 | `src/shared/python/grip_contact/simscape_grip_contact.py` |
 | 1000 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/integrated_golf_gui_r0/golf_opengl_renderer.py` |
 | 999 | `src/shared/python/estimation/dime_contracts.py` |
@@ -245,6 +245,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 813 | `src/engines/physics_engines/drake/python/src/drake_golf_model.py` |
 | 813 | `src/tools/model_explorer/urdf_code_editor.py` |
 | 812 | `src/engines/physics_engines/opensim/python/tour_matching/model_variants.py` |
+| 812 | `src/motion_capture/reconstruct/bundle.py` |
 | 812 | `src/shared/python/motion_matching/club_only/ui_integration.py` |
 | 812 | `src/tools/starting_pose_matcher/live_view_controller.py` |
 | 811 | `src/engines/physics_engines/drake/python/src/pose_editor_tab.py` |
