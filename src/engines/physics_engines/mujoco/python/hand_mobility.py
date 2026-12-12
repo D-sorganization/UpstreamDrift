@@ -149,11 +149,45 @@ class HandMobilitySource(MujocoOverlaySource):
         if isinstance(source, Mapping):
             return torque_limits_for(source, self.coordinate_order)
         if "subject" in spec:
+            self._validate_torque_spec(spec)
             try:
                 return torque_limits_for(spec, self.coordinate_order)
-            except Exception:
-                return None
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"malformed torque spec in 'subject'/'coordinate_order': {exc}"
+                ) from exc
         return None
+
+    @staticmethod
+    def _validate_torque_spec(spec: Mapping[str, Any]) -> None:
+        """Raise a field-specific ``ValueError`` for a malformed torque spec.
+
+        Preconditions: ``spec`` carries a ``subject`` block (checked by the
+        caller).  Every torque-spec field the downstream registry lookup
+        needs -- ``subject.mass_kg``, ``subject.stature_m`` and the spec's
+        ``coordinate_order`` -- must be present and, for the subject fields,
+        numeric; a missing or non-numeric field names itself here instead
+        of being swallowed as "no torque limits" (#16536).
+        """
+        subject = spec["subject"]
+        if not isinstance(subject, Mapping):
+            raise ValueError(
+                f"torque spec field 'subject' must be a mapping, "
+                f"got {type(subject).__name__}"
+            )
+        for field in ("mass_kg", "stature_m"):
+            if field not in subject:
+                raise ValueError(f"torque spec field 'subject.{field}' is missing")
+            value = subject[field]
+            try:
+                float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"torque spec field 'subject.{field}' must be a number, "
+                    f"got {value!r}"
+                ) from exc
+        if "coordinate_order" not in spec:
+            raise ValueError("torque spec field 'coordinate_order' is missing")
 
     def grip_point_world(
         self, hand: str, coordinates: Mapping[str, float]
