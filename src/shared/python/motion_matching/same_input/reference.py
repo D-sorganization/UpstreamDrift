@@ -61,6 +61,7 @@ def _tracking_setup(
     q_track: Array,
     duration_s: float | None,
     split_time_s: float | None = None,
+    tracker_gains: dict[str, Any] | None = None,
 ) -> tuple[Any, Array, Array, int]:
     """Controller, start state and step count shared by every closed-loop run.
 
@@ -87,7 +88,19 @@ def _tracking_setup(
     sim = fs.FullBodySimulator(NativeMujocoFullBodyModel(spec_bytes))
     q0 = fs.preload_feet(sim, track[0])
     v0 = sim.consistent_velocity(q0, np.gradient(track, times, axis=0)[0])
-    controller = build_tracking_controller(sim, times, track, split_time_s=split_time_s)
+    gains = tracker_gains or {}
+    pair = lambda key: None if gains.get(key) is None else tuple(gains[key])  # noqa: E731
+    controller = build_tracking_controller(
+        sim,
+        times,
+        track,
+        split_time_s=split_time_s,
+        zeta=gains.get("zeta", 1.0),
+        balance=pair("balance") if "balance" in gains else None,
+        root_regulation=pair("root_regulation"),
+        upper_body_omega_rad_s=gains.get("upper_body_omega_rad_s"),
+        lower_limb_omega_rad_s=gains.get("lower_limb_omega_rad_s"),
+    )
     return controller, q0, v0, int(round(span / DT_S))
 
 
@@ -150,6 +163,7 @@ def closed_loop(
     impact: ImpactForce | None = None,
     split_time_s: float | None = None,
     policy: StepPolicy = DEFAULT_POLICY,
+    tracker_gains: dict[str, Any] | None = None,
 ) -> Rollout:
     """Track ``q_track`` in ``engine`` with the shared controller held per step.
 
@@ -164,7 +178,7 @@ def closed_loop(
     ``step_policy()`` for a like-for-like comparison).
     """
     controller, q0, v0, steps = _tracking_setup(
-        spec_bytes, track_time_s, q_track, duration_s, split_time_s
+        spec_bytes, track_time_s, q_track, duration_s, split_time_s, tracker_gains
     )
     plant = VectorPlant(engine, spec_bytes)
     start = project_to_closure(plant, q0, v0)
@@ -215,6 +229,7 @@ def generate_reference_bundle(
     impact: ImpactForce | None = None,
     split_time_s: float | None = None,
     policy: StepPolicy = DEFAULT_POLICY,
+    tracker_gains: dict[str, Any] | None = None,
 ) -> InputBundle:
     """Track ``q_track`` in MuJoCo with the pipeline controller held per step.
 
@@ -244,8 +259,13 @@ def generate_reference_bundle(
         impact=impact,
         split_time_s=split_time_s,
         policy=policy,
+        tracker_gains=tracker_gains,
     )
-    manifest = {"ball_impact": rollout.ball_impact, "impact_split_time_s": split_time_s}
+    manifest = {
+        "ball_impact": rollout.ball_impact,
+        "impact_split_time_s": split_time_s,
+        **({"tracker_gains": tracker_gains} if tracker_gains else {}),
+    }
     return _rollout_bundle(
         spec_bytes, rollout, policy, manifest, provenance, track_time_s, q_track
     )

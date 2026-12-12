@@ -66,6 +66,10 @@ source is Tools — never edit `vendor/ud-tools/` here. Docs:
 - Topology or graphics changes need frame, joint-mapping, mass/inertia, and
   native-rendering checks; appearance does not qualify forward dynamics;
   preserve measured foot/head observability limits.
+- Forces for a new best match come from the kinetic match, not a replay (a
+  kinematic best match has zero efforts): `python -m
+src.shared.python.motion_matching.kinetic_match <bundle> <out> --method feedback_tracked_dynamics`
+  (#15685; see the exporter README procedure section).
 
 ## Calculation References and Design Manual
 

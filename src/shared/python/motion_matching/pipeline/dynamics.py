@@ -120,13 +120,22 @@ def build_tracking_controller(
     tracking_backend: str = "kkt",
     split_time_s: float | None = None,
     reference_hook: Any = None,
+    omega_rad_s: float = OMEGA_RAD_S,
+    zeta: float = 1.0,
+    balance: tuple[float, float] | None = BALANCE,
+    root_regulation: tuple[float, float] | None = None,
+    upper_body_omega_rad_s: float | None = None,
+    lower_limb_omega_rad_s: float | None = None,
 ):
     """Build a computed-torque controller for the selected tracking backend.
 
     ``split_time_s`` (ball impact, GCV-20) splits the kkt controller's
     reference rates at impact, and ``reference_hook`` (closed-loop gaze neck,
     OSV-3d) replaces its position target from the simulated state; the other
-    backends support neither.
+    backends support neither. The gain arguments default to the pipeline
+    constants; ``upper_body_omega_rad_s``/``lower_limb_omega_rad_s`` give the
+    kkt backend per-coordinate frequencies (stiff upper body, compliant
+    legs, #15685 K2) and ``root_regulation`` is kkt-only.
     """
     from src.shared.python.motion_matching import full_body_forward_dynamics as fs
 
@@ -137,6 +146,9 @@ def build_tracking_controller(
         raise ValueError(
             f"reference_hook needs the kkt backend, not {tracking_backend}"
         )
+    if root_regulation is not None and tracking_backend != "kkt":
+        raise ValueError("root_regulation needs the kkt backend")
+    omega: float | np.ndarray = omega_rad_s
     if tracking_backend == "mj-inverse":
         from src.engines.physics_engines.mujoco.python.inverse_dynamics import (
             tracking_controller_mj_inverse,
@@ -146,9 +158,9 @@ def build_tracking_controller(
             sim,
             times,
             q_track,
-            omega_rad_s=OMEGA_RAD_S,
-            zeta=1.0,
-            balance=BALANCE,
+            omega_rad_s=omega_rad_s,
+            zeta=zeta,
+            balance=balance,
         )
     if tracking_backend == "wrench-qp":
         from src.shared.python.motion_matching.contact_wrench_qp import (
@@ -162,18 +174,33 @@ def build_tracking_controller(
             sim,
             times,
             q_track,
-            omega_rad_s=OMEGA_RAD_S,
-            zeta=1.0,
-            balance=BALANCE,
+            omega_rad_s=omega_rad_s,
+            zeta=zeta,
+            balance=balance,
             config=wrench_config,
+        )
+    if upper_body_omega_rad_s is not None or lower_limb_omega_rad_s is not None:
+        omega = fs.joint_natural_frequencies(
+            sim,
+            upper_body=(
+                omega_rad_s
+                if upper_body_omega_rad_s is None
+                else upper_body_omega_rad_s
+            ),
+            lower_limb=(
+                omega_rad_s
+                if lower_limb_omega_rad_s is None
+                else lower_limb_omega_rad_s
+            ),
         )
     return fs.tracking_controller(
         sim,
         times,
         q_track,
-        omega_rad_s=OMEGA_RAD_S,
-        zeta=1.0,
-        balance=BALANCE,
+        omega_rad_s=omega,
+        zeta=zeta,
+        balance=balance,
+        root_regulation=root_regulation,
         split_time_s=split_time_s,
         reference_hook=reference_hook,
     )
