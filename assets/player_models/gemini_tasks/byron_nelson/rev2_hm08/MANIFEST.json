@@ -31,47 +31,47 @@
       "bytes": 2822
     },
     {
-      "path": "meshes/byron_nelson_head.glb",
+      "path": "meshes\\byron_nelson_head.glb",
       "sha256": "47ad05a5400863a4e5bd329f69d5e91167ca67f3a2bf44be6c2bc3dd45858170",
       "bytes": 370360
     },
     {
-      "path": "meshes/byron_nelson_head.mtl",
-      "sha256": "7d361d2ee9e4971f51ac92eeac6b1b8b3dbf14c2357dd1ae3288ee17fcc01179",
-      "bytes": 821
+      "path": "meshes\\byron_nelson_head.mtl",
+      "sha256": "e9c960be1810599433d636550f4dc6e23a7f7228590ac7d051be91bba9238295",
+      "bytes": 801
     },
     {
-      "path": "meshes/byron_nelson_head.obj",
+      "path": "meshes\\byron_nelson_head.obj",
       "sha256": "7eaee9d739da75ec9054e85d4f06fc3d5be58cdf84eacdcebd48772cd592f37d",
       "bytes": 755344
     },
     {
-      "path": "meshes/byron_nelson_head.stl",
+      "path": "meshes\\byron_nelson_head.stl",
       "sha256": "46487d32ad627649f086bb50589cb0bec2eac83f33d6343ebe21b6d7e2233fca",
       "bytes": 568184
     },
     {
-      "path": "meshes/byron_nelson_head_cap_off.glb",
+      "path": "meshes\\byron_nelson_head_cap_off.glb",
       "sha256": "1c49fa2b7f52047d80e452e1f8221d85841cf0616911b8c42435621245bf3538",
       "bytes": 346008
     },
     {
-      "path": "meshes/byron_nelson_head_cap_off.mtl",
-      "sha256": "30edcb2ca53c22408cc835ed01c3987fe22a5689743e65d5683184aab52b920a",
-      "bytes": 695
+      "path": "meshes\\byron_nelson_head_cap_off.mtl",
+      "sha256": "726963f21ce44d407ccdc7ed5f055c40ae990013c8a25cc797eb9e545c6936b5",
+      "bytes": 675
     },
     {
-      "path": "meshes/byron_nelson_head_cap_off.obj",
+      "path": "meshes\\byron_nelson_head_cap_off.obj",
       "sha256": "48fa60948d15e4000e94ceaf94df9d2ecd7388733a80c710a07d490ac0212ef3",
       "bytes": 705892
     },
     {
-      "path": "meshes/byron_nelson_head_cap_off.stl",
+      "path": "meshes\\byron_nelson_head_cap_off.stl",
       "sha256": "3e23d39e009d8b7cebf2a117c91a2e918dee6388ea40203ada2e79c6f5df0c4b",
       "bytes": 531784
     },
     {
-      "path": "previews/byron_nelson_hm08_qc.png",
+      "path": "previews\\byron_nelson_hm08_qc.png",
       "sha256": "9cf97baa7bc0cc36c45a9bec44f5814b23891f56768653436e1b28b19ef8bf2a",
       "bytes": 656478
     }

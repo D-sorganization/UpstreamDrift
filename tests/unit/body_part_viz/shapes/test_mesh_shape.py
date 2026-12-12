@@ -42,6 +42,7 @@ def test_load_box_round_trip(tmp_path: Path, ext: str) -> None:
     assert np.allclose(centroid, np.zeros(3), atol=1e-6)
 
 
+@pytest.mark.unit
 def test_loaded_mesh_exposes_aabb_names_and_deprecated_obb_aliases(
     tmp_path: Path,
 ) -> None:

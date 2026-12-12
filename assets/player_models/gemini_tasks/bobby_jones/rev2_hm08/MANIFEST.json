@@ -31,47 +31,47 @@
       "bytes": 2811
     },
     {
-      "path": "meshes/bobby_jones_head.glb",
+      "path": "meshes\\bobby_jones_head.glb",
       "sha256": "e328d6cb2dde449235940b138f0d13b60c4f25234b3e0bef8e6b386464f7c6a5",
       "bytes": 370356
     },
     {
-      "path": "meshes/bobby_jones_head.mtl",
-      "sha256": "6d3b869ad23f659bdd909b099b8217623b71a81773d898382a58eac8540f61ff",
-      "bytes": 819
+      "path": "meshes\\bobby_jones_head.mtl",
+      "sha256": "72ec3b794edb857ec35e5e51f84bbee845b5df9ed6a1a3fcc6e427560c1f5a79",
+      "bytes": 801
     },
     {
-      "path": "meshes/bobby_jones_head.obj",
+      "path": "meshes\\bobby_jones_head.obj",
       "sha256": "05fe20c176e5a3bb032d419bc319e25cd46468c88aba659dc771f72d985e2fbb",
       "bytes": 755375
     },
     {
-      "path": "meshes/bobby_jones_head.stl",
+      "path": "meshes\\bobby_jones_head.stl",
       "sha256": "f7c590edc1ee34afb511a6c170c48359968684389d96a2f43ade94b9586c4982",
       "bytes": 568184
     },
     {
-      "path": "meshes/bobby_jones_head_cap_off.glb",
+      "path": "meshes\\bobby_jones_head_cap_off.glb",
       "sha256": "aac19f3f6cc03703b7c0f7de3d48f208a4b4ee73a91ae194d716f8362225b12d",
       "bytes": 346008
     },
     {
-      "path": "meshes/bobby_jones_head_cap_off.mtl",
-      "sha256": "a9a8c26c3d8343312836628de685aa60af97bbf2c2bab4222d98e91408ba754a",
-      "bytes": 693
+      "path": "meshes\\bobby_jones_head_cap_off.mtl",
+      "sha256": "4d772cf5c1f6bff781ad3620d2c8ebaa743c22fac57b81ffe05d171df482bfd7",
+      "bytes": 675
     },
     {
-      "path": "meshes/bobby_jones_head_cap_off.obj",
+      "path": "meshes\\bobby_jones_head_cap_off.obj",
       "sha256": "88f40d13430736b2528fe153489279f5ccf73414c7c1872094446d7dc8e0d1b3",
       "bytes": 705966
     },
     {
-      "path": "meshes/bobby_jones_head_cap_off.stl",
+      "path": "meshes\\bobby_jones_head_cap_off.stl",
       "sha256": "82aa38f0558d040106f87375b9b004f9d3b78a4e1ae11e098fd3149b3cf3cb6e",
       "bytes": 531784
     },
     {
-      "path": "previews/bobby_jones_hm08_qc.png",
+      "path": "previews\\bobby_jones_hm08_qc.png",
       "sha256": "554a930ddd09134fe1bee1a14c66126487b40f84a4cc8cab1a6e02105ca26506",
       "bytes": 671038
     }
