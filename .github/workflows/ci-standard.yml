@@ -1070,6 +1070,9 @@ jobs:
       - name: Error-Handling Ratchet (issue #5911)
         run: python3 scripts/ci/check_error_handling_ratchet.py
 
+      - name: Anti-Stub AST Gate (issue #16607)
+        run: python3 scripts/ci/check_anti_stub_gate.py
+
       - name: Private Path Leak Ratchet
         run: python3 scripts/ci/check_private_path_leaks.py
 
