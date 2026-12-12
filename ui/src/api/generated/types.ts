@@ -3614,7 +3614,7 @@ export interface ShotQualificationSchema {
  */
 export interface SimulationDefaultsSettings {
   /** Engine name preselected on the simulation page. */
-  default_engine: string;
+  default_engine?: string;
   /** Default simulation duration in seconds (0–300]. */
   duration: number;
   /** Default integration timestep in seconds (0–1]. */

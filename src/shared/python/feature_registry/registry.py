@@ -355,8 +355,7 @@ def _main(argv: list[str]) -> int:
             return 2
         name = argv[check_idx + 1]
         try:
-            # Keep stdout pure JSON: native libraries (EGL/MuJoCo) may
-            # print diagnostics while a probe imports them (#16551).
+            # Keep stdout pure JSON: native probes may print diagnostics (#16551).
             with contextlib.redirect_stdout(err):
                 report = registry.check(name)
         except KeyError as exc:

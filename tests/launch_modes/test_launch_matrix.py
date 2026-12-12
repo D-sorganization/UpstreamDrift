@@ -302,7 +302,7 @@ def test_route_launch_exercises_every_advertised_engine(
 
     monkeypatch.setattr(launcher_factory, "launch_engine_directly", fake_direct)
     monkeypatch.setattr(local_server, "main", fake_server)
-    monkeypatch.delenv("GOLF_DEFAULT_ENGINE", raising=False)
+    monkeypatch.setenv("GOLF_DEFAULT_ENGINE", "")
 
     launcher.route_launch(argparse.Namespace(engine=engine_id))
 
