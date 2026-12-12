@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,13 @@ def _sha(data: bytes) -> str:
 def load_manifest(source: Path) -> dict[str, Any]:
     """Require a complete, import-verified twelve-player delivery manifest."""
     manifest = json.loads((source / "delivery-manifest.json").read_text("utf-8"))
+    return _require_manifest(manifest)
+
+
+def _require_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Apply the delivery-manifest contract to an already-loaded manifest."""
+    if not isinstance(manifest, dict):
+        raise ValueError("Bundle requires a JSON object manifest")
     if manifest.get("status") not in {
         "scratch_preliminary_not_final",
         "final_candidate",
@@ -246,11 +254,14 @@ def build(source: Path, dest: Path, repo: Path) -> dict[str, Any]:
         if not track.is_file():
             raise ValueError(f"required asset license is missing: {relative}")
         members[f"licenses/{relative}"] = track.read_bytes()
+    mode_by_folder = {folder: mode for mode, folder in BUNDLE_DIRS.items()}
     for folder in BUNDLE_DIRS.values():
         for player in EXPECTED_PLAYERS:
             receipt = json.loads(members[f"{folder}/{player}/receipt.json"])
             if receipt.get("player") != player:
                 raise ValueError(f"receipt identity mismatch: {folder}/{player}")
+            if receipt.get("mode") != mode_by_folder[folder]:
+                raise ValueError(f"receipt mode mismatch: {folder}/{player}")
     members["README.md"] = bundle_readme(manifest).encode("utf-8")
     verification = _verification_doc(manifest, members)
     members["delivery-verification.json"] = (
@@ -286,25 +297,173 @@ def build(source: Path, dest: Path, repo: Path) -> dict[str, Any]:
     }
 
 
+def _finite(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"verification evidence is not numeric: {label}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"verification evidence is not finite: {label}")
+    return number
+
+
+def _require_variant_evidence(row: dict[str, Any], variant: dict[str, Any]) -> None:
+    """Require recorded stature/mass, dynamics and preview evidence to cohere."""
+    player = row["player_id"]
+    checks = variant.get("checks")
+    if not isinstance(checks, dict):
+        raise ValueError(f"verification evidence is missing checks: {player}")
+    stature = _finite(row.get("stature_m"), f"{player} stature_m")
+    mass = _finite(row.get("mass_kg"), f"{player} mass_kg")
+    if stature <= 0 or mass <= 0:
+        raise ValueError(
+            f"verification evidence stature/mass must be positive: {player}"
+        )
+    height = _finite(checks.get("height_m"), f"{player} height_m")
+    human_mass = _finite(checks.get("human_mass_kg"), f"{player} human_mass_kg")
+    if height <= 0 or human_mass <= 0:
+        raise ValueError(
+            f"verification evidence native size must be positive: {player}"
+        )
+    if _finite(checks.get("qM_min_eig_3_states"), f"{player} qM") <= 0:
+        raise ValueError(
+            f"verification evidence qM must be positive definite: {player}"
+        )
+    tolerance = _finite(checks.get("rendered_tolerance_m"), f"{player} tolerance")
+    delta = _finite(checks.get("rendered_delta_m"), f"{player} rendered_delta_m")
+    if tolerance < 0 or abs(delta) > tolerance:
+        raise ValueError(
+            f"verification evidence rendered height out of tolerance: {player}"
+        )
+    if variant["mode"] == "sized_candidate":
+        anatomy_tol = checks.get("anatomy_tolerance_m")
+        anatomy_tol = (
+            0.0
+            if anatomy_tol is None
+            else _finite(anatomy_tol, f"{player} anatomy_tol")
+        )
+        anatomy = _finite(checks.get("anatomy_height_m"), f"{player} anatomy_height_m")
+        if not math.isclose(height, stature, abs_tol=1e-9):
+            raise ValueError(f"sized stature differs from catalog prior: {player}")
+        if not math.isclose(anatomy, stature, abs_tol=anatomy_tol):
+            raise ValueError(
+                f"sized anatomy height differs from catalog prior: {player}"
+            )
+        if not math.isclose(human_mass, mass, abs_tol=1e-8):
+            raise ValueError(f"sized mass differs from catalog prior: {player}")
+
+
+def _require_bundle_evidence(
+    bundle_manifest: dict[str, Any], members: dict[str, bytes]
+) -> dict[str, Any]:
+    """Cross-bind bundle index, verification doc, delivery manifest and previews."""
+    if bundle_manifest.get("schema") != SCHEMA:
+        raise ValueError(f"bundle schema is not {SCHEMA}")
+    if bundle_manifest.get("status") not in {
+        "scratch_preliminary_not_final",
+        "final_candidate",
+    }:
+        raise ValueError("bundle status is not a delivery status")
+    embedded_raw = members["delivery-manifest.json"]
+    if bundle_manifest.get("delivery_manifest_sha256") != _sha(embedded_raw):
+        raise ValueError("bundle index does not bind the embedded delivery manifest")
+    manifest = _require_manifest(json.loads(embedded_raw.decode("utf-8")))
+    if manifest["status"] != bundle_manifest["status"]:
+        raise ValueError("bundle status differs from embedded delivery status")
+    if bundle_manifest["status"] == "final_candidate" and (
+        bundle_manifest.get("reviewed_catalog_receipt_sha256")
+        != manifest.get("reviewed_catalog_receipt_sha256")
+    ):
+        raise ValueError(
+            "bundle reviewed digest differs from embedded delivery manifest"
+        )
+    verification = json.loads(members["delivery-verification.json"].decode("utf-8"))
+    if (
+        verification.get("schema") != "golfer-delivery-verification/1"
+        or verification.get("passed") is not True
+        or verification.get("status") != bundle_manifest["status"]
+    ):
+        raise ValueError("bundle contains no passing delivery verification document")
+    readme = members["README.md"].decode("utf-8")
+    if "not a fitted" not in readme or "not a photorealistic" not in readme:
+        raise ValueError("bundle README is missing the required non-claims")
+    models = verification.get("models")
+    if not isinstance(models, dict):
+        raise ValueError("delivery verification document has no model evidence")
+    expected = {
+        f"{BUNDLE_DIRS[variant['mode']]}/{row['player_id']}"
+        for row in manifest["models"]
+        for variant in row["variants"]
+    }
+    if set(models) != expected:
+        raise ValueError("delivery verification model set differs from the roster")
+    for row in manifest["models"]:
+        for variant in row["variants"]:
+            folder = f"{BUNDLE_DIRS[variant['mode']]}/{row['player_id']}"
+            for core in CORE_FILES:
+                if f"{folder}/{core}" not in members:
+                    raise ValueError(
+                        f"bundle is missing a core model member: {folder}/{core}"
+                    )
+            preview_name = f"{folder}/previews/neutral/preview_receipt.json"
+            if preview_name not in members:
+                raise ValueError(
+                    f"bundle is missing a native preview receipt: {preview_name}"
+                )
+            preview = json.loads(members[preview_name].decode("utf-8"))
+            rendered = _finite(
+                preview.get("rendered_geometry_height_m"), f"{folder} preview height"
+            )
+            checks = variant.get("checks") or {}
+            if rendered <= 0 or not math.isclose(
+                rendered,
+                _finite(checks.get("rendered_height_m"), f"{folder} rendered height"),
+                abs_tol=1e-9,
+            ):
+                raise ValueError(
+                    f"native preview height differs from recorded checks: {preview_name}"
+                )
+            evidence = models[folder]
+            if (
+                evidence.get("xml_sha256") != _sha(members[f"{folder}/model.xml"])
+                or evidence.get("physics_sha256") != variant.get("physics_sha256")
+                or evidence.get("dataset_id")
+                != (variant.get("import") or {}).get("dataset_id")
+                or evidence.get("native_binding_verified") is not True
+            ):
+                raise ValueError(f"verification evidence does not bind model: {folder}")
+            _require_variant_evidence(row, variant)
+    return manifest
+
+
 def verify(dest: Path) -> dict[str, Any]:
-    """Re-check a bundle archive stand-alone against its own index."""
+    """Re-check a bundle archive stand-alone against its own index and evidence."""
     with zipfile.ZipFile(Path(dest)) as archive:
-        names = set(archive.namelist())
-        bundle_manifest = json.loads(archive.read("manifest.json"))
-        for name, digest in bundle_manifest["files"].items():
-            if name not in names:
-                raise ValueError(f"bundle member is missing: {name}")
-            if _sha(archive.read(name)) != digest:
-                raise ValueError(f"checksum mismatch against bundle index: {name}")
-        extra = names - set(bundle_manifest["files"]) - {"manifest.json"}
-        if extra:
-            raise ValueError(f"bundle member is not indexed: {sorted(extra)[0]}")
-    if bundle_manifest["players"] != list(EXPECTED_PLAYERS):
+        listed = archive.namelist()
+        if len(listed) != len(set(listed)):
+            raise ValueError("bundle contains a duplicate member")
+        names = set(listed)
+        members = {name: archive.read(name) for name in names}
+    if "manifest.json" not in members:
+        raise ValueError("bundle is missing its manifest.json index")
+    bundle_manifest = json.loads(members["manifest.json"].decode("utf-8"))
+    if not isinstance(bundle_manifest.get("files"), dict):
+        raise ValueError("bundle manifest has no file index")
+    for name, digest in bundle_manifest["files"].items():
+        if name not in names:
+            raise ValueError(f"bundle member is missing: {name}")
+        if _sha(members[name]) != digest:
+            raise ValueError(f"checksum mismatch against bundle index: {name}")
+    extra = names - set(bundle_manifest["files"]) - {"manifest.json"}
+    if extra:
+        raise ValueError(f"bundle member is not indexed: {sorted(extra)[0]}")
+    if bundle_manifest.get("players") != list(EXPECTED_PLAYERS):
         raise ValueError("bundle roster differs from the delivery roster")
-    if not {"README.md", "delivery-verification.json", "delivery-manifest.json"} <= (
-        names
+    if (
+        not {"README.md", "delivery-verification.json", "delivery-manifest.json"}
+        <= names
     ):
         raise ValueError("bundle is missing a provenance member")
+    _require_bundle_evidence(bundle_manifest, members)
     return {
         "passed": True,
         "bundle": str(dest),
