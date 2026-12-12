@@ -243,6 +243,9 @@ def classify_receipt(
         capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
     elif "anthropometry" in p:
         lane, engine, capture = "anthropometry", "mujoco", "driver"
+    elif "subject_presets" in p:
+        lane, engine = "anthropometry", "opensim"
+        capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
     elif "visual_layer" in p:
         lane, engine = "visual_layer", "mujoco"
         capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
@@ -398,6 +401,14 @@ def extract_acceptance(
                 f"self-reported accepted={bool(inner.get('accepted'))}; "
                 "not evaluated by acceptance.py",
             )
+    if data.get("schema_version") == "segment-fit-receipt/1" and isinstance(
+        data.get("verdict"), str
+    ):
+        return _unverified(
+            "G1",
+            f"segment-fit-receipt/1 verdict={data['verdict']}; "
+            "diagnostic segment-fit audit, not an MS-01 execution receipt",
+        )
     return None
 
 

@@ -135,14 +135,14 @@ Rules restated: a ledger row is accepted only by `acceptance.py` (non-empty `gat
 
 ### 1. Cross-Engine Engineering Progress Matrix
 
-Auto-generated from committed run ledger (`reports/matched_swing_ledger.json`, 163 committed receipts scanned).
+Auto-generated from committed run ledger (`reports/matched_swing_ledger.json`, 164 committed receipts scanned).
 
 | Engine | Candidate Lanes | Evaluated Captures | Best IK RMS | Best Dyn RMS | Receipts | Engine Status |
 |---|---|---|---|---|---|---|
 | **Mujoco** | anthropometry, fb4_calibration, fb5_matching, fb6_parity, ground_support, matched, replays, setup_parity, unclassified, viewer, visual_layer | capture-a: private tour-average driver capture, 34 markers, 360 hz, 654 frames, driver, iron | — | — | 55 | ⚙️ Engineering Milestone (G1 IK not met: driver 31.0 mm > 30 mm, #11044, #12057) |
 | **Pinocchio** | fb3_kinematics, fb4_calibration, fb6_parity, ground_support, matched, replays | driver, iron | — | — | 12 | ⚙️ Kinematic Milestone (Pink QP active; Crocoddyl lift in progress) |
 | **Drake** | fb3_kinematics, fb4_calibration, fb6_parity, ground_support, matched, replays | driver | — | — | 6 | ⚙️ IK 47 mm / tracking 382 mm REJECTED |
-| **Opensim** | ground_support, matched, tour_matching | driver | — | — | 14 | ⚠️ Staged (Moco track problem under MS-102) |
+| **Opensim** | anthropometry, ground_support, matched, tour_matching | driver | — | — | 15 | ⚠️ Staged (Moco track problem under MS-102) |
 | **Simscape** | native | driver | — | — | 40 | 🏛️ Historical Tour Authority (Simscape lane baseline) |
 | **Myosuite** | matched | driver | — | — | 1 | 🔬 Experimental (Fail-closed; MS-50 corrective landed) |
 
