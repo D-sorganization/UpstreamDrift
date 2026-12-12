@@ -12,8 +12,7 @@ pytestmark = pytest.mark.slow
 URDF = """<robot name="rotor"><link name="world"/>
 <link name="bob"><inertial><origin xyz="0.5 0 0"/><mass value="2"/>
 <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/>
-</inertial></link>
-<joint name="hinge" type="revolute"><parent link="world"/><child link="bob"/>
+</inertial></link><joint name="hinge" type="revolute"><parent link="world"/><child link="bob"/>
 <axis xyz="0 1 0"/><limit lower="-3" upper="3" effort="100" velocity="10"/></joint>
 <transmission name="motor"><type>transmission_interface/SimpleTransmission</type>
 <joint name="hinge"/><actuator name="drive"/></transmission></robot>"""
@@ -24,7 +23,12 @@ MJCF = """<mujoco><worldbody><body><joint name="hinge" axis="0 1 0"/>
 
 
 def _opensim(path: Path) -> None:
-    import opensim as os
+    from tests.helpers.opensim_support import require_opensim
+
+    try:
+        os = require_opensim()
+    except pytest.skip.Exception as exc:
+        pytest.fail(str(exc))
 
     model = os.Model()
     model.setGravity(os.Vec3(0, 0, -9.81))
@@ -44,10 +48,11 @@ def _opensim(path: Path) -> None:
 
 
 def _engine(name: str, path: Path) -> Any:
+    if name == "opensim":
+        _opensim(path)
     factory = import_module(f"src.engines.physics_engines.{name}").Engine
     engine = factory(time_step=0.0) if name == "drake" else factory()
     if name == "opensim":
-        _opensim(path)
         engine.load_from_path(str(path))
     elif name == "myosuite":
         from myosuite.physics.mj_sim_scene import DMSimScene
@@ -74,7 +79,6 @@ def test_control_under_gravity(name: str, tmp_path: Path) -> None:
     for invalid in ([True], [np.nan], [[0.0]]):
         with pytest.raises(ValueError):
             engine.compute_zvcf_v2(q, v, invalid)
-
     np.testing.assert_array_equal(engine.get_state(), before)
 
 
