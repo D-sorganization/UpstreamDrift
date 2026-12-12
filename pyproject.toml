@@ -552,12 +552,18 @@ ignore = [
 #   group by source package rather than alphabetically.
 # - SIM118 (key-in-dict-keys) — pandas Index types break the suggested rewrite.
 #
-# Previously suppressed but now ENFORCED (issue #5911):
-# - BLE001 (blind-except), F841 (unused-variable), F401 (unused-import).
-#   Pre-existing instances are annotated with file-local `# noqa: <code>`;
-#   new violations must use src/shared/python/core/process_safety.narrow_catch
-#   or supply a justified `# noqa: BLE001 - <reason>` comment. Enforced via
+# Reconciled (#16536): BLE001, F841 and F401 are NOT globally enforced yet.
+# - F841/F401 stay in extend-ignore below: 1811 sites repo-wide at the
+#   #16536 audit, so removing them here would break `ruff check .` for
+#   every contributor. Burn down per-file; touched files must be clean
+#   under `--select F841,F401` (hand_mobility.py is, #16536).
+# - BLE001 is ratcheted, not blanket-ignored: new `# noqa: BLE001` sites
+#   must use src/shared/python/core/process_safety.narrow_catch or carry a
+#   justified `# noqa: BLE001 - <reason>` comment, and counts may not grow
+#   past scripts/config/error_handling_baseline.json. Enforced via
 #   scripts/ci/check_error_handling_ratchet.py (issue #5911 / epic #5907).
+#   File-scoped BLE001 grandfathering below covers only the named legacy
+#   files and the Tools-owned src/shared/python/** child copy (#8813).
 extend-ignore = ["E501", "C901", "E402", "I001", "SIM118", "SIM105", "SIM117", "PLE0604", "SIM102", "SIM113", "PERF403", "F841", "F401",
     # target-version py310 -> py311 (#9414) surfaced 127 pyupgrade/refurb sites,
     # 40 of them in the Tools-owned child copy under src/shared/python (must not

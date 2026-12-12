@@ -59,8 +59,8 @@ install:
 lint:
 	@echo "Running ruff check..."
 	ruff check .
-	@echo "Running mypy (errors are advisory; see CONTRIBUTING.md)..."
-	mypy . --config-file pyproject.toml || true
+	@echo "Running mypy (enforced against the checked-in baseline)..."
+	python scripts/ci/run_full_mypy_baseline.py
 
 # Format code
 format:
