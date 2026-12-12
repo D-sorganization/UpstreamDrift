@@ -5,6 +5,8 @@ Guideline B6 Implementation: Left-Handed Player Support.
 Provides symmetric model flip functionality including:
 - Mirror all kinematic chains about sagittal plane
 - Preserve joint conventions (sign flips for asymmetric joints)
+- Mirror positions, velocities, orientation matrices, quaternions, inertia
+  tensors, joint axes and triangle meshes
 - Automatic handedness detection from model metadata
 - GUI-ready toggle support for left/right-handed visualization
 - Trajectory mirroring with validation
@@ -177,6 +179,127 @@ def mirror_rotation_matrix(
 
     M = transform.rotation_mirror
     return np.asarray(M @ rotation @ M)
+
+
+def mirror_quaternion(quaternion: np.ndarray) -> np.ndarray:
+    """Mirror a ``(w, x, y, z)`` quaternion about the sagittal plane.
+
+    A rotation quaternion conjugates as ``q' = q_m q q_m^-1`` with
+    ``q_m = (0, 0, 1, 0)``, the half turn about the mirror normal, so
+    ``q' = (w, -x, y, -z)``: the rotation sense about ``X`` and ``Z`` reverses
+    and about ``Y`` (the normal) is preserved.
+
+    Args:
+        quaternion: Rotation quaternion in ``wxyz`` order, shape ``(4,)``
+
+    Returns:
+        Mirror quaternion, shape ``(4,)``, with ``R(q') = M R(q) M``
+
+    Raises:
+        ValueError: if ``quaternion`` is not a finite ``(4,)`` vector
+    """
+    q = np.asarray(quaternion, dtype=float)
+    if q.shape != (4,):
+        raise ValueError(f"quaternion must have shape (4,), got {q.shape}")
+    if not np.all(np.isfinite(q)):
+        raise ValueError("quaternion must be finite")
+    w, x, y, z = q
+    return np.array([w, -x, y, -z])
+
+
+def mirror_inertia(inertia: np.ndarray) -> np.ndarray:
+    """Mirror a 3x3 inertia tensor about the sagittal plane: ``M I M``.
+
+    Args:
+        inertia: Symmetric inertia tensor about the CoM, shape ``(3, 3)``
+
+    Returns:
+        Mirrored tensor, shape ``(3, 3)``, with the same eigenvalues
+
+    Raises:
+        ValueError: if ``inertia`` is not a finite symmetric ``(3, 3)`` matrix
+
+    Postconditions: positive principal moments and the rigid-body triangle
+    inequality are preserved (the eigenvalues are unchanged); applying it
+    twice returns the input.
+    """
+    tensor = np.asarray(inertia, dtype=float)
+    if tensor.shape != (3, 3):
+        raise ValueError(f"inertia must have shape (3, 3), got {tensor.shape}")
+    if not np.all(np.isfinite(tensor)):
+        raise ValueError("inertia must be finite")
+    if not np.allclose(tensor, tensor.T):
+        raise ValueError("inertia must be symmetric")
+    return SAGITTAL_MIRROR @ tensor @ SAGITTAL_MIRROR
+
+
+def mirror_joint_axis(axis: np.ndarray, joint_type: str) -> np.ndarray:
+    """Mirror a joint axis about the sagittal plane.
+
+    A revolute axis is an axial vector (pseudovector), so it takes
+    ``a' = -M a``; a positive angle then flexes both sides symmetrically. A
+    prismatic axis is a direction, ``a' = M a``, and its positive displacement
+    is preserved.
+
+    Args:
+        axis: Joint axis in the parent frame, shape ``(3,)``, nonzero
+        joint_type: ``"revolute"`` or ``"prismatic"`` (case-insensitive)
+
+    Returns:
+        Mirrored axis, shape ``(3,)``
+
+    Raises:
+        ValueError: for a malformed axis or an unknown joint type
+
+    Postconditions: a revolute ``a'`` satisfies ``R(a', q) = M R(a, q) M``
+    for every angle ``q``; a prismatic ``a'`` satisfies ``T(a', d) = M T(a, d) M``
+    for every displacement ``d``.
+    """
+    vector = np.asarray(axis, dtype=float)
+    if vector.shape != (3,):
+        raise ValueError(f"axis must have shape (3,), got {vector.shape}")
+    if not np.all(np.isfinite(vector)) or np.linalg.norm(vector) == 0.0:
+        raise ValueError("axis must be finite and nonzero")
+    kind = str(joint_type).lower()
+    if kind == "revolute":
+        return -SAGITTAL_MIRROR @ vector
+    if kind == "prismatic":
+        return SAGITTAL_MIRROR @ vector
+    raise ValueError(
+        f"joint type must be 'revolute' or 'prismatic', got {joint_type!r}"
+    )
+
+
+def mirror_mesh(
+    vertices: np.ndarray, faces: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mirror a triangle mesh about the sagittal plane.
+
+    The reflection reverses orientation, so each face's winding is reversed
+    too: outward unit normals of the input stay outward on the mirror.
+
+    Args:
+        vertices: Vertex positions, shape ``(n, 3)``
+        faces: Triangle vertex indices, shape ``(m, 3)``
+
+    Returns:
+        ``(mirrored vertices, reversed faces)``: ``(n, 3)`` and ``(m, 3)``
+
+    Raises:
+        ValueError: if the arrays are malformed or a face indexes a missing
+            vertex
+    """
+    points = np.asarray(vertices, dtype=float)
+    triangles = np.asarray(faces, dtype=int)
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(f"vertices must have shape (n, 3), got {points.shape}")
+    if triangles.ndim != 2 or triangles.shape[1] != 3:
+        raise ValueError(f"faces must have shape (m, 3), got {triangles.shape}")
+    if triangles.size and (
+        int(triangles.min()) < 0 or int(triangles.max()) >= len(points)
+    ):
+        raise ValueError("faces index vertices outside the mesh")
+    return points @ SAGITTAL_MIRROR.T, triangles[:, ::-1]
 
 
 def mirror_angular_velocity(
