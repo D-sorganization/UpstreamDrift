@@ -61,6 +61,7 @@ def _bundle(frames: int = 40, dt: float = 0.01):
     q[:, 8] = 0.5 * t  # c, breaks the closure c == a
     return SimpleNamespace(
         coordinate_order=ORDER,
+        spec_order=NATIVE,
         dt_s=dt,
         reference_q=q,
         efforts=np.zeros((frames - 1, 9)),
@@ -253,6 +254,94 @@ def test_the_response_shaft_reports_no_mismatch() -> None:
     )
     assert receipt["shaft_source"] == "response"
     assert receipt["shaft_mismatch_n_m"] == 0.0
+
+
+def _fake_track(drift_root: float = 0.0, drift_joint: float = 0.01, peak: float = 12.0):
+    calls = {}
+
+    def track(spec_bytes, times, q_native, gains):
+        calls.update(spec_bytes=spec_bytes, times=times, q=q_native, gains=gains)
+        actual = np.array(q_native, dtype=float)
+        actual[:, 0] += drift_root
+        actual[:, 6] += drift_joint
+        efforts = np.zeros((len(times) - 1, q_native.shape[1]))
+        efforts[:, 7] = peak
+        return SimpleNamespace(
+            spec_bytes=spec_bytes,
+            coordinate_order=NATIVE,
+            dt_s=float(times[1] - times[0]),
+            reference_q=actual,
+            reference_v=np.zeros_like(actual),
+            efforts=efforts,
+            target_time_s=np.array(times, dtype=float),
+            target_q=np.array(q_native, dtype=float),
+            provenance={"max_pose_drift_m": 1e-9},
+        )
+
+    return track, calls
+
+
+def test_feedback_tracked_match_keeps_target_and_reports_tracking() -> None:
+    """K1 (#15685): tracked dynamics bundle out, target kept, receipt honest."""
+    track, calls = _fake_track(drift_root=0.02, drift_joint=0.03)
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    settings = _settings(
+        tracker_upper_body_omega_rad_s=40.0,
+        tracker_leg_omega_rad_s=15.0,
+        tracker_root_regulation=(100.0, 20.0),
+    )
+    out, receipt = km.feedback_tracked_kinetic_match(
+        bundle, settings, track, passive_names=("b",)
+    )
+    gains = calls["gains"]
+    assert gains["upper_body_omega_rad_s"] == 40.0
+    assert gains["lower_limb_omega_rad_s"] == 15.0
+    assert gains["root_regulation"] == (100.0, 20.0)
+    assert gains["balance"] == (60.0, 15.0)
+    assert receipt["replay_mode"] == "feedback_tracked_dynamics"
+    assert receipt["method"] == km.TRACKED_METHOD
+    assert "null space" in receipt["null_space"]
+    assert receipt["closure_residual_m"] == pytest.approx(1e-9)
+    assert receipt["shaft_coordinates"] == ["b"]
+    # Actual (drifted) states are the bundle reference; the target is kept.
+    assert out.reference_q[:, 0].mean() == pytest.approx(0.02, abs=0.01)
+    assert out.target_q is not None
+    np.testing.assert_allclose(out.target_q[:, 7], bundle.reference_q[:, 6], atol=0.05)
+    err = receipt["tracking_error"]
+    assert err["joint_max_abs_rad"] == pytest.approx(0.03, abs=1e-9)
+    assert err["pelvis_translation_max_m"] == pytest.approx(0.02, abs=1e-9)
+    assert err["at_impact"]["joint_max_abs_rad"] == pytest.approx(0.03, abs=1e-9)
+    assert err["at_impact"]["pelvis_translation_m"] == pytest.approx(0.02, abs=1e-9)
+    assert len(err["series"]["time_s"]) == len(err["series"]["joint_max_abs_rad"])
+    assert receipt["peaks"]["effort_n_m"] == pytest.approx(12.0)
+    assert receipt["peaks"]["effort_coordinate"] == "a"
+    assert out.provenance["replay_mode"] == "feedback_tracked_dynamics"
+    assert out.provenance["kinetic_match"] == receipt
+    json.dumps(receipt)
+
+
+def test_feedback_tracked_receipt_records_missed_bands_not_hidden() -> None:
+    """K2 (#15685): settings that miss the stated bands are recorded."""
+    track, _ = _fake_track(drift_root=0.5, drift_joint=0.01)
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    assert receipt["verdict"] == "implausible"
+    assert any("pelvis" in r for r in receipt["reasons"])
+
+
+def test_tracker_settings_are_committed_and_validated() -> None:
+    settings = km.load_settings()
+    assert settings.tracker_upper_body_omega_rad_s > 0
+    assert settings.tracker_leg_omega_rad_s > 0
+    assert settings.tracker_balance == (60.0, 15.0)
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_leg_omega_rad_s=0.0)
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_balance=(1.0,))
+    with pytest.raises(ValueError, match="tracker"):
+        replace(settings, tracker_root_regulation=(-1.0, 2.0))
 
 
 def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
