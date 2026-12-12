@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -83,3 +84,17 @@ def test_ci_standard_runs_ratchet() -> None:
         encoding="utf-8"
     )
     assert "scripts/ci/check_mypy_error_count_ratchet.py" in workflow
+
+
+def test_mypy_env_drops_duplicate_shared_roots(
+    ratchet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shared_root = REPO_ROOT / "src" / "shared" / "python"
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(shared_root), str(tmp_path)]))
+
+    env = ratchet._sanitized_mypy_env()
+
+    entries = env["PYTHONPATH"].split(os.pathsep)
+    assert str(shared_root) not in entries
+    assert str(tmp_path) in entries

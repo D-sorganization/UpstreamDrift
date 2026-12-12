@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections.abc
 import inspect
 import typing
 
@@ -63,3 +64,15 @@ def test_rate_limit_module_uses_paramspec_and_typevar() -> None:
     assert "TypeVar" in source
     assert callable(rate_limit.limit)
     assert callable(rate_limit.limiter.limit)
+
+
+def test_limiter_limit_preserves_signature_in_its_hints() -> None:
+    """``@limiter.limit`` must keep the handler signature visible to mypy too."""
+    from src.api.rate_limit import P, R, limiter
+
+    return_hint = typing.get_type_hints(type(limiter).limit)["return"]
+    hint_args = typing.get_args(return_hint)
+    assert hint_args
+    wrapped = hint_args[-1]
+    assert typing.get_origin(wrapped) is collections.abc.Callable
+    assert typing.get_args(wrapped) == (P, R)

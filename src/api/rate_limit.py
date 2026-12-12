@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from typing import ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar, cast
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -22,56 +22,61 @@ from slowapi.util import get_remote_address
 P = ParamSpec("P")
 R = TypeVar("R")
 
+
+class _TypedLimiter(Limiter):
+    """Limiter whose decorators preserve the wrapped handler signature.
+
+    ``Limiter.limit`` is annotated as returning a bare ``Callable``, which
+    erases handler parameters to ``Any`` for mypy. Re-declaring it with
+    ``P``/``R`` keeps the handler signature visible at ``@limiter.limit(...)``
+    call sites as well as through the module-level ``limit`` alias.
+    """
+
+    def limit(
+        self,
+        limit_value: str | Callable[..., str],
+        key_func: Callable[..., str] | None = None,
+        per_method: bool = False,
+        methods: list[str] | None = None,
+        error_message: str | None = None,
+        exempt_when: Callable[..., bool] | None = None,
+        cost: int | Callable[..., int] = 1,
+        override_defaults: bool = True,
+    ) -> Callable[[Callable[P, R]], Callable[P, R]]:
+        """Return a rate-limit decorator preserving the wrapped signature.
+
+        Preconditions:
+            ``limit_value`` is a slowapi-compatible limit string (or callable
+            returning one); the wrapped callable must accept a ``request`` or
+            ``websocket`` argument (slowapi raises otherwise);
+            ``exempt_when``/``cost`` callables must be safe to invoke with the
+            handler's arguments by slowapi.
+        Postconditions:
+            The returned decorator wraps a callable ``Callable[P, R]`` and
+            returns a ``Callable[P, R]`` with the same signature; enforcement
+            is delegated unchanged to ``Limiter.limit``.
+        """
+        decorator = super().limit(
+            limit_value,
+            key_func=key_func,
+            per_method=per_method,
+            methods=methods,
+            error_message=error_message,
+            exempt_when=exempt_when,
+            cost=cost,
+            override_defaults=override_defaults,
+        )
+        return cast(Callable[[Callable[P, R]], Callable[P, R]], decorator)
+
+
 # Single shared limiter. ``key_func`` falls back to the remote address which is
 # correct for the lightweight protections we want here. Operators running the
 # API behind a proxy should configure ``X-Forwarded-For`` handling at the
 # proxy/middleware layer rather than overriding the key function.
-limiter = Limiter(key_func=get_remote_address)
+limiter = _TypedLimiter(key_func=get_remote_address)
 
-
-def limit(
-    limit_value: str | Callable[..., str],
-    key_func: Callable[..., str] | None = None,
-    per_method: bool = False,
-    methods: list[str] | None = None,
-    error_message: str | None = None,
-    exempt_when: Callable[..., bool] | None = None,
-    cost: int | Callable[..., int] = 1,
-    override_defaults: bool = True,
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Return a rate-limit decorator preserving the wrapped signature.
-
-    This is the typed ``@limiter.limit`` entry point for route modules
-    (``ParamSpec``/``TypeVar`` keep handler parameters and return types
-    visible to mypy instead of collapsing them to ``Any``).
-
-    Preconditions:
-        ``limit_value`` is a slowapi-compatible limit string (or callable
-        returning one); the wrapped callable must accept a ``request`` or
-        ``websocket`` argument (slowapi raises otherwise);
-        ``exempt_when``/``cost`` callables must be safe to invoke with the
-        handler's arguments by slowapi.
-    Postconditions:
-        The returned decorator wraps a callable ``Callable[P, R]`` and
-        returns a ``Callable[P, R]`` with the same signature; enforcement
-        is delegated unchanged to the shared ``limiter``.
-    """
-    decorator = limiter.limit(
-        limit_value,
-        key_func=key_func,
-        per_method=per_method,
-        methods=methods,
-        error_message=error_message,
-        exempt_when=exempt_when,
-        cost=cost,
-        override_defaults=override_defaults,
-    )
-
-    def _apply(func: Callable[P, R]) -> Callable[P, R]:
-        decorated: Callable[P, R] = decorator(func)
-        return decorated
-
-    return _apply
+# Typed entry point for route modules: identical to ``@limiter.limit(...)``.
+limit = limiter.limit
 
 
 def get_limit(env_var: str, default: str) -> str:

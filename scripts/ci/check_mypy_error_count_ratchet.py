@@ -22,6 +22,12 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.ci.run_mypy import _sanitized_mypy_env  # noqa: E402
+
 DEFAULT_CONFIG = Path("scripts/config/mypy_error_count_ratchet.json")
 DEFAULT_MYPY_CONFIG = "pyproject.toml"
 SCHEMA_VERSION = 1
@@ -131,6 +137,7 @@ def run_mypy(paths: Sequence[str], config_file: str) -> tuple[int, str]:
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
+        env=_sanitized_mypy_env(),
     )
     return result.returncode, result.stdout
 
