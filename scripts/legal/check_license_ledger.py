@@ -88,6 +88,12 @@ def validate_license_ledger(pyproject_path: Path, ledger_path: Path) -> list[str
         f"missing license ledger row for {name}" for name in sorted(declared - ledgered)
     ]
 
+    bioptim_row = _ledger_row_for_package(ledger_path, "bioptim")
+    if bioptim_row is None:
+        errors.append("missing bioptim license row")
+    elif len(bioptim_row) < 4 or bioptim_row[3].strip() != "MIT":
+        errors.append("bioptim row must state MIT license")
+
     openpose_row = _ledger_row_for_package(ledger_path, "openpose")
     if openpose_row is None:
         errors.append("missing OpenPose commercialization-gate row")
