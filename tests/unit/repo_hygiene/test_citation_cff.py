@@ -55,6 +55,27 @@ def test_citation_authors_are_complete() -> None:
         )
 
 
+def test_citation_is_allowlisted_at_repo_root() -> None:
+    import json
+
+    allowlist = json.loads(
+        (_REPO_ROOT / "scripts" / "config" / "root_allowlist.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "CITATION.cff" in allowlist["entries"], (
+        "CITATION.cff must be listed in scripts/config/root_allowlist.json "
+        "or the root-clutter and docs-governance gates fail (#16565)."
+    )
+    clutter_src = (_REPO_ROOT / "scripts" / "check_root_clutter.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"CITATION.cff"' in clutter_src, (
+        "CITATION.cff must be in scripts/check_root_clutter.py ALLOWLIST "
+        "or the repo-structure-gates root-clutter check fails (#16565)."
+    )
+
+
 def test_citation_matches_project_metadata() -> None:
     with open(_REPO_ROOT / "pyproject.toml", "rb") as f:
         project = tomllib.load(f)["project"]

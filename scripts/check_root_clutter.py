@@ -13,6 +13,7 @@ ALLOWLIST: frozenset[str] = frozenset(
         "LICENSE",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
+        "CITATION.cff",  # GitHub citation metadata (UD #16550)
         # Fleet agent-handoff policy (Repository_Management#1390) puts the
         # current-state handoff document at the repo root.
         "AGENT_HANDOFF.md",
