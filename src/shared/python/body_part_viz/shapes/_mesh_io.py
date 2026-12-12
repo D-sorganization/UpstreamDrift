@@ -5,21 +5,20 @@ PLY (binary + ascii), and GLB (first mesh node only). The ``.gltf``
 extension is rejected with a helpful message.
 
 The trimesh dependency is encapsulated here: callers receive plain
-NumPy arrays plus an OBB-extents tuple, never a live trimesh object.
+NumPy arrays plus an axis-aligned extents tuple, never a live trimesh object.
 """
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
 
 try:
     import trimesh
-    from trimesh.bounds import oriented_bounds
 except ImportError:
     trimesh = None
-    oriented_bounds = None
 
 
 __all__ = ["LoadedMesh", "load_mesh"]
@@ -37,25 +36,50 @@ class LoadedMesh:
         ``(V, 3)`` float64 array.
     faces:
         ``(F, 3)`` int64 triangle indices.
-    obb_extents:
-        Oriented-bounding-box extents (length-3 tuple of floats).
-    obb_centroid:
-        ``(3,)`` float64 OBB centroid (in the mesh's input frame).
+    aabb_extents:
+        Axis-aligned extents in mesh-frame XYZ order (length-3 tuple).
+    aabb_centroid:
+        ``(3,)`` float64 axis-aligned bounding-box centroid (input frame).
+
+    Notes
+    -----
+    ``obb_extents`` / ``obb_centroid`` remain as deprecated read-only
+    aliases of the axis-aligned values; they never were oriented bounds.
     """
 
-    __slots__ = ("vertices", "faces", "obb_extents", "obb_centroid")
+    __slots__ = ("vertices", "faces", "aabb_extents", "aabb_centroid")
 
     def __init__(
         self,
         vertices: np.ndarray,
         faces: np.ndarray,
-        obb_extents: tuple[float, float, float],
-        obb_centroid: np.ndarray,
+        aabb_extents: tuple[float, float, float],
+        aabb_centroid: np.ndarray,
     ) -> None:
         self.vertices = vertices
         self.faces = faces
-        self.obb_extents = obb_extents
-        self.obb_centroid = obb_centroid
+        self.aabb_extents = aabb_extents
+        self.aabb_centroid = aabb_centroid
+
+    @property
+    def obb_extents(self) -> tuple[float, float, float]:
+        """Deprecated alias of :attr:`aabb_extents`."""
+        warnings.warn(
+            "LoadedMesh.obb_extents is deprecated; use aabb_extents",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.aabb_extents
+
+    @property
+    def obb_centroid(self) -> np.ndarray:
+        """Deprecated alias of :attr:`aabb_centroid`."""
+        warnings.warn(
+            "LoadedMesh.obb_centroid is deprecated; use aabb_centroid",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.aabb_centroid
 
 
 def _extract_first_mesh(loaded: object):
@@ -123,7 +147,10 @@ def load_mesh(path: Path | str) -> LoadedMesh:
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.faces, dtype=np.int64)
 
-    _, extents = oriented_bounds(mesh)
+    # Axis-aligned (XYZ) extents in the mesh frame: manifest
+    # rest_dimensions are declared per world axis (+X/+Y/+Z), so the
+    # OBB-local axis order must not leak into rest_dimensions (#16548).
+    extents = vertices.max(axis=0) - vertices.min(axis=0)
     extents_tuple = (
         float(extents[0]),
         float(extents[1]),
@@ -134,6 +161,6 @@ def load_mesh(path: Path | str) -> LoadedMesh:
     return LoadedMesh(
         vertices=vertices,
         faces=faces,
-        obb_extents=extents_tuple,
-        obb_centroid=centroid.astype(np.float64),
+        aabb_extents=extents_tuple,
+        aabb_centroid=centroid.astype(np.float64),
     )

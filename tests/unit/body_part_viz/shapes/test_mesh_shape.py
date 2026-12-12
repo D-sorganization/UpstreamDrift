@@ -42,6 +42,25 @@ def test_load_box_round_trip(tmp_path: Path, ext: str) -> None:
     assert np.allclose(centroid, np.zeros(3), atol=1e-6)
 
 
+@pytest.mark.unit
+def test_loaded_mesh_exposes_aabb_names_and_deprecated_obb_aliases(
+    tmp_path: Path,
+) -> None:
+    from src.shared.python.body_part_viz.shapes._mesh_io import load_mesh
+
+    path = tmp_path / "box.stl"
+    _write(_box_mesh(), path)
+
+    loaded = load_mesh(path)
+
+    assert loaded.aabb_extents == pytest.approx((1.0, 2.0, 3.0))
+    assert np.allclose(loaded.aabb_centroid, np.zeros(3), atol=1e-6)
+    with pytest.warns(DeprecationWarning, match="aabb_extents"):
+        assert loaded.obb_extents == loaded.aabb_extents
+    with pytest.warns(DeprecationWarning, match="aabb_centroid"):
+        assert np.allclose(loaded.obb_centroid, loaded.aabb_centroid)
+
+
 def test_load_missing_path_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         MeshShape.load(tmp_path / "does_not_exist.stl")

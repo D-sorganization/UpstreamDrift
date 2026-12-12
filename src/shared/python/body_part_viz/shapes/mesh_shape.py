@@ -2,8 +2,9 @@
 
 :class:`MeshShape` implements the
 :class:`body_part_viz.contracts.BodyPartShape` Protocol. The mesh is
-re-centred on its OBB centroid before storage, decimated to a per-shape
-vertex budget, and then exposed as canonical NumPy arrays.
+re-centred on its axis-aligned bounding-box centroid before storage,
+decimated to a per-shape vertex budget, and then exposed as canonical
+NumPy arrays.
 """
 
 from __future__ import annotations
@@ -23,8 +24,9 @@ __all__ = ["MeshShape"]
 class MeshShape:
     """Triangle-mesh body-part shape loaded from a file.
 
-    The mesh is stored re-centred on its oriented-bounding-box centroid;
-    ``rest_dimensions`` reports the OBB extents (NOT axis-aligned bbox).
+    The mesh is stored re-centred on its bounding-box centroid;
+    ``rest_dimensions`` reports axis-aligned extents in mesh-frame
+    XYZ order, matching manifest declarations (#16548).
     """
 
     shape_id: str
@@ -83,9 +85,11 @@ class MeshShape:
     # ---- BodyPartShape Protocol ----------------------------------------
 
     def vertices_at_rest(self) -> np.ndarray:
+        """Return the rest-pose vertices as a contiguous ``(V, 3)`` array."""
         return self._vertices
 
     def faces(self) -> np.ndarray:
+        """Return the triangle indices as a contiguous ``(F, 3)`` array."""
         return self._faces
 
     def transform(self, fitted: FittedShape) -> np.ndarray:
@@ -153,13 +157,13 @@ class MeshShape:
                 strategy=_check_strategy(decimation_strategy),
             )
 
-        # Re-centre on OBB centroid (computed in input frame).
-        verts = verts - loaded.obb_centroid[None, :]
+        # Re-centre on the axis-aligned bounding-box centroid (input frame).
+        verts = verts - loaded.aabb_centroid[None, :]
 
         return cls(
             vertices=verts,
             faces=faces,
-            rest_dimensions=loaded.obb_extents,
+            rest_dimensions=loaded.aabb_extents,
             source_path=Path(path),
         )
 
