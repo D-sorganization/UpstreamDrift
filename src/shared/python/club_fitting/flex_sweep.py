@@ -89,6 +89,7 @@ class FlexRow:
     ei_profile_provenance: str = EI_PROVENANCE_DEFAULT
 
     def record(self) -> dict[str, object]:
+        """Return the row as a flat record with ``shot`` fields expanded."""
         flat = asdict(self)
         flat.pop("bend")
         flat.pop("flight")

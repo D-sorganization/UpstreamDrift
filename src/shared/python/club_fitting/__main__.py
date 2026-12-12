@@ -27,6 +27,7 @@ OUTPUT_STEM = "flex_sweep"
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the parser for the club-fitting flex sweep."""
     p = argparse.ArgumentParser(prog="python3 -m src.shared.python.club_fitting")
     p.add_argument("--bundle", type=Path, required=True, help="same-input bundle .npz")
     p.add_argument("--club", default="driver", help="club of the bundle")
@@ -85,6 +86,7 @@ def _write_comparison(json_path: Path, out: Path, settings: Path | None) -> list
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the flex sweep for one bundle and write its outputs."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = build_parser().parse_args(argv)
     from src.shared.python.club_fitting.bundle_input import load_bundle_shot

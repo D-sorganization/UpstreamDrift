@@ -79,8 +79,8 @@ def test_catalog_reconciles_current_registries_without_schema_count_constants(
         "raw_launcher_records": 63,
         "local_model_records": 73,
         "program_records": 86,
-        "feature_records": 88,
-        "feature_surface_paths": 188,
+        "feature_records": 92,
+        "feature_surface_paths": 192,
         "workflow_records": 15,
         "executable_workflow_records": 14,
         "single_source_program_records": 36,
@@ -95,7 +95,7 @@ def test_catalog_reconciles_current_registries_without_schema_count_constants(
         "pending_screenshot_records": 80,
     }
     assert len({record["id"] for record in catalog["programs"]}) == 86
-    assert len({record["id"] for record in catalog["features"]}) == 88
+    assert len({record["id"] for record in catalog["features"]}) == 92
 
     schema_text = SCHEMA_PATH.read_text(encoding="utf-8")
     for current_count in (55, 63, 77, 51, 95):
