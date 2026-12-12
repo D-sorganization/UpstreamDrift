@@ -1,0 +1,14 @@
+{
+  "schema_version": "workflow-consolidation-pilot/1.0.0",
+  "deletion_policy": "shadow_only_no_deletion",
+  "consolidated_workflow": "shadow-workflow-consolidation.yml",
+  "predecessors": [
+    {"workflow": "architecture-map-contract.yml", "checks": [
+      {"id": "architecture-map-contract", "evidence": "scripts/architecture_map_contract.py"},
+      {"id": "architecture-map-contract-tests", "evidence": "tests/scripts/test_architecture_map_contract.py"}
+    ]},
+    {"workflow": "spec-check.yml", "checks": [
+      {"id": "spec-freshness", "evidence": "scripts/ci/check_spec_freshness.py"}
+    ]}
+  ]
+}
