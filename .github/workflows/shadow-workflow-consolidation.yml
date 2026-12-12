@@ -32,7 +32,7 @@ jobs:
       (!github.event.pull_request ||
       github.event.pull_request.head.repo.full_name == github.repository)
     name: Shadow consolidation pilot
-    runs-on: ${{ vars.RUNNER_TARGET == 'local' && 'd-sorg-fleet' || 'ubuntu-latest' }}
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check pytest pyyaml
+      - run: python -m pip install --disable-pip-version-check numpy pytest pyyaml
 
       - name: Fast un-mocked core physics suite
         run: python -m pytest tests/numerics/test_core_physics_fast.py -q
