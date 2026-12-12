@@ -31,9 +31,11 @@ from src.shared.python.core.contracts import (
     postcondition,
     precondition,
 )
+from src.shared.python.engine_core import zvcf_adapter as zc
 from src.shared.python.engine_core.engine_availability import DRAKE_AVAILABLE
 from src.shared.python.force_overlay import WrenchKind
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 # Pydrake imports - only import if available
 if DRAKE_AVAILABLE:
@@ -711,51 +713,67 @@ class DrakePhysicsEngine(BasePhysicsEngine):
             self.plant.SetVelocities(self.plant_context, saved_v)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
-        """Zero-Velocity Counterfactual (ZVCF) - Guideline G2.
+        """Return the deprecated rest diagnostic."""
+        return zc.legacy(self.compute_zvbl, q)
 
-        Compute acceleration at fixed configuration with velocity and declared
-        applied control set to zero.
+    supports_closed_chain = False
 
-        **Purpose**: Answer "What acceleration would occur if motion FROZE?"
+    @property
+    def verified_force_elements(self) -> bool:
+        """Check that the loaded force laws permit control isolation."""
+        from pydrake.multibody.tree import ForceElementIndex
 
-        **Physics**: With v=0, acceleration has no velocity-dependent terms:
-            q̈_ZVCF = M(q)⁻¹ · (-g(q))
+        p = self.plant
+        springs = {"RevoluteSpring", "PrismaticSpring", "LinearSpringDamper"}
+        allowed = springs | {"UniformGravityFieldElement"}
+        indices = map(ForceElementIndex, range(p.num_force_elements()))
+        return all(type(p.get_force_element(i)).__name__ in allowed for i in indices)
 
-        Args:
-            q: Joint positions (n_q,) [rad or m]
+    def counterfactual_capability(self) -> AdapterCapability:
+        """Report the certified ADR-0062 operator for this model."""
+        p = self.plant
+        if (
+            not self._is_finalized
+            or p.time_step()
+            or p.num_constraints()
+            or p.num_loop_constraints()
+            or p.num_collision_geometries()
+            or not self.verified_force_elements
+        ):
+            return AdapterCapability.UNSUPPORTED
+        return AdapterCapability.DIRECT_OPERATOR
 
-        Returns:
-            q̈_ZVCF: Acceleration with v=0 (n_v,) [rad/s² or m/s²]
-        """
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
+        if not self.verified_force_elements:
+            raise zc.ZvcfUnverifiedForceElementError("unaudited Drake force element")
+        zc.require_supported(self.counterfactual_capability())
+        p = self.plant
+        q, v, tau = zc.inputs(
+            q, v, tau, p.num_positions(), p.num_velocities(), p.num_actuators()
+        )
+        ctx = p.CreateDefaultContext()
+        p.SetPositions(ctx, q)
+        return np.linalg.solve(
+            p.CalcMassMatrixViaInverseDynamics(ctx), p.MakeActuationMatrix() @ tau
+        )
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """Rest acceleration including static spring and gravity forces."""
+        from pydrake.multibody.tree import MultibodyForces
+
         if q is None:
             raise ValueError("q must be provided")
-        if not self.plant_context:
+        if not self.is_initialized:
             return np.array([])
-
-        # Save current state
-        saved_q = self.plant.GetPositions(self.plant_context)
-        saved_v = self.plant.GetVelocities(self.plant_context)
-
-        try:
-            # Set to counterfactual configuration with v=0
-            self.plant.SetPositions(self.plant_context, q)
-            self.plant.SetVelocities(self.plant_context, np.zeros_like(saved_v))
-
-            # Compute mass matrix at counterfactual configuration
-            M = self.plant.CalcMassMatrixViaInverseDynamics(self.plant_context)
-
-            # With v=0, bias = g(q) only (no Coriolis terms)
-            # Use gravity forces directly
-            # CalcGravityGeneralizedForces returns -g(q) (force applied by
-            # gravity); negate to get g(q) in M*a + C + g = tau (#12982).
-            g = -self.plant.CalcGravityGeneralizedForces(self.plant_context)
-
-            # Canonical ZVCF: M*a + g = 0 → a = M^-1 * (-g)
-            a_zvcf = np.linalg.solve(M, -g)
-
-            return cast(np.ndarray, a_zvcf)
-
-        finally:
-            # Restore original state
-            self.plant.SetPositions(self.plant_context, saved_q)
-            self.plant.SetVelocities(self.plant_context, saved_v)
+        p = self.plant
+        ctx = p.CreateDefaultContext()
+        p.SetPositions(ctx, q)
+        zero = np.zeros(p.num_velocities())
+        p.SetVelocities(ctx, zero)
+        forces = MultibodyForces(p)
+        p.CalcForceElementsContribution(ctx, forces)
+        residual = p.CalcInverseDynamics(ctx, zero, forces)
+        return np.linalg.solve(p.CalcMassMatrixViaInverseDynamics(ctx), -residual)

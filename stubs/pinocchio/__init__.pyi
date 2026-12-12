@@ -139,6 +139,12 @@ def computeFrameJacobian(
     frame_id: int,
     reference_frame: Any,
 ) -> np.ndarray: ...
+def getConstraintsJacobian(
+    model: Model,
+    data: Data,
+    constraint_models: list[Any],
+    constraint_datas: list[Any],
+) -> np.ndarray: ...
 def getJointJacobian(
     model: Model,
     data: Data,
