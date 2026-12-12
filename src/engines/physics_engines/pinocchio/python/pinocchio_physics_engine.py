@@ -10,7 +10,7 @@ initialization patterns.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -21,6 +21,7 @@ from src.shared.python.core.contracts import (
     postcondition,
     precondition,
 )
+from src.shared.python.engine_core import zvcf_adapter as zc
 from src.shared.python.engine_core.base_physics_engine import (
     BasePhysicsEngine,
 )
@@ -34,6 +35,7 @@ from src.shared.python.engine_core.engine_availability import (
 from src.shared.python.force_overlay import ForceTorqueFrame
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.motion_matching.contact_law import ContactSample
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 if TYPE_CHECKING:
     from .pinocchio_force_torque import PinocchioForceTorqueSource
@@ -100,6 +102,7 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         self.tau: np.ndarray = np.array([])
         self._contact_samples: dict[str, ContactSample] = {}
         self._force_torque_source: PinocchioForceTorqueSource | None = None
+        self.constraint_models: list[Any] = []
         self.time: float = 0.0
         self.integrator: PinocchioIntegrator = "rk4"
 
@@ -173,6 +176,7 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             logger.warning("Pinocchio loader expects URDF, got: %s", path)
 
         self.model = pin.buildModelFromUrdf(path)
+        self.constraint_models.clear()
         self.data = self.model.createData()
         self.model_name_str = self.model.name
 
@@ -197,6 +201,7 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             logger.warning("Pinocchio load_from_string mostly supports URDF.")
 
         self.model = pin.buildModelFromXML(content)
+        self.constraint_models.clear()
         self.data = self.model.createData()
         self.model_name_str = "StringLoadedModel"
 
@@ -675,15 +680,51 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             self.q, self.v = q_save, v_save
             pin.forwardKinematics(self.model, self.data, self.q, self.v)
 
-    @precondition(lambda self, q: self.is_initialized, "Engine must be initialized")
-    @postcondition(check_finite, "ZVCF acceleration must contain finite values")
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
-        """Deprecated shim → :meth:`compute_gravity_only_acceleration` (#14943)."""
-        from src.shared.python.engine_core.counterfactual_defaults import (
-            deprecated_compute_zvcf_shim,
+        """Return the deprecated rest diagnostic."""
+        return zc.legacy(self.compute_zvbl, q)
+
+    supports_closed_chain = True
+    verified_force_elements = True
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """Return zero-speed acceleration with controls off."""
+        return self.compute_gravity_only_acceleration(q)
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """Report the certified ADR-0062 operator for this model."""
+        return (
+            AdapterCapability.DIRECT_OPERATOR
+            if self.is_initialized
+            else AdapterCapability.UNSUPPORTED
         )
 
-        return deprecated_compute_zvcf_shim(self, q)
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
+        from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
+            constraint_operators,
+        )
+
+        zc.require_supported(self.counterfactual_capability())
+        m = self.model
+        q, v, tau = zc.inputs(q, v, tau, m.nq, m.nv, m.nv)
+        d = m.createData()
+        mass_upper = np.asarray(pin.crba(m, d, q))
+        # CRBA fills only the upper triangle; symmetrise for downstream callers.
+        mass = np.triu(mass_upper) + np.triu(mass_upper, 1).T
+        if not self.constraint_models:
+            return np.linalg.solve(mass, tau)
+        pin.computeJointJacobians(m, d, q)
+        constraints = self.constraint_models
+        j = pin.getConstraintsJacobian(
+            m, d, constraints, [c.createData() for c in constraints]
+        )
+        if np.linalg.matrix_rank(j) != j.shape[0]:
+            raise zc.ZvcfUnsupportedError("rank deficient closure")
+        h, _ = constraint_operators(mass, j)
+        return h @ tau
 
     @precondition(lambda self: self.is_initialized, "Engine must be initialized")
     @postcondition(check_finite, "Affine drift must contain finite values")

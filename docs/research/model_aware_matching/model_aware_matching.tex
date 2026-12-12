@@ -1405,6 +1405,23 @@ force identification, or validity of any human fit.  Synthetic truth is truth
 of the simulator.  Numbers quoted are measured on the stated fixture and
 hardware and are reproducible by the stated command.
 
+\section{Four-Engine Torque Oracle (ADR-0062)}
+The synthetic pendulum rotates about $+y$ from $+x$ under $-9.81\,\mathrm{m/s^2}$ along $z$.
+With $m=2$ kg, $r=0.5$ m and centroidal inertia $0.1\,\mathrm{kg\,m^2}$,
+$I=0.1+mr^2=0.6\,\mathrm{kg\,m^2}$. At $q=0.37$ rad, $v=-0.7$ rad/s,
+unit gearing gives $a_u=u/I$ for $u\in\{0,-2.4,1.3\}$ Nm and rest baseline $mgr\cos(q)/I$.
+Pinocchio and Drake solve the mass system. OpenSim and MyoSuite subtract
+zero-input acceleration on the same branch. The original four adapters rejected
+the operator. Require absolute error at most $10^{-12}$ rad/s$^2$ and unchanged state.
+This check covers a free hinge only. Reproduce with the four native SDKs pinned in
+\texttt{ci-requires-opensim.yml} and run
+\begin{verbatim}
+for selection in opensim "not opensim"; do
+  python -m pytest --noconftest -m slow -k "$selection" \
+    tests/heavy_integration/test_zvcf_four_engines.py
+done
+\end{verbatim}
+
 \begin{thebibliography}{99}
 \bibitem{AtkesonAnHollerbach1986} C.~G.~Atkeson, C.~H.~An, J.~M.~Hollerbach. Estimation of inertial parameters of manipulator loads and links. \emph{IJRR} 5(3), 1986.
 \bibitem{GautierKhalil1990} M.~Gautier, W.~Khalil. Direct calculation of minimum set of inertial parameters of serial robots. \emph{IEEE T-RA} 6(3), 1990.

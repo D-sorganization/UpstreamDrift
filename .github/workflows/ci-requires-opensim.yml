@@ -219,6 +219,19 @@ jobs:
             pyproject.toml
             requirements*.lock
 
+      - name: Verify ADR-0062 on four native engines
+        if: needs.classify-changes.outputs.run == 'true'
+        env:
+          PYTHONPATH: .:vendor/ud-tools/src
+        run: |
+          env_dir=$(mktemp -d "$RUNNER_TEMP/zvcf.XXXXXXXX")
+          python -m venv "$env_dir"
+          "$env_dir/bin/python" -m pip install pin==4.1.0 drake==1.59.0 opensim==4.6 myosuite==2.8.4 pytest pytest-asyncio pytest-timeout pyyaml loguru pydantic structlog pandas
+          # Isolate SDK initialization. OpenSim mutates the loader environment inherited by GLFW probes.
+          for selection in opensim "not opensim"; do
+            "$env_dir/bin/python" -m pytest --noconftest -m slow -k "$selection" tests/heavy_integration/test_zvcf_four_engines.py
+          done
+
       - name: Create stub ui/dist for editable install
         if: needs.classify-changes.outputs.run == 'true'
         run: mkdir -p ui/dist
