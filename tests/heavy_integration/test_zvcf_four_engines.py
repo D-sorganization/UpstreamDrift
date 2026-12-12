@@ -55,7 +55,7 @@ def _engine(name: str, path: Path) -> Any:
     if name == "opensim":
         engine.load_from_path(str(path))
     elif name == "myosuite":
-        from myosuite.physics.mj_sim_scene import DMSimScene
+        DMSimScene = pytest.importorskip("myosuite.physics.mj_sim_scene").DMSimScene
 
         engine.sim = DMSimScene(MJCF)
     else:
@@ -83,7 +83,7 @@ def test_control_under_gravity(name: str, tmp_path: Path) -> None:
 
 
 def test_stateful_drive_rejected(tmp_path: Path) -> None:
-    from myosuite.physics.mj_sim_scene import DMSimScene
+    DMSimScene = pytest.importorskip("myosuite.physics.mj_sim_scene").DMSimScene
     from src.shared.python.engine_core.zvcf_adapter import ZvcfUnsupportedError
 
     engine = _engine("myosuite", tmp_path)
