@@ -39,12 +39,15 @@ topography_path = project_root / "examples" / "topography_demo.py"
 motion_training_path = project_root / "examples" / "motion_training_demo.py"
 
 
-def test_example_01_runs() -> None:
-    """Test Example 01 runs without error (mocked)."""
+def test_example_01_runs_without_engine_and_labels_results_analytic() -> None:
+    """Example 01 must not stamp synthetic results as MuJoCo."""
     # Mock engine manager to simulate missing engine and return False
-    with patch(
-        "src.shared.python.engine_core.engine_manager.EngineManager"
-    ) as MockManager:
+    with (
+        patch(
+            "src.shared.python.engine_core.engine_manager.EngineManager"
+        ) as MockManager,
+        patch("src.shared.python.data_io.output_manager.OutputManager") as MockOutput,
+    ):
         instance = MockManager.return_value
         instance.switch_engine.return_value = False
 
@@ -54,6 +57,28 @@ def test_example_01_runs() -> None:
 
         # Verify it handled missing engine gracefully
         assert instance.switch_engine.called
+        save_kwargs = MockOutput.return_value.save_simulation_results.call_args.kwargs
+        assert save_kwargs["engine"] == "analytic"
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("mujoco") is None,
+    reason="mujoco is not installed",
+)
+def test_example_01_steps_real_mujoco_when_available() -> None:
+    """Example 01 must run a real MuJoCo step loop and label it MuJoCo."""
+    with patch("src.shared.python.data_io.output_manager.OutputManager") as MockOutput:
+        mod = load_module("ex01_real_mujoco", example01_path)
+        mod.main()
+
+    save_call = MockOutput.return_value.save_simulation_results.call_args
+    assert save_call.kwargs["engine"] == "mujoco"
+    results = save_call.args[0]
+    analytic = mod._run_analytic(mod.DURATION_S, mod.DT_S)
+    # Real MuJoCo integration tracks the analytic trajectory within
+    # integrator error, but it must not be the synthetic analytic list.
+    assert abs(results["height"][-1] - analytic["height"][-1]) < 0.5
+    assert results["height"] != analytic["height"]
 
 
 def test_example_02_runs() -> None:
