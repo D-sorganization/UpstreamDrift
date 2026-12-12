@@ -58,6 +58,10 @@ if TYPE_CHECKING:
 _COORDS = ("x", "y", "likelihood")
 
 
+class _UnsafeGlobalError(ValueError):
+    """Raised when an HDF5 attribute payload references a global object."""
+
+
 class _NoGlobalsUnpickler(pickle.Unpickler):
     """Unpickler that refuses to resolve any global.
 
@@ -69,7 +73,7 @@ class _NoGlobalsUnpickler(pickle.Unpickler):
 
     def find_class(self, module: str, name: str) -> object:
         """Reject every global lookup to keep unpickling inert."""
-        raise pickle.UnpicklingError(
+        raise _UnsafeGlobalError(
             f"Refusing to unpickle global {module}.{name} from HDF5 attribute"
         )
 
