@@ -18,13 +18,16 @@ def test_extended_wrist_shares_skin_across_the_joint(extension: int) -> None:
     raw = load_settings_mapping()
     raw["wrist"]["trail"]["extension_deg"] = extension
     raw["wrist"]["trail"]["blend_half_width_m"] = 0.020
+    radius = load_hand_visual_quality()["grip_radius_m"]
+    assert isinstance(radius, float)
     hand = build_hand_visual(
         GripSpec.legacy(),
         "trail",
-        grip_radius_m=float(load_hand_visual_quality()["grip_radius_m"]),
+        grip_radius_m=radius,
         settings=settings_from_mapping(raw),
     )
     asset = hand.rest_asset
+    assert asset is not None
     weights = asset.joint_weights
     np.testing.assert_allclose(weights.sum(axis=1), 1)
     assert np.isfinite(hand.mesh.vertices).all()
