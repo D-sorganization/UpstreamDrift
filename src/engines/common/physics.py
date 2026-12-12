@@ -414,7 +414,7 @@ class BallPhysics:
         Args:
             ball: Ball properties
             air: Air properties
-            gravity: Gravity vector [m/s²] (default: [0, 0, -9.80665])
+            gravity: Gravity vector [m/s²] (default: [0, 0, -GRAVITY_FLOAT])
         """
         self.ball = ball or BallProperties()
         self.aero = AerodynamicsCalculator(self.ball, air)
@@ -541,12 +541,9 @@ class PhysicsEquations(Protocol):
 
     def compute_drag(self, velocity: np.ndarray) -> np.ndarray:
         """Compute drag force."""
-        ...
 
     def compute_lift(self, velocity: np.ndarray, spin: np.ndarray) -> np.ndarray:
         """Compute lift force."""
-        ...
 
     def compute_magnus(self, velocity: np.ndarray, spin: np.ndarray) -> np.ndarray:
         """Compute magnus force."""
-        ...
