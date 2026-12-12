@@ -175,3 +175,50 @@ class DriftControlMixin:
         if not self.sim:
             return np.array([])
         return np.array(self.sim.data.qacc)
+
+    def compute_coupled_ledger(
+        self,
+        q: np.ndarray,
+        v: np.ndarray,
+        tau: np.ndarray,
+        *,
+        contact_convention: Any = None,
+        hand_wrench_frame: Any = None,
+        wrench_convention: Any = None,
+        time_s: float = 0.0,
+    ) -> Any:
+        """Compute canonical 7-term coupled acceleration & power ledger (#15824)."""
+        from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.drift_control import (
+            DriftControlDecomposer,
+        )
+        from src.shared.python.analysis.ledger_types import (
+            ContactConvention,
+            HandWrenchFrame,
+            WrenchConvention,
+        )
+
+        if not self.sim:
+            raise StateError("compute_coupled_ledger: no simulation loaded")
+        model_ptr = getattr(self.sim.model, "ptr", self.sim.model)
+        decomposer = DriftControlDecomposer(model_ptr)
+        return decomposer.compute_coupled_ledger(
+            q,
+            v,
+            tau,
+            contact_convention=(
+                contact_convention
+                if contact_convention is not None
+                else ContactConvention.FROZEN_REACTION
+            ),
+            hand_wrench_frame=(
+                hand_wrench_frame
+                if hand_wrench_frame is not None
+                else HandWrenchFrame.WORLD_Z_UP
+            ),
+            wrench_convention=(
+                wrench_convention
+                if wrench_convention is not None
+                else WrenchConvention.FORCE_ON_CLUB_BY_HANDS
+            ),
+            time_s=time_s,
+        )

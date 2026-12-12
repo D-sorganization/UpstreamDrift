@@ -14,8 +14,18 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from src.shared.python.analysis.dynamics_query import (
+    compute_coupled_ledger as _compute_coupled_ledger,
+)
+from src.shared.python.analysis.ledger_types import (
+    ContactConvention,
+    CoupledAccelerationLedger,
+    HandWrenchFrame,
+    WrenchConvention,
+)
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import ZvcfActiveSetMismatchError
 
 logger = get_logger(__name__)
 
@@ -236,6 +246,124 @@ class DriftControlDecomposer:
             drift_constraint_component=qacc_drift_constraint,
             control_actuation_component=qacc_control_actuation,
             control_constraint_component=qacc_control_constraint,
+        )
+
+    def compute_coupled_ledger(
+        self,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+        ctrl: np.ndarray,
+        *,
+        contact_convention: ContactConvention = ContactConvention.FROZEN_REACTION,
+        hand_wrench_frame: HandWrenchFrame = HandWrenchFrame.WORLD_Z_UP,
+        wrench_convention: WrenchConvention = WrenchConvention.FORCE_ON_CLUB_BY_HANDS,
+        time_s: float = 0.0,
+    ) -> CoupledAccelerationLedger:
+        """Compute canonical 7-term coupled acceleration & power ledger (#15824).
+
+        Extracts separate ``qfrc_grav``, ``qfrc_coriolis``, ``qfrc_shaft_elastic``
+        (including ``springref`` static preload), ``qfrc_shaft_damping``, and
+        ``qfrc_constraint`` without double-counting into ``zvcf/2``.
+        """
+        if qpos is None or qvel is None or ctrl is None:
+            raise ValueError("qpos, qvel, and ctrl must be provided")
+
+        d_full = mujoco.MjData(self.model)
+        d_full.qpos[:] = qpos
+        d_full.qvel[:] = qvel
+        d_full.ctrl[: len(ctrl)] = ctrl
+        mujoco.mj_forward(self.model, d_full)
+
+        mass = full_mass_matrix(mujoco, self.model, d_full)
+        nv = self.model.nv
+        qfrc_act = d_full.qfrc_actuator.copy()
+        qfrc_bias = d_full.qfrc_bias.copy()
+        qfrc_passive = d_full.qfrc_passive.copy()
+        qfrc_constraint = d_full.qfrc_constraint.copy()
+        qfrc_applied = d_full.qfrc_applied.copy()
+
+        # Zero-velocity evaluation isolates gravity (bias) and elastic preload (passive)
+        d_v0 = mujoco.MjData(self.model)
+        d_v0.qpos[:] = qpos
+        d_v0.qvel[:] = 0.0
+        d_v0.ctrl[:] = 0.0
+        mujoco.mj_forward(self.model, d_v0)
+        qfrc_grav = d_v0.qfrc_bias.copy()
+        qfrc_elastic = d_v0.qfrc_passive.copy()
+
+        qfrc_coriolis = qfrc_bias - qfrc_grav
+        qfrc_damping = qfrc_passive - qfrc_elastic
+
+        eye_nv = np.eye(nv, dtype=np.float64)
+        j_mat: np.ndarray | None = None
+        lam_vec: np.ndarray | None = None
+        active_set: tuple[int, ...] | None = None
+        zero_active_set: tuple[int, ...] | None = None
+
+        if contact_convention is ContactConvention.FROZEN_REACTION:
+            if np.any(qfrc_constraint != 0.0):
+                j_mat = eye_nv
+                lam_vec = qfrc_constraint
+        else:
+            branch_full = (
+                int(d_full.ncon),
+                int(d_full.nefc),
+                tuple(
+                    zip(
+                        d_full.efc_type.tolist(),
+                        d_full.efc_id.tolist(),
+                        d_full.efc_state.tolist(),
+                        strict=True,
+                    )
+                ),
+            )
+            d_zero = mujoco.MjData(self.model)
+            d_zero.qpos[:] = qpos
+            d_zero.qvel[:] = qvel
+            d_zero.ctrl[:] = 0.0
+            mujoco.mj_forward(self.model, d_zero)
+            branch_zero = (
+                int(d_zero.ncon),
+                int(d_zero.nefc),
+                tuple(
+                    zip(
+                        d_zero.efc_type.tolist(),
+                        d_zero.efc_id.tolist(),
+                        d_zero.efc_state.tolist(),
+                        strict=True,
+                    )
+                ),
+            )
+            if branch_full != branch_zero:
+                raise ZvcfActiveSetMismatchError(
+                    "MuJoCo active constraint set changed between control and zero-control"
+                )
+            if d_full.nefc > 0:
+                j_mat = np.asarray(d_full.efc_J, dtype=np.float64).reshape(
+                    d_full.nefc, nv
+                )
+            active_set = (int(d_full.ncon), int(d_full.nefc))
+            zero_active_set = (int(d_zero.ncon), int(d_zero.nefc))
+
+        return _compute_coupled_ledger(
+            q=np.asarray(qpos, dtype=np.float64),
+            qdot=np.asarray(qvel, dtype=np.float64),
+            u=qfrc_act,
+            M=mass,
+            B=eye_nv,
+            c_vec=qfrc_coriolis,
+            g_vec=qfrc_grav,
+            Kx=-qfrc_elastic,
+            Dx_dot=-qfrc_damping,
+            J=j_mat,
+            lam=lam_vec,
+            Q_other=qfrc_applied,
+            contact_convention=contact_convention,
+            hand_wrench_frame=hand_wrench_frame,
+            wrench_convention=wrench_convention,
+            time_s=time_s,
+            active_set=active_set,
+            zero_active_set=zero_active_set,
         )
 
     def analyze_trajectory(

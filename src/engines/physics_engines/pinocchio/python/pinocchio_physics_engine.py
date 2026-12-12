@@ -810,3 +810,107 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         tau_passive = self._joint_damping_torque(v_arr)
         a_ztcf = pin.aba(self.model, self.data, q_arr, v_arr, tau_passive)
         return cast(np.ndarray, np.asarray(a_ztcf).copy())
+
+    def compute_coupled_ledger(
+        self,
+        q: np.ndarray,
+        v: np.ndarray,
+        tau: np.ndarray,
+        *,
+        shaft_springs: Any = None,
+        contact_convention: Any = None,
+        hand_wrench_frame: Any = None,
+        wrench_convention: Any = None,
+        time_s: float = 0.0,
+    ) -> Any:
+        """Compute canonical 7-term coupled acceleration & power ledger (#15824).
+
+        Separates gravity, Coriolis, shaft elastic restoring + preload, joint/shaft
+        viscous damping, and constraints without double-counting into ``zvcf/2``.
+        """
+        from src.shared.python.analysis.dynamics_query import (
+            compute_coupled_ledger as _compute_coupled_ledger,
+        )
+        from src.shared.python.analysis.ledger_types import (
+            ContactConvention,
+            HandWrenchFrame,
+            WrenchConvention,
+        )
+
+        if self.model is None or self.data is None:
+            raise ValueError("Pinocchio model must be initialized")
+        q_arr = self._require_vector("q", q, self.model.nq)
+        v_arr = self._require_vector("v", v, self.model.nv)
+        tau_arr = self._require_vector("tau", tau, self.model.nv)
+
+        d_local = self.model.createData()
+        nv = self.model.nv
+        mass_upper = np.asarray(pin.crba(self.model, d_local, q_arr), dtype=np.float64)
+        mass = np.triu(mass_upper) + np.triu(mass_upper, 1).T
+
+        zero_v = np.zeros(nv, dtype=np.float64)
+        zero_a = np.zeros(nv, dtype=np.float64)
+        g_vec = np.asarray(
+            pin.rnea(self.model, d_local, q_arr, zero_v, zero_a), dtype=np.float64
+        ).copy()
+        nle = np.asarray(
+            pin.rnea(self.model, d_local, q_arr, v_arr, zero_a), dtype=np.float64
+        ).copy()
+        c_vec = nle - g_vec
+
+        tau_damp_joint = np.asarray(
+            self._joint_damping_torque(v_arr), dtype=np.float64
+        ).copy()
+        tau_elastic = np.zeros(nv, dtype=np.float64)
+        tau_damp_shaft = np.zeros(nv, dtype=np.float64)
+        if shaft_springs:
+            v_idx = shaft_springs.v_index
+            q_idx = shaft_springs.q_index
+            tau_elastic[v_idx] = -shaft_springs.stiffness * (
+                q_arr[q_idx] - shaft_springs.rest
+            )
+            tau_damp_shaft[v_idx] = -shaft_springs.damping * v_arr[v_idx]
+            # Avoid double-counting damping on coordinates owned by ShaftSprings
+            tau_damp_joint[v_idx] = 0.0
+
+        j_mat: np.ndarray | None = None
+        if self.constraint_models:
+            pin.computeJointJacobians(self.model, d_local, q_arr)
+            j_mat = np.asarray(
+                pin.getConstraintsJacobian(
+                    self.model,
+                    d_local,
+                    self.constraint_models,
+                    [c.createData() for c in self.constraint_models],
+                ),
+                dtype=np.float64,
+            )
+
+        return _compute_coupled_ledger(
+            q=q_arr,
+            qdot=v_arr,
+            u=tau_arr,
+            M=mass,
+            B=np.eye(nv, dtype=np.float64),
+            c_vec=c_vec,
+            g_vec=g_vec,
+            Kx=-tau_elastic,
+            Dx_dot=-(tau_damp_joint + tau_damp_shaft),
+            J=j_mat,
+            contact_convention=(
+                contact_convention
+                if contact_convention is not None
+                else ContactConvention.FROZEN_REACTION
+            ),
+            hand_wrench_frame=(
+                hand_wrench_frame
+                if hand_wrench_frame is not None
+                else HandWrenchFrame.WORLD_Z_UP
+            ),
+            wrench_convention=(
+                wrench_convention
+                if wrench_convention is not None
+                else WrenchConvention.FORCE_ON_CLUB_BY_HANDS
+            ),
+            time_s=time_s,
+        )
