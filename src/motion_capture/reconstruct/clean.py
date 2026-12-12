@@ -3,8 +3,8 @@
 Applies :func:`.temporal.smooth` joint by joint to a ``view-observations``
 payload (the file ``rig ingest`` writes or the synthetic renderer produces):
 each joint's pixel track is fitted with the acceleration prior, gross
-detections are rejected and *listed*, and the cleaned payload keeps the same
-schema so every later stage reads cleaned and raw files identically.
+detections are rejected and *listed*, and the cleaned payload adds a versioned
+fit mask and a conservative per-joint pixel standard deviation.
 
 Honesty rules: a rejected observation gets confidence 0 in the output (and
 its original coordinates are left in place, not replaced by the fit); the
@@ -26,7 +26,49 @@ from src.shared.python.core.contracts import require
 from .bundle import frame_index
 from .temporal import SmootherOptions, smooth
 
-CLEAN_SCHEMA_VERSION = "view-observations-clean/1.0.0"
+CLEAN_SCHEMA_VERSION = "clean_view_v2"
+
+
+def validate_clean_frame(row: Mapping[str, Any]) -> None:
+    """Require exact null pairs for missing fits and positive scalar pixel sigma."""
+    px = row.get("fit_px")
+    unc = row.get("fit_uncertainty_px")
+    mask = row.get("fit_observed_mask")
+    if (
+        row.get("clean_schema_version") != CLEAN_SCHEMA_VERSION
+        or not isinstance(mask, list)
+        or not isinstance(px, list)
+        or not isinstance(unc, list)
+        or not len(px) == len(mask) == len(unc)
+    ):
+        raise ValueError("invalid clean schema or uncertainty mask")
+    for valid, xy, sigma in zip(mask, px, unc, strict=True):
+        if type(valid) is not bool or not isinstance(xy, list) or len(xy) != 2:
+            raise ValueError("invalid fit mask or coordinate pair")
+        if not valid:
+            if xy != [None, None] or sigma is not None:
+                raise ValueError(
+                    "unobserved fit requires null coordinates and uncertainty"
+                )
+        elif (
+            not all(type(v) is float and np.isfinite(v) for v in (*xy, sigma))
+            or sigma <= 0
+        ):
+            raise ValueError("expected finite fit and positive uncertainty")
+
+
+def _fit_mask(fit: np.ndarray, unc: np.ndarray) -> np.ndarray:
+    if (
+        fit.ndim != 3
+        or fit.shape[-1] != 2
+        or fit.shape[:2] != unc.shape
+        or fit.dtype.kind != "f"
+        or unc.dtype.kind != "f"
+    ):
+        raise ValueError("expected floating fits (T,J,2) and uncertainty (T,J)")
+    if np.any(np.isfinite(unc) & (unc <= 0)):
+        raise ValueError("fit uncertainty must be positive")
+    return np.isfinite(fit).all(axis=2) & np.isfinite(unc)
 
 
 class JointRejection(BaseModel):
@@ -92,19 +134,25 @@ def clean_view(
     total, k, _ = px.shape
     require(total >= 3, "need at least 3 frames to clean", total)
     fit = np.full_like(px, np.nan)
-    unc = np.full_like(px, np.nan)
+    unc = np.full_like(conf, np.nan)
     clean_conf = conf.copy()
     rejected: list[JointRejection] = []
     sigmas: dict[str, float] = {}
     violations = 0
     for j, name in enumerate(names):
-        observed = conf[:, j] >= min_confidence
+        observed = (
+            (conf[:, j] >= min_confidence)
+            & (conf[:, j] > 0)
+            & np.isfinite(px[:, j]).all(axis=1)
+        )
+        clean_conf[~observed, j] = 0.0
         z = np.where(observed[:, None], px[:, j, :], np.nan)
         if observed.sum() < 3:
             continue
         result = smooth(z, np.clip(conf[:, j], 0.0, 1.0), fps, options)
         fit[:, j, :] = result.values
-        unc[:, j, :] = result.uncertainty
+        # Conservative isotropic sigma bounds both posterior axis deviations.
+        unc[:, j] = np.max(result.uncertainty, axis=1)
         sigmas[name] = float(np.mean(result.measurement_sigma))
         violations += len(result.violations)
         bad = sorted({r.frame for r in result.rejected})
@@ -117,15 +165,23 @@ def clean_view(
                 )
             )
             clean_conf[t, j] = 0.0
+    mask = _fit_mask(fit, unc)
     out = dict(payload)
+    out["clean_schema_version"] = CLEAN_SCHEMA_VERSION
     out["schema_version"] = CLEAN_SCHEMA_VERSION
     frames: list[dict[str, Any]] = []
+    null = np.array(None, dtype=object)
     for row in payload["frames"]:
         t = frame_index(row["time_s"], fps)
         new = dict(row)
         new["confidence"] = clean_conf[t].tolist()
-        new["fit_px"] = np.nan_to_num(fit[t], nan=0.0).tolist()
-        new["fit_uncertainty_px"] = np.nan_to_num(unc[t], nan=0.0).tolist()
+        raw = np.asarray(row["keypoints_px"], dtype=float)
+        new["keypoints_px"] = np.where(np.isfinite(raw), raw, null).tolist()
+        new["clean_schema_version"] = CLEAN_SCHEMA_VERSION
+        new["fit_observed_mask"] = mask[t].tolist()
+        new["fit_px"] = np.where(mask[t, :, None], fit[t], null).tolist()
+        new["fit_uncertainty_px"] = np.where(mask[t], unc[t], null).tolist()
+        validate_clean_frame(new)
         frames.append(new)
     out["frames"] = frames
     out["provenance"] = {
