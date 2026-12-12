@@ -145,6 +145,50 @@ def get_hand_content(
         return ""
 
 
+def _extract_hand_sections(
+    folder_path: Path,
+    filename: str,
+    body_pattern: str,
+    is_both: bool,
+    extracted_bodies: list[str],
+    extracted_post_bodies: list[str],
+) -> str:
+    """Extract worldbody and post-worldbody XML content from a hand model.
+
+    Args:
+        folder_path: Path to the hand assets directory.
+        filename: Hand model filename to inline.
+        body_pattern: Body name used to locate the hand in the model.
+        is_both: True if both hands are active side-by-side.
+        extracted_bodies: Accumulates worldbody fragments from each hand.
+        extracted_post_bodies: Accumulates contact/tendon/actuator/equality
+            fragments that must stay after ``worldbody``.
+
+    Returns:
+        The hand XML content with worldbody and post-worldbody sections removed.
+    """
+    if filename is None:
+        raise ValueError("filename must be provided")
+    content = get_hand_content(folder_path, filename, body_pattern, is_both)
+
+    # Extract worldbody
+    bodies_match = re.search(r"<worldbody[^>]*>(.*?)</worldbody>", content, re.DOTALL)
+    if bodies_match:
+        extracted_bodies.append(bodies_match.group(1))
+        content = re.sub(
+            r"<worldbody[^>]*>.*?</worldbody>", "", content, flags=re.DOTALL
+        )
+
+    # Extract post-worldbody elements to prevent out-of-order XML crashes
+    for tag in ["contact", "tendon", "actuator", "equality"]:
+        tag_match = re.search(f"<{tag}[^>]*>(.*?)</{tag}>", content, re.DOTALL)
+        if tag_match:
+            extracted_post_bodies.append(f"<{tag}>\n{tag_match.group(1)}\n</{tag}>")
+            content = re.sub(f"<{tag}[^>]*>.*?</{tag}>", "", content, flags=re.DOTALL)
+
+    return content
+
+
 def inline_hand_includes(
     xml_content: str,
     scene_path: Path,
@@ -182,31 +226,14 @@ def inline_hand_includes(
     )
 
     def extract_sections(filename: str, body_pattern: str) -> str:
-        """Extract worldbody and post-worldbody XML content from a hand model."""
-        if filename is None:
-            raise ValueError("filename must be provided")
-        content = get_hand_content(folder_path, filename, body_pattern, is_both)
-
-        # Extract worldbody
-        bodies_match = re.search(
-            r"<worldbody[^>]*>(.*?)</worldbody>", content, re.DOTALL
+        return _extract_hand_sections(
+            folder_path,
+            filename,
+            body_pattern,
+            is_both,
+            extracted_bodies,
+            extracted_post_bodies,
         )
-        if bodies_match:
-            extracted_bodies.append(bodies_match.group(1))
-            content = re.sub(
-                r"<worldbody[^>]*>.*?</worldbody>", "", content, flags=re.DOTALL
-            )
-
-        # Extract post-worldbody elements to prevent out-of-order XML crashes
-        for tag in ["contact", "tendon", "actuator", "equality"]:
-            tag_match = re.search(f"<{tag}[^>]*>(.*?)</{tag}>", content, re.DOTALL)
-            if tag_match:
-                extracted_post_bodies.append(f"<{tag}>\n{tag_match.group(1)}\n</{tag}>")
-                content = re.sub(
-                    f"<{tag}[^>]*>.*?</{tag}>", "", content, flags=re.DOTALL
-                )
-
-        return content
 
     if is_both:
         right_defs = extract_sections("right_hand.xml", "rh_forearm")
