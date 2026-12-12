@@ -14,6 +14,8 @@ import os
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from src.shared.python.engine_core import zvcf_adapter as zc
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 from src.engines.tiers import warn_if_experimental
 from src.shared.python.core.contracts import (
@@ -220,6 +222,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
 
     @kinematics.setter
     def kinematics(self, value: Any) -> None:
+        """Set the kinematics trajectory."""
         self._kinematics = value
 
     @property
@@ -229,6 +232,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
 
     @opencap_session.setter
     def opencap_session(self, value: Any) -> None:
+        """Set the OpenCap session."""
         self._opencap_session = value
 
     def load_opencap_session(self, session: Any) -> None:
@@ -933,7 +937,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
         passive_forces = analyzer.get_passive_muscle_forces()
         moment_arms = analyzer.get_moment_arms()
 
-        n_u = self._model.getNumSpeeds()  # type: ignore
+        n_u = self._model.getNumSpeeds()
         from .muscle_analysis import accumulate_muscle_generalized_forces
 
         active_tau, passive_tau = accumulate_muscle_generalized_forces(
@@ -1018,7 +1022,66 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
             self._restore_controls(controls_saved)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
-        """Zero-Velocity Counterfactual (ZVCF) - Guideline G2.
+        """Return the deprecated rest diagnostic."""
+        return zc.legacy(self.compute_zvbl, q)
+
+    supports_closed_chain = True
+
+    @property
+    def verified_force_elements(self) -> bool:
+        """Check that the loaded force laws permit control isolation."""
+        if not self.is_initialized:
+            return False
+        model, _ = self._loaded()
+        forces = model.getForceSet()
+        return (
+            model.getNumControls() > 0
+            and not model.getControllerSet().getSize()
+            and all(
+                forces.get(i).getConcreteClassName() == "CoordinateActuator"
+                for i in range(forces.getSize())
+            )
+        )
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        """Report the certified ADR-0062 operator for this model."""
+        return zc.same_branch(self.verified_force_elements)
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
+        zc.require_supported(self.counterfactual_capability())
+        m, live = self._loaded()
+        q, v, tau = zc.inputs(q, v, tau, live.getNQ(), live.getNU(), m.getNumControls())
+
+        def evaluate(u: np.ndarray) -> np.ndarray:
+            state = opensim.State(live)
+            state.setQ(_simtk_vector(q))
+            state.setU(_simtk_vector(v))
+            if m.getConstraintSet().getSize():
+                m.assemble(state)
+                if not np.array_equal(
+                    _numpy_vector(state.getQ(), len(q)), q
+                ) or not np.array_equal(_numpy_vector(state.getU(), len(v)), v):
+                    raise zc.ZvcfActiveSetMismatchError(
+                        "assembly changed the fixed state"
+                    )
+            m.realizePosition(state)
+            for i in range(m.getActuators().getSize()):
+                drive = opensim.CoordinateActuator.safeDownCast(m.getActuators().get(i))
+                if drive.getCoordinate().getLocked(
+                    state
+                ) or drive.isActuationOverridden(state):
+                    raise zc.ZvcfUnsupportedError("locked or overridden drive")
+            m.setControls(state, _simtk_vector(u))
+            m.realizeAcceleration(state)
+            return _numpy_vector(state.getUDot(), len(v))
+
+        return evaluate(tau) - evaluate(np.zeros_like(tau))
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """Rest baseline (zvbl/1).
 
         Compute acceleration at fixed configuration with joint velocities and
         declared applied controls set to zero.
