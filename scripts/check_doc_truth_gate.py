@@ -46,6 +46,7 @@ class ReceiptVerdict:
 
     @property
     def is_disqualifying(self) -> bool:
+        """Return whether any receipt verdict disqualifies a deployment claim."""
         return bool(self.disqualifiers)
 
 
@@ -255,6 +256,7 @@ def check_document(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the doc truth gate over configured documents and report violations."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
