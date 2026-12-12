@@ -1,5 +1,6 @@
 """Independent physical pendulum oracle for ADR-0062, run in the four-SDK lane."""
 
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +23,8 @@ MJCF = """<mujoco><worldbody><body><joint name="hinge" axis="0 1 0"/>
 </body></worldbody><actuator><motor joint="hinge"/></actuator></mujoco>"""
 
 
-def _opensim(path: Path) -> Any:
+def _opensim(path: Path) -> None:
     import opensim as os
-    from src.engines.physics_engines.opensim.python.opensim_physics_engine import (
-        OpenSimPhysicsEngine,
-    )
 
     model = os.Model()
     model.setGravity(os.Vec3(0, 0, -9.81))
@@ -43,36 +41,20 @@ def _opensim(path: Path) -> Any:
     model.addForce(drive)
     model.finalizeConnections()
     model.printToXML(str(path))
-    engine = OpenSimPhysicsEngine()
-    engine.load_from_path(str(path))
-    return engine
 
 
 def _engine(name: str, path: Path) -> Any:
+    factory = import_module(f"src.engines.physics_engines.{name}").Engine
+    engine = factory(time_step=0.0) if name == "drake" else factory()
     if name == "opensim":
-        return _opensim(path)
-    if name == "myosuite":
+        _opensim(path)
+        engine.load_from_path(str(path))
+    elif name == "myosuite":
         from myosuite.physics.mj_sim_scene import DMSimScene
-        from src.engines.physics_engines.myosuite.python.myosuite_physics_engine import (
-            MyoSuitePhysicsEngine,
-        )
 
-        myo = MyoSuitePhysicsEngine()
-        myo.sim = DMSimScene(MJCF)
-        return myo
-    if name == "drake":
-        from src.engines.physics_engines.drake.python.drake_physics_engine import (
-            DrakePhysicsEngine,
-        )
-
-        engine = DrakePhysicsEngine(time_step=0.0)
+        engine.sim = DMSimScene(MJCF)
     else:
-        from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import (
-            PinocchioPhysicsEngine,
-        )
-
-        engine = PinocchioPhysicsEngine()
-    engine.load_from_string(URDF, "urdf")
+        engine.load_from_string(URDF, "urdf")
     return engine
 
 

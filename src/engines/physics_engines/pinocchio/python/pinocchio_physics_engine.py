@@ -679,15 +679,18 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             pin.forwardKinematics(self.model, self.data, self.q, self.v)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        """Return the deprecated rest diagnostic."""
         return zc.legacy(self.compute_zvbl, q)
 
     supports_closed_chain = True
     verified_force_elements = True
 
     def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
+        """Return zero-speed acceleration with controls off."""
         return self.compute_gravity_only_acceleration(q)
 
     def counterfactual_capability(self) -> AdapterCapability:
+        """Report the certified ADR-0062 operator for this model."""
         return (
             AdapterCapability.DIRECT_OPERATOR
             if self.is_initialized
@@ -697,6 +700,7 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
     def compute_zvcf_v2(
         self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
         from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
             constraint_operators,
         )

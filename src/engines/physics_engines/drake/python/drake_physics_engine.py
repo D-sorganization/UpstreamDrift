@@ -713,27 +713,24 @@ class DrakePhysicsEngine(BasePhysicsEngine):
             self.plant.SetVelocities(self.plant_context, saved_v)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        """Return the deprecated rest diagnostic."""
         return zc.legacy(self.compute_zvbl, q)
 
     supports_closed_chain = False
 
     @property
     def verified_force_elements(self) -> bool:
+        """Check that the loaded force laws permit control isolation."""
         from pydrake.multibody.tree import ForceElementIndex
 
         p = self.plant
-        return all(
-            type(p.get_force_element(ForceElementIndex(i))).__name__
-            in {
-                "UniformGravityFieldElement",
-                "RevoluteSpring",
-                "PrismaticSpring",
-                "LinearSpringDamper",
-            }
-            for i in range(p.num_force_elements())
-        )
+        springs = {"RevoluteSpring", "PrismaticSpring", "LinearSpringDamper"}
+        allowed = springs | {"UniformGravityFieldElement"}
+        indices = map(ForceElementIndex, range(p.num_force_elements()))
+        return all(type(p.get_force_element(i)).__name__ in allowed for i in indices)
 
     def counterfactual_capability(self) -> AdapterCapability:
+        """Report the certified ADR-0062 operator for this model."""
         p = self.plant
         if (
             not self._is_finalized
@@ -749,6 +746,7 @@ class DrakePhysicsEngine(BasePhysicsEngine):
     def compute_zvcf_v2(
         self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
         if not self.verified_force_elements:
             raise zc.ZvcfUnverifiedForceElementError("unaudited Drake force element")
         zc.require_supported(self.counterfactual_capability())

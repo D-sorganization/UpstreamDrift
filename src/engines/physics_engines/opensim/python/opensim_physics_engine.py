@@ -222,6 +222,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
 
     @kinematics.setter
     def kinematics(self, value: Any) -> None:
+        """Set the kinematics trajectory."""
         self._kinematics = value
 
     @property
@@ -231,6 +232,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
 
     @opencap_session.setter
     def opencap_session(self, value: Any) -> None:
+        """Set the OpenCap session."""
         self._opencap_session = value
 
     def load_opencap_session(self, session: Any) -> None:
@@ -1020,12 +1022,14 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
             self._restore_controls(controls_saved)
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        """Return the deprecated rest diagnostic."""
         return zc.legacy(self.compute_zvbl, q)
 
     supports_closed_chain = True
 
     @property
     def verified_force_elements(self) -> bool:
+        """Check that the loaded force laws permit control isolation."""
         if not self.is_initialized:
             return False
         model, _ = self._loaded()
@@ -1040,15 +1044,13 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
         )
 
     def counterfactual_capability(self) -> AdapterCapability:
-        return (
-            AdapterCapability.SAME_BRANCH
-            if self.verified_force_elements
-            else AdapterCapability.UNSUPPORTED
-        )
+        """Report the certified ADR-0062 operator for this model."""
+        return zc.same_branch(self.verified_force_elements)
 
     def compute_zvcf_v2(
         self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
+        """Return fixed-state acceleration attributable to the input."""
         zc.require_supported(self.counterfactual_capability())
         m, live = self._loaded()
         q, v, tau = zc.inputs(q, v, tau, live.getNQ(), live.getNU(), m.getNumControls())

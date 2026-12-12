@@ -1416,7 +1416,10 @@ the operator. Require absolute error at most $10^{-12}$ rad/s$^2$ and unchanged 
 This check covers a free hinge only. Reproduce with the four native SDKs pinned in
 \texttt{ci-requires-opensim.yml} and run
 \begin{verbatim}
-python -m pytest --noconftest -m slow tests/heavy_integration/test_zvcf_four_engines.py
+for selection in opensim "not opensim"; do
+  python -m pytest --noconftest -m slow -k "$selection" \
+    tests/heavy_integration/test_zvcf_four_engines.py
+done
 \end{verbatim}
 
 \begin{thebibliography}{99}

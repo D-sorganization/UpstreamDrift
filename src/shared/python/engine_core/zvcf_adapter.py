@@ -50,6 +50,7 @@ def inputs(
 
 
 def legacy(baseline: Callable[[np.ndarray], np.ndarray], q: np.ndarray) -> np.ndarray:
+    """Warn and delegate to the rest diagnostic."""
     warnings.warn(
         "ADR-0062 deprecates compute_zvcf (zvcf/1). Use compute_zvbl for rest or compute_zvcf_v2 for control.",
         DeprecationWarning,
@@ -58,6 +59,12 @@ def legacy(baseline: Callable[[np.ndarray], np.ndarray], q: np.ndarray) -> np.nd
     return baseline(q)
 
 
+def same_branch(verified: bool) -> AdapterCapability:
+    """Certify a control difference only for verified drives."""
+    return AdapterCapability.SAME_BRANCH if verified else AdapterCapability.UNSUPPORTED
+
+
 def require_supported(capability: AdapterCapability) -> None:
+    """Reject uncertified adapters before evaluating dynamics."""
     if capability is AdapterCapability.UNSUPPORTED:
         raise ZvcfUnsupportedError("no verified affine torque boundary")
