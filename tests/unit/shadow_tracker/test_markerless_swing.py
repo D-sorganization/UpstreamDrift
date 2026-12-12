@@ -158,6 +158,15 @@ def test_smoothing_reduces_alternating_noise():
     )
 
 
+def test_smoothing_does_not_average_across_uninterpolated_gaps():
+    first = [_sample(index, 0.0) for index in range(5)]
+    second = [_sample(index, 100.0) for index in range(10, 15)]
+    track = clean_club_track(first + second, max_gap_frames=2, smoothing_window=5)
+    xs = {sample.frame_index: sample.shaft_base_xy[0] for sample in track.samples}
+    assert xs[4] == pytest.approx(0.0)
+    assert xs[10] == pytest.approx(100.0)
+
+
 def test_ingest_note_never_claims_unverified_time_or_publication():
     note = ingest_note(
         timebase=_timebase(), window=_window(), source_sha256=_SHA, frame_count=100
@@ -168,7 +177,7 @@ def test_ingest_note_never_claims_unverified_time_or_publication():
     assert note["biomechanical_claim"] is False
     assert note["qualification"] == "software_contract_only"
     assert note["timebase"]["physical_time_s"] is None
-    for sha, frames in (("not-a-digest", 100), (_SHA, 40)):
+    for sha, frames in (("not-a-digest", 100), (_SHA, 39)):
         with pytest.raises(ValueError):
             ingest_note(
                 timebase=_timebase(),
@@ -176,3 +185,16 @@ def test_ingest_note_never_claims_unverified_time_or_publication():
                 source_sha256=sha,
                 frame_count=frames,
             )
+
+
+def test_ingest_note_accepts_a_capture_covering_the_half_open_window_exactly():
+    note = ingest_note(
+        timebase=_timebase(), window=_window(), source_sha256=_SHA, frame_count=40
+    )
+    assert note["frame_count"] == 40
+    assert note["phase_anchors"] == {
+        "address": 10,
+        "top": 20,
+        "impact": 30,
+        "finish": 40,
+    }

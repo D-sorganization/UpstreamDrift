@@ -257,10 +257,21 @@ def _interpolate_short_gaps(
     return filled, tuple(interpolated)
 
 
-def _smooth(samples: Sequence[ClubSample], window: int) -> tuple[ClubSample, ...]:
-    """Centered moving average that preserves frame indices and visibility."""
-    if window == 1 or len(samples) < 3:
-        return tuple(samples)
+def _contiguous_runs(samples: Sequence[ClubSample]) -> list[list[ClubSample]]:
+    """Split at missing frames so smoothing never spans a long gap."""
+    runs: list[list[ClubSample]] = [[samples[0]]]
+    for sample in samples[1:]:
+        if sample.frame_index != runs[-1][-1].frame_index + 1:
+            runs.append([])
+        runs[-1].append(sample)
+    return runs
+
+
+def _smooth_run(samples: Sequence[ClubSample], window: int) -> list[ClubSample]:
+    """Centered moving average over one contiguous run."""
+    if len(samples) < 3:
+        return list(samples)
+    # Force an odd width so every output sample stays centered on its own frame.
     effective = min(window, len(samples) if len(samples) % 2 else len(samples) - 1)
     kernel, pad = np.ones(effective) / effective, effective // 2
     flat = np.array([[*s.shaft_base_xy, *s.clubhead_xy] for s in samples])
@@ -269,13 +280,24 @@ def _smooth(samples: Sequence[ClubSample], window: int) -> tuple[ClubSample, ...
         [np.convolve(padded[:, axis], kernel, mode="valid") for axis in range(4)],
         axis=1,
     )
-    return tuple(
+    return [
         replace(
             sample,
             shaft_base_xy=(float(row[0]), float(row[1])),
             clubhead_xy=(float(row[2]), float(row[3])),
         )
         for sample, row in zip(samples, smooth, strict=True)
+    ]
+
+
+def _smooth(samples: Sequence[ClubSample], window: int) -> tuple[ClubSample, ...]:
+    """Centered moving average that preserves frame indices and visibility."""
+    if window == 1 or len(samples) < 3:
+        return tuple(samples)
+    return tuple(
+        smoothed
+        for run in _contiguous_runs(samples)
+        for smoothed in _smooth_run(run, window)
     )
 
 
@@ -300,7 +322,7 @@ def ingest_note(
     if len(source_sha256) != 64 or set(source_sha256) - set("0123456789abcdef"):
         raise ValueError("source_sha256 must be a 64-character lowercase hex digest")
     _require_frame_index(frame_count, "frame_count")
-    if frame_count <= window.finish:
+    if frame_count < window.finish:
         raise ValueError("frame_count must cover the reviewed window")
     anchors = (window.address, window.top, window.impact, window.finish)
     return {
