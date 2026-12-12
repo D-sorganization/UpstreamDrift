@@ -39,7 +39,12 @@ install:
 		echo "Fetching pinned Tools submodule (vendor/ud-tools)..."; \
 		git submodule update --init --recursive vendor/ud-tools; \
 	fi
-	pip install -r requirements.txt
+	@if [ -f requirements.txt ]; then \
+		pip install -r requirements.txt; \
+	elif [ -f requirements.lock ]; then \
+		echo "Installing pinned runtime dependencies from requirements.lock..."; \
+		pip install -r requirements.lock; \
+	fi
 	@if [ -f requirements-tools.txt ]; then \
 		pip install -r requirements-tools.txt; \
 	fi
