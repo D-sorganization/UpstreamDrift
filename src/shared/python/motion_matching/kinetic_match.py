@@ -592,20 +592,23 @@ def _default_track(
     gains: dict[str, Any],
     bundle: Any,
 ) -> Any:
-    """The pipeline computed-torque tracker (``generate_reference_bundle``)."""
+    """The pipeline computed-torque tracker (``generate_tracked_bundle``)."""
     from src.shared.python.motion_matching.same_input.reference import (
+        TrackingOptions,
         bundle_impact_plan,
-        generate_reference_bundle,
+        generate_tracked_bundle,
     )
 
     impact, split = bundle_impact_plan(bundle)
-    return generate_reference_bundle(
+    return generate_tracked_bundle(
         spec_bytes,
         times,
         q_native,
-        impact=impact,
-        split_time_s=split,
-        tracker_gains=gains,
+        options=TrackingOptions(
+            impact=impact,
+            split_time_s=split,
+            tracker_gains=gains,
+        ),
     )
 
 
