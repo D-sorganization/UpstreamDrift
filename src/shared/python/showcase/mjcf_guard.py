@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from pathlib import Path
 from typing import Final
@@ -13,6 +14,12 @@ import defusedxml.ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
 HELD_DRIVER_HEAD: Final[str] = "assets/club_heads/driver-head-460cc.xml"
+CANONICAL_DRIVER_HEAD_RELPATH: Final[str] = HELD_DRIVER_HEAD
+HELD_ASSET_SHA256_REGISTRY: Final[dict[str, str]] = {
+    HELD_DRIVER_HEAD: (
+        "44b91e15e229681d2adc569471d27098e9f426b7617aec17f8be14445aeb8f34"
+    ),
+}
 _HAND_TOKENS: Final[tuple[str, ...]] = ("hand", "finger", "thumb", "palm")
 _MIN_SHAFT_SEGMENTS: Final[int] = 2
 
@@ -21,8 +28,37 @@ class HeldAssetError(RuntimeError):
     """Include tree hits a held asset, a cycle, or a missing include."""
 
 
+class HeldAssetMutationError(HeldAssetError):
+    """A held canonical asset is missing or its SHA-256 digest drifted."""
+
+
 class ProceduralHandError(HeldAssetError):
     """Procedural capsule geometry where the skinned hand belongs."""
+
+
+def assert_canonical_driver_head_untouched(path: Path) -> str:
+    """Fail closed unless ``driver-head-460cc.xml`` matches its pinned SHA-256.
+
+    Precondition: ``path`` is a :class:`~pathlib.Path` pointing to the canonical
+    ``assets/club_heads/driver-head-460cc.xml`` file.
+    Postcondition: returns the verified lowercase SHA-256 hex digest over
+    LF-normalized bytes; raises :class:`HeldAssetMutationError` if the file is
+    missing, unreadable, or differs from :data:`HELD_ASSET_SHA256_REGISTRY`.
+    """
+    target = Path(path)
+    if not target.is_file():
+        raise HeldAssetMutationError(
+            f"HELD_DRIVER_HEAD: canonical driver asset missing at {target}"
+        )
+    raw = target.read_bytes().replace(b"\r\n", b"\n")
+    actual = hashlib.sha256(raw).hexdigest()
+    expected = HELD_ASSET_SHA256_REGISTRY[HELD_DRIVER_HEAD]
+    if actual != expected:
+        raise HeldAssetMutationError(
+            f"HELD_DRIVER_HEAD: canonical {HELD_DRIVER_HEAD} digest mismatch "
+            f"(expected {expected}, got {actual})"
+        )
+    return actual
 
 
 class ShaftError(RuntimeError):
