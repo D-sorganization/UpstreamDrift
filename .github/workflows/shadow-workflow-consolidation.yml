@@ -1,0 +1,77 @@
+# Shadow pilot (#16552): parity report only; never deletes a predecessor or gates a merge.
+
+name: Shadow Workflow Consolidation Pilot
+
+on:
+  pull_request:
+    paths:
+      - "docs/architecture/C4.md"
+      - "scripts/architecture_map_contract.py"
+      - "tests/scripts/test_architecture_map_contract.py"
+      - "scripts/ci/check_spec_freshness.py"
+      - "scripts/ci/shadow_workflow_consolidation.py"
+      - "scripts/config/workflow_consolidation_pilot.json"
+      - "tests/ci/test_shadow_workflow_consolidation.py"
+      - "tests/numerics/test_core_physics_fast.py"
+      - ".github/workflows/shadow-workflow-consolidation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadow-workflow-consolidation-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shadow-consolidation:
+    # Fork PRs never run on the self-hosted fleet (RM#1989).
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    name: Shadow consolidation pilot
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          submodules: true
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy pytest pyyaml scipy
+
+      - name: Fast un-mocked core physics suite
+        run: python -m pytest tests/numerics/test_core_physics_fast.py -q
+
+      - name: Consolidated check -- architecture map contract and tests
+        run: |
+          python scripts/architecture_map_contract.py --path docs/architecture/C4.md
+          python -m pytest --noconftest -c /dev/null --rootdir=. tests/scripts/test_architecture_map_contract.py -q
+
+      - name: Consolidated check -- spec freshness (shadow)
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          fi
+          python3 scripts/ci/check_spec_freshness.py --base "$BASE_SHA"
+
+      - name: Compare shadow workflow with predecessors (non-gating)
+        continue-on-error: true
+        run: >-
+          python scripts/ci/shadow_workflow_consolidation.py
+          --manifest scripts/config/workflow_consolidation_pilot.json
+          --report shadow-consolidation-report.json
+
+      - name: Upload shadow parity report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: shadow-workflow-consolidation-report
+          path: shadow-consolidation-report.json
+          if-no-files-found: warn
+          retention-days: 14
