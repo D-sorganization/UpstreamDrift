@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail documentation claims that contradict the JSON receipts they cite.
 
-A receipt's verdict is read from any ``status``, ``release_claim`` or
-``is_physically_accepted`` field in its JSON tree. ``blocked``/``rejected``
+A receipt's verdict is read from any ``status``, ``release_status``,
+``release_claim`` or ``is_physically_accepted`` field in its JSON tree. ``blocked``/``rejected``
 statuses, a ``code_verified_only`` release claim, or
 ``is_physically_accepted: false`` disqualify a deployment claim; ``claimed``
 and other unverified statuses must be disclosed next to the link instead of
@@ -79,7 +79,7 @@ def receipt_verdict(data: Any, config: dict[str, Any]) -> ReceiptVerdict:
     }
     unverified_statuses = {str(item).lower() for item in config["unverified_statuses"]}
 
-    statuses = _string_values(data, "status")
+    statuses = _string_values(data, "status") | _string_values(data, "release_status")
     release_claims = _string_values(data, "release_claim")
     physical_flags = [
         value

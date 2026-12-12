@@ -53,7 +53,7 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 - Update this handoff, the development-log entry, and exactly one `SPEC.md` change-log row for every substantive PR.
 
 ## Active Epics and Slices (One Line Each; Detail in the Archive)
-
+- Doc truth #16604: readiness and capability docs are receipt-bound (industrial readiness blocked, cross-engine 0 comparisons); `scripts/check_doc_truth_gate.py` now reads `release_status` and the cross-engine receipt.
 - Simulation Backends GUI E2E #15703: `codex-ct-1/15703-gui-e2e` uses MuJoCo CPU-only mode on Windows and handles optional backend import runtime failures; the focused four-worker suite passes.
 - Output I/O #15189: `fix/async-save-io-errors` reports filesystem failures through async/background save callbacks and default logging; regression tests preserve the original future exception. Review through Barb's pipeline.
 - Reproducibility #15191: `fix/seed-validation-atomic` rejects non-integer seeds before modifying Python or NumPy RNG state; `validate=False` continues to bypass only the range check. Review through Barb's pipeline.
