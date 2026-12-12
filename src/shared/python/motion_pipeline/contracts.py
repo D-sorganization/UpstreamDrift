@@ -66,6 +66,7 @@ class CameraIntrinsics(BaseModel):
     @field_validator("fx", "fy", "cx", "cy", mode="before")
     @classmethod
     def check_finite(cls, v: Any) -> Any:
+        """Return ``v`` as a float, rejecting non-finite values."""
         try:
             val = float(v)
         except (TypeError, ValueError):
@@ -92,6 +93,7 @@ class CameraExtrinsics(BaseModel):
     @field_validator("rotation")
     @classmethod
     def check_rotation_shape(cls, v: list[list[float]]) -> list[list[float]]:
+        """Validate that ``v`` is a finite 3x3 rotation matrix."""
         if len(v) != 3 or any(len(row) != 3 for row in v):
             raise ValueError("Rotation must be 3x3 matrix")
         matrix = np.asarray(v, dtype=np.float64)
@@ -106,6 +108,7 @@ class CameraExtrinsics(BaseModel):
     @field_validator("translation")
     @classmethod
     def check_translation_shape(cls, v: list[float]) -> list[float]:
+        """Validate that ``v`` is a length-3 translation vector."""
         if len(v) != 3:
             raise ValueError("Translation must be length 3")
         return v
@@ -135,12 +138,14 @@ class Calibration(BaseModel):
     @field_validator("source_fps")
     @classmethod
     def check_fps_finite(cls, v: float) -> float:
+        """Reject non-finite frame rates."""
         if not np.isfinite(v):
             raise ValueError("FPS must be finite")
         return v
 
     @model_validator(mode="after")
     def check_cameras_have_intrinsics(self) -> Calibration:
+        """Require every camera entry to declare intrinsics."""
         for cam_id, cam_data in self.cameras.items():
             if "intrinsics" not in cam_data:
                 raise ValueError(f"Camera {cam_id} missing intrinsics")
@@ -168,6 +173,7 @@ class Keypoint(BaseModel):
     @field_validator("x", "y", "z")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
+        """Reject non-finite coordinates, allowing ``None``."""
         if v is not None and not np.isfinite(v):
             raise ValueError("Coordinate must be finite")
         return v
@@ -188,6 +194,7 @@ class KeypointFrame(BaseModel):
     @field_validator("timestamp")
     @classmethod
     def check_timestamp_finite(cls, v: float) -> float:
+        """Reject non-finite timestamps."""
         if not np.isfinite(v):
             raise ValueError("Timestamp must be finite")
         return v
@@ -221,6 +228,7 @@ class KeypointSequence(BaseModel):
 
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> KeypointSequence:
+        """Require frame timestamps to be monotonically increasing."""
         timestamps = [f.timestamp for f in self.frames]
         if timestamps != sorted(timestamps):
             raise ValueError("Timestamps must be monotonically increasing")
@@ -228,6 +236,7 @@ class KeypointSequence(BaseModel):
 
     @model_validator(mode="after")
     def check_consistent_schema(self) -> KeypointSequence:
+        """Require every frame to share one schema name."""
         schemas = {f.schema_name for f in self.frames}
         if len(schemas) > 1:
             raise ValueError(f"Inconsistent schemas: {schemas}")
@@ -235,14 +244,17 @@ class KeypointSequence(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the sequence."""
         return len(self.frames)
 
     @property
     def num_keypoints(self) -> int:
+        """Number of keypoints in the first frame, or 0 when empty."""
         return len(self.frames[0].keypoints) if self.frames else 0
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -270,6 +282,7 @@ class Marker(BaseModel):
     @field_validator("x", "y", "z", "residual")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
+        """Reject non-finite marker values, allowing ``None``."""
         if v is not None and not np.isfinite(v):
             raise ValueError("Value must be finite")
         return v
@@ -289,16 +302,19 @@ class MarkerFrame(BaseModel):
     @field_validator("timestamp")
     @classmethod
     def check_timestamp_finite(cls, v: float) -> float:
+        """Reject non-finite timestamps."""
         if not np.isfinite(v):
             raise ValueError("Timestamp must be finite")
         return v
 
     @property
     def marker_names(self) -> list[str]:
+        """Names of the markers present in this frame."""
         return list(self.markers.keys())
 
     @property
     def num_markers(self) -> int:
+        """Number of markers in this frame."""
         return len(self.markers)
 
 
@@ -321,6 +337,7 @@ class MarkerTrajectory(BaseModel):
 
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> MarkerTrajectory:
+        """Require frame timestamps to be monotonically increasing."""
         # Single pass, no sort + no full-list copy (issue #8926): a
         # trajectory is monotonic iff every consecutive pair is ordered.
         timestamps = (f.timestamp for f in self.frames)
@@ -330,14 +347,17 @@ class MarkerTrajectory(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the trajectory."""
         return len(self.frames)
 
     @property
     def marker_names(self) -> list[str]:
+        """Marker names from the first frame, or an empty list."""
         return self.frames[0].marker_names if self.frames else []
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -375,12 +395,14 @@ class CanonicalObservationFrame(BaseModel):
     @field_validator("timestamp")
     @classmethod
     def check_timestamp_finite(cls, v: float) -> float:
+        """Reject non-finite timestamps."""
         if not np.isfinite(v):
             raise ValueError("Timestamp must be finite")
         return v
 
     @model_validator(mode="after")
     def check_has_observations(self) -> CanonicalObservationFrame:
+        """Require at least one marker or keypoint observation."""
         if not self.markers and not self.keypoints:
             raise ValueError(
                 "CanonicalObservationFrame requires markers, keypoints, or both"
@@ -389,6 +411,7 @@ class CanonicalObservationFrame(BaseModel):
 
     @property
     def marker_names(self) -> list[str]:
+        """Names of the markers present in this frame."""
         return list(self.markers.keys())
 
 
@@ -427,6 +450,7 @@ class CanonicalObservations(BaseModel):
 
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> CanonicalObservations:
+        """Require frame timestamps to be monotonically increasing."""
         timestamps = [f.timestamp for f in self.frames]
         if timestamps != sorted(timestamps):
             raise ValueError("Timestamps must be monotonically increasing")
@@ -434,14 +458,17 @@ class CanonicalObservations(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the collection."""
         return len(self.frames)
 
     @property
     def marker_names(self) -> list[str]:
+        """Marker names from the first frame, or an empty list."""
         return self.frames[0].marker_names if self.frames else []
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -465,12 +492,14 @@ class JointLimit(BaseModel):
     @field_validator("lower", "upper", "soft_lower", "soft_upper")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
+        """Reject non-finite limit values, allowing ``None``."""
         if v is not None and not np.isfinite(v):
             raise ValueError("Limit must be finite")
         return v
 
     @model_validator(mode="after")
     def check_limit_order(self) -> JointLimit:
+        """Require the lower limit not to exceed the upper limit."""
         if (
             self.lower is not None
             and self.upper is not None
@@ -511,6 +540,7 @@ class JointDef(BaseModel):
     @field_validator("tpose_offset")
     @classmethod
     def check_offset_shape(cls, v: list[float]) -> list[float]:
+        """Validate that the T-pose offset is a length-3 vector."""
         if len(v) != 3:
             raise ValueError("T-pose offset must be length 3")
         return v
@@ -547,6 +577,7 @@ class SkeletonRig(BaseModel):
 
     @model_validator(mode="after")
     def check_root_exists(self) -> SkeletonRig:
+        """Require the declared root joint to exist in ``joints``."""
         if self.root_joint not in self.joints:
             raise ValueError(f"Root joint '{self.root_joint}' not found in joints")
         return self
@@ -568,10 +599,12 @@ class SkeletonRig(BaseModel):
 
     @property
     def num_joints(self) -> int:
+        """Number of joints in the rig."""
         return len(self.joints)
 
     @property
     def num_dofs(self) -> int:
+        """Total number of joint axes (degrees of freedom)."""
         return sum(len(j.axes) for j in self.joints.values())
 
     def get_joint_chain(self, joint_name: str) -> list[str]:
@@ -605,6 +638,7 @@ class JointStateFrame(BaseModel):
     @field_validator("timestamp")
     @classmethod
     def check_timestamp_finite(cls, v: float) -> float:
+        """Reject non-finite timestamps."""
         if not np.isfinite(v):
             raise ValueError("Timestamp must be finite")
         return v
@@ -612,6 +646,7 @@ class JointStateFrame(BaseModel):
     @field_validator("q", "qdot", "qddot")
     @classmethod
     def check_finite_values(cls, v: list[float] | None) -> list[float] | None:
+        """Reject non-finite joint values, allowing ``None``."""
         if v is not None and not all(np.isfinite(x) for x in v):
             raise ValueError("All values must be finite")
         return v
@@ -632,6 +667,7 @@ class JointStateFrame(BaseModel):
 
     @property
     def num_dofs(self) -> int:
+        """Number of joint positions in this frame."""
         return len(self.q)
 
 
@@ -651,6 +687,7 @@ class JointTrajectory(BaseModel):
 
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> JointTrajectory:
+        """Require frame timestamps to be monotonically increasing."""
         timestamps = [f.timestamp for f in self.frames]
         if timestamps != sorted(timestamps):
             raise ValueError("Timestamps must be monotonically increasing")
@@ -669,10 +706,12 @@ class JointTrajectory(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the trajectory."""
         return len(self.frames)
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -720,10 +759,12 @@ class MotionTrajectory(BaseModel):
 
     @property
     def duration(self) -> float:
+        """Duration of the underlying joint trajectory."""
         return self.trajectory.duration
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the underlying joint trajectory."""
         return self.trajectory.num_frames
 
 
@@ -830,10 +871,12 @@ class TorqueTrajectory(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the trajectory."""
         return len(self.frames)
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -899,10 +942,12 @@ class MuscleActivationTrajectory(BaseModel):
 
     @property
     def num_frames(self) -> int:
+        """Number of frames in the trajectory."""
         return len(self.frames)
 
     @property
     def duration(self) -> float:
+        """Elapsed seconds between the first and last frame."""
         if len(self.frames) < 2:
             return 0.0
         return self.frames[-1].timestamp - self.frames[0].timestamp
@@ -957,6 +1002,7 @@ class MotionMatchingResult(BaseModel):
     @field_validator("solve_time")
     @classmethod
     def check_solve_time_finite(cls, v: float | None) -> float | None:
+        """Reject non-finite solve times, allowing ``None``."""
         if v is not None and not np.isfinite(v):
             raise ValueError("Solve time must be finite")
         return v

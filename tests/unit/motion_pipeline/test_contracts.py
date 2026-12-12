@@ -614,6 +614,7 @@ class TestJointStateFrame:
         with pytest.raises(ValueError, match="finite"):
             JointStateFrame(timestamp=0.0, q=[float("nan"), 0.1, 0.2])
 
+    @pytest.mark.unit
     def test_qd_alias_rejected(self):
         """Test that the non-field ``qd=`` kwarg raises instead of being dropped.
 
@@ -624,6 +625,7 @@ class TestJointStateFrame:
         with pytest.raises(ValidationError, match="qd"):
             JointStateFrame(timestamp=0.0, q=[0.0, 0.1], qd=[0.01, 0.02])  # type: ignore[call-arg]
 
+    @pytest.mark.unit
     def test_unknown_extra_field_rejected(self):
         """Test that any undeclared field raises ValidationError."""
         with pytest.raises(ValidationError, match="bogus"):
