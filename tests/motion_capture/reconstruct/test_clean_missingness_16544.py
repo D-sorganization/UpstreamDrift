@@ -47,13 +47,14 @@ def test_origin_and_missing_joint_roundtrip() -> None:
         assert np.isnan(np.asarray(row["fit_px"], float)[1]).all()
         assert np.isnan(np.asarray(row["fit_uncertainty_px"], float)[1])
     obs, _ = compact_frames(observations_from_views({"a": view, "b": view}, ["a", "b"]))
-    assert np.isnan(obs.pixels[:, :, 1]).all()
+    # Option A of panel th_df01631ca50d: the bundle reads the raw detections, so
+    # a slot the cleaner could not fit is gated out by confidence instead of
+    # being replaced by the fit, and no per-detection sigma is attached.
     assert (obs.confidence[:, :, 1] == 0).all()
-    assert obs.sigma_px is not None
-    assert np.isinf(obs.sigma_px[:, :, 1]).all()
-    assert obs.sigma_px[0, 0, 0] == pytest.approx(
-        view["frames"][0]["fit_uncertainty_px"][0]
-    )
+    assert obs.sigma_px is None
+    np.testing.assert_allclose(obs.pixels[0, 0, 1], [10.0, 20.0])
+    assert np.isnan(obs.pixels[0, 2, 1]).all()
+    assert np.isfinite(obs.pixels[obs.confidence > 0]).all()
 
 
 @pytest.mark.parametrize(

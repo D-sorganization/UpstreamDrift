@@ -152,6 +152,21 @@ instant, so the rest phase before takeaway is where the anchor is read.
 observation file: rejected detections keep their coordinates but drop to
 confidence 0, the fitted track and its uncertainty go to separate `fit_px`
 fields, and every rejection is listed with the residual that condemned it.
+The cleaned file is written as schema `clean_view_v2`: each frame carries
+`fit_px`, `fit_uncertainty_px` and `fit_observed_mask`, and a joint the
+smoother could not fit is a null coordinate pair with a null uncertainty —
+never a zero, which would read as a detection at the image origin. Bundle
+adjustment re-reads `keypoints_px` with a `sqrt(confidence)` weight, so
+`fit_px` and `fit_uncertainty_px` stay diagnostics for reports and the
+dynamics prior: feeding the smoothed track, or an inverse-variance weight
+from its uncertainty, into the reprojection term would spend the temporal
+prior twice and hide the detection scatter the residual gate is there to
+judge (Expert Panel th_df01631ca50d, Option A, #16544). What cleaning does
+contribute to the fit is `fit_observed_mask`, which decides which slots count
+as observed. A file written under the legacy
+`view-observations-clean/1.0.0` schema has no mask and zeroed missing fits, so
+reading one into a bundle fails with a hint to regenerate the views as
+`clean_view_v2` instead of inventing detections.
 On the synthetic harness (1 px noise, 3 % occlusion, 3 % gross outliers of
 up to 120 px) it flags injected outliers with recall 0.94-0.96 and precision
 0.92-0.96 across seeds; the misses are gross points in the first or last

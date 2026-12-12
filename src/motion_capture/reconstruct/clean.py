@@ -11,6 +11,17 @@ its original coordinates are left in place, not replaced by the fit); the
 fitted track is written to a separate ``fit_px`` field with its uncertainty;
 and every rejection carries the residual that condemned it. Nothing is
 interpolated into ``keypoints_px``.
+
+Output schema ``clean_view_v2`` (:data:`CLEAN_SCHEMA_VERSION`): every frame
+also carries ``fit_observed_mask``, and a missing fit is a null coordinate
+pair with a null uncertainty. The bundle adjustment re-reads
+``keypoints_px`` weighted by detector confidence, so ``fit_px`` and
+``fit_uncertainty_px`` are diagnostics for reports and the dynamics prior,
+never pseudo-observations; ``fit_observed_mask`` alone decides which slots
+count as observed. A file written under the legacy
+:data:`LEGACY_CLEAN_SCHEMA_VERSION` has no mask and zeroes its missing fits,
+so :func:`require_clean_view_schema` rejects it rather than inventing
+detections.
 """
 
 from __future__ import annotations
@@ -27,6 +38,27 @@ from .bundle import frame_index
 from .temporal import SmootherOptions, smooth
 
 CLEAN_SCHEMA_VERSION = "clean_view_v2"
+LEGACY_CLEAN_SCHEMA_VERSION = "view-observations-clean/1.0.0"
+_REGENERATE_HINT = (
+    f"regenerate the cleaned views (`python3 -m motion_capture.rig reconstruct "
+    f"--session <take>`) so they are written as {CLEAN_SCHEMA_VERSION}"
+)
+
+
+def require_clean_view_schema(payload: Mapping[str, Any], view: str) -> None:
+    """Refuse a cleaned view written before the fit-mask schema existed.
+
+    The legacy payload stores a fitted track with zeroed placeholders for
+    missing fits and no observation mask, so a missing fit cannot be told
+    apart from a real detection downstream; the file is rejected instead of
+    silently re-read.
+    """
+    declared = payload.get("clean_schema_version") or payload.get("schema_version")
+    if declared == LEGACY_CLEAN_SCHEMA_VERSION:
+        raise ValueError(
+            f"view {view}: cleaned schema {LEGACY_CLEAN_SCHEMA_VERSION} is not "
+            f"readable by the bundle; {_REGENERATE_HINT}"
+        )
 
 
 def validate_clean_frame(row: Mapping[str, Any]) -> None:
@@ -41,7 +73,9 @@ def validate_clean_frame(row: Mapping[str, Any]) -> None:
         or not isinstance(unc, list)
         or not len(px) == len(mask) == len(unc)
     ):
-        raise ValueError("invalid clean schema or uncertainty mask")
+        raise ValueError(
+            f"invalid clean schema or uncertainty mask; {_REGENERATE_HINT}"
+        )
     for valid, xy, sigma in zip(mask, px, unc, strict=True):
         if type(valid) is not bool or not isinstance(xy, list) or len(xy) != 2:
             raise ValueError("invalid fit mask or coordinate pair")

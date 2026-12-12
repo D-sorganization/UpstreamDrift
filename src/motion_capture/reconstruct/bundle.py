@@ -14,6 +14,12 @@ SciPy's trust-region reflective least squares under a Huber loss so a gross
 detection cannot pull the fit, with a sparse Jacobian pattern so takes of
 thousands of frames stay tractable.
 
+``z_c,t,k`` is the detector's own coordinate and ``w`` its ``sqrt(confidence)``
+weight. The per-view cleaner contributes the observation mask and the report,
+not the measurement: feeding its smoothed ``fit_px``, or an inverse-variance
+weight from ``fit_uncertainty_px``, into the reprojection term would spend the
+temporal prior twice, so it stays a diagnostic field.
+
 The fit is evidence: the result carries per-observation residuals, the
 observations rejected by the residual gate after convergence (with their
 residuals), the recovered lengths, and the camera records. Initialisation
@@ -97,14 +103,21 @@ class BundleOptions:
 
 @dataclass(frozen=True)
 class Observations:
-    """Detections of one take: ``pixels[c, t, k]`` and ``confidence[c, t, k]``."""
+    """Detections of one take: ``pixels[c, t, k]`` and ``confidence[c, t, k]``.
+
+    ``pixels`` are the detector's own coordinates and the reprojection weight
+    is ``sqrt(confidence)``; a cleaned view's smoothed fit is not an
+    observation here (see :func:`observations_from_views`).
+    """
 
     camera_ids: tuple[str, ...]
     pixels: Array  # (C, T, K, 2)
     confidence: Array  # (C, T, K)
     fps: float = 0.0
     dropped_frames: int = 0
-    sigma_px: Array | None = None  # raw detections use BundleOptions, missing fits +inf
+    # Per-detection pixel sigma for a caller that has a calibrated one; the
+    # clean-view path leaves this None so BundleOptions.sigma_px applies.
+    sigma_px: Array | None = None
 
     def __post_init__(self) -> None:
         c, t, k, two = self.pixels.shape
@@ -292,25 +305,27 @@ class _Problem:
         return cams, joints, lengths
 
     def residuals(self, x: Array) -> Array:
-        """Return weighted reprojection and bone-length residuals for ``x``."""
+        """Return weighted reprojection and bone-length residuals for ``x``.
+
+        Retained detections are pre-indexed before any arithmetic, so an
+        unobserved slot whose coordinate is NaN cannot reach the solver as
+        ``0.0 * NaN``; the row order matches :meth:`jacobian`, which indexes
+        the same mask.
+        """
         cams, joints, lengths = self.unpack(x)
         o = self.options
         out = []
-        flat = joints.reshape(-1, 3)
         for c, cam in enumerate(cams):
-            px, in_front = cam.project(flat)
-            px = px.reshape(self.n_t, self.n_k, 2)
-            in_front = in_front.reshape(self.n_t, self.n_k)
-            diff = (px - self.obs.pixels[c]) * self.weights[c][..., None] / o.sigma_px
-            behind = ~in_front
-            if behind.any():
-                penalty_comp = (
-                    BEHIND_CAMERA_PENALTY_PX
-                    / (np.sqrt(2.0) * o.sigma_px)
-                    * self.weights[c][..., None]
-                )
-                diff = np.where(behind[..., None], penalty_comp, diff)
-            out.append(np.nan_to_num(diff[self.mask[c]]).ravel())
+            t_sel, k_sel = np.nonzero(self.mask[c])
+            scaled = self.weights[c][t_sel, k_sel][:, None] / o.sigma_px
+            px, in_front = cam.project(joints[t_sel, k_sel])
+            diff = (px - self.obs.pixels[c][t_sel, k_sel]) * scaled
+            diff = np.where(
+                in_front[:, None],
+                diff,
+                (BEHIND_CAMERA_PENALTY_PX / np.sqrt(2.0)) * scaled,
+            )
+            out.append(diff.ravel())
         for s, (child, parent, _) in enumerate(self.segments):
             diff = joints[:, child] - joints[:, parent]
             seg = np.sqrt(
@@ -719,10 +734,17 @@ def _required_slots(
 def observations_from_views(
     views: Mapping[str, Mapping[str, Any]], camera_ids: Sequence[str]
 ) -> Observations:
-    """Align raw detections and validated clean fits on a common time clock.
+    """Align the raw detections of every view on a common time clock.
 
-    A fit can span an occlusion or rejection. Only positive-confidence
-    detections with a valid fit contribute to a cleaned view.
+    The bundle fits the detector's own ``keypoints_px`` with a
+    ``sqrt(confidence)`` weight. The cleaner's ``fit_px`` and
+    ``fit_uncertainty_px`` stay diagnostics: passing the smoothed track as the
+    observation, or its uncertainty as an inverse-variance weight, would spend
+    the temporal prior twice and hide the detection scatter the residual gate
+    is supposed to judge (Expert Panel th_df01631ca50d, Option A). A cleaned
+    view still decides *which* slots are observed through
+    ``fit_observed_mask``, so an unobserved or non-finite detection leaves the
+    fit here instead of reaching the residuals as NaN.
     """
     require(len(camera_ids) >= 2, "need at least two views")
     require(
@@ -749,21 +771,19 @@ def observations_from_views(
 
     px = np.full((len(camera_ids), total, len(names), 2), np.nan)
     conf = np.zeros((len(camera_ids), total, len(names)))
-    from .clean import CLEAN_SCHEMA_VERSION, validate_clean_frame
+    from .clean import (
+        CLEAN_SCHEMA_VERSION,
+        require_clean_view_schema,
+        validate_clean_frame,
+    )
 
-    sigma = np.full_like(conf, np.inf)
-    fit_fields = {
-        "fit_px",
-        "fit_observed_mask",
-        "fit_uncertainty_px",
-        "clean_schema_version",
-    }
-    has_fits = False
+    fit_fields = {"fit_px", "fit_observed_mask", "fit_uncertainty_px"}
     dropped_count = 0
 
     for c, cid in enumerate(camera_ids):
         payload = views[cid]
-        clean_view = (
+        require_clean_view_schema(payload, cid)
+        cleaned_view = (
             "clean_schema_version" in payload
             or payload.get("schema_version") == CLEAN_SCHEMA_VERSION
         )
@@ -771,21 +791,23 @@ def observations_from_views(
         for row in payload.get("frames", []):
             t = frame_index(float(row["time_s"]), base_fps)
             if 0 <= t < total and t not in seen_t:
-                conf[c, t] = np.asarray(row["confidence"], dtype=float)
-                if clean_view or fit_fields.intersection(row):
+                confidence = np.asarray(row["confidence"], dtype=float)
+                detection = np.asarray(row["keypoints_px"], dtype=float)
+                if confidence.shape != (len(names),) or detection.shape != (
+                    len(names),
+                    2,
+                ):
+                    raise ValueError("detection count must match detector layout")
+                if cleaned_view or fit_fields.intersection(row):
                     validate_clean_frame(row)
-                    if len(row["fit_px"]) != len(names):
-                        raise ValueError("fit count must match detector layout")
-                    has_fits = True
-                    valid = np.asarray(row["fit_observed_mask"]) & (conf[c, t] > 0)
-                    conf[c, t, ~valid] = 0.0
-                    px[c, t, valid] = np.asarray(row["fit_px"], float)[valid]
-                    sigma[c, t, valid] = np.asarray(row["fit_uncertainty_px"], float)[
-                        valid
-                    ]
+                    observed = np.asarray(row["fit_observed_mask"], dtype=bool)
+                    if observed.shape != (len(names),):
+                        raise ValueError("fit mask must match the detector layout")
                 else:
-                    px[c, t] = np.asarray(row["keypoints_px"], float)
-                    sigma[c, t] = np.nan
+                    observed = np.ones(len(names), dtype=bool)
+                valid = observed & (confidence > 0) & np.isfinite(detection).all(axis=1)
+                conf[c, t] = np.where(valid, confidence, 0.0)
+                px[c, t] = detection
                 seen_t.add(t)
             else:
                 dropped_count += 1
@@ -802,11 +824,10 @@ def observations_from_views(
             dropped_count,
         )
 
+    require(
+        bool(np.isfinite(px[conf > 0]).all()),
+        "retained detections must have finite pixel coordinates",
+    )
     return Observations(
-        tuple(camera_ids),
-        px,
-        conf,
-        fps=base_fps,
-        dropped_frames=dropped_count,
-        sigma_px=sigma if has_fits else None,
+        tuple(camera_ids), px, conf, fps=base_fps, dropped_frames=dropped_count
     )
