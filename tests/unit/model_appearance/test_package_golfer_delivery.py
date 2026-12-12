@@ -330,6 +330,71 @@ def test_verify_rejects_unbound_or_wrong_schema(tmp_path):
         pkg.verify(forged)
 
 
+def test_verify_rejects_inconsistent_rendered_delta(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def tamper_delta(members):
+        embedded = json.loads(members["delivery-manifest.json"])
+        checks = embedded["models"][0]["variants"][0]["checks"]
+        # Within tolerance but inconsistent with rendered - anatomy heights.
+        checks["rendered_delta_m"] = 0.0
+        members["delivery-manifest.json"] = (
+            json.dumps(embedded, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        manifest = json.loads(members["manifest.json"])
+        manifest["delivery_manifest_sha256"] = hashlib.sha256(
+            members["delivery-manifest.json"]
+        ).hexdigest()
+        members["manifest.json"] = (
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, tamper_delta)
+    with pytest.raises(ValueError, match="rendered_delta"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_non_object_json_members(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def list_manifest(members):
+        members["manifest.json"] = b"[]\n"
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, list_manifest)
+    with pytest.raises(ValueError, match="manifest"):
+        pkg.verify(forged)
+
+    def list_verification(members):
+        members["delivery-verification.json"] = b"[]\n"
+        _reseal(members)
+
+    forged2 = tmp_path / "forged2.zip"
+    _rewrite_bundle(bundle, forged2, list_verification)
+    with pytest.raises(ValueError, match="verification"):
+        pkg.verify(forged2)
+
+    def scalar_model_evidence(members):
+        verification = json.loads(members["delivery-verification.json"])
+        folder = f"sized/{EXPECTED_PLAYERS[0]}"
+        verification["models"][folder] = "forged"
+        members["delivery-verification.json"] = (
+            json.dumps(verification, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        _reseal(members)
+
+    forged3 = tmp_path / "forged3.zip"
+    _rewrite_bundle(bundle, forged3, scalar_model_evidence)
+    with pytest.raises(ValueError, match="evidence|model"):
+        pkg.verify(forged3)
+
+
 def test_build_rejects_receipt_mode_mismatch(tmp_path):
     source, licenses = _delivery_tree(tmp_path)
     receipt = source / "models" / MODES[0] / EXPECTED_PLAYERS[0] / "receipt.json"

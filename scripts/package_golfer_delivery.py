@@ -80,15 +80,22 @@ def _require_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(warnings, list) or not warnings:
         raise ValueError("Bundle requires the delivery warning list")
     rows = manifest.get("models")
-    if not isinstance(rows, list) or {r.get("player_id") for r in rows} != set(
-        EXPECTED_PLAYERS
+    if (
+        not isinstance(rows, list)
+        or not all(isinstance(r, dict) for r in rows)
+        or {r.get("player_id") for r in rows} != set(EXPECTED_PLAYERS)
     ):
         raise ValueError("Bundle requires a manifest row for every roster player")
     for row in rows:
-        modes = [v.get("mode") for v in row.get("variants", [])]
+        variants = row.get("variants", [])
+        if not isinstance(variants, list) or not all(
+            isinstance(v, dict) for v in variants
+        ):
+            raise ValueError(f"Binding verified for both modes required: {row}")
+        modes = [v.get("mode") for v in variants]
         if modes != list(MODES) or not all(
             (v.get("import") or {}).get("native_binding_verified") is True
-            for v in row.get("variants", [])
+            for v in variants
         ):
             raise ValueError(f"Binding verified for both modes required: {row}")
     if manifest["status"] == "final_candidate" and not _SHA256.fullmatch(
@@ -334,6 +341,14 @@ def _require_variant_evidence(row: dict[str, Any], variant: dict[str, Any]) -> N
         raise ValueError(
             f"verification evidence rendered height out of tolerance: {player}"
         )
+    rendered_height = _finite(
+        checks.get("rendered_height_m"), f"{player} rendered_height_m"
+    )
+    anatomy = _finite(checks.get("anatomy_height_m"), f"{player} anatomy_height_m")
+    if not math.isclose(delta, rendered_height - anatomy, abs_tol=1e-9):
+        raise ValueError(
+            f"verification evidence rendered_delta_m is inconsistent: {player}"
+        )
     if variant["mode"] == "sized_candidate":
         anatomy_tol = checks.get("anatomy_tolerance_m")
         anatomy_tol = (
@@ -341,7 +356,6 @@ def _require_variant_evidence(row: dict[str, Any], variant: dict[str, Any]) -> N
             if anatomy_tol is None
             else _finite(anatomy_tol, f"{player} anatomy_tol")
         )
-        anatomy = _finite(checks.get("anatomy_height_m"), f"{player} anatomy_height_m")
         if not math.isclose(height, stature, abs_tol=1e-9):
             raise ValueError(f"sized stature differs from catalog prior: {player}")
         if not math.isclose(anatomy, stature, abs_tol=anatomy_tol):
@@ -377,6 +391,8 @@ def _require_bundle_evidence(
             "bundle reviewed digest differs from embedded delivery manifest"
         )
     verification = json.loads(members["delivery-verification.json"].decode("utf-8"))
+    if not isinstance(verification, dict):
+        raise ValueError("delivery verification document is not a JSON object")
     if (
         verification.get("schema") != "golfer-delivery-verification/1"
         or verification.get("passed") is not True
@@ -410,6 +426,10 @@ def _require_bundle_evidence(
                     f"bundle is missing a native preview receipt: {preview_name}"
                 )
             preview = json.loads(members[preview_name].decode("utf-8"))
+            if not isinstance(preview, dict):
+                raise ValueError(
+                    f"native preview receipt is not a JSON object: {preview_name}"
+                )
             rendered = _finite(
                 preview.get("rendered_geometry_height_m"), f"{folder} preview height"
             )
@@ -423,6 +443,10 @@ def _require_bundle_evidence(
                     f"native preview height differs from recorded checks: {preview_name}"
                 )
             evidence = models[folder]
+            if not isinstance(evidence, dict):
+                raise ValueError(
+                    f"verification evidence model entry is not an object: {folder}"
+                )
             if (
                 evidence.get("xml_sha256") != _sha(members[f"{folder}/model.xml"])
                 or evidence.get("physics_sha256") != variant.get("physics_sha256")
@@ -446,6 +470,8 @@ def verify(dest: Path) -> dict[str, Any]:
     if "manifest.json" not in members:
         raise ValueError("bundle is missing its manifest.json index")
     bundle_manifest = json.loads(members["manifest.json"].decode("utf-8"))
+    if not isinstance(bundle_manifest, dict):
+        raise ValueError("bundle manifest is not a JSON object")
     if not isinstance(bundle_manifest.get("files"), dict):
         raise ValueError("bundle manifest has no file index")
     for name, digest in bundle_manifest["files"].items():
