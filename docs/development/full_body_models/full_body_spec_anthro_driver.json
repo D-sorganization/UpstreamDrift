@@ -826,7 +826,7 @@
     "NeckInputZ": [-80.0, 80.0],
     "REInput": [-150.0, 5.0],
     "RFInput": [-90.0, 90.0],
-    "RScapInputX": [-35.0, 20.0],
+    "RScapInputX": [-20.0, 35.0],
     "RScapInputY": [-45.0, 45.0],
     "RWInputX": [-60.0, 45.0],
     "RWInputY": [-80.0, 80.0],

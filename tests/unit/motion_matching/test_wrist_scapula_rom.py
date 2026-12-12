@@ -149,5 +149,6 @@ def test_option_c_address_reachability_improvement() -> None:
     assert vals_legacy["RWInputY"] == pytest.approx(-70.0, abs=0.1)
 
     err_evidence, vals_evidence = solve(range_of_motion.HUMAN_RANGES_DEG)
-    assert err_evidence < err_legacy and err_evidence == pytest.approx(18.76, abs=0.1)
+    # 19.43 after the #16605 RScapInputX sign resolution (was 18.76).
+    assert err_evidence < err_legacy and err_evidence == pytest.approx(19.43, abs=0.1)
     assert -60.0 < vals_evidence["RWInputX"] < 45.0

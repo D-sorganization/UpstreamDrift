@@ -34,14 +34,16 @@ class WristScapulaRom:
     verified_from_primary: bool = False
 
 
-_D, _FE, _ED = "radial/ulnar deviation", "flexion/extension", "elevation/depression"
+_D, _FE, _DE = "radial/ulnar deviation", "flexion/extension", "depression/elevation"
 _RAW = (
     ("LWInputX", _D, -60.0, 45.0, (_BA, _K1, _HU), (-49.4, 40.1), 4.9),
     ("RWInputX", _D, -60.0, 45.0, (_BA, _K1, _HU), (-53.4, 12.8), 6.6),
     ("LWInputY", _FE, -80.0, 80.0, (_AA, _K1, _BA), (-49.4, 49.3), 30.6),
     ("RWInputY", _FE, -80.0, 80.0, (_AA, _K1, _BA), (-74.4, 49.3), 5.6),
-    ("LScapInputX", "depression/elevation", -20.0, 35.0, (_K2, _LU), None, 5.0),
-    ("RScapInputX", _ED, -35.0, 20.0, (_K2, _LU), (-21.7, 12.5), 13.3),
+    ("LScapInputX", _DE, -20.0, 35.0, (_K2, _LU), None, 5.0),
+    # Positive is elevation on both sides (coordinate_sign_map authority,
+    # #16605); capture_observed/margin re-expressed in that resolved sign.
+    ("RScapInputX", _DE, -20.0, 35.0, (_K2, _LU), (-12.5, 21.7), 7.5),
     ("LScapInputY", "protraction/retraction", -45.0, 45.0, (_K2, _LU), None, 5.0),
     ("RScapInputY", "retraction/protraction", -45.0, 45.0, (_K2, _LU), None, 5.0),
 )

@@ -100,7 +100,7 @@ def test_swing_fixture_reproduces_exact_issue_14763_violations() -> None:
     # Evidence-based ranges (#14795); pre-A19 baseline checked with nominal dict
     assert module.HUMAN_RANGES_DEG["RWInputY"] == (-80.0, 80.0)
     assert module.HUMAN_RANGES_DEG["RWInputX"] == (-60.0, 45.0)
-    assert module.HUMAN_RANGES_DEG["RScapInputX"] == (-35.0, 20.0)
+    assert module.HUMAN_RANGES_DEG["RScapInputX"] == (-20.0, 35.0)  # #16605
     nominal = dict(module.HUMAN_RANGES_DEG)
     nominal.update(
         {

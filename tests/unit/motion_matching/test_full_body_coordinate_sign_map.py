@@ -225,6 +225,36 @@ def test_wrist_ranges_use_the_measured_senses() -> None:
     assert (lo, hi) == (-60.0, 45.0)  # ulnar .. radial, positive radial (#14795)
 
 
+def test_scapula_elevation_is_positive_on_both_sides(
+    measured: dict[str, dict[str, Any]],
+) -> None:
+    """#16605: compiled FK probe motion backs the sign-map elevation rows.
+
+    The axes are mirrored (left +x, right -x), yet a +10 degree step moves
+    each scapula probe the way its pinned row states, and both rows mean
+    elevation. The ROM range must then put elevation on the positive side
+    with the left side's anatomical magnitudes on both sides.
+    """
+    from src.shared.python.motion_matching.wrist_scapula_rom import (
+        WRIST_SCAPULA_ROM,
+    )
+
+    for side in ("L", "R"):
+        name = f"{side}ScapInputX"
+        row = sign_map.COORDINATE_SIGN_MAP[name]
+        got = measured[name]
+        assert row.meaning.startswith("elevation")
+        assert got["motion"] == row.probe_motion
+        assert (
+            _angle_deg(got["axis"], np.asarray(row.axis_model))
+            < sign_map.AXIS_TOLERANCE_DEG
+        )
+        rom = WRIST_SCAPULA_ROM[name]
+        assert rom.motion.split("/") == ["depression", "elevation"]
+        assert HUMAN_RANGES_DEG[name] == (rom.lower_deg, rom.upper_deg)
+    assert HUMAN_RANGES_DEG["RScapInputX"] == HUMAN_RANGES_DEG["LScapInputX"]
+
+
 # --- forearm pronation, hips, knees ------------------------------------------
 
 
