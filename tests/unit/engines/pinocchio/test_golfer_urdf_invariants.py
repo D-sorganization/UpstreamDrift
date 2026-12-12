@@ -8,10 +8,14 @@ parity-spec §2.6 contract that the club is welded to a virtual
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import defusedxml.ElementTree as ElementTree  # type: ignore[import-untyped]
 import pytest
+
+if TYPE_CHECKING:  # annotations only; XML is parsed by defusedxml
+    import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - type annotations only
 
 pytestmark = pytest.mark.unit
 
@@ -28,14 +32,14 @@ GOLFER_IK_URDF = (
 def golfer_root() -> ET.Element:
     if not GOLFER_URDF.exists():
         pytest.skip(f"{GOLFER_URDF} not found")
-    return ET.parse(GOLFER_URDF).getroot()
+    return ElementTree.parse(GOLFER_URDF).getroot()
 
 
 @pytest.fixture(scope="module")
 def golfer_ik_root() -> ET.Element:
     if not GOLFER_IK_URDF.exists():
         pytest.skip(f"{GOLFER_IK_URDF} not found")
-    return ET.parse(GOLFER_IK_URDF).getroot()
+    return ElementTree.parse(GOLFER_IK_URDF).getroot()
 
 
 def _link_names(root: ET.Element) -> set[str]:
@@ -146,7 +150,7 @@ class TestInertiaTensorGate:
 
     @pytest.mark.parametrize("urdf_path", [GOLFER_URDF, GOLFER_IK_URDF])
     def test_principal_moments_positive(self, urdf_path: Path) -> None:
-        root = ET.parse(urdf_path).getroot()
+        root = ElementTree.parse(urdf_path).getroot()
         for link in root.findall("link"):
             if link.find("inertial") is None:
                 continue
@@ -155,7 +159,7 @@ class TestInertiaTensorGate:
 
     @pytest.mark.parametrize("urdf_path", [GOLFER_URDF, GOLFER_IK_URDF])
     def test_triangle_inequality_on_principal_moments(self, urdf_path: Path) -> None:
-        root = ET.parse(urdf_path).getroot()
+        root = ElementTree.parse(urdf_path).getroot()
         for link in root.findall("link"):
             if link.find("inertial") is None:
                 continue
