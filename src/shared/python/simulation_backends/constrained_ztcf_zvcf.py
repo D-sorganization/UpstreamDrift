@@ -40,7 +40,18 @@ from src.shared.python.simulation_backends.protocol import (
     ConstrainedEquationsOfMotionProvider,
 )
 
+from .zvcf_v2 import (
+    AffineDecompositionResult,
+    ZvcfContractError,
+    ZvcfNonSPDError,
+    ZvcfShapeMismatchError,
+    real_array,
+    validate_affine_inputs,
+)
+
 __all__ = [
+    "AffineOperators",
+    "decompose_affine_constrained",
     "ConstrainedCounterfactuals",
     "constrained_acceleration_at",
     "constrained_counterfactual_report",
@@ -74,15 +85,18 @@ def constraint_operators(mass: ArrayLike, jacobian: ArrayLike) -> tuple[Array, A
     admitted through that pseudoinverse); with ``m = 0``, ``H = M^-1`` and
     ``G`` is ``(n, 0)``.
     """
-    m_arr = np.asarray(mass, dtype=np.float64)
-    if m_arr.ndim != 2 or m_arr.shape[0] != m_arr.shape[1]:
-        raise ValueError(f"mass must be square (n, n), got {m_arr.shape}")
-    n = m_arr.shape[0]
-    if not np.isfinite(m_arr).all() or not np.allclose(m_arr, m_arr.T):
-        raise ValueError("mass must be finite and symmetric")
-    j_arr = np.asarray(jacobian, dtype=np.float64).reshape(-1, n)
-    if not np.isfinite(j_arr).all():
-        raise ValueError("constraint jacobian must be finite")
+    m_arr = real_array(mass, "mass")
+    if m_arr.ndim != 2 or not m_arr.size or m_arr.shape[0] != m_arr.shape[1]:
+        raise ZvcfShapeMismatchError("mass must be nonempty and square")
+    if np.linalg.norm(m_arr - m_arr.T, np.inf) > 1e-12:
+        raise ZvcfNonSPDError("mass must be symmetric")
+    try:
+        np.linalg.cholesky(m_arr)
+    except np.linalg.LinAlgError as exc:
+        raise ZvcfNonSPDError("mass must be positive definite") from exc
+    j_arr = real_array(jacobian, "jacobian")
+    if j_arr.ndim != 2 or j_arr.shape[1] != len(m_arr):
+        raise ZvcfShapeMismatchError("jacobian must have shape (m, n)")
     minv = np.linalg.inv(m_arr)
     minv = 0.5 * (minv + minv.T)
     minv_jt = minv @ j_arr.T
@@ -321,4 +335,77 @@ def constrained_counterfactual_report(
             "per_actuator": (_PER_ACTUATOR_HYPOTHESIS,),
             "reaction": (_GAUGE_HYPOTHESIS,),
         },
+    )
+
+
+def _check_residual(residual: Array, name: str, limit: float = 1e-13) -> None:
+    """Reject a failed identity even when runtime contracts are disabled."""
+    if residual.size and (
+        not np.isfinite(residual).all() or np.linalg.norm(residual, np.inf) > limit
+    ):
+        raise ZvcfContractError(f"{name} residual exceeds {limit}")
+
+
+@dataclass(frozen=True)
+class AffineOperators:
+    """Configuration-dependent linear operators of one constrained state.
+
+    Attributes:
+        mass_matrix: Symmetric positive-definite ``(n, n)`` mass matrix ``M``.
+        actuation_matrix: ``(n, k)`` input map ``B``.
+        constraint_jacobian: ``(m, n)`` closure Jacobian ``J``.
+    """
+
+    mass_matrix: ArrayLike
+    actuation_matrix: ArrayLike
+    constraint_jacobian: ArrayLike
+
+
+def decompose_affine_constrained(
+    *,
+    q: ArrayLike,
+    v: ArrayLike,
+    tau: ArrayLike,
+    operators: AffineOperators,
+    bias_and_passive_forces: ArrayLike,
+    static_bias_forces: ArrayLike,
+    jdot_v: ArrayLike,
+) -> AffineDecompositionResult:
+    """Split M a = B tau - h + J.T lambda at one state on a fixed branch.
+
+    Supply h(q,v) and h(q,0) including all input-independent force elements.
+    All of ``operators`` must be evaluated at the same configuration ``q``.
+    Coordinates are minimal (nq=nv).
+    """
+    mass = real_array(operators.mass_matrix, "mass")
+    jac = real_array(operators.constraint_jacobian, "jacobian")
+    h, g = constraint_operators(mass, jac)
+    n = len(mass)
+    velocity, actuation, control = validate_affine_inputs(
+        q, v, tau, operators.actuation_matrix, n
+    )
+    bias = real_array(bias_and_passive_forces, "bias", (n,))
+    static = real_array(static_bias_forces, "static bias", (n,))
+    curve = real_array(jdot_v, "Jdot v", (len(jac),))
+    _check_residual(jac @ velocity, "J v")
+    _check_residual(h - h.T, "symmetry", 1e-14)
+    _check_residual(jac @ h, "J H")
+    _check_residual(h @ mass @ h - h, "H M H")
+    load = actuation @ control
+    curvature = -g @ curve
+    drift = curvature - h @ bias
+    response = h @ load
+    baseline = -h @ static
+    _check_residual(jac @ drift + curve, "drift closure")
+    _check_residual(jac @ response, "control closure")
+    full, _ = constrained_acceleration(mass, bias, load, jac, curve)
+    _check_residual(
+        drift + response - full,
+        "affine",
+        1e-13 * max(1.0, float(np.linalg.norm(full, np.inf))),
+    )
+    preserved = h @ (load - static)
+    _check_residual(baseline + response - preserved, "static affine")
+    return AffineDecompositionResult(
+        drift, response, baseline, preserved, full, curvature
     )

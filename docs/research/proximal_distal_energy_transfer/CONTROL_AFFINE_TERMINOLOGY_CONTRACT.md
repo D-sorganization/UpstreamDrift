@@ -64,3 +64,17 @@ meaning and preserves the prior result as
 `zero_velocity_control_preserved_acceleration`. Evidence generated under an
 older schema must be relabeled or regenerated; it must not silently acquire
 the new meaning.
+
+## Fixed-State Affine Inputs and Closure (#16152)
+
+For ADR-0062 P1, use SI generalized loads in the supplied joint frame,
+minimal coordinates, SPD inertia M and fixed B and J on one bilateral branch.
+In M a = B tau − h + Jᵀ lambda, h includes gravity, elastic and passive
+muscle loads, damping and signed preload. Supply h₀ separately at rest.
+With G = M⁻¹ Jᵀ (J M⁻¹ Jᵀ)⁺ and H = M⁻¹ − G J M⁻¹, drift is
+−H h − G J̇ v, control is H B tau, and rest diagnostics are −H h and
+H (B tau − h₀). The full solve must agree within 1e−13 times the larger
+of one and its infinity norm. Closure must hold within 1e−13.
+The rational four-bar fixture uses unequal inertias and nonzero curvature.
+These analytic checks require no fit and establish no trajectory accuracy.
+Reproduce with `python -m pytest tests/unit/simulation_backends/test_ztcf_zvcf_p1_oracles.py`.
