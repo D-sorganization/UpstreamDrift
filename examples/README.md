@@ -5,7 +5,7 @@ This directory contains executable scripts and reference workflows demonstrating
 ## Core Simulation and Parameter Studies
 
 - **01_basic_simulation.py**: Demonstrates initializing the engine manager, loading MuJoCo (gracefully handling absence), running a simulation loop, and saving results.
-- **02_parameter_sweeps.py**: Demonstrates accessing the Physics Parameter Registry, running a parameter sweep, and exporting analysis reports.
+- **02_parameter_sweeps.py**: Demonstrates accessing the Physics Parameter Registry, running an `analytical_toy` parameter sweep (fixed drag factor, not a validated aerodynamic model), and exporting analysis reports.
 - **03_injury_risk_tutorial.py**: Demonstrates spinal/joint loading and injury-risk metric evaluation across a swing trajectory.
 
 ## Domain and Physics Demos
