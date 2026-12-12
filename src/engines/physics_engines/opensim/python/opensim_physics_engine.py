@@ -935,7 +935,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
         passive_forces = analyzer.get_passive_muscle_forces()
         moment_arms = analyzer.get_moment_arms()
 
-        n_u = self._model.getNumSpeeds()  # type: ignore
+        n_u = self._model.getNumSpeeds()
         from .muscle_analysis import accumulate_muscle_generalized_forces
 
         active_tau, passive_tau = accumulate_muscle_generalized_forces(

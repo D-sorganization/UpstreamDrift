@@ -224,10 +224,10 @@ jobs:
         env:
           PYTHONPATH: .:vendor/ud-tools/src
         run: |
-          python -m venv "$RUNNER_TEMP/zvcf-$GITHUB_RUN_ID"
-          source "$RUNNER_TEMP/zvcf-$GITHUB_RUN_ID/bin/activate"
-          python -m pip install pin==4.1.0 drake==1.59.0 opensim==4.6 myosuite==2.8.4 pytest pytest-asyncio pytest-timeout pyyaml loguru pydantic structlog pandas
-          python -m pytest --noconftest -m slow tests/heavy_integration/test_zvcf_four_engines.py
+          env_dir=$(mktemp -d "$RUNNER_TEMP/zvcf.XXXXXXXX")
+          python -m venv "$env_dir"
+          "$env_dir/bin/python" -m pip install pin==4.1.0 drake==1.59.0 opensim==4.6 myosuite==2.8.4 pytest pytest-asyncio pytest-timeout pyyaml loguru pydantic structlog pandas
+          "$env_dir/bin/python" -m pytest --noconftest -m slow tests/heavy_integration/test_zvcf_four_engines.py
 
       - name: Create stub ui/dist for editable install
         if: needs.classify-changes.outputs.run == 'true'
