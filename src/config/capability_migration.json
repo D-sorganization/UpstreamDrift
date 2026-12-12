@@ -2601,54 +2601,6 @@
       "alias_target": null,
       "evidence": "src/config/models.yaml",
       "acceptance_owner": "tests/config/feature_parity/test_registry.py"
-    },
-    "flexible_shaft_default": {
-      "id": "flexible_shaft_default",
-      "name": "Flexible Chain Shaft Default",
-      "entity_kind": "feature",
-      "primary_workspace": "analysis",
-      "secondary_links": [],
-      "provider_authority": "core",
-      "lifecycle": "intentionally_headless",
-      "alias_target": null,
-      "evidence": "src/shared/python/motion_matching/execution/spec_revisions.py",
-      "acceptance_owner": "tests/config/feature_parity/test_club_fitting_freeze_15684.py"
-    },
-    "club_fitting.flex_sweep": {
-      "id": "club_fitting.flex_sweep",
-      "name": "Club Fitting Flex Sweep",
-      "entity_kind": "feature",
-      "primary_workspace": "analysis",
-      "secondary_links": [],
-      "provider_authority": "core",
-      "lifecycle": "intentionally_headless",
-      "alias_target": null,
-      "evidence": "src/shared/python/club_fitting/flex_sweep.py",
-      "acceptance_owner": "tests/config/feature_parity/test_club_fitting_freeze_15684.py"
-    },
-    "club_fitting.flex_comparison": {
-      "id": "club_fitting.flex_comparison",
-      "name": "Club Fitting Flex Comparison",
-      "entity_kind": "feature",
-      "primary_workspace": "analysis",
-      "secondary_links": [],
-      "provider_authority": "core",
-      "lifecycle": "intentionally_headless",
-      "alias_target": null,
-      "evidence": "src/shared/python/club_fitting/flex_comparison.py",
-      "acceptance_owner": "tests/config/feature_parity/test_club_fitting_freeze_15684.py"
-    },
-    "club_fitting.shaft_report": {
-      "id": "club_fitting.shaft_report",
-      "name": "Club Fitting Shaft Report",
-      "entity_kind": "feature",
-      "primary_workspace": "analysis",
-      "secondary_links": [],
-      "provider_authority": "core",
-      "lifecycle": "intentionally_headless",
-      "alias_target": null,
-      "evidence": "src/shared/python/club_fitting/shaft_report.py",
-      "acceptance_owner": "tests/config/feature_parity/test_club_fitting_freeze_15684.py"
     }
   },
   "fixtures": {
