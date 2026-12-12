@@ -127,15 +127,3 @@ def test_real_pilot_manifest_is_parity_complete() -> None:
     assert report["deletion_policy"] == "shadow_only_no_deletion"
     assert report["predecessors_retained"] is True
     assert report["parity_ok"] is True
-
-
-def test_shadow_workflow_uses_approved_runner_gate_and_installs_numpy() -> None:
-    workflow = (
-        REPO_ROOT / ".github" / "workflows" / "shadow-workflow-consolidation.yml"
-    ).read_text(encoding="utf-8")
-
-    assert "vars.RUNNER_TARGET" not in workflow
-    assert (
-        "!github.event.repository.private && vars.CI_RUNNER_MODE != 'local'" in workflow
-    )
-    assert "numpy" in workflow

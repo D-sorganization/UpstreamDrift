@@ -33,24 +33,12 @@ def test_friction_cone_is_inclusive_unilateral_and_classifies_state() -> None:
     assert not friction.check_friction_cone(0.0, tangent, 0.8)
 
     params, still = GripParameters(), np.zeros(3)
-    assert (
-        friction.classify_contact_state(0.0, tangent, still, params)
-        is ContactState.NO_CONTACT
-    )
-    assert (
-        friction.classify_contact_state(10.0, tangent, still, params)
-        is ContactState.STICKING
-    )
-    assert (
-        friction.classify_contact_state(10.0, tangent * 100, still, params)
-        is ContactState.SLIPPING
-    )
-    assert (
-        friction.classify_contact_state(
-            10.0, tangent, np.array([1.0, 0.0, 0.0]), params
-        )
-        is ContactState.SLIPPING
-    )
+    classify = friction.classify_contact_state
+    assert classify(0.0, tangent, still, params) is ContactState.NO_CONTACT
+    assert classify(10.0, tangent, still, params) is ContactState.STICKING
+    assert classify(10.0, tangent * 100, still, params) is ContactState.SLIPPING
+    slip = np.array([1.0, 0.0, 0.0])
+    assert classify(10.0, tangent, slip, params) is ContactState.SLIPPING
 
 
 def test_contact_decomposition_is_orthogonal_and_slip_direction_is_unit() -> None:
@@ -124,17 +112,18 @@ def test_restitution_bounds_rebound_work() -> None:
 
 
 def _driver_shot(**overrides: float) -> UnifiedLaunchConditions:
-    values: dict[str, float] = {
+    values = {
         "ball_speed": 73.0,
         "launch_angle": math.radians(11.0),
         "spin_rate": 2500.0,
     }
-    values.update(overrides)
-    return UnifiedLaunchConditions(**values)
+    return UnifiedLaunchConditions(**values, **overrides)
 
 
 def test_driver_flight_is_physically_plausible() -> None:
-    result = WaterlooPennerModel().simulate(_driver_shot())
+    model = WaterlooPennerModel()
+    result = model.simulate(_driver_shot())
+    headwind = model.simulate(_driver_shot(wind_speed=10.0, wind_direction=0.0))
 
     assert result.landed and result.carry_distance is not None
     assert 150.0 < result.carry_distance < 300.0
@@ -146,13 +135,5 @@ def test_driver_flight_is_physically_plausible() -> None:
     assert positions.shape == (len(result.trajectory), 3)
     assert np.isfinite(positions).all()
     assert positions[-1, 2] == pytest.approx(0.0, abs=1e-3)
-
-
-def test_wind_reduces_carry() -> None:
-    model = WaterlooPennerModel()
-    still = model.simulate(_driver_shot())
-    headwind = model.simulate(_driver_shot(wind_speed=10.0, wind_direction=0.0))
-
-    assert still.carry_distance is not None
     assert headwind.carry_distance is not None
-    assert headwind.carry_distance < still.carry_distance
+    assert headwind.carry_distance < result.carry_distance

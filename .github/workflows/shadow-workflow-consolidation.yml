@@ -1,6 +1,4 @@
-# Shadow workflow-consolidation pilot (#16552): a consolidated job runs alongside
-# the architecture-map-contract.yml and spec-check.yml predecessors and reports
-# parity. It never deletes a predecessor and is not a required check.
+# Shadow pilot (#16552): parity report only; never deletes a predecessor or gates a merge.
 
 name: Shadow Workflow Consolidation Pilot
 
