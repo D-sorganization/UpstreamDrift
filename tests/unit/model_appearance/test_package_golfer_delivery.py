@@ -32,7 +32,7 @@ def _variant_dir(source: Path, player: str, mode: str) -> Path:
     previews = folder / "previews" / "neutral"
     previews.mkdir(parents=True)
     (previews / "preview_receipt.json").write_text(
-        json.dumps({"rendered_geometry_height_m": 1.7}) + "\n", encoding="utf-8"
+        json.dumps({"rendered_geometry_height_m": 1.8}) + "\n", encoding="utf-8"
     )
     if player == EXPECTED_PLAYERS[0] and mode == MODES[0]:
         (folder / "review_pose.json").write_text('{"q": []}\n', encoding="utf-8")
@@ -54,7 +54,18 @@ def _model_row(player: str) -> dict[str, Any]:
                     "dataset_id": f"{player}-{mode}",
                     "native_binding_verified": True,
                 },
-                "checks": {"rendered_height_m": 1.8},
+                "checks": {
+                    "height_m": 1.83,
+                    "anatomy_height_m": 1.83,
+                    "anatomy_tolerance_m": 0.0001
+                    if mode == "sized_candidate"
+                    else None,
+                    "human_mass_kg": 78.5,
+                    "qM_min_eig_3_states": 0.25,
+                    "rendered_height_m": 1.8,
+                    "rendered_delta_m": -0.03,
+                    "rendered_tolerance_m": 0.12,
+                },
             }
             for index, mode in enumerate(MODES)
         ],
@@ -228,3 +239,170 @@ def test_main_dispatches_build_and_verify(tmp_path, monkeypatch, capsys):
     )
     assert pkg.main() == 0
     assert json.loads(capsys.readouterr().out)["passed"] is True
+
+
+def _rewrite_bundle(bundle: Path, forged: Path, mutate) -> None:
+    with zipfile.ZipFile(bundle) as archive:
+        members = {
+            item.filename: archive.read(item.filename) for item in archive.infolist()
+        }
+    mutate(members)
+    with zipfile.ZipFile(forged, "w") as out:
+        for name, data in members.items():
+            out.writestr(name, data)
+
+
+def _reseal(members: dict[str, bytes]) -> None:
+    manifest = json.loads(members["manifest.json"])
+    manifest["files"] = {
+        name: hashlib.sha256(data).hexdigest()
+        for name, data in members.items()
+        if name != "manifest.json"
+    }
+    members["manifest.json"] = (
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    ).encode()
+
+
+def test_verify_rejects_index_resealed_xml_tamper(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def tamper(members):
+        for name in list(members):
+            if name.endswith("model.xml"):
+                members[name] = b"<mujoco/> <!-- forged -->\n"
+                break
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, tamper)
+    with pytest.raises(ValueError, match="verification"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_missing_native_preview(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def drop_preview(members):
+        del members[
+            f"sized/{EXPECTED_PLAYERS[0]}/previews/neutral/preview_receipt.json"
+        ]
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, drop_preview)
+    with pytest.raises(ValueError, match="preview"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_duplicate_members(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+    forged = tmp_path / "forged.zip"
+    with zipfile.ZipFile(bundle) as archive, zipfile.ZipFile(forged, "w") as out:
+        for item in archive.infolist():
+            out.writestr(item, archive.read(item.filename))
+        out.writestr("README.md", b"duplicate\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_unbound_or_wrong_schema(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def wrong_schema(members):
+        manifest = json.loads(members["manifest.json"])
+        manifest["schema"] = "golfer-delivery-bundle/0"
+        members["manifest.json"] = (
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        ).encode()
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, wrong_schema)
+    with pytest.raises(ValueError, match="schema"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_inconsistent_rendered_delta(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def tamper_delta(members):
+        embedded = json.loads(members["delivery-manifest.json"])
+        checks = embedded["models"][0]["variants"][0]["checks"]
+        # Within tolerance but inconsistent with rendered - anatomy heights.
+        checks["rendered_delta_m"] = 0.0
+        members["delivery-manifest.json"] = (
+            json.dumps(embedded, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        manifest = json.loads(members["manifest.json"])
+        manifest["delivery_manifest_sha256"] = hashlib.sha256(
+            members["delivery-manifest.json"]
+        ).hexdigest()
+        members["manifest.json"] = (
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, tamper_delta)
+    with pytest.raises(ValueError, match="rendered_delta"):
+        pkg.verify(forged)
+
+
+def test_verify_rejects_non_object_json_members(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def list_manifest(members):
+        members["manifest.json"] = b"[]\n"
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, list_manifest)
+    with pytest.raises(ValueError, match="manifest"):
+        pkg.verify(forged)
+
+    def list_verification(members):
+        members["delivery-verification.json"] = b"[]\n"
+        _reseal(members)
+
+    forged2 = tmp_path / "forged2.zip"
+    _rewrite_bundle(bundle, forged2, list_verification)
+    with pytest.raises(ValueError, match="verification"):
+        pkg.verify(forged2)
+
+    def scalar_model_evidence(members):
+        verification = json.loads(members["delivery-verification.json"])
+        folder = f"sized/{EXPECTED_PLAYERS[0]}"
+        verification["models"][folder] = "forged"
+        members["delivery-verification.json"] = (
+            json.dumps(verification, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        _reseal(members)
+
+    forged3 = tmp_path / "forged3.zip"
+    _rewrite_bundle(bundle, forged3, scalar_model_evidence)
+    with pytest.raises(ValueError, match="evidence|model"):
+        pkg.verify(forged3)
+
+
+def test_build_rejects_receipt_mode_mismatch(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    receipt = source / "models" / MODES[0] / EXPECTED_PLAYERS[0] / "receipt.json"
+    body = json.loads(receipt.read_text(encoding="utf-8"))
+    body["mode"] = MODES[1]
+    receipt.write_text(json.dumps(body) + "\n", encoding="utf-8")
+    (source / "SHA256SUMS").unlink()
+    (source / "delivery-manifest.sha256").unlink()
+    delivery._write_receipts(source, _manifest())
+    with pytest.raises(ValueError, match="mode"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)

@@ -56,7 +56,12 @@ keeps the established `sized/<player>/` and `reference-skins/<player>/`
 layout, embeds `manifest.json` (schema `golfer-delivery-bundle/1`),
 `delivery-verification.json` and an attribution `README.md`, and is
 byte-deterministic for one verified input tree. `verify` re-checks the
-archive stand-alone, without the export directory.
+archive stand-alone, without the export directory: it cross-binds the
+bundle index to the embedded delivery manifest and verification document,
+requires every core model file and native preview receipt, and re-checks
+the recorded sized stature/mass, three-state dynamics and rendered-height
+evidence, so re-sealing the bundle index alone cannot validate a tampered
+model.
 
 The bundle transfers digests, not truth: a preliminary export stays marked
 `PRELIMINARY`, media reuse rights stay unreviewed, and no bundle asserts a
