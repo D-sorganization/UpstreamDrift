@@ -19,6 +19,16 @@ exported yet; see `docs/development/planning/DV-12583.md`. The golf-model
 | `nsx_simscape_probe.m` | Forward-dynamics probe of an open-tree model at `(q, v)` |
 | `nsx_build_planar_rig.m` | Builds `NSX_PlanarRig.slx`, the NSX-00 planar golfer as an open tree |
 
+Before building a probe variant, check a candidate model structurally with
+the MATLAB-free Python inventory
+`src/shared/python/loop_nullspace/simscape_probe_inventory.py`
+(`inventory_slx` / `probe_blockers`): it reads the `.slx` zip XML and reports
+top-level inports/outports and weld joints, reproducing the DV-12583
+structural probe findings for `GS3DX_Slim` (zero top-level inports and
+outports; weld joints `LeftHandOnClubForce`, `RightHandOnClubForce` and
+`Weld Joint`) without MATLAB. An empty blocker tuple is necessary, not
+sufficient: only an R2025b run qualifies a model.
+
 ## Model and Conventions
 
 - Rig: lead arm (shoulder, elbow), club joint, trail arm (shoulder, elbow), revolute

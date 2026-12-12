@@ -34,9 +34,8 @@ import io
 import math
 import pickle
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
-import h5py
 import numpy as np
 import pandas as pd
 
@@ -52,8 +51,15 @@ from src.shared.python.motion_pipeline.sources.base import (
 )
 from src.shared.python.motion_pipeline.sources.registry import register_adapter
 
+if TYPE_CHECKING:
+    import h5py
+
 #: Coordinate level values DLC writes for every bodypart, in storage order.
 _COORDS = ("x", "y", "likelihood")
+
+
+class _UnsafeGlobalError(ValueError):
+    """Raised when an HDF5 attribute payload references a global object."""
 
 
 class _NoGlobalsUnpickler(pickle.Unpickler):
@@ -66,7 +72,8 @@ class _NoGlobalsUnpickler(pickle.Unpickler):
     """
 
     def find_class(self, module: str, name: str) -> object:
-        raise pickle.UnpicklingError(
+        """Reject every global lookup to keep unpickling inert."""
+        raise _UnsafeGlobalError(
             f"Refusing to unpickle global {module}.{name} from HDF5 attribute"
         )
 
@@ -225,6 +232,8 @@ class DeepLabCutAdapter(MocapSourceAdapter):
     @classmethod
     def _sniff_hdf5(cls, path: Path) -> bool:
         """Check for a pandas-layout DLC frame inside the HDF5 file."""
+        import h5py
+
         try:
             with h5py.File(path, "r") as f:
                 return cls._find_dlc_group(f) is not None
@@ -237,6 +246,8 @@ class DeepLabCutAdapter(MocapSourceAdapter):
 
         ``layout`` is ``"fixed"`` or ``"table"``.
         """
+        import h5py
+
         for name, node in f.items():
             if not isinstance(node, h5py.Group):
                 continue
@@ -311,6 +322,8 @@ class DeepLabCutAdapter(MocapSourceAdapter):
     def _parse_hdf5(
         self, path: Path
     ) -> tuple[list[tuple[str, ...]], np.ndarray, np.ndarray]:
+        import h5py
+
         try:
             with h5py.File(path, "r") as f:
                 found = self._find_dlc_group(f)
