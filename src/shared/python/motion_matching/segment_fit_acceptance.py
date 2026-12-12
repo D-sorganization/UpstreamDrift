@@ -26,6 +26,8 @@ def _require(condition: bool, field: str) -> None:
 
 @dataclass(frozen=True)
 class SegmentFitToleranceSpec:
+    """Segment-fit tolerance configuration."""
+
     schema_version: str
     issue_ref: str
     required_segment_groups: list[str]
@@ -41,6 +43,8 @@ class SegmentFitToleranceSpec:
 
 @dataclass(frozen=True)
 class SegmentLengthComparison:
+    """Model and marker-derived length comparison for one segment."""
+
     segment_id: str
     anatomical_group: str
     side: str
@@ -53,6 +57,8 @@ class SegmentLengthComparison:
 
 @dataclass(frozen=True)
 class ElbowFlexionComparison:
+    """Model and marker-derived elbow flexion comparison for one event."""
+
     event: str
     model_angle_rad: float | None
     marker_derived_angle_rad: float
@@ -65,6 +71,8 @@ class ElbowFlexionComparison:
 
 @dataclass(frozen=True)
 class MarkerRmsComparison:
+    """Marker RMS residual before and after a fit."""
+
     window: str
     n_frames: int
     rms_before_m: float
@@ -75,6 +83,8 @@ class MarkerRmsComparison:
 
 @dataclass(frozen=True)
 class IdentifiabilityLimitRecord:
+    """Known identifiability limit and its resolution policy."""
+
     parameter_pair: str
     status: str
     resolution_policy: str
@@ -82,6 +92,8 @@ class IdentifiabilityLimitRecord:
 
 @dataclass(frozen=True)
 class QualificationScope:
+    """Scope of qualification granted by a segment-fit receipt."""
+
     kinematic_fit_accepted: bool
     forward_dynamics_qualified: bool
     baseline_nq: int
@@ -90,6 +102,8 @@ class QualificationScope:
 
 @dataclass(frozen=True)
 class SegmentFitAcceptanceReceipt:
+    """Segment-fit acceptance receipt for one preset and recording."""
+
     schema_version: str
     issue_ref: str
     preset_id: str
@@ -107,6 +121,7 @@ class SegmentFitAcceptanceReceipt:
 
 
 def preset_digest(path: Path) -> str:
+    """Return the canonical SHA-256 digest of the tour-average driver preset."""
     raw = json.loads(path.read_text(encoding="utf-8"))
     _require(
         raw["schema"] == "subject-preset/1" and raw["name"] == "tour_average_driver",
@@ -118,6 +133,7 @@ def preset_digest(path: Path) -> str:
 
 
 def check_anonymity_hygiene(receipt_raw: Mapping[str, Any]) -> None:
+    """Reject receipts carrying raw-capture references or private metadata."""
     text = json.dumps(dict(receipt_raw), ensure_ascii=False).replace("\\", "/")
     pattern = (
         r"\.(c3d|trc|mot|sto|hdf5|h5|mp4|zip)\b|/+(users|home)/|"
@@ -136,6 +152,7 @@ def _number(value: Any) -> float:
 
 
 def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
+    """Load and validate the segment-fit tolerance configuration."""
     t = SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
     _require(
         t.schema_version == "segment-fit-tolerances/1" and t.issue_ref == "#15296",
@@ -169,6 +186,7 @@ def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleran
 def load_segment_fit_receipt_from_mapping(
     raw: Mapping[str, Any],
 ) -> SegmentFitAcceptanceReceipt:
+    """Build a segment-fit receipt from a mapping, enforcing anonymity hygiene."""
     check_anonymity_hygiene(raw)
     data = dict(raw)
     try:
@@ -196,6 +214,7 @@ def load_segment_fit_receipt_from_mapping(
 
 
 def load_segment_fit_receipt(path: Path) -> SegmentFitAcceptanceReceipt:
+    """Load a segment-fit receipt from a JSON file on disk."""
     return load_segment_fit_receipt_from_mapping(
         json.loads(path.read_text(encoding="utf-8"))
     )

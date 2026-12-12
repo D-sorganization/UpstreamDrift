@@ -3596,6 +3596,31 @@
       "artefacts": {
         "gif": null,
         "mot": null,
+        "npz": null
+      },
+      "candidate_sha": null,
+      "capture": null,
+      "engine": "unknown",
+      "horizon_s": null,
+      "lane": "unclassified",
+      "metrics": {
+        "club_marker_rmse_m": null,
+        "early_marker_rmse_m": null,
+        "fd_address_to_impact_rmse_m": null,
+        "fd_after_impact_rmse_m": null,
+        "pelvis_yaw_rmse_rad": null,
+        "terminal_marker_rmse_m": null,
+        "whole_marker_rmse_m": null
+      },
+      "reason": "Unrecognized directory path structure",
+      "receipt_path": "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+      "sha256": "4e0f30147cf9afc966329d7e8101c801d55ee81122f3b5e3d3efd505546d8948"
+    },
+    {
+      "acceptance": null,
+      "artefacts": {
+        "gif": null,
+        "mot": null,
         "npz": "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
       },
       "candidate_sha": "4063705ffaa9b4ceb4a33bc144c32590ef964087a7cd980089a0f04dc386bf9a",
@@ -6609,5 +6634,5 @@
     }
   ],
   "schema_version": "1.0.0",
-  "total_receipts": 163
+  "total_receipts": 164
 }

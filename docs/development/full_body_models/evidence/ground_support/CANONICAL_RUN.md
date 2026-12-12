@@ -244,7 +244,7 @@ Two `club-markers/1` files place the same six-marker driver cluster in the `Club
 
 **Club Length Convention.** `ClubSpec.length_m` runs from the butt to the head centre, not to the sole. `club_models.sole_offset_m` gives the distance along the shaft from the head centre to the ground for the head ellipsoid soled at a stated shaft elevation and roll (63.7 mm at the 45.49 deg and 130.4 deg of the club-only registration), and `with_butt_to_sole_length` restates a club by the retail convention; `DRIVER` is unchanged. The club-only marker offsets are measured from the soled head, so they do not depend on club length and the preset uses `driver_club_only.json` as committed; only the hands move 76.7 mm toward the head. Standing at the zero pose the preset model's neck joint is 1.586 m and its de Leva vertex 1.840 m above the lowest contact sphere (joint-based, barefoot, no skin mesh measured); legs are the model's own, and the hip joint half-spacing follows stature (94.6 mm, from 88.9 mm at 1.71 m). Marker attachment seeds per the marker placement review are not part of this preset yet.
 
-[Segment fit receipt](../subject_presets/tour_average_driver_fit_receipt.json) remains **BLOCKED** under `src/config/segment_fit_acceptance.json`. See [Fit Path](../subject_presets/FIT_PATH.md#segment-fit-acceptance-15296) for the historical RMS regression and missing impact comparison. Thigh length and hip spacing require priors because belt markers cannot locate hip depth. Humeral rotation and marker standoff confound shoulder width and elbow flexion. This kinematic check cannot qualify forward dynamics, ground forces or torques.
+[#15296 receipt](../subject_presets/tour_average_driver_fit_receipt.json): **BLOCKED**.
 
 ## 8. Preset Marker Attachment Seeds (#15296)
 
