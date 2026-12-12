@@ -1,0 +1,319 @@
+"""Kinematic evidence contracts for #15296. Missing observations cannot qualify."""
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+CONFIG = "src/config/segment_fit_acceptance.json"
+ROOT = Path(__file__).resolve().parents[4]
+PAIRED = {"upper_arm", "forearm", "hand", "thigh", "shank"}
+WIDTHS = {"clavicle_shoulder_width", "pelvis_width"}
+
+
+class SegmentFitAcceptanceError(ValueError):
+    """Invalid or insufficient evidence."""
+
+
+def _require(condition: bool, field: str) -> None:
+    if not condition:
+        raise SegmentFitAcceptanceError(field)
+
+
+@dataclass(frozen=True)
+class SegmentFitToleranceSpec:
+    schema_version: str
+    issue_ref: str
+    required_segment_groups: list[str]
+    max_segment_length_error_m: dict[str, float]
+    min_segment_length_m: float
+    max_segment_length_m: float
+    max_lead_elbow_flexion_error_rad: dict[str, float]
+    max_marker_rms_after_m: float
+    max_marker_rms_regression_m: float
+    expected_baseline_nq: int
+    required_identifiability_pairs: list[str]
+
+
+@dataclass(frozen=True)
+class SegmentLengthComparison:
+    segment_id: str
+    anatomical_group: str
+    side: str
+    model_length_m: float | None
+    marker_derived_length_m: float | None
+    length_error_m: float | None
+    abs_length_error_m: float | None
+    identifiability: str
+
+
+@dataclass(frozen=True)
+class ElbowFlexionComparison:
+    event: str
+    model_angle_rad: float | None
+    marker_derived_angle_rad: float
+    angle_error_rad: float | None
+    abs_angle_error_rad: float | None
+    model_angle_deg: float | None
+    marker_derived_angle_deg: float
+    abs_angle_error_deg: float | None
+
+
+@dataclass(frozen=True)
+class MarkerRmsComparison:
+    window: str
+    n_frames: int
+    rms_before_m: float
+    rms_after_m: float
+    delta_rms_m: float
+    improved_or_equal: bool
+
+
+@dataclass(frozen=True)
+class IdentifiabilityLimitRecord:
+    parameter_pair: str
+    status: str
+    resolution_policy: str
+
+
+@dataclass(frozen=True)
+class QualificationScope:
+    kinematic_fit_accepted: bool
+    forward_dynamics_qualified: bool
+    baseline_nq: int
+    baseline_opensim_unchanged_without_preset: bool
+
+
+@dataclass(frozen=True)
+class SegmentFitAcceptanceReceipt:
+    schema_version: str
+    issue_ref: str
+    preset_id: str
+    preset_schema_version: str
+    preset_sha256: str
+    recording_anonymised_id: str
+    contains_raw_capture: bool
+    qualification_scope: QualificationScope
+    tolerance_config_ref: str
+    segments: tuple[SegmentLengthComparison, ...]
+    lead_elbow_flexion: dict[str, ElbowFlexionComparison]
+    marker_rms_residual: MarkerRmsComparison
+    identifiability_limits: tuple[IdentifiabilityLimitRecord, ...]
+    verdict: str
+
+
+def preset_digest(path: Path) -> str:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    _require(
+        raw["schema"] == "subject-preset/1" and raw["name"] == "tour_average_driver",
+        "preset",
+    )
+    return hashlib.sha256(
+        json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def check_anonymity_hygiene(receipt_raw: Mapping[str, Any]) -> None:
+    text = json.dumps(dict(receipt_raw), ensure_ascii=False).replace("\\", "/")
+    pattern = (
+        r"\.(c3d|trc|mot|sto|hdf5|h5|mp4|zip)\b|/+(users|home)/|"
+        r"(subject|participant|player)_(name|id)|date_of_birth|capture_date|facility_name"
+    )
+    _require(
+        not re.search(pattern, text, re.IGNORECASE)
+        and receipt_raw.get("contains_raw_capture", False) is False,
+        "private metadata",
+    )
+
+
+def _number(value: Any) -> float:
+    _require(type(value) is float and math.isfinite(value), "finite float required")
+    return float(value)
+
+
+def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
+    t = SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+    _require(
+        t.schema_version == "segment-fit-tolerances/1" and t.issue_ref == "#15296",
+        "config",
+    )
+    _require(
+        set(t.required_segment_groups)
+        == set(t.max_segment_length_error_m)
+        == PAIRED | WIDTHS | {"trunk"},
+        "groups",
+    )
+    _require(set(t.max_lead_elbow_flexion_error_rad) == {"address", "impact"}, "events")
+    _require(
+        0 < _number(t.min_segment_length_m) < _number(t.max_segment_length_m),
+        "length bounds",
+    )
+    for bound in (
+        *t.max_segment_length_error_m.values(),
+        *t.max_lead_elbow_flexion_error_rad.values(),
+        t.max_marker_rms_after_m,
+    ):
+        _require(_number(bound) > 0, "positive tolerance")
+    _require(
+        _number(t.max_marker_rms_regression_m) == 0
+        and len(set(t.required_identifiability_pairs)) == 3,
+        "policy",
+    )
+    return t
+
+
+def load_segment_fit_receipt_from_mapping(
+    raw: Mapping[str, Any],
+) -> SegmentFitAcceptanceReceipt:
+    check_anonymity_hygiene(raw)
+    data = dict(raw)
+    try:
+        data["segments"] = tuple(SegmentLengthComparison(**s) for s in data["segments"])
+        data["lead_elbow_flexion"] = {
+            k: ElbowFlexionComparison(**v)
+            for k, v in data["lead_elbow_flexion"].items()
+        }
+        data["qualification_scope"] = QualificationScope(**data["qualification_scope"])
+        data["marker_rms_residual"] = MarkerRmsComparison(**data["marker_rms_residual"])
+        data["identifiability_limits"] = tuple(
+            IdentifiabilityLimitRecord(**v) for v in data["identifiability_limits"]
+        )
+        receipt = SegmentFitAcceptanceReceipt(**data)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise SegmentFitAcceptanceError("receipt structure") from exc
+    for seg in receipt.segments:
+        for length in (seg.model_length_m, seg.marker_derived_length_m):
+            _require(
+                (length is None and receipt.verdict == "BLOCKED")
+                or _number(length) > 0,
+                seg.segment_id,
+            )
+    return receipt
+
+
+def load_segment_fit_receipt(path: Path) -> SegmentFitAcceptanceReceipt:
+    return load_segment_fit_receipt_from_mapping(
+        json.loads(path.read_text(encoding="utf-8"))
+    )
+
+
+def _matches(actual: Any, expected: float, tolerance: float = 1e-12) -> None:
+    _require(abs(_number(actual) - expected) <= tolerance, "inconsistent derived value")
+
+
+def validate_segment_fit_receipt(
+    receipt: SegmentFitAcceptanceReceipt,
+    tolerances: SegmentFitToleranceSpec,
+    preset_path: Path | None = None,
+) -> None:
+    """Reject incomplete, internally inconsistent or out-of-tolerance evidence."""
+    r, t = receipt, tolerances
+    check_anonymity_hygiene(asdict(r))
+    _require(
+        r.schema_version == "segment-fit-receipt/1" and r.issue_ref == "#15296",
+        "schema",
+    )
+    _require(
+        r.preset_id == "tour_average_driver"
+        and r.preset_schema_version == "subject-preset/1",
+        "preset",
+    )
+    _require(r.recording_anonymised_id == "swing_fit_ref_01", "recording")
+    _require(r.tolerance_config_ref == CONFIG, "config")
+    if preset_path is None:
+        from .execution.subject_preset import subject_preset_path
+
+        preset_path = subject_preset_path(r.preset_id)
+    _require(r.preset_sha256 == preset_digest(preset_path), "preset digest")
+    rms = r.marker_rms_residual
+    _require(
+        rms.window == "full_swing" and type(rms.n_frames) is int and rms.n_frames > 0,
+        "window",
+    )
+    before, after = _number(rms.rms_before_m), _number(rms.rms_after_m)
+    _matches(rms.delta_rms_m, after - before)
+    ceiling = min(before + t.max_marker_rms_regression_m, t.max_marker_rms_after_m)
+    _require(
+        before > 0 and 0 < after <= ceiling and rms.improved_or_equal is True, "RMS"
+    )
+    _validate_geometry(r, t)
+    _require(
+        {
+            i.parameter_pair
+            for i in r.identifiability_limits
+            if i.status and i.resolution_policy
+        }
+        == set(t.required_identifiability_pairs),
+        "limitations",
+    )
+    q = r.qualification_scope
+    _require(
+        type(q.baseline_nq) is int
+        and q.baseline_nq == t.expected_baseline_nq
+        and q.baseline_opensim_unchanged_without_preset is True,
+        "baseline",
+    )
+    _require(
+        q.kinematic_fit_accepted is True
+        and q.forward_dynamics_qualified is False
+        and r.verdict == "PASSED",
+        "qualification",
+    )
+
+
+def _validate_geometry(
+    r: SegmentFitAcceptanceReceipt, t: SegmentFitToleranceSpec
+) -> None:
+    required = (
+        {(g, s) for g in PAIRED for s in ("lead", "trail")}
+        | {(g, "bilateral") for g in WIDTHS}
+        | {("trunk", "midline")}
+    )
+    _require(
+        len(r.segments) == len(required)
+        and {(s.anatomical_group, s.side) for s in r.segments} == required,
+        "coverage",
+    )
+    for s in r.segments:
+        g = s.anatomical_group
+        _require(
+            s.segment_id == (f"{g}_{s.side}" if g in PAIRED else g)
+            and bool(s.identifiability),
+            "segment",
+        )
+        a, b = _number(s.model_length_m), _number(s.marker_derived_length_m)
+        _require(
+            t.min_segment_length_m <= min(a, b) <= max(a, b) <= t.max_segment_length_m,
+            s.segment_id,
+        )
+        _matches(s.length_error_m, a - b)
+        _matches(s.abs_length_error_m, abs(a - b))
+        _require(abs(a - b) <= t.max_segment_length_error_m[g], s.segment_id)
+    _require(set(r.lead_elbow_flexion) == {"address", "impact"}, "events")
+    for event, c in r.lead_elbow_flexion.items():
+        a, b = _number(c.model_angle_rad), _number(c.marker_derived_angle_rad)
+        _require(c.event == event and 0 <= min(a, b) <= max(a, b) <= math.pi, event)
+        _matches(c.angle_error_rad, a - b)
+        _matches(c.abs_angle_error_rad, abs(a - b))
+        for deg, rad in (
+            (c.model_angle_deg, a),
+            (c.marker_derived_angle_deg, b),
+            (c.abs_angle_error_deg, abs(a - b)),
+        ):
+            _matches(deg, math.degrees(rad), 0.01)
+        _require(abs(a - b) <= t.max_lead_elbow_flexion_error_rad[event], event)
+
+
+def build_segment_fit_receipt(
+    measurements: Mapping[str, Any], preset_path: Path
+) -> SegmentFitAcceptanceReceipt:
+    """Bind a complete measurement record to its preset before publication."""
+    raw = dict(measurements)
+    raw.setdefault("preset_sha256", preset_digest(preset_path))
+    receipt = load_segment_fit_receipt_from_mapping(raw)
+    validate_segment_fit_receipt(receipt, load_segment_fit_tolerances(), preset_path)
+    return receipt
