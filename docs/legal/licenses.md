@@ -168,13 +168,18 @@ their disposition.
   permission-only, so it is not redistributed without written permission.
 - **Pinocchio club-swing dataset**
   (`src/engines/physics_engines/pinocchio/data/club_swing_dataset/`): 16
-  `.mat` files and 2 `.MATLABDriveTag` files held pending owner disposition.
-  They are excluded from distribution artifacts; deleting them or rewriting
-  history is explicitly deferred. The exact held inventory is pinned in
-  `HELD_CONTENT_INVENTORY` (`src/shared/python/dataset_tools/registry.py`) and
-  checked by `tests/shared/test_held_content_inventory_16527.py`, so a new
-  payload or a partial move fails until this ledger and the inventory are
-  updated together.
+  unattributed `.mat` files and 2 `.MATLABDriveTag` files moved to the
+  private `UD_Capture_Data_Private` repository under #16532 (panel
+  `th_5bd525af6bbb`), with a SHA-256 provenance manifest there. They are no
+  longer tracked on public `main` (history was not rewritten), stay excluded
+  from distribution artifacts, and are gitignored against re-adding. No
+  `.xlsx`/`.xls` workbook was tracked under that directory at the move; the
+  source workbooks already live in the private repository. The exact held
+  inventory is pinned in `HELD_CONTENT_INVENTORY`
+  (`src/shared/python/dataset_tools/registry.py`) and checked by
+  `tests/shared/test_held_content_inventory_16527.py`; that prefix is pinned
+  empty after the move, so a re-added payload fails until this ledger and the
+  inventory are updated together.
 
 ## Follow-Up Review Items
 

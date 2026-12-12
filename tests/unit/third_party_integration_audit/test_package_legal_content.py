@@ -2,8 +2,9 @@
 
 The wheel and sdist are distribution artifacts, so content that is held
 pending license disposition (the Pinocchio club-swing ``.mat`` payloads and
-MATLAB Drive tags) must never enter them, even though the files stay in git
-history until the owner rules on their disposition.
+MATLAB Drive tags) must never enter them. Those payloads moved to the
+private ``UD_Capture_Data_Private`` repository under #16532; they remain in
+git history but are no longer tracked on ``main``.
 """
 
 from __future__ import annotations
