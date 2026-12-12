@@ -23,8 +23,9 @@ __all__ = ["MeshShape"]
 class MeshShape:
     """Triangle-mesh body-part shape loaded from a file.
 
-    The mesh is stored re-centred on its oriented-bounding-box centroid;
-    ``rest_dimensions`` reports the OBB extents (NOT axis-aligned bbox).
+    The mesh is stored re-centred on its bounding-box centroid;
+    ``rest_dimensions`` reports axis-aligned extents in mesh-frame
+    XYZ order, matching manifest declarations (#16548).
     """
 
     shape_id: str

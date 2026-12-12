@@ -49,35 +49,38 @@ def _decimate(mesh: trimesh.Trimesh, max_triangles: int) -> trimesh.Trimesh:
 
 def _build_head() -> trimesh.Trimesh:
     # Anonymized human-head proxy: ellipsoid, semi-axes from rest_dimensions/2.
-    return _ellipsoid(0.09, 0.11, 0.10, subdivisions=2)
+    # Frame: +X forward, +Y left, +Z up (SI metres).
+    return _ellipsoid(0.17839 / 2, 0.205064 / 2, 0.209842 / 2, subdivisions=2)
 
 
 def _build_torso() -> trimesh.Trimesh:
-    return trimesh.creation.box(extents=(0.30, 0.40, 0.20))
+    # extents are (X depth, Y width, Z height).
+    return trimesh.creation.box(extents=(0.20, 0.30, 0.40))
 
 
 def _build_upper_arm() -> trimesh.Trimesh:
-    return trimesh.creation.cylinder(radius=0.04, height=0.30, sections=24)
+    return trimesh.creation.cylinder(radius=0.079316 / 2, height=0.30, sections=24)
 
 
 def _build_forearm() -> trimesh.Trimesh:
-    return trimesh.creation.cylinder(radius=0.035, height=0.27, sections=24)
+    return trimesh.creation.cylinder(radius=0.069401 / 2, height=0.27, sections=24)
 
 
 def _build_hand() -> trimesh.Trimesh:
-    # Ellipsoid semi-axes from rest_dimensions/2.
-    return _ellipsoid(0.05, 0.04, 0.015, subdivisions=2)
+    # Ellipsoid semi-axes from rest_dimensions/2: (X thickness, Y width, Z length).
+    return _ellipsoid(0.029946 / 2, 0.08152 / 2, 0.096726 / 2, subdivisions=2)
 
 
 def _build_thigh() -> trimesh.Trimesh:
-    return trimesh.creation.cylinder(radius=0.06, height=0.45, sections=32)
+    return trimesh.creation.cylinder(radius=0.119422 / 2, height=0.45, sections=32)
 
 
 def _build_shin() -> trimesh.Trimesh:
-    return trimesh.creation.cylinder(radius=0.05, height=0.42, sections=32)
+    return trimesh.creation.cylinder(radius=0.099518 / 2, height=0.42, sections=32)
 
 
 def _build_foot() -> trimesh.Trimesh:
+    # extents are (X heel-to-toe length, Y width, Z height).
     return trimesh.creation.box(extents=(0.25, 0.10, 0.07))
 
 

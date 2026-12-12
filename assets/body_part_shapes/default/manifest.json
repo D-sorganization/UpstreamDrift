@@ -3,91 +3,211 @@
   "shapes": {
     "head": {
       "file": "head.stl",
-      "rest_dimensions": [0.17839, 0.205064, 0.209842],
+      "rest_dimensions": [
+        0.17839,
+        0.205064,
+        0.209842
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["HeadFront", "HeadTop"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "HeadFront",
+          "HeadTop"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "83eb3eee2515a7f48f4ad7309d67195b5c6666686b6e88a42b8bf0d9a1b10c04",
+      "bytes": 16084
     },
     "torso": {
       "file": "torso.stl",
-      "rest_dimensions": [0.2, 0.3, 0.4],
+      "rest_dimensions": [
+        0.2,
+        0.3,
+        0.4
+      ],
       "binding_template": {
         "kind": "cluster",
-        "marker_names": ["C7", "T10", "CLAV", "STRN"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "C7",
+          "T10",
+          "CLAV",
+          "STRN"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "a3802142faa1e38c58afcfc5fe5018237893855780a69908ec8d826f41b72bb2",
+      "bytes": 684
     },
     "upper_arm": {
       "file": "upper_arm.stl",
-      "rest_dimensions": [0.079316, 0.079316, 0.3],
+      "rest_dimensions": [
+        0.079316,
+        0.079316,
+        0.3
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["LSHO", "LELB"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LSHO",
+          "LELB"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "01c1401dd224b732b42a453b4ff951b6ddcdad0bd76dae89f5f58c8ef89cec6d",
+      "bytes": 4884
     },
     "forearm": {
       "file": "forearm.stl",
-      "rest_dimensions": [0.069401, 0.069401, 0.27],
+      "rest_dimensions": [
+        0.069401,
+        0.069401,
+        0.27
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["LELB", "LWRA"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LELB",
+          "LWRA"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "29d81653f07534f87ab4c1837735c07716b360c359c072a244b97b8ce0d8b79c",
+      "bytes": 4884
     },
     "hand": {
       "file": "hand.stl",
-      "rest_dimensions": [0.029946, 0.08152, 0.096726],
+      "rest_dimensions": [
+        0.029946,
+        0.08152,
+        0.096726
+      ],
       "binding_template": {
         "kind": "on_marker",
-        "marker_names": ["LFIN"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LFIN"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "0208a655a878247f0434231b4416592a470d02f7a27a55bf72bd4bff03c0b9a5",
+      "bytes": 16084
     },
     "thigh": {
       "file": "thigh.stl",
-      "rest_dimensions": [0.119422, 0.119422, 0.45],
+      "rest_dimensions": [
+        0.119422,
+        0.119422,
+        0.45
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["LASI", "LKNE"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LASI",
+          "LKNE"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "f2719bf01cbd59eac6d9916b9234c4e35b192b05b54fd0013353b685af9ee29c",
+      "bytes": 6484
     },
     "shin": {
       "file": "shin.stl",
-      "rest_dimensions": [0.099518, 0.099518, 0.42],
+      "rest_dimensions": [
+        0.099518,
+        0.099518,
+        0.42
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["LKNE", "LANK"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LKNE",
+          "LANK"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "f2363ef7996d3e87fc9a1ef50c0f9a8c7f9635e5f6c603dbeb9bad8a6cd4600d",
+      "bytes": 6484
     },
     "foot": {
       "file": "foot.stl",
-      "rest_dimensions": [0.07, 0.1, 0.25],
+      "rest_dimensions": [
+        0.25,
+        0.1,
+        0.07
+      ],
       "binding_template": {
         "kind": "between_two",
-        "marker_names": ["LHEE", "LTOE"],
-        "rest_orientation_quat": [1.0, 0.0, 0.0, 0.0]
+        "marker_names": [
+          "LHEE",
+          "LTOE"
+        ],
+        "rest_orientation_quat": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
       },
       "license": "CC0-1.0",
-      "source": "procedural-low-poly"
+      "source": "procedural-low-poly",
+      "sha256": "a65159dda75e90b832ccda43a4eb18e2fc9f3d1726b05168ed7406fc8ba6f2e8",
+      "bytes": 684
     }
-  }
+  },
+  "coordinate_frame": {
+    "up": "+Z",
+    "forward": "+X",
+    "left": "+Y"
+  },
+  "units": "SI_meters",
+  "scale": 1.0
 }

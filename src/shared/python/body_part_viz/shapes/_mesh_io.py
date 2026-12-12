@@ -5,7 +5,7 @@ PLY (binary + ascii), and GLB (first mesh node only). The ``.gltf``
 extension is rejected with a helpful message.
 
 The trimesh dependency is encapsulated here: callers receive plain
-NumPy arrays plus an OBB-extents tuple, never a live trimesh object.
+NumPy arrays plus an axis-aligned extents tuple, never a live trimesh object.
 """
 
 from __future__ import annotations
@@ -16,10 +16,8 @@ import numpy as np
 
 try:
     import trimesh
-    from trimesh.bounds import oriented_bounds
 except ImportError:
     trimesh = None
-    oriented_bounds = None
 
 
 __all__ = ["LoadedMesh", "load_mesh"]
@@ -38,9 +36,10 @@ class LoadedMesh:
     faces:
         ``(F, 3)`` int64 triangle indices.
     obb_extents:
-        Oriented-bounding-box extents (length-3 tuple of floats).
+        Axis-aligned extents in mesh-frame XYZ order (length-3 tuple).
+        Kept under the historical ``obb_`` name for compatibility.
     obb_centroid:
-        ``(3,)`` float64 OBB centroid (in the mesh's input frame).
+        ``(3,)`` float64 axis-aligned bounding-box centroid (input frame).
     """
 
     __slots__ = ("vertices", "faces", "obb_extents", "obb_centroid")
@@ -123,7 +122,10 @@ def load_mesh(path: Path | str) -> LoadedMesh:
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
     faces = np.asarray(mesh.faces, dtype=np.int64)
 
-    _, extents = oriented_bounds(mesh)
+    # Axis-aligned (XYZ) extents in the mesh frame: manifest
+    # rest_dimensions are declared per world axis (+X/+Y/+Z), so the
+    # OBB-local axis order must not leak into rest_dimensions (#16548).
+    extents = vertices.max(axis=0) - vertices.min(axis=0)
     extents_tuple = (
         float(extents[0]),
         float(extents[1]),
