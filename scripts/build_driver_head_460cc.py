@@ -296,9 +296,13 @@ def update_provenance(files: dict[str, Path], triangle_count: int) -> None:
         "generator": "scripts/build_driver_head_460cc.py",
         "source": "scripts/cad/driver_head_460cc.forma",
         "units": "m",
+        "normalized_units": "m",
+        "unit_scale_to_m": 1.0,
         "head_frame": (
             "hosel_origin (0,0,0), +Z shaft bore up, +X face target-ward, +Y toe-ward"
         ),
+        "normalized_head_frame": "x=target,y=up,z=toe",
+        "axis_map_to_normalized": {"target": "+X", "up": "+Z", "toe": "+Y"},
         "face_x_m": FACE_X,
         "hosel_radius_m": HOSEL_RADIUS,
         "face_proud_m": FACE_X - HOSEL_RADIUS,

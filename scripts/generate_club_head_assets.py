@@ -60,6 +60,7 @@ def _slug(name: str) -> str:
 
 
 def main() -> int:
+    """Write the clubhead STL fallbacks and their provenance manifest."""
     OUT.mkdir(parents=True, exist_ok=True)
     pin = _tools_pin()
     heads: dict[str, dict[str, object]] = {}
@@ -89,7 +90,11 @@ def main() -> int:
         "source": "rate_of_closure.club.stl_export.serialize_clubhead_stl",
         "tools_pin": pin,
         "units": "mm",
+        "normalized_units": "m",
+        "unit_scale_to_m": 0.001,
         "head_frame": "x=target,y=up,z=toe",
+        "normalized_head_frame": "x=target,y=up,z=toe",
+        "axis_map_to_normalized": {"target": "+x", "up": "+y", "toe": "+z"},
         "note": "Visual only; head mass and inertia stay as specified.",
         "heads": heads,
     }
