@@ -1,0 +1,159 @@
+{
+  "schema": "upstreamdrift-clubhead-candidate-staging/v1",
+  "issue": 16387,
+  "rev": "wp2",
+  "source_drop": "OpenBot/Shared/gemini-tasks/ud_16387_clubhead_slice",
+  "source_manifest_sha256": "a5d4d1cf2eb36b46dec483dd4943431616eba0b039a7c551dde63c39853e0817",
+  "status": "pending_owner_visual_approval",
+  "promoted_to_canonical": false,
+  "canonical_assembly_touched": false,
+  "strict_hold": "Do not swap either WP-2 candidate head into the canonical MuJoCo golfer assembly or replace assets/club_heads/driver-head-460cc.xml until the owner visually approves the multi-view preview PNG.",
+  "clean_room_attestation": "100% brand-free parametric geometry; zero textures, zero logos, zero proprietary meshes.",
+  "notes": "WP-2 fairway wood and hybrid staged like the driver candidates: per-material OBJ converted losslessly to binary STL, MJCF retargeted to STL meshes with compiler meshdir. Canonical driver-head-460cc remains on hold and untouched. Generators stay in the drop, recorded by SHA-256, never committed or executed.",
+  "candidates": {
+    "fairway_3_wood": {
+      "display": "Modern Pro-Line 3-Wood",
+      "source_drop_path": "assets/fairway_3_wood",
+      "generator": {
+        "sha256": "1d97170b443e8954062b68cce2cc76ec6eb21a455f5842d38c23840eff22a46c",
+        "bytes": 18116,
+        "committed": false,
+        "executed": false
+      },
+      "specs": {
+        "triangle_count": 8736,
+        "visual_vertices": 4372,
+        "collision_vertices": 61,
+        "collision_triangles": 118,
+        "volume_cm3": 195.35,
+        "mass_kg": 0.21,
+        "loft_deg": 15.0,
+        "lie_deg": 57.0,
+        "handedness": "right_handed",
+        "textures_used": 0,
+        "brand_free_verified": true,
+        "materials": [
+          "body_satin",
+          "crown_matte",
+          "grooves_dark"
+        ],
+        "part_triangles": {
+          "body_satin": 6734,
+          "crown_matte": 1750,
+          "grooves_dark": 252
+        },
+        "frame": {
+          "x_axis": "+X target-ward square clubface normal",
+          "y_axis": "+Y toe-ward (X x Y = Z)",
+          "z_axis": "+Z vertical / shaft-bore up reference",
+          "origin": "hosel_origin (0, 0, 0) m",
+          "units": "metres"
+        }
+      },
+      "preview": "docs/development/club_head_rendering/evidence/wp2_clubheads_16387/wp2_clubheads_qc.png",
+      "preview_sha256": "0129254ec48771f139c307d8ecb1c6b02a6c2040e7bbeeebcab17c77c01ab9e6",
+      "preview_bytes": 473621
+    },
+    "hybrid_3": {
+      "display": "Modern Pro-Line 3-Hybrid",
+      "source_drop_path": "assets/hybrid_3",
+      "generator": {
+        "sha256": "1d97170b443e8954062b68cce2cc76ec6eb21a455f5842d38c23840eff22a46c",
+        "bytes": 18116,
+        "committed": false,
+        "executed": false
+      },
+      "specs": {
+        "triangle_count": 8736,
+        "visual_vertices": 4372,
+        "collision_vertices": 61,
+        "collision_triangles": 118,
+        "volume_cm3": 131.28,
+        "mass_kg": 0.236,
+        "loft_deg": 19.0,
+        "lie_deg": 59.0,
+        "handedness": "right_handed",
+        "textures_used": 0,
+        "brand_free_verified": true,
+        "materials": [
+          "body_satin",
+          "crown_matte",
+          "grooves_dark"
+        ],
+        "part_triangles": {
+          "body_satin": 6846,
+          "crown_matte": 1750,
+          "grooves_dark": 140
+        },
+        "frame": {
+          "x_axis": "+X target-ward square clubface normal",
+          "y_axis": "+Y toe-ward (X x Y = Z)",
+          "z_axis": "+Z vertical / shaft-bore up reference",
+          "origin": "hosel_origin (0, 0, 0) m",
+          "units": "metres"
+        }
+      },
+      "preview": "docs/development/club_head_rendering/evidence/wp2_clubheads_16387/wp2_clubheads_qc.png",
+      "preview_sha256": "0129254ec48771f139c307d8ecb1c6b02a6c2040e7bbeeebcab17c77c01ab9e6",
+      "preview_bytes": 473621
+    }
+  },
+  "files": {
+    "fairway_3_wood/meshes/fairway_3_wood.glb": {
+      "sha256": "37a4f65ef14d0fd2927ffab3614a78fc65db9fd2a166488e92951fdc5b2fe952",
+      "bytes": 165580
+    },
+    "fairway_3_wood/meshes/fairway_3_wood.stl": {
+      "sha256": "386697d59244b1fe5d8779d4abe6a33efd837ca161a5c08160813f9f9785d089",
+      "bytes": 436884
+    },
+    "fairway_3_wood/meshes/fairway_3_wood_body_satin.stl": {
+      "sha256": "9690760f94849096570b26ca344a5cc5c82a9ece27c2e285239044b83f83a873",
+      "bytes": 336784
+    },
+    "fairway_3_wood/meshes/fairway_3_wood_collision.stl": {
+      "sha256": "6390d1d0739bb1f124acaefc75559fd5dce4eff2a2b1e13cd4c1bc5d6b41144e",
+      "bytes": 5984
+    },
+    "fairway_3_wood/meshes/fairway_3_wood_crown_matte.stl": {
+      "sha256": "82d174f8255fd26345b33b9eb7f3462d16b475a4b5ac45f31a7b0bca188380db",
+      "bytes": 87584
+    },
+    "fairway_3_wood/meshes/fairway_3_wood_grooves_dark.stl": {
+      "sha256": "5d8edfe719c10458c0b8cd7942b27843ce48772cb9efbda06303f3ecb395a866",
+      "bytes": 12684
+    },
+    "fairway_3_wood/mjcf/fairway_3_wood.xml": {
+      "sha256": "af13e4bec1b0034475401c64e7e63da545f9e530d6811c500ed85e840c4e3f07",
+      "bytes": 2059
+    },
+    "hybrid_3/meshes/hybrid_3.glb": {
+      "sha256": "b058095a38fe1b1fdd51c923d65b0ef9a1a8d3c29d6cc90be3fb54b1f08f10be",
+      "bytes": 165128
+    },
+    "hybrid_3/meshes/hybrid_3.stl": {
+      "sha256": "74ddb8fbbef953461ba952ed884096e058125ea4b553b3010f293e791f6b947d",
+      "bytes": 436884
+    },
+    "hybrid_3/meshes/hybrid_3_body_satin.stl": {
+      "sha256": "ef98949e5dce221b2e40017f6ea4f2282548f11f4b1bb70531a4cbbe2519bdee",
+      "bytes": 342384
+    },
+    "hybrid_3/meshes/hybrid_3_collision.stl": {
+      "sha256": "90b139db1065592b46a980ef7a3bd4b6cab0b1f5147c81aafe2bfbd00279f29c",
+      "bytes": 5984
+    },
+    "hybrid_3/meshes/hybrid_3_crown_matte.stl": {
+      "sha256": "2fe30c86aeb38e9f7d1bad2ad0a34f66a2136f230012cdecd50d4ec4e493fcc1",
+      "bytes": 87584
+    },
+    "hybrid_3/meshes/hybrid_3_grooves_dark.stl": {
+      "sha256": "9269dd74b9dbc9a6d9309c5253e6161df50eefa397678e6777f38815cb9e38bc",
+      "bytes": 7084
+    },
+    "hybrid_3/mjcf/hybrid_3.xml": {
+      "sha256": "5dee1a591ce39aaaec8ac9d41cd22cd1553dae96e80ef01cb8777a9f3d7167a2",
+      "bytes": 1951
+    }
+  }
+}
