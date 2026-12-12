@@ -7,6 +7,13 @@ with known limitations, tolerance targets, and reference tests per
 `docs/assessments/project_design_guidelines.qmd` Guideline M1.
 
 **Last Updated**: July 24, 2026
+**Corrected**: December 11, 2026 (receipt cross-check)
+
+**Capability Receipt**: The machine-readable matrix is
+[`engine_capability_matrix.v2.json`](../../src/config/engine_capability_matrix.v2.json).
+Every engine capability cell in it is `claimed`, not verified: a verified cell
+requires a fixture id and a tolerance id. The ✅ Full rows below are
+implementation claims, not parity evidence.
 
 **JaxSim Taxonomy Update**: May 30, 2026 (#6651)
 
@@ -306,8 +313,8 @@ Per Guideline M2, the following tests validate engine capabilities:
 
 ### For Inverse Dynamics / Analysis
 
-- **Induced acceleration**: MuJoCo (only implementation)
-- **Counterfactuals (drift-control)**: Pinocchio (only implementation)
+- **Induced acceleration**: MuJoCo, Drake, Pinocchio
+- **Counterfactuals (drift-control)**: Any engine in the matrix (all implement ZTCF/ZVCF)
 - **Manipulability**: Any (all equivalent)
 - **Torque optimization**: Drake (strong optimization integration)
 
@@ -336,8 +343,8 @@ Per Guideline M2, the following tests validate engine capabilities:
 
 ### Medium-Term (6-8 weeks)
 
-- Implement counterfactuals in MuJoCo/Drake
-- Implement induced acceleration in Drake/Pinocchio
+- ✅ Counterfactuals in MuJoCo/Drake - DONE (July 2026)
+- ✅ Induced acceleration in Drake/Pinocchio - DONE (July 2026)
 - Power flow analysis (E3 requirement)
 - Segment wrench decomposition (E2 requirement)
 
@@ -357,10 +364,10 @@ Per Guideline M2, the following tests validate engine capabilities:
 | **B. Modeling**         | 85%          | ✅ Good      | URDF interchange works well          |
 | **C. Kinematics**       | 75%          | ⚠️ Partial   | Conditioning warnings added Jan 2026 |
 | **D. Dynamics**         | 90%          | ✅ Excellent | All engines have FD/ID               |
-| **F. Drift-Control**    | 40%          | ⚠️ Partial   | Pinocchio only                       |
-| **G. Counterfactuals**  | 40%          | ⚠️ Partial   | Pinocchio only                       |
-| **H. Induced Accel**    | 33%          | ⚠️ Limited   | MuJoCo only                          |
-| **I. Ellipsoids**       | 100%         | ✅ Excellent | All engines                          |
+| **F. Drift-Control**    | 100%         | ✅ Good      | All six matrix engines; exact at a fixed state, not additive over trajectories |
+| **G. Counterfactuals**  | 100%         | ✅ Good      | All six matrix engines (ZTCF/ZVCF)    |
+| **H. Induced Accel**    | 50%          | ⚠️ Partial   | MuJoCo, Drake, Pinocchio             |
+| **I. Ellipsoids**       | 50%          | ⚠️ Partial   | MuJoCo, Drake, Pinocchio full; pendulum partial |
 | **M. Cross-Validation** | 60%          | ⚠️ Improving | Framework exists, tests needed       |
 
 **Overall Engine Integration**: **70%** (Functional, but gaps in cross-validation and feature parity)

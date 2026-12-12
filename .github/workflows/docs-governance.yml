@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "reports/**"
+      - "README.md"
       - "manuals/upstreamdrift/**"
       - "scripts/config/design_manual_governance.json"
       - "scripts/check_design_manual_governance.py"
@@ -12,9 +14,12 @@ on:
       - "scripts/check_doc_catalog.py"
       - "scripts/check_doc_size_budget.py"
       - "scripts/check_document_title_case.py"
+      - "scripts/check_doc_truth_gate.py"
       - "scripts/config/doc_size_budget.json"
+      - "scripts/config/doc_truth_gate.json"
       - "tests/scripts/test_doc_governance_checks.py"
       - "tests/scripts/test_document_title_case.py"
+      - "tests/scripts/test_doc_truth_gate.py"
       - "tests/scripts/test_design_manual_governance_contract.py"
       - ".github/workflows/docs-governance.yml"
       - ".github/actions/docs-governance-checks/**"
@@ -22,6 +27,8 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "reports/**"
+      - "README.md"
       - "manuals/upstreamdrift/**"
       - "scripts/config/design_manual_governance.json"
       - "scripts/check_design_manual_governance.py"
@@ -30,9 +37,12 @@ on:
       - "scripts/check_doc_catalog.py"
       - "scripts/check_doc_size_budget.py"
       - "scripts/check_document_title_case.py"
+      - "scripts/check_doc_truth_gate.py"
       - "scripts/config/doc_size_budget.json"
+      - "scripts/config/doc_truth_gate.json"
       - "tests/scripts/test_doc_governance_checks.py"
       - "tests/scripts/test_document_title_case.py"
+      - "tests/scripts/test_doc_truth_gate.py"
       - "tests/scripts/test_design_manual_governance_contract.py"
       - ".github/workflows/docs-governance.yml"
       - ".github/actions/docs-governance-checks/**"
