@@ -98,6 +98,29 @@ def test_manifest_drift_and_deletion_quota_are_rejected(tmp_path: Path) -> None:
         pilot.load_manifest(path)
 
 
+def test_shadow_workflow_runner_and_deps_satisfy_gates() -> None:
+    text = (
+        REPO_ROOT / ".github" / "workflows" / "shadow-workflow-consolidation.yml"
+    ).read_text(encoding="utf-8")
+    # Fleet policy gate: hosted routing only via the public-repository
+    # condition on vars.CI_RUNNER_MODE (never the undeclared RUNNER_TARGET).
+    assert "vars.RUNNER_TARGET" not in text
+    assert (
+        "runs-on: ${{ !github.event.repository.private && "
+        "vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}"
+    ) in text
+    # actionlint: every vars.* name must be declared in .github/actionlint.yaml.
+    assert "CI_RUNNER_MODE" in (REPO_ROOT / ".github" / "actionlint.yaml").read_text(
+        encoding="utf-8"
+    )
+    # Importing ``src`` requires the pinned vendor/ud-tools submodule tree.
+    assert "submodules: true" in text
+    # The fast suite imports numpy/scipy production code; CI must install them.
+    pip_line = next(line for line in text.splitlines() if "pip install" in line)
+    assert "numpy" in pip_line
+    assert "scipy" in pip_line
+
+
 def test_real_pilot_manifest_is_parity_complete() -> None:
     report = pilot.evaluate_manifest(REPO_ROOT, pilot.load_manifest(PILOT_MANIFEST))
 
