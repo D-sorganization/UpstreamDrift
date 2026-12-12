@@ -254,7 +254,12 @@ def serialize_offset_to_utc(capture_epoch: object, offset_s: object) -> str:
     """Serialize one relative offset as canonical RFC 3339 UTC (EVID-04)."""
     epoch_utc = validate_capture_epoch_utc(capture_epoch)
     offset = _validate_offset(offset_s)
-    moment = epoch_utc + timedelta(seconds=offset)
+    try:
+        moment = epoch_utc + timedelta(seconds=offset)
+    except OverflowError as exc:
+        raise CaptureManifestSchemaError(
+            f"relative_offset_s: offset {offset!r} overflows the capture epoch"
+        ) from exc
     formatted = _format_utc(moment)
     if formatted.startswith("1970-01-01T"):
         raise EpochZeroFallbackError(
@@ -391,7 +396,12 @@ def validate_evidence_manifest(
             raise MachineLocalWaiverPathError(
                 f"{prefix}.artifact_relpath: resolves outside {root}"
             )
-        if verify_files and target.exists():
+        if verify_files and not target.is_file():
+            raise EmptyCaptureError(
+                f"{prefix}.artifact_relpath: declared artifact {relpath!r} "
+                "is missing on disk or is not a regular file"
+            )
+        if verify_files:
             actual = target.stat().st_size
             if actual <= 0 or actual != artifact.size_bytes:
                 raise EmptyCaptureError(
@@ -487,9 +497,22 @@ def validate_waiver_registry(path: Path | str) -> list[str]:
             raise CaptureManifestSchemaError(
                 f"{registry_path}.waivers[{index}]: expected a JSON object"
             )
-        target = entry.get("path")
-        if target is None:
+        if "path" not in entry:
+            # A path-less entry is only the declared blanket form: it must
+            # name the rule it waives. Anything else is malformed, not scoped.
+            rule = entry.get("rule")
+            if not isinstance(rule, str) or not rule.strip():
+                raise CaptureManifestSchemaError(
+                    f"{registry_path}.waivers[{index}]: entry declares neither "
+                    "a 'path' nor a blanket 'rule' waiver scope"
+                )
             continue
+        target = entry.get("path")
+        if not isinstance(target, str):
+            raise CaptureManifestSchemaError(
+                f"{registry_path}.waivers[{index}].path: expected a string "
+                f"repository-relative path, got {target!r}"
+            )
         location = f"{registry_path.name}.waivers[{index}].path"
         try:
             validate_waiver_path(target, field=location)

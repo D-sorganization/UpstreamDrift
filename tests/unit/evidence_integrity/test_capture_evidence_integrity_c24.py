@@ -485,3 +485,43 @@ def test_c24_t06_capture_evidence_tree_fails_closed_via_cli_gate(
     }
     (manifest_dir / "good.json").write_text(json.dumps(good_manifest), encoding="utf-8")
     assert validate_capture_evidence_tree(tmp_path) == []
+
+
+def test_c24_t07_missing_on_disk_artifact_fails_verify_files(tmp_path: Path) -> None:
+    entry = CaptureArtifactEvidenceV1(
+        artifact_relpath="evidence/captures/missing.bin",
+        size_bytes=12,
+        sha256=hashlib.sha256(b"twelve bytes").hexdigest(),
+        time_basis="relative_only",
+        capture_epoch_utc=None,
+    )
+    manifest = EvidenceManifestV1(artifacts=(entry,), waivers=())
+    with pytest.raises((EmptyCaptureError, CaptureManifestSchemaError)):
+        validate_evidence_manifest(manifest, repo_root=tmp_path, verify_files=True)
+    # Without file verification the manifest shape alone still passes.
+    validate_evidence_manifest(manifest, repo_root=tmp_path, verify_files=False)
+
+
+def test_c24_t07_huge_finite_offset_raises_typed_error() -> None:
+    with pytest.raises(CaptureEvidenceIntegrityError):
+        serialize_offset_to_utc("2026-05-01T14:30:00Z", 1e20)
+
+
+@pytest.mark.parametrize(
+    "entry_json",
+    [{"id": "w1"}, {"id": "w1", "path": None}, {"id": "w1", "path": 123}],
+)
+def test_c24_t07_waiver_registry_missing_path_fails_closed(
+    tmp_path: Path, entry_json: object
+) -> None:
+    registry = tmp_path / "waivers.json"
+    registry.write_text(json.dumps({"waivers": [entry_json]}), encoding="utf-8")
+    with pytest.raises(CaptureManifestSchemaError):
+        validate_waiver_registry(registry)
+
+    # Declared blanket form (rule-scoped, no path) is the committed schema.
+    registry.write_text(
+        json.dumps({"waivers": [{"id": "w1", "rule": "missing_taxonomy"}]}),
+        encoding="utf-8",
+    )
+    assert validate_waiver_registry(registry) == []
