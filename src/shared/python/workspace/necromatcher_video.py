@@ -663,6 +663,107 @@ def export_fit_video(
     return manifest
 
 
+@dataclass(frozen=True)
+class QcKeyframe:
+    """One deterministic visual-QC label bound to an exact source frame."""
+
+    label: str
+    frame_index: int
+
+    def to_record(self) -> dict[str, Any]:
+        """Serialise the label and bound source index for a still manifest."""
+        return {"label": self.label, "frame_index": self.frame_index}
+
+
+@dataclass(frozen=True)
+class QcStillSelection:
+    """Five selected keyframes plus the operator impact frame they came from."""
+
+    keyframes: tuple[QcKeyframe, ...]
+    impact_frame: int | None = None
+
+    def to_record(self) -> dict[str, Any]:
+        """Record the deterministic rule without claiming detected swing events."""
+        rule = (
+            "evenly spaced source frames; no swing event claimed"
+            if self.impact_frame is None
+            else "impact supplied; top and follow-through are maximum pose excursions"
+        )
+        return {
+            "schema": "necromatcher/qc-keyframes/1",
+            "selection": (
+                "even_spacing" if self.impact_frame is None else "impact_phases"
+            ),
+            "impact_frame": self.impact_frame,
+            "rule": rule,
+            "labels": [item.to_record() for item in self.keyframes],
+            "events_physically_detected": False,
+        }
+
+
+def _qc_even_positions(count: int) -> tuple[int, ...]:
+    """Five inclusive evenly spaced positions using exact integer rounding."""
+    return tuple((slot * (count - 1) + 2) // 4 for slot in range(5))
+
+
+def select_qc_keyframes(
+    frame_indices: Sequence[int],
+    *,
+    impact_frame: int | None = None,
+    poses: Sequence[Sequence[float]] | None = None,
+) -> tuple[QcKeyframe, ...]:
+    """Select five deterministic visual-QC frames for one bound fit.
+
+    Preconditions: unique nonnegative integer source indices with at least five
+    distinct frames; an optional impact frame belongs to that domain and leaves
+    a frame on each side; aligned finite poses accompany an impact frame.
+    Postcondition: exactly five distinct frames in source order. Top and
+    follow-through are pose-excursion estimates, not detected swing events.
+    """
+    indices = tuple(frame_indices)
+    if any(type(index) is not int or index < 0 for index in indices) or len(
+        set(indices)
+    ) != len(indices):
+        raise ValueError("QC keyframes require unique nonnegative integer frames")
+    if len(indices) < 5:
+        raise ValueError("QC keyframes require at least five distinct source frames")
+    if impact_frame is None:
+        return tuple(
+            QcKeyframe(f"even_{slot + 1}_of_5", indices[position])
+            for slot, position in enumerate(_qc_even_positions(len(indices)))
+        )
+    if type(impact_frame) is not int or impact_frame not in indices:
+        raise ValueError("QC impact frame must belong to the bound fit")
+    impact = indices.index(impact_frame)
+    if impact < 2 or impact > len(indices) - 3:
+        raise ValueError("QC impact frame leaves no room for distinct neighbours")
+    if poses is None:
+        raise ValueError("QC impact selection requires aligned fit poses")
+    q = np.asarray(poses, dtype=float)
+    if q.ndim != 2 or q.shape[0] != len(indices) or not np.isfinite(q).all():
+        raise ValueError("QC poses must be one finite vector per source frame")
+    top = 1 + int(np.argmax([np.linalg.norm(q[i] - q[0]) for i in range(1, impact)]))
+    follow = (
+        impact
+        + 1
+        + int(
+            np.argmax(
+                [
+                    np.linalg.norm(q[i] - q[impact])
+                    for i in range(impact + 1, len(indices) - 1)
+                ]
+            )
+        )
+    )
+    return (
+        QcKeyframe("address", indices[0]),
+        QcKeyframe("top", indices[top]),
+        QcKeyframe("impact", indices[impact]),
+        QcKeyframe("follow_through", indices[follow]),
+        QcKeyframe("finish", indices[-1]),
+    )
+
+
 def export_fit_stills(
     library: NecromatcherLibrary,
     fit_id: str,
@@ -699,6 +800,69 @@ def export_fit_stills(
     anatomy, missing, overlays = _prepare_export_layers(
         library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
     )
+    return _publish_stills(
+        library, binding, destination, selected, anatomy, missing, overlays
+    )
+
+
+def export_fit_qc_stills(
+    library: NecromatcherLibrary,
+    fit_id: str,
+    destination: Path,
+    *,
+    impact_frame: int | None = None,
+    shaft_evidence: ShaftAxisEvidence | None = None,
+    shape_overlay: ShapeOverlayOptions | None = None,
+    caption_overlay: CaptionOverlayOptions | None = None,
+    visual_package: FitVisualPackage | None = None,
+) -> dict[str, Any]:
+    """Publish five labelled QC stills and one contact sheet for a bound fit.
+
+    Selection is deterministic: an operator impact frame yields address, top,
+    impact, follow-through and finish; without one, five honestly labelled
+    evenly spaced frames are used. Fewer than five distinct frames fail closed.
+    Overlay composition is the existing stills path; physics, camera binding and
+    every research qualification claim are unchanged.
+    """
+    _validate_overlay_options(shape_overlay, caption_overlay)
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    binding = load_native_fit_binding(library, fit_id)
+    qc = QcStillSelection(
+        select_qc_keyframes(
+            binding.fit["frame_indices"],
+            impact_frame=impact_frame,
+            poses=binding.fit["q"],
+        ),
+        impact_frame,
+    )
+    anatomy, missing, overlays = _prepare_export_layers(
+        library, binding, shaft_evidence, shape_overlay, caption_overlay, visual_package
+    )
+    return _publish_stills(
+        library,
+        binding,
+        destination,
+        tuple(item.frame_index for item in qc.keyframes),
+        anatomy,
+        missing,
+        overlays,
+        qc,
+    )
+
+
+def _publish_stills(
+    library: NecromatcherLibrary,
+    binding: NativeFitBinding,
+    destination: Path,
+    selected: tuple[int, ...],
+    anatomy: dict[str, Any],
+    missing: list[str],
+    overlays: VideoOverlayLayers,
+    qc: QcStillSelection | None = None,
+) -> dict[str, Any]:
+    """Stage, verify and exclusively publish one selected-still export."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(
         prefix="necromatcher-stills-", dir=destination.parent
@@ -706,7 +870,7 @@ def export_fit_stills(
         staging = Path(temporary) / "export"
         staging.mkdir()
         manifest = _write_stills(
-            binding, library, staging, selected, anatomy, missing, overlays
+            binding, library, staging, selected, anatomy, missing, overlays, qc
         )
         _verify_export_binding(library, binding, overlays.shaft)
         _publish(staging, destination)
@@ -721,16 +885,23 @@ def _write_stills(
     anatomy: dict[str, Any],
     missing: list[str],
     overlays: VideoOverlayLayers,
+    qc: QcStillSelection | None = None,
 ) -> dict[str, Any]:
+    if qc is not None and tuple(item.frame_index for item in qc.keyframes) != selected:
+        raise ValueError("QC labels must match selected still frames")
     context = _ExportContext(binding, library, anatomy, missing, overlays)
-    records, pngs, times = [], [], []
+    records, pngs, times, images = [], [], [], []
     with CaptureReview(library, binding.fit["capture_id"]) as review:
         first = review.frame(selected[0])
         size = [first["image_width"], first["image_height"]]
-        for index in selected:
+        for position, index in enumerate(selected):
             image, record = context.render(review, index, force=False)
             if list(image.shape[:2][::-1]) != size:
                 raise ValueError("Selected still changed original source dimensions")
+            if qc is not None:
+                label = qc.keyframes[position].label
+                _qc_label(image, f"QC {label}")
+                record["qc_label"] = label
             frame = record["frame"]
             pts = Fraction(
                 frame["pts_ticks"] * frame["timebase_numerator"],
@@ -744,6 +915,7 @@ def _write_stills(
                     "denominator": pts.denominator,
                 }
             )
+            images.append(image)
             pngs.append(_save_png(staging / f"frame-{index:06d}.png", image))
     manifest = _export_manifest(
         context,
@@ -752,8 +924,72 @@ def _write_stills(
         {"schema": "necromatcher/source-overlay-stills/1", "image_size": size},
     )
     manifest["frame_pts"] = times
+    if qc is not None:
+        labels = [item.label for item in qc.keyframes]
+        sheet = _qc_contact_sheet(images, labels)
+        manifest["qc_keyframes"] = qc.to_record()
+        manifest["qc_contact_sheet"] = {
+            "columns": _QC_COLUMNS,
+            **_save_png(staging / "qc-contact-sheet.png", sheet),
+            "labels": labels,
+        }
     _save_manifest(staging, manifest)
     return manifest
+
+
+_QC_COLUMNS = 3
+_QC_TILE_WIDTH = 480
+
+
+def _qc_label(image: np.ndarray, text: str) -> None:
+    """Draw a short top-left QC label with the established outlined text."""
+    import cv2
+
+    scale = min(0.7, max(0.35, image.shape[1] / 900))
+    position = (6, max(16, int(28 * scale)))
+    for colour, thickness in (((0, 0, 0), 4), ((255, 255, 255), 1)):
+        cv2.putText(
+            image,
+            text,
+            position,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            scale,
+            colour,
+            thickness,
+            cv2.LINE_AA,
+        )
+
+
+def _qc_contact_sheet(
+    images: Sequence[np.ndarray],
+    labels: Sequence[str],
+    columns: int = _QC_COLUMNS,
+    tile_width: int = _QC_TILE_WIDTH,
+) -> np.ndarray:
+    """Compose labelled, downscaled stills in reading order (empty cells black)."""
+    import cv2
+
+    if len(images) != len(labels) or not images or columns < 1 or tile_width < 1:
+        raise ValueError("QC contact sheet requires one label per still")
+    tiles = []
+    for image, label in zip(images, labels, strict=True):
+        if image.ndim != 3 or image.shape[2] != 3 or not image.shape[1]:
+            raise ValueError("QC contact sheet stills must be colour images")
+        width = min(tile_width, image.shape[1])
+        height = max(1, round(image.shape[0] * width / image.shape[1]))
+        tile = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        _qc_label(tile, label)
+        tiles.append(tile)
+    if len({tile.shape for tile in tiles}) != 1:
+        raise ValueError("QC contact sheet stills must share one size")
+    tile_height, tile_width = tiles[0].shape[:2]
+    rows = (len(tiles) + columns - 1) // columns
+    sheet = np.zeros((rows * tile_height, columns * tile_width, 3), dtype=np.uint8)
+    for position, tile in enumerate(tiles):
+        row, column = divmod(position, columns)
+        y, x = row * tile_height, column * tile_width
+        sheet[y : y + tile_height, x : x + tile_width] = tile
+    return sheet
 
 
 def _save_png(path: Path, image: np.ndarray) -> dict[str, str]:
