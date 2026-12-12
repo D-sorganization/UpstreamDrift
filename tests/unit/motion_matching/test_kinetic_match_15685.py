@@ -344,6 +344,16 @@ def test_tracker_settings_are_committed_and_validated() -> None:
         replace(settings, tracker_root_regulation=(-1.0, 2.0))
 
 
+def test_settings_with_an_omitted_default_field_load(tmp_path) -> None:
+    """A defaulted field may be left out of the settings file (#15685)."""
+    document = json.loads(km.SETTINGS_PATH.read_text(encoding="utf-8"))
+    document.pop("tracker_zeta")
+    path = tmp_path / "kinetic_match.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    settings = km.load_settings(path)
+    assert settings.tracker_zeta == 1.0
+
+
 def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
     """The allocator scatters ``tau[actuated_indices]``; a tuple of ints would
     be read as one index per axis and fail on the 1-D torque vector."""

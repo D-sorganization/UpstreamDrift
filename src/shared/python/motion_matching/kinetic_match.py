@@ -174,7 +174,9 @@ def load_settings(path: Path | str = SETTINGS_PATH) -> KineticMatchSettings:
     ]
     if missing:
         raise ValueError(f"kinetic match settings miss {missing}")
-    return KineticMatchSettings(**{name: document[name] for name in fields})
+    return KineticMatchSettings(
+        **{name: document[name] for name in fields if name in document}
+    )
 
 
 def _native_order(bundle: Any, adapter: Any) -> list[int]:
