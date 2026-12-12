@@ -223,6 +223,12 @@ class KinematicForceAnalyzer:
             if not self.model.jnt_limited[joint_id]:
                 continue
 
+            # A ball limit bounds rotation angle, never a quaternion entry.
+            if (
+                self.model.nq != self.nv
+                and self.model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_BALL
+            ):
+                continue
             qpos_addr = self.model.jnt_qposadr[joint_id]
             if qpos_addr >= len(q_clamped):
                 continue
@@ -237,7 +243,7 @@ class KinematicForceAnalyzer:
         """Compute Coriolis and centrifugal forces.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
 
         Returns:
@@ -259,7 +265,7 @@ class KinematicForceAnalyzer:
         """Compute Coriolis forces using analytical RNE.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
 
         Returns:
@@ -288,7 +294,7 @@ class KinematicForceAnalyzer:
         """Compute gravitational forces.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
 
         Returns:
             Gravity forces [nv]
@@ -312,7 +318,7 @@ class KinematicForceAnalyzer:
         """Decompose Coriolis forces into centrifugal and velocity coupling.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
             coriolis_forces: Optional precomputed Coriolis forces [nv]
 
@@ -345,7 +351,7 @@ class KinematicForceAnalyzer:
         """Compute configuration-dependent mass matrix M(q).
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
 
         Returns:
             Mass matrix [nv x nv]
@@ -357,7 +363,7 @@ class KinematicForceAnalyzer:
         """Compute Coriolis matrix C(q,q̇).
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
 
         Returns:
@@ -368,6 +374,15 @@ class KinematicForceAnalyzer:
         return compute_coriolis_matrix(
             self.model, qpos, qvel, self.compute_coriolis_forces
         )
+
+    def _perturb_position(
+        self, qpos: np.ndarray, qvel: np.ndarray, dt: float
+    ) -> np.ndarray:
+        if self.model.nq == self.nv:
+            return self._clamp_to_joint_limits(qpos + dt * qvel)
+        sample = qpos.copy()
+        mujoco.mj_integratePos(self.model, sample, qvel, dt)
+        return self._clamp_to_joint_limits(sample)
 
     def compute_club_head_apparent_forces(
         self,
@@ -380,7 +395,7 @@ class KinematicForceAnalyzer:
         """Compute apparent forces at club head.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
             qacc: Joint accelerations [nv]
 
@@ -405,7 +420,7 @@ class KinematicForceAnalyzer:
         club_pos = self._perturb_data.xpos[self.club_head_id].copy()
         epsilon = EPSILON_FINITE_DIFF_JACOBIAN
 
-        qpos_forward = self._clamp_to_joint_limits(qpos + epsilon * qvel)
+        qpos_forward = self._perturb_position(qpos, qvel, epsilon)
         self._perturb_data.qpos[:] = qpos_forward
         self._perturb_data.qvel[:] = qvel
         mujoco.mj_forward(self.model, self._perturb_data)
@@ -414,7 +429,7 @@ class KinematicForceAnalyzer:
         )
         jacp_forward = jacp_forward.copy()
 
-        qpos_backward = self._clamp_to_joint_limits(qpos - epsilon * qvel)
+        qpos_backward = self._perturb_position(qpos, qvel, -epsilon)
         self._perturb_data.qpos[:] = qpos_backward
         self._perturb_data.qvel[:] = qvel
         mujoco.mj_forward(self.model, self._perturb_data)
@@ -422,19 +437,17 @@ class KinematicForceAnalyzer:
             self.club_head_id, data=self._perturb_data
         )
 
-        # Use the effective post-clamp step along the qvel direction rather than
-        # the nominal 2 * epsilon denominator. Clamping can make one-sided
-        # (or zero-sided) perturbations at joint limits; dividing by the fixed
-        # nominal step then systematically underestimates jacp_dot. Projecting
-        # the actual displacement (qpos_forward - qpos_backward) onto qvel and
-        # dividing by ||qvel||^2 recovers the scalar step along qvel. Falls back
-        # to the nominal denominator when qvel is (near-)zero or the effective
-        # step collapses to zero (both sides clamped to the same limit).
+        # Measure the post-clamp displacement in tangent coordinates.
         qvel_norm_sq = float(np.dot(qvel, qvel))
         if qvel_norm_sq > EPSILON_SINGULARITY_DETECTION:
-            effective_step = float(
-                np.dot(qpos_forward - qpos_backward, qvel) / qvel_norm_sq
-            )
+            if self.model.nq == self.nv:
+                displacement = qpos_forward - qpos_backward
+            else:
+                displacement = np.empty(self.nv)
+                mujoco.mj_differentiatePos(
+                    self.model, displacement, 1.0, qpos_backward, qpos_forward
+                )
+            effective_step = float(np.dot(displacement, qvel) / qvel_norm_sq)
             if abs(effective_step) < EPSILON_SINGULARITY_DETECTION:
                 effective_step = 2.0 * epsilon
         else:
@@ -452,7 +465,9 @@ class KinematicForceAnalyzer:
             joint_coriolis = self._validate_force_vector(
                 "coriolis_forces", coriolis_forces
             )
-        apparent_force = jacp_curr.T @ joint_coriolis[: self.model.nv]
+        # Virtual work: J.T F = tau. Discard unrepresentable joint loads
+        # and select the minimum-norm force at singular configurations.
+        apparent_force = np.linalg.lstsq(jacp_curr.T, joint_coriolis, rcond=None)[0]
 
         centrifugal_direction = club_pos / (
             np.linalg.norm(club_pos) + EPSILON_SINGULARITY_DETECTION
@@ -460,7 +475,11 @@ class KinematicForceAnalyzer:
         centrifugal_magnitude = np.dot(apparent_force, centrifugal_direction)
         centrifugal_force = centrifugal_magnitude * centrifugal_direction
 
-        return coriolis_force, centrifugal_force, apparent_force
+        return (
+            self._validate_vector("club Coriolis force", coriolis_force, 3),
+            self._validate_vector("club centrifugal force", centrifugal_force, 3),
+            self._validate_vector("club apparent force", apparent_force, 3),
+        )
 
     def compute_kinematic_power(
         self,
@@ -474,7 +493,7 @@ class KinematicForceAnalyzer:
         """Compute power contributions from kinematic forces.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
 
         Returns:
@@ -524,7 +543,7 @@ class KinematicForceAnalyzer:
         """Decompose kinetic energy into rotational and translational.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
 
         Returns:
@@ -543,14 +562,21 @@ class KinematicForceAnalyzer:
             body_mass = self.model.body_mass[i]
             body_inertia = self.model.body_inertia[i]
 
-            jacp, jacr = self._compute_jacobian(i, data=self._perturb_data)
+            # Body origins can be offset from their centers of mass.
+            jacp = self._jacp.reshape(3, self.nv)
+            jacr = self._jacr.reshape(3, self.nv)
+            mujoco.mj_jacBodyCom(self.model, self._perturb_data, jacp, jacr, i)
 
             v_linear = jacp @ qvel
-            omega = jacr @ qvel
+            # Diagonal inertia is expressed in principal axes, not world axes.
+            principal_to_world = self._perturb_data.ximat[i].reshape(3, 3)
+            omega = principal_to_world.T @ (jacr @ qvel)
 
             translational_ke += 0.5 * body_mass * np.dot(v_linear, v_linear)
             rotational_ke += 0.5 * np.dot(omega, body_inertia * omega)
 
+        if not np.isfinite(rotational_ke + translational_ke):
+            raise ValueError("kinetic energy must be finite")
         return {
             "rotational": float(rotational_ke),
             "translational": float(translational_ke),
@@ -568,7 +594,7 @@ class KinematicForceAnalyzer:
 
         Args:
             times: Time array [N]
-            positions: Joint positions [N x nv]
+            positions: Joint positions [N x nq]
             velocities: Joint velocities [N x nv]
             accelerations: Joint accelerations [N x nv]
 
@@ -648,7 +674,7 @@ class KinematicForceAnalyzer:
         """Compute effective mass in a given direction.
 
         Args:
-            qpos: Joint positions [nv] (rad for revolute, m for prismatic)
+            qpos: Joint positions [nq] (rad for revolute, m for prismatic)
             direction: Direction vector [3] (will be normalized)
             body_id: Body to compute for (default: club head)
 
