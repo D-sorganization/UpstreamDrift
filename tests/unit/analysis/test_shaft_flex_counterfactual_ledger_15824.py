@@ -23,8 +23,10 @@ from src.shared.python.analysis.counterfactuals import (
     ContactConvention,
     CounterfactualEngine,
     HandWrenchFrame,
+    RolloutSuiteOptions,
     compute_coupled_ledger,
 )
+from src.shared.python.analysis.dynamics_query import CoupledLedgerRequest
 from src.shared.python.analysis.ledger_types import (
     HandWrench,
     PowerBalanceLedger,
@@ -156,20 +158,22 @@ def build_scaled_coupled_preloaded_oracle() -> dict[str, Any]:
 def test_coupled_ledger_exact_closure_and_power_laws() -> None:
     oracle = build_scaled_coupled_preloaded_oracle()
     ledger = compute_coupled_ledger(
-        q=oracle["q"],
-        qdot=oracle["qdot"],
-        u=oracle["u"],
-        M=oracle["M"],
-        B=oracle["B"],
-        c_vec=oracle["c_vec"],
-        g_vec=oracle["g_vec"],
-        Kx=oracle["Kx"],
-        Dx_dot=oracle["Dx_dot"],
-        J=oracle["J"],
-        lam=oracle["lam"],
-        Q_other=oracle["Q_other"],
-        contact_convention=ContactConvention.FROZEN_REACTION,
-        hand_wrench_frame=HandWrenchFrame.WORLD_Z_UP,
+        CoupledLedgerRequest(
+            q=oracle["q"],
+            qdot=oracle["qdot"],
+            u=oracle["u"],
+            M=oracle["M"],
+            B=oracle["B"],
+            c_vec=oracle["c_vec"],
+            g_vec=oracle["g_vec"],
+            Kx=oracle["Kx"],
+            Dx_dot=oracle["Dx_dot"],
+            J=oracle["J"],
+            lam=oracle["lam"],
+            Q_other=oracle["Q_other"],
+            contact_convention=ContactConvention.FROZEN_REACTION,
+            hand_wrench_frame=HandWrenchFrame.WORLD_Z_UP,
+        )
     )
 
     reconstructed = (
@@ -281,8 +285,7 @@ def test_resolved_contact_projector_and_four_matched_rollouts(tmp_path: Path) ->
             qdot=qdot_consistent,
             u=oracle["u"],
             contact_convention=ContactConvention.RESOLVED_CONTACT,
-            active_set=(1,),
-            zero_active_set=(0,),
+            active_sets=((1,), (0,)),
         )
 
     # Four matched rollouts + schema-valid JSON export
@@ -293,8 +296,10 @@ def test_resolved_contact_projector_and_four_matched_rollouts(tmp_path: Path) ->
         t_branch_s=0.05,
         t_impact_s=0.15,
         dt_s=0.001,
-        contact_convention=ContactConvention.FROZEN_REACTION,
-        hand_wrench_frame=HandWrenchFrame.GRIP_LOCAL,
+        options=RolloutSuiteOptions(
+            contact_convention=ContactConvention.FROZEN_REACTION,
+            hand_wrench_frame=HandWrenchFrame.GRIP_LOCAL,
+        ),
     )
     expected_keys = {
         "baseline",

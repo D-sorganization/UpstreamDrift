@@ -829,6 +829,9 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         viscous damping, and constraints without double-counting into ``zvcf/2``.
         """
         from src.shared.python.analysis.dynamics_query import (
+            CoupledLedgerRequest,
+        )
+        from src.shared.python.analysis.dynamics_query import (
             compute_coupled_ledger as _compute_coupled_ledger,
         )
         from src.shared.python.analysis.ledger_types import (
@@ -858,20 +861,9 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         ).copy()
         c_vec = nle - g_vec
 
-        tau_damp_joint = np.asarray(
-            self._joint_damping_torque(v_arr), dtype=np.float64
-        ).copy()
-        tau_elastic = np.zeros(nv, dtype=np.float64)
-        tau_damp_shaft = np.zeros(nv, dtype=np.float64)
-        if shaft_springs:
-            v_idx = shaft_springs.v_index
-            q_idx = shaft_springs.q_index
-            tau_elastic[v_idx] = -shaft_springs.stiffness * (
-                q_arr[q_idx] - shaft_springs.rest
-            )
-            tau_damp_shaft[v_idx] = -shaft_springs.damping * v_arr[v_idx]
-            # Avoid double-counting damping on coordinates owned by ShaftSprings
-            tau_damp_joint[v_idx] = 0.0
+        tau_elastic, tau_damp = self._pinocchio_shaft_loads(
+            q_arr, v_arr, shaft_springs, nv
+        )
 
         j_mat: np.ndarray | None = None
         if self.constraint_models:
@@ -887,30 +879,56 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             )
 
         return _compute_coupled_ledger(
-            q=q_arr,
-            qdot=v_arr,
-            u=tau_arr,
-            M=mass,
-            B=np.eye(nv, dtype=np.float64),
-            c_vec=c_vec,
-            g_vec=g_vec,
-            Kx=-tau_elastic,
-            Dx_dot=-(tau_damp_joint + tau_damp_shaft),
-            J=j_mat,
-            contact_convention=(
-                contact_convention
-                if contact_convention is not None
-                else ContactConvention.FROZEN_REACTION
-            ),
-            hand_wrench_frame=(
-                hand_wrench_frame
-                if hand_wrench_frame is not None
-                else HandWrenchFrame.WORLD_Z_UP
-            ),
-            wrench_convention=(
-                wrench_convention
-                if wrench_convention is not None
-                else WrenchConvention.FORCE_ON_CLUB_BY_HANDS
-            ),
-            time_s=time_s,
+            CoupledLedgerRequest(
+                q=q_arr,
+                qdot=v_arr,
+                u=tau_arr,
+                M=mass,
+                B=np.eye(nv, dtype=np.float64),
+                c_vec=c_vec,
+                g_vec=g_vec,
+                Kx=-tau_elastic,
+                Dx_dot=-tau_damp,
+                J=j_mat,
+                contact_convention=(
+                    contact_convention
+                    if contact_convention is not None
+                    else ContactConvention.FROZEN_REACTION
+                ),
+                hand_wrench_frame=(
+                    hand_wrench_frame
+                    if hand_wrench_frame is not None
+                    else HandWrenchFrame.WORLD_Z_UP
+                ),
+                wrench_convention=(
+                    wrench_convention
+                    if wrench_convention is not None
+                    else WrenchConvention.FORCE_ON_CLUB_BY_HANDS
+                ),
+                time_s=time_s,
+            )
         )
+
+    def _pinocchio_shaft_loads(
+        self,
+        q_arr: np.ndarray,
+        v_arr: np.ndarray,
+        shaft_springs: Any,
+        nv: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return shaft elastic torque and total joint-plus-shaft damping torque."""
+        tau_damp_joint = np.asarray(
+            self._joint_damping_torque(v_arr), dtype=np.float64
+        ).copy()
+        tau_elastic = np.zeros(nv, dtype=np.float64)
+        tau_damp_shaft = np.zeros(nv, dtype=np.float64)
+        if shaft_springs:
+            v_idx = shaft_springs.v_index
+            q_idx = shaft_springs.q_index
+            tau_elastic[v_idx] = -shaft_springs.stiffness * (
+                q_arr[q_idx] - shaft_springs.rest
+            )
+            tau_damp_shaft[v_idx] = -shaft_springs.damping * v_arr[v_idx]
+            # Avoid double-counting damping on coordinates owned by ShaftSprings
+            tau_damp_joint[v_idx] = 0.0
+        return tau_elastic, tau_damp_joint + tau_damp_shaft
