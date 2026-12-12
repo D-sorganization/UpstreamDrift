@@ -60,7 +60,7 @@ the canonical source and generated artifacts together.
 
 The Maturin extension crates under `rust_core/` are not published to PyPI, so
 the `rust` extra is excluded from `pip install -e ".[all]"`; install it only
-against a local build (or a private index). Build the kernel with maturin:
+against a local build (or a private index). Build the kernel with maturin.
 
 The Rust workspace no longer requires a sibling `../Tools` checkout just to
 build `upstream-physics`. `tools-core` is fetched automatically from a pinned
