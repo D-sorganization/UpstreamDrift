@@ -3,7 +3,7 @@
   "targets": [
     {
       "path": "src/api",
-      "max_errors": 9
+      "max_errors": 2
     },
     {
       "path": "src/shared/python/biomechanics",

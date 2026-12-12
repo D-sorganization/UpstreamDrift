@@ -76,3 +76,10 @@ def test_load_config_rejects_bad_schema(ratchet, tmp_path: Path) -> None:
     bad.write_text(json.dumps({"schema_version": 99, "targets": []}), encoding="utf-8")
     with pytest.raises(ValueError):
         ratchet.load_ratchet_config(bad)
+
+
+def test_ci_standard_runs_ratchet() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci-standard.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "scripts/ci/check_mypy_error_count_ratchet.py" in workflow
