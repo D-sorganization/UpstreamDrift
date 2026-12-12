@@ -14,6 +14,8 @@ import pytest
 from mujoco_humanoid_golf.counterfactuals import CounterfactualAnalyzer
 from mujoco_humanoid_golf.drift_control import DriftControlDecomposer
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture
 def contact_free_pendulum() -> mujoco.MjModel:
