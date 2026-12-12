@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "issue": 15522,
+  "description": "PyQt6 GUI end-to-end coverage matrix for #15522: one row per issue-scoped QTest module, naming the surface it drives and its acceptance status.",
+  "surface_floor": 50,
+  "surfaces": {
+    "golf-suite-launcher": {
+      "surface": "Golf Suite Launcher (engine tile)",
+      "test": "tests/engines/golf_suite_launcher/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "lower-body-model": {
+      "surface": "Lower-Body Model Panel",
+      "test": "tests/engines/lower_body_model/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "mujoco-launcher": {
+      "surface": "MuJoCo Launcher",
+      "test": "tests/engines/mujoco_launcher/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "mujoco-advanced-analysis": {
+      "surface": "Advanced Golf Analysis (MuJoCo)",
+      "test": "tests/engines/mujoco/test_advanced_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "myosuite-dashboard": {
+      "surface": "MyoSuite Dashboard",
+      "test": "tests/engines/myosuite_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "pinocchio-golf-model": {
+      "surface": "Pinocchio Golf Model",
+      "test": "tests/engines/pinocchio_golf_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "cross-engine-dashboard": {
+      "surface": "Cross-Engine Dashboard",
+      "test": "tests/launchers/cross_engine_dashboard_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "exercise-host": {
+      "surface": "Exercise Host",
+      "test": "tests/launchers/exercise_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "golfer-upper-body": {
+      "surface": "Golfer Upper-Body Launcher",
+      "test": "tests/launchers/golfer_upper_body/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "golf-suite-launcher-flows": {
+      "surface": "Golf Suite Launcher (QTest flows)",
+      "test": "tests/launchers/golf_suite_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "jaxsim-dashboard": {
+      "surface": "JaxSim Dashboard",
+      "test": "tests/launchers/jaxsim_dashboard_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "rate-impact": {
+      "surface": "Rate Impact Launcher",
+      "test": "tests/launchers/rate_impact_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "shot-tracer": {
+      "surface": "Shot Tracer",
+      "test": "tests/launchers/shot_tracer/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "swing-objective": {
+      "surface": "Swing Objective Launcher",
+      "test": "tests/launchers/swing_objective_e2e/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "config-setup-wizard": {
+      "surface": "Configuration Setup Wizard",
+      "test": "tests/launchers/test_config_setup_wizard_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "pendulum-launcher": {
+      "surface": "Pendulum Launcher",
+      "test": "tests/launchers/test_pendulum_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "unified-dashboard": {
+      "surface": "Unified Dashboard",
+      "test": "tests/launchers/unified_dashboard/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "anatomical-event-table": {
+      "surface": "Anatomical Event Table",
+      "test": "tests/tools/anatomical_event_table/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "ball-flight-gui": {
+      "surface": "Ball Flight GUI",
+      "test": "tests/tools/ball_flight_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "bunker-shot-gui": {
+      "surface": "Bunker Shot 3D",
+      "test": "tests/tools/bunker_shot_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "capture-rig": {
+      "surface": "Capture Rig",
+      "test": "tests/tools/capture_rig/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "character-builder": {
+      "surface": "Character Builder",
+      "test": "tests/tools/character_builder/test_character_builder_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "golf-environment": {
+      "surface": "Golf Environment Viewer",
+      "test": "tests/tools/golf_environment/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "golf-simulator": {
+      "surface": "Golf Simulator Console",
+      "test": "tests/tools/golf_simulator/test_golf_simulator_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "grip-wrench-plots": {
+      "surface": "Grip Wrench Plots",
+      "test": "tests/tools/grip_wrench_plots/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "ground-reaction-plots": {
+      "surface": "Ground Reaction Plots",
+      "test": "tests/tools/ground_reaction_plots/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "impact-parameters-panel": {
+      "surface": "Impact Parameters Panel",
+      "test": "tests/tools/impact_parameters_panel/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "matched-swing-browser": {
+      "surface": "Matched Swing Results Browser",
+      "test": "tests/tools/matched_swing_browser/test_matched_swing_browser_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "model-explorer-urdf": {
+      "surface": "Model Explorer (URDF Generator)",
+      "test": "tests/tools/model_explorer/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "motion-matching": {
+      "surface": "Motion Matching Tile",
+      "test": "tests/tools/motion_matching/test_motion_matching_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "necromatcher": {
+      "surface": "Necromatcher Library GUI",
+      "test": "tests/tools/necromatcher/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "pose-subscriber-demo": {
+      "surface": "Pose Subscriber Demo",
+      "test": "tests/tools/pose_subscriber_demo/test_pose_subscriber_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "putting-analytics": {
+      "surface": "Putting Analytics",
+      "test": "tests/tools/putting_analytics_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "putting-green": {
+      "surface": "Putting Green",
+      "test": "tests/tools/putting_green_gui/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "shot-pattern-analysis": {
+      "surface": "Shot Pattern Analysis",
+      "test": "tests/tools/shot_pattern_analysis/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "spine-viewer": {
+      "surface": "Spine Viewer",
+      "test": "tests/tools/spine_viewer/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "starting-pose-matcher": {
+      "surface": "Starting-Pose Matcher",
+      "test": "tests/tools/starting_pose_matcher/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "swing-flight-pipeline": {
+      "surface": "Swing-to-Flight Pipeline",
+      "test": "tests/tools/swing_flight_pipeline/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "swing-report-package": {
+      "surface": "Swing Report Package",
+      "test": "tests/tools/swing_report_package/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "terrain-engine": {
+      "surface": "Terrain Engine",
+      "test": "tests/tools/terrain_engine/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "tour-matching-viewer": {
+      "surface": "Tour Matching Viewer",
+      "test": "tests/tools/tour_matching_viewer/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "training-controller": {
+      "surface": "Training Controller",
+      "test": "tests/tools/training_controller/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "video-analyzer": {
+      "surface": "Video Analyzer",
+      "test": "tests/tools/video_analyzer/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "drake-native": {
+      "surface": "Drake Golf Model (native)",
+      "test": "tests/ui/engines/drake_native/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "opensim-golf-gui": {
+      "surface": "OpenSim Golf GUI",
+      "test": "tests/ui/engines/opensim/test_opensim_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "launch-monitor": {
+      "surface": "Launch Monitor Workbench",
+      "test": "tests/ui/tools/launch_monitor/test_launch_monitor_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "pose-studio": {
+      "surface": "Pose Studio",
+      "test": "tests/ui/tools/pose_studio/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "simulation-backends": {
+      "surface": "Simulation Backends Launcher",
+      "test": "tests/ui/tools/simulation_backends/test_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "pendulum-explorer": {
+      "surface": "Driven Pendulum Explorer",
+      "test": "tests/unit/engines/pendulum/test_pendulum_pyqt_gui_e2e_15522.py",
+      "status": "covered"
+    },
+    "model-explorer-window": {
+      "surface": "Model Explorer Window",
+      "test": "tests/unit/model_generation/test_model_explorer_gui_e2e_15522.py",
+      "status": "covered"
+    }
+  }
+}
