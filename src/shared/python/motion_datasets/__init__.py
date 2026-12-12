@@ -10,5 +10,6 @@ NYCU GolfPose (#16430) integrations:
 * :mod:`retarget` -- two-stage MuJoCo retargeter (ADR-0059 coupled trunk).
 * :mod:`golfpose_contract` -- NYCU GolfPose (17+5) ``golfpose_v1`` contract.
 * :mod:`golfpose_adapter` -- ``golfpose_v1`` to canonical trajectory adapter.
+* :mod:`golfpose_fit` -- confidence-gated GolfPose-to-MuJoCo IK bridge.
 * :mod:`eula_guard` -- EULA leak scanners for GolfPose-named payloads.
 """
