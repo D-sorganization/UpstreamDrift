@@ -94,6 +94,22 @@ fn calculate_impact_py(
         .map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+/// Clamp a value to `[min_val, max_val]` from Python (delegates to tools-core).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(name = "clamp")]
+fn clamp_py(value: f64, min_val: f64, max_val: f64) -> f64 {
+    tools_core::clamp(value, min_val, max_val)
+}
+
+/// Linear interpolation from Python (delegates to tools-core).
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(name = "lerp")]
+fn lerp_py(a: f64, b: f64, t: f64) -> f64 {
+    tools_core::lerp(a, b, t)
+}
+
 /// Physics revision of this kernel, exported to Python as `PHYSICS_REVISION`.
 ///
 /// Bump this whenever kernel physics changes (the release version is locked
@@ -147,6 +163,10 @@ fn upstream_physics(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ball_flight::IntegratedStepForces>()?;
     m.add_class::<ball_flight::BallTrajectoryResult>()?;
     m.add_function(pyo3::wrap_pyfunction!(simulate_ball_trajectory_py, m)?)?;
+
+    // Math utilities shared with tools-core
+    m.add_function(pyo3::wrap_pyfunction!(clamp_py, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(lerp_py, m)?)?;
 
     Ok(())
 }

@@ -102,6 +102,7 @@ class BallFlightSimulator(TrajectoryAnalysisMixin):
         Raises ``RuntimeError`` if the Rust extension is not installed (no
         Python/Numba fallback).
         """
+        self._require_rust_kernel()
         return self._post_process_rust(
             self._simulate_native(
                 launch, max_time, dt, record_integrated_forces=not legacy_forces
@@ -121,6 +122,7 @@ class BallFlightSimulator(TrajectoryAnalysisMixin):
         is reached before ground contact. Linear interpolation matches the
         historical shot-pattern landing convention.
         """
+        self._require_rust_kernel()
         result = self._simulate_native(launch, max_time, dt)
         if hasattr(result, "get_final_points"):
             points = result.get_final_points()
@@ -158,14 +160,7 @@ class BallFlightSimulator(TrajectoryAnalysisMixin):
         if launch is None:
             raise ValueError("launch must be provided")
         self._validate_launch_contract(launch)
-        from src.shared.python.physics.rust_kernel import is_rust_available
-
-        if not is_rust_available():
-            raise RuntimeError(
-                "upstream-physics Rust kernel not found or older than "
-                "rust_kernel.MIN_PHYSICS_REVISION! Strict Rust Parity Enforced. "
-                "Rebuild: maturin develop in rust_core/upstream-physics."
-            )
+        self._require_rust_kernel()
 
         import upstream_physics  # type: ignore[import-untyped]
 
@@ -227,6 +222,13 @@ class BallFlightSimulator(TrajectoryAnalysisMixin):
             config,
             record_integrated_forces=record_integrated_forces,
         )
+
+    @staticmethod
+    def _require_rust_kernel() -> None:
+        """Fail cleanly at entry when the Rust wheel is absent/stale (#16535)."""
+        from src.shared.python.physics.rust_kernel import require_rust_kernel
+
+        require_rust_kernel()
 
     @staticmethod
     def _validate_launch_contract(launch: LaunchConditions) -> None:

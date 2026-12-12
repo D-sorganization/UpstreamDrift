@@ -11,14 +11,14 @@ numeric output of Rust vs Python on the same inputs.
 """
 
 import pytest
-from src.shared.python.physics.rust_kernel import clamp, lerp
+from src.shared.python.physics.rust_kernel import clamp, is_rust_available, lerp
 
-# ── Skip entire module if Rust wheel is not installed ─────────────────────────
+# ── Skip entire module if no current Rust wheel is available (#16535) ───────
 
 try:
     import upstream_physics  # type: ignore[import-untyped]
 
-    HAS_RUST = True
+    HAS_RUST = is_rust_available()
 except ImportError:
     upstream_physics = None  # type: ignore[assignment]
     HAS_RUST = False
