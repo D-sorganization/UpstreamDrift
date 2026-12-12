@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from src.shared.python.engine_core import zvcf_adapter as zc
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 from src.shared.python.core.contracts import (
     StateError,
@@ -78,6 +80,65 @@ class DriftControlMixin:
         return a_ztcf
 
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
+        return zc.legacy(self.compute_zvbl, q)
+
+    supports_closed_chain = True
+
+    @property
+    def verified_force_elements(self) -> bool:
+        import mujoco as mj
+
+        if not self.sim:
+            return False
+        m = self.sim.model
+        return bool(
+            m.nu
+            and not m.na
+            and not m.jnt_actfrclimited.any()
+            and not m.actuator_ctrllimited.any()
+            and not m.actuator_forcelimited.any()
+            and (m.actuator_trntype == mj.mjtTrn.mjTRN_JOINT).all()
+            and (m.actuator_dyntype == mj.mjtDyn.mjDYN_NONE).all()
+            and (m.actuator_gaintype == mj.mjtGain.mjGAIN_FIXED).all()
+            and (m.actuator_biastype == mj.mjtBias.mjBIAS_NONE).all()
+        )
+
+    def counterfactual_capability(self) -> AdapterCapability:
+        return (
+            AdapterCapability.SAME_BRANCH
+            if self.verified_force_elements
+            else AdapterCapability.UNSUPPORTED
+        )
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray:
+        import copy
+        import mujoco as mj
+
+        zc.require_supported(self.counterfactual_capability())
+        m = self.sim.model.ptr
+        q, v, tau = zc.inputs(q, v, tau, m.nq, m.nv, m.nu)
+
+        def evaluate(u: np.ndarray) -> tuple[np.ndarray, tuple]:
+            d = copy.copy(self.sim.data.ptr)
+            d.qpos[:], d.qvel[:], d.ctrl[:] = q, v, u
+            mj.mj_forward(m, d)
+            return d.qacc.copy(), (
+                d.ncon,
+                d.nefc,
+                tuple(d.efc_type),
+                tuple(d.efc_id),
+                tuple(d.efc_state),
+            )
+
+        active, branch = evaluate(tau)
+        passive, reference = evaluate(np.zeros_like(tau))
+        if branch != reference:
+            raise zc.ZvcfActiveSetMismatchError("MuJoCo constraint branch changed")
+        return active - passive
+
+    def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
         if not self.sim:
             raise StateError("compute_zvcf: no simulation loaded")
         if q is None:
