@@ -340,18 +340,18 @@ def test_drop_tree_is_exactly_the_manifest_and_its_files() -> None:
     assert present == _EXPECTED_FILES | {"MANIFEST.json"}
 
 
-def test_manifest_paths_are_relative_windows_paths_inside_the_drop() -> None:
+def test_manifest_paths_are_relative_posix_paths_inside_the_drop() -> None:
     root = _DROP.resolve()
     for entry in _manifest()["files"]:
         raw = entry["path"]
         assert not Path(raw).is_absolute(), raw
         assert ":" not in raw, raw
-        assert ".." not in Path(raw.replace("\\", "/")).parts, raw
-        normalized = raw.replace("\\", "/")
-        assert normalized in _EXPECTED_FILES, raw
-        assert (root / normalized).resolve().is_relative_to(root), raw
-    nested = [entry["path"] for entry in _manifest()["files"] if "\\" in entry["path"]]
-    assert nested, "nested manifest paths are expected to use backslashes"
+        assert "\\" not in raw, raw
+        assert ".." not in Path(raw).parts, raw
+        assert raw in _EXPECTED_FILES, raw
+        assert (root / raw).resolve().is_relative_to(root), raw
+    nested = [entry["path"] for entry in _manifest()["files"] if "/" in entry["path"]]
+    assert nested, "nested manifest paths are expected to use POSIX forward slashes"
 
 
 def test_preview_is_a_decodable_png() -> None:
