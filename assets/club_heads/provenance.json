@@ -4,7 +4,11 @@
   "source": "rate_of_closure.club.stl_export.serialize_clubhead_stl",
   "tools_pin": "3678409fc51024150ab28970b72e3b468935f345",
   "units": "mm",
+  "normalized_units": "m",
+  "unit_scale_to_m": 0.001,
   "head_frame": "x=target,y=up,z=toe",
+  "normalized_head_frame": "x=target,y=up,z=toe",
+  "axis_map_to_normalized": { "target": "+x", "up": "+y", "toe": "+z" },
   "note": "Visual only; head mass and inertia stay as specified.",
   "heads": {
     "Driver 10.5°": {
@@ -121,7 +125,11 @@
       "generator": "scripts/build_driver_head_460cc.py",
       "source": "scripts/cad/driver_head_460cc.forma",
       "units": "m",
+      "normalized_units": "m",
+      "unit_scale_to_m": 1.0,
       "head_frame": "hosel_origin (0,0,0), +Z shaft bore up, +X face target-ward, +Y toe-ward",
+      "normalized_head_frame": "x=target,y=up,z=toe",
+      "axis_map_to_normalized": { "target": "+X", "up": "+Z", "toe": "+Y" },
       "face_x_m": 0.0077,
       "hosel_radius_m": 0.0072,
       "face_proud_m": 0.0005000000000000004,
