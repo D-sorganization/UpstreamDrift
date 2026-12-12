@@ -140,6 +140,7 @@ class SkinnedHumanSettings:
     crease_relax: FoldRelaxSettings
     crease_relax_bones: tuple[str, ...]
     crease_relax_max_added_fold_deg: float
+    wrist_blend_m: tuple[tuple[str, float], ...]
     wrist_deg: tuple[tuple[str, tuple[float, float]], ...]
     metacarpal_arch: MetacarpalArchSettings
 
@@ -612,6 +613,16 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         ),
         squeeze_palm_depth_m=_non_negative(
             raw["squeeze"]["palm_depth_m"], "squeeze.palm_depth_m"
+        ),
+        wrist_blend_m=tuple(
+            (
+                side,
+                _non_negative(
+                    raw["wrist"][side].get("blend_half_width_m", 0),
+                    "blend_half_width_m",
+                ),
+            )
+            for side in ("lead", "trail")
         ),
         wrist_deg=tuple(
             (

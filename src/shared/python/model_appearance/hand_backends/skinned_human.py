@@ -182,6 +182,27 @@ def _sized_assets(
     return original_resolution(skin, source), skin
 
 
+def _blend_wrist(asset: SkinnedHandAsset, half_width: float) -> SkinnedHandAsset:
+    """Redistribute only the forearm and carpal share along distal rest Y."""
+    arm, wrist = (asset.bone_index(name) for name in ("forearm", "wrist"))
+    y = asset.rest_vertices[:, 1] - asset.bone_heads[wrist, 1]
+    t = np.clip((half_width - y) / (2 * half_width), 0, 1)
+    share = t * t * (3 - 2 * t)
+    indices = asset.joint_indices
+    mask = (indices == arm) | (indices == wrist)
+    weights = asset.joint_weights
+    total = np.where(mask, weights, 0).sum(axis=1)
+    # The original influence slots need not contain both bones.
+    pairs = np.broadcast_to([arm, wrist], (len(y), 2))
+    return replace(
+        asset,
+        joint_indices=np.column_stack((indices, pairs)),
+        joint_weights=np.column_stack(
+            (np.where(mask, 0, weights), total * share, total * (1 - share))
+        ),
+    )
+
+
 def _seat_flat_hand(
     hand: _GripHand,
     targets: _RightHandTargets,
@@ -811,6 +832,9 @@ def _solve_right_hand(
     paired = pair is not None
     size = spec.hand_size
     solve, skin = _sized_assets(size.length_m, size.breadth_m, settings)
+    if width := dict(settings.wrist_blend_m)[side]:
+        skin = _blend_wrist(skin, width)
+        solve = original_resolution(skin, solve)
     hand, settings = _arched_hand(solve, settings, side, paired)
     targets = _targets(spec, side, settings)
     deepest = max(settings.squeeze_finger_depth_m, settings.squeeze_palm_depth_m)
