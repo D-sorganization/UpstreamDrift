@@ -394,6 +394,7 @@ class URDFExporter:
         """
         if body is None:
             raise ValueError("body must be provided")
+        self._validate_inertia(body["inertia"])
         lines = ["    <inertial>"]
         lines.append(f'      <mass value="{body["mass"]}"/>')
         lines.append("      <inertia")
@@ -405,6 +406,48 @@ class URDFExporter:
         lines.append(f'        izz="{body["inertia"]["izz"]}"/>')
         lines.append("    </inertial>")
         return lines
+
+    @staticmethod
+    def _principal_moments(inertia: dict[str, typing.Any]) -> list[float]:
+        """Eigenvalues of a symmetric inertia tensor via Jacobi rotations."""
+        a = [
+            [float(inertia["ixx"]), float(inertia["ixy"]), float(inertia["ixz"])],
+            [float(inertia["ixy"]), float(inertia["iyy"]), float(inertia["iyz"])],
+            [float(inertia["ixz"]), float(inertia["iyz"]), float(inertia["izz"])],
+        ]
+        for _ in range(100):
+            off = math.sqrt(a[0][1] ** 2 + a[0][2] ** 2 + a[1][2] ** 2)
+            if off < 1e-15:
+                break
+            for p, q in ((0, 1), (0, 2), (1, 2)):
+                if abs(a[p][q]) < 1e-18:
+                    continue
+                theta = 0.5 * math.atan2(2 * a[p][q], a[q][q] - a[p][p])
+                c, s = math.cos(theta), math.sin(theta)
+                for k in range(3):
+                    akp, akq = a[k][p], a[k][q]
+                    a[k][p] = c * akp - s * akq
+                    a[k][q] = s * akp + c * akq
+                for k in range(3):
+                    apk, aqk = a[p][k], a[q][k]
+                    a[p][k] = c * apk - s * aqk
+                    a[q][k] = s * apk + c * aqk
+        return sorted(a[i][i] for i in range(3))
+
+    @classmethod
+    def _validate_inertia(cls, inertia: dict[str, typing.Any]) -> None:
+        """Reject non-physical tensors: finite, positive, triangle (#16540)."""
+        values = [float(inertia[k]) for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")]
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError("inertia values must be finite")
+        lo, mid, hi = cls._principal_moments(inertia)
+        if lo <= 0:
+            raise ValueError(f"principal moments must be positive, got {(lo, mid, hi)}")
+        if hi > lo + mid + 1e-12:
+            raise ValueError(
+                "principal moments violate triangle inequality: "
+                f"I_max {hi} > I_others sum {lo + mid}"
+            )
 
     def _generate_massless_inertial(self) -> list[str]:
         """Generate inertial properties for a massless link.
