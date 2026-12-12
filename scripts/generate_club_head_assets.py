@@ -60,6 +60,7 @@ def _slug(name: str) -> str:
 
 
 def main() -> int:
+    """Write the clubhead STL fallbacks and their provenance manifest."""
     OUT.mkdir(parents=True, exist_ok=True)
     pin = _tools_pin()
     heads: dict[str, dict[str, object]] = {}
