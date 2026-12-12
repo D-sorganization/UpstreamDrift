@@ -370,8 +370,12 @@ ui = [
     "python-multipart>=0.0.31",
 ]
 
-# Everything
-all = ["upstream-drift[rust,all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
+# Everything installable from PyPI. The `rust` extra is deliberately excluded:
+# its Maturin crates are built from rust_core/ and are not published to PyPI,
+# so including it makes `pip install -e ".[all]"` fail on a clean machine with
+# "No matching distribution found for upstream-physics" (#16550). Build the
+# Rust kernel locally with maturin instead (see CONTRIBUTING.md).
+all = ["upstream-drift[all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
 
 [project.scripts]
 # Point at the canonical launcher rather than the deprecated launch_golf_suite

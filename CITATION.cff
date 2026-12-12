@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+title: "UpstreamDrift: A Unified Platform for Biomechanical Golf Swing Analysis"
+type: software
+authors:
+  - family-names: Olson
+    given-names: Dieter
+repository-code: "https://github.com/D-sorganization/UpstreamDrift"
+url: "https://github.com/D-sorganization/UpstreamDrift"
+license: MIT
+year: 2026
