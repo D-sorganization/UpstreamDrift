@@ -387,7 +387,7 @@ def decompose_affine_constrained(
     _check_residual(
         drift + response - full,
         "affine",
-        1e-13 * max(1.0, np.linalg.norm(full, np.inf)),
+        1e-13 * max(1.0, float(np.linalg.norm(full, np.inf))),
     )
     preserved = h @ (load - static)
     _check_residual(baseline + response - preserved, "static affine")
