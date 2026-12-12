@@ -179,6 +179,40 @@ def test_fetch_rejects_symlink_escape(tmp_path: Path) -> None:
     assert not (outside / "note.txt").exists()
 
 
+def test_default_fetch_rejects_non_https(tmp_path: Path) -> None:
+    fetch = _load()
+    secret = tmp_path / "secret.txt"
+    secret.write_bytes(b"top-secret")
+    with pytest.raises(ValueError, match="https"):
+        fetch._default_fetch(secret.as_uri())
+
+
+def test_default_fetch_opens_https_with_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fetch = _load()
+    seen: dict[str, object] = {}
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b"payload"
+
+    def fake_urlopen(url: str, timeout: int = 0) -> Response:
+        seen["url"] = url
+        seen["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+    assert fetch._default_fetch("https://example.invalid/a.glb") == b"payload"
+    assert seen == {"url": "https://example.invalid/a.glb", "timeout": 60}
+
+
 def test_precommit_enforces_size_guard(tmp_path: Path) -> None:
     config = yaml.safe_load(PRECOMMIT.read_text(encoding="utf-8"))
     hooks = [

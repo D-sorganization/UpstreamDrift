@@ -166,7 +166,11 @@ def find_size_violations(root: Path) -> list[Path]:
 
 
 def _default_fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - pinned https manifest URL
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"refusing to fetch non-https URL: {url!r}")
+    # Bandit B310 is suppressed because the scheme is enforced just above.
+    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310  # nosec B310
         return response.read()
 
 
