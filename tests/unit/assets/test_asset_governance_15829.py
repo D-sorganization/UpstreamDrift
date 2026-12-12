@@ -9,17 +9,22 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
 FETCH = REPO / "tools" / "assets" / "fetch.py"
 MANIFEST = REPO / "ui" / "assets" / "manifest.json"
+PRECOMMIT = REPO / ".pre-commit-config.yaml"
 
 
 def _load() -> ModuleType:
@@ -150,6 +155,59 @@ def test_fetch_writes_only_after_hash_match(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="sha256"):
         fetch.fetch_entry(entry, dest, fetcher=lambda _url: b"wrong-bytes!")
     assert written.read_bytes() == b"pinned-bytes"  # prior good file untouched
+
+
+def test_fetch_rejects_symlink_escape(tmp_path: Path) -> None:
+    fetch = _load()
+    entry = fetch.load_manifest(_write_manifest(tmp_path, [_entry()]))[0]
+    dest = tmp_path / "out"
+    dest.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (dest / "golfer-glove.glb").symlink_to(outside / "victim.glb")
+        (dest / "linked-dir").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:  # pragma: no cover - platform without symlinks
+        pytest.skip(f"symlinks unavailable: {exc}")
+    with pytest.raises(ValueError, match="escapes"):
+        fetch.fetch_entry(entry, dest, fetcher=lambda _url: b"pinned-bytes")
+    assert not (outside / "victim.glb").exists()
+    nested = _entry(path="linked-dir/note.txt", storage="git")
+    nested_entry = fetch.load_manifest(_write_manifest(tmp_path, [nested]))[0]
+    with pytest.raises(ValueError, match="escapes"):
+        fetch.fetch_entry(nested_entry, dest, fetcher=lambda _url: b"pinned-bytes")
+    assert not (outside / "note.txt").exists()
+
+
+def test_precommit_enforces_size_guard(tmp_path: Path) -> None:
+    config = yaml.safe_load(PRECOMMIT.read_text(encoding="utf-8"))
+    hooks = [
+        hook
+        for repo in config["repos"]
+        for hook in repo.get("hooks", [])
+        if "fetch.py" in str(hook.get("entry", ""))
+        and "check-size" in str(hook.get("entry", ""))
+    ]
+    assert len(hooks) == 1, "expected exactly one check-size pre-commit hook"
+    hook = hooks[0]
+    assert "pre-commit" in hook.get("stages", ["pre-commit"])
+    tool = tmp_path / "tools" / "assets"
+    tool.mkdir(parents=True)
+    shutil.copy2(FETCH, tool / "fetch.py")
+    assets = tmp_path / "ui" / "assets"
+    assets.mkdir(parents=True)
+    (assets / "ok.txt").write_bytes(b"x" * 10)
+    command = shlex.split(str(hook["entry"])) + [str(a) for a in hook.get("args", [])]
+    command[0] = sys.executable
+
+    def run() -> int:
+        return subprocess.run(
+            command, cwd=tmp_path, check=False, capture_output=True
+        ).returncode
+
+    assert run() == 0
+    (assets / "big.bin").write_bytes(b"x" * (512 * 1024 + 1))
+    assert run() == 1
 
 
 def test_cli_verify_and_check_size(tmp_path: Path) -> None:

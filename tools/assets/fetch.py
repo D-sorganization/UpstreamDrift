@@ -182,6 +182,12 @@ def fetch_entry(
     """
     _validate_entry(entry)
     dest_dir.mkdir(parents=True, exist_ok=True)
+    root = dest_dir.resolve()
+    target = dest_dir / entry.path
+    # Lexical checks miss symlinks: an existing link at the target or any
+    # parent would write outside dest_dir, so validate the resolved path.
+    if not target.resolve().is_relative_to(root):
+        raise ValueError(f"asset {entry.id}: resolved path escapes {dest_dir}")
     payload = (fetcher or _default_fetch)(entry.source_url)
     if len(payload) != entry.size_bytes:
         raise ValueError(
@@ -190,8 +196,6 @@ def fetch_entry(
         )
     if hashlib.sha256(payload).hexdigest() != entry.sha256:
         raise ValueError(f"asset {entry.id}: sha256 mismatch after fetch")
-    target = dest_dir / entry.path
-    assert ".." not in Path(entry.path).parts
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(payload)
     assert verify_file(target, entry)
