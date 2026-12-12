@@ -460,3 +460,54 @@ def test_physiological_envelope_builds_from_the_v2_spec() -> None:
     assert len(trunk) == 6
     assert set(trunk).isdisjoint(env.assumed_torque_slots)  # trunk torque is cited
     assert set(trunk) <= set(env.assumed_velocity_slots)  # velocity is a stated prior
+
+
+@pytest.mark.parametrize(
+    ("bad_source", "match"),
+    [
+        ({"citation_id": None, "location": "Table 1", "note": "x"}, "citation_id"),
+        ({"citation_id": "anderson_2007", "location": "", "note": "x"}, "location"),
+    ],
+)
+def test_capacity_for_rejects_verified_entry_missing_citation_or_location(
+    monkeypatch: pytest.MonkeyPatch,
+    bad_source: dict[str, object],
+    match: str,
+) -> None:
+    """DbC (#12553): VERIFIED rows require non-empty citation_id and location."""
+    from src.shared.python.loop_nullspace import capacity as capacity_mod
+
+    reg = json.loads(_REGISTRY.read_text("utf-8"))
+    for entry in reg["torque_capacity"]:
+        if entry["joint_slot"] == "knee_angle_r" and entry["direction"] == "positive":
+            entry["source"] = dict(bad_source)
+            break
+
+    capacity_mod._entries.cache_clear()
+    monkeypatch.setattr(capacity_mod, "load_raw_registry", lambda: reg)
+    try:
+        with pytest.raises(ValueError, match=match):
+            capacity_for(("knee_angle_r",), _SUBJECT, actuated=("knee_angle_r",))
+    finally:
+        capacity_mod._entries.cache_clear()
+
+
+def test_capacity_for_rejects_unverified_entry_marked_not_assumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DbC (#12553): UNVERIFIED rows cannot masquerade as verified (assumed=False)."""
+    from src.shared.python.loop_nullspace import capacity as capacity_mod
+
+    reg = json.loads(_REGISTRY.read_text("utf-8"))
+    for entry in reg["torque_capacity"]:
+        if entry["joint_slot"] == "HipInputX" and entry["direction"] == "positive":
+            entry["assumed"] = False
+            break
+
+    capacity_mod._entries.cache_clear()
+    monkeypatch.setattr(capacity_mod, "load_raw_registry", lambda: reg)
+    try:
+        with pytest.raises(ValueError, match="assumed"):
+            capacity_for(("HipInputX",), _SUBJECT, actuated=("HipInputX",))
+    finally:
+        capacity_mod._entries.cache_clear()
