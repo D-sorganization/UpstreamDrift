@@ -73,12 +73,14 @@ class _SubscriberRegistry:
         self._ws_locks: dict[WebSocket, asyncio.Lock] = {}
 
     async def add(self, channel: str, ws: WebSocket) -> None:
+        """Register ``ws`` as a subscriber of ``channel``."""
         async with self._lock:
             self._subs.setdefault(channel, set()).add(ws)
             if ws not in self._ws_locks:
                 self._ws_locks[ws] = asyncio.Lock()
 
     async def remove(self, channel: str, ws: WebSocket) -> None:
+        """Drop ``ws`` from ``channel`` and release its send lock when unused."""
         async with self._lock:
             bucket = self._subs.get(channel)
             if bucket is None:
