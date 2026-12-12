@@ -764,6 +764,10 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         """Rest acceleration including static spring and gravity forces."""
         from pydrake.multibody.tree import MultibodyForces
 
+        if q is None:
+            raise ValueError("q must be provided")
+        if not self.is_initialized:
+            return np.array([])
         p = self.plant
         ctx = p.CreateDefaultContext()
         p.SetPositions(ctx, q)

@@ -84,3 +84,33 @@ def test_compute_zvcf_v2_constrained_symmetrizes_crba(
     result = engine.compute_zvcf_v2(np.zeros(2), np.zeros(2), tau)
     # With J = [1, -1] (a0 == a1), (4 + 1.5 + 1.5 + 2) * a = 1 + 2 => a = 1/3.
     np.testing.assert_allclose(result, np.array([1.0 / 3.0, 1.0 / 3.0]), atol=1e-12)
+
+
+TWO_LINK_URDF = """<robot name="two_link">
+<link name="world"/>
+<link name="upper"><inertial><origin xyz="0.25 0 0"/><mass value="1.0"/>
+<inertia ixx="0.01" iyy="0.03" izz="0.03" ixy="0" ixz="0" iyz="0"/></inertial></link>
+<joint name="shoulder" type="revolute"><parent link="world"/><child link="upper"/>
+<origin xyz="0 0 0"/><axis xyz="0 0 1"/><limit lower="-3" upper="3" effort="10" velocity="10"/></joint>
+<link name="forearm"><inertial><origin xyz="0.25 0 0"/><mass value="1.0"/>
+<inertia ixx="0.01" iyy="0.03" izz="0.03" ixy="0" ixz="0" iyz="0"/></inertial></link>
+<joint name="elbow" type="revolute"><parent link="upper"/><child link="forearm"/>
+<origin xyz="0.5 0 0"/><axis xyz="0 0 1"/><limit lower="-3" upper="3" effort="10" velocity="10"/></joint>
+</robot>"""
+
+
+@pytest.mark.requires_pinocchio
+def test_compute_zvcf_v2_matches_coupled_mass_solve_on_real_two_dof_model() -> None:
+    """A real 2-DOF model with off-diagonal inertia must solve against full M."""
+    pytest.importorskip("pinocchio")
+    engine = engine_module.PinocchioPhysicsEngine()
+    engine.load_from_string(TWO_LINK_URDF, "urdf")
+
+    q, v = np.array([0.3, -0.4]), np.array([0.5, -0.2])
+    engine.set_state(q, v)
+    mass = engine.compute_mass_matrix()
+    assert abs(mass[0, 1]) > 1e-6, "model must couple the two joints"
+
+    tau = np.array([1.2, -0.7])
+    result = engine.compute_zvcf_v2(q, v, tau)
+    np.testing.assert_allclose(result, np.linalg.solve(mass, tau), atol=1e-12)

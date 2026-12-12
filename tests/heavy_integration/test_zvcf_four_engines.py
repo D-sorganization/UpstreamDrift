@@ -90,3 +90,9 @@ def test_stateful_drive_rejected(tmp_path: Path) -> None:
     engine.sim = DMSimScene(MJCF.replace("<motor ", '<general dyntype="filter" '))
     with pytest.raises(ZvcfUnsupportedError):
         engine.compute_zvcf_v2(np.zeros(1), np.zeros(1), np.ones(1))
+
+
+def test_drake_zvbl_before_initialization_returns_empty() -> None:
+    factory = import_module("src.engines.physics_engines.drake").Engine
+    engine = factory(time_step=0.0)
+    assert engine.compute_zvbl(np.zeros(1)).size == 0
