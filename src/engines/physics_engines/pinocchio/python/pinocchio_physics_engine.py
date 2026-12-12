@@ -709,7 +709,9 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         m = self.model
         q, v, tau = zc.inputs(q, v, tau, m.nq, m.nv, m.nv)
         d = m.createData()
-        mass = pin.crba(m, d, q)
+        mass_upper = np.asarray(pin.crba(m, d, q))
+        # CRBA fills only the upper triangle; symmetrise for downstream callers.
+        mass = np.triu(mass_upper) + np.triu(mass_upper, 1).T
         if not self.constraint_models:
             return np.linalg.solve(mass, tau)
         pin.computeJointJacobians(m, d, q)
