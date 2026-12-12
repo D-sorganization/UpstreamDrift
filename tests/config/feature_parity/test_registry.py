@@ -136,6 +136,62 @@ class TestReferencedPathsExist:
 
 
 # =============================================================================
+# 3b. CI gate: a declared api_endpoint must be served by src/api
+# =============================================================================
+
+
+def _raw_features() -> dict:
+    with open(REGISTRY_PATH, encoding="utf-8") as f:
+        return json.load(f)["features"]
+
+
+@pytest.fixture(scope="module")
+def served_api_paths() -> frozenset[str]:
+    """Every path registered as a route on the FastAPI app."""
+    from fastapi.routing import APIRoute
+
+    from src.api.server import app
+
+    return frozenset(
+        route.path.rstrip("/") for route in app.routes if isinstance(route, APIRoute)
+    )
+
+
+def test_declared_api_endpoints_are_served(served_api_paths: frozenset[str]) -> None:
+    """A registry entry may only advertise an endpoint src/api really serves.
+
+    ``api_endpoint``/``api_version`` describe an HTTP contract. A headless
+    Python core is recorded through the ``api`` module path instead; declaring
+    an endpoint that no route serves advertises a contract that does not exist.
+    """
+    declared = {
+        feature_id: entry["api_endpoint"]
+        for feature_id, entry in _raw_features().items()
+        if "api_endpoint" in entry
+    }
+    unserved = {
+        feature_id: endpoint
+        for feature_id, endpoint in declared.items()
+        if endpoint.rstrip("/") not in served_api_paths
+    }
+    assert not unserved, (
+        "feature_parity.json advertises endpoints that no route in src/api "
+        f"serves: {unserved}. Drop the field (the 'api' module path already "
+        "records the headless entry point) or add the route."
+    )
+
+
+def test_api_version_is_declared_only_with_an_endpoint() -> None:
+    """api_version versions an endpoint, so it cannot stand alone."""
+    offenders = sorted(
+        feature_id
+        for feature_id, entry in _raw_features().items()
+        if "api_version" in entry and "api_endpoint" not in entry
+    )
+    assert not offenders, f"api_version without api_endpoint: {offenders}"
+
+
+# =============================================================================
 # 4. CI gate: every launcher-manifest tile id has a registry entry
 # =============================================================================
 
