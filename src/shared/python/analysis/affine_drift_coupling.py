@@ -11,7 +11,6 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import h5py
 import numpy as np
 
 from src.shared.python.core.contracts import check_finite, require
@@ -220,6 +219,8 @@ def write_affine_drift_coupling(
     result: AffineDriftCouplingResult, path: str | os.PathLike[str]
 ) -> None:
     """Persist an AffineDrift coupling result to HDF5."""
+    import h5py
+
     _validate_path(path)
     with h5py.File(os.fspath(path), "w") as handle:
         handle.attrs["schema_version"] = result.schema_version
@@ -243,6 +244,8 @@ def read_affine_drift_coupling(
     path: str | os.PathLike[str],
 ) -> AffineDriftCouplingResult:
     """Read an HDF5 coupling artifact written by ``write_affine_drift_coupling``."""
+    import h5py
+
     _validate_path(path)
     with h5py.File(os.fspath(path), "r") as handle:
         kind = handle.attrs.get("kind", "")
