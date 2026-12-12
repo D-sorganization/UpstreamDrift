@@ -7,6 +7,7 @@ This directory contains executable scripts and reference workflows demonstrating
 - **01_basic_simulation.py**: Demonstrates initializing the engine manager, loading MuJoCo (gracefully handling absence), running a simulation loop, and saving results.
 - **02_parameter_sweeps.py**: Demonstrates accessing the Physics Parameter Registry, running a parameter sweep, and exporting analysis reports.
 - **03_injury_risk_tutorial.py**: Demonstrates spinal/joint loading and injury-risk metric evaluation across a swing trajectory.
+- **04_cross_engine_inverse_dynamics.py**: Compares pendulum-engine and MuJoCo inverse dynamics on a shared two-link model using only base dependencies; also runs as the payload of the zero-extras container smoke test.
 
 ## Domain and Physics Demos
 
@@ -28,6 +29,7 @@ Ensure your environment is set up (see `docs/development/contributing.md` and `d
 python examples/01_basic_simulation.py
 python examples/02_parameter_sweeps.py
 python examples/03_injury_risk_tutorial.py
+python examples/04_cross_engine_inverse_dynamics.py
 ```
 
 Results are saved to `output/`.
