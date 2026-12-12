@@ -84,7 +84,9 @@ def apply_linux_rlimits(limits: LinuxLimits | None = None) -> bool:
     if limits is None or not sys.platform.startswith("linux"):
         return False
     try:
-        import resource
+        from importlib import import_module
+
+        resource: Any = import_module("resource")
 
         c, m = limits.cpu_seconds, limits.memory_bytes
         if c and c > 0:
