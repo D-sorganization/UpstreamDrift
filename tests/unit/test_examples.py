@@ -39,6 +39,7 @@ topography_path = project_root / "examples" / "topography_demo.py"
 motion_training_path = project_root / "examples" / "motion_training_demo.py"
 
 
+@pytest.mark.unit
 def test_example_01_runs_without_engine_and_labels_results_analytic() -> None:
     """Example 01 must not stamp synthetic results as MuJoCo."""
     # Mock engine manager to simulate missing engine and return False
@@ -61,6 +62,7 @@ def test_example_01_runs_without_engine_and_labels_results_analytic() -> None:
         assert save_kwargs["engine"] == "analytic"
 
 
+@pytest.mark.unit
 @pytest.mark.skipif(
     importlib.util.find_spec("mujoco") is None,
     reason="mujoco is not installed",
