@@ -44,6 +44,9 @@ class CounterfactualResult:
         delta_position: Spatial consequence of intervention [nv]
         torque_attributed_effect: Effect attributed to torques (ZTCF delta, ZVCF control) [nv]
         velocity_attributed_effect: Velocity effect (zero_velocity_zero_torque) [nv]
+        residual: |data.qacc oracle - (counterfactual + delta)| at the observed
+            state [scalar]; computed against a fixed MuJoCo ``mj_forward``
+            oracle, never as a tautological 0.0 (#16537)
     """
 
     type: Literal["ztcf", "zvcf", "zero_velocity_zero_torque"]
@@ -56,6 +59,7 @@ class CounterfactualResult:
     torque_attributed_effect: np.ndarray | None
     velocity_attributed_effect: np.ndarray | None
     definition_version: str = COUNTERFACTUAL_DEFINITION_VERSION
+    residual: float = 0.0
 
 
 class CounterfactualAnalyzer:
@@ -104,6 +108,28 @@ class CounterfactualAnalyzer:
         # Thread-safe data structures
         self._data_observed = mujoco.MjData(model)
         self._data_counterfactual = mujoco.MjData(model)
+        self._data_oracle = mujoco.MjData(model)
+
+    def _oracle_residual(
+        self,
+        reconstructed: np.ndarray,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+        ctrl: np.ndarray,
+    ) -> float:
+        """``|data.qacc oracle - reconstructed|`` at the observed state.
+
+        The oracle is a plain ``mj_forward`` on a dedicated ``MjData``,
+        independent of the mass-matrix solves that produce the components,
+        so a seeded bug in those solves cannot hide in a tautological 0.0.
+        On contact-bearing models the residual legitimately reports the
+        constraint/passive forces the mass-matrix components omit.
+        """
+        self._data_oracle.qpos[:] = qpos
+        self._data_oracle.qvel[:] = qvel
+        self._data_oracle.ctrl[:] = ctrl
+        mujoco.mj_forward(self.model, self._data_oracle)
+        return float(np.linalg.norm(self._data_oracle.qacc.copy() - reconstructed))
 
     def _forward_acceleration(
         self,
@@ -219,6 +245,9 @@ class CounterfactualAnalyzer:
             delta_position=delta_qpos,
             torque_attributed_effect=delta_qacc,  # ZTCF attributes to torques
             velocity_attributed_effect=None,
+            residual=self._oracle_residual(
+                qacc_counterfactual + delta_qacc, qpos, qvel, ctrl
+            ),
         )
 
     def control_component_at(self, qpos: np.ndarray, ctrl: np.ndarray) -> np.ndarray:
@@ -321,6 +350,9 @@ class CounterfactualAnalyzer:
             delta_position=delta_qpos,
             torque_attributed_effect=qacc_counterfactual,
             velocity_attributed_effect=None,
+            residual=self._oracle_residual(
+                qacc_counterfactual + delta_qacc, qpos, qvel, ctrl
+            ),
         )
 
     def zero_velocity_zero_torque(
@@ -351,6 +383,12 @@ class CounterfactualAnalyzer:
             delta_position=None,
             torque_attributed_effect=None,
             velocity_attributed_effect=delta_qacc,
+            residual=self._oracle_residual(
+                qacc_counterfactual + delta_qacc,
+                qpos,
+                qvel,
+                np.zeros(self.model.nu),
+            ),
         )
 
     def analyze_trajectory_ztcf(

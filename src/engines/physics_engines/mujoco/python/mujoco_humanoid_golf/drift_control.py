@@ -32,7 +32,9 @@ class DriftControlResult:
                            (Coriolis + gravity + passive constraints)
         control_acceleration: Acceleration due to actuation [nv]
         full_acceleration: Total acceleration (should equal drift + control) [nv]
-        residual: |full - (drift + control)| for validation [scalar]
+        residual: |data.qacc oracle - (drift + control)| for validation [scalar];
+            drift and control are computed independently of the oracle, so a
+            seeded component bug cannot be absorbed into a tautological 0.0
         drift_velocity_component: Coriolis/centrifugal contribution [nv]
         drift_gravity_component: Gravity contribution [nv]
         drift_constraint_component: Passive constraint contribution [nv]
@@ -104,16 +106,34 @@ class DriftControlDecomposer:
         self._data_full.qvel[:] = qvel
         self._data_full.ctrl[: len(ctrl)] = ctrl
 
+        # Fixed MuJoCo oracle: forward dynamics at the observed state.
+        # ``data.qacc`` includes passive and constraint forces that the
+        # mass-matrix components below omit, so the superposition residual
+        # is a genuine check on contact-free fixtures rather than 0.0 by
+        # construction (drift + control is never defined as full - drift).
         mujoco.mj_forward(self.model, self._data_full)
-        mujoco.mj_inverse(self.model, self._data_full)
+        return self._data_full.qacc.copy()
 
-        M = full_mass_matrix(mujoco, self.model, self._data_full)
+    def _compute_control_acceleration(
+        self,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+        ctrl: np.ndarray,
+    ) -> np.ndarray:
+        """Control component ``M(q)^-1 qfrc_actuator`` at the observed state.
 
-        bias = self._data_full.qfrc_bias.copy()
-        tau = self._data_full.qfrc_actuator.copy()
+        Computed independently of the full and drift accelerations so a
+        bug here surfaces in the qacc-oracle superposition residual.
+        """
+        if qpos is None:
+            raise ValueError("qpos must be provided")
+        self._data_control.qpos[:] = qpos
+        self._data_control.qvel[:] = qvel
+        self._data_control.ctrl[: len(ctrl)] = ctrl
 
-        net_force = tau - bias
-        return np.linalg.solve(M, net_force)
+        mujoco.mj_forward(self.model, self._data_control)
+        mass = full_mass_matrix(mujoco, self.model, self._data_control)
+        return np.linalg.solve(mass, self._data_control.qfrc_actuator.copy())
 
     def _compute_drift_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray
@@ -129,7 +149,8 @@ class DriftControlDecomposer:
         M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
 
         bias_drift = self._data_drift.qfrc_bias.copy()
-        qacc_drift = np.linalg.solve(M_drift, -bias_drift)
+        # Drift oracle: forward dynamics with zero control at the same state.
+        qacc_drift = self._data_drift.qacc.copy()
 
         self._data_drift.qvel[:] = 0
         mujoco.mj_forward(self.model, self._data_drift)
@@ -170,8 +191,8 @@ class DriftControlDecomposer:
         Per Guideline F, this computes:
         1. Full acceleration with both drift and control
         2. Drift-only acceleration (zero control)
-        3. Control-only acceleration (zero initial velocity)
-        4. Validates superposition
+        3. Control-only acceleration ``M(q)^-1 qfrc_actuator`` at the same state
+        4. Validates superposition against the ``data.qacc`` oracle
 
         Args:
             qpos: Joint positions [nv]
@@ -192,7 +213,7 @@ class DriftControlDecomposer:
             self._compute_drift_acceleration(qpos, qvel)
         )  # noqa: E501
 
-        qacc_control = qacc_full - qacc_drift
+        qacc_control = self._compute_control_acceleration(qpos, qvel, ctrl)
         qacc_control_actuation = qacc_control.copy()
         qacc_control_constraint = None
 
