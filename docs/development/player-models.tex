@@ -215,8 +215,30 @@ Schlee, Miller and Trevino opt in using the selected dated roster source in
 their profile. The 1984 O'Grady and 1971 Trevino alternatives remain recorded
 as conflicting published values. The resulting bounded estimate uses the
 range $[-1,1]$; source values do not establish capture-specific girth or
-composition. Moe Norman's 80 kg is provisional and unsourced, so his
-physical frame prior remains explicitly unknown and defaults to zero.
+composition. Moe Norman's mass is unmeasured, so the catalog stores it as
+unknown with prior bounds rather than a fabricated weight; his physical frame
+prior remains explicitly unknown and defaults to zero.
+\section{Likeness Provenance and Non-Inference (15920)}
+Portrait and build likeness tuning never establishes anatomy. Every catalog
+entry carries a \texttt{provenance} block with its era target, an explicit
+\texttt{anatomy\_inferred\_from\_portraits} false attestation, the
+measured-or-published anthropometry it uses (including \texttt{mass\_status}),
+subjective likeness notes and known source/era uncertainty. Source receipts in
+\texttt{source\_receipts} record URL, era, medium, inspection status and that no
+copyrighted media is redistributed. The optional appearance \texttt{coloring}
+block names semantic channels (skin, lip, iris, hair, brow, facial hair,
+apparel, collar) as bounded sRGB(A) values with opaque alpha; it is purely
+visual, so \texttt{physics\_spec\_sha256} of the pinned C3D driver reference is
+invariant under every golfer's appearance document.
+Moe Norman's mass is unmeasured, so the catalog stores \texttt{mass\_kg} null
+with \texttt{mass\_status} unknown and \texttt{mass\_prior\_bounds\_kg}
+[75,105]; \texttt{mass\_prior()} returns the unknown status, a
+\texttt{height\_mass} frame prior refuses to run, and a bounded override inside
+those bounds is recorded (never labelled measured). Required render views for
+visual inspection are \texttt{front}, \texttt{profile},
+\texttt{three\_quarter}, \texttt{full\_body\_desktop\_1280} and
+\texttt{full\_body\_phone\_390x844}; this change ships no rendered acceptance
+and leaves that visual QC deferred.
 \section{Reproduction and Acceptance}
 From the repository root, initialize the pinned Tools submodule and set
 \texttt{PYTHONPATH=.:vendor/ud-tools/src} and \texttt{MUJOCO\_GL=egl} on Linux.

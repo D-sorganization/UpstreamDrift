@@ -32,6 +32,25 @@
         "The red polo, near-black trousers, black cap, and dark shoes are an illustrative source-inspired palette, not a verified outfit from a particular frame.",
         "Skin and hair swatches are visual approximations; this preset does not encode a measured face, body morphology, or capture-specific clothing."
       ],
+      "provenance": {
+        "era": "2000 competitive era (USGA broadcast); biography undated",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8542,
+          "mass_kg": 83.91458845,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Black tour cap, red polo and compact jaw/eye morph are illustrative choices inspired by the cited 2000 range footage, not a facial reconstruction.",
+        "uncertainty_notes": "Official biography dimensions have no capture date; the 2005 media guide lists different values, and broadcast colour shift and outfit mismatch limit likeness evidence.",
+        "source_receipt_ids": [
+          "tiger_woods_source_1",
+          "tiger_woods_source_2",
+          "tiger_woods_source_3",
+          "tiger_woods_source_4"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "tiger_woods_stylized",
@@ -45,6 +64,16 @@
         },
         "segments": [],
         "environment": { "ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio" },
+        "coloring": {
+          "skin": [0.73, 0.53, 0.38, 1.0],
+          "lip": [0.667, 0.432, 0.331, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.05, 0.045, 0.045, 1.0],
+          "brow": [0.041, 0.0369, 0.0369, 1.0],
+          "facial_hair": [0.045, 0.0405, 0.0405, 1.0],
+          "apparel": [0.7, 0.12, 0.14, 1.0],
+          "collar": [0.616, 0.1056, 0.1232, 1.0]
+        },
         "head": {
           "enabled": true,
           "headwear": "hair",
@@ -93,6 +122,24 @@
         "The pale polo and flat cap, muted grey-brown trousers, dark brown side-parted hair, and leather shoes are an illustrative source-inspired palette, not a verified outfit from a particular frame.",
         "Skin and hair swatches are visual approximations; this preset does not encode a measured face, body morphology, or capture-specific clothing."
       ],
+      "provenance": {
+        "era": "1950s competitive era (undated biography)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.7272,
+          "mass_kg": 68.0388555,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Flat cap, pale polo and a pronounced nose bridge follow the cited compilation and PGA profile portraits; hair, skin and clothing colours are interpretive.",
+        "uncertainty_notes": "The PGA Tour and PGA.com mass values conflict (150 vs 145 lb), the flat-cap silhouette varies by year, and the footage is a compilation of unknown dates.",
+        "source_receipt_ids": [
+          "ben_hogan_source_1",
+          "ben_hogan_source_2",
+          "ben_hogan_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "ben_hogan_stylized",
@@ -104,6 +151,16 @@
         },
         "segments": [],
         "environment": { "ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio" },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.82, 0.82, 0.84, 1.0],
+          "collar": [0.7216, 0.7216, 0.7392, 1.0]
+        },
         "head": {
           "enabled": true,
           "headwear": "hair",
@@ -135,10 +192,39 @@
         {"url": "https://www.youtube.com/watch?v=JqpeeZkAzYc", "values": "The R&A official film of Ballesteros winning The Open", "era": "1979 Royal Lytham; period source, not a measured-outfit record."}
       ],
       "limitations": ["Selected JGTO values are 183 cm and 80 kg; the PGA Tour profile lists 6 ft 0 in and 195 lb, with no measurement date on either profile. They are not asserted as exact 1979 measurements.", "The R&A close-up at 121.5 s guides the long nose and bridge, low brow, narrower lower face, swept dark hair and thin moustache. Clip event date is unknown. Clothing remains illustrative, including the unmodeled collar. Face controls are authored visual approximations, not measured biometric anatomy."],
+      "provenance": {
+        "era": "1970s-1990s career (JGTO/PGA profiles, undated)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.83,
+          "mass_kg": 80.0,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Dark left-parted hair and navy polo follow the reviewed close-up; the tall slim build is stylized.",
+        "uncertainty_notes": "JGTO and PGA Tour mass values conflict (80 kg vs 195 lb), the measurement date is unspecified, and grayscale or colour-shifted footage limits palette claims.",
+        "source_receipt_ids": [
+          "seve_ballesteros_source_1",
+          "seve_ballesteros_source_2",
+          "seve_ballesteros_source_3",
+          "seve_ballesteros_source_4"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1", "name": "seve_ballesteros_stylized", "skin_tone": "skin_3", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.10, 0.16, 0.29, 1.0]}, "trousers_charcoal": {"base_color": [0.10, 0.19, 0.35, 1.0]}, "shoe_leather": {"base_color": [0.86, 0.86, 0.82, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
+        "coloring": {
+          "skin": [0.87, 0.68, 0.54, 1.0],
+          "lip": [0.758, 0.5295, 0.435, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.35, 0.248, 0.18, 1.0],
+          "apparel": [0.1, 0.16, 0.29, 1.0],
+          "collar": [0.088, 0.1408, 0.2552, 1.0]
+        },
         "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "side_swept", "hair_part": "left", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "facial_hair": "moustache",
           "morph": {"width": -0.04, "jaw": 0.08, "nose": 0.16, "mouth": 0.05, "eyes": -0.06, "cheeks": 0.1, "chin": 0.12, "brow": 0.18, "nose_bridge": 0.18, "nose_length": 0.1, "nose_width": -0.12, "eye_opening": -0.14, "face_length": 0.07, "ears": 0.02}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
@@ -153,10 +239,39 @@
         {"url": "https://commons.wikimedia.org/wiki/File:Jack_Nicklaus_-_DPLA_-_dc60262f12f2049bc21815f18c6668a8.jpg", "values": "Inspected face and hair reference; 7f781d25d34dcffba5cd67cb63eb9d759937a51ece1661f630dccbc6a73c2cff", "era": "circa 1980"}
       ],
       "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 10 in and 185 lb; the Nicklaus Museum lists 5 ft 11 in and 190 lb, so published values conflict.", "Circa-1980 David E. Lucas portrait and the 1986 Masters profile guide a projecting nose, substantial chin, low brow and longer swept blond hair. Portrait redistribution rights are disputed; reference kept private. Gold clothing is illustrative. Face controls are authored visual approximations, not measured biometric anatomy."],
+      "provenance": {
+        "era": "1960s-1980s competitive era (undated biographies)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.778,
+          "mass_kg": 83.91458845,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Blond swept hair, red polo and a broad jaw reflect the cited portrait era; the wide build is a stylized interpretation.",
+        "uncertainty_notes": "PGA Tour and museum biography values conflict, no capture-date measurements exist, and the modern figure differs from the 1960s frame.",
+        "source_receipt_ids": [
+          "jack_nicklaus_source_1",
+          "jack_nicklaus_source_2",
+          "jack_nicklaus_source_3",
+          "jack_nicklaus_source_4"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1", "name": "jack_nicklaus_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.78, 0.57, 0.16, 1.0]}, "trousers_charcoal": {"base_color": [0.11, 0.17, 0.23, 1.0]}, "shoe_leather": {"base_color": [0.88, 0.86, 0.78, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.33, 0.44, 0.52, 1.0],
+          "hair": [0.7, 0.55, 0.3, 1.0],
+          "brow": [0.574, 0.451, 0.246, 1.0],
+          "facial_hair": [0.63, 0.495, 0.27, 1.0],
+          "apparel": [0.78, 0.57, 0.16, 1.0],
+          "collar": [0.6864, 0.5016, 0.1408, 1.0]
+        },
         "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_blond", "model": "cc0_mesh", "hair_style": "swept_back", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "age_detail": 0.35, "morph": {"width": 0.12, "jaw": 0.08, "nose": 0.2, "mouth": 0.08, "eyes": -0.04, "cheeks": 0.12, "chin": 0.2, "brow": 0.13, "nose_bridge": 0.16, "nose_length": 0.16, "nose_width": 0.0, "eye_opening": -0.12, "face_length": 0.08, "ears": 0.04}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
@@ -169,10 +284,38 @@
         {"url": "https://www.georgiaencyclopedia.org/articles/people/bobby-jones-1902-1971/m-422/", "values": "Inspected face and hair reference; d7769055344465a2e236dcb5aee40c4f8cd216cd936009fe5899959c6b838d60", "era": "Date not specified on media page; appears archival portrait of young Jones"}
       ],
       "limitations": ["The stature and approximate mass come from a secondary encyclopedia rather than a located primary measurement record; 165 lb is converted as a nominal prior.", "USGA instructional close-up at 578.7 s guides the rectangular lower face, strong chin and neat side-parted dark hair. The undated Emory portrait is supplementary; it has a different, loose fringe. Monochrome references do not establish colors. Face controls are authored visual approximations, not measured biometric anatomy."],
+      "provenance": {
+        "era": "1931 instructional film era",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.7272,
+          "mass_kg": 74.84274105,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Period cap, white shirt and a narrow jaw follow the 1931 instructional series and encyclopedia profile; colours are approximated from black-and-white media.",
+        "uncertainty_notes": "Mass is expressly approximate from a secondary encyclopedia, film dates are approximate, and grayscale footage cannot establish clothing or hair colour.",
+        "source_receipt_ids": [
+          "bobby_jones_source_1",
+          "bobby_jones_source_2",
+          "bobby_jones_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1", "name": "bobby_jones_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.78, 0.75, 0.65, 1.0]}, "trousers_charcoal": {"base_color": [0.27, 0.24, 0.20, 1.0]}, "shoe_leather": {"base_color": [0.45, 0.34, 0.23, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.05, 0.045, 0.045, 1.0],
+          "brow": [0.041, 0.0369, 0.0369, 1.0],
+          "facial_hair": [0.045, 0.0405, 0.0405, 1.0],
+          "apparel": [0.78, 0.75, 0.65, 1.0],
+          "collar": [0.6864, 0.66, 0.572, 1.0]
+        },
         "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_black", "model": "cc0_mesh", "hair_style": "slick_part", "hair_part": "right", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_navy", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.08, "jaw": 0.18, "nose": 0.1, "mouth": 0.11, "eyes": 0.03, "cheeks": 0.09, "chin": 0.19, "brow": 0.1, "nose_bridge": 0.07, "nose_length": 0.02, "nose_width": -0.08, "eye_opening": -0.04, "face_length": 0.06, "ears": -0.04}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
@@ -187,10 +330,40 @@
         {"url": "https://commons.wikimedia.org/wiki/File:Sam_Snead_-_DPLA_-_1c6cf764a91d414146366987417127a8.jpg", "values": "Inspected face and hair reference; eb62ad75bef1cc3eccdef178c2e7335f7c4fac2d7984e88c0f2200f22d923b2b", "era": "1984-05-21 to 1984-05-23"}
       ],
       "limitations": ["Selected PGA Tour dimensions are exact conversions of 5 ft 11 in and 190 lb; the Hall of Fame profile lists 5 ft 10 in and 185 lb.", "May 21\u201323, 1984 David E. Lucas portrait guides the broad nose, fuller cheeks, low grey brow and narrowed eyelids under the straw hat. This is an older facial interpretation combined with published undated body priors. Portrait rights are disputed; reference kept private. Fine wrinkles are not reconstructed. Face controls are authored visual approximations, not measured biometric anatomy."],
+      "provenance": {
+        "era": "1940s-1970s career (undated profiles)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8034,
+          "mass_kg": 86.1825503,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Straw hat, long lean build and a weathered face follow the Hall of Fame silhouette; straw colour and skin are interpretive.",
+        "uncertainty_notes": "Hall of Fame and PGA Tour values conflict, and the hat style varied across eras, so the selected straw silhouette is one plausible frame.",
+        "source_receipt_ids": [
+          "sam_snead_source_1",
+          "sam_snead_source_2",
+          "sam_snead_source_3",
+          "sam_snead_source_4",
+          "sam_snead_source_5"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1", "name": "sam_snead_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.86, 0.82, 0.69, 1.0]}, "trousers_charcoal": {"base_color": [0.32, 0.24, 0.17, 1.0]}, "shoe_leather": {"base_color": [0.38, 0.30, 0.22, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.33, 0.44, 0.52, 1.0],
+          "hair": [0.62, 0.62, 0.62, 1.0],
+          "brow": [0.5084, 0.5084, 0.5084, 1.0],
+          "facial_hair": [0.558, 0.558, 0.558, 1.0],
+          "apparel": [0.86, 0.82, 0.69, 1.0],
+          "collar": [0.7568, 0.7216, 0.6072, 1.0]
+        },
         "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_grey", "model": "cc0_mesh", "hair_style": "short_crop", "hair_part": "left", "eye_color": "blue_grey", "cap_style": "straw_hat", "cap_material": "hat_straw", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "age_detail": 1.0, "morph": {"width": 0.08, "jaw": 0.13, "nose": 0.19, "mouth": 0.09, "eyes": -0.05, "cheeks": 0.18, "chin": 0.12, "brow": 0.2, "nose_bridge": 0.18, "nose_length": 0.14, "nose_width": 0.18, "eye_opening": -0.08, "face_length": -0.04, "ears": 0.12}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
@@ -205,10 +378,40 @@
         {"url": "https://commons.wikimedia.org/wiki/File:Byron_Nelson_1945.jpg", "values": "Inspected face and hair reference; 03d84acac86e02c43a344c47283cc896f04c0757e01691ce0637594afb6b12a2", "era": "1945"}
       ],
       "limitations": ["PGA Tour dimensions are exact conversions of 6 ft 1 in and 175 lb; a retrospective describes 170 lb in the 1945 competitive era.", "The 1945 Los Angeles Daily News portrait guides fuller cheeks, a broad rounded jaw, a long nose and neatly parted dark hair. The previous cap is removed to show this portrait hairstyle. Monochrome references do not establish colors. Face controls are authored visual approximations, not measured biometric anatomy."],
+      "provenance": {
+        "era": "1945 competitive season",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8542,
+          "mass_kg": 79.37866475,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Newsboy cap, restrained morphs and neat grooming follow the cited biography; the lean 1945 build is a stylized reading.",
+        "uncertainty_notes": "A retrospective reports 170 lb during 1945 against the selected 175 lb biography value; no capture-period measurement survives.",
+        "source_receipt_ids": [
+          "byron_nelson_source_1",
+          "byron_nelson_source_2",
+          "byron_nelson_source_3",
+          "byron_nelson_source_4",
+          "byron_nelson_source_5"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1", "name": "byron_nelson_stylized", "skin_tone": "skin_2", "clothing": "golf_polo_trousers", "club_finish": "satin_steel",
         "materials": {"polo_white": {"base_color": [0.43, 0.66, 0.73, 1.0]}, "trousers_charcoal": {"base_color": [0.12, 0.21, 0.31, 1.0]}, "shoe_leather": {"base_color": [0.62, 0.55, 0.43, 1.0]}},
         "segments": [], "environment": {"ground_material": "turf", "sky_top": [0.3, 0.5, 0.78], "sky_bottom": [0.88, 0.92, 0.96], "lighting": "studio"},
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.43, 0.66, 0.73, 1.0],
+          "collar": [0.3784, 0.5808, 0.6424, 1.0]
+        },
         "head": {"enabled": true, "headwear": "hair", "headwear_material": "hair_dark_brown", "model": "cc0_mesh", "hair_style": "slick_part", "hair_part": "right", "eye_color": "brown", "cap_style": "none", "cap_material": "cap_white", "cap_brim": 0.3, "sizing": "stature", "height_over_stature": 0.132, "morph": {"width": 0.1, "jaw": 0.14, "nose": 0.17, "mouth": 0.03, "eyes": -0.02, "cheeks": 0.18, "chin": 0.1, "brow": 0.08, "nose_bridge": 0.17, "nose_length": 0.12, "nose_width": 0.08, "eye_opening": -0.05, "face_length": 0.01, "ears": 0.06}},
         "body_model": "ellipsoid", "ball": {"enabled": false, "source": "address_geometry"}, "glove": "none", "handedness": "right", "foot": {"model": "procedural"}
       }
@@ -240,6 +443,24 @@
         "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
         "The 1980 photo shows a long-sleeved sweater; the short-sleeved model, colors and visual build are approximate. Hair and shoe colors are illustrative; the shoes are obscured in the 1980 photo."
       ],
+      "provenance": {
+        "era": "1980 Open at St Andrews (1984 guide nearby)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.7526,
+          "mass_kg": 72.5747792,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Medium-blue top, dark trousers and -0.25 body build follow the dated St Andrews photograph; short sleeves replace the photographed sweater.",
+        "uncertainty_notes": "The photograph obscures the shoes and the 1984 guide is not a 1980 measurement; colours are artistic approximations.",
+        "source_receipt_ids": [
+          "tom_watson_source_1",
+          "tom_watson_source_2",
+          "tom_watson_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "tom_watson_stylized",
@@ -278,6 +499,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.25, 0.43, 0.65, 1.0],
+          "collar": [0.22, 0.3784, 0.572, 1.0]
         },
         "head": {
           "enabled": true,
@@ -329,6 +560,23 @@
         "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
         "The cap-free look follows the guide portrait; an optional broad-brimmed hat is illustrative, not an exact garment reconstruction."
       ],
+      "provenance": {
+        "era": "1986 Open era",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8542,
+          "mass_kg": 83.91458845,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Blond swept-back hair, a wide-brim hat option and an athletic build follow the 1986 guide and Open retrospective; the cap-free variant is a separate choice.",
+        "uncertainty_notes": "Roster dimensions are not tied to the 1986 photograph, and video presentation time is not a calibrated clock.",
+        "source_receipt_ids": [
+          "greg_norman_1986_source_1",
+          "greg_norman_1986_source_2"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": -0.12,
@@ -367,6 +615,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.7, 0.55, 0.3, 1.0],
+          "brow": [0.574, 0.451, 0.246, 1.0],
+          "facial_hair": [0.63, 0.495, 0.27, 1.0],
+          "apparel": [0.88, 0.87, 0.8, 1.0],
+          "collar": [0.7744, 0.7656, 0.704, 1.0]
         },
         "head": {
           "enabled": true,
@@ -423,6 +681,24 @@
         "Facial features, coloring, hair and clothing are stylized interpretations; the video does not qualify a physical motion fit.",
         "Hair and clothing colors are illustrative, not independently verified for a single captured frame."
       ],
+      "provenance": {
+        "era": "1971-1973 TOUR guides",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.778,
+          "mass_kg": 72.5747792,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Receding hair, dark brows and a compact face follow the grayscale 1973 guide portrait; the palette is neutral and illustrative.",
+        "uncertainty_notes": "Video identity and dates are uploader-attributed, and grayscale photographs establish neither hair nor skin colour.",
+        "source_receipt_ids": [
+          "george_knudson_source_1",
+          "george_knudson_source_2",
+          "george_knudson_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": -0.25,
@@ -461,6 +737,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.72, 0.72, 0.66, 1.0],
+          "collar": [0.6336, 0.6336, 0.5808, 1.0]
         },
         "head": {
           "enabled": true,
@@ -519,6 +805,24 @@
         "The navy palette and +0.12 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
         "The official profile portrait is undated; the visible cap may not match a particular swing-footage era, and its logo is not reconstructed."
       ],
+      "provenance": {
+        "era": "contemporary Tour profile",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.778,
+          "mass_kg": 72.5747792,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Short curls, brown eyes and a compact jaw follow the official profile portrait; the palette is an illustrative choice.",
+        "uncertainty_notes": "Profile dimensions have an unspecified measurement date, and the portrait may predate the modelled build.",
+        "source_receipt_ids": [
+          "rory_mcilroy_source_1",
+          "rory_mcilroy_source_2",
+          "rory_mcilroy_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "rory_mcilroy_stylized",
@@ -557,6 +861,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.1, 0.14, 0.2, 1.0],
+          "collar": [0.088, 0.1232, 0.176, 1.0]
         },
         "head": {
           "enabled": true,
@@ -621,6 +935,24 @@
         "His commonly seen short beard is not yet reconstructed; optional facial hair is tracked under #15903.",
         "The official profile portrait is undated; its visible cap and grooming may not match a particular swing-footage era. The portrait beard is not used because the current beard shell reads as an abrupt, oversized mask in native preview."
       ],
+      "provenance": {
+        "era": "contemporary Tour profile",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8796,
+          "mass_kg": 99.7903214,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Broad build, dense short beard and dark hair follow the official profile portrait; beard shape and colour are interpretive.",
+        "uncertainty_notes": "Dimensions are roster values with no capture date, and the portrait does not establish the modelled segment proportions.",
+        "source_receipt_ids": [
+          "jon_rahm_source_1",
+          "jon_rahm_source_2",
+          "jon_rahm_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "jon_rahm_stylized",
@@ -659,6 +991,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.54, 0.66, 0.72, 1.0],
+          "collar": [0.4752, 0.5808, 0.6336, 1.0]
         },
         "head": {
           "enabled": true,
@@ -722,6 +1064,24 @@
         "The navy palette and -0.18 body_build are illustrative appearance settings from a limited rear-view outfit reference; neither claims portrait likeness or is derived from roster mass.",
         "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used because the current beard shell reads as a hard mask; receding_crop and hair_brown are a limited hair-contour approximation."
       ],
+      "provenance": {
+        "era": "contemporary Tour profile",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.9304,
+          "mass_kg": 86.1825503,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Tall frame, close-cropped hair and cap follow the official profile portrait; the wide-shouldered build is a stylized reading.",
+        "uncertainty_notes": "Roster values are undated, and the 6 ft 4 in stature drives a frame prior that is not a measured girth.",
+        "source_receipt_ids": [
+          "dustin_johnson_source_1",
+          "dustin_johnson_source_2",
+          "dustin_johnson_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "dustin_johnson_stylized",
@@ -760,6 +1120,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.45, 0.29, 0.17, 1.0],
+          "brow": [0.369, 0.2378, 0.1394, 1.0],
+          "facial_hair": [0.405, 0.261, 0.153, 1.0],
+          "apparel": [0.12, 0.16, 0.23, 1.0],
+          "collar": [0.1056, 0.1408, 0.2024, 1.0]
         },
         "head": {
           "enabled": true,
@@ -823,6 +1193,24 @@
         "The maroon palette and -0.08 body_build are illustrative appearance settings from a single edited outfit reference; stripes are not modeled, and neither value claims portrait likeness or is derived from roster mass.",
         "The official profile portrait is undated; its visible grooming may not match a particular swing-footage era. Portrait stubble is not used and the receding hairline remains unmodeled: current beard and recession geometry were visually rejected, so the existing short crop is retained."
       ],
+      "provenance": {
+        "era": "contemporary Tour profile",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.778,
+          "mass_kg": 81.6466266,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Tousled dark hair, brown eyes and a compact face follow the official profile portrait; the palette is illustrative.",
+        "uncertainty_notes": "Roster dimensions are undated and hair volume varies strongly by year, so the chosen style is one plausible frame.",
+        "source_receipt_ids": [
+          "sergio_garcia_source_1",
+          "sergio_garcia_source_2",
+          "sergio_garcia_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "name": "sergio_garcia_stylized",
@@ -862,6 +1250,16 @@
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
         },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.36, 0.08, 0.12, 1.0],
+          "collar": [0.3168, 0.0704, 0.1056, 1.0]
+        },
         "head": {
           "enabled": true,
           "headwear": "hair",
@@ -898,7 +1296,10 @@
     "moe_norman": {
       "display_name": "Moe Norman",
       "stature_m": 1.7272,
-      "mass_kg": 80.0,
+      "mass_kg": null,
+      "mass_status": "unknown",
+      "mass_prior_bounds_kg": [75.0, 105.0],
+      "mass_uncertainty_note": "Moe Norman's playing mass is unmeasured: no reliable primary record exists; the 75-105 kg bounds are a documented prior for sensitivity tests, never a measurement.",
       "frame_prior": null,
       "sources": [
         {
@@ -913,10 +1314,27 @@
         }
       ],
       "limitations": [
-        "The 80 kg mass is an unmeasured provisional modeling estimate, not a sourced weight; the 1987 height is a reported approximation and may not characterize later-life footage.",
+        "The catalog mass is unmeasured: no reliable primary record exists, so it is stored as unknown with 75-105 kg prior bounds and sized candidates use an explicitly recorded bounded sensitivity override. The 1987 height is a reported approximation and may not characterize later-life footage.",
         "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
       ],
+      "provenance": {
+        "era": "later life (1994 attribution per uploader)",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.7272,
+          "mass_kg": null,
+          "mass_status": "unknown",
+          "uncertainty": "No reliable primary mass record; 75-105 kg bounds are a documented prior, not a measurement."
+        },
+        "subjective_likeness_notes": "Flat swing-era look, greying hair and a lean build follow the cited later-life footage and 1987 profile; the mass is deliberately not invented.",
+        "uncertainty_notes": "The true playing mass is unmeasured and the 1987 height is an approximation; the 75-105 kg prior bounds are wide and footage lineage is uncertain.",
+        "source_receipt_ids": [
+          "moe_norman_source_1",
+          "moe_norman_source_2"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": 0.0,
@@ -955,6 +1373,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.62, 0.62, 0.62, 1.0],
+          "brow": [0.5084, 0.5084, 0.5084, 1.0],
+          "facial_hair": [0.558, 0.558, 0.558, 1.0],
+          "apparel": [0.73, 0.74, 0.66, 1.0],
+          "collar": [0.6424, 0.6512, 0.5808, 1.0]
         },
         "head": {
           "enabled": true,
@@ -1011,6 +1439,24 @@
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock.",
         "The instructional clip is uploader-attributed. Hair style is an approximation; the 1973 press-conference portrait obscures the hairline with a visor."
       ],
+      "provenance": {
+        "era": "1973 TOUR guide and instructional video",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.905,
+          "mass_kg": 77.1107029,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Visor, dark hair and a long face follow the 1973 silhouette; the visor obscures the hairline, so hair volume is interpretive.",
+        "uncertainty_notes": "The instructional video identity and date rely on uploader attribution, and the visor hides the hairline.",
+        "source_receipt_ids": [
+          "john_schlee_source_1",
+          "john_schlee_source_2",
+          "john_schlee_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": -0.55,
@@ -1049,6 +1495,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.77, 0.73, 0.64, 1.0],
+          "collar": [0.6776, 0.6424, 0.5632, 1.0]
         },
         "head": {
           "enabled": true,
@@ -1099,6 +1555,23 @@
         "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
       ],
+      "provenance": {
+        "era": "1973 TOUR guide and USGA highlights",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8796,
+          "mass_kg": 77.1107029,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Blond hair, blue-grey eyes and a narrow jaw follow the 1973 guide and championship highlights; clothing is neutral.",
+        "uncertainty_notes": "Guide dimensions are not capture-specific and film colour shift affects the palette.",
+        "source_receipt_ids": [
+          "johnny_miller_source_1",
+          "johnny_miller_source_2"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": -0.4,
@@ -1137,6 +1610,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.7, 0.55, 0.3, 1.0],
+          "brow": [0.574, 0.451, 0.246, 1.0],
+          "facial_hair": [0.63, 0.495, 0.27, 1.0],
+          "apparel": [0.67, 0.18, 0.15, 1.0],
+          "collar": [0.5896, 0.1584, 0.132, 1.0]
         },
         "head": {
           "enabled": true,
@@ -1192,6 +1675,24 @@
         "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
       ],
+      "provenance": {
+        "era": "1971-1973 TOUR guides and USGA video",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.7018,
+          "mass_kg": 83.91458845,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Dark hair, a compact build and a broad grinning face follow the 1973 guide portrait; the palette is illustrative.",
+        "uncertainty_notes": "The 1971 and 1973 roster values differ (180 vs 185 lb), and video colour is not calibrated.",
+        "source_receipt_ids": [
+          "lee_trevino_source_1",
+          "lee_trevino_source_2",
+          "lee_trevino_source_3"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": 0.25,
@@ -1230,6 +1731,16 @@
           "sky_top": [0.3, 0.5, 0.78],
           "sky_bottom": [0.88, 0.92, 0.96],
           "lighting": "studio"
+        },
+        "coloring": {
+          "skin": [0.87, 0.68, 0.54, 1.0],
+          "lip": [0.758, 0.5295, 0.435, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.05, 0.045, 0.045, 1.0],
+          "brow": [0.041, 0.0369, 0.0369, 1.0],
+          "facial_hair": [0.045, 0.0405, 0.0405, 1.0],
+          "apparel": [0.7, 0.7, 0.62, 1.0],
+          "collar": [0.616, 0.616, 0.5456, 1.0]
         },
         "head": {
           "enabled": true,
@@ -1297,6 +1808,26 @@
         "The inspected 1984 PGA TOUR Guide portrait is a black-and-white head-and-shoulders photograph. It supports thick tousled curls, a long narrow face and nose, narrow chin, strong brow and thin lips; hair color, exact facial proportions and 1986 clothing are uncertain. The St Andrews catalog confirms an archival 1986 Masters photograph, but its viewer was inaccessible here.",
         "The muted light polo and dark trousers are neutral illustrative styling, not an asserted 1986 outfit. Hair color, skin swatch, face morph and body proportions remain artistic approximations rather than measured likeness."
       ],
+      "provenance": {
+        "era": "1984-1986 guides and 1986 Masters photograph",
+        "anatomy_inferred_from_portraits": false,
+        "non_inference_attestation": "Measured anthropometry comes only from published records; no dimension, mass or inertia is inferred from portraits or footage.",
+        "measured_or_published_anthropometry": {
+          "stature_m": 1.8288,
+          "mass_kg": 74.84274105,
+          "mass_status": "published",
+          "uncertainty": "Published roster/biography values with unspecified measurement dates; they are not capture-specific measurements."
+        },
+        "subjective_likeness_notes": "Thick tousled curls, a long narrow face, strong brow and thin lips follow the inspected 1984 black-and-white portrait; body build -0.45 is an artistic candidate.",
+        "uncertainty_notes": "The St Andrews 1986 image viewer was inaccessible, so no colour or clothing claim is taken; 1984 and 1986 roster values differ.",
+        "source_receipt_ids": [
+          "mac_ogrady_source_1",
+          "mac_ogrady_source_2",
+          "mac_ogrady_source_3",
+          "mac_ogrady_source_4",
+          "mac_ogrady_source_5"
+        ]
+      },
       "appearance": {
         "schema_version": "appearance-v1",
         "body_build": -0.45,
@@ -1351,6 +1882,16 @@
           ],
           "lighting": "studio"
         },
+        "coloring": {
+          "skin": [0.93, 0.76, 0.66, 1.0],
+          "lip": [0.797, 0.5815, 0.513, 1.0],
+          "iris": [0.3, 0.19, 0.11, 1.0],
+          "hair": [0.22, 0.14, 0.09, 1.0],
+          "brow": [0.1804, 0.1148, 0.0738, 1.0],
+          "facial_hair": [0.198, 0.126, 0.081, 1.0],
+          "apparel": [0.64, 0.68, 0.7, 1.0],
+          "collar": [0.5632, 0.5984, 0.616, 1.0]
+        },
         "head": {
           "enabled": true,
           "headwear": "hair",
@@ -1378,6 +1919,512 @@
           "model": "procedural"
         }
       }
+    }
+  },
+  "source_receipts": {
+    "tiger_woods_source_1": {
+      "url": "https://news.tigerwoods.com/about-tiger/",
+      "era": "Official biography page; capture-period applicability is unestablished.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tiger_woods_source_2": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/2005_pgatour.pdf",
+      "era": "2005 media guide; differs from the current official biography.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tiger_woods_source_3": {
+      "url": "https://www.youtube.com/watch?v=bado2QdgD3c",
+      "era": "2000 event; source catalog identifies the range clip. Reviewed frames show other outfits; the selected red polo is an illustrative palette.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tiger_woods_source_4": {
+      "url": "https://www.youtube.com/watch?v=t_J6Vik3Tss",
+      "era": "Uploader-claimed 2000; event lineage is unverified.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "ben_hogan_source_1": {
+      "url": "https://www.pgatour.com/player/01528/ben-hogan/bio",
+      "era": "PGA Tour biography; date/context of the listed measurements is not specified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "ben_hogan_source_2": {
+      "url": "https://www.pga.com/story/pga-professionals-remember-the-legendary-swing-of-ben-25-years",
+      "era": "Retrospective PGA.com article; gives a conflicting mass value.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "ben_hogan_source_3": {
+      "url": "https://www.youtube.com/watch?v=DJDYMjmvFwg",
+      "era": "Individual archive recording dates are unverified; representative-frame inspection does not qualify every compiled clip.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "seve_ballesteros_source_1": {
+      "url": "https://www.jgto.org/en/player/10161/profile",
+      "era": "Japan Golf Tour profile; measurement date is unspecified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "seve_ballesteros_source_2": {
+      "url": "https://www.pgatour.com/player/01051/seve-ballesteros/bio",
+      "era": "PGA Tour profile; same rounded height but conflicting mass; date is unspecified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "seve_ballesteros_source_3": {
+      "url": "https://www.youtube.com/watch?v=iKdLRJHqNSw",
+      "era": "Uploaded 2018-04-11; individual clip event date is not identified.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "seve_ballesteros_source_4": {
+      "url": "https://www.youtube.com/watch?v=JqpeeZkAzYc",
+      "era": "1979 Royal Lytham; period source, not a measured-outfit record.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jack_nicklaus_source_1": {
+      "url": "https://www.pgatour.com/player/01869/jack-nicklaus/bio",
+      "era": "PGA Tour bio; date and career period of measurements are unspecified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jack_nicklaus_source_2": {
+      "url": "https://www.nicklausmuseum.org/",
+      "era": "Nicklaus Museum biography; conflicts with PGA Tour values.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jack_nicklaus_source_3": {
+      "url": "https://www.youtube.com/watch?v=L-Oc2isGu4E",
+      "era": "1986 Masters footage; clip published 2025, source video is not a measured-outfit record.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jack_nicklaus_source_4": {
+      "url": "https://commons.wikimedia.org/wiki/File:Jack_Nicklaus_-_DPLA_-_dc60262f12f2049bc21815f18c6668a8.jpg",
+      "era": "circa 1980",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "bobby_jones_source_1": {
+      "url": "https://www.encyclopedia.com/people/sports-and-games/sports-biographies/bobby-jones",
+      "era": "Biographical encyclopedia; mass is expressly approximate.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "bobby_jones_source_2": {
+      "url": "https://www.youtube.com/watch?v=LJsJQ0nXAxw",
+      "era": "Published 2025; footage is from the 1931 instructional series.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "bobby_jones_source_3": {
+      "url": "https://www.georgiaencyclopedia.org/articles/people/bobby-jones-1902-1971/m-422/",
+      "era": "Date not specified on media page; appears archival portrait of young Jones",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sam_snead_source_1": {
+      "url": "https://www.pgatour.com/player/02119/sam-snead/bio",
+      "era": "PGA Tour biography; measurement date is unspecified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sam_snead_source_2": {
+      "url": "https://worldgolfhalloffame.org/members/sam-snead.html",
+      "era": "World Golf Hall of Fame profile; conflicts with PGA Tour values.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sam_snead_source_3": {
+      "url": "https://www.youtube.com/watch?v=sS39129T7P0",
+      "era": "Published 2025; original footage date and event are not established; uploader is not verified.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sam_snead_source_4": {
+      "url": "https://www.youtube.com/watch?v=Hhrd0y-zhRI",
+      "era": "1949 final; film description notes unused footage and possible date/location uncertainty.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sam_snead_source_5": {
+      "url": "https://commons.wikimedia.org/wiki/File:Sam_Snead_-_DPLA_-_1c6cf764a91d414146366987417127a8.jpg",
+      "era": "1984-05-21 to 1984-05-23",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "byron_nelson_source_1": {
+      "url": "https://www.pgatour.com/player/01863/byron-nelson/bio",
+      "era": "PGA Tour biography; measurement date is unspecified.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "byron_nelson_source_2": {
+      "url": "https://www.latimes.com/archives/la-xpm-2006-sep-27-me-nelson27-story.html",
+      "era": "Retrospective reports a lean 170 lb during his 1945 competitive period.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "byron_nelson_source_3": {
+      "url": "https://www.youtube.com/watch?v=vxN7YIgibZY",
+      "era": "Published 2014; title claims 1945 but event date is independently unverified; uploader is not verified.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "byron_nelson_source_4": {
+      "url": "https://www.youtube.com/watch?v=dx5OTrB86Tw",
+      "era": "2011 retrospective; includes career footage, not a measured-outfit record.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "byron_nelson_source_5": {
+      "url": "https://commons.wikimedia.org/wiki/File:Byron_Nelson_1945.jpg",
+      "era": "1945",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tom_watson_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1984_pgatour.pdf",
+      "era": "1982 Open film; 1984 guide is a nearby-era roster listing; roster listing is not a verified frame-specific measurement.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tom_watson_source_2": {
+      "url": "https://www.youtube.com/watch?v=dWe9rqS8xJE",
+      "era": "1982 Open film; 1984 guide is a nearby-era roster listing; presentation timing is not a calibrated capture clock.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "tom_watson_source_3": {
+      "url": "https://collections.st-andrews.ac.uk/item/tom-watson-celebrates-as-he-wins-the-1980-open-championship-at-muirfield/360029",
+      "era": "20 July 1980 Open; appearance reference, not a segment measurement.",
+      "medium": "archive_record",
+      "inspection_status": "catalog_accessible_viewer_restricted",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "greg_norman_1986_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1986_pgatour.pdf",
+      "era": "1986 PGA TOUR guide and Open retrospective; roster listing is not a verified frame-specific measurement.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "greg_norman_1986_source_2": {
+      "url": "https://www.youtube.com/watch?v=y4LtIZMC5ns",
+      "era": "1986 PGA TOUR guide and Open retrospective; presentation timing is not a calibrated capture clock.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "george_knudson_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1971_pgatour.pdf",
+      "era": "1971 TOUR guide; video date/identity are uploader-attributed; roster listing is not a verified frame-specific measurement.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "george_knudson_source_2": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+      "era": "1973 guide; grayscale portrait does not establish color.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "george_knudson_source_3": {
+      "url": "https://www.youtube.com/watch?v=rAMUYnFe-W8",
+      "era": "1971 TOUR guide; video date/identity are uploader-attributed; presentation timing is not a calibrated capture clock.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "rory_mcilroy_source_1": {
+      "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+      "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "rory_mcilroy_source_2": {
+      "url": "https://www.pgatour.com/player/28237/rory-mcilroy/bio",
+      "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "rory_mcilroy_source_3": {
+      "url": "https://www.youtube.com/watch?v=JfKSVRV1vTA",
+      "era": "Published edited footage; capture date for the selected outfit is not established.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jon_rahm_source_1": {
+      "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+      "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jon_rahm_source_2": {
+      "url": "https://www.pgatour.com/player/46970/jon-rahm/bio",
+      "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "jon_rahm_source_3": {
+      "url": "https://www.youtube.com/watch?v=xNXF3u7fuVI",
+      "era": "Published edited footage; capture date for the selected outfit is not established.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "dustin_johnson_source_1": {
+      "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+      "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "dustin_johnson_source_2": {
+      "url": "https://www.pgatour.com/player/30925/dustin-johnson/bio",
+      "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "dustin_johnson_source_3": {
+      "url": "https://www.youtube.com/watch?v=G_3NcKrZNdk",
+      "era": "Published edited footage; capture date for the selected outfit is not established.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sergio_garcia_source_1": {
+      "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+      "era": "Contemporary profile; measurement date and applicability to any footage frame are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sergio_garcia_source_2": {
+      "url": "https://www.pgatour.com/player/21209/sergio-garcia/bio",
+      "era": "Current official profile portrait; portrait date and relation to any swing footage are unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "sergio_garcia_source_3": {
+      "url": "https://www.youtube.com/watch?v=e2Bojr03bOQ",
+      "era": "Published edited footage; capture date for the selected outfit is not established.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "moe_norman_source_1": {
+      "url": "https://moenorman.org/2016/12/18/canadian-golfer-moe-different-strokes/",
+      "era": "Later-life reference, 1994 attribution per uploader; actual mass unknown.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "moe_norman_source_2": {
+      "url": "https://www.youtube.com/watch?v=r5LEelOEbQg",
+      "era": "Later-life reference, 1994 attribution per uploader; actual mass unknown; recording lineage and speed may be uncertain.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "john_schlee_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+      "era": "1973 guide; instructional video identity/date rely on uploader.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "john_schlee_source_2": {
+      "url": "https://www.pgatour.com/article/news/latest/2025/06/10/meet-the-man-who-almost-spoiled-johnny-millers-legendary-u-s-open-at-oakmont-john-schlee",
+      "era": "1973 facial silhouette reference; visor obscures hairline.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "john_schlee_source_3": {
+      "url": "https://www.youtube.com/watch?v=Ccay_dm2jEk",
+      "era": "1973 guide; instructional video identity/date rely on uploader; recording lineage and speed may be uncertain.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "johnny_miller_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+      "era": "1973 TOUR guide and 1973 USGA championship highlights.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "johnny_miller_source_2": {
+      "url": "https://www.youtube.com/watch?v=tEKM5JppNYg",
+      "era": "1973 TOUR guide and 1973 USGA championship highlights; recording lineage and speed may be uncertain.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "lee_trevino_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1973_pgatour.pdf",
+      "era": "1973 guide; selected roster prior near the 1971 USGA video.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "lee_trevino_source_2": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1971_pgatour.pdf",
+      "era": "1971 PGA TOUR guide; alternate earlier roster value, not selected.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "lee_trevino_source_3": {
+      "url": "https://www.youtube.com/watch?v=efk2GL7goRg",
+      "era": "1971 USGA footage; recording lineage and speed may be uncertain.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "mac_ogrady_source_1": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1986_pgatour.pdf",
+      "era": "Contemporary official PGA TOUR guide; a published player-profile prior, not a measurement tied to the photo frame.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "mac_ogrady_source_2": {
+      "url": "https://pgatourmedia.pgatourhq.com/static-assets/page/header/files/1984_pgatour.pdf",
+      "era": "1984 guide; values differ from 1986 and are retained as source uncertainty.",
+      "medium": "text",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "mac_ogrady_source_3": {
+      "url": "https://collections.st-andrews.ac.uk/item/mac-ogrady-preparing-to-hit-from-the-tee-during-the-1986-masters/545195",
+      "era": "10\u201313 April 1986. The catalog record is accessible; its image viewer is restricted in this environment, so no color or clothing claim is taken from the image.",
+      "medium": "archive_record",
+      "inspection_status": "catalog_accessible_viewer_restricted",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "mac_ogrady_source_4": {
+      "url": "https://www.youtube.com/watch?v=f6ZM1DcmLAE",
+      "era": "Uploader-claimed 1986 instruction video; historical period attribution is not independently verified.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
+    },
+    "mac_ogrady_source_5": {
+      "url": "https://www.youtube.com/watch?v=bUfWcG5sOZY",
+      "era": "Published 2021; explanatory video about the mid-1980s swing model, not direct evidence for clothing or build.",
+      "medium": "video",
+      "inspection_status": "public_reference_cited",
+      "license_note": "Cited by URL only; no photographic or video media is redistributed.",
+      "redistributed_media": false
     }
   }
 }

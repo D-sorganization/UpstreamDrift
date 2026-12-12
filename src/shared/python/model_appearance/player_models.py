@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -51,11 +52,76 @@ def _finite_number(value: Any) -> TypeGuard[int | float]:
         return False
 
 
-def frame_prior(profile: dict[str, Any]) -> dict[str, Any]:
-    """Resolve an explicit frame assumption and its non-physical provenance."""
+def mass_prior(
+    profile: Mapping[str, Any], override_kg: float | None = None
+) -> dict[str, Any]:
+    """Resolve a profile's mass, or a bounded sensitivity override when unknown.
+
+    Postcondition: an unmeasured mass is never labelled measured.  An override
+    is accepted only for an ``unknown`` profile and must lie inside that
+    profile's documented prior bounds; a published mass rejects overrides.
+    """
+    status = profile.get("mass_status", "published")
+    if status not in ("published", "unknown"):
+        raise ValueError("mass_status must be published or unknown")
+    if status == "unknown":
+        bounds = profile.get("mass_prior_bounds_kg")
+        if (
+            not isinstance(bounds, (list, tuple))
+            or len(bounds) != 2
+            or not all(_finite_number(value) and value > 0 for value in bounds)
+            or not bounds[0] < bounds[1]
+        ):
+            raise ValueError("unknown mass needs finite positive prior bounds")
+        low, high = float(bounds[0]), float(bounds[1])
+        note = profile.get("mass_uncertainty_note")
+        uncertainty_note = str(note).strip() if note else "mass is unmeasured"
+        if override_kg is None:
+            return {
+                "status": "unknown",
+                "mass_kg": None,
+                "bounds_kg": [low, high],
+                "uncertainty_note": uncertainty_note,
+            }
+        if not _finite_number(override_kg) or not low <= override_kg <= high:
+            raise ValueError(
+                f"mass override must be finite and within [{low}, {high}] kg"
+            )
+        return {
+            "status": "bounded_override",
+            "mass_kg": float(override_kg),
+            "bounds_kg": [low, high],
+            "uncertainty_note": uncertainty_note,
+        }
+    if override_kg is not None:
+        raise ValueError("a mass override applies only to an unknown mass")
+    mass = profile.get("mass_kg")
+    if not _finite_number(mass) or mass <= 0:
+        raise ValueError("published mass must be finite and positive")
+    return {"status": "published", "mass_kg": float(mass)}
+
+
+def frame_prior(profile: str | Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve an explicit frame assumption and its non-physical provenance.
+
+    ``profile`` may be a catalog slug or an already-loaded profile mapping.
+    An unmeasured mass is reported as unknown with its documented prior bounds
+    rather than being silently invented (#15920, Moe Norman).
+    """
+    if isinstance(profile, str):
+        profile = player_profile(profile)
     setting = profile.get("frame_prior")
     if setting is None:
-        return {"method": "unknown", "value": 0.0}
+        prior: dict[str, Any] = {"method": "unknown", "value": 0.0}
+        if profile.get("mass_status") == "unknown":
+            resolved = mass_prior(profile)
+            prior.update(
+                mass_status=resolved["status"],
+                mass_kg=None,
+                mass_prior_bounds_kg=resolved["bounds_kg"],
+                uncertainty_note=resolved["uncertainty_note"],
+            )
+        return prior
     if not isinstance(setting, dict):
         raise ValueError("frame_prior must be an object or null")
     method = setting.get("method")
@@ -108,29 +174,50 @@ def frame_prior(profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_player_spec(
-    player: str, club: str = "driver", *, club_spec: Any | None = None
+    player: str,
+    club: str = "driver",
+    *,
+    club_spec: Any | None = None,
+    mass_override_kg: float | None = None,
 ) -> dict[str, Any]:
     """Build a newly sized current-model candidate, including the flexible shaft.
 
     This intentionally changes physics. Existing C3D motion/torques require a
     new fit; callers wanting only a skin must use :func:`player_appearance`.
     ``club_spec`` restates ``club`` with the player's own published club (#16097)
-    and is recorded in the calibration receipt.
+    and is recorded in the calibration receipt.  ``mass_override_kg`` supplies a
+    bounded sensitivity mass for a golfer whose true mass is unmeasured
+    (#15920); without one, the midpoint of the documented prior bounds is used
+    and recorded as a bounded override, never as a measurement.
     """
     from src.shared.python.model_appearance.player_stature import (
         build_stature_calibrated,
     )
 
     profile = player_profile(player)
+    mass = mass_prior(profile, mass_override_kg)
+    if mass["mass_kg"] is None:
+        low, high = mass["bounds_kg"]
+        mass = {
+            **mass,
+            "status": "bounded_override",
+            "mass_kg": (low + high) / 2.0,
+            "override_rationale": (
+                "midpoint of the documented prior bounds; a sensitivity "
+                "default, not a measurement"
+            ),
+        }
     spec, calibration = build_stature_calibrated(
         profile["stature_m"],
-        profile["mass_kg"],
+        mass["mass_kg"],
         club,
         frame_build=frame_prior(profile)["value"],
         # Passed only when set, so wrappers and test doubles written against the
         # established signature keep working (#16097).
         **({"club_spec": club_spec} if club_spec is not None else {}),
     )
+    if profile.get("mass_status") == "unknown":
+        calibration = {**calibration, "mass_resolution": mass}
     spec["subject"]["neutral_visual_calibration"] = calibration
     return spec
 

@@ -169,6 +169,39 @@ DEFAULT_HEAD_HEIGHT_OVER_STATURE = 0.132
 HEAD_HEIGHT_OVER_STATURE_RANGE = (0.10, 0.16)
 BODY_MODELS = ("ellipsoid", "meshes")
 HEAD_OVERRIDE_FRAMES = ("parent", "world")
+#: Semantic colour channels of a golfer's portrait likeness (#15920).  Each is
+#: an sRGB tuple in ``0..1``; opaque surfaces carry alpha ``1.0``.  This block
+#: only ever styles pictures and is stripped from the physics hash like every
+#: other appearance key.
+COLORING_CHANNELS = (
+    "skin",
+    "lip",
+    "iris",
+    "hair",
+    "brow",
+    "facial_hair",
+    "apparel",
+    "collar",
+)
+
+
+def _validated_color(value: Any, label: str) -> tuple[float, ...]:
+    """Return a bounded RGB/RGBA tuple, rejecting non-finite or out-of-range."""
+    if not isinstance(value, (list, tuple)) or len(value) not in (3, 4):
+        raise ValueError(f"{label} must be an RGB or RGBA sequence")
+    channels: list[float] = []
+    for channel in value:
+        if (
+            isinstance(channel, bool)
+            or not isinstance(channel, (int, float))
+            or not math.isfinite(channel)
+            or not 0.0 <= channel <= 1.0
+        ):
+            raise ValueError(f"{label} channels must be finite numbers within 0..1")
+        channels.append(float(channel))
+    if len(channels) == 4 and channels[3] != 1.0:
+        raise ValueError(f"{label} alpha must be 1.0 for an opaque surface")
+    return tuple(channels)
 
 
 @dataclass(frozen=True)
@@ -274,6 +307,8 @@ class AppearanceDocument:
     clothing: str = DEFAULT_CLOTHING
     club_finish: str = DEFAULT_CLUB_FINISH
     materials: dict[str, Material] = field(default_factory=dict)
+    #: Semantic portrait palette (#15920): channel name to bounded sRGB(A).
+    coloring: dict[str, tuple[float, ...]] | None = None
     segments: tuple[SegmentRule, ...] = ()
     environment: Environment = field(default_factory=Environment)
     spec_sha256: str | None = None
@@ -297,6 +332,15 @@ class AppearanceDocument:
             or abs(self.body_build) > 1
         ):
             raise ValueError("body_build must be a finite number in [-1, 1]")
+        if self.coloring is not None:
+            if not isinstance(self.coloring, Mapping):
+                raise ValueError("coloring must be a channel mapping")
+            for channel, value in self.coloring.items():
+                if channel not in COLORING_CHANNELS:
+                    raise ValueError(
+                        f"coloring channel {channel!r} is not one of {COLORING_CHANNELS}"
+                    )
+                _validated_color(value, f"coloring {channel}")
 
 
 @lru_cache(maxsize=1)
@@ -507,6 +551,12 @@ def document_from_dict(data: Mapping[str, Any]) -> AppearanceDocument:
         clothing=data.get("clothing", DEFAULT_CLOTHING),
         club_finish=data.get("club_finish", DEFAULT_CLUB_FINISH),
         materials=materials,
+        coloring=None
+        if "coloring" not in data
+        else {
+            channel: _validated_color(value, f"coloring {channel}")
+            for channel, value in data["coloring"].items()
+        },
         segments=tuple(
             SegmentRule(
                 r["match"],
@@ -569,6 +619,11 @@ def document_to_dict(doc: AppearanceDocument) -> dict[str, Any]:
         "clothing": doc.clothing,
         "club_finish": doc.club_finish,
         "materials": {k: material_to_dict(m) for k, m in doc.materials.items()},
+        **(
+            {}
+            if doc.coloring is None
+            else {"coloring": {k: list(v) for k, v in doc.coloring.items()}}
+        ),
         "segments": [
             {
                 "match": r.match,
