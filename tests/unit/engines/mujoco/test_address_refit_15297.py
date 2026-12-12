@@ -26,6 +26,7 @@ from src.engines.physics_engines.mujoco.python.full_body_mjcf import (  # noqa: 
 from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (  # noqa: E402
     HUMERAL_TWIST_WEIGHT,
     ArmRefit,
+    RefitOptions,
     refit_arms_to_club,
 )
 from src.shared.python.model_appearance.club_assembly import (  # noqa: E402
@@ -74,7 +75,10 @@ def before(bundle) -> ArmRefit:
     """The refit as it was: wrist zero as moved, the twist nearly free (0.05)."""
     spec, q = bundle
     return refit_arms_to_club(
-        spec, apply_skinned_hand_wrists(spec), q, twist_weight=0.05
+        spec,
+        apply_skinned_hand_wrists(spec),
+        q,
+        RefitOptions(twist_weight=0.05),
     )
 
 
@@ -159,4 +163,10 @@ def test_the_club_and_the_weld_still_close(after) -> None:
 def test_a_negative_twist_weight_is_refused(bundle) -> None:
     spec, q = bundle
     with pytest.raises(ValueError, match="twist_weight"):
-        refit_arms_to_club(spec, spec, q, twist_weight=-1.0)
+        refit_arms_to_club(spec, spec, q, RefitOptions(twist_weight=-1.0))
+
+
+def test_an_unknown_refit_option_is_refused(bundle) -> None:
+    spec, q = bundle
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        refit_arms_to_club(spec, spec, q, bogus_option=True)

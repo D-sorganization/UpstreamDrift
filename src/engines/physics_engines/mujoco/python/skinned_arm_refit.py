@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import mujoco
@@ -104,6 +104,39 @@ class ArmRefit:
     club_offset_before_m: float
     closure_before_m: float
     forearm_to_cuff_deg: dict[str, float]
+
+
+@dataclass(frozen=True)
+class RefitOptions:
+    """Tuning for :func:`refit_arms_to_club`, grouped to keep its signature small."""
+
+    alignment_weight: float = 1.0
+    hold_club: bool = True
+    also_free: Sequence[str] = ()
+    posture: Mapping[str, float] | None = None
+    posture_weight: float = POSTURE_WEIGHT
+    twist_weight: float = HUMERAL_TWIST_WEIGHT
+
+
+def _resolve_options(
+    options: RefitOptions | None, legacy: Mapping[str, Any]
+) -> RefitOptions:
+    """Merge the grouped ``options`` with legacy keyword arguments."""
+    fields = {
+        "alignment_weight",
+        "hold_club",
+        "also_free",
+        "posture",
+        "posture_weight",
+        "twist_weight",
+    }
+    unknown = sorted(set(legacy) - fields)
+    if unknown:
+        raise TypeError(
+            f"unexpected keyword argument(s) for refit_arms_to_club: {unknown}"
+        )
+    base = options if options is not None else RefitOptions()
+    return replace(base, **dict(legacy)) if legacy else base
 
 
 class _Model:
@@ -289,18 +322,15 @@ def refit_arms_to_club(
     spec_from: Mapping[str, Any],
     spec_to: Mapping[str, Any],
     q: Array,
-    *,
-    alignment_weight: float = 1.0,
-    hold_club: bool = True,
-    also_free: Sequence[str] = (),
-    posture: Mapping[str, float] | None = None,
-    posture_weight: float = POSTURE_WEIGHT,
-    twist_weight: float = HUMERAL_TWIST_WEIGHT,
+    options: RefitOptions | None = None,
+    **legacy: Any,
 ) -> ArmRefit:
     """Arm coordinates on ``spec_to`` that put the club where ``q`` had it.
 
-    The club's target is its frame on ``spec_from`` at ``q``, carried by the
-    lead arm. ``alignment_weight`` scales the pull of each forearm toward its
+    Tuning lives in ``options`` (:class:`RefitOptions`); the same names as
+    keyword arguments are still accepted. The club's target is its frame on
+    ``spec_from`` at ``q``, carried by the lead arm. ``alignment_weight``
+    scales the pull of each forearm toward its
     skinned hand's forearm direction (per radian, against a millimetre of
     club error counted as 1); ``0`` leaves the spare freedom near ``q``.
     ``hold_club=False`` drops the club target, so both arms may carry the club
@@ -328,11 +358,18 @@ def refit_arms_to_club(
     from ``q``; each lies inside its ``coordinate_ranges_deg`` or, without
     one, its ``soft_limits_deg``.
     """
-    if not twist_weight >= 0.0:
+    opts = _resolve_options(options, legacy)
+    if not opts.twist_weight >= 0.0:
         raise ValueError("twist_weight must be non-negative")
-    posture = dict(posture or {})
+    posture = dict(opts.posture or {})
     start, club = _checked(
-        spec_from, spec_to, q, alignment_weight, also_free, posture, posture_weight
+        spec_from,
+        spec_to,
+        q,
+        opts.alignment_weight,
+        opts.also_free,
+        posture,
+        opts.posture_weight,
     )
     source, target = _Model(spec_from), _Model(spec_to)
     source.pose(start)
@@ -344,13 +381,13 @@ def refit_arms_to_club(
         ).items()
     }
     arms, low, high, stay = _free_coordinates(
-        spec_to, (*also_free, *posture), twist_weight
+        spec_to, (*opts.also_free, *posture), opts.twist_weight
     )
     order = list(spec_to["coordinate_order"])
     rest = start[arms].copy()  # where each solved coordinate is pulled to
     for name, angle in posture.items():
         at = arms.index(order.index(name))
-        rest[at], stay[at] = angle, posture_weight
+        rest[at], stay[at] = angle, opts.posture_weight
     problem = _RefitProblem(
         start=start,
         arms=arms,
@@ -365,8 +402,8 @@ def refit_arms_to_club(
     return _solve_refit(
         target,
         problem,
-        alignment_weight=alignment_weight,
-        hold_club=hold_club,
+        alignment_weight=opts.alignment_weight,
+        hold_club=opts.hold_club,
     )
 
 
