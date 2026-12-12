@@ -1,16 +1,14 @@
 """Tests for the Rust kernel Python adapter module.
 
 Validates:
-- Graceful fallback when Rust wheel is not installed.
+- Entry points fail cleanly with RuntimeError when the Rust wheel is
+  absent or stale; there is no pure-Python fallback (#16535).
 - API contract for create_integrator_config / create_contact_parameters.
 - Positive-precondition guards (#6934).
-- Pure-Python fallback math, asserted on both backends (#6940).
-- Diagnostic info correctness on both forced backends (#6942).
+- Diagnostic info correctness (#6942).
 """
 
 from __future__ import annotations
-
-import math
 
 import pytest
 from src.shared.python.physics import rust_kernel
@@ -28,7 +26,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture
 def force_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Force the pure-Python fallback path regardless of wheel presence."""
+    """Force the kernel-unavailable path regardless of wheel presence."""
     monkeypatch.setattr(rust_kernel, "_RUST_AVAILABLE", False)
     monkeypatch.setattr(rust_kernel, "_rust", None)
 
@@ -53,43 +51,39 @@ class TestRustKernelAvailability:
 class TestIntegratorConfig:
     """Test create_integrator_config adapter."""
 
-    def test_rust_kernel_adapter_default_config(self) -> None:
+    def test_rust_kernel_adapter_default_config(self, force_rust: None) -> None:
         """Default integrator config must be constructible."""
         config = create_integrator_config()
         assert config is not None
 
-    def test_rust_kernel_adapter_custom_config(self) -> None:
+    def test_rust_kernel_adapter_custom_config(self, force_rust: None) -> None:
         """Custom config with specified parameters."""
         config = create_integrator_config(dt=0.01, max_steps=500)
         assert config is not None
 
-    def test_fallback_returns_dataclass(self, force_fallback: None) -> None:
-        """Forced fallback returns a dataclass with the expected attributes."""
-        config = create_integrator_config(dt=0.005, max_steps=1000)
-        assert hasattr(config, "dt")
-        assert config.dt == 0.005
-        assert config.max_steps == 1000
+    def test_unavailable_raises(self, force_fallback: None) -> None:
+        """No Rust wheel: fail cleanly instead of a fake fallback (#16535)."""
+        with pytest.raises(RuntimeError, match="maturin"):
+            create_integrator_config(dt=0.005, max_steps=1000)
 
 
 class TestContactParameters:
     """Test create_contact_parameters adapter."""
 
-    def test_rust_kernel_adapter_default_params(self) -> None:
+    def test_rust_kernel_adapter_default_params(self, force_rust: None) -> None:
         """Default contact params must be constructible."""
         params = create_contact_parameters()
         assert params is not None
 
-    def test_rust_kernel_adapter_custom_params(self) -> None:
+    def test_rust_kernel_adapter_custom_params(self, force_rust: None) -> None:
         """Custom contact params with specified COR and friction."""
         params = create_contact_parameters(cor=0.6, friction=0.3)
         assert params is not None
 
-    def test_fallback_returns_dataclass(self, force_fallback: None) -> None:
-        """Forced fallback returns a dataclass with the expected attributes."""
-        params = create_contact_parameters(cor=0.75, friction=0.2)
-        assert hasattr(params, "cor")
-        assert params.cor == 0.75
-        assert params.friction == 0.2
+    def test_unavailable_raises(self, force_fallback: None) -> None:
+        """No Rust wheel: fail cleanly instead of a fake fallback (#16535)."""
+        with pytest.raises(RuntimeError, match="maturin"):
+            create_contact_parameters(cor=0.75, friction=0.2)
 
 
 class TestAirPropertiesPreconditions:
@@ -132,19 +126,16 @@ class TestBallPropertiesPreconditions:
             create_ball_properties(radius=-0.02)
 
 
-class TestFallbackMath:
-    """Value-assert the pure-Python fallback math unconditionally (#6940)."""
+class TestUnavailableRaises:
+    """No Rust wheel: factories fail cleanly (#16535, replaces #6940)."""
 
-    def test_ball_fallback_area_is_pi_r_squared(self, force_fallback: None) -> None:
-        radius = 0.025
-        props = create_ball_properties(mass=0.05, radius=radius)
-        assert hasattr(props, "area")
-        assert props.area == pytest.approx(math.pi * radius**2)
+    def test_ball_properties_raises(self, force_fallback: None) -> None:
+        with pytest.raises(RuntimeError, match="maturin"):
+            create_ball_properties(mass=0.05, radius=0.025)
 
-    def test_air_fallback_shape(self, force_fallback: None) -> None:
-        props = create_air_properties(density=1.2, viscosity=2e-5, temperature=300.0)
-        assert hasattr(props, "density")
-        assert props.density == 1.2
+    def test_air_properties_raises(self, force_fallback: None) -> None:
+        with pytest.raises(RuntimeError, match="maturin"):
+            create_air_properties(density=1.2, viscosity=2e-5, temperature=300.0)
 
 
 class TestKernelDiagnostics:
@@ -154,12 +145,12 @@ class TestKernelDiagnostics:
         info = get_kernel_info()
         assert "rust_available" in info
         assert "backend" in info
-        assert info["backend"] in ("rust", "python-fallback")
+        assert info["backend"] in ("rust", "unavailable")
 
-    def test_kernel_info_fallback_backend(self, force_fallback: None) -> None:
+    def test_kernel_info_unavailable_backend(self, force_fallback: None) -> None:
         info = get_kernel_info()
         assert info["rust_available"] is False
-        assert info["backend"] == "python-fallback"
+        assert info["backend"] == "unavailable"
         assert "types" not in info
 
     def test_kernel_info_rust_backend(self, force_rust: None) -> None:
@@ -172,7 +163,11 @@ class TestKernelDiagnostics:
 
 
 class TestMathUtilities:
-    """Test clamp and lerp delegation."""
+    """Test clamp and lerp delegation (Rust only, #16535)."""
+
+    @pytest.fixture(autouse=True)
+    def _rust_only(self, force_rust: None) -> None:
+        pass
 
     def test_clamp_in_range(self) -> None:
         from src.shared.python.physics.rust_kernel import clamp
