@@ -36,21 +36,13 @@ from src.shared.python.core.contracts import (
     require_state,
 )
 from src.shared.python.core.error_decorators import ErrorContext, log_errors
-from src.shared.python.engine_core.canonical_state_io import (
-    apply_canonical_state,
-    engine_supports_canonical_state,
-    read_canonical_state,
-)
 from src.shared.python.engine_core.checkpoint import StateCheckpoint
-from src.shared.python.pose_interchange.canonical_state import (
-    CONVENTION_TAG_V2,
-    CanonicalState,
-)
 from src.shared.python.engine_core.interfaces import PhysicsEngine
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.security.security_utils import validate_path
 
 if TYPE_CHECKING:
+    from src.shared.python.pose_interchange.canonical_state import CanonicalState
     from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 logger = get_logger(__name__)
@@ -402,16 +394,28 @@ class BasePhysicsEngine(ContractChecker, PhysicsEngine):
 
     def supports_canonical_state(self) -> bool:
         """Whether :meth:`get_canonical_state` / :meth:`set_canonical_state` are wired."""
+        from src.shared.python.engine_core.canonical_state_io import (
+            engine_supports_canonical_state,
+        )
+
         return engine_supports_canonical_state(self.engine_type)
 
     @require_state(lambda self: self._is_initialized, "initialized")
     def get_canonical_state(self) -> CanonicalState:
         """Return engine state in the ADR-0026 ``canonical-v2`` convention."""
+        from src.shared.python.engine_core.canonical_state_io import (
+            read_canonical_state,
+        )
+
         return read_canonical_state(self)
 
     @require_state(lambda self: self._is_initialized, "initialized")
     def set_canonical_state(self, state: CanonicalState) -> None:
         """Restore engine state from a ``canonical-v2`` value."""
+        from src.shared.python.engine_core.canonical_state_io import (
+            apply_canonical_state,
+        )
+
         apply_canonical_state(self, state)
 
     def get_time(self) -> float:
@@ -486,6 +490,10 @@ class BasePhysicsEngine(ContractChecker, PhysicsEngine):
 
         metadata: dict[str, Any] = {}
         if self.supports_canonical_state():
+            from src.shared.python.pose_interchange.canonical_state import (
+                CONVENTION_TAG_V2,
+            )
+
             metadata["state_convention"] = CONVENTION_TAG_V2
 
         return StateCheckpoint.create(
@@ -551,18 +559,23 @@ class BasePhysicsEngine(ContractChecker, PhysicsEngine):
                     new_state.tau = np.array(data["tau"])
 
                 self.set_state(new_state)
-            elif (
-                self.supports_canonical_state()
-                and checkpoint.metadata.get("state_convention") == CONVENTION_TAG_V2
-                and "a" in data
-            ):
-                canonical = CanonicalState(
-                    q=q_arr,
-                    v=v_arr,
-                    a=np.asarray(data["a"], dtype=np.float64),
-                    t=float(data.get("t", checkpoint.timestamp)),
+            elif self.supports_canonical_state() and "a" in data:
+                from src.shared.python.pose_interchange.canonical_state import (
+                    CONVENTION_TAG_V2,
+                    CanonicalState,
                 )
-                self.set_canonical_state(canonical)
+
+                if checkpoint.metadata.get("state_convention") == CONVENTION_TAG_V2:
+                    canonical = CanonicalState(
+                        q=q_arr,
+                        v=v_arr,
+                        a=np.asarray(data["a"], dtype=np.float64),
+                        t=float(data.get("t", checkpoint.timestamp)),
+                    )
+                    self.set_canonical_state(canonical)
+                else:
+                    # Protocol-compatible path: use set_state(q, v)
+                    self.set_state(q_arr, v_arr)
             else:
                 # Protocol-compatible path: use set_state(q, v)
                 self.set_state(q_arr, v_arr)

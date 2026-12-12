@@ -296,10 +296,17 @@ def load_mujoco_engine(suite_root: Path) -> PhysicsEngine:
             suite_root=suite_root,
         )
 
-    except ImportError as e:
+    except ModuleNotFoundError as e:
+        if e.name == "mujoco":
+            raise GolfModelingError(
+                "MuJoCo requirements not met. Install mujoco>=3.2.3"
+            ) from e
         raise GolfModelingError(
-            "MuJoCo requirements not met. Install mujoco>=3.2.3"
+            "MuJoCo engine import failed: missing module "
+            f"'{e.name}'. Install the MuJoCo engine's optional dependencies."
         ) from e
+    except ImportError as e:
+        raise GolfModelingError("MuJoCo requirements not met.") from e
 
 
 def load_drake_engine(suite_root: Path) -> PhysicsEngine:
