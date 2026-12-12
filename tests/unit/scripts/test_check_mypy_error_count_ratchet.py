@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "ci" / "check_mypy_error_count_ratchet.py"
 CONFIG_PATH = REPO_ROOT / "scripts" / "config" / "mypy_error_count_ratchet.json"

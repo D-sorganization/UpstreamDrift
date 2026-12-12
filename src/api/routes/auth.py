@@ -2,7 +2,6 @@
 
 # Python 3.10 compatibility: UTC constant was added in 3.11
 from datetime import datetime, timedelta
-from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -99,7 +98,7 @@ async def login(
         security_manager.verify_password(login_data.password, dummy_hash)
         password_valid = False
 
-    if not password_valid:
+    if user is None or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -130,7 +129,7 @@ async def login(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=int(access_token_expires.total_seconds()),
-        user=user,
+        user=UserResponse.model_validate(user),
     )
 
 
@@ -308,11 +307,8 @@ async def list_users(
 
 def _count_active_admins(db: Session) -> int:
     """Return the number of active admin users."""
-    return cast(
-        int,
-        db.query(User)
-        .filter(User.role == UserRole.ADMIN.value, User.is_active)
-        .count(),
+    return (
+        db.query(User).filter(User.role == UserRole.ADMIN.value, User.is_active).count()
     )
 
 
