@@ -6,6 +6,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.unit
+
 ROOT = Path(__file__).resolve().parents[3]
 _LEDGER_SCRIPT = ROOT / "scripts" / "legal" / "check_license_ledger.py"
 
