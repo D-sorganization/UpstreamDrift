@@ -79,7 +79,14 @@ def _load_golf(window, qt, qtest):
         window.physics_tab.model_configs[combo.currentIndex()]["name"] == "upper_body"
     )
     assert window.sim_widget.model.nu > 0
-    return window.sim_widget
+    # A queued async load completion replaces sim.data (fresh qpos) on the
+    # GUI thread; drain it now so it cannot land mid-edit under CI load.
+    sim = window.sim_widget
+    loader = getattr(sim, "loader_thread", None)
+    if loader is not None:
+        _wait(qtest, lambda: not loader.isRunning(), "async model load did not finish")
+    _wait(qtest, lambda: combo.isEnabled(), "model combo not re-enabled after load")
+    return sim
 
 
 def test_golf_launch_pause_step_reset_and_record(analysis_window):
@@ -137,6 +144,11 @@ def test_kinematic_pose_edit_reaches_real_model(analysis_window):
     qtest.keyClicks(spin, "0.25")
     qtest.keyClick(spin, qt.Key.Key_Return)
     joint = sim.model.joint(name)
-    assert sim.data.qpos[joint.qposadr[0]] == pytest.approx(0.25)
+    _wait(
+        qtest,
+        lambda: sim.data.qpos[joint.qposadr[0]] == pytest.approx(0.25),
+        "kinematic spin edit did not reach qpos",
+    )
     qtest.qWait(40)
+    assert sim.operating_mode == "kinematic"
     assert sim.data.qpos[joint.qposadr[0]] == pytest.approx(0.25)

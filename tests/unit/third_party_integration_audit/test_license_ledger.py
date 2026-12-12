@@ -6,6 +6,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.unit
+
 ROOT = Path(__file__).resolve().parents[3]
 _LEDGER_SCRIPT = ROOT / "scripts" / "legal" / "check_license_ledger.py"
 
@@ -72,3 +76,26 @@ def test_license_ledger_script_reports_clean() -> None:
     )
 
     assert errors == []
+
+
+def test_license_ledger_validates_bioptim_license_cell(tmp_path: Path) -> None:
+    """bioptim at pinned fdafe4d9 is MIT; an LGPL-3.0 cell must be flagged."""
+    ledger = (ROOT / "docs" / "legal" / "licenses.md").read_text(encoding="utf-8")
+    bad_lines = []
+    for line in ledger.splitlines():
+        if line.startswith("| `bioptim`"):
+            bad_lines.append(
+                "| `bioptim` | bioptim | git `fdafe4d9` | LGPL-3.0 | "
+                "Commercial-OK | Wrong license. |"
+            )
+        else:
+            bad_lines.append(line)
+    ledger_path = tmp_path / "licenses.md"
+    ledger_path.write_text("\n".join(bad_lines) + "\n", encoding="utf-8")
+
+    errors = validate_license_ledger(
+        pyproject_path=ROOT / "pyproject.toml",
+        ledger_path=ledger_path,
+    )
+
+    assert "bioptim row must state MIT license" in errors

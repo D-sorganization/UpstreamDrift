@@ -472,6 +472,11 @@ exclude = [
     "src/**/__pycache__/**",
     "src/**/test_*.py",
     "src/**/tests/**",
+    # Legal containment: held pending owner disposition (see
+    # docs/legal/licenses.md). The files stay in git history but must never
+    # ship in a wheel or sdist.
+    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/*.mat",
+    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/.MATLABDriveTag",
 ]
 artifacts = [
     "ui/dist/**/*",

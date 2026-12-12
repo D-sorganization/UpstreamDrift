@@ -18,7 +18,9 @@ from urllib.parse import urlparse
 
 __all__ = [
     "CI_DENYLIST_EXTENSIONS",
+    "CI_DENYLIST_FILENAMES",
     "GOLDEN_SWING_SHA256",
+    "HELD_CONTENT_PREFIXES",
     "ArtifactRecord",
     "ArtifactSink",
     "DatasetNotFoundError",
@@ -30,6 +32,7 @@ __all__ = [
     "UnknownDatasetError",
     "build_default_registry",
     "find_denylist_violations",
+    "find_held_content_violations",
     "golden_swing",
     "golden_swing_sha256",
 ]
@@ -54,6 +57,19 @@ CI_DENYLIST_EXTENSIONS: frozenset[str] = frozenset(
         ".c3d",
     }
 )
+#: Filenames that are editor metadata, never distributable dataset content.
+CI_DENYLIST_FILENAMES: frozenset[str] = frozenset({".MATLABDriveTag"})
+
+#: Repository-relative prefixes whose payloads are held pending license
+#: disposition. They may stay in git history but must never enter a wheel or
+#: sdist. Keyed by prefix, valued by the reason recorded in the legal ledger.
+HELD_CONTENT_PREFIXES: dict[str, str] = {
+    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/": (
+        "Pinocchio club-swing MATLAB dataset held pending owner license "
+        "disposition; git history is preserved"
+    ),
+}
+
 _URL_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
@@ -84,6 +100,40 @@ def _is_denylisted(path: str) -> bool:
 def find_denylist_violations(paths: list[str] | tuple[str, ...]) -> list[str]:
     """Return the subset of ``paths`` whose extension is denylisted."""
     return [p for p in paths if _is_denylisted(p)]
+
+
+def _held_prefix(path: str) -> str | None:
+    """Return the held-content prefix containing ``path``, if any.
+
+    Matching is on whole path segments, so an sdist member such as
+    ``upstream_drift-2.1.3/src/engines/...`` still matches its repository-
+    relative prefix while a lookalike directory name does not.
+    """
+    normalized = "/" + path.replace("\\", "/").lstrip("/")
+    for prefix in HELD_CONTENT_PREFIXES:
+        if "/" + prefix in normalized:
+            return prefix
+    return None
+
+
+def find_held_content_violations(
+    paths: list[str] | tuple[str, ...],
+) -> list[str]:
+    """Return distributable artifacts carrying held content.
+
+    A path violates when it sits under a :data:`HELD_CONTENT_PREFIXES` entry
+    and is a dataset payload (a :data:`CI_DENYLIST_EXTENSIONS` extension or a
+    :data:`CI_DENYLIST_FILENAMES` metadata file). Source files such as ``.m``
+    or ``__init__.py`` in the same directory are not payloads.
+    """
+    violations: list[str] = []
+    for path in paths:
+        if _held_prefix(path) is None:
+            continue
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        if name in CI_DENYLIST_FILENAMES or _is_denylisted(name):
+            violations.append(path)
+    return violations
 
 
 @dataclass(frozen=True)
@@ -274,7 +324,6 @@ def build_default_registry() -> DatasetRegistry:
             "multisense_golf_raw",
             "MultiSenseGolf Raw (Local Only)",
             env_var="MULTISENSE_GOLF_ROOT",
-            hold_reason="raw MultiSenseGolf dumps held pending license/provenance review (#16344, #16461)",
         )
     )
     registry.register(
@@ -282,6 +331,10 @@ def build_default_registry() -> DatasetRegistry:
             "golfpose_nycu_local",
             "NYCU GolfPose 17+5 (Local Only)",
             env_var="GOLFPOSE_ROOT",
+            hold_reason=(
+                "NYCU GolfPose is permission-only: redistribution is not "
+                "granted without written permission (#16430, #16461)"
+            ),
         )
     )
     return registry

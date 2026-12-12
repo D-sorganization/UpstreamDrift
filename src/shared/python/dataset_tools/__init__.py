@@ -20,7 +20,9 @@ from src.shared.python.dataset_tools.load_compact import (
 )
 from src.shared.python.dataset_tools.registry import (
     CI_DENYLIST_EXTENSIONS,
+    CI_DENYLIST_FILENAMES,
     GOLDEN_SWING_SHA256,
+    HELD_CONTENT_PREFIXES,
     ArtifactRecord,
     ArtifactSink,
     DatasetNotFoundError,
@@ -32,6 +34,7 @@ from src.shared.python.dataset_tools.registry import (
     UnknownDatasetError,
     build_default_registry,
     find_denylist_violations,
+    find_held_content_violations,
     golden_swing,
     golden_swing_sha256,
 )
@@ -39,8 +42,10 @@ from src.shared.python.dataset_tools.registry import (
 __all__ = [
     "CANONICAL_JOINTS",
     "CI_DENYLIST_EXTENSIONS",
+    "CI_DENYLIST_FILENAMES",
     "COEFFICIENT_LETTERS",
     "GOLDEN_SWING_SHA256",
+    "HELD_CONTENT_PREFIXES",
     "ArtifactRecord",
     "ArtifactSink",
     "CompactSwingDataset",
@@ -54,6 +59,7 @@ __all__ = [
     "UnknownDatasetError",
     "build_default_registry",
     "find_denylist_violations",
+    "find_held_content_violations",
     "golden_swing",
     "golden_swing_sha256",
     "load_compact_swing_dataset",
