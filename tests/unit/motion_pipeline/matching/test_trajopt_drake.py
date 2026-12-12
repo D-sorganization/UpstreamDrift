@@ -55,3 +55,24 @@ def test_drake_trajopt_under_mocked_pydrake_degrades_cleanly() -> None:
     # in an environment with importable real pydrake it solves. Both are
     # valid here — what is forbidden is an exception.
     assert result.metadata.get("backend") == "drake_trajopt"
+
+
+def test_trajopt_frames_pass_velocities_as_qdot_not_qd() -> None:
+    """Regression for #16522: the Drake solve must store velocities in the
+    ``qdot`` field of JointStateFrame; ``qd=`` is not a field and was
+    silently dropped while extra fields were ignored."""
+    import ast
+    import inspect
+
+    import src.shared.python.motion_pipeline.matching.trajopt_drake as mod
+
+    tree = ast.parse(inspect.getsource(mod))
+    keywords: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == "JointStateFrame"
+        ):
+            keywords.update(kw.arg for kw in node.keywords if kw.arg)
+    assert "qdot" in keywords
+    assert "qd" not in keywords

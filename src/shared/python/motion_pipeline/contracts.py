@@ -594,7 +594,7 @@ class SkeletonRig(BaseModel):
 class JointStateFrame(BaseModel):
     """Single frame of joint states."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     timestamp: float = Field(..., description="Frame timestamp (seconds)", ge=0)
     q: list[float] = Field(..., description="Joint positions", min_length=1)

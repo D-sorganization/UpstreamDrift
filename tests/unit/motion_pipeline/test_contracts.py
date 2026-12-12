@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
@@ -612,6 +613,21 @@ class TestJointStateFrame:
         """Test that NaN values raise error."""
         with pytest.raises(ValueError, match="finite"):
             JointStateFrame(timestamp=0.0, q=[float("nan"), 0.1, 0.2])
+
+    def test_qd_alias_rejected(self):
+        """Test that the non-field ``qd=`` kwarg raises instead of being dropped.
+
+        Regression for #16522: trajopt_drake passed velocities as ``qd=``
+        while the field is ``qdot``; with extra fields ignored the
+        velocities were silently lost.
+        """
+        with pytest.raises(ValidationError, match="qd"):
+            JointStateFrame(timestamp=0.0, q=[0.0, 0.1], qd=[0.01, 0.02])  # type: ignore[call-arg]
+
+    def test_unknown_extra_field_rejected(self):
+        """Test that any undeclared field raises ValidationError."""
+        with pytest.raises(ValidationError, match="bogus"):
+            JointStateFrame(timestamp=0.0, q=[0.0, 0.1], bogus=[1.0])  # type: ignore[call-arg]
 
 
 class TestJointTrajectory:
