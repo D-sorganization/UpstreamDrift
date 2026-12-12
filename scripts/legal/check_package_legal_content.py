@@ -1,9 +1,10 @@
 """Legal containment gate for distribution artifacts.
 
 Fails when a wheel or sdist carries content that is held pending license
-disposition (see ``HELD_CONTENT_PREFIXES`` in the dataset registry) or a
-dataset payload extension that must never be distributed. The files may stay
-in git history; they must not reach an installable artifact.
+disposition (see ``HELD_CONTENT_PREFIXES`` in the dataset registry) with a
+dataset payload extension or metadata filename that must never be distributed.
+The files may stay in git history; they must not reach an installable
+artifact.
 
 Usage::
 
@@ -63,7 +64,7 @@ def archive_members(path: Path) -> list[str]:
 
 
 def find_package_violations(members: list[str]) -> list[str]:
-    """Return the archive members that carry held or denylisted content."""
+    """Return archive members with held content and a denylisted payload name."""
     return find_held_content_violations(members)
 
 
