@@ -4,7 +4,7 @@
 This is the user-visible entry point for regenerating per-engine model files
 from the shared anthropometric YAML at
 ``shared/models/golf_humanoid_dimensions.yaml`` (and the companion
-``golf_humanoid_inertia.yaml`` / ``golf_humanoid_topology.yaml``).
+``legacy_simscape_parity/golf_humanoid_inertia.yaml`` / ``golf_humanoid_topology.yaml``).
 
 This script is owned long-term by issue **#4094 (PARITY-MODEL-BUILD)**. The
 Drake-side hook landed first as part of issue **#4108 (DRAKE-1)**; the other

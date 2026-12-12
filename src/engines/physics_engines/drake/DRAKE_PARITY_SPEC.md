@@ -419,8 +419,11 @@ ordering when the dummy links are listed in the same `axis` sequence.
 
 ### 3.3 Inertias
 
-Pulled from `shared/models/golf_humanoid_inertia.yaml` (cross-engine
-issue **PARITY-DIMENSIONS**). Each segment specifies:
+Historical parity constants live in
+`shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml` (cross-engine
+issue **PARITY-DIMENSIONS**). These are not published de Leva parameters; see
+[ADR-0064](../../../../docs/adr/0064-de-leva-inertia-migration.md) for migration
+and physical acceptance gates. Each segment specifies:
 
 ```yaml
 - name: right_upper_arm

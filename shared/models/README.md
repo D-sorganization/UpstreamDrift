@@ -1,6 +1,6 @@
 # Shared Anthropometric Body Model
 
-This directory is the **single source of truth** for the body-segment
+For historical Simscape parity, this directory is the **source** for the body-segment
 geometry, mass distribution, and joint topology of the golf humanoid used by
 every physics-engine wrapper in this repo (Simscape, MuJoCo, Drake,
 Pinocchio, OpenSim).
@@ -15,13 +15,18 @@ See [`src/engines/CROSS_ENGINE_PARITY_SPEC.md`](../../src/engines/CROSS_ENGINE_P
   (issue PARITY-MODEL-BUILD).
 - Hand-edited engine files are forbidden — re-generate from the YAML.
 
+Published anthropometry uses the whole-row de Leva Table 4 JSON provider,
+not these historical cylinder/strut constants. See
+[ADR-0064](../../docs/adr/0064-de-leva-inertia-migration.md) for the migration
+plan and [the quarantine](legacy_simscape_parity/README.md) for retained baselines.
+
 ## Files
 
-| File                            | Purpose                                          |
-| ------------------------------- | ------------------------------------------------ |
-| `golf_humanoid_dimensions.yaml` | Per-segment lengths and visualisation radii      |
-| `golf_humanoid_inertia.yaml`    | Per-segment mass, COM offset, 3×3 inertia tensor |
-| `golf_humanoid_topology.yaml`   | Joint chain (parents, children, types, DOF axes) |
+| File                                                | Purpose                                          |
+| --------------------------------------------------- | ------------------------------------------------ |
+| `golf_humanoid_dimensions.yaml`                     | Per-segment lengths and visualisation radii      |
+| `legacy_simscape_parity/golf_humanoid_inertia.yaml` | Per-segment mass, COM offset, 3×3 inertia tensor |
+| `golf_humanoid_topology.yaml`                       | Joint chain (parents, children, types, DOF axes) |
 
 ## Schema
 
@@ -41,7 +46,7 @@ units_system: SI
   notes:         <str>        # optional commentary
 ```
 
-### `golf_humanoid_inertia.yaml`
+### `legacy_simscape_parity/golf_humanoid_inertia.yaml`
 
 ```yaml
 schema_version: 1
@@ -107,7 +112,7 @@ The whole-body mass at t=0 was 77.61 kg, matching the
 - **Right hand vs left hand asymmetry**: the Simscape model rolls a portion
   of the club inertia into the right hand (`RH`) inertia logs, which is why
   RH and LH have different mass/COM/inertia in
-  `golf_humanoid_inertia.yaml`. This is faithful to the source model but
+  `legacy_simscape_parity/golf_humanoid_inertia.yaml`. This is faithful to the source model but
   may need redistribution when generating engine-native files that prefer a
   symmetric hand model + explicit club mass.
 - **Right-hand grip closure as a kinematic loop**: the Simscape model

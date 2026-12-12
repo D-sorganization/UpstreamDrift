@@ -84,9 +84,14 @@ SHARED_DIMENSIONS_YAML: Path = (
     _REPO_ROOT / "shared" / "models" / "golf_humanoid_dimensions.yaml"
 )
 
-#: Default location of the shared inertia YAML (owned by #4093, PR #4150).
+#: Historical parity only; never use these constants as de Leva anthropometry.
+#: Migration and physical acceptance gates: docs/adr/0064-de-leva-inertia-migration.md.
 SHARED_INERTIA_YAML: Path = (
-    _REPO_ROOT / "shared" / "models" / "golf_humanoid_inertia.yaml"
+    _REPO_ROOT
+    / "shared"
+    / "models"
+    / "legacy_simscape_parity"
+    / "golf_humanoid_inertia.yaml"
 )
 
 #: Default location of the shared topology YAML (owned by #4093, PR #4150).
@@ -209,8 +214,8 @@ class HumanoidDimensions:
     * ``shared/models/golf_humanoid_dimensions.yaml`` — flat
       ``<Name>: {value, units, raw_value, raw_units, source, notes}`` map
       of segment lengths and visualisation radii.
-    * ``shared/models/golf_humanoid_inertia.yaml`` — per-segment masses,
-      COM offsets, and inertia tensors.
+    * ``shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`` —
+      historical per-segment masses, COM offsets, and inertia tensors.
     * ``shared/models/golf_humanoid_topology.yaml`` — joint topology and
       DOF ordering.
 
@@ -303,8 +308,9 @@ def _seg(
 #   Simscape ↔ MuJoCo ↔ Drake ↔ Pinocchio ↔ OpenSim provenance trail. It does
 #   *not* describe the URDF body chain; that lives in
 #   ``shared/models/golf_humanoid_topology.yaml`` (joint graph, no link
-#   geometry) and ``shared/models/golf_humanoid_inertia.yaml`` (per-segment
-#   inertia, no joint info or visualisation radii). Until the per-engine
+#   geometry) and the inertia YAML quarantined in
+#   ``shared/models/legacy_simscape_parity/`` (per-segment inertia, no joint
+#   info or visualisation radii). Until the per-engine
 #   generators in #4094 land an end-to-end mapping from the canonical
 #   inertia + topology YAMLs onto each engine's link/joint format, the
 #   Drake URDF blueprint is materialised here so the on-disk URDF stays
@@ -608,8 +614,8 @@ def load_humanoid_dimensions(
 
     * ``shared/models/golf_humanoid_dimensions.yaml`` — flat
       ``<Name>: {value, units, raw_value, raw_units, source, notes}`` map.
-    * ``shared/models/golf_humanoid_inertia.yaml`` — per-segment masses,
-      COMs, and inertia tensors.
+    * ``shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`` —
+      historical per-segment masses, COMs, and inertia tensors.
     * ``shared/models/golf_humanoid_topology.yaml`` — joint graph + DOF
       ordering.
 

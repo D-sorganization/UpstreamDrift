@@ -1,7 +1,7 @@
 """Tests for the shared anthropometric YAMLs (issue #4093).
 
 Validates `shared/models/golf_humanoid_dimensions.yaml`,
-`shared/models/golf_humanoid_inertia.yaml`, and
+`shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`, and
 `shared/models/golf_humanoid_topology.yaml` — the cross-engine body-model
 source-of-truth referenced by `src/engines/CROSS_ENGINE_PARITY_SPEC.md` §2.6.
 
@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MODELS_DIR = REPO_ROOT / "shared" / "models"
 
 DIMENSIONS_PATH = MODELS_DIR / "golf_humanoid_dimensions.yaml"
-INERTIA_PATH = MODELS_DIR / "golf_humanoid_inertia.yaml"
+INERTIA_PATH = MODELS_DIR / "legacy_simscape_parity/golf_humanoid_inertia.yaml"
 TOPOLOGY_PATH = MODELS_DIR / "golf_humanoid_topology.yaml"
 
 REQUIRED_DIMENSION_KEYS = (
