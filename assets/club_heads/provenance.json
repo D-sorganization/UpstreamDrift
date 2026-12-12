@@ -8,7 +8,11 @@
   "unit_scale_to_m": 0.001,
   "head_frame": "x=target,y=up,z=toe",
   "normalized_head_frame": "x=target,y=up,z=toe",
-  "axis_map_to_normalized": { "target": "+x", "up": "+y", "toe": "+z" },
+  "axis_map_to_normalized": {
+    "target": "+x",
+    "up": "+y",
+    "toe": "+z"
+  },
   "note": "Visual only; head mass and inertia stay as specified.",
   "heads": {
     "Driver 10.5°": {
@@ -129,7 +133,11 @@
       "unit_scale_to_m": 1.0,
       "head_frame": "hosel_origin (0,0,0), +Z shaft bore up, +X face target-ward, +Y toe-ward",
       "normalized_head_frame": "x=target,y=up,z=toe",
-      "axis_map_to_normalized": { "target": "+X", "up": "+Z", "toe": "+Y" },
+      "axis_map_to_normalized": {
+        "target": "+X",
+        "up": "+Z",
+        "toe": "+Y"
+      },
       "face_x_m": 0.0077,
       "hosel_radius_m": 0.0072,
       "face_proud_m": 0.0005000000000000004,
