@@ -81,6 +81,12 @@ class BackendSpec:
             that :class:`SwingOptimizer` runs itself (it needs the iteration
             callback and the scipy method name).
         deprecated: Emit a ``DeprecationWarning`` when selected.
+        fallback: ``True`` when :class:`SwingOptimizer` runs its own scipy
+            path for this entry instead of a ``solve`` callable. At most one
+            backend (``scipy``) is the dispatcher's fallback.
+        entrypoint: Public facade (``module.attribute``) that drives a
+            backend whose ``solve`` is ``None`` and that is not the fallback;
+            the dispatcher refuses such an entry with this name in the error.
     """
 
     name: str
@@ -90,10 +96,16 @@ class BackendSpec:
     install_hint: str
     solve: SolveFn | None = None
     deprecated: bool = False
+    fallback: bool = False
+    entrypoint: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
             raise ValueError("backend name must be non-empty")
+        if self.fallback and self.solve is not None:
+            raise ValueError("a fallback backend must not define solve")
+        if self.entrypoint is not None and not self.entrypoint.strip():
+            raise ValueError("entrypoint must be non-empty when given")
 
 
 _REGISTRY: dict[str, BackendSpec] = {}
@@ -253,6 +265,7 @@ register_backend(
         description="scipy.optimize.minimize with the config's method name",
         available=_always,
         install_hint="scipy is a core dependency",
+        fallback=True,
     )
 )
 register_backend(
@@ -306,5 +319,6 @@ register_backend(
         ),
         available=_always,
         install_hint="scipy is a core dependency",
+        entrypoint="src.shared.python.impact_optimization.solve_impact_trajectory",
     )
 )
