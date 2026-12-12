@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from src.shared.python.core.constants import STANDARD_GRAVITY
 from src.shared.python.core.contracts import (
     check_positive_definite,
     check_symmetric,
@@ -71,7 +72,7 @@ WORLD_UP = np.array([0.0, 0.0, 1.0])
 
 #: Standard gravity [m/s^2]. Used for impulse balances and for reporting head
 #: deceleration in g, the unit a designer reads it in.
-STANDARD_GRAVITY_MPS2 = 9.80665
+STANDARD_GRAVITY_MPS2 = STANDARD_GRAVITY
 
 #: Largest vertical component a travel axis may have and still count as
 #: horizontal. Divot length is a ground-plane measurement, so a travel axis that

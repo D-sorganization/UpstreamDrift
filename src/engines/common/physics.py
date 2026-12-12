@@ -40,7 +40,7 @@ from src.shared.python.core.physics_constants import (
 # Single source of truth for gravity magnitude (#6638 F5): both the ISA model
 # and the gravity vector now use the canonical GRAVITY_FLOAT (== GRAVITY_M_S2,
 # 9.80665), eliminating the previous ~0.05 m/s^2 drift from a local 9.80665.
-STANDARD_GRAVITY: float = 9.80665  # m/s² (exact, per NIST)
+STANDARD_GRAVITY: float = GRAVITY_FLOAT  # m/s² (exact, per NIST)
 GRAVITY_APPROX: float = GRAVITY_FLOAT  # m/s² — alias for backward compat
 GRAVITY_VECTOR: np.ndarray = np.array([0.0, 0.0, -STANDARD_GRAVITY])
 MIN_VALID_ALTITUDE_M: float = 0.0
