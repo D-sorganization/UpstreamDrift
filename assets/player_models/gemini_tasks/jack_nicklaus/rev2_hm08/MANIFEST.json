@@ -32,47 +32,47 @@
       "bytes": 2829
     },
     {
-      "path": "meshes\\jack_nicklaus_head.glb",
+      "path": "meshes/jack_nicklaus_head.glb",
       "sha256": "da4ca725e9d645a739151ca06397c896604cddae7eb851522a0530ae20316373",
       "bytes": 370868
     },
     {
-      "path": "meshes\\jack_nicklaus_head.mtl",
-      "sha256": "0024f29de533aff12da5e681ba79b60a96cb5bd07be1b2255d68cdef134deaca",
-      "bytes": 801
+      "path": "meshes/jack_nicklaus_head.mtl",
+      "sha256": "b5a3d4b3d14f49f1ba73905f94992c74b8bde25b084fc5ef9c55496f0bc373d0",
+      "bytes": 823
     },
     {
-      "path": "meshes\\jack_nicklaus_head.obj",
+      "path": "meshes/jack_nicklaus_head.obj",
       "sha256": "928081ff6f3553f073939e8190d9a1095858f3e9676deec593a9c4a62118436d",
       "bytes": 756398
     },
     {
-      "path": "meshes\\jack_nicklaus_head.stl",
+      "path": "meshes/jack_nicklaus_head.stl",
       "sha256": "b7d6b2df8902d41a19f13b622dd63050bb385ed883f70343853649299f43236e",
       "bytes": 568984
     },
     {
-      "path": "meshes\\jack_nicklaus_head_cap_off.glb",
+      "path": "meshes/jack_nicklaus_head_cap_off.glb",
       "sha256": "03f1e12f049a7f9c95a079e741a067360da5512b07207eaaf9f2f113ec7829bf",
       "bytes": 346524
     },
     {
-      "path": "meshes\\jack_nicklaus_head_cap_off.mtl",
-      "sha256": "4ff88b6f4c36394aade827bbd2e0a7a2246a3b0d2dafd6d733b9ddf94ca45c4f",
-      "bytes": 675
+      "path": "meshes/jack_nicklaus_head_cap_off.mtl",
+      "sha256": "ace38725c8e7d983b5379339d251cae71ed11198bb902d21d92d88892ad6df73",
+      "bytes": 697
     },
     {
-      "path": "meshes\\jack_nicklaus_head_cap_off.obj",
+      "path": "meshes/jack_nicklaus_head_cap_off.obj",
       "sha256": "c1da0c69024defcb6f97216ec460f33c46e29ce94cdc5fab945e14e613abf47b",
       "bytes": 706969
     },
     {
-      "path": "meshes\\jack_nicklaus_head_cap_off.stl",
+      "path": "meshes/jack_nicklaus_head_cap_off.stl",
       "sha256": "6e9185520ddcfaa5c7324b4ba4e5889647045a34800aa96481d3b754716f52eb",
       "bytes": 532584
     },
     {
-      "path": "previews\\jack_nicklaus_hm08_qc.png",
+      "path": "previews/jack_nicklaus_hm08_qc.png",
       "sha256": "016b6359969919afbbad001c4a2f2012cb47b0f33948e492ae6e33cd1ef88926",
       "bytes": 730779
     }
