@@ -13,5 +13,13 @@
   "closure_tolerance_m": 1e-10,
   "passive_substep_s": 0.0001,
   "shaft_source": "response",
+  "tracker_cutoff_hz": 20.0,
+  "tracker_upper_body_omega_rad_s": 30.0,
+  "tracker_leg_omega_rad_s": 30.0,
+  "tracker_zeta": 1.0,
+  "tracker_balance": [60.0, 15.0],
+  "tracker_root_regulation": null,
+  "tracking_joint_limit_rad": 0.2,
+  "tracking_pelvis_limit_m": 0.1,
   "limits_note": "Plausibility limits, not acceptance: published driver swings report hand-on-club forces under about 1 kN and joint torques of a few hundred N m. A result above them is reported implausible with its reasons. closure_tolerance_m is the hand-on-club pose residual each frame is projected to before inverse dynamics; an open weld turns the grip force into a fake external moment. passive_substep_s is the integration step for passive coordinates (a flexible shaft): their rows carry no actuator and no closure force, so they are replaced by their response to the prescribed motion; the Stiff driver chain's highest clamped mode is about 350 Hz, and semi-implicit Euler needs a step well under 2/omega (0.9 ms). shaft_source is where a flexible shaft's bend comes from: \"response\" integrates it from the grip motion; \"reference\" keeps the bundle's bend (fitted to the club markers) and reports the torque its rows need beyond the spring and damper as shaft_mismatch_n_m. A rigid-club fit's grip already carries the head where the markers put it, so integrating a flexible shaft on top of it counts the kick twice (#15150 Z6c)."
 }
