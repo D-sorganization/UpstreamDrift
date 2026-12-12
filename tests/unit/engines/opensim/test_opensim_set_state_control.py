@@ -23,6 +23,9 @@ from src.engines.physics_engines.opensim.python.opensim_physics_engine import ( 
     OpenSimPhysicsEngine,
 )
 from src.shared.python.force_overlay import WrenchKind  # noqa: E402
+from src.shared.python.simulation_backends.zvcf_v2 import (  # noqa: E402
+    AdapterCapability,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
@@ -35,7 +38,12 @@ def _real_opensim_in_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine_module, "opensim", osim)
 
 
-def _engine(tmp_path: Path, with_actuator: bool = True) -> OpenSimPhysicsEngine:
+def _engine(
+    tmp_path: Path,
+    with_actuator: bool = True,
+    with_spring: bool = False,
+    with_controller: bool = False,
+) -> OpenSimPhysicsEngine:
     model = osim.Model()
     model.setName("synthetic_pendulum")
     body = osim.Body("link", 2.0, osim.Vec3(0, -0.5, 0), osim.Inertia(0.01, 0.01, 0.01))
@@ -50,12 +58,17 @@ def _engine(tmp_path: Path, with_actuator: bool = True) -> OpenSimPhysicsEngine:
         osim.Vec3(0, 0, 0),
     )
     model.addJoint(joint)
+    joint.updCoordinate().setName("pin_coord")
     if with_actuator:
         actuator = osim.CoordinateActuator("pin_coord")
         actuator.setName("pin_motor")
         model.addForce(actuator)
         actuator.setCoordinate(joint.updCoordinate())
         actuator.setOptimalForce(1.0)
+    if with_spring:
+        model.addForce(osim.SpringGeneralizedForce("pin_coord"))
+    if with_controller:
+        model.addController(osim.PrescribedController())
     model.initSystem()
     path = tmp_path / "synthetic_pendulum.osim"
     model.printToXML(str(path))
@@ -186,3 +199,26 @@ def test_failed_counterfactual_still_restores_state_and_controls(
         assert q[0] == pytest.approx(0.2) and v[0] == pytest.approx(0.1)
         assert engine._controls is not None
         assert engine._controls[0] == pytest.approx(3.0)
+
+
+def test_capability_is_same_branch_for_pure_coordinate_actuators(
+    tmp_path: Path,
+) -> None:
+    """A ForceSet of CoordinateActuators and an empty ControllerSet certify B."""
+    engine = _engine(tmp_path)
+    assert engine.verified_force_elements
+    assert engine.counterfactual_capability() is AdapterCapability.SAME_BRANCH
+
+
+def test_capability_rejects_a_stateful_force_element(tmp_path: Path) -> None:
+    """A spring carries state the control difference cannot account for."""
+    engine = _engine(tmp_path, with_spring=True)
+    assert not engine.verified_force_elements
+    assert engine.counterfactual_capability() is AdapterCapability.UNSUPPORTED
+
+
+def test_capability_rejects_a_controller_set(tmp_path: Path) -> None:
+    """A controller can add controls beyond the ForceSet allowlist."""
+    engine = _engine(tmp_path, with_controller=True)
+    assert not engine.verified_force_elements
+    assert engine.counterfactual_capability() is AdapterCapability.UNSUPPORTED

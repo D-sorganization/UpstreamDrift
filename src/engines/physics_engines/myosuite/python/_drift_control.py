@@ -115,7 +115,15 @@ class DriftControlMixin:
     def compute_zvcf_v2(
         self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
-        """Return fixed-state acceleration attributable to the input."""
+        """Return fixed-state acceleration attributable to the input.
+
+        MuJoCo's solver inverts the regularised constraint inertia
+        ``(W + R)^-1`` rather than the hard pseudoinverse ``W^+`` used by
+        ``constraint_operators``, so the difference is only ``O(1 - d)``
+        accurate in the solver's regularisation ratio ``d``. Both evaluations
+        must therefore share one active set, which the branch tuple check
+        below enforces.
+        """
         import copy
         import mujoco as mj
 

@@ -756,9 +756,8 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         )
         ctx = p.CreateDefaultContext()
         p.SetPositions(ctx, q)
-        return np.linalg.solve(
-            p.CalcMassMatrixViaInverseDynamics(ctx), p.MakeActuationMatrix() @ tau
-        )
+        mass = zc.checked_mass(p.CalcMassMatrixViaInverseDynamics(ctx))
+        return np.linalg.solve(mass, p.MakeActuationMatrix() @ tau)
 
     def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
         """Rest acceleration including static spring and gravity forces."""
@@ -767,7 +766,11 @@ class DrakePhysicsEngine(BasePhysicsEngine):
         if q is None:
             raise ValueError("q must be provided")
         if not self.is_initialized:
-            return np.array([])
+            raise StateError(
+                "compute_zvbl: plant is not initialized",
+                current_state="uninitialized",
+                required_state="initialized",
+            )
         p = self.plant
         ctx = p.CreateDefaultContext()
         p.SetPositions(ctx, q)

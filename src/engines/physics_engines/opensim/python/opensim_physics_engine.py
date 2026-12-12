@@ -1029,7 +1029,13 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
 
     @property
     def verified_force_elements(self) -> bool:
-        """Check that the loaded force laws permit control isolation."""
+        """Check that the loaded force laws permit control isolation.
+
+        Every ForceSet element must downcast to a stateless
+        ``CoordinateActuator`` (springs, dampers and clutches carry state the
+        control difference cannot account for) and the ControllerSet must be
+        empty so no control bypasses the actuator allowlist.
+        """
         if not self.is_initialized:
             return False
         model, _ = self._loaded()
@@ -1038,7 +1044,7 @@ class OpenSimPhysicsEngine(BasePhysicsEngine):
             model.getNumControls() > 0
             and not model.getControllerSet().getSize()
             and all(
-                forces.get(i).getConcreteClassName() == "CoordinateActuator"
+                opensim.CoordinateActuator.safeDownCast(forces.get(i)) is not None
                 for i in range(forces.getSize())
             )
         )

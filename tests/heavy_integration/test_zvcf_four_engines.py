@@ -45,13 +45,24 @@ MJCF_2DOF = """<mujoco><worldbody><body><joint name="shoulder" axis="0 1 0"/>
 <motor joint="elbow"/></actuator></mujoco>"""
 
 
+def _require_sdk(name: str) -> None:
+    """Skip, never fail, when an optional engine SDK is absent (#16596)."""
+    if name == "opensim":
+        from tests.helpers.opensim_support import require_opensim
+
+        require_opensim()
+    elif name == "myosuite":
+        pytest.importorskip("myosuite.physics.mj_sim_scene")
+    elif name == "drake":
+        pytest.importorskip("pydrake")
+    else:
+        pytest.importorskip("pinocchio")
+
+
 def _opensim(path: Path) -> None:
     from tests.helpers.opensim_support import require_opensim
 
-    try:
-        os = require_opensim()
-    except pytest.skip.Exception as exc:
-        pytest.fail(str(exc))
+    os = require_opensim()
 
     model = os.Model()
     model.setGravity(os.Vec3(0, 0, -9.81))
@@ -73,10 +84,7 @@ def _opensim(path: Path) -> None:
 def _opensim_two_link(path: Path) -> None:
     from tests.helpers.opensim_support import require_opensim
 
-    try:
-        os = require_opensim()
-    except pytest.skip.Exception as exc:
-        pytest.fail(str(exc))
+    os = require_opensim()
 
     model = os.Model()
     model.setGravity(os.Vec3(0, 0, -9.81))
@@ -104,6 +112,7 @@ def _opensim_two_link(path: Path) -> None:
 
 
 def _engine_two_link(name: str, path: Path) -> Any:
+    _require_sdk(name)
     if name == "opensim":
         _opensim_two_link(path)
     factory = import_module(f"src.engines.physics_engines.{name}").Engine
@@ -120,6 +129,7 @@ def _engine_two_link(name: str, path: Path) -> Any:
 
 
 def _engine(name: str, path: Path) -> Any:
+    _require_sdk(name)
     if name == "opensim":
         _opensim(path)
     factory = import_module(f"src.engines.physics_engines.{name}").Engine
@@ -188,7 +198,11 @@ def test_stateful_drive_rejected(tmp_path: Path) -> None:
         engine.compute_zvcf_v2(np.zeros(1), np.zeros(1), np.ones(1))
 
 
-def test_drake_zvbl_before_initialization_returns_empty() -> None:
+def test_drake_zvbl_before_initialization_fails_closed() -> None:
+    """ADR-0062 D4: never publish an empty zvbl/1 from an uninitialized plant."""
+    from src.shared.python.core.contracts import StateError
+
     factory = import_module("src.engines.physics_engines.drake").Engine
     engine = factory(time_step=0.0)
-    assert engine.compute_zvbl(np.zeros(1)).size == 0
+    with pytest.raises(StateError, match="zvbl"):
+        engine.compute_zvbl(np.zeros(1))
