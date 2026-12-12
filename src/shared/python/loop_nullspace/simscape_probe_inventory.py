@@ -7,7 +7,7 @@ top-level inports and weld joints closing the hand-club loop inside the model.
 
 This module reproduces that structural check without MATLAB.  An ``.slx``
 file is a zip archive whose ``simulink/systems/*.xml`` members describe the
-blocks; only the standard library is used.  The inventory is structural
+blocks; XML is parsed with the core ``defusedxml`` dependency.  The inventory is structural
 evidence only: it never grants a capability, and the golf-model
 ``CLOSED_LOOP_SNAPSHOT`` capability stays ``NONE`` until a probe-capable
 variant is built and run in R2025b (see ``simscape_export``).
@@ -18,7 +18,12 @@ from __future__ import annotations
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from xml.etree import ElementTree
+from typing import TYPE_CHECKING
+
+import defusedxml.ElementTree as ElementTree  # type: ignore[import-untyped]
+
+if TYPE_CHECKING:  # annotations only; XML is parsed by defusedxml
+    import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - type annotations only
 
 __all__ = [
     "JointBlock",
@@ -94,7 +99,7 @@ def _joint_blocks(archive: zipfile.ZipFile) -> tuple[JointBlock, ...]:
     return tuple(blocks)
 
 
-def _source_type(block: ElementTree.Element) -> str | None:
+def _source_type(block: ET.Element) -> str | None:
     for param in block.findall("P"):
         if param.get("Name") == "SourceType":
             return param.text

@@ -20,7 +20,7 @@ exported yet; see `docs/development/planning/DV-12583.md`. The golf-model
 | `nsx_build_planar_rig.m` | Builds `NSX_PlanarRig.slx`, the NSX-00 planar golfer as an open tree |
 
 Before building a probe variant, check a candidate model structurally with
-the dependency-free Python inventory
+the MATLAB-free Python inventory
 `src/shared/python/loop_nullspace/simscape_probe_inventory.py`
 (`inventory_slx` / `probe_blockers`): it reads the `.slx` zip XML and reports
 top-level inports/outports and weld joints, reproducing the DV-12583

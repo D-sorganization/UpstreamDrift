@@ -2,8 +2,9 @@
 
 The MATLAB structural probe recorded in DV-12583 found that ``GS3DX_Slim``
 has zero top-level inports (nowhere to apply probe torques) and weld joints
-closing the hand-club loop inside the model.  These tests pin a dependency-free
-Python inventory (zip plus ``simulink/systems/*.xml``) that reproduces those
+closing the hand-club loop inside the model.  These tests pin a MATLAB-free
+Python inventory (zip plus ``simulink/systems/*.xml``, parsed with
+``defusedxml``) that reproduces those
 structural findings without MATLAB, so a future probe-capable variant can be
 checked in CI before any R2025b run is attempted.
 """
@@ -102,6 +103,31 @@ def test_missing_root_system_is_rejected(tmp_path: Path) -> None:
 def test_missing_file_is_rejected(tmp_path: Path) -> None:
     with pytest.raises((ValueError, FileNotFoundError)):
         inventory_slx(tmp_path / "absent.slx")
+
+
+def test_xml_parsing_uses_defusedxml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bandit B314 guard: ``.slx`` XML is never parsed by the stdlib parser."""
+    from defusedxml import ElementTree as DefusedElementTree
+
+    parsed: list[bytes] = []
+    real_fromstring = DefusedElementTree.fromstring
+
+    def _spy(xml: bytes, *args: object, **kwargs: object) -> object:
+        parsed.append(xml)
+        return real_fromstring(xml, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(DefusedElementTree, "fromstring", _spy)
+    path = _write_slx(
+        tmp_path / "defused.slx",
+        _block("Inport", "in"),
+        {"system_1.xml": _block("Reference", "Elbow", "Revolute Joint")},
+    )
+    inventory_slx(path)
+    # Every parse went through defusedxml, including the subsystem file.
+    assert parsed
+    assert any(b"Elbow" in xml for xml in parsed)
 
 
 def test_inventory_is_frozen_value_object(tmp_path: Path) -> None:
