@@ -37,11 +37,11 @@ LOGIN_RATE_LIMIT = "5/minute"
 
 # Use shared limiter - registered with app.state in server.py
 # This ensures proper rate limiting across all routes
-from src.api.rate_limit import limiter
+from src.api.rate_limit import limit
 
 
 @router.post("/register", response_model=UserResponse)
-@limiter.limit(
+@limit(
     REGISTRATION_RATE_LIMIT
 )  # SECURITY: Limit registration to prevent account farming
 async def register_user(
@@ -76,9 +76,7 @@ async def register_user(
 
 
 @router.post("/login", response_model=LoginResponse)
-@limiter.limit(
-    LOGIN_RATE_LIMIT
-)  # SECURITY: Limit login attempts to prevent brute force
+@limit(LOGIN_RATE_LIMIT)  # SECURITY: Limit login attempts to prevent brute force
 async def login(
     request: Request, login_data: LoginRequest, db: Session = Depends(get_db)
 ) -> LoginResponse:

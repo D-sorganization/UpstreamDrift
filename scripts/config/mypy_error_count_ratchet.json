@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "targets": [
+    {
+      "path": "src/api",
+      "max_errors": 9
+    },
+    {
+      "path": "src/shared/python/biomechanics",
+      "max_errors": 0
+    },
+    {
+      "path": "src/shared/python/motion_pipeline",
+      "max_errors": 3
+    },
+    {
+      "path": "src/shared/python/physics",
+      "max_errors": 1
+    },
+    {
+      "path": "src/shared/python/spatial_algebra",
+      "max_errors": 0
+    },
+    {
+      "path": "src/sim_run",
+      "max_errors": 0
+    }
+  ]
+}

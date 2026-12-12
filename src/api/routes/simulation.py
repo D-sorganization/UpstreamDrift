@@ -29,7 +29,7 @@ from ..dependencies import get_logger, get_simulation_service, get_task_manager
 from ..models.requests import SimulationRequest
 from ..models.responses import SimulationResponse
 from ..models.sim_run import RunRecord, RunRequest
-from ..rate_limit import get_limit, limiter
+from ..rate_limit import get_limit, limit
 
 __all__ = ["RunRecord", "RunRequest", "router"]
 
@@ -61,7 +61,7 @@ def _raise_simulation_failure_http_error(err: Any) -> None:
 
 
 @router.post("/simulate", response_model=SimulationResponse)
-@limiter.limit(get_limit("API_LIMIT_SIMULATE", "5/minute"))
+@limit(get_limit("API_LIMIT_SIMULATE", "5/minute"))
 @precondition(
     lambda request, payload, service=None, logger=None: payload is not None,
     "Simulation request must not be None",
@@ -177,7 +177,7 @@ def _map_simulation_exception_to_http_error(
 
 
 @router.post("/simulate/async")
-@limiter.limit(get_limit("API_LIMIT_SIMULATE_ASYNC", "10/minute"))
+@limit(get_limit("API_LIMIT_SIMULATE_ASYNC", "10/minute"))
 async def run_simulation_async(
     request: Request,
     payload: SimulationRequest,
