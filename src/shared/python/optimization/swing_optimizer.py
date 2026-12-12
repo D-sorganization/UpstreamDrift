@@ -59,6 +59,7 @@ from src.shared.python.optimization._swing_models import (
     SwingTrajectory,
 )
 from src.shared.python.optimization.backend_registry import (
+    BackendNotAvailableError,
     BackendSpec,
     get_backend,
     require_backend,
@@ -236,6 +237,12 @@ class SwingOptimizer(ContractChecker):
         backend = get_backend(self.config.solver)
         if backend is not None and backend.solve is not None:
             result, iteration_count = self._run_backend(backend, x0)
+        elif backend is not None and not backend.fallback:
+            raise BackendNotAvailableError(
+                f"backend {backend.name!r} has no SwingOptimizer solve "
+                f"callable; drive it through "
+                f"{backend.entrypoint or 'its own facade'}"
+            )
         else:
             result, iteration_count = self._run_scipy_optimization(x0, callback)
 
