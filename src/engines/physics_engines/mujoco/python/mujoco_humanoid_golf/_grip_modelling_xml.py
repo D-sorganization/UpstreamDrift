@@ -10,6 +10,16 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 logger = get_logger(__name__)
 
 
+def _defaults_fragment_inner(folder_path: Path, filename: str) -> str:
+    """Return a hand file's ``*_defaults.xml`` fragment without mujoco tags."""
+    fragment = folder_path / (Path(filename).stem + "_defaults.xml")
+    if not fragment.is_file():
+        return ""
+    content = fragment.read_text("utf-8")
+    content = re.sub(r"<mujoco[^>]*>", "", content)
+    return content.replace("</mujoco>", "").strip()
+
+
 def prefix_hand_assets(content: str, hand_prefix: str) -> str:
     """Prefix all mesh and material definitions.
 
@@ -156,6 +166,20 @@ def inline_hand_includes(
         raise ValueError("xml_content must be provided")
     extracted_bodies: list[str] = []
     extracted_post_bodies: list[str] = []
+
+    def _inline_defaults_include(match: re.Match[str]) -> str:
+        hand_name = match.group(1).removesuffix("_defaults.xml") + ".xml"
+        inner = _defaults_fragment_inner(folder_path, hand_name)
+        if inner and is_both and "right" in hand_name.lower():
+            # Right-hand materials are rh_-prefixed by get_hand_content.
+            inner = inner.replace('material="black"', 'material="rh_black"')
+        return inner if inner else match.group(0)
+
+    xml_content = re.sub(
+        r'<include[^>]*file="([^"]+_defaults\.xml)"[^>]*/>',
+        _inline_defaults_include,
+        xml_content,
+    )
 
     def extract_sections(filename: str, body_pattern: str) -> str:
         """Extract worldbody and post-worldbody XML content from a hand model."""
