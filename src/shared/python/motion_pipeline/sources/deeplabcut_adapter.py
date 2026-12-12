@@ -68,6 +68,7 @@ class _NoGlobalsUnpickler(pickle.Unpickler):
     """
 
     def find_class(self, module: str, name: str) -> object:
+        """Reject every global lookup to keep unpickling inert."""
         raise pickle.UnpicklingError(
             f"Refusing to unpickle global {module}.{name} from HDF5 attribute"
         )
