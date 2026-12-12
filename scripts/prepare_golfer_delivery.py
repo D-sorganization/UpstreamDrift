@@ -64,7 +64,10 @@ def _output(path: Path | None) -> Path:
         raise ValueError("Scratch output must be under the system temp directory")
     if target.exists():
         raise FileExistsError(f"Refusing to reuse output: {target}")
-    target.mkdir(parents=True)
+    # Postcondition: the root carries no group/world write bits. The reviewed
+    # digest refuses an exposed scratch tree, so the host umask must not decide
+    # whether a completed export can be verified.
+    target.mkdir(mode=0o700, parents=True)
     return target
 
 
