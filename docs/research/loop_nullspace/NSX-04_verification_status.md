@@ -16,8 +16,8 @@ unverified).
 | Measure | Value |
 | --- | --- |
 | Total `torque_capacity` entries | 94 |
-| `VERIFIED` | 58 |
-| `UNVERIFIED` (all `assumed: true`) | 36 |
+| `VERIFIED` | 60 |
+| `UNVERIFIED` (all `assumed: true`) | 34 |
 
 Invariants enforced in CI:
 
