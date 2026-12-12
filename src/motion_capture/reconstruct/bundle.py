@@ -258,6 +258,7 @@ class _Problem:
     def pack(
         self, cams: Sequence[PinholeCamera], joints: Array, lengths: Array
     ) -> Array:
+        """Pack cameras, joints and bone lengths into the parameter vector."""
         parts = []
         for cam in cams[1:]:
             parts.append(
@@ -269,6 +270,7 @@ class _Problem:
         return np.concatenate(parts)
 
     def unpack(self, x: Array) -> tuple[list[PinholeCamera], Array, Array]:
+        """Unpack the parameter vector into cameras, joints and lengths."""
         cams = [self.cams[0]]
         pos = 0
         for cam in self.cams[1:]:
@@ -290,6 +292,7 @@ class _Problem:
         return cams, joints, lengths
 
     def residuals(self, x: Array) -> Array:
+        """Return weighted reprojection and bone-length residuals for ``x``."""
         cams, joints, lengths = self.unpack(x)
         o = self.options
         out = []
@@ -695,6 +698,24 @@ def bundle_adjust(
     )
 
 
+def _required_slots(
+    views: Mapping[str, Mapping[str, Any]], camera_ids: Sequence[str], base_fps: float
+) -> int:
+    """Total frame slots needed so no view frame is dropped on the base clock."""
+    total = 0
+    for cid in camera_ids:
+        payload = views[cid]
+        fps = float(payload["fps"])
+        if "frames_total" in payload:
+            duration_s = float(payload["frames_total"]) / fps
+            total = max(total, int(round(duration_s * base_fps)))
+        for row in payload.get("frames", []):
+            t = frame_index(float(row["time_s"]), base_fps)
+            total = max(total, t + 1)
+    require(total >= 1, "at least one frame slot required")
+    return total
+
+
 def observations_from_views(
     views: Mapping[str, Mapping[str, Any]], camera_ids: Sequence[str]
 ) -> Observations:
@@ -724,17 +745,7 @@ def observations_from_views(
     base_fps = max(float(views[cid]["fps"]) for cid in camera_ids)
 
     # Calculate total required slots across all views so no frames are dropped
-    total = 0
-    for cid in camera_ids:
-        payload = views[cid]
-        fps = float(payload["fps"])
-        if "frames_total" in payload:
-            duration_s = float(payload["frames_total"]) / fps
-            total = max(total, int(round(duration_s * base_fps)))
-        for row in payload.get("frames", []):
-            t = frame_index(float(row["time_s"]), base_fps)
-            total = max(total, t + 1)
-    require(total >= 1, "at least one frame slot required")
+    total = _required_slots(views, camera_ids, base_fps)
 
     px = np.full((len(camera_ids), total, len(names), 2), np.nan)
     conf = np.zeros((len(camera_ids), total, len(names)))
