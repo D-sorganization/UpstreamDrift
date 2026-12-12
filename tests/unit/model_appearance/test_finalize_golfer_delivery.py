@@ -273,7 +273,10 @@ def test_current_uid_follows_the_platform_ownership_model() -> None:
 def test_verified_inventory_accepts_this_host_scratch_root(tmp_path) -> None:
     """The reviewed digest must be computable on the host that runs the CLI."""
     root = tmp_path / "scratch"
-    (root / "models").mkdir(parents=True)
+    # Model the private root the runner creates; a host umask of 002 must not
+    # decide whether the reviewed digest can accept its own scratch tree.
+    root.mkdir(mode=0o700)
+    (root / "models").mkdir()
     payload = b'{"reviewed": true}'
     (root / "delivery-manifest.json").write_bytes(payload)
     assert final._verified_inventory(root, payload) == [

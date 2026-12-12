@@ -257,7 +257,8 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         if self.model is None or self.data is None:
             return
 
-        self.a = pin.aba(self.model, self.data, self.q, self.v, self.tau)
+        tau_total = self.tau + self._joint_damping_torque(self.v)
+        self.a = pin.aba(self.model, self.data, self.q, self.v, tau_total)
         self.v = self.v + self.a * dt
         self.q = pin.integrate(self.model, self.q, self.v * dt)
 
@@ -271,7 +272,8 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         tau = self.tau.copy()
 
         def acceleration(q: np.ndarray, v: np.ndarray) -> np.ndarray:
-            return cast(np.ndarray, pin.aba(self.model, self.data, q, v, tau))
+            tau_total = tau + self._joint_damping_torque(v)
+            return cast(np.ndarray, pin.aba(self.model, self.data, q, v, tau_total))
 
         a1 = acceleration(q0, v0)
         v2 = v0 + 0.5 * dt * a1

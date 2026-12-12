@@ -11,6 +11,7 @@ layouts were verified byte-structure-identical against genuine
 
 from __future__ import annotations
 
+import os
 import pickle
 from pathlib import Path
 
@@ -30,6 +31,12 @@ pytestmark = pytest.mark.unit
 _SCORER = "DLC_resnet50_golfJan1shuffle1_50000"
 _BODYPARTS = ["clubhead", "hosel", "ball"]
 _COORDS = ["x", "y", "likelihood"]
+
+
+def _pickled(payload: object) -> bytes:
+    """Serialize an HDF5 attribute fixture payload (construction only)."""
+    # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle -- test fixture construction, never unpickled here
+    return pickle.dumps(payload, protocol=0)
 
 
 def _golden_data(n_frames: int = 4) -> np.ndarray:
@@ -101,7 +108,7 @@ def _write_h5_table(path: Path, data: np.ndarray) -> Path:
         g.attrs["pandas_type"] = np.bytes_(b"frame_table")
         g.attrs["pandas_version"] = np.bytes_(b"0.15.2")
         g.attrs["table_type"] = np.bytes_(b"appendable_frame")
-        g.attrs["non_index_axes"] = np.bytes_(pickle.dumps([(1, columns)], protocol=0))
+        g.attrs["non_index_axes"] = np.bytes_(_pickled([(1, columns)]))
         g.create_dataset("table", data=rows)
     return path
 
@@ -240,6 +247,17 @@ def test_h5_without_dlc_frame_raises(tmp_path: Path) -> None:
         f.create_dataset("random", data=np.arange(4))
     assert DeepLabCutAdapter.supports(p) is False
     with pytest.raises(ValueError, match="no DeepLabCut-style"):
+        DeepLabCutAdapter().load(p)
+
+
+def test_h5_table_global_reference_refused(tmp_path: Path) -> None:
+    p = _write_h5_table(tmp_path / "videoDLC.h5", _golden_data())
+    columns = [(_SCORER, bp, c) for bp in _BODYPARTS for c in _COORDS]
+    with h5py.File(p, "a") as f:
+        f["df_with_missing"].attrs["non_index_axes"] = np.bytes_(
+            _pickled([(1, columns), (2, os.system)])
+        )
+    with pytest.raises(ValueError, match=r"^Refusing to unpickle global \S+\.system"):
         DeepLabCutAdapter().load(p)
 
 

@@ -1,4 +1,5 @@
 import importlib
+import os
 import sys
 import pytest
 
@@ -95,6 +96,17 @@ def test_scratch_output_path_is_resolved(tmp_path):
     resolved = nested / "out"
     assert delivery._output(nested / "hold" / ".." / "out") == resolved
     assert resolved.is_dir()
+
+
+def test_scratch_output_root_is_private_under_a_permissive_umask(tmp_path):
+    """The reviewed-digest gate rejects an exposed root, so create it private."""
+    previous = os.umask(0o002)
+    try:
+        target = delivery._output(tmp_path / "delivery")
+    finally:
+        os.umask(previous)
+    if os.name != "nt":
+        assert target.stat().st_mode & 0o022 == 0
 
 
 def test_main_reports_the_directory_the_manifest_lives_in(

@@ -597,6 +597,38 @@ class TestCIEnvironmentCompatibility:
         assert install_index < uninstall_index < pytest_index
         assert "--no-build-isolation" in workflow
 
+    def test_cross_engine_leaderboard_checkout_skips_large_submodules(
+        self,
+    ) -> None:
+        """PR #16521 run 48912790784 hit the 30-minute cap in post-cleanup.
+
+        Checkout with ``fetch-depth: 0`` and recursive submodules took
+        ~19 minutes (01:28:19Z-01:47:16Z) for the large model repos,
+        which this report-only job never reads. The pinned Tools tree is
+        fetched separately by the fetch-pinned-tools action, so the main
+        checkout stays shallow and submodule-free like other CI jobs.
+        """
+        try:
+            import yaml
+        except ImportError:
+            pytest.skip("PyYAML is required for workflow structure checks")
+
+        data = yaml.safe_load(
+            (
+                REPO_ROOT / ".github" / "workflows" / "cross-engine-leaderboard.yml"
+            ).read_text(encoding="utf-8")
+        )
+        job = data["jobs"]["regenerate"]
+        checkout = next(
+            step
+            for step in job["steps"]
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+
+        assert checkout["with"]["fetch-depth"] == 1
+        assert checkout["with"].get("submodules") in (None, False, "false")
+        assert int(job["timeout-minutes"]) <= 30
+
     def test_cross_engine_workflows_let_pydantic_resolve_core(self) -> None:
         """Cross-engine jobs must not force an incompatible pydantic-core wheel."""
         workflow_names = [

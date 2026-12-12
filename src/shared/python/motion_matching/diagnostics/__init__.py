@@ -20,6 +20,9 @@ See ``docs/golf-model/INPUT_POSE_INVESTIGATION.md`` for design context.
 
 from __future__ import annotations
 
+import importlib
+from typing import TYPE_CHECKING, Any
+
 from .clubhead_trace import (
     TraceCompareOptions,
     TraceCompareReport,
@@ -28,11 +31,6 @@ from .clubhead_trace import (
     plot_per_axis_timeseries,
     plot_setup_pose_skeletons,
     plot_speed_comparison,
-)
-from .body_target_video import (
-    BodyTargetVideoResult,
-    save_body_target_video,
-    save_c3d_body_video,
 )
 from .forward_kinematics import (
     SegmentLengths,
@@ -62,6 +60,26 @@ from .observability_receipts import (
     TrunkDiagnosticCalculator,
     TrunkObservableKind,
 )
+
+if TYPE_CHECKING:
+    from .body_target_video import (
+        BodyTargetVideoResult,
+        save_body_target_video,
+        save_c3d_body_video,
+    )
+
+_BODY_TARGET_VIDEO_EXPORTS = frozenset(
+    {"BodyTargetVideoResult", "save_body_target_video", "save_c3d_body_video"}
+)
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve the video-export exports lazily (matplotlib is optional)."""
+    if name in _BODY_TARGET_VIDEO_EXPORTS:
+        module = importlib.import_module(f"{__name__}.body_target_video")
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "AttachmentTransform",
