@@ -112,6 +112,49 @@ def lane_reference_zmp(
     )
 
 
+@dataclass(frozen=True)
+class TrackerGains:
+    """Computed-torque tracking controller gains (#15685 K2).
+
+    Defaults mirror the pipeline constants so callers omitting ``gains`` keep
+    the existing controller unchanged. ``upper_body_omega_rad_s``,
+    ``lower_limb_omega_rad_s``, and ``root_regulation`` are kkt-only.
+    """
+
+    omega_rad_s: float = OMEGA_RAD_S
+    zeta: float = 1.0
+    balance: tuple[float, float] | None = BALANCE
+    root_regulation: tuple[float, float] | None = None
+    upper_body_omega_rad_s: float | None = None
+    lower_limb_omega_rad_s: float | None = None
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any] | None) -> TrackerGains:
+        """Build gains from a mapping; omitted keys keep pipeline defaults."""
+        if not raw:
+            return cls()
+
+        def _pair(key: str) -> tuple[float, float] | None:
+            value = raw.get(key)
+            if value is None:
+                return None
+            pair = tuple(float(v) for v in value)
+            if len(pair) != 2:
+                raise ValueError(f"{key} must be a 2-element gain pair")
+            return (pair[0], pair[1])
+
+        upper = raw.get("upper_body_omega_rad_s")
+        lower = raw.get("lower_limb_omega_rad_s")
+        return cls(
+            omega_rad_s=float(raw.get("omega_rad_s", OMEGA_RAD_S)),
+            zeta=float(raw.get("zeta", 1.0)),
+            balance=_pair("balance") if "balance" in raw else BALANCE,
+            root_regulation=_pair("root_regulation"),
+            upper_body_omega_rad_s=None if upper is None else float(upper),
+            lower_limb_omega_rad_s=None if lower is None else float(lower),
+        )
+
+
 def build_tracking_controller(
     sim: fs.FullBodySimulator,
     times: np.ndarray,
@@ -120,16 +163,21 @@ def build_tracking_controller(
     tracking_backend: str = "kkt",
     split_time_s: float | None = None,
     reference_hook: Any = None,
+    gains: TrackerGains | None = None,
 ):
     """Build a computed-torque controller for the selected tracking backend.
 
     ``split_time_s`` (ball impact, GCV-20) splits the kkt controller's
     reference rates at impact, and ``reference_hook`` (closed-loop gaze neck,
     OSV-3d) replaces its position target from the simulated state; the other
-    backends support neither.
+    backends support neither. ``gains`` defaults to the pipeline constants;
+    ``upper_body_omega_rad_s``/``lower_limb_omega_rad_s`` give the kkt backend
+    per-coordinate frequencies (stiff upper body, compliant legs, #15685 K2)
+    and ``root_regulation`` is kkt-only.
     """
     from src.shared.python.motion_matching import full_body_forward_dynamics as fs
 
+    resolved = gains if gains is not None else TrackerGains()
     tracking_backend = validate_tracking_backend(tracking_backend)
     if split_time_s is not None and tracking_backend != "kkt":
         raise ValueError(f"split_time_s needs the kkt backend, not {tracking_backend}")
@@ -137,6 +185,9 @@ def build_tracking_controller(
         raise ValueError(
             f"reference_hook needs the kkt backend, not {tracking_backend}"
         )
+    if resolved.root_regulation is not None and tracking_backend != "kkt":
+        raise ValueError("root_regulation needs the kkt backend")
+    omega: float | np.ndarray = resolved.omega_rad_s
     if tracking_backend == "mj-inverse":
         from src.engines.physics_engines.mujoco.python.inverse_dynamics import (
             tracking_controller_mj_inverse,
@@ -146,9 +197,9 @@ def build_tracking_controller(
             sim,
             times,
             q_track,
-            omega_rad_s=OMEGA_RAD_S,
-            zeta=1.0,
-            balance=BALANCE,
+            omega_rad_s=resolved.omega_rad_s,
+            zeta=resolved.zeta,
+            balance=resolved.balance,
         )
     if tracking_backend == "wrench-qp":
         from src.shared.python.motion_matching.contact_wrench_qp import (
@@ -162,18 +213,36 @@ def build_tracking_controller(
             sim,
             times,
             q_track,
-            omega_rad_s=OMEGA_RAD_S,
-            zeta=1.0,
-            balance=BALANCE,
+            omega_rad_s=resolved.omega_rad_s,
+            zeta=resolved.zeta,
+            balance=resolved.balance,
             config=wrench_config,
+        )
+    if (
+        resolved.upper_body_omega_rad_s is not None
+        or resolved.lower_limb_omega_rad_s is not None
+    ):
+        omega = fs.joint_natural_frequencies(
+            sim,
+            upper_body=(
+                resolved.omega_rad_s
+                if resolved.upper_body_omega_rad_s is None
+                else resolved.upper_body_omega_rad_s
+            ),
+            lower_limb=(
+                resolved.omega_rad_s
+                if resolved.lower_limb_omega_rad_s is None
+                else resolved.lower_limb_omega_rad_s
+            ),
         )
     return fs.tracking_controller(
         sim,
         times,
         q_track,
-        omega_rad_s=OMEGA_RAD_S,
-        zeta=1.0,
-        balance=BALANCE,
+        omega_rad_s=omega,
+        zeta=resolved.zeta,
+        balance=resolved.balance,
+        root_regulation=resolved.root_regulation,
         split_time_s=split_time_s,
         reference_hook=reference_hook,
     )
