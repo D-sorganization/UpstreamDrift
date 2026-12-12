@@ -107,15 +107,16 @@ class TestRouteLaunchEngine:
         mock_factory.assert_called_once_with("mujoco")
 
     def test_web_only_engine_falls_back_to_server(self, monkeypatch) -> None:
+        monkeypatch.delenv("GOLF_DEFAULT_ENGINE", raising=False)
         mock_server = MagicMock()
-        with patch.dict(
-            sys.modules,
-            {
-                "src.api.local_server": MagicMock(main=mock_server),
-                "src.shared.python.launcher_factory": MagicMock(
-                    launch_engine_directly=MagicMock()
-                ),
-            },
+        with (
+            patch.dict(
+                sys.modules, {"src.api.local_server": MagicMock(main=mock_server)}
+            ),
+            patch(
+                "src.shared.python.launcher_factory.launch_engine_directly",
+                MagicMock(),
+            ),
         ):
             lgs.route_launch(_ns(engine="matlab_2d"))
         mock_server.assert_called_once()

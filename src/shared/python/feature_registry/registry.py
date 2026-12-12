@@ -38,6 +38,7 @@ Postconditions:
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import logging
@@ -241,9 +242,11 @@ class CapabilityRegistry:
             else:
                 try:
                     outcome = probe(self._suite_root)
-                except (ImportError, OSError, RuntimeError) as exc:
-                    # A probe should not raise — but if one does we
-                    # surface it as UNAVAILABLE rather than crashing.
+                except Exception as exc:  # noqa: BLE001 - native probe boundary
+                    # A probe should not raise, but native libraries can
+                    # raise anything: under MUJOCO_GL=egl OpenGL raises
+                    # EGLError, which is not an OSError (#16551). Surface
+                    # UNAVAILABLE rather than aborting the whole registry.
                     logger.warning(
                         "Probe for %s raised %s; treating as unavailable",
                         feature.name,
@@ -352,7 +355,10 @@ def _main(argv: list[str]) -> int:
             return 2
         name = argv[check_idx + 1]
         try:
-            report = registry.check(name)
+            # Keep stdout pure JSON: native libraries (EGL/MuJoCo) may
+            # print diagnostics while a probe imports them (#16551).
+            with contextlib.redirect_stdout(err):
+                report = registry.check(name)
         except KeyError as exc:
             _write(err, f"error: {exc}")
             return 2
@@ -367,7 +373,8 @@ def _main(argv: list[str]) -> int:
                 _write(out, f"  fix:     {report.install_command}")
         return 0 if report.available else 1
 
-    reports = registry.snapshot()
+    with contextlib.redirect_stdout(err):
+        reports = registry.snapshot()
     if as_json:
         _write(out, json.dumps([r.to_dict() for r in reports], indent=2))
     else:

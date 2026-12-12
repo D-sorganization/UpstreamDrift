@@ -91,6 +91,16 @@ class NotificationSettings(BaseModel):
     )
 
 
+def _default_engine() -> str:
+    """Return the launcher-selected engine, falling back to MuJoCo.
+
+    ``upstream-drift --engine X`` exports ``GOLF_DEFAULT_ENGINE`` before the
+    server starts, so the web UI preselects the engine the user asked for
+    instead of always opening on MuJoCo (#16551).
+    """
+    return os.environ.get("GOLF_DEFAULT_ENGINE") or "mujoco"
+
+
 class SimulationDefaultsSettings(BaseModel):
     """Default simulation parameters applied at app start.
 
@@ -100,7 +110,7 @@ class SimulationDefaultsSettings(BaseModel):
     """
 
     default_engine: str = Field(
-        default="mujoco",
+        default_factory=_default_engine,
         min_length=1,
         max_length=100,
         description="Engine name preselected on the simulation page.",
