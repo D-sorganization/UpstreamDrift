@@ -2,8 +2,9 @@
 
 :class:`MeshShape` implements the
 :class:`body_part_viz.contracts.BodyPartShape` Protocol. The mesh is
-re-centred on its OBB centroid before storage, decimated to a per-shape
-vertex budget, and then exposed as canonical NumPy arrays.
+re-centred on its axis-aligned bounding-box centroid before storage,
+decimated to a per-shape vertex budget, and then exposed as canonical
+NumPy arrays.
 """
 
 from __future__ import annotations
@@ -156,13 +157,13 @@ class MeshShape:
                 strategy=_check_strategy(decimation_strategy),
             )
 
-        # Re-centre on OBB centroid (computed in input frame).
-        verts = verts - loaded.obb_centroid[None, :]
+        # Re-centre on the axis-aligned bounding-box centroid (input frame).
+        verts = verts - loaded.aabb_centroid[None, :]
 
         return cls(
             vertices=verts,
             faces=faces,
-            rest_dimensions=loaded.obb_extents,
+            rest_dimensions=loaded.aabb_extents,
             source_path=Path(path),
         )
 

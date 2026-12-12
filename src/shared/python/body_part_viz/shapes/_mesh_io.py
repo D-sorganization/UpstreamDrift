@@ -10,6 +10,7 @@ NumPy arrays plus an axis-aligned extents tuple, never a live trimesh object.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -35,26 +36,50 @@ class LoadedMesh:
         ``(V, 3)`` float64 array.
     faces:
         ``(F, 3)`` int64 triangle indices.
-    obb_extents:
+    aabb_extents:
         Axis-aligned extents in mesh-frame XYZ order (length-3 tuple).
-        Kept under the historical ``obb_`` name for compatibility.
-    obb_centroid:
+    aabb_centroid:
         ``(3,)`` float64 axis-aligned bounding-box centroid (input frame).
+
+    Notes
+    -----
+    ``obb_extents`` / ``obb_centroid`` remain as deprecated read-only
+    aliases of the axis-aligned values; they never were oriented bounds.
     """
 
-    __slots__ = ("vertices", "faces", "obb_extents", "obb_centroid")
+    __slots__ = ("vertices", "faces", "aabb_extents", "aabb_centroid")
 
     def __init__(
         self,
         vertices: np.ndarray,
         faces: np.ndarray,
-        obb_extents: tuple[float, float, float],
-        obb_centroid: np.ndarray,
+        aabb_extents: tuple[float, float, float],
+        aabb_centroid: np.ndarray,
     ) -> None:
         self.vertices = vertices
         self.faces = faces
-        self.obb_extents = obb_extents
-        self.obb_centroid = obb_centroid
+        self.aabb_extents = aabb_extents
+        self.aabb_centroid = aabb_centroid
+
+    @property
+    def obb_extents(self) -> tuple[float, float, float]:
+        """Deprecated alias of :attr:`aabb_extents`."""
+        warnings.warn(
+            "LoadedMesh.obb_extents is deprecated; use aabb_extents",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.aabb_extents
+
+    @property
+    def obb_centroid(self) -> np.ndarray:
+        """Deprecated alias of :attr:`aabb_centroid`."""
+        warnings.warn(
+            "LoadedMesh.obb_centroid is deprecated; use aabb_centroid",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.aabb_centroid
 
 
 def _extract_first_mesh(loaded: object):
@@ -136,6 +161,6 @@ def load_mesh(path: Path | str) -> LoadedMesh:
     return LoadedMesh(
         vertices=vertices,
         faces=faces,
-        obb_extents=extents_tuple,
-        obb_centroid=centroid.astype(np.float64),
+        aabb_extents=extents_tuple,
+        aabb_centroid=centroid.astype(np.float64),
     )

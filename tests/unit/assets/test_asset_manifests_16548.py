@@ -97,6 +97,7 @@ def _mesh_extents(path: Path) -> tuple[float, float, float]:
 
     if suffix == ".glb":
         data = path.read_bytes()
+        assert len(data) >= 20, f"{path}: truncated GLB header"
         magic, _version, _length = struct.unpack_from("<4sII", data, 0)
         assert magic == b"glTF", f"{path}: invalid GLB magic"
         json_len, json_type = struct.unpack_from("<II", data, 12)
