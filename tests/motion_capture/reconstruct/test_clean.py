@@ -82,3 +82,59 @@ def test_contracts() -> None:
     short["frames"] = payload["frames"][:2]
     with pytest.raises(Exception, match="at least 3"):
         clean_view(short, OPTS)
+
+
+def test_missing_fit_roundtrip_and_corrupt_uncertainty() -> None:
+    import json
+
+    from src.motion_capture.reconstruct.bundle import observations_from_views
+
+    payload = {
+        "view": "left",
+        "fps": 30,
+        "frames_total": 8,
+        "detector_layout": {"keypoint_names": ["origin", "sparse"]},
+        "frames": [
+            {
+                "time_s": t / 30,
+                "confidence": [1.0, float(t < 2)],
+                "keypoints_px": [[0.0, 0.0], [31.0, 25.0]],
+            }
+            for t in range(8)
+        ],
+    }
+    cleaned, _ = clean_view(payload, OPTS)
+    frames = json.loads(json.dumps(cleaned, allow_nan=False))["frames"]
+    for row in frames:
+        assert row["clean_schema_version"] == "clean_view_v2"
+        assert row["fit_observed_mask"] == [True, False]
+        assert row["fit_px"] == [[0.0, 0.0], [None, None]]
+        assert row["fit_uncertainty_px"][0] > 0
+        assert row["fit_uncertainty_px"][1] is None
+        assert np.isnan(np.asarray(row["fit_px"], dtype=float)[1]).all()
+        assert np.isnan(np.asarray(row["fit_uncertainty_px"], dtype=float)[1])
+    views = {"left": cleaned, "right": cleaned}
+    obs = observations_from_views(views, list(views))
+    # A joint without a fit is dropped, not back-filled from raw detections.
+    assert np.isnan(obs.pixels[0, 0, 1]).all()
+    assert obs.confidence[0, 0, 1] == 0.0
+    cleaned["frames"][0]["fit_uncertainty_px"][1] = 0.0
+    with pytest.raises(ValueError, match="uncertainty"):
+        observations_from_views(views, list(views))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sigma", [0.0, -1.0, True, None, np.inf, np.nan])
+def test_invalid_observed_uncertainty(sigma: object) -> None:
+    from src.motion_capture.reconstruct.clean import validate_clean_frame
+
+    with pytest.raises(ValueError, match="uncertainty"):
+        validate_clean_frame(
+            {
+                "clean_schema_version": CLEAN_SCHEMA_VERSION,
+                "keypoints_px": [[0.0, 0.0]],
+                "fit_px": [[0.0, 0.0]],
+                "fit_observed_mask": [True],
+                "fit_uncertainty_px": [sigma],
+            }
+        )

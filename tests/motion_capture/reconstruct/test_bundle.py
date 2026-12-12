@@ -352,3 +352,45 @@ def test_observations_from_views_unequal_frame_counts_same_fps() -> None:
     assert obs.pixels.shape[1] == 25
     assert getattr(obs, "dropped_frames", 0) == 0
     assert np.isfinite(obs.pixels[1, 24]).all()
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_robust_fit_restores_both_weight_arrays(overflow: bool) -> None:
+    from dataclasses import replace
+
+    from src.motion_capture.reconstruct.bundle import (
+        _Problem,
+        _robust_fit,
+        _reject_and_refit,
+    )
+
+    cams, obs, truth = _scene(RenderOptions(noise_px=1.0, seed=4), n_frames=4)
+    opts = BundleOptions(max_iterations=2)
+    start = np.asarray(truth.joints_3d_m).copy()
+    start[0, 1, 0] += 0.2
+    obs.pixels[0, 0, 1] += 100
+
+    def fresh() -> _Problem:
+        p = _Problem(
+            cams, obs, start, DEFAULT_LENGTHS_M, DEFAULT_LENGTHS_M, opts, JOINT_NAMES
+        )
+        p.seg_weights[:] = 0.75
+        return p
+
+    problem = fresh()
+    baseline = fresh()
+    x = problem.x0
+    if overflow:
+        # Overflow the segment standardization after reprojection reweighting.
+        with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+            _robust_fit(problem, obs, replace(opts, sigma_bone_m=1e-315))
+    else:
+        x, _, _ = _robust_fit(problem, obs, opts)
+    np.testing.assert_array_equal(problem.weights, baseline.weights)
+    np.testing.assert_array_equal(problem.seg_weights, baseline.seg_weights)
+    if not overflow:
+        fitted, rejected, _, _ = _reject_and_refit(problem, obs, opts, x)
+        expected, mask, _, _ = _reject_and_refit(baseline, obs, opts, x)
+        assert rejected.any()
+        np.testing.assert_array_equal(rejected, mask)
+        np.testing.assert_allclose(fitted, expected, atol=1e-9, rtol=1e-7)

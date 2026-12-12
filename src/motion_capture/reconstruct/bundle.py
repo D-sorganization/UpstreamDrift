@@ -769,6 +769,16 @@ def observations_from_views(
         )
         seen_t: set[int] = set()
         for row in payload.get("frames", []):
+            if payload.get("schema_version") == CLEAN_SCHEMA_VERSION or any(
+                key in row
+                for key in (
+                    "fit_px",
+                    "fit_uncertainty_px",
+                    "fit_observed_mask",
+                    "clean_schema_version",
+                )
+            ):
+                validate_clean_frame(row)
             t = frame_index(float(row["time_s"]), base_fps)
             if 0 <= t < total and t not in seen_t:
                 conf[c, t] = np.asarray(row["confidence"], dtype=float)

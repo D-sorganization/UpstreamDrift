@@ -128,6 +128,10 @@ def clean_view(
     with confidence below ``min_confidence`` are treated as unobserved.
     Postcondition: the cleaned payload has the same frames and keypoint order;
     rejected observations have confidence 0 and untouched coordinates.
+    In clean_view_v2, fit_observed_mask marks available smoother estimates,
+    including predictions across gaps. Raw detections keep their own confidence.
+    Missing fits have two null coordinates and null uncertainty. The scalar
+    uncertainty in pixels is the larger posterior axis standard deviation.
     """
     require(0.0 <= min_confidence <= 1.0, "min_confidence in [0, 1]", min_confidence)
     names, px, conf, fps = _tracks(payload)
