@@ -29,6 +29,7 @@ environments where ``pydrake`` is unavailable. Only the loader
 from __future__ import annotations
 
 import copy
+import math
 import xml.etree.ElementTree as ET  # noqa: N817, S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # construction only; minidom is defusedxml
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -847,7 +848,7 @@ def _emit_segment(root: ET.Element, seg: SegmentSpec) -> None:
             origin=(seg.origin_xyz, seg.origin_rpy),
             dof_opts=(
                 j.axes[0],
-                j.limits[0] if j.limits else (-3.14159, 3.14159),
+                j.limits[0] if j.limits else (-math.pi, math.pi),
                 j.damping,
             ),
         )
@@ -881,7 +882,7 @@ def _emit_segment(root: ET.Element, seg: SegmentSpec) -> None:
             jname = j.name if n_axes == 1 else f"{j.name}_{idx + 1}"
             origin_xyz = seg.origin_xyz if idx == 0 else (0.0, 0.0, 0.0)
             origin_rpy = seg.origin_rpy if idx == 0 else (0.0, 0.0, 0.0)
-            limit_pair = j.limits[idx] if j.limits else (-3.14159, 3.14159)
+            limit_pair = j.limits[idx] if j.limits else (-math.pi, math.pi)
             _add_joint(
                 root,
                 name=jname,
