@@ -324,15 +324,21 @@ def route_launch(args: argparse.Namespace) -> None:
     if engine_arg:
         # Direct engine launch (legacy support)
         try:
-            from src.shared.python.launcher_factory import launch_engine_directly
+            from src.shared.python.launcher_factory import (
+                WEB_ONLY_ENGINES,
+                launch_engine_directly,
+            )
         except ImportError:
             # Fallback if PYTHONPATH is not set correctly
             path.append(getcwd())
-            from src.shared.python.launcher_factory import launch_engine_directly
+            from src.shared.python.launcher_factory import (
+                WEB_ONLY_ENGINES,
+                launch_engine_directly,
+            )
 
-        # Check if engine is web-only
-        web_only_engines = {"matlab_2d", "matlab_3d"}
-        if engine_arg in web_only_engines:
+        # Engines without a standalone desktop GUI run through the web UI,
+        # which reads GOLF_DEFAULT_ENGINE to preselect the engine.
+        if engine_arg in WEB_ONLY_ENGINES:
             logger.info(
                 "Engine '%s' requires the web UI. Launching web UI instead...",
                 engine_arg,

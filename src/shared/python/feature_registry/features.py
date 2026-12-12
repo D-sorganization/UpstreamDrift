@@ -109,7 +109,7 @@ FEATURES: tuple[Feature, ...] = (
         name="api",
         display_name="API server",
         description="FastAPI/Uvicorn HTTP API and core routes.",
-        probe_key=None,
+        probe_key="api",
         install_channel="pip-extra",
         install_command="pip install upstream-drift",
         pip_extra=None,
@@ -219,6 +219,21 @@ FEATURES: tuple[Feature, ...] = (
         approx_size_mb=0,
         tier="experimental",
         depends_on=("mujoco",),
+    ),
+    Feature(
+        name="matlab",
+        display_name="MATLAB / Simscape",
+        description="MATLAB engine and Simscape Multibody golf models (R2025b).",
+        probe_key="matlab",
+        install_channel="external",
+        install_command=(
+            "# Install MATLAB R2025b with Simscape Multibody; "
+            "see docs/help/matlab_suite.md"
+        ),
+        pip_extra=None,
+        docker_stage=None,
+        approx_size_mb=0,
+        tier="experimental",
     ),
     # ---- Pose estimation backends ---------------------------------------
     Feature(
