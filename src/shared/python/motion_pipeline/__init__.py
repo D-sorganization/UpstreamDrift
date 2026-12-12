@@ -27,6 +27,7 @@ from src.shared.python.motion_pipeline.contracts import (
     MuscleActivationFrame,
     MuscleActivationTrajectory,
     SkeletonRig,
+    StrictPhysicalModel,
     TorqueFrame,
     TorqueTrajectory,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "MuscleActivationFrame",
     "MuscleActivationTrajectory",
     "SkeletonRig",
+    "StrictPhysicalModel",
     "TorqueFrame",
     "TorqueTrajectory",
 ]
