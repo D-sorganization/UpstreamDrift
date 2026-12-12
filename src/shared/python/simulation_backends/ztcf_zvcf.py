@@ -59,6 +59,7 @@ import numpy as np
 from src.shared.python.core.contracts import check_finite, require
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
+    AffineOperators,
     constrained_acceleration_at,
     decompose_affine_constrained,
     is_constrained_provider,
@@ -752,10 +753,12 @@ def decompose_affine_unconstrained(
         q=q,
         v=v,
         tau=tau,
-        mass_matrix=mass,
-        actuation_matrix=actuation_matrix,
+        operators=AffineOperators(
+            mass_matrix=mass,
+            actuation_matrix=actuation_matrix,
+            constraint_jacobian=np.empty((0, mass.shape[0] if mass.ndim else 0)),
+        ),
         bias_and_passive_forces=bias_and_passive_forces,
         static_bias_forces=static_bias_forces,
-        constraint_jacobian=np.empty((0, mass.shape[0] if mass.ndim else 0)),
         jdot_v=[],
     )

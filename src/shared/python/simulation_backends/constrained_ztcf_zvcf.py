@@ -50,6 +50,7 @@ from .zvcf_v2 import (
 )
 
 __all__ = [
+    "AffineOperators",
     "decompose_affine_constrained",
     "ConstrainedCounterfactuals",
     "constrained_acceleration_at",
@@ -345,29 +346,43 @@ def _check_residual(residual: Array, name: str, limit: float = 1e-13) -> None:
         raise ZvcfContractError(f"{name} residual exceeds {limit}")
 
 
+@dataclass(frozen=True)
+class AffineOperators:
+    """Configuration-dependent linear operators of one constrained state.
+
+    Attributes:
+        mass_matrix: Symmetric positive-definite ``(n, n)`` mass matrix ``M``.
+        actuation_matrix: ``(n, k)`` input map ``B``.
+        constraint_jacobian: ``(m, n)`` closure Jacobian ``J``.
+    """
+
+    mass_matrix: ArrayLike
+    actuation_matrix: ArrayLike
+    constraint_jacobian: ArrayLike
+
+
 def decompose_affine_constrained(
     *,
     q: ArrayLike,
     v: ArrayLike,
     tau: ArrayLike,
-    mass_matrix: ArrayLike,
-    actuation_matrix: ArrayLike,
+    operators: AffineOperators,
     bias_and_passive_forces: ArrayLike,
     static_bias_forces: ArrayLike,
-    constraint_jacobian: ArrayLike,
     jdot_v: ArrayLike,
 ) -> AffineDecompositionResult:
     """Split M a = B tau - h + J.T lambda at one state on a fixed branch.
 
     Supply h(q,v) and h(q,0) including all input-independent force elements.
-    The same M, B and J must apply at rest. Coordinates are minimal (nq=nv).
+    All of ``operators`` must be evaluated at the same configuration ``q``.
+    Coordinates are minimal (nq=nv).
     """
-    mass = real_array(mass_matrix, "mass")
-    jac = real_array(constraint_jacobian, "jacobian")
+    mass = real_array(operators.mass_matrix, "mass")
+    jac = real_array(operators.constraint_jacobian, "jacobian")
     h, g = constraint_operators(mass, jac)
     n = len(mass)
     velocity, actuation, control = validate_affine_inputs(
-        q, v, tau, actuation_matrix, n
+        q, v, tau, operators.actuation_matrix, n
     )
     bias = real_array(bias_and_passive_forces, "bias", (n,))
     static = real_array(static_bias_forces, "static bias", (n,))
