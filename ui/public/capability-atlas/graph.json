@@ -226,6 +226,48 @@
       "id": "chat.transport"
     },
     {
+      "feature_id": "club_fitting.flex_comparison",
+      "title": "Club-Fitting Flex Comparison Sheet",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/shared/python/club_fitting/flex_comparison.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless Python core only: the comparison sheet renders with Matplotlib Agg in club_fitting.flex_comparison, and a PyQt6 view of it is frozen by #16492.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "Every flex's flight overlaid (side and plan) with its impact shaft centreline and a table of head speed, ball speed, carry, side and face.",
+      "id": "club_fitting.flex_comparison"
+    },
+    {
+      "feature_id": "club_fitting.flex_sweep",
+      "title": "Club-Fitting Flex Sweep (Same Hand Motion, Every Flex)",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/shared/python/club_fitting/flex_sweep.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless Python core only: the sweep runs in club_fitting.flex_sweep and its CLI, and the Club Fitting panel is frozen by the #16492 PyQt6 feature freeze.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "The same grip track through every flex rating and stiffness scale, reporting head speed, dynamic loft, launch, spin and carry per point with the EI provenance and the owner's disclosures; an open-loop, same-motion answer, not a speed-potential model.",
+      "id": "club_fitting.flex_sweep"
+    },
+    {
+      "feature_id": "club_fitting.shaft_report",
+      "title": "Club-Fitting Shaft Report Pages And Tables",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/shared/python/club_fitting/shaft_report.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless Python core only: the report pages and tables are written by club_fitting.shaft_report, and a PyQt6 viewer is frozen by #16492.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "One page per flex with lead and droop against time, the bend-rate check, and JSON and Markdown tables that carry the EI provenance and the disclosures.",
+      "id": "club_fitting.shaft_report"
+    },
+    {
       "feature_id": "dev.pose_subscriber_demo",
       "title": "Pose subscriber developer demo",
       "status": "exempt",
@@ -373,6 +415,20 @@
       ],
       "notes": "",
       "id": "external.sibling_repository_tiles"
+    },
+    {
+      "feature_id": "flexible_shaft_default",
+      "title": "Flexible Chain Shaft Is The Golfer Model Default",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/shared/python/motion_matching/execution/spec_revisions.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless Python core only: the current golfer model resolves the flexible chain shaft (Stiff) in spec_revisions, and the PyQt6 Model Explorer shaft display is frozen with every widget, layout and UI PR by #16492 for six months, so no PyQt6 file may change.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "The driver and 7-iron reference specs are regenerated on the Stiff chain shaft, and a rigid club is only the explicit ballpark_rigid fallback, which logs a warning and is refused by the canonical golfer gate (#15684).",
+      "id": "flexible_shaft_default"
     },
     {
       "feature_id": "launcher.docker_management",
@@ -3663,7 +3719,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "41cf2ccf8c204d04a9d48fd9ceff50f4778c216a8023f5d8be894382be073b09",
+    "src/config/feature_parity.json": "b0d05b90e4b6149a70038e9aabfb7eeae06c774844a304525e49901cdf48509e",
     "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
     "src/tools/capture_rig/workflow.py": "816a2932ee0bfea69aa244eb005abba3de938bdfc956b2632910258b30b1ee29"
   }

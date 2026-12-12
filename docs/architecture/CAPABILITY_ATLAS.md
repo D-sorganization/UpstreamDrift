@@ -4,7 +4,7 @@
 
 [Open the Interactive Reference](../../ui/public/capability-atlas/index.html)
 
-**73 launcher tiles · 88 feature contracts.**
+**73 launcher tiles · 92 feature contracts.**
 This catalog follows the existing launcher and parity registries. A registry
 status is not a runtime health check or scientific validation.
 
@@ -206,6 +206,9 @@ flowchart LR
 | Canonical-core estimation/comparison workspaces | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/canonical_core/estimation.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/pages/CanonicalCoreShell.tsx) |
 | Live app/engine context in chat | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/launcher_sidekick_sidebar.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/services/chat_app_context.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/ui/ChatContextChip.tsx) |
 | AI chat transport (message send/stream) | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/launcher_sidekick_sidebar.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/chat_ws.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/pages/Chat.tsx) |
+| Club-Fitting Flex Comparison Sheet | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/club_fitting/flex_comparison.py) |
+| Club-Fitting Flex Sweep (Same Hand Motion, Every Flex) | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/club_fitting/flex_sweep.py) |
+| Club-Fitting Shaft Report Pages And Tables | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/club_fitting/shaft_report.py) |
 | Pose subscriber developer demo | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/pose_subscriber_demo/__main__.py) |
 | Diagnostics + integrations-health panel | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/integrations_health_panel.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/diagnostics.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/ui/DiagnosticsPanel.tsx) |
 | Document library / project map viewer | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/library_widget.py) |
@@ -215,6 +218,7 @@ flowchart LR
 | Export/recording parity (HDF5/MAT/C3D/CSV/video, persisted recordings) | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/data_io/export.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/recordings.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/simulation/RecordingsPanel.tsx) |
 | Time-based native video export with full-, half- and quarter-speed clips and an impact slow-motion clip | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/native_viewer_export/cli.py) |
 | Tiles that open sibling model repositories | exempt |  |
+| Flexible Chain Shaft Is The Golfer Model Default | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/motion_matching/execution/spec_revisions.py) |
 | Docker engine management dialog | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/docker_manager.py) |
 | Embedded tool host (tabs + docks) | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/embedded_host.py) |
 | MCP server configuration writer/preferences | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/mcp_config_writer.py) |

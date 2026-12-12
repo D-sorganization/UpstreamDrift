@@ -7,7 +7,7 @@ Generated from [`src/config/feature_parity.json`](../../src/config/feature_parit
 The PyQt6 desktop app is the canonical model; the web app must match
 (epic #7462, registry mechanism #7445).
 
-**Summary:** 52 parity · 17 gap · 19 exempt (12 pending decision in #7460).
+**Summary:** 52 parity · 17 gap · 23 exempt (12 pending decision in #7460).
 
 | Feature | Status | PyQt6 | API | Web | Tracking |
 | --- | --- | --- | --- | --- | --- |
@@ -25,6 +25,9 @@ The PyQt6 desktop app is the canonical model; the web app must match
 | `canonical_core.workspaces`<br>Canonical-core estimation/comparison workspaces | ✅ parity | `src/tools/canonical_core/estimation.py` | — | `ui/src/pages/CanonicalCoreShell.tsx` | — |
 | `chat.live_context`<br>Live app/engine context in chat | ✅ parity | `src/launchers/launcher_sidekick_sidebar.py` | `src/api/services/chat_app_context.py` | `ui/src/components/ui/ChatContextChip.tsx` | — |
 | `chat.transport`<br>AI chat transport (message send/stream) | ✅ parity | `src/launchers/launcher_sidekick_sidebar.py` | `src/api/routes/chat_ws.py` | `ui/src/pages/Chat.tsx` | — |
+| `club_fitting.flex_comparison`<br>Club-Fitting Flex Comparison Sheet | ⚪ exempt | — | `src/shared/python/club_fitting/flex_comparison.py` | — | Headless Python core only: the comparison sheet renders with Matplotlib Agg in club_fitting.flex_comparison, and a PyQt6 view of it is frozen by #16492. |
+| `club_fitting.flex_sweep`<br>Club-Fitting Flex Sweep (Same Hand Motion, Every Flex) | ⚪ exempt | — | `src/shared/python/club_fitting/flex_sweep.py` | — | Headless Python core only: the sweep runs in club_fitting.flex_sweep and its CLI, and the Club Fitting panel is frozen by the #16492 PyQt6 feature freeze. |
+| `club_fitting.shaft_report`<br>Club-Fitting Shaft Report Pages And Tables | ⚪ exempt | — | `src/shared/python/club_fitting/shaft_report.py` | — | Headless Python core only: the report pages and tables are written by club_fitting.shaft_report, and a PyQt6 viewer is frozen by #16492. |
 | `dev.pose_subscriber_demo`<br>Pose subscriber developer demo | ⚪ exempt | `src/tools/pose_subscriber_demo/__main__.py` | — | — | Developer demonstration of the realtime pose pub-sub contract, not an end-user feature. |
 | `diagnostics.integrations_health`<br>Diagnostics + integrations-health panel | ✅ parity | `src/launchers/integrations_health_panel.py` | `src/api/routes/diagnostics.py` | `ui/src/components/ui/DiagnosticsPanel.tsx` | — |
 | `docs.document_library`<br>Document library / project map viewer | ⚪ exempt | `src/launchers/library_widget.py` | — | — | Desktop documentation browser; desktop-only candidate pending #7460. — **pending decision (#7460)** |
@@ -34,6 +37,7 @@ The PyQt6 desktop app is the canonical model; the web app must match
 | `export.recordings_downloads`<br>Export/recording parity (HDF5/MAT/C3D/CSV/video, persisted recordings) | ✅ parity | `src/shared/python/data_io/export.py` | `src/api/routes/recordings.py` | `ui/src/components/simulation/RecordingsPanel.tsx` | — |
 | `export.video_speed_variants`<br>Time-based native video export with full-, half- and quarter-speed clips and an impact slow-motion clip | ⚪ exempt | `src/tools/native_viewer_export/cli.py` | — | — | Headless CLI batch export of mp4 clips (60 fps, 1x, 0.5x and 0.25x, optional 0.1x impact window; the motion-matching video export writes the same three variants through export_video_variants) through each engine's desktop viewer; no web route renders or serves these clips, so there is no browser equivalent until one is added (GCV-14, #11720, epic #11706). |
 | `external.sibling_repository_tiles`<br>Tiles that open sibling model repositories | ⚪ exempt | — | — | — | These tiles open checkouts of separate repositories (shared model repos and the Movement Optimizer provider) and have no UI of their own in this repository. |
+| `flexible_shaft_default`<br>Flexible Chain Shaft Is The Golfer Model Default | ⚪ exempt | — | `src/shared/python/motion_matching/execution/spec_revisions.py` | — | Headless Python core only: the current golfer model resolves the flexible chain shaft (Stiff) in spec_revisions, and the PyQt6 Model Explorer shaft display is frozen with every widget, layout and UI PR by #16492 for six months, so no PyQt6 file may change. |
 | `launcher.docker_management`<br>Docker engine management dialog | ⚪ exempt | `src/launchers/docker_manager.py` | — | — | Manages the local Docker daemon from the desktop; desktop-only candidate pending #7460. — **pending decision (#7460)** |
 | `launcher.embedded_tabs_docks`<br>Embedded tool host (tabs + docks) | ⚪ exempt | `src/launchers/embedded_host.py` | — | — | Desktop windowing composition is explicitly desktop-only per ADR-0028 (React shell uses routes, not embedded Qt docks). |
 | `launcher.mcp_config`<br>MCP server configuration writer/preferences | ⚪ exempt | `src/launchers/mcp_config_writer.py` | — | — | Writes local MCP configuration files for desktop AI integrations; desktop-only candidate pending #7460. — **pending decision (#7460)** |
