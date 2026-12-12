@@ -22,6 +22,9 @@ import sys
 import threading
 from typing import Any
 
+import numpy as np
+
+from src.api.models.requests import MAX_SIMULATION_STEPS
 from src.api.models.responses import SimulationErrorInfo
 from src.shared.python.core.error_utils import SimulationBusyError
 from src.sim_run.models import (
@@ -36,6 +39,36 @@ from src.sim_run.validation import validate_result
 
 logger = logging.getLogger(__name__)
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+# Engines whose runtime ships in this repository rather than a distribution.
+_IN_REPO_ENGINES = frozenset({"pendulum", "golf_swing_pendulum", "putting_green"})
+_ENGINE_DISTRIBUTIONS: dict[str, tuple[str, ...]] = {
+    "drake": ("drake",),
+    "pinocchio": ("pin", "pinocchio"),
+    "opensim": ("opensim",),
+    "myosim": ("myosuite",),
+    "jaxsim": ("jaxsim",),
+    "mujoco": ("mujoco",),
+}
+_DEFAULT_TIMESTEP = 0.001
+_MAX_CONTROL_PROBE_STEPS = 10
+_RESPONSE_TOLERANCE = 1e-9
+
+
+class WorkerEngineError(RuntimeError):
+    """Base error for a worker that cannot produce an honest simulation result."""
+
+
+class UnsupportedEngineError(WorkerEngineError):
+    """The requested engine has no usable runtime in this worker."""
+
+
+class EngineExecutionError(WorkerEngineError):
+    """The engine ran but did not produce a trustworthy result."""
+
+
+class ControlUnresponsiveError(EngineExecutionError):
+    """Control input did not change the trajectory, so the run is not a simulation."""
 
 
 @dataclass(frozen=True)
@@ -124,16 +157,249 @@ def get_repo_sha(repo_root: Path | None = None) -> str:
     return "0" * 40
 
 
+def _load_engine(engine_type: str) -> Any:
+    """Load the real engine runtime for ``engine_type`` or fail closed."""
+    from src.engines.loaders import LOADER_MAP
+    from src.shared.python.data_io.common_utils import GolfModelingError
+    from src.shared.python.engine_core.engine_registry import EngineType
+
+    try:
+        resolved = EngineType(engine_type)
+    except ValueError as exc:
+        raise UnsupportedEngineError(
+            f"unsupported engine {engine_type!r}: no EngineType is registered"
+        ) from exc
+    loader = LOADER_MAP.get(resolved)
+    if loader is None:
+        raise UnsupportedEngineError(
+            f"unsupported engine {engine_type!r}: no loader is registered"
+        )
+    try:
+        return loader(_REPO_ROOT)
+    except (GolfModelingError, ImportError, OSError, RuntimeError, ValueError) as exc:
+        raise UnsupportedEngineError(
+            f"unsupported engine {engine_type!r}: runtime unavailable ({exc})"
+        ) from exc
+
+
+def _runtime_engine_version(engine_type: str) -> str | None:
+    """Return the loaded runtime's version, never a hard-coded stub."""
+    if engine_type in _IN_REPO_ENGINES:
+        from src.shared.python.version_info import resolve_app_version
+
+        return resolve_app_version(_REPO_ROOT).strip() or None
+    from importlib import metadata
+
+    for distribution in _ENGINE_DISTRIBUTIONS.get(engine_type, ()):
+        try:
+            return metadata.version(distribution).strip() or None
+        except metadata.PackageNotFoundError:
+            continue
+    return None
+
+
+def _require_runtime_version(engine_type: str, version: str | None) -> str:
+    """Refuse to report success without a version resolved from the runtime."""
+    if not version:
+        raise EngineExecutionError(
+            f"engine {engine_type!r} reports no runtime version; "
+            "refusing to stamp a stub"
+        )
+    return version
+
+
+def _initial_state(engine: Any, request: RunRequest) -> tuple[np.ndarray, np.ndarray]:
+    """Return the engine's state with any requested initial state overlaid."""
+    q_raw, v_raw = engine.get_state()
+    q = np.asarray(q_raw, dtype=float)
+    v = np.asarray(v_raw, dtype=float)
+    requested = request.initial_state or {}
+    for key in ("q", "positions"):
+        if key in requested:
+            q = np.asarray(requested[key], dtype=float)
+            break
+    for key in ("v", "velocities", "qd"):
+        if key in requested:
+            v = np.asarray(requested[key], dtype=float)
+            break
+    if q.shape != np.shape(q_raw) or v.shape != np.shape(v_raw):
+        raise EngineExecutionError(
+            "initial_state must match the engine state shapes "
+            f"{np.shape(q_raw)} and {np.shape(v_raw)}"
+        )
+    if not (np.all(np.isfinite(q)) and np.all(np.isfinite(v))):
+        raise EngineExecutionError("initial_state must contain only finite values")
+    return q, v
+
+
+def _control_sequence(
+    control_inputs: list[dict[str, Any]] | None, steps: int
+) -> list[np.ndarray | None]:
+    """Expand sparse control entries to one per step, holding the last value."""
+    sequence: list[np.ndarray | None] = [None] * steps
+    if not control_inputs:
+        return sequence
+    held: np.ndarray | None = None
+    for index in range(steps):
+        if index < len(control_inputs):
+            entry = control_inputs[index]
+            if isinstance(entry, dict):
+                for key in ("torques", "control", "u"):
+                    if key in entry:
+                        held = np.asarray(entry[key], dtype=float)
+                        break
+            elif isinstance(entry, (list, tuple, np.ndarray)):
+                held = np.asarray(entry, dtype=float)
+        sequence[index] = held
+    return sequence
+
+
+def _row(engine: Any) -> list[float]:
+    """Return ``[time, q..., v...]`` for the engine's current state."""
+    q, v = engine.get_state()
+    state = np.concatenate((np.asarray(q, float), np.asarray(v, float)))
+    return [float(engine.get_time()), *state.tolist()]
+
+
+def _rollout(
+    engine: Any,
+    q0: np.ndarray,
+    v0: np.ndarray,
+    steps: int,
+    timestep: float,
+    controls: list[np.ndarray | None] | None,
+) -> list[list[float]]:
+    """Step the engine ``steps`` times from ``(q0, v0)`` and record every state."""
+    engine.reset()
+    engine.set_state(q0, v0)
+    engine.forward()
+    rows = [_row(engine)]
+    for index in range(steps):
+        control = controls[index] if controls is not None else None
+        if control is not None:
+            engine.set_control(control)
+        engine.step(timestep)
+        rows.append(_row(engine))
+    return rows
+
+
+def _require_real_step(engine_type: str, rows: list[list[float]], steps: int) -> None:
+    """Refuse a result whose engine never advanced time or went non-finite."""
+    if steps < 1 or len(rows) != steps + 1:
+        raise EngineExecutionError(
+            f"engine {engine_type!r} executed {len(rows) - 1} of {steps} steps"
+        )
+    elapsed = float(rows[-1][0]) - float(rows[0][0])
+    if elapsed <= 0.0:
+        raise EngineExecutionError(
+            f"engine {engine_type!r} did not advance simulation time for any step"
+        )
+    try:
+        states = np.asarray([row[1:] for row in rows], dtype=float)
+    except ValueError as exc:
+        raise EngineExecutionError(
+            f"engine {engine_type!r} produced a ragged trajectory"
+        ) from exc
+    if not np.all(np.isfinite(states)):
+        raise EngineExecutionError(
+            f"engine {engine_type!r} produced non-finite trajectory state"
+        )
+
+
+def _rows_differ(left: list[list[float]], right: list[list[float]]) -> bool:
+    """Compare two trajectories on state only; the clock is not a response."""
+    if len(left) != len(right):
+        return True
+    left_states = np.asarray([row[1:] for row in left], dtype=float)
+    right_states = np.asarray([row[1:] for row in right], dtype=float)
+    if left_states.shape != right_states.shape:
+        return True
+    return bool(np.max(np.abs(left_states - right_states)) > _RESPONSE_TOLERANCE)
+
+
+def _control_responsive(
+    engine: Any,
+    q0: np.ndarray,
+    v0: np.ndarray,
+    steps: int,
+    timestep: float,
+    requested_controls: list[np.ndarray | None],
+    requested_rows: list[list[float]],
+) -> bool:
+    """Prove the trajectory reacts to control, probing when none was requested."""
+    probe_steps = min(steps, _MAX_CONTROL_PROBE_STEPS)
+    baseline = _rollout(engine, q0, v0, probe_steps, timestep, None)
+    has_requested = any(
+        control is not None and bool(np.any(control))
+        for control in requested_controls[:probe_steps]
+    )
+    if has_requested:
+        return _rows_differ(requested_rows[: probe_steps + 1], baseline)
+    model = getattr(engine, "model", None)
+    candidates = (
+        getattr(model, "nu", None),
+        getattr(engine, "nu", None),
+        getattr(engine, "n_u", None),
+        len(v0),
+        1,
+    )
+    sizes = [
+        int(size)
+        for size in candidates
+        if isinstance(size, (int, np.integer)) and int(size) > 0
+    ]
+    for size in dict.fromkeys(sizes):
+        probe: list[np.ndarray | None] = [np.ones(size)] * probe_steps
+        try:
+            probe_rows = _rollout(engine, q0, v0, probe_steps, timestep, probe)
+        except (TypeError, ValueError):
+            continue
+        if _rows_differ(probe_rows, baseline):
+            return True
+    return False
+
+
 def run_simulation_job(request: RunRequest, run_id: str) -> ResultEnvelope:
-    """Headless simulation solver dispatcher returning ResultEnvelope."""
+    """Run one real engine rollout and return an honest ResultEnvelope."""
+    engine_type = str(request.engine_type)
+    engine = _load_engine(engine_type)
+    engine_version = _require_runtime_version(
+        engine_type, _runtime_engine_version(engine_type)
+    )
+    timestep = (
+        float(request.timestep) if request.timestep is not None else _DEFAULT_TIMESTEP
+    )
+    steps = max(1, round(float(request.duration) / timestep))
+    if steps > MAX_SIMULATION_STEPS:
+        raise EngineExecutionError(
+            f"{steps} steps exceed the {MAX_SIMULATION_STEPS} step bound; "
+            "use a larger timestep"
+        )
+    try:
+        if request.model_path:
+            engine.load_from_path(str(request.model_path))
+        engine.reset()
+        q0, v0 = _initial_state(engine, request)
+        controls = _control_sequence(request.control_inputs, steps)
+        rows = _rollout(engine, q0, v0, steps, timestep, controls)
+        _require_real_step(engine_type, rows, steps)
+        if not _control_responsive(engine, q0, v0, steps, timestep, controls, rows):
+            raise ControlUnresponsiveError(
+                f"engine {engine_type!r} trajectory does not respond to control input"
+            )
+    except WorkerEngineError:
+        raise
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise EngineExecutionError(f"engine {engine_type!r} failed: {exc}") from exc
+
     now = datetime.now(timezone.utc).isoformat()
     return ResultEnvelope(
         schema_version=SCHEMA_VERSION_V1,
         run_id=run_id,
         provenance=Provenance(
             repo_sha=get_repo_sha(),
-            engine_type=str(request.engine_type),
-            engine_version="1.0.0",
+            engine_type=engine_type,
+            engine_version=engine_version,
             input_sha256=hashlib.sha256(
                 request.model_dump_json().encode("utf-8")
             ).hexdigest(),
@@ -141,13 +407,16 @@ def run_simulation_job(request: RunRequest, run_id: str) -> ResultEnvelope:
             completed_at=now,
             host=platform.node(),
         ),
-        validation_status="valid",
+        validation_status="unvalidated",
         validation_errors=[],
         success=True,
         data={
             "duration": request.duration,
-            "timestep": request.timestep,
-            "engine": str(request.engine_type),
+            "timestep": timestep,
+            "steps": steps,
+            "engine": engine_type,
+            "engine_version": engine_version,
+            "trajectory": rows,
         },
         analysis_results=None,
         artifacts=[],
@@ -320,8 +589,8 @@ class SimulationWorkerPool:
             self._semaphore.release()
 
 
-def main() -> None:
-    """CLI entrypoint for standalone worker subprocess."""
+def main() -> int:
+    """CLI entrypoint for standalone worker subprocess; nonzero means no result."""
     p = argparse.ArgumentParser(description="Simulation worker subprocess")
     p.add_argument("--input", required=True)
     p.add_argument("--output", required=True)
@@ -331,11 +600,16 @@ def main() -> None:
         json.loads(Path(args.input).read_text(encoding="utf-8"))
     )
     rid = args.run_id or f"run_{hashlib.sha256(os.urandom(16)).hexdigest()[:16]}"
-    res = run_simulation_job(req, run_id=rid)
+    try:
+        res = run_simulation_job(req, run_id=rid)
+    except WorkerEngineError as exc:
+        sys.stderr.write(f"ud-sim worker error: {exc}\n")
+        return 1
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(res.model_dump_json(indent=2), encoding="utf-8")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
