@@ -19,6 +19,7 @@ before spending an IK solve on it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -41,6 +42,69 @@ Mask = npt.NDArray[np.bool_]
 
 PROVENANCE_TAG = "model_scenario"
 DEFAULT_MIN_CONFIDENCE = 0.3
+MIN_WINDOW_S = 1.5
+MAX_WINDOW_S = 2.0
+
+_PERMISSIVE_LICENSES = {
+    "apache-2.0": "Apache-2.0",
+    "apache 2.0": "Apache-2.0",
+    "mit": "MIT",
+    "bsd-2-clause": "BSD-2-Clause",
+    "bsd-3-clause": "BSD-3-Clause",
+}
+# Epic #16390 rejected alternatives and non-commercial training corpora.
+_REJECTED_NAME_MARKERS = ("smpl", "gvhmr", "wham", "h36m", "amass")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class WeightProvenance:
+    """Audited provenance record for one detector weight artifact (#16631)."""
+
+    name: str
+    license_id: str
+    sha256: str
+    source_url: str
+    commercial_use: bool = True
+
+
+def audit_weight_provenance(
+    name: str,
+    license_id: str,
+    sha256: str,
+    source_url: str,
+    *,
+    commercial_use: bool = True,
+) -> WeightProvenance:
+    """Fail-closed provenance gate for detector weights (WP-1/WP-2).
+
+    Preconditions enforced: the artifact name carries no rejected-stack
+    marker (SMPL/GVHMR/WHAM/H36M/AMASS), the license is permissive
+    (Apache-2.0/MIT/BSD), the SHA-256 is 64 lowercase hex chars, the source
+    is HTTPS, and commercial use is allowed. Postcondition: a normalized
+    record with the canonical license spelling.
+    """
+    lowered = name.lower()
+    require(
+        not any(marker in lowered for marker in _REJECTED_NAME_MARKERS),
+        "rejected non-permissive model stack (SMPL/GVHMR/WHAM/H36M/AMASS)",
+        name,
+    )
+    normalized = _PERMISSIVE_LICENSES.get(license_id.strip().lower())
+    require(
+        normalized is not None,
+        "license is not permissive (Apache-2.0/MIT/BSD)",
+        license_id,
+    )
+    require(
+        _SHA256_RE.match(sha256) is not None,
+        "sha256 must be 64 lowercase hex chars",
+        sha256,
+    )
+    require(source_url.startswith("https://"), "source_url must be HTTPS", source_url)
+    require(commercial_use is True, "commercial use must be allowed")
+    assert normalized is not None  # require above guarantees a permissive license
+    return WeightProvenance(name, normalized, sha256, source_url, commercial_use)
 
 
 @dataclass(frozen=True)
@@ -56,6 +120,7 @@ class PreviewSeed:
     min_confidence: float
     provenance_tag: str = PROVENANCE_TAG
     authoritative: bool = False
+    window_start_frame: int = 0
 
     @property
     def observed(self) -> Mask:
@@ -224,3 +289,63 @@ def fit_preview_ik(
         options=options,
     )
     return PreviewFit(seed=seed, fit=fit)
+
+
+def _peak_motion_frame(seed: PreviewSeed) -> int:
+    """Frame index ending the largest mean observed step (NaN pairs skipped)."""
+    if seed.frames < 2:
+        return 0
+    step = seed.keypoints_px[1:] - seed.keypoints_px[:-1]
+    both = seed.observed[1:] & seed.observed[:-1]
+    dist = np.hypot(step[..., 0], step[..., 1])
+    dist = np.where(both & np.isfinite(dist), dist, 0.0)
+    counts = both.sum(axis=1)
+    mean_step = np.divide(
+        dist.sum(axis=1), counts, out=np.zeros(seed.frames - 1), where=counts > 0
+    )
+    return int(np.argmax(mean_step)) + 1
+
+
+def trim_swing_window(
+    seed: PreviewSeed,
+    *,
+    min_window_s: float = MIN_WINDOW_S,
+    max_window_s: float = MAX_WINDOW_S,
+) -> PreviewSeed:
+    """Crop a preview seed to the trimmed swing window (#16390 WP-1/WP-2).
+
+    Preconditions: ``0 < min_window_s <= max_window_s`` and the seed spans
+    at least ``min_window_s``. Postcondition: a seed of at most
+    ``max_window_s`` centred on the peak observed-motion frame (clamped to
+    the seed bounds), with ``window_start_frame`` set, the
+    ``model_scenario`` badge preserved, and gaps still NaN -- cropping
+    never interpolates. A seed already inside the window passes through.
+    """
+    require(
+        0 < min_window_s <= max_window_s,
+        "window bounds must satisfy 0 < min_window_s <= max_window_s",
+        (min_window_s, max_window_s),
+    )
+    duration_s = seed.frames / seed.fps if seed.fps > 0 else 0.0
+    require(
+        duration_s >= min_window_s,
+        "seed is shorter than min_window_s; extend the capture or lower the floor",
+        duration_s,
+    )
+    width = int(round(max_window_s * seed.fps))
+    if seed.frames <= width:
+        return seed
+    peak = _peak_motion_frame(seed)
+    start = min(max(peak - width // 2, 0), seed.frames - width)
+    return PreviewSeed(
+        fps=seed.fps,
+        frames=width,
+        landmark_names=seed.landmark_names,
+        keypoints_px=seed.keypoints_px[start : start + width].copy(),
+        confidence=seed.confidence[start : start + width].copy(),
+        source_layout=seed.source_layout,
+        min_confidence=seed.min_confidence,
+        provenance_tag=seed.provenance_tag,
+        authoritative=seed.authoritative,
+        window_start_frame=int(start),
+    )
