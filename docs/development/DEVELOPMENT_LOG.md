@@ -18,6 +18,409 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Active
 
+### DL-#2894 · Remove the Placebo Pip Cache Restore From Unit-Test-Gate
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #2894
+- **Branch:** ci/remove-placebo-pip-cache-unit-test-gate
+- **PR:** #16520
+- **Paths:** .github/workflows/ci-standard.yml,tests/ci/test_unit_gate_pip_cache.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a6020867`; collated from changes/2894-remove-the-placebo-setup-python-pip-cach.md)
+- **Summary:** Remove the placebo setup-python pip cache restore from unit-test-gate (Panel th_4a45cb84153f)
+- **Next step:** Open the PR and merge after independent exact-head review.
+
+### DL-#16632 · Fail-Closed Optimiser Input Contracts: ImpactTolerance and OptimiserConfig Reject Invalid Settings, Solve_Impact_Trajectory Rejects Non-Finite or Non-Increasing Inputs Before Rollout, the Trust-Region Optimiser Rejects an Unobservable Seed, and Impact_Optimization Exports the Acceptance Facade.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16632
+- **Branch:** fix/16632-optimiser-input-contracts
+- **PR:** #16635
+- **Paths:** src/shared/python/impact_optimization,tests/unit/impact_optimization
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`84dce3b1`; collated from changes/16632-optimiser-input-contracts.md)
+- **Summary:** Fail-closed optimiser input contracts: ImpactTolerance and OptimiserConfig reject invalid settings, solve_impact_trajectory rejects non-finite or non-increasing inputs before rollout, the trust-region optimiser rejects an unobservable seed, and impact_optimization exports the acceptance facade.
+- **Next step:** Independent exact-head review, then arm and merge
+
+### DL-#16631 · Fail-Closed Weight-Provenance Audit and Swing-Window Trim for the Preview Seed
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16631
+- **Branch:** fix/16631-weight-provenance-swing-window
+- **PR:** #16636
+- **Paths:** see #16636
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`f716b64c`; collated from changes/16631-fail-closed-weight-provenance-audit-and.md)
+- **Summary:** Fail-closed weight-provenance audit and swing-window trim for the preview seed
+- **Next step:** Wire the audited weights and trimmed seed into the browser quick-preview path
+
+### DL-#16613 · Type Limiter.Limit With ParamSpec/TypeVar and Clear auth.py Type Debt Surfaced by the Touched-File Mypy Gate.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16613
+- **Branch:** fix/16613-limiter-typing
+- **PR:** #16620
+- **Paths:** see #16620
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`6cc7919f`; collated from changes/16613-type-limiter-limit-with-paramspec-typeva.md)
+- **Summary:** Type limiter.limit with ParamSpec/TypeVar and clear auth.py type debt surfaced by the touched-file mypy gate.
+- **Next step:** Merge after exact-head review.
+
+### DL-#16612 · Quarantine Historical Inertia Constants and Define ADR-First de Leva Migration With Explicit Assembled-Model Baselines
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16612
+- **Branch:** fix/16612-inertia-migration-plan
+- **PR:** #16619
+- **Paths:** see #16619
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`637fb385`; collated from changes/16612-quarantine-historical-inertia-constants.md)
+- **Summary:** Quarantine historical inertia constants and define ADR-first de Leva migration with explicit assembled-model baselines
+- **Next step:** Independent exact-head review; numerical migration remains under epic 16527
+
+### DL-#16610 · Preserve the ImportError Cause and Missing Module Name in the MuJoCo Engine Loader; Enforce the Python 3.11-3.12 Preflight in Install.Sh and verify_installation.py; Promote PyYAML>=6.0.3 to Core Dependencies
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16610
+- **Branch:** fix/16610-importerror-preflight
+- **PR:** #16616
+- **Paths:** see #16616
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`06e852df`; collated from changes/16610-preserve-the-importerror-cause-and-missi.md)
+- **Summary:** Preserve the ImportError cause and missing module name in the MuJoCo engine loader; enforce the Python 3.11-3.12 preflight in install.sh and verify_installation.py; promote PyYAML>=6.0.3 to core dependencies
+- **Next step:** Open PR targeting main and await exact-head review
+
+### DL-#16605 · Resolve RScapInputX to One Elevation-Positive Sense Across the Sign Map, Wrist/Scapula ROM Label, Range Header, Address Norms and HRG Table; Add a Four-File Parity Test and a Compiled-Model FK Direction Check.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16605
+- **Branch:** fix/16605-rscap-sign-authority
+- **PR:** #16626
+- **Paths:** src/shared/python/motion_matching/wrist_scapula_rom.py,src/shared/python/motion_matching/range_of_motion.py,src/config/golf_address_joint_norms.json,tests/unit/motion_matching/test_issue_16605_rscap_sign_parity.py,docs/research/human_realistic_golfer/human_realistic_golfer.tex
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`84e25d72`; collated from changes/16605-resolve-rscapinputx-to-one-elevation-pos.md)
+- **Summary:** Resolve RScapInputX to one elevation-positive sense across the sign map, wrist/scapula ROM label, range header, address norms and HRG table; add a four-file parity test and a compiled-model FK direction check.
+- **Next step:** Run fleet gates on the PR; the R scapula range magnitude (-35..20 vs L -20..35) remains a separate ROM characterisation question.
+
+### DL-#16596 · Harden ADR-0062 ZVCF Adapters: Pinocchio Identity-Actuation Check, SPD/Conditioning Mass Guards, Drake Zvbl Fail-Closed, OpenSim Force-Set Verification and Optional-SDK Skip Unification
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16596
+- **Branch:** fix/16596-zvcf-hardening
+- **PR:** #16598
+- **Paths:** see #16598
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`76c3fc50`; collated from changes/16596-harden-adr-0062-zvcf-adapters-pinocchio.md)
+- **Summary:** Harden ADR-0062 ZVCF adapters: Pinocchio identity-actuation check, SPD/conditioning mass guards, Drake zvbl fail-closed, OpenSim force-set verification and optional-SDK skip unification
+- **Next step:** Post-merge audit findings AUD-16567-01..06 closed by PR
+
+### DL-#16555 · Sim_Run Worker Runs Real Engine Physics and Fails Unsupported Engines
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16555
+- **Branch:** fix/16555-sim-run-unsupported-engines
+- **PR:** #16601
+- **Paths:** see #16601
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`7a28073a`; collated from changes/16555-sim-run-worker-runs-real-engine-physics.md)
+- **Summary:** sim_run worker runs real engine physics and fails unsupported engines
+- **Next step:** Exact-head review, then arm via safe_arm_pr.py
+
+### DL-#16551 · Route Every Advertised --Engine Flag (ENGINE_MODULES/WEB_ONLY_ENGINES Partition EngineType), Keep Feature_Registry --Json Parseable Under MUJOCO_GL=Egl, and Make API/MATLAB Availability Claims Runtime-Backed Probes.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16551
+- **Branch:** fix/16551-cli-engine-availability
+- **PR:** #16597
+- **Paths:** see #16597
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`88c192a5`; collated from changes/16551-route-every-advertised-engine-flag-engin.md)
+- **Summary:** Route every advertised --engine flag (ENGINE_MODULES/WEB_ONLY_ENGINES partition EngineType), keep feature_registry --json parseable under MUJOCO_GL=egl, and make API/MATLAB availability claims runtime-backed probes.
+- **Next step:** Open the PR and let review/CI run.
+
+### DL-#16547 · Reject Visual-Only Contype=0 MJCF in Contact Runs; Report Driver Head Volume and Hull Protrusion
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16547
+- **Branch:** fix/16547-contype0-contact
+- **PR:** #16566
+- **Paths:** see #16566
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`caed38bd`; collated from changes/16547-reject-visual-only-contype-0-mjcf-in-con.md)
+- **Summary:** Reject visual-only contype=0 MJCF in contact runs; report driver head volume and hull protrusion
+- **Next step:** Open non-draft PR; CI validates the contact guard and driver report
+
+### DL-#16545 · Reconcile SpineInputX Lateral-Bend Capacity With Verified CIT-PAN-2025 (Left 71.3 Nm, Right 63.2 Nm); Document Nm Units, the 61-Man Seated Isometric MVC Population and Loading, Update the NSX-04 Status Counts to 60 Verified / 34 Unverified, and Add a Capacity Test.
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16545
+- **Branch:** fix/16545-spineinputx-pan-citation
+- **PR:** #16589
+- **Paths:** src/config/loop_nullspace_registry.json,tests/unit/loop_nullspace/test_capacity.py,tests/unit/loop_nullspace/test_nsq04_verification_status_12553.py,docs/research/loop_nullspace/NSX-04_verification_status.md
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`3dff1dde`; collated from changes/16545-spineinputx-pan-citation.md)
+- **Summary:** Reconcile SpineInputX lateral-bend capacity with verified CIT-PAN-2025 (left 71.3 Nm, right 63.2 Nm); document Nm units, the 61-man seated isometric MVC population and loading, update the NSX-04 status counts to 60 verified / 34 unverified, and add a capacity test.
+- **Next step:** Independent exact-head review; reviewer arms the PR
+
+### DL-#16544 · Preserve Missing Coordinates and Uncertainty Masks in Mocap Reconstruction; Split Observations_From_Views for Architecture Budget
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16544
+- **Branch:** fix/mocap-16544
+- **PR:** #16595
+- **Paths:** see #16595
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`efdf5e77`; collated from changes/16544-preserve-missing-coordinates-and-uncerta.md)
+- **Summary:** Preserve missing coordinates and uncertainty masks in mocap reconstruction; split observations_from_views for architecture budget
+- **Next step:** Independent review and merge of PR #16595.
+
+### DL-#16540 · Regenerate Golfer_Ik Shank Inertias and Add URDF Inertia Tensor Gate
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16540
+- **Branch:** ogl-muse-ud-16540/urdf-shank-inertia-gate
+- **PR:** #16564
+- **Paths:** see #16564
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`250101cf`; collated from changes/16540-regenerate-golfer-ik-shank-inertias-and.md)
+- **Summary:** Regenerate golfer_ik shank inertias and add URDF inertia tensor gate
+- **Next step:** Merge PR 16564.
+
+### DL-#16539 · Add Parameterized Assembled-Model CI Tests (9a Mass/Inertia, 9B Basis/Scapula, 9C Clubhead Manifest Normalization)
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16539
+- **Branch:** muse/16539-assembled-model-ci
+- **PR:** #16581
+- **Paths:** tests/unit/engines/test_assembled_model_ci_16539.py,assets/club_heads/provenance.json,scripts/generate_club_head_assets.py,scripts/build_driver_head_460cc.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a0c57d6c`; collated from changes/16539-add-parameterized-assembled-model-ci-tes.md)
+- **Summary:** Add parameterized assembled-model CI tests (9a mass/inertia, 9b basis/scapula, 9c clubhead manifest normalization)
+- **Next step:** Independent review and CI; do not self-arm from the author session.
+
+### DL-#16535 · Remove Fake Pure-Python Fallback in Rust_Kernel/Ball_Simulator; Entry Points Raise RuntimeError Naming Maturin Rebuild When Rust Wheel Absent or Stale
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16535
+- **Branch:** fix/16535-rust-kernel-fallback
+- **PR:** #16578
+- **Paths:** see #16578
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`e061ea6b`; collated from changes/16535-remove-fake-pure-python-fallback-in-rust.md)
+- **Summary:** Remove fake pure-Python fallback in rust_kernel/ball_simulator; entry points raise RuntimeError naming maturin rebuild when Rust wheel absent or stale
+- **Next step:** CI and review on PR; merge via safe_arm_pr after green
+
+### DL-#16534 · Defer Optional H5py/Video/Analysis Imports so Engine Loaders Import Without the HDF5 Stack, and Only Advise Installing MuJoCo When Mujoco Itself Is Missing
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16534
+- **Branch:** fix/16534-defer-optional-imports
+- **PR:** #16558
+- **Paths:** src/engines/loaders.py,src/shared/python/engine_core/base_physics_engine.py,src/shared/python/analysis/affine_drift_coupling.py,src/shared/python/motion_pipeline/sources/deeplabcut_adapter.py,src/shared/python/motion_matching/diagnostics/__init__.py,src/shared/python/motion_matching/loaders/_align.py,tests/unit/test_deferred_optional_imports.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a21e4eb6`; collated from changes/16534-defer-optional-h5py-video-analysis-impor.md)
+- **Summary:** Defer optional h5py/video/analysis imports so engine loaders import without the HDF5 stack, and only advise installing MuJoCo when mujoco itself is missing
+- **Next step:** Review and merge the fix PR
+
+### DL-#16533 · Fix Make Install to Install From the Checked-In Lock File and Make the Deprecated-Import Hygiene Guard AST-Based
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16533
+- **Branch:** fix/16533-install-repo-hygiene
+- **PR:** #16557
+- **Paths:** Makefile,tests/unit/repo_hygiene/test_no_deprecated_imports.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`725b9ec1`; collated from changes/16533-fix-make-install-to-install-from-the-che.md)
+- **Summary:** Fix make install to install from the checked-in lock file and make the deprecated-import hygiene guard AST-based
+- **Next step:** Open the PR and address exact-head review
+
+### DL-#16522 · Fix Trajopt_Drake Qd= to Qdot= and Forbid Extra Fields on JointStateFrame
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16522
+- **Branch:** fix/16522-qdot-contract
+- **PR:** #16524
+- **Paths:** see #16524
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`da111682`; collated from changes/16522-fix-trajopt-drake-qd-to-qdot-and-forbid.md)
+- **Summary:** fix trajopt_drake qd= to qdot= and forbid extra fields on JointStateFrame
+- **Next step:** CI and independent review; do not self-arm
+
+### DL-#16491 · Sync Removal of Retired Claude-3-* Defaults to Claude-Sonnet-4-5 Catalogue
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16491
+- **Branch:** fix/16491-claude3-defaults
+- **PR:** #16507
+- **Paths:** see #16507
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`73745c43`; collated from changes/16491-sync-removal-of-retired-claude-3-default.md)
+- **Summary:** Sync removal of retired claude-3-* defaults to claude-sonnet-4-5 catalogue
+- **Next step:** CI and merge queue review
+
+### DL-#16465 · Deterministic 1280X640 Social Preview PNG Generator From Checked-In LaTeX/Mathtext Source
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16465
+- **Branch:** feat/16465-social-preview
+- **PR:** #16473
+- **Paths:** see #16473
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`1718633f`; collated from changes/16465-deterministic-1280x640-social-preview-pn.md)
+- **Summary:** Deterministic 1280x640 social preview PNG generator from checked-in LaTeX/mathtext source
+- **Next step:** Review and merge; upload generated PNG in GitHub Settings social preview
+
+### DL-#16441 · Attribute Every Architecture-Budget Waiver to a Structured Tracking Issue and Pin the 2027-01-31 Cohort's Ledger Registration and Expiry Boundary
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16441
+- **Branch:** chore/16441-architecture-budget-tracking
+- **PR:** #16486, #16458, #16460
+- **Paths:** see #16486
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`471c3c20`; collated from changes/16441-drop-a-stale-architecture-budget-excepti.md)
+- **Summary:** Attribute every architecture-budget waiver to a structured tracking issue and pin the 2027-01-31 cohort's ledger registration and expiry boundary
+- **Next step:** Merge the PR; clearing the remaining cohort rows continues through waiver PRs before 2027-01-31.
+
+### DL-#16435 · Regenerate the V2 Divergence Inventory Base Header to the Live Vendor/Ud-Tools Pin C7cb0af68 and Compact Four Redundant Fragments so Main --Check Is Green
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16435
+- **Branch:** fix/16435-divergence-inventory-tools-pin
+- **PR:** #16436
+- **Paths:** docs/shared_tools/divergence_inventory.v2.jsonl,docs/shared_tools/divergence_inventory.d
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`c57dddb2`; collated from changes/16435-repair-divergence-inventory-tools-pin.md)
+- **Summary:** Regenerate the v2 divergence inventory base header to the live vendor/ud-tools pin c7cb0af68 and compact four redundant fragments so main --check is green
+- **Next step:** Merge the PR; the post-merge Publish Divergence Inventory job verifies --check stays green.
+
+### DL-#16390 · Add Club-Shaft 2-D Keypoint Tracking Core (Masked, Never Bridged) With Model_Scenario Provenance for the Keypoint-to-IK Pipeline
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16390
+- **Branch:** feat/16390-keypoint-mocap
+- **PR:** #16526, #16625
+- **Paths:** see #16526
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`d00367e5`; collated from changes/16390-wp1-permissive-preview.md)
+- **Summary:** Add club-shaft 2-D keypoint tracking core (masked, never bridged) with model_scenario provenance for the keypoint-to-IK pipeline
+- **Next step:** Feed tracked shaft geometry into the image-space IK seed and the browser quick preview
+
+### DL-#16388 · Offline Forma + Trimesh Pipeline and Brand-Free Zero-Offset 460 Cc Driver Head Assets
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16388
+- **Branch:** feat/ud16388-forma-driver
+- **PR:** #16429
+- **Paths:** scripts/cad/driver_head_460cc.forma,scripts/build_driver_head_460cc.py,tests/unit/model_appearance/test_driver_head_16388.py,assets/club_heads/driver-head-460cc.xml,assets/club_heads/driver-head-460cc.glb,assets/club_heads/provenance.json,docs/development/club_head_rendering/evidence/driver_head_460cc_qc
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`0608cb8f`; collated from changes/16388-forma-zero-offset-driver-head.md)
+- **Summary:** Offline Forma + trimesh pipeline and brand-free zero-offset 460 cc driver head assets
+- **Next step:** Review the five-angle MuJoCo and Three.js QC renders, then wire the head into the driver swing MJCF assembly.
+
+### DL-#16387 · Stage Brand-Free 460 Cc Driver Candidates V2 and V3 for Owner Visual Review
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16387
+- **Branch:** feat/ud16387-driver-460cc-v2-v3-staging
+- **PR:** #16433, #16623
+- **Paths:** assets/club_heads/candidates,tests/unit/assets/test_driver_460cc_candidates_16387.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`f0edbb0b`; collated from changes/16387-stage-wp-2-brand-free-3-wood-and-3-hybri.md)
+- **Summary:** Stage brand-free 460 cc driver candidates v2 and v3 for owner visual review
+- **Next step:** Owner reviews both preview sheets; promote one head in a follow-up PR.
+
+### DL-#16382 · Best-Match Model Features (GRF/CoP Glyphs, Shaft Deflection, Jump-to-Impact) Wired Into the Real Playback GUI
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16382
+- **Branch:** claude/16382-best-match-real-gui
+- **PR:** #16500
+- **Paths:** see #16500
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`bcd694fb`; collated from changes/16382-best-match-model-features-grf-cop-glyphs.md)
+- **Summary:** Best-match model features (GRF/CoP glyphs, shaft deflection, jump-to-impact) wired into the real playback GUI
+- **Next step:** Merge PR 16500.
+
+### DL-#16344 · Add MultiSenseGolf CC0 Shot-Outcome Adapter Importing Annotation Table Into Canonical SI Shots
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #16344
+- **Branch:** feat/16344-multisense-golf-adapter
+- **PR:** #16446, #16452, #16509
+- **Paths:** see #16446
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`720cecf5`; collated from changes/16344-validate-multisense-identity-cells.md)
+- **Summary:** Add MultiSenseGolf CC0 shot-outcome adapter importing annotation table into canonical SI shots
+- **Next step:** Merge the PR.
+
+### DL-#15829 · WP-3 Asset Governance: CC0/MIT SHA-256 Manifest, External Heavy-Asset Fetch, 512 KB Guard Under Ui/Assets
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15829
+- **Branch:** feat/15829-asset-governance
+- **PR:** #16573, #16587
+- **Paths:** see #16573
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`aa007b9e`; collated from changes/15829-wp-3-asset-governance-detail-tests.md)
+- **Summary:** WP-3 asset governance: CC0/MIT SHA-256 manifest, external heavy-asset fetch, 512 KB guard under ui/assets
+- **Next step:** Activates once WP-3 (#16573) lands; WP-1/WP-2/WP-4 onward remain in epic #15829
+
+### DL-#15685 · Feedback-Tracked Kinetic Match (K1 Receipt + Tracked Bundle) Behind CLI, REST and MCP; Procedure Doc in Exporter README
+
+- **State:** in_review
+- **Owner:** unassigned
+- **Issue:** #15685
+- **Branch:** muse/15685-kinetic-match-ogl15685
+- **PR:** #16574, #16584
+- **Paths:** see #16574
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`4037ff40`; collated from changes/15685-tracker-settings-plumbing.md)
+- **Summary:** Feedback-tracked kinetic match (K1 receipt + tracked bundle) behind CLI, REST and MCP; procedure doc in exporter README
+- **Next step:** Stack the K1 feedback-tracked match on this branch, then tune tracker settings on a real best match
+
+### DL-#14559 · SHOW-C3: The Spline_Trust_Region Backend Declares Its Facade and Fails Closed Instead of Reaching Scipy as an Unknown Method
+
+- **State:** in_progress
+- **Owner:** unassigned
+- **Issue:** #14559
+- **Branch:** feat/14559-show-c3-trust-region
+- **PR:** #16590, #14687
+- **Paths:** see #16590
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`0218c824`; collated from changes/14559-show-c3c-3b-2-guarded-real-run-entry-poi.md)
+- **Summary:** SHOW-C3: the spline_trust_region backend declares its facade and fails closed instead of reaching scipy as an unknown method
+- **Next step:** Wire the held full-body ladder real run once A6 lands
+
 ### DL-#16376 · Upgrade Quick-Xml 0.36 to 0.41 in Upstream-Urdf and Drop Its Two RustSec Waivers (Group 1 Of 3)
 
 - **State:** in_review
@@ -63,12 +466,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15765
 - **Branch:** fix/ci-honesty-15765-ds
-- **PR:** #16385, #16404, #16421
+- **PR:** #16385, #16404, #16421, #16505, #16409
 - **Paths:** see #16385
 - **Started:** 2026-12-08
-- **Last verified:** 2026-12-08 (`d8952525`; collated from changes/15765-fail-the-code-quality-gate-on-matlab-che.md)
+- **Last verified:** 2026-12-13 (`bb1ba1ca`; collated from changes/15765-secrets-fail-closed.md)
 - **Summary:** Run security-scans on push to main despite the fast tier and enforce it in quality-gate.
-- **Next step:** Merge PR.
+- **Next step:** Merge the PR after CI.
 
 ### DL-#15141 · Bind the Grip-Hand Evidence PNGs to the Render Receipt With SHA-256 Digests and a Recorded Source Commit, Closing the Provenance Ask of the Exact-Head Review Finding 1.
 
@@ -625,6 +1028,604 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 
 ## Shipped (Last 90 Days)
 
+### DL-#9406 · Align CodeMap Pages With Shipped CLI and Tools Package
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #9406
+- **Branch:** merged via #16427
+- **PR:** #16427
+- **Paths:** see #16427
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`c393cfc3`; collated from changes/9406-align-codemap-pages-with-shipped-cli-and.md)
+- **Summary:** Align CodeMap Pages With Shipped CLI and Tools Package
+- **Next step:** Shipped in PR #16427.
+
+### DL-#16611 · Add Report-Only Suite-Marker Baseline Tracking Workflow With Hard-Fail Collection-Error Flip
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16611
+- **Branch:** merged via #16628
+- **PR:** #16628
+- **Paths:** see #16628
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`ea626a97`; collated from changes/16611-add-report-only-suite-marker-baseline-tr.md)
+- **Summary:** Add report-only suite-marker baseline tracking workflow with hard-fail collection-error flip
+- **Next step:** Shipped in PR #16628.
+
+### DL-#16609 · Add StrictPhysicalModel Base and Migrate Core Physical-State/Config Schemas
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16609
+- **Branch:** refactor/16609-strict-physical-model
+- **PR:** #16615
+- **Paths:** src/shared/python/motion_pipeline/contracts.py,src/shared/python/motion_pipeline/orchestrator.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`4e7d2285`; collated from changes/16609-add-strictphysicalmodel-base-and-migrate.md)
+- **Summary:** Add StrictPhysicalModel base and migrate core physical-state/config schemas
+- **Next step:** Shipped in PR #16615.
+
+### DL-#16608 · Label Example 02 as an Analytical Toy Model
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16608
+- **Branch:** fix/16608-drag-factor
+- **PR:** #16614
+- **Paths:** examples/02_parameter_sweeps.py,examples/README.md,tests/unit/examples/test_parameter_sweeps_example.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`ca9f02b2`; collated from changes/16608-label-examples-02-parameter-sweeps-py-as.md)
+- **Summary:** Label examples/02_parameter_sweeps.py as analytical_toy: explicit banner, fixed drag factor constant, DbC range helpers, and tests; results now save under the analytical_toy engine.
+- **Next step:** Shipped in PR #16614.
+
+### DL-#16607 · Add a Repo-Wide Anti-Stub AST Gate That Flags Backend Methods Silently Falling Back to Constant Placeholders, With a Shrink-Only Allowlist Holding the Capsuled-Hand Torque-Limit Return.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16607
+- **Branch:** merged via #16622
+- **PR:** #16622
+- **Paths:** see #16622
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`7cf54c70`; collated from changes/16607-add-a-repo-wide-anti-stub-ast-gate-that.md)
+- **Summary:** Add a repo-wide anti-stub AST gate that flags backend methods silently falling back to constant placeholders, with a shrink-only allowlist holding the capsuled-hand torque-limit return.
+- **Next step:** Shipped in PR #16622.
+
+### DL-#16606 · Standardize STANDARD_GRAVITY on the Canonical GRAVITY_M_S2, Replace the Putting Studio's Shaft-Torque Gravity Literal With PuttingPhysics.GRAVITY_M_S2, Extend the Scoped Gravity Literal Guard to MJCF/URDF/SDF Declarations, and Add a MuJoCo/Drake/Pinocchio Total-Mass Parity Test.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16606
+- **Branch:** fix/16606-gravity-parity
+- **PR:** #16617
+- **Paths:** see #16617
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`0381a23d`; collated from changes/16606-gravity-parity.md)
+- **Summary:** Standardize STANDARD_GRAVITY on the canonical GRAVITY_M_S2, replace the putting studio's shaft-torque gravity literal with PuttingPhysics.GRAVITY_M_S2, extend the scoped gravity literal guard to MJCF/URDF/SDF declarations, and add a MuJoCo/Drake/Pinocchio total-mass parity test.
+- **Next step:** Shipped in PR #16617.
+
+### DL-#16553 · Examples/01_basic_simulation.py Steps Real MuJoCo When Available and Labels the Analytic Fallback Honestly
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16553
+- **Branch:** merged via #16559
+- **PR:** #16559
+- **Paths:** see #16559
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a554832c`; collated from changes/16553-examples-01-basic-simulation-py-steps-re.md)
+- **Summary:** examples/01_basic_simulation.py steps real MuJoCo when available and labels the analytic fallback honestly
+- **Next step:** Shipped in PR #16559.
+
+### DL-#16552 · Add Fast Un-Mocked Core Physics DbC/Conservation Suite (Analytical, Production DoublePendulumDynamics, and Real MuJoCo C-Engine) and Wire It Into the Existing Shadow Workflow-Consolidation Pilot Without Duplicating Workflows
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16552
+- **Branch:** test/16552-core-physics-unmocked-suite
+- **PR:** #16630, #16577, #16621
+- **Paths:** tests/engines/test_core_physics_unmocked_16552.py,.github/workflows/shadow-workflow-consolidation.yml,tests/ci/test_shadow_workflow_consolidation.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`36d33a60`; collated from changes/16552-zero-extras-container-example.md)
+- **Summary:** Add fast un-mocked core physics DbC/conservation suite (analytical, production DoublePendulumDynamics, and real MuJoCo C-engine) and wire it into the existing shadow workflow-consolidation pilot without duplicating workflows
+- **Next step:** Shipped in PR #16630.
+
+### DL-#16550 · Fix Pip Install -E .[All] by Excluding the Unpublished Rust Extra, Document Vendor/Ud-Tools Submodule Init, and Add CITATION.Cff
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16550
+- **Branch:** merged via #16565
+- **PR:** #16565
+- **Paths:** see #16565
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`0910483f`; collated from changes/16550-fix-install-all-citation.md)
+- **Summary:** Fix pip install -e .[all] by excluding the unpublished Rust extra, document vendor/ud-tools submodule init, and add CITATION.cff
+- **Next step:** Shipped in PR #16565.
+
+### DL-#16549 · Capture Evidence Integrity Guards
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16549
+- **Branch:** qwen/16549-capture-evidence-integrity
+- **PR:** #16570
+- **Paths:** src/shared/python/evidence_integrity/,scripts/ci/validate_committed_evidence.py,tests/unit/evidence_integrity/
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`d71a2219`; collated from changes/16549-add-evidence-integrity-fail-closed-guard.md)
+- **Summary:** Add evidence_integrity fail-closed guards for 0-byte captures, empty-file SHA-256, machine-local waiver paths and epoch-zero UTC fallbacks
+- **Next step:** Independent exact-head review, then arm by a non-author reviewer
+
+### DL-#16548 · Fix Body_Part_Shapes Foot X/Z Axes and Torso/Hand/Head Mesh Alignment, Add Sha256/Bytes Pins and Coordinate-Frame Metadata, Report AABB Extents in MeshShape, and Add an Offline Asset-Manifest Validator Test
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16548
+- **Branch:** merged via #16571
+- **PR:** #16571, #16572
+- **Paths:** see #16571
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`476b6c16`; collated from changes/16548-normalize-rev2-hm08-manifest-paths-to-po.md)
+- **Summary:** Fix body_part_shapes foot X/Z axes and torso/hand/head mesh alignment, add sha256/bytes pins and coordinate-frame metadata, report AABB extents in MeshShape, and add an offline asset-manifest validator test
+- **Next step:** Shipped in PR #16571.
+
+### DL-#16546 · Fix Shadow_Hand Scene_Both Repeated Default Class via Per-Hand Defaults Fragments and Add Scene Compile CI Smoke Test.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16546
+- **Branch:** merged via #16591
+- **PR:** #16591
+- **Paths:** see #16591
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`09c93cb4`; collated from changes/16546-fix-shadow-hand-scene-both-repeated-defa.md)
+- **Summary:** Fix shadow_hand scene_both repeated default class via per-hand defaults fragments and add scene compile CI smoke test.
+- **Next step:** Shipped in PR #16591.
+
+### DL-#16543 · Wire Joint Damping Torque Into Pinocchio Semi-Implicit and RK4 Steppers
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16543
+- **Branch:** merged via #16563
+- **PR:** #16563
+- **Paths:** see #16563
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`5bcd5313`; collated from changes/16543-wire-joint-damping-torque-into-pinocchio.md)
+- **Summary:** Wire joint damping torque into Pinocchio semi-implicit and RK4 steppers
+- **Next step:** Shipped in PR #16563.
+
+### DL-#16542 · Separate ADR-0062 Torque Response From Rest Acceleration for Four Engines and Check a Physical Pendulum in CI.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16542
+- **Branch:** merged via #16567
+- **PR:** #16567
+- **Paths:** see #16567
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`54b244fd`; collated from changes/16542-separate-adr-0062-torque-response-from-r.md)
+- **Summary:** Separate ADR-0062 torque response from rest acceleration for four engines and check a physical pendulum in CI.
+- **Next step:** Shipped in PR #16567.
+
+### DL-#16541 · Correct MuJoCo Kinetic Energy, Quaternion Perturbations and Club-Head Virtual Work.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16541
+- **Branch:** merged via #16585
+- **PR:** #16585
+- **Paths:** see #16585
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`ef1ea1b9`; collated from changes/16541-correct-mujoco-kinetic-energy-quaternion.md)
+- **Summary:** Correct MuJoCo kinetic energy, quaternion perturbations and club-head virtual work.
+- **Next step:** Shipped in PR #16585.
+
+### DL-#16537 · Replace Tautological 0.0 Superposition Residual With MuJoCo Data.Qacc Oracle in Drift_Control/Counterfactuals; Seeded-Bug Tests on Contact-Free Fixture
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16537
+- **Branch:** merged via #16580
+- **PR:** #16580
+- **Paths:** see #16580
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`9fd12fdb`; collated from changes/16537-replace-tautological-0-0-superposition-r.md)
+- **Summary:** Replace tautological 0.0 superposition residual with MuJoCo data.qacc oracle in drift_control/counterfactuals; seeded-bug tests on contact-free fixture
+- **Next step:** Shipped in PR #16580.
+
+### DL-#16536 · Enforce Mypy in Makefile via Baseline Runner, Reconcile F841/F401/BLE001 Policy, Raise Field-Specific Torque-Spec Errors in Hand_Mobility
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16536
+- **Branch:** merged via #16562
+- **PR:** #16562
+- **Paths:** see #16562
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`56798c20`; collated from changes/16536-enforce-mypy-in-makefile-via-baseline-ru.md)
+- **Summary:** Enforce mypy in Makefile via baseline runner, reconcile F841/F401/BLE001 policy, raise field-specific torque-spec errors in hand_mobility
+- **Next step:** Shipped in PR #16562.
+
+### DL-#16531 · Enforce Legal Containment: Hold Permission-Only Golfpose_Nycu_Local, Clear the Verified CC0-1.0 MultiSense Hold, Reconcile All 21 License-Ledger Gaps, and Gate Wheel/Sdist Artifacts Against Held Dataset Payloads.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16531
+- **Branch:** merged via #16560
+- **PR:** #16560
+- **Paths:** see #16560
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`920c0b02`; collated from changes/16531-enforce-legal-containment-hold-permissio.md)
+- **Summary:** Enforce legal containment: hold permission-only golfpose_nycu_local, clear the verified CC0-1.0 MultiSense hold, reconcile all 21 license-ledger gaps, and gate wheel/sdist artifacts against held dataset payloads.
+- **Next step:** Shipped in PR #16560.
+
+### DL-#16529 · Make the Sim_Run Worker Load the Real Engine Runtime, Refuse Engines Without One, and Only Report Success After an Advancing Finite Step With a Runtime Version and a Control-Responsive Trajectory.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16529
+- **Branch:** merged via #16603
+- **PR:** #16603
+- **Paths:** src/sim_run/worker.py,tests/unit/sim_run/test_worker.py
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`47dd0726`; collated from changes/16529-sim-run-worker-fails-loud-on-unsupported.md)
+- **Summary:** Make the sim_run worker load the real engine runtime, refuse engines without one, and only report success after an advancing finite step with a runtime version and a control-responsive trajectory.
+- **Next step:** Shipped in PR #16603.
+
+### DL-#16528 · Label the README Parity GIF REJECTED, Correct the Readiness and Engine-Capability Claims, and Add a CI Doc-vs-Artifact Truth Gate With TDD Tests
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16528
+- **Branch:** merged via #16561
+- **PR:** #16561
+- **Paths:** see #16561
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`d99ffed8`; collated from changes/16528-readme-parity-truth-gate.md)
+- **Summary:** Label the README parity GIF REJECTED, correct the readiness and engine-capability claims, and add a CI doc-vs-artifact truth gate with TDD tests
+- **Next step:** Shipped in PR #16561.
+
+### DL-#16525 · Add Deterministic Five-Keyframe QC Selection and Labelled Fit-Still Export for NecroMatcher.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16525
+- **Branch:** feat/16525-five-keyframe-qc
+- **PR:** #16602
+- **Paths:** src/shared/python/workspace/necromatcher_qc_stills.py,src/shared/python/workspace/__init__.py,tests/unit/workspace/test_necromatcher_qc_stills.py,docs/evidence/necromatcher_qc
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`f298de3d`; collated from changes/16525-add-deterministic-five-keyframe-qc-selec.md)
+- **Summary:** Add deterministic five-keyframe QC selection and labelled fit-still export for NecroMatcher.
+- **Next step:** Shipped in PR #16602.
+
+### DL-#16515 · Fix(Impact): Report ResolvedImpact.Separation_Speed_Mps From the Contact-Point Club Velocity, Not the Club COM, With DbC Postconditions and Off-Centre Regression Tests
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16515
+- **Branch:** merged via #16516
+- **PR:** #16516
+- **Paths:** see #16516
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`61dfaebd`; collated from changes/16515-fix-impact-report-resolvedimpact-separat.md)
+- **Summary:** fix(impact): report ResolvedImpact.separation_speed_mps from the contact-point club velocity, not the club COM, with DbC postconditions and off-centre regression tests
+- **Next step:** Shipped in PR #16516.
+
+### DL-#16514 · Integrate Compute_Impulse_Metrics With Per-Interval Sample Spacing so Non-Uniform Sample Times Are Exact, and Enforce Monotonic-Time and Impulse-Sign Contracts.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16514
+- **Branch:** merged via #16519
+- **PR:** #16519
+- **Paths:** see #16519
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`826bcf29`; collated from changes/16514-integrate-compute-impulse-metrics-with-p.md)
+- **Summary:** Integrate compute_impulse_metrics with per-interval sample spacing so non-uniform sample times are exact, and enforce monotonic-time and impulse-sign contracts.
+- **Next step:** Shipped in PR #16519.
+
+### DL-#16497 · Strip Src/Shared/Python/Calc_Backend (Tools Canonical per #16492) and Add Fail-Closed Recurrence Guard; Update Seam Ruling, Divergence Shards, and Baselines.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16497
+- **Branch:** merged via #16498
+- **PR:** #16498
+- **Paths:** see #16498
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`8105049b`; collated from changes/16497-strip-src-shared-python-calc-backend-too.md)
+- **Summary:** Strip src/shared/python/calc_backend (Tools canonical per #16492) and add fail-closed recurrence guard; update seam ruling, divergence shards, and baselines.
+- **Next step:** Shipped in PR #16498.
+
+### DL-#16485 · Raise Cargo Net Retry/Timeout and Retry Each Maturin Crate Build in the Dockerfile so Transient Crates.Io Stalls No Longer Kill Docker CI; the Dockerfile Contract Accepts the Bounded Retry Loop as Fail-Closed
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16485
+- **Branch:** merged via #16488
+- **PR:** #16488
+- **Paths:** see #16488
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`5d4bffaf`; collated from changes/16485-raise-cargo-net-retry-timeout-and-retry.md)
+- **Summary:** Raise Cargo net retry/timeout and retry each maturin crate build in the Dockerfile so transient crates.io stalls no longer kill Docker CI; the Dockerfile contract accepts the bounded retry loop as fail-closed
+- **Next step:** Shipped in PR #16488.
+
+### DL-#16478 · Baghouse Endpoint Fails Closed (422) on Non-Finite Outputs, Naming Scalar and Nested Fields
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16478
+- **Branch:** merged via #16482
+- **PR:** #16482
+- **Paths:** see #16482
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`3015d569`; collated from changes/16478-baghouse-endpoint-fails-closed-422-on-no.md)
+- **Summary:** Baghouse endpoint fails closed (422) on non-finite outputs, naming scalar and nested fields
+- **Next step:** Shipped in PR #16482.
+
+### DL-#16476 · Shard the Calc_Backend Flare Divergence Entries so Publish Divergence Inventory Is Green on Main Again
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16476
+- **Branch:** merged via #16496
+- **PR:** #16496, #16484, #16477, #16481, #16508
+- **Paths:** see #16496
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`2814c191`; collated from changes/16476-shard-retarget-py-inventory-merge-queue.md)
+- **Summary:** Shard the calc_backend flare divergence entries so Publish Divergence Inventory is green on main again
+- **Next step:** Shipped in PR #16496.
+
+### DL-#16467 · README Curb-Appeal: Release Badge, Hero GIF, Forces/Torques 60/40 Split-Pane GIF, Multi-Backend GIF
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16467
+- **Branch:** merged via #16469
+- **PR:** #16469
+- **Paths:** see #16469
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`d30daab4`; collated from changes/16467-readme-curb-appeal-release-badge-hero-gi.md)
+- **Summary:** README curb-appeal: release badge, hero GIF, forces/torques 60/40 split-pane GIF, multi-backend GIF
+- **Next step:** Shipped in PR #16469.
+
+### DL-#16466 · Reproducible MuJoCo Showcase GIF Pipeline Guards
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16466
+- **Branch:** feat/showcase-16466
+- **PR:** #16475
+- **Paths:** see #16475
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`c41d1a86`; collated from changes/16466-reproducible-mujoco-showcase-gif-pipelin.md)
+- **Summary:** Reproducible MuJoCo showcase GIF pipeline guards
+- **Next step:** Shipped in PR #16475.
+
+### DL-#16464 · DTW Alignment, Per-Site RMSE Comparison, and RMSE Heatmap for Motion-Matched Trajectories
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16464
+- **Branch:** muse/16464-dtw-comparison
+- **PR:** #16471
+- **Paths:** see #16471
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`921c2dd4`; collated from changes/16464-dtw-comparison.md)
+- **Summary:** DTW alignment, per-site RMSE comparison, and RMSE heatmap for motion-matched trajectories
+- **Next step:** Shipped in PR #16471.
+
+### DL-#16463 · Two-Stage MuJoCo Retargeter (Umeyama Scale/Root, ADR-0059 Coupled-Trunk IK) With Synthetic RMSE Contract Tests
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16463
+- **Branch:** merged via #16502
+- **PR:** #16502
+- **Paths:** see #16502
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a072e826`; collated from changes/16463-two-stage-mujoco-retargeter-umeyama-scal.md)
+- **Summary:** Two-stage MuJoCo retargeter (Umeyama scale/root, ADR-0059 coupled-trunk IK) with synthetic RMSE contract tests
+- **Next step:** Shipped in PR #16502.
+
+### DL-#16462 · Motion Datasets Canonical Swing Schema and Inspector CLI
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16462
+- **Branch:** subq/16462-swing-schema
+- **PR:** #16472
+- **Paths:** src/shared/python/motion_datasets/__init__.py,src/shared/python/motion_datasets/canonical.py,src/shared/python/motion_datasets/inspect_html.py,src/shared/python/motion_datasets/cli.py,tests/shared/python/motion_datasets,pyproject.toml,docs/agents/shared-infrastructure.md,docs/agents/shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md,docs/user_guide/launchers.md
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`d28c91c1`; collated from changes/16462-motion-datasets-canonical-swing.md)
+- **Summary:** Add the SI-unit, Z-up, right-handed CanonicalSwingTrajectory interchange schema (strict stream shapes, finite samples, monotonic time, ordered events, gravity pinned to -Z, canonical SHA-256 fingerprint), a deterministic dependency-free HTML inspector, the ud-swing inspect CLI (exit codes 0/1/2/3), and 81 contract tests.
+- **Next step:** Shipped in PR #16472.
+
+### DL-#16461 · Unified Local-Only Dataset Registry, ArtifactSink, CI Denylist, Hold Guards and Golden Swing Fixture (#16461, PR #16474 CI Fix).
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16461
+- **Branch:** merged via #16474
+- **PR:** #16474
+- **Paths:** see #16474
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`fbad183a`; collated from changes/16461-unified-local-only-dataset-registry-arti.md)
+- **Summary:** Unified local-only dataset registry, ArtifactSink, CI denylist, hold guards and golden swing fixture (#16461, PR #16474 CI fix).
+- **Next step:** Shipped in PR #16474.
+
+### DL-#16455 · Flare Endpoint Fails Closed (422) When Design, Radiation-Zone, or Combustion-Efficiency Outputs Are Non-Finite
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16455
+- **Branch:** merged via #16487
+- **PR:** #16487
+- **Paths:** see #16487
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`2faab09b`; collated from changes/16455-flare-fails-closed-on-non-finite-outputs.md)
+- **Summary:** flare endpoint fails closed (422) when design, radiation-zone, or combustion-efficiency outputs are non-finite
+- **Next step:** Shipped in PR #16487.
+
+### DL-#16453 · Acid-Gas-Dewpoint Router Fails Closed With 422 on Non-Finite Pressure Outputs Instead of 200 With Null Fields
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16453
+- **Branch:** merged via #16468
+- **PR:** #16468
+- **Paths:** see #16468
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`5c104034`; collated from changes/16453-actionlint-bootstrap-downloads-into-isol.md)
+- **Summary:** acid-gas-dewpoint router fails closed with 422 on non-finite pressure outputs instead of 200 with null fields
+- **Next step:** Shipped in PR #16468.
+
+### DL-#16451 · Fail Closed With HTTP 422 CALCULATION_ERROR on Non-Finite Pressure-Drop Outputs; Bump Ud-Tools Pin to Tools A239d250d
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16451
+- **Branch:** merged via #16470
+- **PR:** #16470
+- **Paths:** see #16470
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`3ac2e792`; collated from changes/16451-fail-closed-with-http-422-calculation-er.md)
+- **Summary:** Fail closed with HTTP 422 CALCULATION_ERROR on non-finite pressure-drop outputs; bump ud-tools pin to Tools a239d250d
+- **Next step:** Shipped in PR #16470.
+
+### DL-#16448 · Fail Closed With HTTP 422 on Non-Finite WGS Reactor Equilibrium/Sizing Outputs and Map Sizing ArithmeticError to 422 (Pair of Tools#6309)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16448
+- **Branch:** merged via #16450
+- **PR:** #16450
+- **Paths:** see #16450
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`6f4e7621`; collated from changes/16448-fail-closed-with-http-422-on-non-finite.md)
+- **Summary:** Fail closed with HTTP 422 on non-finite WGS reactor equilibrium/sizing outputs and map sizing ArithmeticError to 422 (pair of Tools#6309)
+- **Next step:** Shipped in PR #16450.
+
+### DL-#16432 · Integrate the Validated Gemini Tasks Byron_Nelson Rev2_Hm08 Appearance Drop With Contract Tests
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16432
+- **Branch:** qwen/16432-byron-nelson-hm08
+- **PR:** #16439, #16437, #16438, #16440, #16499
+- **Paths:** assets/player_models/gemini_tasks/byron_nelson/rev2_hm08/,tests/unit/model_appearance/test_gemini_tasks_byron_nelson_rev2_hm08.py,.prettierignore,pyproject.toml
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`61f06165`; collated from changes/16432-replay-the-measured-c3d-driver-swing-on.md)
+- **Summary:** Integrate the validated Gemini Tasks byron_nelson rev2_hm08 appearance drop with contract tests
+- **Next step:** Shipped in PR #16439.
+
+### DL-#16431 · GolfPose PR1: Golfpose_V1 Contract, Adapter and EULA Leak Scanners
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16431
+- **Branch:** merged via #16513
+- **PR:** #16513
+- **Paths:** see #16513
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`e7e777fc`; collated from changes/16431-golfpose-pr1-golfpose-v1-contract-adapte.md)
+- **Summary:** GolfPose PR1: golfpose_v1 contract, adapter and EULA leak scanners
+- **Next step:** Shipped in PR #16513.
+
+### DL-#16430 · Enforce the GolfPose Legal Hold and Timebase Honesty Gates in a Downstream Kinematics Consumer With Zero-Mock Tests.
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #16430
+- **Branch:** feat/16430-golfpose-hold-timebase
+- **PR:** #16627, #16556
+- **Paths:** see #16627
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`4125d963`; collated from changes/16430-golfpose-pr2-confidence-gated-golfpose-v.md)
+- **Summary:** Enforce the GolfPose legal hold and timebase honesty gates in a downstream kinematics consumer with zero-mock tests.
+- **Next step:** Shipped in PR #16627.
+
+### DL-#15684 · Club-Fitting Outputs Carry EI Provenance and the Owner Disclosures From the Flex Sweep Into the Shaft Report
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15684
+- **Branch:** merged via #16576
+- **PR:** #16576, #16586, #16582
+- **Paths:** see #16576
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`5b510a3d`; collated from changes/15684-feature-parity-registration.md)
+- **Summary:** club-fitting outputs carry EI provenance and the owner disclosures from the flex sweep into the shaft report
+- **Next step:** Shipped in PR #16576.
+
+### DL-#15297 · Wrist Zero Can Be Turned Onto the Skinned Forearm Cuffs, the Arm Refit Holds Humeral Twist Near the Fit, and the Address Audit Covers the Subtalar Joints
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15297
+- **Branch:** merged via #16594
+- **PR:** #16594
+- **Paths:** see #16594
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`0bd12813`; collated from changes/15297-wrist-zero-can-be-turned-onto-the-skinne.md)
+- **Summary:** Wrist zero can be turned onto the skinned forearm cuffs, the arm refit holds humeral twist near the fit, and the address audit covers the subtalar joints
+- **Next step:** Shipped in PR #16594.
+
+### DL-#15131 · Add Pluggable Per-Finger Clamp Controller Interface With Provider-Resolved Force Limits, Hysteretic Release, Registry, and MuJoCo Reference Implementation (GB7)
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #15131
+- **Branch:** merged via #16510
+- **PR:** #16510
+- **Paths:** see #16510
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`02e2364c`; collated from changes/15131-add-pluggable-per-finger-clamp-controlle.md)
+- **Summary:** Add pluggable per-finger clamp controller interface with provider-resolved force limits, hysteretic release, registry, and MuJoCo reference implementation (GB7)
+- **Next step:** Shipped in PR #16510.
+
+### DL-#13763 · HRG-HX6 Licensing Decision ADR for Hand Shape and Size Assets
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #13763
+- **Branch:** merged via #16443
+- **PR:** #16443
+- **Paths:** see #16443
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`a18407da`; collated from changes/13763-hrg-hx6-licensing-decision-adr-for-hand.md)
+- **Summary:** HRG-HX6 licensing decision ADR for hand shape and size assets
+- **Next step:** Shipped in PR #16443.
+
+### DL-#12583 · Add MATLAB-Free Simscape Slx Probe Inventory (Defusedxml) Reproducing DV-12583 Structural Blockers for GS3DX_Slim
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12583
+- **Branch:** merged via #16521
+- **PR:** #16521
+- **Paths:** see #16521
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`f1428d63`; collated from changes/12583-add-dependency-free-simscape-slx-probe-i.md)
+- **Summary:** Add MATLAB-free Simscape slx probe inventory (defusedxml) reproducing DV-12583 structural blockers for GS3DX_Slim
+- **Next step:** Shipped in PR #16521.
+
+### DL-#12553 · Enforce Fail-Closed DbC Citation, Location, and Assumed Status Validation in Loop_Nullspace.Capacity
+
+- **State:** shipped
+- **Owner:** unassigned
+- **Issue:** #12553
+- **Branch:** merged via #16554
+- **PR:** #16554, #16442
+- **Paths:** see #16554
+- **Started:** 2026-12-13
+- **Last verified:** 2026-12-13 (`07edec0e`; collated from changes/12553-nsx04-torque-capacity-drop.md)
+- **Summary:** Enforce fail-closed DbC citation, location, and assumed status validation in loop_nullspace.capacity
+- **Next step:** Shipped in PR #16554.
+
 ### DL-#16386 · Hold the Driver Address Ball on Its 35-55 mm Tee Band Through a TeeBand Value Object, Document the Drake IK Adapter Surface, and Report Unsupported Native Capabilities as BackendCapabilityError.
 
 - **State:** shipped
@@ -729,97 +1730,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Velocity-limit registry follow-up: refreshed D38 header, receipt peaks reproduced from the recorded bundle (sha256), load_limits status contract test
 - **Next step:** Shipped in PR #14718.
 
-### DL-#14476 · NP-01: Typed Experiment Spec, #14421 Metric-Registry Seam (Stub Adapter) and Deterministic #14436 Run Record for Neural Swing Policy Studies (Exploratory)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14476
-- **Branch:** merged via #14765
-- **PR:** #14765
-- **Paths:** see #14765
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`7d6e9d1e`; collated from changes/14476-np-01-typed-experiment-spec-14421-metric.md)
-- **Summary:** NP-01: typed experiment spec, #14421 metric-registry seam (stub adapter) and deterministic #14436 run record for neural swing policy studies (exploratory)
-- **Next step:** Shipped in PR #14765.
-
-### DL-#16013 · CF/CP WP-3 Preregistered H0 vs. H1 Inference, Hartigan Dip, Cluster Power, Held-Out ELPD, and Post-Lock Concordance.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16013
-- **Branch:** merged via #16030
-- **PR:** #16030
-- **Paths:** see #16030
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`e16ed5bb`; collated from changes/16013-cf-cp-inference.md)
-- **Summary:** CF/CP WP-3 preregistered H0 vs. H1 inference, Hartigan Dip, cluster power, held-out ELPD, and post-lock concordance.
-- **Next step:** Shipped in PR #16030.
-
-### DL-#16258 · Preserve de Leva Forearm Longitudinal Inertia Across the Proximal/Distal Split
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16258
-- **Branch:** merged via #16267
-- **PR:** #16267
-- **Paths:** see #16267
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`c6f60949`; collated from changes/16258-preserve-de-leva-forearm-longitudinal-in.md)
-- **Summary:** Preserve de Leva forearm longitudinal inertia across the proximal/distal split
-- **Next step:** Shipped in PR #16267.
-
-### DL-#16268 · Judge Cached Project Modules by Their Recorded Paths so a Removed Parent Cannot Crash the Checkout Gate
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16268
-- **Branch:** merged via #16270
-- **PR:** #16270
-- **Paths:** see #16270
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`835533cf`; collated from changes/16268-judge-cached-project-modules-by-their-re.md)
-- **Summary:** Judge cached project modules by their recorded paths so a removed parent cannot crash the checkout gate
-- **Next step:** Shipped in PR #16270.
-
-### DL-#16261 · Add Append-Only Waiver-Removal Ledger Invariant for the Architecture Budget (#16262)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16261
-- **Branch:** merged via #16262
-- **PR:** #16262
-- **Paths:** see #16262
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`ea81a023`; collated from changes/16261-add-append-only-waiver-removal-ledger-in.md)
-- **Summary:** Add append-only waiver-removal ledger invariant for the architecture budget (#16262)
-- **Next step:** Shipped in PR #16262.
-
-### DL-#16259 · Include Clubhead Rotational Compliance in the Impulse Normal/Stick Denominators so Off-Centre Strikes Conserve Energy
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16259
-- **Branch:** merged via #16266
-- **PR:** #16266
-- **Paths:** see #16266
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`a5964697`; collated from changes/16259-include-clubhead-rotational-compliance-i.md)
-- **Summary:** Include clubhead rotational compliance in the impulse normal/stick denominators so off-centre strikes conserve energy
-- **Next step:** Shipped in PR #16266.
-
-### DL-#16257 · Fix Inverted Up-Crossing Weights and Per-Interval Dt in Power/Work Metrics
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16257
-- **Branch:** merged via #16264
-- **PR:** #16264
-- **Paths:** see #16264
-- **Started:** 2026-12-05
-- **Last verified:** 2026-12-05 (`6d028d9b`; collated from changes/16257-fix-inverted-up-crossing-weights-and-per.md)
-- **Summary:** Fix inverted up-crossing weights and per-interval dt in power/work metrics
-- **Next step:** Shipped in PR #16264.
-
 ### DL-#16255 · Rebalance Unit-Gate Shard 3/3 From Measured JUnit Timings (Pins Only; No Workflow Change)
 
 - **State:** shipped
@@ -846,19 +1756,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237
 - **Next step:** Shipped in PR #16206.
 
-### DL-#15278 · Trail Hand Open-Space Measure (Qa.Open_Space_Gaps_m) With a No-Regression Ceiling at the Measured 8.73 mm Median; the Owner's More-Closed Target Stays Open
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15278
-- **Branch:** claude/trail-open-space-15278
-- **PR:** #16233
-- **Paths:** see #16233
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`a47c8c53`; collated from changes/15278-trail-hand-open-space-measure-qa-open-sp.md)
-- **Summary:** Trail hand open-space measure (qa.open_space_gaps_m) with a no-regression ceiling at the measured 8.73 mm median; the owner's more-closed target stays open
-- **Next step:** Close the trail hand further once the owner rules on the corrective skin travel limit (#15270)
-
 ### DL-#15124 · Grip_Build: ClubSDF.Signed_Distance_Capsule Returns the Minimum (Nearest) Clearance, Not the Maximum; GB2 Builder Version Gb2-0.1.1 and GB3 Golden Joint Digests Regenerated on Linux
 
 - **State:** shipped
@@ -871,19 +1768,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-06 (`1d4833f1`; collated from changes/15124-engine-free-lead-hand-chain-curls-each-f.md)
 - **Summary:** grip_build: ClubSDF.signed_distance_capsule returns the minimum (nearest) clearance, not the maximum; GB2 builder version gb2-0.1.1 and GB3 golden joint digests regenerated on Linux
 - **Next step:** Shipped in PR #16247.
-
-### DL-#15122 · Product Owner Roadmap (Docs/Project/ROADMAP.md) and Grip Hold-On and Fly-Off PRD for Epic #15122
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15122
-- **Branch:** merged via #16107
-- **PR:** #16107
-- **Paths:** see #16107
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`4dc4c19a`; collated from changes/15122-product-owner-roadmap-docs-project-roadm.md)
-- **Summary:** Product Owner roadmap (docs/project/ROADMAP.md) and grip hold-on and fly-off PRD for epic #15122
-- **Next step:** Shipped in PR #16107.
 
 ### DL-#12737 · SPN-0B Extraction Blocks Name Their Locator and Access Channel; a Test Fails Closed on Verified Blocks Without Rows or a Primary Channel
 
@@ -898,45 +1782,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** SPN-0b extraction blocks name their locator and access channel; a test fails closed on verified blocks without rows or a primary channel
 - **Next step:** Shipped in PR #16250.
 
-### DL-#12755 · SPN-8C: Pure Regional-Fraction Comparison, Redacted OpenSim Bruno Report Helper, TDD Tests, and spn-8c.tex Status Update
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #12755
-- **Branch:** merged via #16242
-- **PR:** #16242
-- **Paths:** see #16242
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`3e385281`; collated from changes/12755-spn-8c-pure-regional-fraction-comparison.md)
-- **Summary:** SPN-8c: pure regional-fraction comparison, redacted OpenSim Bruno report helper, TDD tests, and spn-8c.tex status update
-- **Next step:** Shipped in PR #16242.
-
-### DL-#12724 · NSX-95 Strategy Section Serializer Reports Reversals, Hold-Out Status and S1-S12 Catalogue Coverage (Ranked, Excluded or Not Evaluated With a Reason)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #12724
-- **Branch:** merged via #16251
-- **PR:** #16251
-- **Paths:** see #16251
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5b1f4ac8`; collated from changes/12724-nsx-95-strategy-section-serializer-repor.md)
-- **Summary:** NSX-95 strategy section serializer reports reversals, hold-out status and S1-S12 catalogue coverage (ranked, excluded or not evaluated with a reason)
-- **Next step:** Shipped in PR #16251.
-
-### DL-#12723 · NSX-94 Trade-Off Report: The Myosuite Row Is Regenerated From the Pinned Myoelbow Model With Its SHA-256 and MuJoCo Version, and the Hand-Written MJCF Stand-In Is Removed (Fail Closed)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #12723
-- **Branch:** merged via #16248
-- **PR:** #16248
-- **Paths:** see #16248
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`9d171007`; collated from changes/12723-nsx-94-trade-off-report-the-myosuite-row.md)
-- **Summary:** NSX-94 trade-off report: the myosuite row is regenerated from the pinned myoelbow model with its SHA-256 and MuJoCo version, and the hand-written MJCF stand-in is removed (fail closed)
-- **Next step:** Shipped in PR #16248.
-
 ### DL-#14561 · Continuation Report Flags Rungs Binding on Assumed (Uncited) Limits and Lists Joints Whose ROM Is Unchecked
 
 - **State:** shipped
@@ -949,32 +1794,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-06 (`87face22`; collated from changes/14561-warm-start-last-accepted-rung.md)
 - **Summary:** Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked
 - **Next step:** Shipped in PR #16246.
-
-### DL-#16201 · Thermal-Profile Fails Closed (422) on Temperatures Below Absolute Zero or an Unknown Power_Profile Instead of Integrating Them; Pairs Tools#6239
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16201
-- **Branch:** merged via #16204
-- **PR:** #16204
-- **Paths:** see #16204
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`f32c2c11`; collated from changes/16201-thermal-profile-fails-closed-422-on-temp.md)
-- **Summary:** thermal-profile fails closed (422) on temperatures below absolute zero or an unknown power_profile instead of integrating them; pairs Tools#6239
-- **Next step:** Shipped in PR #16204.
-
-### DL-#16200 · Syngas-Water Fails Closed (422 UNKNOWN_OPTION) on an Unknown Composition_Key or Method Instead of Silently Substituting Typical_Syngas or Auto; Pairs Tools#6238
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16200
-- **Branch:** merged via #16203
-- **PR:** #16203
-- **Paths:** see #16203
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`7352bbe8`; collated from changes/16200-syngas-water-fails-closed-422-unknown-op.md)
-- **Summary:** syngas-water fails closed (422 UNKNOWN_OPTION) on an unknown composition_key or method instead of silently substituting typical_syngas or auto; pairs Tools#6238
-- **Next step:** Shipped in PR #16203.
 
 ### DL-#16020 · Add React/Three.Js Dynamic ISP Ribbon, Serialized ADR-0052 MacKenzie Arrow Glyphs, and a Live Readout HUD With Clamped Counts.
 
@@ -989,519 +1808,16 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Add React/Three.js dynamic ISP ribbon, serialized ADR-0052 MacKenzie arrow glyphs, and a live readout HUD with clamped counts.
 - **Next step:** Shipped in PR #16027.
 
-### DL-#16012 · CF/CP WP-2: Preregister the Work-Ledger Closure Budget, Gate the Audit on the Residual It Computes, and Give the Attrition Audit a Verdict.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16012
-- **Branch:** merged via #16029
-- **PR:** #16029
-- **Paths:** see #16029
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`6c7f77be`; collated from changes/16012-cf-cp-uncertainty-ledger.md)
-- **Summary:** CF/CP WP-2: preregister the work-ledger closure budget, gate the audit on the residual it computes, and give the attrition audit a verdict.
-- **Next step:** Shipped in PR #16029.
-
-### DL-#15800 · Pilot Shareable React 2D Comparison Viewer and Allowlisted Fixture for AffineDrift Replay
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15800
-- **Branch:** merged via #16037
-- **PR:** #16037
-- **Paths:** see #16037
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`4e6bfa3e`; collated from changes/15800-affinedrift-react-compare-viewer.md)
-- **Summary:** Pilot shareable React 2D comparison viewer and allowlisted fixture for AffineDrift replay
-- **Next step:** Shipped in PR #16037.
-
-### DL-#15289 · Limit Cumulative Marker Placement Displacement Across All Placement Passes via --Placement-Max-Total-Move-m.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15289
-- **Branch:** merged via #16039
-- **PR:** #16039
-- **Paths:** see #16039
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`b7b389b8`; collated from changes/15289-placement-max-total-move.md)
-- **Summary:** Limit cumulative marker placement displacement across all placement passes via --placement-max-total-move-m.
-- **Next step:** Shipped in PR #16039.
-
-### DL-#15123 · Grip_Spec Force-Literal Guard Now Checks Every Module in the Package (No Allow-List Skip) and Catches Signed Literals
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15123
-- **Branch:** merged via #16234
-- **PR:** #16234
-- **Paths:** see #16234
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`4c483d26`; collated from changes/15123-grip-spec-force-literal-guard-now-checks.md)
-- **Summary:** grip_spec force-literal guard now checks every module in the package (no allow-list skip) and catches signed literals
-- **Next step:** Shipped in PR #16234.
-
-### DL-#3125 · Trim AGENTS.md to the 3,000-Word Fleet Budget Under Repository_Management#3125 Lever 4, Moving Detail to Docs Pages.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #3125
-- **Branch:** merged via #16135, #16137
-- **PR:** #16135, #16137
-- **Paths:** see #16135
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`e34c6fb2`; collated from changes/3125-drop-agents-md-size-gate.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Trim AGENTS.md to the 3,000-word fleet budget under Repository_Management#3125 Lever 4, moving detail to docs pages.
-- **Next step:** Shipped in PR #16135, #16137 (merged 2026-12-03).
-
-### DL-#16184 · Check the Inertia Triangle Inequality on Principal Moments so a Rotated Non-Physical Tensor Is Rejected. Pairs Tools #6228.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16184
-- **Branch:** merged via #16188
-- **PR:** #16188
-- **Paths:** see #16188
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`765b1014`; collated from changes/16184-check-the-inertia-triangle-inequality-on.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Check the inertia triangle inequality on principal moments so a rotated non-physical tensor is rejected. Pairs Tools #6228.
-- **Next step:** Shipped in PR #16188 (merged 2026-12-03).
-
-### DL-#16157 · Repair Dead Rust Dispatch in Fsp_Integration (Top-Level Upstream_Physics Import) and Inverse_Dyn_Pinocchio (Native Inverse_Dynamics Outer Loop); Delete Dead Muscle_Equilibrium Dispatch (Python Newton Root Beats Crate Secant Tolerance)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16157
-- **Branch:** merged via #16161
-- **PR:** #16161
-- **Paths:** see #16161
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`16da73b2`; collated from changes/16157-repair-dead-rust-dispatch-in-fsp-integra.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Repair dead Rust dispatch in fsp_integration (top-level upstream_physics import) and inverse_dyn_pinocchio (native inverse_dynamics outer loop); delete dead muscle_equilibrium dispatch (Python Newton root beats crate secant tolerance)
-- **Next step:** Shipped in PR #16161 (merged 2026-12-03).
-
-### DL-#16152 · ADR-0062 Locks Canonical Zvcf/2 (H B Tau), Ztcf/1, Zvbl/1, Zvcp/1, Affine Drift/Control Sub-Components and the Engine Capability Contract (P0)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16152
-- **Branch:** merged via #16154, #16156, #16185, #16225, #16228, #16183, #16186
-- **PR:** #16154, #16156, #16185, #16225, #16228, #16183, #16186, #16227, #16205
-- **Paths:** see #16154
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-05 (`db9d9681`; collated from changes/16152-p2-pinocchio-ztcf-joint-damping.md)
-- **Shipped:** 2026-12-04
-- **Summary:** ADR-0062 locks canonical zvcf/2 (H B tau), ztcf/1, zvbl/1, zvcp/1, affine drift/control sub-components and the engine capability contract (P0)
-- **Next step:** Shipped in PR #16154, #16156, #16185, #16225, #16228, #16183, #16186 (merged 2026-12-04).
-
-### DL-#16139 · Check Reviewed Test Retirements at PR Time and Rebalance Three Unit Shards
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16139
-- **Branch:** merged via #16140
-- **PR:** #16140
-- **Paths:** see #16140
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`874c01c2`; collated from changes/16139-check-reviewed-test-retirements-at-pr-ti.md)
-- **Shipped:** 2026-12-02
-- **Summary:** Check Reviewed Test Retirements at PR Time and Rebalance Three Unit Shards
-- **Next step:** Shipped in PR #16140 (merged 2026-12-02).
-
-### DL-#16120 · ImpactForce.at_Address Now Takes the Lane Calibrated Ground Plane and Rejects a Replay Ball Whose Implied Tee Height Leaves the Legal Range 0 to 101.6 mm, Naming the Measured Height; Pipeline Replay Passes Lane.Ground.Height_m and the Same-Input Closed Loop Resolves Contact.Ground.Height_m From the Run Spec, Refusing an Uncalibrated Plane (TDD, Bounds Mutation-Probed)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16120
-- **Branch:** merged via #16123
-- **PR:** #16123
-- **Paths:** see #16123
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`654dc757`; collated from changes/16120-impactforce-at-address-now-takes-the-lan.md)
-- **Shipped:** 2026-12-01
-- **Summary:** ImpactForce.at_address now takes the lane calibrated ground plane and rejects a replay ball whose implied tee height leaves the legal range 0 to 101.6 mm, naming the measured height; pipeline replay passes lane.ground.height_m and the same-input closed loop resolves contact.ground.height_m from the run spec, refusing an uncalibrated plane (TDD, bounds mutation-probed)
-- **Next step:** Shipped in PR #16123 (merged 2026-12-01).
-
-### DL-#16117 · Club_Forces Showcase Clips Request the Strict Pinocchio ZTCF/ZVCF Audit and the Manifest Records It per Clip (Schema V2)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16117
-- **Branch:** merged via #16122
-- **PR:** #16122
-- **Paths:** see #16122
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`e1a58594`; collated from changes/16117-club-forces-showcase-clips-request-the-s.md)
-- **Shipped:** 2026-12-01
-- **Summary:** club_forces showcase clips request the strict Pinocchio ZTCF/ZVCF audit and the manifest records it per clip (schema v2)
-- **Next step:** Shipped in PR #16122 (merged 2026-12-01).
-
-### DL-#16116 · Qc Trace Frame-Gap Check Forgives at Most 2 Ulp of the Largest Reported Stamp, so Exact 60 Fps Clips No Longer Read as Dropped Frames
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16116
-- **Branch:** merged via #16121
-- **PR:** #16121
-- **Paths:** see #16121
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`0c830b9d`; collated from changes/16116-qc-trace-frame-gap-check-forgives-at-mos.md)
-- **Shipped:** 2026-12-01
-- **Summary:** qc trace frame-gap check forgives at most 2 ulp of the largest reported stamp, so exact 60 fps clips no longer read as dropped frames
-- **Next step:** Shipped in PR #16121 (merged 2026-12-01).
-
-### DL-#16113 · PR-1 of 16112: Stature-Scaled GripSpec Landmarks and Seating Lines, Bounded Roll-Independent Wrist-Set Prior, Generic Weak/Neutral/Strong Overlap Presets With Address V-Rays Measured Against Chin and Right-Eye Landmarks
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16113
-- **Branch:** merged via #16115
-- **PR:** #16115
-- **Paths:** src/shared/python/grip_spec/landmarks.py,src/shared/python/grip_spec/wrist_set.py,src/shared/python/grip_spec/overlap.py,tests/unit/grip_spec
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`fc7d6595`; collated from changes/16113-grip-landmarks-wrist-set-overlap-presets.md)
-- **Shipped:** 2026-12-01
-- **Summary:** PR-1 of 16112: stature-scaled GripSpec landmarks and seating lines, bounded roll-independent wrist-set prior, generic weak/neutral/strong overlap presets with address V-rays measured against chin and right-eye landmarks
-- **Next step:** Shipped in PR #16115 (merged 2026-12-01).
-
-### DL-#16109 · Native_Viewer_Export Verifies Strict Exporter Wiring at the Run_Export Entry Point and Aborts on a Legacy Grip or Norm_Share Fallback.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16109
-- **Branch:** merged via #16125, #16119, #16132
-- **PR:** #16125, #16119, #16132
-- **Paths:** see #16125
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`9c733ca9`; collated from changes/16109-telemetry-sidecar-frame-loop.md)
-- **Shipped:** 2026-12-01
-- **Summary:** native_viewer_export verifies strict exporter wiring at the run_export entry point and aborts on a legacy grip or norm_share fallback.
-- **Next step:** Shipped in PR #16125, #16119, #16132 (merged 2026-12-01).
-
-### DL-#16097 · Full_Body_Mjcf Gains Club_Hand_Partition so the Compiled MuJoCo Club Subtree Carries the Sourced Club Inertial Instead of Club Plus Welded Hands, and the 2000 Titleist 975D / Dynamic Gold X100 Driver Is Registered as a Sourced ClubSpec Restatement
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16097
-- **Branch:** merged via #16098
-- **PR:** #16098, #16308
-- **Paths:** src/engines/physics_engines/mujoco/python/full_body_mjcf.py,src/shared/python/motion_matching/club_models.py,src/shared/python/biomechanics/club_inertia_partition.py,src/shared/python/model_appearance/player_models.py,src/shared/python/model_appearance/player_stature.py,tests/unit/engines/mujoco/test_full_body_mjcf_club_partition.py
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`42c2edcc`; collated from changes/16097-compile-the-titleist-975d-at-its-sourced.md)
-- **Shipped:** 2026-12-01
-- **Summary:** full_body_mjcf gains club_hand_partition so the compiled MuJoCo club subtree carries the sourced club inertial instead of club plus welded hands, and the 2000 Titleist 975D / Dynamic Gold X100 driver is registered as a sourced ClubSpec restatement
-- **Next step:** Shipped in PR #16098 (merged 2026-12-01).
-
-### DL-#16073 · Extract the Five Mandated Visual-QC Keyframes in the Tiger 2000 Render Path and Record the Measured Five-Keyframe QC Result, Which Does Not Satisfy the Delivery Gate
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16073
-- **Branch:** merged via #16126, #16074, #16108
-- **PR:** #16126, #16074, #16108
-- **Paths:** see #16126
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`0e04c12f`; collated from changes/16073-repair-16073-post-merge-facing-residuals.md)
-- **Shipped:** 2026-12-01
-- **Summary:** extract the five mandated visual-QC keyframes in the Tiger 2000 render path and record the measured five-keyframe QC result, which does not satisfy the delivery gate
-- **Next step:** Shipped in PR #16126, #16074, #16108 (merged 2026-12-01).
-
-### DL-#16042 · Let a Fit Preview Opt Into a Verified VFS Visual Package
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16042
-- **Branch:** merged via #16083
-- **PR:** #16083
-- **Paths:** see #16083
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5c95d776`; collated from changes/16042-let-a-fit-preview-opt-into-a-verified-vfs.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Let a fit preview opt into a verified VFS visual package
-- **Next step:** Shipped in PR #16083 (merged 2026-11-30).
-
-### DL-#15987 · Add Complete-Roster Golfer Digest CLI With Independent Export Determinism Checks
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15987
-- **Branch:** merged via #16008, #16077
-- **PR:** #16008, #16077
-- **Paths:** scripts/finalize_golfer_delivery.py,scripts/golfer_reviewed_digest.py,tests/unit/model_appearance/test_finalize_golfer_delivery.py,tests/unit/model_appearance/test_golfer_reviewed_digest.py,docs/development/golfer-delivery.md
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`4255ef50`; collated from changes/15987-scope-the-reviewed-digest-scratch-root-m.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Add complete-roster golfer digest CLI with independent export determinism checks
-- **Next step:** Shipped in PR #16008, #16077 (merged 2026-11-30).
-
-### DL-#15984 · Print Scratch Golfer Delivery Output and Validate Failure Paths
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15984
-- **Branch:** merged via #15985, #16076
-- **PR:** #15985, #16076
-- **Paths:** scripts/prepare_golfer_delivery.py,tests/unit/model_appearance/test_prepare_golfer_delivery.py
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`a9b46446`; collated from changes/15984-scratch-output-path-resolved.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Print scratch golfer delivery output and validate failure paths
-- **Next step:** Shipped in PR #15985, #16076 (merged 2026-11-30).
-
-### DL-#15973 · Scratch Delivery Runner Labels Optional Import Verification as Verified or Not_Run in the Manifest and Defaults MUJOCO_GL to a Platform-Valid Backend.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15973
-- **Branch:** merged via #16075, #15974
-- **PR:** #16075, #15974
-- **Paths:** scripts/prepare_golfer_delivery.py,tests/unit/model_appearance/test_prepare_golfer_delivery.py,docs/development/golfer-delivery.md
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`9140feb2`; collated from changes/15973-preserve-private-golfer-delivery-runner.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Scratch delivery runner labels optional import verification as verified or not_run in the manifest and defaults MUJOCO_GL to a platform-valid backend.
-- **Next step:** Shipped in PR #16075, #15974 (merged 2026-11-30).
-
-### DL-#15899 · Add Portable Source-Attributed Golfer Delivery Bundle Packager and Verifier (#15899, Epic #15894)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15899
-- **Branch:** merged via #16086
-- **PR:** #16086
-- **Paths:** see #16086
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`60d2c26c`; collated from changes/15899-add-portable-source-attributed-golfer-de.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Add portable source-attributed golfer delivery bundle packager and verifier (#15899, epic #15894)
-- **Next step:** Shipped in PR #16086 (merged 2026-11-30).
-
-### DL-#15849 · Refine Five Historical Golfer Faces and Hair From Portrait References While Preserving Physical Models.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15849
-- **Branch:** merged via #16093
-- **PR:** #16093
-- **Paths:** src/config/player_appearance_presets.json,scripts/refresh_player_skins.py,assets/player_models/legends,docs/development/legend-portrait-revision.tex
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`930809cf`; collated from changes/15849-refine-legend-portraits.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Refine five historical golfer faces and hair from portrait references while preserving physical models.
-- **Next step:** Shipped in PR #16093 (merged 2026-11-30).
-
-### DL-#15837 · Score the Markerless Null Baseline on the Same Population as the Candidate
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15837
-- **Branch:** merged via #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890
-- **PR:** #15917, #15844, #16141, #16155, #15951, #15950, #15877, #15876, #15878, #15885, #15890, #16289, #16302, #16306
-- **Paths:** see #15917
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`7fed07fb`; collated from changes/15837-side-by-side-pixel-reprojection.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Score the markerless null baseline on the same population as the candidate
-- **Next step:** independent exact-head review.
-
-### DL-#15793 · Freeze MuJoCo Canonical-V2 / Capture-A Reference Fixture Schema and Integrity Checks (A1)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15793
-- **Branch:** merged via #15934, #15842, #15931, #15990, #15994, #16209, #16212
-- **PR:** #15934, #15842, #15931, #15990, #15994, #16209, #16212
-- **Paths:** see #15934
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`ec4bbf74`; collated from changes/15793-a5-track-b-mass-inertia-delta.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Freeze MuJoCo canonical-v2 / capture-A reference fixture schema and integrity checks (A1)
-- **Next step:** Shipped in PR #15934, #15842, #15931, #15990, #15994, #16209, #16212 (merged 2026-12-03).
-
-### DL-#15693 · Add Slice 5 Null-Space Strategy Energy/Momentum Ledger Comparison on #15494 Bundles; Remediated Exact-Head Review Findings (Ranking Restricted to Complete Rows, Provenance Carried Into Metrics Output, _Max_Res/_Ang_Imp Fail-Closed Guards Pinned by Tests)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15693
-- **Branch:** merged via #16007
-- **PR:** #16007
-- **Paths:** src/shared/python/physics/energy_ledger_nullspace_comparison.py,tests/unit/physics/test_energy_ledger_nullspace_comparison_15693.py,docs/shared_tools/divergence_inventory.v2.jsonl
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`6fb8e2a1`; collated from changes/15693-energy-ledger-nullspace-comparison.md)
-- **Shipped:** 2026-12-03
-- **Summary:** Add Slice 5 null-space strategy energy/momentum ledger comparison on #15494 bundles; remediated exact-head review findings (ranking restricted to complete rows, provenance carried into metrics output, _max_res/_ang_imp fail-closed guards pinned by tests)
-- **Next step:** Shipped in PR #16007 (merged 2026-12-03).
-
-### DL-#15671 · Adds the Content-Hash Dedupe Verdict to the Legacy Spec Inventory: Each Duplicate Is Classified Bundle-Pinned or Reclaimable, Assert_Removal_Safe Fails Closed on Bundle Copies, and Find_Unscanned_Spec_Paths Proves the Inventory Roots Are Complete (27 Copies, 2 Clusters, 58190 Bytes Pinned, 0 Reclaimable)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15671
-- **Branch:** merged via #16087, #16032
-- **PR:** #16087, #16032
-- **Paths:** see #16087
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`346a560d`; collated from changes/15671-legacy-spec-inventory-dedupe.md)
-- **Shipped:** 2026-11-30
-- **Summary:** Adds the content-hash dedupe verdict to the legacy spec inventory: each duplicate is classified bundle-pinned or reclaimable, assert_removal_safe fails closed on bundle copies, and find_unscanned_spec_paths proves the inventory roots are complete (27 copies, 2 clusters, 58190 bytes pinned, 0 reclaimable)
-- **Next step:** Shipped in PR #16087, #16032 (merged 2026-11-30).
-
-### DL-#16210 · BodyParameters to_Dict/From_Dict Keep Segment Overrides and Fail Closed on Malformed Ones (Pair of Tools #6215)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16210
-- **Branch:** merged via #16211
-- **PR:** #16211
-- **Paths:** see #16211
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`ddefe459`; collated from changes/16210-bodyparameters-to-dict-from-dict-keep-se.md)
-- **Summary:** BodyParameters to_dict/from_dict keep segment overrides and fail closed on malformed ones (pair of Tools #6215)
-- **Next step:** Shipped in PR #16211.
-
-### DL-#16190 · Humanoid Model Rejects Non-Tree Joint Graphs Instead of Hanging, and Support Polygons Reject Non-Finite Points and Vertices Instead of Reporting Infinite Stability Margin. Ports Tools #6216.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16190
-- **Branch:** merged via #16213
-- **PR:** #16213
-- **Paths:** see #16213
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`cf2a7860`; collated from changes/16190-humanoid-model-rejects-non-tree-joint-gr.md)
-- **Summary:** Humanoid model rejects non-tree joint graphs instead of hanging, and support polygons reject non-finite points and vertices instead of reporting infinite stability margin. Ports Tools #6216.
-- **Next step:** Shipped in PR #16213.
-
-### DL-#16189 · Humanoid PhysicsValidator Rejects Non-Finite Inertia and Principal-Moment Triangle-Inequality Violations as Errors Instead of Passing Them With a Warning. Ports Tools #6217.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16189
-- **Branch:** merged via #16216
-- **PR:** #16216
-- **Paths:** see #16216
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`f7b4d011`; collated from changes/16189-humanoid-physicsvalidator-rejects-non-fi.md)
-- **Summary:** Humanoid PhysicsValidator rejects non-finite inertia and principal-moment triangle-inequality violations as errors instead of passing them with a warning. Ports Tools #6217.
-- **Next step:** Shipped in PR #16216.
-
-### DL-#16176 · Bound Checkout Depth in Pr-Size and Docs-Quality-Gate so the Advisory Jobs Stop Timing Out on Full-History Clones
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16176
-- **Branch:** merged via #16176
-- **PR:** #16176
-- **Paths:** see #16176
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`b1524666`; collated from changes/16176-ci-shallow-checkout.md)
-- **Summary:** Bound checkout depth in pr-size and docs-quality-gate so the advisory jobs stop timing out on full-history clones
-- **Next step:** Shipped in PR #16176.
-
-### DL-#16164 · Reject NaN and Infinite Body Measurements and Scale Factors in Humanoid Body Parameters (Pair of Tools#6208)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16164
-- **Branch:** merged via #16165
-- **PR:** #16165
-- **Paths:** see #16165
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`ce511e88`; collated from changes/16164-reject-nan-and-infinite-body-measurement.md)
-- **Summary:** Reject NaN and infinite body measurements and scale factors in humanoid body parameters (pair of Tools#6208)
-- **Next step:** Shipped in PR #16165.
-
-### DL-#16158 · Unit Gate: Split the Grooming Native-Physics Test Into One Item per Player so the 60 s Thread Timeout Stops Killing Xdist Workers
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16158
-- **Branch:** merged via #16160
-- **PR:** #16160
-- **Paths:** see #16160
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`d47c662e`; collated from changes/16158-unit-gate-split-the-grooming-native-phys.md)
-- **Summary:** Unit gate: split the grooming native-physics test into one item per player so the 60 s thread timeout stops killing xdist workers
-- **Next step:** Shipped in PR #16160.
-
-### DL-#16148 · Test_Myosuite_Engine Installs Its Fake Mujoco With Patch.Dict so the Real Module Is Restored Instead of Popped, and an Autouse Guard Fails Any Test There That Leaves Sys.Modules Mujoco Changed; This Removes the Root Cause of the Order-Dependent #16133/#16145 Worker-Test Failures.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16148
-- **Branch:** merged via #16149
-- **PR:** #16149
-- **Paths:** see #16149
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5bcb1a52`; collated from changes/16148-myosuite-mujoco-module-leak.md)
-- **Summary:** test_myosuite_engine installs its fake mujoco with patch.dict so the real module is restored instead of popped, and an autouse guard fails any test there that leaves sys.modules mujoco changed; this removes the root cause of the order-dependent #16133/#16145 worker-test failures.
-- **Next step:** Shipped in PR #16149.
-
-### DL-#16145 · Fix the Telemetry Sidecar Worker Tests' Stale Mujoco Module Patch (Same Defect as #16133) and Add a Deterministic Sys.Modules Swap Regression Check.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16145
-- **Branch:** merged via #16146
-- **PR:** #16146
-- **Paths:** see #16146
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`d4dc6019`; collated from changes/16145-telemetry-sidecar-stale-mujoco.md)
-- **Summary:** Fix the telemetry sidecar worker tests' stale mujoco module patch (same defect as #16133) and add a deterministic sys.modules swap regression check.
-- **Next step:** Shipped in PR #16146.
-
-### DL-#16143 · UD-Only _Contracts_Validators Twin Rejects Non-Finite Require_Positive/Require_Unit_Vector Input and Honors WARN (Log and Continue)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16143
-- **Branch:** merged via #16182
-- **PR:** #16182, #16222, #16144
-- **Paths:** see #16182
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`7ea985b9`; collated from changes/16143-reject-non-finite-physics-contract-input.md)
-- **Summary:** UD-only _contracts_validators twin rejects non-finite require_positive/require_unit_vector input and honors WARN (log and continue)
-- **Next step:** Shipped in PR #16182.
-
-### DL-#16138 · Clear Seven More 2026-12-31 Architecture-Budget Waivers: Torque Overlay Options, Export Context, Screenshot Validator Extracts
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16138
-- **Branch:** merged via #16166
-- **PR:** #16166, #16179, #16181, #16178, #16180, #16177, #16175, #16171, #16174, #16172, #16168, #16169, #16167, #16170
-- **Paths:** see #16166
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-05 (`76844a4f`; collated from changes/16138-clear-two-2026-12-31-crocoddyl-solve-swi.md)
-- **Summary:** Clear seven more 2026-12-31 architecture-budget waivers: torque overlay options, export context, screenshot validator extracts
-- **Next step:** Shipped in PR #16166.
-
-### DL-#16133 · Fix the E2e Grip-Projection Worker Test's Stale Mujoco Module Patch and Add a Deterministic Sys.Modules Swap Regression Check.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16133
-- **Branch:** merged via #16134
-- **PR:** #16134, #16033
-- **Paths:** see #16134
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5f3ed5c3`; collated from changes/16133-telemetry-sidecar-worker-order-dependence.md)
-- **Summary:** Fix the e2e grip-projection worker test's stale mujoco module patch and add a deterministic sys.modules swap regression check.
-- **Next step:** Shipped in PR #16134.
-
 ### DL-#16082 · Wire the Closed-Loop Dual-Grip Projection Into the Native_Viewer_Export MuJoCo Worker Behind --Closed-Loop-Grip (#16082).
 
 - **State:** shipped
 - **Owner:** unassigned
 - **Issue:** #16082
 - **Branch:** merged via #16114
-- **PR:** #16114, #16111, #16090, #16127, #16095, #16099, #16094, #16085, #16084, #16092, #16110, #16091, #16131
+- **PR:** #16114, #16111, #16090, #16127, #16095, #16099, #16094, #16085, #16084, #16092, #16110, #16091, #16131, #16501
 - **Paths:** see #16114
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-05 (`e4caa046`; collated from changes/16082-impulse-ramp-filter.md)
+- **Last verified:** 2026-12-13 (`7d94a53a`; collated from changes/16082-skinned-body-builds-for-driver-v2-every.md)
 - **Summary:** Wire the closed-loop dual-grip projection into the native_viewer_export MuJoCo worker behind --closed-loop-grip (#16082).
 - **Next step:** Shipped in PR #16114.
 
@@ -1518,55 +1834,16 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Add Stage B3 PR 1 fresh-process production export harness, driver_v2_bundle SHA-256 pinning, and anti-mock QC ratchet.
 - **Next step:** Shipped in PR #16103.
 
-### DL-#16065 · Enforce --Shard Adoption for Divergence Inventory and Fix Load_Merged/Prettier Gaps
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16065
-- **Branch:** merged via #16173
-- **PR:** #16173, #16072
-- **Paths:** see #16173
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`16e09f64`; collated from changes/16065-shard-the-divergence-inventory-into-per.md)
-- **Summary:** Enforce --shard adoption for divergence inventory and fix load_merged/Prettier gaps
-- **Next step:** Shipped in PR #16173.
-
-### DL-#16057 · Wire Hand_Load_Nullspace Min_Cancellation and Strict Pinocchio ZTCF/ZVCF Into 3D MuJoCo OverlayFeed.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16057
-- **Branch:** merged via #16064
-- **PR:** #16064, #16071, #16068
-- **Paths:** see #16064
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`0ec5951e`; collated from changes/16057-swing-plane-overlays-and-min-cancel.md)
-- **Summary:** Wire hand_load_nullspace min_cancellation and strict Pinocchio ZTCF/ZVCF into 3D MuJoCo OverlayFeed.
-- **Next step:** Shipped in PR #16064.
-
-### DL-#16056 · Fix(Tiger_2000): Facing-Gated Profile Camera and Measured Skeleton Overlay
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16056
-- **Branch:** merged via #16070
-- **PR:** #16070, #16059, #16069
-- **Paths:** see #16070
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`8bd97717`; collated from changes/16056-tiger-broadcast-facing-and-aligned-overlay.md)
-- **Summary:** fix(tiger_2000): facing-gated profile camera and measured skeleton overlay
-- **Next step:** Shipped in PR #16070.
-
 ### DL-#16055 · Pin the Driver_V2_Bundle Lead-Foot Unloading and the Post-Impact Lead-Side CoP Shift as #16055 Defect-2 Evidence, With a Net-CoP Load-Weighted Centroid Invariant on the Real Bundle
 
 - **State:** shipped
 - **Owner:** unassigned
 - **Issue:** #16055
 - **Branch:** merged via #16100
-- **PR:** #16100, #16067, #16293, #16365
+- **PR:** #16100, #16067, #16293, #16365, #16503
 - **Paths:** see #16100
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-07 (`9572a449`; collated from changes/16055-wire-the-source-bundle-s-ball-impact-pla.md)
+- **Last verified:** 2026-12-13 (`90ba1875`; collated from changes/16055-best-match-driver-render-strikes-the-bal.md)
 - **Summary:** Pin the driver_v2_bundle lead-foot unloading and the post-impact lead-side CoP shift as #16055 defect-2 evidence, with a net-CoP load-weighted centroid invariant on the real bundle
 - **Next step:** Shipped in PR #16100.
 
@@ -1576,207 +1853,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #16054
 - **Branch:** merged via #16061
-- **PR:** #16061, #16294
+- **PR:** #16061, #16294, #16445
 - **Paths:** see #16061
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`45b29002`; collated from changes/16054-band-limit-exported-grf-and-torque-arrow.md)
+- **Last verified:** 2026-12-13 (`c9b38b60`; collated from changes/16054-ghost-force-arrows-and-torque-arcs-hidde.md)
 - **Summary:** Eliminate real GRF/force/torque arrow flicker on exported driver_v2_bundle renders by fixing hysteresis absent-state tracking, raw floor clamping, short-burst deglitching, and extra_arrows interpolation
 - **Next step:** Shipped in PR #16061.
-
-### DL-#16021 · Add Pure-Python ISP Mesh Builders and SwingPlaneTab Visual Mode Selector (Epic #16015)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16021
-- **Branch:** merged via #16025
-- **PR:** #16025, #16078
-- **Paths:** see #16025
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`e16d2643`; collated from changes/16021-wire-isp-scene-v1-into-swingplanetab-via.md)
-- **Summary:** Add pure-Python ISP mesh builders and SwingPlaneTab visual mode selector (Epic #16015)
-- **Next step:** Shipped in PR #16025.
-
-### DL-#16019 · Add Isp_Scene.V1 TypeScript Parser/Transforms, Static Three.Js ISP Views (Disc, Wedge Arc, Kwon FSP Quad), Fixture, and Vitest Coverage.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16019
-- **Branch:** merged via #16026
-- **PR:** #16026
-- **Paths:** see #16026
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`41ae2028`; collated from changes/16019-isp-static-views-ui.md)
-- **Summary:** Add isp_scene.v1 TypeScript parser/transforms, static Three.js ISP views (disc, wedge arc, Kwon FSP quad), fixture, and Vitest coverage.
-- **Next step:** Shipped in PR #16026.
-
-### DL-#16018 · Complete WP-3: Isp_Scene.V1 AC Overlay Fields (Wedge Bounds, Lateral Ribbon Edges, FspResult MD-MF Window) With a Fourth Pinned Fixture and Export-vs-Fixture Validation.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16018
-- **Branch:** merged via #16079
-- **PR:** #16079, #16022
-- **Paths:** see #16079
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`410d76ff`; collated from changes/16018-isp-scene-schema.md)
-- **Summary:** Complete WP-3: isp_scene.v1 AC overlay fields (wedge bounds, lateral ribbon edges, FspResult MD-MF window) with a fourth pinned fixture and export-vs-fixture validation.
-- **Next step:** Shipped in PR #16079.
-
-### DL-#16017 · Add ISP WP-2 MacKenzie Net-Force Decomposition, Gap-Aware Plane-Motion Metrics, and Guarded Swing-Plane Classification (#16015).
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16017
-- **Branch:** merged via #16024
-- **PR:** #16024
-- **Paths:** see #16024
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`cde9cce1`; collated from changes/16017-isp-force-metrics.md)
-- **Summary:** Add ISP WP-2 MacKenzie net-force decomposition, gap-aware plane-motion metrics, and guarded swing-plane classification (#16015).
-- **Next step:** Shipped in PR #16024.
-
-### DL-#16016 · Add Shaft-and-Hub InstantaneousSwingPlaneState Core Contract, Temporal ISP Sequence, and Unsigned FSP Separation Metric
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16016
-- **Branch:** merged via #16023
-- **PR:** #16023
-- **Paths:** see #16023
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`6dfb5c67`; collated from changes/16016-isp-core-contract.md)
-- **Summary:** Add shaft-and-hub InstantaneousSwingPlaneState core contract, temporal ISP sequence, and unsigned FSP separation metric
-- **Next step:** Shipped in PR #16023.
-
-### DL-#16011 · CF/CP WP-1: Cohort Split, Blinded Tags, and SE(3)-Invariant Release Observables (#16010); Blinding Seals a Digest Only, Unblinding Requires a Cohort Lock Whose Digest Is Recomputed Over Its Own Entries and Whose Attestation Verifies Under the Registrar Salt, Hub Landmarks Require Both Wrist Tracks, Curvature Radius Is Finite and JSON-Safe With the Cap Flag Bound to the Published Radii and to the Shipped Curvature and Every Measured Radius Bound to the Reciprocal of the Curvature on Its Row Within a Recorded Round-Off Tolerance, the Released Observable Bundle Stores Its Channels as Read-Only Copies so the Attested Payload Cannot Be Edited After Construction, Each Numeric Floor Carries Its Own Unit, the CP Fixture Refuses Grids Too Sparse for Its Registered Kappa Rtol and Checks the Hub-Angle Channel Against a Measured Absolute Bound, Cohort Splits Record and Enforce the Realized Held-Out Fraction, the Wrist Tracks a Landmark Is Certified Against Are Frozen Copies of the Record so That Attestation Cannot Be Edited After Construction, and a Coach Label Outside the Registered Regime Alphabet Fails Closed at Seal and Release Instead of Sealing a Tag That Can Never Be Unblinded; the WP-1 Numeric Budgets Are Recorded in parity_tolerances.yaml Under a Cf_Cp_Cohort Regime, With the Hub-Speed and Curvature Floors Refused at the Call Site When Widened Past Their Record, so the Word Registered Is a Governance Fact and Not a Docstring Claim.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #16011
-- **Branch:** merged via #16028
-- **PR:** #16028, #16142
-- **Paths:** see #16028
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`c2ca26a9`; collated from changes/16011-release-observables-curvature-domain.md)
-- **Summary:** CF/CP WP-1: cohort split, blinded tags, and SE(3)-invariant release observables (#16010); blinding seals a digest only, unblinding requires a cohort lock whose digest is recomputed over its own entries and whose attestation verifies under the registrar salt, hub landmarks require both wrist tracks, curvature radius is finite and JSON-safe with the cap flag bound to the published radii and to the shipped curvature and every measured radius bound to the reciprocal of the curvature on its row within a recorded round-off tolerance, the released observable bundle stores its channels as read-only copies so the attested payload cannot be edited after construction, each numeric floor carries its own unit, the CP fixture refuses grids too sparse for its registered kappa rtol and checks the hub-angle channel against a measured absolute bound, cohort splits record and enforce the realized held-out fraction, the wrist tracks a landmark is certified against are frozen copies of the record so that attestation cannot be edited after construction, and a coach label outside the registered regime alphabet fails closed at seal and release instead of sealing a tag that can never be unblinded; the WP-1 numeric budgets are recorded in parity_tolerances.yaml under a cf_cp_cohort regime, with the hub-speed and curvature floors refused at the call site when widened past their record, so the word registered is a governance fact and not a docstring claim.
-- **Next step:** Shipped in PR #16028.
-
-### DL-#15999 · Cut-Boundary Primitives for the Seamless Head-to-Neck Skin: Cut_Mesh Keeps the Source Edge and Share of Every Row It Creates, Open_Loops Walks Each Open-Edge Chain With Closed/Branching Classification, and Close_Neck Now Refuses a Rim That Is Not One Closed Ring Instead of Plugging It Anyway.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15999
-- **Branch:** merged via #16080
-- **PR:** #16080
-- **Paths:** see #16080
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`235cdf91`; collated from changes/15999-cut-boundary-primitives-for-the-seamless.md)
-- **Summary:** Cut-boundary primitives for the seamless head-to-neck skin: cut_mesh keeps the source edge and share of every row it creates, open_loops walks each open-edge chain with closed/branching classification, and close_neck now refuses a rim that is not one closed ring instead of plugging it anyway.
-- **Next step:** Shipped in PR #16080.
-
-### DL-#15964 · Re-Validate the MuJoCo Viewer Viewport After the Render Call so a Qt Teardown Landing Mid-Slot Cannot Raise Into the Qt Event Loop
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15964
-- **Branch:** merged via #16052
-- **PR:** #16052, #15965
-- **Paths:** see #16052
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`fbfafbc3`; collated from changes/15964-stop-mujoco-viewer-render-callbacks-when.md)
-- **Summary:** Re-validate the MuJoCo viewer viewport after the render call so a Qt teardown landing mid-slot cannot raise into the Qt event loop
-- **Next step:** Shipped in PR #16052.
-
-### DL-#15864 · Closed-Angle Cycle Detection Now Scales Its Tolerance With the Angular Excursion, so Hysteresis Work No Longer Vanishes When Theta Is Re-Zeroed
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15864
-- **Branch:** merged via #15874
-- **PR:** #15874
-- **Paths:** see #15874
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`17160dc5`; collated from changes/15864-closed-angle-cycle-detection-now-scales.md)
-- **Summary:** closed-angle cycle detection now scales its tolerance with the angular excursion, so hysteresis work no longer vanishes when theta is re-zeroed
-- **Next step:** Shipped in PR #15874.
-
-### DL-#15863 · Generation/Absorption Durations Split at Interpolated Zero Crossings and Net Work Integrates Over Sample Times
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15863
-- **Branch:** merged via #15879
-- **PR:** #15879
-- **Paths:** see #15879
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`c8de3829`; collated from changes/15863-generation-absorption-durations-split-at.md)
-- **Summary:** generation/absorption durations split at interpolated zero crossings and net work integrates over sample times
-- **Next step:** Shipped in PR #15879.
-
-### DL-#15862 · Bundle Adjustment Refuses NaN Pose_Prior Means and Non-Integer or Out-of-Range Marker_Bodies; Converged Results Cannot Carry NaN Chi2
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15862
-- **Branch:** merged via #15881
-- **PR:** #15881
-- **Paths:** see #15881
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`fb96f9e2`; collated from changes/15862-bundle-adjustment-refuses-nan-pose-prior.md)
-- **Summary:** bundle adjustment refuses NaN pose_prior means and non-integer or out-of-range marker_bodies; converged results cannot carry NaN chi2
-- **Next step:** Shipped in PR #15881.
-
-### DL-#15861 · Clamp Penner Theta_C at 45 Degrees and Classify Topspin Slip by Absolute Mu_C.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15861
-- **Branch:** merged via #15871
-- **PR:** #15871, #15892
-- **Paths:** see #15871
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`b07cc969`; collated from changes/15861-flag-extrapolated-penner-theta-c-tilts-o.md)
-- **Summary:** Clamp Penner theta_c at 45 degrees and classify topspin slip by absolute mu_c.
-- **Next step:** Shipped in PR #15871.
-
-### DL-#15859 · Wrench CoP Transports Moments to the Ground Plane; SimulationOutput Flight State Yields NaN CoP and Refuses Bos_Valid True or Non-Finite Margins
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15859
-- **Branch:** merged via #15884
-- **PR:** #15884
-- **Paths:** see #15884
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`963de4d1`; collated from changes/15859-wrench-cop-transports-moments-to-the-gro.md)
-- **Summary:** wrench CoP transports moments to the ground plane; SimulationOutput flight state yields NaN CoP and refuses bos_valid true or non-finite margins
-- **Next step:** Shipped in PR #15884.
-
-### DL-#15853 · Shape Period Straw and Snapped Golf Caps
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15853
-- **Branch:** merged via #15856
-- **PR:** #15856
-- **Paths:** see #15856
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`eb2e2f90`; collated from changes/15853-shape-period-golf-headwear.md)
-- **Summary:** Shape period straw and snapped golf caps
-- **Next step:** Shipped in PR #15856.
-
-### DL-#15491 · Gate Automerge Arming on Independent Exact-Head PASS; Disarm on FIX-NEEDED (#15491).
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15491
-- **Branch:** merged via #15518
-- **PR:** #15518
-- **Paths:** see #15518
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`ef7a45d5`; collated from changes/15491-gate-automerge-arming-on-independent-exa.md)
-- **Summary:** Gate automerge arming on independent exact-head PASS; disarm on FIX-NEEDED (#15491).
-- **Next step:** Shipped in PR #15518.
 
 ### DL-#15448 · Add Versioned RenderRigSettings Schema (Render-Rig-V1), MuJoCo Scene_Lighting Bridge, and Reference-Calibrated Frame Qualification
 
@@ -1784,64 +1866,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15448
 - **Branch:** merged via #16002
-- **PR:** #16002, #16199, #16339
+- **PR:** #16002, #16199, #16339, #16518
 - **Paths:** see #16002
 - **Started:** 2026-12-04
-- **Last verified:** 2026-12-06 (`c8e085cc`; collated from changes/15448-gate-render-rig-calibration-provenance-o.md)
+- **Last verified:** 2026-12-13 (`16ecc21c`; collated from changes/15448-calibrate-render-rig-luminance-and-contr.md)
 - **Summary:** Add versioned RenderRigSettings schema (render-rig-v1), MuJoCo scene_lighting bridge, and reference-calibrated frame qualification
 - **Next step:** Shipped in PR #16002.
-
-### DL-#15446 · Hand Visual Backends Stay Physics-Invariant in MuJoCo: Capsule-vs-Skinned_Human Invariance Regression (Mass/Inertia/Qacc/Contacts) With Compiled-Flag Guard
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15446
-- **Branch:** merged via #15872
-- **PR:** #15872
-- **Paths:** see #15872
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`5c15e7af`; collated from changes/15446-hand-visual-backends-stay-physics-invari.md)
-- **Summary:** hand visual backends stay physics-invariant in MuJoCo: capsule-vs-skinned_human invariance regression (mass/inertia/qacc/contacts) with compiled-flag guard
-- **Next step:** Shipped in PR #15872.
-
-### DL-#15295 · Test Every Replaced Face When Guarding the Iso-Line Cut's Drawn Surface, so an Intact Cut Is Not Called a Hole
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15295
-- **Branch:** merged via #16058
-- **PR:** #16058, #16046
-- **Paths:** see #16058
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`8c3b196c`; collated from changes/15295-golfer-collar-head-follow.md)
-- **Summary:** Test every replaced face when guarding the iso-line cut's drawn surface, so an intact cut is not called a hole
-- **Next step:** Shipped in PR #16058.
-
-### DL-#15274 · Matching Pipeline Option --Placement-Passes Re-Places Markers on Their Segments From the Solved Swing and Solves Again
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15274
-- **Branch:** merged via #15286
-- **PR:** #15286
-- **Paths:** see #15286
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`66405823`; collated from changes/15274-matching-pipeline-option-placement-passe.md)
-- **Summary:** Matching pipeline option --placement-passes re-places markers on their segments from the solved swing and solves again
-- **Next step:** Shipped in PR #15286.
-
-### DL-#15267 · Place Markers on Their Segments From a Whole Solved Swing (Place_Markers_Over_Swing), With Frame-Count and Move Limits as Settings
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15267
-- **Branch:** merged via #15269
-- **PR:** #15269
-- **Paths:** see #15269
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`77829230`; collated from changes/15267-place-markers-on-their-segments-from-a-w.md)
-- **Summary:** Place markers on their segments from a whole solved swing (place_markers_over_swing), with frame-count and move limits as settings
-- **Next step:** Shipped in PR #15269.
 
 ### DL-#15185 · Add TaperedGripProfile SDF, Gradient, and Shared Surface Mesh With Flared Butt Cap for Grip Obstacle and Rendering
 
@@ -1856,58 +1886,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Add TaperedGripProfile SDF, gradient, and shared surface mesh with flared butt cap for grip obstacle and rendering
 - **Next step:** Shipped in PR #16043.
 
-### DL-#15184 · Add Finger Adduction Contact Solver and Neighbor Surface-Gap Measurement for Grip Side-Closing
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15184
-- **Branch:** merged via #16044
-- **PR:** #16044
-- **Paths:** see #16044
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`8f4f1b04`; collated from changes/15184-finger-adduction-contact.md)
-- **Summary:** Add finger adduction contact solver and neighbor surface-gap measurement for grip side-closing
-- **Next step:** Shipped in PR #16044.
-
-### DL-#15180 · Add Switchable SoftPadBulgeConfig and Apply_Soft_Pad_Flatten_and_Bulge Corrective for Pressed Grip Pads
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15180
-- **Branch:** merged via #16045
-- **PR:** #16045, #16232, #16244
-- **Paths:** see #16045
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`bff776b3`; collated from changes/15180-enclosed-volume-diagnostic-for-the-soft.md)
-- **Summary:** Add switchable SoftPadBulgeConfig and apply_soft_pad_flatten_and_bulge corrective for pressed grip pads
-- **Next step:** Shipped in PR #16045.
-
-### DL-#15151 · Replace Shadow Robot Shell Visuals With Organic Cupped Skin Loft, Bilateral Contact Closure, and 1024Px Evidence; Register Shadow on the Shared ADR-0057 Hand Backend Registry (Opt-In, Capsule Stays the Default) and Pass the Conformance Contract
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15151
-- **Branch:** merged via #15143
-- **PR:** #15143
-- **Paths:** see #15143
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`92164c33`; collated from changes/15151-shadow-humanized-grip-wrap.md)
-- **Summary:** Replace Shadow robot shell visuals with organic cupped skin loft, bilateral contact closure, and 1024px evidence; register Shadow on the shared ADR-0057 hand backend registry (opt-in, capsule stays the default) and pass the conformance contract
-- **Next step:** Shipped in PR #15143.
-
-### DL-#15145 · Fix Procedural_Skin Scale, Coherent Skeleton Chaining, Curved Cupped Palm Slab With Dorsal Knuckle Valleys, Distal Pad Wrap, Opposed Thumb, Vardon Overlap Curl, and Smooth 2X2 SSAA Backend Comparison Renders
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15145
-- **Branch:** merged via #15146
-- **PR:** #15146
-- **Paths:** see #15146
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`7dbfc119`; collated from changes/15145-procedural-lofted-skin-palm-and-scale.md)
-- **Summary:** Fix procedural_skin scale, coherent skeleton chaining, curved cupped palm slab with dorsal knuckle valleys, distal pad wrap, opposed thumb, Vardon overlap curl, and smooth 2x2 SSAA backend comparison renders
-- **Next step:** Shipped in PR #15146.
-
 ### DL-#15014 · Source-Inspection Guard Tests Resolve the Repository From the Test File Instead of the Working Directory
 
 - **State:** shipped
@@ -1920,97 +1898,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-08 (`37356df9`; collated from changes/15014-mjcf-exporter-writes-multi-axis-urdf-rpy.md)
 - **Summary:** Source-inspection guard tests resolve the repository from the test file instead of the working directory
 - **Next step:** Shipped in PR #16009.
-
-### DL-#14951 · Strict Health Probe, Mutex-Safe Supervisor, and Merged Dynamic Port API
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14951
-- **Branch:** merged via #14964
-- **PR:** #14964
-- **Paths:** see #14964
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`33c2e3fb`; collated from changes/14951-wire-tauri-supervised-backend-port-into.md)
-- **Summary:** Strict health probe, mutex-safe supervisor, and merged dynamic port API
-- **Next step:** Shipped in PR #14964.
-
-### DL-#14750 · Default Native_Viewer_Export to Modern Skinned_Human Grip, Skinned_Cc0 Body, and Skinned_Hand_Wrists Revision.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14750
-- **Branch:** merged via #16060
-- **PR:** #16060
-- **Paths:** see #16060
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`0a976056`; collated from changes/14750-modern-grip-native-export-default.md)
-- **Summary:** Default native_viewer_export to modern skinned_human grip, skinned_cc0 body, and skinned_hand_wrists revision.
-- **Next step:** Shipped in PR #16060.
-
-### DL-#13997 · Add Thumb-Web Shell and Complete #13997 Acceptance Tests (270° Coverage, Tapered Grip Clearance).
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #13997
-- **Branch:** merged via #14798
-- **PR:** #14798
-- **Paths:** see #14798
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`c75bf6cc`; collated from changes/13997-grip-shell-coverage-gap-test-fix.md)
-- **Summary:** Add thumb-web shell and complete #13997 acceptance tests (270° coverage, tapered grip clearance).
-- **Next step:** Shipped in PR #14798.
-
-### DL-#13869 · Drop Architecture-Budget Waivers That Already Meet the Limit or Were Split Locally, Without Extending Any Expiry.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #13869
-- **Branch:** merged via #16138
-- **PR:** #16138
-- **Paths:** see #16138
-- **Started:** 2026-12-04
-- **Last verified:** 2026-12-04 (`f9732dab`; collated from changes/13869-dec31-architecture-budget-removals.md)
-- **Summary:** Drop architecture-budget waivers that already meet the limit or were split locally, without extending any expiry.
-- **Next step:** Shipped in PR #16138.
-
-### DL-#15808 · Canonical-V2 Solution Bundles Can Record a Preregistered Admission Block: Controller, Interval, Per-Frame Validity, and Separate Torque Channels.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15808
-- **Branch:** merged via #15810
-- **PR:** #15810, #15812, #15843, #15992, #16000
-- **Paths:** see #15810
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`39e74aef`; collated from changes/15808-wp2-nullspace-allocation-replay.md)
-- **Summary:** Canonical-v2 solution bundles can record a preregistered admission block: controller, interval, per-frame validity, and separate torque channels.
-- **Next step:** Shipped in PR #15810.
-
-### DL-#15794 · Implement Immutable Serializable SimulationOutput (#15731) and DynamicsQuery Interface (WP B2, Panel Th_Bd39271e0dc6)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15794
-- **Branch:** merged via #15796
-- **PR:** #15796, #15813, #16215, #16049
-- **Paths:** see #15796
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`a74d5874`; collated from changes/15794-registered-parity-budget-call-site-enforcement.md)
-- **Summary:** Implement immutable serializable SimulationOutput (#15731) and DynamicsQuery interface (WP B2, Panel th_bd39271e0dc6)
-- **Next step:** Shipped in PR #15796.
-
-### DL-#15776 · Extend SimulationOutput With GRF/CoP/CoG Contract Fields and Add Deterministic Frame-Level Replay Harness (WP-1)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15776
-- **Branch:** merged via #15791
-- **PR:** #15791, #15997
-- **Paths:** see #15791
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`318f83fd`; collated from changes/15776-wp3-grf-hysteresis-butterworth.md)
-- **Summary:** Extend SimulationOutput with GRF/CoP/CoG contract fields and add deterministic frame-level replay harness (WP-1)
-- **Next step:** Shipped in PR #15791.
 
 ### DL-#15724 · Swing Report Package Command Line: Python3 -m Src.Tools.Swing_Report_Package Lists the Catalog, Dry-Runs or Runs a Default, Named or Custom Package With Key Phases From the Bundle (SRP-5 Slice 2)
 
@@ -2025,94 +1912,16 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Summary:** Swing report package command line: python3 -m src.tools.swing_report_package lists the catalog, dry-runs or runs a default, named or custom package with key phases from the bundle (SRP-5 slice 2)
 - **Next step:** Confirm CI on the parameter-budget fix, then merge.
 
-### DL-#15723 · Swing Report Package: Catalog of Package Items (Videos, Case Grids, Phase Sheets) With a Default Package and Request Files That Include, Exclude and Override
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15723
-- **Branch:** merged via #15727
-- **PR:** #15727, #16089
-- **Paths:** see #15727
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`261ec336`; collated from changes/15723-srp-4-planner-completed-on-main-catalog.md)
-- **Summary:** Swing report package: catalog of package items (videos, case grids, phase sheets) with a default package and request files that include, exclude and override
-- **Next step:** Shipped in PR #15727.
-
-### DL-#15722 · Exported Clips Write a Frame-Times Sidecar; HUD Explains Withheld Shading at Ball Contact; Colour Key Rows Get Solid Swatches
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15722
-- **Branch:** merged via #15736
-- **PR:** #15736, #15747, #16187
-- **Paths:** see #15736
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`5cc5a27d`; collated from changes/15722-swing-report-package-one-freeze-frame-sh.md)
-- **Summary:** Exported clips write a frame-times sidecar; HUD explains withheld shading at ball contact; colour key rows get solid swatches
-- **Next step:** Shipped in PR #15736.
-
-### DL-#15721 · Swing Report Package: Key Swing Phases (Address, Shaft Parallel, Top, Lead Arm Parallel, Impact, Follow-Through) Detected From Body Positions, Rules in Settings
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15721
-- **Branch:** merged via #15726
-- **PR:** #15726, #16150
-- **Paths:** see #15726
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`1946fded`; collated from changes/15721-each-key-phase-now-carries-its-rul.md)
-- **Summary:** Swing report package: key swing phases (address, shaft parallel, top, lead arm parallel, impact, follow-through) detected from body positions, rules in settings
-- **Next step:** Shipped in PR #15726.
-
-### DL-#15720 · Native Viewer Export: --Ztcf-Zvcf-Hands Midhands Draws Both Hands' Load on the Club as One Equivalent Force Plus Couple at the Hand Midpoint, per ZTCF/ZVCF Case
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15720
-- **Branch:** merged via #15759
-- **PR:** #15759, #16163
-- **Paths:** see #15759
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`1319cc1b`; collated from changes/15720-native-viewer-export-ztcf-zvcf-hands-com.md)
-- **Summary:** Native viewer export: --ztcf-zvcf-hands midhands draws both hands' load on the club as one equivalent force plus couple at the hand midpoint, per ZTCF/ZVCF case
-- **Next step:** Shipped in PR #15759.
-
-### DL-#15682 · Mirror_Spec_to_Left_Handed Reflects a Right-Handed Full-Body Spec Through the Sagittal X-Z Plane; the Right Hand Carries the Club
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15682
-- **Branch:** merged via #15683
-- **PR:** #15683, #16207, #16003, #16237
-- **Paths:** see #15683
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`007d890a`; collated from changes/15682-grip-config-keeps-skinned-wrists.md)
-- **Summary:** mirror_spec_to_left_handed reflects a right-handed full-body spec through the sagittal x-z plane; the right hand carries the club
-- **Next step:** Shipped in PR #15683.
-
-### DL-#15650 · Resolve Four Mypy Arg-Type and Operator Errors in cross_engine_replay.py That Blocked Pre-Push Hooks
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15650
-- **Branch:** merged via #15653
-- **PR:** #15653, #15883
-- **Paths:** see #15653
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`4dda9dd1`; collated from changes/15650-prepush-mypy-stub-divergence-followup.md)
-- **Summary:** Resolve four mypy arg-type and operator errors in cross_engine_replay.py that blocked pre-push hooks
-- **Next step:** Shipped in PR #15653.
-
 ### DL-#15522 · Add Headless Qt End-to-End Tests Driving the Ball Flight GUI Simulate Click Through Real Physics
 
 - **State:** shipped
 - **Owner:** unassigned
 - **Issue:** #15522
 - **Branch:** merged via #15543
-- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635, #16393, #16407, #16410, #16414, #16412, #16423, #16424
+- **PR:** #15543, #15631, #15577, #15574, #15568, #15647, #15633, #15634, #15622, #15641, #15630, #15593, #15628, #15640, #15614, #15649, #15618, #15621, #15637, #15561, #15636, #15612, #15563, #15643, #15645, #15601, #15599, #15579, #15605, #15627, #15638, #15588, #15639, #15591, #15607, #15644, #15608, #15582, #16036, #15632, #15620, #15635, #16393, #16407, #16410, #16414, #16412, #16423, #16424, #16512, #16447, #16583, #16444
 - **Paths:** see #15543
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-09 (`08fab209`; collated from changes/15522-add-offscreen-pyqt6-e2e-tests-for-modele.md)
+- **Last verified:** 2026-12-13 (`814a9097`; collated from changes/15522-pose-subscriber-qtest-e2e.md)
 - **Summary:** Add headless Qt end-to-end tests driving the Ball Flight GUI Simulate click through real physics
 - **Next step:** Shipped in PR #15543.
 
@@ -2122,38 +1931,12 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Owner:** unassigned
 - **Issue:** #15299
 - **Branch:** merged via #15325
-- **PR:** #15325, #15324, #15317, #15321, #15335, #15314, #15384, #15331, #15316, #15367, #15366, #15303, #15310, #15309, #15328, #15338, #15313, #15336, #15370, #15308, #15386, #15307, #15365, #15371, #15375, #15356, #15376, #15385, #15360, #15353, #15369, #15379, #15347, #15341, #15339, #15349, #15363, #15305, #15326, #15311, #16006
+- **PR:** #15325, #15324, #15317, #15321, #15335, #15314, #15384, #15331, #15316, #15367, #15366, #15303, #15310, #15309, #15328, #15338, #15313, #15336, #15370, #15308, #15386, #15307, #15365, #15371, #15375, #15356, #15376, #15385, #15360, #15353, #15369, #15379, #15347, #15341, #15339, #15349, #15363, #15305, #15326, #15311, #16006, #16434
 - **Paths:** see #15325
 - **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`d710fa29`; collated from changes/15299-golfer-limb-proportion-audit.md)
+- **Last verified:** 2026-12-13 (`a0645266`; collated from changes/15299-integrate-rev1-body-segment-norms-drop-a.md)
 - **Summary:** Add a chest depth scale and a thigh-front shift to the CC0 body skin fit as named settings, neutral by default and set by the showpiece profile
 - **Next step:** Shipped in PR #15325.
-
-### DL-#15251 · Skinned Human Hands Selectable on the Golfer's Club, Squared to the Clubface (Subject.Hand_Visual_Backend)
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15251
-- **Branch:** merged via #15288
-- **PR:** #15288, #16162
-- **Paths:** see #15288
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`69c4040a`; collated from changes/15251-every-mujoco-export-seats-the-trail-arm.md)
-- **Summary:** Skinned human hands selectable on the golfer's club, squared to the clubface (subject.hand_visual_backend)
-- **Next step:** Shipped in PR #15288.
-
-### DL-#15150 · Add a Dispersion-on-the-Hole Still (--Hole, --Hole-Preset) to the Shot Dispersion CLI
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #15150
-- **Branch:** merged via #15507
-- **PR:** #15507, #15441, #15192, #15476, #15758, #15423, #15738, #15472, #15797, #15783, #15789, #15458, #15674, #15394, #15479, #15381, #15802, #15798, #15681, #15510, #15417, #15432, #15413, #15407, #15465, #15515, #15481, #15746, #15754, #15753, #15740, #15478, #15487, #15795, #15714, #15428, #15437, #15374, #15449, #15457, #15456, #15436, #15716, #15739, #15412, #15415, #15434, #15464, #15784, #15728, #15719, #15422, #15533, #15520, #15528, #15526, #15519, #15532, #15470, #15408, #15387, #15455, #15411, #15402, #15433, #15799, #15421, #15420, #15426, #15410, #15424, #15790, #15469, #15484, #15453, #15401, #15779, #15483, #15509, #15418, #15718, #15769, #15517, #15467, #15461, #15756, #15504, #15438, #15792, #15414, #15406, #15405, #15430, #15440, #15508, #15745, #15785, #15752, #15730, #15516, #15642, #15549, #15540, #15566, #15547, #15557, #15529, #15553, #15536, #15480, #15511, #15514, #15477, #15378, #15712, #15425, #15380, #15675, #15463, #15780, #15679, #15777, #15801, #15737, #15197, #15459, #15451, #15419, #15442, #15382, #15388, #15404, #15729, #15301, #15505, #15717, #15416, #15350, #15355, #15359, #15708, #15503, #15709, #15743, #15452
-- **Paths:** see #15507
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`ebe48c01`; collated from changes/15150-rewrite-the-native-export-quick-start-an.md)
-- **Summary:** Add a dispersion-on-the-hole still (--hole, --hole-preset) to the shot dispersion CLI
-- **Next step:** Shipped in PR #15507.
 
 ### DL-#15029 · Wave-0 Budget Expiry Cohort Closure Tests; Confirm Gates Past 2026-11-30.
 
@@ -2167,19 +1950,6 @@ from any live state and `abandoned` from `parked`. `shipped` never returns to
 - **Last verified:** 2026-12-06 (`d4a46ee1`; collated from changes/15029-split-anthropometric-candidate-into-cohe.md)
 - **Summary:** Wave-0 budget expiry cohort closure tests; confirm gates past 2026-11-30.
 - **Next step:** Shipped in PR #15162.
-
-### DL-#14756 · Cross-Engine Replay Parity Reports Use Aligned Marker Trajectories, Not Aggregate RMSE Deltas.
-
-- **State:** shipped
-- **Owner:** unassigned
-- **Issue:** #14756
-- **Branch:** merged via #15165
-- **PR:** #15165, #15373, #15587, #15613, #15594, #15602, #15578, #15576, #15580, #15558
-- **Paths:** see #15165
-- **Started:** 2026-11-27
-- **Last verified:** 2026-12-04 (`2c61f34a`; collated from changes/14756-replay-loader-integrity.md)
-- **Summary:** Cross-engine replay parity reports use aligned marker trajectories, not aggregate RMSE deltas.
-- **Next step:** Independent exact-head review and CI; leave PR unarmed per owner instruction
 
 ## Archive
 
