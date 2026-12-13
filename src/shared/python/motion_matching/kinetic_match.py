@@ -472,6 +472,44 @@ def _tracker_gains(settings: KineticMatchSettings) -> dict[str, Any]:
     }
 
 
+def _fit_window(
+    actual: np.ndarray,
+    times: np.ndarray,
+    fit: np.ndarray,
+    fit_times: np.ndarray,
+    impact: float | None,
+    settings: KineticMatchSettings,
+) -> dict[str, Any] | None:
+    """Compare piecewise-linear trajectories at every knot through impact."""
+    if impact is None:
+        return None
+    if impact > times[-1]:
+        raise ValueError("tracked run ends before impact_time_s")
+    knots = np.union1d(times[times < impact], fit_times[fit_times < impact])
+    clock: np.ndarray = np.append(knots, impact)
+    error = np.column_stack(
+        [
+            np.interp(clock, times, state) - np.interp(clock, fit_times, target)
+            for state, target in zip(actual.T, fit.T, strict=True)
+        ]
+    )
+    joint = np.max(np.abs(error[:, 6:]), axis=1, initial=0.0)
+    pelvis = np.linalg.norm(error[:, :3], axis=1)
+    return {
+        "joint_max_abs_rad": float(joint.max()),
+        "pelvis_translation_max_m": float(pelvis.max()),
+        "within_bands": bool(
+            joint.max() <= settings.tracking_joint_limit_rad
+            and pelvis.max() <= settings.tracking_pelvis_limit_m
+        ),
+        "at_impact": {
+            "time_s": impact,
+            "joint_max_abs_rad": float(joint[-1]),
+            "pelvis_translation_m": float(pelvis[-1]),
+        },
+    }
+
+
 def _tracking_receipt(
     tracked: Any, settings: KineticMatchSettings, bundle: Any
 ) -> dict[str, Any]:
@@ -551,34 +589,56 @@ def feedback_tracked_kinetic_match(
         spec = json.loads(bundle.spec_bytes)
         native = list(spec["coordinate_order"])
     order = list(bundle.coordinate_order)
-    if sorted(order) != sorted(native):
+    if len(set(order)) != len(order) or sorted(order) != sorted(native):
         raise ValueError("bundle and spec coordinate sets differ")
     perm = [order.index(name) for name in native]
     frames = bundle.reference_q.shape[0]
     if frames < MIN_FRAMES:
         raise ValueError(f"need at least {MIN_FRAMES} frames, got {frames}")
     times = np.arange(frames) * bundle.dt_s
-    q = condition(bundle.reference_q, times, settings.tracker_cutoff_hz)[:, perm]
+    impact = bundle.provenance.get("impact_time_s")
+    if impact is not None:
+        impact = float(impact)
+        if not 0 <= impact <= times[-1]:
+            raise ValueError("impact_time_s must be finite and inside the fit")
+    fit = np.asarray(bundle.reference_q, dtype=float)[:, perm]
+    q = condition(fit, times, settings.tracker_cutoff_hz)
     tracked = track(
         bundle.spec_bytes, times, np.ascontiguousarray(q), _tracker_gains(settings)
     )
+    if list(tracked.coordinate_order) != native:
+        raise ValueError("tracked coordinates must be in spec order")
+    actual = np.asarray(tracked.reference_q, dtype=float)
+    replay = getattr(tracked, "replay_efforts", None)
+    efforts = np.asarray(replay() if replay else tracked.efforts, dtype=float)
+    hold_s = float(getattr(tracked, "effort_hold_s", tracked.dt_s))
+    if not np.isfinite(actual).all() or not np.isfinite(efforts).all():
+        raise ValueError("tracked states and efforts must be finite")
     tracking = _tracking_receipt(tracked, settings, bundle)
-    efforts = np.asarray(tracked.efforts, dtype=float)
+    window = _fit_window(
+        actual, np.arange(len(actual)) * tracked.dt_s, fit, times, impact, settings
+    )
+    tracking["through_impact"] = window
     frame, column = np.unravel_index(int(np.argmax(np.abs(efforts))), efforts.shape)
     reasons = list(tracking.pop("reasons"))
+    if window is not None and not window["within_bands"]:
+        reasons.append("kinematic fit outside tracking bands through impact")
     peaks = {
         "effort_n_m": float(abs(efforts[frame, column])),
         "effort_coordinate": tracked.coordinate_order[column],
-        "effort_time_s": float(frame * tracked.dt_s),
+        "effort_time_s": float(frame * hold_s),
     }
     if peaks["effort_n_m"] > settings.max_joint_torque_n_m:
         reasons.append(f"peak effort {peaks['effort_n_m']:.0f} N m over limit")
     receipt: dict[str, Any] = {
         "method": TRACKED_METHOD,
         "replay_mode": TRACKED_REPLAY_MODE,
-        "settings": asdict(settings),
+        "settings": asdict(replace(settings, method=TRACKED_METHOD)),
         "tracker_gains": _tracker_gains(settings),
-        "null_space": NULL_SPACE_NOTE,
+        "null_space": (
+            "One solution in the null space of the closed arm loop chosen by "
+            "the computed-torque controller and its gains, not unique or measured."
+        ),
         "impact_time_s": bundle.provenance.get("impact_time_s"),
         "tracking_error": tracking,
         "peaks": peaks,

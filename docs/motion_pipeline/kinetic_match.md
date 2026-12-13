@@ -18,7 +18,33 @@ root-residual window and a plausibility verdict. Settings live in
 `src/config/kinetic_match.json`; pass `--settings <file>` to try others. Keep
 private bundles and their outputs outside the repository.
 
-## What It Does
+## Feedback Tracking Through Impact
+
+For a forward run on the model embedded in the fit, use the same command
+with `--method feedback_tracked_dynamics`. Use a Stiff-chain bundle to
+simulate shaft deflection. A rigid input remains rigid. The computed-torque
+controller tracks the filtered target and records the simulated states,
+including passive coordinates. The settings and gains identify one choice
+in the closed-loop null space. This run does not minimize effort.
+
+The full-run tracking series compares the simulation with the filtered
+target. For a fit carrying `impact_time_s` in seconds from its first frame,
+`tracking_error.through_impact` separately compares the simulated states
+with the **unfiltered** fit in spec order. It includes the exact impact
+errors and maxima from time zero through impact. Both trajectories are
+linearly interpolated at the union of their sample times and impact.
+Between knots the error is linear, so its norm reaches a maximum at an
+endpoint. The configured bands are 0.20 rad for the largest absolute
+joint error after the six root coordinates and 0.10 m for the Euclidean
+pelvis translation error. Missing impact yields a null window. An impact
+outside either trajectory is invalid.
+
+A missed band makes the receipt implausible. Later drift can still fail
+the full-run verdict. Peak effort includes every controller hold, timed
+from the start of the hold. Passing these checks alone does not establish
+that contact and grip forces are physically plausible.
+
+## Inverse Dynamics Allocation
 
 1. Maps the bundle's coordinates to the engine's native order by name. The
    MuJoCo adapter orders coordinates differently from the bundle, and feeding
@@ -60,7 +86,7 @@ measured. State the objective with any figure that shows these forces.
 Render forces only inside the root-residual window, and only from a plausible
 result, unless the figure says otherwise.
 
-## Why Not Closed-Loop Tracking
+## Earlier Tracking Trials
 
 Computed-torque tracking of the matched angles in forward dynamics was tried
 first (2026-11-23): full swing, downswing only, root regulation, a pelvis
