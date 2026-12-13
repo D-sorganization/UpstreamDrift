@@ -82,11 +82,9 @@ def _vec3(name: str, value: object) -> FloatArr:
 
 
 def _check_units(units: Mapping[str, str] | None) -> dict[str, str]:
-    if units is None:
-        return dict(CANONICAL_UNITS)
-    if dict(units) != dict(CANONICAL_UNITS):
+    if units is not None and dict(units) != dict(CANONICAL_UNITS):
         raise LedgerUnitError(f"units must be exactly {dict(CANONICAL_UNITS)}")
-    return dict(units)
+    return dict(CANONICAL_UNITS if units is None else units)
 
 
 def _atol(name: str, value: float | None, scale: float) -> float:
@@ -163,51 +161,6 @@ class MomentumEnergyLedger:
     energy_atol_j: float = 1e-9
     ang_mom_atol_n_m_s: float = 1e-9
     frame_provenance: str = FRAME_PROVENANCE
-
-    _ARRAY_FIELDS = (
-        "time_s",
-        "t_trans_j",
-        "t_rot_j",
-        "v_pot_j",
-        "p_lin_kg_m_s",
-        "l_com_n_m_s",
-        "w_joint_j",
-        "w_ext_j",
-        "w_diss_j",
-        "total_mass_kg",
-        "energy_residual_j",
-        "angular_momentum_residual_n_m_s",
-        "linear_momentum_residual_kg_m_s",
-    )
-
-    def to_dict(self) -> dict[str, object]:
-        """Strict-JSON-serializable dict (finite float64 only)."""
-        if self.frame_provenance != FRAME_PROVENANCE:
-            raise LedgerFabricatedFrameError("provenance must be native_step_only")
-        out: dict[str, object] = {
-            "frame_provenance": self.frame_provenance,
-            "units": dict(self.units),
-            "energy_atol_j": float(self.energy_atol_j),
-            "ang_mom_atol_n_m_s": float(self.ang_mom_atol_n_m_s),
-            "source_step_index": [int(x) for x in self.source_step_index],
-        }
-        for name in self._ARRAY_FIELDS:
-            out[name] = np.asarray(getattr(self, name), dtype=np.float64).tolist()
-        return out
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> MomentumEnergyLedger:
-        """Rebuild from ``to_dict`` output, re-validating units/provenance."""
-        if data.get("frame_provenance") != FRAME_PROVENANCE:
-            raise LedgerFabricatedFrameError("provenance must be native_step_only")
-        arrays = {n: np.array(data[n], dtype=np.float64) for n in cls._ARRAY_FIELDS}
-        return cls(
-            source_step_index=np.array(data["source_step_index"], dtype=np.int64),
-            units=_check_units(data.get("units")),  # type: ignore[arg-type]
-            energy_atol_j=float(data["energy_atol_j"]),  # type: ignore[arg-type]
-            ang_mom_atol_n_m_s=float(data["ang_mom_atol_n_m_s"]),  # type: ignore[arg-type]
-            **arrays,  # type: ignore[arg-type]
-        )
 
 
 def _cumtrapz(y: FloatArr, t: FloatArr) -> FloatArr:

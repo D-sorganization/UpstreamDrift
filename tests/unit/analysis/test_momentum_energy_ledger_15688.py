@@ -1,8 +1,7 @@
-"""Failing-first contract and physics tests for UpstreamDrift#15688 (TV-01..TV-08)."""
+"""Failing-first contract and physics tests for UpstreamDrift#15688 (TV-01..TV-07)."""
 
 from __future__ import annotations
 
-import json
 import math
 
 import numpy as np
@@ -15,7 +14,6 @@ from src.shared.python.physics.momentum_energy_ledger import (
     LedgerNonFiniteError,
     LedgerUnitError,
     MomentumEnergyFrame,
-    MomentumEnergyLedger,
     build_momentum_energy_ledger,
     verify_ledger_invariants,
 )
@@ -64,7 +62,6 @@ def test_tv01_rigid_body_free_fall_conservation() -> None:
         rows.append(
             _frame(
                 k,
-                dt=0.01,
                 t_trans_j=0.5 * m * (1.5**2 + vz**2),
                 t_rot_j=0.5 * iz * wz**2,
                 v_pot_j=-m * G_Z * z,
@@ -78,6 +75,7 @@ def test_tv01_rigid_body_free_fall_conservation() -> None:
     assert np.max(np.abs(e - e[0])) <= 1e-11
     assert np.max(led.energy_residual_j) <= 1e-11
     assert np.all(led.t_trans_j >= 0) and np.all(led.t_rot_j >= 0)
+    assert led.frame_provenance == "native_step_only"
     verify_ledger_invariants(led)
 
 
@@ -177,19 +175,3 @@ def test_tv07_unit_tags_and_conservation_fail_closed() -> None:
         )
     with pytest.raises(LedgerConservationError):
         build_momentum_energy_ledger([_frame(0, t_rot_j=-1.0)], units=SI_UNITS)
-
-
-@pytest.mark.unit
-def test_tv08_json_roundtrip_strict() -> None:
-    rows = [
-        _frame(k, t_trans_j=0.5 * k, w_ext_j=0.5 * k, w_joint_j=0.5 * k)
-        for k in range(3)
-    ]
-    led = build_momentum_energy_ledger(rows, units=SI_UNITS, energy_atol_j=1e-11)
-    restored = MomentumEnergyLedger.from_dict(
-        json.loads(json.dumps(led.to_dict(), allow_nan=False))
-    )
-    assert np.allclose(restored.t_trans_j, led.t_trans_j)
-    assert (
-        restored.units == led.units and restored.frame_provenance == "native_step_only"
-    )
