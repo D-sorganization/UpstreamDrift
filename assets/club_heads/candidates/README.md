@@ -9,6 +9,14 @@ the multi-view preview sheets.
 |---|---|---|---|---|
 | `driver_460cc_v2` | `docs/.../driver_460cc_candidates_16387/driver_460cc_v2_6views.png` | 12,732 | 60 verts | 458.99 cm³ |
 | `driver_460cc_v3` | `docs/.../driver_460cc_candidates_16387/driver_460cc_v3_6views.png` | 11,484 | 60 verts | 458.87 cm³ |
+| `sand_wedge_56` (rev2) | `wedge_putter_rev2/preview_iter2.png` | 1,420 | none staged | staging only |
+| `blade_putter` (rev2) | `wedge_putter_rev2/preview_iter2.png` | 636 | none staged | staging only |
+
+Rev2 wedge and putter meshes are per-material binary STL in metres,
+converted losslessly from the drop OBJ (millimetres). No MJCF or inertial
+values are staged for them, and the canonical driver head
+`driver-head-460cc.xml` is strictly untouched by the rev2 drop. Contract
+tests: `tests/unit/assets/test_wedge_putter_rev2_16387.py`.
 
 ## Contract
 
