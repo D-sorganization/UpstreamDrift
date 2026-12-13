@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any, Final
 
 import numpy as np
@@ -68,6 +69,7 @@ _SEQUENCE_KEYS = frozenset(
         "events",
         "frames",
         "notes",
+        "timebase",
     }
 )
 
@@ -175,6 +177,58 @@ def _require_keys(
         raise GolfPoseContractError(f"{name}: unknown key(s) {extra}")
 
 
+class TimebaseMode(str, Enum):
+    """How a document's frame timestamps were established."""
+
+    VERIFIED_PTS = "verified_pts"
+    NOMINAL_FPS = "nominal_fps"
+    UNVERIFIED = "unverified"
+
+
+class GolfPoseTimebaseError(GolfPoseContractError):
+    """The declared timebase is incomplete or overstates its authority."""
+
+
+@dataclass(frozen=True)
+class GolfPoseTimebaseV1:
+    """Declared timing authority for ``golfpose_v1`` frame timestamps.
+
+    ``unverified`` is the fail-closed default: an absent declaration is never
+    promoted to an exact clock. ``verified_pts`` requires evidence;
+    ``nominal_fps`` requires a rate and stays explicitly non-authoritative;
+    ``unverified`` may not claim a rate at all.
+    """
+
+    mode: TimebaseMode = TimebaseMode.UNVERIFIED
+    rate_hz: float | None = None
+    evidence: str = ""
+
+    def __post_init__(self) -> None:
+        mode = _coerce_enum("timebase.mode", TimebaseMode, self.mode)
+        if not isinstance(self.evidence, str):
+            raise GolfPoseTimebaseError("timebase.evidence must be a string")
+        if self.rate_hz is not None:
+            rate = _finite_float(
+                "timebase.rate_hz", self.rate_hz, GolfPoseTimebaseError
+            )
+            if rate <= 0.0:
+                raise GolfPoseTimebaseError(
+                    f"timebase.rate_hz must be positive, got {rate!r}"
+                )
+            object.__setattr__(self, "rate_hz", rate)
+        if mode is TimebaseMode.VERIFIED_PTS and not self.evidence.strip():
+            raise GolfPoseTimebaseError(
+                "timebase.evidence is required for verified_pts"
+            )
+        if mode is TimebaseMode.NOMINAL_FPS and self.rate_hz is None:
+            raise GolfPoseTimebaseError("timebase.rate_hz is required for nominal_fps")
+        if mode is TimebaseMode.UNVERIFIED and self.rate_hz is not None:
+            raise GolfPoseTimebaseError(
+                "timebase.rate_hz must be absent for an unverified timebase"
+            )
+        object.__setattr__(self, "mode", mode)
+
+
 @dataclass(frozen=True)
 class GolfPoseFrameV1:
     """One GolfPose sample: 22 keypoints in native units on the native frame."""
@@ -224,6 +278,7 @@ class GolfPoseSequenceV1:
     native_length_unit: LengthUnit = LengthUnit.MILLIMETRE
     keypoint_names: tuple[str, ...] = GOLFPOSE_KEYPOINTS
     notes: str = ""
+    timebase: GolfPoseTimebaseV1 = field(default_factory=GolfPoseTimebaseV1)
     schema_version: str = GOLFPOSE_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -279,11 +334,18 @@ class GolfPoseSequenceV1:
         object.__setattr__(self, "frames", frames)
         if not isinstance(self.notes, str):
             raise GolfPoseContractError("notes must be a string")
+        if not isinstance(self.timebase, GolfPoseTimebaseV1):
+            raise GolfPoseContractError("timebase must be a GolfPoseTimebaseV1")
 
     @property
     def time_s(self) -> np.ndarray:
         """Frame timestamps in seconds."""
         return np.array([frame.time_s for frame in self.frames], dtype=np.float64)
+
+    @property
+    def is_timing_exact(self) -> bool:
+        """True only when the timestamps carry verified clock authority."""
+        return self.timebase.mode is TimebaseMode.VERIFIED_PTS
 
     @property
     def positions(self) -> np.ndarray:
@@ -328,13 +390,18 @@ class GolfPoseSequenceV1:
                 for frame in self.frames
             ],
             "notes": self.notes,
+            "timebase": {
+                "mode": self.timebase.mode.value,
+                "rate_hz": self.timebase.rate_hz,
+                "evidence": self.timebase.evidence,
+            },
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> GolfPoseSequenceV1:
         """Validate an external mapping into a GolfPose sequence."""
         mapping = _mapping(payload, "payload")
-        _require_keys(mapping, "payload", _SEQUENCE_KEYS)
+        _require_keys(mapping, "payload", _SEQUENCE_KEYS - {"timebase"}, {"timebase"})
         raw_frames = mapping["frames"]
         if isinstance(raw_frames, (str, bytes)) or not isinstance(raw_frames, Sequence):
             raise GolfPoseFrameError("frames: expected a sequence")
@@ -371,6 +438,17 @@ class GolfPoseSequenceV1:
             raise
         except ValueError as exc:
             raise GolfPoseContractError(f"events: invalid landmark: {exc}") from exc
+        raw_timebase = mapping.get("timebase")
+        if raw_timebase is None:
+            timebase = GolfPoseTimebaseV1()
+        else:
+            timebase_map = _mapping(raw_timebase, "timebase")
+            _require_keys(timebase_map, "timebase", {"mode"}, {"rate_hz", "evidence"})
+            timebase = GolfPoseTimebaseV1(
+                mode=timebase_map["mode"],
+                rate_hz=timebase_map.get("rate_hz"),
+                evidence=timebase_map.get("evidence", ""),
+            )
         return cls(
             subject_id=_string(mapping["subject_id"], "subject_id"),
             swing_id=_string(mapping["swing_id"], "swing_id"),
@@ -380,5 +458,6 @@ class GolfPoseSequenceV1:
             native_length_unit=mapping.get("native_length_unit", "mm"),
             keypoint_names=_keypoint_names(mapping["keypoint_names"]),
             notes=_string(mapping.get("notes", ""), "notes"),
+            timebase=timebase,
             schema_version=_string(mapping["schema_version"], "schema_version"),
         )

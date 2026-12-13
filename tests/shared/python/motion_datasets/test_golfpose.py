@@ -22,6 +22,9 @@ from src.shared.python.motion_datasets.golfpose_contract import (
     GolfPoseFrameV1,
     GolfPoseKeypointError,
     GolfPoseSequenceV1,
+    GolfPoseTimebaseError,
+    GolfPoseTimebaseV1,
+    TimebaseMode,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
@@ -272,3 +275,41 @@ class TestConfidenceHomogeneity:
         payload["frames"][0]["confidence"] = None
         with pytest.raises(GolfPoseContractError, match="confidence"):
             GolfPoseSequenceV1.from_dict(payload)
+
+
+class TestTimebaseHonesty:
+    """An absent or nominal clock is never promoted to an exact timebase."""
+
+    def test_absent_timebase_defaults_to_unverified(self) -> None:
+        sequence = _sequence()
+        assert sequence.timebase.mode is TimebaseMode.UNVERIFIED
+        assert sequence.is_timing_exact is False
+
+    def test_timebase_round_trips_through_the_document(self) -> None:
+        timebase = GolfPoseTimebaseV1(mode="verified_pts", evidence="container PTS")
+        payload = _sequence(timebase=timebase).to_dict()
+        restored = GolfPoseSequenceV1.from_dict(payload)
+        assert restored.timebase == timebase
+        assert restored.is_timing_exact is True
+
+    def test_verified_timebase_requires_evidence(self) -> None:
+        with pytest.raises(GolfPoseTimebaseError, match="evidence"):
+            GolfPoseTimebaseV1(mode="verified_pts")
+
+    def test_nominal_fps_requires_a_rate(self) -> None:
+        with pytest.raises(GolfPoseTimebaseError, match="rate_hz"):
+            GolfPoseTimebaseV1(mode="nominal_fps")
+
+    def test_unverified_timebase_rejects_a_rate_claim(self) -> None:
+        with pytest.raises(GolfPoseTimebaseError, match="rate_hz"):
+            GolfPoseTimebaseV1(mode="unverified", rate_hz=60.0)
+
+    def test_unknown_timebase_key_is_rejected(self) -> None:
+        payload = _sequence().to_dict()
+        payload["timebase"]["clock"] = "gps"
+        with pytest.raises(GolfPoseContractError, match="unknown key"):
+            GolfPoseSequenceV1.from_dict(payload)
+
+    def test_adapter_records_the_timebase_in_provenance(self) -> None:
+        trajectory = adapt_golfpose(_sequence())
+        assert "timebase=unverified" in trajectory.provenance.notes
