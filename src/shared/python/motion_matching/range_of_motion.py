@@ -3,7 +3,7 @@
 Matching must never put the golfer where a human cannot go. ``HUMAN_RANGES_DEG``
 lists conservative adult ranges (Kapandji, Rajagopal 2016 for the legs) in
 the anthropometric document's sign conventions: elbow flexion negative,
-right scapula elevation negative, wrist cock positive toward the elbow pit
+right scapula elevation positive, wrist cock positive toward the elbow pit
 (radial), wrist Y flexion/extension about the palm normal.
 Coordinates that are Euler components of a ball joint (the shoulder gimbal)
 have no anatomical range on their own and are absent. ``violations`` flags,

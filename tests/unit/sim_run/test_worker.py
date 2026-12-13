@@ -10,6 +10,7 @@ import time
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from src.shared.python.core.error_utils import SimulationBusyError
@@ -23,6 +24,7 @@ from src.sim_run.worker import (
     UnsupportedEngineError,
     _require_control_response,
     _require_real_step,
+    _require_runtime_version,
     _rows_differ,
     _runtime_engine_version,
     apply_linux_rlimits,
@@ -267,3 +269,27 @@ def test_runtime_engine_version_is_resolved_from_runtime() -> None:
     from src.shared.python.version_info import resolve_app_version
 
     assert _runtime_engine_version("pendulum") == resolve_app_version()
+
+
+@pytest.mark.unit
+def test_pendulum_trajectory_responds_to_requested_control() -> None:
+    """A requested torque must change the recorded trajectory, not just the clock."""
+    zero_control = RunRequest(engine_type="pendulum", duration=0.1, timestep=0.01)
+    torque_control = RunRequest(
+        engine_type="pendulum",
+        duration=0.1,
+        timestep=0.01,
+        control_inputs=[{"torques": [1.0, 1.0]}],
+    )
+    baseline = run_simulation_job(zero_control, run_id="run_zero_control")
+    driven = run_simulation_job(torque_control, run_id="run_torque_control")
+    left = np.asarray([row[1:] for row in baseline.data["trajectory"]], dtype=float)
+    right = np.asarray([row[1:] for row in driven.data["trajectory"]], dtype=float)
+    assert np.max(np.abs(left - right)) > 1e-6
+
+
+@pytest.mark.unit
+def test_run_simulation_job_requires_runtime_version() -> None:
+    """Success is refused when the runtime reports no version."""
+    with pytest.raises(EngineExecutionError, match="version"):
+        _require_runtime_version("pendulum", None)
