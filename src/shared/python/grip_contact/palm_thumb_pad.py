@@ -450,7 +450,5 @@ from src.shared.python.grip_contact.topology import (  # noqa: E402,F401
     PalmThumbPadSpec,
     ReplayFrame,
     RetentionReplayReport,
-    evaluate_palm_thumb_retention,
     run_retention_forward_replay,
-    verify_energy_conservation,
 )
