@@ -27,6 +27,8 @@ from __future__ import annotations
 import math
 from enum import StrEnum
 
+from src.shared.python.core.constants import STANDARD_GRAVITY
+
 from .exceptions import SandModelError
 
 __all__ = [
@@ -41,7 +43,7 @@ __all__ = [
     "relative_density_from_firmness",
 ]
 
-STANDARD_GRAVITY_M_S2 = 9.80665
+STANDARD_GRAVITY_M_S2 = STANDARD_GRAVITY
 KG_PER_CM2_IN_PASCAL = STANDARD_GRAVITY_M_S2 / 1.0e-4
 """One kg-force per square centimetre in pascals (98066.5 Pa)."""
 

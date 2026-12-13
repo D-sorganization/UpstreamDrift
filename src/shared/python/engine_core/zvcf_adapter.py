@@ -8,33 +8,14 @@ from numpy.typing import ArrayLike
 
 from src.shared.python.simulation_backends.zvcf_v2 import (
     AdapterCapability,
-    UnsupportedCounterfactualError,
+    ZvcfUnsupportedError as ZvcfUnsupportedError,
+    ZvcfActiveSetMismatchError as ZvcfActiveSetMismatchError,
+    ZvcfShapeMismatchError as ZvcfShapeMismatchError,
+    ZvcfNonFiniteInputError as ZvcfNonFiniteInputError,
+    ZvcfNonSPDError as ZvcfNonSPDError,
+    ZvcfUnverifiedForceElementError as ZvcfUnverifiedForceElementError,
     validated_fixed_state,
 )
-
-
-class ZvcfUnsupportedError(UnsupportedCounterfactualError):
-    """No certified torque boundary."""
-
-
-class ZvcfUnverifiedForceElementError(ZvcfUnsupportedError):
-    """A force element has no certified control-independent law."""
-
-
-class ZvcfActiveSetMismatchError(ZvcfUnsupportedError):
-    """The two evaluations occupy different constraint branches."""
-
-
-class ZvcfShapeMismatchError(ValueError):
-    """A fixed-state argument has the wrong dimensions."""
-
-
-class ZvcfNonFiniteInputError(ValueError):
-    """The operator requires finite real numbers."""
-
-
-class ZvcfNonSPDError(ZvcfUnsupportedError):
-    """The mass matrix is not symmetric positive definite."""
 
 
 KAPPA_MAX = 1e12

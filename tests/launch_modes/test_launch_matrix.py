@@ -22,8 +22,10 @@ See docs/testing/launch_qa.md.
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import importlib.util
+import os
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -42,11 +44,19 @@ _ENGINE_RUNTIMES: dict[str, str | None] = {
     "opensim": "opensim",
     "myosuite": "myosuite",
     "myosim": "myosuite",
+    "jaxsim": None,
     "pendulum": None,
+    "golf_swing_pendulum": "pyvista",
+    "putting_green": None,
 }
 
-#: Engines routed to the web UI instead of a direct GUI launch.
-_WEB_ONLY_ENGINES = {"matlab_2d", "matlab_3d"}
+#: Engines routed to the web UI instead of a direct GUI launch. The
+#: canonical set lives next to ``ENGINE_MODULES`` so the launcher and this
+#: gate cannot drift apart.
+from src.shared.python.launcher_factory import (  # noqa: E402
+    ENGINE_MODULES,
+    WEB_ONLY_ENGINES as _WEB_ONLY_ENGINES,
+)
 
 #: Known-broken direct-launch paths -> tracking issue. When the issue is
 #: fixed the imperative xfail below is no longer reached and the test
@@ -242,6 +252,64 @@ def test_engine_direct_launch_path_resolves(engine_id: str) -> None:
         pytest.fail(
             f"{module_path} lacks a callable main(); --engine {engine_id} would exit(1)"
         )
+
+
+def _advertised_engine_ids() -> list[str]:
+    """Exactly the ids the CLI advertises as ``--engine`` choices."""
+    from src.shared.python.engine_core.engine_manager import EngineType
+
+    return sorted(engine.value for engine in EngineType)
+
+
+def test_advertised_engines_partition_into_direct_or_web_only() -> None:
+    """Every advertised ``--engine`` value has exactly one route (#16551).
+
+    ``ENGINE_MODULES`` keys must be ``EngineType`` values (the CLI
+    choices); a stale key such as ``myosuite`` for ``myosim`` leaves an
+    advertised flag that exits with "Direct launch not available".
+    """
+    advertised = set(_advertised_engine_ids())
+    direct = set(ENGINE_MODULES)
+    web_only = set(_WEB_ONLY_ENGINES)
+
+    assert not direct & web_only, (
+        f"engines routed both directly and to the web UI: {sorted(direct & web_only)}"
+    )
+    assert direct | web_only == advertised, (
+        "advertised --engine values without a route: "
+        f"{sorted(advertised - direct - web_only)}; "
+        "routes for unadvertised engines: "
+        f"{sorted((direct | web_only) - advertised)}"
+    )
+
+
+@pytest.mark.parametrize("engine_id", _advertised_engine_ids())
+def test_route_launch_exercises_every_advertised_engine(
+    engine_id: str, monkeypatch
+) -> None:
+    """``route_launch`` sends each advertised engine down exactly one path."""
+    import launch_upstream_drift as launcher
+    from src.api import local_server
+    from src.shared.python import launcher_factory
+
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_direct(engine: str) -> None:
+        calls.append(("direct", engine))
+
+    def fake_server() -> None:
+        calls.append(("web", os.environ.get("GOLF_DEFAULT_ENGINE")))
+
+    monkeypatch.setattr(launcher_factory, "launch_engine_directly", fake_direct)
+    monkeypatch.setattr(local_server, "main", fake_server)
+    monkeypatch.setenv("GOLF_DEFAULT_ENGINE", "")
+
+    launcher.route_launch(argparse.Namespace(engine=engine_id))
+
+    if engine_id in _WEB_ONLY_ENGINES:
+        assert calls == [("web", engine_id)]
+    else:
+        assert calls == [("direct", engine_id)]
 
 
 @pytest.mark.ui

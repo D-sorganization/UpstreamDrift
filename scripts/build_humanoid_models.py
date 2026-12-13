@@ -4,7 +4,7 @@
 This is the user-visible entry point for regenerating per-engine model files
 from the shared anthropometric YAML at
 ``shared/models/golf_humanoid_dimensions.yaml`` (and the companion
-``golf_humanoid_inertia.yaml`` / ``golf_humanoid_topology.yaml``).
+``legacy_simscape_parity/golf_humanoid_inertia.yaml`` / ``golf_humanoid_topology.yaml``).
 
 This script is owned long-term by issue **#4094 (PARITY-MODEL-BUILD)**. The
 Drake-side hook landed first as part of issue **#4108 (DRAKE-1)**; the other
@@ -367,10 +367,11 @@ def _resolve_engines(selected: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Regenerate humanoid model artifacts for the selected engines.
+    """Regenerate per-engine humanoid models from the shared YAML files.
 
-    Returns 0 on success, 1 if any engine build raised, and 2 for an
-    unusable input path or unsupported engine.
+    ``argv`` defaults to ``sys.argv[1:]``. Returns 0 on success, or a
+    non-zero bitmask: 2 for a missing YAML or an unsupported engine, and
+    1 when an engine build raised.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
