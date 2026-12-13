@@ -183,6 +183,22 @@ def _project(tau: np.ndarray, env: PhysiologicalEnvelope) -> np.ndarray:
     return np.clip(tau, -env.tau_max_negative_nm, env.tau_max_positive_nm)
 
 
+def _shrink_to_trust_region(
+    params: np.ndarray,
+    run: Callable[[np.ndarray], RolloutOutcome],
+    region: TrustRegion,
+) -> np.ndarray:
+    """Bisect the correction scale until the rollout lies inside the trust region."""
+    if region.deviation(run(params).trajectory) <= region.radius:
+        return params
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        inside = region.deviation(run(mid * params).trajectory)
+        lo, hi = (mid, hi) if inside <= region.radius else (lo, mid)
+    return lo * params
+
+
 def solve_impact_trajectory(
     rollout: Rollout,
     baseline_torque_nm: np.ndarray,
@@ -247,14 +263,7 @@ def solve_impact_trajectory(
         if res.fun < best_c:
             best_p, best_c = np.asarray(res.x, dtype=float), float(res.fun)
 
-    # Guarantee the trust region: shrink the correction toward the fit.
-    if trust_region.deviation(run(best_p).trajectory) > trust_region.radius:
-        lo, hi = 0.0, 1.0
-        for _ in range(40):
-            mid = 0.5 * (lo + hi)
-            inside = trust_region.deviation(run(mid * best_p).trajectory)
-            lo, hi = (mid, hi) if inside <= trust_region.radius else (lo, mid)
-        best_p = lo * best_p
+    best_p = _shrink_to_trust_region(best_p, run, trust_region)
 
     out = run(best_p)
     util = np.max(
