@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import mujoco
@@ -54,6 +54,11 @@ _STAY_WEIGHT = 0.05
 #: The same for the shoulder blades, held much harder: left free, the solver
 #: shrugs a shoulder up to line a forearm with its hand.
 _SCAPULA_KEY, _SCAPULA_STAY_WEIGHT = "ScapInput", 2.0
+#: The shoulder's axial coordinate (humeral twist) and its pull toward the
+#: pose it came from (per radian, #15297). With the elbow bent the twist is
+#: spare freedom: left at ``_STAY_WEIGHT`` the forearm pull spends some sixty
+#: degrees of it on the trail arm. Twice the forearm pull keeps it near the fit.
+_HUMERAL_TWIST_KEY, HUMERAL_TWIST_WEIGHT = "SInputZ", 2.0
 _MAX_EVALUATIONS = 600
 #: Factor on the club and weld errors in the second, closing pass.
 _CLOSING_STIFFNESS = 1000.0
@@ -99,6 +104,39 @@ class ArmRefit:
     club_offset_before_m: float
     closure_before_m: float
     forearm_to_cuff_deg: dict[str, float]
+
+
+@dataclass(frozen=True)
+class RefitOptions:
+    """Tuning for :func:`refit_arms_to_club`, grouped to keep its signature small."""
+
+    alignment_weight: float = 1.0
+    hold_club: bool = True
+    also_free: Sequence[str] = ()
+    posture: Mapping[str, float] | None = None
+    posture_weight: float = POSTURE_WEIGHT
+    twist_weight: float = HUMERAL_TWIST_WEIGHT
+
+
+def _resolve_options(
+    options: RefitOptions | None, legacy: Mapping[str, Any]
+) -> RefitOptions:
+    """Merge the grouped ``options`` with legacy keyword arguments."""
+    fields = {
+        "alignment_weight",
+        "hold_club",
+        "also_free",
+        "posture",
+        "posture_weight",
+        "twist_weight",
+    }
+    unknown = sorted(set(legacy) - fields)
+    if unknown:
+        raise TypeError(
+            f"unexpected keyword argument(s) for refit_arms_to_club: {unknown}"
+        )
+    base = options if options is not None else RefitOptions()
+    return replace(base, **dict(legacy)) if legacy else base
 
 
 class _Model:
@@ -224,8 +262,17 @@ def _checked(
     return start, club
 
 
+def _stay_weight(name: str, twist_weight: float) -> float:
+    """Pull of coordinate ``name`` toward the pose it came from (per radian)."""
+    if _SCAPULA_KEY in name:
+        return _SCAPULA_STAY_WEIGHT
+    if _HUMERAL_TWIST_KEY in name:
+        return twist_weight
+    return _STAY_WEIGHT
+
+
 def _free_coordinates(
-    spec: Mapping[str, Any], also_free: Sequence[str]
+    spec: Mapping[str, Any], also_free: Sequence[str], twist_weight: float
 ) -> tuple[list[int], Array, Array, Array]:
     """Indices solved for, their bounds (rad) and their pull toward the start."""
     order = list(spec["coordinate_order"])
@@ -238,12 +285,7 @@ def _free_coordinates(
     low, high = np.radians(
         [ranges.get(order[i], (-180.0, 180.0)) for i in free], dtype=float
     ).T
-    stay = np.array(
-        [
-            _SCAPULA_STAY_WEIGHT if _SCAPULA_KEY in order[i] else _STAY_WEIGHT
-            for i in free
-        ]
-    )
+    stay = np.array([_stay_weight(order[i], twist_weight) for i in free])
     return free, low, high, stay
 
 
@@ -280,17 +322,15 @@ def refit_arms_to_club(
     spec_from: Mapping[str, Any],
     spec_to: Mapping[str, Any],
     q: Array,
-    *,
-    alignment_weight: float = 1.0,
-    hold_club: bool = True,
-    also_free: Sequence[str] = (),
-    posture: Mapping[str, float] | None = None,
-    posture_weight: float = POSTURE_WEIGHT,
+    options: RefitOptions | None = None,
+    **legacy: Any,
 ) -> ArmRefit:
     """Arm coordinates on ``spec_to`` that put the club where ``q`` had it.
 
-    The club's target is its frame on ``spec_from`` at ``q``, carried by the
-    lead arm. ``alignment_weight`` scales the pull of each forearm toward its
+    Tuning lives in ``options`` (:class:`RefitOptions`); the same names as
+    keyword arguments are still accepted. The club's target is its frame on
+    ``spec_from`` at ``q``, carried by the lead arm. ``alignment_weight``
+    scales the pull of each forearm toward its
     skinned hand's forearm direction (per radian, against a millimetre of
     club error counted as 1); ``0`` leaves the spare freedom near ``q``.
     ``hold_club=False`` drops the club target, so both arms may carry the club
@@ -304,18 +344,32 @@ def refit_arms_to_club(
     ``posture`` gives coordinates an angle (rad) to sit at (#15277): solved
     with the arms, pulled there by ``posture_weight`` in place of toward ``q``.
 
+    ``twist_weight`` pulls each shoulder's axial coordinate toward ``q``
+    (#15297), so the forearm pull cannot twist an upper arm away from the
+    fit; ``0.05`` gives the earlier, nearly free twist.
+
     Preconditions: both specs share ``coordinate_order`` and handedness, hold a
     club, and match the mirrored left-handed structure when left-handed; ``q``
     has one finite value per coordinate; ``alignment_weight >= 0``; every
     ``also_free`` and ``posture`` name is a coordinate, posture targets are
-    finite and ``posture_weight >= 0`` (``ValueError`` otherwise).
+    finite, ``posture_weight >= 0`` and ``twist_weight >= 0`` (``ValueError``
+    otherwise).
     Postconditions: only arm, ``also_free`` and ``posture`` coordinates differ
     from ``q``; each lies inside its ``coordinate_ranges_deg`` or, without
     one, its ``soft_limits_deg``.
     """
-    posture = dict(posture or {})
+    opts = _resolve_options(options, legacy)
+    if not opts.twist_weight >= 0.0:
+        raise ValueError("twist_weight must be non-negative")
+    posture = dict(opts.posture or {})
     start, club = _checked(
-        spec_from, spec_to, q, alignment_weight, also_free, posture, posture_weight
+        spec_from,
+        spec_to,
+        q,
+        opts.alignment_weight,
+        opts.also_free,
+        posture,
+        opts.posture_weight,
     )
     source, target = _Model(spec_from), _Model(spec_to)
     source.pose(start)
@@ -326,12 +380,14 @@ def refit_arms_to_club(
             club, spec_grip_pose(spec_to), handedness=club.handedness
         ).items()
     }
-    arms, low, high, stay = _free_coordinates(spec_to, (*also_free, *posture))
+    arms, low, high, stay = _free_coordinates(
+        spec_to, (*opts.also_free, *posture), opts.twist_weight
+    )
     order = list(spec_to["coordinate_order"])
     rest = start[arms].copy()  # where each solved coordinate is pulled to
     for name, angle in posture.items():
         at = arms.index(order.index(name))
-        rest[at], stay[at] = angle, posture_weight
+        rest[at], stay[at] = angle, opts.posture_weight
     problem = _RefitProblem(
         start=start,
         arms=arms,
@@ -346,8 +402,8 @@ def refit_arms_to_club(
     return _solve_refit(
         target,
         problem,
-        alignment_weight=alignment_weight,
-        hold_club=hold_club,
+        alignment_weight=opts.alignment_weight,
+        hold_club=opts.hold_club,
     )
 
 

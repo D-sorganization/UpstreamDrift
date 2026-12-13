@@ -42,7 +42,12 @@ mirrored is refused.
 2. Set `subject.body_visual_backend` to `skinned_cc0`.
 3. Refit any pose fitted before the revision with `refit_arms_to_club`
    (`engines/physics_engines/mujoco/python/skinned_arm_refit.py`). It holds the
-   club where the old pose had it and closes the trail hand on the grip.
+   club where the old pose had it and closes the trail hand on the grip, and
+   holds each shoulder's axial coordinate near the fit (`twist_weight`, #15297).
+   The revision keeps the old grip's wrist turn, so wrist zero is 46 to 73 deg
+   from the skinned forearm cuff on the driver spec.
+   `align_wrist_zero_to_forearm_cuffs(spec)` turns it onto the cuff; it is not
+   part of the current model, because a pose fitted before it must be refitted.
 4. Give the club the current shaft with `with_current_shaft(spec)`
    (`motion_matching/execution/spec_revisions.py`); a chain spec is kept.
 

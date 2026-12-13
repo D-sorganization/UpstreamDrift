@@ -91,6 +91,8 @@ def _reference_address() -> dict[str, float]:
         "knee_angle_l": -KNEE_FLEX_PRIOR_DEG,
         "ankle_angle_r": 5.0,
         "ankle_angle_l": 5.0,
+        "subtalar_angle_r": 0.0,
+        "subtalar_angle_l": 0.0,
     }
 
 
@@ -487,3 +489,21 @@ def test_compare_passes_marker_evidence_to_both_sides() -> None:
     assert comp.before.passed is True
     assert comp.after.passed is True
     assert comp.improved_joints == []
+
+
+def test_a_subtalar_joint_at_its_limit_is_a_limit_risk_unless_markers_show_it() -> None:
+    """The matched driver address has the lead subtalar joint at 20 of 20 deg."""
+    angles = _reference_address()
+    angles["subtalar_angle_l"] = 20.0
+    angles["subtalar_angle_r"] = 16.8
+    report = audit_address_posture(angles)
+    assert not report.passed
+    assert report.limit_risk_joints == ["subtalar_angle_r", "subtalar_angle_l"]
+    assert report.row("subtalar_angle_l").nearest_limit_margin_deg == 0.0
+    shown = audit_address_posture(
+        angles,
+        marker_residual_m=0.00908,
+        marker_supported=("subtalar_angle_r", "subtalar_angle_l"),
+    )
+    assert shown.passed
+    assert shown.marker_accepted_joints == ["subtalar_angle_r", "subtalar_angle_l"]

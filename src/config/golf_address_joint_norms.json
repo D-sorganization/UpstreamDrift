@@ -232,6 +232,22 @@
       "norm_source": "golf_address_prior",
       "min_limit_margin_deg": 5.0,
       "verified_from_primary": false
+    },
+    "subtalar_angle_r": {
+      "anatomical": "trail subtalar inversion",
+      "positive_is": "inversion of the right subtalar joint (oblique axis; sole turns medially)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
+    },
+    "subtalar_angle_l": {
+      "anatomical": "lead subtalar inversion",
+      "positive_is": "inversion of the left subtalar joint (oblique axis; sole turns medially)",
+      "sign_relation": 1,
+      "norm_source": "unestablished",
+      "min_limit_margin_deg": 5.0,
+      "verified_from_primary": false
     }
   }
 }
