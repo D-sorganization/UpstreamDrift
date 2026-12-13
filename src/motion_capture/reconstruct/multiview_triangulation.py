@@ -9,7 +9,12 @@ publishing a confident-looking point.
 
 Authority under ADR 0041: the capture streams are ``observed``; every joint
 triangulated from them is ``derived`` and can never be rebadged ``observed``.
-The sanitized publication projection carries that badge and no camera ids.
+:meth:`DerivedJoints.derived_kinematics_payload` is the sanitized UpstreamDrift
+side of that boundary: derived badge, no camera ids. It is an intermediate
+payload, not an AffineDrift publication manifest; a later WP-3 publication
+slice wraps it into ``affinedrift/mocap-publication-projection/v1`` once the
+ADR-0001 release gates (privacy/security approval, source and artifact locks)
+hold for the take.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ from .multiview_capture import DERIVED, MultiViewCapture
 
 Array: TypeAlias = npt.NDArray[np.float64]
 IntArray: TypeAlias = npt.NDArray[np.intp]
-PROJECTION_SCHEMA = "markerless_mocap_publication_projection_v1"
+DERIVED_KINEMATICS_SCHEMA = "upstreamdrift/mocap-derived-kinematics/v1"
 DEFAULT_GATE_PX = 8.0
 DEFAULT_SIGMA_PX = 1.0
 
@@ -130,11 +135,15 @@ class DerivedJoints:
         """Fraction of frame-joints that were triangulated."""
         return float(self.ok_mask.mean())
 
-    def sanitized_projection(self) -> dict[str, object]:
-        """AffineDrift-shaped projection: derived badge, no camera ids.
+    def derived_kinematics_payload(self) -> dict[str, object]:
+        """Sanitized UpstreamDrift-side joint payload: derived badge, no camera ids.
 
         Missing joints publish as ``None``; camera identities and per-view
         residuals stay on the UpstreamDrift side of the ADR-0001 boundary.
+        This is an intermediate payload, not an AffineDrift publication
+        manifest; the later WP-3 publication slice wraps it into
+        ``affinedrift/mocap-publication-projection/v1`` with the artifact and
+        source locks that schema requires.
         """
         positions: list[list[list[float] | None]] = []
         for frame in range(self.positions_m.shape[0]):
@@ -146,7 +155,7 @@ class DerivedJoints:
                     row.append(None)
             positions.append(row)
         return {
-            "schema": PROJECTION_SCHEMA,
+            "schema": DERIVED_KINEMATICS_SCHEMA,
             "authority": DERIVED,
             "fps": float(self.capture.fps),
             "frames": int(self.positions_m.shape[0]),

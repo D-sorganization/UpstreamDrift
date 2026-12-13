@@ -14,6 +14,7 @@ from src.motion_capture.reconstruct.multiview_capture import (
     validate_multiview_capture,
 )
 from src.motion_capture.reconstruct.multiview_triangulation import (
+    DERIVED_KINEMATICS_SCHEMA,
     DerivedJoints,
     triangulate_multiview,
 )
@@ -157,17 +158,46 @@ def test_shape_and_confidence_preconditions(pixels, confidence, match) -> None:
         triangulate_multiview(capture, cams, px, confidence=confidence)
 
 
-def test_sanitized_projection_has_derived_authority_and_no_camera_ids() -> None:
+def _payload() -> dict[str, object]:
     cams = _cameras()
     truth = _truth()
     px = _pixels(cams, truth)
     px[0, 1:, 0] = np.nan
     joints = triangulate_multiview(_capture(), cams, px, joint_names=JOINTS)
-    proj = joints.sanitized_projection()
-    assert proj["schema"] == "markerless_mocap_publication_projection_v1"
+    return joints.derived_kinematics_payload()
+
+
+def test_derived_kinematics_payload_has_derived_authority_and_no_camera_ids() -> None:
+    proj = _payload()
+    assert proj["schema"] == DERIVED_KINEMATICS_SCHEMA
     assert proj["authority"] == DERIVED
     assert proj["fps"] == pytest.approx(FPS)
     assert proj["joint_names"] == list(JOINTS)
     assert proj["positions_m"][0][0] is None
     assert proj["positions_m"][0][1] is not None
     assert "cam0" not in str(proj)
+
+
+def test_payload_key_set_is_pinned() -> None:
+    proj = _payload()
+    assert set(proj) == {
+        "schema",
+        "authority",
+        "fps",
+        "frames",
+        "joint_names",
+        "times_s",
+        "positions_m",
+        "contributing_views",
+    }
+
+
+def test_payload_never_claims_the_affinedrift_publication_schema() -> None:
+    # Regression for #16676 review: the payload is an UpstreamDrift-side
+    # intermediate, not an affinedrift/mocap-publication-projection/v1
+    # manifest; the stamped identifier must never drift back to that name.
+    proj = _payload()
+    assert DERIVED_KINEMATICS_SCHEMA == "upstreamdrift/mocap-derived-kinematics/v1"
+    assert proj["schema"] != "markerless_mocap_publication_projection_v1"
+    assert proj["schema"] != "affinedrift/mocap-publication-projection/v1"
+    assert not hasattr(DerivedJoints, "sanitized_projection")
