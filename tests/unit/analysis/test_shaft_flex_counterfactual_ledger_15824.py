@@ -486,6 +486,35 @@ def test_rigidified_parity_measures_the_certified_shaft_lock() -> None:
     assert mismatched.mass_error_kg < 1e-12
 
 
+def test_rigidified_rollout_integrates_with_locked_coupled_inertia() -> None:
+    """The rigidified rollout uses M11(q_locked), not a decoupled inertia."""
+    oracle = build_scaled_coupled_preloaded_oracle()
+    engine = CounterfactualEngine.from_analytic_fixture(oracle)
+    fx = engine.fixture
+    q0 = np.array([0.2, -0.35], dtype=np.float64)
+    qdot0 = np.array([1.0, 0.5], dtype=np.float64)
+    u = fx.default_u
+    q_locked = np.array([q0[0], q0[1]], dtype=np.float64)
+
+    acc, p_elastic = engine._accel_for_rollout(
+        q0,
+        qdot0,
+        u,
+        contact_convention=ContactConvention.FROZEN_REACTION,
+        gravity_enabled=True,
+        rigidified=True,
+        club_angle_offset=float(q0[1]),
+    )
+
+    load = (
+        float((fx.B @ u)[0]) - float(fx.gravity_vec(q_locked)[0]) + float(fx.Q_other[0])
+    )
+    expected = load / float(fx.mass_matrix(q_locked)[0, 0])
+    assert acc[0] == pytest.approx(expected, rel=0.0, abs=1e-12)
+    assert acc[1] == 0.0
+    assert p_elastic == 0.0
+
+
 def test_dbc_preconditions_and_hand_wrench_contracts() -> None:
     # PRE-LEDGER-01: reject bool before coercion
     with pytest.raises(ZvcfNonFiniteInputError):

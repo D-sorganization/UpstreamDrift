@@ -662,20 +662,6 @@ class AnalyticCoupledFixture:
         )
         return np.concatenate([rot @ f_world, rot @ tau_world])
 
-    def club_com_position_world(
-        self, q: Array, *, club_angle_offset: float = 0.0
-    ) -> Array:
-        """3-D club centre of mass ``[x, 0, z]`` in ``z_up_rh``.
-
-        Derived from the clubhead kinematics rather than a second copy of the trig,
-        so the club axis used here cannot drift from the one the model moves.
-        """
-        grip = np.array(
-            [self.L1 * np.cos(q[0]), 0.0, self.L1 * np.sin(q[0])], dtype=np.float64
-        )
-        head = self.clubhead_position_world(q, club_angle_offset=club_angle_offset)
-        return grip + self.lc2 * (head - grip) / self.L2
-
     def rigidified_parity_at(
         self, q0: Array, *, club_angle_offset: float | None = None
     ) -> tuple[RigidifiedShaftParity, float]:
@@ -683,32 +669,25 @@ class AnalyticCoupledFixture:
 
         Rigidification locks ``q_shaft`` at a static ``club_angle_offset`` -- the same
         effective state the counterfactual rollout integrates -- and shares the body
-        parameters, so club mass is matched by construction while the grip-referenced
-        club inertia ``Ic2 + m2*||r_com||^2`` and the initial clubhead pose match only
-        while the lock equals ``q0[1]``. Each side is read through the model's own mass
-        matrix and clubhead kinematics, so the reported errors stay sensitive to a drift
-        between the two paths instead of being the difference of two copies of one
-        expression. Defaults the lock to ``q0[1]``; pass the lock a rollout actually ran
-        with to certify that rollout instead.
+        parameters. Both sides are read through the model's own mass matrix and
+        clubhead kinematics: the shaft-joint diagonal ``M22`` isolates the club mass,
+        ``M11`` carries the locked-angle coupling, and the clubhead pose compares the
+        two states directly. The reported errors therefore move when either model
+        drifts instead of being the difference of two copies of one expression.
+        Defaults the lock to ``q0[1]``; pass the lock a rollout actually ran with to
+        certify that rollout instead.
         """
         offset = float(q0[1]) if club_angle_offset is None else float(club_angle_offset)
-        q_locked = np.array([float(q0[0]), 0.0], dtype=np.float64)
+        q_locked = np.array([float(q0[0]), offset], dtype=np.float64)
         p_flex = self.clubhead_position_world(q0, club_angle_offset=0.0)
-        p_rigid = self.clubhead_position_world(q_locked, club_angle_offset=offset)
-        r_flex = self.club_com_position_world(q0)
-        r_rigid = self.club_com_position_world(q_locked, club_angle_offset=offset)
-        club_free_terms = self.Ic1 + self.m1 * self.lc1**2 + self.Ic2
-        m11_flex = float(self.mass_matrix(q0)[0, 0])
-        m11_rigid = float(
-            self.mass_matrix(np.array([float(q0[0]), offset], dtype=np.float64))[0, 0]
-        )
-        mass_flex = (m11_flex - club_free_terms) / float(r_flex @ r_flex)
-        mass_rigid = (m11_rigid - club_free_terms) / float(r_rigid @ r_rigid)
-        i_flex = self.Ic2 + self.m2 * float(r_flex @ r_flex)
-        i_rigid = self.Ic2 + self.m2 * float(r_rigid @ r_rigid)
+        p_rigid = self.clubhead_position_world(q_locked, club_angle_offset=0.0)
+        m_flex = self.mass_matrix(q0)
+        m_locked = self.mass_matrix(q_locked)
+        mass_flex = (float(m_flex[1, 1]) - self.Ic2) / (self.lc2**2)
+        mass_locked = (float(m_locked[1, 1]) - self.Ic2) / (self.lc2**2)
         parity = RigidifiedShaftParity(
-            mass_error_kg=abs(mass_flex - mass_rigid),
-            inertia_error_kgm2=abs(i_flex - i_rigid),
+            mass_error_kg=abs(mass_flex - mass_locked),
+            inertia_error_kgm2=abs(float(m_flex[0, 0]) - float(m_locked[0, 0])),
             initial_pose_error_m=float(np.linalg.norm(p_flex - p_rigid)),
         )
         return parity, offset
