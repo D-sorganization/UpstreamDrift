@@ -120,6 +120,7 @@ def _write_pinned_child_copy(tmp_path: Path, relative: str) -> Path:
     return target
 
 
+@pytest.mark.unit
 def test_check_banned_patterns_skips_pinned_tools_child_copy(tmp_path: Path) -> None:
     """A byte-locked child copy cannot remove a placeholder; that is Tools' debt."""
     target = _write_pinned_child_copy(
@@ -129,6 +130,7 @@ def test_check_banned_patterns_skips_pinned_tools_child_copy(tmp_path: Path) -> 
     assert check_banned_patterns(lines, target) == []
 
 
+@pytest.mark.unit
 def test_check_banned_patterns_flags_path_without_tools_counterpart(
     tmp_path: Path,
 ) -> None:
@@ -180,6 +182,7 @@ def test_check_magic_numbers_gravity() -> None:
     assert any("GRAVITY" in i[1] for i in issues)
 
 
+@pytest.mark.unit
 def test_check_magic_numbers_skips_pinned_tools_child_copy(tmp_path: Path) -> None:
     """A byte-locked child copy cannot rename a literal; that is Tools' debt."""
     target = _write_pinned_child_copy(
@@ -189,6 +192,7 @@ def test_check_magic_numbers_skips_pinned_tools_child_copy(tmp_path: Path) -> No
     assert check_magic_numbers(lines, target) == []
 
 
+@pytest.mark.unit
 def test_check_magic_numbers_flags_path_without_tools_counterpart(
     tmp_path: Path,
 ) -> None:
