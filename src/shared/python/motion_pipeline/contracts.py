@@ -44,6 +44,21 @@ UpAxis = Literal["+Y", "+Z", "+X", "-Y", "-Z", "-X"]
 
 
 # =============================================================================
+# Strict Base
+# =============================================================================
+
+
+class StrictPhysicalModel(BaseModel):
+    """Base for core physical-state and configuration contracts.
+
+    Unknown fields are rejected so schema drift fails loudly instead of
+    being silently dropped during validation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# =============================================================================
 # Calibration
 # =============================================================================
 
@@ -479,7 +494,7 @@ class CanonicalObservations(BaseModel):
 # =============================================================================
 
 
-class JointLimit(BaseModel):
+class JointLimit(StrictPhysicalModel):
     """Joint limit specification."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -509,7 +524,7 @@ class JointLimit(BaseModel):
         return self
 
 
-class JointDef(BaseModel):
+class JointDef(StrictPhysicalModel):
     """Joint definition in skeleton rig."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -559,7 +574,7 @@ class JointDef(BaseModel):
         return self
 
 
-class SkeletonRig(BaseModel):
+class SkeletonRig(StrictPhysicalModel):
     """Skeleton rig definition."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -624,7 +639,7 @@ class SkeletonRig(BaseModel):
 # =============================================================================
 
 
-class JointStateFrame(BaseModel):
+class JointStateFrame(StrictPhysicalModel):
     """Single frame of joint states."""
 
     # extra="forbid" (#16522): a misspelled kwarg such as ``qd=`` must raise
@@ -673,7 +688,7 @@ class JointStateFrame(BaseModel):
         return len(self.q)
 
 
-class JointTrajectory(BaseModel):
+class JointTrajectory(StrictPhysicalModel):
     """Time series of joint states."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -724,7 +739,7 @@ class JointTrajectory(BaseModel):
 # =============================================================================
 
 
-class MotionTrajectory(BaseModel):
+class MotionTrajectory(StrictPhysicalModel):
     """High-level motion representation combining skeleton, trajectory, and metadata."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -775,7 +790,7 @@ class MotionTrajectory(BaseModel):
 # =============================================================================
 
 
-class MotionMatchingRequest(BaseModel):
+class MotionMatchingRequest(StrictPhysicalModel):
     """Motion matching solver request."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -815,7 +830,7 @@ class MotionMatchingRequest(BaseModel):
         return self
 
 
-class TorqueFrame(BaseModel):
+class TorqueFrame(StrictPhysicalModel):
     """Single frame of generalized joint torques."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
@@ -838,7 +853,7 @@ class TorqueFrame(BaseModel):
         return v
 
 
-class TorqueTrajectory(BaseModel):
+class TorqueTrajectory(StrictPhysicalModel):
     """Time series of generalized joint torques.
 
     Distinct from :class:`JointTrajectory`: torques have different
@@ -884,7 +899,7 @@ class TorqueTrajectory(BaseModel):
         return self.frames[-1].timestamp - self.frames[0].timestamp
 
 
-class MuscleActivationFrame(BaseModel):
+class MuscleActivationFrame(StrictPhysicalModel):
     """Single frame of muscle activations in [0, 1]."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
@@ -907,7 +922,7 @@ class MuscleActivationFrame(BaseModel):
         return v
 
 
-class MuscleActivationTrajectory(BaseModel):
+class MuscleActivationTrajectory(StrictPhysicalModel):
     """Time series of muscle activations.
 
     Distinct from :class:`JointTrajectory`: activation values are bounded
@@ -961,7 +976,7 @@ class MuscleActivationTrajectory(BaseModel):
 MOTION_MATCHING_RESULT_SCHEMA_VERSION: int = 2
 
 
-class MotionMatchingResult(BaseModel):
+class MotionMatchingResult(StrictPhysicalModel):
     """Motion matching solver result."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -1098,6 +1113,8 @@ def load_model(json_path: str | Path, model_class: type) -> BaseModel:
 
 
 __all__ = [
+    # Strict base
+    "StrictPhysicalModel",
     # Core types
     "Calibration",
     "CameraIntrinsics",

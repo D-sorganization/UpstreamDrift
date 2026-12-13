@@ -45,9 +45,9 @@ def test_single_joint_skeleton_valid() -> None:
             "root": JointDef(
                 name="root",
                 parent=None,
-                offset=[0.0, 0.0, 0.0],
-                axis=[0.0, 1.0, 0.0],
-                limit=JointLimit(lower=-1.0, upper=1.0),
+                tpose_offset=[0.0, 0.0, 0.0],
+                axes=["Y"],
+                limits=[JointLimit(lower=-1.0, upper=1.0)],
             )
         },
         root_joint="root",
@@ -125,9 +125,9 @@ def test_matching_request_requires_at_least_one_target() -> None:
             "root": JointDef(
                 name="root",
                 parent=None,
-                offset=[0.0, 0.0, 0.0],
-                axis=[0.0, 1.0, 0.0],
-                limit=JointLimit(lower=-1.0, upper=1.0),
+                tpose_offset=[0.0, 0.0, 0.0],
+                axes=["Y"],
+                limits=[JointLimit(lower=-1.0, upper=1.0)],
             )
         },
         root_joint="root",
