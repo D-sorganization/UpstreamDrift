@@ -9,8 +9,8 @@
   },
   "reconciled_against": {
     "upstreamdrift": "3be90869ed62733271ca45de6691f9e1c4d96f15",
-    "tools": "d800cc9a178d64262c88d7c135b4a5cea652f068",
-    "reconciled_on": "2026-12-11"
+    "tools": "fb252061868941a99bea6eebf0743aa90932bf50",
+    "reconciled_on": "2026-12-12"
   },
   "release_claim": "code_verified_only",
   "predictive_accuracy_claim": false,
