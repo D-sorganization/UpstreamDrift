@@ -590,6 +590,11 @@ jobs:
           fi
           mypy "${api_py_files[@]}" --strict --follow-imports=silent --config-file pyproject.toml
 
+      # Scoped error-count ratchet (#16613): each covered prefix must stay at
+      # or below its reviewed budget so local type debt cannot silently grow.
+      - name: MyPy Error-Count Ratchet
+        run: python3 scripts/ci/check_mypy_error_count_ratchet.py
+
       - name: Alembic Drift Check
         shell: bash
         run: |

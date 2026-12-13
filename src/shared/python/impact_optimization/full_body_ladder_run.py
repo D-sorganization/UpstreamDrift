@@ -181,18 +181,16 @@ def _scene(
         make_mujoco_impact_fn,
     )
     from src.shared.python.impact_parameters import TargetFrame
-    from src.shared.python.impact_parameters.adapters import club_face_spec_from_spec
+    from src.shared.python.impact_parameters.adapters import (
+        club_face_spec_from_spec,
+        clubhead_site_and_body,
+    )
 
     xml, meta = export_full_body_mjcf(spec_bytes)
     model = mujoco.MjModel.from_xml_string(xml)
     order = tuple(meta["coordinate_order"])
     ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n) for n in order]
-    site = mujoco.mj_name2id(
-        model, mujoco.mjtObj.mjOBJ_SITE, meta["frame_sites"]["Clubhead"]
-    )
-    body = mujoco.mj_id2name(
-        model, mujoco.mjtObj.mjOBJ_BODY, int(model.site_bodyid[site])
-    )
+    site, body = clubhead_site_and_body(model, meta["frame_sites"]["Clubhead"])
     fn = make_mujoco_impact_fn(
         model, ids, body, TargetFrame(), club_face_spec_from_spec(spec)
     )

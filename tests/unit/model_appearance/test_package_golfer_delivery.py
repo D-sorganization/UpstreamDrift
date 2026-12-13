@@ -17,6 +17,11 @@ from scripts.finalize_golfer_delivery import EXPECTED_PLAYERS, MODES
 pytestmark = pytest.mark.unit
 
 SOURCES = [{"url": "https://example.invalid/pga-guide", "label": "PGA TOUR Guide"}]
+NATIVE_XML = b"<mujoco/>\n"
+# The hash the Necromatcher library stores for a bound native model, i.e. the
+# identity a swing fit is admitted against. Written independently of the
+# packager so the tests cannot drift with a renamed production constant.
+BOUND_HASH = f"sha256:{hashlib.sha256(NATIVE_XML).hexdigest()}"
 
 
 def _variant_dir(source: Path, player: str, mode: str) -> Path:
@@ -25,7 +30,7 @@ def _variant_dir(source: Path, player: str, mode: str) -> Path:
     (folder / "model.json").write_text('{"subject": {}}', encoding="utf-8")
     (folder / "model.appearance.json").write_text("{}\n", encoding="utf-8")
     (folder / "model.visual.json").write_text("{}\n", encoding="utf-8")
-    (folder / "model.xml").write_text("<mujoco/>\n", encoding="utf-8")
+    (folder / "model.xml").write_bytes(NATIVE_XML)
     (folder / "receipt.json").write_text(
         json.dumps({"player": player, "mode": mode}) + "\n", encoding="utf-8"
     )
@@ -52,6 +57,7 @@ def _model_row(player: str) -> dict[str, Any]:
                 "physics_sha256": f"{index:064x}",
                 "import": {
                     "dataset_id": f"{player}-{mode}",
+                    "model_hash": BOUND_HASH,
                     "native_binding_verified": True,
                 },
                 "checks": {
@@ -406,3 +412,53 @@ def test_build_rejects_receipt_mode_mismatch(tmp_path):
     delivery._write_receipts(source, _manifest())
     with pytest.raises(ValueError, match="mode"):
         pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def _reseal_export(source: Path, manifest: dict[str, Any]) -> None:
+    """Re-index an edited export so every recorded checksum agrees with the tree."""
+    for name in ("SHA256SUMS", "delivery-manifest.sha256", "delivery-manifest.json"):
+        (source / name).unlink(missing_ok=True)
+    delivery._write_receipts(source, manifest)
+
+
+def test_build_refuses_export_without_a_recorded_binding_hash(tmp_path):
+    manifest = _manifest()
+    for row in manifest["models"]:
+        for variant in row["variants"]:
+            del variant["import"]["model_hash"]
+    source, licenses = _delivery_tree(tmp_path, manifest)
+    with pytest.raises(ValueError, match="binding hash"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def test_build_refuses_mjcf_outside_the_recorded_binding_hash(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    (source / "models" / MODES[1] / EXPECTED_PLAYERS[3] / "model.xml").write_bytes(
+        b"<mujoco/> <!-- recompiled -->\n"
+    )
+    _reseal_export(source, _manifest())
+    with pytest.raises(ValueError, match="binding hash"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def test_verify_refuses_mjcf_swapped_under_a_resealed_index(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+    folder = f"sized/{EXPECTED_PLAYERS[0]}"
+
+    def swap(members: dict[str, bytes]) -> None:
+        members[f"{folder}/model.xml"] = b"<mujoco/> <!-- swapped -->\n"
+        verification = json.loads(members["delivery-verification.json"])
+        verification["models"][folder]["xml_sha256"] = hashlib.sha256(
+            members[f"{folder}/model.xml"]
+        ).hexdigest()
+        members["delivery-verification.json"] = (
+            json.dumps(verification, indent=2, sort_keys=True) + "\n"
+        ).encode()
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, swap)
+    with pytest.raises(ValueError, match="binding hash"):
+        pkg.verify(forged)

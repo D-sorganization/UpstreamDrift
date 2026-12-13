@@ -217,9 +217,11 @@ __all__ = [
     "R_GAS_J_MOL_K",
     "R_UNIVERSAL_KMOL",
     "SATP_TEMPERATURE_C",
+    "SCF_PER_LBMOL_60F_14696PSIA",
     "SCRUBBER_OUTLET_GAS_TEMP",
     "SECONDS_PER_HOUR",
     "SECONDS_PER_MINUTE",
+    "STANDARD_BASIS_LB_MMSCF",
     "STANDARD_STATE_PRESSURE_PA",
     "STEFAN_BOLTZMANN",
     "STP_PRESSURE_KPA",
@@ -516,6 +518,11 @@ FT_S_TO_M_S: Final[float] = 0.3048
 # Density conversion: kg/m3 to lb/ft3
 KG_M3_TO_LB_FT3: Final[float] = 0.062428
 
+# US customary gas-industry basis for lb/MMscf (60 °F, 14.696 psia).
+# Molar volume ≈ 379.49 scf/lb-mol (GPSA / AGA customary).
+SCF_PER_LBMOL_60F_14696PSIA: Final[float] = 379.49
+STANDARD_BASIS_LB_MMSCF: Final[str] = "60F_14.696psia"
+
 # Molecular weight conversion: g/mol to kg/mol
 G_MOL_TO_KG_MOL: Final[float] = 1000.0
 
@@ -714,6 +721,17 @@ IAPWS_CRITICAL_PRESSURE: Final[float] = 22064000.0
 
 # Triple point temperature of water [K]
 IAPWS_TRIPLE_POINT_TEMP: Final[float] = 273.16
+
+# IAPWS-IF97 saturation interval in degC. 0.01 is not a safe Field bound:
+# the float ``0.01 + 273.15`` lands one ulp below the triple point.
+IAPWS_MIN_TEMPERATURE_C: Final[float] = 0.01
+IAPWS_MAX_TEMPERATURE_C: Final[float] = 373.946
+
+# Public water-vapor schema interval. The pydantic field is ``ge=0, le=374``.
+# Those endpoints sit just outside IF97; the solver clamps them onto the
+# interval above so the correlation stays real and finite.
+WATER_VAPOR_SCHEMA_MIN_C: Final[float] = 0.0
+WATER_VAPOR_SCHEMA_MAX_C: Final[float] = 374.0
 
 # IAPWS saturation pressure correlation coefficients
 IAPWS_COEFFICIENTS: Final[list[float]] = [

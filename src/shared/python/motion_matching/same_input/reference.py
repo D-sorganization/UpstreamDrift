@@ -161,6 +161,154 @@ def readdress_reference_impact(
         return None
 
 
+#: The admissible square-at-impact face band of the SHOW reference (#14727).
+SQUARE_FACE_BAND_DEG = 5.0
+
+
+def _float_array(values: object, name: str, ndim: int) -> Array:
+    """``values`` as float64 with ``ndim`` dimensions; an object array holding
+    ``True`` would coerce silently to ``1.0``, so non-numeric dtypes are refused.
+    """
+    raw = np.asarray(values)
+    if raw.dtype == np.bool_ or raw.dtype.kind in "ObSU":
+        raise ValueError(f"{name} must hold floats, not {raw.dtype} values")
+    out = np.asarray(raw, dtype=np.float64)
+    if out.ndim != ndim:
+        raise ValueError(f"{name} must be a {ndim}-D array")
+    return out
+
+
+def _sample_clock(time_s: object) -> Array:
+    """A finite, strictly increasing sample clock of at least two samples."""
+    t = _float_array(time_s, "time_s", 1)
+    if not np.all(np.isfinite(t)):
+        raise ValueError("time_s must be finite")
+    if t.size < 2 or np.any(np.diff(t) <= 0.0):
+        raise ValueError("time_s must be two or more strictly increasing samples")
+    return t
+
+
+def reference_face_degrees(spec_bytes: bytes, time_s: Array, q: Array) -> Array:
+    """Horizontal clubface angle (degrees) of a spec-ordered reference series.
+
+    The rendered ``Clubhead`` normal of every sample on the horizontal plane: the
+    open-positive convention of the club-face fixtures (#12221, OSV-8) that reads
+    about +5.5 deg at the A2 neutral address. Returns a finite float64
+    ``(len(time_s),)`` series in (-180, 180].
+
+    Raises:
+        ValueError: an unusable clock, ``q`` that is not finite float rows of
+            ``(len(time_s), len(coordinate_order))``, a spec with no Clubhead
+            frame, or an unobservable face. Inputs are checked before FK loads.
+    """
+    t = _sample_clock(time_s)
+    rows = _float_array(q, "q", 2)
+    if not np.all(np.isfinite(rows)):
+        raise ValueError("q must be finite")
+    coordinates = len(json.loads(spec_bytes)["coordinate_order"])
+    if rows.shape != (t.size, coordinates):
+        raise ValueError(
+            f"q must be ({t.size}, {coordinates}) in the spec's coordinate order,"
+            f" got {rows.shape}"
+        )
+    # Shared motion matching stays engine-free: the MuJoCo rendering lives in
+    # the impact-parameters adapter, which owns the engine import.
+    from src.shared.python.impact_parameters.adapters import (
+        reference_face_degrees_from_mujoco,
+    )
+
+    return reference_face_degrees_from_mujoco(spec_bytes, t, rows)
+
+
+def _wrap_deg(angle_deg: Array | float) -> Array:
+    """Angles folded into (-180, 180], the range of a measured face angle."""
+    return (np.asarray(angle_deg, dtype=np.float64) + 180.0) % 360.0 - 180.0
+
+
+def _square_entry_time(
+    time_s: Array, face_deg: Array, impact_time_s: float | None, band_deg: float
+) -> float | None:
+    """When the face enters the band, nearest impact (earliest without one).
+
+    A sample enters when its predecessor sat outside the band.
+    """
+    inside = np.abs(face_deg) <= band_deg
+    entries = np.flatnonzero(inside[1:] & ~inside[:-1])
+    if not entries.size:
+        return None
+    before = np.abs(face_deg[entries])
+    span = before - np.abs(face_deg[entries + 1])
+    frac = np.divide(
+        before - band_deg, span, out=np.zeros_like(before), where=span > 0.0
+    )
+    crossed = time_s[entries] + frac * (time_s[entries + 1] - time_s[entries])
+    if impact_time_s is None:
+        return float(crossed[0])
+    return float(crossed[int(np.argmin(np.abs(crossed - impact_time_s)))])
+
+
+def face_baseline_disclosure(
+    face_deg: Array,
+    time_s: Array,
+    *,
+    impact_time_s: float | None = None,
+    square_band_deg: float = SQUARE_FACE_BAND_DEG,
+) -> dict[str, Any]:
+    """What a reference's clubface actually reads, as a JSON-ready record.
+
+    ``face_deg`` is one motion's per-sample face angle (from
+    :func:`reference_face_degrees` for a model reference); NaN marks a frame the
+    capture's head triad did not observe. The record answers the question that
+    opened #14727: the face at address, the face at the impact sample, and when
+    it enters the square band nearest delivery. Every angle is measured or
+    ``None``, and an unobserved frame is counted, never replaced by a zero.
+
+    Raises:
+        ValueError: the series and clock differ in length or the clock is
+            unusable, ``impact_time_s`` is not finite or lies outside the
+            series, ``square_band_deg`` is not a positive finite width.
+    """
+    t = _sample_clock(time_s)
+    series = _float_array(face_deg, "face_deg", 1)
+    if series.shape != t.shape:
+        raise ValueError("face_deg and time_s must have the same length")
+    if not np.isfinite(square_band_deg) or square_band_deg <= 0.0:
+        raise ValueError("square_band_deg must be a positive finite width")
+    impact: float | None = None
+    if impact_time_s is not None:
+        impact = float(impact_time_s)
+        if not np.isfinite(impact) or not t[0] <= impact <= t[-1]:
+            raise ValueError("impact_time_s must be finite and inside the series")
+    seen = np.isfinite(series)
+    record: dict[str, Any] = {
+        "frames": int(t.size),
+        "horizon_s": float(t[-1]),
+        "impact_time_s": impact,
+        "observed_frames": int(seen.sum()),
+        "face_observable": bool(seen.all()),
+        "address_deg": None,
+        "impact_deg": None,
+        "square_time_s": None,
+        "min_deg": None,
+        "max_deg": None,
+    }
+    if not seen.any():
+        return record
+    # Statistics run on the continuous angle, so a +-180 deg pass is not read as
+    # a square face; reported angles fold back into (-180, 180].
+    smooth = np.degrees(np.unwrap(np.radians(series[seen])))
+    angles = _wrap_deg(smooth)
+    record["address_deg"] = float(angles[0])
+    record["min_deg"] = float(angles.min())
+    record["max_deg"] = float(angles.max())
+    if impact is not None:
+        record["impact_deg"] = float(_wrap_deg(np.interp(impact, t[seen], smooth)))
+    record["square_time_s"] = _square_entry_time(
+        t[seen], angles, impact, square_band_deg
+    )
+    return record
+
+
 def _closed_loop_rollout(
     engine: str,
     spec_bytes: bytes,

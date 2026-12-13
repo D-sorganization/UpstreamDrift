@@ -514,7 +514,9 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
 
         Delegates the MuJoCo contact extraction and the shared GCV-1 analysis
         to ``ground_contacts`` (GCV-2, #11708); this engine supplies only the
-        current model, data and centre of mass.
+        current model, data and centre of mass.  The support-plane height comes
+        from the scene, so a stance on a mat or a block is not analysed against
+        a plane at world zero (#15776 WP-2).
 
         Postconditions: None exactly when no model/data is loaded
         (unavailable, never an empty breakdown).
@@ -523,6 +525,7 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
             return None
         from src.engines.physics_engines.mujoco.python.ground_contacts import (
             contact_wrenches,
+            resolve_ground_height_m,
         )
         from src.shared.python.biomechanics.ground_reaction_wrenches import (
             ground_reaction_breakdown,
@@ -531,7 +534,11 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
         wrenches = contact_wrenches(
             self.model, self.data, engine=self.engine_type, ground_only=True
         )
-        return ground_reaction_breakdown(wrenches, self.data.subtree_com[0])
+        return ground_reaction_breakdown(
+            wrenches,
+            self.data.subtree_com[0],
+            ground_height_m=resolve_ground_height_m(self.model, self.data),
+        )
 
     def get_joint_names(self) -> list[str]:
         """Get list of joint names matching generalized velocity dimensions (nv).
