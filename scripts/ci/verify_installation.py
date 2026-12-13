@@ -114,16 +114,46 @@ def check_shared_alias_roots(
     return results
 
 
-def check_python_version() -> tuple[bool, str]:
-    """Check Python version satisfies pyproject's requires-python (>=3.11)."""
-    required_major, required_minor = 3, 11
-    if sys.version_info >= (required_major, required_minor):
-        version_str = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+MIN_PYTHON: tuple[int, int] = (3, 11)
+MAX_PYTHON_EXCLUSIVE: tuple[int, int] = (3, 13)
+"""Supported interpreter range, mirroring pyproject's ``requires-python``
+(``>=3.11,<3.13``). The upper bound is enforced because the locked dependency
+set is not qualified on newer minors."""
+
+
+def check_python_version(
+    version_info: tuple[int, ...] | None = None,
+) -> tuple[bool, str]:
+    """Check Python satisfies pyproject's requires-python (>=3.11,<3.13).
+
+    Args:
+        version_info: Optional ``(major, minor[, micro])`` override for the
+            running interpreter. Defaults to :data:`sys.version_info`.
+
+    Returns:
+        ``(ok, message)`` -- ``ok`` is True only inside the supported range.
+
+    Raises:
+        ValueError: If ``version_info`` has fewer than two components.
+    """
+    if version_info is None:
+        current: tuple[int, ...] = tuple(sys.version_info[:3])
+    else:
+        if len(version_info) < 2:
+            raise ValueError(
+                "version_info must have at least major and minor components, "
+                f"got {version_info!r}"
+            )
+        current = tuple(version_info)
+
+    version_str = ".".join(str(part) for part in current)
+    minor = (current[0], current[1])
+    if MIN_PYTHON <= minor < MAX_PYTHON_EXCLUSIVE:
         return True, f"✓ Python version {version_str}"
-    version_str = f"{sys.version_info.major}.{sys.version_info.minor}"
     return (
         False,
-        f"✗ Python {version_str} (requires {required_major}.{required_minor}+)",
+        f"✗ Python {version_str} (requires >={MIN_PYTHON[0]}.{MIN_PYTHON[1]},"
+        f"<{MAX_PYTHON_EXCLUSIVE[0]}.{MAX_PYTHON_EXCLUSIVE[1]})",
     )
 
 
@@ -371,7 +401,15 @@ def _report(
     logger.info("  3. Or:  pip install -e '.[dev]'")
     logger.info("     (optional engines: '.[all-engines]', '.[biomechanics]')")
     if not py_ok:
-        logger.info("  4. Your Python version is too old; upgrade to 3.11+")
+        logger.info(
+            "  4. Install Python %d.%d or %d.%d; %d.%d+ is not supported yet",
+            MIN_PYTHON[0],
+            MIN_PYTHON[1],
+            MIN_PYTHON[0],
+            MAX_PYTHON_EXCLUSIVE[1] - 1,
+            MAX_PYTHON_EXCLUSIVE[0],
+            MAX_PYTHON_EXCLUSIVE[1],
+        )
     if not vendor_ok:
         logger.info("  5. The pinned Tools submodule is missing; run:")
         logger.info("     %s", VENDOR_SUBMODULE_HINT)

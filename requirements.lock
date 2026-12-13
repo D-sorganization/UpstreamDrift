@@ -157,9 +157,10 @@ python-multipart==0.0.31
     # via upstream-drift (pyproject.toml)
 pytz==2026.2
     # via pandas
-pyyaml==6.0.2
+pyyaml==6.0.3
     # via
     #   bokeh
+    #   upstream-drift (pyproject.toml)
     #   uvicorn
 requests==2.33.1
     # via upstream-drift (pyproject.toml)

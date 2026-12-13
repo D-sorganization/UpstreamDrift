@@ -29,6 +29,7 @@ environments where ``pydrake`` is unavailable. Only the loader
 from __future__ import annotations
 
 import copy
+import math
 import xml.etree.ElementTree as ET  # noqa: N817, S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # construction only; minidom is defusedxml
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,9 +85,14 @@ SHARED_DIMENSIONS_YAML: Path = (
     _REPO_ROOT / "shared" / "models" / "golf_humanoid_dimensions.yaml"
 )
 
-#: Default location of the shared inertia YAML (owned by #4093, PR #4150).
+#: Historical parity only; never use these constants as de Leva anthropometry.
+#: Migration and physical acceptance gates: docs/adr/0064-de-leva-inertia-migration.md.
 SHARED_INERTIA_YAML: Path = (
-    _REPO_ROOT / "shared" / "models" / "golf_humanoid_inertia.yaml"
+    _REPO_ROOT
+    / "shared"
+    / "models"
+    / "legacy_simscape_parity"
+    / "golf_humanoid_inertia.yaml"
 )
 
 #: Default location of the shared topology YAML (owned by #4093, PR #4150).
@@ -209,8 +215,8 @@ class HumanoidDimensions:
     * ``shared/models/golf_humanoid_dimensions.yaml`` — flat
       ``<Name>: {value, units, raw_value, raw_units, source, notes}`` map
       of segment lengths and visualisation radii.
-    * ``shared/models/golf_humanoid_inertia.yaml`` — per-segment masses,
-      COM offsets, and inertia tensors.
+    * ``shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`` —
+      historical per-segment masses, COM offsets, and inertia tensors.
     * ``shared/models/golf_humanoid_topology.yaml`` — joint topology and
       DOF ordering.
 
@@ -303,8 +309,9 @@ def _seg(
 #   Simscape ↔ MuJoCo ↔ Drake ↔ Pinocchio ↔ OpenSim provenance trail. It does
 #   *not* describe the URDF body chain; that lives in
 #   ``shared/models/golf_humanoid_topology.yaml`` (joint graph, no link
-#   geometry) and ``shared/models/golf_humanoid_inertia.yaml`` (per-segment
-#   inertia, no joint info or visualisation radii). Until the per-engine
+#   geometry) and the inertia YAML quarantined in
+#   ``shared/models/legacy_simscape_parity/`` (per-segment inertia, no joint
+#   info or visualisation radii). Until the per-engine
 #   generators in #4094 land an end-to-end mapping from the canonical
 #   inertia + topology YAMLs onto each engine's link/joint format, the
 #   Drake URDF blueprint is materialised here so the on-disk URDF stays
@@ -608,8 +615,8 @@ def load_humanoid_dimensions(
 
     * ``shared/models/golf_humanoid_dimensions.yaml`` — flat
       ``<Name>: {value, units, raw_value, raw_units, source, notes}`` map.
-    * ``shared/models/golf_humanoid_inertia.yaml`` — per-segment masses,
-      COMs, and inertia tensors.
+    * ``shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`` —
+      historical per-segment masses, COMs, and inertia tensors.
     * ``shared/models/golf_humanoid_topology.yaml`` — joint graph + DOF
       ordering.
 
@@ -841,7 +848,7 @@ def _emit_segment(root: ET.Element, seg: SegmentSpec) -> None:
             origin=(seg.origin_xyz, seg.origin_rpy),
             dof_opts=(
                 j.axes[0],
-                j.limits[0] if j.limits else (-3.14159, 3.14159),
+                j.limits[0] if j.limits else (-math.pi, math.pi),
                 j.damping,
             ),
         )
@@ -875,7 +882,7 @@ def _emit_segment(root: ET.Element, seg: SegmentSpec) -> None:
             jname = j.name if n_axes == 1 else f"{j.name}_{idx + 1}"
             origin_xyz = seg.origin_xyz if idx == 0 else (0.0, 0.0, 0.0)
             origin_rpy = seg.origin_rpy if idx == 0 else (0.0, 0.0, 0.0)
-            limit_pair = j.limits[idx] if j.limits else (-3.14159, 3.14159)
+            limit_pair = j.limits[idx] if j.limits else (-math.pi, math.pi)
             _add_joint(
                 root,
                 name=jname,

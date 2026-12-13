@@ -32,7 +32,7 @@ DERIVED: dict[str, tuple[str, str]] = {
 ALIASES: dict[str, str] = {"mid_hip": "hip"}
 
 
-def _resolve(name: str, index: Mapping[str, int]) -> int | None:
+def resolve_joint(name: str, index: Mapping[str, int]) -> int | None:
     """Source index of a reconstruct joint, through its alias if it has one."""
     if name in index:
         return index[name]
@@ -50,7 +50,7 @@ def to_reconstruct_layout(payload: Mapping[str, Any]) -> dict[str, Any]:
     """
     source = list(payload["detector_layout"]["keypoint_names"])
     index = {name: i for i, name in enumerate(source)}
-    resolved = {name: _resolve(name, index) for name in JOINT_NAMES}
+    resolved = {name: resolve_joint(name, index) for name in JOINT_NAMES}
     needed = [n for n in JOINT_NAMES if resolved[n] is None and n not in DERIVED] + [
         p for name, pair in DERIVED.items() if resolved[name] is None for p in pair
     ]
