@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 import json
 import logging
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -213,7 +214,13 @@ def bend_rate_checks(
     result: SweepResult, settings: BendRateSettings | None = None
 ) -> dict[str, BendRateCheck | None]:
     """Single-mode bend-rate check per sweep row; ``None`` where the sweep lacks
-    a trace or ``flex_cpm``, or the trace cannot be checked (logged)."""
+    a trace or ``flex_cpm``, or the trace cannot be checked (logged).
+
+    A row run at a non-unity ``stiffness_scale`` bends at the rated frequency
+    scaled by ``sqrt(stiffness_scale)`` (every spring scaled, as in
+    ``club_shaft_chain.build_shaft_chain``), so the rated ``flex_cpm`` is
+    scaled the same way; rows without a scale keep the rated frequency.
+    """
     s = settings or load_bend_rate_settings()
     checks: dict[str, BendRateCheck | None] = {}
     for row in result.rows:
@@ -223,8 +230,13 @@ def bend_rate_checks(
         if trace is None or cpm is None:
             continue
         try:
-            checks[key] = check_bend_trace(trace, cpm, s)
-        except ValueError as exc:
+            scale = float(row.get("stiffness_scale", 1.0))
+            if not math.isfinite(scale) or scale <= 0.0:
+                raise ValueError(
+                    f"stiffness_scale must be positive and finite, got {scale!r}"
+                )
+            checks[key] = check_bend_trace(trace, float(cpm) * math.sqrt(scale), s)
+        except (TypeError, ValueError) as exc:
             logger.warning("No bend-rate check for %s: %s", key, exc)
     return checks
 
