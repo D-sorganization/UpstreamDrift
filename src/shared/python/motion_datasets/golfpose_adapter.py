@@ -35,11 +35,15 @@ def adapt_golfpose(sequence: GolfPoseSequenceV1) -> CanonicalSwingTrajectory:
         positions_m=positions_z_up,
         confidence=sequence.confidence,
     )
+    timebase_note = f"timebase={sequence.timebase.mode_value}"
+    if sequence.timebase.rate_hz is not None:
+        timebase_note += f" rate_hz={sequence.timebase.rate_hz:g}"
+    notes = f"{sequence.notes}; {timebase_note}" if sequence.notes else timebase_note
     provenance = SourceProvenanceV1(
         dataset_id=f"nycu_golfpose:{sequence.subject_id}/{sequence.swing_id}",
         native_frame=sequence.native_frame,
         native_length_unit=sequence.native_length_unit,
-        notes=sequence.notes,
+        notes=notes,
     )
     return CanonicalSwingTrajectory(
         events=sequence.events,

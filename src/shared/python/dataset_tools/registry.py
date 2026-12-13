@@ -13,12 +13,13 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlparse
 
 __all__ = [
     "CI_DENYLIST_EXTENSIONS",
     "CI_DENYLIST_FILENAMES",
+    "GOLFPOSE_NYCU_DATASET_ID",
     "GOLDEN_SWING_SHA256",
     "HELD_CONTENT_PREFIXES",
     "ArtifactRecord",
@@ -59,6 +60,9 @@ CI_DENYLIST_EXTENSIONS: frozenset[str] = frozenset(
 )
 #: Filenames that are editor metadata, never distributable dataset content.
 CI_DENYLIST_FILENAMES: frozenset[str] = frozenset({".MATLABDriveTag"})
+
+#: Dataset id of the permission-only local NYCU GolfPose capture.
+GOLFPOSE_NYCU_DATASET_ID: Final = "golfpose_nycu_local"
 
 #: Repository-relative prefixes whose payloads are held pending license
 #: disposition. They may stay in git history but must never enter a wheel or
@@ -328,7 +332,7 @@ def build_default_registry() -> DatasetRegistry:
     )
     registry.register(
         DatasetSpec(
-            "golfpose_nycu_local",
+            GOLFPOSE_NYCU_DATASET_ID,
             "NYCU GolfPose 17+5 (Local Only)",
             env_var="GOLFPOSE_ROOT",
             hold_reason=(
