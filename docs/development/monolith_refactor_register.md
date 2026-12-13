@@ -76,10 +76,10 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1113 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/functions/dataset_generator/PostProcessingModule.m` |
 | 1110 | `src/tools/shot_pattern_analysis/academic_plots.py` |
 | 1106 | `src/shared/python/motion_matching/leaderboard.py` |
+| 1104 | `src/engines/physics_engines/opensim/python/opensim_physics_engine.py` |
 | 1103 | `src/launchers/launcher_dialogs.py` |
 | 1103 | `src/shared/python/config/model_source_providers.py` |
 | 1100 | `src/shared/python/motion_matching/club_only/control_replay.py` |
-| 1098 | `src/engines/physics_engines/opensim/python/opensim_physics_engine.py` |
 | 1098 | `src/tools/shot_pattern_analysis/matched_supplement_pipeline.py` |
 | 1096 | `src/learning/retargeting/retargeter.py` |
 | 1092 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
@@ -160,6 +160,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 942 | `src/shared/python/estimation/dime_dynamics_window.py` |
 | 939 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py` |
 | 938 | `src/robotics/control/whole_body/wbc_controller.py` |
+| 934 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |
 | 934 | `src/shared/python/sidekick/ui/tools_sidebar/os_terminal.py` |
 | 932 | `src/shared/python/model_generation/library/model_library.py` |
 | 924 | `src/research/differentiable/engine.py` |
@@ -243,6 +244,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 819 | `src/shared/python/model_generation/converters/simscape/simscape_converter.py` |
 | 815 | `src/engines/physics_engines/mujoco/python/native_full_body_replay.py` |
 | 813 | `src/engines/physics_engines/drake/python/src/drake_golf_model.py` |
+| 813 | `src/shared/python/simulation_backends/ztcf_zvcf.py` |
 | 813 | `src/tools/model_explorer/urdf_code_editor.py` |
 | 812 | `src/engines/physics_engines/opensim/python/tour_matching/model_variants.py` |
 | 812 | `src/motion_capture/reconstruct/bundle.py` |
@@ -259,7 +261,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 804 | `src/shared/python/spine/movement_variants.py` |
 | 803 | `src/shared/python/ui/qt/widgets/signal_toolkit_processing_mixin.py` |
 | 802 | `src/shared/python/plotting/renderers/kinetics.py` |
-| 801 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |
 | 801 | `src/shared/python/sidekick/ui/tools_sidebar/sidebar.py` |
 | 801 | `src/tools/model_explorer/mesh_browser.py` |
 

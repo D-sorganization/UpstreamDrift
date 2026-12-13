@@ -486,7 +486,9 @@ def test_mujoco_drift_control_preloaded_flexible_shaft_ledger() -> None:
 
 def test_pinocchio_coupled_ledger_with_shaft_springs() -> None:
     pin = pytest.importorskip("pinocchio")
-    if not isinstance(getattr(pin, "__version__", None), str):
+    if not isinstance(getattr(pin, "__version__", None), str) or not callable(
+        getattr(pin, "Model", None)
+    ):
         pytest.skip("real pinocchio package not installed")
     from src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine import (
         PinocchioPhysicsEngine,
