@@ -73,8 +73,13 @@ To ensure dynamical consistency, all engines share identical link dimensions, ma
 
 ### 3.1 Single Source of Truth
 
-- **Dimensions & Topology**: `shared/models/golf_humanoid_dimensions.yaml`, `golf_humanoid_inertia.yaml`, `golf_humanoid_topology.yaml`.
+- **Dimensions & Topology**: `shared/models/golf_humanoid_dimensions.yaml`, `legacy_simscape_parity/golf_humanoid_inertia.yaml`, `golf_humanoid_topology.yaml`.
 - **Authoritative Biomechanical YAML**: `src/engines/physics_engines/pinocchio/models/spec/golfer_canonical.yaml`.
+
+The inertia YAML is a historical parity fixture, not de Leva anthropometry.
+[ADR-0064](../../adr/0064-de-leva-inertia-migration.md) defines the migration
+plan; the canonical assembly remains a pre-de-Leva baseline until its physical
+mapping and export gates pass.
 
 ### 3.2 Canonical Body Segments & Inertia Properties
 
