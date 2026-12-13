@@ -63,6 +63,15 @@ the recorded sized stature/mass, three-state dynamics and rendered-height
 evidence, so re-sealing the bundle index alone cannot validate a tampered
 model.
 
+Both commands also require every packaged `model.xml` to reproduce the
+`sha256:<digest>` native binding hash that the library import recorded for
+that variant. That hash is the identity the desktop tool recomputes from the
+bound XML before it admits a model to a swing fit, and it is the only piece of
+delivery evidence that is not re-derivable from the export tree, so an export
+whose models were regenerated after the verified import is refused instead of
+being packaged with a stale binding. The check proves the bundle ships the
+model that was bound; it certifies no fitted swing.
+
 The bundle transfers digests, not truth: a preliminary export stays marked
 `PRELIMINARY`, media reuse rights stay unreviewed, and no bundle asserts a
 likeness, a fitted historical motion or measured anatomy.
