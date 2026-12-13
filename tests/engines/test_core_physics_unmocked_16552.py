@@ -385,7 +385,10 @@ def test_mujoco_unmocked_spd_ke_parity_energy_and_id_fd_closure() -> None:
 
     # INV-PHYS-02: Full joint-space inertia matrix symmetric SPD
     mass = np.zeros((model.nv, model.nv), dtype=np.float64)
-    mujoco.mj_fullM(model, mass, data.qM)
+    try:  # Current API: mj_fullM(model, data, dst)
+        mujoco.mj_fullM(model, data, mass)
+    except TypeError:  # Legacy API: mj_fullM(model, dst, data.qM)
+        mujoco.mj_fullM(model, mass, data.qM)
     assert np.allclose(mass, mass.T, atol=1e-13)
     assert np.all(np.linalg.eigvalsh(mass) > 1e-8)
     np.linalg.cholesky(mass)
