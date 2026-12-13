@@ -26,6 +26,37 @@
       "specs": {"triangle_count": 11484, "visual_vertices": 5744, "collision_vertices": 60, "volume_cm3": 458.87, "mass_kg": 0.2, "loft_deg": 10.5, "lie_deg": 58.0, "handedness": "right_handed", "textures_used": 0, "brand_free_verified": true, "materials": ["satin_titanium_body", "matte_composite_crown", "dark_scorelines"], "part_triangles": {"satin_titanium_body": 8220, "matte_composite_crown": 2580, "dark_scorelines": 684}, "frame": {"x_axis": "+X target-ward square clubface normal", "y_axis": "+Y heel / golfer side; -Y toe side", "z_axis": "+Z vertical / shaft-bore up reference", "origin": "hosel_origin (0, 0, 0) m", "units": "metres"}}
     }
   },
+  "wedge_putter_rev2": {
+    "status": "pending_owner_visual_approval", "staging_only": true,
+    "promoted_to_canonical": false, "canonical_driver_modified": false,
+    "source_drop": "OpenBot/Shared/gemini-tasks/ud_16387_wedge_putter_rev2",
+    "source_manifest_sha256": "2ec30f47d307e0fb343c768fd76377f0f120139679b810dba1d3d26d3f6985be",
+    "generator": {"sha256": "23f1aa25099be553947f6a82f5acf5c566da9b5d2561d20e5e1baf6a345a2caa", "bytes": 22026, "committed": false, "executed": false},
+    "notes": "Per-material OBJ sub-meshes (mm in the drop) converted losslessly to binary STL in metres, mirroring the driver candidates. Source textures, generator, and manifests stay in the drop. No MJCF is staged: no inertial values are asserted for these clubs.",
+    "preview_sha256": "a48090e676beae21c5d6f2616e0a8e002246f35b6fbfa77d489e7dc86c031ca4", "preview_bytes": 36189,
+    "assets": {
+      "sand_wedge_56": {
+        "display": "56 deg sand wedge, S-grind (rev2 staging)",
+        "source_obj_sha256": "1e4e875a2d7572d3b65a3b931fae31b72bcefd13c8ad8e290d0c6716979b0dd0",
+        "source_mtl_sha256": "d0cda0ba8d65db23081f398601216e5ecd1d06b25b948c625c954919d774f168",
+        "loft_deg": 56.0, "lie_deg": 64.0, "bounce_deg": 10.0, "blade_mm": 74,
+        "vertex_count": 752, "triangle_count": 1420, "textures_used": 0, "brand_free_verified": true,
+        "materials": ["satin_304_stainless", "recessed_groove_dark", "tungsten_sole_weight", "polymer_ferrule_black", "chrome_stepped_shaft"],
+        "part_triangles": {"satin_304_stainless": 956, "recessed_groove_dark": 192, "tungsten_sole_weight": 96, "polymer_ferrule_black": 96, "chrome_stepped_shaft": 80},
+        "frame": {"units": "metres (converted from drop millimetres)", "note": "Drop frame kept as-is; no hosel-origin reframe is asserted at staging."}
+      },
+      "blade_putter": {
+        "display": "Blade putter, plumber neck (rev2 staging)",
+        "source_obj_sha256": "6ab496f0f239ebf97421893a5beca3cbedf8cbef4041248fadeb09b8eefe4c32",
+        "source_mtl_sha256": "ce87453bcc7f9f09adf2437173cbbb3d98883dd8aa1e03f7aa39b0667882740c",
+        "loft_deg": 3.5, "lie_deg": 71.0, "blade_mm": 114,
+        "vertex_count": 362, "triangle_count": 636, "textures_used": 0, "brand_free_verified": true,
+        "materials": ["brushed_303_stainless", "cnc_milled_putter_face", "recessed_groove_dark", "enamel_sightline_white", "tungsten_sole_weight", "polymer_ferrule_black", "chrome_stepped_shaft"],
+        "part_triangles": {"brushed_303_stainless": 152, "cnc_milled_putter_face": 12, "recessed_groove_dark": 108, "enamel_sightline_white": 12, "tungsten_sole_weight": 192, "polymer_ferrule_black": 80, "chrome_stepped_shaft": 80},
+        "frame": {"units": "metres (converted from drop millimetres)", "note": "Drop frame kept as-is; no hosel-origin reframe is asserted at staging."}
+      }
+    }
+  },
   "files": {
     "driver_460cc_v2/meshes/driver_460cc_head.stl": {"sha256": "24779965ff9839402db6ac670016eedfbcb9c93c680f24769c3fe8d07ac27616", "bytes": 636684},
     "driver_460cc_v2/meshes/driver_460cc_head.glb": {"sha256": "373cd56906b55a9e6cfd7989964c2f7d5dfa1d1df701dd03cacaf21d83a60bc6", "bytes": 338760},
@@ -40,6 +71,19 @@
     "driver_460cc_v3/meshes/driver_460cc_head_satin_titanium_body.stl": {"sha256": "d07c1064272e828621c304a26afece2a19d47a6966a4e826f094d13bc0f6bdf5", "bytes": 411084},
     "driver_460cc_v3/meshes/driver_460cc_head_matte_composite_crown.stl": {"sha256": "786cae376ac29e1df41605ff9b8aa65a33cadd1b4b1167de2bfd8223d7c3d57f", "bytes": 129084},
     "driver_460cc_v3/meshes/driver_460cc_head_dark_scorelines.stl": {"sha256": "f9aaf511560ae7b4567003c600624a13ce4e890abb908e6fca0c59d35370ff12", "bytes": 34284},
-    "driver_460cc_v3/mjcf/driver_460cc.xml": {"sha256": "eff9688906df1f2059289592317439233bb23d6255cf20eb7509481df04ea5d6", "bytes": 2855}
+    "driver_460cc_v3/mjcf/driver_460cc.xml": {"sha256": "eff9688906df1f2059289592317439233bb23d6255cf20eb7509481df04ea5d6", "bytes": 2855},
+    "sand_wedge_56/meshes/satin_304_stainless.stl": {"sha256": "a7759f3a750be47824b19d569897fa77f7666994b156e1ac3d59eb819674133b", "bytes": 47884},
+    "sand_wedge_56/meshes/recessed_groove_dark.stl": {"sha256": "72e9fb300259c69863e25448211002328d7b1f64038317316d0c43e821f1e8ff", "bytes": 9684},
+    "sand_wedge_56/meshes/tungsten_sole_weight.stl": {"sha256": "df5f65d973d371e567b5878342c5c8494ac99a34e3bb8c6b47ce007a183523b1", "bytes": 4884},
+    "sand_wedge_56/meshes/polymer_ferrule_black.stl": {"sha256": "a7bce5b78a789c72f5a0e763978f1ee2ef602756f16371a33cc79ad14115940b", "bytes": 4884},
+    "sand_wedge_56/meshes/chrome_stepped_shaft.stl": {"sha256": "bf702078f8aff551067b696166e4421816e4dcd80836e00aa1eaa72973be90e6", "bytes": 4084},
+    "blade_putter/meshes/brushed_303_stainless.stl": {"sha256": "df442f5492122b417f3cb5ac943cfcc22e39c117c5f933ca746b23d2290947f7", "bytes": 7684},
+    "blade_putter/meshes/cnc_milled_putter_face.stl": {"sha256": "01caec08cc5eaf57e807649c13137d789e1671bd9d5c71e802bae29e8482ddd9", "bytes": 684},
+    "blade_putter/meshes/recessed_groove_dark.stl": {"sha256": "04428bdc8d4b69ae25e5be2b8746c94a2e5d52bd258663c5750b5394cb09aa94", "bytes": 5484},
+    "blade_putter/meshes/enamel_sightline_white.stl": {"sha256": "ed73db408cba7bf360e1a32ada449d63491b1b0d46bb825a0424cd7c2977da2e", "bytes": 684},
+    "blade_putter/meshes/tungsten_sole_weight.stl": {"sha256": "a49b24974fb39f516699a5e0e14b9a70c4dc7159b1328d475be0cd29c3461ada", "bytes": 9684},
+    "blade_putter/meshes/polymer_ferrule_black.stl": {"sha256": "d83d92cff536f28135042aa1dc66f16ea5fa0d72f476373df7301f98905c9370", "bytes": 4084},
+    "blade_putter/meshes/chrome_stepped_shaft.stl": {"sha256": "83aa40a92450a50e8f37063a251ce3e5e8c46c50913030008d6776ebc4991289", "bytes": 4084},
+    "wedge_putter_rev2/preview_iter2.png": {"sha256": "a48090e676beae21c5d6f2616e0a8e002246f35b6fbfa77d489e7dc86c031ca4", "bytes": 36189}
   }
 }

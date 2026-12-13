@@ -223,7 +223,7 @@ def test_preview_sheet_is_a_multi_view_png_with_recorded_digest(cid: str) -> Non
 
 def test_staging_hashes_cover_every_committed_drop_asset() -> None:
     staged = _staging()["files"]
-    assert len(staged) == 14
+    assert len(staged) == 27  # 14 driver assets + 12 rev2 STLs + rev2 preview
     for rel, entry in staged.items():
         raw = (CANDIDATES / rel).read_bytes()
         if rel.endswith(".xml"):
@@ -236,7 +236,7 @@ def test_staging_hashes_cover_every_committed_drop_asset() -> None:
         for p in _candidate(cid).rglob("*")
         if p.is_file() and p.suffix in {".stl", ".glb", ".xml"}
     }
-    assert on_disk == set(staged)
+    assert on_disk == {rel for rel in staged if rel.startswith(CANDIDATE_IDS)}
     for cid in CANDIDATE_IDS:
         generator = _staging()["candidates"][cid]["generator"]
         assert generator["committed"] is False and generator["executed"] is False
