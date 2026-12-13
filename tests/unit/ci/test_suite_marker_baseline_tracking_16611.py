@@ -166,6 +166,30 @@ def test_workflow_tracks_report_only_baseline_and_hard_fails() -> None:
     )
 
 
+def test_workflow_installs_ubuntu_system_dependencies_before_collecting() -> None:
+    """Collection imports PyQt6.QtGui, which links libEGL.so.1.
+
+    ``ubuntu-latest`` runners carry no libegl1, so ``pytest --collect-only
+    tests/unit`` exits 2 (34 collection errors at run 49048322664) and the
+    armed hard-fail flips red on the environment, not on the suite. The
+    workflow must run the same canonical system-dependency step as
+    ``unit-test-gate`` before the collect step.
+    """
+    from pathlib import Path
+
+    workflow = (
+        Path(__file__).resolve().parents[3]
+        / ".github"
+        / "workflows"
+        / "suite-markers-baseline.yml"
+    )
+    text = workflow.read_text(encoding="utf-8")
+    assert "scripts/ci/install_ubuntu_dependencies.sh" in text
+    assert text.index("install_ubuntu_dependencies.sh") < text.index(
+        "--collect-only"
+    ), "system deps must be installed before pytest collects tests/unit"
+
+
 def test_workflow_materialises_pinned_tools_and_scopes_concurrency_by_event() -> None:
     """The install needs vendor/ud-tools; merge_group must not share a group.
 

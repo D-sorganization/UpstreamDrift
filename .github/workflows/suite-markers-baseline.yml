@@ -53,6 +53,13 @@ jobs:
       # vendor/ud-tools.
       - name: Fetch pinned Tools packages
         uses: ./.github/actions/fetch-pinned-tools
+      # tests/unit holds launcher/GUI modules whose import links
+      # libEGL.so.1; without libegl1 the collect step exits 2 on
+      # environment gaps instead of suite regressions. Same canonical step
+      # as unit-test-gate in ci-standard.yml.
+      - name: Install System Dependencies
+        shell: bash
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
         with:
           python-version: "3.11"
