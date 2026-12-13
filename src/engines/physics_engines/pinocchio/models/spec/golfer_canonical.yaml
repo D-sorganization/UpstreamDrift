@@ -11,7 +11,10 @@ coordinate_system:
 root:
   name: pelvis
   frame: pelvis_frame
-  position: [0.0, 0.0, 0.98]
+  # Ankle line is 0.91 m below the pelvis and the foot box (0.26 x 0.10 x 0.07 m
+  # full extents) is centred on the ankle, so 0.945 m puts both soles on z = 0
+  # (#16538; the earlier 0.98 was tuned to a foot box exported at double size).
+  position: [0.0, 0.0, 0.945]
   orientation: [0.0, 0.0, 0.0]
   mass: 11.7
   inertia:
