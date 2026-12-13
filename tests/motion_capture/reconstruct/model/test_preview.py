@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -13,6 +15,7 @@ from src.motion_capture.reconstruct.model.golfer import (
 )
 from src.motion_capture.reconstruct.model.preview import (
     PROVENANCE_TAG,
+    PreviewSeed,
     fit_preview_ik,
     preview_seed,
 )
@@ -160,3 +163,84 @@ def test_fit_preview_ik_matches_a_synthetic_view() -> None:
     result = fit_preview_ik(seed, model, camera, options=FitOptions(max_iterations=80))
     assert result.fit.rms_px is not None and result.fit.rms_px < 2.0
     assert result.provenance_tag == "model_scenario" and not result.authoritative
+
+
+def _motion_seed(frames: int = 120, fps: float = 30.0, spike: int = 60) -> PreviewSeed:
+    names = ("nose", "left_knee")
+    kp = np.zeros((frames, len(names), 2))
+    kp[:, :, 0] = np.arange(frames)[:, None]
+    kp[spike:, 0, 0] += 25.0  # one big frame-to-frame jump at ``spike``
+    conf = np.ones((frames, len(names)))
+    return PreviewSeed(fps, frames, names, kp, conf, "synthetic_2", 0.3)
+
+
+def test_trim_centres_a_1_5_s_window_on_peak_motion() -> None:
+    seed = _motion_seed()
+    trimmed = seed.trim_swing_window(1.5)
+    start = 60 - (45 - 1) // 2
+    assert trimmed.frames == 45
+    np.testing.assert_array_equal(
+        trimmed.keypoints_px, seed.keypoints_px[start : start + 45]
+    )
+
+
+def test_trim_keeps_the_preview_badge_and_metadata() -> None:
+    seed = _motion_seed()
+    trimmed = seed.trim_swing_window(2.0)
+    assert trimmed.frames == 60
+    assert trimmed.provenance_tag == PROVENANCE_TAG == "model_scenario"
+    assert trimmed.authoritative is False
+    assert trimmed.landmark_names == seed.landmark_names
+    assert trimmed.source_layout == seed.source_layout
+    assert trimmed.min_confidence == seed.min_confidence
+    assert trimmed.fps == seed.fps
+
+
+def test_trim_keeps_gaps_and_never_interpolates() -> None:
+    seed = _motion_seed()
+    kp, conf = seed.keypoints_px.copy(), seed.confidence.copy()
+    kp[50, 1], conf[50, 1] = np.nan, 0.0
+    seed = replace(seed, keypoints_px=kp, confidence=conf)
+    trimmed = seed.trim_swing_window(1.5)
+    local = 50 - (60 - (45 - 1) // 2)
+    assert np.isnan(trimmed.keypoints_px[local, 1]).all()
+    assert trimmed.confidence[local, 1] == 0.0
+    np.testing.assert_array_equal(trimmed.keypoints_px, seed.keypoints_px[38:83])
+
+
+def test_trim_clamps_to_the_start_when_the_peak_is_near_the_edge() -> None:
+    seed = _motion_seed(spike=1)
+    trimmed = seed.trim_swing_window(1.5)
+    np.testing.assert_array_equal(trimmed.keypoints_px, seed.keypoints_px[:45])
+
+
+def test_a_seed_shorter_than_the_window_is_returned_unchanged() -> None:
+    seed = _motion_seed(frames=20)
+    assert seed.trim_swing_window(1.5) is seed
+
+
+def test_peak_motion_ignores_unobserved_landmarks() -> None:
+    seed = _motion_seed()
+    kp, conf = seed.keypoints_px.copy(), seed.confidence.copy()
+    kp[100:, 1, 0] += 500.0
+    conf[100:, 1] = 0.0
+    seed = replace(seed, keypoints_px=kp, confidence=conf)
+    assert seed.peak_motion_frame() == 60
+
+
+def test_trim_refuses_a_seed_with_no_observations() -> None:
+    seed = _motion_seed()
+    blind = replace(seed, confidence=np.zeros_like(seed.confidence))
+    with pytest.raises(Exception, match="observed"):
+        blind.trim_swing_window(1.5)
+
+
+@pytest.mark.parametrize("window_s", [1.49, 2.01, 0.0, float("nan")])
+def test_trim_window_must_stay_between_1_5_and_2_seconds(window_s: float) -> None:
+    with pytest.raises(Exception, match="window_s"):
+        _motion_seed().trim_swing_window(window_s)
+
+
+def test_the_default_window_stays_inside_the_swing_band() -> None:
+    trimmed = _motion_seed().trim_swing_window()
+    assert 45 <= trimmed.frames <= 60

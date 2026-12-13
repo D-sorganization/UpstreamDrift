@@ -41,6 +41,9 @@ Mask = npt.NDArray[np.bool_]
 
 PROVENANCE_TAG = "model_scenario"
 DEFAULT_MIN_CONFIDENCE = 0.3
+DEFAULT_WINDOW_S = 1.75
+MIN_WINDOW_S = 1.5
+MAX_WINDOW_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,59 @@ class PreviewSeed:
     def fit_inputs(self) -> tuple[Array, Array]:
         """``(T, 1, L, 2)`` pixels and ``(T, 1, L)`` confidence for the IK."""
         return self.keypoints_px[:, None], self.confidence[:, None]
+
+    def per_frame_motion(self) -> Array:
+        """Summed pixel displacement of landmarks observed in both frames.
+
+        Only a landmark observed in two consecutive frames contributes, so a
+        detector dropout never invents motion and a gap is never bridged.
+        """
+        speed = np.zeros(self.frames)
+        if self.frames < 2:
+            return speed
+        observed = self.observed & np.isfinite(self.keypoints_px).all(axis=2)
+        paired = observed[1:] & observed[:-1]
+        delta = np.diff(self.keypoints_px, axis=0)
+        step = np.linalg.norm(np.where(paired[..., None], delta, 0.0), axis=2)
+        speed[1:] = step.sum(axis=1)
+        return speed
+
+    def peak_motion_frame(self) -> int:
+        """Frame of peak observed motion; ties resolve to the earliest frame."""
+        require(bool(self.observed.any()), "need at least one observed landmark")
+        return int(np.argmax(self.per_frame_motion()))
+
+    def trim_swing_window(self, window_s: float = DEFAULT_WINDOW_S) -> PreviewSeed:
+        """Trim to a 1.5-2.0 s window centred on peak observed motion.
+
+        Precondition: ``window_s`` is in ``[1.5, 2.0]`` seconds and at least
+        one landmark is observed. Postcondition: the result is a contiguous
+        slice of this seed -- same badge and metadata, NaN gaps preserved,
+        nothing interpolated -- or this seed when it is already shorter than
+        the window.
+        """
+        require(
+            MIN_WINDOW_S <= window_s <= MAX_WINDOW_S,
+            "window_s must be in [1.5, 2.0] s",
+            window_s,
+        )
+        peak = self.peak_motion_frame()
+        length = max(1, int(round(window_s * self.fps)))
+        if length >= self.frames:
+            return self
+        start = min(max(peak - (length - 1) // 2, 0), self.frames - length)
+        stop = start + length
+        return PreviewSeed(
+            fps=self.fps,
+            frames=length,
+            landmark_names=self.landmark_names,
+            keypoints_px=self.keypoints_px[start:stop].copy(),
+            confidence=self.confidence[start:stop].copy(),
+            source_layout=self.source_layout,
+            min_confidence=self.min_confidence,
+            provenance_tag=self.provenance_tag,
+            authoritative=self.authoritative,
+        )
 
 
 @dataclass(frozen=True)
