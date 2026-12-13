@@ -354,6 +354,63 @@ def test_settings_with_an_omitted_default_field_load(tmp_path) -> None:
     assert settings.tracker_zeta == 1.0
 
 
+def _fine_hold_bundle(frames: int = 40, holds: int = 2):
+    """A real ``InputBundle`` recorded with a finer effort hold (#12279)."""
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+
+    base = _bundle(frames)
+    steps = frames - 1
+    zero = np.zeros((steps, 9))
+    return InputBundle(
+        spec_bytes=json.dumps({"coordinate_order": list(ORDER)}).encode(),
+        coordinate_order=ORDER,
+        dt_s=base.dt_s,
+        q0=base.reference_q[0].copy(),
+        v0=np.zeros(9),
+        efforts=zero,
+        reference_q=base.reference_q,
+        reference_v=np.zeros_like(base.reference_q),
+        reference_engine="mujoco",
+        effort_holds=holds,
+        hold_efforts=np.repeat(zero, holds, axis=0),
+        provenance={"impact_time_s": 0.2},
+    )
+
+
+def test_a_fine_hold_bundle_keeps_its_hold_after_the_match() -> None:
+    """The new efforts must come with their own hold table (#12279).
+
+    Replacing ``efforts`` alone leaves the old ``hold_efforts``, which the
+    bundle then rejects: its every hold-th row must equal the step effort.
+    """
+    allocate, _ = _fake_allocate()
+    out, _ = _match(_fine_hold_bundle(), _settings(), allocate)
+    assert out.effort_holds == 2
+    assert out.hold_efforts.shape == (out.steps * 2, 9)
+    np.testing.assert_array_equal(out.hold_efforts[::2], out.efforts)
+    np.testing.assert_array_equal(out.hold_efforts[1::2], out.efforts)
+    assert out.effort_hold_dt_s == pytest.approx(out.dt_s / 2)
+    assert out.replay_efforts().shape == (out.steps * 2, 9)
+
+
+def test_default_track_reuses_the_bundles_step_policy() -> None:
+    """The tracked run integrates with the input bundle's own policy."""
+    seen = {}
+
+    def generate(spec_bytes, times, q, *, options=None, provenance=None):
+        seen["policy"] = options.policy
+        return object()
+
+    from src.shared.python.motion_matching.same_input.integrator import StepPolicy
+
+    policy = StepPolicy(substeps=16, effort_holds=2)
+    bundle = SimpleNamespace(provenance={}, step_policy=lambda **over: policy)
+    km._default_track(
+        b"{}", np.arange(3.0), np.zeros((3, 9)), {}, bundle, generate=generate
+    )
+    assert seen["policy"] == policy
+
+
 def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
     """The allocator scatters ``tau[actuated_indices]``; a tuple of ints would
     be read as one index per axis and fail on the 1-D torque vector."""
