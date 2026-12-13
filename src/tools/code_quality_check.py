@@ -140,6 +140,11 @@ def check_banned_patterns(
         "quality-check.py",
     ):
         return issues
+    # A pinned Tools child copy is byte-locked to its canonical counterpart
+    # (see _is_pinned_tools_child_copy): a placeholder in it is Tools' debt and
+    # cannot be edited here without breaking the child-copy contract.
+    if _is_pinned_tools_child_copy(filepath):
+        return issues
 
     for line_num, line in enumerate(lines, 1):
         # Check for basic banned patterns
@@ -182,6 +187,11 @@ def check_magic_numbers(lines: list[str], filepath: Path) -> list[tuple[int, str
         "quality_check.py",
         "quality-check.py",
     ):
+        return issues
+    # A pinned Tools child copy is byte-locked to its canonical counterpart
+    # (see _is_pinned_tools_child_copy): a magic-number finding in it is
+    # Tools' debt and cannot be edited here without breaking the contract.
+    if _is_pinned_tools_child_copy(filepath):
         return issues
     for line_num, line in enumerate(lines, 1):
         line_content = line[: line.index("#")] if "#" in line else line
