@@ -38,10 +38,14 @@ import pandas as pd
 from shared.python.launch_monitor.contract_v2 import (
     AnalysisContextV2,
     DatasetAuthorityV2,
+    LaunchMonitorAnalysisResultV2,
+    OrderEvidenceV2,
     PlayerIdentityV2,
     SessionIdentityV2,
     SourceFileReferenceV2,
+    analyze_variables_v2,
 )
+from shared.python.launch_monitor.flexible_analysis import FlexibleAnalysisRequest
 from shared.python.launch_monitor.schema import ImportedSession, ImportManifest
 
 __all__ = [
@@ -49,6 +53,7 @@ __all__ = [
     "MULTISENSE_GOLF_DATASET_ID",
     "MULTISENSE_GOLF_LICENSE",
     "MULTISENSE_GOLF_SOURCE_URI",
+    "analyze_multisense_golf_session",
     "import_multisense_golf_annotations",
     "multisense_golf_analysis_context",
 ]
@@ -289,6 +294,15 @@ def multisense_golf_analysis_context(session: ImportedSession) -> AnalysisContex
             identifier_column="session_id",
             evidence="One session per published MultiSenseGolf participant.",
         ),
+        order_evidence=OrderEvidenceV2(
+            trust_level="source_reported",
+            order_column="captured_at",
+            order_kind="timestamp",
+            unit="s",
+            evidence=(
+                "MultiSenseGolf publishes 'Swing Start Time (s)' for every swing."
+            ),
+        ),
         sources=(
             SourceFileReferenceV2(
                 source_id=MULTISENSE_GOLF_DATASET_ID,
@@ -300,3 +314,22 @@ def multisense_golf_analysis_context(session: ImportedSession) -> AnalysisContex
         ),
         source_units=dict(manifest.source_units),
     )
+
+
+def analyze_multisense_golf_session(
+    session: ImportedSession,
+    request: FlexibleAnalysisRequest,
+) -> LaunchMonitorAnalysisResultV2:
+    """Analyze one MultiSenseGolf session and return the v2 evidence envelope.
+
+    The result carries the same ``dataset_id`` and source digest as
+    :func:`multisense_golf_analysis_context`, so a downstream consumer can
+    trace every backing record to the MultiSenseGolf annotation file.
+
+    Raises:
+        ValueError: ``session`` was not produced by
+            :func:`import_multisense_golf_annotations`, or the analysis
+            request asks for a column the session does not carry.
+    """
+    context = multisense_golf_analysis_context(session)
+    return analyze_variables_v2(session.shots, request, context=context)
