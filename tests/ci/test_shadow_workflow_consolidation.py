@@ -115,10 +115,13 @@ def test_shadow_workflow_runner_and_deps_satisfy_gates() -> None:
     )
     # Importing ``src`` requires the pinned vendor/ud-tools submodule tree.
     assert "submodules: true" in text
-    # The fast suite imports numpy/scipy production code; CI must install them.
+    # The fast suite imports numpy/scipy/simpleeval/mujoco; CI must install them.
     pip_line = next(line for line in text.splitlines() if "pip install" in line)
-    assert "numpy" in pip_line
-    assert "scipy" in pip_line
+    for pkg in ("mujoco", "numpy", "scipy", "simpleeval"):
+        assert pkg in pip_line
+    assert "tests/engines/test_core_physics_unmocked_16552.py" in text
+    assert "core_only and validates_physics and not requires_mujoco" in text
+    assert "core_only and validates_physics and requires_mujoco" in text
 
 
 def test_real_pilot_manifest_is_parity_complete() -> None:
