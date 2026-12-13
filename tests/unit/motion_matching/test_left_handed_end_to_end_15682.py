@@ -142,15 +142,6 @@ def test_a_left_handed_build_stays_on_the_current_model_after_a_grip_change(
     assert apply_grip_config(configured, grip) == configured
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "#15682: the skinned pair mirrors a left-hander through the swing plane "
-        "(club_assembly.mirror_to_handedness, grip_hands.face_square_axes), but "
-        "mirrored_spec reflects the club body by negating its x; the left "
-        "pair's wrists miss the mirrored spec's by about 60 mm"
-    ),
-)
 def test_a_left_handed_build_has_its_wrists_at_the_left_handed_skinned_wrists(
     left_built: dict[str, Any],
 ) -> None:
