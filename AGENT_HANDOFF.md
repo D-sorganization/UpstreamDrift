@@ -131,7 +131,6 @@ Native F-series (feedback, muscle, Moco, replay):
 Necromatcher and matching:
 
 - Reviewed fitting scope #11414; native fit delivery #11240; source-bound shaft continuation #11318; isolated native hypothesis admission #11376; workspace handoff #11239 (merged).
-- Necromatcher appearances Epic #16432: shared Gemini Tasks drop intake validator `src/shared/python/model_appearance/gemini_drop.py`; four drops integrated, 15 roster golfers pending.
 - Raw shaft fragment core, arm morphology, scoped camera, replay impact checkpoints: #11357, #11394, #11464, #11487; local research golf #11493.
 - MOSAIC model-aware matching #11532; OpenCap to OpenSim #11400; MyoFullBody muscle-driven swing Epic #11642.
 - Centroidal feasibility filter v2 #11669; finish feasibility balance #11667; lift pack parity baseline LIFT-1 #11741 (Epic #11740).
