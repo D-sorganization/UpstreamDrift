@@ -384,14 +384,15 @@ def kinetic_match(
     bundle has at least ``MIN_FRAMES`` frames. ``ValueError`` otherwise.
     Postconditions: ``efforts`` holds the allocated actuated torques in the
     bundle's coordinate order (zeros on unactuated coordinates), sampled at
-    the step times; ``provenance["kinetic_match"]`` is the receipt, with the
-    largest closure gap closed (``closure_gap_max_m``) and the number of
-    passive coordinates (``passive_coordinates``); the reference angles are
-    unchanged except the passive ones (a flexible shaft), which become their
-    response to the prescribed motion (with ``q0``/``v0`` kept equal to the
-    first reference state). ``close_pose`` maps a bundle-order pose to
-    ``(closed pose, gap before)``; by default the MuJoCo closure of the
-    bundle's spec.
+    the step times, with ``hold_efforts`` repeated to match when the bundle
+    records a finer hold (#12279); ``provenance["kinetic_match"]`` is the
+    receipt, with the largest closure gap closed (``closure_gap_max_m``) and
+    the number of passive coordinates (``passive_coordinates``); the reference
+    angles are unchanged except the passive ones (a flexible shaft), which
+    become their response to the prescribed motion (with ``q0``/``v0`` kept
+    equal to the first reference state). ``close_pose`` maps a bundle-order
+    pose to ``(closed pose, gap before)``; by default the MuJoCo closure of
+    the bundle's spec.
     """
     perm = _native_order(bundle, adapter)
     frames = bundle.reference_q.shape[0]
@@ -434,11 +435,23 @@ def kinetic_match(
         "kinetic_match": receipt,
         "replay_mode": REPLAY_MODE,
     }
+    holds = int(getattr(bundle, "effort_holds", 1))
+    hold_table = (
+        {} if holds == 1 else {"hold_efforts": np.repeat(efforts, holds, axis=0)}
+    )
     if hasattr(bundle, "__dataclass_fields__"):
-        out = replace(bundle, efforts=efforts, provenance=provenance, **states)
+        out = replace(
+            bundle,
+            efforts=efforts,
+            provenance=provenance,
+            **hold_table,
+            **states,
+        )
     else:
         out = bundle
         out.efforts, out.provenance = efforts, provenance
+        for name, value in hold_table.items():
+            setattr(out, name, value)
         for name, value in states.items():
             setattr(out, name, value)
     return out, receipt
@@ -593,8 +606,15 @@ def _default_track(
     q_native: np.ndarray,
     gains: dict[str, Any],
     bundle: Any,
+    *,
+    generate: Callable[..., Any] | None = None,
 ) -> Any:
-    """The pipeline computed-torque tracker (``generate_tracked_bundle``)."""
+    """The pipeline computed-torque tracker (``generate_tracked_bundle``).
+
+    ``generate`` replaces the bundle writer (a seam like ``allocate``). The
+    run keeps ``bundle``'s step policy, so the tracked output is integrated
+    like the bundle it derives from (a stiff plant records more substeps).
+    """
     from src.shared.python.motion_matching.same_input.reference import (
         TrackingOptions,
         bundle_impact_plan,
@@ -602,15 +622,19 @@ def _default_track(
     )
 
     impact, split = bundle_impact_plan(bundle)
-    return generate_tracked_bundle(
+    options = TrackingOptions(
+        impact=impact,
+        split_time_s=split,
+        tracker_gains=gains,
+    )
+    policy_of = getattr(bundle, "step_policy", None)
+    if policy_of is not None:
+        options = replace(options, policy=policy_of())
+    return (generate or generate_tracked_bundle)(
         spec_bytes,
         times,
         q_native,
-        options=TrackingOptions(
-            impact=impact,
-            split_time_s=split,
-            tracker_gains=gains,
-        ),
+        options=options,
     )
 
 
