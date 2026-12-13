@@ -51,7 +51,7 @@ from src.api.models.putting_playback import (
     Putt3DSurfaceResponse,
     phase_marks_response,
 )
-from src.api.rate_limit import get_limit, limiter
+from src.api.rate_limit import get_limit, limit
 from src.shared.python.core.contracts import PostconditionError, precondition, require
 from src.shared.python.putting_dynamics.green_spec import (
     GREEN_PRESETS,
@@ -398,7 +398,7 @@ def _surface_slope(payload: Putt3DSimulationRequest) -> dict[str, float]:
 
 
 @router.post("/simulate-3d", response_model=Putt3DSimulationResponse)
-@limiter.limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
+@limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
 @handle_api_errors
 async def simulate_putt_3d(
     request: Request, payload: Putt3DSimulationRequest
@@ -469,7 +469,7 @@ async def simulate_putt_3d(
 
 
 @router.post("/solve-aim-3d", response_model=AimSolve3DResponse)
-@limiter.limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
+@limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
 @handle_api_errors
 async def solve_aim_3d(
     request: Request, payload: Putt3DSimulationRequest
@@ -496,7 +496,7 @@ async def solve_aim_3d(
 
 
 @router.post("/simulate", response_model=PuttSimulationResponse)
-@limiter.limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
+@limit(get_limit("API_LIMIT_PUTT_SIMULATE", "10/minute"))
 @precondition(
     lambda request, payload: payload.direction_x != 0.0 or payload.direction_y != 0.0,
     "Putt direction vector must not be zero",

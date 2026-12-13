@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <mujoco model="golfer">
   <compiler angle="radian" coordinate="local" inertiafromgeom="false"/>
-  <option timestep="0.002" gravity="0 0 -9.80665" integrator="RK4"/>
+  <option timestep="0.002" gravity="0 0 -9.80665" integrator="implicit"/>
   <visual>
     <global offwidth="1024" offheight="1024"/>
     <map znear="0.01" zfar="50"/>
@@ -15,7 +15,7 @@
     <light directional="true" pos="0 0 3" dir="0 0 -1"/>
     <camera name="side" pos="-5 -2 1.5" euler="0.15 0 0.35" mode="fixed"/>
     <camera name="front" pos="0 -5 1.5" euler="0.15 0 1.57" mode="fixed"/>
-    <body name="pelvis" pos="0 0 0.98" euler="0 0 0">
+    <body name="pelvis" pos="0 0 0.945" euler="0 0 0">
       <freejoint name="pelvis_free"/>
       <inertial pos="0 0 0" mass="11.7" diaginertia="0.1337 0.1337 0.1337"/>
       <geom name="pelvis_geom" type="capsule" size="0.15 0.2" rgba="0.8 0.6 0.4 1" contype="2" conaffinity="1"/>
@@ -54,7 +54,7 @@
                     <joint name="scapula_right_dof0" type="hinge" axis="0 0 1" range="-0.35 0.7" damping="1"/>
                     <joint name="scapula_right_dof1" type="hinge" axis="0 1 0" range="-0.52 0.52" damping="1"/>
                     <inertial pos="0 0 0" mass="1.5" diaginertia="0.005 0.005 0.002"/>
-                    <geom name="scapula_right_geom" type="box" size="0.12 0.08 0.05" rgba="0.62 0.42 0.22 1" contype="2" conaffinity="1"/>
+                    <geom name="scapula_right_geom" type="box" size="0.06 0.04 0.025" rgba="0.62 0.42 0.22 1" contype="2" conaffinity="1"/>
                     <body name="upper_arm_right" pos="0 -0.04 0.1">
                       <joint name="upper_arm_right_dof0" type="hinge" axis="0 1 0" range="-1.57 3.1416" damping="1.5"/>
                       <joint name="upper_arm_right_dof1" type="hinge" axis="1 0 0" range="-0.52 2.09" damping="1.5"/>
@@ -75,7 +75,7 @@
                           <body name="fingers_right" pos="0 0 -0.05">
                             <joint name="fingers_right" type="hinge" axis="0 1 0" range="0 1.57" damping="0.5"/>
                             <inertial pos="0 0 0" mass="0.2" diaginertia="0.0003 0.0003 0.0001"/>
-                            <geom name="fingers_right_geom" type="box" size="0.05 0.08 0.02" rgba="0.46 0.26 0.1 1" contype="2" conaffinity="1"/>
+                            <geom name="fingers_right_geom" type="box" size="0.025 0.04 0.01" rgba="0.46 0.26 0.1 1" contype="2" conaffinity="1"/>
                           </body>
                         </body>
                       </body>
@@ -85,7 +85,7 @@
                     <joint name="scapula_left_dof0" type="hinge" axis="0 0 1" range="-0.35 0.7" damping="1"/>
                     <joint name="scapula_left_dof1" type="hinge" axis="0 1 0" range="-0.52 0.52" damping="1"/>
                     <inertial pos="0 0 0" mass="1.5" diaginertia="0.005 0.005 0.002"/>
-                    <geom name="scapula_left_geom" type="box" size="0.12 0.08 0.05" rgba="0.62 0.42 0.22 1" contype="2" conaffinity="1"/>
+                    <geom name="scapula_left_geom" type="box" size="0.06 0.04 0.025" rgba="0.62 0.42 0.22 1" contype="2" conaffinity="1"/>
                     <body name="upper_arm_left" pos="0 0.04 0.1">
                       <joint name="upper_arm_left_dof0" type="hinge" axis="0 1 0" range="-1.57 3.1416" damping="1.5"/>
                       <joint name="upper_arm_left_dof1" type="hinge" axis="1 0 0" range="-0.52 2.09" damping="1.5"/>
@@ -106,7 +106,7 @@
                           <body name="fingers_left" pos="0 0 -0.05">
                             <joint name="fingers_left" type="hinge" axis="0 1 0" range="0 1.57" damping="0.5"/>
                             <inertial pos="0 0 0" mass="0.2" diaginertia="0.0003 0.0003 0.0001"/>
-                            <geom name="fingers_left_geom" type="box" size="0.05 0.08 0.02" rgba="0.46 0.26 0.1 1" contype="2" conaffinity="1"/>
+                            <geom name="fingers_left_geom" type="box" size="0.025 0.04 0.01" rgba="0.46 0.26 0.1 1" contype="2" conaffinity="1"/>
                           </body>
                           <body name="club_shaft" pos="0 0 -0.12">
                             <inertial pos="0 0 0" mass="0.12" diaginertia="0.02 0.02 0.0001"/>
@@ -114,7 +114,7 @@
                             <site name="mid_hands" pos="0 0 0.05" size="0.01"/>
                             <body name="club_head" pos="0 0 -0.5">
                               <inertial pos="0 0 0" mass="0.23" diaginertia="0.025 0.025 0.0001"/>
-                              <geom name="club_head_geom" type="box" size="0.12 0.08 0.04" rgba="0.15 0.15 0.15 1" contype="2" conaffinity="1"/>
+                              <geom name="club_head_geom" type="box" size="0.06 0.04 0.02" rgba="0.15 0.15 0.15 1" contype="2" conaffinity="1"/>
                               <site name="clubhead" pos="0 0 0" size="0.01"/>
                             </body>
                           </body>
@@ -142,11 +142,11 @@
             <joint name="right_foot_dof0" type="hinge" axis="1 0 0" range="-0.7 0.52" damping="2"/>
             <joint name="right_foot_dof1" type="hinge" axis="0 1 0" range="-0.35 0.35" damping="2"/>
             <inertial pos="0 0 0" mass="1.37" diaginertia="0.0034 0.009 0.009"/>
-            <geom name="right_foot_geom" type="box" size="0.26 0.1 0.07" rgba="0.34 0.24 0.14 1" contype="2" conaffinity="1"/>
+            <geom name="right_foot_geom" type="box" size="0.13 0.05 0.035" rgba="0.34 0.24 0.14 1" contype="2" conaffinity="1"/>
             <body name="right_toes" pos="0.12 0 -0.02">
               <joint name="right_toes" type="hinge" axis="0 1 0" range="-0.35 0.52" damping="0.5"/>
               <inertial pos="0 0 0" mass="0.3" diaginertia="0.0005 0.0005 0.0002"/>
-              <geom name="right_toes_geom" type="box" size="0.1 0.08 0.03" rgba="0.32 0.22 0.12 1" contype="2" conaffinity="1"/>
+              <geom name="right_toes_geom" type="box" size="0.05 0.04 0.015" rgba="0.32 0.22 0.12 1" contype="2" conaffinity="1"/>
             </body>
           </body>
         </body>
@@ -165,11 +165,11 @@
             <joint name="left_foot_dof0" type="hinge" axis="1 0 0" range="-0.7 0.52" damping="2"/>
             <joint name="left_foot_dof1" type="hinge" axis="0 1 0" range="-0.35 0.35" damping="2"/>
             <inertial pos="0 0 0" mass="1.37" diaginertia="0.0034 0.009 0.009"/>
-            <geom name="left_foot_geom" type="box" size="0.26 0.1 0.07" rgba="0.34 0.24 0.14 1" contype="2" conaffinity="1"/>
+            <geom name="left_foot_geom" type="box" size="0.13 0.05 0.035" rgba="0.34 0.24 0.14 1" contype="2" conaffinity="1"/>
             <body name="left_toes" pos="0.12 0 -0.02">
               <joint name="left_toes" type="hinge" axis="0 1 0" range="-0.35 0.52" damping="0.5"/>
               <inertial pos="0 0 0" mass="0.3" diaginertia="0.0005 0.0005 0.0002"/>
-              <geom name="left_toes_geom" type="box" size="0.1 0.08 0.03" rgba="0.32 0.22 0.12 1" contype="2" conaffinity="1"/>
+              <geom name="left_toes_geom" type="box" size="0.05 0.04 0.015" rgba="0.32 0.22 0.12 1" contype="2" conaffinity="1"/>
             </body>
           </body>
         </body>
@@ -177,7 +177,7 @@
     </body>
   </worldbody>
   <equality>
-    <weld name="right_hand_grip_weld" body1="hand_right" body2="club_shaft" relpose="0 0 0 1 0 0 0" active="true"/>
+    <weld name="right_hand_grip_weld" body1="hand_right" body2="club_shaft" active="true"/>
   </equality>
   <actuator>
     <motor name="act_lumbar1_dof0" joint="lumbar1_dof0" gear="1"/>

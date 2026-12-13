@@ -93,12 +93,14 @@ def test_auth_uses_shared_limiter() -> None:
     is the same instance wired into ``app.state.limiter`` and the middleware
     (set in server.py to ``src.api.rate_limit.limiter``). A separate Limiter()
     in auth.py would make the advertised login/register limits silently
-    non-enforcing.
+    non-enforcing. Since #16613 auth applies the typed ``@limit(...)``
+    factory from ``rate_limit``, which delegates to that same shared
+    ``limiter`` instance.
     """
     from src.api import rate_limit
     from src.api.routes import auth as auth_module
 
-    assert auth_module.limiter is rate_limit.limiter
+    assert auth_module.limit is rate_limit.limit
 
 
 def test_refresh_and_usage_use_typed_response_models() -> None:

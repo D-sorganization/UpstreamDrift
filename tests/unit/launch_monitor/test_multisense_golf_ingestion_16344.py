@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import jsonschema
 import numpy as np
 import pytest
 
@@ -18,6 +19,9 @@ from src.tools.launch_monitor_model import (
     MULTISENSE_GOLF_DATASET_ID,
     MULTISENSE_GOLF_LICENSE,
     AnalysisContextV2,
+    FlexibleAnalysisRequest,
+    analyze_multisense_golf_session,
+    contract_v2_json_schema,
     import_multisense_golf_annotations,
     multisense_golf_analysis_context,
 )
@@ -154,6 +158,24 @@ def test_non_numeric_start_time_fails_closed(tmp_path: Path) -> None:
         import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
 
 
+def test_negative_start_time_fails_closed(tmp_path: Path) -> None:
+    """Epoch seconds before 1970 are not a MultiSenseGolf capture time."""
+    cells = ROWS[0].split(",")
+    cells[2] = "-5"
+
+    with pytest.raises(ValueError, match="Swing Start Time"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
+def test_unrepresentable_start_time_fails_closed(tmp_path: Path) -> None:
+    """A finite but overflowing start time must not leak a pandas OverflowError."""
+    cells = ROWS[0].split(",")
+    cells[2] = "1e20"
+
+    with pytest.raises(ValueError, match="Swing Start Time"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
 def test_analysis_context_round_trips_the_v2_contract(tmp_path: Path) -> None:
     session = import_multisense_golf_annotations(_write(tmp_path))
 
@@ -188,3 +210,44 @@ def test_non_finite_numeric_cells_are_unparseable_not_reported(
     assert np.isnan(first["back_spin"])
     assert first["status::back_spin"] == "unparseable"
     assert first["source::Ball Speed (m/s)"] == "inf"
+
+
+def test_analysis_result_preserves_dataset_id_and_matches_v2_schema(
+    tmp_path: Path,
+) -> None:
+    """The v2 envelope keeps MultiSenseGolf lineage and validates as published."""
+    session = import_multisense_golf_annotations(_write(tmp_path))
+    request = FlexibleAnalysisRequest(
+        outcome="ball_speed",
+        predictors=("club_speed",),
+        analysis_mode="correlation",
+        min_samples=3,
+    )
+
+    result = analyze_multisense_golf_session(session, request)
+
+    assert result.lineage.authority is not None
+    assert result.lineage.authority.dataset_id == MULTISENSE_GOLF_DATASET_ID
+    (source,) = result.lineage.sources
+    assert source.file_sha256 == session.manifest.file_sha256
+    assert source.session_ids == ("multisense_golf-P01", "multisense_golf-P17")
+    assert result.order_evidence.trust_level == "source_reported"
+    assert result.order_evidence.order_column == "captured_at"
+    assert result.order_evidence.order_kind == "timestamp"
+    jsonschema.validate(result.model_dump(mode="json"), contract_v2_json_schema())
+
+
+def test_analysis_rejects_a_session_not_imported_from_multisense_golf(
+    tmp_path: Path,
+) -> None:
+    session = import_multisense_golf_annotations(_write(tmp_path))
+    session.metadata.pop("dataset_id")
+    request = FlexibleAnalysisRequest(
+        outcome="ball_speed",
+        predictors=("club_speed",),
+        analysis_mode="correlation",
+        min_samples=3,
+    )
+
+    with pytest.raises(ValueError, match="MultiSenseGolf"):
+        analyze_multisense_golf_session(session, request)

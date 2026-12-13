@@ -163,6 +163,10 @@ def test_fit_preview_ik_matches_a_synthetic_view() -> None:
     result = fit_preview_ik(seed, model, camera, options=FitOptions(max_iterations=80))
     assert result.fit.rms_px is not None and result.fit.rms_px < 2.0
     assert result.provenance_tag == "model_scenario" and not result.authoritative
+    with pytest.raises(Exception, match="model_scenario"):
+        replace(result, provenance_tag="observed")
+    with pytest.raises(Exception, match="authoritative"):
+        replace(result, authoritative=True)
 
 
 def _motion_seed(frames: int = 120, fps: float = 30.0, spike: int = 60) -> PreviewSeed:
@@ -244,3 +248,21 @@ def test_trim_window_must_stay_between_1_5_and_2_seconds(window_s: float) -> Non
 def test_the_default_window_stays_inside_the_swing_band() -> None:
     trimmed = _motion_seed().trim_swing_window()
     assert 45 <= trimmed.frames <= 60
+
+
+def test_a_forged_preview_badge_is_refused() -> None:
+    seed = _motion_seed(frames=20)
+    with pytest.raises(Exception, match="model_scenario"):
+        replace(seed, provenance_tag="observed")
+    with pytest.raises(Exception, match="authoritative"):
+        replace(seed, authoritative=True)
+
+
+def test_preview_seed_shape_fps_and_confidence_are_checked() -> None:
+    seed = _motion_seed(frames=20)
+    with pytest.raises(Exception, match="keypoints_px"):
+        replace(seed, keypoints_px=seed.keypoints_px[:, :1])
+    with pytest.raises(Exception, match="confidence"):
+        replace(seed, confidence=seed.confidence * 2.0)
+    with pytest.raises(Exception, match="fps"):
+        replace(seed, fps=0.0)

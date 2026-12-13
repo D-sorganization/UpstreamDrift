@@ -135,6 +135,9 @@ committed here, and the multi-GB per-swing HDF5/video archives are out of scope.
 - `multisense_golf_analysis_context(session)` returns the `AnalysisContextV2`
   lineage: dataset `multisense_golf`, rights `public_redistributable`, and one
   session per participant `P01`-`P24`.
+- `analyze_multisense_golf_session(session, request)` runs the v2 analysis
+  contract and returns the evidence envelope with the same `dataset_id`
+  lineage, the source file digest, and source-reported swing order evidence.
 
 ## Limitations
 

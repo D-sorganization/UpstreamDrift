@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "d800cc9a178d64262c88d7c135b4a5cea652f068", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "24d5a5bbf87ab040422ffcf1614e2b622fd6ea5c", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -398,6 +398,7 @@
 {"path": "calc_backend/contracts/financial.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/flare.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/flow_rate.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/contracts/heat_exchanger_lmtd.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/ode_solver.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/pressure_drop.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/pressure_drop_v2.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
@@ -406,6 +407,7 @@
 {"path": "calc_backend/contracts/scrubber.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/symbolic_solver.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/syngas_water.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/contracts/temperature_conversion.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/thermal_profile.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/thermo_properties.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/contracts/water_vapor_pressure.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
@@ -419,8 +421,10 @@
 {"path": "calc_backend/registry/catalog.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/electrode_catalog.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/formula_linkage.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/registry/heat_exchanger_catalog.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/spec.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/store.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/registry/temperature_catalog.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/registry/wire.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/__init__.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/acid_gas_dewpoint.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
@@ -429,6 +433,7 @@
 {"path": "calc_backend/routers/financial.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/flare.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/flow_rate.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/heat_exchanger_lmtd.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/ode_solver.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/pressure_drop.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/pressure_drop_v2.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
@@ -438,6 +443,7 @@
 {"path": "calc_backend/routers/symbolic_solver.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_compression.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/syngas_water.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
+{"path": "calc_backend/routers/temperature_conversion.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/thermal_profile.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/thermo_properties.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
 {"path": "calc_backend/routers/water_vapor_pressure.py", "classification": "tools-only", "package": "calc_backend", "spelling_only": false}
@@ -710,6 +716,7 @@
 {"path": "engine_core/velocity_conventions.py", "classification": "ud-only", "package": "engine_core", "spelling_only": false}
 {"path": "engine_core/workflow_adapter.py", "classification": "ud-only", "package": "engine_core", "spelling_only": false}
 {"path": "engine_core/wsl_probe.py", "classification": "ud-only", "package": "engine_core", "spelling_only": false}
+{"path": "engine_core/zvcf_adapter.py", "classification": "ud-only", "package": "engine_core", "spelling_only": false}
 {"path": "engine_loaders.py", "classification": "ud-only", "package": "engine_loaders.py", "spelling_only": false}
 {"path": "estimation/__init__.py", "classification": "ud-only", "package": "estimation", "spelling_only": false}
 {"path": "estimation/arrival_factor.py", "classification": "ud-only", "package": "estimation", "spelling_only": false}
@@ -771,6 +778,10 @@
 {"path": "estimation/solver_telemetry.py", "classification": "ud-only", "package": "estimation", "spelling_only": false}
 {"path": "estimation/synthetic_fixtures.py", "classification": "ud-only", "package": "estimation", "spelling_only": false}
 {"path": "estimation/synthetic_ground_truth.py", "classification": "ud-only", "package": "estimation", "spelling_only": false}
+{"path": "evidence_integrity/__init__.py", "classification": "ud-only", "package": "evidence_integrity", "spelling_only": false}
+{"path": "evidence_integrity/errors.py", "classification": "ud-only", "package": "evidence_integrity", "spelling_only": false}
+{"path": "evidence_integrity/schema.py", "classification": "ud-only", "package": "evidence_integrity", "spelling_only": false}
+{"path": "evidence_integrity/validators.py", "classification": "ud-only", "package": "evidence_integrity", "spelling_only": false}
 {"path": "exceptions.py", "classification": "ud-only", "package": "exceptions.py", "spelling_only": false}
 {"path": "exponential_trend.py", "classification": "tools-only", "package": "exponential_trend.py", "spelling_only": false}
 {"path": "feature_registry/__init__.py", "classification": "ud-only", "package": "feature_registry", "spelling_only": false}
@@ -1042,6 +1053,12 @@
 {"path": "grip_contact/topology_contact.py", "classification": "ud-only", "package": "grip_contact", "spelling_only": false}
 {"path": "grip_contact/topology_series.py", "classification": "ud-only", "package": "grip_contact", "spelling_only": false}
 {"path": "grip_contact/trajectory_conditioning.py", "classification": "ud-only", "package": "grip_contact", "spelling_only": false}
+{"path": "grip_control/__init__.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
+{"path": "grip_control/config.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
+{"path": "grip_control/controller.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
+{"path": "grip_control/mujoco_controller.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
+{"path": "grip_control/registry.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
+{"path": "grip_control/types.py", "classification": "ud-only", "package": "grip_control", "spelling_only": false}
 {"path": "grip_spec/__init__.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/config.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
 {"path": "grip_spec/defaults.py", "classification": "ud-only", "package": "grip_spec", "spelling_only": false}
@@ -1413,6 +1430,7 @@
 {"path": "loop_nullspace/sensitivity_stage.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/simscape_export.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/simscape_linearization.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
+{"path": "loop_nullspace/simscape_probe_inventory.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/simscape_rig_spec.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/snapshot.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
 {"path": "loop_nullspace/solvers.py", "classification": "ud-only", "package": "loop_nullspace", "spelling_only": false}
@@ -1666,6 +1684,10 @@
 {"path": "motion_datasets/__init__.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/canonical.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/cli.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/eula_guard.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/golfpose_adapter.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/golfpose_contract.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
+{"path": "motion_datasets/golfpose_fit.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/inspect_html.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_datasets/retarget.py", "classification": "ud-only", "package": "motion_datasets", "spelling_only": false}
 {"path": "motion_matching/__init__.py", "classification": "ud-only", "package": "motion_matching", "spelling_only": false}
@@ -2795,6 +2817,7 @@
 {"path": "shadow_tracker/ingestion.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/initialization.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/markerless_scorecard.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
+{"path": "shadow_tracker/markerless_swing.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/mask_records.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/projection.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/segmentation.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
@@ -2811,6 +2834,7 @@
 {"path": "shadow_tracker/track_a_pose_pipeline.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "shadow_tracker/track_b_observation_export.py", "classification": "ud-only", "package": "shadow_tracker", "spelling_only": false}
 {"path": "showcase/__init__.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
+{"path": "showcase/contact_guard.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
 {"path": "showcase/keyframe_strip.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
 {"path": "showcase/manifest.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
 {"path": "showcase/mjcf_guard.py", "classification": "ud-only", "package": "showcase", "spelling_only": false}
@@ -2983,7 +3007,6 @@
 {"path": "sidekick/process_calculators/pressure_drop_calculator/utils/flow_rate_converter.py", "classification": "diverged", "package": "sidekick", "spelling_only": true}
 {"path": "sidekick/process_calculators/pressure_drop_calculator/utils/gas_properties.py", "classification": "diverged", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/pressure_drop_calculator/utils/pipe_database.py", "classification": "diverged", "package": "sidekick", "spelling_only": false}
-{"path": "sidekick/process_calculators/psa_package/PSA System PFD.jpg", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/README.md", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/__init__.py", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
 {"path": "sidekick/process_calculators/psa_package/o2_removal_sweep.png", "classification": "tools-only", "package": "sidekick", "spelling_only": false}
@@ -3239,6 +3262,7 @@
 {"path": "signal_toolkit/tests/test_bilateral_rust_parity.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_bound_validation_3182.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_limits.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
+{"path": "signal_toolkit/tests/test_limits_finite_guards.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_noise.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_series.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_signal_toolkit.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
