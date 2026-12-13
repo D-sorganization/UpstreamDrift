@@ -49,7 +49,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Request
 
 from src.api.middleware.error_handler import handle_api_errors
-from src.api.rate_limit import get_limit, limiter
+from src.api.rate_limit import get_limit, limit
 
 router = APIRouter(prefix="/tools/putting-analytics", tags=["putting-analytics"])
 
@@ -124,7 +124,7 @@ def _run(
 
 
 @router.post("/optimize")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def optimize_putt(
     request: Request, payload: dict[str, Any] = _STUDY_BODY
@@ -135,7 +135,7 @@ def optimize_putt(
 
 
 @router.post("/misread-cost")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_misread_cost(
     request: Request, payload: dict[str, Any] = _STUDY_BODY
@@ -146,7 +146,7 @@ def putting_misread_cost(
 
 
 @router.post("/library-study")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_library_study(
     request: Request, payload: dict[str, Any] = _STUDY_BODY
@@ -157,7 +157,7 @@ def putting_library_study(
 
 
 @router.post("/variance-study")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_variance_study(
     request: Request, payload: dict[str, Any] = _VARIANCE_BODY
@@ -168,7 +168,7 @@ def putting_variance_study(
 
 
 @router.post("/simulated-curve")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_simulated_curve(
     request: Request, payload: dict[str, Any] = _CURVE_BODY
@@ -179,7 +179,7 @@ def putting_simulated_curve(
 
 
 @router.post("/dispersion")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_dispersion(
     request: Request, payload: dict[str, Any] = _DISPERSION_BODY
@@ -190,7 +190,7 @@ def putting_dispersion(
 
 
 @router.post("/make-spread")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_make_spread(
     request: Request, payload: dict[str, Any] = _DISPERSION_BODY
@@ -201,7 +201,7 @@ def putting_make_spread(
 
 
 @router.post("/strokes-gained")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_strokes_gained(
     request: Request, payload: dict[str, Any] = _SG_BODY
@@ -212,7 +212,7 @@ def putting_strokes_gained(
 
 
 @router.post("/scenario")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_scenario(
     request: Request, payload: dict[str, Any] = _SETUP_BODY
@@ -223,7 +223,7 @@ def putting_scenario(
 
 
 @router.post("/scenario-compare")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_scenario_compare(
     request: Request, payload: dict[str, Any] = _SETUP_BODY
@@ -234,7 +234,7 @@ def putting_scenario_compare(
 
 
 @router.post("/setup-export")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_setup_export(
     request: Request, payload: dict[str, Any] = _SETUP_BODY
@@ -245,7 +245,7 @@ def putting_setup_export(
 
 
 @router.post("/setup-import")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def putting_setup_import(
     request: Request, payload: dict[str, Any] = _SETUP_BODY
