@@ -42,6 +42,10 @@ DEFAULT_LICENSES = (
     "assets/head_cc0/SOURCE_LICENSE_STATEMENT.txt",
 )
 INDEX_NAMES = {"SHA256SUMS", "delivery-manifest.sha256"}
+# A Necromatcher native binding stores its model as "sha256:<digest of the bound
+# MJCF>", which is the identity load_native_fit_binding re-derives before it will
+# admit a swing fit against a delivered model.
+NATIVE_BINDING_PREFIX = "sha256:"
 _NONCLAIMS = (
     "Stylized appearance candidates, not photorealistic likenesses.",
     "No historical motion is fitted; review poses are not a fitted swing.",
@@ -269,6 +273,11 @@ def build(source: Path, dest: Path, repo: Path) -> dict[str, Any]:
                 raise ValueError(f"receipt identity mismatch: {folder}/{player}")
             if receipt.get("mode") != mode_by_folder[folder]:
                 raise ValueError(f"receipt mode mismatch: {folder}/{player}")
+    for row in manifest["models"]:
+        for variant in row["variants"]:
+            _require_native_binding(
+                f"{BUNDLE_DIRS[variant['mode']]}/{row['player_id']}", variant, members
+            )
     members["README.md"] = bundle_readme(manifest).encode("utf-8")
     verification = _verification_doc(manifest, members)
     members["delivery-verification.json"] = (
@@ -311,6 +320,32 @@ def _finite(value: Any, label: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"verification evidence is not finite: {label}")
     return number
+
+
+def _require_native_binding(
+    folder: str, variant: dict[str, Any], members: dict[str, bytes]
+) -> None:
+    """Require the packaged MJCF to reproduce the hash the library actually bound.
+
+    ``prepare_golfer_delivery`` records the native binding hash of the model it
+    imported and hash-checked, and that hash is the identity a Necromatcher swing
+    fit is admitted against. Neither the export index nor the verification document
+    is derived from it, so a delivery whose packaged model is not the verified one
+    can re-seal both and still ship. This cross-check is what makes that recorded
+    evidence load-bearing.
+    """
+    recorded = (variant.get("import") or {}).get("model_hash")
+    xml = members.get(f"{folder}/model.xml")
+    if xml is None:
+        raise ValueError(f"bundle is missing a core model member: {folder}/model.xml")
+    if not isinstance(recorded, str) or not recorded.startswith(NATIVE_BINDING_PREFIX):
+        raise ValueError(f"verified import records no native binding hash: {folder}")
+    if not _SHA256.fullmatch(recorded[len(NATIVE_BINDING_PREFIX) :]):
+        raise ValueError(f"native binding hash is not a sha256 digest: {folder}")
+    if recorded != NATIVE_BINDING_PREFIX + _sha(xml):
+        raise ValueError(
+            f"native binding hash differs from the packaged MJCF: {folder}"
+        )
 
 
 def _require_variant_evidence(row: dict[str, Any], variant: dict[str, Any]) -> None:
@@ -455,6 +490,7 @@ def _require_bundle_evidence(
                 or evidence.get("native_binding_verified") is not True
             ):
                 raise ValueError(f"verification evidence does not bind model: {folder}")
+            _require_native_binding(folder, variant, members)
             _require_variant_evidence(row, variant)
     return manifest
 
