@@ -35,6 +35,7 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 - Tools #4706 owns capture and contract schemas; UpstreamDrift #9069 (folded into #9422) owns app orchestration and makes no physical-lab qualification claim.
 - ADR-0041 Amendment 1 (#9630, #9619): consumer-side self-calibration fitters live in `src/motion_capture/reconstruct/`; Tools keeps vendor-neutral reference geometry.
 - Real-data acceptance is deferred to `docs/development/planning/DV-9619.md`; the rig soak to `DV-9613.md`.
+- #16390 WP-3: `src/motion_capture/reconstruct/multiview_capture.py` gates 4-8 synchronized global-shutter streams at 164-226 fps; a validated capture is `observed` and triangulated joints stay `derived`. PR open.
 
 ## CI Throughput (RM Epic #2215)
 
