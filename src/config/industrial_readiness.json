@@ -120,7 +120,7 @@
       "id": "no-false-green",
       "criterion": "Outstanding Blockers Have a Named Owner/Dependency and Do Not Masquerade as Green Release Status.",
       "status": "met",
-      "evidence": "`release_status` is `blocked` and the contract forbids `ready` while any queue entry is open or any acceptance criterion is unmet. Every open entry must carry an owner and a plan, must carry a dependency when the owner is unassigned, and must appear in at least one acceptance blocker list, so an open item cannot be dropped from the summary.",
+      "evidence": "`release_status` is `blocked` and the contract forbids `ready` while any queue entry is open or any acceptance criterion is unmet. Every open entry must carry an owner and a plan, must carry a dependency when the owner is unassigned, and must appear in at least one acceptance blocker list, so an open item cannot be dropped from the summary. The user-facing readiness report is receipt-bound to this ledger by `scripts/check_doc_truth_gate.py`, which also rejects repository-path references that no longer resolve.",
       "blockers": [8820, 9417]
     },
     {
