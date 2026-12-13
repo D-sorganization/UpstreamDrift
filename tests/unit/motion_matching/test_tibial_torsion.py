@@ -300,3 +300,123 @@ def test_canonical_address_reaches_the_trail_target_inside_the_hip_limit(
     hip = math.degrees(result.address2.q[names.index("hip_rotation_r")])
     low, high = _load(_ADDRESS_SPEC[capture])["coordinate_ranges_deg"]["hip_rotation_r"]
     assert low + 1.0 < hip < high - 1.0
+
+
+# ---------------- #15291: ROM guard, bounds, fit, phase diagnostics -------
+
+
+def test_tv01_rom_not_widened_12683() -> None:
+    from src.shared.python.motion_matching.range_of_motion import (
+        LOWER_LIMB_RANGES_DEG,
+        RomLimitWideningViolationError,
+        assert_lower_limb_rom_not_widened,
+    )
+
+    for joint, bounds in {
+        "hip_rotation": (-40.0, 40.0),
+        "subtalar_angle": (-20.0, 20.0),
+        "hip_flexion": (-30.0, 120.0),
+        "ankle_angle": (-40.0, 30.0),
+    }.items():
+        assert LOWER_LIMB_RANGES_DEG[joint] == bounds
+    assert_lower_limb_rom_not_widened(LOWER_LIMB_RANGES_DEG)
+    assert_lower_limb_rom_not_widened({"hip_rotation_l": (-40.0, 40.0)})
+    widened = dict(LOWER_LIMB_RANGES_DEG)
+    widened["hip_rotation"] = (-40.0, 55.0)
+    with pytest.raises(RomLimitWideningViolationError):
+        assert_lower_limb_rom_not_widened(widened)
+    with pytest.raises(RomLimitWideningViolationError):
+        assert_lower_limb_rom_not_widened({"hip_rotation_l": (-55.0, 40.0)})
+
+
+def test_tv02_seber_bounds_and_bool_hygiene() -> None:
+    assert pytest.approx(6.06, abs=1e-12) == tt.GENERIC_LEG_TORSION_DEG
+    assert pytest.approx(16.0, abs=1e-12) == tt.SEBER_TIBIAL_TORSION_MIN_DEG
+    assert pytest.approx(50.0, abs=1e-12) == tt.SEBER_TIBIAL_TORSION_MAX_DEG
+    assert pytest.approx(0.0) == tt.MIN_TIBIAL_TORSION_OFFSET_DEG
+    assert pytest.approx(43.94, abs=1e-12) == tt.MAX_TIBIAL_TORSION_OFFSET_DEG
+    for valid in (0.0, 10.0, 28.5, 43.94):
+        assert tt.validate_tibial_torsion_offset_deg(valid) == pytest.approx(valid)
+    for bad in (-0.01, 43.95, np.nan, np.inf, -np.inf, True, np.bool_(True)):
+        with pytest.raises((tt.TibialTorsionInputError, tt.TibialTorsionBoundsError)):
+            tt.validate_tibial_torsion_offset_deg(bad)  # type: ignore[arg-type]
+
+
+def _rotz(a: float) -> np.ndarray:
+    c, s = float(np.cos(a)), float(np.sin(a))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def test_tv03_fit_per_side_asymmetric() -> None:
+    n = 40
+    t = np.linspace(0.0, 2 * np.pi, n)
+    jit = np.column_stack([0.0005 * np.sin(t), 0.0005 * np.cos(t), np.zeros(n)])
+    out_l, out_r = 27.94, 11.94
+    knee_l = np.tile([-0.12, 0.0, 0.45], (n, 1))
+    ank_l = np.tile([-0.12, 0.0, 0.07], (n, 1))
+    toe_l = ank_l + _rotz(-np.deg2rad(6.06 + out_l)) @ [0.0, 0.22, -0.05] + jit
+    knee_r = np.tile([0.12, 0.0, 0.45], (n, 1))
+    ank_r = np.tile([0.12, 0.0, 0.07], (n, 1))
+    toe_r = ank_r + _rotz(np.deg2rad(6.06 + out_r)) @ [0.0, 0.22, -0.05] - jit
+    fit = tt.fit_per_side_tibial_torsion_deg(knee_l, ank_l, toe_l, knee_r, ank_r, toe_r)
+    assert fit.left_offset_deg == pytest.approx(out_l, abs=0.25)
+    assert fit.right_offset_deg == pytest.approx(out_r, abs=0.25)
+    tr = tt.apply_tibial_torsion_offsets(
+        fit.left_offset_deg, fit.right_offset_deg, 0.38, 0.38
+    )
+    assert tr.shank_length_l_m == pytest.approx(0.38, abs=1e-14)
+    for rot in (tr.ankle_frame_rot_l, tr.ankle_frame_rot_r):
+        assert rot.dtype == np.float64
+        assert np.linalg.det(rot) == pytest.approx(1.0, abs=1e-14)
+        assert np.max(np.abs(rot.T @ rot - np.eye(3))) <= 1e-14
+
+
+def _diag_inputs(post_rms: float, hip: np.ndarray, sub: np.ndarray):
+    from src.shared.python.motion_matching.pipeline.lane import (
+        compute_swing_phase_diagnostics,
+    )
+    from src.shared.python.motion_matching.range_of_motion import LOWER_LIMB_RANGES_DEG
+
+    res = np.zeros((654, 32, 3))
+    res[:477] = 0.0148 / np.sqrt(3.0)
+    res[477:] = post_rms / np.sqrt(3.0)
+    return compute_swing_phase_diagnostics(
+        res,
+        476,
+        {"hip_rotation_l": hip, "subtalar_angle_l": sub},
+        LOWER_LIMB_RANGES_DEG,
+    )
+
+
+def test_tv06_phase_diagnostics_exact() -> None:
+    hip = np.full(654, 15.0)
+    hip[654 - round(0.87 * 218) :] = 40.0
+    sub = np.full(654, 5.0)
+    sub[: round(0.86 * 654)] = 20.0
+    d = _diag_inputs(0.0297, hip, sub)
+    assert d.pre_impact_marker_rms_m == pytest.approx(0.0148, abs=1e-12)
+    assert d.post_impact_marker_rms_m == pytest.approx(0.0297, abs=1e-12)
+    exp = (477 * 0.0148**2 + 177 * 0.0297**2) / 654
+    assert d.full_swing_marker_rms_m**2 == pytest.approx(exp, abs=1e-12)
+    assert d.last_third_saturation_fraction["hip_rotation_l"] == pytest.approx(
+        round(0.87 * 218) / 218, abs=1e-12
+    )
+    assert d.whole_swing_saturation_fraction["subtalar_angle_l"] == pytest.approx(
+        round(0.86 * 654) / 654, abs=1e-12
+    )
+
+
+def test_tv07_acceptance_gate_fail_closed_and_pass() -> None:
+    from src.shared.python.motion_matching.pipeline.lane import (
+        evaluate_swing_acceptance,
+    )
+    from src.shared.python.motion_matching.range_of_motion import LOWER_LIMB_RANGES_DEG
+
+    bad = _diag_inputs(0.0297, np.full(654, 40.0), np.full(654, 20.0))
+    v = evaluate_swing_acceptance(bad, LOWER_LIMB_RANGES_DEG)
+    assert v.accepted is False
+    assert "POST_IMPACT_RMS_EXCEEDED" in v.failure_codes
+    assert "JOINT_LIMIT_SATURATION_EXCEEDED" in v.failure_codes
+    good = _diag_inputs(0.0162, np.linspace(-10, 26, 654), np.linspace(-4, 11, 654))
+    v2 = evaluate_swing_acceptance(good, LOWER_LIMB_RANGES_DEG)
+    assert v2.accepted is True and v2.failure_codes == ()
