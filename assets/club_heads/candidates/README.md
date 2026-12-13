@@ -32,3 +32,20 @@ are never imported or executed by this repository.
 Owner approves both preview sheets, then a follow-up change promotes one head
 into `assets/club_heads/` and the canonical assembly. Contract tests:
 `tests/unit/assets/test_driver_460cc_candidates_16387.py`.
+
+## WP-2 Fairway Wood and Hybrid Candidates
+
+Two further right-handed heads — a modern pro-line 3-wood (15°) and 3-hybrid
+(19°) — staged under `fairway_3_wood/` and `hybrid_3/` the same way, pending
+owner visual approval of the shared 5-angle QC sheet. **Strict hold:** the
+canonical `driver-head-460cc.xml` stays on hold and untouched by this slice.
+
+| Candidate | Triangles | Collision hull | Volume |
+|---|---|---|---|
+| `fairway_3_wood` | 8,736 | 61 verts | 195.35 cm³ |
+| `hybrid_3` | 8,736 | 61 verts | 131.28 cm³ |
+
+Their frame is `hosel_origin (0, 0, 0)` with `+Y` toe-ward (not the driver
+candidates' heel-ward `+Y`), so `X x Y = Z`. Provenance lives in
+`STAGING_WP2.json`; contract tests:
+`tests/unit/assets/test_wp2_clubheads_16387.py`.

@@ -1,0 +1,32 @@
+<mujoco model="fairway_3_wood">
+  <compiler angle="radian" meshdir="../meshes" autolimits="true" />
+  <default>
+    <default class="visual">
+      <geom type="mesh" contype="0" conaffinity="0" group="2" />
+    </default>
+    <default class="collision">
+      <geom type="mesh" contype="1" conaffinity="1" group="3" />
+    </default>
+  </default>
+  <asset>
+    <mesh name="fairway_3_wood_body_satin" file="fairway_3_wood_body_satin.stl" />
+    <mesh name="fairway_3_wood_crown_matte" file="fairway_3_wood_crown_matte.stl" />
+    <mesh name="fairway_3_wood_grooves_dark" file="fairway_3_wood_grooves_dark.stl" />
+    <mesh name="fairway_3_wood_collision_hull" file="fairway_3_wood_collision.stl" />
+    <material name="body_satin" rgba="0.70 0.72 0.75 1" metallic="0.90" roughness="0.34" />
+    <material name="crown_matte" rgba="0.16 0.17 0.19 1" metallic="0.20" roughness="0.58" />
+    <material name="grooves_dark" rgba="0.20 0.22 0.25 1" metallic="0.75" roughness="0.62" />
+  </asset>
+  <worldbody>
+    <body name="fairway_3_wood" pos="0 0 0">
+      <inertial mass="0.2100" pos="-0.013391 0.061000 -0.022241" fullinertia="1.38740732e-04 9.14421276e-05 1.89449115e-04 -1.27764299e-09 1.84910403e-06 3.96428644e-09" />
+      <geom name="fairway_3_wood_col" type="mesh" mesh="fairway_3_wood_collision_hull" class="collision" contype="1" conaffinity="1" group="3" />
+      <geom name="fairway_3_wood_vis_body" type="mesh" mesh="fairway_3_wood_body_satin" material="body_satin" contype="0" conaffinity="0" />
+      <geom name="fairway_3_wood_vis_crown" type="mesh" mesh="fairway_3_wood_crown_matte" material="crown_matte" contype="0" conaffinity="0" />
+      <geom name="fairway_3_wood_vis_grooves" type="mesh" mesh="fairway_3_wood_grooves_dark" material="grooves_dark" contype="0" conaffinity="0" />
+      <site name="sweet_spot_site" pos="0.01200 0.05600 -0.02200" size="0.003" />
+      <site name="club_sole_site" pos="-0.01400 0.05600 -0.04200" size="0.003" />
+      <site name="hosel_origin" pos="0 0 0" size="0.003" />
+    </body>
+  </worldbody>
+</mujoco>
