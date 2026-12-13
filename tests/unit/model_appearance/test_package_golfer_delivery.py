@@ -24,7 +24,7 @@ NATIVE_XML = b"<mujoco/>\n"
 BOUND_HASH = f"sha256:{hashlib.sha256(NATIVE_XML).hexdigest()}"
 
 
-def _variant_dir(source: Path, player: str, mode: str) -> Path:
+def _variant_dir(source: Path, player: str, mode: str) -> None:
     folder = source / "models" / mode / player
     folder.mkdir(parents=True)
     (folder / "model.json").write_text('{"subject": {}}', encoding="utf-8")
@@ -461,4 +461,49 @@ def test_verify_refuses_mjcf_swapped_under_a_resealed_index(tmp_path):
     forged = tmp_path / "forged.zip"
     _rewrite_bundle(bundle, forged, swap)
     with pytest.raises(ValueError, match="binding hash"):
+        pkg.verify(forged)
+
+
+def test_verified_files_rejects_entries_escaping_the_export_tree(tmp_path):
+    source, _licenses = _delivery_tree(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside the export tree\n", encoding="utf-8")
+    digest = hashlib.sha256(outside.read_bytes()).hexdigest()
+    index = source / "SHA256SUMS"
+    index.write_text(
+        index.read_text(encoding="utf-8") + f"{digest}  ../outside.txt\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="escap|outside|relative"):
+        pkg.verified_files(source)
+
+
+def test_verified_files_rejects_empty_manifest_digest_file(tmp_path):
+    source, _licenses = _delivery_tree(tmp_path)
+    (source / "delivery-manifest.sha256").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="delivery-manifest"):
+        pkg.verified_files(source)
+
+
+def test_build_rejects_export_missing_a_core_receipt_file(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    receipt = source / "models" / MODES[0] / EXPECTED_PLAYERS[0] / "receipt.json"
+    receipt.unlink()
+    _reseal_export(source, _manifest())
+    with pytest.raises(ValueError, match="receipt|core|missing"):
+        pkg.build(source, tmp_path / "bundle.zip", licenses)
+
+
+def test_verify_rejects_traversal_member_names(tmp_path):
+    source, licenses = _delivery_tree(tmp_path)
+    bundle = tmp_path / "bundle.zip"
+    pkg.build(source, bundle, licenses)
+
+    def smuggle(members: dict[str, bytes]) -> None:
+        members["../escape.txt"] = b"escaped\n"
+        _reseal(members)
+
+    forged = tmp_path / "forged.zip"
+    _rewrite_bundle(bundle, forged, smuggle)
+    with pytest.raises(ValueError, match="member|name|unsafe|traversal"):
         pkg.verify(forged)
