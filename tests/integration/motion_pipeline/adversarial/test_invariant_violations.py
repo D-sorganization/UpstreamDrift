@@ -122,18 +122,17 @@ def test_keypoint_sequence_rejects_non_monotonic_timestamps() -> None:
 
 def test_skeleton_rejects_unknown_root() -> None:
     """A SkeletonRig whose root_joint is not in the joints dict must raise."""
-    with pytest.raises((ValidationError, ValueError)):
+    root = JointDef(
+        name="root",
+        parent=None,
+        tpose_offset=[0.0, 0.0, 0.0],
+        axes=["Y"],
+        limits=[JointLimit(lower=-1.0, upper=1.0)],
+    )
+    with pytest.raises(ValueError, match="Root joint 'nonexistent' not found"):
         SkeletonRig(
             id="bad",
-            joints={
-                "root": JointDef(
-                    name="root",
-                    parent=None,
-                    offset=[0.0, 0.0, 0.0],
-                    axis=[0.0, 1.0, 0.0],
-                    limit=JointLimit(lower=-1.0, upper=1.0),
-                )
-            },
+            joints={"root": root},
             root_joint="nonexistent",
             up_axis="+Y",
         )

@@ -69,7 +69,9 @@ def test_subclass_enumeration_is_exact() -> None:
     EXPECTED_STRICT_SUBCLASSES,
     ids=lambda cls: cls.__name__,
 )
-def test_enumerated_subclass_inherits_extra_forbid(model_cls: type) -> None:
+def test_enumerated_subclass_inherits_extra_forbid(
+    model_cls: type[StrictPhysicalModel],
+) -> None:
     assert model_cls.model_config.get("extra") == "forbid"
     assert model_cls.model_json_schema().get("additionalProperties") is False
 
