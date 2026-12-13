@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
+from dataclasses import dataclass
 import math
 from typing import Any
 
@@ -39,13 +40,24 @@ __all__ = [
     "ADULT_TIBIAL_TORSION_RANGE_DEG",
     "DEFAULT_TIBIAL_TORSION_OFFSET_DEG",
     "GENERIC_LEG_TORSION_DEG",
+    "MAX_TIBIAL_TORSION_OFFSET_DEG",
+    "MIN_TIBIAL_TORSION_OFFSET_DEG",
     "OFFSET_RANGE_DEG",
+    "SEBER_TIBIAL_TORSION_MAX_DEG",
+    "SEBER_TIBIAL_TORSION_MIN_DEG",
     "SIDES",
     "TIBIAL_TORSION_KEY",
     "TIBIAL_TORSION_SOURCE",
+    "PerSideTibialTorsionFit",
+    "TibialTorsionBoundsError",
+    "TibialTorsionInputError",
+    "TibialTorsionOffsetTransform",
     "apply_tibial_torsion",
+    "apply_tibial_torsion_offsets",
+    "fit_per_side_tibial_torsion_deg",
     "malleolar_torsion_deg",
     "validate_tibial_torsion",
+    "validate_tibial_torsion_offset_deg",
 ]
 
 SIDES: tuple[str, ...] = ("r", "l")
@@ -71,6 +83,35 @@ OFFSET_RANGE_DEG: tuple[float, float] = (
 #: total torsion (6.06 + 10 = 16.06 deg) inside the documented adult range.
 #: Applied identically to both legs (no side asymmetry is claimed).
 DEFAULT_TIBIAL_TORSION_OFFSET_DEG: float = 10.0
+SEBER_TIBIAL_TORSION_MIN_DEG: float = ADULT_TIBIAL_TORSION_RANGE_DEG[0]
+SEBER_TIBIAL_TORSION_MAX_DEG: float = ADULT_TIBIAL_TORSION_RANGE_DEG[1]
+MIN_TIBIAL_TORSION_OFFSET_DEG: float = OFFSET_RANGE_DEG[0]
+MAX_TIBIAL_TORSION_OFFSET_DEG: float = OFFSET_RANGE_DEG[1]
+
+
+class TibialTorsionInputError(ValueError):
+    """Bool, non-numeric, or non-finite torsion input (DBC-15291-PRE-02)."""
+
+
+class TibialTorsionBoundsError(ValueError):
+    """Offset outside [0.0, 43.94] deg (Seber et al. 2000 ceiling)."""
+
+
+def validate_tibial_torsion_offset_deg(value: object) -> float:
+    """Return ``value`` as float64 offset deg, enforcing DbC PRE-02 bounds."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise TibialTorsionInputError(f"offset must be a real number, got {value!r}")
+    out = float(np.float64(value))
+    if not math.isfinite(out):
+        raise TibialTorsionInputError(f"offset must be finite, got {out}")
+    if not MIN_TIBIAL_TORSION_OFFSET_DEG <= out <= MAX_TIBIAL_TORSION_OFFSET_DEG:
+        raise TibialTorsionBoundsError(
+            f"offset {out} deg outside [{MIN_TIBIAL_TORSION_OFFSET_DEG}, "
+            f"{MAX_TIBIAL_TORSION_OFFSET_DEG}] deg"
+        )
+    return out
 
 
 def _joint(document: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -117,17 +158,16 @@ def _rotation(axis: np.ndarray, angle_rad: float) -> np.ndarray:
 def _check_offsets(offsets_deg: Mapping[str, float]) -> dict[str, float]:
     if set(offsets_deg) != set(SIDES):
         raise ValueError(f"offsets need exactly the sides {SIDES}, got {offsets_deg}")
-    low, high = OFFSET_RANGE_DEG
     out: dict[str, float] = {}
     for side in SIDES:
-        value = float(offsets_deg[side])
-        if not math.isfinite(value) or not low <= value <= high:
+        try:
+            out[side] = validate_tibial_torsion_offset_deg(offsets_deg[side])
+        except (TibialTorsionInputError, TibialTorsionBoundsError) as exc:
             raise ValueError(
                 f"tibial torsion offset for side {side!r} must be finite in "
-                f"[{low}, {high}] deg (generic leg {GENERIC_LEG_TORSION_DEG} deg "
-                f"plus offset within {ADULT_TIBIAL_TORSION_RANGE_DEG}), got {value}"
-            )
-        out[side] = value
+                f"{OFFSET_RANGE_DEG} deg (generic leg {GENERIC_LEG_TORSION_DEG} "
+                f"deg plus offset within {ADULT_TIBIAL_TORSION_RANGE_DEG}): {exc}"
+            ) from exc
     return out
 
 
@@ -192,3 +232,92 @@ def apply_tibial_torsion(
         joint["parent_to_base"] = base.tolist()
     out[TIBIAL_TORSION_KEY] = {**offsets, "source": TIBIAL_TORSION_SOURCE}
     return out
+
+
+@dataclass(frozen=True)
+class PerSideTibialTorsionFit:
+    left_offset_deg: float
+    right_offset_deg: float
+
+
+@dataclass(frozen=True)
+class TibialTorsionOffsetTransform:
+    ankle_frame_rot_l: np.ndarray
+    ankle_frame_rot_r: np.ndarray
+    shank_length_l_m: float
+    shank_length_r_m: float
+
+
+def _unit(rows: np.ndarray) -> np.ndarray:
+    return rows / np.linalg.norm(rows, axis=1, keepdims=True)
+
+
+def _offset(knee: np.ndarray, ankle: np.ndarray, toe: np.ndarray) -> float:
+    axis = _unit(ankle - knee)
+    vec = _unit(toe - ankle - np.sum((toe - ankle) * axis, 1, keepdims=True) * axis)
+    ref = np.tile([0.0, 1.0, 0.0], (len(vec), 1))
+    ref = ref - np.sum(ref * axis, 1, keepdims=True) * axis
+    if np.any(np.linalg.norm(ref, axis=1) <= 1e-12):
+        raise TibialTorsionInputError("shank axis parallel to forward reference")
+    ref = _unit(ref)
+    ang = np.arctan2(np.sum(np.cross(ref, vec) * axis, 1), np.sum(ref * vec, 1))
+    total = float(np.degrees(np.arctan2(np.mean(np.sin(ang)), np.mean(np.cos(ang)))))
+    return float(
+        np.clip(
+            abs(total) - GENERIC_LEG_TORSION_DEG, 0.0, MAX_TIBIAL_TORSION_OFFSET_DEG
+        )
+    )
+
+
+def fit_per_side_tibial_torsion_deg(
+    knee_l, ankle_l, toe_l, knee_r, ankle_r, toe_r
+) -> PerSideTibialTorsionFit:
+    """Independent offsets from finite (T>=10,3) knee/ankle/toe triples (PRE-01)."""
+    arrs = {}
+    for name, v in {
+        "knee_l": knee_l,
+        "ankle_l": ankle_l,
+        "toe_l": toe_l,
+        "knee_r": knee_r,
+        "ankle_r": ankle_r,
+        "toe_r": toe_r,
+    }.items():
+        a = np.asarray(v, dtype=np.float64)
+        if (
+            a.ndim != 2
+            or a.shape[1:] != (3,)
+            or a.shape[0] < 10
+            or not np.all(np.isfinite(a))
+        ):
+            raise TibialTorsionInputError(
+                f"{name} must be finite (T>=10,3), got {a.shape}"
+            )
+        arrs[name] = a
+    return PerSideTibialTorsionFit(
+        _offset(arrs["knee_l"], arrs["ankle_l"], arrs["toe_l"]),
+        _offset(arrs["knee_r"], arrs["ankle_r"], arrs["toe_r"]),
+    )
+
+
+def _rotz(deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+
+
+def apply_tibial_torsion_offsets(
+    left_offset_deg: float,
+    right_offset_deg: float,
+    shank_length_l_m: float,
+    shank_length_r_m: float,
+) -> TibialTorsionOffsetTransform:
+    """SO(3) rotations for validated offsets; shank lengths unchanged (POST-02)."""
+    lo = validate_tibial_torsion_offset_deg(left_offset_deg)
+    ro = validate_tibial_torsion_offset_deg(right_offset_deg)
+    lens = [float(shank_length_l_m), float(shank_length_r_m)]
+    if any(
+        isinstance(v, (bool, np.bool_)) or not math.isfinite(v) or v <= 0 for v in lens
+    ):
+        raise TibialTorsionInputError(
+            f"shank lengths must be positive finite, got {lens}"
+        )
+    return TibialTorsionOffsetTransform(_rotz(-lo), _rotz(ro), lens[0], lens[1])
