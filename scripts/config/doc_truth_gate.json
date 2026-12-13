@@ -24,6 +24,17 @@
   "disqualifying_statuses": ["blocked", "rejected", "blocked_by_closed_unmerged_dependencies"],
   "disqualifying_release_claims": ["code_verified_only"],
   "unverified_statuses": ["claimed", "open", "partial", "unverified", "pending"],
+  "path_reference_prefixes": [
+    ".github/",
+    "assets/",
+    "docs/",
+    "manuals/",
+    "reports/",
+    "scripts/",
+    "src/",
+    "tests/",
+    "ui/"
+  ],
   "deployment_claim_patterns": [
     "production[- ]ready",
     "approved for production",

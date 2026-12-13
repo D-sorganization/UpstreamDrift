@@ -95,7 +95,7 @@ This ledger records software correctness only. Scientific qualification stays in
 
 - **Blockers:** [#8820](https://github.com/D-sorganization/UpstreamDrift/issues/8820), [#9417](https://github.com/D-sorganization/UpstreamDrift/issues/9417)
 
-`release_status` is `blocked` and the contract forbids `ready` while any queue entry is open or any acceptance criterion is unmet. Every open entry must carry an owner and a plan, must carry a dependency when the owner is unassigned, and must appear in at least one acceptance blocker list, so an open item cannot be dropped from the summary.
+`release_status` is `blocked` and the contract forbids `ready` while any queue entry is open or any acceptance criterion is unmet. Every open entry must carry an owner and a plan, must carry a dependency when the owner is unassigned, and must appear in at least one acceptance blocker list, so an open item cannot be dropped from the summary. The user-facing readiness report is receipt-bound to this ledger by `scripts/check_doc_truth_gate.py`, which also rejects repository-path references that no longer resolve.
 
 ### 🟡 Partial — Release Evidence Includes Recovery/Rollback Instructions and Preserves User Data.
 

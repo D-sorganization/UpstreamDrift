@@ -290,6 +290,13 @@ test_event_filter.py
 /base.json
 /base.mat
 /base.h5
+
+# Unattributed club-swing payloads moved to UD_Capture_Data_Private (#16532);
+# never track them in this public repository again.
+/src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/*.mat
+/src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/.MATLABDriveTag
+/src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/*.xlsx
+/src/engines/physics_engines/pinocchio/data/club_swing_dataset/**/*.xls
 /base.*.provenance.json
 /pytest_report*.txt
 /golf_modeling_suite.db

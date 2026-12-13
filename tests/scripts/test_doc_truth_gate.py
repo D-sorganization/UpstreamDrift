@@ -30,6 +30,7 @@ def _config(documents: list[dict[str, object]]) -> dict[str, object]:
         "disqualifying_statuses": ["blocked", "rejected"],
         "disqualifying_release_claims": ["code_verified_only"],
         "unverified_statuses": ["claimed", "open", "partial", "unverified", "pending"],
+        "path_reference_prefixes": ["src/", "tests/", "docs/"],
         "deployment_claim_patterns": [
             "production[- ]ready",
             "approved for production",
@@ -260,6 +261,30 @@ def test_registry_receipt_applies_without_a_link(
     config = _config([{"path": "README.md", "receipts": ["receipt.json"]}])
     assert _run(tmp_path, config) == 1
     assert "deployment" in capsys.readouterr().err.lower()
+
+
+@pytest.mark.unit
+def test_nonexistent_repo_path_reference_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / "README.md", "# Readme\n\nSee `src/missing/module.py`.\n")
+    assert _run(tmp_path, _config([{"path": "README.md"}])) == 1
+    err = capsys.readouterr().err
+    assert "src/missing/module.py" in err
+    assert "README.md:3" in err
+
+
+@pytest.mark.unit
+def test_existing_repo_path_reference_passes(tmp_path: Path) -> None:
+    _write(tmp_path / "src" / "present.py", "value = 1\n")
+    _write(tmp_path / "README.md", "# Readme\n\nSee `src/present.py`.\n")
+    assert _run(tmp_path, _config([{"path": "README.md"}])) == 0
+
+
+@pytest.mark.unit
+def test_glob_path_reference_is_ignored(tmp_path: Path) -> None:
+    _write(tmp_path / "README.md", "# Readme\n\nSee `tests/unit/test_*.py`.\n")
+    assert _run(tmp_path, _config([{"path": "README.md"}])) == 0
 
 
 @pytest.mark.unit

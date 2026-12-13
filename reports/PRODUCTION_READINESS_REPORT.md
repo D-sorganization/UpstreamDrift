@@ -58,7 +58,7 @@ Addressed critical architectural gaps preventing cross-engine parity validation 
 - **Status:** ✅ Complete
 - **Commit:** 68c615334 (PR #4258)
 - **Implementation:** Leaderboard CLI and cross-engine comparison runner
-  - Location: `src/shared/python/motion_matching/leaderboard/`
+  - Location: `src/shared/python/motion_matching/leaderboard.py`
   - CLI entry point: `src/shared/python/motion_matching/__main__.py`
 - **Features:**
   - Cross-option fit comparison
