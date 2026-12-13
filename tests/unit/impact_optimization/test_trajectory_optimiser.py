@@ -230,6 +230,78 @@ def test_impact_errors_are_measured_minus_target_and_nan_when_unobservable() -> 
     assert same_aoa == pytest.approx(-0.5)
 
 
+def test_impact_tolerance_rejects_non_positive_or_non_finite_values() -> None:
+    for kwargs in (
+        {"face_deg": 0.0},
+        {"face_deg": -1.0},
+        {"face_deg": float("nan")},
+        {"path_deg": 0.0},
+        {"path_deg": float("inf")},
+        {"aoa_deg": -0.5},
+        {"aoa_deg": float("nan")},
+    ):
+        with pytest.raises((ValueError, ContractViolationError)):
+            ImpactTolerance(**kwargs)
+
+
+def test_optimiser_config_rejects_invalid_scalars() -> None:
+    for kwargs in (
+        {"restart_scale_nm": -1.0},
+        {"restart_scale_nm": float("nan")},
+        {"trust_penalty_weight": -1.0},
+        {"trust_penalty_weight": float("inf")},
+        {"seed": -1},
+    ):
+        with pytest.raises((ValueError, ContractViolationError)):
+            OptimiserConfig(**kwargs)
+
+
+def _counting_plant(calls: list[int]):
+    """Wrap the real plant, counting rollout calls (no mock framework)."""
+
+    def rollout(tau: np.ndarray) -> RolloutOutcome:
+        calls.append(1)
+        return plant(tau)
+
+    return rollout
+
+
+def test_solve_rejects_non_finite_baseline_torque() -> None:
+    bad = BASE.copy()
+    bad[0, 0] = np.nan
+    calls: list[int] = []
+    with pytest.raises((ValueError, ContractViolationError)):
+        solve_impact_trajectory(
+            rollout=_counting_plant(calls),
+            baseline_torque_nm=bad,
+            times_s=TIMES,
+            target=ImpactTarget(speed_mph=100.0),
+            envelope=_envelope(),
+            trust_region=_trust(2000.0),
+            config=OptimiserConfig(n_knots=5),
+        )
+    assert calls == []
+
+
+def test_solve_rejects_non_finite_or_non_increasing_times() -> None:
+    for bad_times in (
+        np.concatenate([[np.nan], TIMES[1:]]),
+        TIMES[::-1].copy(),
+    ):
+        calls: list[int] = []
+        with pytest.raises((ValueError, ContractViolationError)):
+            solve_impact_trajectory(
+                rollout=_counting_plant(calls),
+                baseline_torque_nm=BASE,
+                times_s=bad_times,
+                target=ImpactTarget(speed_mph=100.0),
+                envelope=_envelope(),
+                trust_region=_trust(2000.0),
+                config=OptimiserConfig(n_knots=5),
+            )
+        assert calls == []
+
+
 def test_solution_reports_face_path_and_aoa_error_against_its_target() -> None:
     sol = _solve(_envelope())
     imp = sol.outcome.impact

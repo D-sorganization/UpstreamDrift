@@ -53,6 +53,15 @@ class ImpactTolerance:
     path_deg: float = 1.5
     aoa_deg: float = 1.0
 
+    def __post_init__(self) -> None:
+        for name in ("face_deg", "path_deg", "aoa_deg"):
+            value = getattr(self, name)
+            require(
+                math.isfinite(value) and value > 0.0,
+                f"{name} tolerance must be positive and finite",
+                value,
+            )
+
 
 @dataclass(frozen=True)
 class OptimiserConfig:
@@ -70,6 +79,18 @@ class OptimiserConfig:
         require(self.n_knots >= 2, "n_knots must be >= 2", self.n_knots)
         require(self.max_iterations >= 1, "max_iterations must be >= 1")
         require(self.restarts >= 0, "restarts must be >= 0")
+        require(self.seed >= 0, "seed must be >= 0", self.seed)
+        require(
+            math.isfinite(self.restart_scale_nm) and self.restart_scale_nm >= 0.0,
+            "restart_scale_nm must be finite and >= 0",
+            self.restart_scale_nm,
+        )
+        require(
+            math.isfinite(self.trust_penalty_weight)
+            and self.trust_penalty_weight >= 0.0,
+            "trust_penalty_weight must be finite and >= 0",
+            self.trust_penalty_weight,
+        )
 
 
 @dataclass(frozen=True)
@@ -182,6 +203,11 @@ def solve_impact_trajectory(
     times = np.asarray(times_s, dtype=float)
     n = len(envelope.names)
     require(base.shape == (times.size, n), "baseline must be (T, n_joints)", base.shape)
+    require(bool(np.all(np.isfinite(base))), "baseline torque must be finite")
+    require(
+        bool(np.all(np.isfinite(times))) and bool(np.all(np.diff(times) > 0.0)),
+        "times_s must be finite and strictly increasing",
+    )
     ctrl = SplineTorqueControl(np.linspace(times[0], times[-1], cfg.n_knots), n)
 
     def run(p: np.ndarray) -> RolloutOutcome:
@@ -199,6 +225,7 @@ def solve_impact_trajectory(
     else:
         k0 = np.asarray(initial_knots, dtype=float)
         require(k0.shape == (cfg.n_knots, n), "initial_knots shape mismatch", k0.shape)
+        require(bool(np.all(np.isfinite(k0))), "initial_knots must be finite")
         x0_first = k0.ravel()
     starts = [x0_first] + [
         rng.normal(scale=cfg.restart_scale_nm, size=ctrl.n_params)

@@ -11,8 +11,12 @@ from src.shared.python.impact_optimization.physiological_envelope import (
     PhysiologicalEnvelope,
 )
 from src.shared.python.impact_optimization.trajectory_optimiser import ImpactTolerance
+from src.shared.python.impact_optimization.trajectory_optimiser import (
+    RolloutOutcome,
+)
 from src.shared.python.impact_optimization.trust_region_acceptance import (
     ReducedSwingModel,
+    TrustRegionTargetReport,
     TrustRegionTargetSpec,
     optimize_impact_targets_in_trust_region,
 )
@@ -120,14 +124,14 @@ def test_fails_closed_on_invalid_seed_controls() -> None:
 
 def test_fails_closed_on_invalid_spec_bounds_and_envelope() -> None:
     """Verify invalid tolerances, radius, bounds, or envelope fail closed."""
-    tols = (
-        ImpactTolerance(face_deg=0.0),
-        ImpactTolerance(path_deg=-1.0),
-        ImpactTolerance(aoa_deg=float("nan")),
-    )
-    for tol in tols:
+    # Invalid tolerances now fail at ImpactTolerance construction itself.
+    for kwargs in (
+        {"face_deg": 0.0},
+        {"path_deg": -1.0},
+        {"aoa_deg": float("nan")},
+    ):
         with pytest.raises((ValueError, ContractViolationError)):
-            TrustRegionTargetSpec(tolerance=tol)
+            TrustRegionTargetSpec(tolerance=ImpactTolerance(**kwargs))
     for bad in (0.0, float("nan")):
         with pytest.raises((ValueError, ContractViolationError)):
             TrustRegionTargetSpec(speed_tol_mph=bad)
@@ -143,3 +147,47 @@ def test_fails_closed_on_invalid_spec_bounds_and_envelope() -> None:
     for spec in bad_specs:
         with pytest.raises((ValueError, ContractViolationError)):
             optimize_impact_targets_in_trust_region(MODEL, SEED, spec)
+
+
+def test_acceptance_facade_is_exported_from_the_package() -> None:
+    """Callers reach the acceptance optimiser through the package facade."""
+    import src.shared.python.impact_optimization as pkg
+
+    assert pkg.ReducedSwingModel is ReducedSwingModel
+    assert pkg.TrustRegionTargetSpec is TrustRegionTargetSpec
+    assert pkg.TrustRegionTargetReport is TrustRegionTargetReport
+    assert pkg.optimize_impact_targets_in_trust_region is (
+        optimize_impact_targets_in_trust_region
+    )
+
+
+class _UnobservableImpact:
+    """Impact with no face/path observation (struck a blind spot)."""
+
+    face_deg: float | None = None
+    path_deg: float | None = None
+    aoa_deg = 2.5
+    speed_mph = 100.0
+    strike_offset_x_m: float | None = None
+    strike_offset_y_m: float | None = None
+
+
+class _BlindReducedSwingModel(ReducedSwingModel):
+    """Reduced plant whose evaluator cannot observe face/path."""
+
+    def evaluate(
+        self, controls: np.ndarray, envelope: PhysiologicalEnvelope | None = None
+    ) -> RolloutOutcome:
+        outcome = super().evaluate(controls, envelope)
+        return RolloutOutcome(
+            impact=_UnobservableImpact(),  # type: ignore[arg-type]
+            torque_nm=outcome.torque_nm,
+            trajectory=outcome.trajectory,
+        )
+
+
+def test_fails_closed_on_unobservable_seed_impact() -> None:
+    """An unobservable face/path fails at entry, not inside the solver."""
+    blind = _BlindReducedSwingModel()
+    with pytest.raises(ContractViolationError):
+        optimize_impact_targets_in_trust_region(blind, SEED)
