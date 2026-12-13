@@ -173,6 +173,8 @@ def validate_spd_mass_matrix(mass: Any) -> Array:
     if float(np.linalg.cond(arr)) > MASS_CONDITION_MAX:
         raise _z.ZvcfNonSPDError("M condition number exceeds 1e12")
     return arr
+
+
 @dataclass(frozen=True)
 class PowerBalanceLedger:
     """Common-velocity mechanical power split [W] (``P_elastic=-dU/dt``, ``P_damp<=0``)."""
