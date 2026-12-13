@@ -1,0 +1,107 @@
+# Suite-marker baseline tracking (issue #16611, epic #16527).
+#
+# Report-only by design for the unmarked count: tests/conftest.py emits
+# "[suite-markers:report-only] N collected test(s) carry no suite marker"
+# and this job records N in the step summary and a JSON artifact on every
+# run. Collection *errors* are hard failures: the #16552 shadow pilot has
+# landed, so the flip is armed here via UD_HARD_FAIL_COLLECTION_ERRORS=1
+# (scripts/ci/track_suite_marker_baseline.py). Net-new unmarked tests are
+# already hard-failed by the static ratchet in ci-standard.yml.
+
+name: Suite Markers Baseline
+
+on:
+  pull_request:
+    paths:
+      - "tests/**"
+      - "scripts/ci/track_suite_marker_baseline.py"
+      - "scripts/ci/check_suite_marker_ratchet.py"
+      - "scripts/config/suite_marker_baseline.json"
+      - "tests/support/suite_markers.py"
+      - ".github/workflows/suite-markers-baseline.yml"
+      - "pyproject.toml"
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suite-markers-baseline-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  suite-markers-baseline:
+    # Fork PRs never run on the self-hosted fleet (RM#1989).
+    if: >-
+      (!github.event.pull_request ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    name: Suite markers baseline (report-only)
+    runs-on: ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' && 'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: .:src
+      QT_QPA_PLATFORM: offscreen
+      UD_AUTO_MARK_BY_DIRECTORY: "1"
+      UD_HARD_FAIL_COLLECTION_ERRORS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      # CI checkouts skip submodules; build_hooks.py refuses the editable
+      # install unless the pinned Tools package roots exist under
+      # vendor/ud-tools.
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+      # tests/unit holds launcher/GUI modules whose import links
+      # libEGL.so.1; without libegl1 the collect step exits 2 on
+      # environment gaps instead of suite regressions. Same canonical step
+      # as unit-test-gate in ci-standard.yml.
+      - name: Install System Dependencies
+        shell: bash
+        run: bash scripts/ci/install_ubuntu_dependencies.sh
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Install unit-lane dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir -r requirements-dev.lock
+          mkdir -p ui/dist
+          python -m pip install --no-cache-dir --no-deps -e ".[gui-test]"
+
+      - name: Collect unit lane under [suite-markers:report-only]
+        shell: bash
+        run: |
+          set +e
+          python -m pytest --collect-only -q tests/unit > suite-marker-collect.txt 2>&1
+          code=$?
+          echo "pytest_exit_code=$code" >> "$GITHUB_OUTPUT"
+          tail -n 50 suite-marker-collect.txt || true
+          exit 0
+        id: collect
+
+      - name: Track unmarked baseline and hard-fail collection errors
+        shell: bash
+        env:
+          PYTEST_EXIT_CODE: ${{ steps.collect.outputs.pytest_exit_code }}
+        run: |
+          python scripts/ci/track_suite_marker_baseline.py \
+            --collect-output suite-marker-collect.txt \
+            --pytest-exit-code "$PYTEST_EXIT_CODE" \
+            --hard-fail-collection-errors \
+            --baseline-path scripts/config/suite_marker_baseline.json \
+            --json-output suite-marker-baseline.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload suite-marker baseline report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: suite-marker-baseline-report
+          path: |
+            suite-marker-collect.txt
+            suite-marker-baseline.json
+          if-no-files-found: warn
+          retention-days: 14
