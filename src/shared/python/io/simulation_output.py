@@ -71,6 +71,7 @@ def export_counterfactual_bundle_v2(
         "hand_wrench_frame": bundle.hand_wrench_frame.value,
         "wrench_convention": bundle.wrench_convention.value,
         "fixed_state_ledger": bundle.fixed_state_ledger.to_schema_dict(),
+        "rigidified_shaft_parity": bundle.rigidified_shaft_parity.to_schema_dict(),
         "rollouts": {
             key: bundle.rollouts[key].to_schema_dict() for key in ROLLOUT_REQUIRED_KEYS
         },

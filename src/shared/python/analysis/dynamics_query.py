@@ -69,8 +69,9 @@ class CoupledLedgerRequest:
 
     ``q`` may have length ``n_q >= n_v`` (e.g. quaternion floating base); every
     other vector is validated against ``n_v`` or the actuator count inferred
-    from ``B``. Optional loads default to zero and optional constraint entries
-    default to an unconstrained, frozen-reaction evaluation.
+    from ``B``. Optional loads default to zero and absent constraint entries
+    evaluate under the frozen reaction only; ``resolved_contact`` requires a
+    ``J`` with at least one active row.
     """
 
     q: Any
@@ -347,46 +348,6 @@ def _resolved_accelerations(
     )
 
 
-def _unconstrained_accelerations(
-    inputs: _LedgerInputs, base: _BaseSolves
-) -> _BranchAccelerations:
-    """Acceleration terms when no constraint rows act at this state."""
-    a_full = (
-        base.a_act
-        + base.a_coriolis
-        + base.a_gravity
-        + base.a_shaft_elastic
-        + base.a_shaft_damping
-        + base.a_other
-    )
-    n_v = inputs.n_v
-    return _BranchAccelerations(
-        a_full=a_full,
-        a_constraint=np.zeros(n_v, dtype=np.float64),
-        jt_lam=np.zeros(n_v, dtype=np.float64),
-        a_zvcf_v2=base.a_act,
-        a_ztcf_v1=(
-            base.a_coriolis
-            + base.a_gravity
-            + base.a_shaft_elastic
-            + base.a_shaft_damping
-            + base.a_other
-        ),
-        a_zvbl_v1=base.a_gravity + base.a_shaft_elastic + base.a_other,
-        a_gravity_only=base.a_gravity,
-        a_gravity_off=a_full - base.a_gravity,
-        a_shaft_elastic_only=base.a_shaft_elastic,
-        a_shaft_elastic_off=a_full - base.a_shaft_elastic,
-        a_single=np.stack(
-            [
-                _solve_f64(inputs.mass, inputs.b_mat[:, idx] * inputs.u[idx])
-                for idx in range(inputs.u.shape[0])
-            ],
-            axis=0,
-        ),
-    )
-
-
 def _power_balance_ledger(
     inputs: _LedgerInputs, branch: _BranchAccelerations
 ) -> PowerBalanceLedger:
@@ -444,10 +405,14 @@ def compute_coupled_ledger(
     base = _solve_base_terms(inputs)
     if inputs.contact_convention is ContactConvention.FROZEN_REACTION:
         branch = _frozen_accelerations(inputs, base)
-    elif inputs.j_mat is not None and inputs.n_con > 0:
-        branch = _resolved_accelerations(inputs, base)
+    elif inputs.j_mat is None or inputs.n_con == 0:
+        raise ZvcfContractError(
+            "resolved_contact requires a constraint Jacobian with at least one "
+            "active row; refusing to solve a declared resolved_contact state "
+            "through the constraint-free path"
+        )
     else:
-        branch = _unconstrained_accelerations(inputs, base)
+        branch = _resolved_accelerations(inputs, base)
     return _assemble_ledger(inputs, base, branch)
 
 

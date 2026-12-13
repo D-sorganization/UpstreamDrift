@@ -364,6 +364,101 @@ def test_resolved_contact_projector_and_four_matched_rollouts(tmp_path: Path) ->
     )
 
 
+def test_resolved_contact_without_active_jacobian_fails_closed() -> None:
+    """A declared resolved_contact must never fall through to an unconstrained solve."""
+    oracle = build_scaled_coupled_preloaded_oracle()
+
+    def resolved_request(j_mat: Any) -> CoupledLedgerRequest:
+        return CoupledLedgerRequest(
+            q=oracle["q"],
+            qdot=oracle["qdot"],
+            u=oracle["u"],
+            M=oracle["M"],
+            B=oracle["B"],
+            c_vec=oracle["c_vec"],
+            g_vec=oracle["g_vec"],
+            Kx=oracle["Kx"],
+            Dx_dot=oracle["Dx_dot"],
+            J=j_mat,
+            lam=oracle["lam"],
+            Q_other=oracle["Q_other"],
+            contact_convention=ContactConvention.RESOLVED_CONTACT,
+        )
+
+    with pytest.raises(ZvcfContractError):
+        compute_coupled_ledger(resolved_request(None))
+    with pytest.raises(ZvcfContractError):
+        compute_coupled_ledger(resolved_request(np.zeros((0, 2), dtype=np.float64)))
+
+    # frozen_reaction stays the only convention that tolerates an absent Jacobian
+    frozen = compute_coupled_ledger(
+        CoupledLedgerRequest(
+            q=oracle["q"],
+            qdot=oracle["qdot"],
+            u=oracle["u"],
+            M=oracle["M"],
+            B=oracle["B"],
+            c_vec=oracle["c_vec"],
+            g_vec=oracle["g_vec"],
+            Kx=oracle["Kx"],
+            Dx_dot=oracle["Dx_dot"],
+            J=None,
+            lam=oracle["lam"],
+            Q_other=oracle["Q_other"],
+            contact_convention=ContactConvention.FROZEN_REACTION,
+        )
+    )
+    assert frozen.contact_convention is ContactConvention.FROZEN_REACTION
+
+    # A suite cannot publish a resolved_contact bundle from a Jacobian-less fixture
+    engine = CounterfactualEngine(AnalyticCoupledFixture())
+    with pytest.raises(ZvcfContractError):
+        engine.run_matched_rollout_suite(
+            q0=np.array([0.2, -0.35], dtype=np.float64),
+            qdot0=np.array([1.0, 0.5], dtype=np.float64),
+            t_start_s=0.0,
+            t_branch_s=0.05,
+            t_impact_s=0.15,
+            dt_s=0.01,
+            options=RolloutSuiteOptions(
+                contact_convention=ContactConvention.RESOLVED_CONTACT
+            ),
+        )
+
+
+def test_exported_bundle_records_rigidified_shaft_parity(tmp_path: Path) -> None:
+    """WP-3: the exported v2 bundle and schema carry the rigidification record."""
+    oracle = build_scaled_coupled_preloaded_oracle()
+    engine = CounterfactualEngine.from_analytic_fixture(oracle)
+    bundle = engine.run_matched_rollout_suite(
+        q0=np.array([0.2, -0.35], dtype=np.float64),
+        qdot0=np.array([1.0, 0.5], dtype=np.float64),
+        t_start_s=0.0,
+        t_branch_s=0.05,
+        t_impact_s=0.15,
+        dt_s=0.005,
+    )
+    out_file = tmp_path / "bundle_v2_parity.json"
+    payload = export_counterfactual_bundle_v2(bundle, output_path=out_file)
+
+    expected = {
+        "mass_error_kg": bundle.rigidified_shaft_parity.mass_error_kg,
+        "inertia_error_kgm2": bundle.rigidified_shaft_parity.inertia_error_kgm2,
+        "initial_pose_error_m": bundle.rigidified_shaft_parity.initial_pose_error_m,
+    }
+    assert payload["rigidified_shaft_parity"] == expected
+    written = json.loads(out_file.read_text(encoding="utf-8"))
+    assert written["rigidified_shaft_parity"] == expected
+
+    # The record is schema-required: dropping it must fail Draft 2020-12 validation
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    assert "rigidified_shaft_parity" in schema["required"]
+    stripped = dict(payload)
+    stripped.pop("rigidified_shaft_parity")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(schema).validate(stripped)
+
+
 def test_rigidified_parity_measures_the_certified_shaft_lock() -> None:
     """Rigidified parity errors are model measurements, not differences of one literal."""
     fixture = AnalyticCoupledFixture()

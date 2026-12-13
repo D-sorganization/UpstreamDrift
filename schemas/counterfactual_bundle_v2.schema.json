@@ -13,6 +13,7 @@
     "hand_wrench_frame",
     "wrench_convention",
     "fixed_state_ledger",
+    "rigidified_shaft_parity",
     "rollouts"
   ],
   "properties": {
@@ -23,6 +24,7 @@
     "hand_wrench_frame": { "type": "string", "enum": ["world_z_up", "grip_local", "club_hosel_local"] },
     "wrench_convention": { "type": "string", "const": "force_on_club_by_hands" },
     "fixed_state_ledger": { "$ref": "#/$defs/fixedStateLedger" },
+    "rigidified_shaft_parity": { "$ref": "#/$defs/rigidifiedShaftParity" },
     "rollouts": {
       "type": "object",
       "additionalProperties": false,
@@ -93,6 +95,20 @@
         "power_constraint_w": { "type": "number" },
         "power_other_w": { "type": "number" },
         "normalized_closure_residual": { "type": "number", "minimum": 0, "maximum": 1e-10 }
+      }
+    },
+    "rigidifiedShaftParity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mass_error_kg",
+        "inertia_error_kgm2",
+        "initial_pose_error_m"
+      ],
+      "properties": {
+        "mass_error_kg": { "type": "number", "minimum": 0 },
+        "inertia_error_kgm2": { "type": "number", "minimum": 0 },
+        "initial_pose_error_m": { "type": "number", "minimum": 0 }
       }
     },
     "playerMetrics": {

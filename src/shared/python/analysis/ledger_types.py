@@ -445,6 +445,10 @@ class RigidifiedShaftParity:
                 raise _z.ZvcfContractError(f"{name} must be non-negative")
             object.__setattr__(self, name, val)
 
+    def to_schema_dict(self) -> dict[str, Any]:
+        """Serialize to the ``rigidified_shaft_parity`` object of bundle schema v2."""
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
 
 @dataclass(frozen=True)
 class RolloutTrajectory:
