@@ -170,7 +170,11 @@ their disposition.
   (`src/engines/physics_engines/pinocchio/data/club_swing_dataset/`): 16
   `.mat` files and 2 `.MATLABDriveTag` files held pending owner disposition.
   They are excluded from distribution artifacts; deleting them or rewriting
-  history is explicitly deferred.
+  history is explicitly deferred. The exact held inventory is pinned in
+  `HELD_CONTENT_INVENTORY` (`src/shared/python/dataset_tools/registry.py`) and
+  checked by `tests/shared/test_held_content_inventory_16527.py`, so a new
+  payload or a partial move fails until this ledger and the inventory are
+  updated together.
 
 ## Follow-Up Review Items
 

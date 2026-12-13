@@ -21,6 +21,7 @@ __all__ = [
     "CI_DENYLIST_FILENAMES",
     "GOLFPOSE_NYCU_DATASET_ID",
     "GOLDEN_SWING_SHA256",
+    "HELD_CONTENT_INVENTORY",
     "HELD_CONTENT_PREFIXES",
     "ArtifactRecord",
     "ArtifactSink",
@@ -34,6 +35,7 @@ __all__ = [
     "build_default_registry",
     "find_denylist_violations",
     "find_held_content_violations",
+    "find_hold_inventory_drift",
     "golden_swing",
     "golden_swing_sha256",
 ]
@@ -71,6 +73,34 @@ HELD_CONTENT_PREFIXES: dict[str, str] = {
     "src/engines/physics_engines/pinocchio/data/club_swing_dataset/": (
         "Pinocchio club-swing MATLAB dataset held pending owner license "
         "disposition; git history is preserved"
+    ),
+}
+
+#: Exact payload inventory for each :data:`HELD_CONTENT_PREFIXES` entry, as
+#: prefix-relative POSIX paths. It makes the ledger hold executable: a new
+#: payload under a held prefix is drift, and a partial move to the private
+#: capture repository is drift until this inventory and ``docs/legal/licenses.md``
+#: are updated together.
+HELD_CONTENT_INVENTORY: dict[str, tuple[str, ...]] = {
+    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/": (
+        ".MATLABDriveTag",
+        "GW_ProV1.mat",
+        "GW_ProV1_targetKinematics.mat",
+        "GW_wiffle.mat",
+        "GW_wiffle_targetKinematics.mat",
+        "Old Revs/.MATLABDriveTag",
+        "Old Revs/GW_ProV1.mat",
+        "Old Revs/GW_ProV1_data.mat",
+        "Old Revs/GW_wiffle.mat",
+        "Old Revs/GW_wiffle_data.mat",
+        "Old Revs/TW_ProV1.mat",
+        "Old Revs/TW_ProV1_data.mat",
+        "Old Revs/TW_wiffle.mat",
+        "Old Revs/TW_wiffle_data.mat",
+        "TW_ProV1.mat",
+        "TW_ProV1_targetKinematics.mat",
+        "TW_wiffle.mat",
+        "TW_wiffle_targetKinematics.mat",
     ),
 }
 
@@ -138,6 +168,71 @@ def find_held_content_violations(
         if name in CI_DENYLIST_FILENAMES or _is_denylisted(name):
             violations.append(path)
     return violations
+
+
+def _contained_inventory_path(prefix: str, entry: str) -> str:
+    """Return ``entry`` as a normalized, prefix-contained POSIX path.
+
+    Raises:
+        ValueError: ``entry`` is absolute, empty, or escapes ``prefix``.
+    """
+    candidate = entry.replace("\\", "/")
+    parts = [part for part in candidate.split("/") if part not in ("", ".")]
+    absolute = candidate.startswith("/") or (len(candidate) > 1 and candidate[1] == ":")
+    if absolute or not parts or ".." in parts:
+        msg = (
+            f"inventory entry for {prefix!r} must be contained and relative: {entry!r}"
+        )
+        raise ValueError(msg)
+    return "/".join(parts)
+
+
+def find_hold_inventory_drift(root: str | Path) -> list[str]:
+    """Return drift between the tree at ``root`` and HELD_CONTENT_INVENTORY.
+
+    Only denylisted payloads (a :data:`CI_DENYLIST_EXTENSIONS` extension or a
+    :data:`CI_DENYLIST_FILENAMES` metadata file) count, so MATLAB sources and
+    ``__init__.py`` beside the held captures never appear as drift.
+
+    Raises:
+        ValueError: ``root`` is not an existing directory, an inventory key is
+            not a :data:`HELD_CONTENT_PREFIXES` entry, or an entry is not a
+            contained relative path or repeats.
+    """
+    root_path = Path(root)
+    if not root_path.is_dir():
+        msg = f"root must be an existing directory: {root_path}"
+        raise ValueError(msg)
+
+    drift: list[str] = []
+    for prefix, entries in HELD_CONTENT_INVENTORY.items():
+        if prefix not in HELD_CONTENT_PREFIXES:
+            msg = f"inventory prefix must be a HELD_CONTENT_PREFIXES entry: {prefix!r}"
+            raise ValueError(msg)
+        expected = {_contained_inventory_path(prefix, entry) for entry in entries}
+        if len(expected) != len(entries):
+            msg = f"inventory entries for {prefix!r} must be unique"
+            raise ValueError(msg)
+
+        prefix_root = root_path / prefix
+        actual = (
+            {
+                path.relative_to(prefix_root).as_posix()
+                for path in prefix_root.rglob("*")
+                if path.is_file()
+                and (path.name in CI_DENYLIST_FILENAMES or _is_denylisted(path.name))
+            }
+            if prefix_root.is_dir()
+            else set()
+        )
+        drift.extend(
+            f"unexpected held payload: {prefix}{path}"
+            for path in sorted(actual - expected)
+        )
+        drift.extend(
+            f"missing held file: {prefix}{path}" for path in sorted(expected - actual)
+        )
+    return drift
 
 
 @dataclass(frozen=True)
