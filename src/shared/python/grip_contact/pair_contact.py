@@ -952,3 +952,13 @@ def capsule_sphere(
         normal_force_mag_n=w.normal_force_mag_n,
         tangential_force_mag_n=w.tangential_force_mag_n,
     )
+
+
+# HRG-H3 retention pair law (#13191) lives in topology; re-exported here.
+from src.shared.python.grip_contact.topology import (  # noqa: E402,F401
+    PairContactParams,
+    PairContactResult,
+    PairContactState,
+    evaluate_pair_contact,
+    reduce_club_origin_wrench,
+)

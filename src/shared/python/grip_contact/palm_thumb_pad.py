@@ -443,3 +443,14 @@ def palm_thumb_pad_spec_revision(spec: Mapping[str, Any]) -> dict[str, Any]:
     }
     out["spec_sha256"] = canonical_sha256(out)
     return out
+
+
+# HRG-H3 retention replay (#13191) lives in topology; re-exported here.
+from src.shared.python.grip_contact.topology import (  # noqa: E402,F401
+    PalmThumbPadSpec,
+    ReplayFrame,
+    RetentionReplayReport,
+    evaluate_palm_thumb_retention,
+    run_retention_forward_replay,
+    verify_energy_conservation,
+)
