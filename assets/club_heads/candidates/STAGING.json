@@ -36,14 +36,15 @@
     "preview_sha256": "a48090e676beae21c5d6f2616e0a8e002246f35b6fbfa77d489e7dc86c031ca4", "preview_bytes": 36189,
     "assets": {
       "sand_wedge_56": {
-        "display": "56 deg sand wedge, S-grind (rev2 staging)",
+        "display": "24 deg clean-room wedge, S-grind (rev2 staging, realized geometry)",
         "source_obj_sha256": "1e4e875a2d7572d3b65a3b931fae31b72bcefd13c8ad8e290d0c6716979b0dd0",
         "source_mtl_sha256": "d0cda0ba8d65db23081f398601216e5ecd1d06b25b948c625c954919d774f168",
-        "loft_deg": 56.0, "lie_deg": 64.0, "bounce_deg": 10.0, "blade_mm": 74,
+        "loft_deg": 24.0, "lie_deg": 64.0, "bounce_deg": 0.0, "blade_mm": 74,
+        "spec_basis": "loft_deg/bounce_deg are the values realized by the staged meshes, measured as asin(|n_face,z|) of the scoreline plane against the flat sole facet set; the rev2 drop's 56 deg / 10 deg intent is NOT realized by this geometry (face plane measures 23.98 deg off a sole flat to 0.000 mm over 65.7 x 65.7 mm). Mesh bytes are unchanged, so the digests below and the owner-pending preview sheet still describe the staged geometry.",
         "vertex_count": 752, "triangle_count": 1420, "textures_used": 0, "brand_free_verified": true,
         "materials": ["satin_304_stainless", "recessed_groove_dark", "tungsten_sole_weight", "polymer_ferrule_black", "chrome_stepped_shaft"],
         "part_triangles": {"satin_304_stainless": 956, "recessed_groove_dark": 192, "tungsten_sole_weight": 96, "polymer_ferrule_black": 96, "chrome_stepped_shaft": 80},
-        "frame": {"units": "metres (converted from drop millimetres)", "note": "Drop frame kept as-is; no hosel-origin reframe is asserted at staging."}
+        "frame": {"x_axis": "+X heel-toe axis; the 64 deg shaft axis leans toward -X in the XZ plane", "y_axis": "-Y target-ward clubface normal (face plane tilted +24 deg toward +Z off the sole plane); +Y away from target", "z_axis": "+Z up, normal to the flat sole (bounce 0 deg)", "origin": "drop frame kept as-is (no hosel-origin reframe is asserted at staging); flat sole plane at z about 0.0011 m", "units": "metres (converted from drop millimetres)"}
       },
       "blade_putter": {
         "display": "Blade putter, plumber neck (rev2 staging)",
@@ -53,7 +54,7 @@
         "vertex_count": 362, "triangle_count": 636, "textures_used": 0, "brand_free_verified": true,
         "materials": ["brushed_303_stainless", "cnc_milled_putter_face", "recessed_groove_dark", "enamel_sightline_white", "tungsten_sole_weight", "polymer_ferrule_black", "chrome_stepped_shaft"],
         "part_triangles": {"brushed_303_stainless": 152, "cnc_milled_putter_face": 12, "recessed_groove_dark": 108, "enamel_sightline_white": 12, "tungsten_sole_weight": 192, "polymer_ferrule_black": 80, "chrome_stepped_shaft": 80},
-        "frame": {"units": "metres (converted from drop millimetres)", "note": "Drop frame kept as-is; no hosel-origin reframe is asserted at staging."}
+        "frame": {"x_axis": "+X heel-toe axis; the 71 deg shaft axis leans toward -X in the XZ plane", "y_axis": "+Y target-ward clubface normal (face plane tilted +3.5 deg toward +Z off the sole plane); -Y away from target", "z_axis": "+Z up, normal to the flat sole", "origin": "drop frame kept as-is (no hosel-origin reframe is asserted at staging); flat sole plane at z about 0.0002 m", "units": "metres (converted from drop millimetres)"}
       }
     }
   },

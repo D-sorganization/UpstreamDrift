@@ -15,10 +15,16 @@ the multi-view preview sheets.
 Rev2 wedge and putter meshes are per-material binary STL in metres,
 converted losslessly from the drop OBJ (millimetres). No MJCF or inertial
 values are staged for them, and the canonical driver head
-`driver-head-460cc.xml` is strictly untouched by the rev2 drop. Contract
-tests: `tests/unit/assets/test_wedge_putter_rev2_16387.py`.
+`driver-head-460cc.xml` is strictly untouched by the rev2 drop. Their frames
+are the as-staged drop frames recorded per asset in `STAGING.json` →
+`wedge_putter_rev2.assets.*.frame` (wedge face normal along `-Y` with a
+realized 24° loft off a flat 0°-bounce sole; putter face normal along `+Y` at
+3.5°) — they do **not** follow the driver contract below. The manifest
+records the geometry the meshes realize, not the drop's 56°/10° loft/bounce
+intent (see `spec_basis`). Contract tests:
+`tests/unit/assets/test_wedge_putter_rev2_16387.py`.
 
-## Contract
+## Contract (driver candidates)
 
 - Metres, `hosel_origin (0, 0, 0)`; `+X` target-ward face normal, `+Y` heel,
   `-Y` toe, `+Z` up, right-handed (`+Z x +X = +Y`).

@@ -23,6 +23,13 @@ import pytest
 from defusedxml import ElementTree as ET
 from scipy.spatial import ConvexHull
 
+from tests.fixtures.club_head_meshes import (
+    BRAND_RE,
+    is_closed,
+    read_stl_triangles,
+    welded,
+)
+
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -43,12 +50,6 @@ MATERIALS = ("body_satin", "crown_matte", "grooves_dark")
 CANDIDATE_IDS = ("fairway_3_wood", "hybrid_3")
 EXPECTED_MASS = {"fairway_3_wood": 0.21, "hybrid_3": 0.236}
 EXPECTED_VOLUME_CC = {"fairway_3_wood": (180.0, 210.0), "hybrid_3": (115.0, 145.0)}
-BRAND_RE = re.compile(
-    r"callaway|taylormade|titleist|\bping\b|cobra|mizuno|srixon|cleveland|"
-    r"wilson|pxg|honma|xxio|nike|adidas|yonex|bridgestone",
-    re.IGNORECASE,
-)
-_STL = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
 
 
 def _staging() -> dict:
@@ -58,26 +59,6 @@ def _staging() -> dict:
 
 def _candidate(cid: str) -> Path:
     return CANDIDATES / cid
-
-
-def _read_stl(path: Path) -> np.ndarray:
-    raw = path.read_bytes()
-    count = int(struct.unpack("<I", raw[80:84])[0])
-    assert len(raw) == 84 + count * _STL.itemsize
-    return np.frombuffer(raw, _STL, count, 84)["v"].astype(float)
-
-
-def _welded(tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    verts, inverse = np.unique(
-        tris.reshape(-1, 3).round(9), axis=0, return_inverse=True
-    )
-    return verts, inverse.reshape(-1, 3)
-
-
-def _is_closed(faces: np.ndarray) -> bool:
-    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    return bool(np.all(counts == 2))
 
 
 def _euler(faces: np.ndarray) -> int:
@@ -120,8 +101,8 @@ def test_wp2_candidates_are_staged_and_the_canonical_assembly_is_held() -> None:
 
 @pytest.mark.parametrize("cid", CANDIDATE_IDS)
 def test_visual_mesh_is_watertight_two_shells_and_in_metres(cid: str) -> None:
-    verts, faces = _welded(_read_stl(_candidate(cid) / "meshes" / f"{cid}.stl"))
-    assert _is_closed(faces), "visual mesh is not a closed manifold"
+    verts, faces = welded(read_stl_triangles(_candidate(cid) / "meshes" / f"{cid}.stl"))
+    assert is_closed(faces), "visual mesh is not a closed manifold"
     # Two disjoint genus-0 shells (head + hosel), each watertight: Euler 2 per shell.
     assert _euler(faces) == 4, "visual mesh is not two genus-0 shells"
     assert 6000 <= len(faces) <= 10000, "WP-2 visual triangle budget is 6k-10k"
@@ -140,7 +121,7 @@ def test_visual_mesh_is_watertight_two_shells_and_in_metres(cid: str) -> None:
 
 @pytest.mark.parametrize("cid", CANDIDATE_IDS)
 def test_frame_is_z_up_right_handed_with_toe_toward_plus_y(cid: str) -> None:
-    verts, _ = _welded(_read_stl(_candidate(cid) / "meshes" / f"{cid}.stl"))
+    verts, _ = welded(read_stl_triangles(_candidate(cid) / "meshes" / f"{cid}.stl"))
     lo, hi = verts.min(axis=0), verts.max(axis=0)
     assert hi[0] > 0.01  # face toward +X target-ward
     assert hi[2] > 0.0 and lo[2] < -0.03  # +Z up: crown above, sole below
@@ -156,11 +137,11 @@ def test_frame_is_z_up_right_handed_with_toe_toward_plus_y(cid: str) -> None:
 
 @pytest.mark.parametrize("cid", CANDIDATE_IDS)
 def test_collision_hull_is_convex_closed_and_at_most_64_vertices(cid: str) -> None:
-    verts, faces = _welded(
-        _read_stl(_candidate(cid) / "meshes" / f"{cid}_collision.stl")
+    verts, faces = welded(
+        read_stl_triangles(_candidate(cid) / "meshes" / f"{cid}_collision.stl")
     )
     assert len(verts) <= 64, f"collision hull has {len(verts)} vertices (> 64)"
-    assert _is_closed(faces), "collision hull is not closed"
+    assert is_closed(faces), "collision hull is not closed"
     hull = ConvexHull(verts)
     assert len(hull.vertices) == len(verts), "collision mesh has interior vertices"
     assert hull.volume == pytest.approx(_volume(verts, faces), rel=1e-3)
@@ -178,15 +159,15 @@ def test_three_texture_free_materials_and_geometric_grooves(cid: str) -> None:
     assert all(m.get("texture") is None for m in materials.values())
     total = 0
     for name in MATERIALS:
-        tris = _read_stl(meshes / f"{cid}_{name}.stl")
-        verts, _ = _welded(tris)
+        tris = read_stl_triangles(meshes / f"{cid}_{name}.stl")
+        verts, _ = welded(tris)
         assert 0.001 < float(np.ptp(verts, axis=0).max()) < 0.3  # metres
         assert len(tris) == spec["part_triangles"][name]
         total += len(tris)
     grooves = spec["part_triangles"]["grooves_dark"]
     assert 50 <= grooves < total
     assert total == spec["triangle_count"]
-    visual_tris = len(_read_stl(meshes / f"{cid}.stl"))
+    visual_tris = len(read_stl_triangles(meshes / f"{cid}.stl"))
     assert total == visual_tris
     assert not list(meshes.glob("*.obj")) and not list(meshes.glob("*.mtl"))
 

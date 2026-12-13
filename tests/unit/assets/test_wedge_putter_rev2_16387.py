@@ -14,12 +14,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
-import struct
 from pathlib import Path
 
 import numpy as np
 import pytest
+
+from tests.fixtures.club_head_meshes import (
+    BRAND_RE,
+    is_closed,
+    read_stl_triangles,
+    welded,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -28,12 +35,6 @@ CANDIDATES = ROOT / "assets" / "club_heads" / "candidates"
 STAGING = CANDIDATES / "STAGING.json"
 CANONICAL_XML = ROOT / "assets" / "club_heads" / "driver-head-460cc.xml"
 ASSET_IDS = ("sand_wedge_56", "blade_putter")
-BRAND_RE = re.compile(
-    r"callaway|taylormade|titleist|\bping\b|cobra|mizuno|srixon|cleveland|"
-    r"wilson|pxg|honma|xxio|nike|adidas|yonex|bridgestone",
-    re.IGNORECASE,
-)
-_STL = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
 
 
 def _rev2() -> dict:
@@ -45,27 +46,6 @@ def _rev2() -> dict:
 
 def _asset(aid: str) -> Path:
     return CANDIDATES / aid
-
-
-def _read_stl(path: Path) -> np.ndarray:
-    assert path.is_file(), f"staged mesh is missing: {path}"
-    raw = path.read_bytes()
-    count = int(struct.unpack("<I", raw[80:84])[0])
-    assert len(raw) == 84 + count * _STL.itemsize, f"truncated STL: {path}"
-    return np.frombuffer(raw, _STL, count, 84)["v"].astype(float)
-
-
-def _welded(tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    verts, inverse = np.unique(
-        tris.reshape(-1, 3).round(9), axis=0, return_inverse=True
-    )
-    return verts, inverse.reshape(-1, 3)
-
-
-def _is_closed(faces: np.ndarray) -> bool:
-    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    return bool(np.all(counts == 2))
 
 
 def test_rev2_is_staging_only_and_the_canonical_driver_is_held() -> None:
@@ -86,10 +66,10 @@ def test_per_material_meshes_are_closed_and_match_source_counts(aid: str) -> Non
     spec = _rev2()["assets"][aid]
     total = 0
     for material, triangles in spec["part_triangles"].items():
-        tris = _read_stl(_asset(aid) / "meshes" / f"{material}.stl")
+        tris = read_stl_triangles(_asset(aid) / "meshes" / f"{material}.stl")
         assert len(tris) == triangles, f"{aid}/{material} triangle count drifted"
-        _, faces = _welded(tris)
-        assert _is_closed(faces), f"{aid}/{material} is not a closed manifold"
+        _, faces = welded(tris)
+        assert is_closed(faces), f"{aid}/{material} is not a closed manifold"
         total += len(tris)
     assert total == spec["triangle_count"]
     assert spec["textures_used"] == 0 and spec["brand_free_verified"] is True
@@ -107,14 +87,16 @@ def test_assets_are_in_metres_with_expected_spans(
     aid: str, body_material: str, body_span_x_m: tuple[float, float]
 ) -> None:
     spec = _rev2()["assets"][aid]
-    body = _read_stl(_asset(aid) / "meshes" / f"{body_material}.stl").reshape(-1, 3)
+    body = read_stl_triangles(_asset(aid) / "meshes" / f"{body_material}.stl").reshape(
+        -1, 3
+    )
     span = np.ptp(body, axis=0)
     assert body_span_x_m[0] <= span[0] <= body_span_x_m[1]  # blade plus hosel, metres
     assert span[1] < 0.04 and span[2] < 0.07  # head depth/height, metres
     assert abs(span[0] - spec["blade_mm"] / 1000.0) < 0.03  # mm spec, converted
     all_verts = np.concatenate(
         [
-            _read_stl(_asset(aid) / "meshes" / f"{m}.stl").reshape(-1, 3)
+            read_stl_triangles(_asset(aid) / "meshes" / f"{m}.stl").reshape(-1, 3)
             for m in spec["materials"]
         ]
     )
@@ -124,13 +106,68 @@ def test_assets_are_in_metres_with_expected_spans(
     assert 0.12 <= full_span[2] <= 0.17  # shaft stub rises in +Z
 
 
-def test_specs_match_rev2_drop() -> None:
+@pytest.mark.parametrize(
+    ("aid", "face_material", "face_horizontal_xy"),
+    [
+        ("sand_wedge_56", "recessed_groove_dark", (0.0, -1.0)),
+        ("blade_putter", "cnc_milled_putter_face", (0.0, 1.0)),
+    ],
+)
+def test_recorded_loft_and_frame_match_measured_geometry(
+    aid: str, face_material: str, face_horizontal_xy: tuple[float, float]
+) -> None:
+    """Derive loft from mesh vertices, not from manifest literals (B1 regression).
+
+    Loft is ``asin(|n_face,z|)`` of the scoreline/face patch plane measured
+    against the head's own flat sole facet set, so the recorded ``loft_deg``
+    must reproduce the staged geometry within 1.5 deg.
+    """
+    spec = _rev2()["assets"][aid]
+    face = read_stl_triangles(_asset(aid) / "meshes" / f"{face_material}.stl")
+    plane = face.reshape(-1, 3) - face.reshape(-1, 3).mean(0)
+    n_face = np.linalg.svd(plane)[2][-1]
+    measured_loft = math.degrees(math.asin(min(1.0, abs(n_face[2]))))
+    assert abs(measured_loft - spec["loft_deg"]) <= 1.5, (
+        f"{aid} records loft {spec['loft_deg']} deg but the staged face plane "
+        f"measures {measured_loft:.2f} deg off its sole"
+    )
+    horizontal = n_face[:2] / np.linalg.norm(n_face[:2])
+    assert np.allclose(horizontal, face_horizontal_xy, atol=0.05), (
+        f"{aid} face normal runs along {horizontal.round(2)}, which the "
+        f"recorded frame axis map must state"
+    )
+
+    sole = read_stl_triangles(
+        _asset(aid) / "meshes" / "tungsten_sole_weight.stl"
+    ).reshape(-1, 3, 3)
+    cross = np.cross(sole[:, 1] - sole[:, 0], sole[:, 2] - sole[:, 0])
+    nn = cross / np.linalg.norm(cross, axis=1, keepdims=True)
+    down = nn[:, 2] < -0.995
+    assert down.any(), f"{aid} sole weight has no down-facing facet set"
+    assert float(np.ptp(sole[down][:, :, 2])) < 1e-4, (
+        f"{aid} sole facet set is not a flat horizontal reference"
+    )
+    if "bounce_deg" in spec:
+        measured_bounce = math.degrees(math.acos(abs(nn[down, 2].mean())))
+        assert abs(measured_bounce - spec["bounce_deg"]) <= 1.5, (
+            f"{aid} records bounce {spec['bounce_deg']} deg but its sole "
+            f"measures {measured_bounce:.2f} deg"
+        )
+
+    frame = spec["frame"]
+    for key in ("units", "x_axis", "y_axis", "z_axis", "origin"):
+        assert key in frame, f"{aid} frame must record the axis map ({key} missing)"
+
+
+def test_specs_match_measured_geometry() -> None:
     assets = _rev2()["assets"]
     wedge, putter = assets["sand_wedge_56"], assets["blade_putter"]
+    # Wedge angles are the realized mesh values (see spec_basis): the drop's
+    # 56/10 deg intent is contradicted by the staged geometry.
     assert (wedge["loft_deg"], wedge["lie_deg"], wedge["bounce_deg"]) == (
-        56.0,
+        24.0,
         64.0,
-        10.0,
+        0.0,
     )
     assert wedge["blade_mm"] == 74
     assert (wedge["vertex_count"], wedge["triangle_count"]) == (752, 1420)
