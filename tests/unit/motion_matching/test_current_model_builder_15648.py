@@ -80,11 +80,44 @@ def test_a_left_handed_spec_is_the_mirror_of_the_right_handed_one(
     assert subject["handedness"] == "left"
 
 
+def test_a_mirrored_left_handed_spec_moves_to_the_current_model(built: Any) -> None:
+    """A left-handed spec already in hand is revised, not refused (#15682)."""
+    expected, _ = with_current_golfer_model(
+        built.document, built.subject, handedness="left"
+    )
+    left = mirror_spec_to_left_handed(built.document)
+    document, subject = with_current_golfer_model(
+        left, left["subject"], handedness="left"
+    )
+    current = gmv.current_golfer_model()
+    assert gmv.deprecated_parts(document) == ()
+    assert document["subject"]["hand_visual_backend"] == current.hand_visual_backend
+    assert document["subject"]["body_visual_backend"] == current.body_visual_backend
+    assert subject["handedness"] == "left"
+    now, want = wrist_joints_in_club_m(document), wrist_joints_in_club_m(expected)
+    for side in want:
+        np.testing.assert_allclose(now[side], want[side], atol=1e-9)
+
+
+def test_a_mirrored_left_handed_spec_can_move_to_the_right_handed_model(
+    built: Any,
+) -> None:
+    expected, _ = with_current_golfer_model(built.document, built.subject)
+    left = mirror_spec_to_left_handed(built.document)
+    document, subject = with_current_golfer_model(
+        left, left["subject"], handedness="right"
+    )
+    assert subject["handedness"] == "right"
+    now, want = wrist_joints_in_club_m(document), wrist_joints_in_club_m(expected)
+    for side in want:
+        np.testing.assert_allclose(now[side], want[side], atol=1e-9)
+
+
 def test_a_left_label_on_unmirrored_geometry_is_refused(built: Any) -> None:
     """A right-handed body labelled left would draw right-handed hands."""
     left = copy.deepcopy(built.document)
     left["subject"]["handedness"] = "left"
-    with pytest.raises(ValueError, match="handedness='left'"):
+    with pytest.raises(ValueError, match="must come from mirror_spec_to_left_handed"):
         with_current_golfer_model(left, built.subject)
 
 

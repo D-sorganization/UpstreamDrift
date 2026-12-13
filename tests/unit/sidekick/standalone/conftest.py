@@ -60,6 +60,14 @@ def _install_canonical_tools_paths() -> None:
     ]
     for entry in reversed(canonical_text):
         sys.path.insert(0, entry)
+    # Keep the repository's shared/python root as the trailing search location.
+    # This conftest is imported for the whole xdist worker, so deleting the
+    # entry outright leaks a directory-scoped policy into every later test:
+    # top-level packages that only live there stop resolving (upstream_drift
+    # failed in unit-test-gate shard 1, PR #16659). The canonical Tools paths
+    # above still win every lookup these tests depend on.
+    if Path(local_shared).is_dir():
+        sys.path.append(local_shared)
 
     shared_paths = {
         "shared": tools_root / "src/shared",

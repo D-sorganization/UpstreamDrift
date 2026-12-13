@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -1078,3 +1080,97 @@ def apply_lane_arguments(lane: Lane, args: Any) -> None:
         getattr(args, "ik_stance_anchor_weight", None),
         getattr(args, "ik_stance_slide_mm", None),
     )
+
+
+class PhaseDiagnosticsContractError(ValueError):
+    """Invalid residuals, impact frame, or joint trajectories (DBC-15291)."""
+
+
+@dataclass(frozen=True)
+class SwingPhaseFitDiagnostics:
+    pre_impact_marker_rms_m: float
+    post_impact_marker_rms_m: float
+    full_swing_marker_rms_m: float
+    impact_frame: int
+    n_frames: int
+    whole_swing_saturation_fraction: dict[str, float]
+    last_third_saturation_fraction: dict[str, float]
+
+
+@dataclass(frozen=True)
+class SwingAcceptanceVerdict:
+    accepted: bool
+    failure_codes: tuple[str, ...]
+
+
+def _rms(res: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(np.sum(res * res, axis=-1))))
+
+
+def compute_swing_phase_diagnostics(
+    marker_residuals_m: np.ndarray,
+    impact_frame: int,
+    joint_angles_deg: Mapping[str, np.ndarray],
+    rom_ranges_deg: Mapping[str, Any],
+) -> SwingPhaseFitDiagnostics:
+    """Pre/post/full marker RMS and saturation (POST-03); finite (T,M,3) input."""
+    res = np.asarray(marker_residuals_m, dtype=np.float64)
+    if res.ndim != 3 or res.shape[2] != 3 or res.shape[0] < 2:
+        raise PhaseDiagnosticsContractError(
+            f"residuals must be (T>=2,M,3), got {res.shape}"
+        )
+    if not np.all(np.isfinite(res)):
+        raise PhaseDiagnosticsContractError("residuals must be finite")
+    t = res.shape[0]
+    if isinstance(impact_frame, (bool, np.bool_)) or not 0 <= int(impact_frame) < t - 1:
+        raise PhaseDiagnosticsContractError(
+            f"impact_frame {impact_frame} outside [0,{t - 1})"
+        )
+    k = int(impact_frame)
+    whole: dict[str, float] = {}
+    last: dict[str, float] = {}
+    start_last = (2 * t) // 3
+    for name, angles in joint_angles_deg.items():
+        q = np.asarray(angles, dtype=np.float64).ravel()
+        if q.shape != (t,) or not np.all(np.isfinite(q)):
+            raise PhaseDiagnosticsContractError(f"{name} must be finite length-{t} deg")
+        key = name if name in rom_ranges_deg else name[:-2]
+        if key not in rom_ranges_deg:
+            continue
+        lo, hi = float(rom_ranges_deg[key][0]), float(rom_ranges_deg[key][1])
+        eps = math.degrees(1e-4)
+        sat = (q <= lo + eps) | (q >= hi - eps)
+        whole[name] = float(np.mean(sat))
+        last[name] = float(np.mean(sat[start_last:]))
+    return SwingPhaseFitDiagnostics(
+        pre_impact_marker_rms_m=_rms(res[: k + 1]),
+        post_impact_marker_rms_m=_rms(res[k + 1 :]),
+        full_swing_marker_rms_m=_rms(res),
+        impact_frame=k,
+        n_frames=t,
+        whole_swing_saturation_fraction=whole,
+        last_third_saturation_fraction=last,
+    )
+
+
+def evaluate_swing_acceptance(
+    diagnostics: SwingPhaseFitDiagnostics,
+    rom_ranges_deg: Mapping[str, Any],
+) -> SwingAcceptanceVerdict:
+    """Fail-closed gate (DBC-15291-POST-04): RMS caps + saturation cap."""
+    from src.shared.python.motion_matching.range_of_motion import (
+        assert_lower_limb_rom_not_widened,
+    )
+
+    assert_lower_limb_rom_not_widened(rom_ranges_deg)  # type: ignore[arg-type]
+    codes: list[str] = []
+    if diagnostics.pre_impact_marker_rms_m > 0.020:
+        codes.append("PRE_IMPACT_RMS_EXCEEDED")
+    if diagnostics.post_impact_marker_rms_m > 0.022:
+        codes.append("POST_IMPACT_RMS_EXCEEDED")
+    sats = list(diagnostics.whole_swing_saturation_fraction.values()) + list(
+        diagnostics.last_third_saturation_fraction.values()
+    )
+    if sats and max(sats) > 0.50:
+        codes.append("JOINT_LIMIT_SATURATION_EXCEEDED")
+    return SwingAcceptanceVerdict(accepted=not codes, failure_codes=tuple(codes))

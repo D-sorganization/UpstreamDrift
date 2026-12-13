@@ -33,3 +33,9 @@ The bundle's `reference_q` is the rollout of its run, not its tracking target. F
 3. `generate_reference_bundle(v2_bytes, times, q_v2)`.
 
 `tests/unit/motion_matching/same_input/test_driver_v2_bundle_reproduces.py` pins a 30 ms horizon of this to 1e-11 rad. Exclude the last sample of a truncated horizon from any comparison, because its reference rate changes.
+
+## Face Baseline (#14727)
+
+The capture observes the face — `ground_support/anthro_driver_drake/receipt.json` records `ik.face_observability` with 618 of 654 frames on the club-head triad — so `python -m scripts.same_input_bundle export` states it instead of leaving it to be measured by hand: `provenance["face_observability"]` carries the run's audit and `provenance["face_baseline"]` the angles the emitted reference reads, from `reference_face_degrees` and `face_baseline_disclosure` in `src/shared/python/motion_matching/same_input/reference.py`.
+
+Measured on the committed `driver_v2_bundle.npz` at the receipt's impact time (1.3230 s): `address_deg` +5.51 (the A2 neutral address guarded in #14721), `impact_deg` +21.95, `square_time_s` 1.3427 (19.7 ms after the impact sample), `min_deg` / `max_deg` -138.33 / +128.34. The rollout enters the 5 deg square band (`SQUARE_FACE_BAND_DEG`) about 20 ms after the recorded impact, where the observed Drake `q_track` reads +11.68 deg; it no longer reads the -58 deg unobserved roll that opened this issue. Angles are the open-positive horizontal face angle of the rendered `Clubhead` normal (OSV-8, #11755). `tests/unit/motion_matching/same_input/test_reference_face_baseline_14727.py` pins the address reading and keeps the impact reading inside the observed band, so a regenerated bundle that loses the face fails there rather than in a render. The stills in `render_out/` remain on spec `4063705f` and carry no face record.

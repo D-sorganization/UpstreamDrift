@@ -52,6 +52,44 @@ UPPER_RANGES_DEG: dict[str, tuple[float, float]] = {
         if "WInput" in name
     },
 }
+#: Canonical #12683 snapshot: widening any bound is forbidden (exact, atol=0).
+CANONICAL_LOWER_LIMB_RANGES_DEG: dict[str, tuple[float, float]] = dict(
+    LOWER_LIMB_RANGES_DEG
+)
+
+
+class RomLimitWideningViolationError(ValueError):
+    """A lower-limb ROM bound differs from the canonical #12683 snapshot."""
+
+
+def _canonical_key(name: str) -> str:
+    for suffix in ("_l", "_r"):
+        if name.endswith(suffix) and name[:-2] in CANONICAL_LOWER_LIMB_RANGES_DEG:
+            return name[:-2]
+    return name
+
+
+def assert_lower_limb_rom_not_widened(
+    ranges_deg: Mapping[str, tuple[float, float]],
+) -> None:
+    """Raise if any known lower-limb bound differs from canonical (#12683).
+
+    Suffixed keys (``hip_rotation_l``) resolve to their unsuffixed canonical
+    entry. Unknown keys are ignored (callers may pass HUMAN_RANGES_DEG).
+    """
+    for name, bounds in ranges_deg.items():
+        key = _canonical_key(name)
+        if key not in CANONICAL_LOWER_LIMB_RANGES_DEG:
+            continue
+        lo, hi = float(bounds[0]), float(bounds[1])
+        clo, chi = CANONICAL_LOWER_LIMB_RANGES_DEG[key]
+        if lo != clo or hi != chi:
+            raise RomLimitWideningViolationError(
+                f"{name} ROM {(lo, hi)} differs from canonical #12683 bounds "
+                f"{(clo, chi)}; widening lower-limb limits is forbidden"
+            )
+
+
 HUMAN_RANGES_DEG: dict[str, tuple[float, float]] = {
     **UPPER_RANGES_DEG,
     **{

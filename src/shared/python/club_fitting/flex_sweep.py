@@ -1,8 +1,8 @@
-"""Flex sweep: one hand motion through every shaft flex (#15684).
+"""Flex sweep: one hand motion through every shaft flex and scale (#15684).
 
-SAME HAND MOTION: each flex gets the identical grip track, so the rows show
-what the bend does to the head for that fixed motion. The golfer does not
-adapt (no re-timed release, no speed-potential change), so this is a
+SAME HAND MOTION: every flex and scale gets the identical grip track, so the
+rows show what the bend does to the head for that fixed motion. The golfer does
+not adapt (no re-timed release, no speed-potential change), so this is a
 groundwork answer to "same hands, softer or stiffer shaft", not a model of how
 fast a given player would swing each shaft.
 """
@@ -39,6 +39,23 @@ RIGID = "Rigid"
 MPH_PER_MPS = 2.2369362920544
 ShotFn = Callable[["ShaftRun | None"], dict[str, Any]]
 
+#: Scales a sweep runs when it is given none (#15684): the rated shaft alone.
+DEFAULT_STIFFNESS_SCALES: tuple[float, ...] = (1.0,)
+_SCALE_LABEL = "{flex} x{scale:.2f}"
+
+
+def stiffness_scale_label(flex: str, stiffness_scale: float = 1.0) -> str:
+    """Identity of one sweep row: the flex rating, plus the scale off unity.
+
+    The sweep keys its bend traces, ball flights and impact shaft shapes by this
+    label, so two scales of one rating must not share it. The rating alone names
+    a row at unity scale, which keeps every sweep written before the scale axis.
+    """
+    if stiffness_scale == 1.0:
+        return flex
+    return _SCALE_LABEL.format(flex=flex, scale=stiffness_scale)
+
+
 #: EI provenance of the synthesized chain profile (#15684, #15150 C8): it is
 #: calibrated from the flex frequency ratings, never measured on a bend bench,
 #: so it stays ``default_not_measured`` until 3-point bend EI telemetry exists.
@@ -63,7 +80,8 @@ DISCLOSURES: dict[str, str] = {
 
 @dataclass(frozen=True)
 class FlexRow:
-    """Result of one flex. ``shot`` holds ball speed, launch and carry, if known.
+    """Result of one flex at one stiffness scale. ``shot`` holds ball speed,
+    launch and carry, if known.
 
     Deltas are bent minus straight club in the same hand motion, at impact.
     ``peak_tip_deflection_mm`` is the peak up to impact; the extrapolated
@@ -87,6 +105,12 @@ class FlexRow:
     flight: FlightTrace | None = field(default=None, compare=False, repr=False)
     shape: ShaftShape | None = field(default=None, compare=False, repr=False)
     ei_profile_provenance: str = EI_PROVENANCE_DEFAULT
+    stiffness_scale: float = 1.0
+
+    @property
+    def label(self) -> str:
+        """Row identity: the rating, or the rating with its scale (#15684)."""
+        return stiffness_scale_label(self.flex, self.stiffness_scale)
 
     def record(self) -> dict[str, object]:
         """Return the row as a flat record with ``shot`` fields expanded."""
@@ -95,6 +119,7 @@ class FlexRow:
         flat.pop("flight")
         flat.pop("shape")
         shot = flat.pop("shot") or {}
+        flat["label"] = self.label
         return {**flat, **{f"shot_{k}": v for k, v in shot.items()}}
 
 
@@ -106,6 +131,7 @@ def _row(
     shot: ShotFn | None,
     head: HeadGeometry | None = None,
     ei_profile_provenance: str = EI_PROVENANCE_DEFAULT,
+    stiffness_scale: float = 1.0,
 ) -> FlexRow:
     mph = MPH_PER_MPS
     values = None if shot is None else dict(shot(run))
@@ -125,6 +151,7 @@ def _row(
         flight,
         None if head is None else shaft_shape_from_run(run, head, impact_s),
         ei_profile_provenance,
+        stiffness_scale,
     )
 
 
@@ -136,8 +163,9 @@ def run_flex_sweep(
     flexes: Sequence[str] | None = None,
     settings: FittingSettings | None = None,
     shot: ShotFn | None = None,
+    stiffness_scales: Sequence[float] | None = None,
 ) -> list[FlexRow]:
-    """Run the same grip motion through each flex; one row per flex.
+    """Run the same grip motion through each flex and scale; one row per pair.
 
     Args:
         flexes: ratings to run (default: every ``club_shaft_chain`` rating,
@@ -145,10 +173,16 @@ def run_flex_sweep(
         shot: maps a run (``None`` for the rigid club) to ball speed, launch
             and carry, and optionally the flight under ``FLIGHT_KEY`` (kept
             on the row, not in its record); omitted without a shot model.
+        stiffness_scales: ``build_shaft_chain`` scales, each run through the
+            whole flex list (default: ``(1.0,)``, the rated shaft alone). A
+            scale softens or stiffens every chain spring and so the bend, while
+            the flex rating and its ``flex_cpm`` stay as sold.
 
     Raises:
-        ValueError: empty or unknown flex list, or any input rejected by
-            :func:`simulate_grip_driven_shaft`.
+        ValueError: empty or unknown flex list, an empty scale list, two pairs
+            sharing a row label, or any input rejected by
+            :func:`simulate_grip_driven_shaft` or ``build_shaft_chain`` (which
+            is what refuses a scale that is not finite and positive).
     """
     cfg = settings or load_settings()
     known = cs.flex_ratings()
@@ -156,27 +190,41 @@ def run_flex_sweep(
     unknown = [f for f in chosen if f not in known]
     if not chosen or unknown:
         raise ValueError(f"flexes must be a non-empty subset of {known}: {unknown}")
+    scales = (
+        DEFAULT_STIFFNESS_SCALES
+        if stiffness_scales is None
+        else tuple(stiffness_scales)
+    )
+    if not scales:
+        raise ValueError("stiffness_scales must be a non-empty sequence")
+    labels = [stiffness_scale_label(f, s) for s in scales for f in chosen]
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"flex/scale pairs collide on a row label: {labels}")
     rows = []
-    for flex in chosen:
-        chain = cs.build_shaft_chain(club, cfg.chain_links, flex=flex)
-        run = simulate_grip_driven_shaft(track, chain, head, impact_time_s, cfg)
-        rows.append(
-            _row(
-                flex,
-                chain.record["flex_cpm"],
-                run,
-                impact_time_s,
-                shot,
-                head,
-                chain.record["profile_status"],
+    for scale in scales:
+        for flex in chosen:
+            chain = cs.build_shaft_chain(
+                club, cfg.chain_links, flex=flex, stiffness_scale=scale
             )
-        )
-        logger.info(
-            "%s: impact head speed %.2f mph (rigid %.2f)",
-            flex,
-            rows[-1].impact_head_speed_mph,
-            rows[-1].rigid_impact_head_speed_mph,
-        )
+            run = simulate_grip_driven_shaft(track, chain, head, impact_time_s, cfg)
+            rows.append(
+                _row(
+                    flex,
+                    chain.record["flex_cpm"],
+                    run,
+                    impact_time_s,
+                    shot,
+                    head,
+                    chain.record["profile_status"],
+                    scale,
+                )
+            )
+            logger.info(
+                "%s: impact head speed %.2f mph (rigid %.2f)",
+                rows[-1].label,
+                rows[-1].impact_head_speed_mph,
+                rows[-1].rigid_impact_head_speed_mph,
+            )
     if not all(math.isfinite(r.peak_head_speed_mph) for r in rows):
         raise ValueError("flex sweep produced a non-finite head speed")
     return rows
