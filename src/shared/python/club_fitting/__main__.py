@@ -1,7 +1,8 @@
 """``python3 -m src.shared.python.club_fitting``: same-hand-motion flex sweep.
 
-Runs one bundle's grip motion through each shaft flex and writes
-``flex_sweep.json`` (rows, bend traces, flights and impact shaft shapes) and ``flex_sweep.csv``; with
+Runs one bundle's grip motion through each shaft flex and stiffness scale and
+writes ``flex_sweep.json`` (rows keyed by their label, plus bend traces,
+flights and impact shaft shapes) and ``flex_sweep.csv``; with
 ``--report`` also the shaft report pages and tables (:mod:`shaft_report`) and with
 ``--comparison`` the flex comparison sheet (:mod:`flex_comparison`). The golfer does not adapt to the
 shaft, so the rows are a groundwork answer, not a speed-potential model.
@@ -36,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="comma-separated ratings (default: every known rating)",
     )
+    p.add_argument(
+        "--stiffness-scales",
+        default=None,
+        help="comma-separated stiffness multipliers, each run through every "
+        "flex (default: 1.0)",
+    )
     p.add_argument("--out", type=Path, required=True, help="output directory")
     p.add_argument("--report", action="store_true", help="also write the report")
     p.add_argument(
@@ -57,9 +64,9 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     records = [r.record() for r in rows]
     json_path = out_dir / f"{OUTPUT_STEM}.json"
-    traces = {r.flex: r.bend.to_dict() for r in rows if r.bend is not None}
-    flights = {r.flex: r.flight.to_dict() for r in rows if r.flight is not None}
-    shapes = {r.flex: r.shape.to_dict() for r in rows if r.shape is not None}
+    traces = {r.label: r.bend.to_dict() for r in rows if r.bend is not None}
+    flights = {r.label: r.flight.to_dict() for r in rows if r.flight is not None}
+    shapes = {r.label: r.shape.to_dict() for r in rows if r.shape is not None}
     payload = {
         "rows": records,
         "traces": traces,
@@ -85,23 +92,27 @@ def _write_comparison(json_path: Path, out: Path, settings: Path | None) -> list
     return fc.write_comparison(load_sweep_result(json_path), out, cfg)
 
 
+def _comma_list(text: str | None) -> list[str] | None:
+    """``"a, b"`` to ``["a", "b"]``; ``None`` stays unset input."""
+    return None if text is None else [part.strip() for part in text.split(",")]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the flex sweep for one bundle and write its outputs."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = build_parser().parse_args(argv)
     from src.shared.python.club_fitting.bundle_input import load_bundle_shot
 
-    flexes = (
-        None if args.flexes is None else [f.strip() for f in args.flexes.split(",")]
-    )
+    scales = _comma_list(args.stiffness_scales)
     loaded = load_bundle_shot(args.bundle, args.club, args.out)
     rows = run_flex_sweep(
         loaded.track,
         loaded.club,
         loaded.head,
         loaded.impact_time_s,
-        flexes,
+        _comma_list(args.flexes),
         shot=loaded.shot,
+        stiffness_scales=None if scales is None else [float(s) for s in scales],
     )
     json_path, csv_path = write_outputs(rows, args.out)
     written = [json_path, csv_path]
