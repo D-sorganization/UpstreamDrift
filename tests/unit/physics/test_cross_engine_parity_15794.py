@@ -3,7 +3,10 @@
 import dataclasses
 import numpy as np
 import pytest
-from src.shared.python.physics import cross_engine_parity_contract as M
+
+pytestmark = pytest.mark.unit
+
+from src.shared.python.physics import cross_engine_parity_contract as M  # noqa: E402
 
 B, S, E = M.CanonicalBodyInertiaV1, M.SimulationOutputV1, M.evaluate_cross_engine_parity
 Cap = M.CapabilityMatrixCellV2

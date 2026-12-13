@@ -143,9 +143,14 @@ class SimulationOutputV1:
 class DynamicsQueryProtocol(Protocol):
     """Live state-dependent operators, kept separate from SimulationOutputV1."""
 
-    def mass_matrix(self, q: Arr) -> Arr: ...
-    def bias_forces(self, q: Arr, v: Arr) -> Arr: ...
-    def midhand_jacobian(self, q: Arr) -> Arr: ...
+    def mass_matrix(self, q: Arr) -> Arr:
+        """Return generalized mass matrix M(q) at configuration *q*."""
+
+    def bias_forces(self, q: Arr, v: Arr) -> Arr:
+        """Return Coriolis, centrifugal, and gravity bias forces at (q, v)."""
+
+    def midhand_jacobian(self, q: Arr) -> Arr:
+        """Return mid-hand spatial Jacobian at configuration *q*."""
 
 
 @dataclass(frozen=True)
