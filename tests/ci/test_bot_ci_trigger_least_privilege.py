@@ -80,6 +80,27 @@ def test_bot_ci_trigger_mints_least_privilege_app_token() -> None:
     assert "git push" not in text
 
 
+def test_bot_ci_trigger_job_routes_via_pick_runner() -> None:
+    """The trigger job must run on the runner selected by pick-runner.
+
+    Regression guard for the review on PR #16599: routing this job to
+    ``ubuntu-latest`` (commit ``ae8b60af``) violates the local-only
+    workflow routing policy, so the dropped commit must not return.
+    A self-hosted runner losing server communication is transient
+    infrastructure failure, not grounds to move the job to a hosted
+    runner.
+    """
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    if not isinstance(jobs, dict):
+        raise AssertionError("jobs must be a mapping")
+    job = jobs["check-and-trigger"]
+    if not isinstance(job, dict):
+        raise AssertionError("check-and-trigger must be a mapping")
+
+    assert job["runs-on"] == "${{ needs.pick-runner.outputs.runner }}"
+
+
 def test_bot_ci_trigger_dispatches_only_same_repo_heads() -> None:
     """A missing approve falls through to same-repo workflow_dispatch only.
 
