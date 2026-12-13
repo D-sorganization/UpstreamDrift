@@ -14,6 +14,7 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from src.shared.python.core.constants import STANDARD_GRAVITY
 from src.shared.python.force_overlay.contracts import ForceTorqueFrame
 from src.shared.python.force_overlay.conversions import restrict_frame
 from src.shared.python.force_overlay.glyphs import (
@@ -29,7 +30,7 @@ __all__ = [
     "style_options_from_controls",
 ]
 
-STANDARD_GRAVITY_M_S2 = 9.80665
+STANDARD_GRAVITY_M_S2 = STANDARD_GRAVITY
 _OPTION_KEYS = frozenset(
     {"scale_mode", "reference_force_n", "reference_length_m", "kind_scale", "groups"}
 )

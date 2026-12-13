@@ -62,7 +62,7 @@ class TestSharedAnthropometricConfig:
         models_dir = Path(__file__).parent.parent.parent / "shared" / "models"
         paths = [
             models_dir / "golf_humanoid_dimensions.yaml",
-            models_dir / "golf_humanoid_inertia.yaml",
+            models_dir / "legacy_simscape_parity/golf_humanoid_inertia.yaml",
             models_dir / "golf_humanoid_topology.yaml",
         ]
         for path in paths:
@@ -76,7 +76,7 @@ class TestSharedAnthropometricConfig:
             models_dir = Path(__file__).parent.parent.parent / "shared" / "models"
             paths = [
                 models_dir / "golf_humanoid_dimensions.yaml",
-                models_dir / "golf_humanoid_inertia.yaml",
+                models_dir / "legacy_simscape_parity/golf_humanoid_inertia.yaml",
                 models_dir / "golf_humanoid_topology.yaml",
             ]
             for path in paths:

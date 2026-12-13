@@ -1,0 +1,13 @@
+{
+  "baseline_id": "pre-de-leva-16539",
+  "anthropometry_status": "migration_pending",
+  "bare_mass_kg": 77.6,
+  "club_mass_kg": 0.35,
+  "hand_mass_kg": 0.5,
+  "expected_totals_kg": {
+    "yaml": 77.95,
+    "mjcf": 77.95,
+    "urdf-drake": 77.969,
+    "urdf-pinocchio": 77.969
+  }
+}
