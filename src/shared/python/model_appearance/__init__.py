@@ -1,5 +1,10 @@
 """Engine-agnostic model appearance: schema, material library, smooth meshes."""
 
+from src.shared.python.model_appearance.gemini_drop import (
+    DropValidationError,
+    GeminiDrop,
+    validate_drop,
+)
 from src.shared.python.model_appearance.geometry import (
     Mesh,
     ellipsoid_mesh,
@@ -48,8 +53,10 @@ __all__ = [
     "SCHEMA_VERSION",
     "AppearanceDocument",
     "BallSettings",
+    "DropValidationError",
     "Environment",
     "FootSettings",
+    "GeminiDrop",
     "HeadAnchor",
     "HeadOrientationOverride",
     "HeadPart",
@@ -74,4 +81,5 @@ __all__ = [
     "resolve_head_anchor",
     "save_appearance",
     "validate_document",
+    "validate_drop",
 ]
