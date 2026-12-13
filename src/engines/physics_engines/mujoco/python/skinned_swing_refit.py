@@ -59,8 +59,10 @@ def joint_limit_margin_deg(
 
     Precondition: ``q`` holds one finite value per name in ``order`` (radians);
     ``ranges`` maps coordinate names to (low, high) degrees. Postcondition: one
-    entry per tracked arm coordinate, distance to the nearer limit, clamped at
-    0 (an out-of-band pose reads as locked, never as negative room).
+    entry per tracked arm coordinate, the signed distance to the nearer limit:
+    positive inside the band, 0 at a limit, negative past it (an out-of-band
+    pose reads as negative room, distinguishable from a pose locked at the
+    limit itself -- never clamped, so the reading can fail a check).
     """
     out: dict[str, float] = {}
     for i, name in enumerate(order):
@@ -68,7 +70,7 @@ def joint_limit_margin_deg(
             continue
         low, high = ranges.get(name, (-180.0, 180.0))
         value = float(np.degrees(q[i]))
-        out[name] = max(0.0, min(value - low, high - value))
+        out[name] = min(value - low, high - value)
     return out
 
 

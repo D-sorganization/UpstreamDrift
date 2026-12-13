@@ -3,9 +3,9 @@
 ``skinned_arm_refit.refit_arms_to_club`` solves one pose; item 3 of #15251 is
 the swing. ``refit_arms_over_swing`` closes and re-solves every frame of a
 fitted trajectory onto the ``skinned_hand_wrists`` revision and reports what it
-took. The vectors run on the committed 908-frame driver swing, in float64, with
-zero mocks; kinematic evidence only — a refitted frame proves reach, not
-dynamics.
+took. The vectors run on 8 keyframes of the committed 908-frame driver swing
+(not all 908 frames), in float64, with zero mocks; kinematic evidence only — a
+refitted frame proves reach, not dynamics.
 """
 
 from __future__ import annotations
@@ -21,11 +21,13 @@ pytest.importorskip("mujoco")
 
 from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (
     ARM_COORDINATE_KEYS,
+    coordinate_limits_deg,
 )
 from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (
     CLUB_CARRY_TOL_M,
     WRIST_ANCHOR_TOL_M,
     SwingRefit,
+    joint_limit_margin_deg,
     refit_arms_over_swing,
 )
 from src.shared.python.motion_matching.execution.skinned_hand_wrists import (
@@ -66,6 +68,20 @@ def moved(base: dict[str, Any]) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def report(base, moved, swing_q) -> SwingRefit:
     return refit_arms_over_swing(base, moved, swing_q[list(KEYFRAMES)])
+
+
+def test_joint_limit_margin_is_signed_for_out_of_band_coordinates() -> None:
+    """An out-of-band coordinate reports negative room, never a clamped 0, so
+    an at-limit pose stays distinguishable from one past its declared band."""
+    order = ["LEInput", "LWInputX"]
+    ranges = {"LEInput": (-150.0, 5.0), "LWInputX": (-90.0, 90.0)}
+    q = np.radians([10.0, -100.0])
+    margins = joint_limit_margin_deg(order, ranges, q)
+    assert margins["LEInput"] == pytest.approx(-5.0)
+    assert margins["LWInputX"] == pytest.approx(-10.0)
+    in_band = joint_limit_margin_deg(order, ranges, np.radians([0.0, 0.0]))
+    assert in_band["LEInput"] == pytest.approx(5.0)
+    assert in_band["LWInputX"] == pytest.approx(90.0)
 
 
 def test_the_swing_revision_selects_the_skinned_hands(moved: dict[str, Any]) -> None:
@@ -131,23 +147,36 @@ def test_only_the_arms_move_at_every_frame(
         np.testing.assert_array_equal(frame.refit.q[others], source[others])
 
 
-def test_the_report_shows_every_worst_and_never_breaks_a_joint_limit(
-    report: SwingRefit,
+def test_the_report_shows_every_worst_and_their_signed_joint_limit_margins(
+    moved: dict[str, Any], report: SwingRefit
 ) -> None:
-    """Carry/anchor worsts are the sequence maxima; margins are reported, not
-    hidden: a solved coordinate always sits inside its declared band, and the
+    """Carry/anchor worsts are the sequence maxima; margins are signed, not
+    clamped: each one is checked against the raw solved coordinate and its
+    declared band computed here, independently of the report, so an
+    out-of-band coordinate (negative margin) cannot pass as at-limit, and the
     trail elbow — the hand that grips under the lead — never locks straight.
 
     The capture drives several wrist coordinates onto (or past) the declared
-    bands; where the refit reports 0 degrees of room at such a frame it
-    inherited the capture's lock, and the margin figures show that to a
-    reviewer instead of hiding it behind the pass.
+    bands; where the refit reports 0 (or negative) degrees of room at such a
+    frame it inherited the capture's lock, and the margin figures show that
+    to a reviewer instead of hiding it behind the pass.
     """
     assert report.worst_club_carry_m == max(
         f.refit.club_offset_m for f in report.frames
     )
     assert report.worst_anchor_error_m == max(f.refit.closure_m for f in report.frames)
+    assert report.worst_club_carry_m <= CLUB_CARRY_TOL_M
+    assert report.worst_anchor_error_m <= WRIST_ANCHOR_TOL_M
+    ranges = coordinate_limits_deg(moved)
+    order = list(moved["coordinate_order"])
     for i, frame in enumerate(report.frames):
         assert set(frame.joint_limit_margin_deg) == set(_TRACKED)
-        assert all(m >= 0.0 for m in frame.joint_limit_margin_deg.values()), i
+        for name in _TRACKED:
+            low, high = ranges[name]
+            value = float(np.degrees(frame.refit.q[order.index(name)]))
+            expected = min(value - low, high - value)
+            assert frame.joint_limit_margin_deg[name] == pytest.approx(expected), (
+                i,
+                name,
+            )
         assert frame.elbow_flexion_deg["trail"] >= MIN_TRAIL_FLEXION_DEG, i
