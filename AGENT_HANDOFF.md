@@ -6,7 +6,6 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 ## Must-Read Pointers
 
 - #15848/#15853/#15854/#15909/#15966: Period hair, hats, frame inertia and Watson's 1980 palette; see the [player model reference](docs/development/player-models.tex).
-
 - `AGENTS.md`, `CLAUDE.md`: binding policy, discovery workflow and the shared-infrastructure directory.
 - `docs/development/DEVELOPMENT_LOG.md`: one `DL-#<issue>` state row per feature. `docs/development/HANDOFF.md`: canonical fleet handoff.
 - `SPEC.md`: architecture contract; the change log is written by the fragment collate step, one row per PR.
