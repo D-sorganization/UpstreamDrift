@@ -228,7 +228,53 @@ class HeadSettings:
     age_detail: float = 0.0
 
     def __post_init__(self) -> None:
-        """Require a CC0 head whenever non-identity face morphs are set."""
+        """Enforce the head contract for direct construction, not just JSON."""
+        for key, choices in (
+            ("model", HEAD_MODELS),
+            ("headwear", HEADWEAR),
+            ("hair_style", HAIR_STYLES),
+            ("hair_part", HAIR_PARTS),
+            ("eye_color", EYE_COLORS),
+            ("cap_style", CAP_STYLES),
+            ("sizing", HEAD_SIZINGS),
+        ):
+            value = getattr(self, key)
+            if value not in choices:
+                raise ValueError(f"head {key} must be one of {choices}, got {value!r}")
+        if self.forward_axis not in HEAD_AXES or self.up_axis not in HEAD_AXES:
+            raise ValueError(f"head axes must be one of {HEAD_AXES}")
+        if self.forward_axis[1] == self.up_axis[1]:
+            raise ValueError("head forward_axis and up_axis must be different axes")
+        if (
+            isinstance(self.scale, bool)
+            or not isinstance(self.scale, (int, float))
+            or not math.isfinite(self.scale)
+            or self.scale <= 0
+        ):
+            raise ValueError("head scale must be a finite positive number")
+        if (
+            isinstance(self.cap_brim, bool)
+            or not isinstance(self.cap_brim, (int, float))
+            or not math.isfinite(self.cap_brim)
+            or not CAP_BRIM_RANGE[0] <= self.cap_brim <= CAP_BRIM_RANGE[1]
+        ):
+            raise ValueError(
+                f"head cap_brim must be within {CAP_BRIM_RANGE}, got {self.cap_brim!r}"
+            )
+        if (
+            isinstance(self.height_over_stature, bool)
+            or not isinstance(self.height_over_stature, (int, float))
+            or not math.isfinite(self.height_over_stature)
+            or not HEAD_HEIGHT_OVER_STATURE_RANGE[0]
+            <= self.height_over_stature
+            <= HEAD_HEIGHT_OVER_STATURE_RANGE[1]
+        ):
+            raise ValueError(
+                "head height_over_stature must be within "
+                f"{HEAD_HEIGHT_OVER_STATURE_RANGE}, got {self.height_over_stature!r}"
+            )
+        if self.cap_style != "none" and self.model != "cc0_mesh":
+            raise ValueError("head cap_style needs the cc0_mesh head model")
         if not isinstance(self.morph, HeadMorph):
             raise ValueError("head morph must be a HeadMorph")
         if self.morph != HeadMorph() and self.model != "cc0_mesh":
