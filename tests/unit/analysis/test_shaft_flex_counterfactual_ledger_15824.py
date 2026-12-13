@@ -26,7 +26,10 @@ from src.shared.python.analysis.counterfactuals import (
     RolloutSuiteOptions,
     compute_coupled_ledger,
 )
-from src.shared.python.analysis.dynamics_query import CoupledLedgerRequest
+from src.shared.python.analysis.dynamics_query import (
+    AnalyticCoupledFixture,
+    CoupledLedgerRequest,
+)
 from src.shared.python.analysis.ledger_types import (
     HandWrench,
     PowerBalanceLedger,
@@ -359,6 +362,33 @@ def test_resolved_contact_projector_and_four_matched_rollouts(tmp_path: Path) ->
     jsonschema.Draft202012Validator(schema).validate(
         json.loads(out_file.read_text(encoding="utf-8"))
     )
+
+
+def test_rigidified_parity_measures_the_certified_shaft_lock() -> None:
+    """Rigidified parity errors are model measurements, not differences of one literal."""
+    fixture = AnalyticCoupledFixture()
+    q0 = np.array([0.5, -0.3], dtype=np.float64)
+
+    matched, offset = fixture.rigidified_parity_at(q0)
+    assert offset == pytest.approx(-0.3)
+    assert matched.mass_error_kg < 1e-12
+    assert matched.inertia_error_kgm2 < 1e-12
+    assert matched.initial_pose_error_m < 1e-12
+
+    # Locking the shaft somewhere other than q0[1] moves the club centre of mass, so
+    # the grip-referenced club inertia differs by 2*beta*(cos q2 - cos lock). Rigidification
+    # locks a coordinate and shares the body parameters, so the club mass stays matched.
+    beta = fixture.m2 * fixture.L1 * fixture.lc2
+    expected_inertia_error = abs(2.0 * beta * (np.cos(-0.3) - np.cos(0.45)))
+    mismatched, mismatch_offset = fixture.rigidified_parity_at(
+        q0, club_angle_offset=0.45
+    )
+    assert mismatch_offset == pytest.approx(0.45)
+    assert mismatched.inertia_error_kgm2 == pytest.approx(
+        expected_inertia_error, rel=1e-9, abs=1e-15
+    )
+    assert mismatched.initial_pose_error_m > 1e-6
+    assert mismatched.mass_error_kg < 1e-12
 
 
 def test_dbc_preconditions_and_hand_wrench_contracts() -> None:
