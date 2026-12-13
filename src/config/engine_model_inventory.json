@@ -124,7 +124,7 @@
       "source_spec": null,
       "source_sha256": null,
       "generated_model": "src/engines/physics_engines/mujoco/models/generated/golfer.xml",
-      "generated_sha256": "2d74104727452657d25e65daea3eb90d03f5f04b2fda62d4d67579c3d2c4ca25",
+      "generated_sha256": "823b60dc1a8efd1ee071075f0b79fd68cd3536e3f3dfcc65d9022ddedb32e38c",
       "generator": null,
       "generator_version": null,
       "units": "SI",
