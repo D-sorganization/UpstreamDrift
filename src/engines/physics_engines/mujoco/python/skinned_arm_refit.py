@@ -75,6 +75,20 @@ ADDRESS_POSTURE_DEG: dict[str, float] = {
 POSTURE_WEIGHT = 20.0
 
 
+def isb_address_arm_priors_deg() -> dict[str, float]:
+    """ISB address priors (deg) for arm DOFs from the #15297 norms; lazy import."""
+    from src.shared.python.motion_matching.address_position_audit import (
+        load_golf_address_joint_norms,
+    )
+
+    norms = load_golf_address_joint_norms()
+    return {
+        k: v.norm_deg
+        for k, v in norms.items()
+        if "shoulder_axial" in k or "elbow" in k or "wrist" in k
+    }
+
+
 def _forearm_joints(handedness: Handedness) -> dict[str, tuple[str, str]]:
     """(wrist joint, elbow joint) names whose anchors give each forearm's line."""
     lead = lead_side(handedness)
