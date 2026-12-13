@@ -313,3 +313,12 @@ class TestTimebaseHonesty:
     def test_adapter_records_the_timebase_in_provenance(self) -> None:
         trajectory = adapt_golfpose(_sequence())
         assert "timebase=unverified" in trajectory.provenance.notes
+
+    def test_timebase_serializes_without_reaching_through_mode(self) -> None:
+        timebase = GolfPoseTimebaseV1(mode="verified_pts", evidence="container PTS")
+        assert timebase.mode_value == "verified_pts"
+        assert timebase.to_dict() == {
+            "mode": "verified_pts",
+            "rate_hz": None,
+            "evidence": "container PTS",
+        }

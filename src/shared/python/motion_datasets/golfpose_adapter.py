@@ -35,7 +35,7 @@ def adapt_golfpose(sequence: GolfPoseSequenceV1) -> CanonicalSwingTrajectory:
         positions_m=positions_z_up,
         confidence=sequence.confidence,
     )
-    timebase_note = f"timebase={sequence.timebase.mode.value}"
+    timebase_note = f"timebase={sequence.timebase.mode_value}"
     if sequence.timebase.rate_hz is not None:
         timebase_note += f" rate_hz={sequence.timebase.rate_hz:g}"
     notes = f"{sequence.notes}; {timebase_note}" if sequence.notes else timebase_note

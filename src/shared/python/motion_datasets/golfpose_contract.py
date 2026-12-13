@@ -228,6 +228,19 @@ class GolfPoseTimebaseV1:
             )
         object.__setattr__(self, "mode", mode)
 
+    @property
+    def mode_value(self) -> str:
+        """Serialized mode name, without reaching through the enum."""
+        return self.mode.value
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the plain JSON-serializable timebase declaration."""
+        return {
+            "mode": self.mode_value,
+            "rate_hz": self.rate_hz,
+            "evidence": self.evidence,
+        }
+
 
 @dataclass(frozen=True)
 class GolfPoseFrameV1:
@@ -390,11 +403,7 @@ class GolfPoseSequenceV1:
                 for frame in self.frames
             ],
             "notes": self.notes,
-            "timebase": {
-                "mode": self.timebase.mode.value,
-                "rate_hz": self.timebase.rate_hz,
-                "evidence": self.timebase.evidence,
-            },
+            "timebase": self.timebase.to_dict(),
         }
 
     @classmethod
