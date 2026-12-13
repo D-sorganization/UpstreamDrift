@@ -98,3 +98,51 @@ def test_mypy_env_drops_duplicate_shared_roots(
     entries = env["PYTHONPATH"].split(os.pathsep)
     assert str(shared_root) not in entries
     assert str(tmp_path) in entries
+
+
+def test_count_errors_nested_prefix_counts_toward_each_budget(ratchet) -> None:
+    """A diagnostic under a nested prefix counts toward every covering budget."""
+    output = "src/api/routes/auth.py:44: error: Incompatible types [misc]\n"
+    counts = ratchet.count_errors_by_prefix(output, ["src/api", "src/api/routes"])
+    assert counts == {"src/api": 1, "src/api/routes": 1}
+
+
+def test_ratchet_budgets_match_full_src_baseline_counts(ratchet) -> None:
+    """Budgets are seeded from the post-fix baseline counts, with no slack.
+
+    Guards the review finding on PR #16620 where the ``src/api`` budget
+    stayed at the pre-fix count (9) after ``auth.py`` debt was cleared.
+    """
+    baseline_path = REPO_ROOT / "scripts" / "config" / "full_src_mypy_baseline.json"
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    budgets = ratchet.load_ratchet_config(CONFIG_PATH)
+
+    baseline_counts: dict[str, int] = dict.fromkeys(budgets, 0)
+    for entry in baseline["errors"]:
+        if entry.get("severity") != "error":
+            continue
+        path = str(entry["path"]).replace("\\", "/")
+        for prefix in budgets:
+            if path == prefix or path.startswith(f"{prefix}/"):
+                baseline_counts[prefix] += 1
+
+    assert budgets == baseline_counts
+
+
+def test_main_enforces_budgets(
+    ratchet, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "ratchet.json"
+    config.write_text(
+        json.dumps(
+            {"schema_version": 1, "targets": [{"path": "src/api", "max_errors": 2}]}
+        ),
+        encoding="utf-8",
+    )
+    over = "\n".join(f"src/api/mod{i}.py:1: error: bad [misc]" for i in range(3))
+    monkeypatch.setattr(ratchet, "run_mypy", lambda paths, cfg: (1, over))
+    assert ratchet.main(["--config", str(config)]) == 1
+
+    within = "src/api/mod0.py:1: error: bad [misc]\n"
+    monkeypatch.setattr(ratchet, "run_mypy", lambda paths, cfg: (1, within))
+    assert ratchet.main(["--config", str(config)]) == 0

@@ -45,7 +45,8 @@ def count_errors_by_prefix(output: str, prefixes: Sequence[str]) -> dict[str, in
 
     A diagnostic counts toward a prefix only when its path equals the
     prefix or starts with ``prefix + "/"`` (so ``src/apiary`` never counts
-    toward ``src/api``). Notes and summary lines are ignored.
+    toward ``src/api``). A diagnostic under nested prefixes counts toward
+    every covering prefix budget. Notes and summary lines are ignored.
     """
     normalized = [normalize_path(prefix).rstrip("/") for prefix in prefixes]
     counts = dict.fromkeys(normalized, 0)
@@ -57,7 +58,6 @@ def count_errors_by_prefix(output: str, prefixes: Sequence[str]) -> dict[str, in
         for prefix in normalized:
             if path == prefix or path.startswith(f"{prefix}/"):
                 counts[prefix] += 1
-                break
     return counts
 
 
