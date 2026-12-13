@@ -186,6 +186,54 @@ def test_is_physically_accepted_false_disqualifies_parity_claim(
 
 
 @pytest.mark.unit
+def test_release_status_blocked_disqualifies_deployment_claim(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_receipt(
+        tmp_path / "readiness.json",
+        {"release_status": "blocked", "acceptance": [{"status": "partial"}]},
+    )
+    _write(
+        tmp_path / "README.md",
+        "# Readme\n\nStatus: PRODUCTION-READY FOR DEPLOYMENT\n\n"
+        "[readiness](readiness.json)\n",
+    )
+    assert _run(tmp_path, _config([{"path": "README.md"}])) == 1
+    assert "deployment" in capsys.readouterr().err.lower()
+
+
+@pytest.mark.unit
+def test_cross_engine_blocked_status_requires_full_claim_downgrade(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_receipt(
+        tmp_path / "cross_engine.json",
+        {"status": "blocked_by_closed_unmerged_dependencies", "comparisons": []},
+    )
+    config = _config([{"path": "README.md"}])
+    config["disqualifying_statuses"] = [
+        "blocked",
+        "rejected",
+        "blocked_by_closed_unmerged_dependencies",
+    ]
+    config["deployment_claim_patterns"] = ["cross-engine validation.*\\bfull\\b"]
+    _write(
+        tmp_path / "README.md",
+        "# Readme\n\nCross-engine validation: Full\n\n"
+        "[cross engine](cross_engine.json)\n",
+    )
+    assert _run(tmp_path, config) == 1
+    assert "full" in capsys.readouterr().err.lower()
+
+    _write(
+        tmp_path / "README.md",
+        "# Readme\n\nCross-engine validation is blocked, not Full\n\n"
+        "[cross engine](cross_engine.json)\n",
+    )
+    assert _run(tmp_path, config) == 0
+
+
+@pytest.mark.unit
 def test_claimed_receipt_requires_disclosure(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
