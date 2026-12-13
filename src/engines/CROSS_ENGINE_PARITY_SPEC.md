@@ -237,8 +237,11 @@ engine-native equivalent). Anatomical conventions:
 - Segment lengths come from the **same model-workspace constants** the
   Simscape model uses, exposed via a shared YAML at
   `shared/models/golf_humanoid_dimensions.yaml` (issue #PARITY-DIMENSIONS).
-- Inertia parameters from the same anthropometric tables (Dempster +
-  de Leva); shared YAML at `shared/models/golf_humanoid_inertia.yaml`.
+- Historical Simscape inertia parameters are quarantined at
+  `shared/models/legacy_simscape_parity/golf_humanoid_inertia.yaml`.
+  These cylinder/strut constants are not published de Leva anthropometry;
+  [ADR-0064](../../docs/adr/0064-de-leva-inertia-migration.md) governs migration
+  to the whole-row Table 4 JSON provider and physical re-baselining.
 
 Engine-native files (URDF/MJCF/.osim) are **generated** from the shared YAMLs
 by `scripts/build_humanoid_models.py` so they stay in sync. Hand-edited

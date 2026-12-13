@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from src.api.models.requests import MAX_SIMULATION_STEPS
 from src.api.models.responses import SimulationErrorInfo
 from src.shared.python.core.error_utils import SimulationBusyError
 from src.sim_run.models import (
@@ -47,7 +48,9 @@ _ENGINE_DISTRIBUTIONS: dict[str, tuple[str, ...]] = {
     "opensim": ("opensim",),
     "myosim": ("myosuite",),
     "jaxsim": ("jaxsim",),
+    "mujoco": ("mujoco",),
 }
+_DEFAULT_TIMESTEP = 0.001
 _MAX_PROBE_STEPS = 10
 _RESPONSE_TOLERANCE = 1e-9
 
@@ -81,7 +84,9 @@ def apply_linux_rlimits(limits: LinuxLimits | None = None) -> bool:
     if limits is None or not sys.platform.startswith("linux"):
         return False
     try:
-        import resource
+        from importlib import import_module
+
+        resource: Any = import_module("resource")
 
         c, m = limits.cpu_seconds, limits.memory_bytes
         if c and c > 0:
@@ -205,14 +210,38 @@ def _runtime_engine_version(engine_type: str) -> str | None:
     return None
 
 
+def _require_runtime_version(engine_type: str, version: str | None) -> str:
+    """Refuse to report success without a version resolved from the runtime."""
+    if not version:
+        raise EngineExecutionError(
+            f"engine {engine_type!r} reports no runtime version; "
+            "refusing to stamp a stub"
+        )
+    return version
+
+
 def _initial_state(engine: Any, request: RunRequest) -> tuple[np.ndarray, np.ndarray]:
-    """Read the reset engine state and overlay any requested initial state."""
-    q, v = engine.get_state()
-    state = request.initial_state or {}
-    return (
-        np.asarray(state.get("q", q), dtype=float),
-        np.asarray(state.get("v", v), dtype=float),
-    )
+    """Return the engine's state with any requested initial state overlaid."""
+    q_raw, v_raw = engine.get_state()
+    q = np.asarray(q_raw, dtype=float)
+    v = np.asarray(v_raw, dtype=float)
+    requested = request.initial_state or {}
+    for key in ("q", "positions"):
+        if key in requested:
+            q = np.asarray(requested[key], dtype=float)
+            break
+    for key in ("v", "velocities", "qd"):
+        if key in requested:
+            v = np.asarray(requested[key], dtype=float)
+            break
+    if q.shape != np.shape(q_raw) or v.shape != np.shape(v_raw):
+        raise EngineExecutionError(
+            "initial_state must match the engine state shapes "
+            f"{np.shape(q_raw)} and {np.shape(v_raw)}"
+        )
+    if not (np.all(np.isfinite(q)) and np.all(np.isfinite(v))):
+        raise EngineExecutionError("initial_state must contain only finite values")
+    return q, v
 
 
 def _control_from_entry(entry: Any) -> np.ndarray:
@@ -372,24 +401,36 @@ def run_simulation_job(request: RunRequest, run_id: str) -> ResultEnvelope:
     """
     engine_type = str(request.engine_type)
     engine = _load_engine(engine_type)
-    engine_version = _runtime_engine_version(engine_type)
-    if not engine_version:
-        raise EngineExecutionError(
-            f"engine {engine_type!r} reports no runtime version; refusing to stamp a stub"
-        )
-    dt = float(request.timestep or 0.001)
+    engine_version = _require_runtime_version(
+        engine_type, _runtime_engine_version(engine_type)
+    )
+    dt = float(request.timestep) if request.timestep is not None else _DEFAULT_TIMESTEP
     steps = max(1, round(float(request.duration) / dt))
+    if steps > MAX_SIMULATION_STEPS:
+        raise EngineExecutionError(
+            f"{steps} steps exceed the {MAX_SIMULATION_STEPS} step bound; "
+            "use a larger timestep"
+        )
     try:
         if request.model_path:
             engine.load_from_path(str(request.model_path))
         engine.reset()
         q0, v0 = _initial_state(engine, request)
-        rows = _rollout(
-            engine, q0, v0, steps, dt, _control_sequence(request.control_inputs, steps)
-        )
+        controls = _control_sequence(request.control_inputs, steps)
+        rows = _rollout(engine, q0, v0, steps, dt, controls)
         _require_real_step(engine_type, rows, steps)
         baseline, controlled = _probe_control_response(engine, q0, v0, steps, dt)
         _require_control_response(engine_type, baseline, controlled)
+        if controls is not None:
+            probe_steps = min(steps, _MAX_PROBE_STEPS)
+            has_requested = any(
+                control is not None and bool(np.any(control))
+                for control in controls[:probe_steps]
+            )
+            if has_requested and not _rows_differ(rows[: probe_steps + 1], baseline):
+                raise ControlUnresponsiveError(
+                    f"engine {engine_type!r} trajectory does not respond to control input"
+                )
     except WorkerEngineError:
         raise
     except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:

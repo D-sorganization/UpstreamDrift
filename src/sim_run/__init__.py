@@ -34,8 +34,12 @@ from .validation import (
     validate_result,
 )
 from .worker import (
+    ControlUnresponsiveError,
+    EngineExecutionError,
     LinuxLimits,
     SimulationWorkerPool,
+    UnsupportedEngineError,
+    WorkerEngineError,
     apply_linux_rlimits,
     get_repo_sha,
     reap_subprocess,
@@ -44,6 +48,8 @@ from .worker import (
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "ControlUnresponsiveError",
+    "EngineExecutionError",
     "InvalidStateTransitionError",
     "LinuxLimits",
     "Provenance",
@@ -60,7 +66,9 @@ __all__ = [
     "SimulationMcpServer",
     "SimulationRunStore",
     "SimulationWorkerPool",
+    "UnsupportedEngineError",
     "ValidationStatus",
+    "WorkerEngineError",
     "apply_linux_rlimits",
     "export_run_manifest_schema",
     "export_schema",
