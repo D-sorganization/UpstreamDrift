@@ -11,7 +11,11 @@ from typing import Mapping, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-GRAVITY_Z_UP_RH: NDArray[np.float64] = np.array([0.0, 0.0, -9.80665], dtype=np.float64)
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
+GRAVITY_Z_UP_RH: NDArray[np.float64] = np.array(
+    [0.0, 0.0, -float(GRAVITY_M_S2)], dtype=np.float64
+)
 FRAME_PROVENANCE = "native_step_only"
 FloatArr = NDArray[np.float64]
 
