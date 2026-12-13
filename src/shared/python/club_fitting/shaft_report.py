@@ -1,7 +1,8 @@
-"""Shaft report: one page per flex and a table across flexes (#15150 C12).
+"""Shaft report: one page per sweep row and a table across rows (#15150 C12).
 
-From a sweep result (``flex_sweep.json``), per flex: a page with lead and droop
-of the tip against time up to impact over the impact and flight values; plus
+From a sweep result (``flex_sweep.json``), per row (a flex rating at a stiffness
+scale): a page of the tip's lead and droop against time up to impact, over the
+impact and flight values; plus
 ``<stem>.json``/``<stem>.md`` tables. Each page states whether the single-mode
 bend-rate check (C18) clears the run or flags it, and when flagged notes that
 the peak bend includes rotation-driven loading. Matplotlib Agg, no Qt; styling
@@ -181,9 +182,18 @@ def load_sweep_result(path: Path) -> SweepResult:
     )
 
 
+def row_key(record: Mapping[str, Any]) -> str:
+    """Identity of a sweep row in the ``traces``, ``flights`` and ``shapes`` maps.
+
+    A stiffness-scale sweep writes one row per flex-and-scale pair under its
+    label (#15684); a sweep written before that axis carries only the rating.
+    """
+    return str(record.get("label") or record["flex"])
+
+
 def summary_rows(result: SweepResult, settings: ReportSettings) -> list[dict]:
-    """One record per flex: ``flex`` and every settings metric (``None`` if
-    the sweep does not provide it)."""
+    """One record per sweep row: its label and every settings metric (``None``
+    if the sweep does not provide it)."""
     return metric_rows(result, settings.metrics)
 
 
@@ -191,29 +201,31 @@ def metric_rows(result: SweepResult, metrics: tuple[Metric, ...]) -> list[dict]:
     """:func:`summary_rows` for any metric list."""
     out = []
     for row in result.rows:
-        trace = result.traces.get(row["flex"])
+        key = row_key(row)
+        trace = result.traces.get(key)
         lead, droop = (None, None) if trace is None else trace.at_impact()
         known = {**row, "lead_at_impact_mm": lead, "droop_at_impact_mm": droop}
-        out.append({"flex": row["flex"], **{m.key: known.get(m.key) for m in metrics}})
+        out.append({"flex": key, **{m.key: known.get(m.key) for m in metrics}})
     return out
 
 
 def bend_rate_checks(
     result: SweepResult, settings: BendRateSettings | None = None
 ) -> dict[str, BendRateCheck | None]:
-    """Single-mode bend-rate check per flex; ``None`` where the sweep lacks a
-    trace or ``flex_cpm``, or the trace cannot be checked (logged)."""
+    """Single-mode bend-rate check per sweep row; ``None`` where the sweep lacks
+    a trace or ``flex_cpm``, or the trace cannot be checked (logged)."""
     s = settings or load_bend_rate_settings()
     checks: dict[str, BendRateCheck | None] = {}
     for row in result.rows:
-        trace, cpm = result.traces.get(row["flex"]), row.get("flex_cpm")
-        checks[row["flex"]] = None
+        key = row_key(row)
+        trace, cpm = result.traces.get(key), row.get("flex_cpm")
+        checks[key] = None
         if trace is None or cpm is None:
             continue
         try:
-            checks[row["flex"]] = check_bend_trace(trace, cpm, s)
+            checks[key] = check_bend_trace(trace, cpm, s)
         except ValueError as exc:
-            logger.warning("No bend-rate check for %s: %s", row["flex"], exc)
+            logger.warning("No bend-rate check for %s: %s", key, exc)
     return checks
 
 
