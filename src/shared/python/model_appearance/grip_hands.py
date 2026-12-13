@@ -114,9 +114,10 @@ def face_square_axes(club: ClubAssembly) -> tuple[Array, Array]:
     """(top of grip, trail side) unit axes, at right angles to the shaft and
     squared to the clubface. ``ValueError`` if the face is parallel to the shaft.
 
-    A left-handed club's face is mirrored in the swing plane, which holds the
-    top of the grip: the cross product with its face normal is turned back so
-    both clubs share the axes (the second is then the left-hander's lead side).
+    A left-handed club's face normal is the right-handed one with club ``x``
+    negated (#15682): turning the cross product back gives the left frame
+    ``(N x, -N y)`` of the right-handed axes, so left club-frame points are
+    the right ones with ``x`` negated.
     """
     normal = np.asarray(clubface_vector(club), dtype=float)
     normal = normal - float(normal @ _GRIP_AXIS) * _GRIP_AXIS

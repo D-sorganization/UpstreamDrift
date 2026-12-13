@@ -106,7 +106,7 @@ class ClubAssembly:
     #: Face marking of the drawn head; ``None`` draws it as built.
     face_marking: FaceMarkingSettings | None = None
     #: Golfer the club is built for; a left-handed head is the right-handed
-    #: one mirrored in the swing plane (:func:`mirror_to_handedness`, #15652).
+    #: one mirrored in club ``x`` (:func:`mirror_to_handedness`, #15652/#15682).
     handedness: Handedness = DEFAULT_HANDEDNESS
 
     def __post_init__(self) -> None:
@@ -193,31 +193,24 @@ def _marked_parts(alias: str, settings: FaceMarkingSettings) -> dict[str, Mesh]:
     return marked_head_parts(load_club_head(alias), settings)
 
 
-def _swing_plane_normal(club: ClubAssembly) -> np.ndarray:
-    """Unit normal of the swing plane of the right-handed ``club``: its face
-    normal taken off the shaft axis (club ``y``). The plane holds the shaft
-    axis and the top of the grip."""
-    normal = club_face_normal(load_club_head(club.head_alias), club.face_roll_deg)
-    normal[1] = 0.0
-    return np.asarray(normal / np.linalg.norm(normal), dtype=float)
-
-
 def mirror_to_handedness(
     club: ClubAssembly, points: np.ndarray, *, vectors: bool = False
 ) -> np.ndarray:
     """Right-handed club-frame ``points`` as ``club``'s golfer has them.
 
-    Identity for a right-handed club; for a left-handed one, the reflection in
-    the swing plane through the shaft axis (club ``y`` at ``z =
-    axis_offset_m``). With ``vectors`` the points are directions (no shift).
+    Identity for a right-handed club; for a left-handed one, club ``x``
+    negated — the ``mirrored_spec.body_reflections`` mirror of the club body
+    (#15682), so a mirrored spec's club solids and this visual club agree
+    point for point. The plane ``x = 0`` holds the shaft axis (club ``y`` at
+    ``z = axis_offset_m``), so points and vectors take the same reflection.
     Postcondition: ``(n, 3)`` (or the input's shape), a fresh array.
     """
     pts = np.array(points, dtype=float)
     if club.handedness == "right":
         return pts
-    normal = _swing_plane_normal(club)
-    origin = np.zeros(3) if vectors else np.array([0.0, 0.0, club.axis_offset_m])
-    return pts - 2.0 * np.multiply.outer((pts - origin) @ normal, normal)
+    out = pts.copy()
+    out[..., 0] = -out[..., 0]
+    return out
 
 
 def _handed_mesh(club: ClubAssembly, mesh: Mesh) -> Mesh:
@@ -232,7 +225,7 @@ def assembly_meshes(club: ClubAssembly) -> dict[str, Mesh]:
 
     The head mesh includes the hosel; the shaft runs from the hosel top to the
     grip. The head, and the shaft tip with it, sit ``head_slide_m`` down the
-    shaft. A left-handed club's head parts are mirrored in the swing plane; the
+    shaft. A left-handed club's head parts are mirrored in club ``x``; the
     shaft and grip are round about the shaft axis, so their own mirror images.
     Postcondition: every mesh is closed with outward winding.
     """

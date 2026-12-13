@@ -1,8 +1,10 @@
 """A left-handed golfer's club and skinned hands mirror the right-handed ones (#15652).
 
-The mirror plane is the swing plane: it holds the shaft axis and the top of
-the grip, so in the skinned hand frame (``x`` top of grip, ``z`` grip axis) a
-left-handed point is the right-handed one with ``y`` negated.
+The mirror is the sagittal reflection of ``mirrored_spec`` (#15682), the
+source of truth: in the club-body frame it negates ``x`` (the club frame's
+contract — shaft on ``-y``, axis offset on ``+z`` — then holds for both
+handednesses). In the skinned hand frame (``x`` top of grip, ``z`` grip
+axis) a left-handed point is the right-handed one with ``y`` negated.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ _BUILDS_PAIR = pytest.mark.slow
 #: Exact mirror up to round-off of the frame transforms (metres).
 _MIRROR_ATOL_M = 1e-9
 _FLIP_Y = np.array([1.0, -1.0, 1.0])
+#: ``mirrored_spec.body_reflections`` for the club body: negates club ``x``.
+_CLUB_MIRROR = np.array([-1.0, 1.0, 1.0])
 
 
 def _club(handedness: str = "right") -> ClubAssembly:
@@ -40,16 +44,9 @@ def _club(handedness: str = "right") -> ClubAssembly:
     return dataclasses.replace(club, handedness=handedness)
 
 
-def _in_hand_frame(points: np.ndarray) -> np.ndarray:
-    """Club-body points in the right-handed club's skinned hand frame."""
-    frame = sch.skinned_hand_frame(_club())
-    return (np.asarray(points) - frame[:3, 3]) @ frame[:3, :3]
-
-
 def _assert_mirrored(left: np.ndarray, right: np.ndarray) -> None:
-    np.testing.assert_allclose(
-        _in_hand_frame(left), _in_hand_frame(right) * _FLIP_Y, atol=_MIRROR_ATOL_M
-    )
+    """Left club-frame points are the right ones with ``x`` negated (#15682)."""
+    np.testing.assert_allclose(left, right * _CLUB_MIRROR, atol=_MIRROR_ATOL_M)
 
 
 @_BUILDS_PAIR
@@ -96,7 +93,7 @@ def test_left_forearm_reach_mirrors_the_right_one() -> None:
     for side in ("lead", "trail"):
         _assert_mirrored(left[side][0][None], right[side][0][None])
         np.testing.assert_allclose(
-            left[side][1] @ frame, (right[side][1] @ frame) * _FLIP_Y, atol=1e-12
+            left[side][1], right[side][1] * _CLUB_MIRROR, atol=1e-12
         )
 
 
@@ -106,8 +103,16 @@ def test_skinned_hand_frame_is_a_proper_rotation(handedness: str) -> None:
     rotation = frame[:3, :3]
     np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
     assert np.linalg.det(rotation) == pytest.approx(1.0, abs=1e-12)
-    # The swing plane holds the top of the grip: both clubs share the frame.
-    np.testing.assert_allclose(frame, sch.skinned_hand_frame(_club()), atol=1e-12)
+    # The left frame is the right one's club-x mirror with the grip-frame
+    # ``y`` negated (the pair's own mirror), so left club-frame points are
+    # the right ones with ``x`` negated (#15682).
+    if handedness == "left":
+        right = sch.skinned_hand_frame(_club())[:3, :3]
+        np.testing.assert_allclose(
+            rotation,
+            np.diag(_CLUB_MIRROR) @ right @ np.diag(_FLIP_Y),
+            atol=1e-12,
+        )
 
 
 def test_left_club_head_is_the_mirror_of_the_right_head() -> None:
@@ -120,10 +125,9 @@ def test_left_club_head_is_the_mirror_of_the_right_head() -> None:
     _assert_mirrored(
         clubface_centre(_club("left"))[None], clubface_centre(_club())[None]
     )
-    frame = sch.skinned_hand_frame(_club())[:3, :3]
     np.testing.assert_allclose(
-        clubface_vector(_club("left")) @ frame,
-        (clubface_vector(_club()) @ frame) * _FLIP_Y,
+        clubface_vector(_club("left")),
+        clubface_vector(_club()) * _CLUB_MIRROR,
         atol=1e-12,
     )
 

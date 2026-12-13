@@ -415,7 +415,9 @@ def skinned_hand_frame(club: ClubAssembly, handedness: str | None = None) -> Arr
     Precondition: ``handedness`` (default: the club's) is the club's
     (``ValueError`` otherwise). Postcondition: a proper rotation (det +1) whose
     ``z`` is the grip axis and whose ``x`` is the top of the grip, at right
-    angles to the clubface normal; the same for a club and its mirror image.
+    angles to the clubface normal. A left-handed club's frame is its mirror
+    image's frame with club ``x`` negated and grip-frame ``y`` negated
+    (#15682), so the posed pair's wrists sit at the mirrored spec's wrists.
     """
     _club_handedness(club, handedness)
     top, side = face_square_axes(club)
