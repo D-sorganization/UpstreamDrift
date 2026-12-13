@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "description": "Shrink-only allowlist for the anti-stub AST gate (#16607). The count may only go down and each hold must match a live finding; update it with `python3 scripts/ci/check_anti_stub_gate.py --update-allowlist`.",
+  "counts": {"silent_placeholder_fallback": 33},
+  "holds": [
+    {
+      "path": "src/engines/physics_engines/mujoco/python/hand_mobility.py", "symbol": "HandMobilitySource._resolve_torque_limits",
+      "lines": "151-156", "reason": "Capsuled-hand hold: the hand's torque-limit fallback must not change until the capsuled hand is replaced, so the placeholder return is tracked here instead of being 'fixed'."
+    }
+  ]
+}
