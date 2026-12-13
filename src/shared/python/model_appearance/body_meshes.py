@@ -209,9 +209,11 @@ class ResolvedAppearance:
     frame: str = field(default=SPEC_BODY_FRAME)
 
     def meshes_for(self, body: str) -> tuple[BodyMesh, ...]:
+        """Return all resolved meshes belonging to ``body``."""
         return tuple(m for m in self.meshes if m.body == body)
 
     def rgba(self, material_name: str) -> tuple[float, float, float, float]:
+        """Return the RGBA color tuple for ``material_name``."""
         if material_name not in self.materials:
             raise ValueError(f"Material {material_name!r} is not in the resolution")
         return self.materials[material_name].rgba
