@@ -24,7 +24,7 @@ records the geometry the meshes realize, not the drop's 56°/10° loft/bounce
 intent (see `spec_basis`). Contract tests:
 `tests/unit/assets/test_wedge_putter_rev2_16387.py`.
 
-## Contract (driver candidates)
+## Contract (Driver Candidates)
 
 - Metres, `hosel_origin (0, 0, 0)`; `+X` target-ward face normal, `+Y` heel,
   `-Y` toe, `+Z` up, right-handed (`+Z x +X = +Y`).
