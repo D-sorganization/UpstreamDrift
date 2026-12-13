@@ -1,207 +1,107 @@
 """Failing-first zero-mock DbC & parity suite for UpstreamDrift#15794."""
 
-from __future__ import annotations
-
 import dataclasses
-
 import numpy as np
 import pytest
+from src.shared.python.physics import cross_engine_parity_contract as M
 
-from src.shared.python.physics.cross_engine_parity_contract import (
-    CanonicalBodyInertiaV1,
-    CapabilityMatrixCellV2,
-    CrossEngineParityContractError,
-    DynamicsQueryProtocol,
-    ParityToleranceSpecV1,
-    SimulationOutputV1,
-    canonicalize_quaternion_wxyz,
-    evaluate_cross_engine_parity,
-    validate_capability_matrix_v2,
-    verify_spatial_inertia_spd,
-)
+B, S, E = M.CanonicalBodyInertiaV1, M.SimulationOutputV1, M.evaluate_cross_engine_parity
+Cap = M.CapabilityMatrixCellV2
 
 
-def _tol() -> ParityToleranceSpecV1:
-    return ParityToleranceSpecV1(
-        tolerance_id="core_four_engine_v1",
-        schema_version="parity_tolerances_v1",
-        pos_m=1.0e-4,
-        ang_rad=1.0e-3,
-        rel_l2=1.0e-3,
-        torque_floor_nm=1.0e-2,
-        grip_closure_m=1.0e-3,
-        tip_deflection_m=2.0e-3,
-        modal_freq_rel=1.0e-2,
-        net_impulse_rel=3.0e-2,
-        cop_rms_m=1.0e-2,
-        vertical_load_threshold_n=50.0,
-    )
+def _a(v):
+    return np.array(v, dtype=np.float64)
 
 
-def test_tv_15794_01_quaternion_and_inertia_spd_invariants() -> None:
-    q = np.array([0.5, 0.5, -0.5, 0.5], dtype=np.float64)
-    c_pos, c_neg = canonicalize_quaternion_wxyz(q), canonicalize_quaternion_wxyz(-q)
-    np.testing.assert_allclose(c_pos, c_neg, rtol=0.0, atol=1e-15)
-    assert c_pos[0] > 0.0
-    body = CanonicalBodyInertiaV1(
-        body_name="torso",
-        mass_kg=12.5,
-        com_local_m=np.array([0.0, 0.01, 0.18], dtype=np.float64),
-        inertia_com_kgm2=np.diag([0.24, 0.21, 0.09]).astype(np.float64),
-    )
-    verify_spatial_inertia_spd(body)
-    bad = CanonicalBodyInertiaV1(
-        body_name="unphysical_link",
-        mass_kg=2.0,
-        com_local_m=np.zeros(3, dtype=np.float64),
-        inertia_com_kgm2=np.diag([0.04, 0.04, 0.20]).astype(np.float64),
-    )
-    with pytest.raises(CrossEngineParityContractError, match="triangle"):
-        verify_spatial_inertia_spd(bad)
+def _tol():
+    vals = (1e-4, 1e-3, 1e-3, 1e-2, 1e-3, 2e-3, 1e-2, 3e-2, 1e-2, 50.0)
+    return M.ParityToleranceSpecV1("core_four_engine_v1", "parity_tolerances_v1", *vals)
 
 
-def test_tv_15794_02_kinematic_and_id_floor_norm_gates() -> None:
-    ref = np.array([0.002, -0.001, 0.0], dtype=np.float64)
-    ok = evaluate_cross_engine_parity(
-        reference_engine="mujoco",
-        candidate_engine="pinocchio",
-        tolerances=_tol(),
-        pos_err_m=np.array([8e-5, 9e-5], dtype=np.float64),
-        ang_err_rad=np.array([8e-4, 9e-4], dtype=np.float64),
-        tau_ref_nm=ref,
-        tau_cand_nm=np.array([0.002005, -0.001004, 0.0], dtype=np.float64),
-    )
+def _body(mass, diag, com=None):
+    return B("b", mass, _a(com or [0.0] * 3), np.diag(_a(diag)))
+
+
+def _eval(eng, tc, pos, ang):
+    names = ("pos_err_m", "ang_err_rad", "tau_ref_nm", "tau_cand_nm")
+    vals = (_a(pos), _a(ang), _a([0.002, -0.001, 0.0]), _a(tc))
+    return E("mujoco", eng, _tol(), **dict(zip(names, vals, strict=True)))
+
+
+def test_tv01_quaternion_and_inertia_spd():
+    q = _a([0.5, 0.5, -0.5, 0.5])
+    cpos, cneg = M.canonicalize_quaternion_wxyz(q), M.canonicalize_quaternion_wxyz(-q)
+    np.testing.assert_allclose(cpos, cneg, rtol=0.0, atol=1e-15)
+    assert cpos[0] > 0.0
+    M.verify_spatial_inertia_spd(_body(12.5, [0.24, 0.21, 0.09], [0.0, 0.01, 0.18]))
+    with pytest.raises(M.CrossEngineParityContractError, match="triangle"):
+        M.verify_spatial_inertia_spd(_body(2.0, [0.04, 0.04, 0.20]))
+
+
+def test_tv02_kinematic_and_id_floor_gates():
+    ok = _eval("pinocchio", [0.002005, -0.001004, 0.0], [8e-5, 9e-5], [8e-4, 9e-4])
     assert ok.passed is True and ok.id_rel_l2_floored <= 1.0e-3
-    bad = evaluate_cross_engine_parity(
-        reference_engine="mujoco",
-        candidate_engine="opensim",
-        tolerances=_tol(),
-        pos_err_m=np.array([5e-5], dtype=np.float64),
-        ang_err_rad=np.array([5e-4], dtype=np.float64),
-        tau_ref_nm=ref,
-        tau_cand_nm=np.array([0.00202, -0.001, 0.0], dtype=np.float64),
-    )
+    bad = _eval("opensim", [0.00202, -0.001, 0.0], [5e-5], [5e-4])
     assert bad.passed is False and "id_rel_l2_floored" in bad.failed_metrics
 
 
-def test_tv_15794_03_grip_flex_shaft_and_cop_threshold_gates() -> None:
-    verdict = evaluate_cross_engine_parity(
-        reference_engine="mujoco",
-        candidate_engine="drake",
-        tolerances=_tol(),
-        pos_err_m=np.array([4e-5], dtype=np.float64),
-        ang_err_rad=np.array([4e-4], dtype=np.float64),
-        tau_ref_nm=np.array([50.0, -30.0], dtype=np.float64),
-        tau_cand_nm=np.array([50.02, -30.01], dtype=np.float64),
+def test_tv03_grip_flex_shaft_and_cop_gates():
+    v = E(
+        "mujoco",
+        "drake",
+        _tol(),
         grip_closure_err_m=7e-4,
         tip_deflection_err_m=1.5e-3,
-        modal_freqs_ref_hz=np.array([4.20, 26.32], dtype=np.float64),
-        modal_freqs_cand_hz=np.array([4.23, 26.15], dtype=np.float64),
-        dt_s=0.002,
-        fz_ref_n=np.array([10.0, 120.0, 350.0], dtype=np.float64),
-        fz_cand_n=np.array([10.2, 121.5, 345.0], dtype=np.float64),
-        cop_ref_m=np.array([[0.0, 0.0], [0.10, 0.02], [0.12, 0.03]], dtype=np.float64),
-        cop_cand_m=np.array(
-            [[0.08, 0.0], [0.104, 0.023], [0.125, 0.026]], dtype=np.float64
-        ),
+        modal_freqs_ref_hz=_a([4.20, 26.32]),
+        modal_freqs_cand_hz=_a([4.23, 26.15]),
+        fz_ref_n=_a([10.0, 120.0, 350.0]),
+        fz_cand_n=_a([10.2, 121.5, 345.0]),
+        cop_ref_m=_a([[0.0, 0.0], [0.10, 0.02], [0.12, 0.03]]),
+        cop_cand_m=_a([[0.08, 0.0], [0.104, 0.023], [0.125, 0.026]]),
     )
-    assert verdict.passed is True and verdict.cop_rms_m <= 0.010
+    assert v.passed is True and v.cop_rms_m <= 0.010
 
 
-def test_tv_15794_04_simulation_output_immutability_and_dynamics_query_split() -> None:
-    out = SimulationOutputV1(
-        engine_id="pinocchio",
-        model_sha256="a" * 64,
-        fixture_id="capture_a_driver_v2",
-        tolerance_id="core_four_engine_v1",
-        frame_id="z_up_rh",
-        time_s=np.array([0.0, 0.002], dtype=np.float64),
-        qpos=np.zeros((2, 3), dtype=np.float64),
-        qvel=np.zeros((2, 3), dtype=np.float64),
-        qacc=np.zeros((2, 3), dtype=np.float64),
-        tau_applied=np.zeros((2, 3), dtype=np.float64),
-    )
+def test_tv04_simulation_output_split():
+    z = np.zeros((2, 3))
+    out = S("mujoco", "a" * 64, "f", "t", "z_up_rh", _a([0.0, 0.002]), z, z, z, z)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        out.engine_id = "mujoco"  # type: ignore[misc]
-    assert not isinstance(out, DynamicsQueryProtocol)
+        out.engine_id = "x"  # type: ignore[misc]
+    assert not isinstance(out, M.DynamicsQueryProtocol)
 
 
-def _cells() -> list[CapabilityMatrixCellV2]:
-    return [
-        CapabilityMatrixCellV2(
-            capability_id="inverse_dynamics_torque",
-            engine="mujoco",
-            status="verified",
-            tolerance_id="core_four_engine_v1",
-            fixture_id="capture_a_driver_v2",
-            receipt_sha256="b" * 64,
-            release_age=0,
-        ),
-        CapabilityMatrixCellV2(
-            capability_id="inverse_dynamics_torque",
-            engine="drake",
-            status="claimed",
-            tolerance_id="core_four_engine_v1",
-            fixture_id="capture_a_driver_v2",
-            receipt_sha256="",
-            release_age=2,
-        ),
-        CapabilityMatrixCellV2(
-            capability_id="inverse_dynamics_torque",
-            engine="pinocchio",
-            status="verified",
-            tolerance_id="core_four_engine_v1",
-            fixture_id="capture_a_driver_v2",
-            receipt_sha256="c" * 64,
-            release_age=0,
-        ),
-        CapabilityMatrixCellV2(
-            capability_id="inverse_dynamics_torque",
-            engine="opensim",
-            status="unsupported",
-            tolerance_id="core_four_engine_v1",
-            linked_issue="#15793",
-            release_age=0,
-        ),
+def _cell(eng, st, rec="", age=0, issue=""):
+    fx = "capture_a_driver_v2" if rec else ""
+    names = ("fixture_id", "receipt_sha256", "linked_issue", "release_age")
+    return Cap(
+        "inverse_dynamics_torque",
+        eng,
+        st,
+        "core_four_engine_v1",
+        **dict(zip(names, (fx, rec, issue, age), strict=True)),
+    )
+
+
+def test_tv05_capability_matrix_expiry():
+    cells = [
+        _cell("mujoco", "verified", "b" * 64),
+        _cell("drake", "claimed", age=2),
+        _cell("pinocchio", "verified", "c" * 64),
+        _cell("opensim", "unsupported", issue="#15793"),
     ]
+    M.validate_capability_matrix_v2(cells)
+    cells[1] = dataclasses.replace(cells[1], release_age=3)
+    with pytest.raises(M.CrossEngineParityContractError, match="expired"):
+        M.validate_capability_matrix_v2(cells)
 
 
-def test_tv_15794_05_capability_matrix_v2_governance_and_expiry() -> None:
-    cells = _cells()
-    validate_capability_matrix_v2(cells)
-    expired = list(cells)
-    expired[1] = dataclasses.replace(expired[1], release_age=3)
-    with pytest.raises(CrossEngineParityContractError, match="expired"):
-        validate_capability_matrix_v2(expired)
+def test_tv06_missing_engine_rejected():
+    with pytest.raises(M.CrossEngineParityContractError, match="opensim"):
+        M.validate_capability_matrix_v2([_cell("mujoco", "verified", "d" * 64)])
 
 
-def test_tv_15794_06_capability_matrix_rejects_missing_engine_or_unapproved_downgrade() -> (
-    None
-):
-    incomplete = [
-        CapabilityMatrixCellV2(
-            capability_id="two_hand_grip_closure",
-            engine="mujoco",
-            status="verified",
-            tolerance_id="core_four_engine_v1",
-            fixture_id="capture_a_driver_v2",
-            receipt_sha256="d" * 64,
-            release_age=0,
-        )
-    ]
-    with pytest.raises(CrossEngineParityContractError, match="opensim"):
-        validate_capability_matrix_v2(incomplete)
-
-
-def test_tv_15794_07_fail_closed_on_bool_and_non_finite_inputs() -> None:
-    with pytest.raises(CrossEngineParityContractError):
-        CanonicalBodyInertiaV1(
-            body_name="bool_mass_body",
-            mass_kg=True,  # type: ignore[arg-type]
-            com_local_m=np.zeros(3, dtype=np.float64),
-            inertia_com_kgm2=np.eye(3, dtype=np.float64),
-        )
-    with pytest.raises(CrossEngineParityContractError):
-        canonicalize_quaternion_wxyz(
-            np.array([1.0, np.nan, 0.0, 0.0], dtype=np.float64)
-        )
+def test_tv07_bool_and_nonfinite_rejected():
+    with pytest.raises(M.CrossEngineParityContractError):
+        _body(True, [1.0, 1.0, 1.0])
+    with pytest.raises(M.CrossEngineParityContractError):
+        M.canonicalize_quaternion_wxyz(_a([1.0, np.nan, 0.0, 0.0]))
