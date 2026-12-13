@@ -367,6 +367,11 @@ def _resolve_engines(selected: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Regenerate humanoid model artifacts for the selected engines.
+
+    Returns 0 on success, 1 if any engine build raised, and 2 for an
+    unusable input path or unsupported engine.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--engine",
