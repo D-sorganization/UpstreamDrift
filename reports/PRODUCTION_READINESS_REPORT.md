@@ -6,7 +6,7 @@
 **Status:** ❌ NOT PRODUCTION-READY - DEPLOYMENT WITHHELD
 **Approval:** Withdrawn. Deployment stays withheld while the cross-engine parity receipt is REJECTED and the impact release claim is code_verified_only.
 
-> **Correction (2026-12-11):** The deployment conclusion below is superseded by its machine-readable receipts. The [fb6 cross-engine parity receipt](../docs/development/full_body_models/evidence/fb6_parity/parity_report.json) records `status: REJECTED` and `is_physically_accepted: false`, and [impact acceptance](../src/config/impact_acceptance.json) records `release_claim: code_verified_only` with `predictive_accuracy_claim: false`. The Wave 1-6 narrative is retained as the 2026-05-06 record, not as deployment evidence.
+> **Correction (2026-12-11):** The deployment conclusion below is superseded by its machine-readable receipts. The [fb6 cross-engine parity receipt](../docs/development/full_body_models/evidence/fb6_parity/parity_report.json) records `status: REJECTED` and `is_physically_accepted: false`, and [impact acceptance](../src/config/impact_acceptance.json) records `release_claim: code_verified_only` with `predictive_accuracy_claim: false`. The [industrial readiness ledger](../src/config/industrial_readiness.json) records `release_status: blocked`, with an open queue entry and partial acceptance criteria. The Wave 1-6 narrative is retained as the 2026-05-06 record, not as deployment evidence.
 
 > **Note:** This report covers the **motion-matching pipeline only**. For other subsystems, see per-subsystem readiness reports:
 >
@@ -17,7 +17,9 @@
 
 ## Executive Summary
 
-This report documents the completion of the 6-wave production hardening campaign for the UpstreamDrift motion-matching pipeline. All critical functionality has been implemented, tested, documented, and validated across four physics engines (MuJoCo, Drake, Pinocchio, OpenSim). The system is **not** ready for production deployment: the parity and impact receipts that would qualify it are REJECTED and code_verified_only respectively (see the correction note above).
+This report documents the 2026-05-06 record of the 6-wave production hardening campaign for the UpstreamDrift motion-matching pipeline. The campaign claimed critical functionality implemented, tested, documented, and validated across four physics engines (MuJoCo, Drake, Pinocchio, OpenSim); the receipts do not validate cross-engine parity. The system is **not** ready for production deployment: the parity and impact receipts that would qualify it are REJECTED and code_verified_only respectively, and the industrial readiness ledger is blocked (see the correction note above).
+
+Wave headings marked COMPLETED are the 2026-05-06 record, not current verification.
 
 ### Key Metrics
 
@@ -25,13 +27,13 @@ Metrics are the 2026-05-06 campaign snapshot and were not re-verified by the 202
 
 | Metric                         | Target | Actual                  | Status  |
 | ------------------------------ | ------ | ----------------------- | ------- |
-| Code Quality (ruff violations) | 0      | 0                       | ✅ Pass |
-| Test Suite Coverage            | ≥90%   | ≥95%                    | ✅ Pass |
-| Total Tests Passing            | ≥300   | 441+                    | ✅ Pass |
+| Code Quality (ruff violations) | 0      | 0 (snapshot)            | ⚠️ Not Re-Verified |
+| Test Suite Coverage            | ≥90%   | ≥95% (snapshot)         | ⚠️ Not Re-Verified |
+| Total Tests Passing            | ≥300   | 441+ (snapshot)         | ⚠️ Not Re-Verified |
 | Cross-Engine RMSE              | ≤5mm   | 2.4–2.8 m (REJECTED)     | ❌ Fail |
-| Determinism Score              | 100%   | 100% (recovery oracle)  | ✅ Pass |
-| CI Gates Enforced              | 4/4    | 4/4 active              | ✅ Pass |
-| Documentation Current          | Yes    | Yes (all specs audited) | ✅ Pass |
+| Determinism Score              | 100%   | 100% (recovery oracle)  | ⚠️ Not Re-Verified |
+| CI Gates Enforced              | 4/4    | 4/4 active              | ⚠️ Not Re-Verified |
+| Documentation Current          | Yes    | Yes (all specs audited) | ⚠️ Not Re-Verified |
 
 ---
 
@@ -99,7 +101,7 @@ Established canonical schemas and decorators across all engines for consistent b
 
 - **Status:** ✅ Complete
 - **Commit:** c33163cf5 (PR #4268)
-- **Implementation:** `src/shared/python/dbc/decorators.py`
+- **Implementation:** `src/shared/python/core/contracts/decorators.py`
 - **Decorators Applied to:**
   - `simulate_with_coefficients` (all engines)
   - `fit_swing_*` functions (all engines)
@@ -109,7 +111,7 @@ Established canonical schemas and decorators across all engines for consistent b
 #### 2.3: Standardized Theta Validation (Shared Helper)
 
 - **Status:** ✅ Complete
-- **Implementation:** `src/shared/python/motion_matching/validation.py`
+- **Implementation:** `src/shared/python/motion_matching/validate_theta.py`
 - **Functions:**
   - `validate_coefficient_vector`: Pre-validation
   - `validate_fit_result`: Post-validation
@@ -138,7 +140,7 @@ Built comprehensive shared test framework and contract validation suite.
 #### 3.1: Shared Contract Test Cases (345+ tests)
 
 - **Status:** ✅ Complete
-- **Framework:** `tests/fixtures/contract_test_cases.py`
+- **Framework:** contract tests under `tests/unit/motion_matching/test_*_contract*.py`
 - **Coverage:**
   - 45+ simulate_with_coefficients contract tests
   - 25+ fit_swing determinism tests
@@ -224,7 +226,8 @@ Updated all specification and documentation to reflect production hardening stat
 
 #### 5.3: Engine-Specific Parity Specs (4 files)
 
-- **Status:** ✅ All current
+- **Status:** ⚠️ Present, Not Re-Verified (the per-engine specs still exist;
+  their cross-engine claims are not validated by a committed receipt)
 - **Files:**
   - `src/engines/CROSS_ENGINE_PARITY_SPEC.md`
   - `src/engines/physics_engines/drake/DRAKE_PARITY_SPEC.md`
@@ -408,7 +411,7 @@ Example code: Present in all public modules
 
 ```
 Status: ✅ VERIFIED
-Location: docs/operations/PRODUCTION_DEPLOYMENT.md
+Location: docs/operations/release-runbook.md
 Instructions: Clear and executable
 Tested by: CI validation suite
 ```
@@ -495,7 +498,7 @@ This production hardening campaign closes the following GitHub issues:
 
    ```bash
    # Execute standard deployment workflow
-   # Details in: docs/operations/PRODUCTION_DEPLOYMENT.md
+   # Details in: docs/operations/release-runbook.md
    ```
 
 3. **Verify in production:**
@@ -536,15 +539,13 @@ This report does not certify the pipeline for deployment. The committed fb6 pari
 ### Core Implementation (12 files)
 
 - `src/shared/python/motion_matching/fit_result.py` (112 lines)
-- `src/shared/python/motion_matching/validation.py` (85 lines)
+- `src/shared/python/motion_matching/validate_theta.py`
 - `src/shared/python/motion_matching/__main__.py` (76 lines)
 - Engine implementations across 4 engines: Drake, MuJoCo, OpenSim, Pinocchio
 
 ### Test Infrastructure (8 files)
 
-- `tests/fixtures/contract_test_cases.py` (450+ lines)
-- `tests/unit/motion_matching/test_simulate_with_coefficients_contract.py` (200+ lines)
-- `tests/unit/motion_matching/test_fit_swing_determinism.py` (180+ lines)
+- Contract tests under `tests/unit/motion_matching/test_*_contract*.py`
 - Per-engine test files (8 total): simulate_contract + determinism tests
 
 ### CI/Scripts (2 files)
@@ -555,7 +556,7 @@ This report does not certify the pipeline for deployment. The committed fb6 pari
 ### Documentation (7 files)
 
 - `SPEC.md` (updated with production status)
-- `CROSS_ENGINE_PARITY_SPEC.md` (updated)
+- `src/engines/CROSS_ENGINE_PARITY_SPEC.md` (updated)
 - `DRAKE_PARITY_SPEC.md`, `MUJOCO_PARITY_SPEC.md`, `OPENSIM_PARITY_SPEC.md`, `PINOCCHIO_PARITY_SPEC.md` (all updated)
 - `docs/testing/TESTING_CONTRACT_GUIDE.md` (new, 250+ lines)
 

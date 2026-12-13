@@ -9,17 +9,19 @@
       "path": "reports/PRODUCTION_READINESS_REPORT.md",
       "receipts": [
         "docs/development/full_body_models/evidence/fb6_parity/parity_report.json",
-        "src/config/impact_acceptance.json"
+        "src/config/impact_acceptance.json",
+        "src/config/industrial_readiness.json"
       ]
     },
     {
       "path": "docs/engines/engine_capabilities.md",
       "receipts": [
-        "src/config/engine_capability_matrix.v2.json"
+        "src/config/engine_capability_matrix.v2.json",
+        "docs/validation/cross_engine_v1.json"
       ]
     }
   ],
-  "disqualifying_statuses": ["blocked", "rejected"],
+  "disqualifying_statuses": ["blocked", "rejected", "blocked_by_closed_unmerged_dependencies"],
   "disqualifying_release_claims": ["code_verified_only"],
   "unverified_statuses": ["claimed", "open", "partial", "unverified", "pending"],
   "deployment_claim_patterns": [
@@ -28,7 +30,10 @@
     "ready for (?:immediate )?production deployment",
     "suitable for (?:immediate )?deployment",
     "physically accepted",
-    "parity (?:is )?accepted"
+    "parity (?:is )?accepted",
+    "cross-engine validation.*\\bfull\\b",
+    "all engines agree",
+    "empirically verified"
   ],
   "qualifier_patterns": [
     "\\bnot\\b",
