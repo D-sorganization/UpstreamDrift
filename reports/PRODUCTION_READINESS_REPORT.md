@@ -226,10 +226,14 @@ Updated all specification and documentation to reflect production hardening stat
 
 #### 5.3: Engine-Specific Parity Specs (4 files)
 
-- **Status:** ✅ All current
+- **Status:** ⚠️ Present, Not Re-Verified (the per-engine specs still exist;
+  their cross-engine claims are not validated by a committed receipt)
 - **Files:**
-  - `src/engines/CROSS_ENGINE_PARITY_SPEC.md` (the per-engine parity specs no
-    longer exist; their claims were folded into the shared spec)
+  - `src/engines/CROSS_ENGINE_PARITY_SPEC.md`
+  - `src/engines/physics_engines/drake/DRAKE_PARITY_SPEC.md`
+  - `src/engines/physics_engines/mujoco/MUJOCO_PARITY_SPEC.md`
+  - `src/engines/physics_engines/opensim/OPENSIM_PARITY_SPEC.md`
+  - `src/engines/physics_engines/pinocchio/PINOCCHIO_PARITY_SPEC.md`
 
 #### 5.4: docs/testing/TESTING_CONTRACT_GUIDE.md
 
@@ -553,6 +557,7 @@ This report does not certify the pipeline for deployment. The committed fb6 pari
 
 - `SPEC.md` (updated with production status)
 - `src/engines/CROSS_ENGINE_PARITY_SPEC.md` (updated)
+- `DRAKE_PARITY_SPEC.md`, `MUJOCO_PARITY_SPEC.md`, `OPENSIM_PARITY_SPEC.md`, `PINOCCHIO_PARITY_SPEC.md` (all updated)
 - `docs/testing/TESTING_CONTRACT_GUIDE.md` (new, 250+ lines)
 
 **Total Lines of Code:** 26,571 (all <1200 per file)  
