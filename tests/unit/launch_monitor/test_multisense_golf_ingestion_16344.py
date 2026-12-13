@@ -158,6 +158,24 @@ def test_non_numeric_start_time_fails_closed(tmp_path: Path) -> None:
         import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
 
 
+def test_negative_start_time_fails_closed(tmp_path: Path) -> None:
+    """Epoch seconds before 1970 are not a MultiSenseGolf capture time."""
+    cells = ROWS[0].split(",")
+    cells[2] = "-5"
+
+    with pytest.raises(ValueError, match="Swing Start Time"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
+def test_unrepresentable_start_time_fails_closed(tmp_path: Path) -> None:
+    """A finite but overflowing start time must not leak a pandas OverflowError."""
+    cells = ROWS[0].split(",")
+    cells[2] = "1e20"
+
+    with pytest.raises(ValueError, match="Swing Start Time"):
+        import_multisense_golf_annotations(_write(tmp_path, rows=(",".join(cells),)))
+
+
 def test_analysis_context_round_trips_the_v2_contract(tmp_path: Path) -> None:
     session = import_multisense_golf_annotations(_write(tmp_path))
 

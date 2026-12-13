@@ -160,12 +160,27 @@ def _swing_label(raw: pd.Series) -> pd.Series:
     return numbers.astype(str)
 
 
-def _start_seconds(raw: pd.Series) -> pd.Series:
-    """Return finite swing start times in seconds; never a silent ``NaT``."""
-    start = pd.to_numeric(raw.str.strip(), errors="coerce")
-    if not np.isfinite(start.to_numpy(dtype=float)).all():
+def _captured_at(raw: pd.Series) -> pd.Series:
+    """Return UTC capture times from the published swing start seconds.
+
+    ``Swing Start Time (s)`` is published as Unix epoch seconds. A blank,
+    non-numeric or non-finite cell, a pre-1970 epoch, and a finite value beyond
+    the representable timestamp range are all rejected with the column name --
+    never coerced to ``NaT``, and never surfaced as a pandas ``OverflowError``.
+    """
+    seconds = pd.to_numeric(raw.str.strip(), errors="coerce")
+    values = seconds.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
         raise ValueError(f"MultiSenseGolf '{_START_TIME}' must be a finite number")
-    return start
+    if (values < 0).any():
+        raise ValueError(f"MultiSenseGolf '{_START_TIME}' must not be negative")
+    try:
+        return pd.to_datetime(seconds, unit="s", utc=True)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(
+            f"MultiSenseGolf '{_START_TIME}' is outside the representable "
+            "timestamp range"
+        ) from exc
 
 
 def _shot_id(player: str, swing: str) -> str:
@@ -182,7 +197,7 @@ def _identity_frame(raw: pd.DataFrame) -> pd.DataFrame:
             "MultiSenseGolf annotations repeat a (participant, swing): "
             f"duplicate {sorted(set(pairs[pairs.duplicated()]))}"
         )
-    start = _start_seconds(raw[_START_TIME])
+    captured_at = _captured_at(raw[_START_TIME])
     return pd.DataFrame(
         {
             "shot_id": [_shot_id(p, s) for p, s in zip(players, swings, strict=True)],
@@ -191,7 +206,7 @@ def _identity_frame(raw: pd.DataFrame) -> pd.DataFrame:
             "monitor_vendor": _PUBLISHER,
             "monitor_model": "",
             "software_version": "",
-            "captured_at": pd.to_datetime(start, unit="s", utc=True),
+            "captured_at": captured_at,
             "player": players,
             "dataset_id": MULTISENSE_GOLF_DATASET_ID,
             "observation_kind": "shot",
