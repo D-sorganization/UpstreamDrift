@@ -169,4 +169,6 @@ def test_committed_pilot_fixture_validates_and_stays_under_ceiling() -> None:
     )
     raw = fixture_path.read_bytes()
     assert 0 < len(raw) < MAX_FIXTURE_BYTES
-    validate_affinedrift_fixture(json.loads(raw.decode("utf-8")))
+    payload = json.loads(raw.decode("utf-8"))
+    validate_affinedrift_fixture(payload)
+    assert payload["provenance"]["fixture_id"] == "synthetic-pilot-placeholder"
