@@ -41,6 +41,7 @@ from .contracts import (
     MotionMatchingResult,
     MotionTrajectory,
     SkeletonRig,
+    StrictPhysicalModel,
 )
 from .matching.base import MatchingBackendType
 
@@ -127,7 +128,7 @@ class StageResult:
 # =============================================================================
 
 
-class AdapterOverride(BaseModel):
+class AdapterOverride(StrictPhysicalModel):
     """Adapter override configuration."""
 
     format: str = Field(..., description="Source format (c3d, trc, bvh, etc.)")
@@ -136,7 +137,7 @@ class AdapterOverride(BaseModel):
     )
 
 
-class PreprocessingStep(BaseModel):
+class PreprocessingStep(StrictPhysicalModel):
     """Preprocessing step configuration."""
 
     name: str = Field(..., description="Step name")
@@ -144,7 +145,7 @@ class PreprocessingStep(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict, description="Step parameters")
 
 
-class PipelineConfig(BaseModel):
+class PipelineConfig(StrictPhysicalModel):
     """
     Pipeline configuration.
 
@@ -194,10 +195,7 @@ class PipelineConfig(BaseModel):
         ),
     )
 
-    class Config:
-        """Pydantic config."""
-
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
 # =============================================================================
