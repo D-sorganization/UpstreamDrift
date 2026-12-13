@@ -2,7 +2,6 @@
 import numpy as np
 import pytest
 from sidekick.process_calculators.syngas_water_calculator import (
-    STANDARD_BASIS,
     SyngasComposition,
     SyngasWaterCalculator,
     WaterContentResult,
@@ -132,14 +131,6 @@ def test_generate_water_content_curve(calc: SyngasWaterCalculator) -> None:
     df = calc.generate_water_content_curve(1.0, (20, 50), 3)
     assert len(df) == 3
     assert "water_mole_fraction" in df.columns
-    # Every curve row is unit-tagged: actual g/m3, lb/MMscf, and the basis.
-    for column in (
-        "water_content_g_per_m3",
-        "water_content_lb_per_mmscf",
-        "standard_basis",
-    ):
-        assert column in df.columns
-    assert set(df["standard_basis"]) == {STANDARD_BASIS}
 
 
 def test_quick_functions() -> None:

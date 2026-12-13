@@ -712,12 +712,9 @@ class SyngasWaterCalculator:
                 {
                     "temperature_c": temp,
                     "water_content_mg_nm3": result.water_content_mg_per_nm3,
-                    "water_content_g_per_m3": result.water_content_g_per_m3,
-                    "water_content_lb_per_mmscf": result.water_content_lb_per_mmscf,
                     "water_content_ppmv": result.water_content_ppmv,
                     "water_mole_fraction": result.mole_fraction_water,
                     "vapor_pressure_bar": result.vapor_pressure_bar,
-                    "standard_basis": result.standard_basis,
                 }
             )
 
