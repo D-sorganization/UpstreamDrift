@@ -191,3 +191,54 @@ def warn_if_deprecated(spec: Mapping[str, Any], field: str) -> None:
 def reset_deprecation_warnings() -> None:
     """Forget which deprecations were logged (tests, long-lived hosts)."""
     _warn_once.cache_clear()
+
+
+def _spec_mapping(
+    spec: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """The ``subject`` block and ``spec`` itself, each a mapping or empty."""
+    if not isinstance(spec, Mapping):
+        raise TypeError(f"spec must be a mapping, got {type(spec).__name__}")
+    subject = spec.get("subject")
+    return (subject if isinstance(subject, Mapping) else {}), spec
+
+
+def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
+    """Whether ``spec`` carries the current model's wrist revision."""
+    current = _registry().current.spec_revision_configuration
+    revision = spec.get("spec_revision")
+    return (
+        spec.get("spec_revision_configuration") == current
+        or subject.get("spec_revision_configuration") == current
+        or (isinstance(revision, Mapping) and revision.get("configuration") == current)
+    )
+
+
+def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
+    """The ``field`` backend a spec resolves to (#15648 draw-time fallback).
+
+    Preconditions: ``field`` is a known selector; a declared handedness is
+    ``"right"`` or ``"left"``; a declared backend is a known value.
+    Postconditions: an explicit backend wins; a revised spec gets the
+    current backend; an unrevised spec gets the deprecated default and
+    logs its deprecation once per process.
+
+    Raises:
+        ValueError: an unknown field, handedness or backend (fail-closed).
+    """
+    if field not in _FIELDS:
+        raise ValueError(f"unknown golfer model field {field!r}")
+    subject, flat = _spec_mapping(spec)
+    handedness = flat.get("handedness", subject.get("handedness"))
+    if handedness is not None and handedness not in ("right", "left"):
+        raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
+    allowed, default = _FIELDS[field]
+    explicit = subject.get(field, flat.get(field))
+    if explicit is not None:
+        value = _known(field, str(explicit))
+        warn_if_deprecated(spec, field)
+        return value
+    if _is_revised(spec, subject):
+        return str(getattr(_registry().current, field))
+    warn_if_deprecated(spec, field)
+    return default
