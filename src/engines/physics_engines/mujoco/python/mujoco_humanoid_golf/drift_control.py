@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from src.shared.python.contracts import require_strict_float64_vector
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -71,6 +72,22 @@ class DriftControlResult:
     control_actuation_component: np.ndarray
     control_constraint_component: np.ndarray | None
 
+    # Spec §4 oracle names (#16527): aliases of the canonical fields above.
+    @property
+    def qacc_full(self) -> np.ndarray:
+        """Alias of ``full_acceleration`` (independent ``data.qacc`` oracle)."""
+        return self.full_acceleration
+
+    @property
+    def qacc_drift(self) -> np.ndarray:
+        """Alias of ``drift_acceleration`` (zero-control oracle)."""
+        return self.drift_acceleration
+
+    @property
+    def qacc_control(self) -> np.ndarray:
+        """Alias of ``control_acceleration``."""
+        return self.control_acceleration
+
 
 class DriftControlDecomposer:
     """Decompose acceleration into drift and control components (Guideline F).
@@ -96,14 +113,23 @@ class DriftControlDecomposer:
         >>> print(f"Control contribution: {result.control_acceleration}")
     """
 
-    def __init__(self, model: mujoco.MjModel) -> None:
+    def __init__(
+        self, model: mujoco.MjModel, data: mujoco.MjData | None = None
+    ) -> None:
         """Initialize decomposer.
 
         Args:
             model: MuJoCo model
+            data: Optional caller ``MjData`` (shape-validated against
+                ``model.nq``; analysis always uses private copies so caller
+                state cannot mutate a decomposition mid-flight).
         """
         if model is None:
             raise ValueError("model must be provided")
+        if data is not None and len(data.qpos) != model.nq:
+            raise ValueError(
+                f"data.qpos must have length {model.nq}, got {len(data.qpos)}"
+            )
         self.model = model
 
         # Create private data structures for thread-safe analysis
@@ -227,8 +253,10 @@ class DriftControlDecomposer:
         Raises:
             ValueError: If superposition fails (residual > 1e-5)
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
+        # DbC-16527-01/02 pre-coercion hygiene, before any array assignment.
+        qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
+        qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
+        ctrl = require_strict_float64_vector(ctrl, "ctrl", length=self.model.nu)
         qacc_full = self._compute_full_acceleration(qpos, qvel, ctrl)
 
         qacc_drift, _, qacc_drift_gravity, qacc_drift_velocity = (
