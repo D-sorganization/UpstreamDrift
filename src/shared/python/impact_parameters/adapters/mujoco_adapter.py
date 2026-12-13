@@ -8,9 +8,11 @@ wrap a MuJoCo model, so :func:`clubhead_series_from_myosuite` delegates here.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..clubhead_series import ClubheadSeries
 from .club_face import (
@@ -59,6 +61,72 @@ def clubhead_series_from_mujoco(
         pos[i], rot[i] = point, data.xmat[body].reshape(3, 3)
         lin[i], ang[i] = jacp @ v[i], jacr @ v[i]
     return rigid_body_series(t, pos, rot, lin, ang, spec)
+
+
+def clubhead_site_and_body(model: Any, site_name: str) -> tuple[int, str]:
+    """Site id and owning body name of a named MuJoCo site.
+
+    Raises ``ValueError`` when the site does not exist or its body is unnamed.
+    """
+    import mujoco
+
+    site = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site_name)
+    if site < 0:
+        raise ValueError(f"MuJoCo model has no site named {site_name!r}")
+    body = mujoco.mj_id2name(
+        model, mujoco.mjtObj.mjOBJ_BODY, int(model.site_bodyid[site])
+    )
+    if body is None:
+        raise ValueError(f"site {site_name!r} belongs to an unnamed body")
+    return site, body
+
+
+def reference_face_degrees_from_mujoco(
+    spec_bytes: bytes, time_s: NDArray[np.float64], q: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Horizontal clubface angle of a spec-ordered reference, rendered in MuJoCo.
+
+    Preconditions: ``time_s`` is a finite strictly increasing clock and ``q``
+    holds finite float rows of ``(len(time_s), len(coordinate_order))`` in the
+    spec's coordinate order (the same-input reference guards enforce this
+    before delegating here, #14727).
+
+    Raises ``ValueError`` for a spec with no Clubhead frame or an unobservable
+    face.
+    """
+    import mujoco
+
+    from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
+        export_full_body_mjcf,
+    )
+    from src.shared.python.model_appearance.club_face import horizontal_face_angle_deg
+
+    from .club_face import club_face_spec_from_spec
+
+    document = json.loads(spec_bytes)
+    xml, meta = export_full_body_mjcf(spec_bytes)
+    if "Clubhead" not in meta["frame_sites"]:
+        raise ValueError("the spec has no Clubhead frame to measure")
+    model = mujoco.MjModel.from_xml_string(xml)
+    joints = [
+        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        for name in meta["coordinate_order"]
+    ]
+    qpos = np.tile(model.qpos0, (time_s.size, 1))
+    qvel = np.zeros((time_s.size, model.nv))
+    qpos[:, model.jnt_qposadr[joints]] = q
+    qvel[:, model.jnt_dofadr[joints]] = np.gradient(q, time_s, axis=0)
+    _, body = clubhead_site_and_body(model, meta["frame_sites"]["Clubhead"])
+    series = clubhead_series_from_mujoco(
+        model, time_s, qpos, qvel, body, club_face_spec_from_spec(document)
+    )
+    if series.face_normal is None:
+        raise ValueError(
+            f"the club face is unobservable: {series.face_unobservable_reason}"
+        )
+    return np.array(
+        [horizontal_face_angle_deg(n) for n in series.face_normal], dtype=np.float64
+    )
 
 
 def clubhead_series_from_myosuite(

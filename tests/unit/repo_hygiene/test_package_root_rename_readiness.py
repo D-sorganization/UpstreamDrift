@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -175,8 +176,22 @@ def test_the_tree_gate_scans_every_candidate_and_clears_it(tree_scan: dict) -> N
     assert not residual, "unrewritten root strings:\n  " + "\n  ".join(residual[:40])
 
 
+def _ensure_declared_pythonpath() -> None:
+    """Restore the declared pytest ``pythonpath`` roots if a prior test moved them.
+
+    ``pyproject.toml`` declares the repo root and ``src/shared/python`` as
+    import roots; other tests legitimately rewire ``sys.path``, so resolution
+    here must not depend on whatever order the shard ran in.
+    """
+    for root in (_REPO_ROOT, _REPO_ROOT / "src" / "shared" / "python"):
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+    importlib.invalidate_caches()
+
+
 def _resolved_origin(name: str) -> str:
     """Return the repository-relative file the interpreter resolves *name* from."""
+    _ensure_declared_pythonpath()
     spec = importlib.util.find_spec(name)
     assert spec is not None and spec.origin is not None, f"{name} does not resolve"
     return Path(spec.origin).resolve().relative_to(_REPO_ROOT).as_posix()

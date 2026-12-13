@@ -32,11 +32,14 @@ from .constants import (
     IAPWS_COEFFICIENTS,
     IAPWS_CRITICAL_PRESSURE,
     IAPWS_CRITICAL_TEMP,
-    IAPWS_TRIPLE_POINT_TEMP,
+    IAPWS_MAX_TEMPERATURE_C,
+    IAPWS_MIN_TEMPERATURE_C,
     MAGNUS_A,
     MAGNUS_B,
     MAGNUS_C,
     MMHG_TO_PA_CONV,
+    WATER_VAPOR_SCHEMA_MAX_C,
+    WATER_VAPOR_SCHEMA_MIN_C,
 )
 
 __all__ = [
@@ -57,6 +60,8 @@ PA_PER_HPA: float = 100.0
 # Maximum exponent for safe float64 exp() calls.  math.exp(709) is finite
 # but math.exp(710) overflows.  We use 700 as a conservative upper bound.
 _EXP_MAX_ARG: float = 700.0
+_EXP_MAX_VAL: float = math.exp(_EXP_MAX_ARG)
+_EXP_MIN_VAL: float = math.exp(-_EXP_MAX_ARG)
 
 # Natural log of 10, used to convert a base-10 Antoine exponent into the
 # argument of math.exp so the clamped safe_exp guard can be applied.
@@ -67,9 +72,10 @@ def safe_exp(x: float) -> float:
     """Compute ``exp(x)`` with clamping to prevent float64 overflow.
 
     For ``x > _EXP_MAX_ARG`` the result is clamped to ``exp(_EXP_MAX_ARG)``
-    (~1.01e+304).  For ``x < -_EXP_MAX_ARG`` the result is effectively 0.
-    This avoids ``RuntimeWarning: overflow encountered in exp`` when extreme
-    temperatures are pushed through the Buck / Magnus / IAPWS equations.
+    (~1.01e+304).  For ``x < -_EXP_MAX_ARG`` the result is effectively
+    ``exp(-_EXP_MAX_ARG)`` (~9.86e-305).  This avoids
+    ``RuntimeWarning: overflow encountered in exp`` when extreme temperatures
+    are pushed through the Buck / Magnus / IAPWS equations.
 
     Precondition:
         ``x`` must be a finite float (no NaN / inf).
@@ -78,8 +84,11 @@ def safe_exp(x: float) -> float:
     """
     if x is None:
         raise ValueError("x must be provided")
-    clamped = max(-_EXP_MAX_ARG, min(x, _EXP_MAX_ARG))
-    return float(math.exp(clamped))
+    if x > _EXP_MAX_ARG:
+        return _EXP_MAX_VAL
+    if x < -_EXP_MAX_ARG:
+        return _EXP_MIN_VAL
+    return float(math.exp(x))
 
 
 def antoine_pressure_pa(a: float, b: float, c: float, temperature_c: float) -> float:
@@ -172,16 +181,27 @@ def iapws_pressure_pa(temperature_c: float) -> float:
         Saturation pressure in Pascal.
 
     Raises:
-        ValueError: If the temperature is outside the IAPWS-IF97 saturation
-            range (triple point to critical point).
+        ValueError: If the temperature is outside the public schema interval
+            ``[0, 374]`` degC.
+
+    The correlation itself is valid on ``[0.01, 373.946]`` degC. Schema
+    endpoints 0.0 C and 374.0 C clamp onto that interval so the result stays
+    finite instead of failing a request the schema already accepted.
     """
     if temperature_c is None:
         raise ValueError("temperature_c must be provided")
-    temperature_k = temperature_c + CELSIUS_TO_KELVIN_OFFSET
+    if (
+        temperature_c < WATER_VAPOR_SCHEMA_MIN_C
+        or temperature_c > WATER_VAPOR_SCHEMA_MAX_C
+    ):
+        raise ValueError("Temperature out of IAPWS-IF97 range")
+    evaluation_c = min(
+        max(float(temperature_c), IAPWS_MIN_TEMPERATURE_C),
+        IAPWS_MAX_TEMPERATURE_C,
+    )
+    temperature_k = evaluation_c + CELSIUS_TO_KELVIN_OFFSET
     tc = IAPWS_CRITICAL_TEMP
     pc = IAPWS_CRITICAL_PRESSURE
-    if temperature_k < IAPWS_TRIPLE_POINT_TEMP or tc < temperature_k:
-        raise ValueError("Temperature out of IAPWS-IF97 range")
     theta = 1 - temperature_k / tc
     a = IAPWS_COEFFICIENTS
     ln_p = (
