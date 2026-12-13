@@ -11,15 +11,31 @@ import sys
 
 logger = logging.getLogger(__name__)
 
-# Mapping of engine names to their python module paths for direct execution
+# Mapping of engine names to their python module paths for direct execution.
+# Keys must be ``EngineType`` values: they are exactly the ``--engine``
+# choices the launcher advertises.
 ENGINE_MODULES: dict[str, str] = {
     "mujoco": "src.engines.physics_engines.mujoco.python.humanoid_launcher",
     "drake": "src.engines.physics_engines.drake.python.src.drake_gui_app",
     "pinocchio": "src.engines.physics_engines.pinocchio.python.pinocchio_golf.gui",
     "opensim": "src.engines.physics_engines.opensim.python.opensim_gui",
-    "myosuite": "src.engines.physics_engines.myosuite.python.myosuite_physics_engine",
+    "jaxsim": "src.launchers.jaxsim_dashboard",
     "pendulum": "src.engines.pendulum_models.python.pendulum_launcher",
+    "golf_swing_pendulum": "src.tools.golf_simulation_suite.__main__",
+    "putting_green": "src.tools.putting_green_gui.__main__",
 }
+
+# Advertised engines with no standalone desktop GUI. They are routed to the
+# web UI (``GOLF_DEFAULT_ENGINE`` preselects the engine) instead of exiting
+# with "Direct launch not available". ``ENGINE_MODULES`` and this set must
+# partition every ``EngineType`` value.
+WEB_ONLY_ENGINES: frozenset[str] = frozenset(
+    {
+        "myosim",  # MyoSuite's entry point exits: no standalone GUI.
+        "matlab_2d",  # Simscape models run through the web/MATLAB bridge.
+        "matlab_3d",
+    }
+)
 
 
 def get_engine_module(engine_name: str) -> str | None:

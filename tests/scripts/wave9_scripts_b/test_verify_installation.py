@@ -14,9 +14,44 @@ pytestmark = pytest.mark.unit
 
 def test_check_python_version_ok() -> None:
     ok, msg = mod.check_python_version()
-    # The test suite already runs on 3.10+, so this is always True
+    # The test suite already runs on a supported interpreter, so this is True
     assert ok
     assert "✓" in msg
+
+
+@pytest.mark.parametrize(
+    ("version_info", "expected_ok"),
+    [
+        ((3, 10, 6), False),
+        ((3, 11, 0), True),
+        ((3, 12, 9), True),
+        ((3, 13, 0), False),
+        ((3, 14, 1), False),
+    ],
+)
+def test_check_python_version_enforces_supported_range(
+    version_info: tuple[int, int, int], expected_ok: bool
+) -> None:
+    """pyproject requires-python is >=3.11,<3.13 -- both bounds must be enforced."""
+    ok, msg = mod.check_python_version(version_info)
+    assert ok is expected_ok
+    if expected_ok:
+        assert "✓" in msg
+    else:
+        assert "✗" in msg
+        assert ">=3.11,<3.13" in msg
+
+
+def test_check_python_version_names_unsupported_upper_bound() -> None:
+    ok, msg = mod.check_python_version((3, 13, 0))
+    assert not ok
+    assert "3.13" in msg
+    assert "<3.13" in msg
+
+
+def test_check_python_version_rejects_incomplete_version() -> None:
+    with pytest.raises(ValueError):
+        mod.check_python_version((3,))
 
 
 def test_check_virtualenv_returns_tuple() -> None:

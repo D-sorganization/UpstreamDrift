@@ -214,3 +214,27 @@ series, static support and stiffness checks do not establish uninterrupted
 forward dynamics of a muscle-driven full body, ground/contact calibration,
 private mocap agreement or all-model six-engine acceptance. Keep the existing
 inventory and publication gates open.
+
+## Club-Head Force and Energy Checks
+
+The MuJoCo kinematic force analyzer (#16541) uses instantaneous SI states
+and model masses and principal moments without fitted parameters. At the
+club-head body origin, the world translation Jacobian $J$ maps generalized
+velocity $v$ to point velocity. Given positive bias load $b$, solve
+$J^T F \simeq b$ by minimum-norm least squares. Only the representable
+component preserves virtual work. A point force cannot reproduce arbitrary
+joint torques. This diagnostic does not measure a grip wrench.
+
+For the separate inertial term $-m\dot Jv$, difference $J$ along $v$ at
+$\pm 10^{-6}$ s using MuJoCo quaternion integration. Project the tangent
+displacement onto $v$ to estimate elapsed time after scalar limit clipping.
+Mixed clipped directions can bias this approximation. Ball limits are not
+enforced by this kinematic derivative.
+
+Rigid-body energy sums $m\|v_{COM}\|^2/2$ and
+$\omega_p^T I_p\omega_p/2$ in joules. Rotate world angular velocity into
+each principal frame with the transpose of MuJoCo's inertial rotation.
+For the coupled free-body fixture with zero armature, require agreement
+with $v^T M v/2$ within $10^{-12}$ J. Using world rates directly gave
+29.5 J instead of 30.5 J of rotational energy. Reproduce these fixed-state
+checks with `python -m pytest tests/unit/engines/physics_engines/mujoco/mujoco_humanoid_golf/test_analyzer_physics.py`.

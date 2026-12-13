@@ -43,6 +43,9 @@ globals().update({name: getattr(_physics_constants, name) for name in __all__})
 # Use GRAVITY_FLOAT (9.80665 m/s²) everywhere; GRAVITY is preserved for backward
 # compatibility only.  New code MUST use GRAVITY_FLOAT.
 GRAVITY_FLOAT: float = float(GRAVITY_M_S2)
+# Canonical name used by the physics engines and analysis tools (#16606).
+# Never repeat the 9.80665 literal for a STANDARD_GRAVITY* name; alias this.
+STANDARD_GRAVITY: float = GRAVITY_FLOAT
 # Single source of truth for gravity magnitude (#6638 F5). Previously this was a
 # separate 9.80665 literal that drifted ~0.05 m/s^2 from GRAVITY_M_S2 (~9.80665),
 # silently undercutting cross-engine parity. ``GRAVITY`` is retained as a

@@ -108,7 +108,7 @@ function syncUI() {
   const pSpec = PUTTER_SPECS[state.putterType] || PUTTER_SPECS.th;
   const betaRad = (90.0 - state.psiLieDeg) * Math.PI / 180.0;
   const alApprox = (phys.tauNet / 0.38);
-  const tauS_mNm = 1000.0 * (-pSpec.mHead * L_CLUB * alApprox * pSpec.e_face + pSpec.mHead * 9.81 * Math.sin(betaRad) * (pSpec.e_back * Math.cos(phys.thRad) - pSpec.e_face * Math.sin(phys.thRad)));
+  const tauS_mNm = 1000.0 * (-pSpec.mHead * L_CLUB * alApprox * pSpec.e_face + pSpec.mHead * PuttingPhysics.GRAVITY_M_S2 * Math.sin(betaRad) * (pSpec.e_back * Math.cos(phys.thRad) - pSpec.e_face * Math.sin(phys.thRad)));
   document.getElementById('valShaftTorque').textContent = `${fmtSign(tauS_mNm, 1)} mN·m`;
   const preloadScale = Math.sqrt(0.85 / Math.max(state.tauPreload, 0.25));
   const adjSd4pt = (pSpec.sd4pt * (0.7 + 0.3 * preloadScale)).toFixed(3);

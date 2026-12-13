@@ -14,7 +14,7 @@ from src.shared.python import launcher_factory as lf
 @pytest.mark.unit
 def test_get_engine_module_known_engines():
     # Every known engine maps to a non-empty module string.
-    for name in ("mujoco", "drake", "pinocchio", "opensim", "myosuite", "pendulum"):
+    for name in ("mujoco", "drake", "pinocchio", "opensim", "jaxsim", "pendulum"):
         path = lf.get_engine_module(name)
         assert isinstance(path, str)
         assert path  # non-empty

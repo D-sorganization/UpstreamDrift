@@ -218,3 +218,59 @@ def test_legacy_scipy_method_names_are_untouched() -> None:
     )
     result = optimizer.optimize()
     assert isinstance(result.success, bool)
+
+
+# --- SHOW-C3 backend honesty (#14559) ---------------------------------------
+
+
+def test_scipy_backend_is_the_declared_dispatcher_fallback() -> None:
+    """Only the scipy entry may rely on ``SwingOptimizer``'s own scipy path."""
+    assert registry.require_backend("scipy").fallback is True
+
+
+def test_spline_trust_region_declares_its_public_facade() -> None:
+    """The C3 backend is facade-driven, not a ``SolveFn`` backend."""
+    spec = registry.require_backend("spline_trust_region")
+    assert spec.solve is None and spec.fallback is False
+    assert (
+        spec.entrypoint
+        == "src.shared.python.impact_optimization.solve_impact_trajectory"
+    )
+
+
+def test_declared_entrypoint_resolves_to_a_callable() -> None:
+    import importlib
+
+    spec = registry.require_backend("spline_trust_region")
+    assert spec.entrypoint is not None
+    module_name, _, attribute = spec.entrypoint.rpartition(".")
+    assert callable(getattr(importlib.import_module(module_name), attribute))
+
+
+def test_registered_backend_without_solve_fails_closed_with_its_facade() -> None:
+    """Selecting ``spline_trust_region`` must not reach scipy as a method name."""
+    from src.shared.python.optimization.swing_optimizer import SwingOptimizer
+
+    optimizer = SwingOptimizer(
+        GolferModel(),
+        ClubModel(),
+        OptimizationConfig(n_nodes=4, solver="spline_trust_region"),
+    )
+    with pytest.raises(registry.BackendNotAvailableError) as excinfo:
+        optimizer.optimize()
+    message = str(excinfo.value)
+    assert "spline_trust_region" in message
+    assert "solve_impact_trajectory" in message
+
+
+def test_fallback_backend_must_not_also_define_a_solve() -> None:
+    with pytest.raises(ValueError, match="fallback"):
+        registry.BackendSpec(
+            name="ambiguous",
+            problem_class="tests",
+            description="fallback and solve at once",
+            available=lambda: True,
+            install_hint="n/a",
+            solve=lambda *args: None,
+            fallback=True,
+        )

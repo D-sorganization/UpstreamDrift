@@ -16,8 +16,15 @@ from src.shared.python.core.error_utils import SimulationBusyError
 from src.sim_run.models import RunRequest
 from src.sim_run.store import SimulationRunStore
 from src.sim_run.worker import (
+    ControlUnresponsiveError,
+    EngineExecutionError,
     LinuxLimits,
     SimulationWorkerPool,
+    UnsupportedEngineError,
+    _require_control_response,
+    _require_real_step,
+    _rows_differ,
+    _runtime_engine_version,
     apply_linux_rlimits,
     reap_subprocess,
     run_simulation_job,
@@ -32,11 +39,11 @@ def run_store(tmp_path: Path) -> SimulationRunStore:
 @pytest.fixture
 def sample_request() -> RunRequest:
     return RunRequest(
-        engine_type="golf_swing_pendulum",
+        engine_type="pendulum",
         duration=1.0,
         timestep=0.01,
         initial_state={"q": [0.0, 0.0]},
-        timeout_seconds=5.0,
+        timeout_seconds=60.0,
     )
 
 
@@ -139,7 +146,10 @@ def test_successful_worker_execution(
     rec = run_store.create_run(sample_request)
     fin = SimulationWorkerPool(run_store, max_concurrency=2).execute_run(rec.run_id)
     assert fin.status == "succeeded" and fin.result and fin.result.success
-    assert fin.result.provenance.engine_type == "golf_swing_pendulum"
+    assert fin.result.provenance.engine_type == "pendulum"
+    assert fin.result.provenance.engine_version
+    assert fin.result.provenance.engine_version != "1.0.0"
+    assert fin.result.validation_status == "valid"
 
 
 @pytest.mark.unit
@@ -174,7 +184,86 @@ def test_linux_rlimits_contract() -> None:
 
 @pytest.mark.unit
 def test_run_simulation_job_direct(sample_request: RunRequest) -> None:
-    """Direct execution of run_simulation_job produces valid ResultEnvelope."""
+    """Direct execution records a real trajectory and the runtime engine version."""
     envelope = run_simulation_job(sample_request, run_id="run_direct_123")
     assert envelope.run_id == "run_direct_123" and envelope.success is True
     assert envelope.provenance.input_sha256 is not None
+    assert envelope.provenance.engine_version
+    assert envelope.provenance.engine_version != "1.0.0"
+    assert envelope.validation_status == "unvalidated"
+    rows = envelope.data["trajectory"]
+    assert len(rows) == 101
+    assert rows[-1][0] > rows[0][0]
+
+
+@pytest.mark.unit
+def test_run_simulation_job_rejects_engine_without_runtime() -> None:
+    """An engine with no registered runtime fails loud instead of stamping valid."""
+    request = RunRequest(engine_type="myosuite", duration=0.1, timestep=0.01)
+    with pytest.raises(UnsupportedEngineError, match="myosuite"):
+        run_simulation_job(request, run_id="run_unsupported")
+
+
+@pytest.mark.unit
+def test_worker_pool_marks_unsupported_engine_failed(
+    run_store: SimulationRunStore,
+) -> None:
+    """The worker subprocess exits nonzero and writes no success envelope."""
+    request = RunRequest(engine_type="myosuite", duration=0.1, timestep=0.01)
+    record = run_store.create_run(request)
+    finished = SimulationWorkerPool(run_store, max_concurrency=1).execute_run(
+        record.run_id
+    )
+    assert finished.status == "failed"
+    assert finished.error is not None and finished.error.code == "worker_error"
+    assert finished.result is None
+
+
+@pytest.mark.unit
+def test_require_real_step_rejects_frozen_clock() -> None:
+    """A step that never advances simulation time is not a real engine step."""
+    rows = [[0.0, 0.0, 0.0], [0.0, 0.1, 0.0]]
+    with pytest.raises(EngineExecutionError, match="advance"):
+        _require_real_step("pendulum", rows, 1)
+
+
+@pytest.mark.unit
+def test_require_real_step_rejects_missing_steps() -> None:
+    """A rollout shorter than the requested step count is refused."""
+    with pytest.raises(EngineExecutionError, match="steps"):
+        _require_real_step("pendulum", [[0.0, 0.0, 0.0]], 1)
+
+
+@pytest.mark.unit
+def test_require_real_step_rejects_non_finite_state() -> None:
+    """A non-finite state is never reported as a successful simulation."""
+    rows = [[0.0, 0.0, 0.0], [0.01, float("nan"), 0.0]]
+    with pytest.raises(EngineExecutionError, match="finite"):
+        _require_real_step("pendulum", rows, 1)
+
+
+@pytest.mark.unit
+def test_require_control_response_rejects_unresponsive_trajectory() -> None:
+    """Success is refused when control input does not change the trajectory."""
+    baseline = [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]]
+    with pytest.raises(ControlUnresponsiveError, match="respond"):
+        _require_control_response("pendulum", baseline, baseline)
+    with pytest.raises(ControlUnresponsiveError, match="respond"):
+        _require_control_response("pendulum", baseline, None)
+
+
+@pytest.mark.unit
+def test_rows_differ_compares_state_not_time() -> None:
+    """A shifted time column alone is not a control response."""
+    left = [[0.0, 1.0], [0.1, 2.0]]
+    right = [[0.0, 1.0], [0.2, 2.0]]
+    assert _rows_differ(left, right) is False
+    assert _rows_differ(left, [[0.0, 1.0], [0.1, 3.0]]) is True
+
+
+@pytest.mark.unit
+def test_runtime_engine_version_is_resolved_from_runtime() -> None:
+    """In-repo engines report the shipped runtime version, never a stub."""
+    from src.shared.python.version_info import resolve_app_version
+
+    assert _runtime_engine_version("pendulum") == resolve_app_version()

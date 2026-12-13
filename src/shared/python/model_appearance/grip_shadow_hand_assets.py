@@ -83,12 +83,16 @@ def shadow_hand_mjcf_path(
     trail: bool,
     handedness: str = "right",
 ) -> Path:
-    """Return ``right_hand.xml`` or ``left_hand.xml`` for trail/lead and handedness."""
+    """Return the standalone hand MJCF for trail/lead and handedness.
+
+    The ``*_hand_only.xml`` wrappers include the per-hand defaults fragment
+    (#16546) so the hand model stays self-contained without a scene floor.
+    """
     load_shadow_hand_provenance()
     if handedness not in ("right", "left"):
         raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
     use_right = bool(trail) ^ (handedness == "left")
-    name = "right_hand.xml" if use_right else "left_hand.xml"
+    name = "right_hand_only.xml" if use_right else "left_hand_only.xml"
     path = CANONICAL_HAND_ROOT / name
     if not path.is_file():
         raise ValueError(f"Shadow hand MJCF missing: {path}")

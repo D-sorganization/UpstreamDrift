@@ -12,6 +12,9 @@ how that outcome was produced is the probe's business.
 
 from __future__ import annotations
 
+import importlib
+import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -171,6 +174,83 @@ def _probe_lower_body_model(suite_root: Path) -> ProbeOutcome:
     )
 
 
+def _probe_api(_suite_root: Path) -> ProbeOutcome:
+    """Probe the FastAPI/Uvicorn stack instead of claiming it is available."""
+    missing: list[str] = []
+    for module_name in ("fastapi", "uvicorn"):
+        try:
+            importlib.import_module(module_name)
+        except ImportError:
+            missing.append(module_name)
+    if missing:
+        return ProbeOutcome(
+            available=False,
+            version=None,
+            message=(
+                f"API stack incomplete; missing: {', '.join(missing)}. "
+                "Install: pip install upstream-drift"
+            ),
+            missing=tuple(missing),
+        )
+    return ProbeOutcome(
+        available=True, version=None, message="API stack (fastapi + uvicorn) ready"
+    )
+
+
+def _matlab_executable() -> str | None:
+    """Return the MATLAB executable from the environment or ``PATH``."""
+    explicit = os.environ.get("MATLABEXE")
+    if explicit:
+        return explicit
+    matlab_root = os.environ.get("MATLAB_ROOT")
+    if matlab_root:
+        candidate = (
+            Path(matlab_root) / "bin" / ("matlab.exe" if os.name == "nt" else "matlab")
+        )
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("matlab")
+
+
+def _probe_matlab(suite_root: Path) -> ProbeOutcome:
+    """Probe the MATLAB engine, executable, and Simscape golf models.
+
+    MATLAB is never bundled in Docker, so every claim about it must come
+    from this runtime check rather than from a static feature entry.
+    """
+    missing: list[str] = []
+    try:
+        import matlab.engine  # noqa: F401
+    except ImportError:
+        missing.append("matlab.engine")
+
+    executable = _matlab_executable()
+    if executable is None:
+        missing.append("matlab executable")
+
+    model_root = suite_root / "src" / "engines" / "Simscape_Multibody_Models"
+    missing.extend(
+        name
+        for name in ("2D_Golf_Model", "3D_Golf_Model")
+        if not (model_root / name).is_dir()
+    )
+
+    if missing:
+        return ProbeOutcome(
+            available=False,
+            version=None,
+            message=(
+                f"MATLAB/Simscape unavailable; missing: {', '.join(missing)}. "
+                "Install MATLAB R2025b with Simscape Multibody "
+                "(docs/help/matlab_suite.md)."
+            ),
+            missing=tuple(missing),
+        )
+    return ProbeOutcome(
+        available=True, version=None, message=f"MATLAB/Simscape ready ({executable})"
+    )
+
+
 def _probe_torch(_suite_root: Path) -> ProbeOutcome:
     try:
         import torch  # type: ignore[import-untyped]
@@ -239,6 +319,8 @@ PROBES: dict[str, ProbeCallable] = {
     "lower_body_model": _probe_lower_body_model,
     "torch": _probe_torch,
     "rl": _probe_rl,
+    "api": _probe_api,
+    "matlab": _probe_matlab,
 }
 
 

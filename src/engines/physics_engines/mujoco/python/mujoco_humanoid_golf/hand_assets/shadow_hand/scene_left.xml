@@ -1,4 +1,7 @@
 <mujoco model="left_shadow_hand scene">
+  <default>
+    <include file="left_hand_defaults.xml"/>
+  </default>
   <include file="left_hand.xml"/>
 
   <statistic extent="0.3" center="0.3 0 0"/>
