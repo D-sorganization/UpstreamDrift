@@ -4,16 +4,24 @@
 
 This document explicitly states which features are supported by which physics engines,
 with known limitations, tolerance targets, and reference tests per
-`docs/assessments/project_design_guidelines.qmd` Guideline M1.
+`docs/project_design_guidelines.qmd` Guideline M1.
 
 **Last Updated**: July 24, 2026
 **Corrected**: December 11, 2026 (receipt cross-check)
+**Corrected**: December 12, 2026 (cross-engine receipt parity, #16604)
 
 **Capability Receipt**: The machine-readable matrix is
 [`engine_capability_matrix.v2.json`](../../src/config/engine_capability_matrix.v2.json).
 Every engine capability cell in it is `claimed`, not verified: a verified cell
 requires a fixture id and a tolerance id. The ✅ Full rows below are
 implementation claims, not parity evidence.
+
+**Cross-Engine Receipt**: The differential-testing report and its
+machine-readable receipt
+([`cross_engine_v1.md`](../validation/cross_engine_v1.md),
+[`cross_engine_v1.json`](../validation/cross_engine_v1.json)) record
+`status: blocked_by_closed_unmerged_dependencies` with 0 comparisons, so no
+cross-engine agreement is established.
 
 **JaxSim Taxonomy Update**: May 30, 2026 (#6651)
 
@@ -61,7 +69,7 @@ trajectories**. See the normative contract in
 | **J. OpenSim Biomechanics**     | ❌            | ❌            | ❌            | ❌           | ❌ Stub | ❌       |
 | **K. MyoSuite Muscle**          | ❌            | ❌            | ❌            | ❌           | ❌      | ❌ Stub  |
 | **L. Closed-Loop Constraints**  | ✅ Full       | ✅ Full       | ✅ Full       | ⚠️ Simple    | ❌      | ❌       |
-| **M2. Cross-Engine Validation** | ✅ Full       | ✅ Full       | ✅ Full       | ✅ Reference | ➖ N/A  | ➖ N/A   |
+| **M2. Cross-Engine Validation** | ⚠️ Blocked    | ⚠️ Blocked    | ⚠️ Blocked    | ✅ Reference | ➖ N/A  | ➖ N/A   |
 
 ## Gradient and Rollout Capability Taxonomy
 
@@ -106,9 +114,11 @@ Cross-engine agreement expected within these tolerances:
 
 **Validation Status**:
 
-- ✅ Tolerances empirically verified on double pendulum (Jan 2026)
+- ⚠️ Historical manual double-pendulum comparison only (Jan 2026); the current
+  cross-engine receipt is blocked with 0 comparisons
 - ⚠️ No automated regression tests yet (Guideline M2 gap)
-- 🔄 CrossEngineValidator implemented (Jan 2026) - ready for integration
+- ⚠️ `CrossEngineValidator` exists, but its integration tests are placeholders
+  and are not parity evidence
 
 ---
 
@@ -204,9 +214,9 @@ URDF import.
 
 ## Cross-Engine Comparison Results
 
-### Double Pendulum Benchmark (Jan 2026)
+### Double Pendulum Benchmark (Jan 2026, Historical Manual Run)
 
-**Test Setup**:
+**Test Setup** (historical; not reproduced by a committed receipt):
 
 - Model: 2-DOF double pendulum
 - Duration: 5 seconds
@@ -217,11 +227,13 @@ URDF import.
 
 | Engines Compared    | Position Dev | Velocity Dev | Torque RMS | Jacobian Dev | Status  |
 | ------------------- | ------------ | ------------ | ---------- | ------------ | ------- |
-| MuJoCo vs Drake     | 3.2e-7 m     | 1.8e-6 m/s   | 5%         | 2.1e-9       | ✅ PASS |
-| MuJoCo vs Pinocchio | 4.1e-7 m     | 2.3e-6 m/s   | 6%         | 3.2e-9       | ✅ PASS |
-| Drake vs Pinocchio  | 2.8e-7 m     | 1.5e-6 m/s   | 4%         | 1.8e-9       | ✅ PASS |
+| MuJoCo vs Drake     | 3.2e-7 m     | 1.8e-6 m/s   | 5%         | 2.1e-9       | ⚠️ Historical |
+| MuJoCo vs Pinocchio | 4.1e-7 m     | 2.3e-6 m/s   | 6%         | 3.2e-9       | ⚠️ Historical |
+| Drake vs Pinocchio  | 2.8e-7 m     | 1.5e-6 m/s   | 4%         | 1.8e-9       | ⚠️ Historical |
 
-**Conclusion**: All engines agree within Guideline P3 tolerances ✅
+**Conclusion**: Not established. These Jan 2026 numbers are a historical manual
+run, and the committed cross-engine receipt is
+`blocked_by_closed_unmerged_dependencies` with 0 comparisons.
 
 **Caveat**: Manual validation only - automated tests needed (Guideline M2)
 
@@ -368,9 +380,10 @@ Per Guideline M2, the following tests validate engine capabilities:
 | **G. Counterfactuals**  | 100%         | ✅ Good      | All six matrix engines (ZTCF/ZVCF)    |
 | **H. Induced Accel**    | 50%          | ⚠️ Partial   | MuJoCo, Drake, Pinocchio             |
 | **I. Ellipsoids**       | 50%          | ⚠️ Partial   | MuJoCo, Drake, Pinocchio full; pendulum partial |
-| **M. Cross-Validation** | 60%          | ⚠️ Improving | Framework exists, tests needed       |
+| **M. Cross-Validation** | 0%           | ❌ Blocked   | 0 live comparisons; the differential receipt is blocked |
 
-**Overall Engine Integration**: **70%** (Functional, but gaps in cross-validation and feature parity)
+**Overall Engine Integration**: Not scored. The capability matrix cells are
+`claimed`, not verified, and the cross-engine receipt records 0 comparisons.
 
 ---
 
@@ -378,8 +391,8 @@ Per Guideline M2, the following tests validate engine capabilities:
 
 For questions about specific engine capabilities or integration issues:
 
-- See `docs/assessments/Assessment_C_Results.md` for detailed integration review
-- See `docs/assessments/project_design_guidelines.qmd` for requirements
+- See `docs/assessments/Assessment_C_Test_Coverage.md` for the test-coverage assessment
+- See `docs/project_design_guidelines.qmd` for requirements
 - Reference this matrix in design decisions and capability planning
 
 **Quarterly Review**: This matrix should be updated quarterly per Guideline R2
