@@ -14,6 +14,12 @@ from src.shared.python.impact_optimization.trajectory_optimiser import (
     solve_impact_trajectory,
 )
 from src.shared.python.impact_optimization.trust_region import TrustRegion
+from src.shared.python.impact_optimization.trust_region_acceptance import (
+    ReducedSwingModel,
+    TrustRegionTargetReport,
+    TrustRegionTargetSpec,
+    optimize_impact_targets_in_trust_region,
+)
 
 __all__ = [
     "ImpactSolution",
@@ -21,7 +27,11 @@ __all__ = [
     "ImpactWeights",
     "MeasuredImpact",
     "PhysiologicalEnvelope",
+    "ReducedSwingModel",
     "TrustRegion",
+    "TrustRegionTargetReport",
+    "TrustRegionTargetSpec",
     "load_limits",
+    "optimize_impact_targets_in_trust_region",
     "solve_impact_trajectory",
 ]

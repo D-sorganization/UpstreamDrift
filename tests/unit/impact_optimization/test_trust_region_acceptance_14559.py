@@ -120,14 +120,13 @@ def test_fails_closed_on_invalid_seed_controls() -> None:
 
 def test_fails_closed_on_invalid_spec_bounds_and_envelope() -> None:
     """Verify invalid tolerances, radius, bounds, or envelope fail closed."""
-    tols = (
-        ImpactTolerance(face_deg=0.0),
-        ImpactTolerance(path_deg=-1.0),
-        ImpactTolerance(aoa_deg=float("nan")),
-    )
-    for tol in tols:
+    for tol_kwargs in (
+        {"face_deg": 0.0},
+        {"path_deg": -1.0},
+        {"aoa_deg": float("nan")},
+    ):
         with pytest.raises((ValueError, ContractViolationError)):
-            TrustRegionTargetSpec(tolerance=tol)
+            TrustRegionTargetSpec(tolerance=ImpactTolerance(**tol_kwargs))
     for bad in (0.0, float("nan")):
         with pytest.raises((ValueError, ContractViolationError)):
             TrustRegionTargetSpec(speed_tol_mph=bad)
