@@ -109,6 +109,40 @@ def test_check_banned_patterns_clean() -> None:
     assert issues == []
 
 
+def _write_pinned_child_copy(tmp_path: Path, relative: str) -> Path:
+    """Create a shared path plus its matching counterpart in pinned Tools."""
+    target = tmp_path / "src" / "shared" / "python" / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("", encoding="utf-8")
+    vendor = tmp_path / "vendor" / "ud-tools" / "src" / "shared" / "python" / relative
+    vendor.parent.mkdir(parents=True, exist_ok=True)
+    vendor.write_text("", encoding="utf-8")
+    return target
+
+
+@pytest.mark.unit
+def test_check_banned_patterns_skips_pinned_tools_child_copy(tmp_path: Path) -> None:
+    """A byte-locked child copy cannot remove a placeholder; that is Tools' debt."""
+    target = _write_pinned_child_copy(
+        tmp_path, "sidekick/process_calculators/syngas_water_calculator.py"
+    )
+    lines = ["# TRACKED_TASK: see Tools#123"]
+    assert check_banned_patterns(lines, target) == []
+
+
+@pytest.mark.unit
+def test_check_banned_patterns_flags_path_without_tools_counterpart(
+    tmp_path: Path,
+) -> None:
+    """Without a pinned counterpart the placeholder gate stays fail-closed."""
+    target = tmp_path / "src" / "shared" / "python" / "chat" / "local_only.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("", encoding="utf-8")
+    lines = ["# TRACKED_TASK: fix this"]
+    issues = check_banned_patterns(lines, target)
+    assert any("TRACKED_TASK" in issue[1] for issue in issues)
+
+
 def test_check_banned_patterns_dbc_non_list() -> None:
     with pytest.raises(PreconditionError):
         check_banned_patterns("not a list", Path("test.py"))  # type: ignore[arg-type]
@@ -146,6 +180,28 @@ def test_check_magic_numbers_gravity() -> None:
     lines = ["g = 9.80665"]
     issues = check_magic_numbers(lines, Path("physics.py"))
     assert any("GRAVITY" in i[1] for i in issues)
+
+
+@pytest.mark.unit
+def test_check_magic_numbers_skips_pinned_tools_child_copy(tmp_path: Path) -> None:
+    """A byte-locked child copy cannot rename a literal; that is Tools' debt."""
+    target = _write_pinned_child_copy(
+        tmp_path, "sidekick/process_calculators/water_vapor_pressure.py"
+    )
+    lines = ["x = 9.80665 * m"]
+    assert check_magic_numbers(lines, target) == []
+
+
+@pytest.mark.unit
+def test_check_magic_numbers_flags_path_without_tools_counterpart(
+    tmp_path: Path,
+) -> None:
+    """Without a pinned counterpart the magic-number gate stays fail-closed."""
+    target = tmp_path / "src" / "shared" / "python" / "chat" / "local_only.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("", encoding="utf-8")
+    lines = ["x = 9.80665 * m"]
+    assert check_magic_numbers(lines, target)
 
 
 def test_check_magic_numbers_dbc_non_list() -> None:
