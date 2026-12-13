@@ -1,4 +1,4 @@
-{"schema_version": 2, "tools_pin": "fb252061868941a99bea6eebf0743aa90932bf50", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
+{"schema_version": 2, "tools_pin": "24d5a5bbf87ab040422ffcf1614e2b622fd6ea5c", "ud_root": "src/shared/python", "tools_root": "vendor/ud-tools/src/shared/python", "vendor_shim_roots": {"sidekick": "vendor/ud-tools/src/sidekick", "chat": "vendor/ud-tools/src/chat", "chat_contracts": "vendor/ud-tools/src/chat_contracts", "contracts": "vendor/ud-tools/src/contracts.py", "utils": "vendor/ud-tools/src/python/src/utils"}}
 {"path": "README.md", "classification": "tools-only", "package": "README.md", "spelling_only": false}
 {"path": "README_PACKAGE.md", "classification": "ud-only", "package": "README_PACKAGE.md", "spelling_only": false}
 {"path": "__init__.py", "classification": "diverged", "package": "__init__.py", "spelling_only": false}
@@ -3262,6 +3262,7 @@
 {"path": "signal_toolkit/tests/test_bilateral_rust_parity.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_bound_validation_3182.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_limits.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
+{"path": "signal_toolkit/tests/test_limits_finite_guards.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_noise.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_series.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
 {"path": "signal_toolkit/tests/test_signal_toolkit.py", "classification": "tools-only", "package": "signal_toolkit", "spelling_only": false}
