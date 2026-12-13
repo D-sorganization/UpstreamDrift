@@ -237,6 +237,54 @@ def ensure(condition: bool, message: str, value: Any = None) -> None:
         _handle_violation("post-condition", message, value)
 
 
+def require_strict_float64_vector(
+    value: Any, name: str = "value", *, length: int | None = None
+) -> Any:
+    """Return ``value`` as a finite 1-D float64 vector, rejecting bool/non-finite.
+
+    DbC-16527-01: checks run *before* float64 coercion so ``bool`` /
+    ``np.bool_`` never silently promote to 1.0/0.0. Always raises (independent
+    of ``DBC_LEVEL``): ``TypeError`` for bool/complex/non-numeric input,
+    ``ValueError`` for NaN/inf or shape mismatch.
+    """
+    import numpy as np
+
+    if value is None:
+        raise TypeError(f"{name} must be provided, got None")
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be numeric, got bool")
+    # Object-dtype view first: a mixed (float, bool) sequence would otherwise
+    # coerce straight to float64 and the bool would be lost before checking.
+    as_object = np.asarray(value, dtype=object)
+    if any(isinstance(item, (bool, np.bool_)) for item in as_object.ravel()):
+        raise TypeError(f"{name} must be numeric, got bool elements")
+    raw = np.asarray(value)
+    if raw.dtype == bool:
+        raise TypeError(f"{name} must be numeric, got bool elements")
+    if raw.dtype.kind == "c":
+        raise TypeError(f"{name} must be real, got complex elements")
+    if raw.dtype == object and any(
+        isinstance(item, (bool, np.bool_)) for item in raw.ravel()
+    ):
+        raise TypeError(f"{name} must be numeric, got bool elements")
+    try:
+        out = np.array(raw, dtype=np.float64, copy=True)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"{name} must be numeric: {exc}") from exc
+    if out.ndim != 1:
+        raise ValueError(f"{name} must be 1-D, got shape {out.shape}")
+    if length is not None and out.shape != (length,):
+        raise ValueError(f"{name} must have length {length}, got shape {out.shape}")
+    if not bool(np.all(np.isfinite(out))):
+        raise ValueError(f"{name} must be finite (no NaN or +/-inf)")
+    ensure(
+        out.dtype == np.float64 and bool(np.all(np.isfinite(out))),
+        f"{name} postcondition: finite float64 vector",
+        out,
+    )
+    return out
+
+
 def invariant(condition: bool, message: str, value: Any = None) -> None:
     """Assert a class or loop invariant."""
     if not _contracts_enabled():

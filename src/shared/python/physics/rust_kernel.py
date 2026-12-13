@@ -322,6 +322,7 @@ def mark_legacy(func_name: str, module: str) -> None:
 def get_kernel_info() -> dict[str, Any]:
     """Return diagnostic information about the physics kernel."""
     info: dict[str, Any] = {
+        "available": _RUST_AVAILABLE,
         "rust_available": _RUST_AVAILABLE,
         "backend": "rust" if _RUST_AVAILABLE else "unavailable",
     }
