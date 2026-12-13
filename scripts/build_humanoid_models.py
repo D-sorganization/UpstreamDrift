@@ -370,8 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     """Regenerate per-engine humanoid models from the shared YAML files.
 
     ``argv`` defaults to ``sys.argv[1:]``. Returns 0 on success, or a
-    non-zero bitmask: 2 for a missing YAML or an unsupported engine, and
-    1 when an engine build raised.
+    non-zero bitmask when the YAML is missing (2) or an engine build
+    failed (1).
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
