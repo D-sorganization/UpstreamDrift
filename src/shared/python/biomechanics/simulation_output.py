@@ -16,7 +16,7 @@ import numpy as np
 from src.shared.python.biomechanics.cop_grf_replay_harness import ContactPointRecord, compute_pressure_centroid, compute_wrench_cop, signed_distance_to_polygon_2d
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
 
-__all__ = ["SimulationOutput", "CanonicalSimulationOutput", "compute_free_moment_tz_nm", "compute_golfer_cog_m", "golfer_cog_ground_projection_m"]
+__all__ = ["SimulationOutput", "CanonicalSimulationOutput", "GroundPlane", "CogState", "OutputMeta", "compute_free_moment_tz_nm", "compute_golfer_cog_m", "golfer_cog_ground_projection_m"]
 Vec3: TypeAlias = tuple[float, float, float]
 Vec6: TypeAlias = tuple[float, float, float, float, float, float]
 NAN = math.nan
@@ -57,6 +57,28 @@ def golfer_cog_ground_projection_m(golfer_cog_m: Vec3, ground_z: float = 0.0) ->
     """Project the golfer CoG vertically onto z = ground_z."""
     c = _vec(golfer_cog_m, "golfer_cog_m", 3)
     return (c[0], c[1], _num(ground_z, "ground_z"))
+
+@dataclass(frozen=True)
+class GroundPlane:
+    """Origin-transported ground plane for wrench/CoP construction; validated by ``build``."""
+    origin: Vec3 = (0.0, 0.0, 0.0)
+    ground_z: float = 0.0
+    min_fz_n: float = 0.0
+
+@dataclass(frozen=True)
+class CogState:
+    """Golfer/system centre-of-gravity positions (anatomical vs club-inclusive)."""
+    golfer_cog_m: Vec3 | None = None
+    system_cog_m: Vec3 | None = None
+
+@dataclass(frozen=True)
+class OutputMeta:
+    """Contact/gate/segment labelling and filter provenance; enforced by ``SimulationOutput``."""
+    contact_state: str = "stance"
+    cop_segment_id: int = 0
+    gate_alpha: float = 1.0
+    filter_provenance: Any = "raw"
+    frame: str = "z_up_rh"
 
 @dataclass(frozen=True)
 class SimulationOutput:
@@ -126,18 +148,24 @@ class SimulationOutput:
         return self.filter_provenance if isinstance(self.filter_provenance, str) else str(self.filter_provenance.label)
 
     @classmethod
-    def build(cls, *, time_s: float, contacts: Sequence[ContactPointRecord] = (), raw_wrench_6d: Sequence[float] | None = None, filtered_wrench_6d: Sequence[float] | None = None, origin: Vec3 = (0.0, 0.0, 0.0), ground_z: float = 0.0, foot_hull: Sequence[tuple[float, float]] | None = None, golfer_cog_m: Vec3 | None = None, system_cog_m: Vec3 | None = None, contact_state: str = "stance", cop_segment_id: int = 0, gate_alpha: float = 1.0, filter_provenance: Any = "raw", frame: str = "z_up_rh", min_fz_n: float = 0.0) -> SimulationOutput:
-        """Build from contacts (origin-transported wrench) or an explicit 6D wrench; CoP is height-aware from the filtered wrench."""
-        org, gz = cast(Vec3, _vec(origin, "origin", 3)), _num(ground_z, "ground_z")
+    def build(cls, *, time_s: float, contacts: Sequence[ContactPointRecord] = (), raw_wrench_6d: Sequence[float] | None = None, filtered_wrench_6d: Sequence[float] | None = None, foot_hull: Sequence[tuple[float, float]] | None = None, ground: GroundPlane | None = None, cog: CogState | None = None, meta: OutputMeta | None = None) -> SimulationOutput:
+        """Build from contacts (origin-transported wrench) or an explicit 6D wrench; CoP is height-aware from the filtered wrench.
+
+        DbC: grouped carriers stay un-validated value objects on purpose --
+        ``build`` checks the ground plane here and ``SimulationOutput.
+        __post_init__`` enforces the remaining invariants, so each rule lives once.
+        """
+        g, cg, mt = ground or GroundPlane(), cog or CogState(), meta or OutputMeta()
+        org, gz = cast(Vec3, _vec(g.origin, "origin", 3)), _num(g.ground_z, "ground_z")
         if raw_wrench_6d is None and filtered_wrench_6d is None and contacts:
             f, m, _ = compute_wrench_cop(contacts, origin=org, ground_z=gz, min_fz=0.0)
             raw_wrench_6d = (*f, *m)
         raw, filt = _opt(raw_wrench_6d, "raw_wrench_6d", 6), _opt(filtered_wrench_6d, "filtered_wrench_6d", 6) or _opt(raw_wrench_6d, "raw_wrench_6d", 6)
         if filt is None:
             raise ValueError("raw_wrench_6d or contacts are required")
-        alpha, inactive = _num(gate_alpha, "gate_alpha"), contact_state == "flight" or _num(gate_alpha, "gate_alpha") <= 0
+        alpha, inactive = _num(mt.gate_alpha, "gate_alpha"), mt.contact_state == "flight" or _num(mt.gate_alpha, "gate_alpha") <= 0
         cop = None
-        if not inactive and filt[2] > _num(min_fz_n, "min_fz_n"):
+        if not inactive and filt[2] > _num(g.min_fz_n, "min_fz_n"):
             arr = center_of_pressure(np.asarray(filt[:3], float), np.asarray(filt[3:], float) + np.cross(np.asarray(org), np.asarray(filt[:3])), ground_height_m=gz, min_fz=0.0)
             cop = None if arr is None else (float(arr[0]), float(arr[1]), float(arr[2]))
         if foot_hull is not None and cop is not None and not inactive:
@@ -147,7 +175,7 @@ class SimulationOutput:
             margin, bos_valid = 0.0, True
         else:
             margin, bos_valid = NAN, False
-        return cls(time_s=time_s, raw_wrench_6d=cast("Vec6 | None", raw), filtered_wrench_6d=cast(Vec6, filt), cop_wrench_m=cop, cop_pressure_m=compute_pressure_centroid(contacts, ground_z=gz) if contacts else None, free_moment_tz_nm=None if cop is None else compute_free_moment_tz_nm(filt, cop, org), bos_valid=bos_valid, bos_margin_m=margin, cop_segment_id=cop_segment_id, gate_alpha=alpha, golfer_cog_m=golfer_cog_m, filter_provenance=filter_provenance, frame=frame, contact_state=contact_state, ground_z=gz, origin=org, system_cog_m=system_cog_m)
+        return cls(time_s=time_s, raw_wrench_6d=cast("Vec6 | None", raw), filtered_wrench_6d=cast(Vec6, filt), cop_wrench_m=cop, cop_pressure_m=compute_pressure_centroid(contacts, ground_z=gz) if contacts else None, free_moment_tz_nm=None if cop is None else compute_free_moment_tz_nm(filt, cop, org), bos_valid=bos_valid, bos_margin_m=margin, cop_segment_id=mt.cop_segment_id, gate_alpha=alpha, golfer_cog_m=cg.golfer_cog_m, filter_provenance=mt.filter_provenance, frame=mt.frame, contact_state=mt.contact_state, ground_z=gz, origin=org, system_cog_m=cg.system_cog_m)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize field values; structured provenance becomes its vars dict."""

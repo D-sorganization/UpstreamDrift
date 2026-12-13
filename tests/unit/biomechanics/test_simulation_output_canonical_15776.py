@@ -3,7 +3,9 @@
 from dataclasses import FrozenInstanceError
 import pytest
 from src.shared.python.biomechanics.cop_grf_replay_harness import ContactPointRecord
-from src.shared.python.biomechanics.simulation_output import SimulationOutput, CanonicalSimulationOutput, compute_free_moment_tz_nm, compute_golfer_cog_m
+from src.shared.python.biomechanics.simulation_output import SimulationOutput, CanonicalSimulationOutput, CogState, GroundPlane, OutputMeta, compute_free_moment_tz_nm, compute_golfer_cog_m
+
+pytestmark = pytest.mark.unit
 
 
 def _c(cid, point, force, torque=(0.0, 0.0, 0.0), foot="left"):
@@ -31,7 +33,7 @@ def test_tv01_normal_torsion_invariance_and_free_moment():
 def test_tv05_origin_transport_and_nonzero_ground_height():
     contacts = [_c("1", (0.35, -0.12, 0.18), (120.0, -80.0, 900.0), (0.0, 0.0, 12.0))]
     for origin in ((0.0, 0.0, 0.0), (1.5, -2.0, 0.5)):
-        out = SimulationOutput.build(time_s=0.0, contacts=contacts, ground_z=0.18, origin=origin)
+        out = SimulationOutput.build(time_s=0.0, contacts=contacts, ground=GroundPlane(origin=origin, ground_z=0.18))
         assert out.cop_wrench_m == pytest.approx((0.35, -0.12, 0.18), abs=1e-14)
         assert out.free_moment_tz_nm == pytest.approx(12.0, abs=1e-12)
 
@@ -45,7 +47,7 @@ def test_tv06_bos_non_clamping():
 
 def test_tv09_pressure_vs_wrench_and_golfer_cog():
     contacts = [_c("1", (0.20, 0.0, 0.0), (0.0, 0.0, 600.0), (0.0, -60.0, 0.0)), _c("2", (-0.20, 0.0, 0.0), (0.0, 0.0, 200.0), foot="right")]
-    out = SimulationOutput.build(time_s=0.0, contacts=contacts, golfer_cog_m=compute_golfer_cog_m([60.0, 20.0], [(0.0, 0.0, 1.0), (1.0, 0.0, 0.5)]), ground_z=0.18)
+    out = SimulationOutput.build(time_s=0.0, contacts=contacts, cog=CogState(golfer_cog_m=compute_golfer_cog_m([60.0, 20.0], [(0.0, 0.0, 1.0), (1.0, 0.0, 0.5)])), ground=GroundPlane(ground_z=0.18))
     assert out.cop_pressure_m == pytest.approx((0.100, 0.0, 0.18), abs=1e-15)
     assert out.cop_wrench_m[0] == pytest.approx(0.175, abs=1e-15) and out.golfer_cog_m == pytest.approx((0.25, 0.0, 0.875), abs=1e-15)
     assert out.golfer_cog_ground_proj_m == (0.25, 0.0, 0.18)
@@ -59,10 +61,21 @@ def test_dbc_rejections_and_roundtrip():
         SimulationOutput.build(time_s=0.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0))
     with pytest.raises(ValueError):
         SimulationOutput(time_s=0.0, raw_wrench_6d=(0, 0, 600, 0, 0, 0), filtered_wrench_6d=(0, 0, 600, 0, 0, 0), cop_wrench_m=(1, 1, 0), cop_pressure_m=None, free_moment_tz_nm=0.0, bos_valid=True, bos_margin_m=-0.1, cop_segment_id=0, gate_alpha=1.0, golfer_cog_m=None, filter_provenance="raw")
-    out = SimulationOutput.build(time_s=1.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0, 3.0), golfer_cog_m=(0.1, 0.2, 0.9))
+    out = SimulationOutput.build(time_s=1.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0, 3.0), cog=CogState(golfer_cog_m=(0.1, 0.2, 0.9)))
     assert SimulationOutput.from_dict(out.to_dict()) == out
     with pytest.raises(FrozenInstanceError):
         out.bos_valid = True  # frozen
+
+
+def test_build_grouped_input_carriers_fail_fast():
+    import inspect
+    with pytest.raises(ValueError):  # bad ground origin fails fast in build
+        SimulationOutput.build(time_s=0.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0, 0.0), ground=GroundPlane(origin=(1.0, 2.0)))
+    with pytest.raises(ValueError):  # gate range enforced once, by SimulationOutput
+        SimulationOutput.build(time_s=0.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0, 0.0), meta=OutputMeta(gate_alpha=1.5))
+    out = SimulationOutput.build(time_s=0.0, raw_wrench_6d=(0.0, 0.0, 800.0, 0.0, 0.0, 2.0), cog=CogState(golfer_cog_m=(0.0, 0.0, 1.0), system_cog_m=(0.0, 0.0, 0.9)))
+    assert out.golfer_cog_m == (0.0, 0.0, 1.0) and out.system_cog_m == (0.0, 0.0, 0.9)
+    assert len(inspect.signature(SimulationOutput.build).parameters) <= 8  # architecture budget pin
 
 
 def test_hand_load_legacy_carries_canonical_fields():
