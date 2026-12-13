@@ -6,7 +6,8 @@ A receipt's verdict is read from any ``status``, ``release_status``,
 statuses, a ``code_verified_only`` release claim, or
 ``is_physically_accepted: false`` disqualify a deployment claim; ``claimed``
 and other unverified statuses must be disclosed next to the link instead of
-being presented as verified.
+being presented as verified. Repository-path references written as code spans
+must point at files that still exist.
 """
 
 from __future__ import annotations
@@ -24,12 +25,15 @@ CONFIG_PATH = ROOT / "scripts" / "config" / "doc_truth_gate.json"
 
 JSON_LINK = re.compile(r"\]\(\s*<?([^)\s>]+\.json)(?:#[^)]*)?\s*>?\s*\)", re.IGNORECASE)
 PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
+CODE_SPAN = re.compile(r"`([^`\n]+)`")
+NON_LITERAL_PATH = re.compile(r"[\s*?\[\]{}<>|]")
 
 REQUIRED_CONFIG_KEYS = (
     "documents",
     "disqualifying_statuses",
     "disqualifying_release_claims",
     "unverified_statuses",
+    "path_reference_prefixes",
     "deployment_claim_patterns",
     "qualifier_patterns",
     "disclosure_tokens",
@@ -147,6 +151,16 @@ def _paragraph_context(text: str, target: str) -> str:
     return ""
 
 
+def _path_references(text: str, prefixes: tuple[str, ...]) -> Iterator[tuple[int, str]]:
+    """Yield (line number, path) for literal repo-path code spans in ``text``."""
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        for match in CODE_SPAN.finditer(line):
+            token = match.group(1).strip().split("#", 1)[0].rstrip(".,;:")
+            if not token.startswith(prefixes) or NON_LITERAL_PATH.search(token):
+                continue
+            yield line_number, token
+
+
 def _deployment_violations(
     text: str,
     document_label: str,
@@ -182,6 +196,19 @@ def check_document(
         return [f"{label}: registered document does not exist"]
     text = document.read_text(encoding="utf-8")
     violations: list[str] = []
+
+    prefixes = tuple(str(item) for item in config["path_reference_prefixes"])
+    for line_number, reference in _path_references(text, prefixes):
+        reference_path = (root / reference).resolve()
+        if not reference_path.is_relative_to(root):
+            violations.append(
+                f"{label}:{line_number}: referenced path escapes the repository "
+                f"root: {reference}"
+            )
+        elif not reference_path.exists():
+            violations.append(
+                f"{label}:{line_number}: referenced path does not exist: {reference}"
+            )
 
     linked = _linked_receipts(text)
     registry = [str(item) for item in entry.get("receipts", [])]
