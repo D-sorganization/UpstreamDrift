@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from src.shared.python.club_fitting.bend_trace import BendTrace, bend_trace  # n
 from src.shared.python.club_fitting.flex_sweep import (  # noqa: E402
     DISCLOSURES,
     EI_PROVENANCE_DEFAULT,
+    stiffness_scale_label,
 )
 from src.shared.python.club_fitting.grip_driven_shaft import (  # noqa: E402
     HeadGeometry,
@@ -173,6 +175,49 @@ def test_bend_rate_checks_flag_only_the_fast_trace(rate_result) -> None:
     checks = bend_rate_checks(rate_result)
     assert not checks["Clear"].flagged and checks["Flagged"].flagged
     assert checks["Flagged"].ratio == pytest.approx(3.0, rel=1e-2)
+
+
+@pytest.mark.parametrize(
+    ("scale", "flagged"),
+    [(0.8, True), (1.25, False)],
+)
+def test_bend_rate_checks_scale_rated_cpm_by_sqrt_stiffness_scale(
+    scale: float, flagged: bool
+) -> None:
+    """A scaled shaft's mode runs at ``flex_cpm * sqrt(scale)`` (#16649 review).
+
+    The trace bends at the rated frequency, so against the scaled frequency
+    its ratio is ``1 / sqrt(scale)``: softening flags it, stiffening clears it.
+    """
+    label = stiffness_scale_label("Regular", scale)
+    row = {
+        "flex": "Regular",
+        "flex_cpm": RATE_CPM,
+        "stiffness_scale": scale,
+        "label": label,
+    }
+    check = bend_rate_checks(SweepResult((row,), {label: _rate_trace(1.0)}))[label]
+    assert check is not None
+    assert check.frequency_hz == pytest.approx(
+        RATE_CPM * math.sqrt(scale) / 60.0, rel=1e-9
+    )
+    assert check.ratio == pytest.approx(1.0 / math.sqrt(scale), rel=1e-2)
+    assert check.flagged is flagged
+
+
+@pytest.mark.parametrize("scale", [0.0, -0.8, float("inf"), float("nan")])
+def test_bend_rate_checks_skip_a_non_positive_stiffness_scale(
+    scale: float,
+) -> None:
+    label = stiffness_scale_label("Regular", 0.8)
+    row = {
+        "flex": "Regular",
+        "flex_cpm": RATE_CPM,
+        "stiffness_scale": scale,
+        "label": label,
+    }
+    checks = bend_rate_checks(SweepResult((row,), {label: _rate_trace(1.0)}))
+    assert checks == {label: None}
 
 
 def test_bend_rate_line_shows_rate_limit_ratio_and_the_note(rate_result) -> None:

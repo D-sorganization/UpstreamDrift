@@ -2754,6 +2754,123 @@ Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections
 
 | Date | PR | Changes |
 | --- | --- | --- |
+| 2026-12-13 | #16427 | Align CodeMap Pages With Shipped CLI and Tools Package |
+| 2026-12-13 | #16520 | Remove the placebo setup-python pip cache restore from unit-test-gate (Panel th_4a45cb84153f) |
+| 2026-12-13 | #16635 | Fail-closed optimiser input contracts: ImpactTolerance and OptimiserConfig reject invalid settings, solve_impact_trajectory rejects non-finite or non-increasing inputs before rollout, the trust-region optimiser rejects an unobservable seed, and impact_optimization exports the acceptance facade. |
+| 2026-12-13 | #16636 | Fail-closed weight-provenance audit and swing-window trim for the preview seed |
+| 2026-12-13 | #16620 | Type limiter.limit with ParamSpec/TypeVar and clear auth.py type debt surfaced by the touched-file mypy gate. |
+| 2026-12-13 | #16619 | Quarantine historical inertia constants and define ADR-first de Leva migration with explicit assembled-model baselines |
+| 2026-12-13 | #16628 | Add report-only suite-marker baseline tracking workflow with hard-fail collection-error flip |
+| 2026-12-13 | #16616 | Preserve the ImportError cause and missing module name in the MuJoCo engine loader; enforce the Python 3.11-3.12 preflight in install.sh and verify_installation.py; promote PyYAML>=6.0.3 to core dependencies |
+| 2026-12-13 | #16615 | Add StrictPhysicalModel base and migrate core physical-state/config schemas |
+| 2026-12-13 | #16614 | Label examples/02_parameter_sweeps.py as analytical_toy: explicit banner, fixed drag factor constant, DbC range helpers, and tests; results now save under the analytical_toy engine. |
+| 2026-12-13 | #16622 | Add a repo-wide anti-stub AST gate that flags backend methods silently falling back to constant placeholders, with a shrink-only allowlist holding the capsuled-hand torque-limit return. |
+| 2026-12-13 | #16617 | Standardize STANDARD_GRAVITY on the canonical GRAVITY_M_S2, replace the putting studio's shaft-torque gravity literal with PuttingPhysics.GRAVITY_M_S2, extend the scoped gravity literal guard to MJCF/URDF/SDF declarations, and add a MuJoCo/Drake/Pinocchio total-mass parity test. |
+| 2026-12-13 | #16626 | Resolve RScapInputX to one elevation-positive sense across the sign map, wrist/scapula ROM label, range header, address norms and HRG table; add a four-file parity test and a compiled-model FK direction check. |
+| 2026-12-13 | #16598 | Harden ADR-0062 ZVCF adapters: Pinocchio identity-actuation check, SPD/conditioning mass guards, Drake zvbl fail-closed, OpenSim force-set verification and optional-SDK skip unification |
+| 2026-12-13 | #16601 | sim_run worker runs real engine physics and fails unsupported engines |
+| 2026-12-13 | #16559 | examples/01_basic_simulation.py steps real MuJoCo when available and labels the analytic fallback honestly |
+| 2026-12-13 | #16621 | Add a zero-extras cross-engine inverse-dynamics example and its clean-room container smoke test. |
+| 2026-12-13 | #16577 | Add a fast un-mocked core-physics suite and a shadow workflow-consolidation pilot that reports parity without deleting predecessor workflows |
+| 2026-12-13 | #16630 | Add fast un-mocked core physics DbC/conservation suite (analytical, production DoublePendulumDynamics, and real MuJoCo C-engine) and wire it into the existing shadow workflow-consolidation pilot without duplicating workflows |
+| 2026-12-13 | #16597 | Route every advertised --engine flag (ENGINE_MODULES/WEB_ONLY_ENGINES partition EngineType), keep feature_registry --json parseable under MUJOCO_GL=egl, and make API/MATLAB availability claims runtime-backed probes. |
+| 2026-12-13 | #16565 | Fix pip install -e .[all] by excluding the unpublished Rust extra, document vendor/ud-tools submodule init, and add CITATION.cff |
+| 2026-12-13 | #16570 | Add evidence_integrity fail-closed guards for 0-byte captures, empty-file SHA-256, machine-local waiver paths and epoch-zero UTC fallbacks |
+| 2026-12-13 | #16572 | Normalize rev2_hm08 MANIFEST paths to POSIX and replace the copy-pasted Ben Hogan MTL headers with per-golfer hm08 headers |
+| 2026-12-13 | #16571 | Fix body_part_shapes foot X/Z axes and torso/hand/head mesh alignment, add sha256/bytes pins and coordinate-frame metadata, report AABB extents in MeshShape, and add an offline asset-manifest validator test |
+| 2026-12-13 | #16566 | Reject visual-only contype=0 MJCF in contact runs; report driver head volume and hull protrusion |
+| 2026-12-13 | #16591 | Fix shadow_hand scene_both repeated default class via per-hand defaults fragments and add scene compile CI smoke test. |
+| 2026-12-13 | #16589 | Reconcile SpineInputX lateral-bend capacity with verified CIT-PAN-2025 (left 71.3 Nm, right 63.2 Nm); document Nm units, the 61-man seated isometric MVC population and loading, update the NSX-04 status counts to 60 verified / 34 unverified, and add a capacity test. |
+| 2026-12-13 | #16595 | Preserve missing coordinates and uncertainty masks in mocap reconstruction; split observations_from_views for architecture budget |
+| 2026-12-13 | #16563 | Wire joint damping torque into Pinocchio semi-implicit and RK4 steppers |
+| 2026-12-13 | #16567 | Separate ADR-0062 torque response from rest acceleration for four engines and check a physical pendulum in CI. |
+| 2026-12-13 | #16585 | Correct MuJoCo kinetic energy, quaternion perturbations and club-head virtual work. |
+| 2026-12-13 | #16564 | Regenerate golfer_ik shank inertias and add URDF inertia tensor gate |
+| 2026-12-13 | #16581 | Add parameterized assembled-model CI tests (9a mass/inertia, 9b basis/scapula, 9c clubhead manifest normalization) |
+| 2026-12-13 | #16580 | Replace tautological 0.0 superposition residual with MuJoCo data.qacc oracle in drift_control/counterfactuals; seeded-bug tests on contact-free fixture |
+| 2026-12-13 | #16562 | Enforce mypy in Makefile via baseline runner, reconcile F841/F401/BLE001 policy, raise field-specific torque-spec errors in hand_mobility |
+| 2026-12-13 | #16578 | Remove fake pure-Python fallback in rust_kernel/ball_simulator; entry points raise RuntimeError naming maturin rebuild when Rust wheel absent or stale |
+| 2026-12-13 | #16558 | Defer optional h5py/video/analysis imports so engine loaders import without the HDF5 stack, and only advise installing MuJoCo when mujoco itself is missing |
+| 2026-12-13 | #16557 | Fix make install to install from the checked-in lock file and make the deprecated-import hygiene guard AST-based |
+| 2026-12-13 | #16560 | Enforce legal containment: hold permission-only golfpose_nycu_local, clear the verified CC0-1.0 MultiSense hold, reconcile all 21 license-ledger gaps, and gate wheel/sdist artifacts against held dataset payloads. |
+| 2026-12-13 | #16603 | Make the sim_run worker load the real engine runtime, refuse engines without one, and only report success after an advancing finite step with a runtime version and a control-responsive trajectory. |
+| 2026-12-13 | #16561 | Label the README parity GIF REJECTED, correct the readiness and engine-capability claims, and add a CI doc-vs-artifact truth gate with TDD tests |
+| 2026-12-13 | #16602 | Add deterministic five-keyframe QC selection and labelled fit-still export for NecroMatcher. |
+| 2026-12-13 | #16524 | fix trajopt_drake qd= to qdot= and forbid extra fields on JointStateFrame |
+| 2026-12-13 | #16516 | fix(impact): report ResolvedImpact.separation_speed_mps from the contact-point club velocity, not the club COM, with DbC postconditions and off-centre regression tests |
+| 2026-12-13 | #16519 | Integrate compute_impulse_metrics with per-interval sample spacing so non-uniform sample times are exact, and enforce monotonic-time and impulse-sign contracts. |
+| 2026-12-13 | #16498 | Strip src/shared/python/calc_backend (Tools canonical per #16492) and add fail-closed recurrence guard; update seam ruling, divergence shards, and baselines. |
+| 2026-12-13 | #16507 | Sync removal of retired claude-3-* defaults to claude-sonnet-4-5 catalogue |
+| 2026-12-13 | #16488 | Raise Cargo net retry/timeout and retry each maturin crate build in the Dockerfile so transient crates.io stalls no longer kill Docker CI; the Dockerfile contract accepts the bounded retry loop as fail-closed |
+| 2026-12-13 | #16482 | Baghouse endpoint fails closed (422) on non-finite outputs, naming scalar and nested fields |
+| 2026-12-13 | #16508 | Shard retarget.py divergence inventory fragment and gate committed inventory in merge queue |
+| 2026-12-13 | #16481 | Restore green Publish Divergence Inventory on main: regenerate v2 base to live tools_pin f31ba448 and compact motion fragments; register showcase/dataset_tools paths and refresh changed chat/calc_backend rows |
+| 2026-12-13 | #16477 | Shard five fragments for the motion_datasets/* and motion_matching/dtw_comparison.py paths so the post-merge Publish Divergence Inventory --check is green on main again; base JSONL untouched. |
+| 2026-12-13 | #16484 | Keep a regression test pinning the committed divergence-inventory header's tools_pin to the vendor/ud-tools gitlink, so a pin bump without regeneration fails the unit gate; the v2 regeneration and shard compaction themselves shipped in #16481. |
+| 2026-12-13 | #16496 | Shard the calc_backend flare divergence entries so Publish Divergence Inventory is green on main again |
+| 2026-12-13 | #16469 | README curb-appeal: release badge, hero GIF, forces/torques 60/40 split-pane GIF, multi-backend GIF |
+| 2026-12-13 | #16475 | Reproducible MuJoCo showcase GIF pipeline guards |
+| 2026-12-13 | #16473 | Deterministic 1280x640 social preview PNG generator from checked-in LaTeX/mathtext source |
+| 2026-12-13 | #16471 | DTW alignment, per-site RMSE comparison, and RMSE heatmap for motion-matched trajectories |
+| 2026-12-13 | #16502 | Two-stage MuJoCo retargeter (Umeyama scale/root, ADR-0059 coupled-trunk IK) with synthetic RMSE contract tests |
+| 2026-12-13 | #16472 | Add the SI-unit, Z-up, right-handed CanonicalSwingTrajectory interchange schema (strict stream shapes, finite samples, monotonic time, ordered events, gravity pinned to -Z, canonical SHA-256 fingerprint), a deterministic dependency-free HTML inspector, the ud-swing inspect CLI (exit codes 0/1/2/3), and 81 contract tests. |
+| 2026-12-13 | #16474 | Unified local-only dataset registry, ArtifactSink, CI denylist, hold guards and golden swing fixture (#16461, PR #16474 CI fix). |
+| 2026-12-13 | #16487 | flare endpoint fails closed (422) when design, radiation-zone, or combustion-efficiency outputs are non-finite |
+| 2026-12-13 | #16468 | acid-gas-dewpoint router fails closed with 422 on non-finite pressure outputs instead of 200 with null fields; actionlint bootstrap downloads into isolated temp dirs and atomically publishes a cached binary so parallel unit-gate workers cannot corrupt the shared download (merge-queue eviction of #16468) |
+| 2026-12-13 | #16470 | Fail closed with HTTP 422 CALCULATION_ERROR on non-finite pressure-drop outputs; bump ud-tools pin to Tools a239d250d |
+| 2026-12-13 | #16450 | Fail closed with HTTP 422 on non-finite WGS reactor equilibrium/sizing outputs and map sizing ArithmeticError to 422 (pair of Tools#6309) |
+| 2026-12-13 | #16460 | Drop a stale architecture budget exception (validate_inertia_tensor is back at the 100-line budget) and add a full-scan guard so an exception that no longer suppresses a violation can never silently re-permit a future regression |
+| 2026-12-13 | #16458 | Clear the earliest-expiring architecture budget waiver by splitting shooting_fit into ILC helpers |
+| 2026-12-13 | #16486 | Attribute every architecture-budget waiver to a structured tracking issue and pin the 2027-01-31 cohort's ledger registration and expiry boundary |
+| 2026-12-13 | #16436 | Regenerate the v2 divergence inventory base header to the live vendor/ud-tools pin c7cb0af68 and compact four redundant fragments so main --check is green |
+| 2026-12-13 | #16499 | Replay the measured C3D driver swing on the Tiger Woods and Bobby Jones Necromatcher models with grip re-closure, measured five-keyframe QC and an offline render script (Refs #15837) |
+| 2026-12-13 | #16440 | Integrate the byte-pinned Bobby Jones rev2_hm08 Gemini Tasks appearance drop with contract tests |
+| 2026-12-13 | #16438 | Integrate the tiger_woods rev2_hm08 Gemini Tasks appearance drop with contract tests |
+| 2026-12-13 | #16437 | Integrate the jack_nicklaus rev2_hm08 Gemini Tasks appearance drop with contract tests |
+| 2026-12-13 | #16439 | Integrate the validated Gemini Tasks byron_nelson rev2_hm08 appearance drop with contract tests |
+| 2026-12-13 | #16513 | GolfPose PR1: golfpose_v1 contract, adapter and EULA leak scanners |
+| 2026-12-13 | #16556 | GolfPose PR2: confidence-gated golfpose_v1-to-MuJoCo IK bridge (golfpose_fit) reusing adapt_golfpose and retarget_two_stage, plus headless 5-keyframe QC renderer; TDD red-first, synthetic fixture RMSE < 1e-4 m. |
+| 2026-12-13 | #16627 | Enforce the GolfPose legal hold and timebase honesty gates in a downstream kinematics consumer with zero-mock tests. |
+| 2026-12-13 | #16625 | WP-1 permissive keypoint-to-IK preview seed: partial layouts and low-confidence joints stay unobserved instead of failing, no gap interpolation, every output badged model_scenario |
+| 2026-12-13 | #16526 | Add club-shaft 2-D keypoint tracking core (masked, never bridged) with model_scenario provenance for the keypoint-to-IK pipeline |
+| 2026-12-13 | #16429 | Offline Forma + trimesh pipeline and brand-free zero-offset 460 cc driver head assets |
+| 2026-12-13 | #16623 | Stage WP-2 brand-free 3-wood and 3-hybrid clubhead candidates pending owner visual approval; canonical driver head untouched |
+| 2026-12-13 | #16433 | Stage brand-free 460 cc driver candidates v2 and v3 for owner visual review |
+| 2026-12-13 | #16500 | Best-match model features (GRF/CoP glyphs, shaft deflection, jump-to-impact) wired into the real playback GUI |
+| 2026-12-13 | #16509 | Validate MultiSenseGolf swing and start-time identity cells, canonicalizing swing numbers before identity |
+| 2026-12-13 | #16452 | Reject non-finite MultiSenseGolf annotation cells as unparseable instead of reporting them as measured values |
+| 2026-12-13 | #16446 | Add MultiSenseGolf CC0 shot-outcome adapter importing annotation table into canonical SI shots |
+| 2026-12-13 | #16600 | Validate fixed-state affine inputs and separate projected control from passive loads and constraint curvature. |
+| 2026-12-13 | #16501 | Skinned body builds for driver_v2; every export's wrists meet the 2 mm end-to-cuff, flush bar |
+| 2026-12-13 | #16503 | Best-match driver render strikes the ball: delivery aims at the #16386 tee band, impact zone solved onto a straight square path, and an early-downswing lead-side weight shift loads the lead foot (GRF/CoP) |
+| 2026-12-13 | #16445 | Ghost force arrows and torque arcs hidden behind the body so MuJoCo exports stop blinking them |
+| 2026-12-13 | #16575 | Strengthen golfer delivery bundle verification: cross-bind embedded manifest, verification doc, core files, native previews and sized stature/mass/dynamics evidence; reject receipt mode mismatches |
+| 2026-12-13 | #16569 | Create the --output scratch root with mode 0700 so the reviewed-digest gate accepts the export on hosts whose umask is 002; model a private root in the two scratch-root tests. |
+| 2026-12-13 | #16504 | Name the reason degenerate clubhead paths fail keyframe detection instead of NumPy empty-slice errors (Refs #15837, follow-up to #16499) |
+| 2026-12-13 | #16568 | Add markerless swing ingest contracts: reviewed phase window, declaration-gated slow-motion timebase, club-track cleaning and honest provenance notes. |
+| 2026-12-13 | #16587 | WP-3 detail-coverage tests: manifest errors, digest verify, size scan, fetcher, CLI |
+| 2026-12-13 | #16573 | WP-3 asset governance: CC0/MIT SHA-256 manifest, external heavy-asset fetch, 512 KB guard under ui/assets |
+| 2026-12-13 | #16409 | Fail the detect-secrets step closed: a scanner crash, unreadable report, or unreadable target now fails instead of reporting zero secrets. An in-process driver also skips zero-byte files (detect-secrets 1.5.0 crashes on them) and never builds a scanner command line, fixing the merge-queue eviction of #16409. |
+| 2026-12-13 | #16505 | Fix OSV Monitor main-red (run 48728075548): export scan now passes --recursive and ./, matching the scanner action. A non-recursive scan of . only saw the empty root requirements-tools.txt and osv-scanner exited 128 (No package sources found), which the monitor classified as a crash. |
+| 2026-12-13 | #16584 | Tracker settings plumbing: TrackerGains, TrackingOptions and generate_tracked_bundle thread the committed gains into the computed-torque controller |
+| 2026-12-13 | #16574 | Feedback-tracked kinetic match (K1 receipt + tracked bundle) behind CLI, REST and MCP; procedure doc in exporter README |
+| 2026-12-13 | #16582 | feature-parity registration for the headless club-fitting and flexible-shaft contracts under the #16492 freeze; generated atlas, baseline, matrix and migration inventory regenerated |
+| 2026-12-13 | #16586 | drop the unserved api_endpoint/api_version fields from the headless club-fitting and flexible-shaft registry entries and gate every future api_endpoint on a real src/api route |
+| 2026-12-13 | #16576 | club-fitting outputs carry EI provenance and the owner disclosures from the flex sweep into the shaft report |
+| 2026-12-13 | #16444 | Headless QTest E2E for the Pose Subscriber demo; fixes skeleton landmark names that never matched forward_kinematics output (nothing was drawn) and drops payloads delivered after pause/cleanup. |
+| 2026-12-13 | #16583 | PyQt6 GUI E2E coverage matrix and acceptance gate |
+| 2026-12-13 | #16447 | Headless QTest E2E for the Golf Simulator console, plus disconnected-start and armed-prepare fixes |
+| 2026-12-13 | #16512 | Add headless QTest e2e for Motion Matching Matching tab: capture-to-club default, wrist stage mutual exclusion, typed anthropometrics into MatchRequest, tab-bar clicks; release dashboard canvases on window close so a queued matplotlib idle draw cannot eject a merge-queue xdist worker |
+| 2026-12-13 | #16518 | Calibrate render rig luminance and contrast anchors against committed EGL reference still |
+| 2026-12-13 | #16434 | Integrate rev1 body segment norms drop and contract tests |
+| 2026-12-13 | #16594 | Wrist zero can be turned onto the skinned forearm cuffs, the arm refit holds humeral twist near the fit, and the address audit covers the subtalar joints |
+| 2026-12-13 | #16510 | Add pluggable per-finger clamp controller interface with provider-resolved force limits, hysteretic release, registry, and MuJoCo reference implementation (GB7) |
+| 2026-12-13 | #14687 | SHOW-C3c 3b-2: guarded real-run entry point for the full-body speed ladder (not executed; held until A6) |
+| 2026-12-13 | #16590 | SHOW-C3: the spline_trust_region backend declares its facade and fails closed instead of reaching scipy as an unknown method |
+| 2026-12-13 | #16443 | HRG-HX6 licensing decision ADR for hand shape and size assets |
+| 2026-12-13 | #16521 | Add MATLAB-free Simscape slx probe inventory (defusedxml) reproducing DV-12583 structural blockers for GS3DX_Slim |
+| 2026-12-13 | #16442 | Integrate the rev1 Gemini Tasks torque-capacity evidence drop with byte pins and contract tests |
+| 2026-12-13 | #16554 | Enforce fail-closed DbC citation, location, and assumed status validation in loop_nullspace.capacity |
 | 2026-12-09 | #16424 | Add Offscreen PyQt6 E2E Tests for ModelExplorerWindow |
 | 2026-12-08 | #16423 | Add offscreen PyQt6 E2E smoke test for SwingReportWindow |
 | 2026-12-08 | #16421 | Fail the code-quality gate on MATLAB checker failure instead of continuing on error (#15765) |

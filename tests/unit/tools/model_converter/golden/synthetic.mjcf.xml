@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <mujoco model="golfer">
   <compiler angle="radian" coordinate="local" inertiafromgeom="false"/>
-  <option timestep="0.002" gravity="0 0 -9.80665" integrator="RK4"/>
+  <option timestep="0.002" gravity="0 0 -9.80665" integrator="implicit"/>
   <visual>
     <global offwidth="1024" offheight="1024"/>
     <map znear="0.01" zfar="50"/>
@@ -65,7 +65,7 @@
     </body>
   </worldbody>
   <equality>
-    <weld name="right_hand_grip_weld" body1="hand_right" body2="club_shaft" relpose="0 0 0 1 0 0 0" active="true"/>
+    <weld name="right_hand_grip_weld" body1="hand_right" body2="club_shaft" active="true"/>
   </equality>
   <actuator>
     <motor name="act_thorax" joint="thorax" gear="1"/>

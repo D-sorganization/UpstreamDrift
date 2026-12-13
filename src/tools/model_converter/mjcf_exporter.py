@@ -45,8 +45,26 @@ _SEGMENT_SITES: dict[str, tuple[str, str]] = {
 }
 
 
+#: Canonical box sizes are URDF-style *full* extents (the same numbers the URDF
+#: exporter writes into ``<box size>``); an MJCF box geom wants half-extents.
+#: Same division ``model_generation.converters.mjcf_converter`` already applies
+#: on its own URDF->MJCF path (#16538).
+BOX_EXTENT_SCALE = 0.5
+
+
 def _format_floats(values: tuple[float, ...] | list[float]) -> str:
     return " ".join(f"{v:g}" for v in values)
+
+
+def _mjcf_geom_size(geom_type: str, size: tuple[float, ...]) -> tuple[float, ...]:
+    """Convert a canonical geom size to the MJCF ``size`` convention.
+
+    Capsules are already ``(radius, half-length)`` and spheres ``(radius,)``, so
+    only boxes need re-scaling.
+    """
+    if geom_type == "box":
+        return tuple(value * BOX_EXTENT_SCALE for value in size)
+    return size
 
 
 def _rpy_to_quat_attr(rpy: tuple[float, float, float]) -> str:
@@ -73,7 +91,8 @@ def _add_segment_geom(body: ET.Element, segment: Segment | RootBody) -> ET.Eleme
     geom = ET.SubElement(body, "geom")
     geom.set("name", f"{segment.name}_geom")
     geom.set("type", segment.geometry.geom_type)
-    geom.set("size", _format_floats(segment.geometry.size))
+    geom_size = _mjcf_geom_size(segment.geometry.geom_type, segment.geometry.size)
+    geom.set("size", _format_floats(geom_size))
     geom.set("rgba", _format_floats(segment.geometry.visual_rgba))
     geom.set("contype", SEGMENT_CONTYPE)
     geom.set("conaffinity", SEGMENT_CONAFFINITY)
@@ -94,7 +113,11 @@ def _add_preamble(root_elem: ET.Element) -> None:
         "option",
         timestep="0.002",
         gravity=f"0 0 {-float(GRAVITY_M_S2):g}",
-        integrator="RK4",
+        # MuJoCo evaluates non-smooth forces (contacts, equalities) once per
+        # step for RK4, which diverges on this contact-rich free-base stance:
+        # the same model peaks at 175 rad/s within 0.1 s under RK4 and 7 rad/s
+        # under the implicit integrator (#16538).
+        integrator="implicit",
     )
 
     visual = ET.SubElement(root_elem, "visual")
@@ -247,13 +270,17 @@ def _add_equality_and_actuators(
 ) -> None:
     """Append the dual-grip weld constraint and one motor per actuated joint."""
     equality = ET.SubElement(root_elem, "equality")
+    # No ``relpose``: MuJoCo then welds the two frames at the relative pose
+    # captured during compilation. Pinning the identity pose instead demanded
+    # that club_shaft coincide with hand_right, which the canonical address
+    # pose is 0.46 m away from - a pre-stressed constraint that alone reached
+    # 2.0e3 rad/s^2 at qpos0 (#16538).
     _add_attrs(
         equality,
         "weld",
         name="right_hand_grip_weld",
         body1="hand_right",
         body2="club_shaft",
-        relpose="0 0 0 1 0 0 0",
         active="true",
     )
     actuator = ET.SubElement(root_elem, "actuator")

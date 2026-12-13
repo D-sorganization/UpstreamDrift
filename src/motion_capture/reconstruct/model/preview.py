@@ -28,6 +28,7 @@ import numpy.typing as npt
 
 from src.shared.python.core.contracts import require
 
+from ...markerless_output_contract import WP1_PREVIEW, ModelScenarioClaim
 from ..cameras import PinholeCamera
 from ..layouts import DERIVED, resolve_joint
 from ..skeleton import JOINT_NAMES
@@ -59,6 +60,37 @@ class PreviewSeed:
     min_confidence: float
     provenance_tag: str = PROVENANCE_TAG
     authoritative: bool = False
+
+    def __post_init__(self) -> None:
+        """Enforce the WP-1 authority badge and the seed's array contract."""
+        ModelScenarioClaim(
+            WP1_PREVIEW, "quick_preview", self.provenance_tag, self.authoritative
+        )
+        require(
+            bool(np.isfinite(self.fps) and self.fps > 0),
+            "fps must be positive",
+            self.fps,
+        )
+        require(
+            self.keypoints_px.shape == (self.frames, len(self.landmark_names), 2),
+            "keypoints_px must be (frames, landmarks, 2)",
+            self.keypoints_px.shape,
+        )
+        require(
+            self.confidence.shape == (self.frames, len(self.landmark_names)),
+            "confidence must be (frames, landmarks)",
+            self.confidence.shape,
+        )
+        require(
+            bool(np.all(np.isfinite(self.confidence))),
+            "confidence must be finite",
+            self.confidence,
+        )
+        require(
+            bool(np.all((self.confidence >= 0) & (self.confidence <= 1))),
+            "confidence must be in [0, 1]",
+            self.confidence,
+        )
 
     @property
     def observed(self) -> Mask:
@@ -139,6 +171,12 @@ class PreviewFit:
     fit: ModelFit
     provenance_tag: str = PROVENANCE_TAG
     authoritative: bool = False
+
+    def __post_init__(self) -> None:
+        """Enforce that an IK result carries the WP-1 preview badge."""
+        ModelScenarioClaim(
+            WP1_PREVIEW, "quick_preview", self.provenance_tag, self.authoritative
+        )
 
 
 def _frame_joints(

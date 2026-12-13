@@ -239,6 +239,7 @@ from src.tools.launch_monitor_model.multisense_golf import (
     MULTISENSE_GOLF_DATASET_ID,
     MULTISENSE_GOLF_LICENSE,
     MULTISENSE_GOLF_SOURCE_URI,
+    analyze_multisense_golf_session,
     import_multisense_golf_annotations,
     multisense_golf_analysis_context,
 )
@@ -413,6 +414,7 @@ __all__ = [
     "analyze_player_covariation_v1",
     "analyze_source_backed_strokes_gained",
     "analyze_dispersion",
+    "analyze_multisense_golf_session",
     "analyze_variables",
     "analyze_variables_v2",
     "analyze_trend",

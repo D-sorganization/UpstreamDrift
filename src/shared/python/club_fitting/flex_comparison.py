@@ -25,6 +25,7 @@ from src.shared.python.club_fitting.shaft_report import (
     markdown_table,
     metric_rows,
     metric_text,
+    row_key,
 )
 
 SETTINGS_PATH = Path(__file__).resolve().parents[3] / "config" / "flex_comparison.json"
@@ -95,13 +96,14 @@ def load_comparison_settings(path: Path | None = None) -> ComparisonSettings:
 
 
 def _plot_flights(side: Any, plan: Any, result: SweepResult, s: ComparisonSettings):
-    """Overlay each flex's flight on both views; a note where none exists."""
+    """Overlay each row's flight on both views; a note where none exists."""
     for i, row in enumerate(result.rows):
-        flight = result.flights.get(row["flex"])
+        key = row_key(row)
+        flight = result.flights.get(key)
         if flight is None:
             continue
         x = flight.downrange_m * s.distance_scale
-        style = {"color": s.color(i), "lw": s.line_width, "label": row["flex"]}
+        style = {"color": s.color(i), "lw": s.line_width, "label": key}
         side.plot(x, flight.height_m * s.distance_scale, **style)
         plan.plot(x, flight.side_m * s.distance_scale, **style)
     views = ((side, s.side_view_title, s.height_label),
@@ -117,7 +119,7 @@ def _plot_flights(side: Any, plan: Any, result: SweepResult, s: ComparisonSettin
 
 
 def _plot_shapes(lead: Any, droop: Any, result: SweepResult, s: ComparisonSettings):
-    """Each flex's centreline at impact; deflection times the exaggeration.
+    """Each row's centreline at impact; deflection times the exaggeration.
 
     Both axes share one length unit at equal aspect, and the deflection tick
     labels are divided back by the exaggeration so they read true values.
@@ -126,11 +128,12 @@ def _plot_shapes(lead: Any, droop: Any, result: SweepResult, s: ComparisonSettin
 
     k = s.shape_exaggeration
     for i, row in enumerate(result.rows):
-        shape = result.shapes.get(row["flex"])
+        key = row_key(row)
+        shape = result.shapes.get(key)
         if shape is None:
             continue
         x = shape.along_m * s.shape_length_scale
-        style = {"color": s.color(i), "lw": s.line_width, "label": row["flex"]}
+        style = {"color": s.color(i), "lw": s.line_width, "label": key}
         lead.plot(x, shape.lead_m * s.shape_length_scale * k, **style)
         droop.plot(x, shape.droop_m * s.shape_length_scale * k, **style)
     for ax, title in ((lead, s.shape_lead_title), (droop, s.shape_droop_title)):

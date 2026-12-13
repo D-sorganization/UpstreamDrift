@@ -38,10 +38,14 @@ import pandas as pd
 from shared.python.launch_monitor.contract_v2 import (
     AnalysisContextV2,
     DatasetAuthorityV2,
+    LaunchMonitorAnalysisResultV2,
+    OrderEvidenceV2,
     PlayerIdentityV2,
     SessionIdentityV2,
     SourceFileReferenceV2,
+    analyze_variables_v2,
 )
+from shared.python.launch_monitor.flexible_analysis import FlexibleAnalysisRequest
 from shared.python.launch_monitor.schema import ImportedSession, ImportManifest
 
 __all__ = [
@@ -49,6 +53,7 @@ __all__ = [
     "MULTISENSE_GOLF_DATASET_ID",
     "MULTISENSE_GOLF_LICENSE",
     "MULTISENSE_GOLF_SOURCE_URI",
+    "analyze_multisense_golf_session",
     "import_multisense_golf_annotations",
     "multisense_golf_analysis_context",
 ]
@@ -155,12 +160,27 @@ def _swing_label(raw: pd.Series) -> pd.Series:
     return numbers.astype(str)
 
 
-def _start_seconds(raw: pd.Series) -> pd.Series:
-    """Return finite swing start times in seconds; never a silent ``NaT``."""
-    start = pd.to_numeric(raw.str.strip(), errors="coerce")
-    if not np.isfinite(start.to_numpy(dtype=float)).all():
+def _captured_at(raw: pd.Series) -> pd.Series:
+    """Return UTC capture times from the published swing start seconds.
+
+    ``Swing Start Time (s)`` is published as Unix epoch seconds. A blank,
+    non-numeric or non-finite cell, a pre-1970 epoch, and a finite value beyond
+    the representable timestamp range are all rejected with the column name --
+    never coerced to ``NaT``, and never surfaced as a pandas ``OverflowError``.
+    """
+    seconds = pd.to_numeric(raw.str.strip(), errors="coerce")
+    values = seconds.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
         raise ValueError(f"MultiSenseGolf '{_START_TIME}' must be a finite number")
-    return start
+    if (values < 0).any():
+        raise ValueError(f"MultiSenseGolf '{_START_TIME}' must not be negative")
+    try:
+        return pd.to_datetime(seconds, unit="s", utc=True)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(
+            f"MultiSenseGolf '{_START_TIME}' is outside the representable "
+            "timestamp range"
+        ) from exc
 
 
 def _shot_id(player: str, swing: str) -> str:
@@ -177,7 +197,7 @@ def _identity_frame(raw: pd.DataFrame) -> pd.DataFrame:
             "MultiSenseGolf annotations repeat a (participant, swing): "
             f"duplicate {sorted(set(pairs[pairs.duplicated()]))}"
         )
-    start = _start_seconds(raw[_START_TIME])
+    captured_at = _captured_at(raw[_START_TIME])
     return pd.DataFrame(
         {
             "shot_id": [_shot_id(p, s) for p, s in zip(players, swings, strict=True)],
@@ -186,7 +206,7 @@ def _identity_frame(raw: pd.DataFrame) -> pd.DataFrame:
             "monitor_vendor": _PUBLISHER,
             "monitor_model": "",
             "software_version": "",
-            "captured_at": pd.to_datetime(start, unit="s", utc=True),
+            "captured_at": captured_at,
             "player": players,
             "dataset_id": MULTISENSE_GOLF_DATASET_ID,
             "observation_kind": "shot",
@@ -289,6 +309,15 @@ def multisense_golf_analysis_context(session: ImportedSession) -> AnalysisContex
             identifier_column="session_id",
             evidence="One session per published MultiSenseGolf participant.",
         ),
+        order_evidence=OrderEvidenceV2(
+            trust_level="source_reported",
+            order_column="captured_at",
+            order_kind="timestamp",
+            unit="s",
+            evidence=(
+                "MultiSenseGolf publishes 'Swing Start Time (s)' for every swing."
+            ),
+        ),
         sources=(
             SourceFileReferenceV2(
                 source_id=MULTISENSE_GOLF_DATASET_ID,
@@ -300,3 +329,22 @@ def multisense_golf_analysis_context(session: ImportedSession) -> AnalysisContex
         ),
         source_units=dict(manifest.source_units),
     )
+
+
+def analyze_multisense_golf_session(
+    session: ImportedSession,
+    request: FlexibleAnalysisRequest,
+) -> LaunchMonitorAnalysisResultV2:
+    """Analyze one MultiSenseGolf session and return the v2 evidence envelope.
+
+    The result carries the same ``dataset_id`` and source digest as
+    :func:`multisense_golf_analysis_context`, so a downstream consumer can
+    trace every backing record to the MultiSenseGolf annotation file.
+
+    Raises:
+        ValueError: ``session`` was not produced by
+            :func:`import_multisense_golf_annotations`, or the analysis
+            request asks for a column the session does not carry.
+    """
+    context = multisense_golf_analysis_context(session)
+    return analyze_variables_v2(session.shots, request, context=context)

@@ -75,14 +75,6 @@
       "code": "arg-type"
     },
     {
-      "path": "src/api/routes/auth.py",
-      "line": 135,
-      "column": null,
-      "severity": "error",
-      "message": "Argument \"user\" to \"LoginResponse\" has incompatible type \"User | None\"; expected \"UserResponse\"",
-      "code": "arg-type"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/_mocap_processor.py",
       "line": 142,
       "column": null,
@@ -3331,54 +3323,6 @@
       "code": "union-attr"
     },
     {
-      "path": "src/api/routes/auth.py",
-      "line": 111,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"is_active\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 119,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"email\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 119,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"id\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 124,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"email\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 124,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"id\"",
-      "code": "union-attr"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 128,
-      "column": null,
-      "severity": "error",
-      "message": "Item \"None\" of \"User | None\" has no attribute \"last_login\"",
-      "code": "union-attr"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/pinocchio_golf/ui/simulation_mixin.py",
       "line": 377,
       "column": null,
@@ -3401,14 +3345,6 @@
       "severity": "error",
       "message": "Need type annotation for \"joint_spinboxes\" (hint: \"joint_spinboxes: list[<type>] = ...\")",
       "code": "var-annotated"
-    },
-    {
-      "path": "src/api/routes/auth.py",
-      "line": 128,
-      "column": null,
-      "severity": "note",
-      "message": "Error code \"union-attr\" not covered by \"type: ignore\" comment",
-      "code": null
     },
     {
       "path": "src/robotics/planning/motion/_tree_index.py",

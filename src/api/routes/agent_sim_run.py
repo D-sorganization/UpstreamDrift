@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from src.api.auth.dependencies import authenticate_bearer_request
 from src.api.database import get_db_factory
 from src.api.middleware.error_handler import handle_api_errors
-from src.api.rate_limit import get_limit, limiter
+from src.api.rate_limit import get_limit, limit
 from src.shared.python.config.environment import is_auth_disabled
 from src.sim_run.agent_capabilities import run_agent_capability
 from src.sim_run.store import SimulationRunStore
@@ -32,7 +32,7 @@ def _default_store() -> SimulationRunStore:
 
 
 @router.post("/counterfactual/ztcf-golden")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def run_ztcf_golden(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -43,7 +43,7 @@ def run_ztcf_golden(
 
 
 @router.post("/golf-simulator/golden-shot")
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def run_golf_golden_shot(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -67,7 +67,7 @@ _EXPORT_GUARD = [Depends(_require_remote_auth)]
 
 
 @router.post("/native-export/describe", dependencies=_EXPORT_GUARD)
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def describe_native_export(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -78,7 +78,7 @@ def describe_native_export(
 
 
 @router.post("/native-export/validate", dependencies=_EXPORT_GUARD)
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def validate_native_export(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -89,7 +89,7 @@ def validate_native_export(
 
 
 @router.post("/native-export/run", dependencies=_EXPORT_GUARD)
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def run_native_export(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -100,7 +100,7 @@ def run_native_export(
 
 
 @router.post("/native-export/status", dependencies=_EXPORT_GUARD)
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def native_export_status(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
@@ -111,7 +111,7 @@ def native_export_status(
 
 
 @router.post("/kinetic-match", dependencies=_EXPORT_GUARD)
-@limiter.limit(_STUDY_LIMIT)
+@limit(_STUDY_LIMIT)
 @handle_api_errors
 def kinetic_match(
     request: Request, payload: dict[str, Any] = _EMPTY_BODY
