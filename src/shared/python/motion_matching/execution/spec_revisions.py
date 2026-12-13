@@ -25,6 +25,7 @@ from src.shared.python.model_appearance.appearance_selection import (
 )
 from src.shared.python.motion_matching.mirrored_spec import (
     mirror_spec_to_left_handed,
+    mirror_spec_to_right_handed,
 )
 from src.shared.python.model_appearance.golfer_model_versions import (
     current_golfer_model,
@@ -130,26 +131,26 @@ def with_current_golfer_model(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The document and receipt subject on the current golfer model.
 
-    ``document`` is the composed right-handed spec. The skinned hand wrist
-    revision, the registry's body and the current shaft are applied
-    (:func:`with_current_shaft`; ``shaft_model="rigid"`` is the logged ballpark
-    fallback). ``handedness="left"`` then mirrors the result through the
-    sagittal plane (:func:`mirror_spec_to_left_handed`).
+    ``document`` is a right-handed spec, or a mirrored left-handed one, which is
+    mirrored back first. The skinned hand wrist revision, the registry's body
+    and the current shaft are applied (:func:`with_current_shaft`;
+    ``shaft_model="rigid"`` is the logged ballpark fallback).
+    ``handedness="left"`` then mirrors the result through the sagittal plane
+    (:func:`mirror_spec_to_left_handed`).
 
     Raises:
-        ValueError: ``document`` is labelled left-handed (compose right-handed
-            and pass ``handedness='left'``), or an unknown ``handedness``.
+        ValueError: ``document`` is labelled left-handed without the
+            ``handedness_mirror`` stamp (it cannot be mirrored back), or an
+            unknown ``handedness``.
 
     Postconditions: the input is not mutated; the result has the registry's
     hand and body backends and spec revision configuration, and
     ``subject.handedness`` equals ``handedness``.
     """
     side = validate_handedness(handedness)
-    if subject_handedness(document) == "left":
-        raise ValueError(
-            "compose the right-handed spec and pass handedness='left'; a left "
-            "label on right-handed geometry draws right-handed hands"
-        )
+    was_left = subject_handedness(document) == "left"
+    if was_left:
+        document = mirror_spec_to_right_handed(document)
     current = current_golfer_model()
     revised = apply_skinned_hand_wrists(document)
     revised["subject"]["body_visual_backend"] = current.body_visual_backend
@@ -160,7 +161,9 @@ def with_current_golfer_model(
     ):
         raise ValueError("the wrist revision does not make the registry's model")
     shafted = with_current_shaft(revised, shaft_model, shaft_options)
-    receipt = {**subject, **{key: revised["subject"][key] for key in _BACKENDS}}
-    if side == "right":
-        return shafted, receipt
-    return mirror_spec_to_left_handed(shafted), {**receipt, "handedness": side}
+    receipt = {**subject, **{key: shafted["subject"][key] for key in _BACKENDS}}
+    if side == "left":
+        return mirror_spec_to_left_handed(shafted), {**receipt, "handedness": side}
+    if was_left:
+        receipt["handedness"] = side
+    return shafted, receipt
