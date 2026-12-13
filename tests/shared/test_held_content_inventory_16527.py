@@ -1,9 +1,9 @@
 """Epic #16527 / #16532: the held club-swing dataset inventory is executable.
 
-The legal ledger holds the Pinocchio club-swing capture payloads pending owner
-disposition. This spec pins the exact held file set so that (a) new unattributed
-payloads cannot creep into the held prefix unnoticed, and (b) a partial move to
-the private capture repo fails until the inventory and ledger are updated.
+#16532 moved the Pinocchio club-swing capture payloads to the private capture
+repo, so the prefix stays registered and is pinned empty. This spec keeps that
+hold executable: (a) unattributed payloads cannot creep back into the prefix
+unnoticed, and (b) the inventory and ``docs/legal/licenses.md`` stay in step.
 """
 
 from __future__ import annotations
@@ -36,11 +36,21 @@ def test_repository_hold_inventory_matches_the_ledger() -> None:
     assert find_hold_inventory_drift(_REPO_ROOT) == []
 
 
-def test_inventory_pins_every_payload_in_the_held_prefix() -> None:
-    entries = HELD_CONTENT_INVENTORY[_HELD_PREFIX]
-    assert len(entries) == len(set(entries)) == 18
-    assert sum(entry.endswith(".mat") for entry in entries) == 16
-    assert sum(entry.endswith(".MATLABDriveTag") for entry in entries) == 2
+def test_held_prefix_stays_pinned_empty_after_the_16532_move(
+    tmp_path: Path,
+) -> None:
+    assert _HELD_PREFIX in HELD_CONTENT_PREFIXES
+    assert HELD_CONTENT_INVENTORY[_HELD_PREFIX] == ()
+
+    target = tmp_path / _HELD_PREFIX
+    (target / "Old Revs").mkdir(parents=True)
+    (target / "TW_wiffle.mat").write_bytes(b"x")
+    (target / "Old Revs/.MATLABDriveTag").write_text("tag", encoding="utf-8")
+
+    assert find_hold_inventory_drift(tmp_path) == [
+        f"unexpected held payload: {_HELD_PREFIX}Old Revs/.MATLABDriveTag",
+        f"unexpected held payload: {_HELD_PREFIX}TW_wiffle.mat",
+    ]
 
 
 def test_undeclared_held_payload_is_drift(

@@ -82,26 +82,11 @@ HELD_CONTENT_PREFIXES: dict[str, str] = {
 #: capture repository is drift until this inventory and ``docs/legal/licenses.md``
 #: are updated together.
 HELD_CONTENT_INVENTORY: dict[str, tuple[str, ...]] = {
-    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/": (
-        ".MATLABDriveTag",
-        "GW_ProV1.mat",
-        "GW_ProV1_targetKinematics.mat",
-        "GW_wiffle.mat",
-        "GW_wiffle_targetKinematics.mat",
-        "Old Revs/.MATLABDriveTag",
-        "Old Revs/GW_ProV1.mat",
-        "Old Revs/GW_ProV1_data.mat",
-        "Old Revs/GW_wiffle.mat",
-        "Old Revs/GW_wiffle_data.mat",
-        "Old Revs/TW_ProV1.mat",
-        "Old Revs/TW_ProV1_data.mat",
-        "Old Revs/TW_wiffle.mat",
-        "Old Revs/TW_wiffle_data.mat",
-        "TW_ProV1.mat",
-        "TW_ProV1_targetKinematics.mat",
-        "TW_wiffle.mat",
-        "TW_wiffle_targetKinematics.mat",
-    ),
+    # The 16 `.mat` payloads and 2 `.MATLABDriveTag` markers this prefix pinned
+    # moved to UD_Capture_Data_Private under #16532. The prefix stays registered
+    # with an empty inventory so the hold remains executable: a re-added payload
+    # is drift rather than an unguarded directory.
+    "src/engines/physics_engines/pinocchio/data/club_swing_dataset/": (),
 }
 
 _URL_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
