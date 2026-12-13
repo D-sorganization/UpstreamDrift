@@ -42,6 +42,7 @@ __all__ = [
     "GolfPoseKinematicsV1",
     "keypoint_kinematics",
     "load_golfpose_sequence",
+    "require_timebase_authority",
     "resolve_golfpose_local_root",
 ]
 
@@ -60,9 +61,16 @@ def resolve_golfpose_local_root(
     return active.resolve(GOLFPOSE_NYCU_DATASET_ID)
 
 
-def _require_timebase_authority(
+def require_timebase_authority(
     sequence: GolfPoseSequenceV1, allow_unverified_timebase: bool
 ) -> None:
+    """Refuse a non-authoritative clock unless the caller explicitly accepts it.
+
+    Preconditions: ``sequence`` is a validated :class:`GolfPoseSequenceV1`.
+    Postconditions: returns for a verified timebase or when
+    ``allow_unverified_timebase`` is True (the caller keeps the label);
+    otherwise raises :class:`GolfPoseTimebaseError` naming the declared mode.
+    """
     mode = sequence.timebase.mode
     if mode is TimebaseMode.VERIFIED_PTS or allow_unverified_timebase:
         return
@@ -96,7 +104,7 @@ def load_golfpose_sequence(
     if not isinstance(payload, Mapping):
         raise GolfPoseContractError("payload: expected a mapping")
     sequence = GolfPoseSequenceV1.from_dict(payload)
-    _require_timebase_authority(sequence, allow_unverified_timebase)
+    require_timebase_authority(sequence, allow_unverified_timebase)
     return sequence
 
 
@@ -145,7 +153,7 @@ def keypoint_kinematics(
     canonical Z-up frame plus per-keypoint speed; ``timebase_verified``
     reports the source clock authority without erasing it.
     """
-    _require_timebase_authority(sequence, allow_unverified_timebase)
+    require_timebase_authority(sequence, allow_unverified_timebase)
     trajectory = adapt_golfpose(sequence)
     time_s = trajectory.keypoints.time_s
     velocity = np.asarray(
