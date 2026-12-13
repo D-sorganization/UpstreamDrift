@@ -1,0 +1,6 @@
+<mujoco model="right_shadow_hand_only">
+  <default>
+    <include file="right_hand_defaults.xml"/>
+  </default>
+  <include file="right_hand.xml"/>
+</mujoco>

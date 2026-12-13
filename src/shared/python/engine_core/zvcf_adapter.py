@@ -4,32 +4,48 @@ import warnings
 from collections.abc import Callable
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from src.shared.python.simulation_backends.zvcf_v2 import (
     AdapterCapability,
-    UnsupportedCounterfactualError,
+    ZvcfUnsupportedError as ZvcfUnsupportedError,
+    ZvcfActiveSetMismatchError as ZvcfActiveSetMismatchError,
+    ZvcfShapeMismatchError as ZvcfShapeMismatchError,
+    ZvcfNonFiniteInputError as ZvcfNonFiniteInputError,
+    ZvcfNonSPDError as ZvcfNonSPDError,
+    ZvcfUnverifiedForceElementError as ZvcfUnverifiedForceElementError,
     validated_fixed_state,
 )
 
 
-class ZvcfUnsupportedError(UnsupportedCounterfactualError):
-    """No certified torque boundary."""
+KAPPA_MAX = 1e12
 
 
-class ZvcfUnverifiedForceElementError(ZvcfUnsupportedError):
-    """A force element has no certified control-independent law."""
+def checked_mass(mass: ArrayLike, *, kappa_max: float = KAPPA_MAX) -> np.ndarray:
+    """Certify ``mass`` is SPD and well conditioned before a solve (ADR-0062).
 
+    Cholesky certifies positive definiteness and ``kappa_2`` bounds how far a
+    solve may amplify roundoff into a published counterfactual.
 
-class ZvcfActiveSetMismatchError(ZvcfUnsupportedError):
-    """The two evaluations occupy different constraint branches."""
-
-
-class ZvcfShapeMismatchError(ValueError):
-    """A fixed-state argument has the wrong dimensions."""
-
-
-class ZvcfNonFiniteInputError(ValueError):
-    """The operator requires finite real numbers."""
+    Raises:
+        ZvcfNonSPDError: ``mass`` is not finite, symmetric or positive definite.
+        ZvcfUnsupportedError: ``kappa_2(mass)`` exceeds ``kappa_max``.
+    """
+    m = np.asarray(mass, dtype=np.float64)
+    if m.ndim != 2 or m.shape[0] != m.shape[1]:
+        raise ZvcfNonSPDError(f"mass must be square (n, n), got {m.shape}")
+    if not np.isfinite(m).all() or not np.allclose(m, m.T):
+        raise ZvcfNonSPDError("mass must be finite and symmetric")
+    try:
+        np.linalg.cholesky(m)
+    except np.linalg.LinAlgError as exc:
+        raise ZvcfNonSPDError("mass is not positive definite") from exc
+    kappa = float(np.linalg.cond(m))
+    if not np.isfinite(kappa) or kappa > kappa_max:
+        raise ZvcfUnsupportedError(
+            f"mass condition number {kappa:.3g} exceeds {kappa_max:g}"
+        )
+    return m
 
 
 def inputs(

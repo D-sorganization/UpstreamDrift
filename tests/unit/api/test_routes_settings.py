@@ -59,6 +59,11 @@ class TestGetDefaults:
         assert data["simulation_defaults"]["duration"] == 3.0
         assert data["simulation_defaults"]["timestep"] == 0.002
 
+    def test_default_engine_honors_launcher_selection(self, monkeypatch) -> None:
+        """``upstream-drift --engine X`` exports GOLF_DEFAULT_ENGINE (#16551)."""
+        monkeypatch.setenv("GOLF_DEFAULT_ENGINE", "matlab_2d")
+        assert WebSettings().simulation_defaults.default_engine == "matlab_2d"
+
     def test_get_returns_defaults_on_corrupt_file(
         self, client: TestClient, settings_path: Path
     ) -> None:

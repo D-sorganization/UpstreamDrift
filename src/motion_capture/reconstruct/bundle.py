@@ -104,10 +104,13 @@ class Observations:
     confidence: Array  # (C, T, K)
     fps: float = 0.0
     dropped_frames: int = 0
+    sigma_px: Array | None = None  # raw detections use BundleOptions, missing fits +inf
 
     def __post_init__(self) -> None:
         c, t, k, two = self.pixels.shape
         require(two == 2 and self.confidence.shape == (c, t, k), "shape mismatch")
+        if self.sigma_px is not None:
+            require(self.sigma_px.shape == (c, t, k), "sigma shape mismatch")
         require(len(self.camera_ids) == c, "one id per camera")
         require(c >= 2 and t >= 1 and k >= 1, "need >= 2 cameras, frames, joints")
 
@@ -150,7 +153,12 @@ def compact_frames(obs: Observations) -> tuple[Observations, npt.NDArray[np.intp
     keep = observed_frames(obs)
     require(keep.size >= 1, "no observed frame in the take")
     return (
-        Observations(obs.camera_ids, obs.pixels[:, keep], obs.confidence[:, keep]),
+        dataclasses.replace(
+            obs,
+            pixels=obs.pixels[:, keep],
+            confidence=obs.confidence[:, keep],
+            sigma_px=None if obs.sigma_px is None else obs.sigma_px[:, keep],
+        ),
         keep,
     )
 
@@ -211,6 +219,19 @@ class _Problem:
         self.n_cam, self.n_t, self.n_k = obs.confidence.shape
         self.mask: Mask = np.isfinite(obs.pixels).all(axis=3) & (obs.confidence > 0)
         self.weights: Array = np.sqrt(np.clip(obs.confidence, 0.0, 1.0)) * self.mask
+        self.sigma_px = np.full(self.mask.shape, options.sigma_px, dtype=float)
+        if obs.sigma_px is not None:
+            # A mixed take can also contain raw detections (NaN sigma).
+            fitted = ~np.isnan(obs.sigma_px)
+            self.sigma_px[fitted] = obs.sigma_px[fitted]
+            require(
+                bool(np.all(self.sigma_px > 0)), "positive pixel uncertainty required"
+            )
+            self.mask &= np.isfinite(self.sigma_px)
+            # Residuals and Jacobians already divide by the global sigma.
+            self.weights[fitted] = np.where(
+                self.mask[fitted], options.sigma_px / self.sigma_px[fitted], 0.0
+            )
         self.obs_index = np.argwhere(self.mask)  # rows of (c, t, k)
         self.sym = [
             (self.seg_index[a], self.seg_index[b])
@@ -237,6 +258,7 @@ class _Problem:
     def pack(
         self, cams: Sequence[PinholeCamera], joints: Array, lengths: Array
     ) -> Array:
+        """Pack cameras, joints and bone lengths into the parameter vector."""
         parts = []
         for cam in cams[1:]:
             parts.append(
@@ -248,6 +270,7 @@ class _Problem:
         return np.concatenate(parts)
 
     def unpack(self, x: Array) -> tuple[list[PinholeCamera], Array, Array]:
+        """Unpack the parameter vector into cameras, joints and lengths."""
         cams = [self.cams[0]]
         pos = 0
         for cam in self.cams[1:]:
@@ -269,6 +292,7 @@ class _Problem:
         return cams, joints, lengths
 
     def residuals(self, x: Array) -> Array:
+        """Return weighted reprojection and bone-length residuals for ``x``."""
         cams, joints, lengths = self.unpack(x)
         o = self.options
         out = []
@@ -537,26 +561,41 @@ def _robust_fit(
     x = problem.x0
     total = 0
     converged = True
+    require(
+        problem.weights.shape == obs.confidence.shape, "camera, time, joint weights"
+    )
+    require(
+        problem.seg_weights.shape == (problem.n_t, len(problem.segments)),
+        "segment weight shape",
+    )
+    require(
+        bool(np.all(np.isfinite(problem.seg_weights) & (problem.seg_weights >= 0))),
+        "finite nonnegative segment weights",
+    )
     base = problem.weights.copy()
+    base_segments = problem.seg_weights.copy()
     widths = (
         None,
         20.0 * options.huber_delta,
         options.huber_delta,
         options.huber_delta,
     )
-    for delta in widths:
-        if delta is not None:
-            cams, joints, _ = problem.unpack(x)
-            res = _residual_map(cams, joints, obs, problem.mask)
-            u = np.nan_to_num(res / options.sigma_px, nan=0.0)
-            problem.weights = base * np.sqrt(_huber_weight(u, delta))
-            problem.seg_weights = np.sqrt(
-                _huber_weight(_segment_units(problem, x, options), delta)
-            )
-        x, nfev, stage_converged = _solve(problem, x, options)
-        total += nfev
-        converged = stage_converged
-    problem.weights = base
+    try:
+        for delta in widths:
+            if delta is not None:
+                cams, joints, _ = problem.unpack(x)
+                res = _residual_map(cams, joints, obs, problem.mask)
+                u = np.nan_to_num(res / problem.sigma_px, nan=0.0)
+                problem.weights = base * np.sqrt(_huber_weight(u, delta))
+                problem.seg_weights = base_segments * np.sqrt(
+                    _huber_weight(_segment_units(problem, x, options), delta)
+                )
+            x, nfev, stage_converged = _solve(problem, x, options)
+            total += nfev
+            converged = stage_converged
+    finally:
+        problem.weights = base
+        problem.seg_weights = base_segments
     return x, total, converged
 
 
@@ -617,6 +656,7 @@ def bundle_adjust(
         else joints0
     )
     problem = _Problem(cams, obs, start, length_prior_m, length_prior_m, options, names)
+    require(bool(problem.mask.any()), "no valid bundle observations")
     r0 = problem.residuals(problem.x0)
     n_obs = 2 * int(problem.mask.sum())
     initial_rms = float(np.sqrt(np.mean(r0[:n_obs] ** 2))) * options.sigma_px
@@ -628,7 +668,10 @@ def bundle_adjust(
     converged = bool(fit_converged and refit_converged and np.isfinite(x).all())
     cams_out, joints, lengths = problem.unpack(x)
     residual_px = _residual_map(cams_out, joints, obs, problem.mask | reject_mask)
-    over_gate = np.nan_to_num(residual_px, nan=0.0) > options.gate_px
+    # The optimizer needs finite seeds even for joints absent throughout.
+    joints = joints.copy()
+    joints[:, ~problem.mask.any(axis=(0, 1))] = np.nan
+    over_gate = residual_px > options.gate_px
     flagged = reject_mask | over_gate
     rejected = tuple(
         RejectedObservation(
@@ -655,10 +698,32 @@ def bundle_adjust(
     )
 
 
+def _required_slots(
+    views: Mapping[str, Mapping[str, Any]], camera_ids: Sequence[str], base_fps: float
+) -> int:
+    """Total frame slots needed so no view frame is dropped on the base clock."""
+    total = 0
+    for cid in camera_ids:
+        payload = views[cid]
+        fps = float(payload["fps"])
+        if "frames_total" in payload:
+            duration_s = float(payload["frames_total"]) / fps
+            total = max(total, int(round(duration_s * base_fps)))
+        for row in payload.get("frames", []):
+            t = frame_index(float(row["time_s"]), base_fps)
+            total = max(total, t + 1)
+    require(total >= 1, "at least one frame slot required")
+    return total
+
+
 def observations_from_views(
     views: Mapping[str, Mapping[str, Any]], camera_ids: Sequence[str]
 ) -> Observations:
-    """Stack ``view-observations`` payloads, aligning views on a common time clock."""
+    """Align raw detections and validated clean fits on a common time clock.
+
+    A fit can span an occlusion or rejection. Only positive-confidence
+    detections with a valid fit contribute to a cleaned view.
+    """
     require(len(camera_ids) >= 2, "need at least two views")
     require(
         all(cid in views for cid in camera_ids),
@@ -680,30 +745,47 @@ def observations_from_views(
     base_fps = max(float(views[cid]["fps"]) for cid in camera_ids)
 
     # Calculate total required slots across all views so no frames are dropped
-    total = 0
-    for cid in camera_ids:
-        payload = views[cid]
-        fps = float(payload["fps"])
-        if "frames_total" in payload:
-            duration_s = float(payload["frames_total"]) / fps
-            total = max(total, int(round(duration_s * base_fps)))
-        for row in payload.get("frames", []):
-            t = frame_index(float(row["time_s"]), base_fps)
-            total = max(total, t + 1)
-    require(total >= 1, "at least one frame slot required")
+    total = _required_slots(views, camera_ids, base_fps)
 
     px = np.full((len(camera_ids), total, len(names), 2), np.nan)
     conf = np.zeros((len(camera_ids), total, len(names)))
+    from .clean import CLEAN_SCHEMA_VERSION, validate_clean_frame
+
+    sigma = np.full_like(conf, np.inf)
+    fit_fields = {
+        "fit_px",
+        "fit_observed_mask",
+        "fit_uncertainty_px",
+        "clean_schema_version",
+    }
+    has_fits = False
     dropped_count = 0
 
     for c, cid in enumerate(camera_ids):
         payload = views[cid]
+        clean_view = (
+            "clean_schema_version" in payload
+            or payload.get("schema_version") == CLEAN_SCHEMA_VERSION
+        )
         seen_t: set[int] = set()
         for row in payload.get("frames", []):
             t = frame_index(float(row["time_s"]), base_fps)
             if 0 <= t < total and t not in seen_t:
-                px[c, t] = np.asarray(row["keypoints_px"], dtype=float)
                 conf[c, t] = np.asarray(row["confidence"], dtype=float)
+                if clean_view or fit_fields.intersection(row):
+                    validate_clean_frame(row)
+                    if len(row["fit_px"]) != len(names):
+                        raise ValueError("fit count must match detector layout")
+                    has_fits = True
+                    valid = np.asarray(row["fit_observed_mask"]) & (conf[c, t] > 0)
+                    conf[c, t, ~valid] = 0.0
+                    px[c, t, valid] = np.asarray(row["fit_px"], float)[valid]
+                    sigma[c, t, valid] = np.asarray(row["fit_uncertainty_px"], float)[
+                        valid
+                    ]
+                else:
+                    px[c, t] = np.asarray(row["keypoints_px"], float)
+                    sigma[c, t] = np.nan
                 seen_t.add(t)
             else:
                 dropped_count += 1
@@ -721,5 +803,10 @@ def observations_from_views(
         )
 
     return Observations(
-        tuple(camera_ids), px, conf, fps=base_fps, dropped_frames=dropped_count
+        tuple(camera_ids),
+        px,
+        conf,
+        fps=base_fps,
+        dropped_frames=dropped_count,
+        sigma_px=sigma if has_fits else None,
     )

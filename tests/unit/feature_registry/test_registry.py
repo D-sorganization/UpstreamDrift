@@ -7,6 +7,7 @@ construction logic in isolation.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from collections.abc import Callable
 
@@ -102,12 +103,15 @@ def test_feature_with_no_probe_is_always_available() -> None:
     assert report.available is True
 
 
-def test_check_without_probe_does_not_eagerly_refresh_everything(stub_probes) -> None:
-    """Single-feature checks should not execute unrelated probes on first use."""
+def test_check_runs_only_the_requested_probe(stub_probes) -> None:
+    """Single-feature checks must not execute unrelated probes on first use."""
     registry = CapabilityRegistry()
     report = registry.check("api")
     assert report.available is True
-    for counter in stub_probes.values():
+    assert stub_probes["api"][0] == 1
+    for key, counter in stub_probes.items():
+        if key == "api":
+            continue
         assert counter[0] == 0
 
 
@@ -137,6 +141,43 @@ def test_probe_exception_surfaces_as_unavailable(monkeypatch) -> None:
     report = registry.check("mujoco")
     assert report.available is False
     assert "boom" in report.message
+
+
+def test_native_probe_error_surfaces_as_unavailable(monkeypatch) -> None:
+    """A non-OSError native error (EGL) must not abort the registry (#16551)."""
+
+    class EGLError(Exception):
+        """Stand-in for ``OpenGL.raw.EGL._errors.EGLError``."""
+
+    def explode(_root: Path) -> ProbeOutcome:
+        raise EGLError("eglInitialize failed")
+
+    from src.shared.python.feature_registry import registry as registry_mod
+
+    monkeypatch.setitem(registry_mod.PROBES, "mujoco", explode)
+    report = CapabilityRegistry().check("mujoco")
+    assert report.available is False
+    assert "eglInitialize failed" in report.message
+
+
+def test_main_json_stays_parseable_when_probe_writes_stdout(
+    monkeypatch, capsys
+) -> None:
+    """EGL/MuJoCo chatter on stdout must not corrupt ``--json`` (#16551)."""
+
+    def chatty(_root: Path) -> ProbeOutcome:
+        print("EGL: native library chatter")
+        return ProbeOutcome(available=True, version=None, message="ok")
+
+    from src.shared.python.feature_registry import registry as registry_mod
+
+    monkeypatch.setitem(registry_mod.PROBES, "mujoco", chatty)
+    monkeypatch.setattr(registry_mod, "_REGISTRY", CapabilityRegistry())
+    assert registry_mod._main(["--json"]) == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert isinstance(payload, list) and payload
+    assert "EGL: native library chatter" in captured.err
 
 
 def test_get_registry_returns_singleton() -> None:

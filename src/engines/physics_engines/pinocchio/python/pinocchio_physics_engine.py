@@ -680,8 +680,12 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
             self.q, self.v = q_save, v_save
             pin.forwardKinematics(self.model, self.data, self.q, self.v)
 
+    @precondition(lambda self, q: self.is_initialized, "Engine must be initialized")
+    @postcondition(check_finite, "ZVCF baseline must contain finite values")
     def compute_zvcf(self, q: np.ndarray) -> np.ndarray:
         """Return the deprecated rest diagnostic."""
+        if q is None:
+            raise ValueError("q must be provided")
         return zc.legacy(self.compute_zvbl, q)
 
     supports_closed_chain = True
@@ -709,11 +713,18 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
 
         zc.require_supported(self.counterfactual_capability())
         m = self.model
-        q, v, tau = zc.inputs(q, v, tau, m.nq, m.nv, m.nv)
+        # Pinocchio applies tau directly in joint space (B = I_nv); a model
+        # that exposes a separate actuator dimension cannot certify that.
+        nu = int(getattr(m, "nu", m.nv))
+        if nu != m.nv:
+            raise zc.ZvcfUnsupportedError(
+                f"non-square actuation matrix: nu={nu}, nv={m.nv}"
+            )
+        q, v, tau = zc.inputs(q, v, tau, m.nq, m.nv, nu)
         d = m.createData()
         mass_upper = np.asarray(pin.crba(m, d, q))
         # CRBA fills only the upper triangle; symmetrise for downstream callers.
-        mass = np.triu(mass_upper) + np.triu(mass_upper, 1).T
+        mass = zc.checked_mass(np.triu(mass_upper) + np.triu(mass_upper, 1).T)
         if not self.constraint_models:
             return np.linalg.solve(mass, tau)
         pin.computeJointJacobians(m, d, q)

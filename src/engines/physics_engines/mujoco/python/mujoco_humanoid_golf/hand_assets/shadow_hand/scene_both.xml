@@ -1,4 +1,8 @@
 <mujoco model="both_shadow_hands_scene">
+  <default>
+    <include file="right_hand_defaults.xml"/>
+    <include file="left_hand_defaults.xml"/>
+  </default>
   <include file="right_hand.xml"/>
   <include file="left_hand.xml"/>
 

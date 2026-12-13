@@ -7,7 +7,9 @@ golfer contract:
   URDF) totals 77.95 kg; removing the one club (``club_shaft`` +
   ``club_head``, 0.35 kg) leaves the bare 77.6 kg human. Every segment mass
   is positive and every inertia tensor is positive definite. The named
-  club delta is the only difference between variants.
+  club delta is the only difference between variants. These are quarantined
+  pre-de-Leva assembly baselines, NOT published anthropometry acceptance;
+  ADR-0064 records the migration gates and the bare-hand discrepancy.
 - 9b basis/scapula: the canonical world basis (x forward, y left, z up)
   and the Simscape-from-ours world map are right-handed (det == +1), and
   elevating either scapula in the scapula-capable golfer raises only that
@@ -38,6 +40,7 @@ from src.motion_capture.reconstruct.model.golfer import (
     WORLD_SIMSCAPE_FROM_OURS,
     golfer_model,
 )
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row
 
 pytestmark = pytest.mark.unit
 
@@ -55,9 +58,13 @@ PROVENANCE = ROOT / "assets/club_heads/provenance.json"
 STAGING = ROOT / "assets/club_heads/candidates/STAGING.json"
 CANONICAL_HEAD_XML = ROOT / "assets/club_heads/driver-head-460cc.xml"
 CLUB_BODIES = {"club_shaft", "club_head"}
-TOTAL_MASS_KG = 77.95
-BARE_MASS_KG = 77.6
-CLUB_MASS_KG = 0.35
+BASELINE = json.loads(
+    (
+        ROOT / "shared/models/legacy_simscape_parity/assembled_model_baseline.json"
+    ).read_text(encoding="utf-8")
+)
+BARE_MASS_KG = BASELINE["bare_mass_kg"]
+CLUB_MASS_KG = BASELINE["club_mass_kg"]
 NORMALIZED_HEAD_FRAME = "x=target,y=up,z=toe"
 
 
@@ -138,13 +145,24 @@ def _variants() -> dict[str, dict[str, tuple[float, np.ndarray]]]:
 VARIANTS = _variants()
 
 
-EXPECTED_TOTALS = {
-    "yaml": TOTAL_MASS_KG,
-    "mjcf": TOTAL_MASS_KG,
-    # The URDF exporter adds 19 intermediate/gimbal frame links at 0.001 kg.
-    "urdf-drake": 77.969,
-    "urdf-pinocchio": 77.969,
-}
+# URDF totals include 19 intermediate/gimbal links at 0.001 kg each.
+EXPECTED_TOTALS = BASELINE["expected_totals_kg"]
+
+
+@pytest.mark.parametrize("variant", sorted(VARIANTS))
+@pytest.mark.parametrize("sex, expected_kg", [("male", 0.47336), ("female", 0.43456)])
+def test_9a_historical_hands_are_not_de_leva_acceptance(
+    variant: str, sex: str, expected_kg: float
+) -> None:
+    assert BASELINE["anthropometry_status"] == "migration_pending"
+    row = table4_row("hand_wjc_met3", sex)
+    target = BARE_MASS_KG * row.mass_fraction
+    assert target == pytest.approx(expected_kg, abs=1e-9)
+    for name in ("hand_left", "hand_right"):
+        mass, _ = VARIANTS[variant][name]
+        assert mass == pytest.approx(BASELINE["hand_mass_kg"], abs=1e-9)
+        # Pin the known discrepancy instead of blessing rounded historical masses.
+        assert mass - target == pytest.approx(0.5 - expected_kg, abs=1e-9)
 
 
 @pytest.mark.parametrize("variant", sorted(VARIANTS))

@@ -5,16 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from src.shared.python.core.contracts import check_finite, ensure, require
 from src.shared.python.loop_nullspace.constrained_dynamics import (
     constrained_acceleration,
-)
-from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
-    constraint_operators,
 )
 
 
@@ -182,6 +179,8 @@ def affine_counterfactuals(
 
     Preconditions (``ValueError``): finite ``tau`` with length ``n_act``.
     """
+    from .constrained_ztcf_zvcf import constraint_operators
+
     tau_arr = np.asarray(tau, dtype=float).reshape(-1)
     n_act = plant.actuation.shape[1]
     require(tau_arr.shape == (n_act,), f"tau must have shape ({n_act},)", tau_arr)
@@ -214,3 +213,124 @@ def affine_counterfactuals(
     ensure(err <= scale, f"a_ZTCF + a_ZVCF != a_full by {err:.3e}", value=err)
     zvcp = zvbl + zvcf
     return AffineCounterfactuals(ztcf, zvcf, zvbl, zvcp, full, drift, per_actuator)
+
+
+class ZvcfContractError(ValueError):
+    """The supplied fixed-state problem violates ADR-0062."""
+
+
+class ZvcfNonSPDError(ZvcfContractError):
+    """A physical mass matrix must be symmetric positive definite."""
+
+
+class ZvcfUnsupportedError(UnsupportedCounterfactualError, ZvcfContractError):
+    """No certified torque boundary."""
+
+
+class ZvcfUnverifiedForceElementError(ZvcfUnsupportedError):
+    """A force element has no certified control-independent law."""
+
+
+class ZvcfActiveSetMismatchError(ZvcfUnsupportedError):
+    """The two evaluations occupy different constraint branches."""
+
+
+class ZvcfShapeMismatchError(ZvcfContractError):
+    """A fixed-state argument has the wrong dimensions."""
+
+
+class ZvcfNonFiniteInputError(ZvcfContractError):
+    """The operator requires finite real numbers."""
+
+
+ZvcfCapabilityMode = Literal["same_branch", "direct_operator", "unsupported"]
+
+
+@dataclass(frozen=True)
+class ZvcfCapabilitySpec:
+    """Certification for one model configuration and actuation law."""
+
+    mode: ZvcfCapabilityMode
+    supports_closed_chain: bool
+    verified_force_elements: bool
+    reason: str
+
+    def require_supported(
+        self,
+        *,
+        closed_chain: bool = False,
+        active_set: tuple[int, ...] | None = None,
+        zero_active_set: tuple[int, ...] | None = None,
+    ) -> None:
+        """Require matching signatures for differences and verified passive forces."""
+        if (
+            self.mode not in ("direct_operator", "same_branch")
+            or self.verified_force_elements is not True
+            or (closed_chain and self.supports_closed_chain is not True)
+        ):
+            raise ZvcfUnsupportedError(self.reason or "uncertified affine operator")
+        if self.mode == "same_branch" and (
+            active_set is None or active_set != zero_active_set
+        ):
+            raise ZvcfActiveSetMismatchError("missing or changed active set")
+
+
+def real_array(
+    value: Any, name: str, shape: tuple[int, ...] | None = None
+) -> np.ndarray:
+    """Preserve booleans in heterogeneous sequences until after validation."""
+    try:
+        raw = np.asarray(
+            value, dtype=object if not isinstance(value, np.ndarray) else None
+        )
+        if raw.dtype.kind == "O":
+            if any(
+                isinstance(x, (bool, np.bool_))
+                or not isinstance(x, (float, int, np.integer, np.floating))
+                for x in raw.flat
+            ):
+                raise TypeError(name)
+        elif raw.dtype.kind not in "iuf":
+            raise TypeError(name)
+        arr = raw.astype(np.float64, copy=False)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ZvcfNonFiniteInputError(f"{name} requires real values") from exc
+    if shape is not None and arr.shape != shape:
+        raise ZvcfShapeMismatchError(f"{name} expected {shape}, got {arr.shape}")
+    if not np.isfinite(arr).all():
+        raise ZvcfNonFiniteInputError(f"{name} must be finite")
+    return arr
+
+
+def validate_affine_inputs(
+    q: Any, v: Any, tau: Any, actuation_matrix: Any, n: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Check minimal coordinates and a rectangular control map."""
+    real_array(q, "q", (n,))
+    velocity = real_array(v, "v", (n,))
+    actuation = real_array(actuation_matrix, "B")
+    if actuation.ndim != 2 or actuation.shape[0] != n:
+        raise ZvcfShapeMismatchError("B must have shape (n, nu)")
+    return velocity, actuation, real_array(tau, "tau", (actuation.shape[1],))
+
+
+ZTCF_V1_ID = CounterfactualId.ZTCF_V1.value
+ZVCF_V2_ID = CounterfactualId.ZVCF_V2.value
+ZVBL_V1_ID = CounterfactualId.ZVBL_V1.value
+ZVCP_V1_ID = CounterfactualId.ZVCP_V1.value
+
+
+@dataclass(frozen=True)
+class AffineDecompositionResult:
+    """Instantaneous generalized accelerations in SI units."""
+
+    a_ztcf: np.ndarray
+    a_zvcf: np.ndarray
+    a_zvbl: np.ndarray
+    a_zvcp: np.ndarray
+    a_full: np.ndarray
+    a_curvature: np.ndarray
+    ztcf_id = ZTCF_V1_ID
+    zvcf_id = ZVCF_V2_ID
+    zvbl_id = ZVBL_V1_ID
+    zvcp_id = ZVCP_V1_ID

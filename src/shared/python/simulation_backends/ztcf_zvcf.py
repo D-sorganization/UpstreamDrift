@@ -59,8 +59,27 @@ import numpy as np
 from src.shared.python.core.contracts import check_finite, require
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
+    AffineOperators,
     constrained_acceleration_at,
+    decompose_affine_constrained,
     is_constrained_provider,
+)
+
+from .zvcf_v2 import (
+    ZvcfUnsupportedError,
+    ZvcfActiveSetMismatchError,
+    ZvcfShapeMismatchError,
+    ZvcfNonFiniteInputError,
+    ZvcfNonSPDError,
+    ZvcfContractError,
+    ZvcfCapabilityMode,
+    ZvcfCapabilitySpec,
+    AffineDecompositionResult,
+    validate_affine_inputs,
+    ZTCF_V1_ID,
+    ZVCF_V2_ID,
+    ZVBL_V1_ID,
+    ZVCP_V1_ID,
 )
 
 if TYPE_CHECKING:
@@ -69,6 +88,21 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 __all__ = [
+    "ZvcfUnsupportedError",
+    "ZvcfActiveSetMismatchError",
+    "ZvcfShapeMismatchError",
+    "ZvcfNonFiniteInputError",
+    "ZvcfNonSPDError",
+    "ZvcfContractError",
+    "ZvcfCapabilityMode",
+    "ZvcfCapabilitySpec",
+    "AffineDecompositionResult",
+    "validate_affine_inputs",
+    "ZTCF_V1_ID",
+    "ZVCF_V2_ID",
+    "ZVBL_V1_ID",
+    "ZVCP_V1_ID",
+    "decompose_affine_unconstrained",
     "CanonicalDynamicsTrajectory",
     "ZtcfZvcfResult",
     "drift_and_control_split",
@@ -699,3 +733,32 @@ def persist_ztcf_zvcf_analysis(
         )
         handle.create_dataset("drift_acceleration", data=result.drift_acceleration)
         handle.create_dataset("control_acceleration", data=result.control_acceleration)
+
+
+def decompose_affine_unconstrained(
+    *,
+    q: Any,
+    v: Any,
+    tau: Any,
+    mass_matrix: Any,
+    actuation_matrix: Any,
+    bias_and_passive_forces: Any,
+    static_bias_forces: Any,
+) -> AffineDecompositionResult:
+    """Evaluate ADR-0062 on a tree with no bilateral constraints."""
+    from .zvcf_v2 import real_array
+
+    mass = real_array(mass_matrix, "mass")
+    return decompose_affine_constrained(
+        q=q,
+        v=v,
+        tau=tau,
+        operators=AffineOperators(
+            mass_matrix=mass,
+            actuation_matrix=actuation_matrix,
+            constraint_jacobian=np.empty((0, mass.shape[0] if mass.ndim else 0)),
+        ),
+        bias_and_passive_forces=bias_and_passive_forces,
+        static_bias_forces=static_bias_forces,
+        jdot_v=[],
+    )
