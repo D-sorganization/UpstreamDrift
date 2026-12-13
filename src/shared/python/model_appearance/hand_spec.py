@@ -89,7 +89,8 @@ DEFAULT_HAND_VISUAL_BACKEND = "capsule"
 def resolve_hand_visual_backend(spec: Mapping[str, Any]) -> str:
     """Hand backend ``spec`` draws with (#15648 draw-time fallback).
 
-    An explicit ``subject.hand_visual_backend`` wins; a spec carrying the
+    An explicit ``hand_visual_backend`` wins (``subject`` first, else the top
+    level); a spec carrying the
     ``skinned_hand_wrists`` revision resolves ``skinned_human``; anything
     else falls back to :data:`DEFAULT_HAND_VISUAL_BACKEND` and logs the
     deprecation once per process. ``ValueError`` for an unknown backend.

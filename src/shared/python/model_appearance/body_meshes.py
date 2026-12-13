@@ -118,7 +118,8 @@ DEFAULT_BODY_VISUAL_BACKEND = "loft"
 def resolve_body_visual_backend(spec: Mapping[str, Any]) -> str:
     """Body backend ``spec`` draws with (#15648 draw-time fallback).
 
-    An explicit ``subject.body_visual_backend`` wins; a spec carrying the
+    An explicit ``body_visual_backend`` wins (``subject`` first, else the top
+    level); a spec carrying the
     ``skinned_hand_wrists`` revision resolves ``skinned_cc0``; anything
     else falls back to :data:`DEFAULT_BODY_VISUAL_BACKEND` and logs the
     deprecation once per process. ``ValueError`` for an unknown backend.

@@ -12,6 +12,7 @@ Refs #15648
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import warnings
 from pathlib import Path
@@ -169,6 +170,67 @@ def test_draw_time_fallback_keeps_capsule_for_unrevised_specs_and_logs_deprecati
         timeout=300,
     )
     assert proc.returncode == 0, f"Draw-time fallback probe failed:\n{proc.stderr}"
+
+
+def test_a_flat_explicit_current_backend_logs_no_deprecation(caplog) -> None:
+    """A backend declared at the top level is the spec's own choice, not the
+    deprecated default (#16672 review finding 3)."""
+    from src.shared.python.model_appearance import (
+        body_meshes,
+        golfer_model_versions as gmv,
+        hand_spec,
+    )
+
+    flat = {
+        "hand_visual_backend": "skinned_human",
+        "body_visual_backend": "skinned_cc0",
+        "handedness": "right",
+    }
+    gmv.reset_deprecation_warnings()
+    assert gmv.deprecated_parts(flat) == ()
+    with caplog.at_level(logging.WARNING):
+        assert hand_spec.resolve_hand_visual_backend(flat) == "skinned_human"
+        assert body_meshes.resolve_body_visual_backend(flat) == "skinned_cc0"
+    assert "deprecated" not in caplog.text
+
+
+def test_a_flat_explicit_deprecated_backend_still_logs(caplog) -> None:
+    """The new flat lookup must not silence a genuinely deprecated part."""
+    from src.shared.python.model_appearance import (
+        body_meshes,
+        golfer_model_versions as gmv,
+        hand_spec,
+    )
+
+    flat = {"hand_visual_backend": "capsule", "body_visual_backend": "loft"}
+    gmv.reset_deprecation_warnings()
+    assert {(part.field, part.value) for part in gmv.deprecated_parts(flat)} == {
+        ("hand_visual_backend", "capsule"),
+        ("body_visual_backend", "loft"),
+    }
+    with caplog.at_level(logging.WARNING):
+        assert hand_spec.resolve_hand_visual_backend(flat) == "capsule"
+        assert body_meshes.resolve_body_visual_backend(flat) == "loft"
+    assert "'capsule'" in caplog.text and "'loft'" in caplog.text
+
+
+def test_the_subject_block_outranks_a_flat_backend() -> None:
+    """``subject`` is the documented home of the selector and wins over a flat key."""
+    from src.shared.python.model_appearance import (
+        golfer_model_versions as gmv,
+        hand_spec,
+    )
+
+    spec = {
+        "subject": {"hand_visual_backend": "capsule"},
+        "hand_visual_backend": "skinned_human",
+    }
+    gmv.reset_deprecation_warnings()
+    assert hand_spec.resolve_hand_visual_backend(spec) == "capsule"
+    assert {(part.field, part.value) for part in gmv.deprecated_parts(spec)} == {
+        ("hand_visual_backend", "capsule"),
+        ("body_visual_backend", "loft"),
+    }
 
 
 def test_golfer_reference_specs_current_driver_and_iron7_beside_legacy() -> None:

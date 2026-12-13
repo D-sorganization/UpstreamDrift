@@ -156,14 +156,14 @@ def deprecated_values() -> tuple[DeprecatedValue, ...]:
 def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
     """Deprecated values ``spec`` resolves to (a missing selector's default too).
 
-    Postcondition: empty for a spec on the current model.
+    Postcondition: empty for a spec on the current model, including one that
+    declares its backends at the top level instead of under ``subject``.
     """
-    subject = spec.get("subject", {})
-    subject = subject if isinstance(subject, Mapping) else {}
-    resolved = {
-        field: str(subject.get(field, default))
-        for field, (_, default) in _FIELDS.items()
-    }
+    subject, flat = _spec_mapping(spec)
+    resolved: dict[str, str] = {}
+    for field, (_, default) in _FIELDS.items():
+        declared = _declared_backend(subject, flat, field)
+        resolved[field] = default if declared is None else declared
     return tuple(
         item for item in deprecated_values() if resolved[item.field] == item.value
     )
@@ -203,6 +203,19 @@ def _spec_mapping(
     return (subject if isinstance(subject, Mapping) else {}), spec
 
 
+def _declared_backend(
+    subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
+) -> str | None:
+    """The backend ``field`` the spec declares, ``subject`` winning over the top level.
+
+    ``None`` when the spec declares none, leaving the caller to pick its fallback.
+    Both the deprecation lookup and the draw-time resolver read through here so a
+    spec cannot be current to one and deprecated to the other (#16672 review).
+    """
+    value = subject.get(field, flat.get(field))
+    return None if value is None else str(value)
+
+
 def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
     """Whether ``spec`` carries the current model's wrist revision."""
     current = _registry().current.spec_revision_configuration
@@ -232,10 +245,10 @@ def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
     handedness = flat.get("handedness", subject.get("handedness"))
     if handedness is not None and handedness not in ("right", "left"):
         raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
-    allowed, default = _FIELDS[field]
-    explicit = subject.get(field, flat.get(field))
+    _, default = _FIELDS[field]
+    explicit = _declared_backend(subject, flat, field)
     if explicit is not None:
-        value = _known(field, str(explicit))
+        value = _known(field, explicit)
         warn_if_deprecated(spec, field)
         return value
     if _is_revised(spec, subject):
