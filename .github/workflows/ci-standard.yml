@@ -2161,6 +2161,13 @@ jobs:
             -m core_only \
             --timeout=60
 
+      - name: Run zero-extras example smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv-core-only/bin/activate
+          python examples/04_cross_engine_inverse_dynamics.py
+
   dependency-consistency:
     name: dependency-consistency
     needs: [pick-runner, changed-paths]

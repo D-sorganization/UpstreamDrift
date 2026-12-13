@@ -1,8 +1,9 @@
-"""Keep standard gravity literals out of owned source (issue #13791)."""
+"""Keep standard gravity literals out of owned source (issues #13791, #16606)."""
 
 from __future__ import annotations
 
 import ast
+import math
 import re
 from pathlib import Path
 
@@ -13,6 +14,17 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GRAVITY_LITERAL = re.compile(r"(?<![\w.])(?:-?9\.81|9\.8)(?![\w.])")
 MJCF_GRAVITY = re.compile(r'\bgravity\s*=\s*["\'][^"\']*(?:-?9\.81|9\.8)(?![\w.])')
+#: Any declared gravity vector: MJCF attribute, SDF element or Gazebo extension.
+GRAVITY_DECLARATION = re.compile(
+    r"""
+    \bgravity\s*=\s*["'](?P<attribute>[^"']+)["']
+    | <gravity>\s*(?P<element>[^<]+?)\s*</gravity>
+    """,
+    re.VERBOSE,
+)
+#: The one canonical magnitude; MJCF/URDF/SDF declarations must match it.
+STANDARD_GRAVITY_M_S2 = 9.80665
+MODEL_SUFFIXES = {".xml", ".urdf", ".sdf"}
 
 # These files intentionally retain values that cannot be converted in this
 # slice. Every entry names the reason, and the test rejects stale entries.
@@ -38,22 +50,38 @@ ALLOWLIST: dict[str, str] = {
     ),
 }
 
+#: ``STANDARD_GRAVITY*`` names may only alias the canonical constant, never
+#: repeat its numeric literal. The pinned Tools child copy is edited upstream.
+STANDARD_GRAVITY_ALLOWLIST: dict[str, str] = {
+    "src/shared/python/sidekick/utils/unit_constants.py": (
+        "Pinned Tools child copy; the canonical value is owned by the Tools repository."
+    ),
+}
+
+
+def _source_files(suffixes: set[str]) -> list[Path]:
+    return sorted(
+        path
+        for path in (REPO_ROOT / "src").rglob("*")
+        if path.is_file() and path.suffix.lower() in suffixes
+    )
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+
 
 def _gravity_literal_files() -> set[str]:
     matches: set[str] = set()
-    for path in (REPO_ROOT / "src").rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in {
-            ".py",
-            ".xml",
-            ".m",
-            ".csv",
-        }:
+    for path in _source_files({".py", ".xml", ".urdf", ".sdf", ".m", ".csv"}):
+        source = _read(path)
+        if source is None:
             continue
-        try:
-            source = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        if path.suffix.lower() == ".py":
+        suffix = path.suffix.lower()
+        if suffix == ".py":
             if not GRAVITY_LITERAL.search(source):
                 continue
             tree = ast.parse(source, filename=str(path))
@@ -63,13 +91,71 @@ def _gravity_literal_files() -> set[str]:
                 and node.value in {9.8, 9.81}
                 for node in ast.walk(tree)
             )
-        elif path.suffix.lower() == ".xml":
+        elif suffix in MODEL_SUFFIXES:
             has_literal = bool(MJCF_GRAVITY.search(source))
         else:
             has_literal = bool(GRAVITY_LITERAL.search(source))
         if has_literal:
             matches.add(path.relative_to(REPO_ROOT).as_posix())
     return matches
+
+
+def _is_numeric_literal(node: ast.expr | None) -> bool:
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    )
+
+
+def _standard_gravity_literal_files() -> set[str]:
+    """Files assigning a ``STANDARD_GRAVITY*`` name from a numeric literal."""
+    matches: set[str] = set()
+    for path in _source_files({".py"}):
+        source = _read(path)
+        if source is None or "STANDARD_GRAVITY" not in source:
+            continue
+        tree = ast.parse(source, filename=str(path))
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            if not _is_numeric_literal(value):
+                continue
+            names = [t.id for t in targets if isinstance(t, ast.Name)]
+            if any(name.startswith("STANDARD_GRAVITY") for name in names):
+                matches.add(path.relative_to(REPO_ROOT).as_posix())
+                break
+    return matches
+
+
+def _is_standard_gravity_vector(text: str) -> bool:
+    try:
+        components = [float(part) for part in re.split(r"[\s,]+", text.strip()) if part]
+    except ValueError:
+        return False
+    return bool(components) and math.isclose(
+        math.hypot(*components), STANDARD_GRAVITY_M_S2, rel_tol=1e-12
+    )
+
+
+def _model_gravity_deviations() -> dict[str, list[str]]:
+    """Declared MJCF/URDF/SDF gravity vectors that are not standard gravity."""
+    deviations: dict[str, list[str]] = {}
+    for path in _source_files(MODEL_SUFFIXES):
+        source = _read(path)
+        if source is None:
+            continue
+        for match in GRAVITY_DECLARATION.finditer(source):
+            declaration = match.group("attribute") or match.group("element")
+            if not _is_standard_gravity_vector(declaration):
+                deviations.setdefault(
+                    path.relative_to(REPO_ROOT).as_posix(), []
+                ).append(declaration.strip())
+    return deviations
 
 
 def test_owned_source_uses_canonical_gravity_constant() -> None:
@@ -86,8 +172,33 @@ def test_owned_source_uses_canonical_gravity_constant() -> None:
     )
 
 
+def test_standard_gravity_names_alias_the_canonical_constant() -> None:
+    matches = _standard_gravity_literal_files()
+
+    assert not matches - set(STANDARD_GRAVITY_ALLOWLIST), (
+        "Assign STANDARD_GRAVITY* from the canonical GRAVITY_M_S2/STANDARD_GRAVITY "
+        f"constant, not a literal: {sorted(matches - set(STANDARD_GRAVITY_ALLOWLIST))}"
+    )
+    assert not set(STANDARD_GRAVITY_ALLOWLIST) - matches, (
+        "Stale STANDARD_GRAVITY allowlist entries: "
+        f"{sorted(set(STANDARD_GRAVITY_ALLOWLIST) - matches)}"
+    )
+
+
+def test_model_gravity_declarations_use_canonical_gravity() -> None:
+    deviations = _model_gravity_deviations()
+    unallowlisted = set(deviations) - set(ALLOWLIST)
+
+    assert not unallowlisted, (
+        "MJCF/URDF/SDF gravity must be the standard-gravity vector "
+        f"(0 0 -{STANDARD_GRAVITY_M_S2}): "
+        f"{ {path: deviations[path] for path in sorted(unallowlisted)} }"
+    )
+
+
 def test_gravity_allowlist_entries_have_reasons() -> None:
     assert all(reason.strip() for reason in ALLOWLIST.values())
+    assert all(reason.strip() for reason in STANDARD_GRAVITY_ALLOWLIST.values())
 
 
 def test_ud_31_tuple_literal_detected() -> None:

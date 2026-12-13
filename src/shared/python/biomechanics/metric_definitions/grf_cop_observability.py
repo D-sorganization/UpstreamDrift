@@ -18,10 +18,11 @@ from src.shared.python.biomechanics.metric_definitions.schema import (
     SourceKind,
 )
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.constants import STANDARD_GRAVITY
 
 Array: TypeAlias = NDArray[np.float64]
 
-STANDARD_GRAVITY_M_S2: float = 9.80665
+STANDARD_GRAVITY_M_S2: float = STANDARD_GRAVITY
 SUPPORTED_MODELLED_ENGINES: tuple[str, ...] = ("mujoco", "drake", "opensim")
 LEAD_CROSSING_FRACTION: float = 0.5
 COP_TARGET_DIRECTION_DEFAULT: tuple[float, float, float] = (1.0, 0.0, 0.0)

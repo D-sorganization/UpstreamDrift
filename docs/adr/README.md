@@ -72,6 +72,8 @@ This directory tracks architecture-impacting decisions for UpstreamDrift.
 | [0062](0062-canonical-zvcf-v2-affine-decomposition.md)                  | Canonical ZVCF Version 2 and the Affine Counterfactual Contract                   | Accepted                                 | 2026-12-02 |
 | [0063](0063-hrg-hx6-hand-shape-and-size-licensing.md)                   | HRG-HX6 Hand Shape and Size Asset Licensing Decision                              | Proposed                                 | 2026-12-09 |
 
+| [0064](0064-de-leva-inertia-migration.md) | de Leva Inertia Migration and Legacy Simscape Quarantine | Accepted Plan; Numerical Migration Pending | 2026-12-12 |
+
 Note: ADR 0013 was amended on 2026-05-31 to document the CC-32
 canonical-core app-shell registry reuse of the embeddable-tool contract.
 
