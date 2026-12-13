@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: suite-markers-baseline-${{ github.ref }}
+  group: suite-markers-baseline-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -48,6 +48,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+      # CI checkouts skip submodules; build_hooks.py refuses the editable
+      # install unless the pinned Tools package roots exist under
+      # vendor/ud-tools.
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
         with:
           python-version: "3.11"

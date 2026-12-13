@@ -164,3 +164,30 @@ def test_workflow_tracks_report_only_baseline_and_hard_fails() -> None:
         "continue-on-error: true"
         not in text.split("track_suite_marker_baseline")[0].split("- name:")[-1]
     )
+
+
+def test_workflow_materialises_pinned_tools_and_scopes_concurrency_by_event() -> None:
+    """The install needs vendor/ud-tools; merge_group must not share a group.
+
+    ``build_hooks.py`` refuses the editable install unless the pinned Tools
+    package roots exist, and CI checkouts skip submodules. The concurrency
+    group must also include ``github.event_name`` so a merge_group run is
+    never cancelled by a pull_request run on the same ref
+    (UD-CI-032, ``scripts/ci/audit_workflow_cancellation_semantics.py``).
+    """
+    from pathlib import Path
+
+    workflow = (
+        Path(__file__).resolve().parents[3]
+        / ".github"
+        / "workflows"
+        / "suite-markers-baseline.yml"
+    )
+    text = workflow.read_text(encoding="utf-8")
+    assert "uses: ./.github/actions/fetch-pinned-tools" in text
+
+    concurrency = text.split("concurrency:", 1)[1].split("\njobs:", 1)[0]
+    group_line = next(
+        line for line in concurrency.splitlines() if line.strip().startswith("group:")
+    )
+    assert "github.event_name" in group_line
