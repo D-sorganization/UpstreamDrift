@@ -208,3 +208,21 @@ in flexion and extension, cannot rotate and have limited lateral motion.
 - Open: with anatomical knuckles the palm-on-thumb seat and the ring finger
   beside the lead forefinger do not both hold. Untried: a shallower lead heel
   pad (squarer lead fingers), which is an owner setting.
+
+## Optional Wrist Blend (#15329)
+
+Set `wrist.trail.blend_half_width_m` to 0.020 for the experimental 40 mm
+transition. Zero or absent preserves the authored weights. For distal rest
+coordinate y in metres relative to the wrist, half-width h > 0, use
+t = clamp((h - y)/(2h), 0, 1). The forearm receives t²(3 - 2t) of the
+combined wrist and forearm weight and the wrist receives the remainder.
+The ramp has zero slope at both ends. Other bone weights, pivots, masses and
+joint angles are unchanged. Apply after scaling and subdivision, then sample
+the same weights for the solver. The blend appends two influence slots per
+vertex: on the 7,074-vertex scaled mesh the arrays grow from four to six
+slots (about 0.22 MB). This is a skinning experiment only.
+
+Run `python -m pytest tests/unit/model_appearance/hand_backends/test_wrist_ramp.py`
+to verify the CC0 mesh at 25, 30 and 35 degrees. The authored weights failed
+the ramp check at 25 degrees. Weight continuity alone cannot establish
+surface dihedral, stretch, grip contact or swing joint margins.
