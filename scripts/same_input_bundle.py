@@ -39,6 +39,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -66,6 +67,10 @@ from src.shared.python.motion_matching.same_input import (
     open_loop,
     score_replay,
     segmented_replay,
+)
+from src.shared.python.motion_matching.same_input.reference import (
+    face_baseline_disclosure,
+    reference_face_degrees,
 )
 
 LOG = logging.getLogger("same_input_bundle")
@@ -144,6 +149,29 @@ def _impact_plan(
     return plan, None if split is None else float(split) + offset
 
 
+def _face_provenance(
+    bundle: InputBundle, receipt: dict, impact_time_s: float | None
+) -> dict[str, Any]:
+    """The clubface disclosure a written bundle carries (#14727).
+
+    ``face_observability`` is the run's audit of the capture's head triad, so a
+    bundle says whether its face was measured or set by the optimiser, and
+    ``face_baseline`` measures the reference the generator emitted: the SHOW swing
+    shipped near -58 deg at impact with no check looking at it. A horizon ending
+    before the impact sample reports no impact angle.
+    """
+    clock = np.arange(bundle.reference_q.shape[0], dtype=float) * bundle.dt_s
+    inside = impact_time_s is not None and impact_time_s <= clock[-1]
+    return {
+        "face_observability": receipt.get("ik", {}).get("face_observability"),
+        "face_baseline": face_baseline_disclosure(
+            reference_face_degrees(bundle.spec_bytes, clock, bundle.reference_q),
+            clock,
+            impact_time_s=impact_time_s if inside else None,
+        ),
+    }
+
+
 def export(
     run_dir: Path,
     out: Path,
@@ -184,6 +212,7 @@ def export(
             "dynamics_record_sha256": _sha256(record_path),
         },
     )
+    bundle.provenance.update(_face_provenance(bundle, receipt, split))
     out.parent.mkdir(parents=True, exist_ok=True)
     bundle.save(out)
     return bundle.manifest()
@@ -352,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """Run the requested subcommand (export, replay, closed-loop or horizon)."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = build_parser().parse_args()
     if args.command == "export":
