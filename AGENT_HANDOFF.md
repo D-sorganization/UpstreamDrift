@@ -35,11 +35,11 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 - Tools #4706 owns capture and contract schemas; UpstreamDrift #9069 (folded into #9422) owns app orchestration and makes no physical-lab qualification claim.
 - ADR-0041 Amendment 1 (#9630, #9619): consumer-side self-calibration fitters live in `src/motion_capture/reconstruct/`; Tools keeps vendor-neutral reference geometry.
 - Real-data acceptance is deferred to `docs/development/planning/DV-9619.md`; the rig soak to `DV-9613.md`.
+- #16390 WP-3: `src/motion_capture/reconstruct/multiview_capture.py` gates 4-8 synchronized global-shutter streams at 164-226 fps; a validated capture is `observed` and triangulated joints stay `derived`. PR open.
 
 ## CI Throughput (RM Epic #2215)
 
 - #16139: PR-time reviewed test retirement guard and measured three-shard balance; complete JUnit timings uploaded per shard. Review pending; auto-merge stays off by owner instruction.
-
 - UD-CI-010b #13577: `codex/13577-ci-fast-full` retains required ancestor `8a5c5b0`; actual main including #13599 is merge-integrated. Root-level CI contract tests moved to `tests/ci/` after live repo-structure CI found the layout violation; focused validation passed and the fix is committed. Full pre-PR validation/publication remains parent-owned; live canary and seven-day latency evidence remain open.
 - UD-CI-032 #13573: PR #13584 (`cursor/cancel-merge-queue-audit-1f01`) — merge-queue-safe `cancel-in-progress` audit; RM #2216 landed — arm auto-merge once `quality-gate` is green.
 - UD-CI-033 #13595: `codex/13595-ci-lint` fixes Actionlint/ShellCheck blockers and adds the governed RM #2253 policy consumer with protected baseline proof, a Repository_Management contents-read App token, trusted event forwarding, and `d-sorg-fleet-docker` routing. Actual CI found Semgrep `python.lang.security.audit.eval-detected` in the test-only fork-skip expression evaluator; the evaluator now interprets only the required GitHub expression AST nodes and rejects arithmetic/call syntax (including a side-effect fixture). Focused CI tests pass; Semgrep 1.182.0 with the CI rulesets reports 0 findings across all four scanned CI test files. The exact published-provider `pre_pr` invocation passed all eight gates, including whole-repository consistency and Fleet Policy Gate; 22 policy-consumer tests passed. Existing action pin, inventory, local-runner, central-policy, and publication detector contracts remain covered. Do not push; parent owns final push after queue/registry confirmation.
