@@ -20,6 +20,16 @@ from src.shared.python.grip_contact.closure_series import (
     closure_series_from_residuals,
 )
 from src.shared.python.grip_contact.club_dynamics import ClubDynamics
+from src.shared.python.grip_contact.contact_acceptance import (
+    DEFAULT_AMPLITUDE_TOLERANCE,
+    DEFAULT_SETTLE_FRACTION,
+    NO_CONTACT_CHATTER_STATUS,
+    SettledHoldChatter,
+    amplitude_chatter_fraction,
+    evaluate_settled_hold_chatter,
+    oscillation_amplitude_n,
+    settled_hold_force_n,
+)
 from src.shared.python.grip_contact.contact_topology import (
     GRIP,
     ContactPair,
@@ -243,6 +253,14 @@ __all__ = [
     "BushingState",
     "BushingWrench",
     "CONSTANT_PRELOAD_CHATTER_STATUS",
+    "DEFAULT_AMPLITUDE_TOLERANCE",
+    "DEFAULT_SETTLE_FRACTION",
+    "NO_CONTACT_CHATTER_STATUS",
+    "SettledHoldChatter",
+    "amplitude_chatter_fraction",
+    "evaluate_settled_hold_chatter",
+    "oscillation_amplitude_n",
+    "settled_hold_force_n",
     "ChannelParityResult",
     "ClassifiedQuantityResult",
     "ClubDynamics",
