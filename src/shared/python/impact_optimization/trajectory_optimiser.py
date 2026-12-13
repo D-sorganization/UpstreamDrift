@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import numpy as np
 from scipy.optimize import minimize
@@ -53,6 +53,15 @@ class ImpactTolerance:
     path_deg: float = 1.5
     aoa_deg: float = 1.0
 
+    def __post_init__(self) -> None:
+        for f in fields(self):
+            value = getattr(self, f.name)
+            require(
+                math.isfinite(value) and value > 0.0,
+                f"tolerance {f.name} must be positive and finite",
+                value,
+            )
+
 
 @dataclass(frozen=True)
 class OptimiserConfig:
@@ -70,6 +79,17 @@ class OptimiserConfig:
         require(self.n_knots >= 2, "n_knots must be >= 2", self.n_knots)
         require(self.max_iterations >= 1, "max_iterations must be >= 1")
         require(self.restarts >= 0, "restarts must be >= 0")
+        require(
+            math.isfinite(self.restart_scale_nm) and self.restart_scale_nm >= 0.0,
+            "restart_scale_nm must be non-negative and finite",
+            self.restart_scale_nm,
+        )
+        require(
+            math.isfinite(self.trust_penalty_weight)
+            and self.trust_penalty_weight >= 0.0,
+            "trust_penalty_weight must be non-negative and finite",
+            self.trust_penalty_weight,
+        )
 
 
 @dataclass(frozen=True)
@@ -182,6 +202,9 @@ def solve_impact_trajectory(
     times = np.asarray(times_s, dtype=float)
     n = len(envelope.names)
     require(base.shape == (times.size, n), "baseline must be (T, n_joints)", base.shape)
+    require(bool(np.all(np.isfinite(base))), "baseline must be finite")
+    require(bool(np.all(np.isfinite(times))), "times_s must be finite")
+    require(bool(np.all(np.diff(times) > 0.0)), "times_s must strictly increase", times)
     ctrl = SplineTorqueControl(np.linspace(times[0], times[-1], cfg.n_knots), n)
 
     def run(p: np.ndarray) -> RolloutOutcome:

@@ -282,6 +282,10 @@ def optimize_impact_targets_in_trust_region(
     nk, nj = model.n_knots, model.n_joints
     s_knots = x0.reshape(nk, nj)
     s_imp = model.evaluate(s_knots, cfg.envelope).impact
+    require(
+        s_imp.face_deg is not None and s_imp.path_deg is not None,
+        "seed impact must have observable face and path",
+    )
     s_t = cfg.target.speed_mph
     tgt_spd = float(s_imp.speed_mph) if s_t is None else s_t
     tr = TrustRegion(s_knots, np.full(nj, float(nk)), cfg.trust_radius)
