@@ -271,6 +271,14 @@ def _stay_weight(name: str, twist_weight: float) -> float:
     return _STAY_WEIGHT
 
 
+def coordinate_limits_deg(spec: Mapping[str, Any]) -> dict[str, tuple[float, float]]:
+    """Declared (low, high) degree band per coordinate; the range beats a soft limit."""
+    return {
+        **spec.get("soft_limits_deg", {}),
+        **spec.get("coordinate_ranges_deg", {}),
+    }
+
+
 def _free_coordinates(
     spec: Mapping[str, Any], also_free: Sequence[str], twist_weight: float
 ) -> tuple[list[int], Array, Array, Array]:
@@ -278,10 +286,7 @@ def _free_coordinates(
     order = list(spec["coordinate_order"])
     free = sorted({*_arm_indices(order), *(order.index(n) for n in also_free)})
     # A trunk coordinate has no hard range; its soft limits bound it here.
-    ranges = {
-        **spec.get("soft_limits_deg", {}),
-        **spec.get("coordinate_ranges_deg", {}),
-    }
+    ranges = coordinate_limits_deg(spec)
     low, high = np.radians(
         [ranges.get(order[i], (-180.0, 180.0)) for i in free], dtype=float
     ).T
