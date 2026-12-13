@@ -193,6 +193,38 @@ def validate_affinedrift_fixture(payload: Mapping[str, Any]) -> dict[str, Any]:
     return dict(payload)
 
 
+def _export_traces(
+    coupled_run: Mapping[str, Any],
+    free_run: Mapping[str, Any],
+    n: int,
+    precision: int,
+    errors: list[float],
+) -> list[dict[str, Any]]:
+    """Build quantized paired trace channels for coupled and free runs."""
+    coupled_traces = coupled_run.get("traces") or {}
+    free_traces = free_run.get("traces") or {}
+    if set(coupled_traces.keys()) != set(free_traces.keys()):
+        raise FixtureSchemaError(
+            "coupled and free runs must expose identical trace channels"
+        )
+    traces: list[dict[str, Any]] = []
+    for channel in coupled_traces:
+        c_arr = _finite_array(coupled_traces[channel], f"traces.{channel}")
+        f_arr = _finite_array(free_traces[channel], f"traces.{channel}")
+        if c_arr.shape != (n,) or f_arr.shape != (n,):
+            raise FixtureSchemaError(f"traces.{channel} must have length {n}")
+        traces.append(
+            {
+                "id": str(channel),
+                "label": str(channel).replace("_", " ").title(),
+                "unit": _unit_for(str(channel)),
+                "coupled_trunk": _rounded_series(c_arr, precision, errors),
+                "free_trunk": _rounded_series(f_arr, precision, errors),
+            }
+        )
+    return traces
+
+
 def export_affinedrift_fixture(
     coupled_run: Mapping[str, Any],
     free_run: Mapping[str, Any],
@@ -230,27 +262,7 @@ def export_affinedrift_fixture(
 
     errors: list[float] = []
     n = int(c_time.size)
-    traces: list[dict[str, Any]] = []
-    coupled_traces = coupled_run.get("traces") or {}
-    free_traces = free_run.get("traces") or {}
-    if set(coupled_traces.keys()) != set(free_traces.keys()):
-        raise FixtureSchemaError(
-            "coupled and free runs must expose identical trace channels"
-        )
-    for channel in coupled_traces:
-        c_arr = _finite_array(coupled_traces[channel], f"traces.{channel}")
-        f_arr = _finite_array(free_traces[channel], f"traces.{channel}")
-        if c_arr.shape != (n,) or f_arr.shape != (n,):
-            raise FixtureSchemaError(f"traces.{channel} must have length {n}")
-        traces.append(
-            {
-                "id": str(channel),
-                "label": str(channel).replace("_", " ").title(),
-                "unit": _unit_for(str(channel)),
-                "coupled_trunk": _rounded_series(c_arr, precision, errors),
-                "free_trunk": _rounded_series(f_arr, precision, errors),
-            }
-        )
+    traces = _export_traces(coupled_run, free_run, n, precision, errors)
 
     joints = [str(j) for j in coupled_run["joints_2d"].keys()]
     if joints != [str(j) for j in free_run["joints_2d"].keys()]:
