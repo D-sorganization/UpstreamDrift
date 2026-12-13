@@ -14,10 +14,12 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 import numpy as np
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
+from src.shared.python.biomechanics.simulation_output import CanonicalSimulationOutput
 from src.shared.python.hand_load_nullspace.solver import _post, _pre, _vec
 
 __all__ = [
     "Channel",
+    "CanonicalSimulationOutput",
     "SimulationOutput",
     "DynamicsQuery",
     "DefaultDynamicsQuery",
@@ -129,6 +131,16 @@ class SimulationOutput:
     com_body_club_m: Channel | None = None
     mass_total_kg: Channel | None = None
     momentum_residual_n: Channel | None = None
+    # Canonical WP-1 fields (#15776): see biomechanics.simulation_output.
+    free_moment_tz_nm: Channel | None = None
+    golfer_cog_m: Channel | None = None
+    raw_wrench_6d: Channel | None = None
+    filtered_wrench_6d: Channel | None = None
+
+    @property
+    def cop_pressure_m(self) -> Channel | None:
+        """Canonical alias for cop_pressure_centroid_m."""
+        return self.cop_pressure_centroid_m
 
     def __post_init__(self) -> None:
         """Validate the schema, the enums, lineage strings, scalar finiteness and flight state."""
@@ -143,6 +155,9 @@ class SimulationOutput:
                 raise ValueError(f"{name} must not have surrounding whitespace")
         _pre(math.isfinite(self.bos_margin_m), "bos_margin_m must be finite")
         _pre(math.isfinite(self.gate_alpha), "gate_alpha must be finite")
+        _pre(0.0 <= self.gate_alpha <= 1.0, "gate_alpha must be in [0, 1]")
+        if self.golfer_cog_m is None and self.com_body_m is not None:
+            object.__setattr__(self, "golfer_cog_m", self.com_body_m)
         _post(
             self.replay_badge != "forward-replayed" or self.f_l_n.availability == "available",
             "forward-replayed requires available hand forces",
@@ -189,6 +204,10 @@ class SimulationOutput:
             "com_body_club_m",
             "mass_total_kg",
             "momentum_residual_n",
+            "free_moment_tz_nm",
+            "golfer_cog_m",
+            "raw_wrench_6d",
+            "filtered_wrench_6d",
         )
         for field_name in optional_channel_fields:
             ch = getattr(self, field_name)
@@ -247,6 +266,10 @@ class SimulationOutput:
             com_body_club_m=_maybe_ch("com_body_club_m"),
             mass_total_kg=_maybe_ch("mass_total_kg"),
             momentum_residual_n=_maybe_ch("momentum_residual_n"),
+            free_moment_tz_nm=_maybe_ch("free_moment_tz_nm"),
+            golfer_cog_m=_maybe_ch("golfer_cog_m"),
+            raw_wrench_6d=_maybe_ch("raw_wrench_6d"),
+            filtered_wrench_6d=_maybe_ch("filtered_wrench_6d"),
         )
 
     @classmethod
@@ -356,6 +379,7 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
     com_body_club_m = biomech.get("com_body_club_m")
     mass_total_kg = biomech.get("mass_total_kg")
     momentum_residual_n = biomech.get("momentum_residual_n")
+    golfer_cog_m = biomech.get("golfer_cog_m") or biomech.get("com_body_m")
     _pre(problem.load_kind == solution.load_kind, "problem and solution load_kind differ")
     reason = solution.reason or "hand load unavailable"
     if ground is None:
@@ -396,6 +420,10 @@ def simulation_output(problem, solution, *, frame, time_s, ground=None, cop_min_
         com_body_club_m=com_body_club_m or _missing("com_body_club unavailable", "m"),
         mass_total_kg=mass_total_kg or _missing("mass_total unavailable", "kg"),
         momentum_residual_n=momentum_residual_n or _missing("momentum_residual unavailable", "N"),
+        free_moment_tz_nm=biomech.get("free_moment_tz_nm"),
+        golfer_cog_m=golfer_cog_m,
+        raw_wrench_6d=biomech.get("raw_wrench_6d"),
+        filtered_wrench_6d=biomech.get("filtered_wrench_6d"),
     )
 
 

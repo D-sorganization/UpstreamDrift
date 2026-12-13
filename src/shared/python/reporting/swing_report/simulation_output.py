@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
+from src.shared.python.biomechanics.simulation_output import CanonicalSimulationOutput, compute_free_moment_tz_nm
 from src.shared.python.biomechanics.metric_definitions.schema import GolfMetricDefinitionEntry
 from src.shared.python.contracts import ensure, require
 
@@ -270,6 +271,7 @@ class GroundWrenchAndCop:
     cop_m: QuantityField
     fz_threshold_n: float
     ground_height_m: float
+    free_moment_tz_nm: float | tuple[float | None, ...] | None = None
 def compute_ground_cop(
     ground_force_n: QuantityField, ground_moment_nm: QuantityField, *, reference_point_m: ArrayLike = (0.0, 0.0, 0.0), ground_height_m: float = 0.0, fz_threshold_n: float = DEFAULT_COP_FZ_THRESHOLD_N,
 ) -> GroundWrenchAndCop:
@@ -285,7 +287,14 @@ def compute_ground_cop(
     rows_f, rows_m = ((f_arr,), (m_arr,)) if f_arr.ndim == 1 else (f_arr, m_arr)
     cops = [None if (c := center_of_pressure(fr, mr + np.cross(ref, fr), ground_height_m=zg, min_fz=thr)) is None else (float(c[0]), float(c[1]), float(c[2])) for fr, mr in zip(rows_f, rows_m, strict=True)]
     cop_f = QuantityField.unavailable(units="m", frame=frame, reason=f"CoP UNAVAILABLE: F_z < {thr} N") if all(x is None for x in cops) else (QuantityField.available(cops[0], units="m", frame=frame) if f_arr.ndim == 1 and cops[0] is not None else QuantityField.available(tuple(cops), units="m", frame=frame, capability_note=f"fz_threshold_n={thr}"))
-    return GroundWrenchAndCop(ground_force_n, ground_moment_nm, cop_f, thr, zg)
+    def _tz(fr: Any, mr: Any, cop: Any) -> float | None:
+        """Canonical free moment about the world origin for one sample."""
+        if cop is None:
+            return None
+        m_world = np.asarray(mr, dtype=float) + np.cross(ref, np.asarray(fr, dtype=float))
+        return compute_free_moment_tz_nm((*fr, *m_world), cop)
+    tz = _tz(rows_f[0], rows_m[0], cops[0]) if f_arr.ndim == 1 else tuple(_tz(fr, mr, c) for fr, mr, c in zip(rows_f, rows_m, cops, strict=True))
+    return GroundWrenchAndCop(ground_force_n, ground_moment_nm, cop_f, thr, zg, tz)
 @dataclass(frozen=True)
 class SimulationOutput:
     """Versioned immutable tensor/series contract for swing report pipelines (#15731)."""
@@ -308,6 +317,9 @@ class SimulationOutput:
     cop_m: QuantityField
     extra_fields: Mapping[str, QuantityField] = field(default_factory=dict)
     superposition_gate: SuperpositionGateResult | None = None
+    # Canonical WP-1 fields (#15776); series form of biomechanics.SimulationOutput.
+    golfer_cog_m: QuantityField | None = None
+    free_moment_tz_nm: QuantityField | None = None
     def __post_init__(self) -> None:
         """Validate schema version, timebase, topology, application points, and fields."""
         _guard(self.schema_version == SCHEMA_VERSION, f"unsupported schema_version {self.schema_version!r}")
@@ -320,6 +332,12 @@ class SimulationOutput:
         object.__setattr__(self, "force_application_points", MappingProxyType({_non_empty(k, "point"): _vec3(v, k) for k, v in self.force_application_points.items()}))
         extra = {_non_empty(k, "extra"): v for k, v in dict(self.extra_fields).items()}
         object.__setattr__(self, "extra_fields", MappingProxyType(extra))
+        for _opt in (self.golfer_cog_m, self.free_moment_tz_nm):
+            if _opt is not None:
+                _guard(isinstance(_opt, QuantityField) and _opt.frame == self.coordinate_frame, "canonical field frame mismatch")
+                if _opt.is_available:
+                    _vals = _opt.require_values()
+                    _guard(not (_vals and isinstance(_vals[0], tuple) and len(_vals) != len(times)), "canonical field length != time_s")
         for fname in (*_CORE, *sorted(extra)):
             qf = getattr(self, fname) if fname in _CORE else extra[fname]
             _guard(isinstance(qf, QuantityField) and qf.frame == self.coordinate_frame, f"{fname} frame mismatch")
@@ -353,7 +371,10 @@ class SimulationOutput:
             time_s=tuple(float(x) for x in data["time_s"]), topology={str(k): tuple(v) for k, v in data["topology"].items()},
             force_application_points={str(k): _vec3(v, k) for k, v in data["force_application_points"].items()}, capabilities=CapabilityFlags(**data["capabilities"]),
             extra_fields={str(k): QuantityField.from_dict(v) for k, v in data.get("extra_fields", {}).items()},
-            superposition_gate=SuperpositionGateResult(**raw_gate) if raw_gate else None, **{f: QuantityField.from_dict(data[f]) for f in _CORE},
+            superposition_gate=SuperpositionGateResult(**raw_gate) if raw_gate else None,
+            golfer_cog_m=QuantityField.from_dict(data["golfer_cog_m"]) if data.get("golfer_cog_m") else None,
+            free_moment_tz_nm=QuantityField.from_dict(data["free_moment_tz_nm"]) if data.get("free_moment_tz_nm") else None,
+            **{f: QuantityField.from_dict(data[f]) for f in _CORE},
         )
     @classmethod
     def from_json(cls, payload: str) -> SimulationOutput:
