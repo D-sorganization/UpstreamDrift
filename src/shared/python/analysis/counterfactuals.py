@@ -477,11 +477,14 @@ class CounterfactualEngine:
             )
         )
         # 4. Rigidified shaft with matched mass, inertia, and initial clubhead pose
-        parity, offset = fx.rigidified_parity_at(q0_arr)
+        # The certificate must read the state the surrogate is actually integrated
+        # from; comparing q0 against itself keeps it zero for any lock.
+        rigid_q_init = np.array([float(q0_arr[0]), 0.0], dtype=np.float64)
+        parity, offset = fx.rigidified_parity_at(q0_arr, surrogate_q_init=rigid_q_init)
         rigid_rollout = self._integrate_rollout(
             replace(
                 base_spec,
-                q_init=np.array([float(q0_arr[0]), 0.0], dtype=np.float64),
+                q_init=rigid_q_init,
                 qdot_init=np.array([float(qdot0_arr[0]), 0.0], dtype=np.float64),
                 rigidified=True,
                 club_angle_offset=offset,

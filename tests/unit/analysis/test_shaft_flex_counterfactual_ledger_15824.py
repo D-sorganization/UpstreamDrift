@@ -486,6 +486,60 @@ def test_rigidified_parity_measures_the_certified_shaft_lock() -> None:
     assert mismatched.mass_error_kg < 1e-12
 
 
+def test_rigidified_parity_reads_the_surrogate_construction() -> None:
+    """The parity record must be computed from the state the surrogate launches from."""
+    fixture = AnalyticCoupledFixture()
+    q0 = np.array([0.5, -0.3], dtype=np.float64)
+
+    matched, offset = fixture.rigidified_parity_at(
+        q0, surrogate_q_init=np.array([0.5, 0.0], dtype=np.float64)
+    )
+    assert offset == pytest.approx(-0.3)
+    assert matched.initial_pose_error_m < 1e-12
+
+    # Launching the surrogate from another arm angle moves its clubhead, so the record
+    # must report the mismatch instead of re-comparing ``q0`` against itself.
+    drifted, _ = fixture.rigidified_parity_at(
+        q0, surrogate_q_init=np.array([0.6, 0.0], dtype=np.float64)
+    )
+    assert drifted.initial_pose_error_m > 1e-3
+
+
+def test_bundle_parity_certifies_the_rigidified_rollout_that_ran() -> None:
+    """WP-3: the recorded parity must describe the rollout stored in the bundle."""
+    oracle = build_scaled_coupled_preloaded_oracle()
+    engine = CounterfactualEngine.from_analytic_fixture(oracle)
+    fx = engine.fixture
+    bundle = engine.run_matched_rollout_suite(
+        q0=np.array([0.2, -0.35], dtype=np.float64),
+        qdot0=np.array([1.0, 0.5], dtype=np.float64),
+        t_start_s=0.0,
+        t_branch_s=0.05,
+        t_impact_s=0.15,
+        dt_s=0.001,
+        options=RolloutSuiteOptions(
+            contact_convention=ContactConvention.FROZEN_REACTION,
+            hand_wrench_frame=HandWrenchFrame.GRIP_LOCAL,
+        ),
+    )
+    baseline = bundle.rollouts["baseline"]
+    rigid = bundle.rollouts["rigidified_shaft"]
+
+    # The surrogate launches from the flexible arm angle with the flex coordinate
+    # zeroed, so its lock has to be the flexible model's initial shaft angle.
+    assert float(rigid.q[0][0]) == pytest.approx(float(baseline.q[0][0]), abs=1e-12)
+    assert float(rigid.q[0][1]) == 0.0
+
+    p_flex = fx.clubhead_position_world(baseline.q[0], club_angle_offset=0.0)
+    p_rigid = fx.clubhead_position_world(
+        np.array([float(rigid.q[0][0]), float(baseline.q[0][1])], dtype=np.float64),
+        club_angle_offset=0.0,
+    )
+    assert bundle.rigidified_shaft_parity.initial_pose_error_m == pytest.approx(
+        float(np.linalg.norm(p_flex - p_rigid)), abs=1e-12
+    )
+
+
 def test_rigidified_rollout_integrates_with_locked_coupled_inertia() -> None:
     """The rigidified rollout uses M11(q_locked), not a decoupled inertia."""
     oracle = build_scaled_coupled_preloaded_oracle()

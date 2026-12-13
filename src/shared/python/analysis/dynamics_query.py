@@ -663,7 +663,11 @@ class AnalyticCoupledFixture:
         return np.concatenate([rot @ f_world, rot @ tau_world])
 
     def rigidified_parity_at(
-        self, q0: Array, *, club_angle_offset: float | None = None
+        self,
+        q0: Array,
+        *,
+        club_angle_offset: float | None = None,
+        surrogate_q_init: Array | None = None,
     ) -> tuple[RigidifiedShaftParity, float]:
         """Measure the rigidified-shaft match at ``q0`` and return the certified lock.
 
@@ -676,9 +680,20 @@ class AnalyticCoupledFixture:
         drifts instead of being the difference of two copies of one expression.
         Defaults the lock to ``q0[1]``; pass the lock a rollout actually ran with to
         certify that rollout instead.
+
+        ``surrogate_q_init`` is the initial generalized state the rigidified rollout is
+        actually integrated from (its flex coordinate is locked, so only ``[0]`` is
+        read). Without it the surrogate's locked state is assumed to share ``q0``'s arm
+        angle, which makes the pose error a self-comparison that cannot detect a
+        mis-launched surrogate.
         """
         offset = float(q0[1]) if club_angle_offset is None else float(club_angle_offset)
-        q_locked = np.array([float(q0[0]), offset], dtype=np.float64)
+        arm_init = (
+            float(q0[0])
+            if surrogate_q_init is None
+            else float(np.asarray(surrogate_q_init, dtype=np.float64)[0])
+        )
+        q_locked = np.array([arm_init, offset], dtype=np.float64)
         p_flex = self.clubhead_position_world(q0, club_angle_offset=0.0)
         p_rigid = self.clubhead_position_world(q_locked, club_angle_offset=0.0)
         m_flex = self.mass_matrix(q0)
