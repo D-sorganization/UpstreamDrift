@@ -38,7 +38,9 @@ mirrored is refused.
 1. Apply `apply_skinned_hand_wrists(spec)`
    (`motion_matching/execution/skinned_hand_wrists.py`). It moves the wrist
    joints to the skinned hands' wrists, sets `hand_visual_backend` and records
-   a `spec_revision`. It is right-handed only.
+   a `spec_revision`. It takes the lead and trail joints from the spec's
+   handedness, so a left-handed spec is revised as the mirror of the
+   right-handed one.
 2. Set `subject.body_visual_backend` to `skinned_cc0`.
 3. Refit any pose fitted before the revision with `refit_arms_to_club`
    (`engines/physics_engines/mujoco/python/skinned_arm_refit.py`). It holds the

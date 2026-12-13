@@ -22,7 +22,7 @@
       "value": "capsule",
       "replacement": "skinned_human",
       "reason": "Capsule-finger hands (grip_hand_mesh) predate the skinned human hands with the owner-approved grip: trail palm over the lead thumb, ring finger beside the lead forefinger, 30 degree trail trigger spread.",
-      "still_allowed_for": "Specs without the skinned_hand_wrists revision until they are migrated (#15648). Left-handed specs are the mirror of the right-handed current model (#15652)."
+      "still_allowed_for": "Specs without the skinned_hand_wrists revision until they are migrated (#15648)."
     },
     {
       "field": "body_visual_backend",
