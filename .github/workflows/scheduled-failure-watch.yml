@@ -1,0 +1,146 @@
+name: Scheduled Failure Watch
+# -----------------------------------------------------------------------------
+# Issue #16701: the weekly Heavy Integration Tests lane failed nine scheduled
+# runs in a row before anyone noticed, because a red scheduled run is invisible
+# unless someone opens the Actions tab. This watcher sweeps the run history
+# daily and files one tracking issue when any workflow has failed on two
+# consecutive scheduled runs, closing it again when the lane recovers.
+#
+# Lightweight by construction: no dependency install, no submodule checkout,
+# one read-only API call per scheduled lane (20 today) and one small script.
+# The decision logic lives in scripts/ci/check_scheduled_failure_streak.py so
+# it is unit tested (tests/unit/ci/test_scheduled_failure_streak.py) rather
+# than trapped in shell.
+# -----------------------------------------------------------------------------
+
+on:
+  schedule:
+    - cron: "45 6 * * *" # Daily 06:45 UTC, clear of the 06:00/07:00 lanes
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+jobs:
+  watch-scheduled-failures:
+    name: Watch scheduled workflow failures
+    # Fleet routing convention: hosted when the repo is public and
+    # CI_RUNNER_MODE is not 'local', otherwise the fleet docker runner.
+    runs-on:
+      ${{ !github.event.repository.private && vars.CI_RUNNER_MODE != 'local' &&
+      'ubuntu-latest' || 'd-sorg-fleet-docker' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Sweep completed scheduled runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Per-lane sweeps, not one global run listing: a weekly lane's older
+          # failures age out of a shared window, so a global listing cannot
+          # prove it is dead. The lane list comes from the checkout, so a
+          # workflow that drops its schedule drops out of the watch too.
+          : > scheduled_runs.jsonl
+          : > sweep_errors.txt
+          for workflow_file in $(python3 scripts/ci/check_scheduled_failure_streak.py \
+              --list-scheduled-workflows); do
+            # One page per lane, un-paginated: the streak only needs the most
+            # recent scheduled verdicts, and an every-5-minute lane would
+            # otherwise cost a hundred API calls. A longer streak is reported
+            # capped at this window, which is still actionable. JSON lines,
+            # one run object per line, because --jq unwraps the payload.
+            if ! gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_file}/runs?event=schedule&status=completed&per_page=10" \
+              --jq '.workflow_runs[]' >> scheduled_runs.jsonl; then
+              # A lane that has never run returns 200 with an empty list, so this
+              # branch only fires on a genuine API failure: 5xx, a secondary rate
+              # limit, a token problem, or a renamed file. Record the lane — an
+              # unrecorded gap is read downstream as an all clear.
+              echo "${workflow_file}" >> sweep_errors.txt
+              echo "::warning::scheduled run sweep failed for ${workflow_file}"
+            fi
+          done
+          test -s scheduled_runs.jsonl
+
+      - name: Evaluate failure streaks
+        id: evaluate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/check_scheduled_failure_streak.py \
+            --runs-file scheduled_runs.jsonl \
+            --sweep-errors sweep_errors.txt \
+            --min-streak 2 \
+            --report scheduled_failure_report.md \
+            --status scheduled_failure_status.json
+          alert=$(python3 -c \
+            'import json; print(str(json.load(open("scheduled_failure_status.json"))["alert"]).lower())')
+          close_allowed=$(python3 -c \
+            'import json; print(str(json.load(open("scheduled_failure_status.json"))["close_allowed"]).lower())')
+          echo "alert=${alert}" >> "$GITHUB_OUTPUT"
+          echo "close_allowed=${close_allowed}" >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close the tracking issue
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        env:
+          ALERT: ${{ steps.evaluate.outputs.alert }}
+          CLOSE_ALLOWED: ${{ steps.evaluate.outputs.close_allowed }}
+          REPORT_PATH: ${{ github.workspace }}/scheduled_failure_report.md
+        with:
+          script: |
+            const fs = require('fs');
+            const title = 'Scheduled workflows failing on consecutive runs';
+            const body = fs.readFileSync(process.env.REPORT_PATH, 'utf8');
+            const sweepLink = `Sweep: [run ${context.runId}](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}).`;
+            const { data: open } = await github.rest.issues.listForRepo({
+              ...context.repo, state: 'open', labels: 'ci-cd', per_page: 100,
+            });
+            const existing = open.find((issue) => issue.title === title);
+            // Only a complete sweep that found no streak may close the tracker:
+            // a lane the watcher could not read is unknown, not healthy.
+            if (process.env.CLOSE_ALLOWED === 'true') {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  ...context.repo, issue_number: existing.number,
+                  body: `Scheduled lanes are green again — closing. ${sweepLink}`,
+                });
+                await github.rest.issues.update({
+                  ...context.repo, issue_number: existing.number, state: 'closed',
+                });
+              }
+              return;
+            }
+            if (process.env.ALERT !== 'true') {
+              // Incomplete sweep: hold the tracker open, but do not file an
+              // issue about lanes whose health this run could not observe.
+              if (existing) {
+                await github.rest.issues.createComment({
+                  ...context.repo, issue_number: existing.number,
+                  body: `Sweep incomplete — no all clear claimed, so this issue `
+                    + `stays open. ${sweepLink}\n\n${body}`,
+                });
+              }
+              return;
+            }
+            if (existing) {
+              await github.rest.issues.createComment({
+                ...context.repo, issue_number: existing.number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                ...context.repo, title, body, labels: ['ci-cd', 'report'],
+              });
+            }

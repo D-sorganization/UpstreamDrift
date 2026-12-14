@@ -150,6 +150,14 @@ jobs:
           python -m venv "$RUNNER_TEMP/heavy-venv"
           echo "$RUNNER_TEMP/heavy-venv/bin" >> "$GITHUB_PATH"
 
+      # build_hooks.py refuses `pip install -e .` in CI unless the pinned Tools
+      # package roots exist under vendor/ud-tools, and CI checkouts skip
+      # submodules (see #8361). Missing this step killed every scheduled heavy
+      # run from 2026-10-18 to 2026-12-13 (#16701).
+      - name: Fetch pinned Tools packages
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
+        uses: ./.github/actions/fetch-pinned-tools
+
       - name: Install Python dependencies
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
         timeout-minutes: 20
@@ -460,6 +468,12 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
+      # `pip install -e . --no-deps` below runs build_hooks.py, which requires
+      # the pinned Tools package roots; without them the install fails, the
+      # shard uploads no coverage file, and the combine step dies on a missing
+      # coverage.json (#16701).
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
       - name: Measure and save coverage shard
         run: |
           pip install --upgrade pip && pip install pytest pytest-cov coverage && pip install -e . --no-deps || true

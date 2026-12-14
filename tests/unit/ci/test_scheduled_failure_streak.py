@@ -1,0 +1,583 @@
+"""Contract tests for the scheduled-failure streak watcher (issue #16701).
+
+The weekly Heavy Integration Tests lane died on 2026-10-18 and stayed dead for
+nine scheduled runs because nothing looked at it (#16701). The watcher turns
+"any scheduled workflow failed on consecutive runs" into an alert, so a lane
+that silently rots is visible within one day instead of one quarter.
+
+These tests exercise the production entry point
+``scripts/ci/check_scheduled_failure_streak.py`` — the same module the
+``Scheduled Failure Watch`` workflow executes — not a copy of its logic.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from importlib import util
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_SCRIPT_PATH = _REPO_ROOT / "scripts" / "ci" / "check_scheduled_failure_streak.py"
+_WORKFLOW_PATH = _REPO_ROOT / ".github" / "workflows" / "scheduled-failure-watch.yml"
+
+
+def _load_module() -> Any:
+    """Load the watcher script by path without shadowing real packages."""
+    spec = util.spec_from_file_location(
+        "scheduled_failure_streak_under_test", _SCRIPT_PATH
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("could not load scheduled failure streak script")
+    module = util.module_from_spec(spec)
+    # Register before exec_module so @dataclass field annotation resolution
+    # finds the module in sys.modules.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run(
+    name: str,
+    conclusion: str,
+    *,
+    run_id: int,
+    event: str = "schedule",
+    status: str = "completed",
+) -> dict[str, Any]:
+    """Build one Actions run record shaped like the REST payload."""
+    return {
+        "id": run_id,
+        "name": name,
+        "event": event,
+        "status": status,
+        "conclusion": conclusion,
+        "created_at": f"2026-12-{run_id:02d}T02:00:00Z",
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}",
+    }
+
+
+def _payload(*runs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the runs newest-first, as the Actions API orders them."""
+    return sorted(runs, key=lambda run: run["id"], reverse=True)
+
+
+def test_single_scheduled_failure_is_below_the_alert_threshold() -> None:
+    mod = _load_module()
+    runs = _payload(_run("Weekly Lane", "failure", run_id=5))
+    assert mod.scheduled_failure_streaks(runs, min_streak=2) == []
+
+
+def test_two_consecutive_scheduled_failures_alert_with_the_full_streak() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=5),
+        _run("Weekly Lane", "failure", run_id=4),
+        _run("Weekly Lane", "success", run_id=3),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.workflow for streak in streaks] == ["Weekly Lane"]
+    assert streaks[0].consecutive_failures == 2
+    assert streaks[0].latest_run_id == 5
+    assert streaks[0].latest_html_url.endswith("/runs/5")
+
+
+def test_a_passing_run_resets_the_streak() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=7),
+        _run("Weekly Lane", "success", run_id=6),
+        _run("Weekly Lane", "failure", run_id=5),
+        _run("Weekly Lane", "failure", run_id=4),
+    )
+    assert mod.scheduled_failure_streaks(runs, min_streak=2) == []
+
+
+def test_timeouts_count_as_failures() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "timed_out", run_id=2),
+        _run("Weekly Lane", "failure", run_id=1),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+def test_non_verdict_conclusions_neither_extend_nor_reset_a_streak() -> None:
+    """Cancellation and skipping say nothing about the lane's health."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=4),
+        _run("Weekly Lane", "cancelled", run_id=3),
+        _run("Weekly Lane", "skipped", run_id=2),
+        _run("Weekly Lane", "failure", run_id=1),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+def test_the_link_is_the_newest_failure_not_a_newer_non_verdict_run() -> None:
+    """Pointing a "latest failing run" at a cancelled run is misleading."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "cancelled", run_id=9),
+        _run("Weekly Lane", "failure", run_id=8),
+        _run("Weekly Lane", "failure", run_id=7),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+    assert streaks[0].latest_run_id == 8
+    assert streaks[0].latest_html_url.endswith("/runs/8")
+
+
+def test_only_scheduled_verdicts_are_considered() -> None:
+    """Push failures and unfinished runs are not evidence of a dead cron."""
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=7),
+        _run("Weekly Lane", "failure", run_id=6, event="push"),
+        _run("Weekly Lane", "", run_id=5, status="in_progress"),
+        _run("Weekly Lane", "failure", run_id=4),
+        _run("Weekly Lane", "success", run_id=3),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+    assert [streak.latest_run_id for streak in streaks] == [7]
+
+
+def test_streaks_are_ordered_by_length_then_workflow_name() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Short Streak", "failure", run_id=9),
+        _run("Short Streak", "failure", run_id=8),
+        _run("Long Streak", "failure", run_id=7),
+        _run("Long Streak", "failure", run_id=6),
+        _run("Long Streak", "failure", run_id=5),
+    )
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.workflow for streak in streaks] == ["Long Streak", "Short Streak"]
+
+
+def test_threshold_is_configurable() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Weekly Lane", "failure", run_id=3),
+        _run("Weekly Lane", "failure", run_id=2),
+        _run("Weekly Lane", "failure", run_id=1),
+    )
+    assert len(mod.scheduled_failure_streaks(runs, min_streak=2)) == 1
+    assert len(mod.scheduled_failure_streaks(runs, min_streak=4)) == 0
+
+
+def test_unsorted_payload_is_still_evaluated_newest_first() -> None:
+    mod = _load_module()
+    runs = [
+        _run("Weekly Lane", "success", run_id=1),
+        _run("Weekly Lane", "failure", run_id=3),
+        _run("Weekly Lane", "failure", run_id=2),
+    ]
+    streaks = mod.scheduled_failure_streaks(runs, min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"name": "Lane"},
+        {"id": 1},
+        {"id": 1, "name": "Lane", "event": "schedule", "status": "completed"},
+    ],
+)
+def test_incomplete_run_records_fail_closed(record: dict[str, Any]) -> None:
+    """A record the watcher cannot classify must abort, not be guessed at."""
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.scheduled_failure_streaks([record], min_streak=2)
+
+
+def test_non_mapping_record_is_rejected() -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.scheduled_failure_streaks(["not-a-run"], min_streak=2)
+
+
+def test_threshold_below_one_is_rejected() -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.scheduled_failure_streaks([], min_streak=0)
+
+
+def test_load_runs_accepts_both_payload_shapes(tmp_path: Path) -> None:
+    mod = _load_module()
+    runs = [_run("Weekly Lane", "failure", run_id=1)]
+    wrapped = tmp_path / "wrapped.json"
+    wrapped.write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps(runs), encoding="utf-8")
+    assert mod.load_runs(wrapped.read_text(encoding="utf-8")) == runs
+    assert mod.load_runs(bare.read_text(encoding="utf-8")) == runs
+
+
+def test_load_runs_rejects_a_payload_without_runs() -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.load_runs('{"unexpected": true}')
+    with pytest.raises(ValueError):
+        mod.load_runs("not json at all")
+    with pytest.raises(ValueError):
+        mod.load_runs("[]")
+
+
+def test_load_runs_accepts_the_paginated_json_lines_stream() -> None:
+    """``gh api --paginate`` concatenates payloads; the sweep must parse them."""
+    mod = _load_module()
+    runs = [
+        _run("Weekly Lane", "failure", run_id=2),
+        _run("Weekly Lane", "failure", run_id=1),
+    ]
+    stream = "\n".join(json.dumps({"workflow_runs": [run]}) for run in runs)
+    streaks = mod.scheduled_failure_streaks(mod.load_runs(stream), min_streak=2)
+    assert [streak.consecutive_failures for streak in streaks] == [2]
+
+
+def test_report_names_each_offending_workflow_and_links_the_run() -> None:
+    mod = _load_module()
+    runs = _payload(
+        _run("Heavy Integration Tests (Opt-In)", "failure", run_id=5),
+        _run("Heavy Integration Tests (Opt-In)", "failure", run_id=4),
+        _run("Nightly Lane", "failure", run_id=3),
+        _run("Nightly Lane", "failure", run_id=2),
+    )
+    report = mod.render_report(
+        mod.scheduled_failure_streaks(runs, min_streak=2), min_streak=2
+    )
+    assert "Heavy Integration Tests (Opt-In)" in report
+    assert "Nightly Lane" in report
+    assert "/runs/5" in report
+    assert "| 2 |" in report
+
+
+def test_report_states_all_clear_when_no_workflow_is_alerting() -> None:
+    mod = _load_module()
+    report = mod.render_report([], min_streak=2)
+    assert "no scheduled workflow" in report.lower()
+
+
+def test_main_writes_report_and_status_without_failing_the_lane(tmp_path: Path) -> None:
+    """The watcher reports; a red watcher run would be alert noise, not signal."""
+    mod = _load_module()
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(
+        json.dumps(
+            {
+                "workflow_runs": _payload(
+                    _run("Weekly Lane", "failure", run_id=5),
+                    _run("Weekly Lane", "failure", run_id=4),
+                )
+            }
+        ),
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "report.md"
+    status_path = tmp_path / "status.json"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--min-streak",
+            "2",
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    assert "Weekly Lane" in report_path.read_text(encoding="utf-8")
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is True
+    assert status["min_streak"] == 2
+    assert status["workflows"] == [
+        {"workflow": "Weekly Lane", "consecutive_failures": 2, "latest_run_id": 5}
+    ]
+
+
+def test_main_reports_no_alert_on_a_clean_history(tmp_path: Path) -> None:
+    mod = _load_module()
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(
+        json.dumps([_run("Weekly Lane", "success", run_id=5)]), encoding="utf-8"
+    )
+    report_path = tmp_path / "report.md"
+    status_path = tmp_path / "status.json"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    assert json.loads(status_path.read_text(encoding="utf-8"))["alert"] is False
+
+
+def test_main_fails_on_unreadable_input(tmp_path: Path) -> None:
+    mod = _load_module()
+    missing = tmp_path / "missing.json"
+    assert mod.main(["--runs-file", str(missing)]) == 2
+
+
+def test_workflow_wires_the_script_and_files_an_issue() -> None:
+    """The alert must be reachable, not an unwired seam."""
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "check_scheduled_failure_streak.py" in text
+    assert "actions/github-script" in text
+    assert "issues: write" in text
+    assert "cron:" in text
+
+
+def test_scheduled_workflow_names_come_from_the_checkout() -> None:
+    """The sweep must know which lanes are scheduled before querying the API.
+
+    A global run listing cannot prove a weekly lane is healthy — its earlier
+    failures age out of the window — so the per-lane sweep is driven by the
+    workflow definitions themselves.
+    """
+    mod = _load_module()
+    names = mod.scheduled_workflow_names(_REPO_ROOT / ".github" / "workflows")
+    assert "heavy-tests-opt-in.yml" in names
+    assert "scheduled-failure-watch.yml" in names
+    assert "lint-workflow-files.yml" not in names
+
+
+def test_scheduled_workflow_names_reject_a_missing_directory(tmp_path: Path) -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.scheduled_workflow_names(tmp_path / "absent")
+
+
+def test_list_scheduled_workflows_flag_lists_file_names(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_module()
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    (workflows / "cron-lane.yml").write_text(
+        'on:\n  schedule:\n    - cron: "0 2 * * 0"\njobs: {}\n', encoding="utf-8"
+    )
+    (workflows / "pr-only.yml").write_text(
+        "on:\n  pull_request:\njobs: {}\n", encoding="utf-8"
+    )
+    code = mod.main(["--list-scheduled-workflows", "--workflows-dir", str(workflows)])
+    assert code == 0
+    assert capsys.readouterr().out.split() == ["cron-lane.yml"]
+
+
+# --- sweep completeness ----------------------------------------------------
+# A lane whose API sweep failed is missing evidence, not healthy evidence. The
+# watcher must never read that gap as an all clear and close the tracker.
+
+
+def test_sweep_error_record_lists_lanes_sorted_and_deduplicated() -> None:
+    mod = _load_module()
+    assert mod.sweep_error_lanes("b.yml\na.yaml\n\nb.yml\n") == ("a.yaml", "b.yml")
+
+
+def test_sweep_error_record_accepts_an_empty_sweep_of_errors() -> None:
+    mod = _load_module()
+    assert mod.sweep_error_lanes("") == ()
+
+
+@pytest.mark.parametrize("record", ["not-a-workflow", "nested/dir.yml", "lane.txt"])
+def test_a_malformed_sweep_record_fails_loud(record: str) -> None:
+    """A completeness record that cannot be trusted is not proof of a sweep."""
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.sweep_error_lanes(record)
+
+
+def _write_sweep_inputs(
+    tmp_path: Path, runs: list[dict[str, Any]], errors: str
+) -> tuple[Path, Path, Path, Path]:
+    """Materialise the sweep artefacts the workflow hands to ``main``."""
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps(runs), encoding="utf-8")
+    errors_path = tmp_path / "sweep_errors.txt"
+    errors_path.write_text(errors, encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    status_path = tmp_path / "status.json"
+    return runs_path, errors_path, report_path, status_path
+
+
+def test_main_denies_the_all_clear_when_a_lane_was_not_swept(tmp_path: Path) -> None:
+    """The reviewed defect: a swallowed sweep error used to close the tracker."""
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path,
+        [_run("Healthy Lane", "success", run_id=5)],
+        "heavy-tests-opt-in.yml\n",
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--min-streak",
+            "2",
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["missing_lanes"] == ["heavy-tests-opt-in.yml"]
+    assert status["sweep_incomplete"] is True
+    assert status["close_allowed"] is False
+    report = report_path.read_text(encoding="utf-8")
+    assert "heavy-tests-opt-in.yml" in report
+    assert "no scheduled workflow has failed on consecutive runs" not in report.lower()
+
+
+def test_main_denies_the_all_clear_with_a_streak_and_an_unswept_lane(
+    tmp_path: Path,
+) -> None:
+    """The alert must carry both facts: what is dying and what is unknown."""
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path,
+        _payload(
+            _run("Weekly Lane", "failure", run_id=5),
+            _run("Weekly Lane", "failure", run_id=4),
+        ),
+        "nightly-cross-engine.yml\n",
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is True
+    assert status["sweep_incomplete"] is True
+    assert status["close_allowed"] is False
+    report = report_path.read_text(encoding="utf-8")
+    assert "Weekly Lane" in report
+    assert "nightly-cross-engine.yml" in report
+
+
+def test_main_allows_closing_only_after_a_complete_sweep_with_no_streak(
+    tmp_path: Path,
+) -> None:
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["sweep_incomplete"] is False
+    assert status["close_allowed"] is True
+    assert "no scheduled workflow has failed on consecutive runs" in (
+        report_path.read_text(encoding="utf-8").lower()
+    )
+
+
+def test_main_without_a_completeness_record_does_not_permit_closing(
+    tmp_path: Path,
+) -> None:
+    """Forgetting the record is an unproven sweep, so the tracker stays open."""
+    mod = _load_module()
+    runs_path, _errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["close_allowed"] is False
+
+
+def test_main_fails_on_an_unreadable_completeness_record(tmp_path: Path) -> None:
+    mod = _load_module()
+    runs_path, _errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(tmp_path / "absent.txt"),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 2
+    assert not status_path.exists()
+
+
+def test_workflow_denies_the_close_path_on_an_incomplete_sweep() -> None:
+    """The shell half of the contract: gaps are recorded and gate the close."""
+    workflow = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    steps = {
+        step["name"]: step
+        for step in workflow["jobs"]["watch-scheduled-failures"]["steps"]
+    }
+    sweep = steps["Sweep completed scheduled runs"]["run"]
+    assert ": > sweep_errors.txt" in sweep
+    assert 'echo "${workflow_file}" >> sweep_errors.txt' in sweep
+    assert "no scheduled runs swept" not in sweep
+    evaluate = steps["Evaluate failure streaks"]["run"]
+    assert "--sweep-errors sweep_errors.txt" in evaluate
+    assert 'echo "close_allowed=' in evaluate
+    issue_step = steps["Open, update or close the tracking issue"]
+    issue_env = issue_step["env"]
+    assert issue_env["CLOSE_ALLOWED"] == "${{ steps.evaluate.outputs.close_allowed }}"
+    assert issue_env["ALERT"] == "${{ steps.evaluate.outputs.alert }}"
+    issue_script = issue_step["with"]["script"]
+    assert "CLOSE_ALLOWED" in issue_script
+    assert issue_script.index("CLOSE_ALLOWED") < issue_script.index("state: 'closed'")
