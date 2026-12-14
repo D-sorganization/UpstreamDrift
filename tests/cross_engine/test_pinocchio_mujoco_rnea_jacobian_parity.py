@@ -47,6 +47,15 @@ pytestmark = [
         not (PINOCCHIO_AVAILABLE and MUJOCO_AVAILABLE),
         reason="Requires both MuJoCo and Pinocchio",
     ),
+    # CI Standard's PR-scoped lane sets UD_REQUIRE_ENGINES=mujoco and installs
+    # no Pinocchio wheel, so an undeclared skip errors at setup there.
+    pytest.mark.declared_skip(
+        issue="#15794",
+        reason=(
+            "lane installs MuJoCo only; the cross-engine equivalence lane "
+            "executes and gates these cases"
+        ),
+    ),
 ]
 
 GRAVITY = 9.80665

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import Any
@@ -175,3 +176,78 @@ def test_cli_floor_checker(tmp_path: Path) -> None:
         "mujoco",
     ]
     assert cli_main(args) == 0
+
+
+PARITY_MODULE = (
+    Path(__file__).resolve().parents[3]
+    / "tests/cross_engine/test_pinocchio_mujoco_rnea_jacobian_parity.py"
+)
+
+
+def _literal_or_none(node: ast.expr) -> Any:
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        return None
+
+
+def _module_pytestmark(node: ast.Module) -> list[_DummyMarker]:
+    """Read a module's ``pytestmark`` entries as markers, without importing it."""
+    assignment = next(
+        (
+            stmt
+            for stmt in node.body
+            if isinstance(stmt, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets
+            )
+        ),
+        None,
+    )
+    assert assignment is not None, "module declares no pytestmark"
+    values = (
+        assignment.value.elts
+        if isinstance(assignment.value, ast.List)
+        else [assignment.value]
+    )
+    markers: list[_DummyMarker] = []
+    for value in values:
+        named = value.func if isinstance(value, ast.Call) else value
+        if not isinstance(named, ast.Attribute):
+            continue
+        args: tuple[Any, ...] = ()
+        kwargs: dict[str, Any] = {}
+        if isinstance(value, ast.Call):
+            args = tuple(
+                v for v in (_literal_or_none(a) for a in value.args) if v is not None
+            )
+            kwargs = {
+                key.arg: v
+                for key in value.keywords
+                if key.arg
+                for v in (_literal_or_none(key.value),)
+                if v is not None
+            }
+        markers.append(_DummyMarker(named.attr, args=args, kwargs=kwargs))
+    return markers
+
+
+def test_rnea_parity_module_skips_cleanly_in_a_mujoco_only_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR-scoped CI Standard lanes require mujoco but install no Pinocchio wheel.
+
+    Without a declared skip the exact-model parity cases error at setup, which
+    turns ``quality-gate`` red in the merge queue only (#16715).
+    """
+    monkeypatch.setenv("UD_REQUIRE_ENGINES", "mujoco")
+    markers = _module_pytestmark(ast.parse(PARITY_MODULE.read_text(encoding="utf-8")))
+    assert any(m.name == "requires_mujoco" for m in markers)
+    item = _DummyItem(
+        f"{PARITY_MODULE.relative_to(PARITY_MODULE.parents[2]).as_posix()}"
+        "::test_rnea_agrees_at_solver_precision[state0]",
+        markers,
+    )
+    rep = _DummyReport("skipped", "Skipped: Requires both MuJoCo and Pinocchio")
+    enforce_required_engine_skip_guard(item, rep)
+    assert rep.outcome == "skipped", rep.longrepr
