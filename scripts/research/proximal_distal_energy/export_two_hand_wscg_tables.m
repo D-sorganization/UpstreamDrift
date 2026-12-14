@@ -12,9 +12,9 @@ arguments
 end
 
 repository_root = fileparts(fileparts(fileparts(fileparts(mfilename('fullpath')))));
-table_directory = fullfile(repository_root, 'src', 'engines', ...
-    'Simscape_Multibody_Models', '2D_Golf_Model', 'matlab', ...
-    'Model Output', 'Tables');
+model_directory = fullfile(repository_root, 'src', 'engines', ...
+    'Simscape_Multibody_Models', '2D_Golf_Model', 'matlab');
+table_directory = resolve_table_directory(model_directory);
 
 if ~isfolder(output_directory)
     mkdir(output_directory);
@@ -100,4 +100,25 @@ function output = add_vector(output, stem, values, unit)
 assert(size(values, 2) == 3, stem + " must be an N-by-3 variable.");
 names = cellstr(stem + "_" + ["x", "y", "z"] + "_" + unit);
 output = [output, array2table(values, "VariableNames", names)];
+end
+
+
+function table_directory = resolve_table_directory(model_directory)
+%RESOLVE_TABLE_DIRECTORY Locate the WSCG table archive with declared fallback.
+% Preference order keeps historical Model Output runs authoritative while
+% allowing a fresh checkout to use the tracked Tables archive.
+candidates = { ...
+    fullfile(model_directory, 'Model Output', 'Tables'), ...
+    fullfile(model_directory, 'Tables')};
+for index = 1:numel(candidates)
+    required = cellfun(@(name) isfile(fullfile(candidates{index}, name)), ...
+        {'BASE.mat', 'ZTCF.mat', 'DELTA.mat'});
+    if all(required)
+        table_directory = candidates{index};
+        return;
+    end
+end
+error("export_two_hand_wscg_tables:MissingTables", ...
+    "No candidate directory contains BASE.mat, ZTCF.mat and DELTA.mat: %s", ...
+    strjoin(candidates, ", "));
 end
