@@ -23,6 +23,7 @@ __all__ = [
     "BunkerRealismEvaluation",
     "F0LaunchCalibration",
     "F0LaunchObservation",
+    "F0ProvenanceKind",
     "FourFrameVerificationStrip",
     "MomentumCouplingReport",
     "REQUIRED_STRIP_PHASES",
@@ -371,6 +372,13 @@ DEFAULT_F0_TARGET_CARRY_BAND_M = (8.0, 15.0)
 """WP-4 greenside carry target band for the default 25 m/s, 58-deg preset."""
 
 
+class F0ProvenanceKind(StrEnum):
+    """Whether the observations behind a calibration were synthetic or measured."""
+
+    SYNTHETIC = "synthetic"
+    MEASURED = "measured"
+
+
 @dataclass(frozen=True)
 class F0LaunchObservation:
     """One measured sand-impulse to ball-momentum-gain pair with provenance."""
@@ -405,6 +413,7 @@ class F0LaunchCalibration:
     max_relative_residual: float
     preset: str
     provenance_refs: tuple[str, ...]
+    provenance_kind: F0ProvenanceKind
     verdict_status: EnvelopeStatus
     reference_conditions: Mapping[str, Any]
     target_carry_band_m: tuple[float, float] = DEFAULT_F0_TARGET_CARRY_BAND_M
@@ -429,6 +438,11 @@ class F0LaunchCalibration:
             raise BunkerShot3DValueError("preset must be non-empty")
         if not self.provenance_refs or any(not r.strip() for r in self.provenance_refs):
             raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+        object.__setattr__(
+            self,
+            "provenance_kind",
+            _norm_enum(F0ProvenanceKind, self.provenance_kind, "provenance_kind"),
+        )
         object.__setattr__(
             self,
             "verdict_status",
@@ -465,9 +479,11 @@ class F0LaunchCalibration:
         return {
             "coefficient": self.coefficient,
             "observation_count": self.observation_count,
+            "dimension": self.dimension,
             "max_relative_residual": self.max_relative_residual,
             "preset": self.preset,
             "provenance_refs": list(self.provenance_refs),
+            "provenance_kind": self.provenance_kind.value,
             "verdict_status": self.verdict_status.value,
             "fidelity_tier": self.fidelity_tier.value,
             "target_carry_band_m": list(self.target_carry_band_m),
@@ -481,6 +497,7 @@ def fit_f0_launch_coefficient(
     *,
     preset: str,
     provenance_refs: Sequence[str],
+    provenance_kind: F0ProvenanceKind | str,
     verdict_status: EnvelopeStatus | str,
     reference_conditions: Mapping[str, Any] | None = None,
     target_carry_band_m: tuple[float, float] = DEFAULT_F0_TARGET_CARRY_BAND_M,
@@ -524,6 +541,9 @@ def fit_f0_launch_coefficient(
         max_relative_residual=float(max_residual),
         preset=preset,
         provenance_refs=refs,
+        provenance_kind=_norm_enum(
+            F0ProvenanceKind, provenance_kind, "provenance_kind"
+        ),
         verdict_status=_norm_enum(EnvelopeStatus, verdict_status, "verdict_status"),
         reference_conditions=dict(reference_conditions or {}),
         target_carry_band_m=target_carry_band_m,

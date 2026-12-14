@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from bunkershot3d.exceptions import BunkerShot3DValueError
@@ -9,6 +11,7 @@ from bunkershot3d.metrics.realism_diagnostics import (
     DEFAULT_F0_TARGET_CARRY_BAND_M,
     F0LaunchCalibration,
     F0LaunchObservation,
+    F0ProvenanceKind,
     fit_f0_launch_coefficient,
     predict_f0_ball_momentum,
 )
@@ -38,6 +41,7 @@ def _fit(**overrides: object) -> F0LaunchCalibration:
     kwargs: dict[str, object] = {
         "preset": "acushnet_example_1",
         "provenance_refs": _REFS,
+        "provenance_kind": "synthetic",
         "verdict_status": "beyond_validation",
         "reference_conditions": dict(_CONDITIONS),
     }
@@ -65,12 +69,32 @@ def test_fit_summary_dict_carries_calibration_provenance() -> None:
     """Summary dict stamps coefficient, tier, verdict, band, and no spray."""
     doc = _fit().to_summary_dict()
     assert doc["coefficient"] == pytest.approx(0.5)
+    assert doc["dimension"] == 2
     assert doc["fidelity_tier"] == "F0"
     assert doc["verdict_status"] == "beyond_validation"
     assert doc["target_carry_band_m"] == [8.0, 15.0]
     assert doc["cosmetic_sand_spray"] is False
     assert doc["reference_conditions"]["swing_speed_m_s"] == 25.0
     assert doc["provenance_refs"] == list(_REFS)
+    assert doc["provenance_kind"] == "synthetic"
+
+
+def test_provenance_kind_is_explicit_and_machine_readable() -> None:
+    """A synthetic-only fit can never be read as a measured calibration."""
+    synthetic = _fit()
+    assert synthetic.provenance_kind is F0ProvenanceKind.SYNTHETIC
+    measured = _fit(provenance_kind="measured")
+    assert measured.provenance_kind is F0ProvenanceKind.MEASURED
+    assert measured.to_summary_dict()["provenance_kind"] == "measured"
+    with pytest.raises(BunkerShot3DValueError, match="provenance_kind"):
+        _fit(provenance_kind="estimated")
+    with pytest.raises(TypeError):
+        fit_f0_launch_coefficient(
+            _obs(),
+            preset="p",
+            provenance_refs=_REFS,
+            verdict_status="beyond_validation",
+        )
 
 
 def test_fit_fails_closed_on_unphysical_or_empty_inputs() -> None:
@@ -80,11 +104,16 @@ def test_fit_fails_closed_on_unphysical_or_empty_inputs() -> None:
             (F0LaunchObservation((1.0, 0.0), (2.0, 0.0), _REFS[0]),),
             preset="p",
             provenance_refs=_REFS,
+            provenance_kind="synthetic",
             verdict_status="beyond_validation",
         )
     with pytest.raises(BunkerShot3DValueError, match="observation"):
         fit_f0_launch_coefficient(
-            (), preset="p", provenance_refs=_REFS, verdict_status="beyond_validation"
+            (),
+            preset="p",
+            provenance_refs=_REFS,
+            provenance_kind="synthetic",
+            verdict_status="beyond_validation",
         )
     with pytest.raises(BunkerShot3DValueError, match="provenance"):
         _fit(provenance_refs=())
@@ -103,6 +132,10 @@ def test_observation_and_record_contracts_fail_closed() -> None:
     cal = _fit()
     with pytest.raises(BunkerShot3DValueError, match="dimension"):
         predict_f0_ball_momentum(cal, (1.0,))
+    with pytest.raises(BunkerShot3DValueError, match="F0 tier"):
+        dataclasses.replace(cal, fidelity_tier=FidelityTier.F1)
+    with pytest.raises(BunkerShot3DValueError, match="sand spray"):
+        dataclasses.replace(cal, cosmetic_sand_spray=True)
 
 
 def test_carry_band_assessment_uses_wp4_8_to_15m_default() -> None:
