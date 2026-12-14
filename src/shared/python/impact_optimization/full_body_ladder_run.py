@@ -12,12 +12,15 @@ The baseline-physical guard (``require_physical_baseline``) refuses a spec
 whose recorded efforts do not give a physical impact (an unrefit v2 spec).
 
 Run ``python -m src.shared.python.impact_optimization.full_body_ladder_run
---out <dir outside the repo>``.
+--out <dir outside the repo>``.  Add ``--acceptance`` to score SHOW-C3 itself
+(#14559: face/path/AoA held at the matched speed) on the matched model instead of
+running the ladder; that writes ``acceptance.json`` and exits non-zero on a miss.
 
 Design by Contract:
     Preconditions: every controlled joint is a plant coordinate; outputs go
     outside the repo (arrays never get committed).
-    Postconditions: ``summary.json`` and ``report.md`` exist in ``--out``.
+    Postconditions: ``summary.json`` and ``report.md`` exist in ``--out`` (the
+    ladder), or ``acceptance.json`` does (``--acceptance``).
 """
 
 from __future__ import annotations
@@ -40,7 +43,9 @@ from src.shared.python.impact_optimization.speed_continuation import LadderSpec
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ACCEPTANCE_TRUST_RADIUS",
     "CONTROLLED_JOINTS",
+    "acceptance_spec",
     "ladder_spec",
     "main",
     "require_outside_repo",
@@ -86,6 +91,49 @@ def select_controlled(order: Sequence[str]) -> tuple[str, ...]:
 def ladder_spec() -> LadderSpec:
     """Rungs from 105 mph up to the firm 125 mph target (never relabelled)."""
     return LadderSpec(105.0, 125.0, 5.0)
+
+
+#: Weighted-RMS trajectory deviation allowed around the matched fit (radians);
+#: the same radius the guarded ladder searches with, so both stay comparable.
+ACCEPTANCE_TRUST_RADIUS = 0.5
+
+
+def acceptance_spec(envelope: Any) -> Any:
+    """SHOW-C3 acceptance settings (#14559) on the matched model at its own speed.
+
+    A plain :class:`ImpactTarget` is the default straight shot with the speed
+    left free, which the facade reads as "hold the matched value".
+    """
+    from src.shared.python.impact_optimization.impact_target import ImpactTarget
+    from src.shared.python.impact_optimization.trust_region_acceptance import (
+        MatchedSwingAcceptanceSpec,
+    )
+
+    return MatchedSwingAcceptanceSpec(
+        target=ImpactTarget(),
+        envelope=envelope,
+        trust_radius=ACCEPTANCE_TRUST_RADIUS,
+    )
+
+
+def _window(
+    plant: Any, bundle: Any, impact_fn: Any, steps: int, policy: Any
+) -> Any:  # pragma: no cover - needs the committed bundle and MuJoCo
+    """Replay window over the recorded reference state at ``WINDOW_START``."""
+    import numpy as np
+
+    from src.shared.python.impact_optimization.full_body_rollout import RolloutWindow
+
+    a = WINDOW_START
+    return RolloutWindow(
+        plant,
+        np.asarray(bundle.reference_q[a], dtype=float),
+        np.asarray(bundle.reference_v[a], dtype=float),
+        np.asarray(bundle.efforts[a : a + steps], dtype=float),
+        bundle.dt_s,
+        impact_fn,
+        policy,
+    )
 
 
 def require_outside_repo(path: Path) -> None:
@@ -207,14 +255,9 @@ def _run(
     impact_step: int | None = None,
 ) -> int:  # pragma: no cover - the real run is held (D24)
     """Run."""
-    import numpy as np
-
     from src.shared.python.impact_optimization.full_body_ladder import (
         BaselineBand,
         run_full_body_ladder,
-    )
-    from src.shared.python.impact_optimization.full_body_rollout import (
-        RolloutWindow,
     )
     from src.shared.python.impact_optimization.ladder_verification import (
         summarise_ladder,
@@ -242,44 +285,34 @@ def _run(
     spec = json.loads(spec_bytes)
     bundle = InputBundle.load(bundle_path)
     model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
-    a = WINDOW_START
     event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
     steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
     logger.info("impact sample: %s", sample_receipt["bundle_sample"])
-    plant = VectorPlant("mujoco", spec_bytes)
-
-    def window(policy: StepPolicy) -> RolloutWindow:
-        """Window."""
-        return RolloutWindow(
-            plant,
-            np.asarray(bundle.reference_q[a], dtype=float),
-            np.asarray(bundle.reference_v[a], dtype=float),
-            np.asarray(bundle.efforts[a : a + steps], dtype=float),
-            bundle.dt_s,
-            impact_fn,
-            policy,
-        )
-
     joints = select_controlled(order)
     subject = CapacitySubject(mass_kg=78.0, stature_m=1.71)
     envelope = PhysiologicalEnvelope.from_spec(
         spec, subject, load_limits(DEFAULT_LIMITS_PATH)
     )
+    plant = VectorPlant("mujoco", spec_bytes)
     if baseline_only:
         policy = (
             DEFAULT_POLICY if default_policy else StepPolicy(substeps=4, project=False)
         )
-        return _baseline(window(policy), joints, face_free)
+        return _baseline(
+            _window(plant, bundle, impact_fn, steps, policy), joints, face_free
+        )
     run = run_full_body_ladder(
-        window(StepPolicy(substeps=4, project=False)),
+        _window(plant, bundle, impact_fn, steps, StepPolicy(substeps=4, project=False)),
         joints,
         envelope,
         band=baseline_band(face_free),
-        trust_radius=0.5,
+        trust_radius=ACCEPTANCE_TRUST_RADIUS,
         config=OptimiserConfig(),
         ladder=ladder_spec(),
     )
-    checks = verify_at_full_fidelity(run, window(DEFAULT_POLICY), envelope)
+    checks = verify_at_full_fidelity(
+        run, _window(plant, bundle, impact_fn, steps, DEFAULT_POLICY), envelope
+    )
     notes = dict.fromkeys(
         (*envelope.assumed_torque_slots, *envelope.assumed_velocity_slots),
         "assumed limit slot (not a measured value)",
@@ -329,6 +362,81 @@ def _baseline(
     return 0
 
 
+def _acceptance(
+    out: Path,
+    bundle_path: Path,
+    spec_path: Path | None,
+    face_free: bool,
+    impact_step: int | None,
+) -> int:  # pragma: no cover - needs MuJoCo and the uncommitted fit bundle (D24)
+    """Score SHOW-C3 acceptance (#14559) on the matched model and write the verdict.
+
+    Runs the trust-region search at the matched speed over ``CONTROLLED_JOINTS``;
+    exits non-zero when a tolerance is missed, so the run is a gate, not a note.
+    """
+    from src.shared.python.impact_optimization.full_body_ladder import (
+        held_joints,
+        require_physical_baseline,
+    )
+    from src.shared.python.impact_optimization.full_body_rollout import (
+        envelope_subset,
+        make_full_body_rollout,
+    )
+    from src.shared.python.impact_optimization.ladder_verification import write_summary
+    from src.shared.python.impact_optimization.physiological_envelope import (
+        DEFAULT_LIMITS_PATH,
+        PhysiologicalEnvelope,
+        load_limits,
+    )
+    from src.shared.python.impact_optimization.trust_region_acceptance import (
+        optimize_impact_targets_on_matched_swing,
+    )
+    from src.shared.python.loop_nullspace.capacity import CapacitySubject
+    from src.shared.python.motion_matching.full_body_v2_showpiece import SHOWPIECE_V2
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+    from src.shared.python.motion_matching.same_input.integrator import StepPolicy
+    from src.shared.python.motion_matching.same_input.plant import VectorPlant
+
+    spec_bytes = (spec_path or SHOWPIECE_V2).read_bytes()
+    spec = json.loads(spec_bytes)
+    bundle = InputBundle.load(bundle_path)
+    model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
+    event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
+    steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
+    joints = select_controlled(order)
+    envelope = envelope_subset(
+        PhysiologicalEnvelope.from_spec(
+            spec,
+            CapacitySubject(mass_kg=78.0, stature_m=1.71),
+            load_limits(DEFAULT_LIMITS_PATH),
+        ),  # fmt: skip
+        joints,
+    )
+    search = _window(
+        VectorPlant("mujoco", spec_bytes), bundle, impact_fn, steps,
+        StepPolicy(substeps=4, project=False),
+    )  # fmt: skip
+    base_tau = search.baseline_torque(joints)
+    rollout = make_full_body_rollout(search, joints)
+    require_physical_baseline(rollout(base_tau).impact, baseline_band(face_free))
+    report = optimize_impact_targets_on_matched_swing(
+        rollout, base_tau, search.times_s, acceptance_spec(envelope)
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    write_summary(
+        {
+            **report.to_summary(),
+            "controlled": list(joints),
+            "held": list(held_joints(search, joints)),
+            "trust_radius_units": "weighted-RMS joint radians",
+            "impact_sample": sample_receipt,
+        },
+        out / "acceptance.json",
+    )
+    logger.info("acceptance verdict: %s", report.to_summary())
+    return 0 if report.tolerances_met else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI: ``--out`` is a directory outside the repository."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -367,8 +475,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="bundle step of the recorded impact event when no receipt.json sits "
         "beside the bundle (the v1 face-centre event; never a guess)",
     )
+    parser.add_argument(
+        "--acceptance",
+        action="store_true",
+        help="run the SHOW-C3 trust-region acceptance (#14559) on the matched model "
+        "at its own speed and write acceptance.json; exits non-zero on a miss",
+    )
     args = parser.parse_args(argv)
     require_outside_repo(args.out)
+    if args.acceptance:
+        return _acceptance(
+            args.out, args.bundle, args.spec, args.face_free, args.impact_step
+        )
     return _run(
         args.out,
         args.baseline_only,

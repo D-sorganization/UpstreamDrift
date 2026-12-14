@@ -127,6 +127,9 @@ class ImpactSolution:
     face_error_deg: float = float("nan")
     path_error_deg: float = float("nan")
     aoa_error_deg: float = float("nan")
+    #: False when every start terminated abnormally; an acceptance verdict must
+    #: never present an unconverged search as a solved one (#14559).
+    solver_success: bool = True
 
     @property
     def achieved_speed_mph(self) -> float:
@@ -228,6 +231,7 @@ def solve_impact_trajectory(
         for _ in range(cfg.restarts)
     ]
     best_p, best_c = starts[0], np.inf
+    best_ok = False
     for x0 in starts:
         res = minimize(
             cost,
@@ -242,6 +246,7 @@ def solve_impact_trajectory(
         )
         if res.fun < best_c:
             best_p, best_c = np.asarray(res.x, dtype=float), float(res.fun)
+            best_ok = bool(res.success)
 
     # Guarantee the trust region: shrink the correction toward the fit.
     if trust_region.deviation(run(best_p).trajectory) > trust_region.radius:
@@ -273,6 +278,7 @@ def solve_impact_trajectory(
         face_error_deg=errors[0],
         path_error_deg=errors[1],
         aoa_error_deg=errors[2],
+        solver_success=best_ok,
     )
     ensure(sol.max_utilisation <= 1.0 + 1e-9, "envelope exceeded", sol.max_utilisation)
     ensure(
