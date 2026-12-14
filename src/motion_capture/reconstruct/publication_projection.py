@@ -24,7 +24,6 @@ from dataclasses import dataclass
 
 from .multiview_capture import DERIVED
 from .multiview_triangulation import DERIVED_KINEMATICS_SCHEMA, DerivedJoints
-from src.shared.python.core.contracts import require
 
 PUBLICATION_SCHEMA_ID = "affinedrift/mocap-publication-projection/v1"
 SOURCE_REPOSITORY = "D-sorganization/UpstreamDrift"
@@ -125,7 +124,9 @@ class RunIdentity:
 class ReleaseGates:
     """The caller's declared ADR-0001 release-gate state for one take:
     the three approvals, ``consent``, ``origin``, the qualification gate
-    with its protocol-run reference, and the qualification ``protocol_version``."""
+    with its protocol-run reference, and the qualification ``protocol_version``.
+    The evidence reference is validated but not emitted: the pinned v1
+    qualification field set has no slot for it."""
 
     privacy_approved: bool
     security_approved: bool
@@ -181,11 +182,10 @@ def derived_kinematics_artifact_bytes(joints: DerivedJoints) -> bytes:
     :meth:`DerivedJoints.derived_kinematics_payload`, NaN-free.
     """
     payload = joints.derived_kinematics_payload()
-    require(
-        payload.get("schema") == DERIVED_KINEMATICS_SCHEMA,
-        "payload must carry the sanitized derived-kinematics schema",
-        payload.get("schema"),
-    )
+    if payload.get("schema") != DERIVED_KINEMATICS_SCHEMA:
+        raise PublicationContractError(
+            "payload must carry the sanitized derived-kinematics schema"
+        )
     return json.dumps(
         payload, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")
@@ -211,6 +211,10 @@ def _validate_publication_inputs(
         raise PublicationContractError(
             "a declared run identity is required to bind the artifact to its run"
         )
+    if not isinstance(gates, ReleaseGates):
+        raise PublicationContractError(
+            "declared release gates are required; gate state is never fabricated"
+        )
     gates.assert_open()
     declared = tuple(components)
     if not declared:
@@ -231,16 +235,16 @@ def _assert_publication_postconditions(
     blob = json.dumps(manifest)
     for stream in joints.capture.streams:
         # Match the JSON-quoted id: a short camera id is a substring of hex digests.
-        require(
-            json.dumps(stream.camera_id) not in blob,
-            "camera identities never leave the UpstreamDrift side",
-            stream.camera_id,
+        # Raise directly: require() is soft under DBC_LEVEL=off/warn, but this
+        # boundary must stay fail-closed at every contract level.
+        if json.dumps(stream.camera_id) in blob:
+            raise PublicationContractError(
+                "camera identities never leave the UpstreamDrift side"
+            )
+    if re.search(r"/(?:tree|blob|raw)/(?:main|master)(?:/|$)", blob, re.IGNORECASE):
+        raise PublicationContractError(
+            "publication projection must not carry a mutable branch link"
         )
-    require(
-        re.search(r"/(?:tree|blob|raw)/(?:main|master)(?:/|$)", blob, re.IGNORECASE)
-        is None,
-        "publication projection must not carry a mutable branch link",
-    )
 
 
 def build_publication_projection(
