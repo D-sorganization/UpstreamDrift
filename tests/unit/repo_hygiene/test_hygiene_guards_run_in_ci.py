@@ -18,6 +18,12 @@ A job is considered to run the hygiene suite when it invokes pytest such that
 ``tests/unit/repo_hygiene`` is collected (no path arguments, so pyproject
 ``testpaths`` applies, or an explicit path covering the package) **and** its
 ``-m`` marker expression selects this package's markers.
+
+The same materialisation contract protects a second, louder consumer: the
+project install itself. ``build_hooks.py`` refuses ``pip install -e .`` in CI
+unless the pinned Tools package roots exist, so a job that installs the project
+without the vendor step dies in setup — which is exactly how the weekly Heavy
+Integration Tests lane stayed dead for nine scheduled runs (#16701).
 """
 
 from __future__ import annotations
@@ -48,6 +54,23 @@ _MARKER_OPTION = re.compile(r"-m\s+(\"[^\"]*\"|'[^']*'|\S+)")
 _SHELL_SEPARATOR = re.compile(r"(?:\|\||&&|[;|])")
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _PYTHON_EXECUTABLE = re.compile(r"^python[0-9.]*$")
+
+# ``pip install`` targets that resolve to this checkout, with or without extras:
+# ``.``, ``./``, ``".[dev,test]"``. These are the installs Hatchling routes
+# through build_hooks.py.
+_PROJECT_ROOT_TOKEN = re.compile(r"^\./?(\[[^\]]*\])?$")
+
+# Install gaps that stay exempt, keyed by (workflow file, job id) with the
+# reason. This is a debt ledger, not a waiver: the guard below also fails when
+# an entry stops describing a real offender, so an exemption cannot outlive its
+# excuse.
+_PROJECT_INSTALL_EXEMPTIONS: dict[tuple[str, str], str] = {
+    # The soak lane only runs when vars.SOAK_RUNNER_AVAILABLE is 'true', and no
+    # org runner carries the d-sorg-fleet-soak label yet (#12286), so its
+    # install gap is latent rather than live. Drop this entry the moment that
+    # runner is provisioned — then the same build_hooks.py refusal bites it.
+    ("realtime-soak.yml", "soak"): "lane cannot be scheduled yet (#12286)",
+}
 
 # Commands that wrap another command; the real command name follows them.
 _COMMAND_WRAPPERS = frozenset(
@@ -230,18 +253,77 @@ def _runs_hygiene_suite(command: str, job: dict[str, Any]) -> bool:
     )
 
 
-def _job_materialises_vendor(job: dict[str, Any]) -> bool:
-    for step in job.get("steps") or []:
+def _vendor_step_index(job: dict[str, Any]) -> int | None:
+    """Return the first step index that materialises ``vendor/ud-tools``."""
+    for index, step in enumerate(job.get("steps") or []):
         if not isinstance(step, dict):
             continue
         uses = str(step.get("uses", ""))
         if _VENDOR_ACTION in uses:
-            return True
+            return index
         if uses.startswith("actions/checkout"):
             submodules = str((step.get("with") or {}).get("submodules", "")).lower()
             if submodules in {"true", "recursive"}:
-                return True
-    return False
+                return index
+    return None
+
+
+def _job_materialises_vendor(job: dict[str, Any]) -> bool:
+    return _vendor_step_index(job) is not None
+
+
+def _installs_project_root(segment: str) -> bool:
+    """Return whether *segment* pip-installs this checkout (``.``/``.[extra]``).
+
+    Only such an install runs the repository's custom Hatchling build hook; an
+    ordinary ``pip install -r requirements.lock`` never touches it, so it must
+    not be flagged.
+    """
+    tokens = _tokenize(segment)
+    if "pip" not in tokens or "install" not in tokens:
+        return False
+    return any(_PROJECT_ROOT_TOKEN.match(token) for token in tokens)
+
+
+def _project_install_step_index(job: dict[str, Any]) -> int | None:
+    """Return the first step index that pip-installs the project itself."""
+    for index, step in enumerate(job.get("steps") or []):
+        if not isinstance(step, dict):
+            continue
+        run = str(step.get("run") or "")
+        for line in run.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if any(
+                _installs_project_root(segment)
+                for segment in _SHELL_SEPARATOR.split(stripped)
+            ):
+                return index
+    return None
+
+
+def _jobs_installing_the_project_without_pinned_tools() -> list[tuple[str, str, str]]:
+    """Return ``(workflow file, job id, detail)`` for every install without the pin."""
+    offenders: list[tuple[str, str, str]] = []
+    for workflow in _iter_workflows():
+        document = yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}
+        for job_name, job in (document.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            install_index = _project_install_step_index(job)
+            if install_index is None:
+                continue
+            vendor_index = _vendor_step_index(job)
+            if vendor_index is not None and vendor_index < install_index:
+                continue
+            detail = (
+                f"materialises vendor/ud-tools only at step {vendor_index}"
+                if vendor_index is not None
+                else "never materialises vendor/ud-tools"
+            )
+            offenders.append((workflow.name, job_name, detail))
+    return sorted(offenders)
 
 
 def _jobs_running_hygiene_without_vendor() -> list[str]:
@@ -331,6 +413,37 @@ def test_unit_test_gate_materialises_vendor_before_running_pytest() -> None:
     )
 
 
+def test_every_ci_job_installing_the_project_materialises_pinned_tools_first() -> None:
+    """A project install without ``vendor/ud-tools`` cannot build (#16701).
+
+    ``build_hooks.py`` raises ``Pinned Tools package roots are required for
+    release/CI builds`` when a required package root is missing, so a job that
+    runs ``pip install -e .`` before materialising the pin dies during setup
+    and every downstream step with it.
+    """
+    offenders = _jobs_installing_the_project_without_pinned_tools()
+    offender_keys = {(workflow, job) for workflow, job, _ in offenders}
+
+    stale = sorted(set(_PROJECT_INSTALL_EXEMPTIONS) - offender_keys)
+    assert not stale, (
+        "These install exemptions no longer describe an offending job and must "
+        "be removed: " + ", ".join(f"{workflow}::{job}" for workflow, job in stale)
+    )
+
+    blocking = [
+        f"{workflow}: job {job!r} installs the project but {detail}"
+        for workflow, job, detail in offenders
+        if (workflow, job) not in _PROJECT_INSTALL_EXEMPTIONS
+    ]
+    assert not blocking, (
+        "These CI jobs pip-install this checkout without materialising the "
+        "pinned Tools tree first, which build_hooks.py refuses. Add "
+        "`- uses: ./.github/actions/fetch-pinned-tools` before the install "
+        "step, or set `submodules: recursive` on the checkout.\n\n"
+        "Offending jobs:\n  " + "\n  ".join(blocking)
+    )
+
+
 # ── cover the detection logic itself ─────────────────────────────────────────
 
 
@@ -389,3 +502,46 @@ def test_parent_path_argument_is_treated_as_running_hygiene() -> None:
 def test_pytest_invocation_detection(segment: str, invokes: bool) -> None:
     """Only pytest in command position counts as an invocation."""
     assert invokes_pytest(segment) is invokes
+
+
+@pytest.mark.parametrize(
+    ("segment", "installs"),
+    [
+        ('pip install -e ".[dev,test]"', True),
+        ("pip install -e .", True),
+        ("pip install . --no-deps", True),
+        ("python -m pip install -e ./[drake]", True),
+        ("pip install -r requirements.lock", False),
+        ("pip install pytest coverage", False),
+        ("pip uninstall -y pytest-vcr", False),
+        ("python -m pip install --upgrade pip", False),
+    ],
+)
+def test_project_root_install_detection(segment: str, installs: bool) -> None:
+    """Only an install of this checkout triggers the build hook."""
+    assert _installs_project_root(segment) is installs
+
+
+def test_install_step_index_reports_the_first_offender() -> None:
+    """Ordering is part of the contract, so the index must be the first one."""
+    job = {
+        "steps": [
+            {"name": "Checkout", "uses": "actions/checkout@abc"},
+            {"name": "Unrelated", "run": "pip install -r requirements.lock\n"},
+            {"name": "Install", "run": 'pip install -e ".[dev]"\n'},
+        ]
+    }
+    assert _project_install_step_index(job) == 2
+
+
+def test_recursive_checkout_counts_as_materialising_the_pin() -> None:
+    job = {
+        "steps": [
+            {
+                "uses": "actions/checkout@abc",
+                "with": {"submodules": "recursive"},
+            }
+        ]
+    }
+    assert _vendor_step_index(job) == 0
+    assert _job_materialises_vendor(job) is True
