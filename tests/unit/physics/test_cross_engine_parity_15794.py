@@ -108,3 +108,39 @@ def test_tv07_bool_and_nonfinite_rejected():
         _body(True, [1.0, 1.0, 1.0])
     with pytest.raises(M.CrossEngineParityContractError):
         M.canonicalize_quaternion_wxyz(_a([1.0, np.nan, 0.0, 0.0]))
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf"), True, "0.02", 0.0])
+def test_tv08_tolerance_must_be_finite_positive_real(bad):
+    with pytest.raises(M.CrossEngineParityContractError):
+        dataclasses.replace(_tol(), pos_m=bad)
+
+
+def test_tv09_net_impulse_gate_and_fz_cop_length_contract():
+    ref = _a([[0.0, 0.0, 90.0], [0.0, 0.0, 120.0]])
+    ok = E(
+        "mujoco",
+        "drake",
+        _tol(),
+        net_impulse_ref_ns=ref,
+        net_impulse_cand_ns=_a([[0.5, 0.2, 90.5], [0.3, -0.1, 120.4]]),
+    )
+    assert ok.passed is True
+    bad = E(
+        "mujoco",
+        "drake",
+        _tol(),
+        net_impulse_ref_ns=ref,
+        net_impulse_cand_ns=_a([[0.0, 0.0, 90.0], [0.0, 0.0, 125.0]]),
+    )
+    assert bad.passed is False and "net_impulse_rel" in bad.failed_metrics
+    with pytest.raises(M.CrossEngineParityContractError, match="length"):
+        E(
+            "mujoco",
+            "drake",
+            _tol(),
+            fz_ref_n=_a([10.0, 120.0]),
+            fz_cand_n=_a([10.2, 121.5]),
+            cop_ref_m=_a([[0.0, 0.0], [0.10, 0.02], [0.12, 0.03]]),
+            cop_cand_m=_a([[0.08, 0.0], [0.104, 0.023], [0.125, 0.026]]),
+        )

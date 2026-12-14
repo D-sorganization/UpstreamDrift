@@ -1,7 +1,7 @@
 """Cross-engine parity contracts (#15794): SI/z_up_rh, wxyz, SPD inertia."""
 
 import re
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 import numpy as np
 
@@ -49,6 +49,20 @@ def _pair(r: object, c: object, n: str, nd: int) -> tuple[Arr, Arr] | None:
     return a, b
 
 
+_TOLERANCE_FIELDS = (
+    "pos_m",
+    "ang_rad",
+    "rel_l2",
+    "torque_floor_nm",
+    "grip_closure_m",
+    "tip_deflection_m",
+    "modal_freq_rel",
+    "net_impulse_rel",
+    "cop_rms_m",
+    "vertical_load_threshold_n",
+)
+
+
 @dataclass(frozen=True)
 class ParityToleranceSpecV1:
     """Versioned numerical gates (parity_tolerances_v1)."""
@@ -70,9 +84,10 @@ class ParityToleranceSpecV1:
         _req(self.schema_version == "parity_tolerances_v1", "bad schema_version")
         _req(bool(self.tolerance_id), "empty tolerance_id")
         sa = object.__setattr__
-        for f in fields(self):
-            if f.type == "float":
-                sa(self, f.name, _scalar(f.name, getattr(self, f.name), True))
+        for name in _TOLERANCE_FIELDS:
+            raw = getattr(self, name)
+            _req(not isinstance(raw, str), f"bad {name}")
+            sa(self, name, _scalar(name, raw, True))
 
 
 @dataclass(frozen=True)
@@ -241,12 +256,24 @@ def evaluate_cross_engine_parity(
         _req(not np.any(p[0] <= 0.0), "bad modal ref")
         if float(np.max(np.abs(p[1] - p[0]) / p[0])) > t.modal_freq_rel:
             failed.append("modal_freq_rel")
+    if (
+        p := _pair(g("net_impulse_ref_ns"), g("net_impulse_cand_ns"), "impulse", 2)
+    ) is not None:
+        _req(p[0].shape[1] == 3, "bad impulse shape")
+        ref_norms = np.linalg.norm(p[0], axis=1)
+        _req(bool(np.all(ref_norms > 0.0)), "zero net impulse ref")
+        if float(np.max(np.linalg.norm(p[1] - p[0], axis=1) / ref_norms)) > (
+            t.net_impulse_rel
+        ):
+            failed.append("net_impulse_rel")
     mask = None
     if (p := _pair(g("fz_ref_n"), g("fz_cand_n"), "fz", 1)) is not None:
         mask = p[0] >= t.vertical_load_threshold_n
     if (p := _pair(g("cop_ref_m"), g("cop_cand_m"), "cop", 2)) is not None:
         _req(p[0].shape[1] == 2, "bad cop shape")
         norms = np.linalg.norm(p[1] - p[0], axis=1)
+        if mask is not None:
+            _req(len(mask) == len(norms), "fz/cop length mismatch")
         use = mask if mask is not None else np.ones(len(norms), dtype=bool)
         cop_rms = float(np.sqrt(np.mean(norms[use] ** 2))) if np.any(use) else 0.0
         if cop_rms > t.cop_rms_m:
