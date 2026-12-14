@@ -135,24 +135,13 @@ def derived_kinematics_artifact_bytes(joints: DerivedJoints) -> bytes:
     ).encode("utf-8")
 
 
-def build_publication_projection(
+def _validate_publication_inputs(
     joints: DerivedJoints,
     gates: ReleaseGates,
-    *,
     source_revision: str,
     release_manifest_sha256: str,
     components: Sequence[LicenseComponent],
-) -> dict[str, object]:
-    """Wrap a triangulated take into an ADR-0001 publication projection.
-
-    Preconditions: ``gates.assert_open()`` passes; ``source_revision`` is a
-    full lowercase commit sha; ``release_manifest_sha256`` is a full
-    lowercase sha256; ``components`` is non-empty; the take has at least one
-    triangulated joint. Postcondition: the manifest uses
-    :data:`PUBLICATION_SCHEMA_ID`, every URL is revision-pinned, no camera
-    identity appears in it, and the artifact digest locks
-    :func:`derived_kinematics_artifact_bytes`.
-    """
+) -> tuple[LicenseComponent, ...]:
     if REVISION_PATTERN.fullmatch(source_revision) is None:
         raise PublicationContractError(
             f"source_revision {source_revision!r} must be a full lowercase 40-hex commit sha"
@@ -171,6 +160,48 @@ def build_publication_projection(
         raise PublicationContractError(
             "this take has no triangulated joints; there is nothing to publish"
         )
+    return declared
+
+
+def _assert_publication_postconditions(
+    manifest: dict[str, object],
+    joints: DerivedJoints,
+) -> None:
+    blob = json.dumps(manifest)
+    for stream in joints.capture.streams:
+        require(
+            stream.camera_id not in blob,
+            "camera identities never leave the UpstreamDrift side",
+            stream.camera_id,
+        )
+    require(
+        re.search(r"/(?:tree|blob|raw)/(?:main|master)(?:/|$)", blob, re.IGNORECASE)
+        is None,
+        "publication projection must not carry a mutable branch link",
+    )
+
+
+def build_publication_projection(
+    joints: DerivedJoints,
+    gates: ReleaseGates,
+    *,
+    source_revision: str,
+    release_manifest_sha256: str,
+    components: Sequence[LicenseComponent],
+) -> dict[str, object]:
+    """Wrap a triangulated take into an ADR-0001 publication projection.
+
+    Preconditions: ``gates.assert_open()`` passes; ``source_revision`` is a
+    full lowercase commit sha; ``release_manifest_sha256`` is a full
+    lowercase sha256; ``components`` is non-empty; the take has at least one
+    triangulated joint. Postcondition: the manifest uses
+    :data:`PUBLICATION_SCHEMA_ID`, every URL is revision-pinned, no camera
+    identity appears in it, and the artifact digest locks
+    :func:`derived_kinematics_artifact_bytes`.
+    """
+    declared = _validate_publication_inputs(
+        joints, gates, source_revision, release_manifest_sha256, components
+    )
     raw = derived_kinematics_artifact_bytes(joints)
     blob_prefix = f"https://github.com/{SOURCE_REPOSITORY}"
     manifest: dict[str, object] = {
@@ -229,16 +260,5 @@ def build_publication_projection(
             }
         ],
     }
-    blob = json.dumps(manifest)
-    for stream in joints.capture.streams:
-        require(
-            stream.camera_id not in blob,
-            "camera identities never leave the UpstreamDrift side",
-            stream.camera_id,
-        )
-    require(
-        re.search(r"/(?:tree|blob|raw)/(?:main|master)(?:/|$)", blob, re.IGNORECASE)
-        is None,
-        "publication projection must not carry a mutable branch link",
-    )
+    _assert_publication_postconditions(manifest, joints)
     return manifest
