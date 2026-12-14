@@ -33,8 +33,14 @@ Reproduction
 ------------
 ::
 
-    gh api "repos/OWNER/REPO/actions/runs?per_page=100" > runs.json
-    python3 scripts/ci/check_scheduled_failure_streak.py --runs-file runs.json \\
+    : > runs.jsonl
+    for wf in $(python3 scripts/ci/check_scheduled_failure_streak.py \\
+            --list-scheduled-workflows); do
+        gh api "repos/OWNER/REPO/actions/workflows/$wf/runs" \\
+            -f event=schedule -f status=completed -f per_page=10 \\
+            --jq '.workflow_runs[]' >> runs.jsonl
+    done
+    python3 scripts/ci/check_scheduled_failure_streak.py --runs-file runs.jsonl \\
         --min-streak 2 --report scheduled_failure_report.md \\
         --status scheduled_failure_status.json
 """
@@ -178,8 +184,9 @@ def _streak_length(
 def _decode_json_values(payload: str) -> list[Any]:
     """Decode every JSON value in *payload* (one document, or a JSON-lines stream).
 
-    ``gh api --paginate`` emits one payload per page, so a swept file is a
-    concatenation of JSON values rather than a single document.
+    ``gh api --jq '.workflow_runs[]'`` emits one run object per line, and a
+    paged sweep concatenates those payloads, so a swept file is a stream of
+    JSON values rather than a single document.
 
     Raises:
         ValueError: the text is not a sequence of JSON values.

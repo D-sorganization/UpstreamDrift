@@ -6,11 +6,11 @@ name: Scheduled Failure Watch
 # daily and files one tracking issue when any workflow has failed on two
 # consecutive scheduled runs, closing it again when the lane recovers.
 #
-# Lightweight by construction: no dependency install, no checkout of the
-# submodule tree, two read-only API sweeps and one small script. The decision
-# logic lives in scripts/ci/check_scheduled_failure_streak.py so it is unit
-# tested (tests/unit/ci/test_scheduled_failure_streak.py) rather than trapped
-# in shell.
+# Lightweight by construction: no dependency install, no submodule checkout,
+# one read-only API call per scheduled lane (20 today) and one small script.
+# The decision logic lives in scripts/ci/check_scheduled_failure_streak.py so
+# it is unit tested (tests/unit/ci/test_scheduled_failure_streak.py) rather
+# than trapped in shell.
 # -----------------------------------------------------------------------------
 
 on:
