@@ -30,7 +30,7 @@ import json
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from src.shared.python.contracts import require
 from src.shared.python.impact_optimization.impact_sample import (
@@ -245,6 +245,36 @@ def _scene(
     return model, order, ids, site, fn
 
 
+class _SceneInputs(NamedTuple):
+    """Matched-model scene values shared by the ladder and acceptance runs."""
+
+    spec_bytes: bytes
+    spec: dict[str, Any]
+    bundle: Any
+    order: tuple[str, ...]
+    impact_fn: Any
+    steps: Any
+    sample_receipt: dict[str, Any]
+
+
+def _scene_inputs(
+    spec_path: Path | None, bundle_path: Path, impact_step: int | None
+) -> _SceneInputs:
+    """Load the spec/bundle and sample the impact steps for both entry points."""
+    from src.shared.python.motion_matching.full_body_v2_showpiece import SHOWPIECE_V2
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+
+    spec_bytes = (spec_path or SHOWPIECE_V2).read_bytes()
+    spec = json.loads(spec_bytes)
+    bundle = InputBundle.load(bundle_path)
+    model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
+    event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
+    steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
+    return _SceneInputs(
+        spec_bytes, spec, bundle, order, impact_fn, steps, sample_receipt
+    )
+
+
 def _run(
     out: Path,
     baseline_only: bool = False,
@@ -273,20 +303,21 @@ def _run(
         OptimiserConfig,
     )
     from src.shared.python.loop_nullspace.capacity import CapacitySubject
-    from src.shared.python.motion_matching.full_body_v2_showpiece import SHOWPIECE_V2
-    from src.shared.python.motion_matching.same_input.bundle import InputBundle
     from src.shared.python.motion_matching.same_input.integrator import (
         DEFAULT_POLICY,
         StepPolicy,
     )
     from src.shared.python.motion_matching.same_input.plant import VectorPlant
 
-    spec_bytes = (spec_path or SHOWPIECE_V2).read_bytes()
-    spec = json.loads(spec_bytes)
-    bundle = InputBundle.load(bundle_path)
-    model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
-    event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
-    steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
+    (
+        spec_bytes,
+        spec,
+        bundle,
+        order,
+        impact_fn,
+        steps,
+        sample_receipt,
+    ) = _scene_inputs(spec_path, bundle_path, impact_step)
     logger.info("impact sample: %s", sample_receipt["bundle_sample"])
     joints = select_controlled(order)
     subject = CapacitySubject(mass_kg=78.0, stature_m=1.71)
@@ -392,17 +423,18 @@ def _acceptance(
         optimize_impact_targets_on_matched_swing,
     )
     from src.shared.python.loop_nullspace.capacity import CapacitySubject
-    from src.shared.python.motion_matching.full_body_v2_showpiece import SHOWPIECE_V2
-    from src.shared.python.motion_matching.same_input.bundle import InputBundle
     from src.shared.python.motion_matching.same_input.integrator import StepPolicy
     from src.shared.python.motion_matching.same_input.plant import VectorPlant
 
-    spec_bytes = (spec_path or SHOWPIECE_V2).read_bytes()
-    spec = json.loads(spec_bytes)
-    bundle = InputBundle.load(bundle_path)
-    model, order, ids, site, impact_fn = _scene(spec_bytes, spec)
-    event = impact_step or recorded_impact_frame(bundle_path.parent / "receipt.json")
-    steps, sample_receipt = _impact_steps(model, ids, site, bundle, event)
+    (
+        spec_bytes,
+        spec,
+        bundle,
+        order,
+        impact_fn,
+        steps,
+        sample_receipt,
+    ) = _scene_inputs(spec_path, bundle_path, impact_step)
     joints = select_controlled(order)
     envelope = envelope_subset(
         PhysiologicalEnvelope.from_spec(
