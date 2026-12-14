@@ -69,7 +69,9 @@ def _canonical_size_to_mjcf_size(
     ``(radius,)`` in the canonical spec, so they pass through. DbC-16527-04:
     every entry must be finite, non-bool and strictly positive.
     """
-    from src.shared.python.contracts import require_strict_float64_vector
+    from src.shared.python.engine_core.mujoco_compat import (
+        require_strict_float64_vector,
+    )
 
     kind = geom_type.lower()
     if kind not in _GEOM_SIZE_LENGTHS:

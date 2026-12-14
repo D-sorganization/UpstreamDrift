@@ -18,11 +18,14 @@ from typing import Literal
 import mujoco
 import numpy as np
 
-from src.shared.python.contracts import require_strict_float64_vector
 from src.shared.python.engine_core.counterfactual_contract import (
     COUNTERFACTUAL_DEFINITION_VERSION,
 )
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    full_mass_matrix,
+    require_model_and_data,
+    require_strict_float64_vector,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -106,12 +109,7 @@ class CounterfactualAnalyzer:
             data: Optional caller ``MjData`` (shape-validated against
                 ``model.nq``; analysis always uses private copies).
         """
-        if model is None:
-            raise ValueError("model must be provided")
-        if data is not None and len(data.qpos) != model.nq:
-            raise ValueError(
-                f"data.qpos must have length {model.nq}, got {len(data.qpos)}"
-            )
+        require_model_and_data(model, data)
         self.model = model
 
         # Thread-safe data structures
