@@ -42,6 +42,20 @@ def test_main_reports_scratch_output_and_status(tmp_path, monkeypatch, capsys):
     assert str(output) in reported and "scratch_preliminary_not_final" in reported
 
 
+def test_run_rejects_an_invalid_catalog_profile_before_export(tmp_path, monkeypatch):
+    """A broken catalog entry stops the run before any model is exported."""
+    from src.shared.python.model_appearance import player_models
+
+    profile = player_models.player_profile("moe_norman")
+    profile["sources"] = []
+    monkeypatch.setattr(player_models, "player_profile", lambda _: profile)
+    monkeypatch.setattr(
+        delivery, "_export", lambda *args: pytest.fail("export must not run")
+    )
+    with pytest.raises(ValueError, match="moe_norman.sources"):
+        delivery.run(tmp_path, tmp_path / "out", ("moe_norman",), None)
+
+
 def test_native_validation_rejects_missing_coordinate_order(tmp_path):
     pytest.importorskip("mujoco")
     xml = tmp_path / "minimal.xml"
