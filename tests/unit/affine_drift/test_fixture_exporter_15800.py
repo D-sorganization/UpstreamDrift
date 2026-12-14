@@ -48,6 +48,18 @@ def _make_run(n_frames: int = 60, offset: float = 0.0) -> dict:
     }
 
 
+def _valid_payload(tmp_path: Path) -> dict:
+    out_file = tmp_path / "valid.json"
+    export_affinedrift_fixture(
+        coupled_run=_make_run(n_frames=30),
+        free_run=_make_run(n_frames=30, offset=2.0),
+        output_path=out_file,
+        source_commit_sha=COMMIT_SHA,
+        exported_at_utc="2026-12-13T18:00:00Z",
+    )
+    return json.loads(out_file.read_text(encoding="utf-8"))
+
+
 def test_export_allowlist_schema_and_precision_tolerance(tmp_path: Path) -> None:
     coupled = _make_run(n_frames=60, offset=0.0)
     free = _make_run(n_frames=60, offset=4.25)
@@ -78,6 +90,38 @@ def test_export_allowlist_schema_and_precision_tolerance(tmp_path: Path) -> None
     assert np.max(np.abs(exported_trunk - raw_trunk)) <= 0.5e-4 + 1e-12
 
 
+def test_export_precision_bound_covers_time_joints_and_traces(tmp_path: Path) -> None:
+    precision = 4
+    tol = 0.5 * 10**-precision + 1e-12
+    coupled = _make_run(n_frames=60, offset=0.0)
+    free = _make_run(n_frames=60, offset=4.25)
+    out_file = tmp_path / "precision.json"
+    export_affinedrift_fixture(
+        coupled_run=coupled,
+        free_run=free,
+        output_path=out_file,
+        source_commit_sha=COMMIT_SHA,
+        precision=precision,
+        exported_at_utc="2026-12-13T18:00:00Z",
+    )
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+
+    assert np.max(np.abs(np.array(payload["time_s"]) - coupled["time_s"])) <= tol
+    for run_name, raw in (("coupled_trunk", coupled), ("free_trunk", free)):
+        for joint, coords in raw["joints_2d"].items():
+            exported = np.array(payload["runs"][run_name]["joints_2d"][joint])
+            assert np.max(np.abs(exported - coords)) <= tol
+        for angle, series in raw["angles_deg"].items():
+            exported = np.array(payload["runs"][run_name]["angles_deg"][angle])
+            assert np.max(np.abs(exported - series)) <= tol
+    trace = next(t for t in payload["traces"] if t["id"] == "trunk_angular_vel_deg_s")
+    for side, raw in (("coupled_trunk", coupled), ("free_trunk", free)):
+        exported = np.array(trace[side])
+        assert (
+            np.max(np.abs(exported - raw["traces"]["trunk_angular_vel_deg_s"])) <= tol
+        )
+
+
 def test_export_rejects_oversized_fixture_fail_closed(tmp_path: Path) -> None:
     coupled = _make_run(n_frames=12_000, offset=0.0)
     free = _make_run(n_frames=12_000, offset=1.5)
@@ -97,18 +141,52 @@ def test_export_rejects_oversized_fixture_fail_closed(tmp_path: Path) -> None:
 def test_validate_fixture_rejects_unallowlisted_keys_and_npz_paths(
     tmp_path: Path,
 ) -> None:
-    coupled = _make_run(n_frames=30)
-    free = _make_run(n_frames=30, offset=2.0)
-    out_file = tmp_path / "valid.json"
-    export_affinedrift_fixture(
-        coupled_run=coupled,
-        free_run=free,
-        output_path=out_file,
-        source_commit_sha=COMMIT_SHA,
-    )
-    payload = json.loads(out_file.read_text(encoding="utf-8"))
-
+    payload = _valid_payload(tmp_path)
     payload["raw_npz_path"] = "data/sim/raw_mujoco_dump.npz"
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_validate_fixture_rejects_malformed_events(tmp_path: Path) -> None:
+    payload = _valid_payload(tmp_path)
+    del payload["events"]["tos_index"]
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+    payload = _valid_payload(tmp_path)
+    payload["events"]["impact_index"] = "7"
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_validate_fixture_rejects_malformed_traces(tmp_path: Path) -> None:
+    payload = _valid_payload(tmp_path)
+    payload["traces"] = "not-a-list"
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+    payload = _valid_payload(tmp_path)
+    payload["traces"][0]["coupled_trunk"] = payload["traces"][0]["coupled_trunk"][:-1]
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_validate_fixture_rejects_malformed_run_structure(tmp_path: Path) -> None:
+    payload = _valid_payload(tmp_path)
+    payload["runs"]["coupled_trunk"]["unexpected_key"] = 1
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+    payload = _valid_payload(tmp_path)
+    del payload["runs"]["free_trunk"]["angles_deg"]
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_validate_fixture_rejects_invalid_bone_indices(tmp_path: Path) -> None:
+    payload = _valid_payload(tmp_path)
+    joint_count = len(payload["skeleton_topology"]["joints"])
+    payload["skeleton_topology"]["bones"] = [[0, joint_count]]
     with pytest.raises(FixtureSchemaError):
         validate_affinedrift_fixture(payload)
 

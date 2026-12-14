@@ -79,6 +79,20 @@ def _finite_array(value: object, name: str) -> np.ndarray:
     return arr
 
 
+def _require_int(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise FixtureSchemaError(f"{name} must be an int")
+    return int(value)
+
+
+def _require_mapping(
+    value: object, name: str, keys: frozenset[str]
+) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping) or set(value.keys()) != keys:
+        raise FixtureSchemaError(f"{name} must contain exactly {sorted(keys)}")
+    return value
+
+
 def _run_frames(run: Mapping[str, Any], name: str) -> tuple[np.ndarray, int, int]:
     for key in ("time_s", "tos_index", "impact_index", "joints_2d", "angles_deg"):
         if key not in run:
@@ -88,15 +102,13 @@ def _run_frames(run: Mapping[str, Any], name: str) -> tuple[np.ndarray, int, int
         raise FixtureSchemaError(
             f"{name}.time_s must be strictly increasing with >=2 frames"
         )
-    tos, impact = run["tos_index"], run["impact_index"]
-    for label, idx in (("tos_index", tos), ("impact_index", impact)):
-        if not isinstance(idx, (int, np.integer)) or isinstance(idx, bool):
-            raise FixtureSchemaError(f"{name}.{label} must be an int")
-    if not 0 <= int(tos) < int(impact) < time_s.size:
+    tos = _require_int(run["tos_index"], f"{name}.tos_index")
+    impact = _require_int(run["impact_index"], f"{name}.impact_index")
+    if not 0 <= tos < impact < time_s.size:
         raise FixtureSchemaError(
             f"{name} requires 0 <= tos_index < impact_index < frame_count"
         )
-    return time_s, int(tos), int(impact)
+    return time_s, tos, impact
 
 
 def _rounded_series(
@@ -139,6 +151,102 @@ def _unit_for(channel: str) -> str:
     return ""
 
 
+def _validate_events(events: object, frame_count: int) -> None:
+    checked = _require_mapping(
+        events, "events", frozenset({"tos_index", "impact_index"})
+    )
+    tos = _require_int(checked["tos_index"], "events.tos_index")
+    impact = _require_int(checked["impact_index"], "events.impact_index")
+    if not 0 <= tos < impact < frame_count:
+        raise FixtureSchemaError(
+            "events require 0 <= tos_index < impact_index < len(time_s)"
+        )
+
+
+def _validate_skeleton_topology(topology: object) -> None:
+    checked = _require_mapping(
+        topology, "skeleton_topology", frozenset({"joints", "bones"})
+    )
+    joints = checked["joints"]
+    if (
+        not isinstance(joints, Sequence)
+        or isinstance(joints, (str, bytes))
+        or not joints
+        or any(not isinstance(joint, str) or not joint for joint in joints)
+        or len(set(joints)) != len(joints)
+    ):
+        raise FixtureSchemaError(
+            "skeleton_topology.joints must be unique non-empty strings"
+        )
+    bones = checked["bones"]
+    if not isinstance(bones, Sequence) or isinstance(bones, (str, bytes)):
+        raise FixtureSchemaError("skeleton_topology.bones must be a sequence")
+    for bone in bones:
+        if (
+            not isinstance(bone, Sequence)
+            or isinstance(bone, (str, bytes))
+            or len(bone) != 2
+        ):
+            raise FixtureSchemaError(
+                "skeleton_topology.bones entries must be index pairs"
+            )
+        first = _require_int(bone[0], "skeleton_topology.bones[0]")
+        second = _require_int(bone[1], "skeleton_topology.bones[1]")
+        if first == second or not (
+            0 <= first < len(joints) and 0 <= second < len(joints)
+        ):
+            raise FixtureSchemaError(
+                "skeleton_topology.bones must reference two distinct valid joints"
+            )
+
+
+def _validate_run(run: object, name: str, frame_count: int) -> None:
+    checked = _require_mapping(run, name, frozenset({"joints_2d", "angles_deg"}))
+    joints = checked["joints_2d"]
+    angles = checked["angles_deg"]
+    if not isinstance(joints, Mapping) or not joints:
+        raise FixtureSchemaError(f"{name}.joints_2d must be a non-empty mapping")
+    if not isinstance(angles, Mapping) or not angles:
+        raise FixtureSchemaError(f"{name}.angles_deg must be a non-empty mapping")
+    for joint, coords in joints.items():
+        arr = _finite_array(coords, f"{name}.joints_2d.{joint}")
+        if arr.shape != (frame_count, 2):
+            raise FixtureSchemaError(
+                f"{name}.joints_2d.{joint} must have shape ({frame_count}, 2)"
+            )
+    for angle, series in angles.items():
+        arr = _finite_array(series, f"{name}.angles_deg.{angle}")
+        if arr.shape != (frame_count,):
+            raise FixtureSchemaError(
+                f"{name}.angles_deg.{angle} must have length {frame_count}"
+            )
+
+
+def _validate_traces(traces: object, frame_count: int) -> None:
+    if not isinstance(traces, list):
+        raise FixtureSchemaError("traces must be a list")
+    expected = frozenset({"id", "label", "unit", "coupled_trunk", "free_trunk"})
+    seen: set[str] = set()
+    for trace in traces:
+        checked = _require_mapping(trace, "traces entry", expected)
+        trace_id = checked["id"]
+        if not isinstance(trace_id, str) or not trace_id or trace_id in seen:
+            raise FixtureSchemaError("traces ids must be unique non-empty strings")
+        seen.add(trace_id)
+        if not isinstance(checked["label"], str) or not isinstance(
+            checked["unit"], str
+        ):
+            raise FixtureSchemaError(
+                f"traces.{trace_id} label and unit must be strings"
+            )
+        for side in ("coupled_trunk", "free_trunk"):
+            arr = _finite_array(checked[side], f"traces.{trace_id}.{side}")
+            if arr.shape != (frame_count,):
+                raise FixtureSchemaError(
+                    f"traces.{trace_id}.{side} must have length {frame_count}"
+                )
+
+
 def validate_affinedrift_fixture(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Validate an exported payload against every DbC invariant; return it."""
     raw = json.dumps(payload, allow_nan=False, sort_keys=True, separators=(",", ":"))
@@ -165,30 +273,17 @@ def validate_affinedrift_fixture(payload: Mapping[str, Any]) -> dict[str, Any]:
     time_s = _finite_array(payload["time_s"], "time_s")
     if time_s.ndim != 1 or time_s.size < 2 or not np.all(np.diff(time_s) > 0):
         raise FixtureSchemaError("time_s must be strictly increasing with >=2 frames")
-    events = payload["events"]
-    if not (0 <= events["tos_index"] < events["impact_index"] < time_s.size):
-        raise FixtureSchemaError(
-            "events require 0 <= tos_index < impact_index < len(time_s)"
-        )
+    _validate_events(payload["events"], time_s.size)
+    _validate_skeleton_topology(payload["skeleton_topology"])
     runs = payload["runs"]
     if not isinstance(runs, Mapping) or set(runs.keys()) != {
         "coupled_trunk",
         "free_trunk",
     }:
         raise FixtureSchemaError("runs keys must equal {'coupled_trunk', 'free_trunk'}")
-    for run in runs.values():
-        for joint, coords in run["joints_2d"].items():
-            arr = _finite_array(coords, f"joints_2d.{joint}")
-            if arr.shape != (time_s.size, 2):
-                raise FixtureSchemaError(
-                    f"joints_2d.{joint} must have shape ({time_s.size}, 2)"
-                )
-        for angle, series in run["angles_deg"].items():
-            arr = _finite_array(series, f"angles_deg.{angle}")
-            if arr.shape != (time_s.size,):
-                raise FixtureSchemaError(
-                    f"angles_deg.{angle} must have length {time_s.size}"
-                )
+    for name, run in runs.items():
+        _validate_run(run, name, time_s.size)
+    _validate_traces(payload["traces"], time_s.size)
     return dict(payload)
 
 
