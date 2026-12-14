@@ -378,6 +378,7 @@ class CoupledAccelerationLedger:
         return {
             "time_s": self.time_s,
             **{k: getattr(self, k).tolist() for k in _LEDGER_VEC_KEYS},
+            "a_single_actuator_terms": self.a_single_actuator_terms.tolist(),
             **{f.name: float(getattr(self.power, f.name)) for f in fields(self.power)},
             "normalized_closure_residual": self.normalized_closure_residual,
         }

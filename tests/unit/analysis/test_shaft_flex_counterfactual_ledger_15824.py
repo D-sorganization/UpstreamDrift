@@ -459,6 +459,38 @@ def test_exported_bundle_records_rigidified_shaft_parity(tmp_path: Path) -> None
         jsonschema.Draft202012Validator(schema).validate(stripped)
 
 
+def test_exported_bundle_records_per_actuator_superposition_terms(
+    tmp_path: Path,
+) -> None:
+    """WP-2/WP-3: the per-actuator superposition evidence survives the export."""
+    oracle = build_scaled_coupled_preloaded_oracle()
+    engine = CounterfactualEngine.from_analytic_fixture(oracle)
+    bundle = engine.run_matched_rollout_suite(
+        q0=np.array([0.2, -0.35], dtype=np.float64),
+        qdot0=np.array([1.0, 0.5], dtype=np.float64),
+        t_start_s=0.0,
+        t_branch_s=0.05,
+        t_impact_s=0.15,
+        dt_s=0.005,
+    )
+    out_file = tmp_path / "bundle_v2_single_actuator.json"
+    payload = export_counterfactual_bundle_v2(bundle, output_path=out_file)
+
+    expected = bundle.fixed_state_ledger.a_single_actuator_terms.tolist()
+    assert payload["fixed_state_ledger"]["a_single_actuator_terms"] == expected
+    written = json.loads(out_file.read_text(encoding="utf-8"))
+    assert written["fixed_state_ledger"]["a_single_actuator_terms"] == expected
+
+    # The record is schema-required: dropping it must fail Draft 2020-12 validation
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    ledger_schema = schema["$defs"]["fixedStateLedger"]
+    assert "a_single_actuator_terms" in ledger_schema["required"]
+    stripped = json.loads(json.dumps(payload))
+    stripped["fixed_state_ledger"].pop("a_single_actuator_terms")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(schema).validate(stripped)
+
+
 def test_rigidified_parity_measures_the_certified_shaft_lock() -> None:
     """Rigidified parity errors are model measurements, not differences of one literal."""
     fixture = AnalyticCoupledFixture()
