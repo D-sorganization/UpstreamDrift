@@ -13,6 +13,8 @@ from src.shared.python.motion_matching.address_position_audit import (
     load_golf_address_joint_norms,
 )
 
+pytestmark = pytest.mark.unit
+
 JOINTS = tuple(  # noqa: SIM905 - canonical 29 ISB keys
     "trail_shoulder_plane_of_elevation trail_shoulder_elevation trail_shoulder_axial_rotation lead_shoulder_plane_of_elevation lead_shoulder_elevation lead_shoulder_axial_rotation lead_elbow_flexion trail_elbow_flexion lead_forearm_pronation trail_forearm_pronation lead_wrist_flexion trail_wrist_flexion lead_wrist_deviation trail_wrist_deviation lead_scapula_elevation trail_scapula_elevation spine_flexion spine_lateral_bend spine_axial_rot lead_hip_flexion trail_hip_flexion lead_hip_adduction trail_hip_adduction lead_hip_rotation trail_hip_rotation lead_knee_flexion trail_knee_flexion lead_ankle_dorsiflexion trail_ankle_dorsiflexion".split()  # noqa: SIM905
 )
