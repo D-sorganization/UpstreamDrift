@@ -230,7 +230,7 @@ def mj_chain() -> tuple[object, object]:
     ids=lambda index: f"state{index}",
 )
 def state(request: pytest.FixtureRequest) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """A deterministic ``(q, v, a)`` draw, one per link dimension."""
+    """A deterministic ``(q, v, a)`` draw; four independent 3-DOF samples."""
     rng = np.random.default_rng(20261214 + request.param)
     return (
         rng.uniform(-np.pi, np.pi, len(LINKS)),

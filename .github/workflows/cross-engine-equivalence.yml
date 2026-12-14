@@ -3,7 +3,8 @@
 # Heavy lane (job `equivalence`): contact-free gravity-only cross-engine
 # agreement via tests/motion_matching/test_cross_engine_equivalence.py (5 mm
 # grip RMSE among installed engines, requires_* skips), plus JaxSim/Pinocchio
-# dynamics parity, flex-shaft, JaxSim forward-sim, and impact-parameter adapter
+# dynamics parity, exact-model Pinocchio/MuJoCo RNEA/Jacobian parity (#16715),
+# flex-shaft, JaxSim forward-sim, and impact-parameter adapter
 # checks. This is not the actuated forward-sim harness formerly driven by
 # tests/cross_engine/test_cross_engine_equivalence.py: that module was removed
 # in #15245 and its helper smoke tests now live in
@@ -45,6 +46,7 @@ on:
       - "tests/motion_matching/test_cross_engine_equivalence.py"
       - "tests/cross_engine/test_jaxsim_vs_pinocchio.py"
       - "tests/cross_engine/test_flex_shaft_parity.py"
+      - "tests/cross_engine/test_pinocchio_mujoco_rnea_jacobian_parity.py"
       - "src/shared/python/motion_matching/club_shaft_chain.py"
       - "src/engines/physics_engines/pinocchio/python/shaft_springs.py"
       - "tests/cross_engine/test_jaxsim_forward_sim.py"
@@ -74,6 +76,7 @@ on:
       - "tests/motion_matching/test_cross_engine_equivalence.py"
       - "tests/cross_engine/test_jaxsim_vs_pinocchio.py"
       - "tests/cross_engine/test_flex_shaft_parity.py"
+      - "tests/cross_engine/test_pinocchio_mujoco_rnea_jacobian_parity.py"
       - "src/shared/python/motion_matching/club_shaft_chain.py"
       - "src/engines/physics_engines/pinocchio/python/shaft_springs.py"
       - "tests/cross_engine/test_jaxsim_forward_sim.py"
@@ -274,6 +277,7 @@ jobs:
             tests/motion_matching/test_cross_engine_equivalence.py \
             tests/cross_engine/test_jaxsim_vs_pinocchio.py \
             tests/cross_engine/test_flex_shaft_parity.py \
+            tests/cross_engine/test_pinocchio_mujoco_rnea_jacobian_parity.py \
             tests/cross_engine/test_jaxsim_forward_sim.py \
             tests/unit/impact_parameters/test_adapters.py \
             -v -rs --tb=short -p no:xvfb \
@@ -309,6 +313,30 @@ jobs:
           python3 scripts/ci/require_junit_test_passed.py "$junit" test_cross_engine_face_series_parity
           python3 scripts/ci/require_junit_test_passed.py "$junit" test_cross_engine_impact_parameter_parity
 
+      - name: Assert Pinocchio/MuJoCo RNEA and Jacobian parity cases actually ran (#16715)
+        # FIX-NEEDED #16715: no lane that installs both engines collected this
+        # file, so its assertions never executed in CI. This job installs the
+        # real Pin and MuJoCo wheels (zero mocks); require the exact-model
+        # agreement cases to PASS here so an all-skipped JUnit report cannot
+        # green the gate (same #6881 pattern as the JaxSim step above).
+        shell: bash
+        run: |
+          set -euo pipefail
+          junit=test-results/cross-engine-equivalence-junit.xml
+          python3 scripts/ci/require_junit_test_passed.py "$junit" \
+            --required-classname tests.cross_engine.test_pinocchio_mujoco_rnea_jacobian_parity \
+            --required-case test_models_share_configuration_and_velocity_dimensions \
+            --required-case 'test_rnea_agrees_at_solver_precision[state0]' \
+            --required-case 'test_rnea_agrees_at_solver_precision[state1]' \
+            --required-case 'test_rnea_agrees_at_solver_precision[state2]' \
+            --required-case 'test_rnea_agrees_at_solver_precision[state3]' \
+            --required-case 'test_tip_jacobian_agrees_at_solver_precision[state0]' \
+            --required-case 'test_tip_jacobian_agrees_at_solver_precision[state1]' \
+            --required-case 'test_tip_jacobian_agrees_at_solver_precision[state2]' \
+            --required-case 'test_tip_jacobian_agrees_at_solver_precision[state3]' \
+            --receipt-output test-results/cross-engine-rnea-jacobian-parity-receipt.json \
+            --source-revision "$GITHUB_SHA"
+
       - name: Upload equivalence report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -318,6 +346,7 @@ jobs:
             output/cross_engine_equivalence/**
             test-results/cross-engine-equivalence-junit.xml
             test-results/cross-engine-equivalence-receipt.json
+            test-results/cross-engine-rnea-jacobian-parity-receipt.json
           if-no-files-found: warn
 
       - name: Summarize results
