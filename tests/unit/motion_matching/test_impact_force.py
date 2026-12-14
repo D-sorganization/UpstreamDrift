@@ -177,6 +177,18 @@ def test_window_must_fit_in_the_swing() -> None:
         plan(t_start=0.9999, duration=1e-3)
 
 
+def test_default_swing_span_is_open_ended() -> None:
+    """The dataclass default (0, inf) means an unknown swing end and must hold."""
+    impact = imf.ImpactForce(
+        frame="Clubhead",
+        point_in_frame=np.zeros(3),
+        axis_in_frame=np.array([0.0, 1.0, 0.0]),
+        t_start_s=0.5,
+    )
+    assert impact.swing_span_s == (0.0, math.inf)
+    assert impact.t_end_s == pytest.approx(0.5 + bi.CONTACT_DURATION_S)
+
+
 def test_reference_rates_do_not_differentiate_across_impact() -> None:
     t = np.linspace(0.0, 0.1, 37)
     t_hit = 0.0505

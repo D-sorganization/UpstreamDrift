@@ -66,18 +66,22 @@ class BallCollision:
 
     @property
     def impulse_magnitude_n_s(self) -> float:
+        """Magnitude ``J`` of the impulse delivered to the ball (N s)."""
         return float(np.linalg.norm(self.impulse_on_ball_n_s))
 
     @property
     def club_normal_speed_change_mps(self) -> float:
+        """Speed the clubhead loses along the face normal, ``J / m`` (m/s)."""
         return self.impulse_magnitude_n_s / self.effective_mass_kg
 
     @property
     def ball_speed_mps(self) -> float:
+        """Launch speed of the ball struck from rest, ``J / m_b`` (m/s)."""
         return self.impulse_magnitude_n_s / self.ball_mass_kg
 
     @property
     def mean_force_on_club_n(self) -> NDArray[np.float64]:
+        """Constant force on the club implied by the contact duration (N)."""
         return self.impulse_on_club_n_s / self.duration_s
 
     @property
@@ -129,11 +133,25 @@ def _positive(value: float, name: str) -> float:
 def validate_window(
     time_s: float, duration_s: float, swing_span_s: tuple[float, float]
 ) -> None:
-    """Require ``[time_s, time_s + duration_s]`` inside the swing span."""
+    """Require ``[time_s, time_s + duration_s]`` inside the swing span.
+
+    The span may be open-ended (``end == inf``: the swing end is unknown),
+    but its start must be finite and the contact window itself must stay
+    finite. Preconditions (``ValueError``): positive finite duration, finite
+    time, an increasing span, and a window that starts inside it and ends
+    inside it (or at any finite time when the span end is open).
+    """
     start, end = (float(swing_span_s[0]), float(swing_span_s[1]))
-    if not (np.isfinite(start) and np.isfinite(end)) or end <= start:
+    if not np.isfinite(start) or np.isnan(end) or end <= start:
         raise ValueError(f"swing_span_s must increase, got {swing_span_s!r}")
-    if not np.isfinite(time_s) or time_s < start or time_s + duration_s > end:
+    duration = _positive(duration_s, "duration_s")
+    window_end = time_s + duration
+    if (
+        not np.isfinite(time_s)
+        or time_s < start
+        or not np.isfinite(window_end)
+        or window_end > end
+    ):
         raise ValueError(
             f"impact window [{time_s}, {time_s + duration_s}] s must lie "
             f"inside the swing [{start}, {end}] s"
