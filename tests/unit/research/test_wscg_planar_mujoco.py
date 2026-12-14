@@ -37,6 +37,7 @@ _ALLOWED_IMPORTS = {
     "mujoco",
     "scripts.research.proximal_distal_energy.two_hand_wrench",
     "src.shared.python.contracts",
+    "src.shared.python.core.constants",
 }
 
 

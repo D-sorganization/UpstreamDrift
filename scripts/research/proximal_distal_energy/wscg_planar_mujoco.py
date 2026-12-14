@@ -10,7 +10,7 @@ transmits force but no couple, so the club couple emerges from two separated
 forces -- the mechanism the decks present.
 
 Conventions are declared, not inherited: MuJoCo world frame, SI, x along the
-target line, z up, gravity (0, 0, -9.80665), swing plane x-z with normal
+target line, z up, gravity (0, 0, -GRAVITY_M_S2), swing plane x-z with normal
 PLANE_NORMAL = +y. Forces are newtons applied *on the club*; the couple is the
 moment of those two forces about the grip midpoint, in newton-metres, about +y.
 Hand loads are read, not estimated: ``data.efc_J`` reshaped to (nefc, nv) times
@@ -42,13 +42,14 @@ import numpy as np
 
 from scripts.research.proximal_distal_energy.two_hand_wrench import two_contact_wrench
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.constants import GRAVITY_M_S2
 
 #: Planar two-hand WSCG club. ``compiler angle="radian"`` is required: MuJoCo
 #: defaults to degrees, which would silently shrink the declared joint ROM.
-PLANAR_WSCG_XML = """
+PLANAR_WSCG_XML = f"""
 <mujoco>
 <compiler angle="radian"/>
-<option timestep="0.002" gravity="0 0 -9.80665" iterations="500" tolerance="1e-12"/>
+<option timestep="0.002" gravity="0 0 -{float(GRAVITY_M_S2)}" iterations="500" tolerance="1e-12"/>
 <default><joint damping="0.05" armature="0.01" limited="true" range="-2.8 2.8"/><geom contype="0" conaffinity="0"/></default>
 <worldbody>
 <body name="shoulder_frame" pos="0 0 1.45">
@@ -108,9 +109,14 @@ _FORCE_KEYS = tuple(
     f"{hand}_force_global_{axis}_n" for hand in ("lead", "trail") for axis in "xyz"
 )
 _NOT_DIFFERENCED = ("closure_residual_n",)
-_ZVCF_DISABLE_FLAGS = int(
-    mujoco.mjtDisableBit.mjDSBL_GRAVITY | mujoco.mjtDisableBit.mjDSBL_PASSIVE
+_PASSIVE_BITS = getattr(
+    mujoco.mjtDisableBit,
+    "mjDSBL_PASSIVE",
+    mujoco.mjtDisableBit.mjDSBL_SPRING
+    | mujoco.mjtDisableBit.mjDSBL_DAMPER
+    | mujoco.mjtDisableBit.mjDSBL_FRICTIONLOSS,
 )
+_ZVCF_DISABLE_FLAGS = int(mujoco.mjtDisableBit.mjDSBL_GRAVITY | _PASSIVE_BITS)
 
 #: Used by the contract test to engage a non-grip constraint row (ROM is 2.8).
 LIMITED_COORDINATE = 0
