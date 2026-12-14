@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-25T22:37:28Z",
+  "generated_at": "2026-12-14T09:40:42Z",
   "rows": [
     {
       "acceptance": null,
@@ -3614,7 +3614,7 @@
       },
       "reason": "Unrecognized directory path structure",
       "receipt_path": "docs/development/full_body_models/evidence/trunk_visuals/receipt.json",
-      "sha256": "09974ed8063d0271f72cc1f4d299c1d2de13e88cf7c90c50692ba92e9e89ba6f"
+      "sha256": "507bb753afbe8a92163ee6cbccbd251a20dc5f81f349956174d52641c2a4020a"
     },
     {
       "acceptance": null,
