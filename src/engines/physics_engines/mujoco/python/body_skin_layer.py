@@ -12,7 +12,9 @@ The stored skin is fitted to the subject's joint centres, which are read from
 the model itself at the bind pose (``export_settings.json``: arms hanging),
 dressed, and bound to the bodies (``model_appearance.body_skin_export``).
 A skin is drawn only: no geom, no mass, no contact; ``nq``, the body tree,
-masses and inertias are those of the loft model. A MuJoCo skin has no texture
+masses and inertias are those of the loft model. ``seeded_rollout_digest`` and
+``colliding_visual_geoms`` are the CI gate that keeps that claim true (WP-2,
+``#15829``). A MuJoCo skin has no texture
 coordinates and ignores its material's texture while meshes are multiplied by
 it, so the skin material is written without one: forearm, neck, hands and
 face then share one tone.
@@ -20,9 +22,10 @@ face then share one tone.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 import numpy as np
@@ -39,6 +42,15 @@ from src.shared.python.model_appearance.schema import AppearanceDocument
 #: Layer -> the role whose garment (or bare skin) material it wears.
 _WEARER = {"skin": None, "shirt": "thorax", "trousers": "thigh_l"}
 _TEXTURE_KEYS = ("texture", "texrepeat", "texuniform")
+
+#: Seconds of stock ``mj_step`` the WP-2 rollout gate digests (#15829).
+ROLLOUT_SECONDS = 2.0
+#: Seed and displacement scale of the seeded rest the gate rolls out from.
+ROLLOUT_SEED = 7
+ROLLOUT_NOISE = 0.02
+#: Groups reserved for drawing: 1 = visual layer, 3 = marker spheres
+#: (``visual_layer._MARKER_SPHERE_GROUP``). A group-0 geom is physics.
+VISUAL_GEOM_GROUPS = (1, 3)
 
 
 def _nums(values: Any, digits: int) -> str:
@@ -283,3 +295,55 @@ def posed_skin_layers(model: Any, data: Any) -> dict[str, tuple[Any, Any]]:
         triangles = np.array(model.skin_face[face : face + faces], dtype=np.int64)
         layers[skin.name] = (flat[first : first + count], triangles)
     return layers
+
+
+def seeded_rollout_digest(
+    model: Any, *, seconds: float = ROLLOUT_SECONDS, seed: int = ROLLOUT_SEED
+) -> str:
+    """SHA-256 over the raw float bits of a fixed-seed ``seconds`` rollout.
+
+    A seeded normal (scale ``ROLLOUT_NOISE``) displaces ``qpos``/``qvel`` at
+    rest, the stock ``mj_step`` runs ``round(seconds / model.opt.timestep)``
+    steps, and every step's ``qpos``, ``qvel``, ``qacc`` and ``cfrc_int`` go
+    into the digest. One compile digests identically; a geom that brings the
+    model mass, collisions or contacts changes it. Precondition: ``model`` is
+    compiled. Raises: ``ValueError`` when the rollout stops being finite —
+    hashing a blown-up state would hide the difference at the step it starts.
+    """
+    import mujoco
+
+    data = mujoco.MjData(model)
+    rng = np.random.default_rng(seed)
+    data.qpos[:] = rng.normal(scale=ROLLOUT_NOISE, size=model.nq)
+    data.qvel[:] = rng.normal(scale=ROLLOUT_NOISE, size=model.nv)
+    digest = hashlib.sha256()
+    for _ in range(max(1, int(round(seconds / model.opt.timestep)))):
+        mujoco.mj_step(model, data)
+        for array in (data.qpos, data.qvel, data.qacc, data.cfrc_int):
+            if not np.isfinite(array).all():
+                raise ValueError("a digested rollout must stay finite")
+            digest.update(np.ascontiguousarray(array).tobytes())
+    return digest.hexdigest()
+
+
+def colliding_visual_geoms(model: Any, baseline_names: Collection[str]) -> list[str]:
+    """Descriptors of geoms the appearance added that could reach the solver.
+
+    A geom named already in the physics-only compile is pre-existing collision
+    geometry and is skipped; everything the appearance layer adds must compile
+    with ``contype`` and ``conaffinity`` zero inside a visual group. Every
+    group is scanned, so a visual geom pushed into a physics group is
+    reported even while its flags stay clean. Precondition: ``model`` is
+    compiled; ``baseline_names`` are the physics-only compile's geom names.
+    """
+    offenders: list[str] = []
+    for index in range(model.ngeom):
+        name = model.geom(index).name
+        if not name or name in baseline_names:
+            continue
+        group = int(model.geom_group[index])
+        if group not in VISUAL_GEOM_GROUPS:
+            offenders.append(f"{name} (group {group})")
+        elif model.geom_contype[index] or model.geom_conaffinity[index]:
+            offenders.append(name)
+    return offenders
