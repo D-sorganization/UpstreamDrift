@@ -93,21 +93,30 @@ def test_tv03_five_channel_torque_closure_and_saturation(
     assert np.linalg.norm(closure - ledger.u_realized, np.inf) <= 1e-13
 
 
-def test_tv04_zero_intervention_counterfactual_is_deterministic(
-    inputs: bsi.SwingStepInputs,
+def test_tv04_zero_intervention_reproduces_admitted_baseline(
+    inputs: bsi.SwingStepInputs, coupled: dict[str, np.ndarray]
 ) -> None:
-    """TV-04: a zero-intervention step reproduces its baseline to 1e-12."""
-    given = replace(
-        inputs,
-        q=np.array([0.0, 0.0, 0.92, 0.0, 0.0, 0.1, 0.4, -0.6]),
-        v=np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 3.2, -4.1]),
-        u_ff=np.array([42.0, -28.0]),
+    """TV-04: zero torques + nonzero bias reproduce the direct baseline (epic #4)."""
+    from src.shared.python.loop_nullspace.constrained_dynamics import (
+        constrained_acceleration,
     )
-    baseline = bsi.step_counterfactual_swing_intervention(given)
-    replay = bsi.step_counterfactual_swing_intervention(given)
-    for field in ("q_next", "v_next", "a_constrained"):
-        delta = np.linalg.norm(getattr(replay, field) - getattr(baseline, field))
-        assert delta <= 1e-12
+
+    h = np.array([0.0, 0.0, -9.81, 0.0, 0.0, 0.05, 1.25, -0.75])
+    jdot_v = np.array([0.30, -0.20, 0.10])
+    q = np.array([0.0, 0.0, 0.92, 0.0, 0.0, 0.1, 0.4, -0.6])
+    v = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 3.2, -4.1])
+    result = bsi.step_counterfactual_swing_intervention(
+        replace(inputs, q=q, v=v, h=h, Jdot_v=jdot_v)
+    )
+    expected_a, _ = constrained_acceleration(
+        coupled["M"], h, np.zeros(8), coupled["J_c"], jdot_v
+    )
+    assert np.linalg.norm(result.a_constrained - expected_a, np.inf) <= 1e-12
+    assert (
+        np.linalg.norm(result.v_next - (v + inputs.dt_s * expected_a), np.inf) <= 1e-12
+    )
+    assert np.linalg.norm(result.q_next - (q + inputs.dt_s * v), np.inf) <= 1e-12
+    assert np.linalg.norm(result.torque_ledger.u_realized, np.inf) == 0.0
 
 
 def test_tv05_owner_option_a_feedback_rms_and_work_gate() -> None:
@@ -148,3 +157,43 @@ def test_tv07_non_finite_and_boolean_coercion_rejected(
     spec = bsi.BalanceMarginSpec(0.02, 20.0, False)
     with pytest.raises((bsi.BooleanCoercionError, bsi.BalanceNullspaceError)):
         bsi.evaluate_cop_support_margin(np.array([0.0, 0.0]), 500.0, bad_hull, spec)
+
+
+@pytest.mark.parametrize(
+    "qd_act",
+    [
+        np.array([[np.inf, 1.0], [2.0, 1.0]]),
+        np.array([[np.nan, 1.0], [2.0, 1.0]]),
+        np.array([[True, False], [True, False]]),
+        np.array([[1.0]]),
+    ],
+)
+def test_tv08_capacity_gate_rejects_bad_qd_act(qd_act: np.ndarray) -> None:
+    """TV-08: qd_act is held to the same finite/non-bool/exact-shape contract."""
+    with pytest.raises(bsi.BalanceNullspaceError):
+        bsi.audit_feedback_capacity_gate(
+            np.array([[3.0, -6.0], [3.0, 6.0]]),
+            np.array([100.0, 200.0]),
+            qd_act,
+            0.01,
+        )
+
+
+@pytest.mark.parametrize(
+    "hull",
+    [
+        # Duplicate consecutive vertex: zero-length edge.
+        np.array(
+            [[-0.15, -0.25], [0.15, -0.25], [0.15, -0.25], [0.15, 0.25], [-0.15, 0.25]]
+        ),
+        # Concave (positive-area but non-convex) CCW polygon.
+        np.array(
+            [[-0.15, -0.25], [0.15, -0.25], [0.0, 0.0], [0.15, 0.25], [-0.15, 0.25]]
+        ),
+    ],
+)
+def test_tv09_degenerate_or_concave_hull_rejected(hull: np.ndarray) -> None:
+    """TV-09: zero-length edges and non-convex hulls fail closed, never NaN."""
+    spec = bsi.BalanceMarginSpec(0.02, 20.0, False)
+    with pytest.raises(bsi.BalanceNullspaceError):
+        bsi.evaluate_cop_support_margin(np.array([0.0, 0.0]), 500.0, hull, spec)

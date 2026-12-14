@@ -73,6 +73,8 @@ class SwingStepInputs:
     u_max: ArrayLike
     dt_s: float
     has_floating_root: bool
+    h: ArrayLike | None = None
+    Jdot_v: ArrayLike | None = None
 
 
 class CopSupportMarginResult(NamedTuple):
@@ -130,10 +132,16 @@ def _support_margin(point: Array, hull_vertices: ArrayLike) -> tuple[bool, float
     if area <= _AREA_TOL:
         raise BalanceNullspaceError("hull_vertices_m must be counter-clockwise")
     edges = np.roll(hull, -1, axis=0) - hull
-    offsets = point - hull
-    distance = (edges[:, 0] * offsets[:, 1] - edges[:, 1] * offsets[:, 0]) / (
-        np.linalg.norm(edges, axis=1)
+    edge_norms = np.linalg.norm(edges, axis=1)
+    if float(np.min(edge_norms)) <= 0.0:
+        raise BalanceNullspaceError("hull_vertices_m must not repeat a vertex")
+    turns = edges[:, 0] * np.roll(edges[:, 1], -1) - edges[:, 1] * np.roll(
+        edges[:, 0], -1
     )
+    if float(np.min(turns)) < -1e-12:
+        raise BalanceNullspaceError("hull_vertices_m must be convex")
+    offsets = point - hull
+    distance = (edges[:, 0] * offsets[:, 1] - edges[:, 1] * offsets[:, 0]) / edge_norms
     margin = float(np.min(distance))
     return margin >= 0.0, margin
 
@@ -167,7 +175,7 @@ def evaluate_cop_support_margin(
     grf_z_n: ArrayLike,
     hull_vertices_m: ArrayLike,
     spec: BalanceMarginSpec,
-) -> tuple[bool, bool, float]:
+) -> CopSupportMarginResult:
     """Signed CoP distance to the support hull with fail-closed admission."""
     if not isinstance(spec, BalanceMarginSpec) or spec.stick_skeleton:
         raise BalanceNullspaceError("spec must be a full-mesh BalanceMarginSpec")
@@ -175,7 +183,7 @@ def evaluate_cop_support_margin(
     in_hull, margin = _support_margin(cop, hull_vertices_m)
     loaded = float(_shaped(grf_z_n, "grf_z_n", ())) >= spec.min_loaded_grf_n
     admitted = in_hull and loaded and margin >= spec.min_cop_margin_m
-    return in_hull, bool(admitted), margin
+    return CopSupportMarginResult(in_hull, bool(admitted), margin)
 
 
 def audit_feedback_capacity_gate(
@@ -187,11 +195,12 @@ def audit_feedback_capacity_gate(
     dt = float(_shaped(dt_s, "dt_s", ()))
     if capacity.ndim != 1 or float(np.min(capacity)) <= 0.0 or dt <= 0.0:
         raise BalanceNullspaceError("u_cap and dt_s must be positive")
+    velocity = _shaped(qd_act, "qd_act", balance.shape)
     try:
         normalized = balance / capacity
-        work = balance * np.broadcast_to(qd_act, balance.shape) * dt
     except ValueError as exc:
-        raise BalanceNullspaceError("u_cap and qd_act must broadcast") from exc
+        raise BalanceNullspaceError("u_cap must broadcast against u_bal") from exc
+    work = balance * velocity * dt
     rms = float(np.sqrt(np.mean(np.square(normalized))))
     positive = float(np.sum(np.maximum(work, 0.0)))
     negative = float(np.sum(np.minimum(work, 0.0)))
@@ -203,7 +212,14 @@ def audit_feedback_capacity_gate(
 def step_counterfactual_swing_intervention(
     inputs: SwingStepInputs,
 ) -> CounterfactualSwingStepResult:
-    """One constrained step with five separate, closing torque channels."""
+    """One constrained step with five separate, closing torque channels.
+
+    Precondition: flat ``R^n`` coordinates with ``nq == nv == n``. Quaternion
+    free-flyer callers must retract on their manifold first and pass tangent
+    increments; ``has_floating_root`` only gates actuation authority. Bias
+    ``h`` / drift ``Jdot_v`` default to zero (intervention-only step); pass
+    the admitted baseline terms so a zero-intervention step reproduces it.
+    """
     if not isinstance(inputs, SwingStepInputs):
         raise BalanceNullspaceError("inputs must be a SwingStepInputs")
     mass = _inertia(inputs.M)
@@ -230,8 +246,14 @@ def step_counterfactual_swing_intervention(
     command = u_ff + u_int + u_bal
     realized = np.clip(command, lower, upper)
     ledger = FiveChannelTorqueLedger(u_ff, u_int, u_bal, realized - command, realized)
+    bias = np.zeros(n) if inputs.h is None else _shaped(inputs.h, "h", (n,))
+    drift = (
+        np.zeros(jac.shape[0])
+        if inputs.Jdot_v is None
+        else _shaped(inputs.Jdot_v, "Jdot_v", (jac.shape[0],))
+    )
     acceleration, _ = constrained_acceleration(
-        mass, np.zeros(n), actuation @ realized, jac, np.zeros(jac.shape[0])
+        mass, bias, actuation @ realized, jac, drift
     )
     return CounterfactualSwingStepResult(
         q + dt * v, v + dt * acceleration, acceleration, ledger
