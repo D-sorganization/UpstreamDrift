@@ -6,7 +6,9 @@ import numpy as np
 
 # fmt: off
 import pytest
-from src.shared.python.grip_contact import EnergyConservationError, FullBodyV2HandTopology, GripContactContractError, GripTopologyError, PairContactParams, PairContactState, PalmThumbPadSpec, PreStartGateError, PreStartGateReceipt, ReplayFrame, RetentionBoundError, RetentionGripSpec, WeldedGripDocumentError, compute_retention_spec_sha256, evaluate_pair_contact, reduce_club_origin_wrench, require_prestart_gate_cleared, run_retention_forward_replay
+
+pytestmark = pytest.mark.unit
+from src.shared.python.grip_contact import EnergyConservationError, FullBodyV2HandTopology, GripContactContractError, GripTopologyError, PairContactParams, PairContactState, PalmThumbPadSpec, PreStartGateError, PreStartGateReceipt, ReplayFrame, RetentionBoundError, RetentionGripSpec, WeldedGripDocumentError, compute_retention_spec_sha256, evaluate_pair_contact, reduce_club_origin_wrench, require_prestart_gate_cleared, run_retention_forward_replay  # noqa: E402
 VALID_XML = "<mujoco model=\"full-body-v2\"><worldbody><body name=\"LHand\"/><body name=\"RHand\"/><body name=\"club_grip\"/></worldbody><contact><pair geom1=\"LHand_palm_pad\" geom2=\"club_grip\"/><pair geom1=\"RHand_thumb_pad\" geom2=\"club_grip\"/></contact></mujoco>"
 WELDED_XML = "<mujoco model=\"full-body-v2\"><worldbody><body name=\"LHand\"/><body name=\"RHand\"/><body name=\"club_grip\"/></worldbody><equality><weld body1=\"LHand\" body2=\"club_grip\"/></equality></mujoco>"
 HELD = {"assets/club_heads/driver-head-460cc.xml", "assets/club_heads/driver-head-460cc.stl", "src/engines/physics_engines/mujoco/python/hand_mobility.py", "src/shared/python/motion_matching/range_of_motion.py", "src/config/impact_zone_readiness.json", "src/config/industrial_readiness.json"}

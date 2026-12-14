@@ -55,6 +55,7 @@ class PreStartGateReceipt:
     q1_13177_passed: bool
     gate_digest_sha256: str
 def require_prestart_gate_cleared(receipt: PreStartGateReceipt) -> bool:
+    """Validate that D3/D4/Q1 pre-start gates cleared with a SHA-256 digest."""
     digest = getattr(receipt, "gate_digest_sha256", None)
     cleared = (isinstance(receipt, PreStartGateReceipt) and receipt.d3_13174_passed is True and receipt.d4_13176_passed is True and receipt.q1_13177_passed is True and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None)
     if not cleared:
@@ -126,6 +127,7 @@ class RetentionGripSpec:
     palm_thumb_pads: tuple[PalmThumbPadSpec, ...] = ()
     grip_mode: str = "retention_palm_thumb"
 def compute_retention_spec_sha256(spec: RetentionGripSpec, document_xml: str) -> str:
+    """Compute SHA-256 digest of a non-welded retention grip specification."""
     if not isinstance(spec, RetentionGripSpec) or not isinstance(spec.topology, FullBodyV2HandTopology):
         raise GripTopologyError("retention spec requires FullBodyV2HandTopology")
     if not isinstance(document_xml, str) or not document_xml.strip():
@@ -137,6 +139,7 @@ def compute_retention_spec_sha256(spec: RetentionGripSpec, document_xml: str) ->
     ensure(len(digest) == 64, "spec digest must be 64 hex chars")
     return digest
 def evaluate_pair_contact(params: PairContactParams, state: PairContactState) -> PairContactResult:
+    """Evaluate unilateral normal and Coulomb friction forces for one contact pair."""
     if not isinstance(params, PairContactParams) or not isinstance(state, PairContactState):
         raise GripContactContractError("evaluate_pair_contact requires PairContactParams/State")
     if state.penetration_m <= 0.0:
@@ -153,6 +156,7 @@ def evaluate_pair_contact(params: PairContactParams, state: PairContactState) ->
     ensure(result.normal_force_n >= 0.0, "normal force must be non-adhesive")
     return result
 def reduce_club_origin_wrench(contacts: Any, club_origin_world: object) -> np.ndarray:
+    """Reduce hand-club contact forces to a 6D wrench at *club_origin_world*."""
     origin = _vec3(club_origin_world, "club_origin_world")
     force, torque = np.zeros(3), np.zeros(3)
     for contact in contacts:  # type: ignore[union-attr]
@@ -208,6 +212,7 @@ def _energy(frames: list[ReplayFrame]) -> tuple[float, float]:
     drift = total(frames[-1]) - total(frames[0]) - w_ext - w_damp - w_fric
     return abs(drift) / max(abs(total(frames[0])), abs(w_ext), 1.0), w_damp + w_fric
 def verify_energy_conservation(frames: list[ReplayFrame], tol_energy: float = 1e-3) -> float:
+    """Verify energy drift and passive dissipation bounds across *frames*."""
     if len(frames) < 2 or not all(isinstance(f, ReplayFrame) for f in frames):
         raise GripContactContractError("verify_energy_conservation requires >=2 ReplayFrames")
     drift_rel, dissipation = _energy(frames)
@@ -215,6 +220,7 @@ def verify_energy_conservation(frames: list[ReplayFrame], tol_energy: float = 1e
         raise EnergyConservationError(f"energy drift_rel={drift_rel:.3e} dissipation={dissipation:.3e}")
     return drift_rel
 def evaluate_palm_thumb_retention(spec: RetentionGripSpec, frames: list[ReplayFrame], tol_energy: float = 1e-3) -> RetentionReplayReport:
+    """Evaluate pad closure, marker RMS, and energy drift over *frames*."""
     closure = max((abs(v) for f in frames for v in f.pad_closure_errors_m.values()), default=0.0)
     sq = sum(float(np.sum((f.dyn_markers_m - f.ref_markers_m) ** 2)) for f in frames)
     count = sum(f.dyn_markers_m.size // 3 for f in frames)
@@ -224,6 +230,7 @@ def evaluate_palm_thumb_retention(spec: RetentionGripSpec, frames: list[ReplayFr
     passed = closure <= min(0.001, cap) and rms <= 0.020 and drift_rel <= tol_energy and dissipation <= 1e-12
     return RetentionReplayReport(bool(passed), closure, rms, drift_rel, dissipation)
 def run_retention_forward_replay(spec: RetentionGripSpec, gate: PreStartGateReceipt, frames: list[ReplayFrame], dt_s: float, tol_energy: float = 1e-3) -> RetentionReplayReport:
+    """Run gated retention replay and fail closed on closure or energy bounds."""
     require_prestart_gate_cleared(gate)
     if not isinstance(spec, RetentionGripSpec) or len(frames) < 2 or not all(isinstance(f, ReplayFrame) for f in frames):
         raise GripContactContractError("run_retention_forward_replay requires spec and >=2 ReplayFrames")
