@@ -255,9 +255,11 @@ def test_missing_release_gates_is_refused() -> None:
 def test_camera_identity_postcondition_fails_closed_with_dbc_off() -> None:
     from src.shared.python.core.contracts.level import (
         ContractLevel,
+        get_contract_level,
         set_contract_level,
     )
 
+    prior_level = get_contract_level()
     set_contract_level(ContractLevel.OFF)
     try:
         with pytest.raises(PublicationContractError, match="camera"):
@@ -270,7 +272,7 @@ def test_camera_identity_postcondition_fails_closed_with_dbc_off() -> None:
                 run_identity=_run_identity(),
             )
     finally:
-        set_contract_level(ContractLevel.ENFORCE)
+        set_contract_level(prior_level)
 
 
 def test_short_camera_id_that_is_a_substring_of_a_digest_is_not_a_leak() -> None:
