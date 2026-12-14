@@ -42,9 +42,9 @@ from src.shared.python.simulation_backends.protocol import (
 
 from .zvcf_v2 import (
     AffineDecompositionResult,
-    ZvcfContractError,
     ZvcfNonSPDError,
     ZvcfShapeMismatchError,
+    check_identity_residual as _check_residual,
     real_array,
     validate_affine_inputs,
 )
@@ -336,14 +336,6 @@ def constrained_counterfactual_report(
             "reaction": (_GAUGE_HYPOTHESIS,),
         },
     )
-
-
-def _check_residual(residual: Array, name: str, limit: float = 1e-13) -> None:
-    """Reject a failed identity even when runtime contracts are disabled."""
-    if residual.size and (
-        not np.isfinite(residual).all() or np.linalg.norm(residual, np.inf) > limit
-    ):
-        raise ZvcfContractError(f"{name} residual exceeds {limit}")
 
 
 @dataclass(frozen=True)

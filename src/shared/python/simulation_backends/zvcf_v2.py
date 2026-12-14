@@ -1,16 +1,18 @@
-"""ADR-0062 ``zvcf/2 = H B tau`` and ids, apart from hash-pinned ``zvcf/1``."""
+"""ADR-0062 ``zvcf/2 = H B tau``, its D4 control sub-components, and the ids."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
 
 from src.shared.python.core.contracts import check_finite, ensure, require
 from src.shared.python.loop_nullspace.constrained_dynamics import (
+    _PINV_RTOL,
     constrained_acceleration,
 )
 
@@ -172,12 +174,14 @@ class AffineCounterfactuals:
         }
 
 
-def affine_counterfactuals(
-    plant: AffinePlantState, tau: np.ndarray
-) -> AffineCounterfactuals:
-    """``zvcf/2 = H B tau``. ``full`` is an independent KKT solve.
+def _control_columns(
+    plant: AffinePlantState, tau: Any
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``(tau, per_actuator, H, G)`` — the single implementation of ``H B`` (#16152).
 
-    Preconditions (``ValueError``): finite ``tau`` with length ``n_act``.
+    Column ``i`` of ``per_actuator`` is ``H b_i tau_i`` (ADR-0062 D4), so its sum
+    is ``zvcf/2 = H B tau``. Preconditions (``ValueError``): finite ``tau`` of
+    length ``n_act``, and ``plant.mass`` SPD through ``constraint_operators``.
     """
     from .constrained_ztcf_zvcf import constraint_operators
 
@@ -186,6 +190,29 @@ def affine_counterfactuals(
     require(tau_arr.shape == (n_act,), f"tau must have shape ({n_act},)", tau_arr)
     require(check_finite(tau_arr), "tau must be finite", value=tau_arr)
     h_op, g_op = constraint_operators(plant.mass, plant.constraint_jacobian)
+    return tau_arr, (h_op @ plant.actuation) * tau_arr, h_op, g_op
+
+
+def check_identity_residual(residual: Any, name: str, limit: float = 1e-13) -> None:
+    """Reject a failed ADR-0062 identity even when runtime contracts are off.
+
+    Raises ``ZvcfContractError`` when the array-like ``residual`` is non-empty and
+    holds a non-finite entry or an infinity norm above ``limit``; an empty
+    residual passes — there are no rows to close.
+    """
+    arr = np.asarray(residual, dtype=float)
+    if arr.size and (not np.isfinite(arr).all() or np.linalg.norm(arr, np.inf) > limit):
+        raise ZvcfContractError(f"{name} residual exceeds {limit}")
+
+
+def affine_counterfactuals(
+    plant: AffinePlantState, tau: np.ndarray
+) -> AffineCounterfactuals:
+    """``zvcf/2 = H B tau``. ``full`` is an independent KKT solve.
+
+    Preconditions (``ValueError``): finite ``tau`` with length ``n_act``.
+    """
+    tau_arr, per_actuator, h_op, g_op = _control_columns(plant, tau)
     drift = {
         "gravity": h_op @ -plant.gravity,
         "coriolis": h_op @ -plant.coriolis,
@@ -195,7 +222,6 @@ def affine_counterfactuals(
         "baumgarte": -g_op @ plant.baumgarte,
         "constraint_curvature": -g_op @ plant.constraint_curvature,
     }
-    per_actuator = (h_op @ plant.actuation) * tau_arr
     zvcf = per_actuator.sum(axis=1)
     ztcf = np.sum(list(drift.values()), axis=0)
     static_force = plant.preload - plant.gravity - plant.elastic
@@ -334,3 +360,224 @@ class AffineDecompositionResult:
     zvcf_id = ZVCF_V2_ID
     zvbl_id = ZVBL_V1_ID
     zvcp_id = ZVCP_V1_ID
+
+
+# --- ADR-0062 D4: additive control sub-components ----------------------------
+
+# The two metrics D4 names: M (dynamically consistent) and I (kinematic). An
+# unlabeled task split is invalid, so no other label exists.
+CONTROL_METRIC_LABELS = ("M", "I")
+_PARTITION_COVERAGE = "actuator partition must cover every actuator exactly once"
+
+
+@dataclass(frozen=True)
+class ZvcfControlPartition:
+    """A declared partition of ``zvcf/2`` over the actuators (ADR-0062 D4).
+
+    Invariant: every part is a read-only finite ``(n,)`` vector of one length, so
+    :attr:`total` can neither double-count nor drop a control acceleration.
+    """
+
+    parts: Mapping[str, np.ndarray]
+    zvcf_id = ZVCF_V2_ID
+
+    def __post_init__(self) -> None:
+        """Freeze each part as a read-only ``(n,)`` vector of a shared length."""
+        require(bool(self.parts), "partition needs at least one part", self.parts)
+        frozen: dict[str, np.ndarray] = {}
+        for name, value in self.parts.items():
+            arr = real_array(value, f"part {name!r}")
+            if arr.ndim != 1:
+                raise ZvcfShapeMismatchError(
+                    f"part {name!r} must be 1-D, got {arr.shape}"
+                )
+            arr.flags.writeable = False
+            frozen[str(name)] = arr
+        shapes = {arr.shape for arr in frozen.values()}
+        if len(shapes) != 1:
+            raise ZvcfShapeMismatchError(
+                f"every part must share one length, got {sorted(shapes)}"
+            )
+        object.__setattr__(self, "parts", MappingProxyType(frozen))
+
+    @property
+    def total(self) -> np.ndarray:
+        """Sum of the parts; equals ``zvcf/2`` by the partition postcondition."""
+        return np.sum(list(self.parts.values()), axis=0)
+
+
+def _checked_indices(name: str, indices: Sequence[int], n_act: int) -> list[int]:
+    """Return ``indices`` as distinct ints in ``[0, n_act)``.
+
+    Raises ``ZvcfContractError`` for a bare index, a non-integer or a repeated
+    entry; ``ZvcfShapeMismatchError`` for an actuator the plant lacks.
+    """
+    if isinstance(indices, (str, bytes, int, float, np.integer, np.floating, bool)):
+        raise ZvcfContractError(
+            f"partition part {name!r} needs a sequence of actuator indices, "
+            f"got the single value {indices!r}"
+        )
+    checked: list[int] = []
+    for raw in indices:
+        if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, (int, np.integer)):
+            raise ZvcfContractError(
+                f"partition part {name!r} needs integer actuator indices, got {raw!r}"
+            )
+        index = int(raw)
+        if not 0 <= index < n_act:
+            raise ZvcfShapeMismatchError(
+                f"partition part {name!r} index {index} outside [0, {n_act})"
+            )
+        if index in checked:
+            raise ZvcfContractError(f"partition part {name!r} repeats index {index}")
+        checked.append(index)
+    return checked
+
+
+def zvcf_control_partition(
+    plant: AffinePlantState,
+    tau: Any,
+    groups: Mapping[str, Sequence[int]],
+    *,
+    capability: AdapterCapability,
+) -> ZvcfControlPartition:
+    """Split ``zvcf/2`` over a declared partition of the actuator indices (D4).
+
+    ``groups`` maps each part name -- a golfer's ``"proximal"`` and ``"distal"``
+    sets -- to the actuators whose ``H b_i tau_i`` column it owns.
+
+    Preconditions: ``capability`` is ``direct_operator`` (D5, else
+    ``UnsupportedCounterfactualError``); ``groups`` is a strict cover of
+    ``range(n_act)`` under non-blank names, with integer in-range indices that
+    appear in one part only. Postcondition: the parts sum to the ``zvcf/2`` of
+    ``affine_counterfactuals(plant, tau)`` and carry no passive term, because
+    ``H`` depends on neither ``v`` nor ``tau``.
+    """
+    require_counterfactual_capability(capability, sub_components=True)
+    _tau, columns, _h_op, _g_op = _control_columns(plant, tau)
+    n_act = columns.shape[1]
+    parts: dict[str, np.ndarray] = {}
+    seen: set[int] = set()
+    for raw_name, raw_indices in groups.items():
+        name = str(raw_name).strip()
+        if not name:
+            raise ZvcfContractError("actuator partition names must be non-blank")
+        indices = _checked_indices(name, raw_indices, n_act)
+        if seen.intersection(indices):
+            raise ZvcfContractError(f"partition part {name!r} overlaps another part")
+        seen.update(indices)
+        parts[name] = columns[:, indices].sum(axis=1)
+    if seen != set(range(n_act)):
+        raise ZvcfContractError(_PARTITION_COVERAGE)
+    split = ZvcfControlPartition(parts)
+    check_identity_residual(
+        split.total - columns.sum(axis=1),
+        "zvcf/2 actuator partition",
+        1e-12 * (1.0 + float(np.max(np.abs(split.total)))),
+    )
+    return split
+
+
+def _checked_metric(metric: str) -> str:
+    """Return ``metric`` when it is one of the D4 labels.
+
+    An unlabeled task split is invalid (ADR-0062 D4): ``None``, an empty string
+    and any other label raise ``ZvcfContractError``.
+    """
+    if metric not in CONTROL_METRIC_LABELS:
+        raise ZvcfContractError(
+            f"task split metric must be labeled {CONTROL_METRIC_LABELS}, got {metric!r}"
+        )
+    return metric
+
+
+@dataclass(frozen=True)
+class ZvcfTaskNullSpaceSplit:
+    """Metric-labeled task / null-space split of ``zvcf/2`` (ADR-0062 D4).
+
+    Invariant: ``metric`` carries a :data:`CONTROL_METRIC_LABELS` label, so an
+    unlabeled split cannot be built, and the parts and projector agree on the
+    plant's tangent dimension.
+    """
+
+    task: np.ndarray
+    null_space: np.ndarray
+    metric: str
+    projector: np.ndarray
+    zvcf_id = ZVCF_V2_ID
+
+    def __post_init__(self) -> None:
+        """Validate the metric label, then freeze the arrays read-only."""
+        object.__setattr__(self, "metric", _checked_metric(self.metric))
+        task = real_array(self.task, "task")
+        if task.ndim != 1:
+            raise ZvcfShapeMismatchError(f"task must be 1-D, got {task.shape}")
+        rows: int = int(task.shape[0])
+        task.flags.writeable = False
+        null_space = real_array(self.null_space, "null_space", (rows,))
+        null_space.flags.writeable = False
+        projector = real_array(self.projector, "projector", (rows, rows))
+        projector.flags.writeable = False
+        object.__setattr__(self, "task", task)
+        object.__setattr__(self, "null_space", null_space)
+        object.__setattr__(self, "projector", projector)
+
+
+def zvcf_task_nullspace_split(
+    plant: AffinePlantState,
+    tau: Any,
+    task_jacobian: Any,
+    *,
+    metric: str,
+    capability: AdapterCapability,
+) -> ZvcfTaskNullSpaceSplit:
+    """Split ``zvcf/2`` into its task and null-space parts (ADR-0062 D4).
+
+    For the declared metric ``G`` -- ``M`` is ``plant.mass`` (dynamically
+    consistent), ``I`` the kinematic split -- the oblique projector is
+    ``N_G = G^-1 J_t^T (J_t G^-1 J_t^T)^+ J_t``, the task part is ``N_G a_ZVCF``
+    and the null-space part ``(I - N_G) a_ZVCF``. ``(.)^+`` truncates at the
+    shared ``_PINV_RTOL`` of ``kkt_projector``, so a rank-deficient ``J_t`` is
+    admitted.
+
+    Preconditions: ``capability`` is ``direct_operator`` (D5); ``metric`` is a D4
+    label (an unlabeled split is invalid, ``ZvcfContractError``);
+    ``task_jacobian`` is finite ``(p, n)`` on the tangent space
+    (``ZvcfShapeMismatchError``). ``plant.mass`` is already certified symmetric
+    positive definite when the operators are built, which licenses using it as
+    ``G``. Postconditions: ``task + null_space == zvcf/2``, ``N_G`` is idempotent
+    and ``J_t @ null_space`` vanishes -- the null-space part accelerates no task
+    coordinate. The parts depend on ``G``, so the label is part of the result.
+    """
+    require_counterfactual_capability(capability, sub_components=True)
+    metric = _checked_metric(metric)
+    _tau, columns, _h_op, _g_op = _control_columns(plant, tau)
+    n = columns.shape[0]
+    jac = real_array(task_jacobian, "task_jacobian")
+    if jac.ndim != 2 or jac.shape[1] != n:
+        raise ZvcfShapeMismatchError(
+            f"task_jacobian must have shape (p, {n}), got {jac.shape}"
+        )
+    inverse_metric_jt = jac.T if metric == "I" else np.linalg.solve(plant.mass, jac.T)
+    mobility = jac @ inverse_metric_jt
+    projector = (
+        inverse_metric_jt
+        @ np.linalg.pinv(
+            0.5 * (mobility + mobility.T), rcond=_PINV_RTOL, hermitian=True
+        )
+        @ jac
+    )
+    a_zvcf = columns.sum(axis=1)
+    task = projector @ a_zvcf
+    null_space = a_zvcf - task
+    check_identity_residual(
+        projector @ projector - projector,
+        "task projector idempotence",
+        1e-11 * (1.0 + float(np.linalg.norm(projector, np.inf))),
+    )
+    check_identity_residual(
+        jac @ null_space,
+        "task closure of the null-space part",
+        1e-11 * (1.0 + float(np.linalg.norm(jac @ a_zvcf, np.inf))),
+    )
+    return ZvcfTaskNullSpaceSplit(task, null_space, metric, projector)
