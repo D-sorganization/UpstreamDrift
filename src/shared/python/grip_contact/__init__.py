@@ -237,6 +237,12 @@ from src.shared.python.grip_contact.trajectory_conditioning import (
     unwrap_angular,
 )
 
+# fmt: off
+from src.shared.python.grip_contact.topology import EnergyConservationError, FullBodyV2HandTopology, GripContactContractError, GripTopologyError, PreStartGateError, PreStartGateReceipt, RetentionBoundError, RetentionGripSpec, WeldedGripDocumentError, compute_retention_spec_sha256, require_prestart_gate_cleared  # HRG-H3 (#13191)
+from src.shared.python.grip_contact.pair_contact import PairContactParams, PairContactResult, PairContactState, evaluate_pair_contact, reduce_club_origin_wrench
+from src.shared.python.grip_contact.palm_thumb_pad import PalmThumbPadSpec, ReplayFrame, RetentionReplayReport, evaluate_palm_thumb_retention, run_retention_forward_replay, verify_energy_conservation
+# fmt: on
+
 __all__ = [
     "AllocatedHandContacts",
     "AllocatedPairForce",
