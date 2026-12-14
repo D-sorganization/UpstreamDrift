@@ -15,6 +15,12 @@ With one wrist marker on each forearm the capture cannot fix these offsets
 itself, so the result carries the range the scale takes when each offset is
 wrong by ``offset_doubt_m``. This is an estimate with stated assumptions, not
 a measurement of the joint centres.
+
+#15296 corrected two defects of the first version: each side is now sized
+over its own valid frames, because the driver capture loses the trail
+acromion marker outside the last 128 of 654 frames and one shared window
+throttled the lead arm to it; and the upper arm and forearm scales are
+reported apart, because the marker chords ask for a separate forearm scale.
 """
 
 from __future__ import annotations
@@ -58,19 +64,22 @@ class ArmMarkerSettings:
 
 @dataclass(frozen=True)
 class ArmSizing:
-    """Joint-to-joint arm lengths per side and the scale against de Leva.
+    """Joint-to-joint arm lengths, per-segment scales and marker spread per side.
 
-    ``marker_spread_m`` is the standard deviation over frames of each marker
-    distance (upper arm, forearm): a large value means the markers do not
-    ride one rigid segment pair.
+    Every ``L``/``R``-keyed field is estimated over that side's own valid
+    marker frames (``frames_used``). ``marker_spread_m`` is the standard
+    deviation over those frames of each marker distance (upper arm, forearm):
+    a large value means the markers do not ride one rigid segment pair.
     """
 
     upper_arm_m: dict[str, float]
     forearm_m: dict[str, float]
+    upper_arm_scale: dict[str, float]
+    forearm_scale: dict[str, float]
     arm_scale: float
     arm_scale_range: tuple[float, float]
     marker_spread_m: dict[str, tuple[float, float]]
-    frames_used: int
+    frames_used: dict[str, int]
 
 
 def _lengths(
@@ -116,51 +125,59 @@ def arm_scale_from_markers(
     mass_kg: float,
     settings: ArmMarkerSettings | None = None,
 ) -> ArmSizing:
-    """Arm scale (upper arm plus forearm against de Leva) from marker distances.
+    """Arm scales against de Leva, upper arm and forearm apart, from markers.
 
-    Uses the median distance over the frames where all six arm markers are
-    valid. Preconditions: ``points_m`` is ``(frames, markers, 3)`` and
-    ``valid`` ``(frames, markers)`` in ``labels`` order; the six arm markers
-    are present; at least one frame has them all (``ValueError`` otherwise).
-    Postcondition: ``arm_scale`` lies inside ``arm_scale_range``.
+    Each side uses the median distance over the frames where that side's
+    three markers are valid; the two sides keep separate windows so a marker
+    lost on one arm does not shorten the other arm's data (#15296).
+    Preconditions: ``points_m`` is ``(frames, markers, 3)`` and ``valid``
+    ``(frames, markers)`` in ``labels`` order; the six arm markers are
+    present; every side has at least one valid frame (``ValueError``
+    otherwise). Postcondition: ``arm_scale`` lies inside ``arm_scale_range``.
     """
     s = settings or ArmMarkerSettings()
     points, mask = np.asarray(points_m, dtype=float), np.asarray(valid, dtype=bool)
     if points.shape != (*mask.shape, 3) or mask.shape[1:] != (len(labels),):
         raise ValueError("points, valid and labels disagree in shape")
-    needed = [
-        side + name
+    trio = {
+        side: [side + n for n in (s.shoulder_marker, s.elbow_marker, s.wrist_marker)]
         for side in SIDES
-        for name in (s.shoulder_marker, s.elbow_marker, s.wrist_marker)
-    ]
-    missing = [name for name in needed if name not in labels]
+    }
+    missing = [name for names in trio.values() for name in names if name not in labels]
     if missing:
         raise ValueError(f"capture lacks arm markers: {missing}")
-    index = [list(labels).index(name) for name in needed]
-    frames = mask[:, index].all(axis=1)
-    if not frames.any():
-        raise ValueError("no frame has every arm marker valid")
-    arm = points[frames][:, index].reshape(-1, len(SIDES), 3, 3)
-    upper_d = np.linalg.norm(arm[:, :, 0] - arm[:, :, 1], axis=-1)
-    fore_d = np.linalg.norm(arm[:, :, 1] - arm[:, :, 2], axis=-1)
-    distances = {
-        side: (float(np.median(upper_d[:, k])), float(np.median(fore_d[:, k])))
-        for k, side in enumerate(SIDES)
-    }
-    reference = sum(
-        segment_parameters(stature_m, mass_kg, name).length_m
+    names = [n for side in SIDES for n in trio[side]]
+    index = {name: list(labels).index(name) for name in names}
+    distances: dict[str, tuple[float, float]] = {}
+    frames_used: dict[str, int] = {}
+    spread: dict[str, tuple[float, float]] = {}
+    for side in SIDES:
+        cols = np.array([index[name] for name in trio[side]])
+        frames = mask[:, cols].all(axis=1)
+        if not frames.any():
+            raise ValueError(f"no frame has the {side} arm markers valid")
+        arm = points[frames][:, cols]
+        upper_d = np.linalg.norm(arm[:, 0] - arm[:, 1], axis=-1)
+        fore_d = np.linalg.norm(arm[:, 1] - arm[:, 2], axis=-1)
+        distances[side] = (float(np.median(upper_d)), float(np.median(fore_d)))
+        frames_used[side] = int(frames.sum())
+        spread[side] = (float(upper_d.std()), float(fore_d.std()))
+    length = {
+        name: segment_parameters(stature_m, mass_kg, name).length_m
         for name in ("upper_arm", "forearm")
-    )
+    }
+    reference = length["upper_arm"] + length["forearm"]
     lengths = {side: _lengths(*distances[side], s) for side in SIDES}
     return ArmSizing(
         upper_arm_m={side: lengths[side][0] for side in SIDES},
         forearm_m={side: lengths[side][1] for side in SIDES},
+        upper_arm_scale={
+            side: lengths[side][0] / length["upper_arm"] for side in SIDES
+        },
+        forearm_scale={side: lengths[side][1] / length["forearm"] for side in SIDES},
         arm_scale=sum(sum(pair) for pair in lengths.values())
         / (len(SIDES) * reference),
         arm_scale_range=_scale_range(distances, s, reference),
-        marker_spread_m={
-            side: (float(upper_d[:, k].std()), float(fore_d[:, k].std()))
-            for k, side in enumerate(SIDES)
-        },
-        frames_used=int(frames.sum()),
+        marker_spread_m=spread,
+        frames_used=frames_used,
     )
