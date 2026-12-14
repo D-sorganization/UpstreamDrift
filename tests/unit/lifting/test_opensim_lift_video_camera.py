@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.engines.physics_engines.opensim.python.msk_lift_video_camera import (
+    LIFT_RENDER_TIMEOUT_S,
     LIFT_VIEWS,
     VIEWER_FOV_Y_RAD,
     LiftVideoConfig,
@@ -40,6 +41,21 @@ def test_lift_video_config_validation() -> None:
 
     with pytest.raises(ValueError, match="unknown overlay"):
         LiftVideoConfig(lift="squat", overlay="unsupported")
+
+
+def test_lift_video_config_budget_is_a_finite_positive_wall_clock() -> None:
+    """The render worker's wall-clock budget defaults to the showcase allowance.
+
+    A non-positive or non-finite budget would make ``subprocess`` wait forever or
+    kill the worker instantly, so it is refused where the other render limits are
+    already refused.
+    """
+    assert LiftVideoConfig(lift="squat").timeout_s == LIFT_RENDER_TIMEOUT_S
+    assert LiftVideoConfig(lift="squat", timeout_s=240.0).timeout_s == 240.0
+
+    for unusable in (0.0, -5.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="timeout_s"):
+            LiftVideoConfig(lift="squat", timeout_s=unusable)
 
 
 @pytest.mark.parametrize("view", LIFT_VIEWS)
