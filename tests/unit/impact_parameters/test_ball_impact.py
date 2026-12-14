@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -172,3 +173,24 @@ def test_ud_27_ball_mass_uses_canonical_physics_constant() -> None:
     assert bi.BALL_MASS_KG is GOLF_BALL_MASS_KG, (
         f"BALL_MASS_KG must be canonical GOLF_BALL_MASS_KG from physics_constants, got {type(bi.BALL_MASS_KG)}"
     )
+
+
+def test_ball_impact_passes_the_repo_quality_gate() -> None:
+    """#16716: ``code-quality`` audits every changed product file in full.
+
+    The audit is scoped to changed files but file-wide in what it checks, so
+    an undocumented public property that predates a PR still reddens it.
+    Calling the entry point the workflow runs keeps the finding local instead
+    of CI-only.
+    """
+    from src.tools.code_quality_check import check_file
+
+    module = (
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "shared"
+        / "python"
+        / "impact_parameters"
+        / "ball_impact.py"
+    )
+    assert check_file(module) == []

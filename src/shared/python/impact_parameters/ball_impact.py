@@ -66,18 +66,22 @@ class BallCollision:
 
     @property
     def impulse_magnitude_n_s(self) -> float:
+        """Magnitude ``J`` of the impulse delivered to the ball (N s)."""
         return float(np.linalg.norm(self.impulse_on_ball_n_s))
 
     @property
     def club_normal_speed_change_mps(self) -> float:
+        """Speed the clubhead loses along the face normal, ``J / m`` (m/s)."""
         return self.impulse_magnitude_n_s / self.effective_mass_kg
 
     @property
     def ball_speed_mps(self) -> float:
+        """Launch speed of the ball struck from rest, ``J / m_b`` (m/s)."""
         return self.impulse_magnitude_n_s / self.ball_mass_kg
 
     @property
     def mean_force_on_club_n(self) -> NDArray[np.float64]:
+        """Constant force on the club implied by the contact duration (N)."""
         return self.impulse_on_club_n_s / self.duration_s
 
     @property
