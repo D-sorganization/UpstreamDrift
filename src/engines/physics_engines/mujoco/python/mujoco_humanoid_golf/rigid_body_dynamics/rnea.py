@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from src.shared.python.core.contracts import ensure, require
+
 from ..spatial_algebra import (
     cross_force_fast,
     cross_motion_axis,
@@ -58,29 +60,89 @@ class _RneaScratchBuffers:
         )
 
 
+def _require_finite(name: str, value: np.ndarray) -> None:
+    """Precondition: *value* must contain only finite entries."""
+    require(bool(np.all(np.isfinite(value))), f"{name} must be finite", value=value)
+
+
+def _rnea_validate_model(model: dict) -> int:
+    """Validate the kinematic-tree description and return the body count."""
+    require(isinstance(model, dict), "model must be a dict", value=type(model))
+    require("NB" in model, "model must define 'NB'", value=sorted(model))
+    nb = model["NB"]
+    require(
+        isinstance(nb, (int, np.integer)) and bool(nb > 0),
+        "model['NB'] must be a positive integer",
+        value=nb,
+    )
+    nb = int(nb)
+    for field in ("parent", "jtype", "Xtree", "I"):
+        require(field in model, f"model must define '{field}'", value=sorted(model))
+        require(
+            len(model[field]) == nb,
+            f"model['{field}'] must have length NB={nb}, got {len(model[field])}",
+            value=len(model[field]),
+        )
+    parent = np.asarray(model["parent"])
+    require(
+        parent.shape == (nb,),
+        f"model['parent'] must have shape ({nb},), got {parent.shape}",
+        value=parent,
+    )
+    body_index = np.arange(nb)
+    require(
+        bool(np.all((parent == -1) | ((parent >= 0) & (parent < body_index)))),
+        "model['parent'] must be -1 or a lower body index (topological order)",
+        value=parent,
+    )
+    for field in ("Xtree", "I"):
+        for i, matrix in enumerate(model[field]):
+            array = np.asarray(matrix, dtype=float)
+            require(
+                array.shape == (6, 6),
+                f"model['{field}'][{i}] must be 6x6, got {array.shape}",
+            )
+            _require_finite(f"model['{field}'][{i}]", array)
+    if "gravity" in model:
+        gravity = np.asarray(model["gravity"], dtype=float)
+        require(
+            gravity.shape == (6,),
+            f"model['gravity'] must have shape (6,), got {gravity.shape}",
+        )
+        _require_finite("model['gravity']", gravity)
+    return nb
+
+
 def _rnea_validate_inputs(
     model: dict,
     q: np.ndarray,
     qd: np.ndarray,
     qdd: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    f_ext: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, int]:
     q = np.asarray(q).ravel()
     qd = np.asarray(qd).ravel()
     qdd = np.asarray(qdd).ravel()
 
-    nb = model["NB"]
+    nb = _rnea_validate_model(model)
 
-    if len(q) != nb:
-        msg = f"q must have length {nb}, got {len(q)}"
-        raise ValueError(msg)
-    if len(qd) != nb:
-        msg = f"qd must have length {nb}, got {len(qd)}"
-        raise ValueError(msg)
-    if len(qdd) != nb:
-        msg = f"qdd must have length {nb}, got {len(qdd)}"
-        raise ValueError(msg)
+    for name, value in (("q", q), ("qd", qd), ("qdd", qdd)):
+        if len(value) != nb:
+            msg = f"{name} must have length {nb}, got {len(value)}"
+            raise ValueError(msg)
+        _require_finite(name, value)
 
-    return q, qd, qdd, nb
+    f_ext_array = None
+    if f_ext is not None:
+        f_ext_array = np.asarray(f_ext, dtype=float)
+        require(
+            f_ext_array.shape == (6, nb),
+            f"f_ext must have shape (6, {nb}), got {f_ext_array.shape}",
+            value=f_ext_array.shape,
+        )
+        _require_finite("f_ext", f_ext_array)
+
+    return q, qd, qdd, f_ext_array, nb
 
 
 def _rnea_forward_pass_body(
@@ -221,9 +283,7 @@ def rnea(
         >>> qdd = np.array([0.5, -0.2])
         >>> tau = rnea(model, q, qd, qdd)
     """
-    if model is None:
-        raise ValueError("model must be provided")
-    q, qd, qdd, nb = _rnea_validate_inputs(model, q, qd, qdd)
+    q, qd, qdd, f_ext_array, nb = _rnea_validate_inputs(model, q, qd, qdd, f_ext)
 
     a_grav = model.get("gravity", DEFAULT_GRAVITY)
     neg_a_grav = NEG_DEFAULT_GRAVITY if a_grav is DEFAULT_GRAVITY else -a_grav
@@ -266,8 +326,14 @@ def rnea(
         xup,
         s_subspace_list,
         dof_indices,
-        f_ext,
+        f_ext_array,
         buf,
+    )
+
+    ensure(
+        bool(np.all(np.isfinite(tau))),
+        "tau must be finite for finite inputs",
+        value=tau,
     )
 
     return tau

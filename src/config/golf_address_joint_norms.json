@@ -249,5 +249,37 @@
       "min_limit_margin_deg": 5.0,
       "verified_from_primary": false
     }
-  }
+  },
+  "isb_address_norms_deg": {
+    "trail_shoulder_plane_of_elevation": [48.0, 15.0, -30.0, 135.0, 15.0],
+    "trail_shoulder_elevation": [34.0, 12.0, 0.0, 170.0, 15.0],
+    "trail_shoulder_axial_rotation": [-12.0, 12.0, -90.0, 70.0, 15.0],
+    "lead_shoulder_plane_of_elevation": [72.0, 15.0, -30.0, 135.0, 15.0],
+    "lead_shoulder_elevation": [36.0, 12.0, 0.0, 170.0, 15.0],
+    "lead_shoulder_axial_rotation": [8.0, 12.0, -90.0, 70.0, 15.0],
+    "lead_elbow_flexion": [14.0, 10.0, 0.0, 145.0, 8.0],
+    "trail_elbow_flexion": [18.0, 10.0, 0.0, 145.0, 8.0],
+    "lead_forearm_pronation": [15.0, 15.0, -85.0, 85.0, 15.0],
+    "trail_forearm_pronation": [-10.0, 15.0, -85.0, 85.0, 15.0],
+    "lead_wrist_flexion": [-12.0, 12.0, -70.0, 75.0, 12.0],
+    "trail_wrist_flexion": [-22.0, 12.0, -70.0, 75.0, 12.0],
+    "lead_wrist_deviation": [18.0, 10.0, -20.0, 35.0, 6.0],
+    "trail_wrist_deviation": [14.0, 10.0, -20.0, 35.0, 6.0],
+    "lead_scapula_elevation": [2.0, 8.0, -15.0, 35.0, 5.0],
+    "trail_scapula_elevation": [-2.0, 8.0, -15.0, 35.0, 5.0],
+    "spine_flexion": [32.0, 8.0, -25.0, 65.0, 10.0],
+    "spine_lateral_bend": [7.0, 6.0, -30.0, 30.0, 10.0],
+    "spine_axial_rot": [-2.0, 6.0, -45.0, 45.0, 10.0],
+    "lead_hip_flexion": [34.0, 10.0, -30.0, 120.0, 12.0],
+    "trail_hip_flexion": [34.0, 10.0, -30.0, 120.0, 12.0],
+    "lead_hip_adduction": [-10.0, 8.0, -45.0, 30.0, 10.0],
+    "trail_hip_adduction": [-10.0, 8.0, -45.0, 30.0, 10.0],
+    "lead_hip_rotation": [-8.0, 10.0, -40.0, 40.0, 10.0],
+    "trail_hip_rotation": [-8.0, 10.0, -40.0, 40.0, 10.0],
+    "lead_knee_flexion": [22.0, 8.0, 0.0, 135.0, 8.0],
+    "trail_knee_flexion": [22.0, 8.0, 0.0, 135.0, 8.0],
+    "lead_ankle_dorsiflexion": [8.0, 6.0, -40.0, 20.0, 6.0],
+    "trail_ankle_dorsiflexion": [8.0, 6.0, -40.0, 20.0, 6.0]
+  },
+  "isb_marker_rms_tolerance_m": 0.0005
 }

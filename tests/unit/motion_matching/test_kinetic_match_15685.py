@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -22,7 +23,7 @@ class _Adapter:
 
     coordinate_order = NATIVE
     nv = 9
-    actuated_indices = (6, 7, 8)
+    actuated_indices: tuple[int, ...] = (6, 7, 8)
 
     def compute_mass_and_bias(self, q, v):
         return np.diag(np.arange(1.0, 10.0)), np.zeros(9)
@@ -70,7 +71,7 @@ def _bundle(frames: int = 40, dt: float = 0.01):
 
 
 def _fake_allocate(peak_tau: float = 10.0, grip: float = 100.0, root: float = 0.0):
-    calls = {}
+    calls: dict[str, Any] = {}
 
     def allocate(adapter, t, q, v, a, settings):
         calls.update(q=q, v=v, a=a, t=t)
@@ -257,7 +258,7 @@ def test_the_response_shaft_reports_no_mismatch() -> None:
 
 
 def _fake_track(drift_root: float = 0.0, drift_joint: float = 0.01, peak: float = 12.0):
-    calls = {}
+    calls: dict[str, Any] = {}
 
     def track(spec_bytes, times, q_native, gains):
         calls.update(spec_bytes=spec_bytes, times=times, q=q_native, gains=gains)
@@ -339,7 +340,8 @@ def test_tracker_settings_are_committed_and_validated() -> None:
     with pytest.raises(ValueError, match="tracker"):
         replace(settings, tracker_leg_omega_rad_s=0.0)
     with pytest.raises(ValueError, match="tracker"):
-        replace(settings, tracker_balance=(1.0,))
+        invalid_pair: Any = (1.0,)
+        replace(settings, tracker_balance=invalid_pair)
     with pytest.raises(ValueError, match="tracker"):
         replace(settings, tracker_root_regulation=(-1.0, 2.0))
 
@@ -419,3 +421,84 @@ def test_shaft_actuated_columns_index_a_numpy_vector() -> None:
     tau = np.zeros(adapter.nv)
     tau[wrapped.actuated_indices] = (1.0, 2.0, 3.0)
     np.testing.assert_array_equal(tau[6:], (1.0, 2.0, 3.0))
+
+
+def test_feedback_scores_unfiltered_fit_through_impact_and_all_holds() -> None:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    bundle.reference_q[10, 6] += 1.0  # spike suppressed by the reference filter
+    base, _ = _fake_track(drift_joint=0.0)
+
+    def track(*args):
+        result = base(*args)
+        result.reference_q[21:, 0] += 0.5  # only after impact
+        table = np.repeat(result.efforts, 2, axis=0)
+        table[3, 7] = -600.0
+        result.replay_efforts = lambda: table
+        result.effort_hold_s = result.dt_s / 2
+        return result
+
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    window = receipt["tracking_error"]["through_impact"]
+    assert window["joint_max_abs_rad"] > 0.4
+    assert window["pelvis_translation_max_m"] == pytest.approx(0)
+    assert not window["within_bands"]
+    assert receipt["peaks"]["effort_n_m"] == 600.0
+    assert receipt["peaks"]["effort_time_s"] == pytest.approx(0.015)
+    assert any("peak effort" in reason for reason in receipt["reasons"])
+    assert "minimum-effort" not in receipt["null_space"]
+    assert receipt["settings"]["method"] == receipt["method"]
+
+
+@pytest.mark.parametrize("impact", [-0.01, np.nan, 0.40])
+def test_feedback_rejects_invalid_impact_before_tracking(impact: float) -> None:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    bundle.provenance["impact_time_s"] = impact
+    track, calls = _fake_track()
+    with pytest.raises(ValueError, match="impact_time_s"):
+        km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    assert not calls
+
+
+def test_feedback_rejects_nonfinite_rollout() -> None:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    track, _ = _fake_track(drift_root=np.nan)
+    with pytest.raises(ValueError, match="finite"):
+        km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+
+
+def test_fit_window_interpolates_impact_and_excludes_late_drift() -> None:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    bundle.provenance["impact_time_s"] = 0.205
+    base, _ = _fake_track(drift_joint=0)
+
+    def track(*args):
+        result = base(*args)
+        result.reference_q[21:, 0] = 0.16
+        return result
+
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    window = receipt["tracking_error"]["through_impact"]
+    assert window["within_bands"]
+    assert window["at_impact"]["pelvis_translation_m"] == pytest.approx(0.08)
+    assert receipt["verdict"] == "implausible"
+    bundle.provenance.clear()
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    assert receipt["tracking_error"]["through_impact"] is None
+
+
+def test_feedback_rejects_unaligned_tracker_output() -> None:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    base, _ = _fake_track()
+
+    def track(*args):
+        result = base(*args)
+        result.coordinate_order = ORDER
+        return result
+
+    with pytest.raises(ValueError, match="spec order"):
+        km.feedback_tracked_kinetic_match(bundle, _settings(), track)

@@ -16,7 +16,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 import zipfile
@@ -59,6 +59,15 @@ _FIXED_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _escapes_tree(rel: str) -> bool:
+    """True when a normalized relative name leaves its tree or is absolute."""
+    pure = PurePosixPath(rel)
+    if not rel or pure.is_absolute() or "\\" in rel:
+        return True
+    parts = pure.parts
+    return not parts or ".." in parts or parts[0].endswith(":")
 
 
 def load_manifest(source: Path) -> dict[str, Any]:
@@ -128,6 +137,8 @@ def verified_files(source: Path) -> dict[str, bytes]:
         raise ValueError("SHA256SUMS index is malformed")
     data: dict[str, bytes] = {}
     for rel, digest in listed.items():
+        if _escapes_tree(rel):
+            raise ValueError(f"SHA256SUMS entry escapes the export tree: {rel}")
         path = source / rel
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"not a regular bundle file: {path}")
@@ -136,9 +147,10 @@ def verified_files(source: Path) -> dict[str, bytes]:
             raise ValueError(f"checksum mismatch against SHA256SUMS: {rel}")
         data[rel] = raw
     manifest_bytes = (source / "delivery-manifest.json").read_bytes()
-    bound = _ENTRY.fullmatch(
-        (source / "delivery-manifest.sha256").read_text("utf-8").splitlines()[0]
-    )
+    digest_lines = (source / "delivery-manifest.sha256").read_text("utf-8").splitlines()
+    if not digest_lines:
+        raise ValueError("delivery-manifest.sha256 is empty")
+    bound = _ENTRY.fullmatch(digest_lines[0])
     if bound is None or _sha(manifest_bytes) != bound.group(1):
         raise ValueError("delivery-manifest.sha256 does not bind the manifest")
     data.setdefault("delivery-manifest.json", manifest_bytes)
@@ -225,8 +237,13 @@ def _verification_doc(
     for row in manifest["models"]:
         for variant in row["variants"]:
             folder = f"{BUNDLE_DIRS[variant['mode']]}/{row['player_id']}"
+            xml = members.get(f"{folder}/model.xml")
+            if xml is None:
+                raise ValueError(
+                    f"bundle is missing a core model member: {folder}/model.xml"
+                )
             models[folder] = {
-                "xml_sha256": _sha(members[f"{folder}/model.xml"]),
+                "xml_sha256": _sha(xml),
                 "physics_sha256": variant["physics_sha256"],
                 "dataset_id": variant["import"]["dataset_id"],
                 "native_binding_verified": True,
@@ -268,7 +285,12 @@ def build(source: Path, dest: Path, repo: Path) -> dict[str, Any]:
     mode_by_folder = {folder: mode for mode, folder in BUNDLE_DIRS.items()}
     for folder in BUNDLE_DIRS.values():
         for player in EXPECTED_PLAYERS:
-            receipt = json.loads(members[f"{folder}/{player}/receipt.json"])
+            receipt_raw = members.get(f"{folder}/{player}/receipt.json")
+            if receipt_raw is None:
+                raise ValueError(
+                    f"missing core receipt member: {folder}/{player}/receipt.json"
+                )
+            receipt = json.loads(receipt_raw)
             if receipt.get("player") != player:
                 raise ValueError(f"receipt identity mismatch: {folder}/{player}")
             if receipt.get("mode") != mode_by_folder[folder]:
@@ -501,6 +523,9 @@ def verify(dest: Path) -> dict[str, Any]:
         listed = archive.namelist()
         if len(listed) != len(set(listed)):
             raise ValueError("bundle contains a duplicate member")
+        for name in listed:
+            if _escapes_tree(name) or name.endswith("/"):
+                raise ValueError(f"bundle member name is unsafe: {name}")
         names = set(listed)
         members = {name: archive.read(name) for name in names}
     if "manifest.json" not in members:
