@@ -22,6 +22,7 @@ from src.shared.python.engine_core.counterfactual_contract import (
     COUNTERFACTUAL_DEFINITION_VERSION,
 )
 from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
     full_mass_matrix,
     require_model_and_data,
     require_strict_float64_vector,
@@ -163,6 +164,26 @@ class CounterfactualAnalyzer:
         mujoco.mj_forward(self.model, data)
         return np.array(data.qacc, dtype=np.float64, copy=True)
 
+    def _forward_acceleration_zero_actuation(
+        self,
+        data: mujoco.MjData,
+        qpos: np.ndarray,
+        qvel: np.ndarray | float,
+    ) -> np.ndarray:
+        """Oracle ``qacc`` with applied actuator torque explicitly zero.
+
+        SPEC section 4: ZTCF sets applied torque to zero. Loading
+        ``ctrl=0`` is insufficient for position/velocity servos
+        (``kp>0`` still applies torque when ``q != 0``), so actuation is
+        disabled via ``mjDSBL_ACTUATION`` (saved/restored) instead.
+        """
+        data.qpos[:] = qpos
+        data.qvel[:] = qvel
+        data.ctrl[:] = 0
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+            mujoco.mj_forward(self.model, data)
+        return np.array(data.qacc, dtype=np.float64, copy=True)
+
     def _validate_state(
         self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -225,10 +246,10 @@ class CounterfactualAnalyzer:
         # 1. Compute OBSERVED acceleration (with control)
         qacc_observed = self._validated_observed_acceleration(qpos, qvel, ctrl)
 
-        # 2. Compute COUNTERFACTUAL acceleration (zero control)
-        # Counterfactual acceleration: M * qacc = -bias (ZERO TORQUE)
-        qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, qvel, 0
+        # 2. Compute COUNTERFACTUAL acceleration (zero applied torque).
+        # ctrl=0 alone is not zero torque for position servos (kp>0, q!=0).
+        qacc_counterfactual = self._forward_acceleration_zero_actuation(
+            self._data_counterfactual, qpos, qvel
         )
 
         # 3. Compute DELTA (causal attribution to torques)
@@ -378,9 +399,11 @@ class CounterfactualAnalyzer:
         """
         qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
         qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
-        qacc_observed = self._forward_acceleration(self._data_observed, qpos, qvel, 0)
-        qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, 0, 0
+        qacc_observed = self._forward_acceleration_zero_actuation(
+            self._data_observed, qpos, qvel
+        )
+        qacc_counterfactual = self._forward_acceleration_zero_actuation(
+            self._data_counterfactual, qpos, 0
         )
         delta_qacc = qacc_observed - qacc_counterfactual
         return CounterfactualResult(

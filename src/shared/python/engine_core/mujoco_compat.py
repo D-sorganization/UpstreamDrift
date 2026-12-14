@@ -10,6 +10,8 @@ argument validation shared by the MuJoCo analyzers and MJCF exporter.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -17,11 +19,36 @@ import numpy as np
 from src.shared.python.contracts import ensure
 
 __all__ = [
+    "actuation_disabled",
     "copy_mjdata_state",
     "full_mass_matrix",
     "require_model_and_data",
     "require_strict_float64_vector",
 ]
+
+
+@contextmanager
+def actuation_disabled(model: Any, disable_bit: int) -> Iterator[None]:
+    """Disable applied actuator torque for the enclosed forwards (SPEC section 4).
+
+    ZTCF/drift set applied torque to zero. ``ctrl=0`` does not achieve that
+    for position/velocity servo actuators (``kp>0`` applies torque at
+    ``ctrl=0`` whenever ``q != 0``), so callers set ``mjDSBL_ACTUATION`` on
+    ``model.opt.disableflags`` and restore the saved flags on exit.
+
+    Preconditions:
+        ``model`` is not None and ``disable_bit`` is the caller's
+        ``mjtDisableBit.mjDSBL_ACTUATION`` value.
+
+    Postconditions:
+        ``model.opt.disableflags`` is restored even if the block raises.
+    """
+    saved = model.opt.disableflags
+    model.opt.disableflags = saved | disable_bit
+    try:
+        yield
+    finally:
+        model.opt.disableflags = saved
 
 
 def copy_mjdata_state(dst: Any, src: Any) -> None:

@@ -9,14 +9,13 @@ design guidelines Section F. It decomposes motion and acceleration into:
 Reference: docs/assessments/project_design_guidelines.qmd Section F
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 
 import mujoco
 import numpy as np
 
 from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
     full_mass_matrix,
     require_model_and_data,
     require_strict_float64_vector,
@@ -24,21 +23,6 @@ from src.shared.python.engine_core.mujoco_compat import (
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
-
-
-@contextmanager
-def _zero_actuator_torque(model: mujoco.MjModel) -> Iterator[None]:
-    """Generate no actuator force inside the block, restoring the model as found.
-
-    ``mjDSBL_ACTUATION`` is model-level state shared with the caller, so the
-    previous flag word is restored on every exit path, exceptions included.
-    """
-    saved_flags = int(model.opt.disableflags)
-    model.opt.disableflags = saved_flags | int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
-    try:
-        yield
-    finally:
-        model.opt.disableflags = saved_flags
 
 
 @dataclass
@@ -188,10 +172,10 @@ class DriftControlDecomposer:
         self._data_drift.qvel[:] = qvel
         self._data_drift.ctrl[:] = 0
 
-        # Zero torque, not zero command: a position/velocity servo still emits
-        # kp*(ctrl - (q - q0)) - kv*qdot at ctrl=0, which belongs to the control
-        # term and would otherwise leak into drift (#16729).
-        with _zero_actuator_torque(self.model):
+        # Drift is ZTCF: applied torque explicitly zero (SPEC section 4).
+        # ctrl=0 alone still applies torque for position servos (kp>0, q!=0)
+        # and would leak that control term into drift (#16729).
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
             mujoco.mj_forward(self.model, self._data_drift)
 
             M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)

@@ -208,6 +208,76 @@ def test_tv08_holds_and_ledgers_untouched() -> None:
         )
 
 
+POSITION_SERVO_MJCF = """
+<mujoco model="position_servo_oracle_16527">
+  <option timestep="0.001" gravity="0 0 -9.80665" integrator="RK4"/>
+  <worldbody>
+    <body name="link" pos="0 0 1.0">
+      <joint name="hinge" type="hinge" axis="0 1 0" damping="0.1"/>
+      <inertial pos="0 0 -0.3" mass="1.5" diaginertia="0.05 0.05 0.005"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.6" size="0.03" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="servo" joint="hinge" kp="25.0" kv="1.5"/>
+  </actuator>
+</mujoco>
+"""
+
+
+def _zero_actuation_qacc(model, qpos, qvel):
+    """Independent oracle: applied actuator torque disabled, not ctrl=0."""
+    data = mujoco.MjData(model)
+    data.qpos[:] = qpos
+    data.qvel[:] = qvel
+    saved = model.opt.disableflags
+    model.opt.disableflags = saved | mujoco.mjtDisableBit.mjDSBL_ACTUATION
+    try:
+        mujoco.mj_forward(model, data)
+    finally:
+        model.opt.disableflags = saved
+    return np.array(data.qacc, dtype=np.float64, copy=True), data
+
+
+def test_tv10_ztcf_zeroes_position_servo_torque_not_just_ctrl() -> None:
+    # SPEC section 4: ZTCF sets applied torque to zero. A position servo
+    # (kp>0) applies kp*(ctrl-q) even at ctrl=0, so ctrl=0 is not zero
+    # torque when q != 0; the drift must disable actuation explicitly.
+    model = mujoco.MjModel.from_xml_string(POSITION_SERVO_MJCF)
+    qpos = np.array([0.7], dtype=np.float64)
+    qvel = np.array([0.4], dtype=np.float64)
+    ctrl = np.array([0.0], dtype=np.float64)
+    exp_drift, servo_data = _zero_actuation_qacc(model, qpos, qvel)
+    assert abs(servo_data.qfrc_actuator[0]) < 1e-12
+    ctrl_zero = _oracle_qacc(model, qpos, qvel, ctrl)
+    assert not np.allclose(ctrl_zero, exp_drift, atol=1e-9), (
+        "fixture must distinguish ctrl=0 from disabled actuation"
+    )
+    ztcf = CounterfactualAnalyzer(model).ztcf(qpos, qvel, ctrl)
+    np.testing.assert_allclose(
+        ztcf.counterfactual_acceleration, exp_drift, rtol=1e-11, atol=1e-11
+    )
+    # The velocity-effect path (zero-velocity zero-torque) is also
+    # zero-torque: both its legs disable actuation.
+    exp_obs, _ = _zero_actuation_qacc(model, qpos, qvel)
+    exp_rest, _ = _zero_actuation_qacc(model, qpos, np.zeros(1))
+    zvzt = CounterfactualAnalyzer(model).zero_velocity_zero_torque(qpos, qvel)
+    np.testing.assert_allclose(
+        zvzt.observed_acceleration, exp_obs, rtol=1e-11, atol=1e-11
+    )
+    np.testing.assert_allclose(
+        zvzt.counterfactual_acceleration, exp_rest, rtol=1e-11, atol=1e-11
+    )
+    np.testing.assert_allclose(
+        zvzt.velocity_attributed_effect, exp_obs - exp_rest, rtol=1e-11, atol=1e-11
+    )
+    # Drift-control decomposition shares the ZTCF drift definition.
+    drift = DriftControlDecomposer(model).decompose(qpos, qvel, ctrl)
+    np.testing.assert_allclose(
+        drift.drift_acceleration, exp_drift, rtol=1e-11, atol=1e-11
+    )
+
+
 def test_tv09_forward_acceleration_has_no_dead_actuation_param() -> None:
     # Review of #16682: ``include_actuation`` was accepted then discarded;
     # actuation is selected by the loaded ``ctrl`` vector alone.
