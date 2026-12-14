@@ -467,6 +467,13 @@ class CanonicalSwingTrajectory:
         0.0,
         -GRAVITY_M_S2,
     )
+    club_tracking_mode: str = "absent"
+    has_calibrated_grf: bool = False
+
+    @property
+    def positions_m(self) -> np.ndarray:
+        """Tracked keypoint positions in metres (alias for keypoints.positions_m)."""
+        return self.keypoints.positions_m
 
     def __post_init__(self) -> None:
         if not isinstance(self.events, SwingEventsV1):
@@ -493,6 +500,14 @@ class CanonicalSwingTrajectory:
             )
         if not isinstance(self.units, UnitDeclarationV1):
             raise TrajectorySchemaError("units must be a UnitDeclarationV1")
+        if not isinstance(self.club_tracking_mode, str) or not self.club_tracking_mode:
+            raise TrajectorySchemaError("club_tracking_mode must be a non-empty string")
+        if not isinstance(self.has_calibrated_grf, bool):
+            raise TrajectorySchemaError("has_calibrated_grf must be a bool")
+        if self.has_calibrated_grf and self.force_plates is None:
+            raise TrajectorySchemaError(
+                "has_calibrated_grf requires a calibrated force_plates stream"
+            )
         self.events.require_within(
             float(self.keypoints.time_s[0]), float(self.keypoints.time_s[-1])
         )
