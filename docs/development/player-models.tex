@@ -215,9 +215,10 @@ Schlee, Miller and Trevino opt in using the selected dated roster source in
 their profile. The 1984 O'Grady and 1971 Trevino alternatives remain recorded
 as conflicting published values. The resulting bounded estimate uses the
 range $[-1,1]$; source values do not establish capture-specific girth or
-composition. Moe Norman's mass is unmeasured, so the catalog stores it as
-unknown with prior bounds rather than a fabricated weight; his physical frame
-prior remains explicitly unknown and defaults to zero.
+composition. Moe Norman's mass is unmeasured, so the catalog keeps an 80 kg
+unmeasured provisional modeling estimate inside its documented prior bounds and
+labels it \texttt{mass\_status} unknown rather than a sourced weight; his
+physical frame prior remains explicitly unknown and defaults to zero.
 \section{Likeness Provenance and Non-Inference (15920)}
 Portrait and build likeness tuning never establishes anatomy. Every catalog
 entry carries a \texttt{provenance} block with its era target, an explicit
@@ -230,12 +231,16 @@ block names semantic channels (skin, lip, iris, hair, brow, facial hair,
 apparel, collar) as bounded sRGB(A) values with opaque alpha; it is purely
 visual, so \texttt{physics\_spec\_sha256} of the pinned C3D driver reference is
 invariant under every golfer's appearance document.
-Moe Norman's mass is unmeasured, so the catalog stores \texttt{mass\_kg} null
-with \texttt{mass\_status} unknown and \texttt{mass\_prior\_bounds\_kg}
-[75,105]; \texttt{mass\_prior()} returns the unknown status, a
-\texttt{height\_mass} frame prior refuses to run, and a bounded override inside
-those bounds is recorded (never labelled measured). Required render views for
-visual inspection are \texttt{front}, \texttt{profile},
+Moe Norman's mass is unmeasured, so the catalog keeps \texttt{mass\_kg} 80.0 kg
+as an unmeasured provisional modeling estimate with \texttt{mass\_status}
+unknown and \texttt{mass\_prior\_bounds\_kg} [75,105] kg, while the
+\texttt{provenance} anthropometry claims no published mass;
+\texttt{mass\_prior()} resolves to \texttt{provisional\_estimate}, a
+\texttt{height\_mass} frame prior refuses to run on an unmeasured mass, and a
+bounded override inside those bounds is recorded as
+\texttt{bounded\_override} in the calibration receipt (never labelled
+measured). Required render views for visual inspection are \texttt{front},
+\texttt{profile},
 \texttt{three\_quarter}, \texttt{full\_body\_desktop\_1280} and
 \texttt{full\_body\_phone\_390x844}; this change ships no rendered acceptance
 and leaves that visual QC deferred.

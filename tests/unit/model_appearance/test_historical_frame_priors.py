@@ -40,7 +40,8 @@ def test_moe_norman_weight_is_unknown():
     assert "frame_prior" in profile and profile["frame_prior"] is None
     prior = frame_prior(profile)
     assert prior["method"] == "unknown" and prior["value"] == 0.0
-    assert prior["mass_status"] == "unknown" and prior["mass_kg"] is None
+    assert prior["mass_status"] == "unknown"
+    assert prior["mass_kg"] == profile["mass_kg"]
     assert prior["mass_prior_bounds_kg"] == [75.0, 105.0]
     assert "unmeasured" in profile["limitations"][0]
 

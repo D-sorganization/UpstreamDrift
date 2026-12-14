@@ -1296,10 +1296,10 @@
     "moe_norman": {
       "display_name": "Moe Norman",
       "stature_m": 1.7272,
-      "mass_kg": null,
+      "mass_kg": 80.0,
       "mass_status": "unknown",
       "mass_prior_bounds_kg": [75.0, 105.0],
-      "mass_uncertainty_note": "Moe Norman's playing mass is unmeasured: no reliable primary record exists; the 75-105 kg bounds are a documented prior for sensitivity tests, never a measurement.",
+      "mass_uncertainty_note": "Moe Norman's playing mass is unmeasured: no reliable primary record exists, so mass_kg is an unmeasured provisional modeling estimate kept inside the documented 75-105 kg prior bounds, never a measurement.",
       "frame_prior": null,
       "sources": [
         {
@@ -1314,7 +1314,7 @@
         }
       ],
       "limitations": [
-        "The catalog mass is unmeasured: no reliable primary record exists, so it is stored as unknown with 75-105 kg prior bounds and sized candidates use an explicitly recorded bounded sensitivity override. The 1987 height is a reported approximation and may not characterize later-life footage.",
+        "The 80 kg mass is an unmeasured provisional modeling estimate, not a sourced weight: no reliable primary record exists, so mass_status stays unknown with 75-105 kg prior bounds, and a candidate sized away from it records an explicit bounded sensitivity override. The 1987 height is a reported approximation and may not characterize later-life footage.",
         "Listed dimensions and historical photos do not establish capture-specific segment measurements; segment inertia is estimated.",
         "Face, grooming and clothing are stylized approximations; video presentation time is not a calibrated motion clock."
       ],
@@ -1326,9 +1326,9 @@
           "stature_m": 1.7272,
           "mass_kg": null,
           "mass_status": "unknown",
-          "uncertainty": "No reliable primary mass record; 75-105 kg bounds are a documented prior, not a measurement."
+          "uncertainty": "No reliable primary mass record exists, so no published mass is claimed; the catalog mass_kg is a provisional modeling estimate bounded by the documented 75-105 kg prior, not a measurement."
         },
-        "subjective_likeness_notes": "Flat swing-era look, greying hair and a lean build follow the cited later-life footage and 1987 profile; the mass is deliberately not invented.",
+        "subjective_likeness_notes": "Flat swing-era look, greying hair and a lean build follow the cited later-life footage and 1987 profile; no mass is presented as measured.",
         "uncertainty_notes": "The true playing mass is unmeasured and the 1987 height is an approximation; the 75-105 kg prior bounds are wide and footage lineage is uncertain.",
         "source_receipt_ids": [
           "moe_norman_source_1",

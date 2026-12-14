@@ -57,9 +57,11 @@ def mass_prior(
 ) -> dict[str, Any]:
     """Resolve a profile's mass, or a bounded sensitivity override when unknown.
 
-    Postcondition: an unmeasured mass is never labelled measured.  An override
-    is accepted only for an ``unknown`` profile and must lie inside that
-    profile's documented prior bounds; a published mass rejects overrides.
+    Postcondition: an unmeasured mass is never labelled measured or published.
+    An ``unknown`` profile still carries a provisional catalog mass, which is
+    reported as ``provisional_estimate``; an override is accepted only for such
+    a profile and must lie inside its documented prior bounds.  A published
+    mass rejects overrides.
     """
     status = profile.get("mass_status", "published")
     if status not in ("published", "unknown"):
@@ -76,10 +78,15 @@ def mass_prior(
         low, high = float(bounds[0]), float(bounds[1])
         note = profile.get("mass_uncertainty_note")
         uncertainty_note = str(note).strip() if note else "mass is unmeasured"
+        provisional = profile.get("mass_kg")
+        if not _finite_number(provisional) or not low <= provisional <= high:
+            raise ValueError(
+                f"unknown mass needs a provisional mass_kg within [{low}, {high}] kg"
+            )
         if override_kg is None:
             return {
-                "status": "unknown",
-                "mass_kg": None,
+                "status": "provisional_estimate",
+                "mass_kg": float(provisional),
                 "bounds_kg": [low, high],
                 "uncertainty_note": uncertainty_note,
             }
@@ -105,8 +112,9 @@ def frame_prior(profile: str | Mapping[str, Any]) -> dict[str, Any]:
     """Resolve an explicit frame assumption and its non-physical provenance.
 
     ``profile`` may be a catalog slug or an already-loaded profile mapping.
-    An unmeasured mass is reported as unknown with its documented prior bounds
-    rather than being silently invented (#15920, Moe Norman).
+    An unmeasured mass keeps its ``unknown`` status and reports the provisional
+    catalog estimate with its documented prior bounds, rather than being
+    silently invented (#15920, Moe Norman).
     """
     if isinstance(profile, str):
         profile = player_profile(profile)
@@ -116,8 +124,8 @@ def frame_prior(profile: str | Mapping[str, Any]) -> dict[str, Any]:
         if profile.get("mass_status") == "unknown":
             resolved = mass_prior(profile)
             prior.update(
-                mass_status=resolved["status"],
-                mass_kg=None,
+                mass_status=profile["mass_status"],
+                mass_kg=resolved["mass_kg"],
                 mass_prior_bounds_kg=resolved["bounds_kg"],
                 uncertainty_note=resolved["uncertainty_note"],
             )
@@ -137,6 +145,10 @@ def frame_prior(profile: str | Mapping[str, Any]) -> dict[str, Any]:
         return {"method": method, "value": float(value), "rationale": reason}
     if method != "height_mass":
         raise ValueError("unknown frame prior method")
+    if profile.get("mass_status") == "unknown":
+        raise ValueError(
+            "height_mass prior needs a sourced mass; the catalog mass is unmeasured"
+        )
     height, mass = profile.get("stature_m"), profile.get("mass_kg")
     if any(not _finite_number(v) or v <= 0 for v in (height, mass)):
         raise ValueError("frame proxy needs finite positive stature and mass")
@@ -187,8 +199,9 @@ def build_player_spec(
     ``club_spec`` restates ``club`` with the player's own published club (#16097)
     and is recorded in the calibration receipt.  ``mass_override_kg`` supplies a
     bounded sensitivity mass for a golfer whose true mass is unmeasured
-    (#15920); without one, the midpoint of the documented prior bounds is used
-    and recorded as a bounded override, never as a measurement.
+    (#15920); without one, the catalog's provisional estimate is used.  Either
+    way the resolution is recorded in the calibration receipt and is never
+    labelled a measurement.
     """
     from src.shared.python.model_appearance.player_stature import (
         build_stature_calibrated,
@@ -196,17 +209,6 @@ def build_player_spec(
 
     profile = player_profile(player)
     mass = mass_prior(profile, mass_override_kg)
-    if mass["mass_kg"] is None:
-        low, high = mass["bounds_kg"]
-        mass = {
-            **mass,
-            "status": "bounded_override",
-            "mass_kg": (low + high) / 2.0,
-            "override_rationale": (
-                "midpoint of the documented prior bounds; a sensitivity "
-                "default, not a measurement"
-            ),
-        }
     spec, calibration = build_stature_calibrated(
         profile["stature_m"],
         mass["mass_kg"],

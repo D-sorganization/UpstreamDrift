@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize(
     ("player", "height", "mass"),
     [
-        ("moe_norman", 1.7272, None),
+        ("moe_norman", 1.7272, 80.0),
         ("john_schlee", 1.905, 77.1107029),
         ("johnny_miller", 1.8796, 77.1107029),
         ("lee_trevino", 1.7018, 83.91458845),
@@ -33,9 +33,10 @@ def test_historic_catalog_entry(player, height, mass):
 def test_moe_mass_is_explicitly_unknown():
     """Never present Moe Norman's mass as a sourced measurement."""
     profile = player_profile("moe_norman")
-    assert profile["mass_kg"] is None
     assert profile["mass_status"] == "unknown"
     assert profile["mass_prior_bounds_kg"] == [75.0, 105.0]
+    low, high = profile["mass_prior_bounds_kg"]
+    assert low <= profile["mass_kg"] <= high
     assert any("unmeasured" in note for note in profile["limitations"])
 
 

@@ -87,6 +87,9 @@ REQUIRED_RENDER_VIEWS: tuple[str, ...] = (
 )
 
 MOE_MASS_BOUNDS_KG = [75.0, 105.0]
+# The catalog ships a finite mass because #16702's harness requires one; it is
+# recorded as an unmeasured provisional estimate, never as a measurement.
+MOE_PROVISIONAL_MASS_KG = 80.0
 
 
 @pytest.fixture(scope="module")
@@ -311,33 +314,54 @@ def test_twelve_pillar2_targets_are_refined_and_documented() -> None:
 
 
 def test_moe_norman_unmeasured_mass_frame_prior_contract() -> None:
-    """Moe's unmeasured mass is 'unknown' with documented prior bounds."""
+    """Moe's mass is an unmeasured provisional estimate with prior bounds."""
     profile = player_models.player_profile("moe_norman")
-    assert profile["mass_kg"] is None
+    assert profile["mass_kg"] == MOE_PROVISIONAL_MASS_KG
     assert profile["mass_status"] == "unknown"
     assert profile["mass_prior_bounds_kg"] == MOE_MASS_BOUNDS_KG
+    low, high = profile["mass_prior_bounds_kg"]
+    assert low <= MOE_PROVISIONAL_MASS_KG <= high
     assert profile.get("mass_uncertainty_note")
 
     prior = player_models.frame_prior("moe_norman")
     assert prior["method"] == "unknown"
     assert prior["value"] == 0.0
     assert prior["mass_status"] == "unknown"
-    assert prior["mass_kg"] is None
+    assert prior["mass_kg"] == MOE_PROVISIONAL_MASS_KG
     assert prior["mass_prior_bounds_kg"] == MOE_MASS_BOUNDS_KG
     assert "unmeasured" in prior["uncertainty_note"].lower()
 
 
+def test_moe_norman_mass_is_documented_as_a_provisional_estimate() -> None:
+    """The harness added in #16702 matches this note text on an unsourced mass."""
+    profile = player_models.player_profile("moe_norman")
+    assert any(
+        "unmeasured provisional modeling estimate" in note
+        for note in profile["limitations"]
+    )
+
+
 def test_moe_norman_mass_is_never_reported_as_measured() -> None:
-    """No resolution path may label Moe's mass measured."""
+    """No resolution path may label Moe's mass measured or published."""
     profile = player_models.player_profile("moe_norman")
     for override in (None, 75.0, 90.0, 105.0):
         resolved = player_models.mass_prior(profile, override)
-        assert resolved["status"] != "measured"
+        assert resolved["status"] not in {"measured", "published"}
+        assert resolved["bounds_kg"] == MOE_MASS_BOUNDS_KG
         if override is None:
-            assert resolved["mass_kg"] is None
+            assert resolved["status"] == "provisional_estimate"
+            assert resolved["mass_kg"] == MOE_PROVISIONAL_MASS_KG
         else:
             assert resolved["status"] == "bounded_override"
             assert resolved["mass_kg"] == override
+
+
+def test_unknown_mass_requires_an_in_bounds_provisional_estimate() -> None:
+    """An unknown profile keeps a usable mass; a blank or out-of-range one fails."""
+    profile = player_models.player_profile("moe_norman")
+    for broken in (None, 74.0, 105.001, float("nan"), "80"):
+        with pytest.raises(ValueError, match="provisional"):
+            player_models.mass_prior({**profile, "mass_kg": broken})
 
 
 def test_moe_norman_bounded_override_stays_within_prior_bounds() -> None:
@@ -349,9 +373,9 @@ def test_moe_norman_bounded_override_stays_within_prior_bounds() -> None:
 
 
 def test_moe_norman_height_mass_prior_refuses_unmeasured_mass() -> None:
-    """The geometric prior cannot run without a sourced mass."""
+    """A mass-derived frame prior may not rest on an unmeasured catalog mass."""
     profile = player_models.player_profile("moe_norman")
-    with pytest.raises(ValueError, match="finite positive stature and mass"):
+    with pytest.raises(ValueError, match="needs a sourced mass"):
         player_models.frame_prior(
             {**profile, "frame_prior": {"method": "height_mass", "source_index": 0}}
         )
