@@ -20,7 +20,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import Element  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction and typing only; parsing is defused
 
 from defusedxml.ElementTree import parse as safe_parse
 
