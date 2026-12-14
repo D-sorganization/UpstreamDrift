@@ -40,15 +40,11 @@ from src.shared.python.physics.water_hazard import (
 )
 from src.shared.python.physics.cross_engine_parity_contract import (
     CanonicalBodyInertiaV1,
-    CapabilityMatrixCellV2,
     CrossEngineParityContractError,
-    DynamicsQueryProtocol,
     ParityToleranceSpecV1,
     ParityVerdictV1,
-    SimulationOutputV1,
     canonicalize_quaternion_wxyz,
     evaluate_cross_engine_parity,
-    validate_capability_matrix_v2,
     verify_spatial_inertia_spd,
 )
 
@@ -85,14 +81,10 @@ __all__: list[str] = [
     "interpolate_contact_trajectory_frames",
     # Cross-engine parity contracts (#15794)
     "CanonicalBodyInertiaV1",
-    "CapabilityMatrixCellV2",
     "CrossEngineParityContractError",
-    "DynamicsQueryProtocol",
     "ParityToleranceSpecV1",
     "ParityVerdictV1",
-    "SimulationOutputV1",
     "canonicalize_quaternion_wxyz",
     "evaluate_cross_engine_parity",
-    "validate_capability_matrix_v2",
     "verify_spatial_inertia_spd",
 ]

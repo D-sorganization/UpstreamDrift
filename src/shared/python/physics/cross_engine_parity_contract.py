@@ -1,14 +1,51 @@
-"""Cross-engine parity contracts (#15794): SI/z_up_rh, wxyz, SPD inertia."""
+"""Cross-engine parity contracts (#15794): SI/z_up_rh, wxyz, SPD inertia.
 
-import re
-from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+This module adds only the per-body inertial checks, the wxyz hemisphere
+canonicalization, and the reference-vs-candidate parity evaluation. The
+contracts it used to restate stay canonical on main and are reused here:
+
+* ``hand_load_nullspace.simulation_output`` owns the frozen serializable
+  ``SimulationOutput`` and the separate live ``DynamicsQuery`` seam (both are
+  re-exported below so parity consumers import the one contract).
+* ``parity_tolerances_loader`` owns the registered numerical budgets: every
+  tolerance field is checked against ``parity_tolerances.yaml`` so a caller
+  cannot widen a gate at the call site.
+* ``scripts/validate_parity_capability_matrix`` owns the six-engine
+  capability-matrix gate and its claim-expiry rule; the engine set used here
+  is derived from the same committed v2 matrix.
+"""
+
+from dataclasses import dataclass
+
 import numpy as np
 
+from src.config.parity_adapter_conformance import (
+    COMPARATOR_ENGINES,
+    REFERENCE_ENGINE,
+)
+from src.config.parity_tolerances_loader import (
+    ParityToleranceError,
+    require_within_registered_budget,
+)
+from src.shared.python.hand_load_nullspace.simulation_output import (
+    DynamicsQuery,
+    SimulationOutput,
+)
+
+__all__ = [
+    "CanonicalBodyInertiaV1",
+    "CrossEngineParityContractError",
+    "DynamicsQuery",
+    "ParityToleranceSpecV1",
+    "ParityVerdictV1",
+    "SimulationOutput",
+    "canonicalize_quaternion_wxyz",
+    "evaluate_cross_engine_parity",
+    "verify_spatial_inertia_spd",
+]
+
 Arr = np.ndarray
-_ENGINES: frozenset[str] = frozenset({"mujoco", "drake", "pinocchio", "opensim"})
-_SHA = re.compile(r"^[0-9a-f]{64}$")
-_ARR_NAMES = ("time_s", "qpos", "qvel", "qacc", "tau_applied")
+_ENGINES: frozenset[str] = frozenset({REFERENCE_ENGINE, *COMPARATOR_ENGINES})
 _METRIC_KEYS = frozenset(
     {
         "pos_err_m",
@@ -67,23 +104,29 @@ def _pair(r: object, c: object, n: str, nd: int) -> tuple[Arr, Arr] | None:
     return a, b
 
 
-_TOLERANCE_FIELDS = (
-    "pos_m",
-    "ang_rad",
-    "rel_l2",
-    "torque_floor_nm",
-    "grip_closure_m",
-    "tip_deflection_m",
-    "modal_freq_rel",
-    "net_impulse_rel",
-    "cop_rms_m",
-    "vertical_load_threshold_n",
+#: Tolerance field -> (registered regime, registered bound, SI unit scale).
+_TOLERANCE_BUDGETS = (
+    ("pos_m", "prescribed_kinematics", "landmark_error_mm", 1.0e-3),
+    ("ang_rad", "prescribed_kinematics", "angular_error_mrad", 1.0e-3),
+    ("rel_l2", "instantaneous_dynamics", "relative_l2", 1.0),
+    ("torque_floor_nm", "instantaneous_dynamics", "torque_floor_nm", 1.0),
+    ("grip_closure_m", "grip_flexible_shaft", "loop_closure_mm", 1.0e-3),
+    ("tip_deflection_m", "grip_flexible_shaft", "tip_deflection_mm", 1.0e-3),
+    (
+        "modal_freq_rel",
+        "grip_flexible_shaft",
+        "modal_frequency_relative_error",
+        1.0,
+    ),
+    ("net_impulse_rel", "ground_contact", "net_impulse_relative_error", 1.0),
+    ("cop_rms_m", "ground_contact", "cop_rms_mm", 1.0e-3),
+    ("vertical_load_threshold_n", "ground_contact", "vertical_load_threshold_n", 1.0),
 )
 
 
 @dataclass(frozen=True)
 class ParityToleranceSpecV1:
-    """Versioned numerical gates (parity_tolerances_v1)."""
+    """Versioned numerical gates, each bounded by its registered budget."""
 
     tolerance_id: str
     schema_version: str
@@ -102,10 +145,18 @@ class ParityToleranceSpecV1:
         _req(self.schema_version == "parity_tolerances_v1", "bad schema_version")
         _req(bool(self.tolerance_id), "empty tolerance_id")
         sa = object.__setattr__
-        for name in _TOLERANCE_FIELDS:
-            raw = getattr(self, name)
-            _req(not isinstance(raw, str), f"bad {name}")
-            sa(self, name, _scalar(name, raw, True))
+        for name, budget, bound, scale in _TOLERANCE_BUDGETS:
+            try:
+                value = require_within_registered_budget(
+                    getattr(self, name),
+                    budget,
+                    bound,
+                    unit_scale=scale,
+                    parameter=name,
+                )
+            except ParityToleranceError as exc:
+                raise CrossEngineParityContractError(str(exc)) from exc
+            sa(self, name, value)
 
 
 @dataclass(frozen=True)
@@ -144,90 +195,6 @@ def canonicalize_quaternion_wxyz(q: Arr) -> Arr:
     out = q / norm
     first = next((float(c) for c in out if abs(float(c)) > 1.0e-12), 0.0)
     return -out if first < 0.0 else out.copy()
-
-
-@dataclass(frozen=True)
-class SimulationOutputV1:
-    """Frozen serialized output only; live operators belong to DynamicsQuery."""
-
-    engine_id: str
-    model_sha256: str
-    fixture_id: str
-    tolerance_id: str
-    frame_id: str
-    time_s: Arr
-    qpos: Arr
-    qvel: Arr
-    qacc: Arr
-    tau_applied: Arr
-    grf_wrenches: Arr | None = None
-
-    def __post_init__(self) -> None:
-        _req(not any(callable(getattr(self, n)) for n in _ARR_NAMES), "live handle")
-        _req(self.engine_id in _ENGINES, f"bad engine {self.engine_id}")
-        _req(self.frame_id == "z_up_rh", "bad frame_id")
-        _req(bool(_SHA.match(self.model_sha256 or "")), "bad model_sha256")
-        t = _arr("time_s", self.time_s, 1)
-        for n in _ARR_NAMES[1:]:
-            _req(_arr(n, getattr(self, n), 2).shape[0] == len(t), f"rows {n}")
-
-
-@runtime_checkable
-class DynamicsQueryProtocol(Protocol):
-    """Live state-dependent operators, kept separate from SimulationOutputV1."""
-
-    def mass_matrix(self, q: Arr) -> Arr:
-        """Return generalized mass matrix M(q) at configuration *q*."""
-
-    def bias_forces(self, q: Arr, v: Arr) -> Arr:
-        """Return Coriolis, centrifugal, and gravity bias forces at (q, v)."""
-
-    def midhand_jacobian(self, q: Arr) -> Arr:
-        """Return mid-hand spatial Jacobian at configuration *q*."""
-
-
-@dataclass(frozen=True)
-class CapabilityMatrixCellV2:
-    """One engine row of a capability in engine_capability_matrix v2."""
-
-    capability_id: str
-    engine: str
-    status: str
-    tolerance_id: str
-    fixture_id: str = ""
-    receipt_sha256: str = ""
-    linked_issue: str = ""
-    release_age: int = 0
-
-    def __post_init__(self) -> None:
-        _req(bool(self.capability_id and self.tolerance_id), "empty id/tolerance")
-        _req(self.engine in _ENGINES, f"bad engine {self.engine}")
-        _req(self.status in {"verified", "claimed", "unsupported"}, "bad status")
-        bad_age = isinstance(self.release_age, (bool, np.bool_)) or self.release_age < 0
-        _req(not bad_age, "bad release_age")
-
-
-def validate_capability_matrix_v2(cells: list[CapabilityMatrixCellV2]) -> None:
-    """Ensure 4-engine coverage, verified receipts, and claimed-cell expiry."""
-    groups: dict[str, dict[str, CapabilityMatrixCellV2]] = {}
-    for cell in cells:
-        _req(isinstance(cell, CapabilityMatrixCellV2), "bad cell")
-        slot = groups.setdefault(cell.capability_id, {})
-        _req(cell.engine not in slot, f"dup {cell.engine}")
-        slot[cell.engine] = cell
-    _req(bool(groups), "empty matrix")
-    for cap, slot in groups.items():
-        missing = sorted(_ENGINES - slot.keys())
-        _req(not missing, f"{cap} missing {', '.join(missing)}")
-        for cell in slot.values():
-            if cell.status == "verified":
-                ok = bool(cell.fixture_id and _SHA.match(cell.receipt_sha256 or ""))
-                _req(ok, "bad verified cell")
-            elif cell.status == "unsupported":
-                iss = cell.linked_issue
-                _req(iss[:1] == "#" and iss[1:].isdigit(), "bad issue")
-            elif cell.status == "claimed" and cell.release_age > 2:
-                _req(False, f"claimed expired {cap}/{cell.engine}")
 
 
 @dataclass(frozen=True)

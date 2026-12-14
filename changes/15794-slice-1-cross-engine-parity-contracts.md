@@ -1,6 +1,6 @@
 ---
 issue: 15794
-summary: "Slice 1 cross-engine parity contracts"
+summary: "Cross-engine parity contracts reusing canonical output, engine, and tolerance contracts"
 dl_state: "in_review"
 next_step: "Review and merge"
 branch: "ct/ud15794-slice1"

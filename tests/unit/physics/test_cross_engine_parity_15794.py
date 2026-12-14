@@ -7,9 +7,14 @@ import pytest
 pytestmark = pytest.mark.unit
 
 from src.shared.python.physics import cross_engine_parity_contract as M  # noqa: E402
+from src.shared.python.hand_load_nullspace.simulation_output import (  # noqa: E402
+    SCHEMA_VERSION,
+    Channel,
+    DynamicsQuery,
+    SimulationOutput,
+)
 
-B, S, E = M.CanonicalBodyInertiaV1, M.SimulationOutputV1, M.evaluate_cross_engine_parity
-Cap = M.CapabilityMatrixCellV2
+B, E = M.CanonicalBodyInertiaV1, M.evaluate_cross_engine_parity
 
 
 def _a(v):
@@ -65,42 +70,22 @@ def test_tv03_grip_flex_shaft_and_cop_gates():
     assert v.passed is True and v.cop_rms_m <= 0.010
 
 
-def test_tv04_simulation_output_split():
-    z = np.zeros((2, 3))
-    out = S("mujoco", "a" * 64, "f", "t", "z_up_rh", _a([0.0, 0.002]), z, z, z, z)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        out.engine_id = "x"  # type: ignore[misc]
-    assert not isinstance(out, M.DynamicsQueryProtocol)
-
-
-def _cell(eng, st, rec="", age=0, issue=""):
-    fx = "capture_a_driver_v2" if rec else ""
-    names = ("fixture_id", "receipt_sha256", "linked_issue", "release_age")
-    return Cap(
-        "inverse_dynamics_torque",
-        eng,
-        st,
-        "core_four_engine_v1",
-        **dict(zip(names, (fx, rec, issue, age), strict=True)),
+def test_tv04_canonical_output_query_and_six_engine_contracts_are_reused():
+    assert M.SimulationOutput is SimulationOutput
+    assert M.DynamicsQuery is DynamicsQuery
+    out = SimulationOutput(
+        SCHEMA_VERSION,
+        "z_up_rh",
+        0.0,
+        "total",
+        "forward-replayed",
+        *(Channel("available", "N", (0.0,)) for _ in range(9)),
+        contact_state="stance",
     )
-
-
-def test_tv05_capability_matrix_expiry():
-    cells = [
-        _cell("mujoco", "verified", "b" * 64),
-        _cell("drake", "claimed", age=2),
-        _cell("pinocchio", "verified", "c" * 64),
-        _cell("opensim", "unsupported", issue="#15793"),
-    ]
-    M.validate_capability_matrix_v2(cells)
-    cells[1] = dataclasses.replace(cells[1], release_age=3)
-    with pytest.raises(M.CrossEngineParityContractError, match="expired"):
-        M.validate_capability_matrix_v2(cells)
-
-
-def test_tv06_missing_engine_rejected():
-    with pytest.raises(M.CrossEngineParityContractError, match="opensim"):
-        M.validate_capability_matrix_v2([_cell("mujoco", "verified", "d" * 64)])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        out.time_s = 1.0  # type: ignore[misc]
+    assert not isinstance(out, M.DynamicsQuery)
+    assert E("myosuite", "simscape", _tol(), pos_err_m=_a([0.0])).passed is True
 
 
 def test_tv07_bool_and_nonfinite_rejected():
@@ -114,6 +99,15 @@ def test_tv07_bool_and_nonfinite_rejected():
 def test_tv08_tolerance_must_be_finite_positive_real(bad):
     with pytest.raises(M.CrossEngineParityContractError):
         dataclasses.replace(_tol(), pos_m=bad)
+
+
+@pytest.mark.parametrize(
+    ("name", "looser"),
+    [("pos_m", 2e-4), ("cop_rms_m", 2e-2), ("vertical_load_threshold_n", 51.0)],
+)
+def test_tv08b_tolerance_cannot_exceed_the_registered_budget(name, looser):
+    with pytest.raises(M.CrossEngineParityContractError, match="registered|looser"):
+        dataclasses.replace(_tol(), **{name: looser})
 
 
 def test_tv09_net_impulse_gate_and_fz_cop_length_contract():
