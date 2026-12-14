@@ -155,3 +155,35 @@ def test_hand_loads_refuse_a_non_equality_constraint_row() -> None:
     data.qvel[:] = 0
     with pytest.raises(ValueError, match="equality"):
         port.hand_loads(model, data)
+
+
+def test_disable_flag_lookup_covers_both_mujoco_enum_generations() -> None:
+    """#16725 review finding 1: the module must import on either bit layout.
+
+    MuJoCo <= 3.3 exposes the single PASSIVE umbrella bit and lacks
+    SPRING/DAMPER; 3.8.0 drops PASSIVE for the per-term bits. A default
+    argument is evaluated eagerly, so the 3.8 expression must never be
+    reached on a legacy enum (and vice versa) — the union has to be
+    resolved lazily and match the installed enum.
+    """
+
+    class _LegacyBits:
+        mjDSBL_GRAVITY = 1
+        mjDSBL_PASSIVE = 4
+
+    class _SplitBits:
+        mjDSBL_GRAVITY = 1
+        mjDSBL_SPRING = 8
+        mjDSBL_DAMPER = 16
+        mjDSBL_FRICTIONLOSS = 32
+
+    assert port.resolve_zvcf_disable_flags(_LegacyBits) == 5
+    assert port.resolve_zvcf_disable_flags(_SplitBits) == 57
+    installed = port.mujoco.mjtDisableBit
+    flags = port._ZVCF_DISABLE_FLAGS
+    assert flags & int(installed.mjDSBL_GRAVITY)
+    if hasattr(installed, "mjDSBL_PASSIVE"):
+        assert flags & int(installed.mjDSBL_PASSIVE)
+    else:
+        for name in ("mjDSBL_SPRING", "mjDSBL_DAMPER", "mjDSBL_FRICTIONLOSS"):
+            assert flags & int(getattr(installed, name))

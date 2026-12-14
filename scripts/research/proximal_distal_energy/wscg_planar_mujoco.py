@@ -109,14 +109,25 @@ _FORCE_KEYS = tuple(
     f"{hand}_force_global_{axis}_n" for hand in ("lead", "trail") for axis in "xyz"
 )
 _NOT_DIFFERENCED = ("closure_residual_n",)
-_PASSIVE_BITS = getattr(
-    mujoco.mjtDisableBit,
-    "mjDSBL_PASSIVE",
-    mujoco.mjtDisableBit.mjDSBL_SPRING
-    | mujoco.mjtDisableBit.mjDSBL_DAMPER
-    | mujoco.mjtDisableBit.mjDSBL_FRICTIONLOSS,
-)
-_ZVCF_DISABLE_FLAGS = int(mujoco.mjtDisableBit.mjDSBL_GRAVITY | _PASSIVE_BITS)
+
+
+def resolve_zvcf_disable_flags(bits: Any) -> int:
+    """Gravity|passive disable-bit union for either MuJoCo enum generation.
+
+    MuJoCo <= 3.3 exposes the single PASSIVE umbrella bit and lacks the
+    per-term bits; 3.8.0 removes PASSIVE in favour of SPRING, DAMPER and
+    FRICTIONLOSS. Each access is guarded so import never evaluates a bit the
+    installed enum does not declare.
+    """
+    flags = int(bits.mjDSBL_GRAVITY)
+    if hasattr(bits, "mjDSBL_PASSIVE"):
+        return flags | int(bits.mjDSBL_PASSIVE)
+    for name in ("mjDSBL_SPRING", "mjDSBL_DAMPER", "mjDSBL_FRICTIONLOSS"):
+        flags |= int(getattr(bits, name, 0))
+    return flags
+
+
+_ZVCF_DISABLE_FLAGS = resolve_zvcf_disable_flags(mujoco.mjtDisableBit)
 
 #: Used by the contract test to engage a non-grip constraint row (ROM is 2.8).
 LIMITED_COORDINATE = 0
