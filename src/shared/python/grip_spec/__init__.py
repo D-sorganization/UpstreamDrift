@@ -15,6 +15,10 @@ resolved through :class:`GripForceProvider` and :class:`ContactParameterProvider
 registries (default ``unspecified`` reproduces today's unlimited limits and pad
 layout preload).
 
+The lead hand is assembled from named anatomy (HRG-GB PR-2, #16112):
+:func:`lead_diagonal_seat` seats it on the heel-pad to index-crease diagonal and
+:func:`lead_curl_stages` alone reads the lead ``curl_order`` stages.
+
 This package is engine-free. Legacy consumers continue to use
 :class:`~src.shared.python.model_appearance.grip_pose.GripPose`; call
 :meth:`GripSpec.to_grip_pose` for the compatibility projection.
@@ -24,6 +28,14 @@ from src.shared.python.grip_spec.landmarks import (
     GripLandmarks,
     SeatingLine,
     grip_landmarks,
+)
+from src.shared.python.grip_spec.lead_curl import (
+    LEAD_CURL_STAGES,
+    LeadCurlStage,
+    LeadDiagonalSeat,
+    lead_curl_stages,
+    lead_diagonal_seat,
+    lead_finger_order,
 )
 from src.shared.python.grip_spec.overlap import overlap_preset
 from src.shared.python.grip_spec.providers import (
@@ -52,6 +64,12 @@ __all__ = [
     "GripSpec",
     "HandGripSpec",
     "HandSize",
+    "LEAD_CURL_STAGES",
+    "lead_curl_stages",
+    "LeadCurlStage",
+    "lead_diagonal_seat",
+    "lead_finger_order",
+    "LeadDiagonalSeat",
     "SeatingLine",
     "WristSetPrior",
     "grip_landmarks",
