@@ -120,6 +120,31 @@ def rank_best_matches(
     return tuple(sorted(scorecards, key=lambda s: _rank_key(s, g)))
 
 
+def _check_receipt_honesty(
+    qualification: str,
+    ranked_candidate_ids: tuple[str, ...],
+    winner_candidate_id: str,
+) -> None:
+    """Fail closed unless a receipt keeps the unverified image-only honesty."""
+    if qualification != "image_observations_only":
+        raise ValueError("qualification must remain 'image_observations_only'")
+    if not ranked_candidate_ids or ranked_candidate_ids[0] != winner_candidate_id:
+        raise ValueError("ranked_candidate_ids must start with the winner")
+
+
+def _pin_receipt_hash(
+    record: TigerBestMatchResult | TigerEngineRefinementResult,
+) -> None:
+    """Validate or stamp the content hash of an immutable receipt record."""
+    payload = {k: v for k, v in asdict(record).items() if k != "content_sha256"}
+    raw = json.dumps(payload, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    if not record.content_sha256:
+        object.__setattr__(record, "content_sha256", digest)
+    elif record.content_sha256 != digest:
+        raise ValueError("content_sha256 mismatch")
+
+
 @dataclass(frozen=True, slots=True)
 class TigerBestMatchResult:
     """Immutable best-match receipt naming the winning scorecard verbatim."""
@@ -142,22 +167,10 @@ class TigerBestMatchResult:
         _v.check_id(self.winner_candidate_id, "winner_candidate_id")
         if self.timebase != "unverified" or self.physical_time_verified is not False:
             raise ValueError("Best-match timebase must remain unverified")
-        if self.qualification != "image_observations_only":
-            raise ValueError("qualification must remain 'image_observations_only'")
-        if (
-            not self.ranked_candidate_ids
-            or self.ranked_candidate_ids[0] != self.winner_candidate_id
-        ):
-            raise ValueError("ranked_candidate_ids must start with the winner")
-        payload = {k: v for k, v in asdict(self).items() if k != "content_sha256"}
-        raw = json.dumps(
-            payload, sort_keys=True, allow_nan=False, separators=(",", ":")
+        _check_receipt_honesty(
+            self.qualification, self.ranked_candidate_ids, self.winner_candidate_id
         )
-        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        if not self.content_sha256:
-            object.__setattr__(self, "content_sha256", digest)
-        elif self.content_sha256 != digest:
-            raise ValueError("content_sha256 mismatch")
+        _pin_receipt_hash(self)
 
     @property
     def is_passed(self) -> bool:
@@ -277,26 +290,14 @@ class TigerEngineRefinementResult:
         _v.check_str(self.winner_engine_name, "winner_engine_name")
         if self.timebase != "unverified" or self.physical_time_verified is not False:
             raise ValueError("Refinement timebase must remain unverified")
-        if self.qualification != "image_observations_only":
-            raise ValueError("qualification must remain 'image_observations_only'")
-        if (
-            not self.ranked_candidate_ids
-            or self.ranked_candidate_ids[0] != self.winner_candidate_id
-        ):
-            raise ValueError("ranked_candidate_ids must start with the winner")
+        _check_receipt_honesty(
+            self.qualification, self.ranked_candidate_ids, self.winner_candidate_id
+        )
         if set(self.ranked_candidate_ids) & set(self.excluded_candidate_ids):
             raise ValueError("ranked and excluded candidate ids must be disjoint")
         if self.winner_engine_name not in self.qualified_engines:
             raise ValueError("winner engine must be among qualified_engines")
-        payload = {k: v for k, v in asdict(self).items() if k != "content_sha256"}
-        raw = json.dumps(
-            payload, sort_keys=True, allow_nan=False, separators=(",", ":")
-        )
-        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        if not self.content_sha256:
-            object.__setattr__(self, "content_sha256", digest)
-        elif self.content_sha256 != digest:
-            raise ValueError("content_sha256 mismatch")
+        _pin_receipt_hash(self)
 
     @property
     def is_passed(self) -> bool:
