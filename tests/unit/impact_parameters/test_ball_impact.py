@@ -130,6 +130,37 @@ def test_swing_span_must_increase() -> None:
         _collide(swing_span_s=(1.8, 0.0))
 
 
+def test_validate_window_accepts_an_open_ended_swing() -> None:
+    """``ImpactForce``'s default span is ``(0, inf)``: an unknown swing end."""
+    bi.validate_window(0.5, bi.CONTACT_DURATION_S, (0.0, math.inf))
+    bi.validate_window(0.0, 1.0, (0.0, 1.0))  # the whole finite span
+
+
+@pytest.mark.parametrize(
+    ("time_s", "duration_s", "span", "message"),
+    [
+        (0.5, 0.0, (0.0, 1.0), "duration_s"),
+        (0.5, -0.1, (0.0, 1.0), "duration_s"),
+        (0.5, math.nan, (0.0, 1.0), "duration_s"),
+        (0.5, math.inf, (0.0, 1.0), "duration_s"),
+        (math.nan, 0.01, (0.0, 1.0), "inside the swing"),
+        (math.inf, 0.01, (0.0, 1.0), "inside the swing"),
+        (-0.1, 0.01, (0.0, math.inf), "inside the swing"),
+        (1.0, 0.01, (0.0, 1.0), "inside the swing"),
+        (1e308, 1e308, (0.0, math.inf), "inside the swing"),  # window overflows
+        (0.5, 0.01, (1.0, 0.0), "swing_span_s"),
+        (0.5, 0.01, (math.nan, 1.0), "swing_span_s"),
+        (0.5, 0.01, (0.0, math.nan), "swing_span_s"),
+        (0.5, 0.01, (math.inf, math.inf), "swing_span_s"),
+    ],
+)
+def test_validate_window_rejects_a_bad_impact_window(
+    time_s: float, duration_s: float, span: tuple[float, float], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        bi.validate_window(time_s, duration_s, span)
+
+
 def test_cor_of_one_is_allowed() -> None:
     assert _collide(cor=1.0).cor == 1.0
 

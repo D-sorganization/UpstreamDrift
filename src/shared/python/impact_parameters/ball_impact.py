@@ -129,11 +129,25 @@ def _positive(value: float, name: str) -> float:
 def validate_window(
     time_s: float, duration_s: float, swing_span_s: tuple[float, float]
 ) -> None:
-    """Require ``[time_s, time_s + duration_s]`` inside the swing span."""
+    """Require ``[time_s, time_s + duration_s]`` inside the swing span.
+
+    The span may be open-ended (``end == inf``: the swing end is unknown),
+    but its start must be finite and the contact window itself must stay
+    finite. Preconditions (``ValueError``): positive finite duration, finite
+    time, an increasing span, and a window that starts inside it and ends
+    inside it (or at any finite time when the span end is open).
+    """
     start, end = (float(swing_span_s[0]), float(swing_span_s[1]))
-    if not (np.isfinite(start) and np.isfinite(end)) or end <= start:
+    if not np.isfinite(start) or np.isnan(end) or end <= start:
         raise ValueError(f"swing_span_s must increase, got {swing_span_s!r}")
-    if not np.isfinite(time_s) or time_s < start or time_s + duration_s > end:
+    duration = _positive(duration_s, "duration_s")
+    window_end = time_s + duration
+    if (
+        not np.isfinite(time_s)
+        or time_s < start
+        or not np.isfinite(window_end)
+        or window_end > end
+    ):
         raise ValueError(
             f"impact window [{time_s}, {time_s + duration_s}] s must lie "
             f"inside the swing [{start}, {end}] s"
