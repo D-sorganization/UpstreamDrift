@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import namedtuple
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -382,7 +383,7 @@ def _validated_support(
     return supported
 
 
-def audit_address_posture(
+def _audit_model_posture(
     joint_angles_deg: Mapping[str, float],
     *,
     marker_residual_m: float | None = None,
@@ -511,3 +512,203 @@ def compare_address_before_after(
         residual_non_regression=after_res <= before_res + tol,
         improved_joints=improved,
     )
+
+
+# --- ISB address review (#15297 spec): 29 DOFs in degrees at the audit boundary ---
+class AddressPositionContractError(ValueError):
+    """Fail-closed DbC violation for the ISB address review."""
+
+
+try:
+    ISB_ADDRESS_JOINTS: tuple[str, ...] = tuple(
+        json.loads(_DEFAULT_NORMS_PATH.read_text(encoding="utf-8"))[
+            "isb_address_norms_deg"
+        ]
+    )
+except Exception:  # config missing at import: loader below fails closed on use
+    ISB_ADDRESS_JOINTS = ()
+RMS_TOLERANCE_M, MIN_SENSITIVITY_M_PER_RAD = 0.0005, 0.005
+_FIELDS = (
+    "joint_name before_deg after_deg norm_deg norm_band_deg rom_min_deg rom_max_deg margin_before_deg margin_after_deg within_norm_band margin_ok root_cause",
+    "norm_deg norm_band_deg rom_min_deg rom_max_deg limit_margin_deg",
+    "joint_name neutral_frame_offset_deg segment_length_error_m local_marker_residual_m neighbor_marker_residual_m posture_prior_offset_deg posture_weight",
+)
+AddressPositionReviewRow: Any = namedtuple(  # type: ignore[misc]
+    "AddressPositionReviewRow", _FIELDS[0], defaults=[None]
+)
+GolfAddressIsbNorm: Any = namedtuple("GolfAddressIsbNorm", _FIELDS[1])  # type: ignore[misc]
+AddressDiagnosticTelemetry: Any = namedtuple("AddressDiagnosticTelemetry", _FIELDS[2])  # type: ignore[misc]
+AddressPositionReviewResult = namedtuple(
+    "AddressPositionReviewResult",
+    "rows passed marker_rms_before_m marker_rms_after_m marker_rms_non_regression_ok handedness",
+    defaults=["right"],
+)
+
+
+def _isb_scalar(value: Any, label: str) -> float:
+    """PRE-01: reject bool/np.bool_, NaN and +/-Inf before any coercion."""
+    if isinstance(value, bool) or type(value).__name__ == "bool_":
+        raise AddressPositionContractError(f"{label} must be numeric, got bool")
+    try:
+        out = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise AddressPositionContractError(f"{label} must be numeric") from exc
+    if isinstance(value, str) or not math.isfinite(out):
+        raise AddressPositionContractError(f"{label} must be finite, got {out}")
+    return out
+
+
+def load_golf_address_joint_norms() -> dict[str, Any]:
+    """Load the 29 ISB address norms from ``golf_address_joint_norms.json``."""
+    raw = json.loads(_DEFAULT_NORMS_PATH.read_text(encoding="utf-8")).get(
+        "isb_address_norms_deg"
+    )
+    if not isinstance(raw, Mapping) or len(raw) != 29:
+        raise AddressPositionContractError(
+            "ISB norms must list the 29 canonical joints"
+        )
+    norms: dict[str, Any] = {}
+    for name, vals in raw.items():
+        seq = [_isb_scalar(v, f"{name}[{i}]") for i, v in enumerate(vals)]  # type: ignore[arg-type]
+        if len(seq) != 5 or not seq[2] < seq[3] or seq[1] <= 0 or seq[4] <= 0:
+            raise AddressPositionContractError(
+                f"{name} ISB norm violates PRE-03 ROM/margin"
+            )
+        norms[name] = GolfAddressIsbNorm(*seq)
+    return norms
+
+
+def classify_outlier_cause(t: Any) -> str:
+    """Deterministic precedence: frame > segment length > marker > posture."""
+    if type(t).__name__ != "AddressDiagnosticTelemetry":
+        raise AddressPositionContractError("diagnostic telemetry required")
+    for f in _FIELDS[2].split()[1:]:
+        _isb_scalar(getattr(t, f), f)
+    if abs(t.neutral_frame_offset_deg) > 10.0:
+        return "frame_neutral_misalignment"
+    if t.segment_length_error_m > 0.015:
+        return "segment_length"
+    if t.local_marker_residual_m > 0.020 and t.neighbor_marker_residual_m <= 0.015:
+        return "marker_registration"
+    return "fit_posture_term"
+
+
+def verify_marker_residual_non_regression(before_m: float, after_m: float) -> bool:
+    """POST-04: RMS_after <= RMS_before + 0.5 mm, both strictly positive."""
+    b, a = _isb_scalar(before_m, "rms_before"), _isb_scalar(after_m, "rms_after")
+    if b <= 0.0 or a <= 0.0:
+        raise AddressPositionContractError("marker RMS values must be > 0.0 m")
+    return a <= b + RMS_TOLERANCE_M
+
+
+def _isb_angles(raw: Any, label: str) -> dict[str, float]:
+    if not isinstance(raw, Mapping) or set(raw) != set(ISB_ADDRESS_JOINTS):
+        raise AddressPositionContractError(
+            f"{label} must contain exactly the 29 ISB joints"
+        )
+    return {k: _isb_scalar(raw[k], f"{label}.{k}") for k in ISB_ADDRESS_JOINTS}
+
+
+def _audit_isb(
+    before_raw: Any, after_raw: Any, rms_b: Any, rms_a: Any, kw: dict[str, Any]
+) -> Any:
+    handedness = kw.get("handedness", "right")
+    if handedness not in ("right", "left"):
+        raise AddressPositionContractError(
+            f"handedness must be 'right' or 'left', got {handedness!r}"
+        )
+    before, after = _isb_angles(before_raw, "before"), _isb_angles(after_raw, "after")
+    rms_ok = verify_marker_residual_non_regression(rms_b, rms_a)
+    ov = dict(kw.get("marker_evidence_override") or {})
+    sens = dict(kw.get("marker_sensitivity_m_per_rad") or {})
+    diag = dict(kw.get("diagnostics") or {})
+    if bad := (set(ov) | set(sens) | set(diag)) - set(ISB_ADDRESS_JOINTS):
+        raise AddressPositionContractError(
+            f"unknown joint(s) in override dicts: {sorted(bad)}"
+        )
+    norms = load_golf_address_joint_norms()
+    R: Any = AddressPositionReviewRow
+    rows: list[Any] = []
+    for name in ISB_ADDRESS_JOINTS:
+        n, b_deg, a_deg = norms[name], before[name], after[name]
+        m_after = min(a_deg - n.rom_min_deg, n.rom_max_deg - a_deg)
+        m_before = min(b_deg - n.rom_min_deg, n.rom_max_deg - b_deg)
+        within = abs(a_deg - n.norm_deg) <= n.norm_band_deg
+        s_val = _isb_scalar(sens[name], f"sensitivity.{name}") if name in sens else 0.0
+        margin_ok = m_after >= n.limit_margin_deg or (
+            ov.get(name) is True and s_val >= MIN_SENSITIVITY_M_PER_RAD
+        )
+        cause = (
+            classify_outlier_cause(diag[name])
+            if name in diag
+            else (None if within and margin_ok else "fit_posture_term")
+        )
+        rows.append(
+            R(
+                name,
+                b_deg,
+                a_deg,
+                n.norm_deg,
+                n.norm_band_deg,
+                n.rom_min_deg,
+                n.rom_max_deg,
+                m_before,
+                m_after,
+                within,
+                margin_ok,
+                cause,
+            )
+        )
+    result = AddressPositionReviewResult(
+        tuple(rows),
+        all(r.within_norm_band and r.margin_ok for r in rows) and rms_ok,
+        float(rms_b),
+        float(rms_a),
+        rms_ok,
+        handedness,
+    )
+    if len(result.rows) != 29 or not all(
+        math.isfinite(r.after_deg) for r in result.rows
+    ):
+        raise AddressPositionContractError("POST-01: audit must emit 29 finite rows")
+    return result
+
+
+def audit_address_posture(joint_angles_deg: Any = None, *args: Any, **kw: Any) -> Any:  # noqa: F811
+    """Legacy single-posture audit, or ISB before/after review when given both."""
+    names = ("angles_after_deg", "marker_rms_before_m", "marker_rms_after_m")
+    kw = {**dict(zip(names, args, strict=False)), **kw}
+    if not args and kw.keys() <= {"marker_residual_m", "marker_supported", "norms"}:
+        if joint_angles_deg is None:
+            raise AddressPositionContractError("joint_angles_deg is required")
+        legacy = ("marker_residual_m", "marker_supported", "norms")
+        return _audit_model_posture(
+            joint_angles_deg, **{k: kw[k] for k in legacy if k in kw}
+        )
+    before = kw.pop("angles_before_deg", joint_angles_deg)
+    after, rms_b, rms_a = (
+        kw.pop("angles_after_deg", None),
+        kw.pop("marker_rms_before_m", None),
+        kw.pop("marker_rms_after_m", None),
+    )
+    if before is None or after is None:
+        raise AddressPositionContractError(
+            "ISB audit requires angles_before_deg and angles_after_deg"
+        )
+    return _audit_isb(before, after, rms_b, rms_a, kw)
+
+
+def format_address_review_table(result: Any) -> str:
+    """Markdown before/after table; both marker RMS values reported verbatim."""
+    lines = [
+        "| Joint | Before (deg) | After (deg) | Norm (deg) | Within Band | Margin OK | Root Cause |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in result.rows:
+        lines.append(
+            f"| {r.joint_name} | {r.before_deg:.1f} | {r.after_deg:.1f} | {r.norm_deg:.1f} | {r.within_norm_band} | {r.margin_ok} | {r.root_cause or ''} |"
+        )
+    lines.append(
+        f"Marker RMS before: {result.marker_rms_before_m:.4f} m; after: {result.marker_rms_after_m:.4f} m; non-regression ok: {result.marker_rms_non_regression_ok}"
+    )
+    return "\n".join(lines)
