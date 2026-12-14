@@ -127,8 +127,11 @@ class ImpactSolution:
     face_error_deg: float = float("nan")
     path_error_deg: float = float("nan")
     aoa_error_deg: float = float("nan")
-    #: False when every start terminated abnormally; an acceptance verdict must
-    #: never present an unconverged search as a solved one (#14559).
+    #: L-BFGS-B success of the lowest-cost start, read before the trust-region
+    #: shrink, so a False here does not mean every start failed: another start
+    #: may have converged at a higher cost. ``tolerances_met`` is the
+    #: authoritative convergence check; this field exists so an acceptance
+    #: verdict never presents an unconverged search as a solved one (#14559).
     solver_success: bool = True
 
     @property

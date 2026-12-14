@@ -427,6 +427,9 @@ class MatchedSwingAcceptanceReport:
     tolerances_met: bool
     binding_constraints: tuple[str, ...]
     max_envelope_utilisation: float
+    #: Copied from the solver's ``ImpactSolution.solver_success`` (the pre-shrink
+    #: L-BFGS-B flag), not the verdict: ``tolerances_met`` is what the acceptance
+    #: line scores (#14559).
     solver_success: bool
 
     def __post_init__(self) -> None:
