@@ -19,6 +19,17 @@ from .cross_engine_trial_parity import (
     compare_cross_engine_trials,
 )
 from .cross_engine_runner import CanonicalCrossEngineReport
+from .dataset_v1 import (
+    ADOPTION_METRIC_ID,
+    PERTURBATION_DATASET_SCHEMA_ID,
+    AnchorPin,
+    CoefficientVector,
+    PerturbationRow,
+    ResidualReport,
+    TorqueBounds,
+    adoption_success_per_simulator_call,
+    training_eligible_rows,
+)
 from .canonical_trial_executor import (
     TrialEvidenceCollector,
     execute_batched_variation,
@@ -124,4 +135,13 @@ __all__ = [
     "CrossEngineParityMetrics",
     "CrossEngineTolerances",
     "compare_cross_engine_trials",
+    "PERTURBATION_DATASET_SCHEMA_ID",
+    "ADOPTION_METRIC_ID",
+    "AnchorPin",
+    "CoefficientVector",
+    "PerturbationRow",
+    "ResidualReport",
+    "TorqueBounds",
+    "adoption_success_per_simulator_call",
+    "training_eligible_rows",
 ]
