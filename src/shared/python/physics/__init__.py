@@ -38,6 +38,15 @@ from src.shared.python.physics.water_hazard import (
     WaterEntryResult,
     water_entry_kinematics,
 )
+from src.shared.python.physics.cross_engine_parity_contract import (
+    CanonicalBodyInertiaV1,
+    CrossEngineParityContractError,
+    ParityToleranceSpecV1,
+    ParityVerdictV1,
+    canonicalize_quaternion_wxyz,
+    evaluate_cross_engine_parity,
+    verify_spatial_inertia_spd,
+)
 
 __all__: list[str] = [
     "ContactReactionDecomposition",
@@ -70,4 +79,12 @@ __all__: list[str] = [
     "export_impact_run_playback_summary",
     "export_pre_impact_kernel_bundle",
     "interpolate_contact_trajectory_frames",
+    # Cross-engine parity contracts (#15794)
+    "CanonicalBodyInertiaV1",
+    "CrossEngineParityContractError",
+    "ParityToleranceSpecV1",
+    "ParityVerdictV1",
+    "canonicalize_quaternion_wxyz",
+    "evaluate_cross_engine_parity",
+    "verify_spatial_inertia_spd",
 ]
