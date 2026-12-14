@@ -1,10 +1,11 @@
-"""MuJoCo cross-version compatibility helpers.
+"""MuJoCo cross-version compatibility and state-validation helpers.
 
 MuJoCo 3.13 removed ``MjData.qM`` and changed the signature of ``mj_fullM``
 from ``mj_fullM(model, dst, data.qM)`` to ``mj_fullM(model, data, dst)``.
 This module provides a unified helper that detects the available signature
 at runtime while avoiding top-level imports of ``mujoco`` so that AST-based
-import guards remain satisfied.
+import guards remain satisfied. It also hosts the strict model/MjData
+argument validation shared by the MuJoCo analyzers and MJCF exporter.
 """
 
 from __future__ import annotations
@@ -13,7 +14,14 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["copy_mjdata_state", "full_mass_matrix"]
+from src.shared.python.contracts import ensure
+
+__all__ = [
+    "copy_mjdata_state",
+    "full_mass_matrix",
+    "require_model_and_data",
+    "require_strict_float64_vector",
+]
 
 
 def copy_mjdata_state(dst: Any, src: Any) -> None:
@@ -92,4 +100,74 @@ def full_mass_matrix(
     if out.shape != (nv, nv):
         raise ValueError(f"Result shape must be ({nv}, {nv}), got {out.shape}")
 
+    return out
+
+
+def require_model_and_data(model: Any, data: Any | None) -> None:
+    """Validate a MuJoCo model and optional caller-supplied ``MjData``.
+
+    Preconditions:
+        ``model`` is not None; if ``data`` is provided, ``len(data.qpos)``
+        equals ``model.nq``.
+
+    Raises:
+        ValueError: If a precondition is violated.
+    """
+    if model is None:
+        raise ValueError("model must be provided")
+    if data is not None and len(data.qpos) != model.nq:
+        raise ValueError(f"data.qpos must have length {model.nq}, got {len(data.qpos)}")
+
+
+def require_strict_float64_vector(
+    value: Any, name: str = "value", *, length: int | None = None
+) -> np.ndarray:
+    """Return ``value`` as a finite 1-D float64 vector, rejecting bool/non-finite.
+
+    DbC-16527-01: checks run *before* float64 coercion so ``bool`` /
+    ``np.bool_`` never silently promote to 1.0/0.0. Always raises (independent
+    of ``DBC_LEVEL``): ``TypeError`` for bool/complex/non-numeric input,
+    ``ValueError`` for NaN/inf or shape mismatch.
+
+    Preconditions:
+        ``value`` is a numeric sequence; ``length``, when given, is the
+        required element count.
+
+    Postconditions:
+        Returns a 1-D finite ``float64`` array (shape ``(length,)`` if given).
+
+    Raises:
+        TypeError: If ``value`` is None, boolean, complex, or non-numeric.
+        ValueError: If ``value`` is not 1-D, has the wrong length, or is
+            non-finite.
+    """
+    if value is None:
+        raise TypeError(f"{name} must be provided, got None")
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be numeric, got bool")
+    # Object-dtype view first: a mixed (float, bool) sequence would otherwise
+    # coerce straight to float64 and the bool would be lost before checking.
+    as_object = np.asarray(value, dtype=object)
+    if any(isinstance(item, (bool, np.bool_)) for item in as_object.ravel()):
+        raise TypeError(f"{name} must be numeric, got bool elements")
+    raw = np.asarray(value)
+    if raw.dtype == bool:
+        raise TypeError(f"{name} must be numeric, got bool elements")
+    if raw.dtype.kind == "c":
+        raise TypeError(f"{name} must be real, got complex elements")
+    try:
+        out = np.array(raw, dtype=np.float64, copy=True)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(f"{name} must be numeric: {exc}") from exc
+    if out.ndim != 1:
+        raise ValueError(f"{name} must be 1-D, got shape {out.shape}")
+    if length is not None and out.shape != (length,):
+        raise ValueError(f"{name} must have length {length}, got shape {out.shape}")
+    if not bool(np.all(np.isfinite(out))):
+        raise ValueError(f"{name} must be finite (no NaN or +/-inf)")
+    ensure(
+        out.dtype == np.float64 and bool(np.all(np.isfinite(out))),
+        f"{name} postcondition: finite float64 vector",
+        out,
+    )
     return out

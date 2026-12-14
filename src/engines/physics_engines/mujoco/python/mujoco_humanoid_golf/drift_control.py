@@ -16,8 +16,11 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from src.shared.python.contracts import require_strict_float64_vector
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    full_mass_matrix,
+    require_model_and_data,
+    require_strict_float64_vector,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -124,12 +127,7 @@ class DriftControlDecomposer:
                 ``model.nq``; analysis always uses private copies so caller
                 state cannot mutate a decomposition mid-flight).
         """
-        if model is None:
-            raise ValueError("model must be provided")
-        if data is not None and len(data.qpos) != model.nq:
-            raise ValueError(
-                f"data.qpos must have length {model.nq}, got {len(data.qpos)}"
-            )
+        require_model_and_data(model, data)
         self.model = model
 
         # Create private data structures for thread-safe analysis
