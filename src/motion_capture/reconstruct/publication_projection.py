@@ -6,12 +6,14 @@ artifacts are revision-pinned and whose release gates already hold. This is
 the UpstreamDrift side of that boundary: it wraps a triangulated take's
 sanitized ``upstreamdrift/mocap-derived-kinematics/v1`` payload into such a
 manifest. It never fabricates a gate: the caller declares the gate state in
-:class:`ReleaseGates` and the builder refuses to emit an approval it was not
-given. A synthetic take cannot back a ``derived`` claim, an empty take
-publishes nothing, camera identities stay inside UpstreamDrift, and the
-artifact digest locks the canonical bytes of
-:func:`derived_kinematics_artifact_bytes` so the released file and the
-manifest entry cannot drift apart.
+:class:`ReleaseGates`, including the qualification protocol run, and the
+builder refuses to emit an approval it was not given. Each artifact is bound
+to the caller's declared :class:`RunIdentity` (model, revision, run manifest
+digest and UpstreamDrift commit) with the ``derived`` claim class. A synthetic
+take cannot back a ``derived`` claim, an empty take publishes nothing, camera
+identities stay inside UpstreamDrift, and the artifact digest locks the
+canonical bytes of :func:`derived_kinematics_artifact_bytes` so the released
+file and the manifest entry cannot drift apart.
 """
 
 import hashlib
@@ -47,6 +49,7 @@ DERIVED_ARTIFACT_PATH = "artifacts/derived_kinematics.json"
 DERIVED_CLAIM_ID = "wp3-derived-kinematics"
 REVISION_PATTERN = re.compile(r"[0-9a-f]{40}")
 DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
+MODEL_REVISION_PATTERN = re.compile(r"(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})")
 
 
 class PublicationContractError(ValueError):
@@ -78,10 +81,51 @@ class LicenseComponent:
 
 
 @dataclass(frozen=True)
+class RunIdentity:
+    """The UpstreamDrift run that produced the derived artifact: the model and
+    its immutable revision, the sha256 of the canonical run manifest and the
+    UpstreamDrift commit. ADR-0001 binds every artifact to it; this projection
+    always claims the ``derived`` class."""
+
+    model_id: str
+    model_revision: str
+    run_id: str
+    ud_commit: str
+
+    def __post_init__(self) -> None:
+        """Refuse blank model ids and mutable or abbreviated revisions."""
+        if not self.model_id.strip():
+            raise PublicationContractError("run model_id must be non-empty")
+        if MODEL_REVISION_PATTERN.fullmatch(self.model_revision) is None:
+            raise PublicationContractError(
+                "run model_revision must be a full lowercase 40-hex commit sha "
+                "or a 'sha256:<64-hex>' model-file digest"
+            )
+        if DIGEST_PATTERN.fullmatch(self.run_id) is None:
+            raise PublicationContractError(
+                "run_id must be the full lowercase sha256 of the canonical run manifest"
+            )
+        if REVISION_PATTERN.fullmatch(self.ud_commit) is None:
+            raise PublicationContractError(
+                "run ud_commit must be a full lowercase 40-hex commit sha"
+            )
+
+    def as_run_block(self) -> dict[str, str]:
+        """The ADR-0001 artifact ``run`` object; the class is always derived."""
+        return {
+            "model_id": self.model_id,
+            "model_revision": self.model_revision,
+            "run_id": self.run_id,
+            "ud_commit": self.ud_commit,
+            "claim_class": DERIVED,
+        }
+
+
+@dataclass(frozen=True)
 class ReleaseGates:
     """The caller's declared ADR-0001 release-gate state for one take:
-    the three approvals, ``consent``, ``origin`` and the qualification
-    ``protocol_version``."""
+    the three approvals, ``consent``, ``origin``, the qualification gate
+    with its protocol-run reference, and the qualification ``protocol_version``."""
 
     privacy_approved: bool
     security_approved: bool
@@ -89,6 +133,8 @@ class ReleaseGates:
     consent: str
     origin: str
     protocol_version: str
+    qualification_passed: bool
+    qualification_evidence: str
 
     def __post_init__(self) -> None:
         """Keep the declaration inside the schema's closed vocabularies."""
@@ -107,6 +153,16 @@ class ReleaseGates:
                     f"{gate} gate is closed; an ADR-0001 approval is never "
                     "fabricated by the projection builder"
                 )
+        if not self.qualification_passed:
+            raise PublicationContractError(
+                "qualification gate is closed; a qualified projection needs a "
+                "declared protocol run, never a fabricated status"
+            )
+        if not self.qualification_evidence.strip():
+            raise PublicationContractError(
+                "qualification evidence reference must be non-empty when the "
+                "qualification gate is declared passed"
+            )
         if self.origin == "synthetic":
             raise PublicationContractError(
                 "a synthetic take cannot back a derived WP-3 publication; "
@@ -141,6 +197,7 @@ def _validate_publication_inputs(
     source_revision: str,
     release_manifest_sha256: str,
     components: Sequence[LicenseComponent],
+    run_identity: RunIdentity,
 ) -> tuple[LicenseComponent, ...]:
     if REVISION_PATTERN.fullmatch(source_revision) is None:
         raise PublicationContractError(
@@ -149,6 +206,10 @@ def _validate_publication_inputs(
     if DIGEST_PATTERN.fullmatch(release_manifest_sha256) is None:
         raise PublicationContractError(
             "release manifest sha256 must be a full lowercase 64-hex digest"
+        )
+    if not isinstance(run_identity, RunIdentity):
+        raise PublicationContractError(
+            "a declared run identity is required to bind the artifact to its run"
         )
     gates.assert_open()
     declared = tuple(components)
@@ -169,8 +230,9 @@ def _assert_publication_postconditions(
 ) -> None:
     blob = json.dumps(manifest)
     for stream in joints.capture.streams:
+        # Match the JSON-quoted id: a short camera id is a substring of hex digests.
         require(
-            stream.camera_id not in blob,
+            json.dumps(stream.camera_id) not in blob,
             "camera identities never leave the UpstreamDrift side",
             stream.camera_id,
         )
@@ -188,19 +250,26 @@ def build_publication_projection(
     source_revision: str,
     release_manifest_sha256: str,
     components: Sequence[LicenseComponent],
+    run_identity: RunIdentity,
 ) -> dict[str, object]:
     """Wrap a triangulated take into an ADR-0001 publication projection.
 
     Preconditions: ``gates.assert_open()`` passes; ``source_revision`` is a
     full lowercase commit sha; ``release_manifest_sha256`` is a full
-    lowercase sha256; ``components`` is non-empty; the take has at least one
-    triangulated joint. Postcondition: the manifest uses
-    :data:`PUBLICATION_SCHEMA_ID`, every URL is revision-pinned, no camera
-    identity appears in it, and the artifact digest locks
+    lowercase sha256; ``components`` is non-empty; ``run_identity`` is a
+    well-formed :class:`RunIdentity`; the take has at least one triangulated
+    joint. Postcondition: the manifest uses :data:`PUBLICATION_SCHEMA_ID`,
+    every URL is revision-pinned, no camera identity appears in it, every
+    artifact is bound to its run identity, and the artifact digest locks
     :func:`derived_kinematics_artifact_bytes`.
     """
     declared = _validate_publication_inputs(
-        joints, gates, source_revision, release_manifest_sha256, components
+        joints,
+        gates,
+        source_revision,
+        release_manifest_sha256,
+        components,
+        run_identity,
     )
     raw = derived_kinematics_artifact_bytes(joints)
     blob_prefix = f"https://github.com/{SOURCE_REPOSITORY}"
@@ -257,6 +326,7 @@ def build_publication_projection(
                 "bytes": len(raw),
                 "source_license": PUBLICATION_SPDX,
                 "source_url": f"{blob_prefix}/blob/{source_revision}/{DERIVED_ARTIFACT_PATH}",
+                "run": run_identity.as_run_block(),
             }
         ],
     }

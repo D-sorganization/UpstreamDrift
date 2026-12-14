@@ -25,6 +25,7 @@ from src.motion_capture.reconstruct.publication_projection import (
     LicenseComponent,
     PublicationContractError,
     ReleaseGates,
+    RunIdentity,
     build_publication_projection,
     derived_kinematics_artifact_bytes,
 )
@@ -37,9 +38,12 @@ JOINTS = ("wrist_r", "club_hosel")
 CAM_IDS = ("cam0", "cam1", "cam2", "cam3")
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 MANIFEST_SHA = "a" * 64
+RUN_ID = "b" * 64
+MODEL_REVISION = "c" * 40
+UD_COMMIT = "d" * 40
 
 
-def _joints(all_nan: bool = False):
+def _joints(all_nan: bool = False, cam_ids: tuple[str, ...] = CAM_IDS):
     k = intrinsics_from_fov(1920, 1200, 70.0)
     target = np.array([0.0, 1.0, 0.0])
     spots = [
@@ -50,10 +54,10 @@ def _joints(all_nan: bool = False):
     ]
     cams = [
         PinholeCamera(cid, k, look_at(p, target), p, (1920, 1200))
-        for cid, p in zip(CAM_IDS, spots, strict=True)
+        for cid, p in zip(cam_ids, spots, strict=True)
     ]
     streams = tuple(
-        CameraStream(cid, FPS, "global", np.arange(FRAMES) / FPS) for cid in CAM_IDS
+        CameraStream(cid, FPS, "global", np.arange(FRAMES) / FPS) for cid in cam_ids
     )
     capture = validate_multiview_capture(streams)
     base = np.array([[0.25, 0.9, -0.1], [0.5, 0.8, 0.2]])
@@ -77,9 +81,22 @@ def _gates(**overrides) -> ReleaseGates:
         "consent": "public_release_approved",
         "origin": "live_lab",
         "protocol_version": "wp3-rgbc-1",
+        "qualification_passed": True,
+        "qualification_evidence": "wp3-rgbc-1 protocol run 2026-12-14",
     }
     fields.update(overrides)
     return ReleaseGates(**fields)
+
+
+def _run_identity(**overrides) -> RunIdentity:
+    fields = {
+        "model_id": "upstreamdrift-golf-swing",
+        "model_revision": MODEL_REVISION,
+        "run_id": RUN_ID,
+        "ud_commit": UD_COMMIT,
+    }
+    fields.update(overrides)
+    return RunIdentity(**fields)
 
 
 def _components() -> tuple[LicenseComponent, ...]:
@@ -94,6 +111,7 @@ def _manifest(**kwargs):
     kwargs.setdefault("release_manifest_sha256", MANIFEST_SHA)
     kwargs.setdefault("gates", _gates())
     kwargs.setdefault("components", _components())
+    kwargs.setdefault("run_identity", _run_identity())
     return build_publication_projection(_joints(), **kwargs)
 
 
@@ -129,6 +147,7 @@ def test_artifact_locks_the_canonical_derived_kinematics_bytes():
         source_revision=REVISION,
         release_manifest_sha256=MANIFEST_SHA,
         components=_components(),
+        run_identity=_run_identity(),
     )
     (artifact,) = manifest["artifacts"]
     assert artifact["sha256"] == hashlib.sha256(raw).hexdigest()
@@ -156,6 +175,89 @@ def test_derived_claim_references_the_pinned_artifact():
     assert claim["artifact_ids"] == [manifest["artifacts"][0]["id"]]
     assert manifest["qualification"]["authority_repository"] == SOURCE_REPOSITORY
     assert manifest["qualification"]["status"] == "qualified"
+
+
+def test_artifact_run_identity_binds_the_upstreamdrift_run():
+    manifest = _manifest()
+    (artifact,) = manifest["artifacts"]
+    assert artifact["run"] == {
+        "model_id": "upstreamdrift-golf-swing",
+        "model_revision": MODEL_REVISION,
+        "run_id": RUN_ID,
+        "ud_commit": UD_COMMIT,
+        "claim_class": "derived",
+    }
+    (claim,) = manifest["claims"]
+    assert claim["evidence_class"] == artifact["run"]["claim_class"]
+
+
+def test_v1_field_sets_are_pinned_for_the_affinedrift_boundary():
+    manifest = _manifest()
+    (artifact,) = manifest["artifacts"]
+    assert set(artifact) == {
+        "id",
+        "path",
+        "kind",
+        "classification",
+        "media_type",
+        "sha256",
+        "bytes",
+        "source_license",
+        "source_url",
+        "run",
+    }
+    assert set(artifact["run"]) == {
+        "model_id",
+        "model_revision",
+        "run_id",
+        "ud_commit",
+        "claim_class",
+    }
+    assert set(manifest["qualification"]) == {
+        "origin",
+        "status",
+        "authority_repository",
+        "protocol_version",
+    }
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"model_id": "  "},
+        {"model_revision": "main"},
+        {"model_revision": "a" * 39},
+        {"run_id": "b" * 63},
+        {"ud_commit": "deadbeef"},
+        {"ud_commit": "D" * 40},
+    ],
+)
+def test_run_identity_refuses_mutable_or_malformed_fields(overrides) -> None:
+    with pytest.raises(PublicationContractError):
+        _run_identity(**overrides)
+
+
+def test_sha256_model_file_revision_is_accepted() -> None:
+    identity = _run_identity(model_revision=f"sha256:{'e' * 64}")
+    assert identity.model_revision.startswith("sha256:")
+
+
+def test_missing_run_identity_is_refused() -> None:
+    with pytest.raises(PublicationContractError, match="run identity"):
+        _manifest(run_identity=None)
+
+
+def test_short_camera_id_that_is_a_substring_of_a_digest_is_not_a_leak() -> None:
+    joints = _joints(cam_ids=("a", "0", "1", "2"))
+    manifest = build_publication_projection(
+        joints,
+        _gates(),
+        source_revision=REVISION,
+        release_manifest_sha256=MANIFEST_SHA,
+        components=_components(),
+        run_identity=_run_identity(),
+    )
+    assert manifest["schema"] == PUBLICATION_SCHEMA_ID
 
 
 def test_projection_is_sanitized_pinned_and_deterministic() -> None:
@@ -198,6 +300,26 @@ def test_live_lab_without_public_release_consent_is_refused() -> None:
         _manifest(gates=_gates(consent="not_applicable"))
 
 
+def test_qualification_gate_must_be_declared_passed() -> None:
+    with pytest.raises(PublicationContractError, match="qualification"):
+        _manifest(gates=_gates(qualification_passed=False))
+
+
+def test_protected_release_without_qualification_is_refused() -> None:
+    gates = _gates(
+        origin="protected_release",
+        consent="not_applicable",
+        qualification_passed=False,
+    )
+    with pytest.raises(PublicationContractError, match="qualification"):
+        _manifest(gates=gates)
+
+
+def test_qualification_gate_requires_a_protocol_run_reference() -> None:
+    with pytest.raises(PublicationContractError, match="qualification"):
+        _manifest(gates=_gates(qualification_evidence="  "))
+
+
 def test_synthetic_origin_cannot_back_a_derived_publication() -> None:
     with pytest.raises(PublicationContractError, match="synthetic"):
         _manifest(gates=_gates(origin="synthetic", consent="not_applicable"))
@@ -235,6 +357,7 @@ def test_take_without_any_triangulated_joint_is_refused() -> None:
             source_revision=REVISION,
             release_manifest_sha256=MANIFEST_SHA,
             components=_components(),
+            run_identity=_run_identity(),
         )
 
 
