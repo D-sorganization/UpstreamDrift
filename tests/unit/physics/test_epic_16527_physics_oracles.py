@@ -7,7 +7,11 @@ Adapted to the public field names on origin/main (``full_acceleration`` etc.);
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import mujoco
@@ -15,7 +19,6 @@ import numpy as np
 import pytest
 from mujoco_humanoid_golf.counterfactuals import CounterfactualAnalyzer
 from mujoco_humanoid_golf.drift_control import DriftControlDecomposer
-from src.shared.python.physics import rust_kernel
 from tools.model_converter.mjcf_exporter import _canonical_size_to_mjcf_size
 
 pytestmark = pytest.mark.unit
@@ -99,18 +102,48 @@ def test_tv02_counterfactual_oracle_closure() -> None:
     )
 
 
-def test_tv03_rust_kernel_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rust_kernel, "_RUST_AVAILABLE", False)
-    monkeypatch.setattr(rust_kernel, "_rust", None)
-    assert rust_kernel.is_rust_available() is False
-    info = rust_kernel.get_kernel_info()
-    assert info["available"] is False
-    assert info["backend"] == "unavailable"
-    assert "python-fallback" not in json.dumps(info).lower()
-    with pytest.raises(RuntimeError, match="maturin develop"):
-        rust_kernel.require_rust_kernel()
-    with pytest.raises(RuntimeError, match="maturin develop"):
-        rust_kernel.create_ball_properties()
+def test_tv03_rust_kernel_fails_closed() -> None:
+    # Real no-wheel path: a fresh interpreter whose import system raises
+    # ImportError for ``upstream_physics`` (no module-state monkeypatching,
+    # so the genuine import-failure branch in ``rust_kernel`` executes).
+    root = Path(__file__).resolve().parents[3]
+    script = (
+        "import json, sys\n"
+        "class _Blocker:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'upstream_physics':\n"
+        "            raise ImportError('blocked: no wheel in test subprocess')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _Blocker())\n"
+        "from src.shared.python.physics import rust_kernel\n"
+        "info = rust_kernel.get_kernel_info()\n"
+        "errors = []\n"
+        "for fn in (rust_kernel.require_rust_kernel, rust_kernel.create_ball_properties):\n"
+        "    try:\n"
+        "        fn()\n"
+        "        errors.append('no-raise')\n"
+        "    except RuntimeError as exc:\n"
+        "        errors.append(str(exc))\n"
+        "print(json.dumps({'info': info, 'available': rust_kernel.is_rust_available(),"
+        " 'errors': errors}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert payload["available"] is False
+    assert payload["info"]["available"] is False
+    assert payload["info"]["backend"] == "unavailable"
+    assert "python-fallback" not in json.dumps(payload["info"]).lower()
+    assert len(payload["errors"]) == 2
+    assert all("maturin develop" in e for e in payload["errors"])
 
 
 def test_tv04_mjcf_half_extents() -> None:
@@ -168,4 +201,15 @@ def test_tv08_holds_and_ledgers_untouched() -> None:
             )
     driver = root / "assets/club_heads/driver-head-460cc.xml"
     if driver.exists():
-        assert len(hashlib.sha256(driver.read_bytes()).hexdigest()) == 64
+        # Pinned hash of the held C3 driver-head asset at this slice's head;
+        # any content change must update this pin deliberately (#16527).
+        assert hashlib.sha256(driver.read_bytes()).hexdigest() == (
+            "44b91e15e229681d2adc569471d27098e9f426b7617aec17f8be14445aeb8f34"
+        )
+
+
+def test_tv09_forward_acceleration_has_no_dead_actuation_param() -> None:
+    # Review of #16682: ``include_actuation`` was accepted then discarded;
+    # actuation is selected by the loaded ``ctrl`` vector alone.
+    params = inspect.signature(CounterfactualAnalyzer._forward_acceleration).parameters
+    assert "include_actuation" not in params

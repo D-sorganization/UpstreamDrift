@@ -126,6 +126,9 @@ class DriftControlDecomposer:
             data: Optional caller ``MjData`` (shape-validated against
                 ``model.nq``; analysis always uses private copies so caller
                 state cannot mutate a decomposition mid-flight).
+                Validation-only compatibility parameter: it is not retained
+                or read after construction, so mutating it afterwards
+                cannot affect any decomposition result.
         """
         require_model_and_data(model, data)
         self.model = model

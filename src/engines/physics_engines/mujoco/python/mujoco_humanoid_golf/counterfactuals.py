@@ -108,6 +108,9 @@ class CounterfactualAnalyzer:
             model: MuJoCo model
             data: Optional caller ``MjData`` (shape-validated against
                 ``model.nq``; analysis always uses private copies).
+                Validation-only compatibility parameter: it is not retained
+                or read after construction, so mutating it afterwards
+                cannot affect any analysis result.
         """
         require_model_and_data(model, data)
         self.model = model
@@ -144,8 +147,6 @@ class CounterfactualAnalyzer:
         qpos: np.ndarray,
         qvel: np.ndarray | float,
         ctrl: np.ndarray | float,
-        *,
-        include_actuation: bool,
     ) -> np.ndarray:
         """Load ``(qpos, qvel, ctrl)`` into ``data``; return oracle ``qacc``.
 
@@ -153,10 +154,9 @@ class CounterfactualAnalyzer:
         ``mj_forward`` evaluation, so passive spring/damping and constraint
         forces are included (a mass-matrix ``M^-1(tau - bias)`` solve omits
         them and silently disagreed with ``data.qacc`` on damped models).
-        ``include_actuation`` is retained for call-site clarity; actuation is
-        selected by the ``ctrl`` load itself.
+        Actuation is selected by the ``ctrl`` load itself: pass the observed
+        control for the full acceleration or ``0`` for the drift.
         """
-        _ = include_actuation
         data.qpos[:] = qpos
         data.qvel[:] = qvel
         data.ctrl[:] = ctrl
@@ -190,9 +190,7 @@ class CounterfactualAnalyzer:
             raise ValueError("qpos must be provided")
         if len(ctrl) != self.model.nu:
             raise ValueError(f"ctrl must have length {self.model.nu}, got {len(ctrl)}")
-        return self._forward_acceleration(
-            self._data_observed, qpos, qvel, ctrl, include_actuation=True
-        )
+        return self._forward_acceleration(self._data_observed, qpos, qvel, ctrl)
 
     def ztcf(
         self,
@@ -230,7 +228,7 @@ class CounterfactualAnalyzer:
         # 2. Compute COUNTERFACTUAL acceleration (zero control)
         # Counterfactual acceleration: M * qacc = -bias (ZERO TORQUE)
         qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, qvel, 0, include_actuation=False
+            self._data_counterfactual, qpos, qvel, 0
         )
 
         # 3. Compute DELTA (causal attribution to torques)
@@ -380,11 +378,9 @@ class CounterfactualAnalyzer:
         """
         qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
         qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
-        qacc_observed = self._forward_acceleration(
-            self._data_observed, qpos, qvel, 0, include_actuation=False
-        )
+        qacc_observed = self._forward_acceleration(self._data_observed, qpos, qvel, 0)
         qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, 0, 0, include_actuation=False
+            self._data_counterfactual, qpos, 0, 0
         )
         delta_qacc = qacc_observed - qacc_counterfactual
         return CounterfactualResult(
