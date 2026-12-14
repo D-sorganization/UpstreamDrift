@@ -194,6 +194,54 @@ class TestComputeImpulse:
         assert math.isclose(j, expected_j, rel_tol=1e-9)
         assert math.isclose(v_app, V, rel_tol=1e-9)
 
+    @pytest.mark.unit
+    @pytest.mark.parametrize("bad_cor", [-0.1, 1.1, float("nan"), float("inf")])
+    def test_compute_impulse_rejects_out_of_range_cor(self, bad_cor: float) -> None:
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="restitution"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]), 0.04, bad_cor
+            )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("bad_mass", [0.0, -0.1, float("nan"), float("inf")])
+    def test_compute_impulse_rejects_non_positive_effective_mass(
+        self, bad_mass: float
+    ) -> None:
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="mass"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]), bad_mass, 0.78
+            )
+
+    @pytest.mark.unit
+    def test_compute_impulse_rejects_separating_contact(self) -> None:
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="approaching"):
+            model._compute_impulse(
+                np.array([-50.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]), 0.04, 0.78
+            )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("edge_cor", [0.0, 1.0])
+    def test_compute_impulse_accepts_cor_boundaries_and_positive_impulse(
+        self, edge_cor: float
+    ) -> None:
+        model = RigidBodyImpactModel()
+        j, v_app = model._compute_impulse(
+            np.array([50.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]), 0.04, edge_cor
+        )
+        assert math.isfinite(j) and j > 0.0
+        assert v_app == pytest.approx(50.0)
+
+    @pytest.mark.unit
+    def test_compute_impulse_zero_approach_yields_zero_impulse(self) -> None:
+        model = RigidBodyImpactModel()
+        j, v_app = model._compute_impulse(
+            np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]), 0.04, 0.78
+        )
+        assert j == 0.0 and v_app == 0.0
+
 
 class TestComputeEnergyTransfer:
     """Unit tests for _compute_energy_transfer."""

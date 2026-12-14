@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from src.shared.python.contracts import require, require_finite
+from src.shared.python.contracts import ensure, require, require_finite
 from src.shared.python.core.contracts import precondition
 from src.shared.python.core.physics_constants import (
     GOLF_BALL_MASS_KG,
@@ -108,10 +108,36 @@ class RigidBodyImpactModel(ImpactModel):
         reduced_normal_mass: float,
         cor: float,
     ) -> tuple[float, float]:
+        """COR normal impulse ``j = (1 + e) * mu * (v_rel . n)``.
+
+        Preconditions: ``0 <= cor <= 1`` (finite), effective reduced mass
+        ``> 0`` (finite), and approaching contact ``v_rel . n >= 0``.
+        Postcondition: ``j`` is finite and ``>= 0``.
+        """
         if v_rel is None:
             raise ValueError("v_rel must be provided")
-        v_approach = np.dot(v_rel, n)
-        j = (1 + cor) * reduced_normal_mass * v_approach
+        require(
+            math.isfinite(cor) and 0.0 <= cor <= 1.0,
+            "Coefficient of restitution must be between 0 and 1",
+            cor,
+        )
+        require(
+            math.isfinite(reduced_normal_mass) and reduced_normal_mass > 0.0,
+            "effective clubhead mass (reduced_normal_mass) must be positive",
+            reduced_normal_mass,
+        )
+        v_approach = float(np.dot(v_rel, n))
+        require(
+            math.isfinite(v_approach) and v_approach >= 0.0,
+            "clubhead and ball must be approaching at contact",
+            v_approach,
+        )
+        j = float((1.0 + cor) * reduced_normal_mass * v_approach)
+        ensure(
+            math.isfinite(j) and j >= 0.0,
+            "normal impulse must be finite and non-negative",
+            j,
+        )
         return j, v_approach
 
     def _compute_friction_impulse(
