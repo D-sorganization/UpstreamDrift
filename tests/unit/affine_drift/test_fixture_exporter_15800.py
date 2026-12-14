@@ -240,6 +240,37 @@ def test_export_is_byte_deterministic(tmp_path: Path) -> None:
     )
 
 
+def test_validate_fixture_rejects_run_joints_not_matching_topology(
+    tmp_path: Path,
+) -> None:
+    payload = _valid_payload(tmp_path)
+    payload["runs"]["free_trunk"]["joints_2d"] = {
+        "other": payload["runs"]["free_trunk"]["joints_2d"]["pelvis"]
+    }
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_validate_fixture_rejects_unpaired_angle_channels(tmp_path: Path) -> None:
+    payload = _valid_payload(tmp_path)
+    del payload["runs"]["free_trunk"]["angles_deg"]["pelvis_rotation"]
+    with pytest.raises(FixtureSchemaError):
+        validate_affinedrift_fixture(payload)
+
+
+def test_export_rejects_unpaired_angle_channels(tmp_path: Path) -> None:
+    coupled = _make_run(n_frames=30)
+    free = _make_run(n_frames=30, offset=2.0)
+    del free["angles_deg"]["pelvis_rotation"]
+    with pytest.raises(FixtureSchemaError):
+        export_affinedrift_fixture(
+            coupled_run=coupled,
+            free_run=free,
+            output_path=tmp_path / "unpaired_angles.json",
+            source_commit_sha=COMMIT_SHA,
+        )
+
+
 def test_committed_pilot_fixture_validates_and_stays_under_ceiling() -> None:
     fixture_path = (
         Path(__file__).resolve().parents[3]

@@ -123,7 +123,8 @@ def _export_run(
     run: Mapping[str, Any], name: str, n: int, precision: int, errors: list[float]
 ) -> dict:
     joints_out: dict[str, list[list[float]]] = {}
-    for joint, coords in run["joints_2d"].items():
+    for joint in sorted(run["joints_2d"], key=str):
+        coords = run["joints_2d"][joint]
         arr = _finite_array(coords, f"{name}.joints_2d.{joint}")
         if arr.shape != (n, 2):
             raise FixtureSchemaError(
@@ -163,7 +164,7 @@ def _validate_events(events: object, frame_count: int) -> None:
         )
 
 
-def _validate_skeleton_topology(topology: object) -> None:
+def _validate_skeleton_topology(topology: object) -> list[str]:
     checked = _require_mapping(
         topology, "skeleton_topology", frozenset({"joints", "bones"})
     )
@@ -198,9 +199,12 @@ def _validate_skeleton_topology(topology: object) -> None:
             raise FixtureSchemaError(
                 "skeleton_topology.bones must reference two distinct valid joints"
             )
+    return [str(joint) for joint in joints]
 
 
-def _validate_run(run: object, name: str, frame_count: int) -> None:
+def _validate_run(
+    run: object, name: str, frame_count: int, topology_joints: Sequence[str]
+) -> None:
     checked = _require_mapping(run, name, frozenset({"joints_2d", "angles_deg"}))
     joints = checked["joints_2d"]
     angles = checked["angles_deg"]
@@ -208,6 +212,10 @@ def _validate_run(run: object, name: str, frame_count: int) -> None:
         raise FixtureSchemaError(f"{name}.joints_2d must be a non-empty mapping")
     if not isinstance(angles, Mapping) or not angles:
         raise FixtureSchemaError(f"{name}.angles_deg must be a non-empty mapping")
+    if [str(joint) for joint in joints] != list(topology_joints):
+        raise FixtureSchemaError(
+            f"{name}.joints_2d must match skeleton_topology.joints in order"
+        )
     for joint, coords in joints.items():
         arr = _finite_array(coords, f"{name}.joints_2d.{joint}")
         if arr.shape != (frame_count, 2):
@@ -274,7 +282,7 @@ def validate_affinedrift_fixture(payload: Mapping[str, Any]) -> dict[str, Any]:
     if time_s.ndim != 1 or time_s.size < 2 or not np.all(np.diff(time_s) > 0):
         raise FixtureSchemaError("time_s must be strictly increasing with >=2 frames")
     _validate_events(payload["events"], time_s.size)
-    _validate_skeleton_topology(payload["skeleton_topology"])
+    topology_joints = _validate_skeleton_topology(payload["skeleton_topology"])
     runs = payload["runs"]
     if not isinstance(runs, Mapping) or set(runs.keys()) != {
         "coupled_trunk",
@@ -282,7 +290,11 @@ def validate_affinedrift_fixture(payload: Mapping[str, Any]) -> dict[str, Any]:
     }:
         raise FixtureSchemaError("runs keys must equal {'coupled_trunk', 'free_trunk'}")
     for name, run in runs.items():
-        _validate_run(run, name, time_s.size)
+        _validate_run(run, name, time_s.size, topology_joints)
+    coupled_angles = {str(angle) for angle in runs["coupled_trunk"]["angles_deg"]}
+    free_angles = {str(angle) for angle in runs["free_trunk"]["angles_deg"]}
+    if coupled_angles != free_angles:
+        raise FixtureSchemaError("runs must expose identical angles_deg channels")
     _validate_traces(payload["traces"], time_s.size)
     return dict(payload)
 
@@ -358,11 +370,13 @@ def export_affinedrift_fixture(
     n = int(c_time.size)
     traces = _export_traces(coupled_run, free_run, n, precision, errors)
 
-    joints = [str(j) for j in coupled_run["joints_2d"].keys()]
-    if joints != [str(j) for j in free_run["joints_2d"].keys()]:
-        raise FixtureSchemaError(
-            "runs must expose identical joint sets in identical order"
-        )
+    joints = sorted(str(j) for j in coupled_run["joints_2d"])
+    if joints != sorted(str(j) for j in free_run["joints_2d"]):
+        raise FixtureSchemaError("runs must expose identical joint sets")
+    coupled_angles = {str(angle) for angle in coupled_run["angles_deg"]}
+    free_angles = {str(angle) for angle in free_run["angles_deg"]}
+    if coupled_angles != free_angles:
+        raise FixtureSchemaError("runs must expose identical angle channels")
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "provenance": {
