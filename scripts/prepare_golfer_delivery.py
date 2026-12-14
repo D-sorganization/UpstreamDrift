@@ -344,6 +344,9 @@ def run(
     importer: Callable[..., Any] | None,
 ) -> dict[str, Any]:
     """Export both candidates and verify native physics, source receipt and imports."""
+    from src.shared.python.model_appearance.player_catalog_validation import (
+        validate_profile,
+    )
     from src.shared.python.model_appearance.player_models import (
         player_ids,
         player_profile,
@@ -352,6 +355,12 @@ def run(
 
     if missing := sorted(set(players) - set(player_ids())):
         raise ValueError(f"Catalog is missing profiles: {missing}")
+    if invalid := [
+        str(violation)
+        for player in players
+        for violation in validate_profile(player, player_profile(player))
+    ]:
+        raise ValueError("Invalid player catalog entries: " + "; ".join(invalid))
     archive_path = repo / BASELINE_ARCHIVE
     with ZipFile(archive_path) as archive:
         base = archive.read(BASELINE_MEMBER)

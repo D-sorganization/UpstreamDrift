@@ -36,6 +36,27 @@ On Windows the digest still binds the tree through the regular-file reads and
 the inventory hashes while the operator keeps the scratch directory private; on
 POSIX a foreign-owned or group/world-writable root is still rejected.
 
+## Catalog Contract Harness
+
+`prepare_golfer_delivery.py` validates each selected catalog entry before it
+exports a model. The checks live in
+`src/shared/python/model_appearance/player_catalog_validation.py` and cover the
+twelve-player roster from the golfer-expansion epic:
+
+- every player has a display name, finite positive stature and mass, at least
+  one public `https` source with stated values and era, and an explicit
+  uncertainty note;
+- the appearance validates against the shared schema and material library, and
+  appearance names stay unique across the catalog;
+- a `height_mass` frame prior requires a source that actually states a mass,
+  and an unsourced mass must be documented as an estimate instead of being
+  presented as a measurement. Moe Norman's unmeasured mass therefore keeps a
+  null prior.
+
+`validate_catalog()` checks the shipped catalog, and `validate_roster()` reports
+any missing epic player. The harness validates evidence and intent only: it
+asserts no likeness and certifies no measured anatomy.
+
 ## Portable Delivery Bundle
 
 Package a verified export into a single distributable archive that carries
