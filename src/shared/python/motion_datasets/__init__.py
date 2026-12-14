@@ -13,4 +13,6 @@ NYCU GolfPose (#16430) integrations:
 * :mod:`golfpose_fit` -- confidence-gated GolfPose-to-MuJoCo IK bridge.
 * :mod:`golfpose_analysis` -- fitted-swing wiring for downstream analysis.
 * :mod:`eula_guard` -- EULA leak scanners for GolfPose-named payloads.
+* :mod:`multisense_contract` -- fail-closed MultiSenseGolf PNS contracts.
+* :mod:`multisense_adapter` -- PNS to canonical adapter and C3D/force-plate sync.
 """
