@@ -14,8 +14,21 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from src.shared.python.analysis.dynamics_query import (
+    CoupledLedgerRequest,
+)
+from src.shared.python.analysis.dynamics_query import (
+    compute_coupled_ledger as _compute_coupled_ledger,
+)
+from src.shared.python.analysis.ledger_types import (
+    ContactConvention,
+    CoupledAccelerationLedger,
+    HandWrenchFrame,
+    WrenchConvention,
+)
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.simulation_backends.zvcf_v2 import ZvcfActiveSetMismatchError
 
 logger = get_logger(__name__)
 
@@ -53,6 +66,32 @@ class DriftControlResult:
     drift_constraint_component: np.ndarray | None
     control_actuation_component: np.ndarray
     control_constraint_component: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class _MujocoLoads:
+    """Generalized loads and mass matrix extracted from one MuJoCo state."""
+
+    data: mujoco.MjData
+    mass: np.ndarray
+    nv: int
+    qfrc_act: np.ndarray
+    qfrc_applied: np.ndarray
+    qfrc_coriolis: np.ndarray
+    qfrc_grav: np.ndarray
+    qfrc_elastic: np.ndarray
+    qfrc_damping: np.ndarray
+    qfrc_constraint: np.ndarray
+
+
+@dataclass(frozen=True)
+class _MujocoConstraints:
+    """Constraint Jacobian, multiplier and active-set identity at one state."""
+
+    j_mat: np.ndarray | None = None
+    lam_vec: np.ndarray | None = None
+    active_set: tuple[int, ...] | None = None
+    zero_active_set: tuple[int, ...] | None = None
 
 
 class DriftControlDecomposer:
@@ -236,6 +275,139 @@ class DriftControlDecomposer:
             drift_constraint_component=qacc_drift_constraint,
             control_actuation_component=qacc_control_actuation,
             control_constraint_component=qacc_control_constraint,
+        )
+
+    def _mujoco_loads(
+        self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
+    ) -> _MujocoLoads:
+        """Forward-simulate one state and isolate each generalized load term."""
+        d_full = mujoco.MjData(self.model)
+        d_full.qpos[:] = qpos
+        d_full.qvel[:] = qvel
+        d_full.ctrl[: len(ctrl)] = ctrl
+        mujoco.mj_forward(self.model, d_full)
+
+        # Zero-velocity evaluation isolates gravity (bias) and elastic preload (passive)
+        d_v0 = mujoco.MjData(self.model)
+        d_v0.qpos[:] = qpos
+        d_v0.qvel[:] = 0.0
+        d_v0.ctrl[:] = 0.0
+        mujoco.mj_forward(self.model, d_v0)
+        qfrc_grav = d_v0.qfrc_bias.copy()
+        qfrc_elastic = d_v0.qfrc_passive.copy()
+
+        return _MujocoLoads(
+            data=d_full,
+            mass=full_mass_matrix(mujoco, self.model, d_full),
+            nv=self.model.nv,
+            qfrc_act=d_full.qfrc_actuator.copy(),
+            qfrc_applied=d_full.qfrc_applied.copy(),
+            qfrc_coriolis=d_full.qfrc_bias.copy() - qfrc_grav,
+            qfrc_grav=qfrc_grav,
+            qfrc_elastic=qfrc_elastic,
+            qfrc_damping=d_full.qfrc_passive.copy() - qfrc_elastic,
+            qfrc_constraint=d_full.qfrc_constraint.copy(),
+        )
+
+    @staticmethod
+    def _mujoco_branch_identity(
+        data: mujoco.MjData,
+    ) -> tuple[int, int, tuple[tuple[int, int, int], ...]]:
+        """Return the active-constraint identity used for branch-equality checks."""
+        return (
+            int(data.ncon),
+            int(data.nefc),
+            tuple(
+                zip(
+                    data.efc_type.tolist(),
+                    data.efc_id.tolist(),
+                    data.efc_state.tolist(),
+                    strict=True,
+                )
+            ),
+        )
+
+    def _mujoco_constraints(
+        self,
+        loads: _MujocoLoads,
+        contact_convention: ContactConvention,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+    ) -> _MujocoConstraints:
+        """Resolve the constraint Jacobian and multiplier under the convention."""
+        nv = loads.nv
+        if contact_convention is ContactConvention.FROZEN_REACTION:
+            if np.any(loads.qfrc_constraint != 0.0):
+                return _MujocoConstraints(
+                    j_mat=np.eye(nv, dtype=np.float64),
+                    lam_vec=loads.qfrc_constraint,
+                )
+            return _MujocoConstraints()
+
+        branch_full = self._mujoco_branch_identity(loads.data)
+        d_zero = mujoco.MjData(self.model)
+        d_zero.qpos[:] = qpos
+        d_zero.qvel[:] = qvel
+        d_zero.ctrl[:] = 0.0
+        mujoco.mj_forward(self.model, d_zero)
+        if branch_full != self._mujoco_branch_identity(d_zero):
+            raise ZvcfActiveSetMismatchError(
+                "MuJoCo active constraint set changed between control and zero-control"
+            )
+        return _MujocoConstraints(
+            j_mat=(
+                np.asarray(loads.data.efc_J, dtype=np.float64).reshape(
+                    loads.data.nefc, nv
+                )
+                if loads.data.nefc > 0
+                else None
+            ),
+            active_set=(int(loads.data.ncon), int(loads.data.nefc)),
+            zero_active_set=(int(d_zero.ncon), int(d_zero.nefc)),
+        )
+
+    def compute_coupled_ledger(
+        self,
+        qpos: np.ndarray,
+        qvel: np.ndarray,
+        ctrl: np.ndarray,
+        *,
+        contact_convention: ContactConvention = ContactConvention.FROZEN_REACTION,
+        hand_wrench_frame: HandWrenchFrame = HandWrenchFrame.WORLD_Z_UP,
+        wrench_convention: WrenchConvention = WrenchConvention.FORCE_ON_CLUB_BY_HANDS,
+        time_s: float = 0.0,
+    ) -> CoupledAccelerationLedger:
+        """Compute canonical 7-term coupled acceleration & power ledger (#15824).
+
+        Extracts separate ``qfrc_grav``, ``qfrc_coriolis``, ``qfrc_shaft_elastic``
+        (including ``springref`` static preload), ``qfrc_shaft_damping``, and
+        ``qfrc_constraint`` without double-counting into ``zvcf/2``.
+        """
+        if qpos is None or qvel is None or ctrl is None:
+            raise ValueError("qpos, qvel, and ctrl must be provided")
+        loads = self._mujoco_loads(qpos, qvel, ctrl)
+        constraints = self._mujoco_constraints(loads, contact_convention, qpos, qvel)
+        return _compute_coupled_ledger(
+            CoupledLedgerRequest(
+                q=np.asarray(qpos, dtype=np.float64),
+                qdot=np.asarray(qvel, dtype=np.float64),
+                u=loads.qfrc_act,
+                M=loads.mass,
+                B=np.eye(loads.nv, dtype=np.float64),
+                c_vec=loads.qfrc_coriolis,
+                g_vec=loads.qfrc_grav,
+                Kx=-loads.qfrc_elastic,
+                Dx_dot=-loads.qfrc_damping,
+                J=constraints.j_mat,
+                lam=constraints.lam_vec,
+                Q_other=loads.qfrc_applied,
+                contact_convention=contact_convention,
+                hand_wrench_frame=hand_wrench_frame,
+                wrench_convention=wrench_convention,
+                time_s=time_s,
+                active_set=constraints.active_set,
+                zero_active_set=constraints.zero_active_set,
+            )
         )
 
     def analyze_trajectory(

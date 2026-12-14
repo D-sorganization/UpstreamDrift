@@ -51,6 +51,7 @@ import os
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 from typing import TYPE_CHECKING
 
@@ -102,6 +103,13 @@ __all__ = [
     "ZVCF_V2_ID",
     "ZVBL_V1_ID",
     "ZVCP_V1_ID",
+    "LEDGER_TOTAL_KEY",
+    "LEDGER_DRIFT_KEY",
+    "LEDGER_ACCEL_KEYS",
+    "DRIFT_LEDGER_KEYS",
+    "ContactConvention",
+    "HandWrenchFrame",
+    "WrenchConvention",
     "decompose_affine_unconstrained",
     "CanonicalDynamicsTrajectory",
     "ZtcfZvcfResult",
@@ -119,6 +127,47 @@ _CANONICAL_V2 = "canonical-v2"
 _WORLD_Z_UP = "world_Zup"
 _SI_UNITS = "SI"
 _ANALYSIS_SCHEMA_VERSION = "4.0.0"
+
+LEDGER_TOTAL_KEY = "a_full"
+LEDGER_DRIFT_KEY = "a_drift"
+LEDGER_ACCEL_KEYS: tuple[str, ...] = (
+    "a_act",
+    "a_coriolis",
+    "a_gravity",
+    "a_shaft_elastic",
+    "a_shaft_damping",
+    "a_constraint",
+    "a_other",
+)
+DRIFT_LEDGER_KEYS: tuple[str, ...] = (
+    "a_coriolis",
+    "a_gravity",
+    "a_shaft_elastic",
+    "a_shaft_damping",
+    "a_other",
+)
+
+
+class ContactConvention(str, Enum):
+    """Constraint/contact handling convention for counterfactuals and rollouts (#15824)."""
+
+    FROZEN_REACTION = "frozen_reaction"
+    RESOLVED_CONTACT = "resolved_contact"
+
+
+class HandWrenchFrame(str, Enum):
+    """Declared coordinate frame for 6-D grip/hand wrenches (#15824)."""
+
+    WORLD_Z_UP = "world_z_up"
+    GRIP_LOCAL = "grip_local"
+    CLUB_HOSEL_LOCAL = "club_hosel_local"
+
+
+class WrenchConvention(str, Enum):
+    """Action-reaction sign convention for reported hand wrenches (#15824)."""
+
+    FORCE_ON_CLUB_BY_HANDS = "force_on_club_by_hands"
+    FORCE_ON_HANDS_BY_CLUB = "force_on_hands_by_club"
 
 
 @dataclass(frozen=True)
