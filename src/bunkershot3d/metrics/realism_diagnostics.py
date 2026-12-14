@@ -19,7 +19,10 @@ from ..solvers.envelope import EnvelopeStatus
 from ..solvers.protocol import FidelityTier
 
 __all__ = [
+    "DEFAULT_F0_TARGET_CARRY_BAND_M",
     "BunkerRealismEvaluation",
+    "F0LaunchCalibration",
+    "F0LaunchObservation",
     "FourFrameVerificationStrip",
     "MomentumCouplingReport",
     "REQUIRED_STRIP_PHASES",
@@ -27,6 +30,8 @@ __all__ = [
     "build_four_frame_verification_strip",
     "check_sand_ball_momentum_coupling",
     "evaluate_bunker_realism_targets",
+    "fit_f0_launch_coefficient",
+    "predict_f0_ball_momentum",
 ]
 
 REQUIRED_STRIP_PHASES = ("address", "sand_entry", "release", "landing")
@@ -360,3 +365,181 @@ def build_four_frame_verification_strip(
     return FourFrameVerificationStrip(
         REQUIRED_STRIP_PHASES, b_ord, c_ord, b_tier, c_tier, b_ver, c_ver, overall, meta
     )
+
+
+DEFAULT_F0_TARGET_CARRY_BAND_M = (8.0, 15.0)
+"""WP-4 greenside carry target band for the default 25 m/s, 58-deg preset."""
+
+
+@dataclass(frozen=True)
+class F0LaunchObservation:
+    """One measured sand-impulse to ball-momentum-gain pair with provenance."""
+
+    sand_impulse_Ns: tuple[float, ...]
+    ball_momentum_gain_kg_mps: tuple[float, ...]
+    source_ref: str
+
+    def __post_init__(self) -> None:
+        """Require finite, positive-magnitude, equal-dimension vectors."""
+        impulse = _vec("sand_impulse_Ns", self.sand_impulse_Ns)
+        ball = _vec("ball_momentum_gain_kg_mps", self.ball_momentum_gain_kg_mps)
+        if impulse.size != ball.size:
+            raise BunkerShot3DValueError("observation vectors must share dimension")
+        if float(np.linalg.norm(impulse)) <= 0.0 or float(np.linalg.norm(ball)) <= 0.0:
+            raise BunkerShot3DValueError("observation magnitudes must be positive")
+        if not self.source_ref.strip():
+            raise BunkerShot3DValueError("observation source_ref must be non-empty")
+        object.__setattr__(self, "sand_impulse_Ns", tuple(float(v) for v in impulse))
+        object.__setattr__(
+            self, "ball_momentum_gain_kg_mps", tuple(float(v) for v in ball)
+        )
+
+
+@dataclass(frozen=True)
+class F0LaunchCalibration:
+    """Fitted F0 sand-to-ball momentum-transfer coefficient with provenance."""
+
+    coefficient: float
+    observation_count: int
+    dimension: int
+    max_relative_residual: float
+    preset: str
+    provenance_refs: tuple[str, ...]
+    verdict_status: EnvelopeStatus
+    reference_conditions: Mapping[str, Any]
+    target_carry_band_m: tuple[float, float] = DEFAULT_F0_TARGET_CARRY_BAND_M
+    fidelity_tier: FidelityTier = FidelityTier.F0
+    cosmetic_sand_spray: bool = False
+
+    def __post_init__(self) -> None:
+        """Enforce the physical (0, 1] coefficient and honest F0 labelling."""
+        coeff = _finite("coefficient", self.coefficient)
+        if not 0.0 < coeff <= 1.0:
+            raise BunkerShot3DValueError(
+                f"coefficient must be in (0, 1], got {coeff!r}"
+            )
+        if self.observation_count < 1:
+            raise BunkerShot3DValueError(
+                "calibration requires at least one observation"
+            )
+        if self.dimension < 1:
+            raise BunkerShot3DValueError("calibration dimension must be positive")
+        _finite("max_relative_residual", self.max_relative_residual, minimum=0.0)
+        if not self.preset.strip():
+            raise BunkerShot3DValueError("preset must be non-empty")
+        if not self.provenance_refs or any(not r.strip() for r in self.provenance_refs):
+            raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+        object.__setattr__(
+            self,
+            "verdict_status",
+            _norm_enum(EnvelopeStatus, self.verdict_status, "verdict_status"),
+        )
+        object.__setattr__(
+            self,
+            "fidelity_tier",
+            _norm_enum(FidelityTier, self.fidelity_tier, "fidelity_tier"),
+        )
+        if self.fidelity_tier is not FidelityTier.F0:
+            raise BunkerShot3DValueError("F0 launch calibration must keep the F0 tier")
+        if self.cosmetic_sand_spray:
+            raise BunkerShot3DValueError(
+                "F0 calibration must never claim cosmetic sand spray"
+            )
+        band = _bounds("target_carry_band_m", self.target_carry_band_m)
+        if band[0] <= 0.0:
+            raise BunkerShot3DValueError("target_carry_band_m must be positive")
+        object.__setattr__(self, "target_carry_band_m", band)
+        object.__setattr__(
+            self,
+            "reference_conditions",
+            MappingProxyType(dict(self.reference_conditions)),
+        )
+
+    def carry_in_target_band(self, carry_m: float) -> bool:
+        """Return whether ``carry_m`` lies in the WP-4 target band (inclusive)."""
+        carry = _finite("carry_m", carry_m, minimum=0.0)
+        return self.target_carry_band_m[0] <= carry <= self.target_carry_band_m[1]
+
+    def to_summary_dict(self) -> dict[str, Any]:
+        """Return the JSON-ready calibration provenance record for summary output."""
+        return {
+            "coefficient": self.coefficient,
+            "observation_count": self.observation_count,
+            "max_relative_residual": self.max_relative_residual,
+            "preset": self.preset,
+            "provenance_refs": list(self.provenance_refs),
+            "verdict_status": self.verdict_status.value,
+            "fidelity_tier": self.fidelity_tier.value,
+            "target_carry_band_m": list(self.target_carry_band_m),
+            "cosmetic_sand_spray": self.cosmetic_sand_spray,
+            "reference_conditions": dict(self.reference_conditions),
+        }
+
+
+def fit_f0_launch_coefficient(
+    observations: Sequence[F0LaunchObservation],
+    *,
+    preset: str,
+    provenance_refs: Sequence[str],
+    verdict_status: EnvelopeStatus | str,
+    reference_conditions: Mapping[str, Any] | None = None,
+    target_carry_band_m: tuple[float, float] = DEFAULT_F0_TARGET_CARRY_BAND_M,
+) -> F0LaunchCalibration:
+    """Least-squares fit of ``p_ball = k * J_sand`` over ``observations``.
+
+    Raises:
+        BunkerShot3DValueError: On empty/mixed-dimension observations, missing
+            provenance, or a fitted coefficient outside the physical (0, 1].
+    """
+    obs = tuple(observations)
+    if not obs:
+        raise BunkerShot3DValueError("at least one observation is required to fit")
+    dims = {len(o.sand_impulse_Ns) for o in obs}
+    if len(dims) != 1:
+        raise BunkerShot3DValueError("all observations must share one dimension")
+    refs = tuple(provenance_refs)
+    if not refs or any(not r.strip() for r in refs):
+        raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+    require(bool(preset.strip()), "preset must be non-empty")
+    numerator = sum(
+        float(np.dot(o.sand_impulse_Ns, o.ball_momentum_gain_kg_mps)) for o in obs
+    )
+    denominator = sum(float(np.dot(o.sand_impulse_Ns, o.sand_impulse_Ns)) for o in obs)
+    coefficient = numerator / denominator
+    if not 0.0 < coefficient <= 1.0:
+        raise BunkerShot3DValueError(
+            f"fitted coefficient {coefficient:.6g} outside physical range (0, 1]"
+        )
+    max_residual = 0.0
+    for o in obs:
+        predicted = coefficient * np.asarray(o.sand_impulse_Ns)
+        actual = np.asarray(o.ball_momentum_gain_kg_mps)
+        scale = float(np.linalg.norm(actual))
+        residual = float(np.linalg.norm(predicted - actual)) / scale if scale else 0.0
+        max_residual = max(max_residual, residual)
+    calibration = F0LaunchCalibration(
+        coefficient=float(coefficient),
+        observation_count=len(obs),
+        dimension=len(obs[0].sand_impulse_Ns),
+        max_relative_residual=float(max_residual),
+        preset=preset,
+        provenance_refs=refs,
+        verdict_status=_norm_enum(EnvelopeStatus, verdict_status, "verdict_status"),
+        reference_conditions=dict(reference_conditions or {}),
+        target_carry_band_m=target_carry_band_m,
+    )
+    ensure(0.0 < calibration.coefficient <= 1.0, "coefficient must be in (0, 1]")
+    return calibration
+
+
+def predict_f0_ball_momentum(
+    calibration: F0LaunchCalibration, sand_impulse_Ns: ArrayLike
+) -> tuple[float, ...]:
+    """Predict ball momentum gain ``k * J_sand`` under a fitted F0 calibration."""
+    impulse = _vec("sand_impulse_Ns", sand_impulse_Ns)
+    if impulse.size != calibration.dimension:
+        raise BunkerShot3DValueError(
+            f"dimension mismatch: impulse dim {impulse.size} != calibration dim "
+            f"{calibration.dimension}"
+        )
+    return tuple(float(v) for v in calibration.coefficient * impulse)
