@@ -283,8 +283,6 @@ def rnea(
         >>> qdd = np.array([0.5, -0.2])
         >>> tau = rnea(model, q, qd, qdd)
     """
-    if model is None:
-        raise ValueError("model must be provided")
     q, qd, qdd, f_ext_array, nb = _rnea_validate_inputs(model, q, qd, qdd, f_ext)
 
     a_grav = model.get("gravity", DEFAULT_GRAVITY)
