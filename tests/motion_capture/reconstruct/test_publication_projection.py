@@ -247,6 +247,34 @@ def test_missing_run_identity_is_refused() -> None:
         _manifest(run_identity=None)
 
 
+def test_missing_release_gates_is_refused() -> None:
+    with pytest.raises(PublicationContractError, match="release gates"):
+        _manifest(gates=None)
+
+
+def test_camera_identity_postcondition_fails_closed_with_dbc_off() -> None:
+    from src.shared.python.core.contracts.level import (
+        ContractLevel,
+        get_contract_level,
+        set_contract_level,
+    )
+
+    prior_level = get_contract_level()
+    set_contract_level(ContractLevel.OFF)
+    try:
+        with pytest.raises(PublicationContractError, match="camera"):
+            build_publication_projection(
+                _joints(),
+                _gates(),
+                source_revision=REVISION,
+                release_manifest_sha256=MANIFEST_SHA,
+                components=(LicenseComponent("cam0", "MIT", "embedded"),),
+                run_identity=_run_identity(),
+            )
+    finally:
+        set_contract_level(prior_level)
+
+
 def test_short_camera_id_that_is_a_substring_of_a_digest_is_not_a_leak() -> None:
     joints = _joints(cam_ids=("a", "0", "1", "2"))
     manifest = build_publication_projection(
