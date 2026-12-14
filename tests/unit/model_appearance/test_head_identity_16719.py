@@ -142,6 +142,9 @@ def test_landmark_rms_normalises_by_the_face_box_and_skips_occlusion() -> None:
     hidden = observed.copy()
     hidden[2] = np.nan
     assert landmark_rms(predicted, hidden) == pytest.approx(5.0)
+    hidden_pred = predicted.copy()
+    hidden_pred[2] = np.nan
+    assert landmark_rms(hidden_pred, observed) == pytest.approx(5.0)
 
 
 def test_landmark_rms_rejects_unusable_landmark_sets() -> None:

@@ -182,7 +182,7 @@ def landmark_rms(predicted: object, observed: object, norm: float = 1.0) -> floa
     ``(L, 3)`` shapes, at least one visible pair and a positive finite ``norm``.
     Postcondition: a finite non-negative float.
     """
-    pred = _vectors("predicted landmarks", predicted, 2)
+    pred = _vectors("predicted landmarks", predicted, 2, finite=False)
     obs = _vectors("observed landmarks", observed, 2, finite=False)
     if pred.shape != obs.shape:
         raise ValueError(
