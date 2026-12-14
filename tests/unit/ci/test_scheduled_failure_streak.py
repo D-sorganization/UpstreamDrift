@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -379,3 +380,204 @@ def test_list_scheduled_workflows_flag_lists_file_names(
     code = mod.main(["--list-scheduled-workflows", "--workflows-dir", str(workflows)])
     assert code == 0
     assert capsys.readouterr().out.split() == ["cron-lane.yml"]
+
+
+# --- sweep completeness ----------------------------------------------------
+# A lane whose API sweep failed is missing evidence, not healthy evidence. The
+# watcher must never read that gap as an all clear and close the tracker.
+
+
+def test_sweep_error_record_lists_lanes_sorted_and_deduplicated() -> None:
+    mod = _load_module()
+    assert mod.sweep_error_lanes("b.yml\na.yaml\n\nb.yml\n") == ("a.yaml", "b.yml")
+
+
+def test_sweep_error_record_accepts_an_empty_sweep_of_errors() -> None:
+    mod = _load_module()
+    assert mod.sweep_error_lanes("") == ()
+
+
+@pytest.mark.parametrize("record", ["not-a-workflow", "nested/dir.yml", "lane.txt"])
+def test_a_malformed_sweep_record_fails_loud(record: str) -> None:
+    """A completeness record that cannot be trusted is not proof of a sweep."""
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.sweep_error_lanes(record)
+
+
+def _write_sweep_inputs(
+    tmp_path: Path, runs: list[dict[str, Any]], errors: str
+) -> tuple[Path, Path, Path, Path]:
+    """Materialise the sweep artefacts the workflow hands to ``main``."""
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps(runs), encoding="utf-8")
+    errors_path = tmp_path / "sweep_errors.txt"
+    errors_path.write_text(errors, encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    status_path = tmp_path / "status.json"
+    return runs_path, errors_path, report_path, status_path
+
+
+def test_main_denies_the_all_clear_when_a_lane_was_not_swept(tmp_path: Path) -> None:
+    """The reviewed defect: a swallowed sweep error used to close the tracker."""
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path,
+        [_run("Healthy Lane", "success", run_id=5)],
+        "heavy-tests-opt-in.yml\n",
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--min-streak",
+            "2",
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["missing_lanes"] == ["heavy-tests-opt-in.yml"]
+    assert status["sweep_incomplete"] is True
+    assert status["close_allowed"] is False
+    report = report_path.read_text(encoding="utf-8")
+    assert "heavy-tests-opt-in.yml" in report
+    assert "no scheduled workflow has failed on consecutive runs" not in report.lower()
+
+
+def test_main_denies_the_all_clear_with_a_streak_and_an_unswept_lane(
+    tmp_path: Path,
+) -> None:
+    """The alert must carry both facts: what is dying and what is unknown."""
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path,
+        _payload(
+            _run("Weekly Lane", "failure", run_id=5),
+            _run("Weekly Lane", "failure", run_id=4),
+        ),
+        "nightly-cross-engine.yml\n",
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is True
+    assert status["sweep_incomplete"] is True
+    assert status["close_allowed"] is False
+    report = report_path.read_text(encoding="utf-8")
+    assert "Weekly Lane" in report
+    assert "nightly-cross-engine.yml" in report
+
+
+def test_main_allows_closing_only_after_a_complete_sweep_with_no_streak(
+    tmp_path: Path,
+) -> None:
+    mod = _load_module()
+    runs_path, errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(errors_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["sweep_incomplete"] is False
+    assert status["close_allowed"] is True
+    assert "no scheduled workflow has failed on consecutive runs" in (
+        report_path.read_text(encoding="utf-8").lower()
+    )
+
+
+def test_main_without_a_completeness_record_does_not_permit_closing(
+    tmp_path: Path,
+) -> None:
+    """Forgetting the record is an unproven sweep, so the tracker stays open."""
+    mod = _load_module()
+    runs_path, _errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["alert"] is False
+    assert status["close_allowed"] is False
+
+
+def test_main_fails_on_an_unreadable_completeness_record(tmp_path: Path) -> None:
+    mod = _load_module()
+    runs_path, _errors_path, report_path, status_path = _write_sweep_inputs(
+        tmp_path, [_run("Healthy Lane", "success", run_id=5)], ""
+    )
+    code = mod.main(
+        [
+            "--runs-file",
+            str(runs_path),
+            "--sweep-errors",
+            str(tmp_path / "absent.txt"),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 2
+    assert not status_path.exists()
+
+
+def test_workflow_denies_the_close_path_on_an_incomplete_sweep() -> None:
+    """The shell half of the contract: gaps are recorded and gate the close."""
+    workflow = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    steps = {
+        step["name"]: step
+        for step in workflow["jobs"]["watch-scheduled-failures"]["steps"]
+    }
+    sweep = steps["Sweep completed scheduled runs"]["run"]
+    assert ": > sweep_errors.txt" in sweep
+    assert 'echo "${workflow_file}" >> sweep_errors.txt' in sweep
+    assert "no scheduled runs swept" not in sweep
+    evaluate = steps["Evaluate failure streaks"]["run"]
+    assert "--sweep-errors sweep_errors.txt" in evaluate
+    assert 'echo "close_allowed=' in evaluate
+    issue_step = steps["Open, update or close the tracking issue"]
+    issue_env = issue_step["env"]
+    assert issue_env["CLOSE_ALLOWED"] == "${{ steps.evaluate.outputs.close_allowed }}"
+    assert issue_env["ALERT"] == "${{ steps.evaluate.outputs.alert }}"
+    issue_script = issue_step["with"]["script"]
+    assert "CLOSE_ALLOWED" in issue_script
+    assert issue_script.index("CLOSE_ALLOWED") < issue_script.index("state: 'closed'")

@@ -25,6 +25,11 @@ Contract
 * A record the watcher cannot classify raises :class:`ValueError`. The script
   never guesses, because a silently wrong "all clear" is the failure mode this
   exists to prevent.
+* Sweep completeness: the watcher passes the lanes whose API sweep failed via
+  ``--sweep-errors``. A lane that could not be swept is unknown, not healthy, so
+  the verdict reports ``sweep_incomplete`` and withholds ``close_allowed``; the
+  tracking issue may only be closed by a complete sweep that found no streak.
+  Omitting the record withholds it too — an unproven sweep is an incomplete one.
 * Exit codes: ``0`` once a verdict exists (alert or not) — the alert is the
   tracking issue and the run annotations, not a red watcher run; ``2`` when the
   input is unusable.
@@ -34,14 +39,18 @@ Reproduction
 ::
 
     : > runs.jsonl
+    : > sweep_errors.txt
     for wf in $(python3 scripts/ci/check_scheduled_failure_streak.py \\
             --list-scheduled-workflows); do
-        gh api "repos/OWNER/REPO/actions/workflows/$wf/runs" \\
+        if ! gh api "repos/OWNER/REPO/actions/workflows/$wf/runs" \\
             -f event=schedule -f status=completed -f per_page=10 \\
-            --jq '.workflow_runs[]' >> runs.jsonl
+            --jq '.workflow_runs[]' >> runs.jsonl; then
+            echo "$wf" >> sweep_errors.txt
+        fi
     done
     python3 scripts/ci/check_scheduled_failure_streak.py --runs-file runs.jsonl \\
-        --min-streak 2 --report scheduled_failure_report.md \\
+        --sweep-errors sweep_errors.txt --min-streak 2 \\
+        --report scheduled_failure_report.md \\
         --status scheduled_failure_status.json
 """
 
@@ -66,6 +75,8 @@ NON_VERDICT_CONCLUSIONS = frozenset({"cancelled", "skipped", "action_required"})
 _REQUIRED_FIELDS = ("id", "name", "event", "status", "created_at", "html_url")
 _SCHEDULE_KEY = re.compile(r"^[ \t]+schedule:[ \t]*(?:#.*)?$")
 _CRON_ENTRY = re.compile(r"^[ \t]+-[ \t]+cron:")
+_WORKFLOW_SUFFIXES = (".yml", ".yaml")
+_LANE_NAME_FORBIDDEN = frozenset({"/", "\\", " ", "\t"})
 
 
 @dataclass(frozen=True)
@@ -88,6 +99,26 @@ class FailureStreak:
     latest_run_id: int
     latest_html_url: str
     earliest_created_at: str
+
+
+@dataclass(frozen=True)
+class SweepVerdict:
+    """How much of the scheduled lane list the sweep actually read."""
+
+    missing_lanes: tuple[str, ...] = ()
+    completeness_recorded: bool = False
+
+    @property
+    def complete(self) -> bool:
+        """Whether every scheduled lane was swept and found no streak."""
+        return self.completeness_recorded and not self.missing_lanes
+
+    @property
+    def reason(self) -> str:
+        """Human-readable cause of an incomplete sweep."""
+        if self.missing_lanes:
+            return ", ".join(f"`{lane}`" for lane in self.missing_lanes)
+        return "no sweep-completeness record was supplied"
 
 
 def scheduled_workflow_names(workflows_dir: Path = DEFAULT_WORKFLOWS_DIR) -> list[str]:
@@ -245,6 +276,33 @@ def load_runs(payload: str) -> list[Any]:
     return records
 
 
+def sweep_error_lanes(payload: str) -> tuple[str, ...]:
+    """Return the lanes recorded as unswept, sorted and de-duplicated.
+
+    The record is the newline-separated list of workflow file names the sweep
+    step appends to when the Actions API call fails for a lane; an empty record
+    means every scheduled lane was read.
+
+    Raises:
+        ValueError: a line is not a workflow file name. A completeness record
+            that cannot be trusted is not proof that the lanes were swept.
+    """
+    lanes: set[str] = set()
+    for number, line in enumerate(payload.splitlines(), start=1):
+        lane = line.strip()
+        if not lane:
+            continue
+        if not lane.endswith(_WORKFLOW_SUFFIXES) or any(
+            character in _LANE_NAME_FORBIDDEN for character in lane
+        ):
+            raise ValueError(
+                f"Sweep error record line {number} is not a workflow file "
+                f"name: {lane!r}"
+            )
+        lanes.add(lane)
+    return tuple(sorted(lanes))
+
+
 def scheduled_failure_streaks(
     runs: Iterable[Any], *, min_streak: int = DEFAULT_MIN_STREAK
 ) -> list[FailureStreak]:
@@ -286,8 +344,17 @@ def scheduled_failure_streaks(
     )
 
 
-def render_report(streaks: Sequence[FailureStreak], *, min_streak: int) -> str:
-    """Render the Markdown alert body, or the all-clear note when none alert."""
+def render_report(
+    streaks: Sequence[FailureStreak],
+    *,
+    min_streak: int,
+    sweep: SweepVerdict = SweepVerdict(),
+) -> str:
+    """Render the Markdown alert body, or the all-clear note when none alert.
+
+    An incomplete sweep is named in the report: silence about a lane that could
+    not be read must never be quoted as proof that the lane is green.
+    """
     lines = [
         "## Scheduled workflow failure streaks",
         "",
@@ -295,27 +362,44 @@ def render_report(streaks: Sequence[FailureStreak], *, min_streak: int) -> str:
         "",
     ]
     if not streaks:
+        if sweep.missing_lanes:
+            lines.append(
+                "No failure streak was observed in the lanes that were swept — but "
+                "this sweep is **incomplete**, so it is not an all clear and the "
+                "tracking issue stays open."
+            )
+        else:
+            lines.append(
+                "All clear — no scheduled workflow has failed on consecutive runs. "
+                "The watcher closes this issue once a later sweep reports no alerts."
+            )
+    else:
         lines.append(
-            "All clear — no scheduled workflow has failed on consecutive runs. "
-            "The watcher closes this issue once a later sweep reports no alerts."
+            "These scheduled workflows keep running on schedule and keep failing. "
+            "A red scheduled run is invisible unless someone opens the Actions tab, "
+            "which is why #16701 festered for nine weeks."
         )
-        return "\n".join(lines) + "\n"
-    lines.append(
-        "These scheduled workflows keep running on schedule and keep failing. "
-        "A red scheduled run is invisible unless someone opens the Actions tab, "
-        "which is why #16701 festered for nine weeks."
-    )
-    lines += [
-        "",
-        "| Workflow | Consecutive failures | Latest failing run | First failure |",
-        "| --- | ---: | --- | --- |",
-    ]
-    for streak in streaks:
-        lines.append(
-            f"| `{streak.workflow}` | {streak.consecutive_failures} | "
-            f"[{streak.latest_run_id}]({streak.latest_html_url}) | "
-            f"{streak.earliest_created_at} |"
-        )
+        lines += [
+            "",
+            "| Workflow | Consecutive failures | Latest failing run | First failure |",
+            "| --- | ---: | --- | --- |",
+        ]
+        for streak in streaks:
+            lines.append(
+                f"| `{streak.workflow}` | {streak.consecutive_failures} | "
+                f"[{streak.latest_run_id}]({streak.latest_html_url}) | "
+                f"{streak.earliest_created_at} |"
+            )
+    if sweep.missing_lanes:
+        lines += [
+            "",
+            "### Lanes that could not be swept",
+            "",
+            "The Actions API failed for these scheduled workflows, so their health "
+            "is unknown rather than green:",
+            "",
+        ]
+        lines += [f"- `{lane}`" for lane in sweep.missing_lanes]
     lines += [
         "",
         "Filed by **Scheduled Failure Watch** "
@@ -324,8 +408,18 @@ def render_report(streaks: Sequence[FailureStreak], *, min_streak: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _emit_annotations(streaks: Sequence[FailureStreak], *, min_streak: int) -> None:
+def _emit_annotations(
+    streaks: Sequence[FailureStreak],
+    *,
+    min_streak: int,
+    sweep: SweepVerdict = SweepVerdict(),
+) -> None:
     """Write workflow commands so the run page carries the alert itself."""
+    if not sweep.complete:
+        print(
+            f"::warning title=Scheduled failure sweep::Sweep incomplete — "
+            f"{sweep.reason}"
+        )
     if not streaks:
         print(
             f"::notice title=Scheduled failure streak::No scheduled workflow "
@@ -353,12 +447,18 @@ def _append_step_summary(body: str) -> None:
 
 
 def _status_document(
-    streaks: Sequence[FailureStreak], *, min_streak: int
+    streaks: Sequence[FailureStreak],
+    *,
+    min_streak: int,
+    sweep: SweepVerdict = SweepVerdict(),
 ) -> dict[str, Any]:
     return {
         "alert": bool(streaks),
         "min_streak": min_streak,
         "title": ISSUE_TITLE,
+        "sweep_incomplete": not sweep.complete,
+        "missing_lanes": list(sweep.missing_lanes),
+        "close_allowed": sweep.complete and not streaks,
         "workflows": [
             {
                 "workflow": streak.workflow,
@@ -380,6 +480,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help="REST payload file; reads stdin when omitted.",
+    )
+    parser.add_argument(
+        "--sweep-errors",
+        type=Path,
+        default=None,
+        help="Newline list of lanes whose API sweep failed; without this record "
+        "the verdict cannot authorise closing the tracking issue.",
     )
     parser.add_argument(
         "--list-scheduled-workflows",
@@ -424,6 +531,29 @@ def _read_payload(path: Path | None) -> str:
         ) from error
 
 
+def _sweep_verdict(path: Path | None) -> SweepVerdict:
+    """Build the completeness verdict from the sweep's failed-lane record.
+
+    There is no stdin fallback here on purpose: a record the caller did not
+    point at proves nothing, so it yields an incomplete verdict rather than an
+    empty one.
+
+    Raises:
+        ValueError: the record cannot be read or is not a lane list.
+    """
+    if path is None:
+        return SweepVerdict()
+    try:
+        payload = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(
+            f"Cannot read sweep error record from {path}: {error}"
+        ) from error
+    return SweepVerdict(
+        missing_lanes=sweep_error_lanes(payload), completeness_recorded=True
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Evaluate the payload and emit the report, annotations and status file."""
     args = parse_args(argv)
@@ -439,22 +569,26 @@ def main(argv: list[str] | None = None) -> int:
     try:
         runs = load_runs(_read_payload(args.runs_file))
         streaks = scheduled_failure_streaks(runs, min_streak=args.min_streak)
+        sweep = _sweep_verdict(args.sweep_errors)
     except (OSError, ValueError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 2
-    report = render_report(streaks, min_streak=args.min_streak)
+    report = render_report(streaks, min_streak=args.min_streak, sweep=sweep)
     if args.report is not None:
         args.report.write_text(report, encoding="utf-8")
     if args.status is not None:
         args.status.write_text(
-            json.dumps(_status_document(streaks, min_streak=args.min_streak), indent=2)
+            json.dumps(
+                _status_document(streaks, min_streak=args.min_streak, sweep=sweep),
+                indent=2,
+            )
             + "\n",
             encoding="utf-8",
         )
     else:
         print(report)
     _append_step_summary(report)
-    _emit_annotations(streaks, min_streak=args.min_streak)
+    _emit_annotations(streaks, min_streak=args.min_streak, sweep=sweep)
     return 0
 
 
