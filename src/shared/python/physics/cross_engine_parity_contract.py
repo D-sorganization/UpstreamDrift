@@ -9,6 +9,24 @@ Arr = np.ndarray
 _ENGINES: frozenset[str] = frozenset({"mujoco", "drake", "pinocchio", "opensim"})
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _ARR_NAMES = ("time_s", "qpos", "qvel", "qacc", "tau_applied")
+_METRIC_KEYS = frozenset(
+    {
+        "pos_err_m",
+        "ang_err_rad",
+        "tau_ref_nm",
+        "tau_cand_nm",
+        "grip_closure_err_m",
+        "tip_deflection_err_m",
+        "modal_freqs_ref_hz",
+        "modal_freqs_cand_hz",
+        "net_impulse_ref_ns",
+        "net_impulse_cand_ns",
+        "fz_ref_n",
+        "fz_cand_n",
+        "cop_ref_m",
+        "cop_cand_m",
+    }
+)
 
 
 class CrossEngineParityContractError(ValueError):
@@ -235,30 +253,41 @@ def evaluate_cross_engine_parity(
     _req(isinstance(tolerances, ParityToleranceSpecV1), "bad tolerances")
     for eng in (reference_engine, candidate_engine):
         _req(eng in _ENGINES, f"bad engine {eng}")
-    failed, t, g = [], tolerances, kw.get
-    if (v := g("pos_err_m")) is not None and np.max(_arr("pos", v, 1)) > t.pos_m:
-        failed.append("pos_m")
-    if (v := g("ang_err_rad")) is not None and np.max(_arr("ang", v, 1)) > t.ang_rad:
-        failed.append("ang_rad")
+    unknown = sorted(set(kw) - _METRIC_KEYS)
+    _req(not unknown, f"unknown metrics {', '.join(unknown)}")
+    failed, checked, t, g = [], [], tolerances, kw.get
+    if (v := g("pos_err_m")) is not None:
+        checked.append("pos_m")
+        if np.max(np.abs(_arr("pos", v, 1))) > t.pos_m:
+            failed.append("pos_m")
+    if (v := g("ang_err_rad")) is not None:
+        checked.append("ang_rad")
+        if np.max(np.abs(_arr("ang", v, 1))) > t.ang_rad:
+            failed.append("ang_rad")
     id_rel, cop_rms = 0.0, 0.0
     if (p := _pair(g("tau_ref_nm"), g("tau_cand_nm"), "tau", 1)) is not None:
+        checked.append("id_rel_l2_floored")
         floor = max(float(np.linalg.norm(p[0])), t.torque_floor_nm)
         id_rel = float(np.linalg.norm(p[1] - p[0])) / floor
         if id_rel > t.rel_l2:
             failed.append("id_rel_l2_floored")
     for name in ("grip_closure_m", "tip_deflection_m"):
         key = name.replace("_m", "_err_m")
-        if (v := g(key)) is not None and _scalar(key, v) > getattr(t, name):
-            failed.append(name)
+        if (v := g(key)) is not None:
+            checked.append(name)
+            if abs(_scalar(key, v)) > getattr(t, name):
+                failed.append(name)
     if (
         p := _pair(g("modal_freqs_ref_hz"), g("modal_freqs_cand_hz"), "modal", 1)
     ) is not None:
+        checked.append("modal_freq_rel")
         _req(not np.any(p[0] <= 0.0), "bad modal ref")
         if float(np.max(np.abs(p[1] - p[0]) / p[0])) > t.modal_freq_rel:
             failed.append("modal_freq_rel")
     if (
         p := _pair(g("net_impulse_ref_ns"), g("net_impulse_cand_ns"), "impulse", 2)
     ) is not None:
+        checked.append("net_impulse_rel")
         _req(p[0].shape[1] == 3, "bad impulse shape")
         ref_norms = np.linalg.norm(p[0], axis=1)
         _req(bool(np.all(ref_norms > 0.0)), "zero net impulse ref")
@@ -270,6 +299,7 @@ def evaluate_cross_engine_parity(
     if (p := _pair(g("fz_ref_n"), g("fz_cand_n"), "fz", 1)) is not None:
         mask = p[0] >= t.vertical_load_threshold_n
     if (p := _pair(g("cop_ref_m"), g("cop_cand_m"), "cop", 2)) is not None:
+        checked.append("cop_rms_m")
         _req(p[0].shape[1] == 2, "bad cop shape")
         norms = np.linalg.norm(p[1] - p[0], axis=1)
         if mask is not None:
@@ -278,5 +308,6 @@ def evaluate_cross_engine_parity(
         cop_rms = float(np.sqrt(np.mean(norms[use] ** 2))) if np.any(use) else 0.0
         if cop_rms > t.cop_rms_m:
             failed.append("cop_rms_m")
+    _req(bool(checked), "no metrics evaluated")
     args = (reference_engine, candidate_engine, t.tolerance_id)
     return ParityVerdictV1(*args, not failed, tuple(failed), id_rel, cop_rms)

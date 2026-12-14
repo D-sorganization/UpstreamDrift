@@ -144,3 +144,19 @@ def test_tv09_net_impulse_gate_and_fz_cop_length_contract():
             cop_ref_m=_a([[0.0, 0.0], [0.10, 0.02], [0.12, 0.03]]),
             cop_cand_m=_a([[0.08, 0.0], [0.104, 0.023], [0.125, 0.026]]),
         )
+
+
+def test_tv10_unknown_metric_keyword_rejected():
+    with pytest.raises(M.CrossEngineParityContractError, match="unknown"):
+        E("mujoco", "drake", _tol(), pos_error_m=_a([10.0]))
+
+
+def test_tv11_empty_evaluation_cannot_pass():
+    with pytest.raises(M.CrossEngineParityContractError, match="no metrics"):
+        E("mujoco", "drake", _tol())
+
+
+def test_tv12_signed_error_magnitudes_are_compared():
+    assert E("mujoco", "drake", _tol(), pos_err_m=_a([-5.0])).passed is False
+    v = E("mujoco", "drake", _tol(), grip_closure_err_m=-1.0)
+    assert v.passed is False and "grip_closure_m" in v.failed_metrics
