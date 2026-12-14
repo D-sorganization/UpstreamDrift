@@ -445,7 +445,7 @@ class MatchedSwingAcceptanceReport:
             "aoa_error_deg": float(self.aoa_err_deg),
             "speed_error_mph": float(self.speed_err_mph),
             "face_to_path_deg": float(self.face_to_path_deg),
-            "achieved_speed_mph": float(self.outcome.impact.speed_mph),
+            "achieved_speed_mph": float(self.outcome.speed_mph),
             "deviation_from_fit": float(self.deviation_from_fit),
             "trust_radius": float(self.trust_radius),
             "max_envelope_utilisation": float(self.max_envelope_utilisation),
@@ -500,7 +500,7 @@ def optimize_impact_targets_on_matched_swing(
         rollout, base, times_s, target, envelope, trust, spec.optimiser_config()
     )
     fe, pe, ae = impact_errors_deg(sol.outcome.impact, spec.target)
-    se = float(sol.outcome.impact.speed_mph) - tgt_speed
+    se = sol.achieved_speed_mph - tgt_speed
     ensure(math.isfinite(se), "achieved speed must be finite", se)
     return MatchedSwingAcceptanceReport(
         optimized_controls=sol.knots,
