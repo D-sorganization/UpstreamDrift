@@ -25,6 +25,14 @@ BARBELL_LIFTS: Final[tuple[str, ...]] = (
 VIEWER_FOV_Y_RAD: Final[float] = math.radians(45.0)
 UI_STRIP_PX: Final[int] = 40
 SETTLE_S: Final[float] = 0.5
+LIFT_RENDER_TIMEOUT_S: Final[float] = 1800.0
+"""Default wall-clock budget for one render-worker invocation.
+
+Sized for full-motion showcase renders. A caller bounded by a shorter watchdog -
+the OpenSim CI lane - sets a tighter ``timeout_s`` instead: a budget wider than
+that watchdog protects nothing, because the watchdog reaches the pytest-xdist
+worker first and the lane reports a crashed worker, not a named overrun.
+"""
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,7 @@ class LiftVideoConfig:
     overlay: str = "forces"
     width: int = 800
     height: int = 600
+    timeout_s: float = LIFT_RENDER_TIMEOUT_S
 
     def __post_init__(self) -> None:
         if self.view not in LIFT_VIEWS:
@@ -52,6 +61,11 @@ class LiftVideoConfig:
             )
         if self.width <= 0 or self.height <= 0:
             raise ValueError("width and height must be positive")
+        if not math.isfinite(self.timeout_s) or self.timeout_s <= 0.0:
+            raise ValueError(
+                f"timeout_s must be a finite positive number of seconds, "
+                f"got {self.timeout_s!r}"
+            )
 
 
 def lift_camera_transforms(

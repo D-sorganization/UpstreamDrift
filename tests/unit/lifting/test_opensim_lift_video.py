@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
+from typing import Any
 
 import numpy as np
 import pytest
 
 from src.engines.physics_engines.opensim.python.msk_lift_video import (
+    LIFT_RENDER_TIMEOUT_S,
+    LiftVideoConfig,
+    _worker_popen_kwargs,
     generate_contact_sheet,
     lift_video_schedule,
     render_opensim_lift_video,
@@ -20,6 +26,13 @@ IK_ID_RECEIPTS_PATH = (
 )
 
 pytestmark = pytest.mark.unit
+
+# The lane runs pytest with ``--timeout=300 --timeout-method=thread``, which
+# answers an expired watchdog by killing the whole pytest-xdist worker: a render
+# still running then reads as ``worker 'gwN' crashed`` with its output destroyed.
+# The render budget must stay inside the watchdog so the render is what stops.
+SMOKE_RENDER_TIMEOUT_S = 240.0
+SMOKE_WATCHDOG_TIMEOUT_S = 300.0
 
 
 def _real_opensim() -> None:
@@ -67,7 +80,7 @@ def test_require_display_tools_skips_when_tool_missing(
 def test_bench_press_unavailable_status(tmp_path: Path) -> None:
     """Bench press video export reports unavailable without invoking OpenSim."""
     result = render_opensim_lift_video(
-        lift="bench_press",
+        LiftVideoConfig(lift="bench_press"),
         out_path=tmp_path / "bench.mp4",
     )
     assert result["status"] == "unavailable"
@@ -139,7 +152,7 @@ def test_marker_set_cleared_for_showcase() -> None:
 
 @pytest.mark.requires_opensim
 @pytest.mark.headless_safe
-@pytest.mark.timeout(180)
+@pytest.mark.timeout(SMOKE_WATCHDOG_TIMEOUT_S)
 def test_headless_lift_video_render_smoke(tmp_path: Path) -> None:
     """Renders a 2-frame smoke clip headless and verifies model occupies frame."""
     _real_opensim()
@@ -148,12 +161,15 @@ def test_headless_lift_video_render_smoke(tmp_path: Path) -> None:
 
     out_mp4 = tmp_path / "squat_smoke.mp4"
     result = render_opensim_lift_video(
-        lift="squat",
+        LiftVideoConfig(
+            lift="squat",
+            view="side",
+            fps=60,
+            speed=1.0,
+            overlay="forces",
+            timeout_s=SMOKE_RENDER_TIMEOUT_S,
+        ),
         out_path=out_mp4,
-        view="side",
-        fps=60,
-        speed=1.0,
-        overlay="forces",
         frames=2,
     )
     assert out_mp4.is_file()
@@ -253,31 +269,92 @@ def test_bar_body_origin_matches_bundle(lift: str) -> None:
     )
 
 
+class _FakeRenderWorker:
+    """Stand-in for the ``xvfb-run`` render worker spawned by Popen.
+
+    Records the wall-clock budget handed to ``communicate`` and how the caller
+    tried to stop the process, so the budget contract is observable without
+    OpenSim, Xvfb or a display.
+    """
+
+    instances: list[_FakeRenderWorker] = []
+
+    def __init__(
+        self,
+        args: Any,
+        *,
+        hang: bool = False,
+        captured_stdout: str = "",
+        captured_stderr: str = "",
+        returncode: int = 0,
+        **kwargs: Any,
+    ) -> None:
+        self.args = list(args)
+        self.kwargs = kwargs
+        self.pid = 4242
+        self.returncode: int | None = None
+        self.hang = hang
+        self.captured = (captured_stdout, captured_stderr)
+        self.final_returncode = returncode
+        self.communicate_timeouts: list[float | None] = []
+        self.kills = 0
+        _FakeRenderWorker.instances.append(self)
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        self.communicate_timeouts.append(timeout)
+        if self.hang and timeout is not None:
+            # Mirrors CPython: the pipes' partial read travels on the exception.
+            raise subprocess.TimeoutExpired(
+                self.args, timeout, output=self.captured[0], stderr=self.captured[1]
+            )
+        if self.returncode is None:
+            self.returncode = self.final_returncode
+        return self.captured
+
+    def kill(self) -> None:
+        self.kills += 1
+        self.hang = False
+        self.returncode = -9
+
+    def terminate(self) -> None:
+        self.hang = False
+        self.returncode = -15
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        if self.returncode is None:
+            self.returncode = self.final_returncode
+        return self.returncode
+
+
+def _install_render_worker(monkeypatch: pytest.MonkeyPatch, **behaviour: Any) -> None:
+    """Route the lift render spawn to a fake process, recorded on the class."""
+
+    def factory(args: Any, **kwargs: Any) -> _FakeRenderWorker:
+        return _FakeRenderWorker(args, **behaviour, **kwargs)
+
+    _FakeRenderWorker.instances = []
+    monkeypatch.setattr(subprocess, "Popen", factory)
+    monkeypatch.setenv("UPSTREAMDRIFT_MSK_BASE_MODEL", "unused.osim")
+
+
+def _squat_config(**overrides: Any) -> LiftVideoConfig:
+    """Render config for the fake-worker tests; bench press never spawns."""
+    return LiftVideoConfig(lift="squat", **overrides)
+
+
 def test_render_worker_pythonpath_excludes_parent_stdlib(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#13896: worker PYTHONPATH holds only repo roots, never stdlib/lib-dynload."""
-    import os
-    import subprocess
     import sysconfig
-    from types import SimpleNamespace
 
-    from src.engines.physics_engines.opensim.python import msk_lift_video
+    _install_render_worker(monkeypatch)
 
-    captured: dict[str, dict[str, str]] = {}
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(_squat_config(), out_path=tmp_path / "squat.mp4")
 
-    def fake_run(*_args: object, **kwargs: object) -> SimpleNamespace:
-        captured["env"] = dict(kwargs["env"])  # type: ignore[call-overload]
-        raise RuntimeError("stop before result.json")
-
-    monkeypatch.setattr(msk_lift_video.subprocess, "run", fake_run)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setenv("UPSTREAMDRIFT_MSK_BASE_MODEL", "unused.osim")
-
-    with pytest.raises(RuntimeError, match="stop before result.json"):
-        render_opensim_lift_video(lift="squat", out_path=tmp_path / "squat.mp4")
-
-    env = captured["env"]
+    assert len(_FakeRenderWorker.instances) == 1
+    env = _FakeRenderWorker.instances[0].kwargs["env"]
     entries = [p for p in env["PYTHONPATH"].split(os.pathsep) if p]
     paths = sysconfig.get_paths()
     banned = {Path(paths["stdlib"]), Path(paths["platstdlib"])}
@@ -287,6 +364,101 @@ def test_render_worker_pythonpath_excludes_parent_stdlib(
     assert str(_REPO) in entries
     assert env["NATIVE_VIEWER_XVFB"] == "1"
     assert env["UPSTREAMDRIFT_MSK_BASE_MODEL"] == "unused.osim"
+
+
+def test_render_passes_its_budget_to_the_worker_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configured budget must actually bound the wait on the render worker."""
+    _install_render_worker(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(
+            _squat_config(timeout_s=7.5),
+            out_path=tmp_path / "squat.mp4",
+        )
+
+    assert _FakeRenderWorker.instances[0].communicate_timeouts == [7.5]
+
+
+def test_overrun_stops_the_whole_render_worker_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An over-budget render must die with the Xvfb server it spawned.
+
+    ``xvfb-run`` is only the wrapper, so signalling it alone can leave both it
+    and the Python worker holding a display and CPU on the shared fleet runner.
+    """
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        os, "killpg", lambda pid, sig: killed.append((pid, sig)), raising=False
+    )
+    _install_render_worker(
+        monkeypatch,
+        hang=True,
+        captured_stdout="solving squat motion",
+        captured_stderr="xvfb-run: waiting for display",
+    )
+
+    with pytest.raises(RuntimeError, match=r"exceeded its 30 s budget") as excinfo:
+        render_opensim_lift_video(
+            _squat_config(timeout_s=30.0),
+            out_path=tmp_path / "squat.mp4",
+        )
+
+    worker = _FakeRenderWorker.instances[0]
+    assert killed == [(worker.pid, 9)]
+    assert "solving squat motion" in str(excinfo.value)
+    assert "xvfb-run: waiting for display" in str(excinfo.value)
+
+
+def test_overrun_falls_back_to_killing_the_wrapper_without_killpg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no ``os.killpg``; the wrapper itself must still be killed."""
+    monkeypatch.delattr(os, "killpg", raising=False)
+    _install_render_worker(
+        monkeypatch,
+        hang=True,
+        captured_stdout="retargeting deadlift",
+        captured_stderr="simbody: frame 12",
+    )
+
+    with pytest.raises(RuntimeError, match="budget") as excinfo:
+        render_opensim_lift_video(
+            _squat_config(timeout_s=30.0),
+            out_path=tmp_path / "squat.mp4",
+        )
+
+    worker = _FakeRenderWorker.instances[0]
+    assert worker.kills == 1
+    assert "retargeting deadlift" in str(excinfo.value)
+    assert "simbody: frame 12" in str(excinfo.value)
+
+
+def test_worker_popen_kwargs_isolate_the_process_group_only_on_posix() -> None:
+    """``start_new_session`` is POSIX-only, so the group seam is platform-gated."""
+    assert _worker_popen_kwargs("posix") == {"start_new_session": True}
+    for non_posix in ("nt", "java"):
+        assert _worker_popen_kwargs(non_posix) == {}
+
+
+def test_ci_render_budget_is_ordered_inside_its_watchdog() -> None:
+    """The render must be stopped before pytest-timeout kills the xdist worker.
+
+    Regression guard for the main-red at ``a54b360a``: the smoke render had a
+    180 s thread-method watchdog while the worker was allowed 1800 s, so an
+    overrun killed the worker (``worker 'gw4' crashed while running …``).
+    """
+    watchdogs = [
+        mark
+        for mark in test_headless_lift_video_render_smoke.pytestmark
+        if mark.name == "timeout"
+    ]
+    assert len(watchdogs) == 1
+    assert float(watchdogs[0].args[0]) == SMOKE_WATCHDOG_TIMEOUT_S
+    assert 0 < SMOKE_RENDER_TIMEOUT_S < SMOKE_WATCHDOG_TIMEOUT_S
+    assert SMOKE_WATCHDOG_TIMEOUT_S < LIFT_RENDER_TIMEOUT_S
 
 
 def test_worker_env_restores_interpreter_libdir_after_opensim_clobber(
