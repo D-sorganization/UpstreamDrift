@@ -84,7 +84,6 @@ class ImpactModel(ABC):
         Returns:
             Post-impact state
         """
-        ...
 
 
 class RigidBodyImpactModel(ImpactModel):
