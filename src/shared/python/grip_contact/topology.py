@@ -219,6 +219,9 @@ def verify_energy_conservation(frames: list[ReplayFrame], tol_energy: float = 1e
     if dissipation > 1e-12 or drift_rel > _scalar(tol_energy, "tol_energy"):
         raise EnergyConservationError(f"energy drift_rel={drift_rel:.3e} dissipation={dissipation:.3e}")
     return drift_rel
+def _retention_closure_cap_m(spec: RetentionGripSpec) -> float:
+    """Smallest admissible pad closure: the 1 mm acceptance cap or a pad's own limit."""
+    return min(0.001, min((float(p.max_closure_m) for p in spec.palm_thumb_pads), default=0.001))
 def evaluate_palm_thumb_retention(spec: RetentionGripSpec, frames: list[ReplayFrame], tol_energy: float = 1e-3) -> RetentionReplayReport:
     """Evaluate pad closure, marker RMS, and energy drift over *frames*."""
     closure = max((abs(v) for f in frames for v in f.pad_closure_errors_m.values()), default=0.0)
@@ -226,8 +229,7 @@ def evaluate_palm_thumb_retention(spec: RetentionGripSpec, frames: list[ReplayFr
     count = sum(f.dyn_markers_m.size // 3 for f in frames)
     rms = math.sqrt(sq / count) if count else 0.0
     drift_rel, dissipation = _energy(frames)
-    cap = min((float(p.max_closure_m) for p in spec.palm_thumb_pads), default=0.001)
-    passed = closure <= min(0.001, cap) and rms <= 0.020 and drift_rel <= tol_energy and dissipation <= 1e-12
+    passed = closure <= _retention_closure_cap_m(spec) and rms <= 0.020 and drift_rel <= tol_energy and dissipation <= 1e-12
     return RetentionReplayReport(bool(passed), closure, rms, drift_rel, dissipation)
 def run_retention_forward_replay(spec: RetentionGripSpec, gate: PreStartGateReceipt, frames: list[ReplayFrame], dt_s: float, tol_energy: float = 1e-3) -> RetentionReplayReport:
     """Run gated retention replay and fail closed on closure or energy bounds."""
@@ -237,7 +239,7 @@ def run_retention_forward_replay(spec: RetentionGripSpec, gate: PreStartGateRece
     if _scalar(dt_s, "dt_s") <= 0.0:
         raise GripContactContractError("dt_s must be > 0")
     report = evaluate_palm_thumb_retention(spec, frames, tol_energy)
-    if report.max_closure_residual_m > 0.001 or report.dynamics_marker_rms_m > 0.020:
+    if report.max_closure_residual_m > _retention_closure_cap_m(spec) or report.dynamics_marker_rms_m > 0.020:
         raise RetentionBoundError(f"closure={report.max_closure_residual_m:.3e} rms={report.dynamics_marker_rms_m:.3e}")
     verify_energy_conservation(frames, tol_energy)
     ensure(report.passed, "retention replay must pass")

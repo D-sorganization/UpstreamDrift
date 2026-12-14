@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import subprocess
+from dataclasses import replace
 import numpy as np
 
 # fmt: off
@@ -81,6 +82,15 @@ def test_forward_replay_energy_conservation_and_passive_dissipation():
     ]
     with pytest.raises(EnergyConservationError):
         run_retention_forward_replay(_spec(), _gate(), frames, dt_s=0.002)
+def test_pad_closure_cap_below_1mm_raises_retention_bound_error():
+    spec = replace(_spec(), palm_thumb_pads=(PalmThumbPadSpec("LHand", "palm_pad", max_closure_m=0.0005),))
+    ref = np.zeros((2, 3))
+    frames = [
+        _frame(0.0, {"LHand": 0.0008}, ref, ref, 10.0, 20.0),
+        _frame(0.002, {"LHand": 0.0008}, ref, ref, 10.0, 20.0),
+    ]
+    with pytest.raises(RetentionBoundError):
+        run_retention_forward_replay(spec, _gate(), frames, dt_s=0.002)
 def test_dbc_rejects_bool_nan_inf_and_preserves_standing_holds():
     with pytest.raises(GripContactContractError):
         PairContactParams(k_n=True, c_n=10.0, k_t=10.0, c_t=1.0, mu=0.8, pair_kind="hand_club")  # type: ignore[arg-type]
