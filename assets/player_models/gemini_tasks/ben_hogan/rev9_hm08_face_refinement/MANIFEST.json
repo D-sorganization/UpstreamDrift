@@ -1,0 +1,132 @@
+{
+  "issue": 16432,
+  "golfer_slug": "ben_hogan",
+  "rev": "rev3_hm08",
+  "contract_version": "1.0",
+  "created_at_utc": "2026-12-14T07:38:35Z",
+  "era_notes": "1950-1953 U.S. Open Ben Hogan likeness: balanced forehead, defined cheekbones & angular jaw, sleek arched 'Hawk' eyebrows, deep-set narrowed steel-hazel eyes, straight balanced nose, sculpted combed-strand 1950s right-parted pomade hair with natural sideburns, tight ear arch, and full tapered nape, tailored low-profile ivory flat tour cap with curved visor, pale polo collar.",
+  "upstream_provenance": {
+    "repo": "https://github.com/makehumancommunity/mpfb2",
+    "commit_sha": "3dd4b202ab5c2f1ac47e391d89302e0258ca3803",
+    "license": "CC0 1.0 Universal",
+    "license_url": "https://github.com/makehumancommunity/mpfb2/blob/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/LICENSE.ASSETS.md",
+    "base_mesh_url": "https://raw.githubusercontent.com/makehumancommunity/mpfb2/3dd4b202ab5c2f1ac47e391d89302e0258ca3803/src/mpfb/data/3dobjs/base.obj",
+    "targets_used": [
+      "caucasian-male-old.target.gz",
+      "caucasian-male-young.target.gz",
+      "chin-bones-incr.target.gz",
+      "chin-height-incr.target.gz",
+      "chin-jaw-drop-decr.target.gz",
+      "chin-prominent-incr.target.gz",
+      "chin-width-decr.target.gz",
+      "eyebrows-angle-up.target.gz",
+      "eyebrows-trans-down.target.gz",
+      "eyebrows-trans-forward.target.gz",
+      "forehead-scale-vert-incr.target.gz",
+      "forehead-temple-decr.target.gz",
+      "head-age-incr.target.gz",
+      "head-diamond.target.gz",
+      "head-fat-decr.target.gz",
+      "head-rectangular.target.gz",
+      "head-square.target.gz",
+      "l-cheek-bones-incr.target.gz",
+      "l-cheek-trans-up.target.gz",
+      "l-cheek-volume-decr.target.gz",
+      "l-ear-flap-incr.target.gz",
+      "l-ear-scale-incr.target.gz",
+      "l-eye-bag-incr.target.gz",
+      "l-eye-corner2-up.target.gz",
+      "l-eye-eyefold-angle-up.target.gz",
+      "l-eye-eyefold-down.target.gz",
+      "l-eye-height1-decr.target.gz",
+      "l-eye-height2-decr.target.gz",
+      "l-eye-height3-decr.target.gz",
+      "l-eye-push1-in.target.gz",
+      "l-eye-scale-decr.target.gz",
+      "mouth-angles-up.target.gz",
+      "mouth-cupidsbow-incr.target.gz",
+      "mouth-laugh-lines-in.target.gz",
+      "mouth-lowerlip-volume-decr.target.gz",
+      "mouth-philtrum-volume-incr.target.gz",
+      "mouth-scale-horiz-incr.target.gz",
+      "mouth-upperlip-height-decr.target.gz",
+      "mouth-upperlip-volume-decr.target.gz",
+      "nose-curve-convex.target.gz",
+      "nose-nostrils-width-decr.target.gz",
+      "nose-point-down.target.gz",
+      "nose-point-width-decr.target.gz",
+      "nose-scale-depth-incr.target.gz",
+      "nose-scale-vert-incr.target.gz",
+      "nose-width1-decr.target.gz",
+      "nose-width2-decr.target.gz",
+      "r-cheek-bones-incr.target.gz",
+      "r-cheek-trans-up.target.gz",
+      "r-cheek-volume-decr.target.gz",
+      "r-ear-flap-incr.target.gz",
+      "r-ear-scale-incr.target.gz",
+      "r-eye-bag-incr.target.gz",
+      "r-eye-corner2-up.target.gz",
+      "r-eye-eyefold-angle-up.target.gz",
+      "r-eye-eyefold-down.target.gz",
+      "r-eye-height1-decr.target.gz",
+      "r-eye-height2-decr.target.gz",
+      "r-eye-height3-decr.target.gz",
+      "r-eye-push1-in.target.gz",
+      "r-eye-scale-decr.target.gz"
+    ],
+    "gplv3_code_used": false
+  },
+  "clean_room_attestation": "CC0 1.0 Universal data assets from makehumancommunity/mpfb2 (LICENSE.ASSETS.md) + procedural headwear/hair/brows/eyes; zero GPLv3 code, zero raw third-party photos/videos bundled, zero brand logos, appearance-only.",
+  "files": [
+    {
+      "path": "appearance.json",
+      "sha256": "7710a5de1a7afba98b628e7422777696a695df200958b678e21ff3be9292abac",
+      "bytes": 2690
+    },
+    {
+      "path": "meshes/ben_hogan_head.glb",
+      "sha256": "300984363f17260623b866bf3252844a03b96e9a531a6ff75b3b9e1198cd25e1",
+      "bytes": 244712
+    },
+    {
+      "path": "meshes/ben_hogan_head.mtl",
+      "sha256": "c8557c3f9a4dddf491e4494fb52720ce0551d466ad032c0f3caad8fbef35c419",
+      "bytes": 778
+    },
+    {
+      "path": "meshes/ben_hogan_head.obj",
+      "sha256": "2c7d6dde04c9066f15d00ab2f962464f595474b26bea08c7a244921c1faf686e",
+      "bytes": 770186
+    },
+    {
+      "path": "meshes/ben_hogan_head.stl",
+      "sha256": "270c28fcd22b4f85559faa6664c4dab9cb8867faf97878f8a063972bd8907fc4",
+      "bytes": 596984
+    },
+    {
+      "path": "meshes/ben_hogan_head_cap_off.glb",
+      "sha256": "bb3c7566d959d169117c98955bcbbf071738011d0f9d342c088ecad97368f6da",
+      "bytes": 232244
+    },
+    {
+      "path": "meshes/ben_hogan_head_cap_off.mtl",
+      "sha256": "0f92f6bd1440700606ec082bf68e8575f2e96a9812f8271f49b7c19d7a1c922b",
+      "bytes": 660
+    },
+    {
+      "path": "meshes/ben_hogan_head_cap_off.obj",
+      "sha256": "f4d530dea8ee4465cfae40e8f963bb857266e81a27e254e1f3030680e1246b2c",
+      "bytes": 732254
+    },
+    {
+      "path": "meshes/ben_hogan_head_cap_off.stl",
+      "sha256": "c73f52868021709cf4bddffcb93e6cc99f5995eb05709a7523bead7f9cf00a44",
+      "bytes": 568184
+    },
+    {
+      "path": "previews/ben_hogan_hm08_qc.png",
+      "sha256": "8d358f2f1fa875874bbb65542069841198ce57b1ca7ca55d8247c463ae95308f",
+      "bytes": 598060
+    }
+  ]
+}

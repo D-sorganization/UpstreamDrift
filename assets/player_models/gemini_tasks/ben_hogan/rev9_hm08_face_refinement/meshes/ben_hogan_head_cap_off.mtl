@@ -1,0 +1,40 @@
+# UpstreamDrift Ben Hogan (rev3_hm08) cap_off Material Library
+newmtl skin_sun_tanned
+Ka 0.2125 0.1700 0.1425
+Kd 0.8500 0.6800 0.5700
+Ks 0.1200 0.1200 0.1200
+Ns 32.00
+d 1.0
+illum 2
+
+newmtl hair_dark_brown
+Ka 0.0475 0.0350 0.0250
+Kd 0.1900 0.1400 0.1000
+Ks 0.2000 0.2000 0.2000
+Ns 54.00
+d 1.0
+illum 2
+
+newmtl brow_dark_brown
+Ka 0.0500 0.0350 0.0250
+Kd 0.2000 0.1400 0.1000
+Ks 0.0700 0.0700 0.0700
+Ns 22.00
+d 1.0
+illum 2
+
+newmtl eye_steel_hazel
+Ka 0.2300 0.2250 0.2200
+Kd 0.9200 0.9000 0.8800
+Ks 0.4200 0.4200 0.4200
+Ns 140.00
+d 1.0
+illum 2
+
+newmtl collar_1950s_polo
+Ka 0.2200 0.2150 0.2050
+Kd 0.8800 0.8600 0.8200
+Ks 0.0600 0.0600 0.0600
+Ns 14.00
+d 1.0
+illum 2

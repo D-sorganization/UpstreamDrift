@@ -1,0 +1,118 @@
+{
+  "schema_version": "2.0.0",
+  "issue": "UpstreamDrift #16432 / Necromatcher",
+  "character_id": "ben_hogan",
+  "display_name": "Ben Hogan",
+  "version": "rev3_hm08",
+  "period": "1950-1953",
+  "target_rig": "full_body_skinned_flex_v2",
+  "simulation_contract": {
+    "appearance_only": true,
+    "modifies_joints": false,
+    "modifies_masses": false,
+    "modifies_inertia": false,
+    "units": "SI_meters",
+    "coordinate_frame": {
+      "up": "+Z",
+      "forward": "+X",
+      "left": "+Y"
+    },
+    "image_textures_count": 0,
+    "brand_logos_count": 0,
+    "third_party_media_count": 0
+  },
+  "variants": {
+    "cap_on": {
+      "default": true,
+      "submeshes": [
+        "head_skin",
+        "hair_submesh",
+        "eyebrows",
+        "eyes",
+        "flat_cap",
+        "collar_trim"
+      ],
+      "total_triangles": 11938,
+      "files": {
+        "glb": "meshes/ben_hogan_head.glb",
+        "obj": "meshes/ben_hogan_head.obj",
+        "mtl": "meshes/ben_hogan_head.mtl",
+        "stl": "meshes/ben_hogan_head.stl"
+      }
+    },
+    "cap_off": {
+      "default": false,
+      "submeshes": [
+        "head_skin",
+        "hair_submesh",
+        "eyebrows",
+        "eyes",
+        "collar_trim"
+      ],
+      "total_triangles": 11362,
+      "files": {
+        "glb": "meshes/ben_hogan_head_cap_off.glb",
+        "obj": "meshes/ben_hogan_head_cap_off.obj",
+        "mtl": "meshes/ben_hogan_head_cap_off.mtl",
+        "stl": "meshes/ben_hogan_head_cap_off.stl"
+      }
+    }
+  },
+  "submesh_topology_audit": {
+    "head_skin": {
+      "vertices": 4275,
+      "edges": 12819,
+      "faces": 8546,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "hair_submesh": {
+      "vertices": 914,
+      "edges": 2736,
+      "faces": 1824,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "eyebrows": {
+      "vertices": 196,
+      "edges": 576,
+      "faces": 384,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "eyes": {
+      "vertices": 220,
+      "edges": 648,
+      "faces": 432,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "flat_cap": {
+      "vertices": 290,
+      "edges": 864,
+      "faces": 576,
+      "components": 1,
+      "chi": 2,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    },
+    "collar_trim": {
+      "vertices": 92,
+      "edges": 264,
+      "faces": 176,
+      "components": 2,
+      "chi": 4,
+      "boundary_edges": 0,
+      "nonmanifold_edges": 0
+    }
+  },
+  "qc_preview": "previews/ben_hogan_hm08_qc.png"
+}
