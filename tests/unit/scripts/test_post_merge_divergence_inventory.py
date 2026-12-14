@@ -222,23 +222,21 @@ def test_post_merge_workflow_publishes_an_artifact_without_committing() -> None:
 
 
 _CI_STANDARD = Path(".github/workflows/ci-standard.yml")
-_MERGE_GROUP_JOB = "seam-drift-gate"
-_MERGE_GROUP_ONLY = "github.event_name == 'merge_group'"
+_INVENTORY_JOB = "seam-drift-gate"
+_INVENTORY_EVENTS = (
+    "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+)
 
 
-def _merge_group_inventory_gates(
+def _committed_inventory_gates(
     document: dict[str, object],
 ) -> list[dict[str, object]]:
-    """Return committed-inventory ``--check`` steps gated to the merge queue.
+    """Return the committed-inventory ``--check`` steps of the seam job.
 
     Precondition: ``document`` is the parsed ``ci-standard.yml``.
     """
-    steps = document["jobs"][_MERGE_GROUP_JOB]["steps"]  # type: ignore[index]
-    return [
-        step
-        for step in _committed_inventory_checks(steps)
-        if str(step.get("if", "")).strip() == _MERGE_GROUP_ONLY
-    ]
+    steps = document["jobs"][_INVENTORY_JOB]["steps"]  # type: ignore[index]
+    return _committed_inventory_checks(steps)
 
 
 def test_check_fails_when_a_new_ud_path_has_no_fragment(tmp_path: Path) -> None:
@@ -262,23 +260,28 @@ def test_check_fails_when_a_new_ud_path_has_no_fragment(tmp_path: Path) -> None:
     assert inv.main(check) == 0
 
 
-def test_merge_queue_gates_the_committed_inventory() -> None:
-    """The merge queue must reject a group whose committed inventory is stale.
+def test_committed_inventory_gate_runs_on_prs_and_the_merge_queue() -> None:
+    """PR authors must see a stale committed inventory before queue admission.
 
     The post-merge gate only reports after the drift has landed on ``main``
-    (run 48760804003, UD #16476). Running the same committed ``--check`` on
-    ``merge_group`` inside an aggregated ``quality-gate`` dependency stops the
-    group before it merges.
+    (run 48760804003, UD #16476), and the merge-queue gate then evicts the
+    group late (UD #16674, UD #16678). Running the same committed ``--check``
+    on ``pull_request`` surfaces it while the author can still shard; the
+    ``merge_group`` run keeps stopping the queue's merge commit.
     """
     document = yaml.safe_load((_repo() / _CI_STANDARD).read_text(encoding="utf-8"))
     quality_needs = document["jobs"]["quality-gate"]["needs"]
-    assert _MERGE_GROUP_JOB in quality_needs
+    assert _INVENTORY_JOB in quality_needs
 
-    gates = _merge_group_inventory_gates(document)
+    gates = _committed_inventory_gates(document)
 
     assert len(gates) == 1, (
-        f"{_CI_STANDARD}:{_MERGE_GROUP_JOB} must run exactly one committed "
-        f"`divergence_inventory --check` step with `if: {_MERGE_GROUP_ONLY}`"
+        f"{_CI_STANDARD}:{_INVENTORY_JOB} must run exactly one committed "
+        f"`divergence_inventory --check` step with `if: {_INVENTORY_EVENTS}`"
+    )
+    assert str(gates[0].get("if", "")).strip() == _INVENTORY_EVENTS, (
+        "the committed-inventory gate must run on pull_request (early signal) "
+        "and merge_group (stop the group)"
     )
     run = str(gates[0]["run"])
     assert gates[0].get("continue-on-error") is not True
