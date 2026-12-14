@@ -231,6 +231,24 @@ class TestComputeImpulseContracts:
             )
 
     @pytest.mark.unit
+    def test_reduced_normal_mass_nan_is_rejected(self) -> None:
+        """A NaN reduced normal mass is not positive."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="mass"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, float("nan"), 0.8
+            )
+
+    @pytest.mark.unit
+    def test_reduced_normal_mass_inf_is_rejected(self) -> None:
+        """An infinite reduced normal mass cannot yield a finite impulse."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="finite"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, float("inf"), 0.8
+            )
+
+    @pytest.mark.unit
     def test_normal_impulse_is_non_negative_and_finite(self) -> None:
         """For an approaching contact the normal impulse is finite and >= 0."""
         model = RigidBodyImpactModel()
@@ -240,6 +258,16 @@ class TestComputeImpulseContracts:
         assert v_approach >= 0.0
         assert math.isfinite(j)
         assert j >= 0.0
+
+    @pytest.mark.unit
+    def test_zero_approach_yields_zero_impulse(self) -> None:
+        """Zero approach speed yields exactly zero impulse."""
+        model = RigidBodyImpactModel()
+        j, v_approach = model._compute_impulse(
+            np.array([0.0, 0.0, 0.0]), self._NORMAL, self._M_REDUCED, 0.8
+        )
+        assert j == 0.0
+        assert v_approach == 0.0
 
 
 class TestComputeEnergyTransfer:
