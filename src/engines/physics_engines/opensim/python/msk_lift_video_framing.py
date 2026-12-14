@@ -3,6 +3,7 @@
 from src.engines.physics_engines.opensim.python.msk_lift_video_camera import (
     BARBELL_LIFTS,
     LIFT_OVERLAYS,
+    LIFT_RENDER_TIMEOUT_S,
     LIFT_VIEWS,
     SETTLE_S,
     UI_STRIP_PX,
@@ -22,6 +23,7 @@ from src.engines.physics_engines.opensim.python.msk_lift_video_overlays import (
 __all__ = [
     "BARBELL_LIFTS",
     "LIFT_OVERLAYS",
+    "LIFT_RENDER_TIMEOUT_S",
     "LIFT_VIEWS",
     "SETTLE_S",
     "UI_STRIP_PX",

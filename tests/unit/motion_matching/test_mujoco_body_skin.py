@@ -1,9 +1,16 @@
-"""The skinned CC0 body in the MuJoCo export: default off, appearance only (#15299)."""
+"""The skinned CC0 body in the MuJoCo export: default off, appearance only (#15299).
+
+The WP-2 gate of the AAA graphics epic (#15829) closes this module's claims
+dynamically: a fixed-seed two-second rollout digests identically with and
+without the skin, and every geom the appearance layer adds is proven
+non-colliding — with negative controls so neither half can pass by luck.
+"""
 
 from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
 import json
 import re
 from pathlib import Path
@@ -87,6 +94,27 @@ def skinned() -> tuple[Any, dict[str, Any]]:
     return mujoco.MjModel.from_xml_string(xml), summary["visual_layer"]["body_skin"]
 
 
+@functools.cache
+def _cached_xml(backend: str | None) -> str:
+    """The appearance MJCF for ``backend``, exported once (tamper copies compile from it)."""
+    return _export(backend)[0]
+
+
+@functools.cache
+def _plain_xml() -> str:
+    """The flagship MJCF with no appearance at all: the physics-only compile."""
+    return exporter.export_full_body_mjcf(json.dumps(SPEC).encode())[0]
+
+
+@pytest.fixture(scope="module")
+def plain() -> Any:
+    return mujoco.MjModel.from_xml_string(_plain_xml())
+
+
+def _geom_names(model: Any) -> set[str]:
+    return {model.geom(i).name for i in range(model.ngeom) if model.geom(i).name}
+
+
 def test_the_loft_body_is_the_default_and_has_no_skin() -> None:
     xml, summary = _export(None)
     assert not export.body_skin_enabled(SPEC)
@@ -103,6 +131,71 @@ def test_the_skin_changes_no_physics(loft: Any, skinned: tuple[Any, Any]) -> Non
     assert [getattr(model, n) for n in sizes] == [getattr(loft, n) for n in sizes]
     for name in ("body_mass", "body_inertia", "body_pos", "body_quat", "body_ipos"):
         assert np.array_equal(getattr(model, name), getattr(loft, name)), name
+
+
+# --- WP-2 (#15829): appearance-only is proven on the dynamics, not only sizes ---
+
+
+def test_a_fixed_seed_two_second_rollout_digests_identically(
+    plain: Any, loft: Any, skinned: tuple[Any, Any]
+) -> None:
+    """The epic's rollout hash gate: physics-only, loft and skinned digest alike.
+
+    Seed 7, two seconds of the stock ``mj_step``, the raw float bits of
+    qpos/qvel/qacc/cfrc_int after every step (the model's own dt=2 ms gives
+    1000 steps); the digest is compared live, not pinned, so a MuJoCo
+    integrator change updates the physics baseline and this gate follows it.
+    """
+    digests = {
+        name: layer.seeded_rollout_digest(model)
+        for name, model in (("plain", plain), ("loft", loft), ("skinned", skinned[0]))
+    }
+    assert digests["plain"] == digests["loft"] == digests["skinned"], digests
+
+
+def test_the_rollout_digest_moves_when_dynamics_move(skinned: tuple[Any, Any]) -> None:
+    """Negative control: a 1e-6 gravity nudge changes the digest — the gate has teeth."""
+    model = mujoco.MjModel.from_xml_string(_cached_xml(export.SKINNED_BACKEND))
+    before = layer.seeded_rollout_digest(model)
+    assert before == layer.seeded_rollout_digest(skinned[0])
+    model.opt.gravity[2] *= 1.0 + 1e-6
+    assert layer.seeded_rollout_digest(model) != before
+
+
+def test_every_geom_the_appearance_adds_is_visual_and_non_colliding(
+    plain: Any, skinned: tuple[Any, Any]
+) -> None:
+    """Zero-mass visual geoms, compiled: added geoms collide with nothing.
+
+    The scan compares against the physics-only compile, runs over every
+    group, and the mass arrays must stay bit-identical on top of it.
+    """
+    model = skinned[0]
+    added = _geom_names(model) - _geom_names(plain)
+    assert added, "the appearance layer added no geoms at all"
+    assert layer.colliding_visual_geoms(model, _geom_names(plain)) == []
+    for name in ("body_mass", "body_inertia"):
+        assert np.array_equal(getattr(model, name), getattr(plain, name)), name
+
+
+def test_the_geom_guard_catches_a_visual_geom_made_collidable(plain: Any) -> None:
+    """Negative control: flip one added geom's flags and require it to be named.
+
+    With the flagship's ``contact="disable"`` a straying flag cannot move the
+    rollout, so a digest-only gate would never see it; this pins the scan as
+    the half of the gate doing the policing (#15446 pattern).
+    """
+    model = mujoco.MjModel.from_xml_string(_cached_xml(export.SKINNED_BACKEND))
+    added = sorted(_geom_names(model) - _geom_names(plain))
+    assert layer.colliding_visual_geoms(model, _geom_names(plain)) == []
+    for index in range(model.ngeom):
+        if model.geom(index).name == added[0]:
+            model.geom_contype[index] = 1
+            break
+    else:
+        pytest.fail(f"no compiled geom named {added[0]!r}")
+    offenders = layer.colliding_visual_geoms(model, _geom_names(plain))
+    assert offenders == [added[0]], offenders
 
 
 def test_three_layers_follow_the_bodies(skinned: tuple[Any, Any]) -> None:

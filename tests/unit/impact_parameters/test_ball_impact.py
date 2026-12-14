@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -130,6 +131,37 @@ def test_swing_span_must_increase() -> None:
         _collide(swing_span_s=(1.8, 0.0))
 
 
+def test_validate_window_accepts_an_open_ended_swing() -> None:
+    """``ImpactForce``'s default span is ``(0, inf)``: an unknown swing end."""
+    bi.validate_window(0.5, bi.CONTACT_DURATION_S, (0.0, math.inf))
+    bi.validate_window(0.0, 1.0, (0.0, 1.0))  # the whole finite span
+
+
+@pytest.mark.parametrize(
+    ("time_s", "duration_s", "span", "message"),
+    [
+        (0.5, 0.0, (0.0, 1.0), "duration_s"),
+        (0.5, -0.1, (0.0, 1.0), "duration_s"),
+        (0.5, math.nan, (0.0, 1.0), "duration_s"),
+        (0.5, math.inf, (0.0, 1.0), "duration_s"),
+        (math.nan, 0.01, (0.0, 1.0), "inside the swing"),
+        (math.inf, 0.01, (0.0, 1.0), "inside the swing"),
+        (-0.1, 0.01, (0.0, math.inf), "inside the swing"),
+        (1.0, 0.01, (0.0, 1.0), "inside the swing"),
+        (1e308, 1e308, (0.0, math.inf), "inside the swing"),  # window overflows
+        (0.5, 0.01, (1.0, 0.0), "swing_span_s"),
+        (0.5, 0.01, (math.nan, 1.0), "swing_span_s"),
+        (0.5, 0.01, (0.0, math.nan), "swing_span_s"),
+        (0.5, 0.01, (math.inf, math.inf), "swing_span_s"),
+    ],
+)
+def test_validate_window_rejects_a_bad_impact_window(
+    time_s: float, duration_s: float, span: tuple[float, float], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        bi.validate_window(time_s, duration_s, span)
+
+
 def test_cor_of_one_is_allowed() -> None:
     assert _collide(cor=1.0).cor == 1.0
 
@@ -141,3 +173,24 @@ def test_ud_27_ball_mass_uses_canonical_physics_constant() -> None:
     assert bi.BALL_MASS_KG is GOLF_BALL_MASS_KG, (
         f"BALL_MASS_KG must be canonical GOLF_BALL_MASS_KG from physics_constants, got {type(bi.BALL_MASS_KG)}"
     )
+
+
+def test_ball_impact_passes_the_repo_quality_gate() -> None:
+    """#16716: ``code-quality`` audits every changed product file in full.
+
+    The audit is scoped to changed files but file-wide in what it checks, so
+    an undocumented public property that predates a PR still reddens it.
+    Calling the entry point the workflow runs keeps the finding local instead
+    of CI-only.
+    """
+    from src.tools.code_quality_check import check_file
+
+    module = (
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "shared"
+        / "python"
+        / "impact_parameters"
+        / "ball_impact.py"
+    )
+    assert check_file(module) == []

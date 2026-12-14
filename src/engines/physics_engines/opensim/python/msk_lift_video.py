@@ -10,6 +10,7 @@ from collections.abc import Sequence
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ import numpy as np
 from src.engines.physics_engines.opensim.python.msk_lift_video_framing import (
     BARBELL_LIFTS,
     LIFT_OVERLAYS,
+    LIFT_RENDER_TIMEOUT_S,
     LIFT_VIEWS,
     SETTLE_S,
     UI_STRIP_PX,
@@ -41,11 +43,13 @@ from src.engines.physics_engines.opensim.python.msk_lift_video_motion import (
 from src.engines.physics_engines.opensim.python.musculoskeletal_swing import (
     resolve_base_model,
 )
+from src.shared.python.core.process_safety import managed_popen
 from src.tools.native_viewer_export.backends._subprocess import worker_env
 
 __all__ = [
     "BARBELL_LIFTS",
     "LIFT_OVERLAYS",
+    "LIFT_RENDER_TIMEOUT_S",
     "LIFT_VIEWS",
     "SETTLE_S",
     "UI_STRIP_PX",
@@ -64,6 +68,55 @@ __all__ = [
     "solve_full_lift_motion_targets",
     "solve_lift_motion_and_muscles",
 ]
+
+_SIGKILL: int = getattr(signal, "SIGKILL", 9)
+_WORKER_DRAIN_TIMEOUT_S: float = 5.0
+
+
+def _worker_popen_kwargs(platform_name: str = os.name) -> dict[str, bool]:
+    """Popen kwargs that put the render wrapper in its own process group.
+
+    ``start_new_session`` is POSIX-only; requesting it elsewhere is rejected by
+    :class:`subprocess.Popen`, and the group kill is unavailable there too.
+    """
+    return {"start_new_session": True} if platform_name == "posix" else {}
+
+
+def _stop_worker_group(proc: subprocess.Popen[str]) -> None:
+    """Stop the render worker together with everything ``xvfb-run`` spawned.
+
+    ``xvfb-run`` starts the Xvfb server and the Python worker as children and
+    does not forward a kill to them, so stopping only the wrapper would leave
+    them holding a display and CPU on the shared fleet runner.
+    """
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None:
+        try:
+            killpg(proc.pid, _SIGKILL)
+            return
+        except OSError:
+            pass
+    proc.kill()
+
+
+def _worker_log_after_overrun(
+    exc: subprocess.TimeoutExpired, proc: subprocess.Popen[str]
+) -> tuple[str, str]:
+    """Recover the render worker log for an over-budget render.
+
+    A drain after the kill normally yields the whole log; ``TimeoutExpired``
+    carries whatever the pipes had already read. Losing both is what made an
+    overrun unreportable, so prefer the drain and fall back to the exception.
+    """
+    try:
+        drained = proc.communicate(timeout=_WORKER_DRAIN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        drained = ("", "")
+    partial = (
+        exc.output if isinstance(exc.output, str) else "",
+        exc.stderr if isinstance(exc.stderr, str) else "",
+    )
+    return (drained[0] or partial[0], drained[1] or partial[1])
 
 
 def generate_contact_sheet(
@@ -116,18 +169,54 @@ def generate_contact_sheet(
     return out_path
 
 
+def _run_render_worker(
+    cmd: list[str], env: dict[str, str], cfg: LiftVideoConfig
+) -> None:
+    """Run the render worker under the display wrapper, bounded by ``cfg.timeout_s``.
+
+    ``xvfb-run`` is only a wrapper, so the group kill also stops the Xvfb server
+    and Python worker it spawned; otherwise they keep holding a display and CPU on
+    the shared fleet runner long after the render was abandoned.
+    """
+    with managed_popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        **_worker_popen_kwargs(),
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=cfg.timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            _stop_worker_group(proc)
+            stdout, stderr = _worker_log_after_overrun(exc, proc)
+            raise RuntimeError(
+                f"Lift render worker exceeded its {cfg.timeout_s:g} s budget for "
+                f"{cfg.lift} ({cfg.view} view); its process group was stopped.\n"
+                f"STDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+            ) from exc
+
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Lift render worker failed (code {proc.returncode}):\n"
+            f"STDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+        )
+
+
 def render_opensim_lift_video(
-    lift: str,
+    cfg: LiftVideoConfig,
     out_path: Path | str,
-    view: str = "side",
-    fps: int = 60,
-    speed: float = 1.0,
-    overlay: str = "forces",
     frames: int | None = None,
     sheet_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Render a headless OpenSim barbell lift video."""
-    cfg = LiftVideoConfig(lift=lift, view=view, fps=fps, speed=speed, overlay=overlay)
+    """Render a headless OpenSim barbell lift video.
+
+    ``cfg.timeout_s`` bounds the render worker's wall clock. On an overrun the
+    worker's whole process group is stopped and its captured log is reported, so
+    the caller gets a failure naming the budget instead of an abandoned render
+    that keeps holding a display and CPU on the runner.
+    """
     out_file = Path(out_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -179,19 +268,7 @@ def render_opensim_lift_video(
                 pass
         env["NATIVE_VIEWER_XVFB"] = "1"
 
-        proc = subprocess.run(  # noqa: S603 - fixed argv
-            cmd,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=1800,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(
-                f"Lift render worker failed (code {proc.returncode}):\n"
-                f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-            )
+        _run_render_worker(cmd, env, cfg)
 
         res_file = work_dir / "result.json"
         if not res_file.is_file():
