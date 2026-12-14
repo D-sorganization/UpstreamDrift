@@ -30,6 +30,7 @@ LIFTS = ("squat", "deadlift", "snatch", "clean_and_jerk")
 
 
 def render_all() -> dict[str, Any]:
+    """Render all barbell lift showcase videos and contact sheets."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     summary: dict[str, Any] = {"rendered": {}, "bench_press": {}}
 
