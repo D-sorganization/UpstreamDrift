@@ -61,6 +61,7 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 - Player delivery #15819: `scripts/export_player_models.py` and `assets/player_models/` provide native sized/reference-skin bundles, hash-bound review poses and desktop/phone previews; motion remains unqualified.
 - Historical player delivery #15836: five sized and five reference-physics skins, catalog-driven batch previews and native verification under epic #15832; historical motion remains unqualified.
 - Import Utilities #15193: `fix/dotted-module-imports` resolves dotted names to the requested module and reads its own version for dependency checks. Review through Barb's pipeline.
+- WSCG presentation parity #16720: shared row extractor removes the quadratic delete loop; strict CSV parity harness plus MATLAB wiring; R2025b timing deferred.
 
 Canonical golfer Drake alignment (#13531, #13450; folded into the grip-lane consolidation): actuator count from `resolve_plant_n_actuators`, grip frames `mid_hands`/`club_head`; verify `tests/engines/drake/test_drake_fit_actuator_alignment_13531.py` and grip-resolution tests.
 
@@ -68,7 +69,6 @@ Canonical golfer Drake alignment (#13531, #13450; folded into the grip-lane cons
 - Legend reference footage #15835: private acquired clips for Seve Ballesteros, Jack Nicklaus, Bobby Jones, Sam Snead, and Byron Nelson; source hashes, date/identity limits, and reproduction steps are in `docs/development/historical_capture/legend-reference-acquisition-2026-11-26.json` and its commands guide. No training or publication qualification is claimed.
 
 OpenSim musculoskeletal barbell lifts (OSL, Epic #13038; research record `docs/research/lift_models/lift_models.tex`; state as of 2026-10-20):
-
 - OSL-3 #13041 and OSL-4 #13042: all five lifts complete and unqualified; the bench press landed in #13431, #13532 and #13536 (Hicks force from feet plus bench). Open: the 511.6 N bench pelvis residual and a 4437 N support peak (2.5 times the lifter-plus-bar weight) not yet explained.
 - OSL-5 #13043: PR #13521 (armed) adds the deadlift, snatch and clean and jerk; per-lift floors restored; acceleration bound 5e-4 with a `Tolerance-Change-Evidence` trailer. The bench press waits on this PR, then needs its own solve.
 - OSL-7 #13044: PR #13512 (armed, Refs) adds solved poses, the planted-feet goal and `docs/development/lifting/evidence/opensim_predictive/RUN_HISTORY.md` (<host> runs C to S). Stage 1 does not converge; the owner chooses welded feet, a 30 to 50 interval mesh, or 180 kg contact retuning.

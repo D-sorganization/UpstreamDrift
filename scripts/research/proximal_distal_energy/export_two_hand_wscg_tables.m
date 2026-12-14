@@ -98,9 +98,6 @@ end
 function output = add_vector(output, stem, values, unit)
 %ADD_VECTOR Append x, y, and z columns from one N-by-3 vector variable.
 assert(size(values, 2) == 3, stem + " must be an N-by-3 variable.");
-axes = ["x", "y", "z"];
-for index = 1:3
-    name = stem + "_" + axes(index) + "_" + unit;
-    output.(name) = values(:, index);
-end
+names = cellstr(stem + "_" + ["x", "y", "z"] + "_" + unit);
+output = [output, array2table(values, "VariableNames", names)];
 end
