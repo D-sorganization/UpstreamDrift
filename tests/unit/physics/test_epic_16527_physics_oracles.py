@@ -278,6 +278,32 @@ def test_tv10_ztcf_zeroes_position_servo_torque_not_just_ctrl() -> None:
     )
 
 
+def test_tv11_engine_ztcf_zeroes_position_servo_torque() -> None:
+    # Same SPEC section 4 defect on the engine paths: MuJoCoPhysicsEngine
+    # ZTCF / gravity-only / affine drift loaded ctrl=0, which still applies
+    # position-servo torque (kp>0, q!=0). Zero torque means disabled
+    # actuation, matching the independent oracle TV10 uses.
+    from mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+
+    engine = MuJoCoPhysicsEngine()
+    engine.load_from_string(POSITION_SERVO_MJCF)
+    model = mujoco.MjModel.from_xml_string(POSITION_SERVO_MJCF)
+    qpos = np.array([0.7], dtype=np.float64)
+    qvel = np.array([0.4], dtype=np.float64)
+    exp_drift, _ = _zero_actuation_qacc(model, qpos, qvel)
+    exp_rest, _ = _zero_actuation_qacc(model, qpos, np.zeros(1))
+    np.testing.assert_allclose(
+        engine.compute_ztcf(qpos, qvel), exp_drift, rtol=1e-11, atol=1e-11
+    )
+    np.testing.assert_allclose(
+        engine.compute_gravity_only_acceleration(qpos), exp_rest, rtol=1e-11, atol=1e-11
+    )
+    engine.set_state(qpos, qvel)
+    np.testing.assert_allclose(
+        engine.compute_affine_drift(), exp_drift, rtol=1e-11, atol=1e-11
+    )
+
+
 def test_tv09_forward_acceleration_has_no_dead_actuation_param() -> None:
     # Review of #16682: ``include_actuation`` was accepted then discarded;
     # actuation is selected by the loaded ``ctrl`` vector alone.
