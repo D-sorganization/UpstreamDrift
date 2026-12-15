@@ -5,7 +5,9 @@ Builds a :class:`MuscleFrame` from a model and a state: the moment-arm matrix
 fibre / tendon stiffnesses at a grid of activations, and optionally the
 moment-arm Jacobian.  Millard muscles have a compliant tendon, so the series
 stiffness ``k_m k_T / (k_m + k_T)`` has both terms from the engine; the muscles
-with ``ignore_tendon_compliance`` make the frame ``RIGID``.
+with ``ignore_tendon_compliance`` make the frame ``RIGID``.  That flag is
+subclass-specific, so it is resolved through :mod:`muscle_abi`: a muscle without
+it is compliant, not an ``AttributeError``.
 
 The state is copied; the caller's state is never modified.  At each grid
 activation the muscle is set to that activation and re-equilibrated
@@ -27,6 +29,9 @@ from typing import Any
 
 import numpy as np
 
+from src.engines.physics_engines.opensim.python.muscle_abi import (
+    muscle_ignores_tendon_compliance,
+)
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.loop_nullspace.evidence import (
     Array,
@@ -142,7 +147,7 @@ def opensim_muscle_frame(
     arms = _arms(model, work, mus, coords)
     jac = _arm_jacobian(model, work, mus, coords) if with_geometry else None
     force, k_fib, k_ten = _tabulate(model, work, mus, grid)
-    rigid = all(bool(mu.get_ignore_tendon_compliance()) for mu in mus)
+    rigid = all(muscle_ignores_tendon_compliance(mu) is True for mu in mus)
     return MuscleFrame(
         names=tuple(mu.getName() for mu in mus),
         coordinates=tuple(c.getName() for c in coords),
