@@ -314,7 +314,9 @@ def score_view(
 
     Only the new view's expression re-solves, so a different expression still
     scores the identity while a different face does not; non-finite rows are
-    skipped by ``landmark_rms``.
+    skipped by ``landmark_rms``. That re-solve is unregularised even when the
+    fit used a ``ridge``: the held-out view's expression is scored on its own
+    terms rather than shrinking toward the fitted views' penalty.
     """
     points = np.asarray(view, dtype=float)
     shape = (basis.vertex_indices.shape[0], 3)

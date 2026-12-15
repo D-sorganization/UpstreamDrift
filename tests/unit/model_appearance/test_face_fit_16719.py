@@ -167,13 +167,16 @@ def test_fit_clamp_never_rounds_past_the_bound(bind, core) -> None:
 
 def test_fit_clamp_on_morph_basis_never_exceeds_bound(bind, core) -> None:
     basis = morph_basis(bind, core)
-    rng = np.random.default_rng(4242)
-    for _ in range(13):
-        c = rng.uniform(-1.0, 1.0, basis.identity.shape[2])
+    clamped = 0
+    for seed in range(200):
+        rng = np.random.default_rng(seed)
+        c = rng.uniform(-3.0, 3.0, basis.identity.shape[2])
         view = bind[core] + basis.identity @ c
-        fit = fit_face_identity(basis, [view], ridge=0.0)
+        fit = fit_face_identity(basis, [view, view, view], ridge=0.0)
         reach = float(np.linalg.norm(fit.identity.deltas, axis=1).max(initial=0.0))
         assert reach <= DEFAULT_MAX_SHIFT_HEAD_LENGTHS
+        clamped += int(fit.clamped)
+    assert clamped > 0
 
 
 def test_basis_rejects_non_positive_or_non_finite_max_shift(bind, core) -> None:
