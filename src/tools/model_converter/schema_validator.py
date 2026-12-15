@@ -60,7 +60,18 @@ class Inertia:
 
 @dataclass(frozen=True)
 class Geometry:
-    """Visual/collision geometry specification."""
+    """Visual/collision geometry specification.
+
+    ``size`` conventions (mirrored in the ``golfer_canonical.yaml`` header):
+
+    * ``capsule``: ``(radius, half_length)`` -- MuJoCo's capsule convention;
+      the cylindrical section between the hemisphere centres is
+      ``2 * half_length`` long.  MJCF passes it through; URDF substitutes a
+      cylinder of the doubled length.
+    * ``cylinder``: ``(radius, length)`` -- full length.
+    * ``box``: ``(x, y, z)`` -- full extents (MJCF uses half-extents).
+    * ``sphere``: ``(radius,)``.
+    """
 
     geom_type: str
     size: tuple[float, ...]

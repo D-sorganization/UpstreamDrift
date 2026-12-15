@@ -32,6 +32,12 @@ from src.shared.python.grip_contact.topology_contact import hand_x_origin
 
 logger = logging.getLogger(__name__)
 
+#: Canonical capsule sizes are ``(radius, half_length)`` -- the MuJoCo
+#: convention, mirrored in the ``Geometry`` docstring and the canonical YAML
+#: header (#16730).  URDF has no native capsule, so the cylindrical substitute
+#: spans both halves: ``2 * size[1]``.
+CAPSULE_CYLINDER_LENGTH_SCALE = 2.0
+
 HEADER_COMMENT = """
   ============================================================================
   golfer.urdf - Pinocchio & Drake golf humanoid with rigid-club attachment
@@ -86,12 +92,13 @@ def _add_visual(
 
     geom = ET.SubElement(visual, "geometry")
     if geom_type == "capsule":
-        # URDF has no native capsule, cylinder is standard substitute
+        # URDF has no native capsule, cylinder is standard substitute.
+        # Canonical capsule size[1] is the half-length (#16730).
         cyl = ET.SubElement(geom, "cylinder")
         radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
+        half_length = size[1] if len(size) > 1 else 0.1
         cyl.set("radius", f"{radius:g}")
-        cyl.set("length", f"{length:g}")
+        cyl.set("length", f"{CAPSULE_CYLINDER_LENGTH_SCALE * half_length:g}")
     elif geom_type == "cylinder":
         cyl = ET.SubElement(geom, "cylinder")
         radius = size[0] if len(size) > 0 else 0.05
