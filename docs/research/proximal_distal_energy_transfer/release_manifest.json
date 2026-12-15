@@ -3257,6 +3257,10 @@
       "sha256": "d3e6340d55e9df9787cb8d876be99eee310ad5b51079497ac2fcb88890ea8ce8",
       "bytes": 15593
     },
+    "scripts/research/proximal_distal_energy/wscg_planar_parity.py": {
+      "sha256": "737ed05a95031485c829799170621e841362f84fddbdbbf43fdf772b97d1cd4b",
+      "bytes": 11717
+    },
     "scripts/research/proximal_distal_energy/wscg_ztcf_additivity.py": {
       "sha256": "94ea7b2d6bcff223200f862f4097861a2fccc47570e13d984dd85609d2e07c33",
       "bytes": 7673
