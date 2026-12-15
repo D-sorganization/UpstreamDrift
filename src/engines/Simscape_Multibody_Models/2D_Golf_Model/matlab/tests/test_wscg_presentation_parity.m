@@ -57,6 +57,22 @@ end
 end
 
 
+function test_entry_point_validates_options_before_running(testCase)
+% #16720: the master pipeline is a function with validated options, so a
+% bad option fails fast before any model is loaded or folder is changed.
+addpath(testCase.TestData.root);
+start_dir = pwd;
+verifyError(testCase, ...
+    @() MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR(KillDampFinalValue=2), ...
+    'MATLAB:validators:mustBeMember');
+verifyError(testCase, ...
+    @() MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR(RenderPlots="yes"), ...
+    'MATLAB:validation:UnableToConvert');
+verifyEqual(testCase, pwd, start_dir);
+verifyEqual(testCase, nargout('MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR'), 1);
+end
+
+
 function test_extractor_matches_baseline_on_pipeline_sized_table(testCase)
 % Reproduces the pipeline shape: 2801-row tables, 29 killswitch
 % activations, and asserts exact row parity plus a measured speedup
