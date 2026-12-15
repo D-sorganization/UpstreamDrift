@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from src.engines.physics_engines.opensim.python.msk_lift_video import (
+    LiftVideoConfig,
     generate_contact_sheet,
     render_opensim_lift_video,
 )
@@ -29,6 +30,7 @@ LIFTS = ("squat", "deadlift", "snatch", "clean_and_jerk")
 
 
 def render_all() -> dict[str, Any]:
+    """Render all barbell lift showcase videos and contact sheets."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     summary: dict[str, Any] = {"rendered": {}, "bench_press": {}}
 
@@ -51,12 +53,14 @@ def render_all() -> dict[str, Any]:
         sheet_path = OUT_DIR / f"{lift}_contact_sheet.png"
 
         result = render_opensim_lift_video(
-            lift=lift,
+            LiftVideoConfig(
+                lift=lift,
+                view="side",
+                fps=60,
+                speed=1.0,
+                overlay="forces",
+            ),
             out_path=video_path,
-            view="side",
-            fps=60,
-            speed=1.0,
-            overlay="forces",
             sheet_path=sheet_path,
         )
         elapsed = time.time() - t0

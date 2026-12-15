@@ -15,16 +15,21 @@ from src.shared.python.impact_optimization.trajectory_optimiser import (
 )
 from src.shared.python.impact_optimization.trust_region import TrustRegion
 from src.shared.python.impact_optimization.trust_region_acceptance import (
+    MatchedSwingAcceptanceReport,
+    MatchedSwingAcceptanceSpec,
     ReducedSwingModel,
     TrustRegionTargetReport,
     TrustRegionTargetSpec,
     optimize_impact_targets_in_trust_region,
+    optimize_impact_targets_on_matched_swing,
 )
 
 __all__ = [
     "ImpactSolution",
     "ImpactTarget",
     "ImpactWeights",
+    "MatchedSwingAcceptanceReport",
+    "MatchedSwingAcceptanceSpec",
     "MeasuredImpact",
     "PhysiologicalEnvelope",
     "ReducedSwingModel",
@@ -33,5 +38,6 @@ __all__ = [
     "TrustRegionTargetSpec",
     "load_limits",
     "optimize_impact_targets_in_trust_region",
+    "optimize_impact_targets_on_matched_swing",
     "solve_impact_trajectory",
 ]

@@ -14,7 +14,12 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    full_mass_matrix,
+    require_model_and_data,
+    require_strict_float64_vector,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -54,6 +59,22 @@ class DriftControlResult:
     control_actuation_component: np.ndarray
     control_constraint_component: np.ndarray | None
 
+    # Spec §4 oracle names (#16527): aliases of the canonical fields above.
+    @property
+    def qacc_full(self) -> np.ndarray:
+        """Alias of ``full_acceleration`` (independent ``data.qacc`` oracle)."""
+        return self.full_acceleration
+
+    @property
+    def qacc_drift(self) -> np.ndarray:
+        """Alias of ``drift_acceleration`` (zero-control oracle)."""
+        return self.drift_acceleration
+
+    @property
+    def qacc_control(self) -> np.ndarray:
+        """Alias of ``control_acceleration``."""
+        return self.control_acceleration
+
 
 class DriftControlDecomposer:
     """Decompose acceleration into drift and control components (Guideline F).
@@ -79,14 +100,21 @@ class DriftControlDecomposer:
         >>> print(f"Control contribution: {result.control_acceleration}")
     """
 
-    def __init__(self, model: mujoco.MjModel) -> None:
+    def __init__(
+        self, model: mujoco.MjModel, data: mujoco.MjData | None = None
+    ) -> None:
         """Initialize decomposer.
 
         Args:
             model: MuJoCo model
+            data: Optional caller ``MjData`` (shape-validated against
+                ``model.nq``; analysis always uses private copies so caller
+                state cannot mutate a decomposition mid-flight).
+                Validation-only compatibility parameter: it is not retained
+                or read after construction, so mutating it afterwards
+                cannot affect any decomposition result.
         """
-        if model is None:
-            raise ValueError("model must be provided")
+        require_model_and_data(model, data)
         self.model = model
 
         # Create private data structures for thread-safe analysis
@@ -144,17 +172,21 @@ class DriftControlDecomposer:
         self._data_drift.qvel[:] = qvel
         self._data_drift.ctrl[:] = 0
 
-        mujoco.mj_forward(self.model, self._data_drift)
+        # Drift is ZTCF: applied torque explicitly zero (SPEC section 4).
+        # ctrl=0 alone still applies torque for position servos (kp>0, q!=0)
+        # and would leak that control term into drift (#16729).
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+            mujoco.mj_forward(self.model, self._data_drift)
 
-        M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
+            M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
 
-        bias_drift = self._data_drift.qfrc_bias.copy()
-        # Drift oracle: forward dynamics with zero control at the same state.
-        qacc_drift = self._data_drift.qacc.copy()
+            bias_drift = self._data_drift.qfrc_bias.copy()
+            # Drift oracle: forward dynamics at zero torque, same state.
+            qacc_drift = self._data_drift.qacc.copy()
 
-        self._data_drift.qvel[:] = 0
-        mujoco.mj_forward(self.model, self._data_drift)
-        gravity_bias = self._data_drift.qfrc_bias.copy()
+            self._data_drift.qvel[:] = 0
+            mujoco.mj_forward(self.model, self._data_drift)
+            gravity_bias = self._data_drift.qfrc_bias.copy()
 
         coriolis_bias = bias_drift - gravity_bias
 
@@ -190,7 +222,8 @@ class DriftControlDecomposer:
 
         Per Guideline F, this computes:
         1. Full acceleration with both drift and control
-        2. Drift-only acceleration (zero control)
+        2. Drift-only acceleration (zero actuator torque, which a servo-backed
+           ctrl=0 does not give - see #16729)
         3. Control-only acceleration ``M(q)^-1 qfrc_actuator`` at the same state
         4. Validates superposition against the ``data.qacc`` oracle
 
@@ -205,8 +238,10 @@ class DriftControlDecomposer:
         Raises:
             ValueError: If superposition fails (residual > 1e-5)
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
+        # DbC-16527-01/02 pre-coercion hygiene, before any array assignment.
+        qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
+        qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
+        ctrl = require_strict_float64_vector(ctrl, "ctrl", length=self.model.nu)
         qacc_full = self._compute_full_acceleration(qpos, qvel, ctrl)
 
         qacc_drift, _, qacc_drift_gravity, qacc_drift_velocity = (

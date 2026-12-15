@@ -23,5 +23,32 @@
       "down_the_line": "d11b22188aa5999c5f2c90a390eb560cfffb043558717820b86bfcc905c9d41b"
     }
   },
+  "face": {
+    "bundle": "driver_v2_bundle.npz",
+    "bundle_sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
+    "bundle_spec_sha256": "66ec06cb306edc45746cbdf8433fc4b13fcff591a3f6894a171b4bf0ed8c550b",
+    "stills_spec_sha256": "4063705ffaa9b4ceb4a33bc144c32590ef964087a7cd980089a0f04dc386bf9a",
+    "stills_match_bundle": false,
+    "convention": "open-positive horizontal Clubhead face angle, deg (OSV-8, #11755)",
+    "face_observable": true,
+    "per_event_deg": {
+      "address": 5.507486406220266,
+      "top": 96.1180115250105,
+      "impact": 18.204044040990595
+    },
+    "baseline": {
+      "frames": 1651,
+      "horizon_s": 1.6500000000000001,
+      "impact_time_s": 1.325,
+      "observed_frames": 1651,
+      "face_observable": true,
+      "address_deg": 5.507486406220266,
+      "impact_deg": 18.204044040990595,
+      "square_time_s": 1.3426740771151022,
+      "min_deg": -138.3275999806443,
+      "max_deg": 128.33703044780714
+    },
+    "note": "The PNGs render spec 4063705ffaa9, not the spec driver_v2_bundle.npz embeds (66ec06cb306e); these angles describe the bundle, so re-render before quoting them for the pixels (#14727)."
+  },
   "note": "Event frames from v1 same-input export face-centre rules; v2 trunk migration preserves times."
 }

@@ -30,12 +30,14 @@ def test_historic_catalog_entry(player, height, mass):
     )
 
 
-def test_moe_mass_is_explicitly_provisional():
-    """Never present the assumed Moe Norman mass as a sourced measurement."""
+def test_moe_mass_is_explicitly_unknown():
+    """Never present Moe Norman's mass as a sourced measurement."""
     profile = player_profile("moe_norman")
-    assert any(
-        "80 kg" in note and "estimate" in note for note in profile["limitations"]
-    )
+    assert profile["mass_status"] == "unknown"
+    assert profile["mass_prior_bounds_kg"] == [75.0, 105.0]
+    low, high = profile["mass_prior_bounds_kg"]
+    assert low <= profile["mass_kg"] <= high
+    assert any("unmeasured" in note for note in profile["limitations"])
 
 
 def test_trevino_alternate_weight_has_a_dated_source():

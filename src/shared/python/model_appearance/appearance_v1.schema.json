@@ -179,6 +179,14 @@
       "propertyNames": { "$ref": "#/$defs/name" },
       "additionalProperties": { "$ref": "#/$defs/material" }
     },
+    "coloring": {
+      "description": "Semantic portrait palette (#15920), purely visual.",
+      "type": "object",
+      "propertyNames": {
+        "enum": ["skin", "lip", "iris", "hair", "brow", "facial_hair", "apparel", "collar"]
+      },
+      "additionalProperties": { "$ref": "#/$defs/color" }
+    },
     "segments": {
       "type": "array",
       "items": { "$ref": "#/$defs/segment_rule" }

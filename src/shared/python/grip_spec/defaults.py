@@ -22,11 +22,21 @@ LEGACY_TRAIL_THUMB_AZIMUTH_DEG: Final[float] = 0.0
 NEUTRAL_LEAD_THUMB_AZIMUTH_DEG: Final[float] = 22.5
 NEUTRAL_TRAIL_THUMB_AZIMUTH_DEG: Final[float] = 45.0
 
+# Lead-hand build stages (HRG-GB PR-2, #16112): the curl_order tokens the plan
+# parser reads, so the assembly order lives here, not in a builder.
+LEAD_SEAT_STAGE: Final[str] = "lead_flat_pose"
+LEAD_FINGERS_STAGE: Final[str] = "lead_fingers_index_to_pinky"
+LEAD_PALM_WRAP_STAGE: Final[str] = "lead_palm_wrap"
+LEAD_THUMB_STAGE: Final[str] = "lead_thumb_press"
+LEAD_CURL_STAGES: Final[tuple[str, ...]] = (
+    LEAD_SEAT_STAGE,
+    LEAD_FINGERS_STAGE,
+    LEAD_PALM_WRAP_STAGE,
+    LEAD_THUMB_STAGE,
+)
+
 DEFAULT_CURL_ORDER: Final[tuple[str, ...]] = (
-    "lead_flat_pose",
-    "lead_fingers_index_to_pinky",
-    "lead_palm_wrap",
-    "lead_thumb_press",
+    *LEAD_CURL_STAGES,
     "trail_flat_pose",
     "trail_fingers",
     "trail_palm_wrap",

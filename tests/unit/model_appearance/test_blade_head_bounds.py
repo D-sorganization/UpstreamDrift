@@ -155,3 +155,50 @@ def test_parameters_are_immutable() -> None:
     head = nominal_blade_head(BladeFamily.IRON)
     with pytest.raises(FrozenInstanceError):
         head.loft_deg = 35.0  # type: ignore[misc]
+
+
+def test_nominal_blade_head_requires_a_blade_family() -> None:
+    with pytest.raises(PreconditionError, match="family"):
+        nominal_blade_head("iron")  # type: ignore[arg-type]
+
+
+def test_validate_blade_head_requires_a_blade_family() -> None:
+    values = _nominal_values(BladeFamily.IRON)
+    with pytest.raises(PreconditionError, match="family"):
+        validate_blade_head("iron", **values)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("unit", [" ", "\t", None, 3])
+def test_parameter_bounds_rejects_blank_or_non_string_unit(unit: object) -> None:
+    with pytest.raises(PreconditionError, match="unit"):
+        ParameterBounds(1.0, 2.0, unit)  # type: ignore[arg-type]
+
+
+def test_parameter_bounds_rejects_equal_limits() -> None:
+    with pytest.raises(PreconditionError, match="minimum"):
+        ParameterBounds(1.0, 1.0, "mm")
+
+
+def test_parameter_bounds_contains_rejects_nan() -> None:
+    assert not ParameterBounds(1.0, 2.0, "mm").contains(math.nan)
+
+
+@pytest.mark.parametrize("family", list(BladeFamily))
+def test_bounds_registry_is_read_only(family: BladeFamily) -> None:
+    bounds = parameter_bounds(family)
+    with pytest.raises(TypeError):
+        bounds["head_mass_g"] = ParameterBounds(0.0, 1.0, "g")  # type: ignore[index]
+    with pytest.raises(FrozenInstanceError):
+        bounds["head_mass_g"].minimum = 0.0  # type: ignore[misc]
+
+
+def test_parameter_values_round_trip_through_validation() -> None:
+    nominal = nominal_blade_head(BladeFamily.WEDGE)
+    rebuilt = validate_blade_head(BladeFamily.WEDGE, **nominal.parameter_values())
+    assert rebuilt == nominal
+
+
+def test_iron_and_wedge_envelopes_do_not_share_head_mass() -> None:
+    iron = parameter_bounds(BladeFamily.IRON)["head_mass_g"]
+    wedge = parameter_bounds(BladeFamily.WEDGE)["head_mass_g"]
+    assert iron.maximum < wedge.minimum

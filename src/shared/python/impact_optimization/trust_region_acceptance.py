@@ -1,9 +1,21 @@
-"""Deterministic trust-region impact target optimizer facade (SHOW-C3, #14559)."""
+"""Deterministic trust-region impact target optimizer facade (SHOW-C3, #14559).
+
+Two plants reach the same acceptance verdict (face, path, AoA and the speed hold,
+with the deviation from the fit and every binding constraint reported):
+:func:`optimize_impact_targets_in_trust_region` drives the analytic
+:class:`ReducedSwingModel`, the deterministic regression harness, and
+:func:`optimize_impact_targets_on_matched_swing` drives any injected matched
+model -- the ``Rollout`` seam that
+:func:`~src.shared.python.impact_optimization.full_body_rollout.make_full_body_rollout`
+fills from a ``RolloutWindow``.  Acceptance line 1 of #14559 is scored on the
+matched model, so the reduced path alone leaves it open.
+"""
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -16,9 +28,12 @@ from src.shared.python.impact_optimization.physiological_envelope import (
 from src.shared.python.impact_optimization.spline_controls import SplineTorqueControl
 from src.shared.python.impact_optimization.trajectory_optimiser import (
     ImpactTolerance,
+    OptimiserConfig,
+    Rollout,
     RolloutOutcome,
     face_to_path_deg,
     impact_errors_deg,
+    solve_impact_trajectory,
     within_tolerance,
 )
 from src.shared.python.impact_optimization.trust_region import TrustRegion
@@ -39,6 +54,11 @@ def _freeze(values: np.ndarray) -> np.ndarray:
     arr = np.array(values, dtype=float, copy=True)
     arr.setflags(write=False)
     return arr
+
+
+def _require_positive_finite(name: str, value: float) -> None:
+    """Shared precondition: acceptance scalars are never zero, NaN or infinite."""
+    require(math.isfinite(value) and value > 0.0, f"{name} must be positive", value)
 
 
 def _default_baseline() -> np.ndarray:
@@ -156,17 +176,10 @@ class TrustRegionTargetSpec:
 
     def __post_init__(self) -> None:
         """Validate tolerances, trust radius, solver counts, and bounds."""
-        t = self.tolerance
-        for v in (
-            t.face_deg,
-            t.path_deg,
-            t.aoa_deg,
-            self.speed_tol_mph,
-            self.trust_radius,
-            self.bound_tol,
-        ):
-            require(math.isfinite(v) and v > 0.0, "tolerance/radius must be > 0", v)
-        require(self.max_nfev >= 1 and self.restarts >= 0, "invalid solver counts")
+        for name in ("speed_tol_mph", "trust_radius", "bound_tol"):
+            _require_positive_finite(name, getattr(self, name))
+        require(self.max_nfev >= 1, "max_nfev must be >= 1", self.max_nfev)
+        require(self.restarts >= 0, "restarts must be >= 0", self.restarts)
         for attr in ("control_lower_bounds", "control_upper_bounds"):
             raw = getattr(self, attr)
             if raw is not None:
@@ -341,4 +354,173 @@ def optimize_impact_targets_in_trust_region(
         bindings,
         max_util,
         bool(best.success),
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class MatchedSwingAcceptanceSpec:
+    """Settings for the #14559 verdict on a matched model (any ``Rollout``).
+
+    ``trust_radius`` is in the rollout trajectory's own units (radians for the
+    full-body window, N m of knot delta on the reduced plant), which is why it is
+    not shared with :class:`TrustRegionTargetSpec`.  ``speed_mph=None`` on
+    ``target`` holds speed at the matched swing's own value.
+    """
+
+    target: ImpactTarget = field(default_factory=ImpactTarget)
+    tolerance: ImpactTolerance = field(default_factory=ImpactTolerance)
+    speed_tol_mph: float = 1.0
+    trust_radius: float = 0.5
+    envelope: PhysiologicalEnvelope | None = None
+    n_knots: int = 6
+    seed: int = 0
+    max_iterations: int = 100
+    restarts: int = 0
+    restart_scale_nm: float = 5.0
+    binding_tol: float = 1e-6
+
+    def __post_init__(self) -> None:
+        """Validate the acceptance scalars and the solver settings at once."""
+        for name in ("speed_tol_mph", "trust_radius", "binding_tol"):
+            _require_positive_finite(name, getattr(self, name))
+        if self.envelope is not None:
+            require(len(self.envelope.names) >= 1, "envelope has no controlled joints")
+        # Solver scalars are validated once, by the solver's own config, so an
+        # invalid setting fails here rather than after the first rollout.
+        self.optimiser_config()
+
+    def optimiser_config(self) -> OptimiserConfig:
+        """Solver settings for :func:`solve_impact_trajectory`."""
+        return OptimiserConfig(
+            n_knots=self.n_knots,
+            seed=self.seed,
+            max_iterations=self.max_iterations,
+            restarts=self.restarts,
+            restart_scale_nm=self.restart_scale_nm,
+            tolerance=self.tolerance,
+        )
+
+
+@dataclass(frozen=True, eq=False)
+class MatchedSwingAcceptanceReport:
+    """Auditable outcome of :func:`optimize_impact_targets_on_matched_swing`.
+
+    ``deviation_from_fit`` is the trust-region deviation of the solved trajectory
+    from the matched swing's own trajectory (not a control-vector norm), and
+    ``binding_constraints`` names ``trust_region_radius`` plus every
+    ``envelope:<joint>`` at its torque capacity.
+    """
+
+    #: Every rung/verdict wording is limited to the joints the search controlled.
+    SCOPE = "within the controlled subset"
+
+    optimized_controls: np.ndarray
+    seed_controls: np.ndarray
+    outcome: RolloutOutcome
+    face_err_deg: float
+    path_err_deg: float
+    aoa_err_deg: float
+    speed_err_mph: float
+    face_to_path_deg: float
+    deviation_from_fit: float
+    trust_radius: float
+    tolerances_met: bool
+    binding_constraints: tuple[str, ...]
+    max_envelope_utilisation: float
+    #: Copied from the solver's ``ImpactSolution.solver_success`` (the pre-shrink
+    #: L-BFGS-B flag), not the verdict: ``tolerances_met`` is what the acceptance
+    #: line scores (#14559).
+    solver_success: bool
+
+    def __post_init__(self) -> None:
+        """Freeze the control arrays so an audited verdict cannot be rewritten."""
+        object.__setattr__(self, "optimized_controls", _freeze(self.optimized_controls))
+        object.__setattr__(self, "seed_controls", _freeze(self.seed_controls))
+
+    def to_summary(self) -> dict[str, Any]:
+        """JSON verdict for the real-run report (arrays stay out of it)."""
+        return {
+            "scope": self.SCOPE,
+            "tolerances_met": bool(self.tolerances_met),
+            "solver_success": bool(self.solver_success),
+            "face_error_deg": float(self.face_err_deg),
+            "path_error_deg": float(self.path_err_deg),
+            "aoa_error_deg": float(self.aoa_err_deg),
+            "speed_error_mph": float(self.speed_err_mph),
+            "face_to_path_deg": float(self.face_to_path_deg),
+            "achieved_speed_mph": float(self.outcome.speed_mph),
+            "deviation_from_fit": float(self.deviation_from_fit),
+            "trust_radius": float(self.trust_radius),
+            "max_envelope_utilisation": float(self.max_envelope_utilisation),
+            "binding_constraints": list(self.binding_constraints),
+        }
+
+
+def _matched_bindings(sol: Any, spec: MatchedSwingAcceptanceSpec) -> tuple[str, ...]:
+    """Trust-region and torque-envelope constraints the solution sits on."""
+    hits = []
+    if sol.deviation_from_fit >= spec.trust_radius - spec.binding_tol:
+        hits.append("trust_region_radius")
+    hits.extend(f"envelope:{name}" for name in sol.binding_joints)
+    return tuple(dict.fromkeys(hits))
+
+
+def optimize_impact_targets_on_matched_swing(
+    rollout: Rollout,
+    baseline_torque_nm: np.ndarray,
+    times_s: np.ndarray,
+    spec: MatchedSwingAcceptanceSpec,
+) -> MatchedSwingAcceptanceReport:
+    """Score SHOW-C3 acceptance (#14559) on the matched model itself.
+
+    The search is the production one (:func:`solve_impact_trajectory`), so a
+    reduced-plant regression and a matched-model run cannot drift apart.
+    """
+    require(callable(rollout), "rollout must be callable")
+    envelope = spec.envelope
+    require(
+        envelope is not None,
+        "matched-model acceptance needs the physiological envelope",
+    )
+    base = np.asarray(baseline_torque_nm, dtype=float)
+    require(base.ndim == 2, "baseline_torque_nm must be (T, n_joints)", base.shape)
+    assert envelope is not None  # narrowing for mypy
+    require(
+        len(envelope.names) == base.shape[1],
+        "envelope must cover exactly the controlled joints",
+        (len(envelope.names), base.shape[1]),
+    )
+    seed = rollout(base)
+    require(
+        seed.impact.face_deg is not None and seed.impact.path_deg is not None,
+        "matched swing must have observable face and path",
+    )
+    named_speed = spec.target.speed_mph
+    tgt_speed = float(seed.impact.speed_mph) if named_speed is None else named_speed
+    target = replace(spec.target, speed_mph=tgt_speed)
+    trust = TrustRegion(seed.trajectory, np.ones(base.shape[1]), spec.trust_radius)
+    sol = solve_impact_trajectory(
+        rollout, base, times_s, target, envelope, trust, spec.optimiser_config()
+    )
+    fe, pe, ae = impact_errors_deg(sol.outcome.impact, spec.target)
+    se = sol.achieved_speed_mph - tgt_speed
+    ensure(math.isfinite(se), "achieved speed must be finite", se)
+    return MatchedSwingAcceptanceReport(
+        optimized_controls=sol.knots,
+        seed_controls=np.zeros_like(sol.knots),
+        outcome=sol.outcome,
+        face_err_deg=fe,
+        path_err_deg=pe,
+        aoa_err_deg=ae,
+        speed_err_mph=se,
+        face_to_path_deg=sol.face_to_path_deg,
+        deviation_from_fit=float(sol.deviation_from_fit),
+        trust_radius=spec.trust_radius,
+        tolerances_met=bool(
+            within_tolerance(sol.outcome.impact, spec.target, spec.tolerance)
+            and abs(se) <= spec.speed_tol_mph
+        ),
+        binding_constraints=_matched_bindings(sol, spec),
+        max_envelope_utilisation=float(sol.max_utilisation),
+        solver_success=bool(sol.solver_success),
     )

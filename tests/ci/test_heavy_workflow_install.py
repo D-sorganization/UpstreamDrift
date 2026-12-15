@@ -1,13 +1,17 @@
 """Heavy-lane install contract (#13017).
 
-The 2026-10-18 heavy run failed every lane for two environmental reasons:
+The 2026-10-18 heavy run failed every lane for three environmental reasons:
 
 * the workflow ran ``pip install pinocchio pink``, which are unrelated PyPI
   projects (0.4.3 / 0.8.1) -- the robotics libraries are ``pin`` / ``pin-pink``
   -- so ``pinocchio.Model`` / ``buildModelFromUrdf`` did not exist;
 * lanes installed into the runner's shared toolcache Python concurrently, so
   differing ``platformdirs`` versions corrupted each other's entry points
-  (``No module named 'platformdirs.pytest_plugin'``).
+  (``No module named 'platformdirs.pytest_plugin'``);
+* the lane never materialised ``vendor/ud-tools``, so ``build_hooks.py`` raised
+  ``RuntimeError: Pinned Tools package roots are required for release/CI
+  builds`` inside ``pip install -e .`` and killed ``Install Python
+  dependencies`` on every scheduled run (#16701).
 """
 
 from __future__ import annotations
@@ -25,6 +29,30 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "heavy-tests-opt-in.yml"
 DOCKERFILE = ROOT / "Dockerfile.heavy_test"
+FETCH_PINNED_TOOLS = "./.github/actions/fetch-pinned-tools"
+
+
+def _job_steps(job_id: str) -> list[dict]:
+    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return document["jobs"][job_id]["steps"]
+
+
+def _step_index(steps: list[dict], name: str) -> int | None:
+    return next(
+        (index for index, step in enumerate(steps) if step.get("name") == name),
+        None,
+    )
+
+
+def _fetch_index(steps: list[dict]) -> int | None:
+    return next(
+        (
+            index
+            for index, step in enumerate(steps)
+            if FETCH_PINNED_TOOLS in str(step.get("uses", ""))
+        ),
+        None,
+    )
 
 
 def _load_parity() -> ModuleType:
@@ -92,3 +120,51 @@ def test_public_repo_routes_heavy_lanes_to_hosted_runner() -> None:
         if step.get("id") == "check"
     )
     assert "ubuntu-latest" in step["run"]
+
+
+@pytest.mark.parametrize(
+    ("job_id", "install_step"),
+    [
+        ("run-heavy-tests", "Install Python dependencies"),
+        ("coverage-shard", "Measure and save coverage shard"),
+    ],
+)
+def test_project_install_is_preceded_by_pinned_tools_materialisation(
+    job_id: str, install_step: str
+) -> None:
+    """``pip install -e .`` needs ``vendor/ud-tools`` present (#16701).
+
+    ``build_hooks.py`` refuses the build whenever a required package root is
+    missing, and CI checkouts deliberately skip submodules, so the job must run
+    the canonical ``fetch-pinned-tools`` action first.
+    """
+    steps = _job_steps(job_id)
+    install_index = _step_index(steps, install_step)
+    assert install_index is not None, f"{job_id} no longer has step {install_step!r}"
+    fetch_index = _fetch_index(steps)
+    assert fetch_index is not None, (
+        f"{job_id} installs the project with pip but never materialises "
+        f"vendor/ud-tools; add `- uses: {FETCH_PINNED_TOOLS}` before "
+        f"{install_step!r}."
+    )
+    assert fetch_index < install_index, (
+        f"{job_id} materialises vendor/ud-tools at step {fetch_index}, after "
+        f"the project install at step {install_index}."
+    )
+
+
+def test_pinned_tools_step_matches_the_engine_selection_gate() -> None:
+    """An unselected engine lane skips checkout, so it must skip the fetch too.
+
+    Otherwise ``fetch-pinned-tools`` asserts against an empty workspace and a
+    ``workflow_dispatch`` for one engine reddens the three lanes it should skip.
+    """
+    steps = _job_steps("run-heavy-tests")
+    fetch_index = _fetch_index(steps)
+    assert fetch_index is not None
+    install_index = _step_index(steps, "Install Python dependencies")
+    assert install_index is not None
+    assert steps[fetch_index].get("if") == steps[install_index].get("if"), (
+        "the fetch step must carry the same engine-selection condition as the "
+        "install step it protects"
+    )

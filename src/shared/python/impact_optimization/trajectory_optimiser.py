@@ -127,6 +127,12 @@ class ImpactSolution:
     face_error_deg: float = float("nan")
     path_error_deg: float = float("nan")
     aoa_error_deg: float = float("nan")
+    #: L-BFGS-B success of the lowest-cost start, read before the trust-region
+    #: shrink, so a False here does not mean every start failed: another start
+    #: may have converged at a higher cost. ``tolerances_met`` is the
+    #: authoritative convergence check; this field exists so an acceptance
+    #: verdict never presents an unconverged search as a solved one (#14559).
+    solver_success: bool = True
 
     @property
     def achieved_speed_mph(self) -> float:
@@ -182,6 +188,22 @@ def _project(tau: np.ndarray, env: PhysiologicalEnvelope) -> np.ndarray:
     return np.clip(tau, -env.tau_max_negative_nm, env.tau_max_positive_nm)
 
 
+def _shrink_to_trust_region(
+    run: Callable[[np.ndarray], RolloutOutcome],
+    trust_region: TrustRegion,
+    knots: np.ndarray,
+) -> np.ndarray:
+    """Scale the correction toward the fit until it lies inside the radius."""
+    if trust_region.deviation(run(knots).trajectory) <= trust_region.radius:
+        return knots
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        inside = trust_region.deviation(run(mid * knots).trajectory)
+        lo, hi = (mid, hi) if inside <= trust_region.radius else (lo, mid)
+    return lo * knots
+
+
 def solve_impact_trajectory(
     rollout: Rollout,
     baseline_torque_nm: np.ndarray,
@@ -228,6 +250,7 @@ def solve_impact_trajectory(
         for _ in range(cfg.restarts)
     ]
     best_p, best_c = starts[0], np.inf
+    best_ok = False
     for x0 in starts:
         res = minimize(
             cost,
@@ -242,15 +265,10 @@ def solve_impact_trajectory(
         )
         if res.fun < best_c:
             best_p, best_c = np.asarray(res.x, dtype=float), float(res.fun)
+            best_ok = bool(res.success)
 
     # Guarantee the trust region: shrink the correction toward the fit.
-    if trust_region.deviation(run(best_p).trajectory) > trust_region.radius:
-        lo, hi = 0.0, 1.0
-        for _ in range(40):
-            mid = 0.5 * (lo + hi)
-            inside = trust_region.deviation(run(mid * best_p).trajectory)
-            lo, hi = (mid, hi) if inside <= trust_region.radius else (lo, mid)
-        best_p = lo * best_p
+    best_p = _shrink_to_trust_region(run, trust_region, best_p)
 
     out = run(best_p)
     util = np.max(
@@ -273,6 +291,7 @@ def solve_impact_trajectory(
         face_error_deg=errors[0],
         path_error_deg=errors[1],
         aoa_error_deg=errors[2],
+        solver_success=best_ok,
     )
     ensure(sol.max_utilisation <= 1.0 + 1e-9, "envelope exceeded", sol.max_utilisation)
     ensure(

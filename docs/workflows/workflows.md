@@ -33,6 +33,7 @@ Jules is our suite of AI agents that maintain the repository. They are primarily
 - **Comment-to-Issue-Converter**: Automatically creates issues from PR review comments.
 - **Stale Cleanup**: Manages stale issues and PRs.
 - **Jules Cleaner**: Cleans up temporary artifacts.
+- **Scheduled Failure Watch**: (scheduled-failure-watch.yml) Runs daily at 06:45 UTC and files one tracking issue when any workflow has failed two consecutive scheduled runs, closing it again once the lanes recover. A red scheduled run is otherwise invisible unless someone opens the Actions tab, which is how the weekly Heavy Integration Tests lane stayed dead for nine runs (#16701).
 
 ---
 

@@ -19,7 +19,11 @@ refuses a hip-calibrated spec. The run's calibration is then carried onto the
 v2 spec, so the run's coordinates drive the body they were tracked on (#15670). The derived bundle records source/derived spec,
 input bundle and migration implementation hashes. The v1 bundle's ball-impact
 plan and reference split are re-armed onto the derived run, so the evidence
-bundle records a contact instead of ``ball_impact: null`` (#16055). Stills are
+bundle records a contact instead of ``ball_impact: null`` (#16055). The receipt
+also states the clubface of the reference it rendered (#14727): the angle at
+each event sample plus the shared face disclosure, labelled with the bundle and
+spec the angles came from, because #14727 opened on a shipped swing whose face
+no check had looked at. Stills are
 visual evidence only, not physics validation.
 """
 
@@ -30,6 +34,7 @@ import json
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -172,8 +177,74 @@ def _render_stills(v1_bundle: Path, argv_tail: list[str]) -> Path:
     return manifest
 
 
+def face_record(
+    bundle_path: Path,
+    event_frames: Mapping[str, int],
+    *,
+    stills_spec_sha256: str,
+    measure: Callable[[bytes, np.ndarray, np.ndarray], np.ndarray] | None = None,
+) -> dict[str, Any]:
+    """The clubface the rendered reference actually reads (#14727).
+
+    #14727 opened because the SHOW swing shipped a face no check had looked at,
+    and these stills are its acceptance evidence, so the receipt states the
+    angle of every still instead of leaving it to be measured by hand. Each
+    angle is measured from ``bundle_path`` through the shared same-input API,
+    never transcribed: an event whose sample the capture did not observe, or
+    that falls past the recorded horizon, stays ``None``.
+
+    ``stills_spec_sha256`` is the spec the PNGs were rendered from. When it
+    differs from the bundle's embedded spec the two are labelled apart rather
+    than quietly merged, because then the angles describe the bundle, not the
+    pixels. ``measure`` is injectable so the contract is testable without FK.
+    """
+    from src.shared.python.motion_matching.same_input import InputBundle
+    from src.shared.python.motion_matching.same_input.reference import (
+        face_at_event_samples,
+        face_baseline_disclosure,
+        reference_face_degrees,
+    )
+
+    measure_face = reference_face_degrees if measure is None else measure
+    bundle = InputBundle.load(bundle_path)
+    clock = np.arange(bundle.reference_q.shape[0], dtype=float) * bundle.dt_s
+    face = np.asarray(measure_face(bundle.spec_bytes, clock, bundle.reference_q))
+    per_event = face_at_event_samples(face, clock, event_frames)
+    impact = per_event.get("impact")
+    impact_frame = event_frames.get("impact")
+    impact_time_s = (
+        None
+        if impact is None or impact_frame is None
+        else float(clock[int(impact_frame)])
+    )
+    record: dict[str, Any] = {
+        "bundle": bundle_path.name,
+        "bundle_sha256": _sha256(bundle_path),
+        "bundle_spec_sha256": bundle.spec_sha256,
+        "stills_spec_sha256": stills_spec_sha256,
+        "stills_match_bundle": bundle.spec_sha256 == stills_spec_sha256,
+        "convention": (
+            "open-positive horizontal Clubhead face angle, deg (OSV-8, #11755)"
+        ),
+        "face_observable": bool(np.isfinite(face).all()),
+        "per_event_deg": per_event,
+        "baseline": face_baseline_disclosure(face, clock, impact_time_s=impact_time_s),
+    }
+    if not record["stills_match_bundle"]:
+        record["note"] = (
+            f"The PNGs render spec {stills_spec_sha256[:12]}, not the spec "
+            f"{bundle_path.name} embeds ({bundle.spec_sha256[:12]}); these "
+            "angles describe the bundle, so re-render before quoting them "
+            "for the pixels (#14727)."
+        )
+    return record
+
+
 def _write_receipt(
-    manifest: Path, spec_sha256: str, event_frames: dict[str, int]
+    manifest: Path,
+    spec_sha256: str,
+    event_frames: dict[str, int],
+    face: dict[str, Any],
 ) -> None:
     doc = json.loads(manifest.read_text(encoding="utf-8"))
     stills = doc.get("stills", [])
@@ -191,6 +262,7 @@ def _write_receipt(
         "event_frames": event_frames,
         "manifest": manifest.relative_to(EVIDENCE).as_posix(),
         "stills_sha256": by_event,
+        "face": face,
         "note": (
             "Event frames from v1 same-input export face-centre rules; "
             "v2 trunk migration preserves sample times."
@@ -222,7 +294,13 @@ def main() -> int:
             )
         )
         manifest = _render_stills(v1_bundle, sys.argv[1:])
-        _write_receipt(manifest, hashlib.sha256(spec_bytes).hexdigest(), frames)
+        spec_sha256 = hashlib.sha256(spec_bytes).hexdigest()
+        _write_receipt(
+            manifest,
+            spec_sha256,
+            frames,
+            face_record(V2_BUNDLE, frames, stills_spec_sha256=spec_sha256),
+        )
     print(f"wrote receipt {RECEIPT}")  # noqa: T201
     return 0
 

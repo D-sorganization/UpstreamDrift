@@ -195,6 +195,81 @@ class TestComputeImpulse:
         assert math.isclose(v_app, V, rel_tol=1e-9)
 
 
+class TestComputeImpulseContracts:
+    """DbC bounds on the coefficient-of-restitution normal-impulse kernel."""
+
+    _NORMAL = np.array([1.0, 0.0, 0.0])
+    _M_REDUCED = 0.18
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("cor", [-0.1, 1.5, float("nan")])
+    def test_cor_must_be_within_unit_interval(self, cor: float) -> None:
+        """The coefficient of restitution is bounded to [0, 1]."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="[Cc]oefficient of restitution"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, self._M_REDUCED, cor
+            )
+
+    @pytest.mark.unit
+    def test_separating_contact_is_rejected(self) -> None:
+        """A separating normal velocity cannot carry a positive impulse."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="approaching"):
+            model._compute_impulse(
+                np.array([-5.0, 0.0, 0.0]), self._NORMAL, self._M_REDUCED, 0.8
+            )
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("m_reduced", [0.0, -0.18])
+    def test_reduced_normal_mass_must_be_positive(self, m_reduced: float) -> None:
+        """A non-positive reduced normal mass has no physical impulse."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="mass"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, m_reduced, 0.8
+            )
+
+    @pytest.mark.unit
+    def test_reduced_normal_mass_nan_is_rejected(self) -> None:
+        """A NaN reduced normal mass is not positive."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="mass"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, float("nan"), 0.8
+            )
+
+    @pytest.mark.unit
+    def test_reduced_normal_mass_inf_is_rejected(self) -> None:
+        """An infinite reduced normal mass cannot yield a finite impulse."""
+        model = RigidBodyImpactModel()
+        with pytest.raises(ValueError, match="finite"):
+            model._compute_impulse(
+                np.array([50.0, 0.0, 0.0]), self._NORMAL, float("inf"), 0.8
+            )
+
+    @pytest.mark.unit
+    def test_normal_impulse_is_non_negative_and_finite(self) -> None:
+        """For an approaching contact the normal impulse is finite and >= 0."""
+        model = RigidBodyImpactModel()
+        j, v_approach = model._compute_impulse(
+            np.array([50.0, 0.0, 0.0]), self._NORMAL, self._M_REDUCED, 0.8
+        )
+        assert v_approach >= 0.0
+        assert math.isfinite(j)
+        assert j >= 0.0
+
+    @pytest.mark.unit
+    def test_zero_approach_yields_zero_impulse(self) -> None:
+        """Zero approach speed yields exactly zero impulse."""
+        model = RigidBodyImpactModel()
+        j, v_approach = model._compute_impulse(
+            np.array([0.0, 0.0, 0.0]), self._NORMAL, self._M_REDUCED, 0.8
+        )
+        assert j == 0.0
+        assert v_approach == 0.0
+
+
 class TestComputeEnergyTransfer:
     """Unit tests for _compute_energy_transfer."""
 

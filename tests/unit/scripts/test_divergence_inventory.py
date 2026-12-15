@@ -173,6 +173,7 @@ def test_panel_glyph_split_is_classified_in_the_inventory() -> None:
 
 
 _WRIST_EVENT_MARKER_PATH = "anatomical_angles/swing_wrist_event_markers.py"
+_CROSS_ENGINE_PARITY_PATH = "physics/cross_engine_parity_contract.py"
 
 
 def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
@@ -191,6 +192,28 @@ def test_committed_view_is_current_for_the_wrist_event_marker_path() -> None:
     assert not [error for error in errors if _WRIST_EVENT_MARKER_PATH in error], (
         f"run `python -m scripts.shared_tools.divergence_inventory --shard` "
         f"to register {_WRIST_EVENT_MARKER_PATH}"
+    )
+
+
+def test_committed_view_is_current_for_the_cross_engine_parity_path() -> None:
+    """#16683 added the contract module without a shard, which ejects the queue.
+
+    ``seam-drift-gate`` runs ``--check`` only in ``merge_group`` context
+    (ci-standard.yml) because feature branches may trail main, so an
+    unregistered new ``src/shared/python`` path reads green on the PR head and
+    turns the whole ``CI Standard`` merge group red once the entry is armed.
+    Same shape as #16335; pinned to one path because #16118 retired a repo-wide
+    gate.
+    """
+    from tests.helpers.seam_guards import require_vendor_path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    require_vendor_path(repo_root / inv.DEFAULT_TOOLS_ROOT)
+
+    errors = inv.check_inventory(repo_root, repo_root / inv.DEFAULT_JSON)
+    assert not [error for error in errors if _CROSS_ENGINE_PARITY_PATH in error], (
+        f"run `python -m scripts.shared_tools.divergence_inventory --shard` "
+        f"to register {_CROSS_ENGINE_PARITY_PATH}"
     )
 
 

@@ -309,6 +309,44 @@ def face_baseline_disclosure(
     return record
 
 
+def face_at_event_samples(
+    face_deg: Array, time_s: Array, frames: Mapping[str, int]
+) -> dict[str, float | None]:
+    """The face angle at each named event sample, or ``None`` where there is none.
+
+    ``face_deg`` is one motion's per-sample face angle (from
+    :func:`reference_face_degrees`); NaN marks a frame the capture's head triad
+    did not observe. Events arrive as sample indices because the stills'
+    ``event_frames`` come from the face-centre rules, not from times, so this is
+    the sample-index companion of :func:`face_baseline_disclosure`. An event
+    whose sample is unobserved or lies past the series reports ``None``: a still
+    of a moment the reference does not cover has no face angle, and borrowing the
+    nearest reading would invent one. Angles fold through the same helper the
+    disclosure uses, so an event angle and a disclosure angle for one sample
+    cannot disagree by 360 degrees.
+
+    Raises:
+        ValueError: the series and clock differ in length or the clock is
+            unusable, or an event frame is not a non-negative whole sample.
+    """
+    t = _sample_clock(time_s)
+    series = _float_array(face_deg, "face_deg", 1)
+    if series.shape != t.shape:
+        raise ValueError("face_deg and time_s must have the same length")
+    record: dict[str, float | None] = {}
+    for name, frame in frames.items():
+        if isinstance(frame, bool) or not isinstance(frame, (int, np.integer)):
+            raise ValueError(f"{name} event frame {frame!r} is not a sample index")
+        if frame < 0:
+            raise ValueError(f"{name} event frame {frame} is negative")
+        if frame >= series.size:
+            record[name] = None
+            continue
+        angle = series[int(frame)]
+        record[name] = None if not np.isfinite(angle) else float(_wrap_deg(angle))
+    return record
+
+
 def _closed_loop_rollout(
     engine: str,
     spec_bytes: bytes,
