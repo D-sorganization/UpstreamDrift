@@ -182,6 +182,12 @@ def require_strict_float64_vector(
         raise TypeError(f"{name} must be numeric, got bool elements")
     if raw.dtype.kind == "c":
         raise TypeError(f"{name} must be real, got complex elements")
+    if raw.dtype.kind not in "fiu":
+        # Reject strings/bytes/objects before coercion: numeric-looking
+        # strings would otherwise silently become float64 values.
+        raise TypeError(
+            f"{name} must be numeric, got elements of type {raw.dtype.kind!r}"
+        )
     try:
         out = np.array(raw, dtype=np.float64, copy=True)
     except (TypeError, ValueError) as exc:

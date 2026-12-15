@@ -159,6 +159,10 @@ def test_tv04_mjcf_half_extents() -> None:
         _canonical_size_to_mjcf_size("box", (0.24, float("nan"), 0.06))
     with pytest.raises(ValueError):
         _canonical_size_to_mjcf_size("box", (0.24, -0.1, 0.06))
+    with pytest.raises(TypeError):
+        _canonical_size_to_mjcf_size(None, (0.24, 0.1, 0.06))  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        _canonical_size_to_mjcf_size("torus", (0.24, 0.1))
 
 
 def test_tv05_finite_zero_control_rollout() -> None:
@@ -194,18 +198,18 @@ def test_tv08_holds_and_ledgers_untouched() -> None:
         "src/config/industrial_readiness.json",
     ):
         p = root / rel
-        if p.exists():
-            assert (
-                json.loads(p.read_text(encoding="utf-8")).get("release_status")
-                == "blocked"
-            )
-    driver = root / "assets/club_heads/driver-head-460cc.xml"
-    if driver.exists():
-        # Pinned hash of the held C3 driver-head asset at this slice's head;
-        # any content change must update this pin deliberately (#16527).
-        assert hashlib.sha256(driver.read_bytes()).hexdigest() == (
-            "44b91e15e229681d2adc569471d27098e9f426b7617aec17f8be14445aeb8f34"
+        # Fail closed: a missing held ledger must fail, never pass vacuously.
+        assert p.exists(), f"held ledger missing: {rel}"
+        assert (
+            json.loads(p.read_text(encoding="utf-8")).get("release_status") == "blocked"
         )
+    driver = root / "assets/club_heads/driver-head-460cc.xml"
+    assert driver.exists(), "held C3 driver-head asset missing"
+    # Pinned hash of the held C3 driver-head asset at this slice's head;
+    # any content change must update this pin deliberately (#16527).
+    assert hashlib.sha256(driver.read_bytes()).hexdigest() == (
+        "44b91e15e229681d2adc569471d27098e9f426b7617aec17f8be14445aeb8f34"
+    )
 
 
 POSITION_SERVO_MJCF = """
@@ -302,6 +306,20 @@ def test_tv11_engine_ztcf_zeroes_position_servo_torque() -> None:
     np.testing.assert_allclose(
         engine.compute_affine_drift(), exp_drift, rtol=1e-11, atol=1e-11
     )
+
+
+@pytest.mark.parametrize(
+    "bad", [["0.1", "0.2"], [b"0.1", b"0.2"], np.array(["0.1", "0.2"])]
+)
+def test_tv12_rejects_string_vectors_before_coercion(bad: object) -> None:
+    # DbC-16527-01: numeric-looking strings must not silently coerce to
+    # float64; the strict vector helper rejects non-numeric dtypes outright.
+    from src.shared.python.engine_core.mujoco_compat import (
+        require_strict_float64_vector,
+    )
+
+    with pytest.raises(TypeError):
+        require_strict_float64_vector(bad, "qpos", length=2)
 
 
 def test_tv09_forward_acceleration_has_no_dead_actuation_param() -> None:

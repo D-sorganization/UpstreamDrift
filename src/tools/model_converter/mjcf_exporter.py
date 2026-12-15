@@ -73,6 +73,8 @@ def _canonical_size_to_mjcf_size(
         require_strict_float64_vector,
     )
 
+    if not isinstance(geom_type, str):
+        raise TypeError(f"geom_type must be str, got {type(geom_type).__name__}")
     kind = geom_type.lower()
     if kind not in _GEOM_SIZE_LENGTHS:
         raise ValueError(f"unsupported geom_type for MJCF conversion: {geom_type!r}")
