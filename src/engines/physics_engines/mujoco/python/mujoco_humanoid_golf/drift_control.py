@@ -135,31 +135,88 @@ class DriftControlDecomposer:
         mass = full_mass_matrix(mujoco, self.model, self._data_control)
         return np.linalg.solve(mass, self._data_control.qfrc_actuator.copy())
 
+    def _forward_zero_actuation(self, qpos: np.ndarray, qvel: np.ndarray) -> None:
+        """Evaluate forward dynamics with certified zero generalized actuator torque.
+
+        Setting ``ctrl[:] = 0`` does not zero torque for position/velocity servos
+        whose bias terms depend on ``qpos`` and ``qvel`` inside ``mj_fwdActuation``.
+        Running ``mj_fwdPosition`` and ``mj_fwdVelocity``, explicitly zeroing
+        ``actuator_force`` and ``qfrc_actuator``, and then running
+        ``mj_fwdAcceleration`` and ``mj_fwdConstraint`` yields the exact passive
+        (unactuated) acceleration without mutating the shared ``MjModel``.
+        """
+        self._data_drift.qpos[:] = qpos
+        self._data_drift.qvel[:] = qvel
+        self._data_drift.ctrl[:] = 0.0
+
+        mujoco.mj_fwdPosition(self.model, self._data_drift)
+        mujoco.mj_fwdVelocity(self.model, self._data_drift)
+        if self.model.nu > 0:
+            self._data_drift.actuator_force[:] = 0.0
+        self._data_drift.qfrc_actuator[:] = 0.0
+        mujoco.mj_fwdAcceleration(self.model, self._data_drift)
+        mujoco.mj_fwdConstraint(self.model, self._data_drift)
+
+        if self.model.nu > 0:
+            assert np.all(self._data_drift.actuator_force == 0.0), (
+                "actuator_force must be identically zero in drift pass"
+            )
+        assert np.all(self._data_drift.qfrc_actuator == 0.0), (
+            "qfrc_actuator must be identically zero in drift pass"
+        )
+
     def _compute_drift_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Compute passive drift acceleration with zeroed actuator torques."""
         if qpos is None:
             raise ValueError("qpos must be provided")
-        self._data_drift.qpos[:] = qpos
-        self._data_drift.qvel[:] = qvel
-        self._data_drift.ctrl[:] = 0
+        if qvel is None:
+            raise ValueError("qvel must be provided")
 
-        mujoco.mj_forward(self.model, self._data_drift)
+        qpos_arr = np.asarray(qpos, dtype=np.float64)
+        qvel_arr = np.asarray(qvel, dtype=np.float64)
+        if qpos_arr.shape != (self.model.nq,):
+            raise ValueError(
+                f"qpos shape {qpos_arr.shape} != expected ({self.model.nq},)"
+            )
+        if qvel_arr.shape != (self.model.nv,):
+            raise ValueError(
+                f"qvel shape {qvel_arr.shape} != expected ({self.model.nv},)"
+            )
+        if not np.all(np.isfinite(qpos_arr)):
+            raise ValueError("qpos must contain only finite float64 values")
+        if not np.all(np.isfinite(qvel_arr)):
+            raise ValueError("qvel must contain only finite float64 values")
+
+        self._forward_zero_actuation(qpos_arr, qvel_arr)
 
         M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
-
         bias_drift = self._data_drift.qfrc_bias.copy()
-        # Drift oracle: forward dynamics with zero control at the same state.
-        qacc_drift = self._data_drift.qacc.copy()
+        # Drift oracle: forward dynamics with certified zero actuator torque.
+        qacc_drift = self._data_drift.qacc.astype(np.float64, copy=True)
 
-        self._data_drift.qvel[:] = 0
-        mujoco.mj_forward(self.model, self._data_drift)
+        self._forward_zero_actuation(
+            qpos_arr, np.zeros(self.model.nv, dtype=np.float64)
+        )
         gravity_bias = self._data_drift.qfrc_bias.copy()
 
         coriolis_bias = bias_drift - gravity_bias
 
-        qacc_drift_gravity = np.linalg.solve(M_drift, -gravity_bias)
-        qacc_drift_velocity = np.linalg.solve(M_drift, -coriolis_bias)
+        qacc_drift_gravity = np.linalg.solve(M_drift, -gravity_bias).astype(
+            np.float64, copy=False
+        )
+        qacc_drift_velocity = np.linalg.solve(M_drift, -coriolis_bias).astype(
+            np.float64, copy=False
+        )
+
+        assert np.all(np.isfinite(qacc_drift)), "qacc_drift must be finite"
+        assert np.all(np.isfinite(qacc_drift_gravity)), (
+            "qacc_drift_gravity must be finite"
+        )
+        assert np.all(np.isfinite(qacc_drift_velocity)), (
+            "qacc_drift_velocity must be finite"
+        )
 
         return qacc_drift, M_drift, qacc_drift_gravity, qacc_drift_velocity
 

@@ -222,3 +222,122 @@ class TestDriftControlPhysics:
         assert result.full_acceleration[0] > 0, (
             "Strong torque should accelerate pendulum upward"
         )
+
+
+class TestServoActuatorZeroing16729:
+    """TDD tests for certified zeroing of servo actuators in drift path (#16729)."""
+
+    @staticmethod
+    def _unactuated_pendulum_model() -> mujoco.MjModel:
+        xml = """
+        <mujoco>
+            <option gravity="0 0 -9.80665" timestep="0.01"/>
+            <worldbody>
+                <body name="pendulum" pos="0 0 0">
+                    <joint name="hinge" type="hinge" axis="0 1 0" damping="0.1"/>
+                    <geom type="capsule" size="0.01 0.5" mass="1.0"/>
+                </body>
+            </worldbody>
+        </mujoco>
+        """
+        return mujoco.MjModel.from_xml_string(xml)
+
+    @staticmethod
+    def _position_servo_pendulum_model() -> mujoco.MjModel:
+        xml = """
+        <mujoco>
+            <option gravity="0 0 -9.80665" timestep="0.01"/>
+            <worldbody>
+                <body name="pendulum" pos="0 0 0">
+                    <joint name="hinge" type="hinge" axis="0 1 0" damping="0.1"/>
+                    <geom type="capsule" size="0.01 0.5" mass="1.0"/>
+                </body>
+            </worldbody>
+            <actuator>
+                <position joint="hinge" kp="50.0" kv="5.0"/>
+            </actuator>
+        </mujoco>
+        """
+        return mujoco.MjModel.from_xml_string(xml)
+
+    @staticmethod
+    def _velocity_servo_pendulum_model() -> mujoco.MjModel:
+        xml = """
+        <mujoco>
+            <option gravity="0 0 -9.80665" timestep="0.01"/>
+            <worldbody>
+                <body name="pendulum" pos="0 0 0">
+                    <joint name="hinge" type="hinge" axis="0 1 0" damping="0.1"/>
+                    <geom type="capsule" size="0.01 0.5" mass="1.0"/>
+                </body>
+            </worldbody>
+            <actuator>
+                <velocity joint="hinge" kv="10.0"/>
+            </actuator>
+        </mujoco>
+        """
+        return mujoco.MjModel.from_xml_string(xml)
+
+    def test_position_servo_drift_matches_unactuated_oracle(self) -> None:
+        """Position servo at non-zero qpos/qvel must have zero actuator torque in drift."""
+        m_servo = self._position_servo_pendulum_model()
+        m_unactuated = self._unactuated_pendulum_model()
+
+        qpos = np.array([0.7], dtype=np.float64)
+        qvel = np.array([1.2], dtype=np.float64)
+        ctrl = np.array([0.3], dtype=np.float64)
+
+        d_oracle = mujoco.MjData(m_unactuated)
+        d_oracle.qpos[:] = qpos
+        d_oracle.qvel[:] = qvel
+        mujoco.mj_forward(m_unactuated, d_oracle)
+
+        decomposer = DriftControlDecomposer(m_servo)
+        result = decomposer.decompose(qpos, qvel, ctrl)
+
+        assert result.drift_acceleration.dtype == np.float64
+        assert np.all(decomposer._data_drift.qfrc_actuator == 0.0)
+        assert np.allclose(
+            result.drift_acceleration, d_oracle.qacc, atol=1e-12, rtol=0.0
+        )
+        assert result.residual < 1e-10
+
+    def test_velocity_servo_drift_matches_unactuated_oracle(self) -> None:
+        """Velocity servo at non-zero qvel must have zero actuator torque in drift."""
+        m_vel = self._velocity_servo_pendulum_model()
+        m_unactuated = self._unactuated_pendulum_model()
+
+        qpos = np.array([0.4], dtype=np.float64)
+        qvel = np.array([-1.5], dtype=np.float64)
+        ctrl = np.array([0.8], dtype=np.float64)
+
+        d_oracle = mujoco.MjData(m_unactuated)
+        d_oracle.qpos[:] = qpos
+        d_oracle.qvel[:] = qvel
+        mujoco.mj_forward(m_unactuated, d_oracle)
+
+        decomposer = DriftControlDecomposer(m_vel)
+        result = decomposer.decompose(qpos, qvel, ctrl)
+
+        assert np.all(decomposer._data_drift.qfrc_actuator == 0.0)
+        assert np.allclose(
+            result.drift_acceleration, d_oracle.qacc, atol=1e-12, rtol=0.0
+        )
+        assert result.residual < 1e-10
+
+    @pytest.mark.parametrize(
+        ("qpos", "qvel"),
+        [
+            (np.array([np.nan]), np.array([0.0])),
+            (np.array([0.0]), np.array([np.inf])),
+            (np.array([0.0, 0.0]), np.array([0.0])),
+            (np.array([0.0]), np.array([0.0, 0.0])),
+        ],
+    )
+    def test_drift_acceleration_dbc_preconditions(
+        self, qpos: np.ndarray, qvel: np.ndarray
+    ) -> None:
+        """Non-finite or wrong-shape state inputs must raise ValueError."""
+        decomposer = DriftControlDecomposer(self._position_servo_pendulum_model())
+        with pytest.raises(ValueError):
+            decomposer._compute_drift_acceleration(qpos, qvel)
