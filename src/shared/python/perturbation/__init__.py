@@ -32,6 +32,14 @@ from .dataset_v1 import (
     require_verified_perturbation_wave,
     training_eligible_rows,
 )
+from .intervention_planner import (
+    INTERVENTION_PLANNER_ID,
+    CoefficientAxis,
+    CoefficientChange,
+    InterventionPlan,
+    accept_after_native_replay,
+    plan_torque_intervention,
+)
 from .canonical_trial_executor import (
     TrialEvidenceCollector,
     execute_batched_variation,
@@ -148,4 +156,10 @@ __all__ = [
     "require_verified_perturbation_wave",
     "training_eligible_rows",
     "SwingPerturbationDataset",
+    "INTERVENTION_PLANNER_ID",
+    "CoefficientAxis",
+    "CoefficientChange",
+    "InterventionPlan",
+    "accept_after_native_replay",
+    "plan_torque_intervention",
 ]
