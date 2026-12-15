@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -103,31 +105,152 @@ def test_undamped_drive_closure_matches_work_in_real_mujoco() -> None:
     assert closure < 0.01
 
 
-def test_settled_golfer_zero_drive_keeps_club_ke_and_energy_constant() -> None:
-    """Zero drive from the settled state must not move the club or E_mech."""
+COUPLED_PAIR = """
+<mujoco><option gravity="0 0 0" timestep="0.001"/>
+<worldbody>
+<body name="a"><joint name="ja" type="hinge" axis="0 0 1"/>
+<geom type="capsule" fromto="0 0 0 1 0 0" size="0.02" mass="1"/></body>
+<body name="b" pos="0 1 0"><joint name="jb" type="hinge" axis="0 0 1"/>
+<geom type="capsule" fromto="0 0 0 1 0 0" size="0.02" mass="1"/>
+<body name="tip/Club" pos="1 0 0"><geom type="sphere" size="0.05" mass="0.2"/></body></body>
+<body name="c" pos="0 2 0"><joint name="jc" type="hinge" axis="0 0 1"/>
+<geom type="capsule" fromto="0 0 0 1 0 0" size="0.02" mass="1"/></body>
+</worldbody>
+<equality><joint joint1="ja" joint2="jb" polycoef="0.4 1 0 0 0"/></equality>
+</mujoco>
+"""
+
+
+def test_projection_is_the_minimum_displacement_feasible_state() -> None:
+    """``ja = 0.4 + jb`` from rest: the nearest feasible state splits 0.2/-0.2."""
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(COUPLED_PAIR)
+    qpos, residual = ewt.project_to_equality_manifold(model)
+    assert residual < 1e-9
+    np.testing.assert_allclose(qpos, [0.2, -0.2, 0.0], atol=1e-9)
+    assert ewt.displacement_by_joint(model, qpos) == pytest.approx(
+        {"ja": 0.2, "jb": -0.2}, abs=1e-9
+    )
+
+
+def test_settle_fails_closed_when_start_needs_a_large_move() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(COUPLED_PAIR)
+    with pytest.raises(ewt.InfeasibleStartError, match="ja") as info:
+        ewt.settle(model, max_displacement=0.1)
+    assert info.value.displacement == pytest.approx({"ja": 0.2, "jb": -0.2}, abs=1e-9)
+    qpos, qvel = ewt.settle(model, max_displacement=0.25)
+    np.testing.assert_allclose(qpos, [0.2, -0.2, 0.0], atol=1e-9)
+    assert not np.any(qvel)
+
+
+def test_settle_rejects_the_exported_golfer_grip() -> None:
+    """The exported native grip is ~160 deg out at qpos0: no small projection."""
     pytest.importorskip("mujoco")
     model, _ = ewt.build_golfer(coupled=True)
-    bodies = ewt.club_bodies(model)
-    dof = ewt.dof_index(model, "lumbar_axial_rotation")
-    run = ewt.settled_runner(model, [dof], bodies, t1=0.15, t_end=0.30, dt=0.0001)
-    res = run(0.0)
-    club = np.asarray(res["club_ke"], dtype=float)
-    e_mech = np.asarray(res["e_mech"], dtype=float)
-    assert float(np.max(club) - club[0]) < 1e-6
-    assert float(np.max(np.abs(e_mech - e_mech[0]))) < 1e-6
+    with pytest.raises(ewt.InfeasibleStartError) as info:
+        ewt.settle(model)
+    worst = max(abs(v) for v in info.value.displacement.values())
+    assert worst > ewt.SETTLE_MAX_DISPLACEMENT
 
 
-def test_coupled_golfer_builds_and_reaches_equal_positive_work() -> None:
+def test_simulate_fails_closed_on_mujoco_instability() -> None:
     mujoco = pytest.importorskip("mujoco")
-    model, _ = ewt.build_golfer(coupled=True)
-    bodies = ewt.club_bodies(model)
-    assert bodies, "coupled golfer must expose club bodies"
-    dof = ewt.dof_index(model, "lumbar_axial_rotation")
-    t1, t_end = 0.15, 0.30
-    run = ewt.settled_runner(model, [dof], bodies, t1, t_end, 0.00025)
+    model = mujoco.MjModel.from_xml_string(PENDULUM)
+    with pytest.raises(ValueError, match="unstable"):
+        ewt.simulate(model, [0], torque=lambda t: 1.0e15, t_end=0.01)
 
-    amp = ewt.solve_scale(lambda a: float(run(a)["w_pos"]), 1.0, 0.0, 200.0, iters=30)
-    res = run(amp)
-    assert float(res["w_pos"]) == pytest.approx(1.0, rel=0.05)
-    assert len(res["club_ke"]) == len(res["e_mech"])
-    mujoco.mj_forward(model, mujoco.MjData(model))
+
+def test_settled_runner_zero_drive_keeps_club_ke_and_energy_constant() -> None:
+    """Zero drive from the settled state must not move the club or E_mech."""
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(COUPLED_PAIR)
+    model.opt.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ENERGY)
+    bodies = ewt.club_bodies(model)
+    assert bodies
+    run = ewt.settled_runner(
+        model, [0], bodies, t1=0.1, t_end=0.2, dt=0.001, max_displacement=0.25
+    )
+    res = run(0.0)
+    assert float(np.max(res["club_ke"])) < 1e-12
+    e_mech = np.asarray(res["e_mech"], dtype=float)
+    assert float(np.max(np.abs(e_mech - e_mech[0]))) < 1e-12
+
+
+def test_settled_runner_reaches_equal_positive_work() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_string(COUPLED_PAIR)
+    bodies = ewt.club_bodies(model)
+    run = ewt.settled_runner(
+        model, [2], bodies, t1=0.1, t_end=0.2, dt=0.001, max_displacement=0.25
+    )
+    amp = ewt.solve_scale(lambda a: float(run(a)["w_pos"]), 1.0, 0.0, 50.0, iters=40)
+    assert float(run(amp)["w_pos"]) == pytest.approx(1.0, rel=1e-3)
+
+
+def test_coupled_golfer_builds_with_club_and_drive_dofs() -> None:
+    pytest.importorskip("mujoco")
+    model, _ = ewt.build_golfer(coupled=True)
+    assert ewt.club_bodies(model), "coupled golfer must expose club bodies"
+    assert ewt.dof_index(model, "lumbar_axial_rotation") >= 0
+    assert ewt.dof_index(model, "RSInputY") >= 0
+
+
+def test_main_reports_blocked_instead_of_a_sweep_on_infeasible_start(
+    tmp_path,
+) -> None:
+    pytest.importorskip("mujoco")
+    assert ewt.main(str(tmp_path)) == 2
+    results = json.loads((tmp_path / "run3_results.json").read_text())
+    assert results["status"] == "blocked_infeasible_start"
+    assert "conditions" not in results
+    worst = max(abs(v) for v in results["nearest_feasible_displacement"].values())
+    assert worst > ewt.SETTLE_MAX_DISPLACEMENT
+    assert not (tmp_path / "run3_noise_floor.json").exists()
+
+
+def _toy_golfer(monkeypatch) -> None:
+    """Route ``main`` to a feasible toy model with the golfer's dof names."""
+    mujoco = pytest.importorskip("mujoco")
+    xml = (
+        COUPLED_PAIR.replace('name="ja"', 'name="lumbar_axial_rotation"')
+        .replace('joint1="ja"', 'joint1="lumbar_axial_rotation"')
+        .replace('name="jc"', 'name="RSInputY"')
+    )
+
+    def toy(coupled: bool):
+        model = mujoco.MjModel.from_xml_string(xml)
+        model.opt.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ENERGY)
+        return model, mujoco
+
+    monkeypatch.setattr(ewt, "build_golfer", toy)
+    monkeypatch.setattr(ewt, "SETTLE_MAX_DISPLACEMENT", 0.25)
+
+
+def test_main_completes_the_sweep_when_start_and_floor_pass(
+    tmp_path, monkeypatch
+) -> None:
+    _toy_golfer(monkeypatch)
+    assert ewt.main(str(tmp_path)) == 0
+    floor = json.loads((tmp_path / "run3_noise_floor.json").read_text())
+    results = json.loads((tmp_path / "run3_results.json").read_text())
+    assert floor["gate_pass"] is True
+    assert results["status"] == "complete"
+    assert set(results["conditions"]) == {
+        "trunk_coupled",
+        "trunk_uncoupled",
+        "shoulder",
+    }
+
+
+def test_main_skips_the_sweep_when_the_noise_floor_gate_fails(
+    tmp_path, monkeypatch
+) -> None:
+    _toy_golfer(monkeypatch)
+    monkeypatch.setattr(ewt, "noise_floor", lambda sigma, eps: 1.0)
+    assert ewt.main(str(tmp_path)) == 2
+    floor = json.loads((tmp_path / "run3_noise_floor.json").read_text())
+    results = json.loads((tmp_path / "run3_results.json").read_text())
+    assert floor["gate_pass"] is False
+    assert results["status"] == "blocked_noise_floor"
+    assert "conditions" not in results

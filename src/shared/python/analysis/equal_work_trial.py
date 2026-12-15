@@ -6,9 +6,13 @@ joint velocity (trapezoid over each step). Nothing is estimated analytically.
 
 The golfer is the ``full-body-v2`` anthropometric driver spec with the
 Bruno-2015 lumbar:thoracic coupling enabled (or disabled for the comparator),
-exported by ``export_full_body_mjcf``. The exported state is first re-zeroed
-onto its equality-constraint manifold (:func:`settle`) so the measured club KE
-is attributable to the drive, not to the release of an infeasible start.
+exported by ``export_full_body_mjcf``. Each run starts at rest from the
+feasible state nearest ``qpos0`` (:func:`settle`), so the measured club KE is
+attributable to the drive rather than to the release of an infeasible start.
+:func:`settle` fails closed when that nearest state moves any joint by more
+than ``SETTLE_MAX_DISPLACEMENT``: a large projection would put the trial on a
+different (possibly unreachable) posture. ``main`` then records the blocking
+displacement instead of reporting a sweep.
 Gravity is off and translation, hip, neck and leg dofs are locked with a very
 large armature (injecting no energy), so the trial isolates the upper-body
 transfer chain. ``main`` records these limitations in its results file.
@@ -30,12 +34,15 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "InfeasibleStartError",
     "build_golfer",
     "club_bodies",
     "closure_residual",
+    "displacement_by_joint",
     "dof_index",
     "eps_dt",
     "noise_floor",
+    "project_to_equality_manifold",
     "pulse",
     "settle",
     "settled_runner",
@@ -49,13 +56,28 @@ SPEC = ROOT / "docs/development/full_body_models/full_body_spec_anthro_driver.js
 LOCK_PREFIXES = ("TranslationInput", "HipInput", "NeckInput")
 LOCK_SUFFIXES = ("_r", "_l")
 LOCK_ARMATURE = 1.0e4
-SETTLE_ITERS = 100
+SETTLE_ITERS = 500
 SETTLE_TOL = 1.0e-12
+SETTLE_STEP_LIMIT = 0.1
+#: Largest per-coordinate move (rad or m) allowed between ``qpos0`` and the
+#: settled start: 5 deg. Larger means the exported constraints are infeasible.
+SETTLE_MAX_DISPLACEMENT = float(np.deg2rad(5.0))
 
 
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+class InfeasibleStartError(ValueError):
+    """The nearest equality-feasible start is too far from ``qpos0``.
+
+    ``displacement`` maps joint name to ``qpos - qpos0`` for that state.
+    """
+
+    def __init__(self, message: str, displacement: dict[str, float]) -> None:
+        super().__init__(message)
+        self.displacement = displacement
 
 
 def split_work(power: Sequence[float], dt: float) -> tuple[float, float]:
@@ -139,40 +161,89 @@ def club_bodies(model: Any) -> list[int]:
     return sorted(out)
 
 
+def project_to_equality_manifold(
+    model: Any,
+    iters: int = SETTLE_ITERS,
+    tol: float = SETTLE_TOL,
+) -> tuple[np.ndarray, float]:
+    """Return ``(qpos, max|efc_pos|)`` for the feasible state nearest ``qpos0``.
+
+    Minimises ``||qpos - qpos0||`` subject to the active equality rows of
+    ``efc_pos`` (Gauss-Newton on the normal-space projection, with each step
+    limited to ``SETTLE_STEP_LIMIT``). Requires hinge/slide joints only
+    (``nq == nv``) and no contacts at the start.
+    """
+    _require(iters > 0, "iters must be positive")
+    _require(tol > 0.0, "tol must be positive")
+    _require(model.nq == model.nv, "projection requires hinge/slide joints (nq == nv)")
+    import mujoco
+
+    data = mujoco.MjData(model)
+    q0 = np.array(model.qpos0, dtype=float)
+    q = q0.copy()
+    for _ in range(iters):
+        data.qpos[:] = q
+        mujoco.mj_forward(model, data)
+        _require(data.ncon == 0, "settle projects equality constraints only")
+        if data.nefc == 0 or float(np.max(np.abs(data.efc_pos))) < tol:
+            break
+        jac = data.efc_J.reshape(data.nefc, model.nv)
+        rhs = jac @ (q - q0) - data.efc_pos
+        target = q0 + jac.T @ np.linalg.solve(
+            jac @ jac.T + 1e-12 * np.eye(data.nefc), rhs
+        )
+        step = target - q
+        norm = float(np.linalg.norm(step))
+        if norm > SETTLE_STEP_LIMIT:
+            step *= SETTLE_STEP_LIMIT / norm
+        q = q + step
+    data.qpos[:] = q
+    mujoco.mj_forward(model, data)
+    residual = float(np.max(np.abs(data.efc_pos), initial=0.0))
+    return q, residual
+
+
+def displacement_by_joint(model: Any, qpos: np.ndarray) -> dict[str, float]:
+    """``qpos - qpos0`` per joint name, omitting joints that did not move."""
+    _require(len(qpos) == model.nq, "qpos length must match model.nq")
+    out: dict[str, float] = {}
+    for j in range(model.njnt):
+        adr = int(model.jnt_qposadr[j])
+        delta = float(qpos[adr] - model.qpos0[adr])
+        if abs(delta) > 1e-12:
+            out[model.joint(j).name] = delta
+    return out
+
+
 def settle(
     model: Any,
     iters: int = SETTLE_ITERS,
     tol: float = SETTLE_TOL,
+    max_displacement: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Re-zero ``qpos0`` onto the equality manifold at zero velocity.
+    """Return ``(qpos, qvel=0)``: the feasible rest state nearest ``qpos0``.
 
-    The exported golfer is not constraint-feasible at ``qpos0``: ``mj_forward``
-    reports ``nefc > 0`` with ``ncon == 0`` and a large ``efc_pos``, and the
-    trial model has no dissipation, so releasing that state injects a start-up
-    transient that dominates the measured club KE. Gauss-Newton on the
-    equality rows of ``efc_pos`` returns the nearest feasible rest state;
-    the returned ``(qpos, qvel)`` is meant for :func:`simulate`.
+    The exported golfer is not constraint-feasible at ``qpos0`` and the trial
+    model has no dissipation, so releasing ``qpos0`` injects a start-up
+    transient. This projects onto the equality manifold with the smallest
+    move and fails closed (:class:`InfeasibleStartError`) if any joint moves
+    more than ``max_displacement`` (default ``SETTLE_MAX_DISPLACEMENT``):
+    a start that far from the specified posture is a different trial.
     """
-    _require(iters > 0, "iters must be positive")
-    _require(tol > 0.0, "tol must be positive")
-    import mujoco
-
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    _require(data.ncon == 0, "settle projects equality constraints only")
-    residual = float(np.max(np.abs(data.efc_pos), initial=0.0))
-    for _ in range(iters):
-        if residual < tol or data.nefc == 0:
-            break
-        jac = data.efc_J.reshape(data.nefc, model.nv)
-        step = -jac.T @ np.linalg.solve(
-            jac @ jac.T + 1e-12 * np.eye(data.nefc), data.efc_pos
-        )
-        data.qpos[:] += step
-        mujoco.mj_forward(model, data)
-        residual = float(np.max(np.abs(data.efc_pos), initial=0.0))
+    bound = SETTLE_MAX_DISPLACEMENT if max_displacement is None else max_displacement
+    _require(bound > 0.0, "max_displacement must be positive")
+    qpos, residual = project_to_equality_manifold(model, iters, tol)
     _require(residual <= 1e-9, f"settle did not converge: max|efc_pos|={residual:.3e}")
-    return np.array(data.qpos), np.zeros(model.nv)
+    moved = displacement_by_joint(model, qpos)
+    worst = max(moved.items(), key=lambda kv: abs(kv[1]), default=("", 0.0))
+    if abs(worst[1]) > bound:
+        raise InfeasibleStartError(
+            f"nearest equality-feasible start moves joint {worst[0]!r} by "
+            f"{worst[1]:+.4f} (> {bound:.4f}); the exported constraints are "
+            "infeasible at qpos0, so the trial would run on another posture",
+            moved,
+        )
+    return qpos, np.zeros(model.nv)
 
 
 def simulate(
@@ -224,6 +295,10 @@ def simulate(
         data.qfrc_applied[dofs] = tau
         v0 = data.qvel[dofs].copy()
         mujoco.mj_step(model, data)
+        _require(
+            data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number == 0,
+            f"simulation unstable: MuJoCo reported a bad QACC by t={(k + 1) * step:.4f} s",
+        )
         power.append(float(tau * np.sum(0.5 * (v0 + data.qvel[dofs]))))
         e_mech.append(energy())
         club.append(_body_ke(mujoco, model, data, bodies) if bodies else 0.0)
@@ -293,12 +368,13 @@ def settled_runner(
     t1: float,
     t_end: float,
     dt: float,
+    max_displacement: float | None = None,
 ) -> Callable[[float], dict[str, Any]]:
     """Return ``run(amp)`` pulsing from the settled rest state of ``model``."""
     _require(len(drive_dofs) > 0, "drive_dofs must be non-empty")
     _require(t_end > 0.0, "t_end must be positive")
     _require(dt > 0.0, "dt must be positive")
-    qpos, qvel = settle(model)
+    qpos, qvel = settle(model, max_displacement=max_displacement)
     dofs = list(drive_dofs)
     bod = list(bodies)
 
@@ -317,8 +393,32 @@ def settled_runner(
     return run
 
 
+def _blocked(out: Path, status: str, detail: dict[str, Any]) -> int:
+    """Write a blocked ``run3_results.json`` (no sweep) and return exit code 2."""
+    record = {"status": status, **detail, "limitations": list(LIMITATIONS)}
+    (out / "run3_results.json").write_text(json.dumps(record, indent=2))
+    logger.error("Run 3 blocked: %s", status)
+    return 2
+
+
+LIMITATIONS = (
+    "gravity off; translation/hip/neck/leg dofs locked via armature",
+    "initial state is the equality-feasible rest state nearest qpos0 (qvel=0); "
+    "the trial is blocked if reaching it moves any joint more than "
+    "SETTLE_MAX_DISPLACEMENT",
+    "no ball contact: 'saturation' = time of maximum club KE in window",
+    "torque-driven joints, not muscles; no activation dynamics",
+    "trunk coupling equalities are soft constraints: closure_residual "
+    "is reported as a diagnostic, not expected to vanish",
+)
+
+
 def main(out_dir: str) -> int:
-    """Step 1 (noise floor) then step 2 (equal-work sweep); write results."""
+    """Step 1 (noise floor) then step 2 (equal-work sweep); write results.
+
+    Fails closed: returns 2 with a ``blocked_*`` status (and no sweep) when the
+    start state is infeasible or the noise-floor gate fails; 0 when complete.
+    """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     base_model, _ = build_golfer(True)
@@ -330,7 +430,18 @@ def main(out_dir: str) -> int:
     # ---- Step 1: noise floor on the baseline configuration ------------
     # Load metric is the peak club KE in the window: the raw final-time
     # value is phase-sensitive, the peak is the trial's reported quantity.
-    qpos_s, qvel_s = settle(base_model)
+    try:
+        qpos_s, qvel_s = settle(base_model)
+    except InfeasibleStartError as exc:
+        return _blocked(
+            out,
+            "blocked_infeasible_start",
+            {
+                "reason": str(exc),
+                "max_displacement": SETTLE_MAX_DISPLACEMENT,
+                "nearest_feasible_displacement": exc.displacement,
+            },
+        )
 
     def peak_club_ke(dt: float) -> float:
         r = simulate(
@@ -376,13 +487,23 @@ def main(out_dir: str) -> int:
     floor["gate_pass"] = floor["eta_floor"] <= 0.001
     (out / "run3_noise_floor.json").write_text(json.dumps(floor, indent=2))
     logger.info("eta_floor=%s", floor["eta_floor"])
+    if not floor["gate_pass"]:
+        return _blocked(
+            out,
+            "blocked_noise_floor",
+            {"eta_floor": floor["eta_floor"], "gate_baseline_floor_max": 0.001},
+        )
     # ---- Step 2: equal positive work across conditions ----------------
     # Each condition's pulse amplitude is bisected so its integrated
     # positive work equals w_target at the converged dt=1e-4; the signed
     # (negative) work during the window is reported as measured, not
     # forced. Brackets stay in the stable amplitude range per dof.
     w_target = 5.0
-    results: dict[str, Any] = {"w_pos_target_J": w_target, "conditions": {}}
+    results: dict[str, Any] = {
+        "status": "complete",
+        "w_pos_target_J": w_target,
+        "conditions": {},
+    }
     for label, coupled, name, hi in (
         ("trunk_coupled", True, "lumbar_axial_rotation", 300.0),
         ("trunk_uncoupled", False, "lumbar_axial_rotation", 300.0),
@@ -393,15 +514,7 @@ def main(out_dir: str) -> int:
         run = settled_runner(model, [dof_index(model, name)], bod, t1, t_end, 0.0001)
 
         results["conditions"][label] = _condition_result(run, name, w_target, hi)
-    results["limitations"] = [
-        "gravity off; translation/hip/neck/leg dofs locked via armature",
-        "initial state is the equality-projected rest state (qvel=0), not the "
-        "raw exported qpos0",
-        "no ball contact: 'saturation' = time of maximum club KE in window",
-        "torque-driven joints, not muscles; no activation dynamics",
-        "trunk coupling equalities are soft constraints: closure_residual "
-        "is reported as a diagnostic, not expected to vanish",
-    ]
+    results["limitations"] = list(LIMITATIONS)
     (out / "run3_results.json").write_text(json.dumps(results, indent=2))
     return 0
 
