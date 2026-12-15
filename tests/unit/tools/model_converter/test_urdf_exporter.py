@@ -14,8 +14,9 @@ REPO_ROOT = Path(__file__).parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tools.model_converter.mjcf_exporter import export_mjcf
 from tools.model_converter.schema_validator import validate_canonical_model
-from tools.model_converter.urdf_exporter import export_urdf
+from tools.model_converter.urdf_exporter import _add_visual, export_urdf
 
 CANONICAL_YAML = (
     REPO_ROOT
@@ -116,3 +117,58 @@ class TestUrdfExporter:
         xml_str = export_urdf(canonical_model, out_path=out_file)
         assert out_file.exists()
         assert out_file.read_text(encoding="utf-8") == xml_str
+
+    def test_capsule_urdf_length_is_full_length(
+        self, canonical_model, urdf_root
+    ) -> None:
+        """Canonical size[1] is a half-length; URDF must emit the full length."""
+        bodies = [canonical_model.root, *canonical_model.segments]
+        expected = {
+            body.name: body.geometry.size
+            for body in bodies
+            if body.geometry.geom_type in ("capsule", "cylinder")
+        }
+        assert expected
+        links = {link.attrib["name"]: link for link in urdf_root.findall("link")}
+        for name, size in expected.items():
+            cylinder = links[name].find("visual/geometry/cylinder")
+            assert cylinder is not None, name
+            assert float(cylinder.attrib["radius"]) == pytest.approx(size[0])
+            assert float(cylinder.attrib["length"]) == pytest.approx(2.0 * size[1]), (
+                name
+            )
+
+    def test_urdf_and_mjcf_capsule_extent_agree(self, canonical_model) -> None:
+        """One canonical size must mean the same extent in both exporters."""
+        urdf_root = ET.fromstring(export_urdf(canonical_model))
+        mjcf_root = ET.fromstring(export_mjcf(canonical_model))
+        mjcf_half = {
+            geom.attrib["name"].removesuffix("_geom"): float(
+                geom.attrib["size"].split()[1]
+            )
+            for geom in mjcf_root.iter("geom")
+            if geom.attrib.get("type") == "capsule"
+        }
+        urdf_full: dict[str, float] = {}
+        for link in urdf_root.findall("link"):
+            cylinder = link.find("visual/geometry/cylinder")
+            if cylinder is not None:
+                urdf_full[link.attrib["name"]] = float(cylinder.attrib["length"])
+        shared = set(mjcf_half) & set(urdf_full)
+        assert shared
+        for name in shared:
+            assert urdf_full[name] == pytest.approx(2.0 * mjcf_half[name]), name
+
+    def test_capsule_visual_requires_radius_and_half_length(self) -> None:
+        """DbC: a capsule needs (radius, half-length); a short size fails fast."""
+        link = ET.fromstring("<link/>")
+        with pytest.raises(ValueError, match="capsule"):
+            _add_visual(link, "capsule", (0.05,), (0.5, 0.5, 0.5, 1.0), "mat")
+
+    def test_capsule_visual_emits_twice_the_half_length(self) -> None:
+        link = ET.fromstring("<link/>")
+        _add_visual(link, "capsule", (0.05, 0.2), (0.5, 0.5, 0.5, 1.0), "mat")
+        cylinder = link.find("visual/geometry/cylinder")
+        assert cylinder is not None
+        assert float(cylinder.attrib["radius"]) == pytest.approx(0.05)
+        assert float(cylinder.attrib["length"]) == pytest.approx(0.4)

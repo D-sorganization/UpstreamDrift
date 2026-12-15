@@ -79,25 +79,31 @@ def _add_visual(
     rgba: tuple[float, float, float, float],
     mat_name: str,
 ) -> None:
+    """Append a ``<visual>`` geometry to ``parent_elem``.
+
+    Preconditions:
+        - capsule/cylinder ``size`` is ``(radius, half_length)``, both positive
+          (canonical geometry follows the MuJoCo size convention)
+    Postconditions:
+        - URDF cylinder ``length`` is the full length, ``2 * half_length``
+    """
     visual = ET.SubElement(parent_elem, "visual")
     origin = ET.SubElement(visual, "origin")
     origin.set("xyz", "0.0 0.0 0.0")
     origin.set("rpy", "0.0 0.0 0.0")
 
     geom = ET.SubElement(visual, "geometry")
-    if geom_type == "capsule":
-        # URDF has no native capsule, cylinder is standard substitute
+    if geom_type in ("capsule", "cylinder"):
+        if len(size) < 2 or size[0] <= 0 or size[1] <= 0:
+            raise ValueError(
+                f"{geom_type} geometry requires positive (radius, half_length), "
+                f"got {size!r}"
+            )
+        # URDF has no native capsule, cylinder is the standard substitute.
         cyl = ET.SubElement(geom, "cylinder")
-        radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
-        cyl.set("radius", f"{radius:g}")
-        cyl.set("length", f"{length:g}")
-    elif geom_type == "cylinder":
-        cyl = ET.SubElement(geom, "cylinder")
-        radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
-        cyl.set("radius", f"{radius:g}")
-        cyl.set("length", f"{length:g}")
+        cyl.set("radius", f"{size[0]:g}")
+        # size[1] is a half-length (MJCF convention); URDF wants full length.
+        cyl.set("length", f"{2 * size[1]:g}")
     elif geom_type == "box":
         box = ET.SubElement(geom, "box")
         s = size if len(size) >= 3 else (0.1, 0.1, 0.1)
