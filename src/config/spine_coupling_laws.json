@@ -218,7 +218,7 @@
     "page": null
    },
    "verified_from_primary": false,
-   "pending_reason": "Supplemental Table 2 was not obtainable (bot check); no numbers were read. Awaiting the primary PDF (issue #12737).",
+   "pending_reason": "Supplemental Table 2 was read from the primary supplement (docs/research/segmental_spine/bruno_2015_extraction.md, PR #16298), but its flexion/extension column has no stated normalisation: it sums to about 2, and the lumbar levels alone miss 1 by more than rounding, so per-level flexion shares cannot be built without guessing. The axial rotation and lateral bending columns are whole-spine shares that match the published regional split, but no partial-axis law is shipped. Awaiting the owner's reading of the column (issue #12737).",
    "notes": "Pending: no matrices shipped."
   },
   {
