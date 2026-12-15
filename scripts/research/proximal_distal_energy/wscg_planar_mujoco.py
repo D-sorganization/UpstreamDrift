@@ -1,35 +1,14 @@
 """License-free MuJoCo planar WSCG hand loads (Issue #16721, slice 1).
 
-WSCG 2024 ran a planar, joint-torque-driven two-hand swing model with a
-flexible-beam shaft in MATLAB/Simscape and presented it as BASE/ZTCF/ZVCF/DELTA
-hand-force tables (``WSCG_2024_LEGACY_EVIDENCE_AUDIT.md``, portable cache under
-``data/wscg_two_hand_raw/``). This module reproduces that structure in MuJoCo
-with no MATLAB dependency: a floating planar club, the trail hand closed by a
-weld, the lead hand closed by a point (connect) constraint. The lead hand
-transmits force but no couple, so the club couple emerges from two separated
-forces -- the mechanism the decks present.
+Reproduces the planar MATLAB/Simscape BASE/ZTCF/ZVCF/DELTA structure without
+MATLAB: a floating planar club, trail hand weld, and lead hand connect
+constraint. World frame (SI, x target, z up, gravity (0, 0, -GRAVITY_M_S2),
+swing plane x-z, PLANE_NORMAL = +y). Hand loads are extracted from ``efc_J``
+and ``efc_force`` and guarded against ``qfrc_constraint`` (measured 0.0).
 
-Conventions are declared, not inherited: MuJoCo world frame, SI, x along the
-target line, z up, gravity (0, 0, -GRAVITY_M_S2), swing plane x-z with normal
-PLANE_NORMAL = +y. Forces are newtons applied *on the club*; the couple is the
-moment of those two forces about the grip midpoint, in newton-metres, about +y.
-Hand loads are read, not estimated: ``data.efc_J`` reshaped to (nefc, nv) times
-``data.efc_force`` gives each equality's generalized constraint force, and for
-the club's free joint the translational rows *are* the Cartesian force. That
-decomposition is guarded against MuJoCo's own ``qfrc_constraint`` (measured 0.0),
-so a wrong row mapping fails at the source instead of reading as a force.
-Counterfactuals are pointwise at one state, never a forward-integrated
-trajectory, per the canonical definitions (#14494/#14497): ``base`` is (q, v)
-with torques u; ``ztcf`` is (q, v) with u = 0, the drift; ``zvcf`` is (q, v = 0)
-with torques u, gravity and passive terms off; ``delta`` is base - ztcf, the
-archived convention. #14438 verifies base = ztcf + zvcf at the acceleration
-level; at the constraint-force level the split is NOT additive on this model --
-measured 185 N against a 335 N base peak -- because MuJoCo equality multipliers
-are regularization dependent. Additivity is asserted nowhere here, and no
-tolerance is tuned to make a non-identity pass.
-
-Scope: criteria 1 and 4 of #16721 plus the convention half of 2; archived-force
-parity, the visual QC gate and the forward torque-cut comparison are later slices.
+Pointwise counterfactuals: ``base``=(q, v, u), ``ztcf``=(q, v, u=0),
+``zvcf``=(q, v=0, u; gravity+passive off), ``delta``=base - ztcf. Force-level
+additivity is not asserted (measured 185 N vs 335 N base peak).
 """
 
 from __future__ import annotations
@@ -112,13 +91,7 @@ _NOT_DIFFERENCED = ("closure_residual_n",)
 
 
 def resolve_zvcf_disable_flags(bits: Any) -> int:
-    """Gravity|passive disable-bit union for either MuJoCo enum generation.
-
-    MuJoCo <= 3.3 exposes the single PASSIVE umbrella bit and lacks the
-    per-term bits; 3.8.0 removes PASSIVE in favour of SPRING, DAMPER and
-    FRICTIONLOSS. Each access is guarded so import never evaluates a bit the
-    installed enum does not declare.
-    """
+    """Gravity|passive disable-bit union across MuJoCo enum generations."""
     flags = int(bits.mjDSBL_GRAVITY)
     if hasattr(bits, "mjDSBL_PASSIVE"):
         return flags | int(bits.mjDSBL_PASSIVE)
@@ -211,34 +184,24 @@ def grip_points_m(
 
 
 def hand_loads(model: mujoco.MjModel, data: mujoco.MjData) -> HandLoads:
-    """Extract the two hand-on-club forces at ``data``'s current state.
-
-    ``mj_forward`` runs first so the multipliers match the accelerations.
-
-    Raises:
-        ValueError: if a constraint row other than the two grip equalities is
-            active, or the multipliers do not reproduce ``qfrc_constraint``.
-    """
+    """Extract the two hand-on-club forces at ``data``'s current state."""
     mujoco.mj_forward(model, data)
     nefc = int(data.nefc)
     require(
         nefc == GRIP_ROWS,
-        f"hand loads support only grip equality rows: {nefc} constraint rows are "
-        f"active, expected {GRIP_ROWS} (a joint limit or contact is engaged)",
+        f"hand loads support only grip equality rows: {nefc} active, expected {GRIP_ROWS}",
         value=nefc,
     )
-    ids = data.efc_id[:nefc].astype(int)
-    lam = data.efc_force[:nefc]
+    ids, lam = data.efc_id[:nefc].astype(int), data.efc_force[:nefc]
     jacobian = data.efc_J[: nefc * model.nv].reshape(nefc, model.nv)
     dof = _club_free_dof(model)
-    forces = {}
-    for hand, label in (("lead", LEAD_EQUALITY), ("trail", TRAIL_EQUALITY)):
-        rows = ids == _id(model, mujoco.mjtObj.mjOBJ_EQUALITY, label)
-        forces[hand] = jacobian[rows].T @ lam[rows]
+    forces = {
+        hand: jacobian[ids == _id(model, mujoco.mjtObj.mjOBJ_EQUALITY, label)].T
+        @ lam[ids == _id(model, mujoco.mjtObj.mjOBJ_EQUALITY, label)]
+        for hand, label in (("lead", LEAD_EQUALITY), ("trail", TRAIL_EQUALITY))
+    }
     lead_n, trail_n = forces["lead"][dof : dof + 3], forces["trail"][dof : dof + 3]
     residual = lead_n + trail_n - data.qfrc_constraint[dof : dof + 3]
-    # The guard covers the forces this object publishes, so a sign change in
-    # either field cannot hide behind a separately built sum.
     ensure(
         float(np.max(np.abs(residual))) <= CLOSURE_ABS_TOLERANCE_N,
         "the grip multipliers must reproduce MuJoCo's qfrc_constraint on the club",
@@ -281,8 +244,9 @@ def _row(
     row["equivalent_midpoint_couple_y_nm"] = couple
     row["lead_linear_power_w"] = float(loads.lead_n @ velocity["lead"])
     row["trail_linear_power_w"] = float(loads.trail_n @ velocity["club"])
-    speed = float(np.linalg.norm(velocity["head"])) * MPH_PER_METRE_PER_SECOND
-    row["clubhead_speed_mph"] = speed
+    row["clubhead_speed_mph"] = (
+        float(np.linalg.norm(velocity["head"])) * MPH_PER_METRE_PER_SECOND
+    )
     row["lead_command_torque_nm"] = float(u[1])
     row["trail_command_torque_nm"] = float(u[3])
     row["out_of_plane_force_n"] = loads.out_of_plane_force_n
@@ -308,21 +272,18 @@ def _evaluate(
         speeds = (
             _velocity(model, probe, name, site=is_site) for name, is_site in kinds
         )
-        velocity = dict(zip(("lead", "club", "head"), speeds, strict=True))
-        return _row(hand_loads(model, probe), velocity, u)
+        return _row(
+            hand_loads(model, probe),
+            dict(zip(("lead", "club", "head"), speeds, strict=True)),
+            u,
+        )
     finally:
         if zvcf:
             model.opt.disableflags &= ~_ZVCF_DISABLE_FLAGS
 
 
-def run_cases(
-    model: mujoco.MjModel | None = None,
-) -> dict[str, dict[str, np.ndarray]]:
-    """Roll the deterministic program and emit the four WSCG case tables.
-
-    Returns ``case -> column -> (samples,)`` mappings, named after the archived
-    WSCG table columns.
-    """
+def run_cases(model: mujoco.MjModel | None = None) -> dict[str, dict[str, np.ndarray]]:
+    """Roll the deterministic program and emit the four WSCG case tables."""
     compiled = model if model is not None else build_model()
     sim, probe = mujoco.MjData(compiled), mujoco.MjData(compiled)
     names = ("base", "ztcf", "zvcf", "delta")

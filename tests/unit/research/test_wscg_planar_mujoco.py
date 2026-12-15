@@ -1,12 +1,4 @@
-"""Planar MuJoCo WSCG hand loads: contract, identity and mechanism tests.
-
-Frames, signs and the counterfactual definitions live in ``wscg_planar_mujoco``.
-Each threshold here is a measured property of this model on this program, not a
-fitted allowance: the multiplier decomposition reproduces ``qfrc_constraint`` to
-0.0 and the out-of-plane force is 0.0 by construction, while the additive force
-split fails by about half the base magnitude -- which is why ``zvcf`` is
-evaluated by the engine, not defined as base - ztcf.
-"""
+"""Planar MuJoCo WSCG hand loads: contract, identity and mechanism tests."""
 
 from __future__ import annotations
 
@@ -158,27 +150,15 @@ def test_hand_loads_refuse_a_non_equality_constraint_row() -> None:
 
 
 def test_disable_flag_lookup_covers_both_mujoco_enum_generations() -> None:
-    """#16725 review finding 1: the module must import on either bit layout.
+    """Resolve ZVCF disable flags for both MuJoCo <= 3.3 and 3.8+ enum layouts."""
+    from types import SimpleNamespace
 
-    MuJoCo <= 3.3 exposes the single PASSIVE umbrella bit and lacks
-    SPRING/DAMPER; 3.8.0 drops PASSIVE for the per-term bits. A default
-    argument is evaluated eagerly, so the 3.8 expression must never be
-    reached on a legacy enum (and vice versa) — the union has to be
-    resolved lazily and match the installed enum.
-    """
-
-    class _LegacyBits:
-        mjDSBL_GRAVITY = 1
-        mjDSBL_PASSIVE = 4
-
-    class _SplitBits:
-        mjDSBL_GRAVITY = 1
-        mjDSBL_SPRING = 8
-        mjDSBL_DAMPER = 16
-        mjDSBL_FRICTIONLOSS = 32
-
-    assert port.resolve_zvcf_disable_flags(_LegacyBits) == 5
-    assert port.resolve_zvcf_disable_flags(_SplitBits) == 57
+    legacy = SimpleNamespace(mjDSBL_GRAVITY=1, mjDSBL_PASSIVE=4)
+    split = SimpleNamespace(
+        mjDSBL_GRAVITY=1, mjDSBL_SPRING=8, mjDSBL_DAMPER=16, mjDSBL_FRICTIONLOSS=32
+    )
+    assert port.resolve_zvcf_disable_flags(legacy) == 5
+    assert port.resolve_zvcf_disable_flags(split) == 57
     installed = port.mujoco.mjtDisableBit
     flags = port._ZVCF_DISABLE_FLAGS
     assert flags & int(installed.mjDSBL_GRAVITY)
