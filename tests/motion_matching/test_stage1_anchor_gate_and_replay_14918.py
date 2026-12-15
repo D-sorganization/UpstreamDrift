@@ -25,7 +25,9 @@ from src.shared.python.motion_matching.anchor_contract import (
     admit_forward_dynamics_anchor,
 )
 from src.shared.python.motion_matching.independent_replay import (
+    TERMINAL_FRACTION,
     ReplayVerificationError,
+    _terminal_phase_mask,
     verify_independent_open_loop_replay,
 )
 
@@ -207,3 +209,34 @@ def test_tv08_replay_fails_closed_on_feedback_leakage_or_state_resets() -> None:
         verify_independent_open_loop_replay(
             anchor, _analytic_dynamics_rhs, state_reset_count=1
         )
+
+
+class _NonRepeatableDynamics:
+    """Deterministic per rollout, but perturbs any input tuple already seen."""
+
+    def __init__(self) -> None:
+        self._seen: set[bytes] = set()
+
+    def __call__(
+        self, t: float, q: np.ndarray, v: np.ndarray, tau: np.ndarray, lam: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        key = np.asarray([t], dtype=np.float64).tobytes() + q.tobytes() + v.tobytes()
+        qdot, vdot = _analytic_dynamics_rhs(t, q, v, tau, lam)
+        if key in self._seen:
+            return qdot, vdot + 1e-12  # a repeated run is not bitwise equal
+        self._seen.add(key)
+        return qdot, vdot
+
+
+def test_tv08b_replay_fails_closed_on_non_repeatable_dynamics() -> None:
+    anchor = _admit(_build_valid_g1_candidate())
+    with pytest.raises(ReplayVerificationError):
+        verify_independent_open_loop_replay(anchor, _NonRepeatableDynamics())
+
+
+def test_terminal_phase_mask_spans_the_last_15_percent_of_the_span() -> None:
+    t = np.linspace(10.0, 12.0, 201)  # non-zero start: the mask must be span-relative
+    mask = _terminal_phase_mask(t)
+    np.testing.assert_array_equal(mask, t >= 10.0 + TERMINAL_FRACTION * 2.0)
+    assert not mask[0]
+    assert mask[-1]

@@ -104,7 +104,13 @@ class AnchorAdmissionConfig:
 
 @dataclass(frozen=True, slots=True)
 class AnchorProvenance:
-    """Immutable provenance record bound into every admitted anchor."""
+    """Immutable provenance record bound into every admitted anchor.
+
+    ``evidence_gate_13777_passed`` and ``promotion_gate_12320_passed`` are
+    caller-asserted booleans: admission only requires them to be ``True`` and
+    does not independently re-verify the upstream gate evidence, so the
+    evidence-gated admission is exactly as strong as the caller.
+    """
 
     capture_id: str
     horizon_gate_id: str

@@ -2,9 +2,10 @@
 
 Replays an :class:`AdmittedAnchor` strictly from x(t0) = (q0, v0) under the
 feedforward tau(t), lambda(t) with zero feedback gains and zero state resets,
-then gates the trajectory defect against the preserved replay bounds. Feedback
-leakage, mid-rollout resets, or defect-bound breaches fail closed with
-:class:`ReplayVerificationError` -- never a silent gate downgrade.
+runs the rollout twice to prove bitwise repeatability, then gates the
+trajectory defect against the preserved replay bounds. Feedback leakage,
+mid-rollout resets, non-repeatable dynamics, or defect-bound breaches fail
+closed with :class:`ReplayVerificationError` -- never a silent gate downgrade.
 """
 
 from __future__ import annotations
@@ -52,6 +53,12 @@ def _feedforward(arr: np.ndarray, k: int, frac: float) -> np.ndarray:
     return arr[k] + (arr[k + 1] - arr[k]) * frac
 
 
+def _terminal_phase_mask(t: np.ndarray) -> np.ndarray:
+    """Terminal window: the last (1 - TERMINAL_FRACTION) of the [t0, t_end] span."""
+    t0, t_end = float(t[0]), float(t[-1])
+    return t >= t0 + TERMINAL_FRACTION * (t_end - t0)
+
+
 def _rk4_step(
     t: np.ndarray,
     tau: np.ndarray,
@@ -91,6 +98,20 @@ def _rk4_step(
     )
 
 
+def _rollout(
+    anchor: AdmittedAnchor, dynamics: DynamicsRhs
+) -> tuple[np.ndarray, np.ndarray]:
+    """One open-loop RK4 rollout from x(t0); returns (q_replay, v_replay)."""
+    t = anchor.t_s
+    q_replay = np.array(anchor.q, dtype=np.float64, copy=True)
+    v_replay = np.array(anchor.v, dtype=np.float64, copy=True)
+    for k in range(len(t) - 1):
+        q_replay[k + 1], v_replay[k + 1] = _rk4_step(
+            t, anchor.tau, anchor.lam, dynamics, k, q_replay[k], v_replay[k]
+        )
+    return q_replay, v_replay
+
+
 def verify_independent_open_loop_replay(
     anchor: AdmittedAnchor,
     dynamics: DynamicsRhs,
@@ -118,15 +139,16 @@ def verify_independent_open_loop_replay(
         _ERR,
     )
     t, q, v = anchor.t_s, anchor.q, anchor.v
-    q_replay = np.array(q, dtype=np.float64, copy=True)
-    v_replay = np.array(v, dtype=np.float64, copy=True)
-    for k in range(len(t) - 1):
-        q_replay[k + 1], v_replay[k + 1] = _rk4_step(
-            t, anchor.tau, anchor.lam, dynamics, k, q_replay[k], v_replay[k]
-        )
+    q_replay, v_replay = _rollout(anchor, dynamics)
+    q_again, v_again = _rollout(anchor, dynamics)
+    _pre(
+        bool(np.array_equal(q_replay, q_again) and np.array_equal(v_replay, v_again)),
+        "open-loop replay is not bitwise repeatable across identical runs",
+        _ERR,
+    )
     max_q_defect = float(np.max(np.abs(q_replay - q)))
     max_v_defect = float(np.max(np.abs(v_replay - v)))
-    terminal = t >= TERMINAL_FRACTION * float(t[-1])
+    terminal = _terminal_phase_mask(t)
     terminal_q_defect = float(np.max(np.abs(q_replay[terminal] - q[terminal])))
     for ok, msg in (
         (
