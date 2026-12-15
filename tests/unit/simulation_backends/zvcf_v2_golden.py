@@ -6,6 +6,10 @@
   (structure and strings exact, floats within ``RTOL``/``ATOL``, so LAPACK
   rounding noise across machines is not reported as staleness)
 
+The D4 control sub-components have their own contract document,
+``tests/fixtures/zvcf_v2/goldens/control_subcomponents_v1.json``, written by
+``--control-write`` and checked by ``--control-check``.
+
 The expected arrays are derived without the production primitive, the KKT
 solve or ``W^+``. With ``N`` an orthonormal basis of ``null(J)`` from the SVD,
 the constrained acceleration with ``J a = gamma`` and ``N^T (M a - f) = 0`` is
@@ -106,6 +110,22 @@ CASE_BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     "four_bar_redundant_closure": _redundant_closure,
 }
 
+CONTROL_SCHEMA = "upstreamdrift.zvcf_v2.control_golden/1"
+CONTROL_GOLDEN_PATH = GOLDEN_PATH.parent / "control_subcomponents_v1.json"
+CONTROL_METRICS = ("M", "I")  # ADR-0062 D4 metric labels, in production order
+_CASE_CONTROLS: dict[str, dict[str, Any]] = {
+    "rigid_pendulum": {"groups": {"drive": [0]}, "task_jacobian": [[1.0]]},
+    "flexible_shaft_preload": {"groups": {"drive": [0]}, "task_jacobian": [[1.0, 0.5]]},
+    "four_bar_unequal_inertia": {
+        "groups": {"proximal": [0, 2], "distal": [1]},
+        "task_jacobian": [[1.0, 0.0, 0.5], [0.0, 1.0, -0.25]],
+    },
+    "four_bar_redundant_closure": {
+        "groups": {"proximal": [0], "distal": [1]},
+        "task_jacobian": [[1.0, 0.0, 0.5], [0.0, 1.0, -0.25]],
+    },
+}
+
 
 class _Tangent:
     """``a(f, gamma)`` on ``null(J)`` coordinates; ``J`` may be rank deficient."""
@@ -190,6 +210,79 @@ def build_payload() -> dict[str, Any]:
     }
 
 
+def _control_expected(inputs: dict[str, Any]) -> dict[str, Any]:
+    """D4 splits from the definition, never from ``zvcf_v2``'s implementation."""
+    plant = {
+        key: np.asarray(value, dtype=float) for key, value in inputs["plant"].items()
+    }
+    tau = np.asarray(inputs["tau"], dtype=float)
+    mass, act = plant["mass"], plant["actuation"]
+    n = mass.shape[0]
+    jac = plant.get("constraint_jacobian", np.zeros((0, n)))
+    columns = (_Tangent(mass, jac).h_op @ act) * tau
+    partition = {
+        name: columns[:, indices].sum(axis=1)
+        for name, indices in inputs["groups"].items()
+    }
+    task_jacobian = np.asarray(inputs["task_jacobian"], dtype=float)
+    zvcf = columns.sum(axis=1)
+    splits = {}
+    for metric in CONTROL_METRICS:
+        metric_operator = mass if metric == "M" else np.eye(n)
+        inverse_metric_jt = np.linalg.solve(metric_operator, task_jacobian.T)
+        projector = (
+            inverse_metric_jt
+            @ np.linalg.pinv(task_jacobian @ inverse_metric_jt)
+            @ task_jacobian
+        )
+        task = projector @ zvcf
+        splits[metric] = {
+            "task": task.tolist(),
+            "null_space": (zvcf - task).tolist(),
+            "projector": projector.tolist(),
+        }
+    return {
+        "per_actuator": columns.tolist(),
+        "partition": {name: value.tolist() for name, value in partition.items()},
+        "task_split": splits,
+    }
+
+
+def build_control_payload() -> dict[str, Any]:
+    """The D4 control-sub-component golden, regenerated from the case builders."""
+    cases = []
+    for name, builder in CASE_BUILDERS.items():
+        raw = builder()
+        control = _CASE_CONTROLS[name]
+        inputs = {
+            "plant": {key: _listify(value) for key, value in raw["plant"].items()},
+            "tau": _listify(raw["tau"]),
+            "groups": control["groups"],
+            "task_jacobian": _listify(control["task_jacobian"]),
+        }
+        cases.append(
+            {"name": name, "inputs": inputs, "expected": _control_expected(inputs)}
+        )
+    return {
+        "schema": CONTROL_SCHEMA,
+        "adr": "ADR-0062",
+        "issue": "#16152 P4",
+        "generator": "tests.unit.simulation_backends.zvcf_v2_golden",
+        "method": (
+            "tangent-space H = N (N^T M N)^-1 N^T; "
+            "N_G = G^-1 J_t^T (J_t G^-1 J_t^T)^+ J_t"
+        ),
+        "source_golden": GOLDEN_PATH.name,
+        "identifiers": {
+            "partition": IDENTIFIERS["zvcf"],
+            "task_split": IDENTIFIERS["zvcf"],
+        },
+        "metrics": list(CONTROL_METRICS),
+        "units": "SI; accelerations in rad/s^2 or m/s^2 per coordinate",
+        "cases": cases,
+    }
+
+
 def _dump(value: Any, indent: int = 0) -> str:
     """Indented JSON for objects; every list stays on one line."""
     if not isinstance(value, dict):
@@ -199,12 +292,16 @@ def _dump(value: Any, indent: int = 0) -> str:
     return "{\n" + ",\n".join(items) + "\n" + " " * indent + "}"
 
 
-def _document() -> str:
-    payload = build_payload()
+def _render(payload: dict[str, Any]) -> str:
+    payload = dict(payload)
     cases = payload.pop("cases")
     body = _dump(payload)[:-2]
     rendered = ",\n".join("    " + _dump(case, 4) for case in cases)
     return f'{body},\n  "cases": [\n{rendered}\n  ]\n}}\n'
+
+
+def _document() -> str:
+    return _render(build_payload())
 
 
 def _float_close(stored: float, fresh: float) -> bool:
@@ -246,11 +343,22 @@ def stale_paths(stored: Any, fresh: Any, path: str = "") -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``--write`` regenerates the golden; ``--check`` fails if it is stale."""
+    """``--write``/``--control-write`` regenerate; ``--check``/``--control-check`` verify."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--control-write", action="store_true")
+    parser.add_argument("--control-check", action="store_true")
     args = parser.parse_args(argv)
+    if args.control_write or args.control_check:
+        if args.control_write:
+            CONTROL_GOLDEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+            CONTROL_GOLDEN_PATH.write_text(
+                _render(build_control_payload()), encoding="utf-8"
+            )
+            return 0
+        stored = json.loads(CONTROL_GOLDEN_PATH.read_text(encoding="utf-8"))
+        return 1 if stale_paths(stored, build_control_payload()) else 0
     if args.write:
         GOLDEN_PATH.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN_PATH.write_text(_document(), encoding="utf-8")
