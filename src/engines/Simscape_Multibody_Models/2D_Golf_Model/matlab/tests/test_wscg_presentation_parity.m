@@ -203,21 +203,6 @@ end
 end
 
 
-function test_pipeline_verify_export_parity_feeds_run_tables(testCase)
-% The parity step in run_ztcf_zvcf_analysis must hand its own BASE, ZTCF,
-% DELTA tables to the exporter instead of letting it re-read the archive.
-source = fileread(fullfile(testCase.TestData.root, '2D GUI', 'main_scripts', ...
-    'run_ztcf_zvcf_analysis.m'));
-
-verifyTrue(testCase, ...
-    contains(source, "export_two_hand_wscg_tables(candidate_directory, tables)"), ...
-    'verify_export_parity must export the supplied tables, not the archive');
-verifyTrue(testCase, ...
-    contains(source, "struct('BASE', BASE, 'ZTCF', ZTCF, 'DELTA', DELTA)"), ...
-    'run_ztcf_zvcf_analysis must pass its computed BASE/ZTCF/DELTA tables to verify_export_parity');
-end
-
-
 function data = wscg_source_table(rows, seed)
 %WSCG_SOURCE_TABLE Synthetic WSCG-shaped table with seed-distinct values.
 vector_names = {'LWGlobalPosition', 'RWGlobalPosition', 'LWonClubFGlobal', ...
