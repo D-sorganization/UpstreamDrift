@@ -31,6 +31,7 @@ Usage, from the repository root::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -41,6 +42,15 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "simscape-appearance/v1"
+RECEIPT_SCHEMA_VERSION = "simscape-appearance-receipt/v1"
+# Every case of exploratory_gs3dx/tests/test_gs3dx_appearance.m; the receipt
+# must show each one passed in R2025b.
+REQUIRED_MATLAB_TESTS = (
+    "reader_fails_closed",
+    "builder_holds_no_appearance_literals",
+    "applied_model_equals_the_file_and_the_dynamics_are_unchanged",
+    "pelvis_wears_the_trousers_and_trunk_is_wider_than_deep_in_the_world",
+)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SPEC = (
     REPO_ROOT / "docs/development/full_body_models/full_body_spec_anthro_driver.json"
@@ -299,6 +309,41 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     for item in payload["recolour"]:
         _check_rgb(item["rgb"], item["block"])
     _check_rgb(payload["shoe_rgb"], "shoe_rgb")
+
+
+def appearance_sha256(text: str) -> str:
+    """SHA-256 hex of the appearance file text with CRLF folded to LF."""
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def validate_receipt(receipt: Mapping[str, Any], appearance_text: str) -> None:
+    """Accept only an R2025b receipt of every required case against this file (DbC).
+
+    ``receipt`` is written by ``gs3dx_appearance_receipt.m``. Raises
+    ``ValueError`` on an unknown schema, any release other than R2025b
+    (AGENTS.md: R2026a is never acceptance), a hash that does not match
+    ``appearance_text`` (the file was re-exported after the MATLAB run), or a
+    required case that is missing, failed or incomplete.
+    """
+    version = receipt.get("schema_version")
+    if version != RECEIPT_SCHEMA_VERSION:
+        raise ValueError(
+            f"unknown receipt schema {version!r}, want {RECEIPT_SCHEMA_VERSION}"
+        )
+    release = receipt.get("matlab_release")
+    if release != "2025b":
+        raise ValueError(f"receipt release {release!r}: acceptance needs R2025b")
+    if receipt.get("appearance_sha256") != appearance_sha256(appearance_text):
+        raise ValueError("receipt is stale: appearance file changed since the run")
+    if "tests" not in receipt:
+        raise ValueError("receipt is missing 'tests'")
+    by_name = {t["name"]: t for t in receipt["tests"]}
+    for name in REQUIRED_MATLAB_TESTS:
+        case = by_name.get(name)
+        if case is None:
+            raise ValueError(f"receipt is missing MATLAB case {name!r}")
+        if not case["passed"] or case["failed"] or case["incomplete"]:
+            raise ValueError(f"MATLAB case {name!r} did not pass")
 
 
 def render_json(payload: Mapping[str, Any]) -> str:
