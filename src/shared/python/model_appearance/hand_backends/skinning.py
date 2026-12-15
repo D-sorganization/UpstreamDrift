@@ -45,6 +45,7 @@ class SkinnedHandAsset:
     rest_flexion_rad: Array  # (B,)
 
     def bone_index(self, name: str) -> int:
+        """Index of ``name`` in :attr:`bone_names`."""
         try:
             return self.bone_names.index(name)
         except ValueError:
