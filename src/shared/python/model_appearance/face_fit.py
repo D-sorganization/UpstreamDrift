@@ -96,6 +96,7 @@ class FaceBasis:
         if not math.isfinite(self.max_shift) or self.max_shift <= 0.0:
             raise ValueError("max_shift must be positive and finite")
         bind = _matrix("head bind positions", self.bind, (-1, 3))
+        object.__setattr__(self, "bind", bind)
         index = _landmark_index(len(bind), self.vertex_indices)
         object.__setattr__(self, "vertex_indices", index)
         bases = {}
@@ -210,18 +211,23 @@ def _view_rows(
 
 
 def _solve_expression(
-    basis: FaceBasis, view: Array, identity_delta: Array, visible: NDArray[np.bool_]
+    basis: FaceBasis,
+    view: Array,
+    identity_delta: Array,
+    visible: NDArray[np.bool_],
+    ridge: float = 0.0,
 ) -> NDArray[np.float64]:
     """One photo's bounded expression coefficients given a fixed identity."""
     columns = basis.expression.shape[2]
     if not columns:
         return np.zeros(0)
+    design = basis.expression[visible].reshape(-1, columns)
     target = (view - basis.bind[basis.vertex_indices] - identity_delta)[visible]
-    return lsq_linear(
-        basis.expression[visible].reshape(-1, columns),
-        target.reshape(-1),
-        bounds=(-1.0, 1.0),
-    ).x
+    target = target.reshape(-1)
+    if ridge > 0.0:
+        design = np.vstack([design, np.sqrt(ridge) * np.eye(columns)])
+        target = np.concatenate([target, np.zeros(columns)])
+    return lsq_linear(design, target, bounds=(-1.0, 1.0)).x
 
 
 def fit_face_identity(
@@ -269,10 +275,18 @@ def fit_face_identity(
     clamped = float(np.linalg.norm(deltas, axis=1).max(initial=0.0)) > basis.max_shift
     if clamped:
         shrink = basis.max_shift / float(np.linalg.norm(deltas, axis=1).max())
-        coefficients = coefficients * shrink
-        deltas = basis.identity @ coefficients
+        bounded = coefficients * shrink
+        bounded_deltas = basis.identity @ bounded
+        while float(np.linalg.norm(bounded_deltas, axis=1).max(initial=0.0)) > (
+            basis.max_shift
+        ):
+            shrink = math.nextafter(shrink, 0.0)
+            bounded = coefficients * shrink
+            bounded_deltas = basis.identity @ bounded
+        coefficients = bounded
+        deltas = bounded_deltas
         view_expression = np.vstack(
-            [_solve_expression(basis, p, deltas, v) for p, v in prepared]
+            [_solve_expression(basis, p, deltas, v, ridge) for p, v in prepared]
         ).reshape(len(prepared), expression)
     full = np.zeros_like(basis.bind)
     full[basis.vertex_indices] = deltas

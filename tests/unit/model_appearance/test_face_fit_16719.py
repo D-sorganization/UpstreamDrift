@@ -151,6 +151,31 @@ def test_fit_clamps_to_the_bound_and_reports_residual(bind, core) -> None:
     assert fit.view_expression.shape == (len(views), 0)
 
 
+def test_fit_clamp_never_rounds_past_the_bound(bind, core) -> None:
+    vector = np.array([0.04, 0.03, 0.02])
+    column = np.tile(vector, (len(core), 1))
+    basis = FaceBasis(
+        bind, core, np.stack([column, column], axis=-1), np.zeros((len(core), 3, 0))
+    )
+    views = [bind[core] + np.tile(2.5 * vector, (len(core), 1))]
+    fit = fit_face_identity(basis, views, ridge=0.0)
+    assert fit.clamped
+    reach = float(np.linalg.norm(fit.identity.deltas, axis=1).max(initial=0.0))
+    assert reach <= DEFAULT_MAX_SHIFT_HEAD_LENGTHS
+    assert reach == pytest.approx(DEFAULT_MAX_SHIFT_HEAD_LENGTHS, rel=1e-12)
+
+
+def test_fit_clamp_on_morph_basis_never_exceeds_bound(bind, core) -> None:
+    basis = morph_basis(bind, core)
+    rng = np.random.default_rng(4242)
+    for _ in range(13):
+        c = rng.uniform(-1.0, 1.0, basis.identity.shape[2])
+        view = bind[core] + basis.identity @ c
+        fit = fit_face_identity(basis, [view], ridge=0.0)
+        reach = float(np.linalg.norm(fit.identity.deltas, axis=1).max(initial=0.0))
+        assert reach <= DEFAULT_MAX_SHIFT_HEAD_LENGTHS
+
+
 def test_basis_rejects_non_positive_or_non_finite_max_shift(bind, core) -> None:
     for bad_shift in (0.0, -0.01, float("inf"), float("nan")):
         with pytest.raises(ValueError, match="max_shift"):
