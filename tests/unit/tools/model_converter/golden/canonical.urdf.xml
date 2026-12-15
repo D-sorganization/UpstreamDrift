@@ -20,7 +20,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.15" length="0.2"/>
+        <cylinder radius="0.15" length="0.4"/>
       </geometry>
       <material name="mat_pelvis">
         <color rgba="0.8 0.6 0.4 1"/>
@@ -57,7 +57,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.12"/>
+        <cylinder radius="0.08" length="0.24"/>
       </geometry>
       <material name="mat_lumbar1">
         <color rgba="0.75 0.55 0.35 1"/>
@@ -94,7 +94,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.12"/>
+        <cylinder radius="0.08" length="0.24"/>
       </geometry>
       <material name="mat_lumbar2">
         <color rgba="0.74 0.54 0.34 1"/>
@@ -131,7 +131,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.12"/>
+        <cylinder radius="0.08" length="0.24"/>
       </geometry>
       <material name="mat_lumbar3">
         <color rgba="0.73 0.53 0.33 1"/>
@@ -154,7 +154,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.1"/>
+        <cylinder radius="0.08" length="0.2"/>
       </geometry>
       <material name="mat_thorax1">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -177,7 +177,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.1"/>
+        <cylinder radius="0.08" length="0.2"/>
       </geometry>
       <material name="mat_thorax2">
         <color rgba="0.68 0.48 0.28 1"/>
@@ -200,7 +200,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.08" length="0.1"/>
+        <cylinder radius="0.08" length="0.2"/>
       </geometry>
       <material name="mat_thorax3">
         <color rgba="0.66 0.46 0.26 1"/>
@@ -345,7 +345,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.05" length="0.14"/>
+        <cylinder radius="0.05" length="0.28"/>
       </geometry>
       <material name="mat_upper_arm_right">
         <color rgba="0.58 0.38 0.18 1"/>
@@ -396,7 +396,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.05" length="0.14"/>
+        <cylinder radius="0.05" length="0.28"/>
       </geometry>
       <material name="mat_upper_arm_left">
         <color rgba="0.58 0.38 0.18 1"/>
@@ -433,7 +433,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.045" length="0.13"/>
+        <cylinder radius="0.045" length="0.26"/>
       </geometry>
       <material name="mat_forearm_right">
         <color rgba="0.54 0.34 0.14 1"/>
@@ -470,7 +470,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.045" length="0.13"/>
+        <cylinder radius="0.045" length="0.26"/>
       </geometry>
       <material name="mat_forearm_left">
         <color rgba="0.54 0.34 0.14 1"/>
@@ -507,7 +507,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.04" length="0.095"/>
+        <cylinder radius="0.04" length="0.19"/>
       </geometry>
       <material name="mat_hand_right">
         <color rgba="0.5 0.3 0.12 1"/>
@@ -544,7 +544,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.04" length="0.095"/>
+        <cylinder radius="0.04" length="0.19"/>
       </geometry>
       <material name="mat_hand_left">
         <color rgba="0.5 0.3 0.12 1"/>
@@ -641,7 +641,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.06" length="0.215"/>
+        <cylinder radius="0.06" length="0.43"/>
       </geometry>
       <material name="mat_right_thigh">
         <color rgba="0.42 0.32 0.18 1"/>
@@ -664,7 +664,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.05" length="0.215"/>
+        <cylinder radius="0.05" length="0.43"/>
       </geometry>
       <material name="mat_right_shank">
         <color rgba="0.38 0.28 0.16 1"/>
@@ -775,7 +775,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.06" length="0.215"/>
+        <cylinder radius="0.06" length="0.43"/>
       </geometry>
       <material name="mat_left_thigh">
         <color rgba="0.42 0.32 0.18 1"/>
@@ -798,7 +798,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.05" length="0.215"/>
+        <cylinder radius="0.05" length="0.43"/>
       </geometry>
       <material name="mat_left_shank">
         <color rgba="0.38 0.28 0.16 1"/>
@@ -879,7 +879,7 @@
     <visual>
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
       <geometry>
-        <cylinder radius="0.015" length="0.5"/>
+        <cylinder radius="0.015" length="1"/>
       </geometry>
       <material name="mat_club_shaft">
         <color rgba="0.2 0.2 0.2 1"/>
