@@ -227,6 +227,7 @@ def compute_raw_fz_hysteresis(
 
 def zero_phase_filter_wrench_6d(times_s: ArrayLike, wrench_6d: ArrayLike | None = None, *, fs_hz: float | None = None, cutoff_hz: float | None = None, effective_cutoff_hz: float = 18.0, order: int = 2, strict_nyquist: bool = False) -> tuple[Array, FilterProvenance]:
     """Dual-pass zero-phase Butterworth 6D wrench filter; accepts (times, wrench) or (wrench, fs_hz=)."""
+    fs_in: float | None = None
     if wrench_6d is None:
         if fs_hz is None: raise GrfCopContractError("fs_hz must be finite > 0 for raw wrench input")
         fs_in = _as_scalar(fs_hz, "fs_hz")

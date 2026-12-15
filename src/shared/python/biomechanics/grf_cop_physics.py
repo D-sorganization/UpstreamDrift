@@ -126,9 +126,10 @@ def evaluate_cop_bos_margin(cop_xy: Any, bos_hull_xy: Any) -> CopBosMarginResult
     if cop.ndim != 2 or cop.shape[1] != 2: raise GrfCopContractError(f"cop_xy must have shape (T, 2), got {cop.shape}")
     polygon = [(float(px), float(py)) for px, py in hull]
     margins, valid = np.full(cop.shape[0], np.nan, dtype=np.float64), np.zeros(cop.shape[0], dtype=np.bool_)
-    for i, (x, y) in enumerate(cop):
+    for i in range(cop.shape[0]):
+        x, y = float(cop[i, 0]), float(cop[i, 1])
         if not (math.isfinite(x) and math.isfinite(y)): continue
-        margin = float(signed_distance_to_polygon_2d((float(x), float(y)), polygon))
+        margin = float(signed_distance_to_polygon_2d((x, y), polygon))
         margins[i], valid[i] = margin, margin >= 0.0
     return CopBosMarginResult(cop.copy(), valid, margins)
 
