@@ -14,7 +14,10 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    full_mass_matrix,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -138,23 +141,37 @@ class DriftControlDecomposer:
     def _compute_drift_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Zero-torque counterfactual (ZTCF) forward dynamics at the given state.
+
+        Preconditions:
+            ``qpos`` and ``qvel`` are not None and match ``model.nq``/``model.nv``.
+
+        Postconditions:
+            The returned drift acceleration is the forward ``data.qacc`` with
+            applied actuator torque disabled, and ``model.opt.disableflags`` is
+            unchanged.
+        """
         if qpos is None:
             raise ValueError("qpos must be provided")
         self._data_drift.qpos[:] = qpos
         self._data_drift.qvel[:] = qvel
         self._data_drift.ctrl[:] = 0
 
-        mujoco.mj_forward(self.model, self._data_drift)
+        # Drift is ZTCF: applied torque explicitly zero. ctrl=0 alone still
+        # applies torque for position servos (kp>0, q!=0), so disable
+        # actuation for both the observed and rest forwards.
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+            mujoco.mj_forward(self.model, self._data_drift)
 
-        M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
+            M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
 
-        bias_drift = self._data_drift.qfrc_bias.copy()
-        # Drift oracle: forward dynamics with zero control at the same state.
-        qacc_drift = self._data_drift.qacc.copy()
+            bias_drift = self._data_drift.qfrc_bias.copy()
+            # Drift oracle: forward dynamics at zero actuator torque.
+            qacc_drift = self._data_drift.qacc.copy()
 
-        self._data_drift.qvel[:] = 0
-        mujoco.mj_forward(self.model, self._data_drift)
-        gravity_bias = self._data_drift.qfrc_bias.copy()
+            self._data_drift.qvel[:] = 0
+            mujoco.mj_forward(self.model, self._data_drift)
+            gravity_bias = self._data_drift.qfrc_bias.copy()
 
         coriolis_bias = bias_drift - gravity_bias
 

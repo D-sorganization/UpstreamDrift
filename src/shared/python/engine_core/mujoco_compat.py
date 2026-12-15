@@ -9,11 +9,43 @@ import guards remain satisfied.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
 
-__all__ = ["copy_mjdata_state", "full_mass_matrix"]
+__all__ = ["actuation_disabled", "copy_mjdata_state", "full_mass_matrix"]
+
+
+@contextmanager
+def actuation_disabled(model: Any, disable_bit: int) -> Iterator[None]:
+    """Disable applied actuator torque for the enclosed forwards.
+
+    ``ctrl = 0`` does not zero actuator torque for position or velocity servo
+    actuators (``kp > 0`` still applies force whenever ``q != 0``), so
+    zero-torque counterfactuals (ZTCF/drift) must set ``mjDSBL_ACTUATION``
+    instead of merely zeroing ``ctrl``.
+
+    Preconditions:
+        - ``model`` is not None and has ``opt.disableflags``.
+        - ``disable_bit`` is the caller's non-negative
+          ``mjtDisableBit.mjDSBL_ACTUATION`` value.
+
+    Postconditions:
+        - ``model.opt.disableflags`` is restored to its entry value even if
+          the enclosed block raises.
+    """
+    if model is None:
+        raise ValueError("model must be provided")
+    if disable_bit < 0:
+        raise ValueError(f"disable_bit must be >= 0, got {disable_bit}")
+    saved = model.opt.disableflags
+    model.opt.disableflags = saved | int(disable_bit)
+    try:
+        yield
+    finally:
+        model.opt.disableflags = saved
 
 
 def copy_mjdata_state(dst: Any, src: Any) -> None:

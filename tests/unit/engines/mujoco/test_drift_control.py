@@ -10,6 +10,47 @@ from mujoco_humanoid_golf.drift_control import (
     DriftControlResult,
 )
 
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+
+POSITION_SERVO_XML = """
+<mujoco model="position_servo_drift">
+    <option timestep="0.001" gravity="0 0 -9.80665"/>
+    <worldbody>
+        <body name="link" pos="0 0 1.0">
+            <joint name="hinge" type="hinge" axis="0 1 0" damping="0.1"/>
+            <inertial pos="0 0 -0.3" mass="1.5" diaginertia="0.05 0.05 0.005"/>
+            <geom type="capsule" fromto="0 0 0 0 0 -0.6" size="0.03"
+                  contype="0" conaffinity="0"/>
+        </body>
+    </worldbody>
+    <actuator>
+        <position name="servo" joint="hinge" kp="25.0" kv="1.5"/>
+    </actuator>
+</mujoco>
+"""
+
+
+def _forward_qacc(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    ctrl: np.ndarray,
+    disable_actuation: bool,
+) -> tuple[np.ndarray, mujoco.MjData]:
+    """Independent oracle: forward qacc, optionally with actuator torque disabled."""
+    data = mujoco.MjData(model)
+    data.qpos[:] = qpos
+    data.qvel[:] = qvel
+    data.ctrl[:] = ctrl
+    saved = model.opt.disableflags
+    if disable_actuation:
+        model.opt.disableflags = saved | int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+    try:
+        mujoco.mj_forward(model, data)
+    finally:
+        model.opt.disableflags = saved
+    return np.array(data.qacc, dtype=np.float64, copy=True), data
+
 
 @pytest.fixture
 def simple_pendulum_model() -> mujoco.MjModel:
@@ -194,6 +235,43 @@ class TestDriftControlDecomposer:
         assert np.allclose(result1.drift_acceleration, result2.drift_acceleration)
         assert np.allclose(result1.control_acceleration, result2.control_acceleration)
         assert abs(result1.residual - result2.residual) < 1e-10
+
+    def test_drift_zeroes_position_servo_actuator_torque(self) -> None:
+        """Drift is ZTCF: actuator torque must be zero, not merely ``ctrl=0``.
+
+        A position servo (``kp>0``) applies ``kp*(ctrl-q)`` torque even at
+        ``ctrl=0`` when ``q != 0``, so ``ctrl=0`` is not zero torque. The drift
+        acceleration must equal forward dynamics with ``mjDSBL_ACTUATION``.
+        """
+        model = mujoco.MjModel.from_xml_string(POSITION_SERVO_XML)
+        decomposer = DriftControlDecomposer(model)
+        qpos = np.array([0.7])
+        qvel = np.array([0.4])
+        ctrl = np.array([0.0])
+
+        expected_drift, servo_data = _forward_qacc(
+            model, qpos, qvel, ctrl, disable_actuation=True
+        )
+        assert abs(servo_data.qfrc_actuator[0]) < 1e-12
+
+        ctrl_zero, ctrl_zero_data = _forward_qacc(
+            model, qpos, qvel, ctrl, disable_actuation=False
+        )
+        assert not np.allclose(ctrl_zero, expected_drift, atol=1e-9), (
+            "fixture must distinguish ctrl=0 from disabled actuation"
+        )
+
+        result = decomposer.decompose(qpos, qvel, ctrl)
+        np.testing.assert_allclose(
+            result.drift_acceleration, expected_drift, rtol=1e-11, atol=1e-11
+        )
+
+        # The servo torque at ctrl=0 is actuation, so it belongs to control.
+        mass = full_mass_matrix(mujoco, model, ctrl_zero_data)
+        expected_control = np.linalg.solve(mass, ctrl_zero_data.qfrc_actuator)
+        np.testing.assert_allclose(
+            result.control_acceleration, expected_control, rtol=1e-11, atol=1e-11
+        )
 
 
 @pytest.mark.integration
