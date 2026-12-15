@@ -295,6 +295,7 @@ _LAZY_EXPORTS = {
 
 
 def compute_total_work(*args: Any, **kwargs: Any) -> float:
+    """Lazy-forward to :func:`.compute_total_work.compute_total_work`."""
     from .compute_total_work import compute_total_work as _compute_total_work
 
     return _compute_total_work(*args, **kwargs)
@@ -307,6 +308,7 @@ def load_body_target(
     marker_set: Sequence[str] | None = None,
     impact_source: Any | None = None,
 ) -> Any:
+    """Lazy-forward to :func:`.load_body_target.load_body_target`."""
     from .load_body_target import load_body_target as _load_body_target
 
     return _load_body_target(
@@ -315,6 +317,7 @@ def load_body_target(
 
 
 def load_body_target_c3d(*args: Any, **kwargs: Any) -> Any:
+    """Lazy-forward to :func:`.load_body_target.load_body_target_c3d`."""
     from .load_body_target import load_body_target_c3d as _load_body_target_c3d
 
     return _load_body_target_c3d(*args, **kwargs)
