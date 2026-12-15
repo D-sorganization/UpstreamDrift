@@ -23,7 +23,10 @@ class DriftControlMixin:
     if TYPE_CHECKING:
         sim: Any
 
-        is_initialized: bool
+        # is_initialized: read-only property provided by EngineInitMixin
+        @property
+        def is_initialized(self) -> bool: ...
+
         get_state: Callable[[], tuple[np.ndarray, np.ndarray]]
         set_state: Callable[[np.ndarray, np.ndarray], None]
         compute_mass_matrix: Callable[[], np.ndarray]

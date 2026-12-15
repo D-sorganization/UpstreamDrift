@@ -905,11 +905,9 @@ class VisualizationTab(VisualizationTabScalarOverlaysMixin, QtWidgets.QWidget):
     def on_open_meshcat(self) -> None:
         require(self.sim_widget is not None, "sim_widget is set")
         """Open the Meshcat visualizer in the default browser."""
-        if (
-            hasattr(self.sim_widget, "meshcat_adapter")
-            and self.sim_widget.meshcat_adapter
-        ):  # noqa: E501
-            self.sim_widget.open_meshcat_browser()
+        adapter = getattr(self.sim_widget, "meshcat_adapter", None)
+        if adapter is not None:
+            adapter.open_browser()
         else:
             QtWidgets.QMessageBox.warning(
                 self, "Meshcat", "Meshcat adapter not initialized or not available."
