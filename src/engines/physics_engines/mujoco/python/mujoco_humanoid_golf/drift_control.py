@@ -9,32 +9,20 @@ design guidelines Section F. It decomposes motion and acceleration into:
 Reference: docs/assessments/project_design_guidelines.qmd Section F
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 
 import mujoco
 import numpy as np
 
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    full_mass_matrix,
+    require_model_and_data,
+    require_strict_float64_vector,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
-
-
-@contextmanager
-def _zero_actuator_torque(model: mujoco.MjModel) -> Iterator[None]:
-    """Generate no actuator force inside the block, restoring the model as found.
-
-    ``mjDSBL_ACTUATION`` is model-level state shared with the caller, so the
-    previous flag word is restored on every exit path, exceptions included.
-    """
-    saved_flags = int(model.opt.disableflags)
-    model.opt.disableflags = saved_flags | int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
-    try:
-        yield
-    finally:
-        model.opt.disableflags = saved_flags
 
 
 @dataclass
@@ -71,6 +59,22 @@ class DriftControlResult:
     control_actuation_component: np.ndarray
     control_constraint_component: np.ndarray | None
 
+    # Spec §4 oracle names (#16527): aliases of the canonical fields above.
+    @property
+    def qacc_full(self) -> np.ndarray:
+        """Alias of ``full_acceleration`` (independent ``data.qacc`` oracle)."""
+        return self.full_acceleration
+
+    @property
+    def qacc_drift(self) -> np.ndarray:
+        """Alias of ``drift_acceleration`` (zero-control oracle)."""
+        return self.drift_acceleration
+
+    @property
+    def qacc_control(self) -> np.ndarray:
+        """Alias of ``control_acceleration``."""
+        return self.control_acceleration
+
 
 class DriftControlDecomposer:
     """Decompose acceleration into drift and control components (Guideline F).
@@ -96,14 +100,21 @@ class DriftControlDecomposer:
         >>> print(f"Control contribution: {result.control_acceleration}")
     """
 
-    def __init__(self, model: mujoco.MjModel) -> None:
+    def __init__(
+        self, model: mujoco.MjModel, data: mujoco.MjData | None = None
+    ) -> None:
         """Initialize decomposer.
 
         Args:
             model: MuJoCo model
+            data: Optional caller ``MjData`` (shape-validated against
+                ``model.nq``; analysis always uses private copies so caller
+                state cannot mutate a decomposition mid-flight).
+                Validation-only compatibility parameter: it is not retained
+                or read after construction, so mutating it afterwards
+                cannot affect any decomposition result.
         """
-        if model is None:
-            raise ValueError("model must be provided")
+        require_model_and_data(model, data)
         self.model = model
 
         # Create private data structures for thread-safe analysis
@@ -161,10 +172,10 @@ class DriftControlDecomposer:
         self._data_drift.qvel[:] = qvel
         self._data_drift.ctrl[:] = 0
 
-        # Zero torque, not zero command: a position/velocity servo still emits
-        # kp*(ctrl - (q - q0)) - kv*qdot at ctrl=0, which belongs to the control
-        # term and would otherwise leak into drift (#16729).
-        with _zero_actuator_torque(self.model):
+        # Drift is ZTCF: applied torque explicitly zero (SPEC section 4).
+        # ctrl=0 alone still applies torque for position servos (kp>0, q!=0)
+        # and would leak that control term into drift (#16729).
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
             mujoco.mj_forward(self.model, self._data_drift)
 
             M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
@@ -227,8 +238,10 @@ class DriftControlDecomposer:
         Raises:
             ValueError: If superposition fails (residual > 1e-5)
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
+        # DbC-16527-01/02 pre-coercion hygiene, before any array assignment.
+        qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
+        qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
+        ctrl = require_strict_float64_vector(ctrl, "ctrl", length=self.model.nu)
         qacc_full = self._compute_full_acceleration(qpos, qvel, ctrl)
 
         qacc_drift, _, qacc_drift_gravity, qacc_drift_velocity = (
