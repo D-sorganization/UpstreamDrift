@@ -13,6 +13,7 @@ from src.shared.python.loop_nullspace.capacity import (
     CapacityVector,
     capacity_for,
 )
+from tests.unit.loop_nullspace._cited_capacity_values import CITED_VALUES
 
 pytestmark = pytest.mark.unit
 
@@ -238,49 +239,14 @@ def test_sagittal_spine_and_neck_signs_follow_frame_geometry() -> None:
 # --- NSX-04 slice: lower-limb anatomical slots (#12553) -----------------------
 _REGISTRY = ROOT / "src/config/loop_nullspace_registry.json"
 _ANATOMICAL = ("hip_adduction", "hip_rotation", "subtalar_angle", "mtp_angle")
-# (slot, direction) -> (citation id, cited Nm). Subtalar: da Fonseca 2025 Table 6,
-# male mean peak torque (inversion 37.0, eversion 33.4). MTP flexion: Saeki 2021
-# Results, first MTP 11.6 + second-fifth MTP 8.0 Nm.
-_G = 9.80665
-_H = 1.71
-_M = 78.0
-
-
-def _bw_ref_tau(coefficient: float) -> float:
-    """Match registry rounding: coefficient to 6 decimals, tau at 78 kg / 1.71 m."""
-    c = round(coefficient, 6)
-    return round(c * _M * _G * _H, 2)
-
-
-_abd_coeff = ((1.82 + 1.84) / 2) / (_G * _H)
-_add_coeff = ((1.98 + 1.70) / 2) / (_G * _H)
-_COH_M, _COH_H = 69.9, 1.7
-_ir_coeff = 68.0 / (_COH_M * _G * _COH_H)
-_er_coeff = 50.0 / (_COH_M * _G * _COH_H)
-_HIP_ADD_NEG = _bw_ref_tau(_abd_coeff)
-_HIP_ADD_POS = _bw_ref_tau(_add_coeff)
-_HIP_ROT_NEG = _bw_ref_tau(_ir_coeff)
-_HIP_ROT_POS = _bw_ref_tau(_er_coeff)
+# (slot, direction) -> (citation id, cited Nm) for the lower-limb anatomical
+# slots, derived from the single printed-value table (da Fonseca 2025, Saeki
+# 2021, Swake 2026, Goncalves 2021) that also generates the all-VERIFIED
+# reproducing tests in test_capacity_cited_values_12553.py.
 _CITED = {
-    **{(f"subtalar_angle_{s}", "positive"): ("CIT-DAFONSECA-2025", 37.0) for s in "lr"},
-    **{(f"subtalar_angle_{s}", "negative"): ("CIT-DAFONSECA-2025", 33.4) for s in "lr"},
-    **{(f"mtp_angle_{s}", "positive"): ("CIT-SAEKI-2021", 19.6) for s in "lr"},
-    **{
-        (f"hip_adduction_{s}", "negative"): ("CIT-SWAKE-2026", _HIP_ADD_NEG)
-        for s in "lr"
-    },
-    **{
-        (f"hip_adduction_{s}", "positive"): ("CIT-SWAKE-2026", _HIP_ADD_POS)
-        for s in "lr"
-    },
-    **{
-        (f"hip_rotation_{s}", "negative"): ("CIT-GONCALVES-2021", _HIP_ROT_NEG)
-        for s in "lr"
-    },
-    **{
-        (f"hip_rotation_{s}", "positive"): ("CIT-GONCALVES-2021", _HIP_ROT_POS)
-        for s in "lr"
-    },
+    key: (value.citation_id, value.expected_nm)
+    for key, value in CITED_VALUES.items()
+    if key[0].startswith(_ANATOMICAL)
 }
 
 

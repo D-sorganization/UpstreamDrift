@@ -25,6 +25,17 @@ Invariants enforced in CI:
 - Every `UNVERIFIED` row has `citation_id: null` and non-empty `source.note` plus
   `rationale` (see `test_every_unverified_slot_has_a_specific_reason` in
   `tests/unit/loop_nullspace/test_capacity.py`).
+- Every `VERIFIED` row has a reproducing test. The printed-value table
+  `tests/unit/loop_nullspace/_cited_capacity_values.py` records, per
+  `(joint_slot, direction)`, the citation id, the numbers as the source prints
+  them and the rule that turns them into the stored capacity (absolute N·m,
+  summed N·m, Anderson 2007 C1 × body weight × height, mean N·m/kg, or a
+  cohort-normalized N·m). `test_capacity_cited_values_12553.py` requires that
+  table to equal the `VERIFIED` set (60 of 60 rows), that each printed number is
+  quoted in `source.location` (for Anderson C1 rows: the named Table 3 row and
+  the stored coefficient), and that `capacity_for` reproduces the value at the
+  78.0 kg / 1.71 m reference subject. Promote a row by adding its table entry
+  first (red), then the registry row.
 
 ## Evidence Intake: Rev1 Torque-Capacity Drop
 
