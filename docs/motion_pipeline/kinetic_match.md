@@ -71,6 +71,9 @@ The arms and club form a closed loop, so infinitely many force sets produce
 the same motion. The result is one solution in that null space, chosen by the
 objective and its weights in the settings. It is not unique and it is not
 measured. State the objective with any figure that shows these forces.
+Native exporter clips do this on every frame: below the replay-mode line,
+the HUD prints the receipt's `null_space` note, and a receipt with a blank
+note stops the export instead of rendering forces without it.
 
 ## Reading the Receipt
 

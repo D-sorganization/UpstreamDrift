@@ -93,3 +93,44 @@ def replay_mode_of(bundle: Any) -> ReplayMode:
 def hud_line_of(bundle: Any) -> str:
     """The HUD line for the replay mode recorded in ``bundle``."""
     return hud_line(replay_mode_of(bundle))
+
+
+def null_space_prefix() -> str:
+    """HUD text before a recorded null-space note."""
+    return str(_read()["null_space_prefix"])
+
+
+def null_space_hud_line(bundle: Any) -> str | None:
+    """The HUD line stating the bundle's recorded null-space note (#15685, K4).
+
+    A kinetic match writes one solution in the null space of the closed arm
+    loop and records which controller or objective chose it. Returns ``None``
+    for a kinematic replay (no forces are shown) or a bundle with no
+    kinetic-match receipt. Raises ``ValueError`` when the receipt is not a
+    mapping or its note is missing, blank or not text, so a forces render
+    never drops the note silently.
+    """
+    if replay_mode_of(bundle) is ReplayMode.KINEMATIC:
+        return None
+    settings = _read()
+    provenance = getattr(bundle, "provenance", None) or {}
+    receipt_key = settings["receipt_key"]
+    if receipt_key not in provenance:
+        return None
+    receipt = provenance[receipt_key]
+    if not isinstance(receipt, dict):
+        raise ValueError(f"{receipt_key} receipt must be a mapping")
+    note = receipt.get(settings["null_space_key"])
+    if not isinstance(note, str) or not note.strip():
+        raise ValueError(f"{receipt_key} receipt has no null-space note")
+    return f"{settings['null_space_prefix']}{note.strip()}"
+
+
+def hud_lines_of(bundle: Any) -> tuple[str, ...]:
+    """Replay-mode line, then the null-space note when the bundle records one.
+
+    Postcondition: the first line is always :func:`hud_line_of`.
+    """
+    note = null_space_hud_line(bundle)
+    mode = hud_line_of(bundle)
+    return (mode,) if note is None else (mode, note)

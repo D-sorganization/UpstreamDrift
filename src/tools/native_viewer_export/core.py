@@ -988,7 +988,7 @@ def _export_clip(
     writers: dict[str, ClipWriter] = {}
     glyph_counts: list[int] = []
     viewer = VIEWER_NAMES.get(engine, engine)
-    fixed = (*shot_setup.hud_lines(settings), replay_mode.hud_line_of(swing.bundle))
+    fixed = (*shot_setup.hud_lines(settings), *replay_mode.hud_lines_of(swing.bundle))
     key_entries = _key_entries(shown_feed, settings, flight)
     frames = 0
     try:

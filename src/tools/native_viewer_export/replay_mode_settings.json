@@ -9,8 +9,14 @@
     "unknown_replay_mode": "Unknown Replay Mode (provenance not recorded)"
   },
   "hud_prefix": "Replay: ",
+  "receipt_key": "kinetic_match",
+  "null_space_key": "null_space",
+  "null_space_prefix": "Null space: ",
   "sources": {
     "provenance_key": "Bundle provenance field a writer sets to declare a dynamics mode. No writer sets it for open-loop today, so an open-loop bundle must declare it. The kinetic match (motion_matching/kinetic_match.py) declares inverse_dynamics.",
-    "controller_key": "Provenance field the closed-loop bundle writer (motion_matching/same_input/reference.py) always records: its presence with non-zero efforts means a feedback tracker produced the efforts."
+    "controller_key": "Provenance field the closed-loop bundle writer (motion_matching/same_input/reference.py) always records: its presence with non-zero efforts means a feedback tracker produced the efforts.",
+    "receipt_key": "Bundle provenance field the kinetic match (motion_matching/kinetic_match.py) writes its receipt to, for both inverse_dynamics_allocation and feedback_tracked_dynamics (#15685).",
+    "null_space_key": "Receipt field naming which controller or objective chose this one solution in the null space of the closed arm loop. K4 (#15685) requires it in the HUD of every forces render, next to the replay-mode label.",
+    "null_space_prefix": "HUD text before the recorded null-space note."
   }
 }
