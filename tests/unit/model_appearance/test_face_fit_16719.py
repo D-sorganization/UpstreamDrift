@@ -148,6 +148,7 @@ def test_fit_clamps_to_the_bound_and_reports_residual(bind, core) -> None:
         DEFAULT_MAX_SHIFT_HEAD_LENGTHS, rel=1e-9
     )
     assert float(fit.view_rms[0]) > 0.01
+    assert fit.view_expression.shape == (len(views), 0)
 
 
 def test_fit_rejects_malformed_observations(bind, core) -> None:

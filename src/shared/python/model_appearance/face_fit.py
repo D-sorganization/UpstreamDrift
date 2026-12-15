@@ -268,7 +268,7 @@ def fit_face_identity(
         deltas = basis.identity @ coefficients
         view_expression = np.vstack(
             [_solve_expression(basis, p, deltas, v) for p, v in prepared]
-        )
+        ).reshape(len(prepared), expression)
     full = np.zeros_like(basis.bind)
     full[basis.vertex_indices] = deltas
     rms = []
