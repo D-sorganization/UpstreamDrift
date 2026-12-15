@@ -21,7 +21,12 @@ import numpy as np
 from src.shared.python.engine_core.counterfactual_contract import (
     COUNTERFACTUAL_DEFINITION_VERSION,
 )
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    full_mass_matrix,
+    require_model_and_data,
+    require_strict_float64_vector,
+)
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -95,14 +100,20 @@ class CounterfactualAnalyzer:
         >>> # Delta is the drift (observed minus control)
     """
 
-    def __init__(self, model: mujoco.MjModel) -> None:
+    def __init__(
+        self, model: mujoco.MjModel, data: mujoco.MjData | None = None
+    ) -> None:
         """Initialize counterfactual analyzer.
 
         Args:
             model: MuJoCo model
+            data: Optional caller ``MjData`` (shape-validated against
+                ``model.nq``; analysis always uses private copies).
+                Validation-only compatibility parameter: it is not retained
+                or read after construction, so mutating it afterwards
+                cannot affect any analysis result.
         """
-        if model is None:
-            raise ValueError("model must be provided")
+        require_model_and_data(model, data)
         self.model = model
 
         # Thread-safe data structures
@@ -137,23 +148,51 @@ class CounterfactualAnalyzer:
         qpos: np.ndarray,
         qvel: np.ndarray | float,
         ctrl: np.ndarray | float,
-        *,
-        include_actuation: bool,
     ) -> np.ndarray:
-        """Load ``(qpos, qvel, ctrl)`` into ``data`` and solve M qacc = f.
+        """Load ``(qpos, qvel, ctrl)`` into ``data``; return oracle ``qacc``.
 
-        ``f`` is ``qfrc_actuator - qfrc_bias`` when ``include_actuation`` and
-        ``-qfrc_bias`` otherwise.
+        DbC-16527-02 (#16537): the acceleration is read from an independent
+        ``mj_forward`` evaluation, so passive spring/damping and constraint
+        forces are included (a mass-matrix ``M^-1(tau - bias)`` solve omits
+        them and silently disagreed with ``data.qacc`` on damped models).
+        Actuation is selected by the ``ctrl`` load itself: pass the observed
+        control for the full acceleration or ``0`` for the drift.
         """
         data.qpos[:] = qpos
         data.qvel[:] = qvel
         data.ctrl[:] = ctrl
         mujoco.mj_forward(self.model, data)
-        mass = full_mass_matrix(mujoco, self.model, data)
-        force = -data.qfrc_bias
-        if include_actuation:
-            force = data.qfrc_actuator - data.qfrc_bias
-        return np.linalg.solve(mass, force)
+        return np.array(data.qacc, dtype=np.float64, copy=True)
+
+    def _forward_acceleration_zero_actuation(
+        self,
+        data: mujoco.MjData,
+        qpos: np.ndarray,
+        qvel: np.ndarray | float,
+    ) -> np.ndarray:
+        """Oracle ``qacc`` with applied actuator torque explicitly zero.
+
+        SPEC section 4: ZTCF sets applied torque to zero. Loading
+        ``ctrl=0`` is insufficient for position/velocity servos
+        (``kp>0`` still applies torque when ``q != 0``), so actuation is
+        disabled via ``mjDSBL_ACTUATION`` (saved/restored) instead.
+        """
+        data.qpos[:] = qpos
+        data.qvel[:] = qvel
+        data.ctrl[:] = 0
+        with actuation_disabled(self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)):
+            mujoco.mj_forward(self.model, data)
+        return np.array(data.qacc, dtype=np.float64, copy=True)
+
+    def _validate_state(
+        self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """DbC-16527-01/02 pre-coercion hygiene for public entry points."""
+        return (
+            require_strict_float64_vector(qpos, "qpos", length=self.model.nq),
+            require_strict_float64_vector(qvel, "qvel", length=self.model.nv),
+            require_strict_float64_vector(ctrl, "ctrl", length=self.model.nu),
+        )
 
     def _validated_observed_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray, ctrl: np.ndarray
@@ -172,9 +211,7 @@ class CounterfactualAnalyzer:
             raise ValueError("qpos must be provided")
         if len(ctrl) != self.model.nu:
             raise ValueError(f"ctrl must have length {self.model.nu}, got {len(ctrl)}")
-        return self._forward_acceleration(
-            self._data_observed, qpos, qvel, ctrl, include_actuation=True
-        )
+        return self._forward_acceleration(self._data_observed, qpos, qvel, ctrl)
 
     def ztcf(
         self,
@@ -205,13 +242,14 @@ class CounterfactualAnalyzer:
         Returns:
             CounterfactualResult with torque attribution
         """
+        qpos, qvel, ctrl = self._validate_state(qpos, qvel, ctrl)
         # 1. Compute OBSERVED acceleration (with control)
         qacc_observed = self._validated_observed_acceleration(qpos, qvel, ctrl)
 
-        # 2. Compute COUNTERFACTUAL acceleration (zero control)
-        # Counterfactual acceleration: M * qacc = -bias (ZERO TORQUE)
-        qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, qvel, 0, include_actuation=False
+        # 2. Compute COUNTERFACTUAL acceleration (zero applied torque).
+        # ctrl=0 alone is not zero torque for position servos (kp>0, q!=0).
+        qacc_counterfactual = self._forward_acceleration_zero_actuation(
+            self._data_counterfactual, qpos, qvel
         )
 
         # 3. Compute DELTA (causal attribution to torques)
@@ -256,14 +294,8 @@ class CounterfactualAnalyzer:
         ``ctrl`` names the legacy parameter; the vector is generalized force
         ``τ`` with ``nv`` entries, not MuJoCo actuator commands (``nu``).
         """
-        if qpos is None or ctrl is None:
-            raise ValueError("qpos and ctrl must be provided")
-        tau_arr = np.asarray(ctrl, dtype=float).reshape(-1)
-        if tau_arr.size != self.model.nv:
-            raise ValueError(
-                f"tau must have {self.model.nv} generalized-force entries, "
-                f"got {tau_arr.size}"
-            )
+        qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
+        tau_arr = require_strict_float64_vector(ctrl, "tau", length=self.model.nv)
         self._data_counterfactual.qpos[:] = qpos
         self._data_counterfactual.qvel[:] = 0
         self._data_counterfactual.ctrl[:] = 0
@@ -317,6 +349,7 @@ class CounterfactualAnalyzer:
         Returns:
             CounterfactualResult with the control component
         """
+        qpos, qvel, ctrl = self._validate_state(qpos, qvel, ctrl)
         qacc_observed = self._validated_observed_acceleration(qpos, qvel, ctrl)
         qacc_counterfactual = self._control_acceleration(
             self._data_counterfactual, qpos, ctrl
@@ -364,13 +397,13 @@ class CounterfactualAnalyzer:
         the acceleration at ``qpos`` with velocity and control both zero. The
         difference is the velocity-dependent (Coriolis/centrifugal) effect.
         """
-        if qpos is None:
-            raise ValueError("qpos must be provided")
-        qacc_observed = self._forward_acceleration(
-            self._data_observed, qpos, qvel, 0, include_actuation=False
+        qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
+        qvel = require_strict_float64_vector(qvel, "qvel", length=self.model.nv)
+        qacc_observed = self._forward_acceleration_zero_actuation(
+            self._data_observed, qpos, qvel
         )
-        qacc_counterfactual = self._forward_acceleration(
-            self._data_counterfactual, qpos, 0, 0, include_actuation=False
+        qacc_counterfactual = self._forward_acceleration_zero_actuation(
+            self._data_counterfactual, qpos, 0
         )
         delta_qacc = qacc_observed - qacc_counterfactual
         return CounterfactualResult(

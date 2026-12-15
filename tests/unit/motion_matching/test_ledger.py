@@ -238,3 +238,34 @@ def test_extract_horizon_s_prefers_dynamics_duration_over_elapsed_s() -> None:
         "elapsed_s": 326.2,
     }
     assert extract_horizon_s(payload_no_dynamics) is None
+
+
+@pytest.mark.unit
+def test_subject_presets_segment_fit_receipt_is_classified_and_unverified() -> None:
+    """Subject-preset segment-fit receipts classify under anthropometry with UNVERIFIED status."""
+    from src.shared.python.motion_matching.ledger import (
+        classify_receipt,
+        extract_acceptance,
+    )
+
+    payload = {
+        "schema_version": "segment-fit-receipt/1",
+        "verdict": "BLOCKED",
+    }
+    engine, lane, capture, reason = classify_receipt(
+        "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+        payload,
+    )
+    assert lane == "anthropometry"
+    assert engine == "opensim"
+    assert capture == "driver"
+    assert reason is None
+
+    block = extract_acceptance(
+        "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+        payload,
+        None,
+    )
+    assert block is not None
+    assert block["is_physically_accepted"] is False
+    assert block["status"] == "UNVERIFIED"

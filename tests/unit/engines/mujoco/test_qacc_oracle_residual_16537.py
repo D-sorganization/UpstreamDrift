@@ -113,11 +113,8 @@ class TestCounterfactualQaccOracle:
         analyzer = CounterfactualAnalyzer(contact_free_pendulum)
         original = analyzer._forward_acceleration
 
-        def corrupted(data, qpos, qvel, ctrl, *, include_actuation):
-            return (
-                original(data, qpos, qvel, ctrl, include_actuation=include_actuation)
-                + 2.0
-            )
+        def corrupted(data, qpos, qvel, ctrl):
+            return original(data, qpos, qvel, ctrl) + 2.0
 
         analyzer._forward_acceleration = corrupted  # type: ignore[method-assign]
         result = analyzer.ztcf(np.array([np.pi / 4]), np.array([1.0]), np.array([0.5]))
