@@ -10,11 +10,20 @@ import pytest
 from scripts.research.proximal_distal_energy.verify_wscg_export_parity import (
     CASE_NAMES,
     ParityError,
+    REFERENCE_DIRECTORY,
     compare_case,
     compare_directories,
+    load_export,
 )
 
 pytestmark = pytest.mark.unit
+
+# Claude exact-head CHANGES_REQUESTED at 19fe6a59e6 finding 2: the gate is only
+# meaningful if the shipped reference really is full-swing resolution. Measured
+# from the tracked archive, BASE/ZTCF/DELTA .mat tables are 2801 rows.
+REFERENCE_SHAPE = (2801, 76)
+# generate_ztcf_data emits one row per killswitch activation (0..28 s).
+ZTCF_SWEEP_ROWS = 29
 
 HEADER = ("time_s", "force_x_n", "force_y_n")
 VALUES = np.array([[0.0, 1.0, 2.0], [0.1, 3.0, 4.0]])
@@ -85,3 +94,47 @@ def test_incomplete_cache_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="must contain exactly"):
         compare_directories(write_cache(tmp_path / "reference"), tmp_path / "candidate")
+
+
+def write_shaped_case(path: Path, header: tuple[str, ...], values: np.ndarray) -> Path:
+    """Write one candidate CSV carrying the reference header and given values."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(path, values, delimiter=",", header=",".join(header), comments="")
+    return path
+
+
+def test_shipped_reference_cache_is_full_swing_resolution() -> None:
+    """Claude finding 2 evidence: certify the reference the gate compares against."""
+    for case in CASE_NAMES:
+        names, values = load_export(REFERENCE_DIRECTORY / f"{case}.csv")
+        assert values.shape == REFERENCE_SHAPE, case
+        assert len(names) == REFERENCE_SHAPE[1], case
+
+
+def test_gate_rejects_pipeline_killswitch_sweep_height(tmp_path: Path) -> None:
+    """A pipeline-shaped ZTCF sweep cannot satisfy the archived-cache gate.
+
+    The killswitch sweep carries one row per activation while the portable
+    cache stores the uniformly resampled full-swing table, so the gate must
+    reject it on shape rather than silently comparing a partial table.
+    """
+    reference = REFERENCE_DIRECTORY / "ztcf.csv"
+    header, reference_values = load_export(reference)
+    sweep = np.zeros((ZTCF_SWEEP_ROWS, len(header)))
+    candidate = write_shaped_case(tmp_path / "candidate" / "ztcf.csv", header, sweep)
+
+    with pytest.raises(ParityError, match=r"shape changed to \(29, 76\)"):
+        compare_case(reference, candidate)
+
+
+def test_gate_accepts_full_resolution_tables(tmp_path: Path) -> None:
+    """The gate passes only when the candidate carries the cache's resolution."""
+    reference = REFERENCE_DIRECTORY / "ztcf.csv"
+    header, reference_values = load_export(reference)
+    candidate = write_shaped_case(
+        tmp_path / "candidate" / "ztcf.csv", header, reference_values
+    )
+
+    case, rows, columns = compare_case(reference, candidate)
+
+    assert (case, rows, columns) == ("ztcf", *REFERENCE_SHAPE)

@@ -1,47 +1,29 @@
-function export_two_hand_wscg_tables(output_directory, tables)
+function export_two_hand_wscg_tables(output_directory)
 %EXPORT_TWO_HAND_WSCG_TABLES Export a portable two-hand evidence cache.
 %
-%   export_two_hand_wscg_tables(output_directory) reads the archived WSCG
-%   BASE, ZTCF, and DELTA MATLAB tables and writes only the columns required
-%   for the planar wrench audit.
-%
-%   export_two_hand_wscg_tables(output_directory, tables) instead exports the
-%   supplied in-memory struct with BASE, ZTCF, and DELTA table fields, so a
-%   pipeline run can certify exactly the tables it just computed.  In both
-%   forms the source MAT files remain unchanged.  Run from the repository
-%   root with, for example:
+%   Reads the archived WSCG BASE, ZTCF, and DELTA MATLAB tables and writes
+%   only the columns required for the planar wrench audit.  The source MAT
+%   files remain unchanged.  Run from the repository root with, for example:
 %
 %   export_two_hand_wscg_tables('docs/research/.../data/wscg_two_hand_raw')
 
 arguments
     output_directory (1, 1) string
-    tables (1, 1) struct = struct()
 end
 
 if ~isfolder(output_directory)
     mkdir(output_directory);
 end
 
-case_names = ["BASE", "ZTCF", "DELTA"];
-use_supplied = ~isempty(fieldnames(tables));
-if use_supplied
-    missing = case_names(~isfield(tables, case_names));
-    assert(isempty(missing), 'export_two_hand_wscg_tables:MissingCase', ...
-        'Supplied tables struct lacks fields: %s', strjoin(missing, ", "));
-else
-    repository_root = fileparts(fileparts(fileparts(fileparts(mfilename('fullpath')))));
-    model_directory = fullfile(repository_root, 'src', 'engines', ...
-        'Simscape_Multibody_Models', '2D_Golf_Model', 'matlab');
-    table_directory = resolve_table_directory(model_directory);
-end
+repository_root = fileparts(fileparts(fileparts(fileparts(mfilename('fullpath')))));
+model_directory = fullfile(repository_root, 'src', 'engines', ...
+    'Simscape_Multibody_Models', '2D_Golf_Model', 'matlab');
+table_directory = resolve_table_directory(model_directory);
 
+case_names = ["BASE", "ZTCF", "DELTA"];
 for case_name = case_names
-    if use_supplied
-        source = tables.(case_name);
-    else
-        loaded = load(fullfile(table_directory, case_name + ".mat"));
-        source = loaded.(case_name);
-    end
+    loaded = load(fullfile(table_directory, case_name + ".mat"));
+    source = loaded.(case_name);
     portable = select_columns(source);
     output_path = fullfile(output_directory, lower(case_name) + ".csv");
     writetable(portable, output_path);
