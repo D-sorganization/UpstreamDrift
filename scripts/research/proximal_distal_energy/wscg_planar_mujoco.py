@@ -13,7 +13,7 @@ additivity is not asserted (measured 185 N vs 335 N base peak).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import mujoco
@@ -116,9 +116,17 @@ class HandLoads:
     lead_point_m: np.ndarray
     trail_point_m: np.ndarray
     closure_residual_n: float
+    #: Free torque the trail weld applies to the club about its origin, world frame.
+    trail_torque_nm: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
     def __post_init__(self) -> None:
-        for name in ("lead_n", "trail_n", "lead_point_m", "trail_point_m"):
+        for name in (
+            "lead_n",
+            "trail_n",
+            "lead_point_m",
+            "trail_point_m",
+            "trail_torque_nm",
+        ):
             vector = np.asarray(getattr(self, name), dtype=float)
             require(vector.shape == (3,), f"{name} must be a 3-vector")
             require(bool(np.all(np.isfinite(vector))), f"{name} must be finite")
@@ -141,6 +149,12 @@ class HandLoads:
         _resultant, moment = two_contact_wrench(points, forces, points.mean(axis=0))
         # two_contact_wrench measures the moment about e_x x e_z, which is -y.
         return float(-moment)
+
+    def equivalent_couple_nm(self) -> float:
+        """Force moment about the midpoint plus the weld's free torque (about +y)."""
+        return self.couple_about_midpoint_nm() + float(
+            self.trail_torque_nm @ PLANE_NORMAL
+        )
 
 
 def build_model() -> mujoco.MjModel:
@@ -206,8 +220,16 @@ def hand_loads(model: mujoco.MjModel, data: mujoco.MjData) -> HandLoads:
         float(np.max(np.abs(residual))) <= CLOSURE_ABS_TOLERANCE_N,
         "the grip multipliers must reproduce MuJoCo's qfrc_constraint on the club",
     )
+    club = _id(model, mujoco.mjtObj.mjOBJ_BODY, CLUB_BODY)
+    # The free joint's angular dofs act about the body origin in the body frame;
+    # the weld force sits at that origin, so only the weld's torque remains.
+    torque = data.xmat[club].reshape(3, 3) @ forces["trail"][dof + 3 : dof + 6]
     return HandLoads(
-        lead_n, trail_n, *grip_points_m(model, data), float(np.max(np.abs(residual)))
+        lead_n,
+        trail_n,
+        *grip_points_m(model, data),
+        float(np.max(np.abs(residual))),
+        torque,
     )
 
 
@@ -241,7 +263,9 @@ def _row(
             row[f"{stem}_{axis}_{unit}"] = float(component)
     couple = loads.couple_about_midpoint_nm()
     row["force_moment_midpoint_y_nm"] = couple
-    row["equivalent_midpoint_couple_y_nm"] = couple
+    row["equivalent_midpoint_couple_y_nm"] = loads.equivalent_couple_nm()
+    for axis, component in zip("xyz", loads.trail_torque_nm, strict=True):
+        row[f"trail_free_torque_global_{axis}_nm"] = float(component)
     row["lead_linear_power_w"] = float(loads.lead_n @ velocity["lead"])
     row["trail_linear_power_w"] = float(loads.trail_n @ velocity["club"])
     row["clubhead_speed_mph"] = (

@@ -126,7 +126,27 @@ def test_wrench_agrees_with_a_direct_three_dimensional_balance(cases) -> None:
     net = _vector(base, "resultant_force_global_source", index, "n")
     assert float(np.linalg.norm(lead + trail - net)) <= 1e-9
     emitted = float(base["equivalent_midpoint_couple_y_nm"][index])
-    assert abs(float(moment @ port.PLANE_NORMAL) - emitted) <= 1e-9
+    free = float(base["trail_free_torque_global_y_nm"][index])
+    assert abs(free) > 1e-6, "the trail weld must carry a free torque"
+    # Archived convention: equivalent couple = force moment + free torque.
+    assert abs(float(moment @ port.PLANE_NORMAL) + free - emitted) <= 1e-9
+    assert (
+        abs(float(base["force_moment_midpoint_y_nm"][index]) + free - emitted) <= 1e-9
+    )
+
+
+def test_trail_weld_torque_closes_the_club_moment_balance() -> None:
+    model = port.build_model()
+    data = port.mujoco.MjData(model)
+    data.qpos[0], data.qpos[1] = 0.4, -0.6
+    data.qvel[:] = 0.0
+    loads = port.hand_loads(model, data)
+    club = port.mujoco.mj_name2id(model, port.mujoco.mjtObj.mjOBJ_BODY, port.CLUB_BODY)
+    dof = port._club_free_dof(model)
+    world = data.xmat[club].reshape(3, 3) @ data.qfrc_constraint[dof + 3 : dof + 6]
+    origin = data.xpos[club]
+    moment = np.cross(loads.lead_point_m - origin, loads.lead_n) + loads.trail_torque_nm
+    assert float(np.linalg.norm(moment - world)) <= 1e-9
 
 
 def test_table_satisfies_the_repositories_case_input_contract(cases) -> None:

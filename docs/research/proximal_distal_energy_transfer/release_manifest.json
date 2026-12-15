@@ -3250,8 +3250,8 @@
       "bytes": 11753
     },
     "scripts/research/proximal_distal_energy/wscg_planar_mujoco.py": {
-      "sha256": "237aa26487019cedac26d0558ba2eb5fd318c2c08404800ff25b0ee5d06e3f2e",
-      "bytes": 14583
+      "sha256": "d3e6340d55e9df9787cb8d876be99eee310ad5b51079497ac2fcb88890ea8ce8",
+      "bytes": 15593
     },
     "scripts/research/proximal_distal_energy/wscg_ztcf_additivity.py": {
       "sha256": "94ea7b2d6bcff223200f862f4097861a2fccc47570e13d984dd85609d2e07c33",
