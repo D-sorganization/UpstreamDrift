@@ -9,6 +9,8 @@ design guidelines Section F. It decomposes motion and acceleration into:
 Reference: docs/assessments/project_design_guidelines.qmd Section F
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import mujoco
@@ -18,6 +20,21 @@ from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+
+@contextmanager
+def _zero_actuator_torque(model: mujoco.MjModel) -> Iterator[None]:
+    """Generate no actuator force inside the block, restoring the model as found.
+
+    ``mjDSBL_ACTUATION`` is model-level state shared with the caller, so the
+    previous flag word is restored on every exit path, exceptions included.
+    """
+    saved_flags = int(model.opt.disableflags)
+    model.opt.disableflags = saved_flags | int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+    try:
+        yield
+    finally:
+        model.opt.disableflags = saved_flags
 
 
 @dataclass
@@ -144,17 +161,21 @@ class DriftControlDecomposer:
         self._data_drift.qvel[:] = qvel
         self._data_drift.ctrl[:] = 0
 
-        mujoco.mj_forward(self.model, self._data_drift)
+        # Zero torque, not zero command: a position/velocity servo still emits
+        # kp*(ctrl - (q - q0)) - kv*qdot at ctrl=0, which belongs to the control
+        # term and would otherwise leak into drift (#16729).
+        with _zero_actuator_torque(self.model):
+            mujoco.mj_forward(self.model, self._data_drift)
 
-        M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
+            M_drift = full_mass_matrix(mujoco, self.model, self._data_drift)
 
-        bias_drift = self._data_drift.qfrc_bias.copy()
-        # Drift oracle: forward dynamics with zero control at the same state.
-        qacc_drift = self._data_drift.qacc.copy()
+            bias_drift = self._data_drift.qfrc_bias.copy()
+            # Drift oracle: forward dynamics at zero torque, same state.
+            qacc_drift = self._data_drift.qacc.copy()
 
-        self._data_drift.qvel[:] = 0
-        mujoco.mj_forward(self.model, self._data_drift)
-        gravity_bias = self._data_drift.qfrc_bias.copy()
+            self._data_drift.qvel[:] = 0
+            mujoco.mj_forward(self.model, self._data_drift)
+            gravity_bias = self._data_drift.qfrc_bias.copy()
 
         coriolis_bias = bias_drift - gravity_bias
 
@@ -190,7 +211,8 @@ class DriftControlDecomposer:
 
         Per Guideline F, this computes:
         1. Full acceleration with both drift and control
-        2. Drift-only acceleration (zero control)
+        2. Drift-only acceleration (zero actuator torque, which a servo-backed
+           ctrl=0 does not give - see #16729)
         3. Control-only acceleration ``M(q)^-1 qfrc_actuator`` at the same state
         4. Validates superposition against the ``data.qacc`` oracle
 
