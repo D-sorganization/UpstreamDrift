@@ -126,15 +126,32 @@ def test_the_torque_view_draws_the_torques() -> None:
     assert arrow.magnitude == pytest.approx(15.0)  # 5 + 10 N m about z
 
 
-def test_a_gain_lengthens_without_tripping_the_length_limit() -> None:
-    """Gain 8 on a 700 N total would pass 0.6 m; the limit grows with it."""
+def test_a_gain_cannot_expand_the_length_budget() -> None:
+    """max_length_m is the configured budget: a gain that overruns it raises.
+
+    The trail total is 600 N, 0.6 m at gain 1; gain 8 would draw 4.8 m.
+    """
     from src.tools.native_viewer_export.ztcf_feed import gained_style
 
-    arrows = hand_arrows(
-        _split(), gained_style(STYLE, 8.0), "total", "force", ("trail",), gain=8.0
+    with pytest.raises(ValueError, match="max_length_m"):
+        hand_arrows(
+            _split(), gained_style(STYLE, 8.0), "total", "force", ("trail",), gain=8.0
+        )
+
+
+def test_a_fitting_gain_still_lengthens() -> None:
+    """Gain 2 takes the lead total from 0.3 m to exactly the 0.6 m budget."""
+    from src.tools.native_viewer_export.ztcf_feed import gained_style
+
+    def length(arrow) -> float:
+        return float(np.linalg.norm(np.subtract(arrow.tip_m, arrow.tail_m)))
+
+    (base,) = hand_arrows(_split(), STYLE, "total", "force", ("lead",))
+    (gained,) = hand_arrows(
+        _split(), gained_style(STYLE, 2.0), "total", "force", ("lead",), gain=2.0
     )
-    (arrow,) = arrows
-    assert np.linalg.norm(np.subtract(arrow.tip_m, arrow.tail_m)) > STYLE.max_length_m
+    assert length(gained) == pytest.approx(2.0 * length(base))
+    assert length(gained) <= STYLE.max_length_m
 
 
 def test_the_legend_names_hands_view_and_quantity() -> None:
