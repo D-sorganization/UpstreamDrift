@@ -118,10 +118,6 @@ shadows:
     tracking_issue: 8322
     sunset_date: "2026-12-31"
     owner: "@D-sorganization/core-maintainers"
-  lifecycle.py:
-    tracking_issue: 14934
-    sunset_date: "2026-12-31"
-    owner: "@D-sorganization/core-maintainers"
 
   # ── Pre-existing UD package surfaced by the Tools #4872 pin ───────────────
   # UpstreamDrift's plotting package predates the provider package added to

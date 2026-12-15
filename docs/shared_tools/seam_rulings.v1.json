@@ -161,8 +161,8 @@
     },
     "lifecycle.py": {
       "ruling": "tools-canonical",
-      "status": "pending-cleanup",
-      "rationale": "Identical per-repo stdlib lifecycle transition kernel (ADR-0008 / #14934 / Tools#6012)."
+      "status": "cleaned",
+      "rationale": "Identical per-repo stdlib lifecycle transition kernel (ADR-0008 / #14934 / Tools#6012). UD copy retired 2026-12-14: the only difference was that canonical imports StrEnum through shared.python.compatibility (itself retired here 2026-09-06), which is runtime-equivalent on this repo's 3.11 floor; src.shared.python.lifecycle now binds to the pinned Tools module."
     },
     "logging_pkg": {
       "ruling": "tools-canonical",
