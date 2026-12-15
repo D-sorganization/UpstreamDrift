@@ -151,6 +151,30 @@ def test_fit_clamps_to_the_bound_and_reports_residual(bind, core) -> None:
     assert fit.view_expression.shape == (len(views), 0)
 
 
+def test_basis_rejects_non_positive_or_non_finite_max_shift(bind, core) -> None:
+    for bad_shift in (0.0, -0.01, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="max_shift"):
+            FaceBasis(
+                bind,
+                core,
+                np.zeros((len(core), 3, 1)),
+                np.zeros((len(core), 3, 0)),
+                max_shift=bad_shift,
+            )
+
+
+def test_fit_clamps_and_resolves_expression_columns(bind, core) -> None:
+    column = np.tile([0.05, 0.0, 0.0], (len(core), 1))
+    expression = np.tile([0.0, 0.02, 0.0], (len(core), 1))[:, :, None]
+    basis = FaceBasis(bind, core, np.stack([column, column], axis=-1), expression)
+    target = bind[core] + np.tile([0.12, 0.02, 0.0], (len(core), 1))
+    fit = fit_face_identity(basis, [target], ridge=0.0)
+    assert fit.clamped
+    assert fit.view_expression.shape == (1, 1)
+    assert float(fit.view_expression[0, 0]) == pytest.approx(1.0)
+    assert float(fit.view_rms[0]) == pytest.approx(0.04, rel=1e-6)
+
+
 def test_fit_rejects_malformed_observations(bind, core) -> None:
     basis = morph_basis(bind, core)
     good = bind[core]
@@ -175,3 +199,6 @@ def test_held_out_view_scores_the_fitted_identity(bind, core) -> None:
     assert score_view(fit, basis, rival) > 0.02
     with pytest.raises(ValueError, match="shape"):
         score_view(fit, basis, bind[core][:4])
+    rival_basis = morph_basis(bind, np.roll(core, 1))
+    with pytest.raises(ValueError, match="not fitted"):
+        score_view(fit, rival_basis, bind[np.roll(core, 1)])

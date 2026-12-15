@@ -19,6 +19,7 @@ same record, no GPL/AGPL import, checkpoint or photograph read here.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields
 from typing import Sequence
 
@@ -92,6 +93,8 @@ class FaceBasis:
     max_shift: float = DEFAULT_MAX_SHIFT_HEAD_LENGTHS
 
     def __post_init__(self) -> None:
+        if not math.isfinite(self.max_shift) or self.max_shift <= 0.0:
+            raise ValueError("max_shift must be positive and finite")
         bind = _matrix("head bind positions", self.bind, (-1, 3))
         index = _landmark_index(len(bind), self.vertex_indices)
         object.__setattr__(self, "vertex_indices", index)
@@ -107,7 +110,8 @@ class FaceBasis:
                 f"a basis column moves {int(sealed.sum())} sealed landmark vertices"
             )
         for name, basis in bases.items():
-            reach = float(np.linalg.norm(basis, axis=1).max(initial=0.0))
+            norms = np.linalg.norm(basis, axis=1)
+            reach = float(norms.max()) if norms.size else 0.0
             if reach > self.max_shift:
                 raise ValueError(
                     f"the {name} basis has a column past the {self.max_shift} "
@@ -170,6 +174,7 @@ class FaceFit:
     view_expression: NDArray[np.float64]
     view_rms: NDArray[np.float64]
     clamped: bool
+    basis: FaceBasis
 
     def __post_init__(self) -> None:
         for attr, label, shape in (
@@ -284,6 +289,7 @@ def fit_face_identity(
         view_expression,
         np.asarray(rms),
         clamped,
+        basis,
     )
 
 
@@ -301,6 +307,16 @@ def score_view(
     if points.shape != shape:
         raise ValueError(f"a view must have shape {shape}, got {points.shape}")
     index = basis.vertex_indices
+    fitted = fit.basis
+    if (
+        not np.array_equal(fitted.bind, basis.bind)
+        or not np.array_equal(fitted.vertex_indices, basis.vertex_indices)
+        or not np.array_equal(fitted.identity, basis.identity)
+        or not np.array_equal(fitted.expression, basis.expression)
+        or fitted.boundary != basis.boundary
+        or fitted.max_shift != basis.max_shift
+    ):
+        raise ValueError("fit was not fitted on this basis")
     delta = fit.identity.deltas[index]
     if basis.expression.shape[2]:
         visible = np.isfinite(points).all(axis=1)
