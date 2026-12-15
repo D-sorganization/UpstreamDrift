@@ -325,9 +325,11 @@ class UIBuildHook(BuildHookInterface):
         package has no counterpart. Test artifacts from either tree never
         enter the wheel.
 
-        Release and CI builds require both canonical package roots. Editable
-        local installs may proceed without forced copies because imports
-        resolve directly from their checkout.
+        Distributable builds (wheel/sdist) require both canonical package
+        roots so no partial package ships. Editable installs never bundle the
+        force-include payload, so a missing pin only warns and skips — imports
+        resolve directly from the checkout — unless a strict Tools lane sets
+        ``UPSTREAM_DRIFT_REQUIRE_TOOLS`` to fail closed anyway (issue #16701).
         """
         if not version:
             raise ValueError("Version parameter must not be empty")
@@ -354,7 +356,7 @@ class UIBuildHook(BuildHookInterface):
                 "Pinned Tools package roots are required for release/CI builds; "
                 f"missing: {', '.join(missing)}"
             )
-            if version != "editable" or _env_flag("CI"):
+            if version != "editable" or _env_flag("UPSTREAM_DRIFT_REQUIRE_TOOLS"):
                 raise RuntimeError(message)
             logger.warning("%s; skipping editable force-includes", message)
             return

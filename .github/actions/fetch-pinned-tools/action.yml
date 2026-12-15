@@ -1,10 +1,11 @@
 name: Fetch pinned Tools packages
 description: >-
   Populate vendor/ud-tools at the superproject's pinned gitlink revision.
-  build_hooks.py refuses editable/CI installs unless the pinned Tools package
-  roots (src/shared, src/sidekick, src/chat, src/python/src/utils,
-  src/contracts.py) are present and match the gitlink, so every job that runs
-  `pip install -e .` needs this. CI checkouts skip submodules (the other
+  Without the pinned Tools package roots (src/shared, src/sidekick, src/chat,
+  src/python/src/utils, src/contracts.py), build_hooks.py fails distributable
+  builds and silently skips the Tools force-includes for editable installs
+  (#16701), so every job that runs `pip install -e .` needs this. CI checkouts
+  skip submodules (the other
   submodules are large model repositories), and relying on leftover submodule
   content from other workflows in a reused runner workspace breaks whenever a
   workspace is recreated from scratch.

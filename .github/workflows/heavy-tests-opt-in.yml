@@ -150,10 +150,11 @@ jobs:
           python -m venv "$RUNNER_TEMP/heavy-venv"
           echo "$RUNNER_TEMP/heavy-venv/bin" >> "$GITHUB_PATH"
 
-      # build_hooks.py refuses `pip install -e .` in CI unless the pinned Tools
-      # package roots exist under vendor/ud-tools, and CI checkouts skip
-      # submodules (see #8361). Missing this step killed every scheduled heavy
-      # run from 2026-10-18 to 2026-12-13 (#16701).
+      # Without the pinned Tools roots under vendor/ud-tools, build_hooks.py
+      # skips the Tools force-includes for `pip install -e .` (#16701), so the
+      # lane dies on Tools-backed imports; distributable builds still fail
+      # hard. CI checkouts skip submodules (see #8361). Missing this step
+      # killed every scheduled heavy run from 2026-10-18 to 2026-12-13.
       - name: Fetch pinned Tools packages
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
         uses: ./.github/actions/fetch-pinned-tools

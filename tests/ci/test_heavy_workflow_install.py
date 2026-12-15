@@ -134,9 +134,11 @@ def test_project_install_is_preceded_by_pinned_tools_materialisation(
 ) -> None:
     """``pip install -e .`` needs ``vendor/ud-tools`` present (#16701).
 
-    ``build_hooks.py`` refuses the build whenever a required package root is
-    missing, and CI checkouts deliberately skip submodules, so the job must run
-    the canonical ``fetch-pinned-tools`` action first.
+    When a required package root is missing, ``build_hooks.py`` now skips the
+    Tools force-includes for editable installs instead of aborting the build,
+    so a lane that installs before materialising the pin dies later on
+    Tools-backed imports; CI checkouts deliberately skip submodules, so the
+    job must run the canonical ``fetch-pinned-tools`` action first.
     """
     steps = _job_steps(job_id)
     install_index = _step_index(steps, install_step)

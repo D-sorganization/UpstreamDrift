@@ -193,8 +193,9 @@ def test_workflow_installs_ubuntu_system_dependencies_before_collecting() -> Non
 def test_workflow_materialises_pinned_tools_and_scopes_concurrency_by_event() -> None:
     """The install needs vendor/ud-tools; merge_group must not share a group.
 
-    ``build_hooks.py`` refuses the editable install unless the pinned Tools
-    package roots exist, and CI checkouts skip submodules. The concurrency
+    Without the pinned Tools package roots ``build_hooks.py`` skips their
+    force-includes for the editable install, so Tools-backed imports die in
+    the lane (#16701), and CI checkouts skip submodules. The concurrency
     group must also include ``github.event_name`` so a merge_group run is
     never cancelled by a pull_request run on the same ref
     (UD-CI-032, ``scripts/ci/audit_workflow_cancellation_semantics.py``).

@@ -414,12 +414,14 @@ def test_unit_test_gate_materialises_vendor_before_running_pytest() -> None:
 
 
 def test_every_ci_job_installing_the_project_materialises_pinned_tools_first() -> None:
-    """A project install without ``vendor/ud-tools`` cannot build (#16701).
+    """A project install without ``vendor/ud-tools`` cannot run Tools imports.
 
-    ``build_hooks.py`` raises ``Pinned Tools package roots are required for
-    release/CI builds`` when a required package root is missing, so a job that
-    runs ``pip install -e .`` before materialising the pin dies during setup
-    and every downstream step with it.
+    When a required package root is missing, ``build_hooks.py`` skipped the
+    pinned Tools force-includes for editable installs (and used to raise
+    ``Pinned Tools package roots are required for release/CI builds``;
+    #16701), so a job that runs ``pip install -e .`` before materialising the
+    pin ends up with an environment without the Tools package roots and dies
+    on the first Tools-backed test import.
     """
     offenders = _jobs_installing_the_project_without_pinned_tools()
     offender_keys = {(workflow, job) for workflow, job, _ in offenders}
