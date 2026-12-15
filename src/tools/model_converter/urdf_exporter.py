@@ -32,11 +32,11 @@ from src.shared.python.grip_contact.topology_contact import hand_x_origin
 
 logger = logging.getLogger(__name__)
 
-#: Canonical capsule and cylinder sizes are ``(radius, half_length)`` -- the
-#: MuJoCo convention for both, mirrored in the ``Geometry`` docstring and the
-#: canonical YAML header (#16730).  URDF has no native capsule, so the
-#: cylindrical substitute spans both halves: ``2 * size[1]``; a canonical
-#: cylinder likewise writes its full length ``2 * size[1]``.
+#: Canonical capsule size is ``(radius, half_length)`` -- the MuJoCo
+#: convention, mirrored in the ``Geometry`` docstring and the canonical YAML
+#: header (#16730).  URDF has no native capsule, so the cylindrical substitute
+#: spans both halves: ``2 * size[1]``.  A canonical cylinder is already
+#: ``(radius, length)`` (#16538) and is written through unscaled.
 CAPSULE_CYLINDER_LENGTH_SCALE = 2.0
 
 HEADER_COMMENT = """
@@ -112,12 +112,14 @@ def _add_visual(
     geom = ET.SubElement(visual, "geometry")
     if geom_type in ("capsule", "cylinder"):
         # URDF has no native capsule, cylinder is the standard substitute.
-        # Canonical capsule/cylinder size[1] is the half-length (#16730), so
-        # the URDF cylinder length spans both halves.
+        # Canonical capsule size[1] is the half-length (#16730), so its URDF
+        # cylinder spans both halves; a canonical cylinder size[1] is already
+        # the full length (#16538).
         _require_positive_size(geom_type, size, arity=2)
+        scale = CAPSULE_CYLINDER_LENGTH_SCALE if geom_type == "capsule" else 1.0
         cyl = ET.SubElement(geom, "cylinder")
         cyl.set("radius", f"{size[0]:g}")
-        cyl.set("length", f"{CAPSULE_CYLINDER_LENGTH_SCALE * size[1]:g}")
+        cyl.set("length", f"{scale * size[1]:g}")
     elif geom_type == "box":
         _require_positive_size(geom_type, size, arity=3)
         box = ET.SubElement(geom, "box")

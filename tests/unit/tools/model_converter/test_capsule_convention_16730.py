@@ -192,18 +192,17 @@ def _with_segment_geometry(
 
 
 class TestCylinderConvention:
-    """Cylinders share the capsule half-length convention (review advisory).
+    """Cylinders keep main's full-length convention (#16538), unlike capsules.
 
-    Canonical cylinder ``size`` is ``(radius, half_length)`` -- MuJoCo's
-    cylinder convention -- so MJCF passes it through and URDF writes
-    ``2 * size[1]`` as the ``<cylinder length>``, exactly like capsules.
+    Canonical cylinder ``size`` is ``(radius, length)``: URDF writes the
+    length through and MJCF halves it, so both exports describe one solid.
     """
 
-    def test_urdf_writes_twice_canonical_half_length_as_cylinder(
+    def test_urdf_writes_canonical_cylinder_length_through(
         self, canonical_model: CanonicalModel
     ) -> None:
         model = _with_segment_geometry(
-            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.215))
+            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.43))
         )
         root = ET.fromstring(export_urdf(model))
         cylinder = root.find(".//link[@name='right_thigh']//visual/geometry/cylinder")
@@ -211,11 +210,11 @@ class TestCylinderConvention:
         assert float(cylinder.attrib["radius"]) == pytest.approx(0.06)
         assert float(cylinder.attrib["length"]) == pytest.approx(0.43)
 
-    def test_mjcf_passes_canonical_half_length_through(
+    def test_mjcf_halves_canonical_cylinder_length(
         self, canonical_model: CanonicalModel
     ) -> None:
         model = _with_segment_geometry(
-            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.215))
+            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.43))
         )
         root = ET.fromstring(export_mjcf(model))
         geom = root.find(".//body[@name='right_thigh']/geom")

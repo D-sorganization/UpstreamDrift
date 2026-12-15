@@ -69,9 +69,8 @@ class Geometry:
       the cylindrical section between the hemisphere centres is
       ``2 * half_length`` long.  MJCF passes it through; URDF substitutes a
       cylinder of the doubled length.
-    * ``cylinder``: ``(radius, half_length)`` -- MuJoCo's cylinder
-      convention; the full length is ``2 * half_length``.  MJCF passes it
-      through; URDF writes the doubled length (#16730 advisories).
+    * ``cylinder``: ``(radius, length)`` -- full length, the URDF
+      convention.  URDF passes it through; MJCF halves the length (#16538).
     * ``box``: ``(x, y, z)`` -- full extents (MJCF uses half-extents).
     * ``sphere``: ``(radius,)``.
     """

@@ -1,8 +1,8 @@
 # Geometry `size` conventions (mirrored in schema_validator.Geometry):
 #   capsule:  [radius, half_length]  -- MuJoCo convention; cylindrical section
 #                                       length is 2 * size[1]
-#   cylinder: [radius, half_length]  -- MuJoCo convention; full length is
-#                                       2 * size[1]
+#   cylinder: [radius, length]       -- full length, as URDF; MJCF halves it
+#                                       (#16538)
 #   box:      [x, y, z]              -- full extents
 #   sphere:   [radius]
 description: Complete biomechanical model for golf swing analysis
