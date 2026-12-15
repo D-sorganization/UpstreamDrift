@@ -7,6 +7,16 @@ numbers below do not meet the address target of the epic and nothing here is a
 physical acceptance. Machine-readable values are in
 [`tour_average_driver_fit_summary.json`](tour_average_driver_fit_summary.json).
 
+## Segment Fit Acceptance (#15296)
+
+[The diagnostic receipt](tour_average_driver_fit_receipt.json) is **BLOCKED** against `src/config/segment_fit_acceptance.json`. Null means unavailable. The digest binds current preset geometry only. The summary above used the earlier preset at `669e075e8c`, before #15312. Its 654-frame IK RMS rose from 27.60 to 29.74 mm when switching leg seeds (25 mm ceiling). This comparison cannot establish improvement from resizing.
+
+To reproduce the geometry, apply `measure_spec_limb_lengths` to the preset builder output. For the summary capture in metres, take each pair’s median Euclidean distance D over valid frames (654 except 128 for trail shoulder). Use the preset’s absolute seed offsets and the perpendicular-offset assumption of `marker_arm_sizing`. Upper arm is sqrt(D² − elbow lateral²) − shoulder height. Forearm is sqrt(D² − elbow lateral² − wrist dorsal²) + wrist proximal offset. Shank is sqrt(D² − (knee lateral − ankle lateral)²) + ankle height. Errors are model minus estimate in metres. These are sensitivity estimates. The shoulder offset need not align with the moving arm.
+
+At frames 0 and 476 use the angle between shoulder-to-elbow and elbow-to-wrist marker vectors. The raw triad includes standoff and humeral rotation. The summary gives only address flexion (negative LEInput). No hand markers resolve grip geometry. Belt markers cannot separate thigh length, hip depth and spacing. Retain anthropometric priors and the hip preset. Shoulder breadth and elbow flexion need attachment and posture priors. No forward-dynamics qualification follows.
+
+The default rigid MuJoCo export has 44 coordinates. The 52-coordinate flexible shaft adds eight. Keep the requested gate pending baseline reconciliation and a matched full-swing rerun with impact angles.
+
 ## Entry Points
 
 1. `execution/spec_builder.py` (`main`, `compose_anthropometric_document`)

@@ -1,0 +1,38 @@
+{
+  "schema_version": "segment-fit-tolerances/1",
+  "issue_ref": "#15296",
+  "required_segment_groups": [
+    "upper_arm",
+    "forearm",
+    "hand",
+    "clavicle_shoulder_width",
+    "trunk",
+    "pelvis_width",
+    "thigh",
+    "shank"
+  ],
+  "max_segment_length_error_m": {
+    "upper_arm": 0.015,
+    "forearm": 0.012,
+    "hand": 0.012,
+    "clavicle_shoulder_width": 0.02,
+    "trunk": 0.02,
+    "pelvis_width": 0.02,
+    "thigh": 0.02,
+    "shank": 0.015
+  },
+  "min_segment_length_m": 0.03,
+  "max_segment_length_m": 0.8,
+  "max_lead_elbow_flexion_error_rad": {
+    "address": 0.13962634015954636,
+    "impact": 0.13962634015954636
+  },
+  "max_marker_rms_after_m": 0.025,
+  "max_marker_rms_regression_m": 0.0,
+  "expected_baseline_nq": 52,
+  "required_identifiability_pairs": [
+    "thigh_length_vs_hip_centre_depth_and_hip_half_spacing",
+    "shoulder_breadth_and_lead_elbow_flexion_vs_humeral_rotation_and_marker_standoff",
+    "kinematic_fit_vs_forward_dynamics_qualification"
+  ]
+}
