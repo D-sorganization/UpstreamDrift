@@ -1,7 +1,8 @@
 """Headless vs interactive viewport rendering parity contracts (#16692).
 
 Public façade for the rendering seam: camera frustum parity and NaN-free mesh
-vertex-normal sanitisation live in :mod:`viewport_parity`.
+vertex-normal sanitisation live in :mod:`viewport_parity`; canonical projection
+and vertex-normal math lives in :mod:`geometry`.
 """
 
 from __future__ import annotations
