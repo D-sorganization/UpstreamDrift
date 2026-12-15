@@ -207,6 +207,7 @@ def _render_opensim_entry(
 
     from src.engines.physics_engines.opensim.python.msk_lift_video import (
         BARBELL_LIFTS,
+        LiftVideoConfig,
         render_opensim_lift_video,
     )
 
@@ -234,12 +235,14 @@ def _render_opensim_entry(
                 fname = f"{v}_{s}x_{o}.mp4"
                 out_path = eng_dir / fname
                 render_opensim_lift_video(
-                    lift=plan.lift,
+                    LiftVideoConfig(
+                        lift=plan.lift,
+                        view=v,
+                        fps=plan.fps,
+                        speed=s,
+                        overlay=o,
+                    ),
                     out_path=out_path,
-                    view=v,
-                    fps=plan.fps,
-                    speed=s,
-                    overlay=o,
                     frames=limit,
                 )
                 eng_files.append(fname)
