@@ -22,7 +22,8 @@ pytestmark = pytest.mark.unit
 # meaningful if the shipped reference really is full-swing resolution. Measured
 # from the tracked archive, BASE/ZTCF/DELTA .mat tables are 2801 rows.
 REFERENCE_SHAPE = (2801, 76)
-# generate_ztcf_data emits one row per killswitch activation (0..28 s).
+# generate_ztcf_data emits one row per killswitch activation: loop index
+# 0..28 scaled by ztcf_time_scale=100, i.e. 0 to 0.28 s (29 rows).
 ZTCF_SWEEP_ROWS = 29
 
 HEADER = ("time_s", "force_x_n", "force_y_n")
@@ -119,7 +120,7 @@ def test_gate_rejects_pipeline_killswitch_sweep_height(tmp_path: Path) -> None:
     reject it on shape rather than silently comparing a partial table.
     """
     reference = REFERENCE_DIRECTORY / "ztcf.csv"
-    header, reference_values = load_export(reference)
+    header, _reference_values = load_export(reference)
     sweep = np.zeros((ZTCF_SWEEP_ROWS, len(header)))
     candidate = write_shaped_case(tmp_path / "candidate" / "ztcf.csv", header, sweep)
 
