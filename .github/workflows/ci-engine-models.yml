@@ -51,6 +51,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # build_humanoid_models.py imports the retired src.shared.python
+      # grip_contact cluster through tools.model_converter.urdf_exporter, and
+      # the src/__init__.py bootstrap fails fast when the pinned Tools tree is
+      # absent (#9733). Run 49552089214 went RED once a runner workspace was
+      # recreated without leftover submodule content; materialise the pin
+      # explicitly like every other Tools-consuming gate (#16752).
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
