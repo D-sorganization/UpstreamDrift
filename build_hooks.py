@@ -91,6 +91,35 @@ def _env_flag(name: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+_WINDOWS_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+def _normalize_wheel_relpath(relative: str | Path) -> str:
+    """Return a POSIX wheel-relative path, rejecting non-portable input.
+
+    Wheel archive members are always POSIX, but destination strings can be
+    assembled on a Windows host where ``os.sep`` is a backslash. Normalizing
+    at the single registration seam keeps wheel payloads identical across
+    platforms (INV-PATH-01).
+    """
+    raw = str(relative).replace("\\", "/")
+    if not raw.strip():
+        raise ValueError(f"Wheel destination is empty: {relative!r}")
+    if raw.startswith("/") or _WINDOWS_DRIVE_PREFIX.match(raw):
+        raise ValueError(f"Wheel destination must be relative: {relative!r}")
+    parts = [part for part in raw.split("/") if part not in {"", "."}]
+    if ".." in parts:
+        raise ValueError(f"Wheel destination escapes the archive root: {relative!r}")
+    return "/".join(parts)
+
+
+def _register_force_include(
+    force_include: dict[str, str], source: Path, destination: str
+) -> None:
+    """Register one force-include entry with a validated POSIX destination."""
+    force_include[str(source)] = _normalize_wheel_relpath(destination)
+
+
 class UIBuildHook(BuildHookInterface):
     """Build the React UI and include it in the wheel."""
 
@@ -139,7 +168,7 @@ class UIBuildHook(BuildHookInterface):
             logger.warning("No UI bundle at %s; wheel will ship without it", dist_dir)
             return
         force_include = build_data.setdefault("force_include", {})
-        force_include[str(dist_dir)] = "ui/dist"
+        _register_force_include(force_include, dist_dir, "ui/dist")
 
     @staticmethod
     def _is_test_artifact(relative: Path) -> bool:
@@ -349,10 +378,13 @@ class UIBuildHook(BuildHookInterface):
             for source_name in _TOOLS_FILE_DESTINATIONS
             if not (canonical_src / source_name).is_file()
         )
+        missing = sorted({_normalize_wheel_relpath(name) for name in missing})
         if missing:
+            remediation = "git submodule update --init --recursive vendor/ud-tools"
             message = (
                 "Pinned Tools package roots are required for release/CI builds; "
-                f"missing: {', '.join(missing)}"
+                f"missing: {', '.join(missing)}; "
+                f"run `{remediation}`"
             )
             if version != "editable" or _env_flag("CI"):
                 raise RuntimeError(message)
@@ -370,12 +402,16 @@ class UIBuildHook(BuildHookInterface):
                     continue
                 relative = path.relative_to(canonical_root)
                 if not self._is_test_artifact(relative):
-                    force_include[str(path)] = "/".join(
-                        (destination_root, *relative.parts)
+                    _register_force_include(
+                        force_include,
+                        path,
+                        "/".join((destination_root, *relative.parts)),
                     )
 
         for source_name, destination in _TOOLS_FILE_DESTINATIONS.items():
-            force_include[str(canonical_src / source_name)] = destination
+            _register_force_include(
+                force_include, canonical_src / source_name, destination
+            )
 
         canonical_python = canonical_src / "shared" / "python"
         local_python = self._local_tools_python_root
@@ -409,8 +445,10 @@ class UIBuildHook(BuildHookInterface):
                     )
                 if owner != "UpstreamDrift":
                     continue
-                force_include[str(path)] = "/".join(
-                    ("shared", "python", package_name, *relative.parts)
+                _register_force_include(
+                    force_include,
+                    path,
+                    "/".join(("shared", "python", package_name, *relative.parts)),
                 )
 
     def _register_upstream_packages(self, version: str, build_data: dict) -> None:
@@ -441,14 +479,27 @@ class UIBuildHook(BuildHookInterface):
                     continue
                 relative = path.relative_to(package_root)
                 if not self._is_test_artifact(relative):
-                    force_include[str(path)] = "/".join((package_name, *relative.parts))
+                    _register_force_include(
+                        force_include,
+                        path,
+                        "/".join((package_name, *relative.parts)),
+                    )
 
     def initialize(self, version: str, build_data: dict) -> None:
-        """Initialize build hook."""
-        if not version:
-            raise ValueError("Version parameter must not be empty")
-        if build_data is None:
-            raise ValueError("Build data dictionary must be provided")
+        """Initialize build hook.
+
+        Preconditions use explicit guards rather than ``assert`` so they hold
+        under ``python -O``: a non-empty version string, a mutable build-data
+        dict, and an existing project root.
+        """
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError(
+                "build_hooks.initialize requires a non-empty version string"
+            )
+        if not isinstance(build_data, dict):
+            raise TypeError("build_hooks.initialize requires a mutable dict build_data")
+        if not Path(self.root).is_dir():
+            raise FileNotFoundError(f"Project root does not exist: {self.root}")
 
         self._ensure_ui_bundle(version)
         self._register_ui_bundle(version, build_data)
