@@ -3245,6 +3245,10 @@
       "sha256": "443012e55b6cb1dd23bcd3595efbe68da07ae120735e8ee756085ac1f7e883e9",
       "bytes": 11292
     },
+    "scripts/research/proximal_distal_energy/verify_wscg_export_parity.py": {
+      "sha256": "b78771ad0907f33d3cad5657aa53e7b40c73d710f1c96ac5bea0299f5d93b804",
+      "bytes": 3911
+    },
     "scripts/research/proximal_distal_energy/wscg_model_selection.py": {
       "sha256": "23215051f55aff61a89a3a67256404ad83461a233a3c1c786fc574eb0f539c73",
       "bytes": 11753
