@@ -79,6 +79,15 @@ def test_fit_summary_dict_carries_calibration_provenance() -> None:
     assert doc["provenance_kind"] == "synthetic"
 
 
+def test_calibration_normalises_and_validates_provenance_refs() -> None:
+    """A list of refs is stored as an immutable tuple; blank refs still refuse."""
+    cal = dataclasses.replace(_fit(), provenance_refs=list(_REFS))
+    assert isinstance(cal.provenance_refs, tuple)
+    assert cal.provenance_refs == _REFS
+    with pytest.raises(BunkerShot3DValueError, match="provenance"):
+        dataclasses.replace(_fit(), provenance_refs=[" "])
+
+
 def test_provenance_kind_is_explicit_and_machine_readable() -> None:
     """A synthetic-only fit can never be read as a measured calibration."""
     synthetic = _fit()

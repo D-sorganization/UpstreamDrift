@@ -67,6 +67,14 @@ def _vec(name: str, value: ArrayLike) -> NDArray[np.float64]:
     return arr
 
 
+def _provenance_refs(refs: Sequence[str]) -> tuple[str, ...]:
+    """Return ``refs`` as a non-empty immutable tuple of non-blank strings."""
+    resolved = tuple(refs)
+    if not resolved or any(not ref.strip() for ref in resolved):
+        raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+    return resolved
+
+
 def _resolve_impulses(
     dim: int,
     boundary: ArrayLike | None,
@@ -436,8 +444,9 @@ class F0LaunchCalibration:
         _finite("max_relative_residual", self.max_relative_residual, minimum=0.0)
         if not self.preset.strip():
             raise BunkerShot3DValueError("preset must be non-empty")
-        if not self.provenance_refs or any(not r.strip() for r in self.provenance_refs):
-            raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+        object.__setattr__(
+            self, "provenance_refs", _provenance_refs(self.provenance_refs)
+        )
         object.__setattr__(
             self,
             "provenance_kind",
@@ -514,9 +523,7 @@ def fit_f0_launch_coefficient(
     dims = {len(o.sand_impulse_Ns) for o in obs}
     if len(dims) != 1:
         raise BunkerShot3DValueError("all observations must share one dimension")
-    refs = tuple(provenance_refs)
-    if not refs or any(not r.strip() for r in refs):
-        raise BunkerShot3DValueError("provenance_refs must be non-empty strings")
+    refs = _provenance_refs(provenance_refs)
     require(bool(preset.strip()), "preset must be non-empty")
     numerator = sum(
         float(np.dot(o.sand_impulse_Ns, o.ball_momentum_gain_kg_mps)) for o in obs
