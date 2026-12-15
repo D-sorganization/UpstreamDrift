@@ -94,7 +94,7 @@ for script_index = 1:numel(group.Scripts)
         end
     end
     PauseTime = 0; %#ok<NASGU> read by the leaf scripts
-    run_leaf_script(group.Scripts(script_index));
+    run_leaf_script(group.Scripts(script_index), group.Folder);
     delete(setdiff(findall(groot, 'Type', 'figure'), baseline_figures));
     figures = [figures; group.Targets{script_index}]; %#ok<AGROW>
 end
@@ -102,23 +102,30 @@ rmpath(group.Folder);
 end
 
 
-function run_leaf_script(name)
-% Runs one validated leaf script in the caller's workspace.
-if ~isvarname(name) || exist(name, 'file') ~= 2
+function run_leaf_script(name, folder)
+% Runs one leaf script in the caller's workspace. Precondition: the name
+% resolves to the group folder, so a same-named file elsewhere on the path
+% or in the output folder can never be executed instead.
+expected = fullfile(folder, name + ".m");
+if ~isvarname(name) || ~strcmpi(which(char(name)), expected)
     error('regenerate_presentation_plots:UnknownScript', ...
-        'Leaf script %s is not on the group path.', name);
+        'Leaf script %s does not resolve to %s.', name, expected);
 end
 evalin('caller', name);
 end
 
 
 function load_tables(tables_dir)
-% Loads every archived table into the caller's workspace.
+% Loads each archived table into the caller's workspace under its file
+% stem only, so a data file can never overwrite the runner's own state.
 for file = required_table_files()
-    loaded = load(fullfile(tables_dir, file));
-    for field = string(fieldnames(loaded))'
-        assignin('caller', field, loaded.(field));
+    name = extractBefore(file, ".mat");
+    loaded = load(fullfile(tables_dir, file), name);
+    if ~isfield(loaded, name)
+        error('regenerate_presentation_plots:MissingTables', ...
+            '%s does not contain variable %s.', file, name);
     end
+    assignin('caller', name, loaded.(name));
 end
 end
 
