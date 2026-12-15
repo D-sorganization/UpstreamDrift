@@ -32,6 +32,13 @@ from src.shared.python.grip_contact.topology_contact import hand_x_origin
 
 logger = logging.getLogger(__name__)
 
+#: Canonical capsule size is ``(radius, half_length)`` -- the MuJoCo
+#: convention, mirrored in the ``Geometry`` docstring and the canonical YAML
+#: header (#16730).  URDF has no native capsule, so the cylindrical substitute
+#: spans both halves: ``2 * size[1]``.  A canonical cylinder is already
+#: ``(radius, length)`` (#16538) and is written through unscaled.
+CAPSULE_CYLINDER_LENGTH_SCALE = 2.0
+
 HEADER_COMMENT = """
   ============================================================================
   golfer.urdf - Pinocchio & Drake golf humanoid with rigid-club attachment
@@ -72,6 +79,24 @@ def _add_inertial(
     inertia_elem.set("izz", f"{izz:g}")
 
 
+def _require_positive_size(
+    geom_type: str, size: tuple[float, ...], *, arity: int
+) -> None:
+    """Fail closed on a degenerate geom ``size`` instead of defaulting it.
+
+    Preconditions enforced here mirror ``schema_validator._parse_geometry``
+    so a directly-constructed model cannot export silently defaulted
+    geometry through this exporter (#16730 advisories).
+    """
+    if len(size) != arity or any(
+        not math.isfinite(value) or value <= 0 for value in size
+    ):
+        raise ValueError(
+            f"{geom_type} geometry size must have {arity} finite positive "
+            f"entries, got {size!r}"
+        )
+
+
 def _add_visual(
     parent_elem: ET.Element,
     geom_type: str,
@@ -85,30 +110,29 @@ def _add_visual(
     origin.set("rpy", "0.0 0.0 0.0")
 
     geom = ET.SubElement(visual, "geometry")
-    if geom_type == "capsule":
-        # URDF has no native capsule, cylinder is standard substitute
+    if geom_type in ("capsule", "cylinder"):
+        # URDF has no native capsule, cylinder is the standard substitute.
+        # Canonical capsule size[1] is the half-length (#16730), so its URDF
+        # cylinder spans both halves; a canonical cylinder size[1] is already
+        # the full length (#16538).
+        _require_positive_size(geom_type, size, arity=2)
+        scale = CAPSULE_CYLINDER_LENGTH_SCALE if geom_type == "capsule" else 1.0
         cyl = ET.SubElement(geom, "cylinder")
-        radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
-        cyl.set("radius", f"{radius:g}")
-        cyl.set("length", f"{length:g}")
-    elif geom_type == "cylinder":
-        cyl = ET.SubElement(geom, "cylinder")
-        radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
-        cyl.set("radius", f"{radius:g}")
-        cyl.set("length", f"{length:g}")
+        cyl.set("radius", f"{size[0]:g}")
+        cyl.set("length", f"{scale * size[1]:g}")
     elif geom_type == "box":
+        _require_positive_size(geom_type, size, arity=3)
         box = ET.SubElement(geom, "box")
-        s = size if len(size) >= 3 else (0.1, 0.1, 0.1)
-        box.set("size", f"{s[0]:g} {s[1]:g} {s[2]:g}")
+        box.set("size", f"{size[0]:g} {size[1]:g} {size[2]:g}")
     elif geom_type == "sphere":
+        _require_positive_size(geom_type, size, arity=1)
         sph = ET.SubElement(geom, "sphere")
-        sph.set("radius", f"{size[0]:g}" if len(size) > 0 else "0.1")
+        sph.set("radius", f"{size[0]:g}")
     else:
-        cyl = ET.SubElement(geom, "cylinder")
-        cyl.set("radius", "0.05")
-        cyl.set("length", "0.1")
+        raise ValueError(
+            f"unsupported geometry type {geom_type!r} with size {size!r}; "
+            "expected capsule, cylinder, box, or sphere"
+        )
 
     mat = ET.SubElement(visual, "material")
     mat.set("name", mat_name)
