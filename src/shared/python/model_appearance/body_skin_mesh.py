@@ -13,18 +13,15 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial import cKDTree
 
+from src.shared.python.rendering.geometry import area_weighted_vertex_normals
+
 Array = NDArray[np.float64]
 Faces = NDArray[np.int64]
 
 
 def vertex_normals(vertices: Array, faces: Faces) -> Array:
     """Area-weighted unit vertex normals."""
-    a, b, c = (vertices[faces[:, k]] for k in range(3))
-    normals = np.zeros_like(vertices)
-    for k in range(3):
-        np.add.at(normals, faces[:, k], np.cross(b - a, c - a))
-    length = np.linalg.norm(normals, axis=1, keepdims=True)
-    return normals / np.maximum(length, 1e-12)
+    return area_weighted_vertex_normals(vertices, faces)
 
 
 def vertex_areas(vertices: Array, faces: Faces) -> Array:
