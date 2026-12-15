@@ -180,27 +180,42 @@ def hand_arrows(
 
     Each hand is drawn from its own point, labelled with its name and in its
     own colours (:func:`hand_styles`; ``colours`` paints every hand alike).
-    The length limit grows with ``gain``, so lengthening the arrows never
-    turns a legible frame into an error.
+    ``gain`` is the magnification already applied to ``style``
+    (:func:`gained_style`); it names the drawing in the error but never
+    expands the length budget.
+
+    Preconditions: ``gain`` finite and positive; each hand's gained arrows fit
+    ``style.max_length_m``.
+    Postcondition: every arrow's tip lies within ``style.max_length_m`` of its
+    drawing origin.
+
+    Raises:
+        ValueError: ``gain`` invalid, or a hand's arrows exceed
+            ``style.max_length_m`` (lower the gain or the force scale).
     """
-    reach = replace(style, max_length_m=style.max_length_m * _checked_gain(gain))
+    _checked_gain(gain)
     looks = hand_styles() if colours is None else dict.fromkeys(hands, colours)
     field = "force_n" if quantity == "force" else "torque_nm"
     out: list[ArrowGlyph] = []
     for hand in hands:
         drift, control = split.part(hand, "ztcf"), split.part(hand, "zvcf")
-        out.extend(
-            part_arrows(
-                drift.point_m[row],
-                getattr(drift, field)[row],
-                getattr(control, field)[row],
-                reach,
-                view,
-                quantity,
-                looks[hand],
-                _HAND_LABEL[hand],
+        try:
+            out.extend(
+                part_arrows(
+                    drift.point_m[row],
+                    getattr(drift, field)[row],
+                    getattr(control, field)[row],
+                    style,
+                    view,
+                    quantity,
+                    looks[hand],
+                    _HAND_LABEL[hand],
+                )
             )
-        )
+        except ValueError as exc:
+            if "max_length_m" not in str(exc):
+                raise
+            raise ValueError(f"hand arrows at gain {gain:g}: {exc}") from exc
     return tuple(out)
 
 
