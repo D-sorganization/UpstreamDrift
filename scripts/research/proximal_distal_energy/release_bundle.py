@@ -306,6 +306,10 @@ _RELEASE_METADATA: dict[str, Any] = {
             "command": "python -m scripts.research.proximal_distal_energy.run_participant_twin_calibration write",
             "tier": "synthetic_identity_safe_hierarchical_participant_twin_calibration",
         },
+        "wscg_planar_mujoco": {
+            "command": "python -m scripts.research.proximal_distal_energy.wscg_planar_mujoco",
+            "tier": "planar_mujoco_two_hand_flexible_shaft_counterfactuals",
+        },
     },
     "claims": {
         "interaction_dynamics_planar": "supported_at_declared_model_tier",

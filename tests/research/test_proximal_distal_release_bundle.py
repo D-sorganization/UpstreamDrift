@@ -72,6 +72,7 @@ def test_release_manifest_has_model_ladder_presets_and_neutral_boundaries() -> N
         "bilateral_wrench_identifiability",
         "bilateral_wrench_sensor_qualification",
         "participant_twin_calibration",
+        "wscg_planar_mujoco",
     ]
     assert manifest["claims"]["human_experimental"] == "untested"
     assert (

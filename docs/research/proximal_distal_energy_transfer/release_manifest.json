@@ -219,6 +219,10 @@
     "participant_twin_calibration": {
       "command": "python -m scripts.research.proximal_distal_energy.run_participant_twin_calibration write",
       "tier": "synthetic_identity_safe_hierarchical_participant_twin_calibration"
+    },
+    "wscg_planar_mujoco": {
+      "command": "python -m scripts.research.proximal_distal_energy.wscg_planar_mujoco",
+      "tier": "planar_mujoco_two_hand_flexible_shaft_counterfactuals"
     }
   },
   "claims": {
@@ -2882,8 +2886,8 @@
       "bytes": 9575
     },
     "scripts/research/proximal_distal_energy/release_bundle.py": {
-      "sha256": "26f4196df9bd1515aa9146fd6c94b55124b15ccb781cd61d839679e3183fb413",
-      "bytes": 24620
+      "sha256": "cb7650e7979777e922e8017ec38c071d259ec004458dd10f7a9b1c525a35275b",
+      "bytes": 24835
     },
     "scripts/research/proximal_distal_energy/release_claim_review.py": {
       "sha256": "6ff8336ed400ea6c7fde96c7385b86c4a35f90f4aa5698a03175a237eafa42cf",
@@ -3248,6 +3252,10 @@
     "scripts/research/proximal_distal_energy/wscg_model_selection.py": {
       "sha256": "23215051f55aff61a89a3a67256404ad83461a233a3c1c786fc574eb0f539c73",
       "bytes": 11753
+    },
+    "scripts/research/proximal_distal_energy/wscg_planar_mujoco.py": {
+      "sha256": "8caede77d802847636bdff8a053a33083f657cbcf0c4273f0edb450011ecab54",
+      "bytes": 19745
     },
     "scripts/research/proximal_distal_energy/wscg_ztcf_additivity.py": {
       "sha256": "94ea7b2d6bcff223200f862f4097861a2fccc47570e13d984dd85609d2e07c33",
