@@ -1,0 +1,106 @@
+"""Failing-first TDD & DbC camera frustum and mesh-normal parity tests (UpstreamDrift #16692)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from src.shared.python.rendering.viewport_parity import (
+    CameraFrustumSpec,
+    RenderingParityError,
+    sanitize_mesh_vertex_normals,
+    verify_camera_frustum_parity,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _spec(**overrides: object) -> CameraFrustumSpec:
+    fields: dict[str, object] = {
+        "width_px": 1280,
+        "height_px": 720,
+        "fov_y_deg": 45.0,
+        "near_plane": 0.1,
+        "far_plane": 250.0,
+    }
+    fields.update(overrides)
+    return CameraFrustumSpec(**fields)  # type: ignore[arg-type]
+
+
+def test_camera_frustum_aspect_and_projection_parity() -> None:
+    cam_h = _spec()
+    cam_i = _spec()
+    verify_camera_frustum_parity(cam_h, cam_i)
+
+    cam_squashed = _spec(width_px=640)
+    with pytest.raises(RenderingParityError):
+        verify_camera_frustum_parity(cam_h, cam_squashed)
+
+    with pytest.raises(RenderingParityError):
+        _spec(fov_y_deg=0.0)
+
+
+def test_camera_frustum_derived_contract_values() -> None:
+    cam = _spec()
+    assert cam.aspect == pytest.approx(1280.0 / 720.0)
+    half = np.tan(np.radians(45.0) / 2.0)
+    expected_fov_x = 2.0 * np.arctan(half * cam.aspect)
+    assert cam.fov_x_rad == pytest.approx(expected_fov_x)
+    assert cam.projection_matrix.shape == (4, 4)
+    assert np.all(np.isfinite(cam.projection_matrix))
+
+
+def test_camera_frustum_rejects_invalid_views() -> None:
+    with pytest.raises(RenderingParityError):
+        _spec(width_px=32)
+    with pytest.raises(RenderingParityError):
+        _spec(near_plane=-0.1)
+    with pytest.raises(RenderingParityError):
+        _spec(near_plane=250.0, far_plane=0.1)
+    with pytest.raises(RenderingParityError):
+        _spec(near_plane=1.0, far_plane=1.0e9)
+    with pytest.raises(TypeError):
+        _spec(width_px=True)
+    with pytest.raises(TypeError):
+        _spec(fov_y_deg=True)
+
+
+def test_verify_camera_frustum_parity_rejects_foreign_types() -> None:
+    with pytest.raises(TypeError):
+        verify_camera_frustum_parity({"width_px": 1280}, _spec())  # type: ignore[arg-type]
+
+
+def test_mesh_vertex_normals_nan_free_and_degenerate_safe() -> None:
+    # Includes a valid triangle and a zero-area degenerate triangle (vertex 3 collinear)
+    verts = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [2.0, 0.0, 0.0]],
+        dtype=np.float64,
+    )
+    faces = np.array([[0, 1, 2], [0, 1, 3]], dtype=np.int64)
+    normals = sanitize_mesh_vertex_normals(verts, faces)
+    assert normals.shape == (4, 3)
+    assert np.all(np.isfinite(normals))
+    norms = np.linalg.norm(normals, axis=1)
+    assert np.allclose(norms, 1.0, atol=1e-6)
+    assert np.allclose(normals[3], [0.0, 0.0, 1.0], atol=1e-6)
+    assert np.allclose(normals[2], [0.0, 0.0, 1.0], atol=1e-6)
+
+    bad_verts = verts.copy()
+    bad_verts[1, 0] = np.nan
+    with pytest.raises(RenderingParityError):
+        sanitize_mesh_vertex_normals(bad_verts, faces)
+
+
+def test_mesh_vertex_normals_rejects_invalid_topology() -> None:
+    verts = np.zeros((3, 3), dtype=np.float64)
+    with pytest.raises(RenderingParityError):
+        sanitize_mesh_vertex_normals(verts, np.zeros((0, 3), dtype=np.int64))
+    with pytest.raises(RenderingParityError):
+        sanitize_mesh_vertex_normals(
+            np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            np.array([[0, 1, 3]], dtype=np.int64),
+        )
+    with pytest.raises(RenderingParityError):
+        sanitize_mesh_vertex_normals(
+            verts[:, :2], np.array([[0, 1, 2]], dtype=np.int64)
+        )
