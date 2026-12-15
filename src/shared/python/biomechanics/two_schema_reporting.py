@@ -12,7 +12,9 @@ Frames are right-handed and orthonormal only: ``z_up_rh`` is world/inertial,
 rad/s, J, s; every number is a finite IEEE-754 binary64 canonicalised so ``-0.0``
 is stored ``+0.0``. Equations, ``R_WB`` a proper rotation:
 
-* norm parity: ``abs(norm(R_WB @ omega_B) - norm(omega_W)) <= atol``
+* frame parity: ``norm(R_WB @ omega_B - omega_W) <= atol`` (a vector residual,
+  which bounds the norm gap by the triangle inequality; comparing norms alone
+  cannot see a mislabelled frame, because a proper rotation preserves the norm)
 * triangle bounds: ``abs(|w_prox| - |w_rel|) <= |w_abs| <= |w_prox| + |w_rel|``
 * target closure: ``abs(dE_tgt - (W_if + W_ext_tgt)) <= closure_tolerance_j``
 * ledger closure: ``abs(dE_i - (sum(W_in) - sum(W_out) + W_ext_i)) <= tol``
@@ -268,12 +270,14 @@ def verify_body_world_angular_frame_parity(
     r_world_from_body: object,
     atol: float = NORM_ATOL_RAD_S,
 ) -> float:
-    """Return the body-vs-world angular-speed norm gap (postcondition) [rad/s].
+    """Return the body-vs-world angular-velocity residual (postcondition) [rad/s].
 
     Precondition: both rates are finite 3-vectors, ``r_world_from_body`` is a
     proper rotation (``R.T @ R == I``, ``det R == +1`` within
-    :data:`ROTATION_TOL`), ``atol >= 0``. A gap over ``atol`` is what a
-    mislabelled frame or a non-orthonormal engine basis looks like.
+    :data:`ROTATION_TOL`), ``atol >= 0``. A residual over ``atol`` is what a
+    mislabelled frame or a non-orthonormal engine basis looks like: the vectors
+    are compared, not their norms, because a proper rotation preserves the norm
+    and a norm-only gap accepts ``omega_world == omega_body``.
     """
     body = _array(omega_body, "omega_body", (3,))
     world = _array(omega_world, "omega_world", (3,))
@@ -286,10 +290,10 @@ def verify_body_world_angular_frame_parity(
             f"r_world_from_body is not a proper rotation (orthogonality {skew:.3e}, "
             f"det-1 {mirror:.3e})"
         )
-    gap = abs(float(np.linalg.norm(rotation @ body)) - float(np.linalg.norm(world)))
+    gap = float(np.linalg.norm(rotation @ body - world))
     if gap > tolerance:
         raise TwoSchemaContractError(
-            f"angular-speed norm parity broken: {gap:.3e} > atol {tolerance:.3e} rad/s"
+            f"body-vs-world frame parity residual {gap:.3e} > atol {tolerance:.3e} rad/s"
         )
     return gap
 

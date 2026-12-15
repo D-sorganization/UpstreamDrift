@@ -188,6 +188,20 @@ def test_mujoco_pinocchio_drake_frame_and_energy_parity() -> None:
     assert (lo, hi) == pytest.approx((5.75, 14.25), abs=1e-12)
 
 
+def test_frame_parity_rejects_body_rate_mislabelled_as_world() -> None:
+    # A norm-only comparison accepts this: a proper rotation preserves the
+    # norm, so |R omega_B| == |omega_B| even though the frames differ.
+    r_wb = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    omega_body = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+
+    with pytest.raises(TwoSchemaContractError, match="frame parity"):
+        verify_body_world_angular_frame_parity(
+            omega_body=omega_body,
+            omega_world=omega_body,
+            r_world_from_body=r_wb,
+        )
+
+
 def test_closed_key_set_broken_chain_and_null_transfer_fail_closed() -> None:
     incomplete = _valid_schema_a()
     del incomplete["filtering"]
