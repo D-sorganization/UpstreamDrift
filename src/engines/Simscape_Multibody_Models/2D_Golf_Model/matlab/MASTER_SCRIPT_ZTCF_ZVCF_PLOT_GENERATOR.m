@@ -53,45 +53,27 @@ ZTCFTable(:,:)=[]; %Delete All Data in ZTCF Table and Replace with Blanks
 
 % Begin Generation of ZTCF Data by Looping
 
-%for i=0:280
-for i=0:28    
-     
+for i=0:28
+
     %Scale counter to match desired times
-    %j=i/1000;
     j=i/100;
 
     %Display Percentage
-    %ZTCFPercentComplete=i/280*100
     ZTCFPercentComplete=i/28*100
-   
+
     %Write step time to model workspace
-    assignin(mdlWks,'KillswitchStepTime',Simulink.Parameter(j));     
+    assignin(mdlWks,'KillswitchStepTime',Simulink.Parameter(j));
     out=sim(GolfSwing);
     SCRIPT_TableGeneration;
     ZTCFData=Data;
-    
-    %Find the row where the KillswitchState first becomes zero  
-    row=find(ZTCFData.KillswitchState==0,1);
 
-    %Copy ZTCF Data Table to ZTCF
-    ZTCF=ZTCFData;
-    
-    %Rewrite first row in ZTCF to the values in "row" calculated above
-    ZTCF(1,:)=ZTCFData(row,:);
-    
-    %Find height of table and subtract 1 (number of rows to delete)
-    H=height(ZTCF)-1;
-
-    %Clear all rows from 2 to height of table using a loop
-    for k=1:H;
-        DelRow=H+2-k;
-        ZTCF(DelRow,:)=[];
+    %Index the first zero-killswitch row once instead of deleting the rest
+    ZTCF=extract_ztcf_row(ZTCFData);
+    if isempty(ZTCF)
+        warning('No killswitch state change found at time %.3f', j);
+        continue
     end
 
-    clear k;
-    clear H;
-    clear DelRow;
-    
     %This has generated the table row and labels for ZTCF. Now it needs to
     %get compiled and added to the ZTCFTable generated earlier
     ZTCFTable=[ZTCFTable;ZTCF];
