@@ -23,11 +23,13 @@ twice, so "segment masses add up to the body" was not checkable anywhere.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from types import MappingProxyType
 
 from src.shared.python.contracts import require, require_positive
 from src.shared.python.motion_matching.anthropometry import (
+    DE_LEVA_MALE,
     SegmentParameters,
     whole_body,
 )
@@ -46,6 +48,8 @@ __all__ = [
     "UnknownSubjectError",
     "body_mass_closure_kg",
     "capture_o_profile",
+    "fitted_segment_set",
+    "inertia_scaling_residual",
     "require_body_mass_closure",
     "segment_set",
     "subject_profile_for_capture",
@@ -194,3 +198,78 @@ def require_body_mass_closure(
             f"(tolerance {rel_tol:.1e} relative)"
         )
     return closure
+
+
+def _require_finite_positive(value: float, name: str) -> None:
+    """``require_positive`` lets NaN and +inf through; a fit must not."""
+    require(
+        math.isfinite(value) and value > 0.0,
+        f"{name} must be finite and positive (got {value})",
+    )
+
+
+def fitted_segment_set(
+    profile: SubjectProfile, fitted_lengths_m: Mapping[str, float]
+) -> Mapping[str, SegmentParameters]:
+    """Segment set with marker-fitted lengths carried into COM and inertia.
+
+    Lengths come from the marker fit; mass stays the de Leva fraction of the
+    declared body mass, so the set still closes on ``profile.mass_kg``. Centre
+    of mass and the principal inertias are recomputed from the fitted length
+    (``m (k L)^2`` with the tabulated radii), so a longer fitted limb is not
+    left with the inertia of the stature-scaled default. Segments absent from
+    ``fitted_lengths_m`` are returned unchanged.
+
+    Precondition: every name is a table segment and every length is finite
+    and positive. Postcondition: unfitted segments are bit-identical to
+    :func:`segment_set`.
+    """
+    base = dict(segment_set(profile))
+    for name, length in fitted_lengths_m.items():
+        if name not in DE_LEVA_MALE:
+            raise SubjectLibraryError(
+                f"unknown segment {name!r}; known: {sorted(DE_LEVA_MALE)}"
+            )
+        _require_finite_positive(length, f"fitted length of {name}")
+        row = DE_LEVA_MALE[name]
+        mass = base[name].mass_kg
+        inertia = tuple(float(mass * (k * length) ** 2) for k in row.radii)
+        base[name] = SegmentParameters(
+            length_m=float(length),
+            mass_kg=mass,
+            com_from_proximal_m=row.com_fraction * float(length),
+            inertia_principal_kg_m2=(inertia[0], inertia[1], inertia[2]),
+        )
+    return MappingProxyType(base)
+
+
+def inertia_scaling_residual(
+    segments: Mapping[str, SegmentParameters],
+    reference: Mapping[str, SegmentParameters],
+    *,
+    mass_ratio: float,
+    length_ratio: float,
+) -> float:
+    """Largest relative departure of ``segments`` inertia from ``m * s**2``.
+
+    Each principal inertia of ``segments`` is compared with the matching
+    ``reference`` inertia scaled by ``mass_ratio * length_ratio**2``. Zero
+    means every axis of every segment scales exactly; a subject carrying the
+    unscaled default inertias reports a large residual instead of passing.
+    """
+    _require_finite_positive(mass_ratio, "mass_ratio")
+    _require_finite_positive(length_ratio, "length_ratio")
+    missing = sorted(set(reference) - set(segments))
+    if missing:
+        raise SubjectLibraryError(f"segments missing against reference: {missing}")
+    factor = mass_ratio * length_ratio**2
+    worst = 0.0
+    for name, ref in reference.items():
+        for got, base in zip(
+            segments[name].inertia_principal_kg_m2,
+            ref.inertia_principal_kg_m2,
+            strict=True,
+        ):
+            expected = base * factor
+            worst = max(worst, abs(got - expected) / expected)
+    return worst
