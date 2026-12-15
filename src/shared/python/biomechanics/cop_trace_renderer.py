@@ -4,12 +4,11 @@
 from __future__ import annotations
 import csv, io, json, math  # noqa: E401
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import numpy as np
-from matplotlib import patches
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
 from numpy.typing import NDArray
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 from src.shared.python.biomechanics.grf_cop_physics import GrfCopContractError, _as_f64, _check
 
 __all__ = [
@@ -57,7 +56,7 @@ def build_cop_pressure_trace_segments(cop_xyz: Any, fz_n: Any, cop_segment_id: A
         if sid < 0 or not np.all(np.isfinite(xy[idx])): groups.append((-1, [])); continue
         if groups and groups[-1][0] == sid: groups[-1][1].append(idx)
         else: groups.append((sid, [idx]))
-    active_fz = fz[seg_ids >= 0]
+    active_fz = fz[(seg_ids >= 0) & np.all(np.isfinite(xy), axis=1)]
     fz_max = float(np.max(active_fz)) if active_fz.size and float(np.max(active_fz)) > 0.0 else 1.0
     out: list[CopTraceSegment] = []
     for sid, idxs in groups:
@@ -83,8 +82,16 @@ def cop_trace_segments_to_csv(segments: Any) -> str:
             writer.writerow([int(s.segment_id), repr(float(x)), repr(float(y)), repr(float(fz)), repr(float(rad))])
     return buf.getvalue()
 
-def render_cop_pressure_trace_figure(cop_xyz: Any, fz_n: Any, cop_segment_id: Any, *, title: str = "CoP pressure trace") -> Figure:
+def _require_matplotlib() -> None:
+    """Raise a clear ImportError when the optional matplotlib extra is absent."""
+    try: import matplotlib  # noqa: F401
+    except ImportError as exc: raise ImportError("matplotlib is required to render CoP/CoG figures; install the plotting extra") from exc
+
+def render_cop_pressure_trace_figure(cop_xyz: Any, fz_n: Any, cop_segment_id: Any, *, title: str = "CoP Pressure Trace") -> Figure:
     """Render segmented CoP pressure traces to a headless Agg matplotlib Figure."""
+    _require_matplotlib()
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
     segments = build_cop_pressure_trace_segments(cop_xyz, fz_n, cop_segment_id)
     fig = Figure(figsize=(6.0, 6.0), dpi=100); FigureCanvasAgg(fig); ax = fig.add_subplot(111)
     for seg in segments:
@@ -106,8 +113,12 @@ def build_golfer_cog_ground_symbol(center_xy: Any, radius_m: float = COG_RADIUS_
     quads = tuple(CogQuadrant(i, 90.0 * i, 90.0 * (i + 1), colors[i]) for i in range(4))
     return CogGroundSymbol((float(c[0]), float(c[1])), r, quads, "white", r * 1.25)
 
-def render_golfer_cog_symbol_figure(symbol: CogGroundSymbol, *, title: str = "Golfer CoG symbol") -> Figure:
+def render_golfer_cog_symbol_figure(symbol: CogGroundSymbol, *, title: str = "Golfer CoG Symbol") -> Figure:
     """Render a CogGroundSymbol to a headless Agg matplotlib Figure."""
+    _require_matplotlib()
+    from matplotlib import patches
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
     cx, cy = symbol.center_xy; r = symbol.radius_m
     fig = Figure(figsize=(3.0, 3.0), dpi=100); FigureCanvasAgg(fig); ax = fig.add_subplot(111)
     ax.add_patch(patches.Circle((cx, cy), r * 1.15, facecolor=symbol.halo_color, edgecolor="none", zorder=0))

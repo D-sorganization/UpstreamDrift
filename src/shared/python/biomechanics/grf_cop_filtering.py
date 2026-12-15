@@ -19,7 +19,7 @@ from src.shared.python.biomechanics.cop_grf_replay_harness import (
 )
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
 from src.shared.python.biomechanics.grf_cop_physics import (
-    GrfCopContractError, SinglePlateNyquistError, _as_f64, compute_cop_and_free_moment,
+    GrfCopContractError, SinglePlateNyquistError, _as_f64, _as_scalar, compute_cop_and_free_moment,
 )
 
 __all__ = [
@@ -228,18 +228,22 @@ def compute_raw_fz_hysteresis(
 def zero_phase_filter_wrench_6d(times_s: ArrayLike, wrench_6d: ArrayLike | None = None, *, fs_hz: float | None = None, cutoff_hz: float | None = None, effective_cutoff_hz: float = 18.0, order: int = 2, strict_nyquist: bool = False) -> tuple[Array, FilterProvenance]:
     """Dual-pass zero-phase Butterworth 6D wrench filter; accepts (times, wrench) or (wrench, fs_hz=)."""
     if wrench_6d is None:
-        if fs_hz is None or isinstance(fs_hz, bool) or not math.isfinite(float(fs_hz)) or float(fs_hz) <= 0.0: raise GrfCopContractError("fs_hz must be finite > 0 for raw wrench input")
+        if fs_hz is None: raise GrfCopContractError("fs_hz must be finite > 0 for raw wrench input")
+        fs_in = _as_scalar(fs_hz, "fs_hz")
+        if fs_in <= 0.0: raise GrfCopContractError(f"fs_hz must be finite > 0, got {fs_hz!r}")
         w = _as_f64(times_s, "wrench_6d")
         if w.ndim != 2 or w.shape[1] != 6 or w.shape[0] < 1: raise GrfCopContractError(f"wrench_6d must have shape (T>=1, 6), got {w.shape}")
-        t = np.arange(w.shape[0], dtype=np.float64) / float(fs_hz)
+        t = np.arange(w.shape[0], dtype=np.float64) / fs_in
     else:
         t = _validate_times(times_s); w = _as_f64(wrench_6d, "wrench_6d")
         if w.shape != (t.size, 6): raise GrfCopContractError(f"wrench_6d must be finite with shape ({t.size}, 6)")
-    cutoff = float(cutoff_hz) if cutoff_hz is not None else float(effective_cutoff_hz)
-    if isinstance(order, bool) or not isinstance(order, (int, np.integer)) or order < 1: raise GrfCopContractError("order must be an integer >= 1")
-    if not math.isfinite(cutoff) or cutoff <= 0.0: raise GrfCopContractError("cutoff/effective_cutoff_hz must be finite > 0")
+        fs_in = None if fs_hz is None else _as_scalar(fs_hz, "fs_hz")
+        if fs_in is not None and fs_in <= 0.0: raise GrfCopContractError(f"fs_hz must be finite > 0, got {fs_hz!r}")
+    cutoff = _as_scalar(cutoff_hz, "cutoff_hz") if cutoff_hz is not None else _as_scalar(effective_cutoff_hz, "effective_cutoff_hz")
+    if isinstance(order, (bool, np.bool_)) or not isinstance(order, (int, np.integer)) or int(order) < 1: raise GrfCopContractError("order must be an integer >= 1")
+    if cutoff <= 0.0: raise GrfCopContractError("cutoff/effective_cutoff_hz must be finite > 0")
     design_hz = cutoff / ((math.sqrt(2.0) - 1.0) ** (1.0 / (2.0 * int(order))))
-    fs = float(fs_hz) if fs_hz is not None else (float(t.size - 1) / float(t[-1] - t[0]) if t.size >= 2 else 0.0)
+    fs = fs_in if fs_in is not None else (float(t.size - 1) / float(t[-1] - t[0]) if t.size >= 2 else 0.0)
     min_samples, nyq = 3 * (2 * ((int(order) + 1) // 2) + 1) + 1, 0.5 * fs
     if t.size < min_samples: reason = "short_span"
     elif nyq <= 0.0 or design_hz >= 0.95 * nyq:
@@ -253,11 +257,12 @@ def zero_phase_filter_wrench_6d(times_s: ArrayLike, wrench_6d: ArrayLike | None 
 
 def _process_raw_wrench_stream(wrench_6d: ArrayLike, *, fs_hz: float, config: GrfHysteresisConfig, cutoff_hz: float, origin: Vec3, ground_z: float) -> RawWrenchCopStream:
     """Gate, filter and derive plane-z CoP from a raw (T, 6) wrench series (NaN when inactive)."""
-    if isinstance(fs_hz, bool) or not isinstance(fs_hz, (int, float, np.floating)) or not math.isfinite(float(fs_hz)) or float(fs_hz) <= 0.0: raise GrfCopContractError(f"fs_hz must be finite > 0, got {fs_hz!r}")
+    fs = _as_scalar(fs_hz, "fs_hz")
+    if fs <= 0.0: raise GrfCopContractError(f"fs_hz must be finite > 0, got {fs_hz!r}")
     w = _as_f64(wrench_6d, "wrench_6d")
     if w.ndim != 2 or w.shape[1] != 6 or w.shape[0] < 1: raise GrfCopContractError(f"wrench_6d must have shape (T>=1, 6), got {w.shape}")
-    n = w.shape[0]; t = np.arange(n, dtype=np.float64) / float(fs_hz)
-    filt_w, prov = zero_phase_filter_wrench_6d(t, w, effective_cutoff_hz=cutoff_hz)
+    n = w.shape[0]; t = np.arange(n, dtype=np.float64) / fs
+    filt_w, prov = zero_phase_filter_wrench_6d(t, w, fs_hz=fs, effective_cutoff_hz=cutoff_hz)
     cfg = config if config is not None else GrfHysteresisConfig(); rel = cfg.release_n
     gate = compute_raw_fz_hysteresis(t, w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     active = np.asarray(gate.in_contact, dtype=np.bool_) & (w[:, 2] > rel) & (filt_w[:, 2] > rel)

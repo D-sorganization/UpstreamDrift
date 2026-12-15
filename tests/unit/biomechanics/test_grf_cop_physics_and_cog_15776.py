@@ -2,11 +2,19 @@
 # ruff: noqa: E701, E702, E301, E302, E305
 """Failing-first physics, zero-phase filter, CoP trace & CoG symbol audit (#15776)."""
 from __future__ import annotations
+import json
+import subprocess
+import sys
+from pathlib import Path
 import numpy as np
 import pytest
 from scipy import signal
 from src.shared.python.biomechanics.grf_cop_filtering import GrfHysteresisConfig, process_grf_cop_stream, zero_phase_filter_wrench_6d
-from src.shared.python.biomechanics.cop_trace_renderer import build_cop_pressure_trace_segments, build_golfer_cog_ground_symbol
+from src.shared.python.biomechanics.cop_trace_renderer import (
+    PRESSURE_RADIUS_MAX_M, build_cop_pressure_trace_segments, build_golfer_cog_ground_symbol,
+    cop_trace_segments_to_csv, cop_trace_segments_to_json, render_cop_pressure_trace_figure,
+    render_golfer_cog_symbol_figure,
+)
 from src.shared.python.biomechanics.grf_cop_physics import (
     GrfCopContractError, compute_cop_and_free_moment, compute_golfer_cog_ground_projection,
     evaluate_cop_bos_margin, reduce_contacts_to_origin_wrench, transport_wrench_origin,
@@ -114,4 +122,75 @@ def test_tv08_dbc_rejects_bool_and_nonfinite_pre_coercion(bad_fn: object) -> Non
     """TV-08: Fail-closed pre-coercion rejection of bool / np.bool_ and NaN/Inf."""
     with pytest.raises((GrfCopContractError, ValueError, TypeError)):
         bad_fn()  # type: ignore[operator]
+
+def test_tv09_contact_reduction_rejects_mismatched_time_lengths() -> None:
+    """TV-09: Contacts with different time lengths raise instead of silently broadcasting."""
+    short = np.zeros((1, 3), dtype=np.float64); long = np.ones((10, 3), dtype=np.float64)
+    with pytest.raises(GrfCopContractError, match="time length"):
+        reduce_contacts_to_origin_wrench([short, long], [short, long], [short, long])
+
+def test_tv10_filter_scalar_contracts_are_strict_and_fs_is_forwarded() -> None:
+    """TV-10: bool/NaN scalars are rejected pre-coercion, np.integer fs_hz is accepted, and fs_hz reaches provenance."""
+    w = np.full((40, 6), 500.0, dtype=np.float64); t = np.arange(40, dtype=np.float64) / 200.0
+    for bad_cutoff in (True, np.bool_(True), np.nan, np.inf, "200"):
+        with pytest.raises(GrfCopContractError):
+            zero_phase_filter_wrench_6d(w, fs_hz=200.0, cutoff_hz=bad_cutoff)  # type: ignore[arg-type]
+    for bad_effective in (True, np.bool_(True), np.nan):
+        with pytest.raises(GrfCopContractError):
+            zero_phase_filter_wrench_6d(w, fs_hz=200.0, effective_cutoff_hz=bad_effective)  # type: ignore[arg-type]
+        with pytest.raises(GrfCopContractError):
+            zero_phase_filter_wrench_6d(w, fs_hz=200.0, order=bad_effective)  # type: ignore[arg-type]
+    with pytest.raises(GrfCopContractError):
+        zero_phase_filter_wrench_6d(t, w, fs_hz=np.nan)
+    with pytest.raises(GrfCopContractError):
+        zero_phase_filter_wrench_6d(w, fs_hz=np.bool_(True))  # type: ignore[arg-type]
+    with pytest.raises(GrfCopContractError):
+        process_grf_cop_stream(w, fs_hz=np.nan)
+    stream = process_grf_cop_stream(w, fs_hz=np.int64(200))
+    assert stream.filter_provenance.sample_rate_hz == pytest.approx(200.0)
+    single = process_grf_cop_stream(np.full((1, 6), 500.0), fs_hz=200.0)
+    assert single.filter_provenance.sample_rate_hz == pytest.approx(200.0)
+
+def test_tv11_pressure_radius_normalization_ignores_non_finite_cop_samples() -> None:
+    """TV-11: A finite-Fz sample with non-finite CoP never inflates the shared Fz normalization."""
+    cop_xyz = np.array([[0.10, 0.00, 0.0], [np.nan, np.nan, np.nan], [0.20, 0.00, 0.0]], dtype=np.float64)
+    segments = build_cop_pressure_trace_segments(cop_xyz, fz_n=np.array([500.0, 1000.0, 500.0]), cop_segment_id=np.array([0, 0, 1], dtype=np.int64))
+    assert [s.segment_id for s in segments] == [0, 1]
+    for seg in segments:
+        np.testing.assert_allclose(seg.pressure_radius_m, PRESSURE_RADIUS_MAX_M)
+
+def test_tv12_trace_exporters_and_headless_figure_renderers() -> None:
+    """TV-12: JSON/CSV exporters are deterministic and both Agg renderers produce titled figures."""
+    cop_xyz = np.array([[0.10, 0.02, 0.0], [0.12, 0.03, 0.0], [np.nan, np.nan, np.nan], [0.20, -0.01, 0.0]], dtype=np.float64)
+    fz = np.array([600.0, 720.0, 0.0, 680.0], dtype=np.float64); seg_ids = np.array([0, 0, -1, 1], dtype=np.int64)
+    segments = build_cop_pressure_trace_segments(cop_xyz, fz_n=fz, cop_segment_id=seg_ids)
+    payload = json.loads(cop_trace_segments_to_json(segments))
+    assert [row["segment_id"] for row in payload] == [0, 1]
+    assert payload[0]["points_xy"] == segments[0].points_xy.tolist()
+    assert cop_trace_segments_to_json(segments) == cop_trace_segments_to_json(segments)
+    rows = cop_trace_segments_to_csv(segments).strip().splitlines()
+    assert rows[0] == "segment_id,x_m,y_m,fz_n,pressure_radius_m"
+    assert len(rows) == 1 + sum(len(s.points_xy) for s in segments)
+    assert rows[1].startswith("0,")
+    pytest.importorskip("matplotlib")
+    fig = render_cop_pressure_trace_figure(cop_xyz, fz, seg_ids)
+    assert fig.axes[0].get_title() == "CoP Pressure Trace"
+    sym = build_golfer_cog_ground_symbol((0.1, 0.2), radius_m=0.02)
+    cog_fig = render_golfer_cog_symbol_figure(sym)
+    assert cog_fig.axes[0].get_title() == "Golfer CoG Symbol"
+
+def test_tv13_trace_module_imports_without_optional_matplotlib() -> None:
+    """TV-13: Pure helpers import and run when matplotlib is unavailable (optional plotting extra)."""
+    code = (
+        "import sys\n"
+        "sys.modules['matplotlib'] = None\n"
+        "import numpy as np\n"
+        "from src.shared.python.biomechanics.cop_trace_renderer import build_cop_pressure_trace_segments, cop_trace_segments_to_json\n"
+        "seg = build_cop_pressure_trace_segments(np.array([[0.0, 0.0, 0.0]]), np.array([1.0]), np.array([0]))\n"
+        "assert cop_trace_segments_to_json(seg)\n"
+        "print('ok')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
 # fmt: on

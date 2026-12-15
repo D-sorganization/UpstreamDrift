@@ -85,10 +85,12 @@ def reduce_contacts_to_origin_wrench(positions_contact_m: Any, forces_n: Any, to
     try: pos_list, force_list, tau_list = list(positions_contact_m), list(forces_n), list(torques_nm)
     except TypeError as exc: raise GrfCopContractError("contact sequences must be iterable") from exc
     if not pos_list or not (len(pos_list) == len(force_list) == len(tau_list)): raise GrfCopContractError("positions, forces, and torques must be non-empty and equal length")
-    total_f: Array | None = None; total_m: Array | None = None
+    total_f: Array | None = None; total_m: Array | None = None; time_length: int | None = None
     for idx, (p_raw, f_raw, t_raw) in enumerate(zip(pos_list, force_list, tau_list, strict=True)):
         p, f, tau = _as_f64(p_raw, f"positions_contact_m[{idx}]"), _as_f64(f_raw, f"forces_n[{idx}]"), _as_f64(t_raw, f"torques_nm[{idx}]")
         if p.shape != f.shape or p.shape != tau.shape or p.ndim != 2 or p.shape[1] != 3: raise GrfCopContractError(f"contact {idx} arrays must share shape (T, 3)")
+        if time_length is None: time_length = int(p.shape[0])
+        elif p.shape[0] != time_length: raise GrfCopContractError(f"contact {idx} time length {p.shape[0]} != {time_length} (all contacts must share T)")
         moment = np.cross(p - origin, f) + tau
         total_f = f.copy() if total_f is None else total_f + f
         total_m = moment if total_m is None else total_m + moment
