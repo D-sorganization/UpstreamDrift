@@ -498,7 +498,13 @@ def _interpolate_single_frame(
         ball_ang = _vec3(sample.ball_angular_velocity_rad_s)
         club_ang = _vec3(sample.club_angular_velocity_rad_s)
         normal_force = float(sample.normal_force_n)
-        friction_force = float(sample.friction_force_n)
+        # The pinned sample carries normal force only; friction is a history
+        # channel, so fall back to it instead of assuming the sample field.
+        friction_force = (
+            float(sample.friction_force_n)
+            if hasattr(sample, "friction_force_n")
+            else _interp1d(result, time_arr, "friction_force_n", t_val)
+        )
         compression = float(sample.compression_m)
         face_angle = float(sample.face_angle_deg)
         dynamic_loft = float(sample.dynamic_loft_deg)
