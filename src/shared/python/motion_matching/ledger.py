@@ -181,6 +181,22 @@ def extract_horizon_s(data: Mapping[str, Any]) -> float | None:
     return None
 
 
+_ENGINE_CANDIDATES = ("mujoco", "drake", "pinocchio", "simscape", "opensim")
+
+
+def _engine_from_path(rel_path: str) -> str:
+    """Return the first known engine name in the path, else "unknown".
+
+    DbC:
+        precondition: ``rel_path`` is a normalized (forward-slash) receipt path.
+        postcondition: the result is one of ``_ENGINE_CANDIDATES`` or "unknown".
+    """
+    for eng in _ENGINE_CANDIDATES:
+        if eng in rel_path:
+            return eng
+    return "unknown"
+
+
 def classify_receipt(
     rel_path: str,
     data: Mapping[str, Any],
@@ -206,38 +222,23 @@ def classify_receipt(
     elif "fb4_calibration" in p:
         lane = "fb4_calibration"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb6_parity" in p:
         lane = "fb6_parity"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb5_matching" in p:
         lane = "fb5_matching"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "replays" in p:
         lane = "replays"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb3_" in p:
         lane = "fb3_kinematics"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "setup_parity" in p:
         lane, engine = "setup_parity", "mujoco"
         capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
