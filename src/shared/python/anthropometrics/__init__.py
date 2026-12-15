@@ -31,6 +31,17 @@ from .addbiomechanics_priors import (
     save_inertia_priors as save_inertia_priors,
 )
 from .contracts import EngineAdapter, Estimator, Reader, Writer  # noqa: F401
+from .marker_segment_fit import (
+    ArmSegmentSettings,
+    ElbowFlexionRecord,
+    MarkerSegmentFitReport,
+    SegmentLengthRecord,
+    SegmentLengthSetting,
+    elbow_flexion_deg,
+    fit_arm_segment_dimensions,
+    fitted_segment_inertia,
+    implied_elbow_flexion_deg,
+)  # noqa: F401
 from .persistence import (
     SCHEMA_VERSION,  # noqa: F401
     default_subjects_dir,  # noqa: F401
@@ -81,14 +92,19 @@ else:
 # dependencies are installed.
 _LOCAL_ALL = [
     "ADAPTER_REGISTRY",
+    "ArmSegmentSettings",
     "CalibrationInertiaPriorSet",
     "C3DSubjectMetadata",
+    "ElbowFlexionRecord",
     "EngineAdapter",
     "Estimator",
     "InertiaPriorParameter",
+    "MarkerSegmentFitReport",
     "PRIOR_SCHEMA_VERSION",
     "Reader",
     "SCHEMA_VERSION",
+    "SegmentLengthRecord",
+    "SegmentLengthSetting",
     "SegmentProperties",
     "SegmentPropertiesPanel",
     "Sex",
@@ -97,7 +113,11 @@ _LOCAL_ALL = [
     "Writer",
     "build_inertia_priors_from_subject",
     "default_subjects_dir",
+    "elbow_flexion_deg",
     "engine_adapters",
+    "fit_arm_segment_dimensions",
+    "fitted_segment_inertia",
+    "implied_elbow_flexion_deg",
     "load_addbiomechanics_inertia_priors",
     "load_subject",
     "read_c3d_subject_metadata",

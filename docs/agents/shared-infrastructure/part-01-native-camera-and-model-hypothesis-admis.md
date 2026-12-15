@@ -322,6 +322,12 @@ forward-dynamics matching. Design reference:
 - `pipeline.run_pipeline()` — single public entry point: C3D →
   `SubjectAnthropometrics` → URDF / MJCF / `.osim` exports +
   `subject.json` + deterministic `report.html`.
+- `marker_segment_fit.fit_arm_segment_dimensions()` — marker-fitted
+  arm segment lengths from subject settings (bounds + tolerances, no
+  literals), with elbow-flexion and marker-RMS non-regression audit and
+  a fail-closed refusal report; `fitted_segment_inertia()` derives the
+  principal moments from a fitted length. Synthetic / public marker
+  parameters only.
 - `engine_adapters.ADAPTER_REGISTRY` — map of `engine_name` to the
   paired export/import adapter (`drake`, `pinocchio`, `myosuite`,
   `opensim`, `simscape`).
