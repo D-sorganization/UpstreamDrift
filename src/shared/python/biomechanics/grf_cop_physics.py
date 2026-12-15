@@ -13,11 +13,13 @@ from numpy.typing import ArrayLike, NDArray
 from src.shared.python.biomechanics.cop_grf_replay_harness import signed_distance_to_polygon_2d
 
 __all__ = [
-    "CopBosMarginResult", "GolferCogGroundProjection", "GrfCopContractError", "SinglePlateNyquistError",
-    "compute_cop_and_free_moment", "compute_golfer_cog_ground_projection", "evaluate_cop_bos_margin",
+    "CogCopMomentBalance", "CopBosMarginResult", "GolferCogGroundProjection", "GrfCopContractError", "SinglePlateNyquistError",
+    "audit_cog_cop_moment_balance", "compute_cop_and_free_moment", "compute_golfer_cog_ground_projection", "evaluate_cop_bos_margin",
     "reduce_contacts_to_origin_wrench", "transport_wrench_origin",
 ]
 Array = NDArray[np.float64]
+GRAVITY_Z_UP_MPS2: tuple[float, float, float] = (0.0, 0.0, -9.80665)
+FZ_TENSILE_TOL_N = 1e-9
 
 class GrfCopContractError(ValueError):
     """Base error for #15776 GRF/CoP Design-by-Contract violations."""
@@ -33,6 +35,14 @@ class CopBosMarginResult:
 class GolferCogGroundProjection:
     """Whole-body Golfer CoG trajectory and its ground-plane projection."""
     cog_xyz: Array; cog_ground_xy: Array; cog_ground_z: float; cog_bos_margin_m: Array; cog_in_bos: NDArray[np.bool_]
+
+@dataclass(frozen=True)
+class CogCopMomentBalance:
+    """Newton-Euler residuals about the whole-body CoG G (all arrays per frame, world frame).
+
+    force_residual_n = F_grf + M g - M a_G; moment_residual_nm = (r_cop - r_G) x F_grf + T_z e_z - dL_G/dt.
+    """
+    cog_xyz: Array; cop_xyz: Array; mass_total_kg: float; force_residual_n: Array; moment_residual_nm: Array
 
 def _check(value: Any, name: str, *, allow_nan: bool = False) -> None:
     """Reject bools and non-finite numbers anywhere in a raw nested input."""
@@ -112,7 +122,8 @@ def compute_cop_and_free_moment(wrench_6d: Any, origin_m: ArrayLike = (0.0, 0.0,
     w, origin, z_g = _as_f64(wrench_6d, "wrench_6d"), _as_vec3(origin_m, "origin_m"), _as_scalar(z_ground_m, "z_ground_m")
     if w.ndim != 2 or w.shape[1] != 6: raise GrfCopContractError(f"wrench_6d must have shape (T, 6), got {w.shape}")
     fx, fy, fz, mx, my, mz = w[:, 0], w[:, 1], w[:, 2], w[:, 3], w[:, 4], w[:, 5]
-    if np.any(fz == 0.0): raise GrfCopContractError("F_z must be non-zero to solve the CoP (gate low-F_z first)")
+    if np.any(fz < -FZ_TENSILE_TOL_N): raise GrfCopContractError(f"tensile F_z < -{FZ_TENSILE_TOL_N} N violates unilateral ground contact (frames {np.flatnonzero(fz < -FZ_TENSILE_TOL_N).tolist()})")
+    if np.any(np.abs(fz) <= FZ_TENSILE_TOL_N): raise GrfCopContractError("F_z must be non-zero to solve the CoP (gate low-F_z first)")
     ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
     cop_x = ox + (-my + (z_g - oz) * fx) / fz; cop_y = oy + (mx + (z_g - oz) * fy) / fz
     cop_xyz = np.column_stack([cop_x, cop_y, np.full_like(cop_x, z_g)])
@@ -133,14 +144,43 @@ def evaluate_cop_bos_margin(cop_xy: Any, bos_hull_xy: Any) -> CopBosMarginResult
         margins[i], valid[i] = margin, margin >= 0.0
     return CopBosMarginResult(cop.copy(), valid, margins)
 
-def compute_golfer_cog_ground_projection(body_masses_kg: Any, body_coms_m: Any, *, z_ground_m: float, bos_hull_xy: Any) -> GolferCogGroundProjection:
-    """Mass-weighted whole-body CoG and its orthogonal projection onto z=z_ground_m."""
-    masses, coms, hull = _as_f64(body_masses_kg, "body_masses_kg"), _as_f64(body_coms_m, "body_coms_m"), _validate_hull(bos_hull_xy)
-    z_g = _as_scalar(z_ground_m, "z_ground_m")
+def _whole_body_cog(body_masses_kg: Any, body_coms_m: Any) -> tuple[Array, float]:
+    """Validate (B,) masses and (T, B, 3) CoMs; return mass-weighted CoG (T, 3) and total mass."""
+    masses, coms = _as_f64(body_masses_kg, "body_masses_kg"), _as_f64(body_coms_m, "body_coms_m")
     if masses.ndim != 1 or masses.size < 1 or np.any(masses <= 0.0): raise GrfCopContractError("body_masses_kg must be (B>=1,) with strictly positive masses")
     if coms.ndim != 3 or coms.shape[1:] != (masses.size, 3) or coms.shape[0] < 1: raise GrfCopContractError(f"body_coms_m must have shape (T, {masses.size}, 3), got {coms.shape}")
-    cog_xyz = np.einsum("b,tbk->tk", masses, coms) / float(np.sum(masses))
+    m_tot = float(np.sum(masses)); cog_xyz = np.einsum("b,tbk->tk", masses, coms) / m_tot
     if not np.all(np.isfinite(cog_xyz)): raise GrfCopContractError("computed CoG trajectory is non-finite")
+    return cog_xyz, m_tot
+
+def _as_frames3(raw: Any, name: str, n_frames: int) -> Array:
+    """Validate a finite (T, 3) per-frame vector series."""
+    arr = _as_f64(raw, name)
+    if arr.shape != (n_frames, 3): raise GrfCopContractError(f"{name} must have shape ({n_frames}, 3), got {arr.shape}")
+    return arr
+
+def audit_cog_cop_moment_balance(*, masses_kg: Any, body_coms_m: Any, wrench_origin_w: Any, origin_m: ArrayLike, z_ground_m: float, cog_accel_mps2: Any, ang_mom_rate_nm: Any, gravity_mps2: ArrayLike = GRAVITY_Z_UP_MPS2) -> CogCopMomentBalance:
+    """Audit whole-body Newton-Euler balance about the CoG using the ground-plane CoP and free moment.
+
+    Pre: wrench_origin_w is (T, 6) ground-on-golfer about origin_m with F_z > 0 (unilateral contact);
+    body_coms_m is (T, B, 3); cog_accel_mps2 / ang_mom_rate_nm are (T, 3). Post: residual arrays are finite (T, 3).
+    """
+    cog_xyz, m_tot = _whole_body_cog(masses_kg, body_coms_m)
+    n = cog_xyz.shape[0]
+    a_g, l_dot, g = _as_frames3(cog_accel_mps2, "cog_accel_mps2", n), _as_frames3(ang_mom_rate_nm, "ang_mom_rate_nm", n), _as_vec3(gravity_mps2, "gravity_mps2")
+    cop_xyz, tz = compute_cop_and_free_moment(wrench_origin_w, origin_m=origin_m, z_ground_m=z_ground_m)
+    if cop_xyz.shape[0] != n: raise GrfCopContractError(f"wrench_origin_w has {cop_xyz.shape[0]} frames, body_coms_m has {n}")
+    force = _as_f64(wrench_origin_w, "wrench_origin_w")[:, :3]
+    free_moment = np.zeros((n, 3), dtype=np.float64); free_moment[:, 2] = tz
+    force_res = force + m_tot * g - m_tot * a_g
+    moment_res = np.cross(cop_xyz - cog_xyz, force) + free_moment - l_dot
+    if not (np.all(np.isfinite(force_res)) and np.all(np.isfinite(moment_res))): raise GrfCopContractError("balance residuals are non-finite")
+    return CogCopMomentBalance(cog_xyz, cop_xyz, m_tot, force_res, moment_res)
+
+def compute_golfer_cog_ground_projection(body_masses_kg: Any, body_coms_m: Any, *, z_ground_m: float, bos_hull_xy: Any) -> GolferCogGroundProjection:
+    """Mass-weighted whole-body CoG and its orthogonal projection onto z=z_ground_m."""
+    cog_xyz, _ = _whole_body_cog(body_masses_kg, body_coms_m)
+    hull, z_g = _validate_hull(bos_hull_xy), _as_scalar(z_ground_m, "z_ground_m")
     ground_xy = cog_xyz[:, :2].copy()
     margin_res = evaluate_cop_bos_margin(ground_xy, hull)
     return GolferCogGroundProjection(cog_xyz, ground_xy, z_g, margin_res.bos_margin_m, margin_res.bos_valid)
