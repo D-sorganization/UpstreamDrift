@@ -18,9 +18,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_pelvis">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -41,9 +41,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_thorax">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -78,9 +78,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_neck">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -129,9 +129,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_shoulder">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -149,9 +149,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_hand_left">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -172,9 +172,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_hand_right">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -187,9 +187,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_slider">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -208,9 +208,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_club_shaft">
         <color rgba="0.7 0.5 0.3 1"/>
@@ -228,9 +228,9 @@
       <inertia ixx="0.22" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.1"/>
     </inertial>
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <cylinder radius="0.1" length="0.3"/>
+        <cylinder radius="0.1" length="0.8"/>
       </geometry>
       <material name="mat_club_head">
         <color rgba="0.7 0.5 0.3 1"/>

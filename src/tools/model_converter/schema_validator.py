@@ -65,6 +65,7 @@ class Geometry:
     geom_type: str
     size: tuple[float, ...]
     visual_rgba: tuple[float, float, float, float] = (0.7, 0.7, 0.7, 1.0)
+    fromto: tuple[float, float, float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -190,8 +191,38 @@ def _parse_geometry(data: dict[str, Any], segment_name: str) -> Geometry:
     rgba = tuple(float(x) for x in raw_rgba)
     if len(rgba) != 4:
         rgba = (0.7, 0.7, 0.7, 1.0)
+    fromto: tuple[float, float, float, float, float, float] | None = None
+    if "fromto" in data and data["fromto"] is not None:
+        raw_fromto = data["fromto"]
+        if not isinstance(raw_fromto, (list, tuple)) or len(raw_fromto) != 6:
+            raise ValidationError(
+                f"Segment '{segment_name}' geometry 'fromto' must have 6 elements"
+            )
+        parsed: list[float] = []
+        for idx, item in enumerate(raw_fromto):
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise ValidationError(
+                    f"Segment '{segment_name}' geometry 'fromto[{idx}]' must be numeric"
+                )
+            val = float(np.float64(item))
+            if not np.isfinite(val):
+                raise ValidationError(
+                    f"Segment '{segment_name}' geometry 'fromto[{idx}]' must be finite"
+                )
+            parsed.append(val)
+        fromto = (
+            parsed[0],
+            parsed[1],
+            parsed[2],
+            parsed[3],
+            parsed[4],
+            parsed[5],
+        )
     return Geometry(
-        geom_type=geom_type, size=size, visual_rgba=(rgba[0], rgba[1], rgba[2], rgba[3])
+        geom_type=geom_type,
+        size=size,
+        visual_rgba=(rgba[0], rgba[1], rgba[2], rgba[3]),
+        fromto=fromto,
     )
 
 

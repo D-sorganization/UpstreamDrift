@@ -19,6 +19,8 @@ from typing import Literal
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only
 
 from defusedxml import minidom
+import numpy as np
+from scipy.spatial.transform import Rotation
 from tools.model_converter.schema_validator import (
     CanonicalModel,
     JointDof,
@@ -72,24 +74,97 @@ def _add_inertial(
     inertia_elem.set("izz", f"{izz:g}")
 
 
+def _require_finite_float(value: object, label: str) -> float:
+    """Validate and return an IEEE-754 float64, rejecting bools and non-finites."""
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be numeric, not bool")
+    if not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{label} must be numeric, got {type(value).__name__}")
+    out = float(np.float64(value))
+    if not math.isfinite(out):
+        raise ValueError(f"{label} must be finite, got {value!r}")
+    return out
+
+
+def _z_axis_rpy(dx: float, dy: float, dz: float) -> tuple[float, float, float]:
+    """Return extrinsic XYZ Euler angles aligning local +Z to (dx, dy, dz)."""
+    norm = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if norm <= 1e-12:
+        return (0.0, 0.0, 0.0)
+    target = np.array([dx / norm, dy / norm, dz / norm], dtype=np.float64)
+    z_axis = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    if float(np.dot(z_axis, target)) < -1.0 + 1e-12:
+        return (math.pi, 0.0, 0.0)
+    rot, _ = Rotation.align_vectors([target], [z_axis])
+    roll, pitch, yaw = rot.as_euler("xyz")
+    return (float(roll), float(pitch), float(yaw))
+
+
+def _capsule_cylinder_params(
+    size: tuple[float, ...],
+    fromto: tuple[float, ...] | None = None,
+) -> tuple[float, float, tuple[float, float, float], tuple[float, float, float]]:
+    """Convert MJCF capsule (r, h) or fromto to URDF cylinder (r, L, xyz, rpy).
+
+    MJCF ``size`` encodes radius ``r`` and shaft half-length ``h = L_shaft / 2``.
+    URDF substitutes a cylinder with tip-to-tip length ``L = 2*h + 2*r``.
+    """
+    if len(size) < 1:
+        raise ValueError("capsule requires at least 1 size value (radius)")
+    radius = _require_finite_float(size[0], "capsule radius")
+    if radius <= 0.0:
+        raise ValueError(f"capsule radius must be positive, got {radius}")
+
+    if fromto is not None:
+        if len(fromto) != 6:
+            raise ValueError(f"capsule fromto must have 6 elements, got {len(fromto)}")
+        coords = tuple(
+            _require_finite_float(v, f"capsule fromto[{i}]")
+            for i, v in enumerate(fromto)
+        )
+        dx = float(np.float64(coords[3]) - np.float64(coords[0]))
+        dy = float(np.float64(coords[4]) - np.float64(coords[1]))
+        dz = float(np.float64(coords[5]) - np.float64(coords[2]))
+        shaft_length = float(math.sqrt(dx * dx + dy * dy + dz * dz))
+        length = float(np.float64(shaft_length) + np.float64(2.0) * np.float64(radius))
+        xyz = (
+            float((np.float64(coords[0]) + np.float64(coords[3])) * np.float64(0.5)),
+            float((np.float64(coords[1]) + np.float64(coords[4])) * np.float64(0.5)),
+            float((np.float64(coords[2]) + np.float64(coords[5])) * np.float64(0.5)),
+        )
+        return radius, length, xyz, _z_axis_rpy(dx, dy, dz)
+
+    if len(size) < 2:
+        raise ValueError(
+            "capsule without fromto requires 2 size values (radius, half_length)"
+        )
+    half_length = _require_finite_float(size[1], "capsule half_length")
+    if half_length < 0.0:
+        raise ValueError(f"capsule half_length must be non-negative, got {half_length}")
+    length = float(
+        np.float64(2.0) * np.float64(half_length) + np.float64(2.0) * np.float64(radius)
+    )
+    return radius, length, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+
+
 def _add_visual(
     parent_elem: ET.Element,
     geom_type: str,
     size: tuple[float, ...],
     rgba: tuple[float, float, float, float],
     mat_name: str,
+    fromto: tuple[float, ...] | None = None,
 ) -> None:
     visual = ET.SubElement(parent_elem, "visual")
     origin = ET.SubElement(visual, "origin")
-    origin.set("xyz", "0.0 0.0 0.0")
-    origin.set("rpy", "0.0 0.0 0.0")
+    origin_xyz = (0.0, 0.0, 0.0)
+    origin_rpy = (0.0, 0.0, 0.0)
 
     geom = ET.SubElement(visual, "geometry")
     if geom_type == "capsule":
-        # URDF has no native capsule, cylinder is standard substitute
+        # URDF has no native capsule; cylinder uses tip-to-tip length L = 2h + 2r
         cyl = ET.SubElement(geom, "cylinder")
-        radius = size[0] if len(size) > 0 else 0.05
-        length = size[1] if len(size) > 1 else 0.1
+        radius, length, origin_xyz, origin_rpy = _capsule_cylinder_params(size, fromto)
         cyl.set("radius", f"{radius:g}")
         cyl.set("length", f"{length:g}")
     elif geom_type == "cylinder":
@@ -109,6 +184,9 @@ def _add_visual(
         cyl = ET.SubElement(geom, "cylinder")
         cyl.set("radius", "0.05")
         cyl.set("length", "0.1")
+
+    origin.set("xyz", _format_floats(origin_xyz))
+    origin.set("rpy", _format_floats(origin_rpy))
 
     mat = ET.SubElement(visual, "material")
     mat.set("name", mat_name)
@@ -269,6 +347,7 @@ def _add_body_link(robot: ET.Element, body: RootBody | Segment) -> ET.Element:
         body.geometry.size,
         body.geometry.visual_rgba,
         f"mat_{body.name}",
+        fromto=body.geometry.fromto,
     )
     return link
 
