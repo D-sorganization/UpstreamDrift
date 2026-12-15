@@ -183,6 +183,68 @@ def test_coco17_unobserved_hip_leaves_mid_hip_unobserved() -> None:
     assert row["keypoints_px"][mid_hip] == [0.0, 0.0]  # never half-invented
 
 
+def test_permissive_maps_a_missing_joint_as_unobserved() -> None:
+    src = _mediapipe_payload(2)
+    src["detector_layout"]["keypoint_names"] = [
+        n if n != "left_knee" else "knee_l"
+        for n in src["detector_layout"]["keypoint_names"]
+    ]
+    names = src["detector_layout"]["keypoint_names"]
+
+    out = to_reconstruct_layout(src, permissive=True)
+    knee = JOINT_NAMES.index("left_knee")
+    for row in out["frames"]:
+        assert len(row["keypoints_px"]) == len(JOINT_NAMES)
+        assert len(row["confidence"]) == len(JOINT_NAMES)
+        assert row["confidence"][knee] == 0.0
+        assert row["keypoints_px"][knee] == [0.0, 0.0]
+    nose = JOINT_NAMES.index("nose")
+    assert (
+        out["frames"][0]["keypoints_px"][nose]
+        == src["frames"][0]["keypoints_px"][names.index("nose")]
+    )
+    assert out["provenance"]["missing_joints"] == ["left_knee"]
+    assert out["provenance"]["permissive"] is True
+
+
+def test_permissive_never_invents_a_midpoint_from_one_parent() -> None:
+    names = [n for n in JOINT_NAMES if n not in ("mid_hip", "neck", "right_hip")]
+    px = [[10.0, 10.0]] * len(names)
+    px[names.index("left_hip")] = [100.0, 200.0]
+    px[names.index("left_shoulder")] = [150.0, 100.0]
+    px[names.index("right_shoulder")] = [250.0, 100.0]
+    conf = [0.9] * len(names)
+
+    out = to_reconstruct_layout(_payload(names, px, conf), permissive=True)
+    row = out["frames"][0]
+    mid_hip = JOINT_NAMES.index("mid_hip")
+    assert row["confidence"][mid_hip] == 0.0
+    assert row["keypoints_px"][mid_hip] == [0.0, 0.0]  # never half-invented
+    # neck has both parents, so it is still derived.
+    assert row["keypoints_px"][JOINT_NAMES.index("neck")] == [200.0, 100.0]
+    assert out["provenance"]["missing_joints"] == ["right_hip"]
+    assert out["provenance"]["derived_joints"] == {
+        "neck": ["left_shoulder", "right_shoulder"]
+    }
+
+
+def test_permissive_is_opt_in_and_strict_stays_the_default() -> None:
+    src = _mediapipe_payload(1)
+    src["detector_layout"]["keypoint_names"] = [
+        n if n != "left_knee" else "knee_l"
+        for n in src["detector_layout"]["keypoint_names"]
+    ]
+    with pytest.raises(Exception, match="lacks joints"):
+        to_reconstruct_layout(src)
+
+
+def test_permissive_still_requires_a_named_layout() -> None:
+    src = _mediapipe_payload(1)
+    src["detector_layout"]["keypoint_names"] = []
+    with pytest.raises(Exception, match="names no keypoints"):
+        to_reconstruct_layout(src, permissive=True)
+
+
 def test_halpe26_uses_its_own_hip_and_neck_keypoints() -> None:
     from src.shared.python.pose_estimation.rtmpose_onnx_estimator import (
         RtmposeOnnxEstimator,
