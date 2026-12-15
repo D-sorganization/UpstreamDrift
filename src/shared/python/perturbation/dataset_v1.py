@@ -248,3 +248,113 @@ def adoption_success_per_simulator_call(
     if simulator_calls == 0 or qualified_targets > simulator_calls:
         raise ValueError("simulator_calls must be positive and cover qualified_targets")
     return qualified_targets / simulator_calls
+
+
+def _require_coefficient_order(order: object) -> None:
+    if isinstance(order, (str, bytes)) or not isinstance(order, Sequence):
+        raise TypeError("coefficient_order must be a sequence of coefficient names")
+    if not order:
+        raise ValueError("coefficient_order must not be empty")
+    for name in order:
+        _require_stable_id(name, "coefficient name")
+    if len(set(order)) != len(order):
+        raise ValueError("coefficient_order names must be unique")
+
+
+def _signed_direction(row: PerturbationRow) -> tuple[int, int] | None:
+    """Map a one-at-a-time perturbation row to ``(coefficient index, sign)``."""
+    nonzero = [index for index, value in enumerate(row.control_delta) if value != 0.0]
+    if len(nonzero) != 1:
+        return None
+    index = nonzero[0]
+    return index, 1 if row.control_delta[index] > 0.0 else -1
+
+
+@dataclass(frozen=True)
+class SwingPerturbationDataset:
+    """One ``swing-perturbation-dataset-v1`` document (#16159 P0).
+
+    Invariants: every row is pinned to the document anchor and coefficient
+    order, row ids are unique, and exactly one all-zero baseline row exists.
+    Rejected rows are retained; the verified-wave gate decides which count.
+    """
+
+    dataset_id: str
+    anchor: AnchorPin
+    coefficient_order: tuple[str, ...]
+    rows: tuple[PerturbationRow, ...]
+    schema: str = PERTURBATION_DATASET_SCHEMA_ID
+
+    def __post_init__(self) -> None:
+        if self.schema != PERTURBATION_DATASET_SCHEMA_ID:
+            raise ValueError(f"schema must be {PERTURBATION_DATASET_SCHEMA_ID!r}")
+        _require_stable_id(self.dataset_id, "dataset_id")
+        if not isinstance(self.anchor, AnchorPin):
+            raise TypeError("anchor must be an AnchorPin")
+        _require_coefficient_order(self.coefficient_order)
+        if not isinstance(self.rows, tuple) or not self.rows:
+            raise ValueError("rows must be a non-empty tuple of PerturbationRow")
+        if any(not isinstance(row, PerturbationRow) for row in self.rows):
+            raise TypeError("rows must contain PerturbationRow")
+        if len({row.row_id for row in self.rows}) != len(self.rows):
+            raise ValueError("row_id values must be unique")
+        for row in self.rows:
+            if row.anchor != self.anchor:
+                raise ValueError(f"row {row.row_id!r} is pinned to another anchor")
+            if row.coefficients.order != self.coefficient_order:
+                raise ValueError(f"row {row.row_id!r} uses another coefficient order")
+        if sum(row.kind == "baseline" for row in self.rows) != 1:
+            raise ValueError("a dataset carries exactly one baseline row")
+        if any(self.baseline.coefficients.values):
+            raise ValueError("the baseline row must carry all-zero coefficients")
+
+    @property
+    def baseline(self) -> PerturbationRow:
+        """The single unperturbed row."""
+        return next(row for row in self.rows if row.kind == "baseline")
+
+    @property
+    def accepted_rows(self) -> tuple[PerturbationRow, ...]:
+        return tuple(row for row in self.rows if row.accepted)
+
+    @property
+    def rejected_rows(self) -> tuple[PerturbationRow, ...]:
+        return tuple(row for row in self.rows if not row.accepted)
+
+    @property
+    def training_rows(self) -> tuple[PerturbationRow, ...]:
+        """Rows a P2 trainer may see (native-replayed accepted rows only)."""
+        return training_eligible_rows(self.rows)
+
+    def signed_design_gaps(self) -> tuple[str, ...]:
+        """Missing ``+``/``-`` one-at-a-time accepted rows per coefficient."""
+        covered = {
+            direction
+            for row in self.accepted_rows
+            if row.kind == "perturbation"
+            if (direction := _signed_direction(row)) is not None
+        }
+        return tuple(
+            f"{name}{label}"
+            for index, name in enumerate(self.coefficient_order)
+            for sign, label in ((1, "+"), (-1, "-"))
+            if (index, sign) not in covered
+        )
+
+
+def require_verified_perturbation_wave(dataset: SwingPerturbationDataset) -> None:
+    """P0 acceptance: one replayed baseline plus both signs of each coefficient.
+
+    The first verified dataset is 1 baseline + 8 signed torque-only
+    perturbations over 4 phase-local coefficients, i.e. ``2 * len(order)``
+    one-at-a-time rows. Rejected rows are retained but never satisfy the wave.
+    """
+    if not isinstance(dataset, SwingPerturbationDataset):
+        raise TypeError("dataset must be a SwingPerturbationDataset")
+    if not dataset.baseline.accepted:
+        raise ValueError("the baseline row must be accepted after native replay")
+    gaps = dataset.signed_design_gaps()
+    if gaps:
+        raise ValueError(
+            "verified wave is missing accepted signed rows: " + ", ".join(gaps)
+        )

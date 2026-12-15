@@ -13,8 +13,10 @@ from src.shared.python.perturbation.dataset_v1 import (
     CoefficientVector,
     PerturbationRow,
     ResidualReport,
+    SwingPerturbationDataset,
     TorqueBounds,
     adoption_success_per_simulator_call,
+    require_verified_perturbation_wave,
     training_eligible_rows,
 )
 from src.shared.python.perturbation.trial_evidence import (
@@ -219,3 +221,167 @@ def test_frozen_adoption_metric_counts_training_calls_in_denominator() -> None:
         adoption_success_per_simulator_call(31, 30)
     with pytest.raises(TypeError):
         adoption_success_per_simulator_call(True, 30)
+
+
+def _dataset(rows: tuple[PerturbationRow, ...]) -> SwingPerturbationDataset:
+    return SwingPerturbationDataset(
+        dataset_id="dataset-16159-p0",
+        anchor=_anchor(),
+        coefficient_order=_ORDER,
+        rows=rows,
+    )
+
+
+def _signed_rows() -> tuple[PerturbationRow, ...]:
+    width = len(_ORDER)
+    return tuple(
+        _row(
+            row_id=f"row-{name}-{'plus' if sign > 0 else 'minus'}",
+            coefficients=CoefficientVector(
+                _ORDER,
+                tuple(
+                    sign * 0.1 if index == position else 0.0 for index in range(width)
+                ),
+            ),
+            control_delta=tuple(
+                sign * 0.05 if index == position else 0.0 for index in range(width)
+            ),
+        )
+        for position, name in enumerate(_ORDER)
+        for sign in (1, -1)
+    )
+
+
+def test_dataset_pins_one_anchor_order_and_row_set() -> None:
+    dataset = _dataset((_baseline(), *_signed_rows()))
+    assert dataset.schema == PERTURBATION_DATASET_SCHEMA_ID
+    assert dataset.baseline.row_id == "row-baseline"
+    assert len(dataset.accepted_rows) == 1 + 2 * len(_ORDER)
+    assert dataset.rejected_rows == ()
+    assert dataset.training_rows == dataset.accepted_rows
+    assert dataset.signed_design_gaps() == ()
+
+
+def test_dataset_is_exposed_by_public_package() -> None:
+    assert perturbation.SwingPerturbationDataset is SwingPerturbationDataset
+    assert (
+        perturbation.require_verified_perturbation_wave
+        is require_verified_perturbation_wave
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        (),
+        (_row(),),
+        (
+            _baseline(),
+            _row(
+                row_id="row-baseline-2",
+                kind="baseline",
+                coefficients=CoefficientVector(_ORDER, (0.0,) * 4),
+                control_delta=(0.0,) * 4,
+            ),
+        ),
+    ],
+)
+def test_dataset_requires_rows_and_exactly_one_baseline(
+    rows: tuple[PerturbationRow, ...],
+) -> None:
+    with pytest.raises(ValueError, match="baseline|non-empty"):
+        _dataset(rows)
+
+
+def test_dataset_rejects_a_row_pinned_to_another_anchor() -> None:
+    other = _anchor(anchor_id="anchor-14918-b2")
+    with pytest.raises(ValueError, match="anchor"):
+        _dataset((_baseline(), _row(anchor=other)))
+
+
+def test_dataset_rejects_a_row_with_another_coefficient_order() -> None:
+    reordered = CoefficientVector(tuple(reversed(_ORDER)), (0.1, -0.2, 0.3, 0.0))
+    with pytest.raises(ValueError, match="coefficient order"):
+        _dataset((_baseline(), _row(coefficients=reordered)))
+
+
+def test_dataset_rejects_duplicate_row_ids() -> None:
+    with pytest.raises(ValueError, match="unique"):
+        _dataset((_baseline(), _row(row_id="row-baseline")))
+
+
+def test_dataset_rejects_nonzero_baseline_coefficients() -> None:
+    baseline = _row(
+        row_id="row-baseline",
+        kind="baseline",
+        coefficients=CoefficientVector(_ORDER, (0.1, 0.0, 0.0, 0.0)),
+        control_delta=(0.0,) * 4,
+    )
+    with pytest.raises(ValueError, match="baseline"):
+        _dataset((baseline,))
+
+
+def test_signed_design_gaps_name_every_missing_direction() -> None:
+    assert _dataset((_baseline(),)).signed_design_gaps() == tuple(
+        f"{name}{label}" for name in _ORDER for label in ("+", "-")
+    )
+
+
+def test_signed_design_ignores_multi_coefficient_rows() -> None:
+    combined = _row(
+        row_id="row-combined",
+        coefficients=CoefficientVector(_ORDER, (0.1, 0.1, 0.0, 0.0)),
+        control_delta=(0.05, 0.05, 0.0, 0.0),
+    )
+    assert len(_dataset((_baseline(), combined)).signed_design_gaps()) == (
+        2 * len(_ORDER)
+    )
+
+
+def test_verified_wave_accepts_one_baseline_and_both_signs() -> None:
+    require_verified_perturbation_wave(_dataset((_baseline(), *_signed_rows())))
+
+
+def test_verified_wave_names_a_missing_sign() -> None:
+    dataset = _dataset((_baseline(), *_signed_rows()[1:]))
+    with pytest.raises(ValueError) as error:
+        require_verified_perturbation_wave(dataset)
+    assert f"{_ORDER[0]}+" in str(error.value)
+
+
+def test_verified_wave_does_not_count_rejected_rows() -> None:
+    rows = tuple(
+        _row(
+            row_id=row.row_id,
+            accepted=False,
+            reject_reason="target unreachable",
+            coefficients=row.coefficients,
+            control_delta=row.control_delta,
+        )
+        if row.row_id.endswith("backswing_peak-plus")
+        else row
+        for row in _signed_rows()
+    )
+    dataset = _dataset((_baseline(), *rows))
+    assert len(dataset.rejected_rows) == 1
+    with pytest.raises(ValueError) as error:
+        require_verified_perturbation_wave(dataset)
+    assert f"{_ORDER[0]}+" in str(error.value)
+
+
+def test_verified_wave_requires_an_accepted_baseline() -> None:
+    baseline = _row(
+        row_id="row-baseline",
+        kind="baseline",
+        coefficients=CoefficientVector(_ORDER, (0.0,) * 4),
+        control_delta=(0.0,) * 4,
+        accepted=False,
+        reject_reason="cold replay failed",
+    )
+    with pytest.raises(ValueError, match="baseline"):
+        require_verified_perturbation_wave(_dataset((baseline, *_signed_rows())))
+
+
+def test_verified_wave_requires_a_dataset() -> None:
+    with pytest.raises(TypeError):
+        require_verified_perturbation_wave(())  # type: ignore[arg-type]

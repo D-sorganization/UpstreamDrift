@@ -26,8 +26,10 @@ from .dataset_v1 import (
     CoefficientVector,
     PerturbationRow,
     ResidualReport,
+    SwingPerturbationDataset,
     TorqueBounds,
     adoption_success_per_simulator_call,
+    require_verified_perturbation_wave,
     training_eligible_rows,
 )
 from .canonical_trial_executor import (
@@ -143,5 +145,7 @@ __all__ = [
     "ResidualReport",
     "TorqueBounds",
     "adoption_success_per_simulator_call",
+    "require_verified_perturbation_wave",
     "training_eligible_rows",
+    "SwingPerturbationDataset",
 ]
