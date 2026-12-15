@@ -166,29 +166,60 @@ end
 end
 
 
+function test_portable_export_uses_supplied_run_tables(testCase)
+% Claude exact-head HOLD at 24ff0caec5 finding 2: the exporter has to accept
+% in-memory tables and derive its CSVs strictly from them, so a run can certify
+% its own tables instead of the shipped archive.
+export_directory = fullfile(testCase.TestData.repo_root, 'scripts', ...
+    'research', 'proximal_distal_energy');
+addpath(export_directory);
+
+tables = struct( ...
+    'BASE', wscg_source_table(7, 1), ...
+    'ZTCF', wscg_source_table(7, 2), ...
+    'DELTA', wscg_source_table(7, 3));
+
+candidate = string(tempname);
+mkdir(candidate);
+testCase.addTeardown(@() rmdir(candidate, 's'));
+export_two_hand_wscg_tables(candidate, tables);
+
+cases = ["base", "1"; "ztcf", "2"; "delta", "3"];
+for index = 1:height(cases)
+    case_name = cases(index, 1);
+    seed = str2double(cases(index, 2));
+    path = fullfile(char(candidate), case_name + ".csv");
+    verifyTrue(testCase, isfile(path), char(case_name) + " not exported");
+
+    fresh = readtable(path, 'VariableNamingRule', 'preserve');
+    verifyEqual(testCase, height(fresh), 7);
+    verifyTrue(testCase, isequaln(fresh.time_s, (1:7)' + seed * 1000), ...
+        sprintf('%s: time_s does not trace the supplied seed %d table', ...
+        char(case_name), seed));
+    verifyTrue(testCase, all(fresh.lead_position_x_m == seed), ...
+        sprintf('%s: vector column does not trace the supplied seed %d table', ...
+        char(case_name), seed));
+end
+end
+
+
 function test_entry_points_advertise_only_reachable_options(testCase)
 % Claude exact-head CHANGES_REQUESTED at 19fe6a59e6 finding 1: VerifyExportParity
 % was unreachable (step 5 asks six outputs of a three-output function) yet was
 % advertised in the usage block, and the source-grep test could not detect it.
-% These are executed signature assertions, so an option or parameter added back
-% without a caller that reaches it fails the suite. Argument validation runs
-% before the body, so no simulation is started here.
+% These are executed assertions on the real parser, so an option added back
+% without a pipeline that reaches it fails the suite. Argument validation runs
+% before the body, so no simulation is started here: an entry point that still
+% declares the option rejects the probe with a validation identifier, while one
+% that no longer declares it rejects the argument list outright.
 addpath(fullfile(testCase.TestData.root, '2D GUI', 'main_scripts'));
 addpath(fullfile(testCase.TestData.root, '2D GUI', 'data_processing'));
-addpath(fullfile(testCase.TestData.repo_root, 'scripts', 'research', ...
-    'proximal_distal_energy'));
 
-% Argument validation runs before the body, so no simulation is started here:
-% an entry point that still declares the option rejects the probe with a
-% validation identifier, while one that no longer declares it rejects the
-% argument list outright.
 result = error_identifier(@() run_ztcf_zvcf_analysis(VerifyExportParity='probe'));
 verifyEqual(testCase, result, 'MATLAB:TooManyInputs', ...
     'run_ztcf_zvcf_analysis must not accept options its pipeline cannot reach');
-verifyEqual(testCase, nargin(@export_two_hand_wscg_tables), 1, ...
-    'export_two_hand_wscg_tables must not carry a table parameter with no caller');
 verifyEqual(testCase, nargout(@process_data_tables), 3, ...
-    'process_data_tables declares BASEQ, ZTCFQ and DELTAQ only');
+    'process_data_tables declares BASEQ, ZTCFQ and DELTAQ only, so a caller must not ask for six');
 end
 
 
@@ -245,6 +276,36 @@ for candidate = ["python3", "python"]
         return
     end
 end
+end
+
+
+function data = wscg_source_table(rows, seed)
+%WSCG_SOURCE_TABLE Synthetic WSCG-shaped table with seed-distinct values.
+vector_names = {'LWGlobalPosition', 'RWGlobalPosition', 'LWonClubFGlobal', ...
+    'RWonClubFGlobal', 'LeftWristForceLocal', 'RightWristForceLocal', ...
+    'LWonClubTGlobal', 'RWonClubTGlobal', 'LeftHandVelocity', ...
+    'RightHandVelocity', 'TotalHandForceGlobal', 'TotalHandForceonClubLocal', ...
+    'EquivalentMidpointCoupleGlobal', 'EquivalentMidpointCoupleLocal', ...
+    'LHMOFonClubLocal', 'RHMOFonClubLocal', 'MPMOFonClubLocal', ...
+    'TotalWristTorqueGlobal', 'TotalWristTorqueLocal', 'MidpointGlobalAV'};
+scalar_names = {'Time', 'MPx', 'MPy', 'MPz', 'ClubhandleAV', 'CHS (mph)', ...
+    'AoA', 'LagAngleRadians', 'LWonClubLinearPower', 'RWonClubLinearPower', ...
+    'LWonClubAngularPower', 'RWonClubAngularPower', 'KillswitchState', ...
+    'KillDampState', 'JointTorqueLWrist', 'JointTorqueRWrist'};
+
+vars = cell(1, numel(vector_names) + numel(scalar_names));
+names = [vector_names, scalar_names];
+for index = 1:numel(vector_names)
+    vars{index} = ones(rows, 3) * seed;
+end
+for index = 1:numel(scalar_names)
+    value = ones(rows, 1) * (seed + index);
+    if strcmp(names{numel(vector_names) + index}, 'Time')
+        value = (1:rows)' + seed * 1000;
+    end
+    vars{numel(vector_names) + index} = value;
+end
+data = table(vars{:}, 'VariableNames', names);
 end
 
 
