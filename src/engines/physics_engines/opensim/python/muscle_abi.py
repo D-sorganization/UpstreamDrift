@@ -1,12 +1,13 @@
 """OpenSim muscle ABI, resolved by capability instead of by concrete class.
 
 OpenSim's muscle hierarchy does not guarantee one method set per muscle object.
-The ``Muscle`` base exposes activation get/set and tendon force, while the
-tendon-compliance flag and the stiffness accessors are declared by specific
-subclasses (``Millard2012EquilibriumMuscle`` and its relatives) and are absent
-on the others.  Calling a subclass member on a base muscle therefore raises
-``AttributeError`` in the middle of a simulation, and the failure names neither
-the model nor the member that was missing.
+Activation get/set and tendon force are the surface every muscle object must
+carry.  The tendon-compliance flag and the stiffness accessors
+(``getFiberStiffnessAlongTendon(state)`` and ``getTendonStiffness(state)``,
+both declared on the OpenSim 4.6 ``Muscle`` base) are treated as optional: a
+muscle-like object handed back by the bindings is not guaranteed to expose
+them, and calling an absent member raises ``AttributeError`` in the middle of
+a simulation, naming neither the model nor the member that was missing.
 
 This module is the one place that declares the members this codebase calls
 (:class:`MuscleAbiMember`), probes them per muscle object
@@ -48,9 +49,11 @@ from src.shared.python.engine_core.capabilities import CapabilityUnavailable
 
 __all__ = [
     "QUALIFIED_OPENSIM_VERSION",
+    "REQUIRED_MEMBERS",
     "MuscleAbi",
     "MuscleAbiMember",
     "MuscleAbiUnavailable",
+    "OPTIONAL_MEMBERS",
     "OpenSimMuscleAbiReport",
     "abi_qualified",
     "muscle_activation",
@@ -73,9 +76,9 @@ _VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:$|[-+ ])")
 class MuscleAbiMember(str, Enum):
     """One member of the muscle binding surface; the value is the binding name.
 
-    The arity is part of the ABI: activation, tendon force and the fibre
-    stiffness are state-aware, while the tendon-compliance flag and the tendon
-    stiffness are not.
+    The arity is part of the ABI: activation, tendon force and both stiffness
+    accessors take a ``SimTK::State`` (``getTendonStiffness(state)`` included,
+    as in OpenSim 4.6); only the tendon-compliance flag takes no argument.
     """
 
     ACTIVATION = "getActivation"
@@ -98,7 +101,7 @@ REQUIRED_MEMBERS: frozenset[MuscleAbiMember] = frozenset(
 OPTIONAL_MEMBERS: frozenset[MuscleAbiMember] = frozenset(MuscleAbiMember) - (
     REQUIRED_MEMBERS
 )
-"""Members that are subclass-specific; absence is reported, not raised."""
+"""Members not guaranteed on every muscle; absence is reported, not raised."""
 
 
 class MuscleAbiUnavailable(CapabilityUnavailable):
@@ -255,10 +258,15 @@ def muscle_fiber_stiffness_along_tendon(muscle: Any, state: Any) -> float | None
     return None if method is None else float(method(state))
 
 
-def muscle_tendon_stiffness(muscle: Any) -> float | None:
-    """The tendon stiffness, or ``None`` when the muscle has no such member."""
+def muscle_tendon_stiffness(muscle: Any, state: Any) -> float | None:
+    """The tendon stiffness at ``state``, or ``None`` if the member is absent.
+
+    Precondition: ``state`` is not ``None`` (``TypeError``), checked before the
+    engine is touched; ``getTendonStiffness`` is state-aware in OpenSim 4.6.
+    """
+    _require_state(state)
     method = _optional(muscle, MuscleAbiMember.TENDON_STIFFNESS)
-    return None if method is None else float(method())
+    return None if method is None else float(method(state))
 
 
 def parse_opensim_version(text: str) -> tuple[int, int, int]:

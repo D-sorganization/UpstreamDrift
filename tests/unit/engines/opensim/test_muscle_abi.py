@@ -2,10 +2,11 @@
 
 The fakes below model the *binding surface*, not physics: a base ``Muscle``
 with activation get/set and tendon force only, and a Millard-like subclass that
-adds the tendon-compliance flag and the two stiffness accessors (note the
-different arities -- ``getFiberStiffnessAlongTendon(state)`` is state-aware,
-``getTendonStiffness()`` is not).  No OpenSim runtime is needed; the native
-check is a separate ``requires_opensim`` module.
+adds the tendon-compliance flag and the two stiffness accessors.  Both
+stiffness accessors are state-aware, exactly as the native binding
+(``getFiberStiffnessAlongTendon(state)``, ``getTendonStiffness(state)``); only
+the compliance flag takes no state.  No OpenSim runtime is needed; the native
+check is ``tests/opensim/test_muscle_abi_native.py`` (``requires_opensim``).
 """
 
 from __future__ import annotations
@@ -61,6 +62,7 @@ class _MillardMuscle(_BaseMuscle):
 
     def __init__(self, name: str = "millard") -> None:
         super().__init__(name)
+        self.stiffness_states: list[object] = []
 
     def get_ignore_tendon_compliance(self) -> bool:
         return True
@@ -68,7 +70,8 @@ class _MillardMuscle(_BaseMuscle):
     def getFiberStiffnessAlongTendon(self, state: object) -> float:
         return 3.0
 
-    def getTendonStiffness(self) -> float:
+    def getTendonStiffness(self, state: object) -> float:
+        self.stiffness_states.append(state)
         return 4.0
 
 
@@ -236,14 +239,28 @@ def test_optional_accessors_return_none_when_the_member_is_absent() -> None:
     muscle = _BaseMuscle()
     assert muscle_ignores_tendon_compliance(muscle) is None
     assert muscle_fiber_stiffness_along_tendon(muscle, STATE) is None
-    assert muscle_tendon_stiffness(muscle) is None
+    assert muscle_tendon_stiffness(muscle, STATE) is None
 
 
 def test_optional_accessors_return_the_engine_values_when_present() -> None:
     muscle = _MillardMuscle()
     assert muscle_ignores_tendon_compliance(muscle) is True
     assert muscle_fiber_stiffness_along_tendon(muscle, STATE) == pytest.approx(3.0)
-    assert muscle_tendon_stiffness(muscle) == pytest.approx(4.0)
+    assert muscle_tendon_stiffness(muscle, STATE) == pytest.approx(4.0)
+
+
+def test_tendon_stiffness_forwards_the_state_to_the_engine() -> None:
+    """``getTendonStiffness`` is state-aware in OpenSim 4.6 (review B1)."""
+    muscle = _MillardMuscle()
+    muscle_tendon_stiffness(muscle, STATE)
+    assert muscle.stiffness_states == [STATE]
+
+
+def test_tendon_stiffness_rejects_a_missing_state() -> None:
+    muscle = _MillardMuscle()
+    with pytest.raises(TypeError, match="state"):
+        muscle_tendon_stiffness(muscle, None)
+    assert muscle.stiffness_states == []
 
 
 def test_required_accessor_fails_closed_on_a_muscle_without_it() -> None:
