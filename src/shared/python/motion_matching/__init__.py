@@ -15,6 +15,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from .anchor_contract import (
+        AdmittedAnchor,
+        AnchorAdmissionConfig,
+        AnchorContractError,
+        AnchorProvenance,
+        admit_forward_dynamics_anchor,
+    )
+    from .independent_replay import verify_independent_open_loop_replay
     from .matching_strategy import (
         ALL_ENGINES,
         STRATEGY_SCHEMA_VERSION,
@@ -116,6 +124,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ALL_ENGINES",
     "ALLOWED_SHEETS",
+    "AdmittedAnchor",
     "AlignOptions",
     "AlignedTrajectory",
     "BODY_TARGET_SCHEMA_VERSION",
@@ -137,6 +146,9 @@ __all__ = [
     "BodyTarget",
     "COEFFS_PER_JOINT",
     "CanonicalFitResult",
+    "AnchorAdmissionConfig",
+    "AnchorContractError",
+    "AnchorProvenance",
     "ClubBallTarget",
     "ClubTarget",
     "CostBreakdown",
@@ -181,6 +193,8 @@ __all__ = [
     "ObservedMarkerPositions",
     "ReplayObservationAlignment",
     "align_native_positions_to_observations",
+    "admit_forward_dynamics_anchor",
+    "verify_independent_open_loop_replay",
     "NAMED_STATE_SCHEMA_VERSION",
     "NamedStateConformanceAdapter",
     "NamedStateManifest",
@@ -195,6 +209,12 @@ __all__ = [
 
 _LAZY_EXPORTS = {
     "ALL_ENGINES": ".matching_strategy",
+    "AdmittedAnchor": ".anchor_contract",
+    "AnchorAdmissionConfig": ".anchor_contract",
+    "AnchorContractError": ".anchor_contract",
+    "AnchorProvenance": ".anchor_contract",
+    "admit_forward_dynamics_anchor": ".anchor_contract",
+    "verify_independent_open_loop_replay": ".independent_replay",
     "STRATEGY_SCHEMA_VERSION": ".matching_strategy",
     "CandidateStrategyPackage": ".matching_strategy",
     "ContactReactionHistory": ".matching_strategy",
@@ -275,6 +295,7 @@ _LAZY_EXPORTS = {
 
 
 def compute_total_work(*args: Any, **kwargs: Any) -> float:
+    """Lazy-forward to :func:`.compute_total_work.compute_total_work`."""
     from .compute_total_work import compute_total_work as _compute_total_work
 
     return _compute_total_work(*args, **kwargs)
@@ -287,6 +308,7 @@ def load_body_target(
     marker_set: Sequence[str] | None = None,
     impact_source: Any | None = None,
 ) -> Any:
+    """Lazy-forward to :func:`.load_body_target.load_body_target`."""
     from .load_body_target import load_body_target as _load_body_target
 
     return _load_body_target(
@@ -295,6 +317,7 @@ def load_body_target(
 
 
 def load_body_target_c3d(*args: Any, **kwargs: Any) -> Any:
+    """Lazy-forward to :func:`.load_body_target.load_body_target_c3d`."""
     from .load_body_target import load_body_target_c3d as _load_body_target_c3d
 
     return _load_body_target_c3d(*args, **kwargs)
