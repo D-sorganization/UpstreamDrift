@@ -6438,8 +6438,8 @@
       ]
     },
     "docs/research/proximal_distal_energy_transfer/release_manifest.json": {
-      "sha256": "864cb130a12610f2f8d5e877f7b69d014ee1f3464ae39bb9454b4f08d0b82ee0",
-      "bytes": 169179,
+      "sha256": "b3dd8b2eb40bf15e536c29b4f2d54b7794ac573f6a62420c83868ebc90a20607",
+      "bytes": 169362,
       "referenced_by": [
         "PD-CLAIM-241"
       ]

@@ -3253,6 +3253,10 @@
       "sha256": "23215051f55aff61a89a3a67256404ad83461a233a3c1c786fc574eb0f539c73",
       "bytes": 11753
     },
+    "scripts/research/proximal_distal_energy/wscg_planar_mujoco.py": {
+      "sha256": "d3e6340d55e9df9787cb8d876be99eee310ad5b51079497ac2fcb88890ea8ce8",
+      "bytes": 15593
+    },
     "scripts/research/proximal_distal_energy/wscg_ztcf_additivity.py": {
       "sha256": "94ea7b2d6bcff223200f862f4097861a2fccc47570e13d984dd85609d2e07c33",
       "bytes": 7673
