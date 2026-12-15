@@ -12,8 +12,16 @@ from mujoco_humanoid_golf.asteroid_free_body_sweep import (
     AsteroidNonFiniteError,
     AsteroidSweepError,
     AsteroidSweepPoint,
+    build_free_body_asteroid_xml,
     run_asteroid_free_body_point,
     run_asteroid_mass_offset_sweep,
+)
+
+from src.shared.python.biomechanics.two_schema_reporting import (
+    ANGULAR_SPEED_SCHEMA_ID,
+    ENERGY_TRANSFER_SCHEMA_ID,
+    SCHEMA_VERSION,
+    validate_record,
 )
 
 pytestmark = pytest.mark.unit
@@ -83,12 +91,26 @@ def test_tv04_two_schema_16739_invariants_and_work_energy_closure() -> None:
         burn_duration_s=0.30,
         coast_duration_s=0.30,
     ).report
-    assert rpt.schema_standard == "upstreamdrift-16739/v1"
+    assert "upstreamdrift-16739/v1" not in str(rpt)
     assert (rpt.coordinate_frame, rpt.units) == ("z_up_rh", "SI")
+    assert rpt.frame_parity_residual_radps <= 1e-12
+    angular = validate_record(ANGULAR_SPEED_SCHEMA_ID, rpt.angular_speed_record)
+    assert angular["schema_version"] == SCHEMA_VERSION
+    assert angular["frame"] == "z_up_rh"
+    assert angular["peak_value_rad_s"] == pytest.approx(
+        rpt.omega_world_norm_radps, abs=1e-15
+    )
+    energy = validate_record(ENERGY_TRANSFER_SCHEMA_ID, rpt.energy_transfer_record)
+    assert energy["schema_version"] == SCHEMA_VERSION
+    assert energy["target_segment"] == "asteroid"
+    assert energy["external_work_on_target_j"] == pytest.approx(
+        rpt.work_applied_j, abs=1e-12
+    )
+    assert energy["target_energy_change_j"] == pytest.approx(rpt.t_total_j, abs=1e-12)
     assert np.isclose(rpt.omega_body_norm_radps, rpt.omega_world_norm_radps, atol=1e-12)
     assert np.isclose(rpt.t_total_j, rpt.t_trans_j + rpt.t_rot_j, atol=1e-12)
     assert 0.0 < rpt.rotational_energy_share < 1.0
-    assert rpt.work_energy_residual_j <= 1e-10
+    assert rpt.work_energy_residual_j <= 1e-10 * max(1.0, rpt.t_total_j)
 
 
 @pytest.mark.parametrize(
@@ -131,3 +153,31 @@ def test_tv06_lever_arm_impulse_matches_discrete_applied_torque() -> None:
     err = np.linalg.norm(d_l - res.expected_angular_impulse_nms)
     assert err <= 1e-7 * max(1.0, float(np.linalg.norm(d_l)))
     assert res.max_external_reaction_norm == 0.0
+
+
+@pytest.mark.parametrize(
+    ("mass_kg", "radii_m", "dt_s"),
+    [
+        (0.0, [1.0, 1.0, 1.0], 0.001),
+        (-1.0, [1.0, 1.0, 1.0], 0.001),
+        (True, [1.0, 1.0, 1.0], 0.001),
+        (np.nan, [1.0, 1.0, 1.0], 0.001),
+        (1.0, [1.0, -1.0, 1.0], 0.001),
+        (1.0, [1.0, 1.0], 0.001),
+        (1.0, [True, 1.0, 1.0], 0.001),
+        (1.0, [1.0, np.inf, 1.0], 0.001),
+        (1.0, [1.0, 1.0, 1.0], 0.0),
+        (1.0, [1.0, 1.0, 1.0], 0.05),
+        (1.0, [1.0, 1.0, 1.0], np.bool_(True)),
+    ],
+)
+def test_tv07_build_xml_dbc_fail_closed(mass_kg: Any, radii_m: Any, dt_s: Any) -> None:
+    """Public XML builder rejects bool/NaN/bad-shape/non-positive inputs."""
+    with pytest.raises(AsteroidSweepError):
+        build_free_body_asteroid_xml(mass_kg, radii_m, dt_s)
+
+
+def test_tv07_build_xml_valid_inputs_render_mass_and_dt() -> None:
+    xml = build_free_body_asteroid_xml(1200.0, np.array([1.2, 0.9, 0.7]), 0.001)
+    assert 'mass="1200.0"' in xml
+    assert 'timestep="0.001"' in xml

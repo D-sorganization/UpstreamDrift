@@ -1,10 +1,23 @@
 """Run 1 of #16735 (#16736): asteroid free-body mass-ratio x force-line sweep.
 
-A zero-gravity, contact-free ellipsoid is pushed by a constant world thrust at a
-body-fixed lever arm. Verified (fail-closed, any DbC level): ``dP = F t_burn``,
-``dL`` = applied lever-arm angular impulse, ``|dv| ~ eta^-1``,
-``|omega| ~ eta^-5/3``, zero external reaction, and #16739 energy reporting.
-SI units, float64, right-handed Z-up world frame.
+Calculation reference (#16736): a zero-gravity, contact-free solid ellipsoid
+(C-origin == COM, ``I = m * (a_j^2 + a_k^2) / 5``) is pushed by a constant
+world-frame thrust ``F`` applied at the body-fixed lever arm ``r_off`` for
+``t_burn``, then coasts torque-free. Self-similar scaling: mass ``eta * m_ref``
+and radii ``eta^(1/3) * a_ref``, so ``|dv| ~ eta^-1`` and ``|omega| ~
+eta^(-5/3)``. Verified fail-closed at any DbC level (``python -O`` safe):
+linear impulse ``dP = F t_burn`` (1e-11 rel), angular impulse against the
+trapezoid-in-``R(t)`` map of the generalized torque MuJoCo holds fixed per
+RK4 step (1e-7 rel; measured residuals on #16736), zero constraint rows and
+zero constraint/passive reaction, coast momentum drift (1e-12 rel to
+``max(1, |L|)``), work-energy closure (1e-10 rel). Terminal reports are the
+canonical #16739 records from
+``src.shared.python.biomechanics.two_schema_reporting``
+(``angular_speed_schema`` / ``energy_transfer_schema``, validated with
+``validate_record``; body/world angular-velocity parity is the vector check
+``verify_body_world_angular_frame_parity``). SI units, float64,
+right-handed Z-up world frame. Reproduce:
+``python -m pytest tests/unit/engines/mujoco/test_asteroid_free_body_sweep_16736.py``
 """
 
 from __future__ import annotations
@@ -16,9 +29,16 @@ from typing import Any
 import mujoco
 import numpy as np
 
+from src.shared.python.biomechanics.two_schema_reporting import (
+    ANGULAR_SPEED_SCHEMA_ID,
+    ENERGY_TRANSFER_SCHEMA_ID,
+    SCHEMA_VERSION,
+    TwoSchemaContractError,
+    validate_record,
+    verify_body_world_angular_frame_parity,
+)
 from src.shared.python.contracts import InvariantError, PreconditionError
 
-SCHEMA_STANDARD = "upstreamdrift-16739/v1"
 COORDINATE_FRAME = "z_up_rh"
 UNITS = "SI"
 MAX_DT_S = 0.01
@@ -49,9 +69,11 @@ class AsteroidConservationError(InvariantError):
 
 @dataclass(frozen=True)
 class AsteroidEnergyReport:
-    """#16739 two-schema terminal report (frame-invariant scalars)."""
+    """#16739 terminal report: canonical records plus frame-invariant scalars."""
 
-    schema_standard: str
+    angular_speed_record: dict[str, Any]
+    energy_transfer_record: dict[str, Any]
+    frame_parity_residual_radps: float
     coordinate_frame: str
     units: str
     omega_body_norm_radps: float
@@ -97,6 +119,7 @@ class _Snapshot:
     com_velocity: np.ndarray
     omega_body: np.ndarray
     omega_world: np.ndarray
+    rotation_world_from_body: np.ndarray
 
 
 def _reject_bool_and_nonfinite(name: str, value: Any) -> np.ndarray:
@@ -141,20 +164,30 @@ def _step_count(duration_s: float, dt_s: float, name: str) -> int:
 def build_free_body_asteroid_xml(
     mass_kg: float, radii_m: np.ndarray, dt_s: float
 ) -> str:
-    """Zero-gravity, contact-free, undamped free-body ellipsoid MJCF."""
-    sq = np.square(radii_m)  # solid ellipsoid: I_xx = m (a_y^2 + a_z^2) / 5
-    inertia = 0.2 * mass_kg * np.array([sq[1] + sq[2], sq[0] + sq[2], sq[0] + sq[1]])
+    """Zero-gravity, contact-free, undamped free-body ellipsoid MJCF.
+
+    DBC-16736-PRE-03: fail closed on bool/non-finite inputs, non-positive
+    mass or radii, wrong radii shape, and ``dt_s`` outside ``(0, MAX_DT_S]``.
+    """
+    mass = float(_coerce("mass_kg", mass_kg, ()))
+    radii = _coerce("radii_m", radii_m, (3,))
+    dt = float(_coerce("dt_s", dt_s, ()))
+    _require(mass > 0.0, "mass_kg must be > 0", mass_kg)
+    _require(bool(np.all(radii > 0.0)), "radii_m must be > 0", radii_m)
+    _require(0.0 < dt <= MAX_DT_S, f"dt_s must be in (0, {MAX_DT_S}]", dt_s)
+    sq = np.square(radii)  # solid ellipsoid: I_xx = m (a_y^2 + a_z^2) / 5
+    inertia = 0.2 * mass * np.array([sq[1] + sq[2], sq[0] + sq[2], sq[0] + sq[1]])
     fmt = " ".join
     return f"""
 <mujoco model="asteroid_16736">
-  <option timestep="{dt_s!r}" gravity="0 0 0" integrator="RK4"
+  <option timestep="{dt!r}" gravity="0 0 0" integrator="RK4"
           density="0" viscosity="0"/>
   <worldbody>
     <body name="asteroid" pos="0 0 0">
       <joint name="free" type="free" damping="0" armature="0"/>
-      <inertial pos="0 0 0" mass="{mass_kg!r}"
+      <inertial pos="0 0 0" mass="{mass!r}"
                 diaginertia="{fmt(repr(float(i)) for i in inertia)}"/>
-      <geom type="ellipsoid" size="{fmt(repr(float(r)) for r in radii_m)}"
+      <geom type="ellipsoid" size="{fmt(repr(float(r)) for r in radii)}"
             contype="0" conaffinity="0" mass="0"/>
     </body>
   </worldbody>
@@ -165,7 +198,7 @@ def build_free_body_asteroid_xml(
 def _snapshot(model: mujoco.MjModel, data: mujoco.MjData, bid: int = 1) -> _Snapshot:
     """World-frame P and L about the COM (body origin == COM, iquat == 1)."""
     mujoco.mj_kinematics(model, data)
-    rot = data.xmat[bid].reshape(3, 3)
+    rot = data.xmat[bid].reshape(3, 3).copy()
     com_velocity = data.qvel[0:3].copy()
     omega_body = data.qvel[3:6].copy()
     inertia = model.body_inertia[bid]
@@ -175,6 +208,7 @@ def _snapshot(model: mujoco.MjModel, data: mujoco.MjData, bid: int = 1) -> _Snap
         com_velocity=com_velocity,
         omega_body=omega_body,
         omega_world=rot @ omega_body,
+        rotation_world_from_body=rot,
     )
 
 
@@ -220,20 +254,64 @@ def _advance(
 
 
 def _energy_report(
-    model: mujoco.MjModel, final: _Snapshot, acc: _Rollout
+    model: mujoco.MjModel, final: _Snapshot, acc: _Rollout, peak_time_s: float
 ) -> AsteroidEnergyReport:
-    """DBC-16736-POST-01: #16739 schema, frame invariance and work closure."""
+    """DBC-16736-POST-01: canonical #16739 records, vector frame parity, closure."""
     t_trans = 0.5 * float(model.body_mass[1] * final.com_velocity @ final.com_velocity)
     t_rot = 0.5 * float(final.omega_body @ (model.body_inertia[1] * final.omega_body))
     t_total = t_trans + t_rot
     residual = abs(t_total - acc.work)
     w_body = float(np.linalg.norm(final.omega_body))
     w_world = float(np.linalg.norm(final.omega_world))
-    _check(abs(w_body - w_world) <= _FRAME_NORM_TOL, "|omega| frame variant")
+    closure_tol_j = _WORK_ENERGY_RTOL * max(1.0, t_total)
     _check(t_trans >= 0.0 and t_rot >= 0.0, "negative kinetic energy")
-    _check(residual <= _WORK_ENERGY_RTOL * max(1.0, t_total), "work-energy", residual)
+    _check(residual <= closure_tol_j, "work-energy", residual)
+    try:
+        parity = verify_body_world_angular_frame_parity(
+            omega_body=final.omega_body,
+            omega_world=final.omega_world,
+            r_world_from_body=final.rotation_world_from_body,
+            atol=_FRAME_NORM_TOL,
+        )
+        angular_record = validate_record(
+            ANGULAR_SPEED_SCHEMA_ID,
+            {
+                "schema_id": ANGULAR_SPEED_SCHEMA_ID,
+                "schema_version": SCHEMA_VERSION,
+                "segment": "asteroid",
+                "rate_kind": "absolute",
+                "quantity": "norm",
+                "frame": COORDINATE_FRAME,
+                "axis": None,
+                "peak_value_rad_s": w_world,
+                "peak_time_s": float(peak_time_s),
+                "time_origin": "burn_start_s_0",
+                "filtering": "none_declared",
+            },
+        )
+        energy_record = validate_record(
+            ENERGY_TRANSFER_SCHEMA_ID,
+            {
+                "schema_id": ENERGY_TRANSFER_SCHEMA_ID,
+                "schema_version": SCHEMA_VERSION,
+                "source_segment": "external_thrust_world",
+                "target_segment": "asteroid",
+                "system_boundary": "asteroid_free_body_16736",
+                "interface_work_j": 0.0,
+                "source_energy_change_j": 0.0,
+                "target_energy_change_j": t_total,
+                "external_work_on_source_j": 0.0,
+                "external_work_on_target_j": acc.work,
+                "method": "segment_energy_balance",
+                "closure_tolerance_j": closure_tol_j,
+            },
+        )
+    except TwoSchemaContractError as exc:
+        raise AsteroidConservationError(str(exc), residual) from exc
     return AsteroidEnergyReport(
-        schema_standard=SCHEMA_STANDARD,
+        angular_speed_record=angular_record,
+        energy_transfer_record=energy_record,
+        frame_parity_residual_radps=float(parity),
         coordinate_frame=COORDINATE_FRAME,
         units=UNITS,
         omega_body_norm_radps=w_body,
@@ -342,7 +420,9 @@ def run_asteroid_free_body_point(
         max_external_reaction_norm=acc.max_reaction,
         final_com_speed_mps=float(np.linalg.norm(final.com_velocity)),
         final_angular_speed_radps=float(np.linalg.norm(final.omega_world)),
-        report=_energy_report(model, final, acc),
+        report=_energy_report(
+            model, final, acc, (p["burn_steps"] + p["coast_steps"]) * p["dt"]
+        ),
     )
 
 
