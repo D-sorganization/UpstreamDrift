@@ -59,10 +59,11 @@ function [BASE, ZTCF, DELTA, ZVCFTable] = run_ztcf_zvcf_analysis(options)
         fprintf('💾 Saving results...\n');
         save_data_tables(config, BASEQ, ZTCFQ, DELTAQ);
 
-        % 8. Optionally verify the portable WSCG CSV cache exactly
+        %  8. Optionally verify this run's tables against the portable WSCG CSV cache
         if options.VerifyExportParity
             fprintf('🔎 Verifying portable WSCG export parity...\n');
-            verify_export_parity(config, options.PythonExecutable);
+            verify_export_parity(config, options.PythonExecutable, ...
+                struct('BASE', BASE, 'ZTCF', ZTCF, 'DELTA', DELTA));
         end
 
         % 9. Return to model directory
@@ -79,8 +80,11 @@ function [BASE, ZTCF, DELTA, ZVCFTable] = run_ztcf_zvcf_analysis(options)
 
 end
 
-function verify_export_parity(config, python_executable)
-%VERIFY_EXPORT_PARITY Compare a fresh portable export with the archive.
+function verify_export_parity(config, python_executable, tables)
+%VERIFY_EXPORT_PARITY Compare this run's tables with the archived cache.
+%   tables must be the BASE, ZTCF, DELTA tables computed by the current run,
+%   so the check fails when the run regresses rather than certifying the
+%   shipped archive against itself.
 repository_root = fileparts(fileparts(fileparts(fileparts(fileparts( ...
     config.model_path)))));
 export_directory = fullfile(repository_root, 'scripts', 'research', ...
@@ -90,7 +94,7 @@ candidate_directory = string(tempname);
 mkdir(candidate_directory);
 cleanup = onCleanup(@() rmdir(candidate_directory, 's')); %#ok<NASGU>
 
-export_two_hand_wscg_tables(candidate_directory);
+export_two_hand_wscg_tables(candidate_directory, tables);
 
 verifier = fullfile(export_directory, 'verify_wscg_export_parity.py');
 reference_directory = fullfile(repository_root, 'docs', 'research', ...

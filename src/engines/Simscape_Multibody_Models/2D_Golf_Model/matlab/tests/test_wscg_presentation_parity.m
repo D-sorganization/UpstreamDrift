@@ -166,6 +166,88 @@ end
 end
 
 
+function test_portable_export_uses_supplied_run_tables(testCase)
+% Claude exact-head HOLD at 24ff0caec5 finding 2: VerifyExportParity must
+% certify the tables the current run computed, so the exporter has to accept
+% in-memory tables and derive its CSVs strictly from them.
+export_directory = fullfile(testCase.TestData.repo_root, 'scripts', ...
+    'research', 'proximal_distal_energy');
+addpath(export_directory);
+
+tables = struct( ...
+    'BASE', wscg_source_table(7, 1), ...
+    'ZTCF', wscg_source_table(7, 2), ...
+    'DELTA', wscg_source_table(7, 3));
+
+candidate = string(tempname);
+mkdir(candidate);
+testCase.addTeardown(@() rmdir(candidate, 's'));
+export_two_hand_wscg_tables(candidate, tables);
+
+cases = ["base", "1"; "ztcf", "2"; "delta", "3"];
+for index = 1:height(cases)
+    case_name = cases(index, 1);
+    seed = str2double(cases(index, 2));
+    path = fullfile(char(candidate), case_name + ".csv");
+    verifyTrue(testCase, isfile(path), char(case_name) + " not exported");
+
+    fresh = readtable(path, 'VariableNamingRule', 'preserve');
+    verifyEqual(testCase, height(fresh), 7);
+    verifyTrue(testCase, isequaln(fresh.time_s, (1:7)' + seed * 1000), ...
+        sprintf('%s: time_s does not trace the supplied seed %d table', ...
+        char(case_name), seed));
+    verifyTrue(testCase, all(fresh.lead_position_x_m == seed), ...
+        sprintf('%s: vector column does not trace the supplied seed %d table', ...
+        char(case_name), seed));
+end
+end
+
+
+function test_pipeline_verify_export_parity_feeds_run_tables(testCase)
+% The parity step in run_ztcf_zvcf_analysis must hand its own BASE, ZTCF,
+% DELTA tables to the exporter instead of letting it re-read the archive.
+source = fileread(fullfile(testCase.TestData.root, '2D GUI', 'main_scripts', ...
+    'run_ztcf_zvcf_analysis.m'));
+
+verifyTrue(testCase, ...
+    contains(source, "export_two_hand_wscg_tables(candidate_directory, tables)"), ...
+    'verify_export_parity must export the supplied tables, not the archive');
+verifyTrue(testCase, ...
+    contains(source, "struct('BASE', BASE, 'ZTCF', ZTCF, 'DELTA', DELTA)"), ...
+    'run_ztcf_zvcf_analysis must pass its computed BASE/ZTCF/DELTA tables to verify_export_parity');
+end
+
+
+function data = wscg_source_table(rows, seed)
+%WSCG_SOURCE_TABLE Synthetic WSCG-shaped table with seed-distinct values.
+vector_names = {'LWGlobalPosition', 'RWGlobalPosition', 'LWonClubFGlobal', ...
+    'RWonClubFGlobal', 'LeftWristForceLocal', 'RightWristForceLocal', ...
+    'LWonClubTGlobal', 'RWonClubTGlobal', 'LeftHandVelocity', ...
+    'RightHandVelocity', 'TotalHandForceGlobal', 'TotalHandForceonClubLocal', ...
+    'EquivalentMidpointCoupleGlobal', 'EquivalentMidpointCoupleLocal', ...
+    'LHMOFonClubLocal', 'RHMOFonClubLocal', 'MPMOFonClubLocal', ...
+    'TotalWristTorqueGlobal', 'TotalWristTorqueLocal', 'MidpointGlobalAV'};
+scalar_names = {'Time', 'MPx', 'MPy', 'MPz', 'ClubhandleAV', 'CHS (mph)', ...
+    'AoA', 'LagAngleRadians', 'LWonClubLinearPower', 'RWonClubLinearPower', ...
+    'LWonClubAngularPower', 'RWonClubAngularPower', 'KillswitchState', ...
+    'KillDampState', 'JointTorqueLWrist', 'JointTorqueRWrist'};
+
+vars = cell(1, numel(vector_names) + numel(scalar_names));
+names = [vector_names, scalar_names];
+for index = 1:numel(vector_names)
+    vars{index} = ones(rows, 3) * seed;
+end
+for index = 1:numel(scalar_names)
+    value = ones(rows, 1) * (seed + index);
+    if strcmp(names{numel(vector_names) + index}, 'Time')
+        value = (1:rows)' + seed * 1000;
+    end
+    vars{numel(vector_names) + index} = value;
+end
+data = table(vars{:}, 'VariableNames', names);
+end
+
+
 function data = pipeline_sized_table(rows)
 % 76 numerically-typed columns incl. KillswitchState, all killswitches armed.
 column_count = 76;
