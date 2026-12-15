@@ -9,6 +9,12 @@ same way: COCO-17 needs both derivations, while Halpe-26 reports its own
 mid-hip (named ``hip``) and ``neck``, which are recognised through
 :data:`ALIASES`. Everything else in the payload is copied; the layout name
 records the source so provenance survives.
+
+``permissive=True`` is for markerless detectors that simply do not report
+every joint: a joint the source layout does not name is left unobserved
+(zero confidence, zero pixels) instead of rejecting the whole payload, and a
+derived midpoint is produced only when *both* parents are named. The default
+stays strict, so existing ingest paths keep their fail-closed behaviour.
 """
 
 from __future__ import annotations
@@ -18,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.core.contracts import require
+from src.shared.python.core.contracts import ensure, require
 
 from .skeleton import JOINT_NAMES
 
@@ -40,22 +46,37 @@ def resolve_joint(name: str, index: Mapping[str, int]) -> int | None:
     return index[alias] if alias is not None and alias in index else None
 
 
-def to_reconstruct_layout(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """A copy of a ``view-observations`` payload on the reconstruct joint set.
-
-    Precondition: the source layout names every non-derived reconstruct joint,
-    and both parents of every derived joint it does not name (directly or
-    through :data:`ALIASES`). Postcondition: every row has 15 keypoints in
-    :data:`JOINT_NAMES` order.
-    """
-    source = list(payload["detector_layout"]["keypoint_names"])
-    index = {name: i for i, name in enumerate(source)}
-    resolved = {name: resolve_joint(name, index) for name in JOINT_NAMES}
+def _missing_joints(
+    resolved: Mapping[str, int | None], index: Mapping[str, int]
+) -> list[str]:
+    """Reconstruct joints (or needed parents) the source layout does not name."""
     needed = [n for n in JOINT_NAMES if resolved[n] is None and n not in DERIVED] + [
         p for name, pair in DERIVED.items() if resolved[name] is None for p in pair
     ]
-    missing = sorted({n for n in needed if n not in index})
-    require(not missing, "source layout lacks joints", missing)
+    return sorted({n for n in needed if n not in index})
+
+
+def to_reconstruct_layout(
+    payload: Mapping[str, Any], *, permissive: bool = False
+) -> dict[str, Any]:
+    """A copy of a ``view-observations`` payload on the reconstruct joint set.
+
+    Precondition: the source layout names at least one keypoint, and in strict
+    mode (``permissive=False``) every non-derived reconstruct joint plus both
+    parents of every derived joint it does not name (directly or through
+    :data:`ALIASES`). Postcondition: every row has 15 keypoints in
+    :data:`JOINT_NAMES` order, a joint left unobserved because its source is
+    missing keeps zero confidence and zero pixels, and a midpoint is derived
+    only when both parents are named. Provenance records the joints left
+    unobserved and whether the payload was mapped permissively.
+    """
+    layout = payload["detector_layout"]
+    source = list(layout["keypoint_names"])
+    require(bool(source), "source layout names no keypoints")
+    index = {name: i for i, name in enumerate(source)}
+    resolved = {name: resolve_joint(name, index) for name in JOINT_NAMES}
+    missing = _missing_joints(resolved, index)
+    require(permissive or not missing, "source layout lacks joints", missing)
     frames: list[dict[str, Any]] = []
     for row in payload["frames"]:
         px = np.asarray(row["keypoints_px"], dtype=float)
@@ -70,13 +91,31 @@ def to_reconstruct_layout(payload: Mapping[str, Any]) -> dict[str, Any]:
                 out_px[j] = px[src]
                 out_conf[j] = conf[src]
             elif name in DERIVED:
-                a, b = (index[p] for p in DERIVED[name])
-                c = float(min(conf[a], conf[b]))
-                out_conf[j] = c
-                out_px[j] = 0.5 * (px[a] + px[b]) if c > 0 else 0.0
-            else:
+                if all(p in index for p in DERIVED[name]):
+                    a, b = (index[p] for p in DERIVED[name])
+                    c = float(min(conf[a], conf[b]))
+                    out_conf[j] = c
+                    out_px[j] = 0.5 * (px[a] + px[b]) if c > 0 else 0.0
+                else:  # permissive: one parent missing -> stay unobserved
+                    ensure(
+                        out_conf[j] == 0.0 and not out_px[j].any(),
+                        "derived joint without both parents must stay unobserved",
+                        name,
+                    )
+            elif name in index:  # permissive: unnamed joints stay unobserved
                 out_px[j] = px[index[name]]
                 out_conf[j] = conf[index[name]]
+        for name in missing:
+            j = JOINT_NAMES.index(name)
+            ensure(
+                out_conf[j] == 0.0 and not out_px[j].any(),
+                "missing joint must stay unobserved",
+                name,
+            )
+        ensure(
+            len(out_px) == len(JOINT_NAMES) and len(out_conf) == len(JOINT_NAMES),
+            "row must carry the reconstruct joint set",
+        )
         new = dict(row)
         new["keypoints_px"] = out_px.tolist()
         new["confidence"] = out_conf.tolist()
@@ -89,9 +128,13 @@ def to_reconstruct_layout(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
     out["provenance"] = {
         **dict(payload.get("provenance", {})),
-        "source_layout": payload["detector_layout"].get("name"),
+        "source_layout": layout.get("name"),
         "derived_joints": {
-            k: list(v) for k, v in DERIVED.items() if resolved[k] is None
+            k: list(v)
+            for k, v in DERIVED.items()
+            if resolved[k] is None and all(p in index for p in v)
         },
+        "missing_joints": missing,
+        "permissive": permissive,
     }
     return out
