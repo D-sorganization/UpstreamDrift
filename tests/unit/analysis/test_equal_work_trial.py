@@ -103,6 +103,20 @@ def test_undamped_drive_closure_matches_work_in_real_mujoco() -> None:
     assert closure < 0.01
 
 
+def test_settled_golfer_zero_drive_keeps_club_ke_and_energy_constant() -> None:
+    """Zero drive from the settled state must not move the club or E_mech."""
+    pytest.importorskip("mujoco")
+    model, _ = ewt.build_golfer(coupled=True)
+    bodies = ewt.club_bodies(model)
+    dof = ewt.dof_index(model, "lumbar_axial_rotation")
+    run = ewt.settled_runner(model, [dof], bodies, t1=0.15, t_end=0.30, dt=0.0001)
+    res = run(0.0)
+    club = np.asarray(res["club_ke"], dtype=float)
+    e_mech = np.asarray(res["e_mech"], dtype=float)
+    assert float(np.max(club) - club[0]) < 1e-6
+    assert float(np.max(np.abs(e_mech - e_mech[0]))) < 1e-6
+
+
 def test_coupled_golfer_builds_and_reaches_equal_positive_work() -> None:
     mujoco = pytest.importorskip("mujoco")
     model, _ = ewt.build_golfer(coupled=True)
@@ -110,11 +124,7 @@ def test_coupled_golfer_builds_and_reaches_equal_positive_work() -> None:
     assert bodies, "coupled golfer must expose club bodies"
     dof = ewt.dof_index(model, "lumbar_axial_rotation")
     t1, t_end = 0.15, 0.30
-
-    def run(amp: float) -> dict[str, object]:
-        return ewt.simulate(
-            model, [dof], ewt.pulse(amp, t1), t_end, 0.00025, bodies=bodies
-        )
+    run = ewt.settled_runner(model, [dof], bodies, t1, t_end, 0.00025)
 
     amp = ewt.solve_scale(lambda a: float(run(a)["w_pos"]), 1.0, 0.0, 200.0, iters=30)
     res = run(amp)
