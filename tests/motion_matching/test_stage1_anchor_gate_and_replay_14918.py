@@ -110,7 +110,14 @@ def _analytic_dynamics_rhs(
 
 
 def _admit(cand: dict[str, Any]) -> AdmittedAnchor:
-    return admit_forward_dynamics_anchor(**cand, config=AnchorAdmissionConfig())
+    buffers = {k: cand[k] for k in ("t_s", "q", "v", "a", "tau", "lam")}
+    return admit_forward_dynamics_anchor(
+        provenance=cand["provenance"],
+        buffers=buffers,
+        quat_slices=cand["quat_slices"],
+        metrics=cand["metrics"],
+        config=AnchorAdmissionConfig(),
+    )
 
 
 def test_tv01_admits_immutable_anchor_and_deterministic_rk4_replay() -> None:

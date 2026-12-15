@@ -173,18 +173,9 @@ def _quat_kinematic_map_wxyz(quat: np.ndarray, omega: np.ndarray) -> np.ndarray:
     return 0.5 * np.stack(parts, axis=1)
 
 
-def _check_anchor(
-    b: Mapping[str, np.ndarray],
-    slices: tuple[tuple[int, int], ...],
-    p: AnchorProvenance,
-    metrics: Mapping[str, Any],
-    cfg: AnchorAdmissionConfig,
-) -> None:
-    """Evaluate every DBC-14918-PRE gate in order; fail closed with typed errors."""
-    from src.shared.python.motion_matching.acceptance import AcceptanceGates
-
-    t_s, q, v, a, tau, lam = (b[n] for n in BUFFER_NAMES)
-    cid, bare = p.capture_id, False
+def _check_provenance(p: AnchorProvenance) -> None:
+    """Validate provenance fields and upstream gate flags."""
+    cid = p.capture_id
     bare = bool(
         isinstance(cid, str)
         and cid
@@ -207,6 +198,10 @@ def _check_anchor(
     _pre(p.evidence_gate_13777_passed, "evidence gate #13777 not passed", _BASE)
     _pre(p.promotion_gate_12320_passed, "promotion gate #12320 not passed", _BASE)
 
+
+def _check_shapes_and_clock(b: Mapping[str, np.ndarray], p: AnchorProvenance) -> None:
+    """Validate buffer dimensions, uniform monotonic clock, and clock_hz."""
+    t_s, v, a, tau = b["t_s"], b["v"], b["a"], b["tau"]
     _pre(t_s.ndim == 1 and len(t_s) >= 2, "t_s must be 1-D with >= 2 samples", _SHAPE)
     rows_ok = all(b[n].ndim == 2 and b[n].shape[0] == len(t_s) for n in STATE_NAMES)
     cols_ok = all(b[n].ndim == 2 and b[n].shape[1] >= 1 for n in STATE_NAMES)
@@ -221,6 +216,15 @@ def _check_anchor(
     _pre(mono and unif, "clock must be strictly monotonic and uniform", _SHAPE)
     _pre(hz, "clock_hz must match 1/dt of the timestamps", _SHAPE)
 
+
+def _check_quaternion_and_kinematics(
+    b: Mapping[str, np.ndarray],
+    slices: tuple[tuple[int, int], ...],
+    p: AnchorProvenance,
+    cfg: AnchorAdmissionConfig,
+) -> None:
+    """Validate wxyz unit-quaternion manifold and qdot = N(q)v consistency."""
+    t_s, q, v = b["t_s"], b["q"], b["v"]
     _pre(p.quaternion_order == "wxyz", "scalar-first wxyz order pinned", _QUAT)
     _pre(bool(slices), "at least one quaternion slice required", _QUAT)
     tol = cfg.eps_quaternion_norm
@@ -254,6 +258,16 @@ def _check_anchor(
         defect = float(np.max(np.abs(qd[:, free_q] - v[1:-1, 3 * len(slices) :])))
         _pre(defect <= k_tol, f"q-only fit on free columns ({defect:g})", _KIN)
 
+
+def _check_dynamics_and_gates(
+    lam: np.ndarray,
+    p: AnchorProvenance,
+    metrics: Mapping[str, Any],
+    cfg: AnchorAdmissionConfig,
+) -> None:
+    """Validate dynamic feasibility and preserved G1/G2/G3 acceptance locks."""
+    from src.shared.python.motion_matching.acceptance import AcceptanceGates
+
     residual = _metric(metrics, "max_dynamic_closure_residual", _DYN)
     cop = _metric(metrics, "cop_margin_m", _DYN)
     step = _metric(metrics, "solver_step_norm", _DYN)
@@ -278,6 +292,20 @@ def _check_anchor(
     _pre(observed >= cfg.min_marker_fraction, "empty or unobserved markers", _GATE)
 
 
+def _check_anchor(
+    b: Mapping[str, np.ndarray],
+    slices: tuple[tuple[int, int], ...],
+    p: AnchorProvenance,
+    metrics: Mapping[str, Any],
+    cfg: AnchorAdmissionConfig,
+) -> None:
+    """Evaluate every DBC-14918-PRE gate in order; fail closed with typed errors."""
+    _check_provenance(p)
+    _check_shapes_and_clock(b, p)
+    _check_quaternion_and_kinematics(b, slices, p, cfg)
+    _check_dynamics_and_gates(b["lam"], p, metrics, cfg)
+
+
 def _canonical_digest(p: AnchorProvenance, buffers: Mapping[str, np.ndarray]) -> str:
     digest = hashlib.sha256()
     names = [f.name for f in dataclasses.fields(p) if f.name != "canonical_sha256"]
@@ -299,31 +327,25 @@ def _seal(arr: np.ndarray) -> np.ndarray:
 def admit_forward_dynamics_anchor(
     *,
     provenance: AnchorProvenance,
-    t_s: Any,
-    q: Any,
-    v: Any,
-    a: Any,
-    tau: Any,
-    lam: Any,
+    buffers: Mapping[str, Any],
     quat_slices: Any,
     metrics: Mapping[str, Any],
     config: AnchorAdmissionConfig | None = None,
 ) -> AdmittedAnchor:
     """Admit a forward-dynamics anchor or fail closed with a typed error."""
     cfg = AnchorAdmissionConfig() if config is None else config
-    buffers = {
-        n: _as_float64(n, raw)
-        for n, raw in zip(BUFFER_NAMES, (t_s, q, v, a, tau, lam), strict=True)
-    }
+    for name in BUFFER_NAMES:
+        _pre(name in buffers, f"buffers[{name!r}] missing", _BASE)
+    sealed_buffers = {n: _as_float64(n, buffers[n]) for n in BUFFER_NAMES}
     slices = tuple((int(pair[0]), int(pair[1])) for pair in quat_slices)
-    _check_anchor(buffers, slices, provenance, metrics, cfg)
+    _check_anchor(sealed_buffers, slices, provenance, metrics, cfg)
     sealed = replace(
-        provenance, canonical_sha256=_canonical_digest(provenance, buffers)
+        provenance, canonical_sha256=_canonical_digest(provenance, sealed_buffers)
     )
     anchor = AdmittedAnchor(
         provenance=sealed,
         quat_slices=slices,
-        **{n: _seal(buffers[n]) for n in BUFFER_NAMES},
+        **{n: _seal(sealed_buffers[n]) for n in BUFFER_NAMES},
     )
     sealed_ok = all(not getattr(anchor, n).flags.writeable for n in BUFFER_NAMES)
     try:
