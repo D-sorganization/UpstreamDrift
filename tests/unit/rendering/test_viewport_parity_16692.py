@@ -146,3 +146,37 @@ def test_mesh_vertex_normals_rejects_invalid_topology() -> None:
         sanitize_mesh_vertex_normals(
             verts[:, :2], np.array([[0, 1, 2]], dtype=np.int64)
         )
+
+
+def test_frustum_spec_validates_through_canonical_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DRY: FOV/plane preconditions live once, in ``geometry.perspective_projection``."""
+    import src.shared.python.rendering.viewport_parity as parity
+
+    calls: list[tuple[float, float, float, float]] = []
+
+    def _spy(fov: float, aspect: float, near: float, far: float) -> np.ndarray:
+        calls.append((fov, aspect, near, far))
+        raise ValueError("canonical precondition rejected")
+
+    monkeypatch.setattr(parity, "perspective_projection", _spy)
+    with pytest.raises(RenderingParityError, match="canonical precondition"):
+        _spec()
+    assert calls == [(45.0, 1280.0 / 720.0, 0.1, 250.0)]
+
+
+def test_vertex_normals_reuse_shared_row_norm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DRY: per-row norms come from ``core.vector_math.row_euclidean_norm``."""
+    import src.shared.python.rendering.geometry as geometry
+
+    seen: list[tuple[int, ...]] = []
+    real = geometry.row_euclidean_norm
+
+    def _spy(values: object) -> np.ndarray:
+        seen.append(np.shape(values))
+        return real(values)
+
+    monkeypatch.setattr(geometry, "row_euclidean_norm", _spy)
+    geometry.area_weighted_vertex_normals(_QUAD_VERTS, _QUAD_FACES)
+    assert seen == [(4, 3)]

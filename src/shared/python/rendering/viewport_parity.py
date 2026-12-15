@@ -72,12 +72,12 @@ class CameraFrustumSpec:
                 raise RenderingParityError(f"{name} < {MIN_VIEWPORT_DIM_PX}: {dim}")
             object.__setattr__(self, name, dim)
         fov = _require_finite_float(self.fov_y_deg, "fov_y_deg")
-        if not 0.0 < fov < 180.0:
-            raise RenderingParityError(f"fov {fov!r} outside (0, 180)")
         near = _require_finite_float(self.near_plane, "near_plane")
         far = _require_finite_float(self.far_plane, "far_plane")
-        if not 0.0 < near < far:
-            raise RenderingParityError(f"planes not 0 < {near!r} < {far!r}")
+        try:  # FOV/plane preconditions are owned by the canonical helper (DRY).
+            perspective_projection(fov, self.aspect, near, far)
+        except ValueError as exc:
+            raise RenderingParityError(str(exc)) from exc
         if far / near > MAX_FAR_NEAR_RATIO:
             raise RenderingParityError(
                 f"far/near {far / near:.3e} exceeds {MAX_FAR_NEAR_RATIO:g}"

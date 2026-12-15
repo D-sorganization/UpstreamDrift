@@ -7,6 +7,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from src.shared.python.core.vector_math import row_euclidean_norm
+
 DEGENERATE_NORMAL_NORM = 1.0e-12
 
 
@@ -70,7 +72,7 @@ def area_weighted_vertex_normals(
     normals = np.zeros((verts.shape[0], 3), dtype=np.float64)
     for corner in range(3):
         np.add.at(normals, face_index[:, corner], face_normals)
-    lengths = np.linalg.norm(normals, axis=1)
+    lengths = row_euclidean_norm(normals)
     valid = lengths >= DEGENERATE_NORMAL_NORM
     normals[valid] /= lengths[valid, None]
     fallback = (
