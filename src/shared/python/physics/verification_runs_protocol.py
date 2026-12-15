@@ -15,12 +15,13 @@ Calculation reference (SI unless named):
   ``friction_utilization = ||F_t||/(mu*F_n)`` (None if free or F_n<=0), and
   ``max|Q_trial - Q_control| > max(0.05*|Q_scale|, noise_floor(Q))``.
 - Run 4: ``|closure_error_j|/w_positive_input_j <= 0.01`` for ideal (c_gear=0)
-  and damped (c_gear>0); damped ``w_dissipated_j > 0``, ideal
+  and damped (c_gear>0); damped ``w_dissipated_j > noise_floor``, ideal
   ``w_dissipated_j <= noise_floor``; power/work fields and metabolic
   isometric/eccentric cost report separately, outside mechanical closure.
-- Run 5: over cutoffs ``(8, 12, 16, 20) Hz`` (>= 2), emit ``peak_order_claim``
-  only when every signed ``omega_FSP`` agreement is ``>= 0.95``, else None;
-  ``|omega|`` is context only, never a fallback; emit both paired timing maps.
+- Run 5: over >= 2 distinct finite positive cutoffs (default
+  ``(8, 12, 16, 20) Hz``), emit ``peak_order_claim`` only when every signed
+  ``omega_FSP`` agreement is ``>= 0.95``, else None; ``|omega|`` is context
+  only, never a fallback; emit both paired timing maps.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from src.shared.python.core.contracts import ensure, require
 
@@ -42,20 +44,23 @@ CUTOFFS_HZ = (8.0, 12.0, 16.0, 20.0)
 class NoiseFloorLock:
     """Serialized noise-floor lock; must be locked before any sweep inspection."""
 
-    repeat_control_bound: dict[str, float]
-    timestep_refinement_delta: dict[str, float]
+    repeat_control_bound: Mapping[str, float]
+    timestep_refinement_delta: Mapping[str, float]
     locked_before_sweep: bool
     sweep_inspected: bool
     n_repeats: int = 5
 
     def __post_init__(self) -> None:
+        repeat_bounds = MappingProxyType(dict(self.repeat_control_bound))
+        refinement_deltas = MappingProxyType(dict(self.timestep_refinement_delta))
+        object.__setattr__(self, "repeat_control_bound", repeat_bounds)
+        object.__setattr__(self, "timestep_refinement_delta", refinement_deltas)
         require(self.n_repeats >= 5, "Need >= 5 repeat controls", self.n_repeats)
         require(
-            bool(self.repeat_control_bound)
-            and set(self.repeat_control_bound) == set(self.timestep_refinement_delta),
+            bool(repeat_bounds) and set(repeat_bounds) == set(refinement_deltas),
             "noise-floor observable keys must be non-empty and identical",
         )
-        for source in (self.repeat_control_bound, self.timestep_refinement_delta):
+        for source in (repeat_bounds, refinement_deltas):
             for name, value in source.items():
                 require(
                     math.isfinite(value) and value >= 0.0,
@@ -93,10 +98,12 @@ class Run2TrialRecord:
     directional_mobility: float
     per_foot_cop_margin_m: tuple[float, float]
     friction_utilization: float | None
-    clubhead_speed_shares_mps: dict[str, float]
+    clubhead_speed_shares_mps: Mapping[str, float]
     pulse_duration_ms: float = 5.0
 
     def __post_init__(self) -> None:
+        shares = MappingProxyType(dict(self.clubhead_speed_shares_mps))
+        object.__setattr__(self, "clubhead_speed_shares_mps", shares)
         require(
             any(math.isclose(self.t_impulse_ms, t) for t in IMPULSE_TIMES_MS),
             "t_impulse_ms must be prespecified",
@@ -110,23 +117,24 @@ class Run2TrialRecord:
             len(self.per_foot_cop_margin_m) == 2,
             "per_foot_cop_margin_m needs 2 margins",
         )
-        require(
-            bool(self.clubhead_speed_shares_mps), "clubhead shares must be non-empty"
-        )
+        require(bool(shares), "clubhead shares must be non-empty")
         if self.ground_mode == "free":
             require(
                 self.friction_utilization is None, "friction_utilization must be None"
             )
         elif self.friction_utilization is not None:
             require(
-                self.friction_utilization >= 0.0, "friction_utilization must be >= 0"
+                math.isfinite(self.friction_utilization)
+                and self.friction_utilization >= 0.0,
+                "friction_utilization must be finite and >= 0",
+                self.friction_utilization,
             )
         numbers = (
             self.plane_offset_m,
             self.force_line_offset_m,
             self.directional_mobility,
             *self.per_foot_cop_margin_m,
-            *self.clubhead_speed_shares_mps.values(),
+            *shares.values(),
         )
         require(all(math.isfinite(v) for v in numbers), "observables must be finite")
 
@@ -173,15 +181,27 @@ def validate_run2_acceptance(
     controls = _flatten_run2(control)
     trial_values = [_flatten_run2(trial) for trial in trials]
     scales = dict(observable_scales or {})
+    for scale_name, scale_value in scales.items():
+        require(
+            math.isfinite(scale_value),
+            f"observable scale {scale_name!r} must be finite",
+            scale_value,
+        )
     passed = True
     for name in sorted(lock.repeat_control_bound):
         require(name in controls, f"observable {name!r} missing from control trial")
         base = controls[name]
-        mags = [abs(base)] + [abs(v[name]) for v in trial_values if name in v]
+        trial_obs = [v[name] for v in trial_values if name in v]
+        require(
+            bool(trial_obs),
+            f"observable {name!r} missing from all trials",
+            name,
+        )
+        mags = [abs(base), *(abs(val) for val in trial_obs)]
         scale = abs(scales[name]) if name in scales else max(mags)
         threshold = max(0.05 * scale, lock.noise_floor(name))
-        effects = [abs(v[name] - base) for v in trial_values if name in v]
-        passed = passed and max(effects, default=0.0) > threshold
+        effects = [abs(val - base) for val in trial_obs]
+        passed = passed and max(effects) > threshold
     return passed
 
 
@@ -232,7 +252,7 @@ def validate_run4_acceptance(
     return (
         ideal.closure_passed
         and damped.closure_passed
-        and damped.w_dissipated_j > 0.0
+        and damped.w_dissipated_j > noise
         and ideal.w_dissipated_j <= noise
     )
 
@@ -244,25 +264,26 @@ class Run5PairedRobustnessResult:
     gate_passed: bool
     peak_order_claim: tuple[str, ...] | None
     abs_omega_context_order: tuple[str, ...] | None
-    fsp_timing_intervals_s: dict[str, tuple[float, float]]
-    abs_omega_timing_intervals_s: dict[str, tuple[float, float]]
+    fsp_timing_intervals_s: Mapping[str, tuple[float, float]]
+    abs_omega_timing_intervals_s: Mapping[str, tuple[float, float]]
     abs_omega_context_only: bool = True
 
     def __post_init__(self) -> None:
+        fsp_intervals = MappingProxyType(dict(self.fsp_timing_intervals_s))
+        abs_omega_intervals = MappingProxyType(dict(self.abs_omega_timing_intervals_s))
+        object.__setattr__(self, "fsp_timing_intervals_s", fsp_intervals)
+        object.__setattr__(self, "abs_omega_timing_intervals_s", abs_omega_intervals)
         require(self.abs_omega_context_only is True, "abs omega order is context only")
         if self.gate_passed:
             ensure(self.peak_order_claim is not None, "passing gate needs claim")
         else:
             ensure(self.peak_order_claim is None, "failing gate emits no claim")
-        require(bool(self.fsp_timing_intervals_s), "FSP timing intervals are required")
+        require(bool(fsp_intervals), "FSP timing intervals are required")
         require(
-            set(self.fsp_timing_intervals_s) == set(self.abs_omega_timing_intervals_s),
+            set(fsp_intervals) == set(abs_omega_intervals),
             "paired timing intervals must cover identical segments",
         )
-        pairs = (
-            *self.fsp_timing_intervals_s.values(),
-            *self.abs_omega_timing_intervals_s.values(),
-        )
+        pairs = (*fsp_intervals.values(), *abs_omega_intervals.values())
         require(
             all(
                 math.isfinite(lo) and math.isfinite(hi) and lo <= hi for lo, hi in pairs
@@ -284,7 +305,17 @@ def validate_run5_paired_robustness(
     gate_threshold: float = 0.95,
 ) -> Run5PairedRobustnessResult:
     """Evaluate the paired Run 5 gate; |omega| order is never a fallback."""
-    require(len(prespecified_cutoffs_hz) >= 2, "Need at least 2 prespecified cutoffs")
+    require(
+        all(math.isfinite(c) and c > 0.0 for c in prespecified_cutoffs_hz),
+        "prespecified cutoffs must be finite and positive",
+        prespecified_cutoffs_hz,
+    )
+    require(
+        len(set(prespecified_cutoffs_hz)) == len(prespecified_cutoffs_hz)
+        and len(prespecified_cutoffs_hz) >= 2,
+        "Need at least 2 distinct prespecified cutoffs",
+        prespecified_cutoffs_hz,
+    )
     require(0.95 <= gate_threshold <= 1.0, "gate_threshold must be >= 0.95")
     require(bool(candidate_fsp_order), "candidate_fsp_order must be non-empty")
     if abs_omega_order is not None:

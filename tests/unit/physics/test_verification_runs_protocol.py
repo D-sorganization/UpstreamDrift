@@ -6,10 +6,12 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.core.contracts import PreconditionError
 from src.shared.python.physics.verification_runs_protocol import (
     NoiseFloorLock,
     Run2TrialRecord,
     Run4TransferRecord,
+    Run5PairedRobustnessResult,
     plane_force_offset_correlation,
     validate_run2_acceptance,
     validate_run4_acceptance,
@@ -162,3 +164,105 @@ def test_run5_fsp_gate_failure_never_falls_back_to_abs_omega() -> None:
     ):
         with pytest.raises(Exception, match=match):
             _run5(**bad)
+
+
+def test_run4_rejects_damped_dissipation_within_or_below_noise_floor() -> None:
+    lock = NoiseFloorLock(
+        {"w_dissipated_j": 0.1}, {"w_dissipated_j": 0.05}, True, False
+    )
+    ideal = _run4("ideal", w_dissipated_j=0.05)
+    assert (
+        validate_run4_acceptance(ideal, _run4("damped", w_dissipated_j=1e-12), lock)
+        is False
+    )
+    assert (
+        validate_run4_acceptance(ideal, _run4("damped", w_dissipated_j=0.1), lock)
+        is False
+    )
+    assert (
+        validate_run4_acceptance(ideal, _run4("damped", w_dissipated_j=0.11), lock)
+        is True
+    )
+
+
+def test_run2_rejects_nonfinite_friction_scales_and_missing_trial_observables() -> None:
+    for bad_friction in (float("inf"), float("-inf"), float("nan")):
+        with pytest.raises(PreconditionError, match="friction_utilization"):
+            _trial(ground_mode="mu_0.4", friction_utilization=bad_friction)
+
+    lock = _lock()
+    control = _trial(directional_mobility=2.0)
+    moved = [_trial(directional_mobility=2.5)]
+    for bad_scale in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(PreconditionError, match="scale"):
+            validate_run2_acceptance(
+                moved,
+                lock,
+                control=control,
+                observable_scales={"directional_mobility": bad_scale},
+            )
+
+    friction_lock = _lock("friction_utilization")
+    grounded_control = _trial(ground_mode="mu_0.4", friction_utilization=0.25)
+    free_trials = [_trial(ground_mode="free", friction_utilization=None)]
+    with pytest.raises(PreconditionError, match="missing from all trials"):
+        validate_run2_acceptance(free_trials, friction_lock, control=grounded_control)
+
+
+def test_run5_rejects_duplicate_and_nonpositive_cutoffs() -> None:
+    with pytest.raises(PreconditionError, match="cutoff"):
+        _run5(
+            prespecified_cutoffs_hz=(8.0, 8.0),
+            fsp_agreement_by_cutoff={8.0: 0.99},
+            abs_omega_agreement_by_cutoff={8.0: 0.99},
+        )
+    with pytest.raises(PreconditionError, match="cutoff"):
+        _run5(
+            prespecified_cutoffs_hz=(8.0, 8.0, 12.0),
+            fsp_agreement_by_cutoff={8.0: 0.99, 12.0: 0.99},
+            abs_omega_agreement_by_cutoff={8.0: 0.99, 12.0: 0.99},
+        )
+    for bad_cutoffs in (
+        (0.0, 8.0),
+        (-8.0, 12.0),
+        (float("nan"), 12.0),
+        (float("inf"), 12.0),
+    ):
+        with pytest.raises(PreconditionError, match="cutoff"):
+            _run5(
+                prespecified_cutoffs_hz=bad_cutoffs,
+                fsp_agreement_by_cutoff=dict.fromkeys(bad_cutoffs, 0.99),
+                abs_omega_agreement_by_cutoff=dict.fromkeys(bad_cutoffs, 0.99),
+            )
+
+
+def test_frozen_protocol_records_isolate_caller_dicts() -> None:
+    rep = {"q": 0.02}
+    dt = {"q": 0.01}
+    lock = NoiseFloorLock(rep, dt, True, False)
+    rep["q"] = -999.0
+    dt["q"] = float("nan")
+    assert lock.noise_floor("q") == pytest.approx(0.02)
+    with pytest.raises(TypeError):
+        lock.repeat_control_bound["q"] = 1.0  # type: ignore[index]
+
+    shares = {"thorax": 0.5}
+    trial = _trial(clubhead_speed_shares_mps=shares)
+    shares["thorax"] = float("nan")
+    assert trial.clubhead_speed_shares_mps["thorax"] == pytest.approx(0.5)
+    with pytest.raises(TypeError):
+        trial.clubhead_speed_shares_mps["thorax"] = 2.0  # type: ignore[index]
+
+    fsp_iv = {"pelvis": (-0.11, -0.07)}
+    omega_iv = {"pelvis": (-0.11, -0.07)}
+    res = Run5PairedRobustnessResult(
+        gate_passed=True,
+        peak_order_claim=("pelvis",),
+        abs_omega_context_order=("pelvis",),
+        fsp_timing_intervals_s=fsp_iv,
+        abs_omega_timing_intervals_s=omega_iv,
+    )
+    fsp_iv["pelvis"] = (1.0, -1.0)
+    assert res.fsp_timing_intervals_s["pelvis"] == (-0.11, -0.07)
+    with pytest.raises(TypeError):
+        res.fsp_timing_intervals_s["pelvis"] = (0.0, 0.0)  # type: ignore[index]
