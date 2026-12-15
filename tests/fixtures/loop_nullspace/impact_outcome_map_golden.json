@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "case_id": "grazing_contact_03",
+      "feasible": false,
+      "inputs": {
+        "v_x_mps": 1.0,
+        "v_y_mps": 40.0,
+        "v_z_mps": -3.0
+      },
+      "outcomes": {
+        "attack_angle_deg": -4.59383106139,
+        "club_path_deg": -90.493610931343,
+        "clubhead_speed_mps": 40.322411542045,
+        "dynamic_loft_deg": 1.283137227895,
+        "face_angle_deg": -2.377426985026,
+        "spin_loft_deg": 88.225521033949
+      }
+    },
+    {
+      "case_id": "nominal_straight_impact_01",
+      "feasible": true,
+      "inputs": {
+        "v_x_mps": 38.0,
+        "v_y_mps": 6.0,
+        "v_z_mps": -4.0
+      },
+      "outcomes": {
+        "attack_angle_deg": -6.491116286976,
+        "club_path_deg": -9.587642866695,
+        "clubhead_speed_mps": 37.412808622832,
+        "dynamic_loft_deg": 1.283137227895,
+        "face_angle_deg": -2.377426985026,
+        "spin_loft_deg": 10.594274175563
+      }
+    },
+    {
+      "case_id": "nullspace_face_closure_02",
+      "feasible": true,
+      "inputs": {
+        "d_theta_z_rad": 0.03490658504,
+        "v_x_mps": 38.0,
+        "v_y_mps": 6.0,
+        "v_z_mps": -4.0
+      },
+      "outcomes": {
+        "attack_angle_deg": -6.491407361722,
+        "club_path_deg": -9.517112203243,
+        "clubhead_speed_mps": 37.396218749634,
+        "dynamic_loft_deg": 1.277605722012,
+        "face_angle_deg": -4.449762023113,
+        "spin_loft_deg": 9.270540612356
+      }
+    }
+  ],
+  "issue": 16755,
+  "panel_ref": "th_bba5775c13e7",
+  "payload_sha256": "2c09a73d95cb2e9285211f4f971d4e45de1769d6c003c2f8cfd716f37edcfe62",
+  "quantization_decimals": 12,
+  "schema_version": "loop_nullspace_impact_outcome_v1",
+  "units": {
+    "attack_angle_deg": "deg",
+    "club_path_deg": "deg",
+    "clubhead_speed_mps": "m/s",
+    "d_theta_z_rad": "rad",
+    "dynamic_loft_deg": "deg",
+    "face_angle_deg": "deg",
+    "spin_loft_deg": "deg",
+    "v_x_mps": "m/s",
+    "v_y_mps": "m/s",
+    "v_z_mps": "m/s"
+  }
+}
