@@ -32,6 +32,7 @@ from tools.model_converter.mjcf_exporter import export_mjcf
 from tools.model_converter.schema_validator import (
     CanonicalModel,
     Geometry,
+    ValidationError,
     validate_canonical_model,
 )
 from tools.model_converter.urdf_exporter import export_urdf
@@ -176,3 +177,101 @@ class TestExporterCapsuleConvention:
             checked += 1
         assert checked == len(_capsule_geoms(canonical_model))
         assert checked > 0
+
+
+def _with_segment_geometry(
+    model: CanonicalModel, segment_name: str, geometry: Geometry
+) -> CanonicalModel:
+    from dataclasses import replace
+
+    segments = tuple(
+        replace(seg, geometry=geometry) if seg.name == segment_name else seg
+        for seg in model.segments
+    )
+    return replace(model, segments=segments)
+
+
+class TestCylinderConvention:
+    """Cylinders share the capsule half-length convention (review advisory).
+
+    Canonical cylinder ``size`` is ``(radius, half_length)`` -- MuJoCo's
+    cylinder convention -- so MJCF passes it through and URDF writes
+    ``2 * size[1]`` as the ``<cylinder length>``, exactly like capsules.
+    """
+
+    def test_urdf_writes_twice_canonical_half_length_as_cylinder(
+        self, canonical_model: CanonicalModel
+    ) -> None:
+        model = _with_segment_geometry(
+            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.215))
+        )
+        root = ET.fromstring(export_urdf(model))
+        cylinder = root.find(".//link[@name='right_thigh']//visual/geometry/cylinder")
+        assert cylinder is not None
+        assert float(cylinder.attrib["radius"]) == pytest.approx(0.06)
+        assert float(cylinder.attrib["length"]) == pytest.approx(0.43)
+
+    def test_mjcf_passes_canonical_half_length_through(
+        self, canonical_model: CanonicalModel
+    ) -> None:
+        model = _with_segment_geometry(
+            canonical_model, "right_thigh", Geometry("cylinder", (0.06, 0.215))
+        )
+        root = ET.fromstring(export_mjcf(model))
+        geom = root.find(".//body[@name='right_thigh']/geom")
+        assert geom is not None
+        assert geom.attrib.get("type") == "cylinder"
+        radius, half_length = (float(v) for v in geom.attrib["size"].split())
+        assert radius == pytest.approx(0.06)
+        assert half_length == pytest.approx(0.215)
+
+
+class TestMalformedGeometryRejected:
+    """Degenerate geom sizes fail closed instead of exporting defaults."""
+
+    @pytest.mark.parametrize(
+        "geometry",
+        [
+            Geometry("capsule", (0.06,)),
+            Geometry("capsule", (0.06, -0.1)),
+            Geometry("cylinder", (0.06, 0.0)),
+            Geometry("box", (0.1, 0.1)),
+            Geometry("sphere", ()),
+            Geometry("mesh", (0.1, 0.2)),
+        ],
+    )
+    def test_urdf_exporter_rejects_malformed_geometry(
+        self, canonical_model: CanonicalModel, geometry: Geometry
+    ) -> None:
+        model = _with_segment_geometry(canonical_model, "right_thigh", geometry)
+        with pytest.raises(ValueError, match="right_thigh|size|type|finite|positive"):
+            export_urdf(model)
+
+    @pytest.mark.parametrize(
+        "mutate",
+        [
+            lambda geom: geom.update(size=[0.05]),
+            lambda geom: geom.update(size=[0.05, -0.1]),
+            lambda geom: geom.update(type="mesh", size=[0.1, 0.2]),
+        ],
+    )
+    def test_schema_rejects_malformed_geometry(self, mutate) -> None:
+        import yaml
+
+        data = yaml.safe_load(CANONICAL_YAML.read_text(encoding="utf-8"))
+        mutate(data["segments"][0]["geometry"])
+        with pytest.raises(ValidationError):
+            validate_canonical_model(data)
+
+    def test_schema_rejects_short_box_geometry(self) -> None:
+        import yaml
+
+        data = yaml.safe_load(CANONICAL_YAML.read_text(encoding="utf-8"))
+        box_geom = next(
+            seg["geometry"]
+            for seg in data["segments"]
+            if seg["geometry"]["type"] == "box"
+        )
+        box_geom["size"] = [0.1, 0.1]
+        with pytest.raises(ValidationError):
+            validate_canonical_model(data)
