@@ -1,4 +1,5 @@
 # fmt: off
+# ruff: noqa: E701, E702, E301, E302, E305
 """GRF contact hysteresis, zero-phase Butterworth wrench filtering, and BoS validity (#15776 WP-3)."""
 
 from __future__ import annotations
@@ -17,10 +18,13 @@ from src.shared.python.biomechanics.cop_grf_replay_harness import (
     ContactPointRecord, compute_pressure_centroid, compute_wrench_cop, signed_distance_to_polygon_2d,
 )
 from src.shared.python.biomechanics.ground_reaction import center_of_pressure
+from src.shared.python.biomechanics.grf_cop_physics import (
+    GrfCopContractError, SinglePlateNyquistError, _as_f64, compute_cop_and_free_moment,
+)
 
 __all__ = [
     "FilterProvenance", "FilteredGrfCopStream", "GrfHysteresisConfig", "HysteresisGateResult",
-    "compute_raw_fz_hysteresis", "process_grf_cop_stream", "zero_phase_filter_wrench_6d",
+    "RawWrenchCopStream", "compute_raw_fz_hysteresis", "process_grf_cop_stream", "zero_phase_filter_wrench_6d",
 ]
 
 Array: TypeAlias = NDArray[np.float64]
@@ -117,11 +121,17 @@ class FilterProvenance:
     sample_rate_hz: float
     n_samples: int
     fallback_reason: str = ""
+    min_required_samples: int = 10
 
     @property
     def label(self) -> str:
         """Short provenance tag compatible with SimulationOutput.filter_provenance."""
         return "zero_phase_butterworth" if self.applied else "raw_fallback"
+
+    @property
+    def filter_applied(self) -> bool:
+        """Spec alias for ``applied`` (#15776 TDD contract)."""
+        return self.applied
 
 
 @dataclass(frozen=True)
@@ -142,6 +152,23 @@ class FilteredGrfCopStream:
     contact_state: tuple[str, ...]
     bos_valid: tuple[bool, ...]
     bos_margin_m: tuple[float, ...]
+    filter_provenance: FilterProvenance
+    config: GrfHysteresisConfig
+
+
+@dataclass(frozen=True)
+class RawWrenchCopStream:
+    """Filtered/gated CoP stream derived directly from a raw 6D wrench time series."""
+
+    times_s: tuple[float, ...]
+    cop_xy: Array
+    cop_xyz: Array
+    cop_segment_id: NDArray[np.int64]
+    free_moment_tz_nm: Array
+    active: NDArray[np.bool_]
+    gate_alpha: NDArray[np.float64]
+    raw_wrench_6d: Array
+    filtered_wrench_6d: Array
     filter_provenance: FilterProvenance
     config: GrfHysteresisConfig
 
@@ -198,32 +225,53 @@ def compute_raw_fz_hysteresis(
     return HysteresisGateResult(*res)
 
 
-def zero_phase_filter_wrench_6d(
-    times_s: ArrayLike,
-    wrench_6d: ArrayLike,
-    *,
-    effective_cutoff_hz: float = 18.0,
-    order: int = 2,
-) -> tuple[Array, FilterProvenance]:
-    """Apply dual-pass 2nd-order zero-phase Butterworth filter to 6D wrench (Fx..Mz)."""
-    t = _validate_times(times_s)
-    w = np.asarray(wrench_6d, dtype=np.float64)
-    if w.shape != (t.size, 6) or not np.all(np.isfinite(w)):
-        raise ValueError(f"wrench_6d must be finite with shape ({t.size}, 6)")
-    if effective_cutoff_hz <= 0.0 or not math.isfinite(effective_cutoff_hz) or order < 1:
-        raise ValueError("effective_cutoff_hz must be > 0 and order >= 1")
-
-    design_hz = float(effective_cutoff_hz) / ((math.sqrt(2.0) - 1.0) ** (1.0 / (2.0 * order)))
-    fs = float(t.size - 1) / float(t[-1] - t[0]) if t.size >= 2 else 0.0
-    nyq = 0.5 * fs
-    reason = "short_span_below_padlen" if t.size < 10 else ("nyquist_below_design_cutoff" if nyq <= 0.0 or design_hz >= 0.99 * nyq else "")
-
-    mode = "raw_fallback" if reason else "zero_phase_butterworth_2nd_dual_pass"
-    prov = FilterProvenance(mode, not reason, float(effective_cutoff_hz), design_hz, order, 2, fs, int(t.size), reason)
-    if reason:
-        return w.copy(), prov
-    sos = signal.butter(order, design_hz, fs=fs, btype="low", output="sos")
+def zero_phase_filter_wrench_6d(times_s: ArrayLike, wrench_6d: ArrayLike | None = None, *, fs_hz: float | None = None, cutoff_hz: float | None = None, effective_cutoff_hz: float = 18.0, order: int = 2, strict_nyquist: bool = False) -> tuple[Array, FilterProvenance]:
+    """Dual-pass zero-phase Butterworth 6D wrench filter; accepts (times, wrench) or (wrench, fs_hz=)."""
+    if wrench_6d is None:
+        if fs_hz is None or isinstance(fs_hz, bool) or not math.isfinite(float(fs_hz)) or float(fs_hz) <= 0.0: raise GrfCopContractError("fs_hz must be finite > 0 for raw wrench input")
+        w = _as_f64(times_s, "wrench_6d")
+        if w.ndim != 2 or w.shape[1] != 6 or w.shape[0] < 1: raise GrfCopContractError(f"wrench_6d must have shape (T>=1, 6), got {w.shape}")
+        t = np.arange(w.shape[0], dtype=np.float64) / float(fs_hz)
+    else:
+        t = _validate_times(times_s); w = _as_f64(wrench_6d, "wrench_6d")
+        if w.shape != (t.size, 6): raise GrfCopContractError(f"wrench_6d must be finite with shape ({t.size}, 6)")
+    cutoff = float(cutoff_hz) if cutoff_hz is not None else float(effective_cutoff_hz)
+    if isinstance(order, bool) or not isinstance(order, (int, np.integer)) or order < 1: raise GrfCopContractError("order must be an integer >= 1")
+    if not math.isfinite(cutoff) or cutoff <= 0.0: raise GrfCopContractError("cutoff/effective_cutoff_hz must be finite > 0")
+    design_hz = cutoff / ((math.sqrt(2.0) - 1.0) ** (1.0 / (2.0 * int(order))))
+    fs = float(fs_hz) if fs_hz is not None else (float(t.size - 1) / float(t[-1] - t[0]) if t.size >= 2 else 0.0)
+    min_samples, nyq = 3 * (2 * ((int(order) + 1) // 2) + 1) + 1, 0.5 * fs
+    if t.size < min_samples: reason = "short_span"
+    elif nyq <= 0.0 or design_hz >= 0.95 * nyq:
+        if strict_nyquist: raise SinglePlateNyquistError(f"design cutoff {design_hz:.4f} Hz >= 0.95 * Nyquist {0.95 * nyq:.4f} Hz")
+        reason = "nyquist_exceeded"
+    else: reason = ""
+    prov = FilterProvenance("raw_fallback" if reason else "zero_phase_butterworth_2nd_dual_pass", not reason, cutoff, design_hz, int(order), 2, fs, int(t.size), reason, min_samples)
+    if reason: return w.copy(), prov
+    sos = signal.butter(int(order), design_hz, fs=fs, btype="low", output="sos")
     return np.asarray(signal.sosfiltfilt(sos, w, axis=0), dtype=np.float64), prov
+
+def _process_raw_wrench_stream(wrench_6d: ArrayLike, *, fs_hz: float, config: GrfHysteresisConfig, cutoff_hz: float, origin: Vec3, ground_z: float) -> RawWrenchCopStream:
+    """Gate, filter and derive plane-z CoP from a raw (T, 6) wrench series (NaN when inactive)."""
+    if isinstance(fs_hz, bool) or not isinstance(fs_hz, (int, float, np.floating)) or not math.isfinite(float(fs_hz)) or float(fs_hz) <= 0.0: raise GrfCopContractError(f"fs_hz must be finite > 0, got {fs_hz!r}")
+    w = _as_f64(wrench_6d, "wrench_6d")
+    if w.ndim != 2 or w.shape[1] != 6 or w.shape[0] < 1: raise GrfCopContractError(f"wrench_6d must have shape (T>=1, 6), got {w.shape}")
+    n = w.shape[0]; t = np.arange(n, dtype=np.float64) / float(fs_hz)
+    filt_w, prov = zero_phase_filter_wrench_6d(t, w, effective_cutoff_hz=cutoff_hz)
+    cfg = config if config is not None else GrfHysteresisConfig(); rel = cfg.release_n
+    gate = compute_raw_fz_hysteresis(t, w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
+    active = np.asarray(gate.in_contact, dtype=np.bool_) & (w[:, 2] > rel) & (filt_w[:, 2] > rel)
+    alpha = np.asarray(gate.gate_alpha, dtype=np.float64)
+    seg_ids, seg = np.full(n, -1, dtype=np.int64), -1
+    for k in range(n):
+        if active[k]:
+            seg += int(k == 0 or not active[k - 1]); seg_ids[k] = seg
+    cop_xyz, tz = np.full((n, 3), np.nan, dtype=np.float64), np.full(n, np.nan, dtype=np.float64)
+    act_idx = np.flatnonzero(active)
+    if act_idx.size:
+        cop_act, tz_act = compute_cop_and_free_moment(filt_w[act_idx], origin_m=origin, z_ground_m=ground_z)
+        cop_xyz[act_idx], tz[act_idx] = cop_act, tz_act
+    return RawWrenchCopStream(tuple(float(v) for v in t), cop_xyz[:, :2].copy(), cop_xyz, seg_ids, tz, active, alpha, w, filt_w, prov, cfg)
 
 
 def _active_feet(
@@ -281,15 +329,20 @@ def _to_wrench_pairs(w: Array) -> tuple[tuple[Vec3, Vec3], ...]:
 
 def process_grf_cop_stream(
     times_s: ArrayLike,
-    contacts_by_frame: Sequence[Sequence[ContactPointRecord]],
+    contacts_by_frame: Sequence[Sequence[ContactPointRecord]] | None = None,
     *,
+    fs_hz: float | None = None,
     foot_hulls: Mapping[str, Sequence[Point2D]] | None = None,
     config: GrfHysteresisConfig | None = None,
     origin: Vec3 = (0.0, 0.0, 0.0),
     ground_z: float = 0.0,
     cutoff_hz: float = 18.0,
-) -> FilteredGrfCopStream:
-    """Filter 6D contact wrenches before CoP derivation and evaluate hysteresis + BoS."""
+) -> FilteredGrfCopStream | RawWrenchCopStream:
+    """Filter 6D contact wrenches (or a raw (T,6) wrench with fs_hz=) before CoP derivation."""
+    if contacts_by_frame is None:
+        if fs_hz is None:
+            raise GrfCopContractError("fs_hz is required for raw wrench_6d stream input")
+        return _process_raw_wrench_stream(times_s, fs_hz=fs_hz, config=config or GrfHysteresisConfig(), cutoff_hz=cutoff_hz, origin=origin, ground_z=ground_z)
     t = _validate_times(times_s)
     if len(contacts_by_frame) != t.size:
         raise ValueError("contacts_by_frame length must match times_s")
