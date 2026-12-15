@@ -4668,7 +4668,7 @@
       ]
     },
     "docs/research/proximal_distal_energy_transfer/data/articulated_manufactured_solution.json": {
-      "sha256": "12f5241cadff2c0adb9c93149d65d98ca58b55a3cabc9d7bd6ddbd31d3a96cbe",
+      "sha256": "a4fbd554332bd0df24801eddfc01e4c0028bb5be1169977502b6f4761ae5a209",
       "bytes": 7331,
       "referenced_by": [
         "PD-CLAIM-297",
@@ -6438,7 +6438,7 @@
       ]
     },
     "docs/research/proximal_distal_energy_transfer/release_manifest.json": {
-      "sha256": "572b97bb137da441da11c304f858e1780dc2a6dd64b07f711691bc8afd85493f",
+      "sha256": "113fadfb65fc5ca1c2d606510b63b0e19e0459593e317de11c2c84dad5a0932d",
       "bytes": 169545,
       "referenced_by": [
         "PD-CLAIM-241"
