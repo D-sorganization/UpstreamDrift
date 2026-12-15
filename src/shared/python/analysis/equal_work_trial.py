@@ -413,35 +413,21 @@ LIMITATIONS = (
 )
 
 
-def main(out_dir: str) -> int:
-    """Step 1 (noise floor) then step 2 (equal-work sweep); write results.
+def _noise_floor(
+    base_model: Any,
+    bodies: Sequence[int],
+    dof: int,
+    t1: float,
+    t_end: float,
+    amp0: float,
+) -> dict[str, Any]:
+    """Measure the noise floor on the baseline configuration.
 
-    Fails closed: returns 2 with a ``blocked_*`` status (and no sweep) when the
-    start state is infeasible or the noise-floor gate fails; 0 when complete.
+    The load metric is the peak club KE in the window: the raw final-time
+    value is phase-sensitive, the peak is the trial's reported quantity.
+    Raises :class:`InfeasibleStartError` when the start state is unreachable.
     """
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    base_model, _ = build_golfer(True)
-    bodies = club_bodies(base_model)
-    _require(bool(bodies), "coupled golfer exposes no club bodies")
-    dof = dof_index(base_model, "lumbar_axial_rotation")
-    t1, t_end, amp0 = 0.15, 0.30, 20.0
-
-    # ---- Step 1: noise floor on the baseline configuration ------------
-    # Load metric is the peak club KE in the window: the raw final-time
-    # value is phase-sensitive, the peak is the trial's reported quantity.
-    try:
-        qpos_s, qvel_s = settle(base_model)
-    except InfeasibleStartError as exc:
-        return _blocked(
-            out,
-            "blocked_infeasible_start",
-            {
-                "reason": str(exc),
-                "max_displacement": SETTLE_MAX_DISPLACEMENT,
-                "nearest_feasible_displacement": exc.displacement,
-            },
-        )
+    qpos_s, qvel_s = settle(base_model)
 
     def peak_club_ke(dt: float) -> float:
         r = simulate(
@@ -485,6 +471,36 @@ def main(out_dir: str) -> int:
         "gate_baseline_floor_max": 0.001,
     }
     floor["gate_pass"] = floor["eta_floor"] <= 0.001
+    return floor
+
+
+def main(out_dir: str) -> int:
+    """Step 1 (noise floor) then step 2 (equal-work sweep); write results.
+
+    Fails closed: returns 2 with a ``blocked_*`` status (and no sweep) when the
+    start state is infeasible or the noise-floor gate fails; 0 when complete.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    base_model, _ = build_golfer(True)
+    bodies = club_bodies(base_model)
+    _require(bool(bodies), "coupled golfer exposes no club bodies")
+    dof = dof_index(base_model, "lumbar_axial_rotation")
+    t1, t_end, amp0 = 0.15, 0.30, 20.0
+
+    # ---- Step 1: noise floor on the baseline configuration ------------
+    try:
+        floor = _noise_floor(base_model, bodies, dof, t1, t_end, amp0)
+    except InfeasibleStartError as exc:
+        return _blocked(
+            out,
+            "blocked_infeasible_start",
+            {
+                "reason": str(exc),
+                "max_displacement": SETTLE_MAX_DISPLACEMENT,
+                "nearest_feasible_displacement": exc.displacement,
+            },
+        )
     (out / "run3_noise_floor.json").write_text(json.dumps(floor, indent=2))
     logger.info("eta_floor=%s", floor["eta_floor"])
     if not floor["gate_pass"]:

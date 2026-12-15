@@ -231,6 +231,23 @@ def test_main_completes_the_sweep_when_start_and_floor_pass(
     tmp_path, monkeypatch
 ) -> None:
     _toy_golfer(monkeypatch)
+    # Keep the toy sweep cheap: the real protocol runs 50 bisection
+    # iterations of a 0.30 s window per condition (minutes on a laptop,
+    # over the 60 s CI timeout). Only the window and iteration count
+    # shrink; settle, simulate, bisection and the gates stay real.
+    real_scale, real_runner = ewt.solve_scale, ewt.settled_runner
+    monkeypatch.setattr(
+        ewt,
+        "solve_scale",
+        lambda fn, target, lo, hi: real_scale(fn, target, lo, hi, iters=6),
+    )
+    monkeypatch.setattr(
+        ewt,
+        "settled_runner",
+        lambda model, dofs, bodies, t1, t_end, dt: real_runner(
+            model, dofs, bodies, t1, 0.20, 0.0005
+        ),
+    )
     assert ewt.main(str(tmp_path)) == 0
     floor = json.loads((tmp_path / "run3_noise_floor.json").read_text())
     results = json.loads((tmp_path / "run3_results.json").read_text())
