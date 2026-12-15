@@ -1,4 +1,7 @@
 %Master Script Plot:
+% Legacy route: needs the tables and PauseTime in the base workspace.
+% Prefer the single entry point regenerate_presentation_plots() in the
+% matlab/ folder, which loads the archived tables itself (issue #16720).
 PauseTime=0;
 
 scriptDir = fileparts(mfilename('fullpath'));
