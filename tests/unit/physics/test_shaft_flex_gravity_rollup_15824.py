@@ -118,57 +118,26 @@ def test_tv01b_receipt_is_frozen_and_inputs_not_mutated() -> None:
         receipt.passed = False  # type: ignore[misc]
 
 
-def test_tv02_gravity_counterfactual_rollup_leak_fails_closed() -> None:
-    """AC-03: injected gravity-off bias fails closed on the counterfactual roll-up."""
-    inp = _fixture(corrupt_gravity_off=0.25)
-    with pytest.raises(RollupContractError, match="gravity_cf_rollup"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv02b_shaft_elastic_counterfactual_leak_fails_closed() -> None:
-    """AC-04: injected shaft-elastic-off bias fails closed."""
-    inp = _fixture(corrupt_shaft_off=-0.5)
-    with pytest.raises(RollupContractError, match="shaft_elastic_cf_rollup"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv02c_ztcf_zvcf_split_leak_fails_closed() -> None:
-    """AC-02: a ZTCF/ZVCF split that does not sum to full fails closed."""
-    base = _fixture()
-    inp = _with(base, a_zvcf=np.full_like(base.a_full, 1e-3))
-    with pytest.raises(RollupContractError, match="zvcf_ztcf_rollup"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv02d_pointwise_ledger_gap_fails_closed() -> None:
-    """AC-01: a ledger term that breaks per-frame closure fails closed."""
-    base = _fixture()
-    inp = _with(base, a_other=np.full_like(base.a_full, 1e-6))
-    with pytest.raises(RollupContractError, match="pointwise_closure"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv03_positive_damping_power_fails_closed() -> None:
-    """AC-05: positive damping power (> 1e-14 W) violates the dissipation bound."""
-    inp = _fixture(corrupt_damping_w=1e-4)
-    with pytest.raises(RollupContractError, match="p_damping_w"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv03b_energy_rollup_mismatch_fails_closed() -> None:
-    """AC-05: unexplained mechanical-energy change fails closed."""
-    base = _fixture()
-    inp = _with(base, p_act_w=np.full_like(base.timestamps_s, 1.0))
-    with pytest.raises(RollupContractError, match="energy_rollup"):
-        audit_shaft_flex_gravity_rollup(inp)
-
-
-def test_tv03c_elastic_power_parity_fails_closed() -> None:
-    """AC-05: P_elastic must equal -dU_shaft/dt at every frame."""
-    base = _fixture()
-    inp = _with(base, p_elastic_w=base.p_elastic_w + 1e-3)
-    with pytest.raises(RollupContractError, match="elastic_power"):
-        audit_shaft_flex_gravity_rollup(inp)
+@pytest.mark.parametrize(
+    ("kwargs", "overrides", "match"),
+    [
+        ({"corrupt_gravity_off": 0.25}, {}, "gravity_cf_rollup"),  # AC-03
+        ({"corrupt_shaft_off": -0.5}, {}, "shaft_elastic_cf_rollup"),  # AC-04
+        ({}, {"a_zvcf": 1e-3}, "zvcf_ztcf_rollup"),  # AC-02
+        ({}, {"a_other": 1e-6}, "pointwise_closure"),  # AC-01
+        ({"corrupt_damping_w": 1e-4}, {}, "p_damping_w"),  # AC-05 dissipation
+        ({}, {"p_act_w": 1.0}, "energy_rollup"),  # AC-05 work-energy
+        ({}, {"p_elastic_w": 1e-3}, "elastic_power"),  # AC-05 elastic parity
+    ],
+)
+def test_tv02_ledger_and_rollup_leaks_fail_closed(
+    kwargs: dict[str, float], overrides: dict[str, float], match: str
+) -> None:
+    """AC-01..05: each injected leak fails closed with its named metric."""
+    base = _fixture(**kwargs)  # type: ignore[arg-type]
+    shifted = {k: getattr(base, k) + v for k, v in overrides.items()}
+    with pytest.raises(RollupContractError, match=match):
+        audit_shaft_flex_gravity_rollup(_with(base, **shifted))
 
 
 @pytest.mark.parametrize(

@@ -54,32 +54,11 @@ _LEDGER_TERMS: tuple[str, ...] = (
     "a_constraint",
     "a_other",
 )
-_MATRIX_FIELDS: tuple[str, ...] = (
-    "qd_traj",
-    "a_full",
-    *_LEDGER_TERMS,
-    "a_ztcf",
-    "a_zvcf",
-    "a_gravity_off",
-    "a_shaft_elastic_off",
-)
-_SERIES_FIELDS: tuple[str, ...] = (
-    "ke_j",
-    "vg_j",
-    "u_shaft_j",
-    "p_act_w",
-    "p_elastic_w",
-    "u_shaft_dot_w",
-    "p_damping_w",
-    "p_constraint_w",
-    "p_other_w",
-)
-_WORK_FIELDS: tuple[str, ...] = (
-    "p_act_w",
-    "p_damping_w",
-    "p_constraint_w",
-    "p_other_w",
-)
+_CF_FIELDS = ("a_ztcf", "a_zvcf", "a_gravity_off", "a_shaft_elastic_off")
+_MATRIX_FIELDS: tuple[str, ...] = ("qd_traj", "a_full", *_LEDGER_TERMS, *_CF_FIELDS)
+_WORK_FIELDS = ("p_act_w", "p_damping_w", "p_constraint_w", "p_other_w")
+_ENERGY_FIELDS = ("ke_j", "vg_j", "u_shaft_j", "p_elastic_w", "u_shaft_dot_w")
+_SERIES_FIELDS: tuple[str, ...] = (*_ENERGY_FIELDS, *_WORK_FIELDS)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
