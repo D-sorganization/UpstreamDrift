@@ -15,6 +15,7 @@ from src.tools.qc_gates.driver_impact_and_tee_gate import (
     DriverImpactAndTeeConfig,
     DriverImpactGateError,
     DriverImpactGateInputError,
+    PostImpactBallTrack,
     evaluate_driver_impact_and_tee_gate,
     evaluate_driver_impact_contact,
     evaluate_second_hand_grip_weld,
@@ -54,8 +55,16 @@ def _grip(sep_per_frame: list[float]) -> tuple[np.ndarray, np.ndarray]:
     return hand, grip
 
 
+def _contact(kwargs: dict[str, Any]) -> Any:
+    rest = dict(kwargs)
+    track = PostImpactBallTrack(
+        rest.pop("timestamps_s"), rest.pop("ball_pos_m"), rest.pop("ball_visible")
+    )
+    return evaluate_driver_impact_contact(ball_track=track, **rest)
+
+
 def _hit(**overrides: Any) -> Any:
-    return evaluate_driver_impact_contact(**_impact_kwargs(**overrides))
+    return _contact(_impact_kwargs(**overrides))
 
 
 def _tee(tee: Any, ball_z: Any, **overrides: Any) -> Any:
@@ -189,7 +198,7 @@ def test_combined_gate_preserves_3a_hold_and_never_mutates_inputs() -> None:
     snapshots = [a.copy() for a in arrays]
 
     report = evaluate_driver_impact_and_tee_gate(
-        impact_verdict=evaluate_driver_impact_contact(**kwargs),
+        impact_verdict=_contact(kwargs),
         tee_verdict=_tee(0.05, 0.071335),
         grip_verdict=evaluate_second_hand_grip_weld(p_hand2_m=hand, p_grip2_m=grip),
     )

@@ -139,17 +139,26 @@ class DriverImpactAndTeeReport:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PostImpactBallTrack:
+    """Raw post-impact ball track: ``(T,)`` times, ``(T, 3)`` positions, ``(T,)`` bools."""
+
+    timestamps_s: object
+    ball_pos_m: object
+    ball_visible: object
+
+
 def _ball_track(
-    timestamps_s: object, ball_pos_m: object, ball_visible: object
+    track: PostImpactBallTrack,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
     """Validate the post-impact ball track (PRE-02) and return float64 copies."""
-    t = _require_float64_array(timestamps_s, "timestamps_s", ndim=1)
+    t = _require_float64_array(track.timestamps_s, "timestamps_s", ndim=1)
     if t.shape[0] < 2 or not np.all(np.diff(t) > 0.0):
         raise DriverImpactGateInputError("timestamps_s: need >= 2 increasing")
-    p = _require_float64_array(ball_pos_m, "ball_pos_m", ndim=2, last_dim=3)
+    p = _require_float64_array(track.ball_pos_m, "ball_pos_m", ndim=2, last_dim=3)
     if p.shape[0] != t.shape[0]:
         raise DriverImpactGateInputError("ball_pos_m must have shape (T, 3)")
-    visible = np.asarray(ball_visible)
+    visible = np.asarray(track.ball_visible)
     if visible.dtype != np.bool_ or visible.shape != t.shape:
         raise DriverImpactGateInputError("ball_visible must be bool with shape (T,)")
     return t, p, visible.copy()
@@ -162,9 +171,7 @@ def evaluate_driver_impact_contact(
     ball_visibility_mode: str,
     normal_impulse_ns: object,
     ball_vel_after_mps: object,
-    timestamps_s: object,
-    ball_pos_m: object,
-    ball_visible: object,
+    ball_track: PostImpactBallTrack,
     frame_id: str = CANONICAL_FRAME_ID,
     config: DriverImpactAndTeeConfig | None = None,
 ) -> DriverImpactContactVerdict:
@@ -175,7 +182,7 @@ def evaluate_driver_impact_contact(
     dz = _require_finite_scalar(dz_sole_crown_m, "dz_sole_crown_m")
     impulse = _require_finite_scalar(normal_impulse_ns, "normal_impulse_ns")
     vel = _require_float64_array(ball_vel_after_mps, "ball_vel_after_mps", 1, 3)
-    t, p, visible = _ball_track(timestamps_s, ball_pos_m, ball_visible)
+    t, p, visible = _ball_track(ball_track)
 
     speed = float(np.linalg.norm(vel))
     steps = np.linalg.norm(np.diff(p, axis=0), axis=1)
