@@ -341,6 +341,33 @@ def test_release_build_missing_canonical_vendor_fails_closed(tmp_path) -> None:
     assert "contracts.py" in str(error.value)
 
 
+@pytest.mark.parametrize("version", ["1.0.0", "editable"])
+def test_missing_vendor_refusal_names_searched_root_and_remedy(
+    tmp_path, monkeypatch, version: str
+) -> None:
+    """The refusal must say where it looked and how to fix it (#16701).
+
+    The weekly heavy lane failed nine scheduled runs on the bare ``missing:``
+    list before anyone saw that the job never fetched ``vendor/ud-tools``.
+    """
+    monkeypatch.setenv("CI", "true")
+    missing_checkout = tmp_path / "missing-checkout"
+    hook = build_hooks.UIBuildHook(str(missing_checkout), {})
+
+    with pytest.raises(RuntimeError, match="Pinned Tools package roots") as error:
+        hook._register_tools_packages(version, {})
+
+    message = str(error.value)
+    assert str(missing_checkout / "vendor" / "ud-tools" / "src") in message
+    assert "./.github/actions/fetch-pinned-tools" in message
+    assert "git submodule update --init vendor/ud-tools" in message
+
+
+def test_missing_tools_roots_message_requires_a_missing_root(tmp_path) -> None:
+    with pytest.raises(ValueError, match="missing"):
+        build_hooks._missing_tools_roots_message(tmp_path, [])
+
+
 def test_pinned_tools_validation_uses_fixed_git_commands(tmp_path) -> None:
     hook = build_hooks.UIBuildHook(str(tmp_path), {})
 
