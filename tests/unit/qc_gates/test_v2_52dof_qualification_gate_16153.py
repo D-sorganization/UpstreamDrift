@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2 as STANDARD_G
 from src.tools.qc_gates.trajectory_v2_qualification_gate import (
+    GRAVITY_M_S2,
     LABEL_UNQUALIFIED,
     V2QualificationError,
     evaluate_v2_qualification_gate,
@@ -29,7 +31,7 @@ def _bundle() -> dict[str, Any]:
         "frames": ["pelvis", "thigh_l", "thigh_r", "club_head"],
         "body_visual_backend": "skinned_cc0",
         "fallbacks": [],
-        "gravity_m_s2": [0.0, 0.0, -9.80665],
+        "gravity_m_s2": [0.0, 0.0, -float(STANDARD_G)],
         "shaft_flex_q": flex,
         "native_contact_pair_count": 4,
         "impact": {
@@ -137,8 +139,8 @@ def test_bounds_are_inclusive(tee: float, miss_ht: float, miss_sc: float) -> Non
         ("impact.support_hull_xy_m", [[0.0, 0.0], [1.0, 1.0]], ValueError),
         ("shaft_flex_q", [[0.0, 0.1, 0.0, 0.0]], ValueError),
         ("shaft_flex_q", [[0.0, math.inf, 0.0, 0.0, 0.0]], ValueError),
-        ("gravity_m_s2", [0.0, 0.0, 9.80665], ValueError),
-        ("gravity_m_s2", [0.0, -9.80665, 0.0], ValueError),
+        ("gravity_m_s2", [0.0, 0.0, float(STANDARD_G)], ValueError),
+        ("gravity_m_s2", [0.0, -float(STANDARD_G), 0.0], ValueError),
     ],
 )
 def test_malformed_bundles_raise_precondition_errors(
@@ -155,6 +157,10 @@ def test_missing_key_and_non_mapping_raise() -> None:
         evaluate_v2_qualification_gate(bundle)
     with pytest.raises(TypeError):
         evaluate_v2_qualification_gate([("nq", 52)])  # type: ignore[arg-type]
+
+
+def test_gravity_comes_from_the_single_shared_constant() -> None:
+    assert (0.0, 0.0, -float(STANDARD_G)) == GRAVITY_M_S2
 
 
 def test_report_serializes_with_explicit_render_hold() -> None:

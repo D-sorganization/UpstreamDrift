@@ -1,7 +1,7 @@
 """52-DOF V2 trajectory qualification gate (Refs #16153 slice 3).
 
 Fail-closed physics preconditions for ``full_body_skinned_flex_v2`` bundles
-(float64, SI, right-handed Z-up, g = (0, 0, -9.80665)). Owner Decision 3A: the
+(float64, SI, right-handed Z-up, g = (0, 0, -standard gravity)). Owner Decision 3A: the
 report never marks a render qualified; passing only lifts the
 ``unqualified_appearance_only`` label.
 """
@@ -13,11 +13,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Final
 
+from src.shared.python.core.physics_constants import (
+    GRAVITY_M_S2 as _STANDARD_GRAVITY,
+)
+
 V2_NQ: Final = 52
 REQUIRED_FRAME: Final = "thigh_l"
 FORBIDDEN_BODY_FALLBACK: Final = "loft_body"
 SHAFT_FLEX_DOF: Final = 5
-GRAVITY_M_S2: Final = (0.0, 0.0, -9.80665)
+GRAVITY_M_S2: Final = (0.0, 0.0, -float(_STANDARD_GRAVITY))
 TEE_HEIGHT_MAX_M: Final = 0.1016
 HEEL_TOE_MISS_MAX_M: Final = 0.025
 SOLE_CROWN_MISS_MAX_M: Final = 0.020
