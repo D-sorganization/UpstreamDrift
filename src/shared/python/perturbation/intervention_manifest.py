@@ -29,8 +29,14 @@ TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
 _COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _KEY_TOKEN_SPLIT = re.compile(r"[_\-.]+")
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_LOCAL_ROOTS = "home|Users|tmp|var|root|opt|mnt|private|Volumes"
+# A local path may follow any non-word character (``out=/home/x``, ``[/opt/x]``),
+# but a root name inside a relative path (``docs/tmp/x``) is not machine-local.
 _LOCAL_PATH_RE = re.compile(
-    r"(?:^|[\s'\"(])(?:[A-Za-z]:[\\/]|\\\\|file://|~/|/(?:home|Users|tmp|var|root|opt|mnt|private|Volumes)/)"
+    r"file://"
+    r"|(?<![\w.])(?:~/|\\\\|/(?:" + _LOCAL_ROOTS + r")/)"
+    r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]"
 )
 
 
@@ -75,7 +81,8 @@ def _validate_impact_state(impact_state: object) -> tuple[tuple[str, float], ...
         if not isinstance(raw_key, str) or not raw_key.strip():
             raise InterventionManifestError("impact_state keys must be non-empty str")
         _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
-        tokens = {tok for tok in _KEY_TOKEN_SPLIT.split(raw_key.lower()) if tok}
+        snake = _CAMEL_BOUNDARY.sub("_", raw_key).lower()
+        tokens = {tok for tok in _KEY_TOKEN_SPLIT.split(snake) if tok}
         if tokens & POST_IMPACT_KEYS:
             raise InterventionManifestError(
                 f"impact_state rejects post-impact key {raw_key!r}"
@@ -234,10 +241,11 @@ def verify_intervention_manifest(manifest: InterventionManifest) -> bool:
     if not isinstance(manifest, InterventionManifest):
         raise InterventionManifestError("manifest must be an InterventionManifest")
     if not isinstance(manifest.impact_state, tuple) or not all(
-        isinstance(pair, tuple) and len(pair) == 2 for pair in manifest.impact_state
+        isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str)
+        for pair in manifest.impact_state
     ):
         raise InterventionManifestError(
-            "manifest.impact_state must be a tuple of (key, value) pairs"
+            "manifest.impact_state must be a tuple of (str key, value) pairs"
         )
     _validate_manifest(manifest)
     canonical_state = _validate_impact_state(dict(manifest.impact_state))

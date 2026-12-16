@@ -235,3 +235,54 @@ def test_contract_errors_wrap_non_ascii_seal_mapping_state_and_overflow() -> Non
 def test_rejects_additional_machine_local_roots(extra_path: str) -> None:
     with pytest.raises(InterventionManifestError, match="machine-local"):
         _build(**_valid_kwargs(notes=extra_path))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "embedded_path",
+    [
+        "out=/home/me/x",
+        "path:/root/x",
+        "see=C:\\Users\\x",
+        "log,/tmp/x",
+        "[/opt/x]",
+    ],
+)
+def test_rejects_machine_local_paths_after_punctuation(embedded_path: str) -> None:
+    with pytest.raises(InterventionManifestError, match="machine-local"):
+        _build(**_valid_kwargs(notes=embedded_path))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "relative", ["relative/home/x", "docs/tmp/notes", "v1.0/opt/x"]
+)
+def test_relative_paths_that_contain_a_root_name_are_not_machine_local(
+    relative: str,
+) -> None:
+    manifest = _build(**_valid_kwargs(notes=relative))  # type: ignore[arg-type]
+    assert verify_intervention_manifest(manifest) is True
+
+
+@pytest.mark.parametrize(
+    "camel_key", ["spinRate", "ballSpin", "carryM", "launchAngleDeg"]
+)
+def test_impact_state_rejects_camel_case_post_impact_keys(camel_key: str) -> None:
+    with pytest.raises(InterventionManifestError, match="post-impact"):
+        _build(
+            **_valid_kwargs(impact_state={"clubhead_speed_mps": 40.0, camel_key: 1.0})  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("good_key", ["spineTiltRad", "spine_tilt_rad"])
+def test_camel_case_split_keeps_pre_impact_keys(good_key: str) -> None:
+    manifest = _build(
+        **_valid_kwargs(impact_state={"clubhead_speed_mps": 40.0, good_key: 0.3})  # type: ignore[arg-type]
+    )
+    assert verify_intervention_manifest(manifest) is True
+
+
+def test_verify_wraps_a_non_str_impact_state_key() -> None:
+    manifest = _build(**_valid_kwargs())  # type: ignore[arg-type]
+    for bad_key in ([1], 5, None):
+        tampered = replace(manifest, impact_state=((bad_key, 1.0),))  # type: ignore[arg-type]
+        with pytest.raises(InterventionManifestError, match="impact_state"):
+            verify_intervention_manifest(tampered)
