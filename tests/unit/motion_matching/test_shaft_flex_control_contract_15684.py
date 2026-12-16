@@ -22,6 +22,7 @@ from src.shared.python.motion_matching.shaft_flex_control_contract import (
     ShaftFlexControlState,
     ShaftModelSwitchError,
     flex_ratings_from_config,
+    project_state_across_shaft_model,
     validate_trajectory_switch_compat,
 )
 
@@ -200,3 +201,74 @@ def test_config_ratings_match_shaft_flex_data() -> None:
     from src.shared.python.motion_matching.club_shaft_chain import flex_ratings
 
     assert flex_ratings_from_config() == flex_ratings()
+
+
+def _state(
+    model: str = "chain", body_nq: int = BODY_NQ, n_links: int = 4
+) -> ShaftFlexControlState:
+    return ShaftFlexControlState(model, DEFAULT_FLEX, 1.0, body_nq, n_links, 0)
+
+
+@pytest.mark.parametrize(("source_nq", "target_nq"), [(50, 44), (44, 50)])
+def test_projection_requires_equal_body_nq(source_nq: int, target_nq: int) -> None:
+    """A body-size mismatch must not overwrite shaft DOFs or zero-fill the body."""
+    source, target = _state("rigid", source_nq), _state("chain", target_nq)
+    with pytest.raises(ShaftModelSwitchError, match="body_nq"):
+        project_state_across_shaft_model(np.ones(source.nq), source, target)
+
+
+@pytest.mark.parametrize(
+    ("values", "error"),
+    [
+        (np.ones(BODY_NQ), ShaftModelSwitchError),  # rigid length, chain source
+        (np.ones(BODY_NQ + 8 + 1), ShaftModelSwitchError),  # oversized
+        (np.ones(3), ShaftModelSwitchError),  # shorter than body_nq
+        (np.full(BODY_NQ + 8, np.nan), ShaftFlexControlError),
+        (np.full(BODY_NQ + 8, np.inf), ShaftFlexControlError),
+        (np.ones(BODY_NQ + 8, dtype=bool), ShaftFlexControlError),
+    ],
+)
+def test_projection_validates_values_with_checked_vector(
+    values: np.ndarray, error: type[Exception]
+) -> None:
+    source, target = _state("chain"), _state("rigid")
+    with pytest.raises(error):
+        project_state_across_shaft_model(values, source, target)
+
+
+def test_projection_keeps_body_prefix_for_matching_states() -> None:
+    source, target = _state("chain"), _state("rigid")
+    values = np.arange(source.nq, dtype=np.float64)
+    np.testing.assert_array_equal(
+        project_state_across_shaft_model(values, source, target), values[:BODY_NQ]
+    )
+
+
+@pytest.mark.parametrize("which", ["qpos", "qvel"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ["1.0"] * (BODY_NQ + 2 * DEFAULT_LINKS),
+        ["bad"] * (BODY_NQ + 2 * DEFAULT_LINKS),
+        [1 + 2j] * (BODY_NQ + 2 * DEFAULT_LINKS),
+    ],
+)
+def test_state_vectors_must_be_real_numeric(which: str, bad: list[object]) -> None:
+    controller = ShaftFlexControlController(BODY_NQ)
+    before = controller.state
+    vectors = {"qpos": np.zeros(before.nq), "qvel": np.zeros(before.nq), which: bad}
+    with pytest.raises(ShaftFlexControlError, match=which):
+        controller.switch_shaft_model("rigid", **vectors)
+    assert controller.state == before
+
+
+@pytest.mark.parametrize("bad_revision", [True, False, -1, 1.0, "0"])
+def test_config_revision_rejects_bool_and_non_int(bad_revision: object) -> None:
+    with pytest.raises(ShaftFlexControlError, match="config_revision"):
+        ShaftFlexControlState("chain", DEFAULT_FLEX, 1.0, BODY_NQ, 4, bad_revision)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_links", [0, -1, True, 2.0])
+def test_state_n_links_precondition(bad_links: object) -> None:
+    with pytest.raises(ShaftFlexControlError, match="n_links"):
+        ShaftFlexControlState("chain", DEFAULT_FLEX, 1.0, BODY_NQ, bad_links, 0)  # type: ignore[arg-type]

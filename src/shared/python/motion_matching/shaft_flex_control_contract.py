@@ -133,8 +133,10 @@ class ShaftFlexControlState:
         _checked_count(self.body_nq, "body_nq")
         _checked_count(self.n_links, "n_links")
         _require(
-            isinstance(self.config_revision, int) and self.config_revision >= 0,
-            "config_revision must be a non-negative int",
+            isinstance(self.config_revision, int)
+            and not isinstance(self.config_revision, bool)
+            and self.config_revision >= 0,
+            f"config_revision must be a non-negative int, got {self.config_revision!r}",
         )
 
     @classmethod
@@ -202,8 +204,17 @@ def validate_trajectory_switch_compat(
 
 
 def _checked_vector(values: Any, nq: int, name: str) -> np.ndarray:
+    """``values`` as a finite float64 copy of shape ``(nq,)``.
+
+    Only integer or floating dtypes are accepted: bool, string, complex and
+    object arrays are refused before any coercion.
+    """
     array = np.asarray(values)
-    _require(array.dtype != np.bool_, f"{name} must be numeric, not bool")
+    _require(
+        np.issubdtype(array.dtype, np.integer)
+        or np.issubdtype(array.dtype, np.floating),
+        f"{name} must be a real numeric vector, got dtype {array.dtype}",
+    )
     array = np.array(array, dtype=np.float64)
     if array.shape != (nq,):
         raise ShaftModelSwitchError(f"{name} shape {array.shape} != ({nq},)")
@@ -217,10 +228,23 @@ def project_state_across_shaft_model(
     """Move one state vector from ``source`` to ``target`` coordinates.
 
     The body prefix is copied exactly; shaft coordinates are dropped or set
-    to zero. Postcondition: the result has shape ``(target.nq,)``.
+    to zero. Preconditions: ``source.body_nq == target.body_nq`` and
+    ``values`` is a finite real vector of shape ``(source.nq,)``.
+    Postcondition: the result has shape ``(target.nq,)``.
+
+    Raises:
+        ShaftModelSwitchError: the body sizes differ, or ``values`` has the
+            wrong shape.
+        ShaftFlexControlError: ``values`` is non-numeric or non-finite.
     """
+    if source.body_nq != target.body_nq:
+        raise ShaftModelSwitchError(
+            f"source body_nq={source.body_nq} != target body_nq={target.body_nq}; "
+            "the body prefix cannot move across different bodies"
+        )
+    checked = _checked_vector(values, source.nq, "values")
     result = np.zeros(target.nq, dtype=np.float64)
-    result[: source.body_nq] = values[: source.body_nq]
+    result[: source.body_nq] = checked[: source.body_nq]
     return result
 
 
