@@ -1,29 +1,43 @@
-"""CMU Subject 64 44-marker C3D -> BodyTarget mapping tests (#15786 WP-5).
+"""CMU Subject 64 C3D -> BodyTarget mapping tests (#15786 WP-5).
 
-Red-first TDD & DbC tests for mapping the CMU Subject 64 Plug-in-Gait
-marker set (``64_01.c3d``..``64_15.c3d``) into canonical ``BodyTarget``
-trajectories with explicit club-marker provenance.
+Red-first TDD and design-by-contract tests for mapping the CMU Subject 64
+Plug-in-Gait marker set (``64_01.c3d``..``64_15.c3d``; 44 labels per trial,
+45 in ``64_01`` which also carries ``RHEE-1``) into canonical ``BodyTarget``
+trajectories with explicit club-marker and trial-identity provenance.
+
+Every contract check here must also hold under ``python -O``.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.body_target import BodyTarget
 from src.shared.python.motion_matching.club_target import AlignOptions
+from src.shared.python.motion_matching.loaders.c3d_body import (
+    canonical_body_marker_names,
+    read_c3d_marker_arrays,
+)
 from src.shared.python.motion_matching.loaders.cmu_subject64 import (
     CMU_SUBJECT64_CLUB_MARKERS,
+    CMU_SUBJECT64_CONFIG_PATH,
+    CMU_SUBJECT64_DEFAULT_SIM_TIME_S,
     CMU_SUBJECT64_MARKER_MAP,
     CMU_SUBJECT64_SAMPLE_RATE_HZ,
+    CmuSubject64Config,
     CmuSubject64TrialMapping,
     classify_cmu_subject64_trial,
     load_cmu_subject64_body_target,
+    load_cmu_subject64_config,
 )
 from tests.helpers.ezc3d_support import require_ezc3d
 
@@ -33,97 +47,248 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CMU_64_DIR = REPO_ROOT / "data" / "cmu_mocap" / "subject_64"
 CMU_64_01 = CMU_64_DIR / "64_01.c3d"
 CMU_64_11 = CMU_64_DIR / "64_11.c3d"
+LANDMARKS = REPO_ROOT / "src" / "config" / "cov_landmark_correspondence.json"
+READER = "src.shared.python.motion_matching.loaders.c3d_body._import_c3d_reader_class"
 
 
-def test_marker_map_has_unique_canonical_targets_and_wrist_markers() -> None:
-    """Every CMU source marker maps to a unique canonical BodyTarget name."""
+def _default_opts() -> AlignOptions:
+    return AlignOptions(
+        sample_rate_hz=CMU_SUBJECT64_SAMPLE_RATE_HZ,
+        simulation_time_s=CMU_SUBJECT64_DEFAULT_SIM_TIME_S,
+    )
+
+
+def test_cmu_trial_files_are_versioned() -> None:
+    """The trials are committed, so the real-data tests never skip on absence."""
+    cfg = load_cmu_subject64_config()
+    missing = [t for t in cfg.trials if not (CMU_64_DIR / f"{t}.c3d").is_file()]
+    if missing:
+        pytest.fail(f"CMU Subject 64 trials missing from {CMU_64_DIR}: {missing}")
+
+
+# ---------------------------------------------------------------------------
+# Marker map: canonical targets, documented basis, symmetry
+# ---------------------------------------------------------------------------
+
+
+def test_marker_map_targets_are_canonical_unique_and_include_wrists() -> None:
     targets = list(CMU_SUBJECT64_MARKER_MAP.values())
-    assert len(targets) >= 20
     assert len(set(targets)) == len(targets)
-    assert "RWristTop" in targets
-    assert "LWristTop" in targets
+    assert set(targets) <= set(canonical_body_marker_names())
+    assert {"RWristTop", "LWristTop"} <= set(targets)
     for src_name in CMU_SUBJECT64_MARKER_MAP:
         assert src_name.startswith("Subject1:")
         assert src_name not in CMU_SUBJECT64_CLUB_MARKERS
 
 
-def test_classify_cmu_subject64_trial_distinguishes_swings_and_putts() -> None:
-    """64_01..64_10 are golf swings; 64_11..64_15 are putts; others fail closed."""
-    for idx in range(1, 11):
-        assert classify_cmu_subject64_trial(f"64_{idx:02d}") == "golf_swing"
-    for idx in range(11, 16):
-        assert classify_cmu_subject64_trial(f"64_{idx:02d}") == "putt"
-    with pytest.raises(PreconditionError):
-        classify_cmu_subject64_trial("64_99")
+def test_marker_map_is_left_right_symmetric() -> None:
+    """Every L-side entry has the mirrored R-side entry and vice versa."""
+    prefix = "Subject1:"
+    for src_name, target in CMU_SUBJECT64_MARKER_MAP.items():
+        label = src_name.removeprefix(prefix)
+        if label[0] not in "LR" or target[0] not in "LR":
+            continue
+        other = {"L": "R", "R": "L"}[label[0]]
+        mirror_src = f"{prefix}{other}{label[1:]}"
+        expected = f"{other}{target[1:]}"
+        assert CMU_SUBJECT64_MARKER_MAP.get(mirror_src) == expected, src_name
 
 
-@pytest.mark.skipif(not CMU_64_01.is_file(), reason="CMU 64_01.c3d not present")
-def test_load_cmu_subject64_swing_produces_validated_body_target() -> None:
-    """64_01.c3d maps into a validated Z-up BodyTarget with club provenance."""
+def test_questionable_entries_are_not_mapped() -> None:
+    """T10 is midline (not scapular); head-band and RBAC entries have no basis."""
+    for src_name in (
+        "Subject1:T10",
+        "Subject1:RBAC",
+        "Subject1:LFHD",
+        "Subject1:RFHD",
+        "Subject1:LBHD",
+        "Subject1:RBHD",
+    ):
+        assert src_name not in CMU_SUBJECT64_MARKER_MAP
+    assert CMU_SUBJECT64_MARKER_MAP["Subject1:LSHO"] == "LShoulderTop"
+    assert CMU_SUBJECT64_MARKER_MAP["Subject1:RSHO"] == "RShoulderTop"
+
+
+def test_every_mapped_entry_cites_the_repo_marker_definition() -> None:
+    """Each mapped target's basis quotes the repo's own landmark definition."""
+    cfg = load_cmu_subject64_config()
+    landmarks = LANDMARKS.read_text(encoding="utf-8")
+    assert set(cfg.marker_basis) == set(cfg.marker_map)
+    for src_name, target in cfg.marker_map.items():
+        basis = cfg.marker_basis[src_name]
+        assert target in basis, src_name
+        assert "cov_landmark_correspondence.json" in basis, src_name
+        quoted = basis.split('"')[1]
+        assert quoted in landmarks, (src_name, quoted)
+
+
+@pytest.mark.parametrize("trial", [f"64_{i:02d}" for i in range(1, 16)])
+def test_every_trial_label_is_mapped_club_or_documented(trial: str) -> None:
+    """No label in any trial is dropped without a recorded reason."""
     require_ezc3d()
-    opts = AlignOptions(
-        sample_rate_hz=CMU_SUBJECT64_SAMPLE_RATE_HZ, simulation_time_s=3.0
+    cfg = load_cmu_subject64_config()
+    metadata, _, _ = read_c3d_marker_arrays(CMU_64_DIR / f"{trial}.c3d", ())
+    labels = set(metadata.marker_labels)
+    accounted = set(cfg.marker_map) | set(cfg.club_markers) | set(cfg.unmapped_reasons)
+    assert labels <= accounted, sorted(labels - accounted)
+
+
+def test_64_01_has_45_marker_labels() -> None:
+    require_ezc3d()
+    mapping = load_cmu_subject64_body_target(CMU_64_01, _default_opts())
+    n_total = (
+        len(mapping.mapped_markers)
+        + len(mapping.club_markers_present)
+        + len(mapping.unmapped_markers)
     )
-    mapping = load_cmu_subject64_body_target(CMU_64_01, opts=opts)
+    assert n_total == 45
+    assert "Subject1:RHEE-1" in mapping.unmapped_markers
+    assert set(mapping.unmapped_reasons) == set(mapping.unmapped_markers)
+    assert all(mapping.unmapped_reasons.values())
+
+
+# ---------------------------------------------------------------------------
+# Orientation
+# ---------------------------------------------------------------------------
+
+
+def test_real_64_01_is_z_up_with_shoulders_above_feet() -> None:
+    """The CMU capture is already Z-up; the output golfer must stand up."""
+    require_ezc3d()
+    target = load_cmu_subject64_body_target(CMU_64_01, _default_opts()).body_target
+    names = list(target.marker_names)
+    xyz = target.marker_xyz
+
+    def mean_pos(name: str) -> np.ndarray:
+        series = xyz[:, names.index(name), :]
+        return series[np.isfinite(series).all(axis=1)].mean(axis=0)
+
+    upper = (mean_pos("LShoulderTop") + mean_pos("RShoulderTop")) / 2
+    lower = (mean_pos("LToeIn") + mean_pos("RToeIn")) / 2
+    offset = upper - lower
+    assert int(np.argmax(np.abs(offset))) == 2
+    assert offset[2] > 0
+    # Height dominates: the horizontal offset is smaller than the vertical one.
+    assert np.hypot(offset[0], offset[1]) < offset[2]
+
+
+# ---------------------------------------------------------------------------
+# Real trials and trial identity
+# ---------------------------------------------------------------------------
+
+
+def test_load_cmu_subject64_swing_produces_validated_body_target() -> None:
+    require_ezc3d()
+    mapping = load_cmu_subject64_body_target(CMU_64_01, opts=_default_opts())
     assert isinstance(mapping, CmuSubject64TrialMapping)
     assert mapping.trial_id == "64_01"
     assert mapping.trial_kind == "golf_swing"
+    assert mapping.trial_kind_basis.startswith("pinned_sha256:")
     assert mapping.club_marker_status == "wep_markers_present"
     assert mapping.club_markers_present == CMU_SUBJECT64_CLUB_MARKERS
     assert isinstance(mapping.body_target, BodyTarget)
     assert mapping.body_target.marker_names == tuple(CMU_SUBJECT64_MARKER_MAP.values())
     assert mapping.body_target.marker_xyz.shape[1] == len(CMU_SUBJECT64_MARKER_MAP)
-    assert "Subject1:RHEE-1" in mapping.unmapped_markers
 
 
-@pytest.mark.skipif(not CMU_64_11.is_file(), reason="CMU 64_11.c3d not present")
 def test_load_cmu_subject64_putt_classifies_putt_trial() -> None:
-    """64_11.c3d is classified as a putt and produces a valid BodyTarget."""
     require_ezc3d()
-    opts = AlignOptions(
-        sample_rate_hz=CMU_SUBJECT64_SAMPLE_RATE_HZ, simulation_time_s=3.0
-    )
-    mapping = load_cmu_subject64_body_target(CMU_64_11, opts=opts)
+    mapping = load_cmu_subject64_body_target(CMU_64_11, opts=_default_opts())
     assert mapping.trial_id == "64_11"
     assert mapping.trial_kind == "putt"
     assert isinstance(mapping.body_target, BodyTarget)
 
 
-def test_load_cmu_subject64_records_absent_club_markers_transparently(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When WEP1..3 are absent, club_marker_status reports 'absent' without guessing."""
-    fake_c3d = tmp_path / "64_05.c3d"
-    fake_c3d.write_bytes(b"fake-c3d")
+def test_renamed_trial_fails_digest_check(tmp_path: Path) -> None:
+    """A putt copied under a swing name must not be classed as a swing."""
+    renamed = tmp_path / "64_01.c3d"
+    renamed.write_bytes(CMU_64_11.read_bytes())
+    with pytest.raises(ValueError, match="digest"):
+        load_cmu_subject64_body_target(renamed, _default_opts())
 
-    n_frames = 24
-    times = np.arange(n_frames, dtype=np.float64) / 120.0
+
+def test_explicit_trial_id_overrides_file_name(tmp_path: Path) -> None:
+    require_ezc3d()
+    renamed = tmp_path / "copy_of_putt.c3d"
+    renamed.write_bytes(CMU_64_11.read_bytes())
+    mapping = load_cmu_subject64_body_target(renamed, _default_opts(), trial_id="64_11")
+    assert (mapping.trial_id, mapping.trial_kind) == ("64_11", "putt")
+
+
+def test_classify_cmu_subject64_trial_distinguishes_swings_and_putts() -> None:
+    cfg = load_cmu_subject64_config()
+    for trial_id, (kind, _) in cfg.trials.items():
+        assert classify_cmu_subject64_trial(trial_id) == kind
+    kinds = [classify_cmu_subject64_trial(t) for t in sorted(cfg.trials)]
+    assert kinds.count("golf_swing") == 10
+    assert kinds.count("putt") == 5
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["64_99", "64_00", "64_1", "64_20", "Subject64_64_01", "64_01 ", "64_\u0660\u0661"],
+)
+def test_classify_rejects_unknown_trial_ids(bad: str) -> None:
+    with pytest.raises(ValueError, match="trial_id"):
+        classify_cmu_subject64_trial(bad)
+
+
+@pytest.mark.parametrize("bad", [None, 6401, b"64_01"])
+def test_classify_rejects_non_str_trial_ids(bad: object) -> None:
+    with pytest.raises(TypeError, match="trial_id"):
+        classify_cmu_subject64_trial(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["64_1.c3d", "64_20.c3d", "Subject64_64_01.c3d"])
+def test_loader_rejects_unknown_trial_file_names(tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    path.write_bytes(b"not-a-trial")
+    with pytest.raises(ValueError, match="trial_id"):
+        load_cmu_subject64_body_target(path, _default_opts())
+
+
+# ---------------------------------------------------------------------------
+# Fake-reader tests (no ezc3d needed)
+# ---------------------------------------------------------------------------
+
+# Illustrative standing heights of the fake capture, keyed by label suffix.
+_HEIGHT_M = {"C7": 1.45, "SHO": 1.40, "ANK": 0.08, "TOE": 0.03, "MT5": 0.03}
+_FAKE_FRAMES = 24
+_FAKE_BYTES = b"fake-c3d"
+
+
+def _fake_points(y_up: bool) -> tuple[pd.DataFrame, SimpleNamespace]:
+    times = np.arange(_FAKE_FRAMES, dtype=np.float64) / CMU_SUBJECT64_SAMPLE_RATE_HZ
     rows: list[dict[str, object]] = []
     for marker_idx, src_name in enumerate(CMU_SUBJECT64_MARKER_MAP):
+        label = src_name.removeprefix("Subject1:")
+        height = next((h for k, h in _HEIGHT_M.items() if label.endswith(k)), 0.9)
         for frame_idx, t in enumerate(times):
-            # Give wrist markers a clear speed peak around mid-trial.
             dx = (
-                0.02 * np.sin(np.pi * frame_idx / (n_frames - 1))
+                0.02 * np.sin(np.pi * frame_idx / (_FAKE_FRAMES - 1))
                 if "WRB" in src_name
                 else 0.0
             )
+            h0, h1 = 0.1 * (marker_idx % 5) + dx, 0.05 * (marker_idx // 5)
+            # A Y-up source stores height in y; a Z-up source stores it in z.
+            x, y, z = (h0, height, -h1) if y_up else (h0, h1, height)
             rows.append(
-                {
-                    "frame": frame_idx,
-                    "time": t,
-                    "marker": src_name,
-                    "x": 0.1 * (marker_idx % 5) + dx,
-                    "y": 1.0 + 0.05 * (marker_idx // 5),
-                    "z": 0.2,
-                }
+                {"frame": frame_idx, "time": t, "marker": src_name}
+                | {"x": x, "y": y, "z": z}
             )
-    df = pd.DataFrame(rows)
     meta = SimpleNamespace(
-        frame_count=n_frames,
-        frame_rate=120.0,
+        frame_count=_FAKE_FRAMES,
+        frame_rate=CMU_SUBJECT64_SAMPLE_RATE_HZ,
         marker_labels=list(CMU_SUBJECT64_MARKER_MAP.keys()),
         events=[],
     )
+    return pd.DataFrame(rows), meta
+
+
+def _install_fake(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, y_up: bool = False
+) -> tuple[Path, CmuSubject64Config]:
+    df, meta = _fake_points(y_up)
 
     class _FakeReader:
         def __init__(self, _path: Path) -> None:
@@ -135,30 +300,141 @@ def test_load_cmu_subject64_records_absent_club_markers_transparently(
         def points_dataframe(self, **_kwargs: object) -> pd.DataFrame:
             return df
 
-    monkeypatch.setattr(
-        "src.shared.python.motion_matching.loaders.cmu_subject64._import_c3d_reader_class",
-        lambda: _FakeReader,
+    monkeypatch.setattr(READER, lambda: _FakeReader)
+    fake_c3d = tmp_path / "64_05.c3d"
+    fake_c3d.write_bytes(_FAKE_BYTES)
+    cfg = load_cmu_subject64_config()
+    trials = dict(cfg.trials)
+    trials["64_05"] = ("golf_swing", hashlib.sha256(_FAKE_BYTES).hexdigest())
+    return fake_c3d, replace(cfg, trials=MappingProxyType(trials))
+
+
+def _short_opts() -> AlignOptions:
+    return AlignOptions(
+        sample_rate_hz=CMU_SUBJECT64_SAMPLE_RATE_HZ,
+        simulation_time_s=(_FAKE_FRAMES - 6) / CMU_SUBJECT64_SAMPLE_RATE_HZ,
+        time_alignment="none",
     )
 
-    opts = AlignOptions(
-        sample_rate_hz=120.0, simulation_time_s=0.15, time_alignment="none"
-    )
-    mapping = load_cmu_subject64_body_target(fake_c3d, opts=opts)
+
+def test_load_records_absent_club_markers_transparently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_c3d, cfg = _install_fake(monkeypatch, tmp_path)
+    mapping = load_cmu_subject64_body_target(fake_c3d, _short_opts(), config=cfg)
     assert mapping.trial_id == "64_05"
     assert mapping.trial_kind == "golf_swing"
     assert mapping.club_markers_present == ()
     assert mapping.club_marker_status == "absent"
 
 
-def test_load_cmu_subject64_fails_closed_on_missing_file_or_bad_map(
-    tmp_path: Path,
+def test_declared_y_up_source_is_rotated_to_z_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Missing C3D path or duplicate target names fail closed via DbC preconditions."""
-    with pytest.raises(PreconditionError):
+    fake_c3d, cfg = _install_fake(monkeypatch, tmp_path, y_up=True)
+    mapping = load_cmu_subject64_body_target(
+        fake_c3d, _short_opts(), config=replace(cfg, source_up_axis="+y")
+    )
+    names = list(mapping.body_target.marker_names)
+    z = mapping.body_target.marker_xyz[..., 2]
+    top = np.nanmean(z[:, names.index("BackTop")])
+    assert top > np.nanmean(z[:, names.index("LAnkleOut")])
+
+
+def test_wrong_declared_up_axis_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Y-up source declared as Z-up would lie down: reject it."""
+    fake_c3d, cfg = _install_fake(monkeypatch, tmp_path, y_up=True)
+    with pytest.raises(ValueError, match="up axis"):
+        load_cmu_subject64_body_target(fake_c3d, _short_opts(), config=cfg)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        ("source_up_axis", "-x", "source_up_axis"),
+        ("sample_rate_hz", True, "sample_rate_hz"),
+        ("default_simulation_time_s", float("inf"), "default_simulation_time_s"),
+    ],
+)
+def test_bad_settings_are_rejected(
+    tmp_path: Path, key: str, value: object, match: str
+) -> None:
+    raw = json.loads(CMU_SUBJECT64_CONFIG_PATH.read_text(encoding="utf-8"))
+    raw[key] = value
+    path = tmp_path / "cfg.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises((ValueError, TypeError), match=match):
+        load_cmu_subject64_config(path)
+
+
+# ---------------------------------------------------------------------------
+# Contract checks (must hold under python -O)
+# ---------------------------------------------------------------------------
+
+
+def test_missing_file_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
         load_cmu_subject64_body_target(tmp_path / "64_01.c3d")
-    if CMU_64_01.is_file():
-        with pytest.raises(PreconditionError):
-            load_cmu_subject64_body_target(
-                CMU_64_01,
-                marker_map={"Subject1:LFWT": "WaistLeft", "Subject1:RFWT": "WaistLeft"},
-            )
+
+
+def test_non_path_raises_type_error() -> None:
+    with pytest.raises(TypeError, match="path"):
+        load_cmu_subject64_body_target(42)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("opts", ["fast", {"sample_rate_hz": 120.0}])
+def test_opts_must_be_align_options(opts: object) -> None:
+    with pytest.raises(TypeError, match="AlignOptions"):
+        load_cmu_subject64_body_target(CMU_64_01, opts)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("sample_rate_hz", float("inf"), ValueError),
+        ("sample_rate_hz", float("nan"), ValueError),
+        ("sample_rate_hz", 0.0, ValueError),
+        ("sample_rate_hz", True, TypeError),
+        ("sample_rate_hz", "120", TypeError),
+        ("simulation_time_s", float("inf"), ValueError),
+        ("simulation_time_s", -1.0, ValueError),
+        ("simulation_time_s", True, TypeError),
+    ],
+)
+def test_opts_values_must_be_finite_positive_numbers(
+    field: str, value: object, error: type[Exception]
+) -> None:
+    overrides: dict[str, Any] = {field: value}
+    opts = replace(_default_opts(), **overrides)
+    with pytest.raises(error, match=field):
+        load_cmu_subject64_body_target(CMU_64_01, opts)
+
+
+@pytest.mark.parametrize(
+    ("marker_map", "match"),
+    [
+        ({}, "non-empty"),
+        ({"Subject1:LFWT": "WaistLeft", "Subject1:RFWT": "WaistLeft"}, "duplicate"),
+        ({"Subject1:LFWT": "NotACanonicalName"}, "canonical"),
+        ({"Subject1:WEP1": "RWristTop"}, "club marker"),
+        ({"": "WaistLeft"}, "non-empty"),
+    ],
+)
+def test_marker_map_is_validated_at_entry(
+    marker_map: dict[str, str], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        load_cmu_subject64_body_target(
+            CMU_64_01, _default_opts(), marker_map=marker_map
+        )
+
+
+def test_marker_map_must_be_a_mapping() -> None:
+    with pytest.raises(TypeError, match="marker_map"):
+        load_cmu_subject64_body_target(
+            CMU_64_01,
+            _default_opts(),
+            marker_map=[("Subject1:LFWT", "WaistLeft")],  # type: ignore[arg-type]
+        )
