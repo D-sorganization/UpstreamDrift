@@ -57,7 +57,14 @@ class BakeInvocationSettings:
     stderr_tail_chars: int
 
     def __post_init__(self) -> None:
-        timeout = float(self.timeout_s)
+        if isinstance(self.timeout_s, bool) or not isinstance(
+            self.timeout_s, (int, float)
+        ):
+            raise ValueError(f"timeout_s must be a real number, got {self.timeout_s!r}")
+        try:
+            timeout = float(self.timeout_s)
+        except OverflowError as exc:
+            raise ValueError("timeout_s is too large for a float") from exc
         if not math.isfinite(timeout) or timeout <= 0.0:
             raise ValueError("timeout_s must be positive and finite")
         required = _flags(self.required_flags, "required_flags")

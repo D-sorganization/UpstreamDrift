@@ -85,6 +85,12 @@ def test_shipped_settings_are_headless_and_factory_clean() -> None:
     [
         {"timeout_s": 0.0},
         {"timeout_s": float("nan")},
+        {"timeout_s": float("inf")},
+        {"timeout_s": True},
+        {"timeout_s": False},
+        {"timeout_s": "10.0"},
+        {"timeout_s": None},
+        {"timeout_s": 10**400},
         {"min_output_bytes": 0},
         {"required_flags": ("--factory-startup",)},
         {"required_flags": ("--background", "--python-expr")},
