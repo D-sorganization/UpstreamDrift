@@ -179,7 +179,10 @@ their disposition.
   (`src/shared/python/dataset_tools/registry.py`) and checked by
   `tests/shared/test_held_content_inventory_16527.py`; that prefix is pinned
   empty after the move, so a re-added payload fails until this ledger and the
-  inventory are updated together.
+  inventory are updated together. Tests that need a club-swing `.mat` pair
+  use the synthetic MIT-licensed fixture in
+  `tests/fixtures/club_swing_synthetic/` instead (#16772); its
+  `PROVENANCE.md` records the source, licence, generation script and seed.
 
 ## Follow-Up Review Items
 

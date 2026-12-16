@@ -1,0 +1,43 @@
+{
+  "schema_version": "simscape-appearance-receipt/v1",
+  "issue": 12690,
+  "epic": 12678,
+  "matlab_release": "2025b",
+  "matlab_version": "25.2.0.3177638 (R2025b) Update 5",
+  "python_version": "3.12",
+  "model": "GS3DX_Human",
+  "appearance_file": "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/appearance/gs3dx_appearance.v1.json",
+  "appearance_sha256": "efe2e15bf2861122fef90e2d00d56af43e4359ba8412bf95a36d2b784d7818ad",
+  "unittest": "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tests/test_gs3dx_appearance.m",
+  "generated_utc": "2026-12-15T23:48:38Z",
+  "tests": [
+    {
+      "name": "reader_fails_closed",
+      "passed": true,
+      "failed": false,
+      "incomplete": false,
+      "duration_s": 4.594
+    },
+    {
+      "name": "builder_holds_no_appearance_literals",
+      "passed": true,
+      "failed": false,
+      "incomplete": false,
+      "duration_s": 0.471
+    },
+    {
+      "name": "applied_model_equals_the_file_and_the_dynamics_are_unchanged",
+      "passed": true,
+      "failed": false,
+      "incomplete": false,
+      "duration_s": 195.39
+    },
+    {
+      "name": "pelvis_wears_the_trousers_and_trunk_is_wider_than_deep_in_the_world",
+      "passed": true,
+      "failed": false,
+      "incomplete": false,
+      "duration_s": 1582.767
+    }
+  ]
+}
