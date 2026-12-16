@@ -83,55 +83,37 @@ def test_locked_env_manifest_accepts_valid_pins() -> None:
     assert {"mujoco", "PyQt6", "numpy", "scipy"} <= report.pinned_packages
 
 
-@pytest.mark.parametrize(
-    "bad_version",
-    ["*", ">=3.2.0", "~=6.7", "!=1.0", "latest", "", "git+https://x", "1.0 @ file://x"],
-)
-def test_locked_env_manifest_rejects_unpinned_versions(bad_version: str) -> None:
+def _set(path: tuple[Any, ...], value: Any) -> Any:
+    def mutate(manifest: dict[str, Any]) -> None:
+        target: Any = manifest
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+
+    return mutate
+
+
+_UNPINNED = ["*", ">=3.2.0", "~=6.7", "!=1.0", "latest", "", "git+https://x"]
+_MANIFEST_REJECTIONS = [
+    *[(_set(("packages", 0, "version"), v), "UNPINNED_DEPENDENCY") for v in _UNPINNED],
+    (_set(("packages", 0, "version"), "1.0 @ file://x"), "UNPINNED_DEPENDENCY"),
+    (_set(("schema_version",), True), "INVALID_MANIFEST_SCHEMA"),
+    (_set(("target_platform",), "linux-64"), "INVALID_MANIFEST_SCHEMA"),
+    (_set(("python_version",), "3.13.0"), "INVALID_MANIFEST_SCHEMA"),
+    (_set(("python_abi",), "cp313"), "INVALID_MANIFEST_SCHEMA"),
+    (_set(("packages",), []), "INVALID_MANIFEST_SCHEMA"),
+    (_set(("packages", 1, "sha256"), "B" * 64), "INVALID_PACKAGE_HASH"),
+    (lambda m: m["packages"].pop(0), "MISSING_RUNTIME_ANCHOR"),
+]
+
+
+@pytest.mark.parametrize(("mutate", "code"), _MANIFEST_REJECTIONS)
+def test_locked_env_manifest_rejections(mutate: Any, code: str) -> None:
     manifest = _valid_manifest()
-    manifest["packages"][0]["version"] = bad_version
+    mutate(manifest)
     with pytest.raises(ReleaseGateError) as exc_info:
         validate_locked_env_manifest(manifest)
-    assert _code(exc_info) == "UNPINNED_DEPENDENCY"
-
-
-def test_locked_env_manifest_rejects_bool_schema_version_pre_coercion() -> None:
-    manifest = _valid_manifest()
-    manifest["schema_version"] = True
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_locked_env_manifest(manifest)
-    assert _code(exc_info) == "INVALID_MANIFEST_SCHEMA"
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("target_platform", "linux-64"),
-        ("python_version", "3.13.0"),
-        ("python_abi", "cp313"),
-        ("packages", []),
-    ],
-)
-def test_locked_env_manifest_rejects_bad_header(field: str, value: Any) -> None:
-    manifest = _valid_manifest()
-    manifest[field] = value
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_locked_env_manifest(manifest)
-    assert _code(exc_info) == "INVALID_MANIFEST_SCHEMA"
-
-
-def test_locked_env_manifest_rejects_bad_sha_and_missing_anchor() -> None:
-    manifest = _valid_manifest()
-    manifest["packages"][1]["sha256"] = "B" * 64
-    with pytest.raises(ReleaseGateError) as exc_sha:
-        validate_locked_env_manifest(manifest)
-    assert _code(exc_sha) == "INVALID_PACKAGE_HASH"
-
-    manifest = _valid_manifest()
-    del manifest["packages"][0]
-    with pytest.raises(ReleaseGateError) as exc_anchor:
-        validate_locked_env_manifest(manifest)
-    assert _code(exc_anchor) == "MISSING_RUNTIME_ANCHOR"
+    assert _code(exc_info) == code
 
 
 def test_release_zip_gate_passes_on_clean_archive(tmp_path: Path) -> None:
@@ -147,105 +129,57 @@ def test_release_zip_gate_passes_on_clean_archive(tmp_path: Path) -> None:
     assert zip_report.member_count == 3
 
 
-def test_release_zip_gate_rejects_sidecar_and_member_tampering(
-    tmp_path: Path,
-) -> None:
-    zip_a, sidecar_a = _build_test_zip(
-        tmp_path, {"src/app.py": b"X = 1\n"}, tamper_sidecar=True
-    )
-    with pytest.raises(ReleaseGateError) as exc_a:
-        validate_release_zip_gate(zip_a, sidecar_a)
-    assert _code(exc_a) == "ARCHIVE_CHECKSUM_MISMATCH"
-
-    zip_b, sidecar_b = _build_test_zip(
-        tmp_path, {"src/app.py": b"X = 1\n"}, tamper_manifest_hash="src/app.py"
-    )
-    with pytest.raises(ReleaseGateError) as exc_b:
-        validate_release_zip_gate(zip_b, sidecar_b)
-    assert _code(exc_b) == "MEMBER_CHECKSUM_MISMATCH"
-
-
-def test_release_zip_gate_rejects_unlisted_member(tmp_path: Path) -> None:
-    zip_path, sidecar_path = _build_test_zip(
-        tmp_path, {"src/app.py": b"X = 1\n"}, unlisted={"src/extra.py": b"Y = 2\n"}
-    )
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(zip_path, sidecar_path)
-    assert _code(exc_info) == "MEMBER_SET_MISMATCH"
-
-
-def test_release_zip_gate_rejects_unsorted_members(tmp_path: Path) -> None:
-    zip_path, sidecar_path = _build_test_zip(
-        tmp_path, {"a.py": b"", "b.py": b""}, sort_members=False
-    )
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(zip_path, sidecar_path)
-    assert _code(exc_info) == "NONDETERMINISTIC_MEMBER_ORDER"
-
-
+_APP = {"src/app.py": b"X = 1\n"}
+_FORBIDDEN = [
+    "installer/sidekick.spec",
+    ".github/workflows/package-standalone-sidekick.yml",
+    "src/engines/mujoco/assets/driver-head-460cc.xml",
+    "src/engines/mujoco/assets/capsuled-hand.xml",
+    "src/engines/pinocchio/data/club_swing_dataset/GW_ProV1.mat",
+    "src/__pycache__/mod.cpython-311.pyc",
+    "src/legacy.pyo",
+    ".pytest_cache/v/cache/nodeids",
+    ".git/config",
+    "matlab/.MATLABDriveTag",
+]
 # zipfile rewrites backslashes to "/" on Windows, so a backslash name cannot
 # round-trip through an archive here; the guard still rejects it.
-@pytest.mark.parametrize("unsafe_path", ["../evil.py", "/abs/evil.py", "C:/evil.py"])
-def test_release_zip_gate_rejects_zip_slip(tmp_path: Path, unsafe_path: str) -> None:
-    zip_path, sidecar_path = _build_test_zip(tmp_path, {unsafe_path: b"x"})
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(zip_path, sidecar_path)
-    assert _code(exc_info) == "UNSAFE_MEMBER_PATH"
+_UNSAFE = ["../evil.py", "/abs/evil.py", "C:/evil.py"]
+_DEEP = "/".join(["seg" * 15] * 5) + "/mod.py"  # 231 chars > 180
+_ZIP_REJECTIONS: list[tuple[dict[str, bytes], dict[str, Any], dict[str, Any], str]] = [
+    (_APP, {"tamper_sidecar": True}, {}, "ARCHIVE_CHECKSUM_MISMATCH"),
+    (_APP, {"tamper_manifest_hash": "src/app.py"}, {}, "MEMBER_CHECKSUM_MISMATCH"),
+    (_APP, {"unlisted": {"src/x.py": b""}}, {}, "MEMBER_SET_MISMATCH"),
+    (
+        {"a.py": b"", "b.py": b""},
+        {"sort_members": False},
+        {},
+        "NONDETERMINISTIC_MEMBER_ORDER",
+    ),
+    ({_DEEP: b""}, {}, {"max_member_path_len": 180}, "WINDOWS_PATH_BUDGET_EXCEEDED"),
+    (_APP, {}, {"max_member_path_len": True}, "INVALID_GATE_ARGUMENT"),
+    *[({p: b"x"}, {}, {}, "UNSAFE_MEMBER_PATH") for p in _UNSAFE],
+    *[({p: b"leak"}, {}, {}, "FORBIDDEN_ARCHIVE_MEMBER") for p in _FORBIDDEN],
+]
 
 
-@pytest.mark.parametrize(
-    "forbidden_path",
-    [
-        "installer/sidekick.spec",
-        ".github/workflows/package-standalone-sidekick.yml",
-        "src/engines/mujoco/assets/driver-head-460cc.xml",
-        "src/engines/mujoco/assets/capsuled-hand.xml",
-        "src/engines/pinocchio/data/club_swing_dataset/GW_ProV1.mat",
-        "src/__pycache__/mod.cpython-311.pyc",
-        "src/legacy.pyo",
-        ".pytest_cache/v/cache/nodeids",
-        ".git/config",
-        "matlab/.MATLABDriveTag",
-    ],
-)
-def test_release_zip_gate_rejects_standing_holds_and_caches(
-    tmp_path: Path, forbidden_path: str
+@pytest.mark.parametrize(("files", "build", "gate", "code"), _ZIP_REJECTIONS)
+def test_release_zip_gate_rejections(
+    tmp_path: Path,
+    files: dict[str, bytes],
+    build: dict[str, Any],
+    gate: dict[str, Any],
+    code: str,
 ) -> None:
-    zip_path, sidecar_path = _build_test_zip(tmp_path, {forbidden_path: b"leak"})
+    zip_path, sidecar_path = _build_test_zip(tmp_path, files, **build)
     with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(zip_path, sidecar_path)
-    assert _code(exc_info) == "FORBIDDEN_ARCHIVE_MEMBER"
-
-
-def test_release_zip_gate_rejects_windows_max_path_violation(tmp_path: Path) -> None:
-    deep_path = "/".join(["seg" * 15] * 5) + "/mod.py"
-    assert len(deep_path) > 180
-    zip_path, sidecar_path = _build_test_zip(tmp_path, {deep_path: b"x = 1\n"})
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(zip_path, sidecar_path, max_member_path_len=180)
-    assert _code(exc_info) == "WINDOWS_PATH_BUDGET_EXCEEDED"
-
-
-def test_release_zip_gate_rejects_bool_path_budget(tmp_path: Path) -> None:
-    zip_path, sidecar_path = _build_test_zip(tmp_path, {"a.py": b""})
-    with pytest.raises(ReleaseGateError) as exc_info:
-        validate_release_zip_gate(
-            zip_path,
-            sidecar_path,
-            max_member_path_len=True,  # type: ignore[arg-type]
-        )
-    assert _code(exc_info) == "INVALID_GATE_ARGUMENT"
+        validate_release_zip_gate(zip_path, sidecar_path, **gate)
+    assert _code(exc_info) == code
 
 
 def _smoke(**overrides: Any) -> dict[str, Any]:
-    report: dict[str, Any] = {
-        "exit_code": 0,
-        "mujoco_ok": True,
-        "pyqt6_offscreen_ok": True,
-        "elapsed_seconds": 4.25,
-    }
-    report.update(overrides)
-    return report
+    base = {"exit_code": 0, "mujoco_ok": True, "pyqt6_offscreen_ok": True}
+    return {**base, "elapsed_seconds": 4.25, **overrides}
 
 
 @pytest.fixture
@@ -265,17 +199,12 @@ def test_evaluate_release_gate_passes_clean_smoke(gate_inputs: tuple[Any, Any]) 
     assert result.member_count == 2
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"exit_code": False},
-        {"elapsed_seconds": float("nan")},
-        {"elapsed_seconds": float("inf")},
-        {"elapsed_seconds": True},
-        {"mujoco_ok": 1},
-        {"exit_code": "0"},
-    ],
-)
+_BAD_SMOKE = [("exit_code", False), ("exit_code", "0"), ("mujoco_ok", 1)] + [
+    ("elapsed_seconds", v) for v in (float("nan"), float("inf"), True)
+]
+
+
+@pytest.mark.parametrize("overrides", [dict([kv]) for kv in _BAD_SMOKE])
 def test_evaluate_release_gate_rejects_malformed_smoke(
     gate_inputs: tuple[Any, Any], overrides: dict[str, Any]
 ) -> None:
