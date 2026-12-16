@@ -6,10 +6,18 @@ that predeclares ``max_tolerance_pct`` gets a gate that also bounds the worst fr
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
-from src.shared.python.contracts import ContractViolationError
+from src.shared.python.contracts import (
+    ContractLevel,
+    ContractViolationError,
+    PreconditionError,
+    get_contract_level,
+    set_contract_level,
+)
 from src.shared.python.motion_matching.parity_report import (
     evaluate_pointwise_torque_parity,
 )
@@ -62,10 +70,37 @@ def test_max_tolerance_boundary_is_inclusive() -> None:
     assert result.pass_gate is True
 
 
-@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf"), True, "10"])
+#: Values that are not a positive finite real; ``True`` is refused although bool is an int.
+BAD_MAX_TOLERANCES = (0.0, -1.0, float("nan"), float("inf"), True, "10")
+
+
+@pytest.mark.parametrize("bad", BAD_MAX_TOLERANCES)
 def test_max_tolerance_must_be_a_positive_finite_real(bad: object) -> None:
     tau_a, tau_b = _spike_pair()
     with pytest.raises(ContractViolationError):
+        evaluate_pointwise_torque_parity(
+            tau_a,
+            tau_b,
+            max_tolerance_pct=bad,  # type: ignore[arg-type]
+        )
+
+
+@pytest.fixture
+def contracts_off() -> Iterator[None]:
+    """Disable decorator contracts, as ``python -O`` does, and restore the level after."""
+    previous = get_contract_level()
+    set_contract_level(ContractLevel.OFF)
+    try:
+        yield
+    finally:
+        set_contract_level(previous)
+
+
+@pytest.mark.parametrize("bad", BAD_MAX_TOLERANCES)
+@pytest.mark.usefixtures("contracts_off")
+def test_max_tolerance_guard_holds_with_decorator_contracts_off(bad: object) -> None:
+    tau_a, tau_b = _spike_pair()
+    with pytest.raises(PreconditionError, match="max_tolerance_pct"):
         evaluate_pointwise_torque_parity(
             tau_a,
             tau_b,
