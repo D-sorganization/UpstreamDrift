@@ -108,11 +108,14 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
   }
 
   return (
-    <section aria-label="Comparison Replay Viewer" className="space-y-4 rounded border p-4">
+    <section
+      aria-label="Comparison Replay Viewer"
+      className="space-y-4 rounded border border-token-border bg-surface p-4"
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-4 text-sm font-medium">
-          <span className="text-sky-600">{runA.label}</span>
-          <span className="text-amber-600">{runB.label}</span>
+          <span className="text-token-primary">{runA.label}</span>
+          <span className="text-token-secondary">{runB.label}</span>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -137,7 +140,7 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
       <svg
         data-testid="comparison-skeleton-svg"
         viewBox="0 0 200 160"
-        className="h-48 w-full rounded bg-slate-950"
+        className="h-48 w-full rounded bg-canvas"
       >
         <polyline
           fill="none"
