@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -61,6 +60,9 @@ from src.tools.native_viewer_export.backends._scene import (
 )
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
 from src.tools.native_viewer_export.overlay2d import draw_glyphs_rgb, pinhole_for_view
+from src.engines.physics_engines.opensim.python.osim46_headless_render import (
+    require_osim46_headless_display,
+)
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 
 UI_STRIP_PX = 40
@@ -74,13 +76,12 @@ BALL_HIDE_OFFSET_M = 1000.0
 
 
 def require_virtual_display() -> str:
-    """Return ``DISPLAY`` after asserting it is a virtual (xvfb) display."""
-    display = os.environ.get("DISPLAY", "")
-    if os.environ.get("NATIVE_VIEWER_XVFB") != "1":
-        raise RuntimeError("refusing to run outside the xvfb launcher")
-    if not display or display == ":0" or display.startswith(":0."):
-        raise RuntimeError(f"refusing to use the real display {display!r}")
-    return display
+    """Return ``DISPLAY`` once the OpenSim 4.6 headless contract admits it.
+
+    Raises ``OpenSimHeadlessRenderError`` (a ``RuntimeError``) outside the xvfb
+    launcher or on a real, host-qualified or malformed display (#16346 AC-06).
+    """
+    return require_osim46_headless_display().display
 
 
 def grab_window() -> np.ndarray:
