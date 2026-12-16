@@ -145,7 +145,12 @@ def _club(club_name: str, spec: dict[str, Any]) -> CardField:
         return CardField.unknown(f"bundle spec club.shaft: {exc}")
     shaft = club.get("shaft") or {}
     value = {"club": club_name, "shaft_model": model}
-    value.update({k: shaft.get(k, UNKNOWN) for k in ("flex", "flex_cpm", "n_links")})
+    value.update(
+        {
+            k: shaft.get(k, UNKNOWN)
+            for k in ("flex", "flex_cpm", "n_links", "stiffness_scale")
+        }
+    )
     status = shaft.get("profile_status", "no shaft profile (rigid club)")
     source = f"bundle spec club.shaft ({status}): {_source('club_tag')}"
     return CardField(value, load_card_settings()["club_tag"], source)
