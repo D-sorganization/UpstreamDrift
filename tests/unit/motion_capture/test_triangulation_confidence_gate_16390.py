@@ -112,8 +112,8 @@ def test_ac01_masked_missing_view_with_nan_is_accepted() -> None:
 
 def test_ac02_nominal_multiview_passes_and_quarantines_narrow_ray_distal() -> None:
     inp = _nominal_input()
-    uv_copy = inp.keypoints_uv.copy()
-    rays_copy = inp.camera_ray_dirs.copy()
+    uv_copy = np.array(inp.keypoints_uv, copy=True)
+    rays_copy = np.array(inp.camera_ray_dirs, copy=True)
     res = evaluate_triangulation_confidence_gate(inp)
     assert res.tier_outcome == "wp3_authoritative"
     # ADR 0041: triangulated joints are derived, never escalated to observed.
