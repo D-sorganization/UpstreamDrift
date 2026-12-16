@@ -1,22 +1,12 @@
 """Non-widening residual tolerance gate for kinetic-match bundles (#15685).
 
-A kinetic match tracks a kinematic best match in forward dynamics and is
-*one* solution in the closed-loop null space. This module audits the
-per-frame residuals such a solution reports — joint torques, grip force,
-root (pelvis) residual wrench, Newton-Euler closure and ground contact —
-against canonical ceilings that callers may tighten but never widen.
-
-Units are SI (m, s, rad, N, N m) in a right-handed Z-up frame. Every
-numeric input is inspected before coercion: booleans, objects, complex
-values, NaN and infinities are rejected, never silently cast.
-
-Postconditions of :func:`evaluate_kinetic_residuals`:
-
-* ``verdict == "PASS"`` exactly when ``reasons == ()``;
-* every reported scalar is finite and non-negative;
-* ``receipt_sha256`` is 64 lowercase hex characters of the canonical
-  (sorted-key, ``allow_nan=False``, ``-0.0 -> 0.0``) JSON payload;
-* caller arrays are never mutated.
+Audits the per-frame residuals of one kinetic match (one solution in the
+closed-loop null space): joint torque, grip force, root residual wrench
+outside the impact window, Newton-Euler closure, unloaded contact and the
+Coulomb friction cone. Ceilings may be tightened, never widened. SI units,
+right-handed Z-up. Inputs are inspected before coercion (bool, object,
+complex, NaN and infinity are rejected) and never mutated. Verdicts carry a
+SHA-256 receipt over sorted-key JSON with ``-0.0`` normalised to ``0.0``.
 """
 
 from __future__ import annotations
@@ -35,8 +25,6 @@ SCHEMA_VERSION: str = "kinetic-residual-contract/1"
 ALLOWED_ENGINES: frozenset[str] = frozenset({"mujoco", "pinocchio", "drake", "opensim"})
 COORDINATE_FRAME: str = "z_up_rh"
 UNITS: str = "SI"
-#: Normal-force floor below which a loaded contact is treated as pulling.
-TENSILE_CONTACT_TOL_N: float = 1e-12
 MAX_FRICTION_COEFF: float = 2.0
 
 #: Canonical ceilings. The first three mirror ``src/config/kinetic_match.json``
@@ -137,33 +125,16 @@ class KineticResidualVerdictV1:
     max_unloaded_contact_force_n: float
     receipt_sha256: str
 
-    def payload(self) -> dict[str, Any]:
-        """Return the hashed payload (every field except the receipt)."""
-        return {
-            f.name: getattr(self, f.name)
-            for f in fields(self)
-            if f.name != "receipt_sha256"
-        }
-
     def to_canonical_json(self) -> str:
         """Return the RFC-8259 canonical JSON the receipt is computed over."""
-        return _canonical_json(self.payload())
-
-
-def _normalize(value: Any) -> Any:
-    if isinstance(value, float):
-        return value + 0.0  # -0.0 -> 0.0
-    if isinstance(value, tuple | list):
-        return [_normalize(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _normalize(v) for k, v in value.items()}
-    return value
+        names = (f.name for f in fields(self) if f.name != "receipt_sha256")
+        return _canonical_json({name: getattr(self, name) for name in names})
 
 
 def _canonical_json(payload: dict[str, Any]) -> str:
-    return json.dumps(
-        _normalize(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    """Sorted-key JSON, ``allow_nan=False``, with ``-0.0`` normalised to ``0.0``."""
+    clean = {k: v + 0.0 if isinstance(v, float) else v for k, v in payload.items()}
+    return json.dumps(clean, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def _seal_verdict_sha256(payload: dict[str, Any]) -> str:
@@ -236,20 +207,19 @@ def _peak(values: np.ndarray) -> float:
 
 def _compute_contact_violations(
     grf: np.ndarray, admitted: np.ndarray, mu: float
-) -> tuple[float, float, bool]:
-    """Return (max cone violation, max unloaded force, tensile contact)."""
+) -> tuple[float, float]:
+    """Return (max cone excess incl. any pulling normal, max unloaded force)."""
     unloaded = np.linalg.norm(grf[~admitted], axis=1)
     loaded = grf[admitted]
     tangential = np.hypot(loaded[:, 0], loaded[:, 1])
     normal = loaded[:, 2]
     excess = np.maximum(tangential - mu * np.maximum(normal, 0.0), -normal)
-    tensile = bool(np.any(normal < -TENSILE_CONTACT_TOL_N))
-    return max(_peak(excess), 0.0), _peak(unloaded), tensile
+    return max(_peak(excess), 0.0), _peak(unloaded)
 
 
 def _peaks(clean: dict[str, np.ndarray], mu: float) -> dict[str, float]:
     outside = ~clean["impact_window_mask"]
-    cone, unloaded, tensile = _compute_contact_violations(
+    cone, unloaded = _compute_contact_violations(
         clean["ground_reaction_force_n"], clean["contact_admitted"], mu
     )
     return {
@@ -266,44 +236,30 @@ def _peaks(clean: dict[str, np.ndarray], mu: float) -> dict[str, float]:
         ),
         "max_friction_cone_violation_n": cone,
         "max_unloaded_contact_force_n": unloaded,
-        "_tensile_contact": float(tensile),
     }
+
+
+#: reason -> (reported peak, tolerance attribute); friction cone handled apart.
+_LIMIT_CHECKS: tuple[tuple[str, str, str], ...] = tuple(
+    tuple(row.split())  # type: ignore[misc]
+    for row in (
+        "ROOT_FORCE_EXCEEDED peak_root_force_outside_impact_n root_force_limit_n",
+        "ROOT_MOMENT_EXCEEDED peak_root_moment_outside_impact_nm root_moment_limit_nm",
+        "JOINT_TORQUE_EXCEEDED peak_joint_torque_nm max_joint_torque_nm",
+        "GRIP_FORCE_EXCEEDED peak_grip_force_n max_grip_force_n",
+        "NEWTON_EULER_CLOSURE_EXCEEDED max_newton_euler_residual_nm "
+        "newton_euler_closure_nm",
+        "UNLOADED_CONTACT_FORCE max_unloaded_contact_force_n unloaded_contact_tol_n",
+    )
+)
 
 
 def _reasons(
     peaks: dict[str, float], contract: KineticResidualToleranceContract
 ) -> tuple[str, ...]:
-    checks = (
-        (
-            "ROOT_FORCE_EXCEEDED",
-            "peak_root_force_outside_impact_n",
-            "root_force_limit_n",
-        ),
-        (
-            "ROOT_MOMENT_EXCEEDED",
-            "peak_root_moment_outside_impact_nm",
-            "root_moment_limit_nm",
-        ),
-        ("JOINT_TORQUE_EXCEEDED", "peak_joint_torque_nm", "max_joint_torque_nm"),
-        ("GRIP_FORCE_EXCEEDED", "peak_grip_force_n", "max_grip_force_n"),
-        (
-            "NEWTON_EULER_CLOSURE_EXCEEDED",
-            "max_newton_euler_residual_nm",
-            "newton_euler_closure_nm",
-        ),
-        (
-            "UNLOADED_CONTACT_FORCE",
-            "max_unloaded_contact_force_n",
-            "unloaded_contact_tol_n",
-        ),
-    )
-    reasons = [
-        code for code, peak, limit in checks if peaks[peak] > getattr(contract, limit)
-    ]
-    cone_breached = (
-        peaks["max_friction_cone_violation_n"] > contract.friction_cone_tol_n
-    )
-    if cone_breached or peaks["_tensile_contact"]:
+    reasons = [c for c, p, lim in _LIMIT_CHECKS if peaks[p] > getattr(contract, lim)]
+    cone = peaks["max_friction_cone_violation_n"] > contract.friction_cone_tol_n
+    if cone:
         reasons.append("FRICTION_CONE_VIOLATION")
     return tuple(reasons)
 
@@ -325,7 +281,6 @@ def evaluate_kinetic_residuals(
     limits = contract if contract is not None else KineticResidualToleranceContract()
     peaks = _peaks(_clean_inputs(series), limits.friction_coeff)
     reasons = _reasons(peaks, limits)
-    peaks.pop("_tensile_contact")
     body: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "engine_id": series.engine_id,

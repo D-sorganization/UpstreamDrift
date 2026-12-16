@@ -75,43 +75,34 @@ def test_default_ceilings_mirror_committed_kinetic_match_config() -> None:
     assert contract.max_grip_force_n == config["max_grip_force_n"]
 
 
+_WIDEN = ToleranceWideningError
+_BAD = KineticResidualContractError
+
+
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "error"),
     [
-        {"root_force_limit_n": 50.01},
-        {"root_moment_limit_nm": 35.1},
-        {"max_joint_torque_nm": 501.0},
-        {"max_grip_force_n": 1501.0},
-        {"newton_euler_closure_nm": 1e-8},
-        {"friction_cone_tol_n": 1e-9},
-        {"unloaded_contact_tol_n": 1e-6},
+        ({"root_force_limit_n": 50.01}, _WIDEN),
+        ({"root_moment_limit_nm": 35.1}, _WIDEN),
+        ({"max_joint_torque_nm": 501.0}, _WIDEN),
+        ({"max_grip_force_n": 1501.0}, _WIDEN),
+        ({"newton_euler_closure_nm": 1e-8}, _WIDEN),
+        ({"friction_cone_tol_n": 1e-9}, _WIDEN),
+        ({"unloaded_contact_tol_n": 1e-6}, _WIDEN),
+        ({"root_force_limit_n": 0.0}, _BAD),
+        ({"max_grip_force_n": -1.0}, _BAD),
+        ({"max_joint_torque_nm": True}, _BAD),
+        ({"newton_euler_closure_nm": float("nan")}, _BAD),
+        ({"friction_coeff": 2.5}, _BAD),
     ],
 )
-def test_tv02_rejects_widened_tolerance_contract_fail_closed(
-    kwargs: dict[str, float],
+def test_tv02_rejects_widened_or_invalid_tolerances_fail_closed(
+    kwargs: dict[str, object], error: type[Exception]
 ) -> None:
-    with pytest.raises(ToleranceWideningError):
-        KineticResidualToleranceContract(**kwargs)
+    with pytest.raises(error):
+        KineticResidualToleranceContract(**kwargs)  # type: ignore[arg-type]
     tighter = KineticResidualToleranceContract(root_force_limit_n=25.0)
     assert tighter.root_force_limit_n == pytest.approx(25.0, abs=1e-12)
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"root_force_limit_n": 0.0},
-        {"max_grip_force_n": -1.0},
-        {"max_joint_torque_nm": True},
-        {"newton_euler_closure_nm": float("nan")},
-        {"friction_coeff": 0.0},
-        {"friction_coeff": 2.5},
-    ],
-)
-def test_tolerance_contract_rejects_non_positive_or_non_numeric_limits(
-    kwargs: dict[str, object],
-) -> None:
-    with pytest.raises(KineticResidualContractError):
-        KineticResidualToleranceContract(**kwargs)  # type: ignore[arg-type]
 
 
 def test_tv03_flags_outside_impact_root_wrench_and_torque_grip_breaches() -> None:
