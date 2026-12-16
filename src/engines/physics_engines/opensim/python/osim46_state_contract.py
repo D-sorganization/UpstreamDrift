@@ -148,8 +148,9 @@ def validate_finite_opensim_state(
         raise OpenSim46NumericError(
             f"u has {state.u.size} speeds but q has {state.q.size} coordinates", "u"
         )
+    q_vec, u_vec = state.q, state.u
     ensure(
-        not (state.q.flags.writeable or state.u.flags.writeable),
+        not (q_vec.flags.writeable or u_vec.flags.writeable),
         "validated state vectors must be read-only",
     )
     return state
