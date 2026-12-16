@@ -46,7 +46,7 @@ must run without the payloads.
 
 Plus `.MATLABDriveTag` in this directory and in `Old Revs/`.
 
-## Replacement test fixtures (#16772)
+## Replacement Test Fixtures (#16772)
 
 Nothing in this directory is a loadable data payload any more. Tests and loaders that
 previously expected the `.mat` files above use the documented synthetic fixture under
