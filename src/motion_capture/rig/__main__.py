@@ -35,6 +35,8 @@ Commands:
   with each named estimator and write ``comparison_<view>.json`` / ``.md``
   (coverage, confidence, jitter, cross-detector agreement). Exit 0 when every
   estimator produced every view.
+- ``doctor --out DIR [--plan P] [--json]``: preflight a bay session; one
+  physical action per problem. Exit 0 ok, 1 warning, 2 failure.
 - ``ingest --session DIR [--out DIR] [--estimator NAME] [--max-frames N]``: run the
   registered pose estimator over every recording and write per-view 2-D
   observations with provenance and the session's timing block. Exit 0 when
@@ -68,6 +70,7 @@ from ._cli_parsers import (
     _add_variant_args,
 )
 from .bundle import MANIFEST_FILE, build_index, check_bundle, write_bundle
+from .doctor import add_doctor_parser, cmd_doctor
 from .plan import CameraControls, RigPlan, check_plan, parse_mode
 from .probe import RecordingProbe, probe_recording
 from .proxy import DEFAULT_CRF, DEFAULT_ENCODER, ENCODERS, make_proxies
@@ -218,6 +221,7 @@ def _add_offline_parsers(sub: Any) -> None:
     imp.add_argument("--name", default=None, help="plan name (default import:<out>)")
     _add_coaching_parsers(sub)
     _add_model_parsers(sub)
+    add_doctor_parser(sub)
     ana = sub.add_parser("analyze", help="2-D events and tempo per ingested view")
     ana.add_argument("--session", type=Path, required=True)
     ana.add_argument("--observations", default="observations", help="set directory")
@@ -1105,6 +1109,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "compare-takes": cmd_compare_takes,
     "multipicture": cmd_multipicture,
     "reliability": cmd_reliability,
+    "doctor": cmd_doctor,
 }
 
 
