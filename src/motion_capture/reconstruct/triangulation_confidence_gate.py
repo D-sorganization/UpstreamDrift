@@ -105,11 +105,11 @@ class TriangulationConfidenceInput:
         allow_monocular_fallback: Permit the degraded ``model_scenario`` tier.
     """
 
-    keypoints_uv: object
-    confidences: object
-    uncertainty_px: object
-    observed_mask: object
-    camera_ray_dirs: object
+    keypoints_uv: npt.ArrayLike
+    confidences: npt.ArrayLike
+    uncertainty_px: npt.ArrayLike
+    observed_mask: npt.ArrayLike
+    camera_ray_dirs: npt.ArrayLike
     joint_names: tuple[str, ...]
     core_joints: tuple[str, ...]
     club_joints: tuple[str, ...]
@@ -137,7 +137,9 @@ class TriangulationConfidenceReport:
     fallback_actions: tuple[str, ...]
 
 
-def _as_strict_float64(value: object, name: str, shape: tuple[int, ...]) -> Array:
+def _as_strict_float64(
+    value: npt.ArrayLike, name: str, shape: tuple[int, ...]
+) -> Array:
     """Reject bool, non-numeric, +/-Inf and mis-shaped data, then copy to float64."""
     raw = np.asarray(value)
     if raw.dtype.kind == "b" or raw.dtype.kind not in "iuf":
@@ -150,7 +152,7 @@ def _as_strict_float64(value: object, name: str, shape: tuple[int, ...]) -> Arra
     return out
 
 
-def _as_mask(value: object, shape: tuple[int, ...]) -> BoolArray:
+def _as_mask(value: npt.ArrayLike, shape: tuple[int, ...]) -> BoolArray:
     raw = np.asarray(value)
     if raw.dtype != np.bool_ or raw.shape != shape:
         raise MissingnessContractError(
@@ -211,7 +213,9 @@ def _compute_max_ray_angle_rad(rays_k: Array, admitted_k: BoolArray) -> float:
     return best
 
 
-def _coerce(inp: TriangulationConfidenceInput) -> tuple[Array, ...]:
+def _coerce(
+    inp: TriangulationConfidenceInput,
+) -> tuple[Array, Array, BoolArray, Array]:
     """Validate shapes, frame and camera count; return defensive copies."""
     if inp.coordinate_frame != COORDINATE_FRAME:
         raise NonFiniteOrBoolInputError(
