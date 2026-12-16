@@ -19,6 +19,7 @@ measurement.  Leg-muscle forces inherit that uncertainty.
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,9 @@ DEFAULT_FRICTION = 1.0
 DEFAULT_SOLE_OFFSET_M = 0.025
 DEFAULT_RIDGE = 5e-2
 DEFAULT_TEMPORAL_WEIGHT = 0.0
+#: Row weight of the net-wrench equality block relative to the unit-weight ridge
+#: and temporal rows. Justified in the ground-reaction calculation reference
+#: (manuals/upstreamdrift/chapters/10-ground-reaction.qmd, "Kinematic Estimate").
 DEFAULT_WRENCH_EQUALITY_SCALE = 1e4
 DEFAULT_CONTACT_HEIGHT_TOL_M = 0.12
 _FD_STEP = 1e-5
@@ -65,14 +69,66 @@ class TemporalWrenchConfig:
             arr = np.array(self.prev_forces, dtype=float, copy=True)
             arr.setflags(write=False)
             object.__setattr__(self, "prev_forces", arr)
-        require(
-            bool(np.isfinite(self.temporal_weight)) and self.temporal_weight >= 0.0,
-            "temporal_weight must be finite and non-negative",
+        _require_real(self.temporal_weight, "temporal_weight", minimum=0.0)
+        _require_real(
+            self.wrench_equality_scale, "wrench_equality_scale", strictly=True
         )
-        require(
-            bool(np.isfinite(self.wrench_equality_scale))
-            and self.wrench_equality_scale > 0.0,
-            "wrench_equality_scale must be finite and positive",
+
+
+def _require_real(
+    value: object, name: str, *, minimum: float = 0.0, strictly: bool = False
+) -> None:
+    """Require a finite real (not bool) at or above ``minimum`` (above if strict)."""
+    is_real = isinstance(value, numbers.Real) and not isinstance(value, bool)
+    require(is_real, f"{name} must be a real number, not {type(value).__name__}")
+    if not is_real:
+        return
+    number = float(value)  # type: ignore[arg-type]
+    above = number > minimum if strictly else number >= minimum
+    bound = ">" if strictly else ">="
+    require(
+        bool(np.isfinite(number)) and above,
+        f"{name} must be finite and {bound} {minimum}",
+        value,
+    )
+
+
+@dataclass(frozen=True)
+class GroundReactionSettings:
+    """Tuning settings of ``estimate_ground_reactions`` (defaults are module settings).
+
+    Attributes:
+        mu: friction coefficient (pyramid half-width per unit normal force).
+        height_tol_m: a point is in contact when within this of the lowest point.
+        ridge: min-norm weight spreading force over the available sole points.
+        keep_external: leave ``ExternalForce`` elements in the model applied.
+        temporal_weight: temporal continuity weight ``lambda`` (0 disables it).
+        wrench_equality_scale: row weight of the net-wrench equality block.
+    """
+
+    mu: float = DEFAULT_FRICTION
+    height_tol_m: float = DEFAULT_CONTACT_HEIGHT_TOL_M
+    ridge: float = DEFAULT_RIDGE
+    keep_external: bool = False
+    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT
+    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE
+
+    def __post_init__(self) -> None:
+        _require_real(self.mu, "mu", strictly=True)
+        _require_real(self.height_tol_m, "height_tol_m")
+        _require_real(self.ridge, "ridge", strictly=True)
+        require(isinstance(self.keep_external, bool), "keep_external must be a bool")
+        TemporalWrenchConfig(
+            temporal_weight=self.temporal_weight,
+            wrench_equality_scale=self.wrench_equality_scale,
+        )
+
+    def temporal(self, prev_forces: np.ndarray | None) -> TemporalWrenchConfig:
+        """Per-frame temporal config carrying these weights."""
+        return TemporalWrenchConfig(
+            prev_forces=prev_forces,
+            temporal_weight=self.temporal_weight,
+            wrench_equality_scale=self.wrench_equality_scale,
         )
 
 
@@ -312,25 +368,24 @@ def _set_frame(
     return udot
 
 
-def _solve_grf_frames(
-    free: Any,
-    state: Any,
-    mob: dict[str, int],
-    coords: dict[str, np.ndarray],
-    pts: tuple[ContactPoint, ...],
-    opts: tuple[float, float, float, float, float],
-) -> dict[str, Any]:
-    """Run the per-frame inverse-dynamics + contact-NNLS loop for ``estimate_ground_reactions``."""
+@dataclass(frozen=True)
+class _FrameContext:
+    """Solver and sole-point geometry shared by every frame of one estimate."""
+
+    solver: Any
+    point_positions: Any
+    root_idx: list[int]
+    root_coords: list[Any]
+    feet: tuple[str, ...]
+
+
+def _frame_context(
+    free: Any, mob: dict[str, int], pts: tuple[ContactPoint, ...]
+) -> _FrameContext:
+    """Build the per-estimate solver and sole-point position function."""
     osim = import_opensim()
-    mu, height_tol_m, ridge, temporal_weight, wrench_equality_scale = opts
-    dt = float(np.mean(np.diff(next(iter(coords.values()))))) if False else 0.0
-    del dt
-    n = len(next(iter(coords.values())))
-    solver = osim.InverseDynamicsSolver(free)
     bodies = [free.getBodySet().get(p.body) for p in pts]
     locals_ = [osim.Vec3(*p.local) for p in pts]
-    root_coords = [free.getCoordinateSet().get(c) for c in ROOT_COORDINATES]
-    root_idx = [mob[c] for c in ROOT_COORDINATES]
 
     def point_positions(st: Any) -> np.ndarray:
         free.realizePosition(st)
@@ -341,29 +396,13 @@ def _solve_grf_frames(
             ]
         )
 
-    forces = np.zeros((n, len(pts), 3))
-    spins = np.zeros((n, len(pts)))
-    feet = tuple(p.foot for p in pts)
-    world = np.zeros((n, len(pts), 3))
-    required = np.zeros((n, 6))
-    resid = np.zeros(n)
-    return {
-        "solver": solver,
-        "point_positions": point_positions,
-        "root_idx": root_idx,
-        "root_coords": root_coords,
-        "forces": forces,
-        "spins": spins,
-        "feet": feet,
-        "world": world,
-        "required": required,
-        "resid": resid,
-        "mu": mu,
-        "height_tol_m": height_tol_m,
-        "ridge": ridge,
-        "temporal_weight": temporal_weight,
-        "wrench_equality_scale": wrench_equality_scale,
-    }
+    return _FrameContext(
+        solver=osim.InverseDynamicsSolver(free),
+        point_positions=point_positions,
+        root_idx=[mob[c] for c in ROOT_COORDINATES],
+        root_coords=[free.getCoordinateSet().get(c) for c in ROOT_COORDINATES],
+        feet=tuple(p.foot for p in pts),
+    )
 
 
 def estimate_ground_reactions(
@@ -372,12 +411,7 @@ def estimate_ground_reactions(
     coords: dict[str, np.ndarray],
     points: tuple[ContactPoint, ...] | None = None,
     *,
-    mu: float = DEFAULT_FRICTION,
-    height_tol_m: float = DEFAULT_CONTACT_HEIGHT_TOL_M,
-    ridge: float = DEFAULT_RIDGE,
-    keep_external: bool = False,
-    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT,
-    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE,
+    settings: GroundReactionSettings | None = None,
 ) -> dict[str, Any]:
     """Estimate point ground-reaction forces from prescribed kinematics.
 
@@ -386,29 +420,25 @@ def estimate_ground_reactions(
         times: ``(N,)`` uniformly sampled, smooth kinematics.
         coords: ``{coordinate: (N,)}`` values (rad / m) for every coordinate.
         points: sole points (default heel/ball of both feet).
-        mu: friction coefficient.
-        height_tol_m: a point is in contact when within this of the floor.
-        ridge: min-norm weight spreading force over the available sole points.
-        keep_external: leave ``ExternalForce`` elements already in ``model``
-            (e.g. a club hand wrench) applied, so the ground supplies only
-            what they do not; the state time is then set per frame.
-        temporal_weight: temporal continuity regularization weight ``lambda``.
-        wrench_equality_scale: weight scaling the net-wrench equality block
-            (default ``1e4``; see ``DEFAULT_WRENCH_EQUALITY_SCALE``).
+        settings: friction, contact tolerance, ridge, external-load and
+            temporal/equality weights; defaults to ``GroundReactionSettings()``.
+            With ``keep_external`` the ``ExternalForce`` elements already in
+            ``model`` stay applied and the state time is set per frame.
 
     Returns:
         dict with ``forces (N, P, 3)``, ``spins (N, P)``, ``points_world (N, P, 3)``, ``floor_y``,
         ``residual_norm (N,)``, ``required (N, 6)``, ``active (N, P)``.
     """
-    TemporalWrenchConfig(
-        temporal_weight=temporal_weight,
-        wrench_equality_scale=wrench_equality_scale,
+    cfg = settings or GroundReactionSettings()
+    require(
+        isinstance(cfg, GroundReactionSettings),
+        "settings must be a GroundReactionSettings",
     )
     import_opensim()
     pts = points or default_contact_points()
     n = len(times)
     require(n > 12, "need at least 13 frames")
-    free = _force_free_copy(model, keep_external=keep_external)
+    free = _force_free_copy(model, keep_external=cfg.keep_external)
     state = free.initSystem()
     names = [c.getName() for c in free.getCoordinateSet()]
     require(all(k in coords for k in names), "coords must cover every model coordinate")
@@ -416,38 +446,34 @@ def estimate_ground_reactions(
     dt = float(np.mean(np.diff(times)))
     vel = {k: np.gradient(v, dt) for k, v in coords.items()}
     acc = {k: np.gradient(v, dt) for k, v in vel.items()}
-    opts = (mu, height_tol_m, ridge, temporal_weight, wrench_equality_scale)
-    ctx = _solve_grf_frames(free, state, mob, coords, pts, opts)
-    forces, spins, world = ctx["forces"], ctx["spins"], ctx["world"]
-    required, resid = ctx["required"], ctx["resid"]
+    ctx = _frame_context(free, mob, pts)
+    forces = np.zeros((n, len(pts), 3))
+    spins = np.zeros((n, len(pts)))
+    world = np.zeros((n, len(pts), 3))
+    required = np.zeros((n, 6))
+    resid = np.zeros(n)
     for k in range(n):
         state.setTime(float(times[k]))
         udot = _set_frame(free, state, mob, coords, vel, acc, k)
-        tau = ctx["solver"].solve(state, udot).to_numpy()
-        required[k] = tau[ctx["root_idx"]]
-        base = ctx["point_positions"](state)
+        tau = ctx.solver.solve(state, udot).to_numpy()
+        required[k] = tau[ctx.root_idx]
+        base = ctx.point_positions(state)
         world[k] = base
-        jac = _root_jacobian(
-            ctx["root_coords"], state, ctx["point_positions"], len(pts)
-        )
-        spin_gen = _spin_generalised(free, ctx["root_coords"], state)
-        active = base[:, 1] <= base[:, 1].min() + height_tol_m
+        jac = _root_jacobian(ctx.root_coords, state, ctx.point_positions, len(pts))
+        spin_gen = _spin_generalised(free, ctx.root_coords, state)
+        active = base[:, 1] <= base[:, 1].min() + cfg.height_tol_m
         forces[k], spins[k], resid[k] = solve_contact_forces(
             required[k],
             jac,
             active,
-            feet=ctx["feet"],
+            feet=ctx.feet,
             spin_generalised=spin_gen,
-            mu=mu,
-            ridge=ridge,
-            temporal=TemporalWrenchConfig(
-                prev_forces=forces[k - 1] if k > 0 else None,
-                temporal_weight=temporal_weight,
-                wrench_equality_scale=wrench_equality_scale,
-            ),
+            mu=cfg.mu,
+            ridge=cfg.ridge,
+            temporal=cfg.temporal(forces[k - 1] if k > 0 else None),
         )
-    floor_y = float(world[:, :, 1].min())
-    act = world[:, :, 1] <= floor_y + height_tol_m
+    floor_y = float(np.min(world[:, :, 1]))
+    act = world[:, :, 1] <= floor_y + cfg.height_tol_m
     return {
         "forces": forces,
         "spins": spins,

@@ -217,15 +217,6 @@
       "issue": 15029,
       "reason": "Issue #11767 (GCV-20): split_time_s is one explicit optional keyword added to the existing public computed-torque tracking API so the reference rates can be differentiated on each side of the ball impact. It is threaded through several callers (pipeline/dynamics.py, same_input/reference.py) as the same named keyword, so folding it into an options object is a wider call-site migration than this acceptance change; track that consolidation before this exception expires (10 > 8 budget). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12. Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
-    },
-    {
-      "path": "src/engines/physics_engines/opensim/python/musculoskeletal_grf.py",
-      "symbol": "estimate_ground_reactions",
-      "rule": "parameters",
-      "owner": "@D-sorganization/physics-team",
-      "issue": 15776,
-      "reason": "Issue #15776: added keyword-only temporal_weight and wrench_equality_scale to the existing 8-parameter public estimate_ground_reactions API so pipeline callers can enable temporal continuity regularization without breaking existing keyword arguments (10 > 8 budget).",
-      "expires_on": "2027-01-31"
     }
   ]
 }

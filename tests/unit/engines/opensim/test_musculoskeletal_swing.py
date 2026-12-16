@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +12,12 @@ import numpy as np
 import pytest
 from src.engines.physics_engines.opensim.python import musculoskeletal_swing as ms
 from src.engines.physics_engines.opensim.python.musculoskeletal_grf import (
+    DEFAULT_CONTACT_HEIGHT_TOL_M,
+    DEFAULT_FRICTION,
+    DEFAULT_RIDGE,
+    DEFAULT_TEMPORAL_WEIGHT,
+    DEFAULT_WRENCH_EQUALITY_SCALE,
+    GroundReactionSettings,
     TemporalWrenchConfig,
     default_contact_points,
     friction_generators,
@@ -18,9 +27,31 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_solvers import (
     SolveWindow,
     summarize_solution,
 )
+from src.shared.python.contracts import (
+    ContractLevel,
+    PreconditionError,
+    get_contract_level,
+    set_contract_level,
+)
 from tests.helpers.opensim_support import require_opensim
 
 pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+ARCHITECTURE_BUDGET = REPO_ROOT / "scripts" / "config" / "architecture_budget.json"
+
+
+@pytest.fixture(autouse=True)
+def _enforce_contracts() -> Iterator[None]:
+    """Pin DbC enforcement so precondition tests also hold under ``python -O``.
+
+    ``require`` is switched off when the contract level resolves to OFF, which is
+    the default under ``-O``; the tests check the contracts, not that default.
+    """
+    previous = get_contract_level()
+    set_contract_level(ContractLevel.ENFORCE)
+    yield
+    set_contract_level(previous)
 
 
 def test_muscle_group_and_side() -> None:
@@ -209,6 +240,7 @@ def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(
     import src.engines.physics_engines.opensim.python.musculoskeletal_grf as grf_mod
 
     recorded: list[TemporalWrenchConfig | None] = []
+    forwarded: list[tuple[float, float]] = []
 
     class _ArrObj:
         def __init__(self, arr: np.ndarray) -> None:
@@ -338,9 +370,12 @@ def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(
         active: np.ndarray,
         *,
         temporal: TemporalWrenchConfig | None = None,
+        mu: float = DEFAULT_FRICTION,
+        ridge: float = DEFAULT_RIDGE,
         **_kwargs: Any,
     ) -> tuple[np.ndarray, np.ndarray, float]:
         recorded.append(temporal)
+        forwarded.append((mu, ridge))
         n_pts = jacobians.shape[0]
         return np.ones((n_pts, 3)) * 100.0, np.zeros(n_pts), 0.0
 
@@ -352,10 +387,12 @@ def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(
         _FakeModel(),
         times,
         coords,
-        temporal_weight=0.25,
-        wrench_equality_scale=5e3,
+        settings=GroundReactionSettings(
+            mu=0.8, ridge=1e-3, temporal_weight=0.25, wrench_equality_scale=5e3
+        ),
     )
     assert len(recorded) == 15
+    assert forwarded == [(pytest.approx(0.8), pytest.approx(1e-3))] * 15
     assert recorded[0] is not None and recorded[0].prev_forces is None
     assert recorded[1] is not None and recorded[1].prev_forces is not None
     assert all(
@@ -364,6 +401,66 @@ def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(
         and cfg.wrench_equality_scale == pytest.approx(5e3)
         for cfg in recorded
     )
+
+
+@pytest.mark.parametrize("field", ["temporal_weight", "wrench_equality_scale"])
+@pytest.mark.parametrize("bad", [True, False, "1.0", None, [1.0]])
+def test_temporal_config_rejects_bool_and_non_real(field: str, bad: Any) -> None:
+    """A bool or non-number weight fails closed with a named PreconditionError."""
+    with pytest.raises(PreconditionError, match=field):
+        TemporalWrenchConfig(**{field: bad})
+
+
+def test_ground_reaction_settings_defaults_come_from_module_settings() -> None:
+    settings = GroundReactionSettings()
+    assert settings.mu == DEFAULT_FRICTION
+    assert settings.height_tol_m == DEFAULT_CONTACT_HEIGHT_TOL_M
+    assert settings.ridge == DEFAULT_RIDGE
+    assert settings.keep_external is False
+    assert settings.temporal_weight == DEFAULT_TEMPORAL_WEIGHT
+    assert settings.wrench_equality_scale == DEFAULT_WRENCH_EQUALITY_SCALE
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("mu", 0.0),
+        ("mu", True),
+        ("height_tol_m", -1e-3),
+        ("height_tol_m", float("nan")),
+        ("ridge", 0.0),
+        ("ridge", "x"),
+        ("keep_external", 1),
+        ("temporal_weight", -1.0),
+        ("temporal_weight", True),
+        ("wrench_equality_scale", float("inf")),
+    ],
+)
+def test_ground_reaction_settings_reject_bad_values(field: str, bad: Any) -> None:
+    with pytest.raises(PreconditionError, match=field):
+        GroundReactionSettings(**{field: bad})
+
+
+def test_estimate_ground_reactions_signature_fits_the_parameter_budget() -> None:
+    """Tuning keywords are grouped in ``GroundReactionSettings`` (no exception)."""
+    import src.engines.physics_engines.opensim.python.musculoskeletal_grf as grf_mod
+
+    budget = json.loads(ARCHITECTURE_BUDGET.read_text(encoding="utf-8"))
+    params = inspect.signature(grf_mod.estimate_ground_reactions).parameters
+    assert len(params) <= budget["max_parameters"]
+    assert "settings" in params
+    assert not {"mu", "ridge", "temporal_weight", "wrench_equality_scale"} & set(params)
+    assert not any(
+        entry["symbol"] == "estimate_ground_reactions" for entry in budget["exceptions"]
+    )
+
+
+def test_frame_context_takes_only_what_it_uses() -> None:
+    """The per-frame helper has no unused ``state`` or settings tuple."""
+    import src.engines.physics_engines.opensim.python.musculoskeletal_grf as grf_mod
+
+    params = inspect.signature(grf_mod._frame_context).parameters
+    assert list(params) == ["free", "mob", "pts"]
 
 
 def test_default_contact_points_cover_both_feet() -> None:
