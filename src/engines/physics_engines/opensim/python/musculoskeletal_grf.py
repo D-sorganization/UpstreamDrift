@@ -61,6 +61,10 @@ class TemporalWrenchConfig:
     wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE
 
     def __post_init__(self) -> None:
+        if self.prev_forces is not None:
+            arr = np.array(self.prev_forces, dtype=float, copy=True)
+            arr.setflags(write=False)
+            object.__setattr__(self, "prev_forces", arr)
         require(
             bool(np.isfinite(self.temporal_weight)) and self.temporal_weight >= 0.0,
             "temporal_weight must be finite and non-negative",
@@ -308,52 +312,25 @@ def _set_frame(
     return udot
 
 
-def estimate_ground_reactions(
-    model: Any,
-    times: np.ndarray,
+def _solve_grf_frames(
+    free: Any,
+    state: Any,
+    mob: dict[str, int],
     coords: dict[str, np.ndarray],
-    points: tuple[ContactPoint, ...] | None = None,
-    *,
-    mu: float = DEFAULT_FRICTION,
-    height_tol_m: float = DEFAULT_CONTACT_HEIGHT_TOL_M,
-    ridge: float = DEFAULT_RIDGE,
-    keep_external: bool = False,
+    pts: tuple[ContactPoint, ...],
+    opts: tuple[float, float, float, float, float],
 ) -> dict[str, Any]:
-    """Estimate point ground-reaction forces from prescribed kinematics.
-
-    Args:
-        model: musculoskeletal model (initialised).
-        times: ``(N,)`` uniformly sampled, smooth kinematics.
-        coords: ``{coordinate: (N,)}`` values (rad / m) for every coordinate.
-        points: sole points (default heel/ball of both feet).
-        mu: friction coefficient.
-        height_tol_m: a point is in contact when within this of the floor.
-        ridge: min-norm weight spreading force over the available sole points.
-        keep_external: leave ``ExternalForce`` elements already in ``model``
-            (e.g. a club hand wrench) applied, so the ground supplies only
-            what they do not; the state time is then set per frame.
-
-    Returns:
-        dict with ``forces (N, P, 3)``, ``spins (N, P)``, ``points_world (N, P, 3)``, ``floor_y``,
-        ``residual_norm (N,)``, ``required (N, 6)``, ``active (N, P)``.
-    """
+    """Run the per-frame inverse-dynamics + contact-NNLS loop for ``estimate_ground_reactions``."""
     osim = import_opensim()
-    pts = points or default_contact_points()
-    n = len(times)
-    require(n > 12, "need at least 13 frames")
-    free = _force_free_copy(model, keep_external=keep_external)
-    state = free.initSystem()
-    names = [c.getName() for c in free.getCoordinateSet()]
-    require(all(k in coords for k in names), "coords must cover every model coordinate")
-    mob = _mobility_indices(free, state, names)
-    dt = float(np.mean(np.diff(times)))
-    vel = {k: np.gradient(v, dt) for k, v in coords.items()}
-    acc = {k: np.gradient(v, dt) for k, v in vel.items()}
-    root_idx = [mob[c] for c in ROOT_COORDINATES]
+    mu, height_tol_m, ridge, temporal_weight, wrench_equality_scale = opts
+    dt = float(np.mean(np.diff(next(iter(coords.values()))))) if False else 0.0
+    del dt
+    n = len(next(iter(coords.values())))
     solver = osim.InverseDynamicsSolver(free)
     bodies = [free.getBodySet().get(p.body) for p in pts]
     locals_ = [osim.Vec3(*p.local) for p in pts]
     root_coords = [free.getCoordinateSet().get(c) for c in ROOT_COORDINATES]
+    root_idx = [mob[c] for c in ROOT_COORDINATES]
 
     def point_positions(st: Any) -> np.ndarray:
         free.realizePosition(st)
@@ -370,27 +347,104 @@ def estimate_ground_reactions(
     world = np.zeros((n, len(pts), 3))
     required = np.zeros((n, 6))
     resid = np.zeros(n)
+    return {
+        "solver": solver,
+        "point_positions": point_positions,
+        "root_idx": root_idx,
+        "root_coords": root_coords,
+        "forces": forces,
+        "spins": spins,
+        "feet": feet,
+        "world": world,
+        "required": required,
+        "resid": resid,
+        "mu": mu,
+        "height_tol_m": height_tol_m,
+        "ridge": ridge,
+        "temporal_weight": temporal_weight,
+        "wrench_equality_scale": wrench_equality_scale,
+    }
+
+
+def estimate_ground_reactions(
+    model: Any,
+    times: np.ndarray,
+    coords: dict[str, np.ndarray],
+    points: tuple[ContactPoint, ...] | None = None,
+    *,
+    mu: float = DEFAULT_FRICTION,
+    height_tol_m: float = DEFAULT_CONTACT_HEIGHT_TOL_M,
+    ridge: float = DEFAULT_RIDGE,
+    keep_external: bool = False,
+    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT,
+    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE,
+) -> dict[str, Any]:
+    """Estimate point ground-reaction forces from prescribed kinematics.
+
+    Args:
+        model: musculoskeletal model (initialised).
+        times: ``(N,)`` uniformly sampled, smooth kinematics.
+        coords: ``{coordinate: (N,)}`` values (rad / m) for every coordinate.
+        points: sole points (default heel/ball of both feet).
+        mu: friction coefficient.
+        height_tol_m: a point is in contact when within this of the floor.
+        ridge: min-norm weight spreading force over the available sole points.
+        keep_external: leave ``ExternalForce`` elements already in ``model``
+            (e.g. a club hand wrench) applied, so the ground supplies only
+            what they do not; the state time is then set per frame.
+        temporal_weight: temporal continuity regularization weight ``lambda``.
+        wrench_equality_scale: weight scaling the net-wrench equality block
+            (default ``1e4``; see ``DEFAULT_WRENCH_EQUALITY_SCALE``).
+
+    Returns:
+        dict with ``forces (N, P, 3)``, ``spins (N, P)``, ``points_world (N, P, 3)``, ``floor_y``,
+        ``residual_norm (N,)``, ``required (N, 6)``, ``active (N, P)``.
+    """
+    TemporalWrenchConfig(
+        temporal_weight=temporal_weight,
+        wrench_equality_scale=wrench_equality_scale,
+    )
+    import_opensim()
+    pts = points or default_contact_points()
+    n = len(times)
+    require(n > 12, "need at least 13 frames")
+    free = _force_free_copy(model, keep_external=keep_external)
+    state = free.initSystem()
+    names = [c.getName() for c in free.getCoordinateSet()]
+    require(all(k in coords for k in names), "coords must cover every model coordinate")
+    mob = _mobility_indices(free, state, names)
+    dt = float(np.mean(np.diff(times)))
+    vel = {k: np.gradient(v, dt) for k, v in coords.items()}
+    acc = {k: np.gradient(v, dt) for k, v in vel.items()}
+    opts = (mu, height_tol_m, ridge, temporal_weight, wrench_equality_scale)
+    ctx = _solve_grf_frames(free, state, mob, coords, pts, opts)
+    forces, spins, world = ctx["forces"], ctx["spins"], ctx["world"]
+    required, resid = ctx["required"], ctx["resid"]
     for k in range(n):
         state.setTime(float(times[k]))
         udot = _set_frame(free, state, mob, coords, vel, acc, k)
-        tau = solver.solve(state, udot).to_numpy()
-        # ID output is the root force needed to produce the motion: ground supplies it.
-        required[k] = tau[root_idx]
-        base = point_positions(state)
+        tau = ctx["solver"].solve(state, udot).to_numpy()
+        required[k] = tau[ctx["root_idx"]]
+        base = ctx["point_positions"](state)
         world[k] = base
-        jac = _root_jacobian(root_coords, state, point_positions, len(pts))
-        spin_gen = _spin_generalised(free, root_coords, state)
-        # sign: tau_root(F) = J^T F supplies the ground wrench.
+        jac = _root_jacobian(
+            ctx["root_coords"], state, ctx["point_positions"], len(pts)
+        )
+        spin_gen = _spin_generalised(free, ctx["root_coords"], state)
         active = base[:, 1] <= base[:, 1].min() + height_tol_m
         forces[k], spins[k], resid[k] = solve_contact_forces(
             required[k],
             jac,
             active,
-            feet=feet,
+            feet=ctx["feet"],
             spin_generalised=spin_gen,
             mu=mu,
             ridge=ridge,
-            temporal=TemporalWrenchConfig(prev_forces=forces[k - 1] if k > 0 else None),
+            temporal=TemporalWrenchConfig(
+                prev_forces=forces[k - 1] if k > 0 else None,
+                temporal_weight=temporal_weight,
+                wrench_equality_scale=wrench_equality_scale,
+            ),
         )
     floor_y = float(world[:, :, 1].min())
     act = world[:, :, 1] <= floor_y + height_tol_m

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -172,6 +173,197 @@ def test_solve_contact_forces_validates_temporal_preconditions() -> None:
             active,
             temporal=TemporalWrenchConfig(prev_forces=np.array([[0.0, np.nan, 0.0]])),
         )
+
+
+def test_temporal_wrench_config_stores_readonly_copy_of_prev_forces() -> None:
+    src = np.array([[1.0, 2.0, 3.0]])
+    cfg = TemporalWrenchConfig(prev_forces=src, temporal_weight=1e-2)
+    src[0, 1] = 999.0
+    assert cfg.prev_forces is not None
+    assert cfg.prev_forces[0, 1] == pytest.approx(2.0)
+    assert cfg.prev_forces.flags.writeable is False
+
+
+def test_default_wrench_equality_scale_achieves_near_zero_residual() -> None:
+    required = np.array([0.0, 0.0, 0.0, 50.0, 800.0, 0.0])
+    jac = np.zeros((2, 3, 6))
+    jac[:, 1, 4] = 1.0
+    jac[0, 1, 3] = 0.2
+    jac[1, 1, 3] = -0.2
+    active = np.array([True, True])
+    _, _, resid_unscaled = solve_contact_forces(
+        required,
+        jac,
+        active,
+        ridge=5e-2,
+        temporal=TemporalWrenchConfig(wrench_equality_scale=1.0),
+    )
+    _, _, resid_scaled = solve_contact_forces(required, jac, active, ridge=5e-2)
+    assert resid_scaled < 1e-6
+    assert resid_scaled < resid_unscaled * 1e-4
+
+
+def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.engines.physics_engines.opensim.python.musculoskeletal_grf as grf_mod
+
+    recorded: list[TemporalWrenchConfig | None] = []
+
+    class _ArrObj:
+        def __init__(self, arr: np.ndarray) -> None:
+            self._arr = arr
+
+        def to_numpy(self) -> np.ndarray:
+            return self._arr
+
+    class _FakeBody:
+        def __init__(self, pos: np.ndarray) -> None:
+            self._pos = pos
+
+        def findStationLocationInGround(self, _st: Any, _loc: Any) -> _ArrObj:
+            return _ArrObj(self._pos)
+
+    class _FakeCoord:
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        def getName(self) -> str:
+            return self._name
+
+        def setSpeedValue(self, _st: Any, _val: float) -> None:
+            return None
+
+        def setValue(self, _st: Any, _val: float, _enforce: bool = False) -> None:
+            return None
+
+    class _FakeSet:
+        def __init__(self, items: dict[str, Any]) -> None:
+            self._items = items
+
+        def __iter__(self) -> Any:
+            return iter(self._items.values())
+
+        def get(self, name: str) -> Any:
+            return self._items[name]
+
+    class _FakeU:
+        def setToZero(self) -> None:
+            return None
+
+        def to_numpy(self) -> np.ndarray:
+            return np.zeros(6)
+
+        def set(self, _idx: int, _val: float) -> None:
+            return None
+
+    class _FakeState:
+        def setTime(self, _t: float) -> None:
+            return None
+
+        def updU(self) -> _FakeU:
+            return _FakeU()
+
+        def getU(self) -> _FakeU:
+            return _FakeU()
+
+        def getNU(self) -> int:
+            return 6
+
+    class _FakeModel:
+        def __init__(self) -> None:
+            self._coords = _FakeSet(
+                {c: _FakeCoord(c) for c in grf_mod.ROOT_COORDINATES}
+            )
+            self._bodies = _FakeSet(
+                {
+                    "pelvis": _FakeBody(np.zeros(3)),
+                    "calcn_r": _FakeBody(np.zeros(3)),
+                    "toes_r": _FakeBody(np.zeros(3)),
+                    "calcn_l": _FakeBody(np.zeros(3)),
+                    "toes_l": _FakeBody(np.zeros(3)),
+                }
+            )
+
+        def initSystem(self) -> _FakeState:
+            return _FakeState()
+
+        def getCoordinateSet(self) -> _FakeSet:
+            return self._coords
+
+        def getBodySet(self) -> _FakeSet:
+            return self._bodies
+
+        def realizePosition(self, _st: Any) -> None:
+            return None
+
+        def realizeVelocity(self, _st: Any) -> None:
+            return None
+
+    class _FakeSolver:
+        def __init__(self, _model: Any) -> None:
+            pass
+
+        def solve(self, _st: Any, _udot: Any) -> _ArrObj:
+            return _ArrObj(np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0]))
+
+    class _FakeOsim:
+        InverseDynamicsSolver = _FakeSolver
+
+        @staticmethod
+        def Vec3(*vals: float) -> tuple[float, ...]:
+            return vals
+
+        @staticmethod
+        def Vector(_n: int, _val: float) -> _FakeU:
+            return _FakeU()
+
+    monkeypatch.setattr(grf_mod, "import_opensim", lambda: _FakeOsim)
+    monkeypatch.setattr(
+        grf_mod, "_force_free_copy", lambda model, keep_external=False: model
+    )
+    monkeypatch.setattr(
+        grf_mod,
+        "_mobility_indices",
+        lambda _m, _s, names: {n: i for i, n in enumerate(names)},
+    )
+    monkeypatch.setattr(
+        grf_mod, "_root_jacobian", lambda _rc, _s, _pp, n_pts: np.zeros((n_pts, 3, 6))
+    )
+    monkeypatch.setattr(grf_mod, "_spin_generalised", lambda _f, _rc, _s: np.zeros(6))
+
+    def _spy_solve(
+        required: np.ndarray,
+        jacobians: np.ndarray,
+        active: np.ndarray,
+        *,
+        temporal: TemporalWrenchConfig | None = None,
+        **_kwargs: Any,
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        recorded.append(temporal)
+        n_pts = jacobians.shape[0]
+        return np.ones((n_pts, 3)) * 100.0, np.zeros(n_pts), 0.0
+
+    monkeypatch.setattr(grf_mod, "solve_contact_forces", _spy_solve)
+
+    times = np.linspace(0.0, 0.14, 15)
+    coords = {c: np.zeros(15) for c in grf_mod.ROOT_COORDINATES}
+    grf_mod.estimate_ground_reactions(
+        _FakeModel(),
+        times,
+        coords,
+        temporal_weight=0.25,
+        wrench_equality_scale=5e3,
+    )
+    assert len(recorded) == 15
+    assert recorded[0] is not None and recorded[0].prev_forces is None
+    assert recorded[1] is not None and recorded[1].prev_forces is not None
+    assert all(
+        cfg is not None
+        and cfg.temporal_weight == pytest.approx(0.25)
+        and cfg.wrench_equality_scale == pytest.approx(5e3)
+        for cfg in recorded
+    )
 
 
 def test_default_contact_points_cover_both_feet() -> None:
