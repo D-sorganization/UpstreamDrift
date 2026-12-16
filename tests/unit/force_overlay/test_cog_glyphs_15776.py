@@ -13,6 +13,7 @@ from src.shared.python.force_overlay.cog_glyphs import (
     CogDisplayMode,
     CogGlyphSet,
     CogGlyphSettings,
+    CogMarkerGlyph,
     CogMassInclusion,
     build_cog_glyphs,
 )
@@ -153,3 +154,53 @@ def test_club_inclusion_without_club_inputs_fails_closed() -> None:
 def test_invalid_settings_raise(change: dict[str, object]) -> None:
     with pytest.raises((ValueError, TypeError)):
         _settings(**change)
+
+
+@pytest.mark.parametrize(
+    ("club_com", "error"),
+    [
+        ((math.nan, 0.0, 0.0), ValueError),
+        ((math.inf, 0.0, 0.0), ValueError),
+        ((0.0, 0.0), ValueError),
+        ((True, 0.0, 0.0), TypeError),
+        ("abc", TypeError),
+    ],
+    ids=["nan", "inf", "short", "bool", "str"],
+)
+def test_club_com_is_validated_even_when_golfer_only(
+    club_com: object, error: type[Exception]
+) -> None:
+    """Review 6381934505 #1: club inputs are validated whenever given."""
+    with pytest.raises(error):
+        build_cog_glyphs(**GOLFER, club_com_m=club_com)  # type: ignore[arg-type]
+
+
+def _marker_payload(**changes: object) -> dict[str, object]:
+    marker = build_cog_glyphs(**GOLFER).marker
+    if marker is None:
+        raise AssertionError("default settings must emit a marker")
+    return {**marker.to_dict(), **changes}
+
+
+def test_marker_round_trips_through_from_dict() -> None:
+    payload = _marker_payload()
+    assert CogMarkerGlyph.from_dict(payload).to_dict() == payload
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"halo_width_px": -5.0}, ValueError),
+        ({"camera_facing": 1}, TypeError),
+        ({"camera_facing": "false"}, TypeError),
+        ({"depth_test": 0}, TypeError),
+        ({"depth_test": None}, TypeError),
+    ],
+    ids=["negative-halo", "int-facing", "str-facing", "int-depth", "none-depth"],
+)
+def test_marker_from_dict_rejects_invalid_fields(
+    change: dict[str, object], error: type[Exception]
+) -> None:
+    """Review 6381934505 #2: from_dict enforces what CogGlyphSettings enforces."""
+    with pytest.raises(error):
+        CogMarkerGlyph.from_dict(_marker_payload(**change))

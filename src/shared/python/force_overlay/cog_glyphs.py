@@ -79,6 +79,19 @@ def _positive(value: object, name: str) -> float:
     return number
 
 
+def _non_negative(value: object, name: str) -> float:
+    number = _real(value, name)
+    if number < 0.0:
+        raise ValueError(f"{name} must be >= 0, got {value!r}")
+    return number
+
+
+def _flag(value: object, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, got {value!r}")
+    return value
+
+
 def _vec3(value: object, name: str) -> Vec3:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise TypeError(f"{name} must be a sequence of 3 numbers, got {value!r}")
@@ -118,8 +131,7 @@ class CogGlyphSettings:
                 f"inclusion must be a CogMassInclusion, got {self.inclusion!r}"
             )
         _positive(self.marker_screen_radius_px, "marker_screen_radius_px")
-        if _real(self.halo_width_px, "halo_width_px") < 0.0:
-            raise ValueError("halo_width_px must be >= 0")
+        _non_negative(self.halo_width_px, "halo_width_px")
         _positive(self.gravity_m_s2, "gravity_m_s2")
         if len(self.quadrant_rgba) != 2:
             raise ValueError("quadrant_rgba must hold exactly two colours")
@@ -162,11 +174,11 @@ class CogMarkerGlyph:
         return cls(
             center_m=_vec3(data["center_m"], "center_m"),
             screen_radius_px=_positive(data["screen_radius_px"], "screen_radius_px"),
-            halo_width_px=_real(data["halo_width_px"], "halo_width_px"),
+            halo_width_px=_non_negative(data["halo_width_px"], "halo_width_px"),
             quadrant_rgba=(quads[0], quads[1], quads[2], quads[3]),
             halo_rgba=_rgba(data["halo_rgba"], "halo_rgba"),
-            camera_facing=bool(data["camera_facing"]),
-            depth_test=bool(data["depth_test"]),
+            camera_facing=_flag(data["camera_facing"], "camera_facing"),
+            depth_test=_flag(data["depth_test"], "depth_test"),
         )
 
 
@@ -264,6 +276,8 @@ def build_cog_glyphs(
     golfer_mass = _positive(golfer_mass_kg, "golfer_mass_kg")
     if club_mass_kg is not None:
         _positive(club_mass_kg, "club_mass_kg")
+    if club_com_m is not None:
+        _vec3(club_com_m, "club_com_m")
     cog, total, club = _combined_cog(
         golfer_com, golfer_mass, club_com_m, club_mass_kg, cfg.inclusion
     )
