@@ -155,6 +155,7 @@ def _line(error: mod.MypyError) -> str:
     return f"{error.path}:{error.line}: {error.severity}: {error.message}{code}\n"
 
 
+@pytest.mark.unit
 def test_compare_to_baseline_ignores_line_shifts_in_the_same_file() -> None:
     """An edit above a baselined error moves its line; that is not new debt (#16743)."""
     baseline = [_error(line=12)]
@@ -166,6 +167,7 @@ def test_compare_to_baseline_ignores_line_shifts_in_the_same_file() -> None:
     assert stale_errors == []
 
 
+@pytest.mark.unit
 def test_compare_to_baseline_counts_repeated_diagnostics() -> None:
     """A second copy of a baselined diagnostic is new even if the first moved."""
     baseline = [_error(line=12)]
@@ -177,6 +179,7 @@ def test_compare_to_baseline_counts_repeated_diagnostics() -> None:
     assert stale_errors == []
 
 
+@pytest.mark.unit
 def test_compare_to_baseline_reports_a_fixed_repeated_diagnostic_as_stale() -> None:
     baseline = [_error(line=12), _error(line=30)]
     current = [_error(line=14)]

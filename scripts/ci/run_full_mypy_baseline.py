@@ -46,6 +46,7 @@ class MypyError:
 
     @property
     def key(self) -> str:
+        """Return a canonical JSON identity string for baseline comparison."""
         return json.dumps(
             {
                 "path": self.path,
@@ -60,6 +61,7 @@ class MypyError:
         )
 
     def to_json(self) -> dict[str, object]:
+        """Return the diagnostic as a JSON-serialisable mapping."""
         return {
             "path": self.path,
             "line": self.line,
