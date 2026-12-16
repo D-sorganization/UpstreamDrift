@@ -59,8 +59,13 @@ function toPolylinePoints(coords: Array<[number, number]>): string {
     .join(' ');
 }
 
+type MarkerEvent = 'topOfSwing' | 'impact';
+
 export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps) {
   const [frameIndex, setFrameIndex] = useState(0);
+  // The marker the user clicked. Event times rarely fall on the frame grid, so the
+  // label must come from the click, not from comparing frame.tS to the event time.
+  const [selectedEvent, setSelectedEvent] = useState<MarkerEvent | null>(null);
   const [showClaudePayload, setShowClaudePayload] = useState(false);
 
   const safeIndex = Math.min(Math.max(frameIndex, 0), Math.max(fixture.frames.length - 1, 0));
@@ -69,24 +74,25 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
 
   const deltaDeg = frame ? frame.trunkAngleDeg[1] - frame.trunkAngleDeg[0] : 0;
 
-  const activeEvent = useMemo(() => {
-    if (!frame) {
-      return 'none';
-    }
-    if (Math.abs(frame.tS - fixture.events.impactS) < 1e-6) {
-      return 'impact';
-    }
-    if (Math.abs(frame.tS - fixture.events.topOfSwingS) < 1e-6) {
-      return 'topOfSwing';
-    }
-    return 'scrub';
-  }, [frame, fixture.events.impactS, fixture.events.topOfSwingS]);
+  const eventTimeS =
+    selectedEvent === 'impact'
+      ? fixture.events.impactS
+      : selectedEvent === 'topOfSwing'
+        ? fixture.events.topOfSwingS
+        : null;
+
+  const jumpToEvent = (event: MarkerEvent) => {
+    const targetS = event === 'impact' ? fixture.events.impactS : fixture.events.topOfSwingS;
+    setFrameIndex(findNearestFrameIndex(fixture.frames, targetS));
+    setSelectedEvent(event);
+  };
 
   const handoffPayload = useMemo(
     () =>
       frame
         ? {
-            event: activeEvent,
+            event: selectedEvent ?? 'scrub',
+            eventTimeS,
             timeS: frame.tS,
             anglesDeg: {
               [runA.id]: frame.trunkAngleDeg[0],
@@ -96,7 +102,7 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
             provenance: fixture.provenance,
           }
         : null,
-    [activeEvent, deltaDeg, fixture.provenance, frame, runA.id, runB.id],
+    [selectedEvent, eventTimeS, deltaDeg, fixture.provenance, frame, runA.id, runB.id],
   );
 
   if (!frame) {
@@ -118,20 +124,10 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
           <span className="text-token-secondary">{runB.label}</span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              setFrameIndex(findNearestFrameIndex(fixture.frames, fixture.events.topOfSwingS))
-            }
-          >
+          <button type="button" onClick={() => jumpToEvent('topOfSwing')}>
             Top of Swing
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              setFrameIndex(findNearestFrameIndex(fixture.frames, fixture.events.impactS))
-            }
-          >
+          <button type="button" onClick={() => jumpToEvent('impact')}>
             Impact
           </button>
         </div>
@@ -167,7 +163,10 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
           min={0}
           max={fixture.frames.length - 1}
           value={safeIndex}
-          onChange={(e) => setFrameIndex(Number(e.target.value))}
+          onChange={(e) => {
+            setFrameIndex(Number(e.target.value));
+            setSelectedEvent(null);
+          }}
           className="flex-1"
         />
         <span data-testid="frame-delta-deg" className="text-sm font-semibold">

@@ -1,10 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import {
-  ComparisonReplayViewer,
-  type ComparisonReplayFixture,
-} from './ComparisonReplayViewer';
+import { ComparisonReplayViewer, type ComparisonReplayFixture } from './ComparisonReplayViewer';
 
 const SAMPLE_FIXTURE: ComparisonReplayFixture = {
   version: '1.0.0',
@@ -67,6 +64,35 @@ const SAMPLE_FIXTURE: ComparisonReplayFixture = {
   ],
 };
 
+const segment = (tipX: number): [Array<[number, number]>, Array<[number, number]>] => [
+  [
+    [0, 0],
+    [tipX, 1],
+  ],
+  [
+    [0, 0],
+    [tipX + 0.05, 1],
+  ],
+];
+
+// Event times sit between frames, as on sampled data (frame step 0.1 s).
+const OFF_GRID_FIXTURE: ComparisonReplayFixture = {
+  ...SAMPLE_FIXTURE,
+  events: { topOfSwingS: 0.137, impactS: 0.268 },
+  frames: [
+    { tS: 0.0, trunkAngleDeg: [12.0, 12.0], skeletons2d: segment(0) },
+    { tS: 0.1, trunkAngleDeg: [34.5, 38.0], skeletons2d: segment(-0.2) },
+    { tS: 0.2, trunkAngleDeg: [30.0, 26.0], skeletons2d: segment(-0.1) },
+    { tS: 0.3, trunkAngleDeg: [22.0, 31.5], skeletons2d: segment(0.18) },
+    { tS: 0.4, trunkAngleDeg: [10.0, 9.96], skeletons2d: segment(0.3) },
+  ],
+};
+
+function openPayload(): Record<string, unknown> {
+  fireEvent.click(screen.getByRole('button', { name: /Ask Claude about this frame/i }));
+  return JSON.parse(screen.getByTestId('claude-handoff-payload').textContent ?? '');
+}
+
 describe('ComparisonReplayViewer (#15800)', () => {
   it('renders both runs, 2D skeleton SVG, and jumps to Impact on marker click', () => {
     render(<ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />);
@@ -79,18 +105,69 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.getByTestId('frame-delta-deg')).toHaveTextContent('+9.5 deg');
   });
 
-  it('reveals exact frame angles, delta, event, and provenance on Ask Claude click', () => {
-    render(<ComparisonReplayViewer fixture={SAMPLE_FIXTURE} />);
+  it('names the clicked event in the payload when event times are off the frame grid', () => {
+    render(<ComparisonReplayViewer fixture={OFF_GRID_FIXTURE} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Impact$/i }));
+    expect(openPayload()).toEqual({
+      event: 'impact',
+      eventTimeS: 0.268,
+      timeS: 0.3,
+      anglesDeg: { coupled: 22.0, free: 31.5 },
+      deltaDeg: 9.5,
+      provenance: SAMPLE_FIXTURE.provenance,
+    });
+  });
+
+  it('labels Top of Swing off-grid, then reverts to scrub after the scrubber moves', () => {
+    render(<ComparisonReplayViewer fixture={OFF_GRID_FIXTURE} />);
 
     fireEvent.click(screen.getByRole('button', { name: /Top of Swing/i }));
-    fireEvent.click(
-      screen.getByRole('button', { name: /Ask Claude about this frame/i }),
-    );
+    const top = openPayload();
+    expect(top.event).toBe('topOfSwing');
+    expect(top.eventTimeS).toBe(0.137);
+    expect(top.timeS).toBe(0.1);
 
-    const payload = screen.getByTestId('claude-handoff-payload');
-    expect(payload).toHaveTextContent('topOfSwing');
-    expect(payload).toHaveTextContent('34.5');
-    expect(payload).toHaveTextContent('38');
-    expect(payload).toHaveTextContent('D-sorganization/UpstreamDrift');
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '2' } });
+    const scrubbed = JSON.parse(screen.getByTestId('claude-handoff-payload').textContent ?? '');
+    expect(scrubbed.event).toBe('scrub');
+    expect(scrubbed.eventTimeS).toBeNull();
+    expect(scrubbed.timeS).toBe(0.2);
+  });
+
+  it('scrubs frames and shows signed deltas, including negative and tiny negative', () => {
+    render(<ComparisonReplayViewer fixture={OFF_GRID_FIXTURE} />);
+    const slider = screen.getByRole('slider');
+    const delta = screen.getByTestId('frame-delta-deg');
+
+    expect(delta.textContent).toBe('+0.0 deg');
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(screen.getByText('t = 0.20s')).toBeInTheDocument();
+    expect(delta.textContent).toBe('-4.0 deg');
+    fireEvent.change(slider, { target: { value: '4' } });
+    expect(delta.textContent).toBe('-0.0 deg');
+    fireEvent.change(slider, { target: { value: '1' } });
+    expect(delta.textContent).toBe('+3.5 deg');
+  });
+
+  it('keeps the payload hidden until the button is clicked and hides it again on toggle', () => {
+    render(<ComparisonReplayViewer fixture={OFF_GRID_FIXTURE} />);
+    const ask = screen.getByRole('button', {
+      name: /Ask Claude about this frame/i,
+    });
+
+    expect(screen.queryByTestId('claude-handoff-payload')).toBeNull();
+    fireEvent.click(ask);
+    expect(screen.getByTestId('claude-handoff-payload')).toBeInTheDocument();
+    fireEvent.click(ask);
+    expect(screen.queryByTestId('claude-handoff-payload')).toBeNull();
+  });
+
+  it('renders the empty-frames fallback without a scrubber or payload control', () => {
+    render(<ComparisonReplayViewer fixture={{ ...SAMPLE_FIXTURE, frames: [] }} />);
+
+    expect(screen.getByText('No replay frames available.')).toBeInTheDocument();
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ask Claude/i })).toBeNull();
   });
 });
