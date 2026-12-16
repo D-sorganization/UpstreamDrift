@@ -84,8 +84,18 @@ def test_live_gate_covers_analysis_reporting_and_playback() -> None:
         ("from pinocchio import rnea\n", "pinocchio"),
         ("from src.engines.physics_engines import x\n", "src.engines.physics_engines"),
         ("def f():\n    import mujoco  # lazy\n    return mujoco\n", "mujoco"),
+        ("from src import engines\n", "src.engines"),
+        ("from src.engines import physics_engines as pe\n", "src.engines"),
     ],
-    ids=["import", "dotted", "from", "engines-prefix", "lazy"],
+    ids=[
+        "import",
+        "dotted",
+        "from",
+        "engines-prefix",
+        "lazy",
+        "from-parent",
+        "from-alias",
+    ],
 )
 def test_a_new_direct_engine_import_is_a_violation(
     tmp_path: Path, source: str, module: str
@@ -195,3 +205,12 @@ def test_cli_exit_codes(tmp_path: Path) -> None:
     _write(tmp_path, "pkg/reporting/y.py", "")
     config_path = _write(tmp_path, "gate.json", json.dumps(_config_dict()))
     assert main(["--repo-root", str(tmp_path), "--config", str(config_path)]) == 1
+
+
+def test_from_parent_import_flags_only_the_forbidden_name(tmp_path: Path) -> None:
+    """``from src import shared, engines`` reports ``src.engines`` and nothing else."""
+    _write(tmp_path, "pkg/analysis/parent.py", "from src import shared, engines\n")
+    result = check_engine_imports(tmp_path, _config(_config_dict()))
+    assert result.violations == (
+        EngineImportViolation("pkg/analysis/parent.py", "src.engines", 1),
+    )

@@ -141,14 +141,26 @@ def load_gate_config(path: Path) -> EngineImportGateConfig:
     )
 
 
-def _absolute_imports(path: Path) -> list[tuple[str, int]]:
+def _engine_imports(
+    path: Path, config: EngineImportGateConfig
+) -> list[tuple[str, int]]:
+    """Forbidden absolute imports in ``path`` as ``(module, line)`` pairs.
+
+    ``from pkg import name`` is reported as ``pkg`` when ``pkg`` itself is
+    forbidden, else as ``pkg.name`` for each imported name that is, so
+    ``from src import engines`` cannot slip past the ``src.engines`` prefix.
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found: list[tuple[str, int]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            found.extend((alias.name, node.lineno) for alias in node.names)
+            names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            found.append((node.module, node.lineno))
+            qualified = [f"{node.module}.{alias.name}" for alias in node.names]
+            names = [node.module] if config.is_forbidden(node.module) else qualified
+        else:
+            continue
+        found.extend((name, node.lineno) for name in names if config.is_forbidden(name))
     return found
 
 
@@ -172,9 +184,7 @@ def check_engine_imports(
         for path in sorted(base.rglob("*.py")):
             files_scanned += 1
             relative = path.relative_to(repo_root).as_posix()
-            for module, line in _absolute_imports(path):
-                if not config.is_forbidden(module):
-                    continue
+            for module, line in _engine_imports(path, config):
                 seen_pairs.add((relative, module))
                 if (relative, module) not in config.grandfathered:
                     violations.append(EngineImportViolation(relative, module, line))
