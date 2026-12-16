@@ -182,3 +182,12 @@ def test_rejects_non_finite_or_misshapen_arrays() -> None:
     arrays["kp"] = np.asarray(arrays["kp"])[:-1]
     with pytest.raises(ValueError, match="kp"):
         audit_feedback_opposition(replace(bundle, arrays=arrays))
+
+
+@pytest.mark.parametrize("name", ["time", "tau_cmd", "q_rollout", "kp", "kd"])
+def test_missing_array_is_named_as_missing(name: str) -> None:
+    """A bundle array dropped after construction fails closed, naming the array."""
+    bundle = _bundle()
+    del bundle.arrays[name]
+    with pytest.raises(ValueError, match=rf"{name}.*missing"):
+        audit_feedback_opposition(bundle)

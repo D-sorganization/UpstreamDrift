@@ -116,19 +116,26 @@ class FeedbackOppositionAudit:
         return bool(self.indicating_joints)
 
 
+def _recorded_array(bundle: SolutionBundle, name: str) -> NDArray[np.float64]:
+    """Return the finite recorded array ``name``; a missing one raises ``ValueError``."""
+    if name not in bundle.arrays:
+        raise ValueError(f"{name} is missing from the bundle arrays")
+    return finite_real_array(bundle.arrays[name], name)
+
+
 def _bundle_arrays(bundle: SolutionBundle) -> dict[str, NDArray[np.float64]]:
     """Return the finite trajectory, gain and time arrays with checked shapes."""
     joints = len(bundle.joint_order)
-    time = finite_real_array(bundle.arrays.get("time"), "time")
+    time = _recorded_array(bundle, "time")
     if time.ndim != 1 or time.size < 2 or not np.all(np.diff(time) > 0.0):
         raise ValueError("time must be strictly increasing with at least two samples")
     out = {"time": time}
     for name in _TRAJECTORY_ARRAYS:
-        out[name] = finite_real_array(bundle.arrays.get(name), name)
+        out[name] = _recorded_array(bundle, name)
         if out[name].shape != (time.size, joints):
             raise ValueError(f"{name} must have shape {(time.size, joints)}")
     for name in _GAIN_ARRAYS:
-        out[name] = finite_real_array(bundle.arrays.get(name), name)
+        out[name] = _recorded_array(bundle, name)
         if out[name].shape != (joints,):
             raise ValueError(f"{name} must have shape {(joints,)}")
     return out
