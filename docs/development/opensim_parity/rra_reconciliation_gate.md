@@ -86,13 +86,21 @@ Numeric limits must be finite and above 0, and bool is rejected.
   `converged`, `segment_names`, `swing_id`, `bounds_status` and the full
   settings. Two models or segment sets therefore never share a
   `receipt_sha256`.
+- A receipt never passes without convergence, and every metric on it is a
+  finite float ≥ 0. `verify_rra_receipt(receipt, settings=...)` re-checks a
+  stored receipt: the settings digest, the track, frame and bounds status,
+  the receipt digest, and that the recorded verdict follows from the
+  recorded metrics under those settings.
 
 ## Numerical Method
 
 No solver: closed-form reductions on validated float64 copies. Inputs that are
 bool, complex, object-typed, NaN or ±inf are rejected before any metric is
-computed. The receipt hash is SHA-256 over the sorted-key JSON of the receipt
-body and the settings, with −0.0 normalised to +0.0
+computed. A finite input so extreme that a metric overflows float64 (a
+subnormal pre-RRA mass, residual rows near 1e308) raises
+`RraNumericContractError` naming that input. `settings_sha256` is SHA-256 over
+the sorted-key JSON of the settings, and `receipt_sha256` is SHA-256 over the
+sorted-key JSON of every other receipt field, with −0.0 normalised to +0.0
 (`gate_common.receipt_sha256`).
 
 ## Limitations

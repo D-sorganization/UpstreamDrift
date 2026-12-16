@@ -45,6 +45,7 @@ __all__ = [
     "RraReconciliationSettings",
     "RraSettingsError",
     "evaluate_track_b_rra_gate",
+    "verify_rra_receipt",
 ]
 
 CALCULATION_REFERENCE = "docs/development/opensim_parity/rra_reconciliation_gate.md"
@@ -52,6 +53,7 @@ BOUNDS_STATUSES = ("provisional",)
 # Well-formed placeholder replaced by the real digest once every field is known.
 _UNSEALED_DIGEST = "0" * 64
 _MAX_RELATIVE_DELTA = 1.0  # a relative mass change is a fraction of the mass
+_MIN_NODES = 2  # an RMS over residual nodes needs at least two samples
 _RELATIVE_FIELDS = ("max_segment_mass_rel_delta", "max_total_mass_rel_delta")
 _LIMIT_FIELDS = (
     *_RELATIVE_FIELDS,
@@ -96,7 +98,10 @@ def _settings_float(name: str, value: object) -> float:
     """Return ``value`` as a finite float > 0; reject bool and non-real values."""
     if _is_bool(value) or not isinstance(value, numbers.Real):
         raise RraSettingsError(f"{name} must be a finite positive number: {value!r}")
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError as error:
+        raise RraSettingsError(f"{name} does not fit in a float: {value!r}") from error
     if not math.isfinite(val) or val <= 0.0:
         raise RraSettingsError(f"{name} must be finite and > 0: {value!r}")
     return val
@@ -134,8 +139,8 @@ class RraReconciliationSettings:
         nodes = self.min_nodes
         if _is_bool(nodes) or not isinstance(nodes, numbers.Integral):
             raise RraSettingsError(f"min_nodes must be an integer >= 2: {nodes!r}")
-        if int(nodes) < 2:
-            raise RraSettingsError(f"min_nodes must be >= 2, got {nodes}")
+        if int(nodes) < _MIN_NODES:
+            raise RraSettingsError(f"min_nodes must be >= {_MIN_NODES}, got {nodes}")
         object.__setattr__(self, "min_nodes", int(nodes))
         for name in _LIMIT_FIELDS:
             object.__setattr__(self, name, _settings_float(name, getattr(self, name)))
@@ -220,7 +225,15 @@ class RraPayloadV1:
 class RraGateReceiptV1:
     """Deterministic RRA verdict bound to the model, track, frame and segments.
 
-    ``receipt_sha256`` hashes every other field plus the settings used.
+    ``settings_sha256`` is the digest of the settings used and
+    ``receipt_sha256`` the digest of every other field, so the receipt can be
+    re-checked from itself alone; :func:`verify_rra_receipt` also re-derives
+    the verdict from the metrics and the settings.
+
+    Postconditions: ``passed`` and ``converged`` are ``bool``, a receipt that
+    did not converge never passes, ``passed`` matches ``failure_reasons``,
+    ``bounds_status`` is a known status, every metric is a finite float >= 0,
+    ``n_nodes >= 2`` and ``n_segments == len(segment_names)``.
     """
 
     track_id: str
@@ -242,15 +255,31 @@ class RraGateReceiptV1:
     pelvis_force_peak_n: float
     pelvis_moment_rms_nm: float
     pelvis_moment_peak_nm: float
+    settings_sha256: str
     receipt_sha256: str
 
     def __post_init__(self) -> None:
+        for name in ("passed", "converged"):
+            if type(getattr(self, name)) is not bool:
+                raise RraGateError(f"{name} must be a bool")
         if self.passed != (len(self.failure_reasons) == 0):
             raise RraGateError("passed must equal (len(failure_reasons) == 0)")
-        if not all(math.isfinite(v) for v in vars(self).values() if type(v) is float):
-            raise RraGateError("receipt metrics must be finite")
-        require_sha256("model_sha256", self.model_sha256, RraGateError)
-        require_sha256("receipt_sha256", self.receipt_sha256, RraGateError)
+        if self.passed and not self.converged:
+            raise RraGateError("a receipt for a non-converged RRA solve cannot pass")
+        require_non_empty_str(
+            "bounds_status", self.bounds_status, RraGateError, BOUNDS_STATUSES
+        )
+        for name in _METRIC_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, float) or not value >= 0.0 or value == math.inf:
+                raise RraGateError(f"{name} must be a finite float >= 0: {value!r}")
+        for name in ("n_segments", "n_nodes"):
+            if _is_bool(getattr(self, name)) or type(getattr(self, name)) is not int:
+                raise RraGateError(f"{name} must be an int")
+        if self.n_nodes < _MIN_NODES:
+            raise RraGateError(f"n_nodes must be >= {_MIN_NODES}, got {self.n_nodes}")
+        for name in ("model_sha256", "settings_sha256", "receipt_sha256"):
+            require_sha256(name, getattr(self, name), RraGateError)
         if self.n_segments != len(self.segment_names):
             raise RraGateError("n_segments must equal len(segment_names)")
 
@@ -281,21 +310,44 @@ def _extract_arrays(payload: RraPayloadV1) -> tuple[Array, Array, Array, Array, 
     return pre, post, com, force, moment
 
 
+_MASS_INPUTS = "pre_rra_masses_kg and post_rra_masses_kg"
+# Input fields each metric is computed from, named when a metric overflows.
+_METRIC_SOURCES = {
+    "max_segment_mass_rel_delta": _MASS_INPUTS,
+    "total_mass_rel_delta": _MASS_INPUTS,
+    "total_mass_abs_delta_kg": _MASS_INPUTS,
+    "max_com_shift_m": "com_shift_m",
+    "pelvis_force_rms_n": "pelvis_residual_force_n",
+    "pelvis_force_peak_n": "pelvis_residual_force_n",
+    "pelvis_moment_rms_nm": "pelvis_residual_moment_nm",
+    "pelvis_moment_peak_nm": "pelvis_residual_moment_nm",
+}
+_METRIC_FIELDS = tuple(_METRIC_SOURCES)
+
+
 def _compute_rra_metrics(
     pre: Array, post: Array, com: Array, force: Array, moment: Array
 ) -> dict[str, float]:
-    pre_total, post_total = float(np.sum(pre)), float(np.sum(post))
-    total_abs_delta = abs(post_total - pre_total)
-    return {
-        "max_segment_mass_rel_delta": float(np.max(np.abs(post - pre) / pre)),
-        "total_mass_rel_delta": total_abs_delta / pre_total,
-        "total_mass_abs_delta_kg": total_abs_delta,
-        "max_com_shift_m": row_norm_peak(com),
-        "pelvis_force_rms_n": row_norm_rms(force),
-        "pelvis_force_peak_n": row_norm_peak(force),
-        "pelvis_moment_rms_nm": row_norm_rms(moment),
-        "pelvis_moment_peak_nm": row_norm_peak(moment),
-    }
+    """Gate metrics; raises if a finite but extreme input overflows float64."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        pre_total, post_total = float(np.sum(pre)), float(np.sum(post))
+        total_abs_delta = abs(post_total - pre_total)
+        metrics = {
+            "max_segment_mass_rel_delta": float(np.max(np.abs(post - pre) / pre)),
+            "total_mass_rel_delta": total_abs_delta / pre_total,
+            "total_mass_abs_delta_kg": total_abs_delta,
+            "max_com_shift_m": row_norm_peak(com),
+            "pelvis_force_rms_n": row_norm_rms(force),
+            "pelvis_force_peak_n": row_norm_peak(force),
+            "pelvis_moment_rms_nm": row_norm_rms(moment),
+            "pelvis_moment_peak_nm": row_norm_peak(moment),
+        }
+    for key, value in metrics.items():
+        if not math.isfinite(value):
+            raise RraNumericContractError(
+                f"{key} is not finite: {_METRIC_SOURCES[key]} overflow float64"
+            )
+    return metrics
 
 
 # (failure label, metric key, settings limit field)
@@ -345,6 +397,15 @@ def _check_against_settings(
     return payload, cfg
 
 
+def _settings_digest(cfg: RraReconciliationSettings) -> str:
+    return receipt_sha256(asdict(cfg))
+
+
+def _receipt_digest(receipt: RraGateReceiptV1) -> str:
+    body = {k: v for k, v in asdict(receipt).items() if k != "receipt_sha256"}
+    return receipt_sha256(body)
+
+
 def evaluate_track_b_rra_gate(
     payload: RraPayloadV1,
     *,
@@ -355,8 +416,9 @@ def evaluate_track_b_rra_gate(
     Raises:
         RraSettingsError: If ``settings`` is not an :class:`RraReconciliationSettings`.
         RraNumericContractError: If ``payload`` is not an :class:`RraPayloadV1`,
-            its track or frame does not match ``settings``, or it has fewer
-            than ``settings.min_nodes`` residual nodes.
+            its track or frame does not match ``settings``, it has fewer
+            than ``settings.min_nodes`` residual nodes, or a finite input is
+            so extreme that a metric overflows float64 (the error names it).
         RraGateError: If receipt postconditions fail.
     """
     payload, cfg = _check_against_settings(
@@ -391,8 +453,42 @@ def evaluate_track_b_rra_gate(
         pelvis_force_peak_n=metrics["pelvis_force_peak_n"],
         pelvis_moment_rms_nm=metrics["pelvis_moment_rms_nm"],
         pelvis_moment_peak_nm=metrics["pelvis_moment_peak_nm"],
+        settings_sha256=_settings_digest(cfg),
         receipt_sha256=_UNSEALED_DIGEST,
     )
-    body = {k: v for k, v in asdict(receipt).items() if k != "receipt_sha256"}
-    digest = receipt_sha256({"body": body, "settings": asdict(cfg)})
-    return replace(receipt, receipt_sha256=digest)
+    return replace(receipt, receipt_sha256=_receipt_digest(receipt))
+
+
+def verify_rra_receipt(
+    receipt: RraGateReceiptV1,
+    *,
+    settings: RraReconciliationSettings | None = None,
+) -> None:
+    """Re-check a receipt against its own digest and the given settings.
+
+    Raises:
+        RraSettingsError: If ``settings`` is not an :class:`RraReconciliationSettings`.
+        RraGateError: If ``receipt`` is not an :class:`RraGateReceiptV1`, was
+            made with other settings or another track or frame, its
+            ``receipt_sha256`` does not match its fields, or its verdict does
+            not follow from its metrics under ``settings``.
+    """
+    cfg = RraReconciliationSettings() if settings is None else settings
+    if not isinstance(cfg, RraReconciliationSettings):
+        raise RraSettingsError("settings must be an RraReconciliationSettings instance")
+    if not isinstance(receipt, RraGateReceiptV1):
+        raise RraGateError(
+            f"receipt must be an RraGateReceiptV1, got {type(receipt).__name__}"
+        )
+    if receipt.settings_sha256 != _settings_digest(cfg):
+        raise RraGateError("receipt was not made with these settings")
+    for name in ("track_id", "coordinate_frame", "bounds_status"):
+        if getattr(receipt, name) != getattr(cfg, name):
+            raise RraGateError(f"receipt {name} does not match the settings")
+    if receipt.receipt_sha256 != _receipt_digest(receipt):
+        raise RraGateError("receipt_sha256 does not match the receipt fields")
+    metrics = {name: getattr(receipt, name) for name in _METRIC_FIELDS}
+    if _collect_failure_reasons(receipt.converged, metrics, cfg) != (
+        receipt.failure_reasons
+    ):
+        raise RraGateError("receipt verdict does not follow from its metrics")

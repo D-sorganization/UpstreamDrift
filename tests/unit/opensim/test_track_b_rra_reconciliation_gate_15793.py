@@ -22,6 +22,7 @@ from src.shared.python.opensim_parity.rra_reconciliation_gate import (
     RraReconciliationSettings,
     RraSettingsError,
     evaluate_track_b_rra_gate,
+    verify_rra_receipt,
 )
 
 pytestmark = pytest.mark.unit
@@ -338,6 +339,7 @@ def test_settings_must_be_a_settings_instance(settings: object) -> None:
         {"track_id": "  "},
         {"track_id": " padded "},
         {"bounds_status": "accepted"},
+        {"max_total_mass_abs_delta_kg": 10**400},
     ],
 )
 def test_unusable_settings_are_rejected(overrides: dict[str, Any]) -> None:
@@ -408,3 +410,112 @@ def test_gate_common_row_norm_metrics_and_limit_failures() -> None:
     assert gate_common.row_norm_peak(rows) == pytest.approx(5.0)
     reasons = gate_common.limit_failures([("a", 2.0, 1.0), ("b", 1.0, 1.0)])
     assert reasons == ("a: 2 > 1.0",)
+
+
+# ---------------------------------------------------------------------------
+# Review 6381972380: self-consistent, re-verifiable receipts (defect A)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"converged": False},
+        {"converged": np.True_},
+        {"max_com_shift_m": np.float64("nan")},
+        {"max_com_shift_m": -5.0},
+        {"n_nodes": -1},
+        {"passed": 1},
+        {"bounds_status": "accepted"},
+        {"settings_sha256": "short"},
+    ],
+)
+def test_tampered_receipts_are_rejected(override: dict[str, Any]) -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    assert receipt.passed is True
+    with pytest.raises(RraGateError):
+        dataclasses.replace(receipt, **override)
+
+
+def test_receipt_carries_the_settings_digest() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    expected = gate_common.receipt_sha256(dataclasses.asdict(DEFAULTS))
+    assert receipt.settings_sha256 == expected
+
+
+def test_receipt_digest_is_recomputable_from_the_receipt_alone() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    body = {
+        k: v for k, v in dataclasses.asdict(receipt).items() if k != "receipt_sha256"
+    }
+    assert gate_common.receipt_sha256(body) == receipt.receipt_sha256
+
+
+def test_verify_accepts_a_genuine_receipt() -> None:
+    for payload in (_make_payload(), _make_payload(converged=False)):
+        verify_rra_receipt(evaluate_track_b_rra_gate(payload), settings=DEFAULTS)
+
+
+def test_verify_rejects_a_receipt_made_with_other_settings() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    other = dataclasses.replace(DEFAULTS, max_com_shift_m=0.02)
+    with pytest.raises(RraGateError, match="settings"):
+        verify_rra_receipt(receipt, settings=other)
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [
+        ({"pelvis_force_rms_n": 999.0}, "receipt_sha256"),
+        ({"swing_id": "other_swing"}, "receipt_sha256"),
+        ({"settings_sha256": "c" * 64}, "settings"),
+    ],
+)
+def test_verify_rejects_an_edited_receipt(override: dict[str, Any], match: str) -> None:
+    edited = dataclasses.replace(evaluate_track_b_rra_gate(_make_payload()), **override)
+    with pytest.raises(RraGateError, match=match):
+        verify_rra_receipt(edited, settings=DEFAULTS)
+
+
+def test_verify_rejects_a_resealed_receipt_whose_verdict_is_wrong() -> None:
+    fields = _receipt_fields()
+    fields["pelvis_force_rms_n"] = DEFAULTS.max_pelvis_force_rms_n * 2.0
+    body = {k: v for k, v in fields.items() if k != "receipt_sha256"}
+    fields["receipt_sha256"] = gate_common.receipt_sha256(body)
+    forged = RraGateReceiptV1(**fields)
+    with pytest.raises(RraGateError, match="verdict"):
+        verify_rra_receipt(forged, settings=DEFAULTS)
+
+
+@pytest.mark.parametrize(("receipt", "settings"), [(None, DEFAULTS), ("r", "strict")])
+def test_verify_type_checks_its_arguments(receipt: object, settings: object) -> None:
+    if receipt == "r":
+        receipt = evaluate_track_b_rra_gate(_make_payload())
+    with pytest.raises(RraGateError):
+        verify_rra_receipt(receipt, settings=settings)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Review 6381972380: overflowing metrics name their input (defect C)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "make"),
+    [
+        (
+            "pre_rra_masses_kg",
+            lambda base: np.concatenate(([1e-320], base[1:])),
+        ),
+        ("pelvis_residual_force_n", lambda base: np.full_like(base, 1e308)),
+        ("pelvis_residual_moment_nm", lambda base: np.full_like(base, 1e308)),
+        ("com_shift_m", lambda base: np.full_like(base, 1e308)),
+    ],
+)
+def test_overflowing_metrics_raise_a_payload_error_naming_the_input(
+    field: str, make: Any
+) -> None:
+    payload = _make_payload(**{field: make(_base_fields()[field])})
+    with pytest.raises(RraNumericContractError, match=field) as info:
+        evaluate_track_b_rra_gate(payload)
+    assert info.type is RraNumericContractError
