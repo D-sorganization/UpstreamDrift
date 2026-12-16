@@ -151,7 +151,7 @@ def _yd_closure_atol(total_yd: float) -> float:
     few ulps for the rounding of the three divisions by :data:`YD_TO_M`, so a
     record admitted in metres always closes after projection (#16785).
     """
-    rounding = 4.0 * np.finfo(np.float64).eps * max(1.0, abs(total_yd))
+    rounding = 4.0 * float(np.finfo(np.float64).eps) * max(1.0, abs(total_yd))
     return DISTANCE_CLOSURE_ATOL / YD_TO_M + rounding
 
 
