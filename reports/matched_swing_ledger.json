@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T09:40:42Z",
+  "generated_at": "2026-12-16T05:18:16Z",
   "rows": [
     {
       "acceptance": null,
@@ -250,6 +250,31 @@
       "reason": "Unrecognized directory path structure",
       "receipt_path": "docs/development/full_body_models/evidence/appearance/engines/opensim_myosuite/r9b_appearance_receipt.json",
       "sha256": "ab44f5236fe3668408755030aaf60ab64249a410ae7d31a665c334e8db55de74"
+    },
+    {
+      "acceptance": null,
+      "artefacts": {
+        "gif": null,
+        "mot": null,
+        "npz": null
+      },
+      "candidate_sha": null,
+      "capture": null,
+      "engine": "unknown",
+      "horizon_s": null,
+      "lane": "unclassified",
+      "metrics": {
+        "club_marker_rmse_m": null,
+        "early_marker_rmse_m": null,
+        "fd_address_to_impact_rmse_m": null,
+        "fd_after_impact_rmse_m": null,
+        "pelvis_yaw_rmse_rad": null,
+        "terminal_marker_rmse_m": null,
+        "whole_marker_rmse_m": null
+      },
+      "reason": "Unrecognized directory path structure",
+      "receipt_path": "docs/development/full_body_models/evidence/appearance/engines/simscape/r9c_test_gs3dx_appearance_receipt.json",
+      "sha256": "a411dabf89ed7620f83edc1afabbbead9a4110bfa10c92564a3c584e4084f867"
     },
     {
       "acceptance": null,
@@ -6639,5 +6664,5 @@
     }
   ],
   "schema_version": "1.0.0",
-  "total_receipts": 164
+  "total_receipts": 165
 }
