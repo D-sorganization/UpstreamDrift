@@ -6,6 +6,9 @@ behaves identically under ``python -O``.
 
 from __future__ import annotations
 
+import inspect
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,6 +20,7 @@ from src.tools.qc_gates.grf_cop_contact_gate import (
     DEFAULT_COP_MARGIN_M,
     DEFAULT_MIN_LEAD_SHARE_AT_IMPACT,
     GrfCopGateConfig,
+    LeadFootCop,
     evaluate_grf_cop_contact_gate,
 )
 
@@ -28,19 +32,41 @@ _BOUNDS = np.array([[-0.10, -0.05], [0.15, 0.05]], dtype=np.float64)
 
 
 def _kwargs(**overrides: Any) -> dict[str, Any]:
-    """A passing shift from 40 % to 85 % lead-foot load, CoP inside the lead foot."""
+    """A passing shift from 40 % to 85 % lead-foot load, CoP inside the lead foot.
+
+    ``lead_cop_xy_m`` and ``lead_foot_bounds_xy_m`` overrides are packed into the
+    :class:`LeadFootCop` input, so every case can still vary them by name.
+    """
     lead = np.array([400.0, 450.0, 520.0, 640.0, 850.0, 700.0])
     trail = np.array([600.0, 550.0, 480.0, 360.0, 150.0, 100.0])
+    cop = overrides.pop("lead_cop_xy_m", np.zeros((_T, 2), dtype=np.float64))
+    bounds = overrides.pop("lead_foot_bounds_xy_m", _BOUNDS.copy())
     base: dict[str, Any] = {
         "timestamps_s": np.arange(_T, dtype=np.float64) * 0.002,
         "lead_fz_n": lead,
         "trail_fz_n": trail,
-        "lead_cop_xy_m": np.zeros((_T, 2), dtype=np.float64),
-        "lead_foot_bounds_xy_m": _BOUNDS.copy(),
+        "lead_foot": LeadFootCop(cop_xy_m=cop, bounds_xy_m=bounds),
         "native_contact_pair_count": np.full(_T, 4, dtype=np.int64),
         "impact_frame": _IMPACT,
     }
     return {**base, **overrides}
+
+
+def test_gate_signature_fits_the_repo_parameter_budget() -> None:
+    """The gate stays within ``scripts/config/architecture_budget.json``."""
+    root = Path(__file__).resolve().parents[4]
+    config = json.loads(
+        (root / "scripts/config/architecture_budget.json").read_text(encoding="utf-8")
+    )
+    params = inspect.signature(evaluate_grf_cop_contact_gate).parameters
+    assert len(params) <= int(config["max_parameters"])
+
+
+@pytest.mark.parametrize("bad", [None, (np.zeros((_T, 2)), _BOUNDS), {"cop_xy_m": 0}])
+def test_lead_foot_must_be_a_lead_foot_cop(bad: object) -> None:
+    """A lead-foot input that is not ``LeadFootCop`` fails closed in the body."""
+    with pytest.raises(DriverImpactGateInputError, match="lead_foot"):
+        evaluate_grf_cop_contact_gate(**_kwargs(lead_foot=bad))
 
 
 def test_clean_weight_shift_passes() -> None:

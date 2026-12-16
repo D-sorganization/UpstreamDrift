@@ -77,6 +77,28 @@ class GrfCopContactReport:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class LeadFootCop:
+    """Raw lead-foot input: ``(T, 2)`` CoP in m and ``[[x_min, y_min], [x_max, y_max]]``."""
+
+    cop_xy_m: object
+    bounds_xy_m: object
+
+
+def _require_lead_foot(
+    raw: object, frames: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Validate the lead-foot CoP series and foot bounds; return float64 copies."""
+    if not isinstance(raw, LeadFootCop):
+        raise DriverImpactGateInputError("lead_foot must be a LeadFootCop")
+    cop = _require_float64_array(raw.cop_xy_m, "lead_cop_xy_m", ndim=2, last_dim=2)
+    if cop.shape[0] != frames:
+        raise DriverImpactGateInputError(
+            "force and CoP series must match timestamps_s length"
+        )
+    return cop, _require_bounds(raw.bounds_xy_m)
+
+
 def _require_pair_counts(raw: object, frames: int) -> NDArray[np.int64]:
     """Return non-negative integer pair counts with shape ``(frames,)``; reject bool/float."""
     probe = np.asarray(raw)
@@ -124,8 +146,7 @@ def evaluate_grf_cop_contact_gate(
     timestamps_s: object,
     lead_fz_n: object,
     trail_fz_n: object,
-    lead_cop_xy_m: object,
-    lead_foot_bounds_xy_m: object,
+    lead_foot: LeadFootCop,
     native_contact_pair_count: object,
     impact_frame: object,
     frame_id: str = CANONICAL_FRAME_ID,
@@ -140,12 +161,11 @@ def evaluate_grf_cop_contact_gate(
         raise DriverImpactGateInputError("timestamps_s: need >= 2 increasing")
     lead = _require_float64_array(lead_fz_n, "lead_fz_n", ndim=1)
     trail = _require_float64_array(trail_fz_n, "trail_fz_n", ndim=1)
-    cop = _require_float64_array(lead_cop_xy_m, "lead_cop_xy_m", ndim=2, last_dim=2)
-    if not (lead.shape == trail.shape == t.shape and cop.shape[0] == frames):
+    if not lead.shape == trail.shape == t.shape:
         raise DriverImpactGateInputError(
             "force and CoP series must match timestamps_s length"
         )
-    bounds = _require_bounds(lead_foot_bounds_xy_m)
+    cop, bounds = _require_lead_foot(lead_foot, frames)
     pairs = _require_pair_counts(native_contact_pair_count, frames)
     impact = _require_impact_frame(impact_frame, frames)
 
