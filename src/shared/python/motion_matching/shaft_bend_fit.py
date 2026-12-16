@@ -72,6 +72,78 @@ def load_bend_settings(path: Path | None = None) -> BendSettings:
     return BendSettings(**{k: raw[k] for k in BendSettings.__dataclass_fields__})
 
 
+def _require_finite_real(value: object, what: str) -> float:
+    """``value`` as a float; ``TypeError`` for bool or non-real, else finite."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{what} must be a real number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{what} must be finite, got {value!r}")
+    return number
+
+
+@dataclass(frozen=True)
+class ImpactWeighting:
+    """Marker-residual weight profile near contact (#15443 F9; see ``sources``).
+
+    The weight is ``1 + (peak_gain - 1) * 2 ** -((t - t_contact) / half_width_s)
+    ** 2``: ``peak_gain`` at contact, halfway back to one at ``half_width_s``.
+    """
+
+    peak_gain: float
+    half_width_s: float
+
+    def __post_init__(self) -> None:
+        """Require ``peak_gain >= 1`` and ``half_width_s > 0``, both finite."""
+        gain = _require_finite_real(self.peak_gain, "peak_gain")
+        width = _require_finite_real(self.half_width_s, "half_width_s")
+        if gain < 1.0 or width <= 0.0:
+            raise ValueError(f"invalid impact weighting: {self}")
+
+
+def load_impact_weighting(path: Path | None = None) -> ImpactWeighting:
+    """Read the ``impact_weight_*`` keys of the settings file."""
+    raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    return ImpactWeighting(
+        peak_gain=raw["impact_weight_peak_gain"],
+        half_width_s=raw["impact_weight_half_width_s"],
+    )
+
+
+def impact_frame_weights(
+    frames: int, contact_frame: int, sample_rate_hz: float, weighting: ImpactWeighting
+) -> Array:
+    """Per-frame marker weights ``(frames,)`` peaking at ``contact_frame``.
+
+    Preconditions: ``frames >= 1``, ``0 <= contact_frame < frames`` (integers,
+    not bool) and a positive finite ``sample_rate_hz``. Postcondition: every
+    weight lies in ``[1, peak_gain]`` with the maximum at ``contact_frame``.
+    """
+    for value, what in ((frames, "frames"), (contact_frame, "contact_frame")):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{what} must be an integer, got {value!r}")
+    if frames < 1 or not 0 <= contact_frame < frames:
+        raise ValueError(f"contact_frame {contact_frame} not in 0..{frames - 1}")
+    rate = _require_finite_real(sample_rate_hz, "sample_rate_hz")
+    if rate <= 0.0:
+        raise ValueError(f"sample_rate_hz must be positive, got {sample_rate_hz!r}")
+    offset_s = (np.arange(frames) - contact_frame) / rate
+    falloff = np.exp2(-((offset_s / weighting.half_width_s) ** 2))
+    return np.asarray(1.0 + (weighting.peak_gain - 1.0) * falloff, dtype=np.float64)
+
+
+def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
+    """Validated ``(frames,)`` non-negative finite weights; ones when ``None``."""
+    if frame_weights is None:
+        return np.ones(frames)
+    weights = np.asarray(frame_weights, dtype=float)
+    if weights.shape != (frames,):
+        raise ValueError(f"frame_weights must be ({frames},), got {weights.shape}")
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
+        raise ValueError("frame_weights must be finite and not negative")
+    return weights
+
+
 @dataclass(frozen=True)
 class ChainGeometry:
     """Chain joint points (club-body frame, tip at ``y = 0``) and stiffnesses."""
@@ -238,6 +310,7 @@ def fit_shaft_bend(
     offsets: Array,
     settings: BendSettings,
     breaks: Sequence[int] = (),
+    frame_weights: Array | None = None,
 ) -> BendFit:
     """Least-squares bend history carrying ``offsets`` onto ``targets``.
 
@@ -252,6 +325,11 @@ def fit_shaft_bend(
     With two shapes the solver variables per plane are the total tip slope
     ``t`` (box-bounded, so the bound is exact) and the first amplitude ``u``
     (unbounded); the amplitudes are ``(u, t - u)``.
+
+    ``frame_weights`` ``(k,)`` (finite, not negative; default ones) scale each
+    frame's marker residual rows, e.g. :func:`impact_frame_weights` to let the
+    head markers near contact win against the smoothness term (#15443 F9).
+    The reported ``rms_m`` and ``marker_rms_m`` stay unweighted.
     """
     offsets = np.asarray(offsets, dtype=float)
     if targets.ndim != 3 or targets.shape[1:] != offsets.shape:
@@ -261,6 +339,7 @@ def fit_shaft_bend(
     from scipy.optimize import least_squares
 
     frames, n_shapes = len(targets), settings.shapes_per_plane
+    row_weights = _checked_frame_weights(frame_weights, frames)[:, None, None]
     basis, n_par = shape_basis(geometry, n_shapes), 2 * n_shapes
     valid = np.all(np.isfinite(targets), axis=2)
     goal = np.where(valid[..., None], targets, 0.0)
@@ -287,6 +366,7 @@ def fit_shaft_bend(
         raw = amplitudes_of(x)
         amps = raw.reshape(frames, n_par)
         error = (_positions(geometry, bend_of(x), offsets) - goal) * valid[..., None]
+        error = error * row_weights
         smooth = (amps[2:] - 2.0 * amps[1:-1] + amps[:-2]) * keep[:, None]
         smooth = settings.smoothness_weight_m_per_rad * smooth.reshape(-1)
         ridge = settings.ridge_weight_m_per_rad * raw.reshape(-1)

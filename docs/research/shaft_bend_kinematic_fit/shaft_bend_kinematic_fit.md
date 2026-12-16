@@ -26,12 +26,38 @@ contact breaks, and box bounds. With two shapes per plane the solver uses
 variables `(t, u)` per plane with amplitudes `(u, t - u)` so the box bound on
 `t` enforces the documented combined tip-slope limit.
 
+## Impact Weighting Near Contact (#15443 F9)
+
+`fit_shaft_bend(..., frame_weights=...)` scales each frame's marker residual
+rows by a non-negative weight; the reported `rms_m` and `marker_rms_m` stay
+unweighted. `impact_frame_weights(frames, contact_frame, sample_rate_hz,
+weighting)` gives the profile
+
+`w(t) = 1 + (g - 1) * 2 ** -((t - t_contact) / h) ** 2`
+
+with `g = impact_weight_peak_gain` (4.0) and `h = impact_weight_half_width_s`
+(0.01 s, about 3.6 samples at 360 Hz) from `shaft_bend_fit_settings.json`.
+Both values are chosen, not measured; their rationale is in the file's
+`sources`. Without `frame_weights` the fit is unchanged (unit weights give an
+identical result, tested).
+
+Why: the F3 delivery audit attributed about 0.9 deg of lost spin loft and
+1.5 deg of attack to fit error at contact, where the head turns on the shaft
+within a few samples and the smoothness term flattens the turn. On a synthetic
+driver load with a one-sample-wide 4 deg lead kick at contact, the weighted
+fit recovers the contact tip slope more closely than the unweighted fit
+(`tests/unit/motion_matching/test_shaft_bend_impact_weighting_15443.py`).
+
+Not claimed: the effect on the captured delivery (spin loft, attack) and on
+flight. That rerun is #15443 F10 and needs the private capture.
+
 ## Acceptance Criteria (This Slice Only)
 
 Software acceptance for the standalone solver is **only** the unit suite:
 
 ```bash
-python3 -m pytest tests/unit/motion_matching/test_shaft_bend_fit.py -m unit --timeout=120
+python3 -m pytest tests/unit/motion_matching/test_shaft_bend_fit.py \
+  tests/unit/motion_matching/test_shaft_bend_impact_weighting_15443.py -m unit --timeout=120
 ```
 
 That suite covers synthetic recovery, MuJoCo kinematic parity, identifiability,
