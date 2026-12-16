@@ -51,6 +51,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 
 from src.shared.python.contracts import PreconditionError
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.physics.verification_runs_protocol import (
     CUTOFFS_HZ,
     GRIP_PULSES_N,
@@ -211,7 +212,10 @@ def simulate_swing(
     mu = 1.0 if free else float(ground_mode.split("_")[1])
     model = mujoco.MjModel.from_xml_string(
         _CHAIN_XML.format(
-            dt=dt_s, g=0.0 if free else -9.81, floor="" if free else _FLOOR, mu=mu
+            dt=dt_s,
+            g=0.0 if free else -float(GRAVITY_M_S2),
+            floor="" if free else _FLOOR,
+            mu=mu,
         )
     )
     data = mujoco.MjData(model)
