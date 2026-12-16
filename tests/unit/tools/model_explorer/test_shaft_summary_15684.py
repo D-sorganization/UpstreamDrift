@@ -15,10 +15,10 @@ import pytest
 from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.tools.model_explorer.shaft_summary import (
-    DEFAULT_STIFFNESS_SCALE,
     SHAFT_DISPLAY_UNKNOWN,
     OpenSwingShaftSummary,
     format_shaft_label,
+    load_shaft_summary_settings,
     summarize_open_swing_shaft,
 )
 from src.tools.native_viewer_export import model_card as mc
@@ -37,7 +37,10 @@ def _make_spec(shaft: dict[str, object] | None) -> dict[str, object]:
 
 
 def _make_swing(shaft: dict[str, object] | None) -> SwingInput:
-    spec = _make_spec(shaft)
+    return _swing_of(_make_spec(shaft))
+
+
+def _swing_of(spec: dict[str, object]) -> SwingInput:
     q = np.zeros((11, 2))
     bundle = InputBundle(
         spec_bytes=json.dumps(spec).encode("utf-8"),
@@ -77,13 +80,73 @@ def test_summarize_open_swing_shaft_reads_chain_model_flex_and_stiffness_scale()
     assert "1.15" in label
 
 
-def test_summarize_open_swing_shaft_defaults_stiffness_scale_when_omitted() -> None:
-    """Omitted stiffness_scale defaults to DEFAULT_STIFFNESS_SCALE (1.0) on chain shaft."""
-    spec = _make_spec({"model": "chain", "flex": "Regular", "n_links": 6})
-    summary = summarize_open_swing_shaft(spec)
+def test_omitted_stiffness_scale_is_unknown_like_the_model_card() -> None:
+    """An omitted stiffness_scale is not guessed: unknown, as ModelCard.club says."""
+    shaft = {"model": "chain", "flex": "Regular", "n_links": 6}
+    summary = summarize_open_swing_shaft(_make_spec(shaft))
     assert summary.shaft_model == "chain"
     assert summary.flex == "Regular"
-    assert summary.stiffness_scale == pytest.approx(DEFAULT_STIFFNESS_SCALE)
+    assert summary.stiffness_scale is None
+    card = mc.model_card_of(_make_swing(shaft), ExportSettings(), None)
+    assert card.club.value["stiffness_scale"] == SHAFT_DISPLAY_UNKNOWN
+    assert f"Stiffness: {SHAFT_DISPLAY_UNKNOWN}" in format_shaft_label(summary)
+
+
+def test_club_without_shaft_is_rigid_like_the_model_card() -> None:
+    """No club.shaft record resolves through shaft_model(spec): rigid, as the card says."""
+    spec = {"coordinate_order": ["A", "B"], "club": {"name": "Driver"}}
+    summary = summarize_open_swing_shaft(spec)
+    card = mc.model_card_of(_swing_of(spec), ExportSettings(), None)
+    assert summary.shaft_model == "rigid"
+    assert card.club.value["shaft_model"] == summary.shaft_model
+
+
+@pytest.mark.parametrize(
+    ("label_key", "shaft"),
+    [
+        ("Shaft", {"model": True, "flex": "Stiff"}),
+        ("Shaft", {"model": "chian", "flex": "Stiff"}),
+        ("Flex", {"model": "chain", "flex": True}),
+        ("Flex", {"model": "chain", "flex": "Wobbly"}),
+    ],
+)
+def test_garbage_model_or_flex_is_unknown_not_echoed(
+    label_key: str, shaft: dict[str, object]
+) -> None:
+    """A model outside SHAFT_MODELS or a flex outside the ratings is never shown raw."""
+    label = format_shaft_label(summarize_open_swing_shaft(_make_spec(shaft)))
+    assert f"{label_key}: {SHAFT_DISPLAY_UNKNOWN} |" in label
+
+
+def test_huge_int_stiffness_scale_raises_the_documented_precondition_error() -> None:
+    """10**400 overflows float(): it is a contract violation, not an evaluation error."""
+    from src.shared.python.contracts import PreconditionEvaluationError
+
+    spec = _make_spec({"model": "chain", "flex": "Stiff", "stiffness_scale": 10**400})
+    with pytest.raises(PreconditionError) as caught:
+        summarize_open_swing_shaft(spec)
+    assert not isinstance(caught.value, PreconditionEvaluationError)
+
+
+def test_non_mapping_spec_error_names_the_spec() -> None:
+    """A spec that is not a mapping is reported as such, not as a bad stiffness_scale."""
+    with pytest.raises(PreconditionError, match="spec must be a mapping"):
+        summarize_open_swing_shaft(["not", "a", "spec"])  # type: ignore[arg-type]
+
+
+def test_tiny_valid_stiffness_scale_does_not_print_as_zero() -> None:
+    """1e-300 is valid and positive; the label must not round it to 0.00x."""
+    spec = _make_spec({"model": "chain", "flex": "Stiff", "stiffness_scale": 1e-300})
+    label = format_shaft_label(summarize_open_swing_shaft(spec))
+    assert "0.00x" not in label
+    assert "1e-300" in label
+
+
+def test_display_strings_come_from_settings() -> None:
+    """The unknown text and the stiffness format are settings, not literals."""
+    settings = load_shaft_summary_settings()
+    assert settings.unknown_text == SHAFT_DISPLAY_UNKNOWN
+    assert "{" in settings.stiffness_format
 
 
 def test_summarize_open_swing_shaft_reports_unknown_when_club_missing() -> None:
