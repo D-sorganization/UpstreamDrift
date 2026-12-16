@@ -85,8 +85,9 @@ class DriverImpactAndTeeConfig:
             value = _require_finite_scalar(getattr(self, field.name), field.name)
             if value <= 0.0:
                 raise DriverImpactGateInputError(f"{field.name} must be > 0")
-            if value > field.default:  # the defaults are the canonical ceilings
-                raise DriverImpactGateInputError(f"{field.name} widens {field.default}")
+            ceiling = _require_finite_scalar(field.default, field.name)  # canonical
+            if value > ceiling:
+                raise DriverImpactGateInputError(f"{field.name} widens {ceiling}")
 
 
 @dataclass(frozen=True, slots=True)
