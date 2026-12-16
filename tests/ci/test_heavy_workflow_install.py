@@ -214,3 +214,22 @@ def test_coverage_shard_pytest_writes_data_despite_collection_errors() -> None:
     assert pytest_runs, "coverage-shard no longer runs pytest"
     for command in pytest_runs:
         assert "--continue-on-collection-errors" in command, command
+
+
+def test_coverage_shard_upload_includes_hidden_files_and_fails_if_missing() -> None:
+    """Upload step must include hidden ``.coverage_shards/.coverage.*`` files (#16701).
+
+    ``actions/upload-artifact`` defaults to ``include-hidden-files: false``,
+    which silently drops ``.coverage_shards/.coverage.*`` (dot-prefixed dir
+    and file), leaving ``Combine Coverage and Ratchet Gate`` with 0 artifacts.
+    """
+    steps = _job_steps("coverage-shard")
+    upload_idx = _step_index(steps, "Upload coverage shard")
+    assert upload_idx is not None, "coverage-shard missing Upload coverage shard step"
+    with_cfg = steps[upload_idx].get("with", {})
+    assert with_cfg.get("include-hidden-files") is True, (
+        "Upload coverage shard must set include-hidden-files: true for .coverage_shards/.coverage.*"
+    )
+    assert with_cfg.get("if-no-files-found") == "error", (
+        "Upload coverage shard must set if-no-files-found: error so missing coverage fails loudly"
+    )

@@ -468,7 +468,7 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
-      # `pip install -e . --no-deps` below runs build_hooks.py, which requires
+      # `pip install -e .` below runs build_hooks.py, which requires
       # the pinned Tools package roots; without them the install fails, the
       # shard uploads no coverage file, and the combine step dies on a missing
       # coverage.json (#16701).
@@ -496,6 +496,8 @@ jobs:
         with:
           name: coverage-shard-${{ matrix.shard }}
           path: .coverage_shards/.coverage.*
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
 
   coverage-combine-ratchet:
