@@ -98,7 +98,8 @@ def _maxmin_slack_fixed(fib: ActivationFiber) -> np.ndarray:
         bounds=[(0.0, 1.0)] * m + [(None, None)],
         method="highs",
     )
-    assert res.status == 0, res.message
+    if res.status != 0 or res.fun is None or res.x is None:
+        raise AssertionError(res.message)
     assert -res.fun == pytest.approx(0.0, abs=HULL_TOL)  # degenerate: no slack
     x = res.x[:m]
     return np.minimum(x, 1.0 - x) <= HULL_TOL
