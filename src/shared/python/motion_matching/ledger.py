@@ -19,6 +19,7 @@ from .ledger_schema import ArtefactPaths, Ledger, LedgerRow, SharedMetrics
 
 __all__ = [
     "DEFAULT_ROOTS",
+    "NON_SWING_RECEIPT_SCHEMAS",
     "Ledger",
     "LedgerRow",
     "SharedMetrics",
@@ -43,6 +44,13 @@ DEFAULT_ROOTS: tuple[Path, ...] = (
     Path("docs/plans/tour_baselines/evidence"),
     Path("artifacts/tour_baselines"),
     Path("evidence"),
+)
+
+#: Receipt schemas that record something other than a matched-swing execution
+#: (e.g. a MATLAB unit-test run of an appearance file). They carry no swing
+#: metrics or verdicts, so indexing them would only add unclassified rows.
+NON_SWING_RECEIPT_SCHEMAS: frozenset[str] = frozenset(
+    {"simscape-appearance-receipt/v1"}
 )
 
 
@@ -488,6 +496,9 @@ def scan(
                     reason=f"Failed to parse receipt JSON: {exc}",
                 )
             )
+            continue
+
+        if data.get("schema_version") in NON_SWING_RECEIPT_SCHEMAS:
             continue
 
         engine, lane, capture, reason = classify_receipt(rel_str, data)
