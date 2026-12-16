@@ -19,62 +19,6 @@
       "code": "arg-type"
     },
     {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 108,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"validate_inertia_tensor\" of \"PhysicsValidator\" has incompatible type \"MockInertia\"; expected \"Inertia\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 116,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"validate_inertia_tensor\" of \"PhysicsValidator\" has incompatible type \"MockInertia\"; expected \"Inertia\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/validation_pkg/comparative_analysis.py",
-      "line": 126,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"mean\" has incompatible type \"ndarray[tuple[int, ...], dtype[number[Any, int | float | complex]]]\"; expected \"_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]] | _NestedSequence[_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]]] | builtins.bool | int | float | _NestedSequence[builtins.bool | int | float]\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 127,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"validate_inertia_tensor\" of \"PhysicsValidator\" has incompatible type \"MockInertia\"; expected \"Inertia\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/validation_pkg/comparative_analysis.py",
-      "line": 129,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"std\" has incompatible type \"ndarray[tuple[Any, ...], dtype[float64 | complex128]]\"; expected \"_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]] | dtype[complexfloating[Any, Any]]] | _NestedSequence[_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]] | dtype[complexfloating[Any, Any]]]] | builtins.bool | int | float | complex | _NestedSequence[builtins.bool | int | float | complex]\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/validation_pkg/comparative_analysis.py",
-      "line": 130,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"corrcoef\" has incompatible type \"ndarray[tuple[Any, ...], dtype[float64 | complex128]]\"; expected \"_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]] | _NestedSequence[_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]]] | builtins.bool | int | float | _NestedSequence[builtins.bool | int | float]\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/validation_pkg/comparative_analysis.py",
-      "line": 130,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 2 to \"corrcoef\" has incompatible type \"ndarray[tuple[Any, ...], dtype[float64 | complex128]]\"; expected \"_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]] | _NestedSequence[_SupportsArray[dtype[numpy.bool[builtins.bool]] | dtype[integer[Any]] | dtype[floating[Any]]]] | builtins.bool | int | float | _NestedSequence[builtins.bool | int | float] | None\"",
-      "code": "arg-type"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/_mocap_processor.py",
       "line": 142,
       "column": null,
@@ -203,35 +147,11 @@
       "code": "arg-type"
     },
     {
-      "path": "src/shared/python/physics/impact_model/solver.py",
-      "line": 60,
-      "column": null,
-      "severity": "error",
-      "message": "Argument \"energy_balance\" to \"ImpactEvent\" has incompatible type \"dict[str, float | bool | str]\"; expected \"dict[str, float]\"",
-      "code": "arg-type"
-    },
-    {
       "path": "src/tools/contraction/verifier.py",
       "line": 81,
       "column": null,
       "severity": "error",
       "message": "Argument 2 to \"_estimate_single_rate\" of \"ContractionVerifier\" has incompatible type \"ndarray[tuple[int, ...], dtype[floating[Any]]]\"; expected \"ndarray[tuple[int, ...], dtype[float64]]\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 89,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"validate_inertia_tensor\" of \"PhysicsValidator\" has incompatible type \"MockInertia\"; expected \"Inertia\"",
-      "code": "arg-type"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 99,
-      "column": null,
-      "severity": "error",
-      "message": "Argument 1 to \"validate_inertia_tensor\" of \"PhysicsValidator\" has incompatible type \"MockInertia\"; expected \"Inertia\"",
       "code": "arg-type"
     },
     {
@@ -267,14 +187,6 @@
       "code": "assignment"
     },
     {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 188,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockCollision\")",
-      "code": "assignment"
-    },
-    {
       "path": "src/engines/physics_engines/pinocchio/python/perturbation/analyzer.py",
       "line": 239,
       "column": null,
@@ -291,30 +203,6 @@
       "code": "assignment"
     },
     {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 38,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockOrigin\")",
-      "code": "assignment"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 56,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockGeometry\")",
-      "code": "assignment"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 57,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockOrigin\")",
-      "code": "assignment"
-    },
-    {
       "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/advanced_export.py",
       "line": 62,
       "column": null,
@@ -328,22 +216,6 @@
       "column": null,
       "severity": "error",
       "message": "Incompatible types in assignment (expression has type \"bool | ExportOutcome\", variable has type \"bool\")",
-      "code": "assignment"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 71,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockInertial\")",
-      "code": "assignment"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 72,
-      "column": null,
-      "severity": "error",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"MockCollision\")",
       "code": "assignment"
     },
     {
@@ -539,22 +411,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/tools/starting_pose_matcher/gui.py",
-      "line": 120,
-      "column": null,
-      "severity": "error",
-      "message": "\"QCoreApplication\" has no attribute \"setStyle\"",
-      "code": "attr-defined"
-    },
-    {
-      "path": "src/tools/starting_pose_matcher/gui.py",
-      "line": 121,
-      "column": null,
-      "severity": "error",
-      "message": "\"QCoreApplication\" has no attribute \"setStyleSheet\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_render_mixin.py",
       "line": 121,
       "column": null,
@@ -576,14 +432,6 @@
       "column": null,
       "severity": "error",
       "message": "\"_SessionMixin\" has no attribute \"poses\"",
-      "code": "attr-defined"
-    },
-    {
-      "path": "src/tools/starting_pose_matcher/gui.py",
-      "line": 123,
-      "column": null,
-      "severity": "error",
-      "message": "\"QCoreApplication\" has no attribute \"setFont\"",
       "code": "attr-defined"
     },
     {
@@ -2707,14 +2555,6 @@
       "code": "attr-defined"
     },
     {
-      "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py",
-      "line": 841,
-      "column": null,
-      "severity": "error",
-      "message": "\"MuJoCoSimWidget\" has no attribute \"open_meshcat_browser\"",
-      "code": "attr-defined"
-    },
-    {
       "path": "src/tools/starting_pose_matcher/gui_session_mixin.py",
       "line": 85,
       "column": null,
@@ -2736,6 +2576,14 @@
       "column": null,
       "severity": "error",
       "message": "\"_RenderMixin\" has no attribute \"ax\"",
+      "code": "attr-defined"
+    },
+    {
+      "path": "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab.py",
+      "line": 912,
+      "column": null,
+      "severity": "error",
+      "message": "\"MuJoCoSimWidget\" has no attribute \"open_meshcat_browser\"",
       "code": "attr-defined"
     },
     {
@@ -2801,14 +2649,6 @@
       "severity": "error",
       "message": "\"_SessionMixin\" has no attribute \"transform\"",
       "code": "attr-defined"
-    },
-    {
-      "path": "src/shared/python/motion_pipeline/matching/trajopt_drake.py",
-      "line": 238,
-      "column": null,
-      "severity": "error",
-      "message": "Unexpected keyword argument \"qd\" for \"JointStateFrame\"",
-      "code": "call-arg"
     },
     {
       "path": "src/tools/starting_pose_matcher/widgets/run_fit_button.py",
@@ -2912,94 +2752,6 @@
       "column": null,
       "severity": "error",
       "message": "List item 0 has incompatible type \"JointLimits | None\"; expected \"JointLimits\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 151,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 172,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 172,
-      "column": null,
-      "severity": "error",
-      "message": "List item 1 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 189,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 210,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 210,
-      "column": null,
-      "severity": "error",
-      "message": "List item 1 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 232,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 232,
-      "column": null,
-      "severity": "error",
-      "message": "List item 1 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 253,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 263,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
-      "code": "list-item"
-    },
-    {
-      "path": "src/shared/python/model_generation/tests/test_physics_validation.py",
-      "line": 274,
-      "column": null,
-      "severity": "error",
-      "message": "List item 0 has incompatible type \"MockLink\"; expected \"Link\"",
       "code": "list-item"
     },
     {
@@ -3249,14 +3001,6 @@
       "severity": "error",
       "message": "The erased type of self \"src.engines.physics_engines.pinocchio.python.pinocchio_golf.gui.PinocchioGUI\" is not a supertype of its class \"src.engines.physics_engines.pinocchio.python.pinocchio_golf.ui.ui_setup_mixin.UISetupMixin\"",
       "code": "misc"
-    },
-    {
-      "path": "src/api/versioning.py",
-      "line": 33,
-      "column": null,
-      "severity": "error",
-      "message": "Name \"tomllib\" already defined (by an import)",
-      "code": "no-redef"
     },
     {
       "path": "src/shared/python/validation_pkg/kaggle_validation.py",

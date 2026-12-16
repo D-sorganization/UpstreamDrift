@@ -3,7 +3,7 @@
   "targets": [
     {
       "path": "src/api",
-      "max_errors": 2
+      "max_errors": 1
     },
     {
       "path": "src/shared/python/biomechanics",
@@ -11,11 +11,11 @@
     },
     {
       "path": "src/shared/python/motion_pipeline",
-      "max_errors": 3
+      "max_errors": 2
     },
     {
       "path": "src/shared/python/physics",
-      "max_errors": 1
+      "max_errors": 0
     },
     {
       "path": "src/shared/python/spatial_algebra",
