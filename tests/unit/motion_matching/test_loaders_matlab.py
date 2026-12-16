@@ -1,8 +1,9 @@
 """Tests for the ``.mat`` club-target loader (issue #4477).
 
-Integration-style tests rely on the canonical ``.mat`` fixtures under
-``src/engines/physics_engines/pinocchio/data/<dataset>/``. Pure-unit tests
-(rotation rejection, missing path) run unconditionally with synthetic data.
+Integration-style tests load the documented synthetic ``.mat`` fixture in
+``tests/fixtures/club_swing_synthetic/`` (#16772; see its ``PROVENANCE.md``).
+Pure-unit tests (rotation rejection, missing path) run unconditionally with
+synthetic data.
 """
 
 from __future__ import annotations
@@ -23,22 +24,14 @@ from src.shared.python.motion_matching.loaders.matlab_dataset import (
 
 from ._fixtures import repo_root
 
-_MAT_RELATIVE_DIR = "src/engines/physics_engines/pinocchio/data/rob_neal"
-_CANONICAL_TRIALS = ("TW_ProV1", "TW_wiffle", "GW_ProV1", "GW_wiffle")
+#: Analytic impact clubface speed of the synthetic fixture (generate_fixture.py).
+_SYNTHETIC_IMPACT_SPEED_MPS = 45.0
 _EXCEL_RELATIVE = (
     "src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/"
     "golf_gui/Motion Capture Plotter/Wiffle_ProV1_club_3D_data.xlsx"
 )
-# All four canonical files contain driver-class swings (verified by max-speed
-# probe). Empirical |v_clubhead|@impact range is roughly 50.7-51.8 m/s. We use
-# a generous physical-plausibility band that clearly distinguishes a swing
-# from noise but does not over-fit the snapshot values.
+# Physical-plausibility band for a driver-class swing.
 _DRIVER_SPEED_BAND_MPS = (35.0, 60.0)
-
-
-def _mat_path(name: str) -> Path | None:
-    p = repo_root() / _MAT_RELATIVE_DIR / f"{name}.mat"
-    return p if p.is_file() else None
 
 
 def _excel_path() -> Path | None:
@@ -114,8 +107,22 @@ def _make_synthetic_mat(
 
 
 # ---------------------------------------------------------------------------
-# Integration tests against canonical fixtures
+# Integration test against the documented synthetic fixture (#16772)
 # ---------------------------------------------------------------------------
+
+
+def test_synthetic_fixture_loads_onto_sim_grid(tmp_path: Path) -> None:
+    """The synthetic pair loads with a stamped impact and a driver-class speed."""
+    from tests.fixtures.club_swing_synthetic.generate_fixture import write_fixture
+
+    target = load_club_target_mat(write_fixture(tmp_path)[0], AlignOptions())
+
+    assert target.time.shape == (301,)
+    assert int(target.impact_idx) == 251
+    speed = _clubhead_speed_at(target)
+    lo, hi = _DRIVER_SPEED_BAND_MPS
+    assert lo <= speed <= hi
+    assert speed == pytest.approx(_SYNTHETIC_IMPACT_SPEED_MPS, abs=0.5)
 
 
 # ---------------------------------------------------------------------------

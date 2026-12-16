@@ -301,8 +301,10 @@ location to the shared package and replace this engine's import with
 - [ ] `to_club_target()` round-trips through a sample Rob Neal trial
       with byte-identical (within float tolerance) output to a hand-checked
       fixture.
-- [ ] Rob Neal loader handles all 8 trial files in
-      `data/club_swing_dataset/{TW,GW}_{ProV1,wiffle}*.mat`.
+- [ ] Rob Neal loader handles the documented synthetic pair in
+      `tests/fixtures/club_swing_synthetic/` (#16772). The eight unattributed
+      `{TW,GW}_{ProV1,wiffle}*.mat` trials are no longer shipped: they moved
+      to private storage under #16532.
 - [ ] Tests pass.
 
 ### Size
