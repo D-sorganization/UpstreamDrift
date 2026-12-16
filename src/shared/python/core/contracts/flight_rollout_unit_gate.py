@@ -55,6 +55,20 @@ _MAX_DISTANCE_M: float = 450.0  # ~492 yd; beyond any carry plus roll
 
 _SI_TAG = "SI"
 _DISPLAY_TAG = "IMPERIAL_DISPLAY"
+# Record fields re-admitted by the projection (tag plus the eight SI scalars).
+_SI_PAYLOAD_FIELDS: tuple[str, ...] = (
+    "unit_system",
+    "club_speed_mps",
+    "ball_speed_mps",
+)
+_SI_PAYLOAD_FIELDS += ("launch_angle_rad", "backspin_rad_s", "sidespin_rad_s")
+_SI_PAYLOAD_FIELDS += ("carry_m", "roll_m", "total_m")
+_DISPLAY_FIELDS: tuple[str, ...] = (
+    "club_speed_mph",
+    "ball_speed_mph",
+    "launch_angle_deg",
+)
+_DISPLAY_FIELDS += ("backspin_rpm", "sidespin_rpm", "carry_yd", "roll_yd", "total_yd")
 
 
 class DimensionalGateError(ValueError):
@@ -93,13 +107,11 @@ class ImperialFlightRolloutDisplay:
     smash_factor: float
 
 
-def _require_finite_float(
-    raw: object, name: str, lo: float, hi: float, *, strict_hi: bool = False
-) -> float:
-    """Return ``raw`` as a finite builtin float inside ``[lo, hi]``.
+def _require_real(raw: object, name: str) -> float:
+    """Return ``raw`` as a finite builtin float, rejecting before any coercion.
 
-    Booleans (``bool`` and ``np.bool_``) and non-real types are rejected before
-    any coercion. ``strict_hi`` makes the upper bound exclusive.
+    Booleans (``bool`` and ``np.bool_``) and non-real types (``str``, ``None``)
+    raise :class:`DimensionalGateError`, never ``TypeError``; so do NaN and Inf.
     """
     if isinstance(raw, (bool, np.bool_)):
         raise DimensionalGateError(f"{name} must be a real number, got a boolean")
@@ -110,6 +122,18 @@ def _require_finite_float(
     value = float(raw)
     if not math.isfinite(value):
         raise DimensionalGateError(f"{name} must be finite, got {value!r}")
+    return value
+
+
+def _require_finite_float(
+    raw: object, name: str, lo: float, hi: float, *, strict_hi: bool = False
+) -> float:
+    """Return ``raw`` as a finite builtin float inside ``[lo, hi]``.
+
+    Validated by :func:`_require_real` first. ``strict_hi`` makes the upper
+    bound exclusive.
+    """
+    value = _require_real(raw, name)
     above = value >= hi if strict_hi else value > hi
     if value < lo or above:
         bracket = ")" if strict_hi else "]"
@@ -120,10 +144,28 @@ def _require_finite_float(
     return value
 
 
+def _yd_closure_atol(total_yd: float) -> float:
+    """:data:`DISTANCE_CLOSURE_ATOL` (metres) expressed in yards.
+
+    The same physical tolerance is ``1 / 0.9144`` times larger in yards, plus a
+    few ulps for the rounding of the three divisions by :data:`YD_TO_M`, so a
+    record admitted in metres always closes after projection (#16785).
+    """
+    rounding = 4.0 * np.finfo(np.float64).eps * max(1.0, abs(total_yd))
+    return DISTANCE_CLOSURE_ATOL / YD_TO_M + rounding
+
+
 def _require_distance_closure(
-    carry: float, roll: float, total: float, unit: str
+    carry: float,
+    roll: float,
+    total: float,
+    unit: str,
+    atol: float = DISTANCE_CLOSURE_ATOL,
 ) -> None:
-    """Require ``carry, roll >= 0``, ``carry <= total`` and ``total == carry + roll``."""
+    """Require ``carry, roll >= 0``, ``carry <= total`` and ``total == carry + roll``.
+
+    Inputs are finite floats (callers validate first); ``atol`` is in ``unit``.
+    """
     if carry < 0.0 or roll < 0.0:
         raise DimensionalGateError(
             f"carry and roll must be non-negative, got {carry!r}, {roll!r} {unit}"
@@ -131,10 +173,10 @@ def _require_distance_closure(
     if carry > total:
         raise DimensionalGateError(f"carry {carry!r} exceeds total {total!r} {unit}")
     gap = abs(total - (carry + roll))
-    if gap > DISTANCE_CLOSURE_ATOL:
+    if not gap <= atol:  # also fails closed on NaN
         raise DimensionalGateError(
             f"distance closure failed: |total - (carry + roll)| = {gap!r} {unit} "
-            f"> {DISTANCE_CLOSURE_ATOL}"
+            f"> {atol}"
         )
 
 
@@ -214,14 +256,21 @@ def project_to_imperial_display(
 ) -> ImperialFlightRolloutDisplay:
     """Project an admitted SI record to the yards / mph / deg / rpm display DTO.
 
-    Postconditions: ``total_yd == carry_yd + roll_yd`` within
+    Preconditions: ``record`` satisfies every :func:`admit_si_flight_rollout`
+    contract; it is re-admitted, so a ``replace()``d record carrying a bool,
+    a non-real, NaN, Inf or an out-of-envelope value is rejected.
+
+    Postconditions: ``total_yd == carry_yd + roll_yd`` within the yard-scaled
     :data:`DISTANCE_CLOSURE_ATOL`; ``smash_factor`` is carried unchanged.
     """
     if not isinstance(record, SiFlightRolloutRecord):
         raise DimensionalGateError(
             f"record must be a SiFlightRolloutRecord, got {type(record).__name__}"
         )
-    _require_tag(record.unit_system, _SI_TAG)
+    smash = _require_real(record.smash_factor, "smash_factor")
+    record = admit_si_flight_rollout(
+        {name: getattr(record, name) for name in _SI_PAYLOAD_FIELDS}
+    )
     display = ImperialFlightRolloutDisplay(
         unit_system="IMPERIAL_DISPLAY",
         club_speed_mph=record.club_speed_mps / MPH_TO_MPS,
@@ -232,9 +281,15 @@ def project_to_imperial_display(
         carry_yd=record.carry_m / YD_TO_M,
         roll_yd=record.roll_m / YD_TO_M,
         total_yd=record.total_m / YD_TO_M,
-        smash_factor=record.smash_factor,
+        smash_factor=smash,
     )
-    _require_distance_closure(display.carry_yd, display.roll_yd, display.total_yd, "yd")
+    _require_distance_closure(
+        display.carry_yd,
+        display.roll_yd,
+        display.total_yd,
+        "yd",
+        _yd_closure_atol(display.total_yd),
+    )
     return display
 
 
@@ -253,17 +308,26 @@ def reconstruct_si_from_imperial_display(
             f"{type(display).__name__}"
         )
     _require_tag(display.unit_system, _DISPLAY_TAG)
-    _require_distance_closure(display.carry_yd, display.roll_yd, display.total_yd, "yd")
+    # Validate before ``value * FACTOR``: that product coerces a bool to a
+    # float and raises TypeError on str or None.
+    v = {name: _require_real(getattr(display, name), name) for name in _DISPLAY_FIELDS}
+    _require_distance_closure(
+        v["carry_yd"],
+        v["roll_yd"],
+        v["total_yd"],
+        "yd",
+        _yd_closure_atol(v["total_yd"]),
+    )
     return admit_si_flight_rollout(
         {
             "unit_system": _SI_TAG,
-            "club_speed_mps": display.club_speed_mph * MPH_TO_MPS,
-            "ball_speed_mps": display.ball_speed_mph * MPH_TO_MPS,
-            "launch_angle_rad": display.launch_angle_deg * DEG_TO_RAD,
-            "backspin_rad_s": display.backspin_rpm * RPM_TO_RAD_S,
-            "sidespin_rad_s": display.sidespin_rpm * RPM_TO_RAD_S,
-            "carry_m": display.carry_yd * YD_TO_M,
-            "roll_m": display.roll_yd * YD_TO_M,
-            "total_m": display.total_yd * YD_TO_M,
+            "club_speed_mps": v["club_speed_mph"] * MPH_TO_MPS,
+            "ball_speed_mps": v["ball_speed_mph"] * MPH_TO_MPS,
+            "launch_angle_rad": v["launch_angle_deg"] * DEG_TO_RAD,
+            "backspin_rad_s": v["backspin_rpm"] * RPM_TO_RAD_S,
+            "sidespin_rad_s": v["sidespin_rpm"] * RPM_TO_RAD_S,
+            "carry_m": v["carry_yd"] * YD_TO_M,
+            "roll_m": v["roll_yd"] * YD_TO_M,
+            "total_m": v["total_yd"] * YD_TO_M,
         }
     )

@@ -209,3 +209,74 @@ def test_tv07_records_are_immutable_and_error_is_value_error() -> None:
     with pytest.raises(AttributeError):
         si_rec.carry_m = 1.0  # type: ignore[misc]
     assert issubclass(DimensionalGateError, ValueError)
+
+
+# --- Gemini review 6368362761 (#16785): each written failing first. ---
+
+_SI_FLOATS: tuple[str, ...] = ("club_speed_mps", "ball_speed_mps", "launch_angle_rad")
+_SI_FLOATS += ("backspin_rad_s", "sidespin_rad_s", "carry_m", "roll_m", "total_m")
+_DISPLAY_FLOATS: tuple[str, ...] = (
+    "club_speed_mph",
+    "ball_speed_mph",
+    "launch_angle_deg",
+)
+_DISPLAY_FLOATS += ("backspin_rpm", "sidespin_rpm", "carry_yd", "roll_yd", "total_yd")
+_BAD_SCALARS = [True, np.bool_(False), "112.0", None, math.nan, math.inf, -math.inf]
+
+
+@pytest.mark.parametrize("gap_m", [0.92e-9, 0.95e-9, 0.99e-9])
+def test_tv08_admitted_closure_gap_survives_yard_projection(gap_m: float) -> None:
+    """An SI gap in (0.9144e-9, 1e-9] m is > 1e-9 once expressed in yards."""
+    payload = _canonical_tour_driver_si() | {"carry_m": 200.0, "roll_m": 20.0}
+    si_rec = admit_si_flight_rollout(payload | {"total_m": 220.0 + gap_m})
+    disp = project_to_imperial_display(si_rec)
+    assert abs(disp.total_yd - (disp.carry_yd + disp.roll_yd)) > 1e-9
+    back = reconstruct_si_from_imperial_display(disp)
+    assert back.total_m == pytest.approx(si_rec.total_m, rel=1e-12)
+
+
+@pytest.mark.parametrize("field", _SI_FLOATS + ("smash_factor",))
+@pytest.mark.parametrize("bad", _BAD_SCALARS)
+def test_tv09_projection_rejects_invalid_record_fields(field: str, bad: object) -> None:
+    si_rec = admit_si_flight_rollout(_canonical_tour_driver_si())
+    with pytest.raises(DimensionalGateError):
+        project_to_imperial_display(replace(si_rec, **{field: bad}))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"unit_system": "IMPERIAL_DISPLAY"}, {"club_speed_mps": 112.0}, {"carry_m": -1.0}],
+)
+def test_tv09b_projection_rejects_wrong_tag_and_out_of_envelope(change: dict) -> None:
+    si_rec = admit_si_flight_rollout(_canonical_tour_driver_si())
+    with pytest.raises(DimensionalGateError):
+        project_to_imperial_display(replace(si_rec, **change))
+
+
+@pytest.mark.parametrize("field", _DISPLAY_FLOATS)
+@pytest.mark.parametrize("bad", _BAD_SCALARS)
+def test_tv10_reconstruction_rejects_invalid_display_fields(
+    field: str, bad: object
+) -> None:
+    """Rejected before ``value * FACTOR`` can coerce a bool or raise TypeError."""
+    disp = project_to_imperial_display(
+        admit_si_flight_rollout(_canonical_tour_driver_si())
+    )
+    with pytest.raises(DimensionalGateError):
+        reconstruct_si_from_imperial_display(replace(disp, **{field: bad}))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"launch_angle_rad": math.pi / 2},
+        {"launch_angle_rad": -math.pi / 2},
+        {"club_speed_mps": -1.0},
+        {"ball_speed_mps": -1.0},
+        {"roll_m": -1.0},
+        {"carry_m": 300.0},  # carry exceeds total
+    ],
+)
+def test_tv11_boundary_rejections(change: dict) -> None:
+    with pytest.raises(DimensionalGateError):
+        admit_si_flight_rollout(_canonical_tour_driver_si() | change)
