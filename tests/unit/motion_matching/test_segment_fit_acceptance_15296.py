@@ -142,3 +142,74 @@ def test_evaluate_arm_sizing_against_preset_reports_errors_and_tolerances() -> N
         fit.evaluate_arm_sizing_against_preset(
             sizing, PRESET, min_identifiable_frames=0
         )
+
+
+def _valid_arm_sizing() -> object:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    return ArmSizing(
+        upper_arm_m={"L": 0.30, "R": 0.30},
+        forearm_m={"L": 0.28, "R": 0.28},
+        upper_arm_scale={"L": 1.0, "R": 1.0},
+        forearm_scale={"L": 1.0, "R": 1.0},
+        arm_scale=1.0,
+        arm_scale_range=(0.95, 1.05),
+        marker_spread_m={"L": (0.002, 0.002), "R": (0.002, 0.002)},
+        frames_used={"L": 600, "R": 128},
+    )
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda d: d["settings"].__setitem__("arm_scale", True),
+        lambda d: d["settings"].__setitem__("arm_scale", "1.05"),
+        lambda d: d["settings"].__setitem__("arm_scale", -1.0),
+        lambda d: d.__setitem__("schema", "subject-preset/99"),
+        lambda d: d["settings"].pop("mass_kg"),
+        lambda d: d["settings"].__setitem__("upper_arm_scale", 1.3),
+    ],
+)
+def test_evaluate_arm_sizing_rejects_invalid_preset(
+    tmp_path: Path, mutator: object
+) -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    raw = json.loads(PRESET.read_text(encoding="utf-8"))
+    mutator(raw)  # type: ignore[operator]
+    bad_preset = tmp_path / "bad_preset.json"
+    bad_preset.write_text(json.dumps(raw), encoding="utf-8")
+    sizing = _valid_arm_sizing()
+    assert isinstance(sizing, ArmSizing)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(sizing, bad_preset)
+
+
+def test_evaluate_arm_sizing_rejects_bad_marker_lengths_and_frames() -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    base = _valid_arm_sizing()
+    assert isinstance(base, ArmSizing)
+    for bad_len in (True, -0.3, 0.01, 1.5, float("nan")):
+        bad = replace(base, upper_arm_m={"L": bad_len, "R": 0.30})  # type: ignore[dict-item]
+        with pytest.raises(fit.SegmentFitAcceptanceError):
+            fit.evaluate_arm_sizing_against_preset(bad, PRESET)
+    for bad_frames in (True, -1):
+        bad = replace(base, frames_used={"L": bad_frames, "R": 128})
+        with pytest.raises(fit.SegmentFitAcceptanceError):
+            fit.evaluate_arm_sizing_against_preset(bad, PRESET)
+
+
+def test_arm_segments_within_tolerance_rejects_inconsistent_error() -> None:
+    inconsistent = fit.SegmentLengthComparison(
+        segment_id="upper_arm_lead",
+        anatomical_group="upper_arm",
+        side="lead",
+        model_length_m=0.30,
+        marker_derived_length_m=0.25,
+        length_error_m=0.0,
+        abs_length_error_m=0.0,
+        identifiability="identified_full_window",
+    )
+    with pytest.raises(fit.SegmentFitAcceptanceError, match="inconsistent"):
+        fit.arm_segments_within_tolerance([inconsistent])

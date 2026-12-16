@@ -349,9 +349,11 @@ def evaluate_arm_sizing_against_preset(
     *,
     lead_side: str = "L",
     min_identifiable_frames: int = 300,
+    tolerances: SegmentFitToleranceSpec | None = None,
 ) -> tuple[SegmentLengthComparison, ...]:
     """Compare per-side marker arm sizing against a subject preset (#15296)."""
     from .anthropometry import segment_parameters
+    from .execution.subject_preset import load_subject_preset
     from .marker_arm_sizing import SIDES
 
     _require(lead_side in SIDES, "lead_side")
@@ -360,23 +362,37 @@ def evaluate_arm_sizing_against_preset(
         "min_identifiable_frames",
     )
     _require(preset_path.is_file(), "preset_path")
-    settings = json.loads(preset_path.read_text(encoding="utf-8")).get("settings", {})
-    stature_m = _number(float(settings["stature_m"]))
-    mass_kg = _number(float(settings["mass_kg"]))
-    default_arm_scale = _number(float(settings["arm_scale"]))
+    tol = tolerances or load_segment_fit_tolerances()
+    try:
+        preset = load_subject_preset(preset_path)
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, OSError) as exc:
+        raise SegmentFitAcceptanceError(f"invalid subject preset: {exc}") from exc
 
     side_order = (lead_side, next(s for s in SIDES if s != lead_side))
+    for side_code in side_order:
+        frames = sizing.frames_used.get(side_code)
+        _require(type(frames) is int and frames >= 0, f"frames_used[{side_code}]")
+
     comparisons: list[SegmentLengthComparison] = []
     for group, marker_map in (
         ("upper_arm", sizing.upper_arm_m),
         ("forearm", sizing.forearm_m),
     ):
-        base_length = segment_parameters(stature_m, mass_kg, group).length_m
-        group_scale = _number(float(settings.get(f"{group}_scale", default_arm_scale)))
-        model_length = base_length * group_scale
+        base_length = segment_parameters(
+            preset.stature_m, preset.mass_kg, group
+        ).length_m
+        model_length = _number(base_length * preset.arm_scale)
+        _require(
+            tol.min_segment_length_m <= model_length <= tol.max_segment_length_m,
+            f"{group} model length out of bounds",
+        )
         for side_code in side_order:
             side_label = "lead" if side_code == lead_side else "trail"
-            marker_length = _number(float(marker_map[side_code]))
+            marker_length = _number(marker_map[side_code])
+            _require(
+                tol.min_segment_length_m <= marker_length <= tol.max_segment_length_m,
+                f"{group}_{side_label} marker length out of bounds",
+            )
             err = model_length - marker_length
             ident = (
                 "identified_full_window"
@@ -409,8 +425,17 @@ def arm_segments_within_tolerance(
         _require(
             seg.anatomical_group in spec.max_segment_length_error_m, seg.segment_id
         )
-        if seg.abs_length_error_m is None:
+        if (
+            seg.model_length_m is None
+            or seg.marker_derived_length_m is None
+            or seg.abs_length_error_m is None
+        ):
             return False
+        model_len = _number(seg.model_length_m)
+        marker_len = _number(seg.marker_derived_length_m)
+        _matches(seg.abs_length_error_m, abs(model_len - marker_len))
+        if seg.length_error_m is not None:
+            _matches(seg.length_error_m, model_len - marker_len)
         limit = spec.max_segment_length_error_m[seg.anatomical_group]
         if _number(seg.abs_length_error_m) > limit:
             return False
