@@ -1,21 +1,10 @@
 """B2/B4 driver-impact, tee-height and second-hand grip-weld QC gate (#16153).
 
-Pure-NumPy fail-closed checks for two documented #16153 blockers:
-
-* **B2** - the driver must strike the ball on the face (heel/toe and sole/crown
-  offsets inside the face envelope; the documented -34 mm toe / -106 mm high
-  miss fails) and the ball must leave as a physical body: non-zero normal
-  impulse and launch velocity, ``physical_flight`` visibility, visible in every
-  frame and no per-step displacement faster than ``max_ball_speed_mps``
-  (no teleport).
-* **B4** - the teed ball sits on a legal tee (``0 < tee <= 101.6 mm``, ball
-  centre seated one radius above the tee top) and the second hand stays welded
-  to its grip (separation <= 5 mm in every frame).
-
-Inputs are SI, float64 and in the canonical ``z_up_rh`` frame. Every guard is
-an explicit ``if/raise`` (no ``assert``) so behaviour is identical under
-``python -O``. The report never lifts Owner Decision 3A: ``qualification_status``
-is always ``unqualified_appearance_only``.
+B2: on-face strike (the documented -34 mm toe / -106 mm high miss fails), non-zero
+impulse and launch speed, ``physical_flight`` ball visible every frame, no
+teleport. B4: legal tee (``0 < tee <= 101.6 mm``) with the ball seated on it and
+the second hand welded to its grip (<= 5 mm). SI, float64, ``z_up_rh``; explicit
+``if/raise`` guards (``python -O`` safe). Never lifts Owner Decision 3A.
 """
 
 from __future__ import annotations
@@ -37,14 +26,6 @@ DEFAULT_MAX_BALL_SPEED_MPS: Final[float] = 110.0
 TELEPORT_STEP_EPS_M: Final[float] = 1e-6
 TEE_SEAT_TOL_M: Final[float] = 1e-6
 PHYSICAL_VISIBILITY_MODE: Final[str] = "physical_flight"
-
-_CANONICAL_CEILINGS: Final[dict[str, float]] = {
-    "max_heel_toe_offset_m": DEFAULT_MAX_HEEL_TOE_M,
-    "max_sole_crown_offset_m": DEFAULT_MAX_SOLE_CROWN_M,
-    "max_ball_speed_mps": DEFAULT_MAX_BALL_SPEED_MPS,
-    "max_tee_height_m": MAX_TEE_HEIGHT_M,
-    "max_grip_separation_m": DEFAULT_MAX_GRIP_SEP_M,
-}
 
 
 class DriverImpactGateError(ValueError):
@@ -72,16 +53,13 @@ def _require_float64_array(
 ) -> NDArray[np.float64]:
     """Return a finite float64 copy of ``raw`` with the given rank/last axis."""
     probe = np.asarray(raw)
-    if probe.dtype == np.bool_ or probe.dtype == object:
+    if probe.dtype.kind not in "iuf":  # rejects bool, object and string dtypes
         raise DriverImpactGateInputError(f"{name} dtype {probe.dtype} not allowed")
     if probe.ndim != ndim:
         raise DriverImpactGateInputError(f"{name} must be {ndim}-D, got {probe.ndim}")
     if last_dim is not None and probe.shape[-1] != last_dim:
         raise DriverImpactGateInputError(f"{name} last axis must be {last_dim}")
-    try:
-        arr = np.array(probe, dtype=np.float64, copy=True)
-    except (TypeError, ValueError) as exc:
-        raise DriverImpactGateInputError(f"{name} is not numeric") from exc
+    arr = np.array(probe, dtype=np.float64, copy=True)
     if not np.all(np.isfinite(arr)):
         raise DriverImpactGateInputError(f"{name} contains NaN or Inf")
     return arr
@@ -89,9 +67,7 @@ def _require_float64_array(
 
 def _require_frame(frame_id: str) -> None:
     if frame_id != CANONICAL_FRAME_ID:
-        raise DriverImpactGateInputError(
-            f"frame_id must be {CANONICAL_FRAME_ID!r}, got {frame_id!r}"
-        )
+        raise DriverImpactGateInputError(f"frame_id {frame_id!r} is not z_up_rh")
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +85,8 @@ class DriverImpactAndTeeConfig:
             value = _require_finite_scalar(getattr(self, field.name), field.name)
             if value <= 0.0:
                 raise DriverImpactGateInputError(f"{field.name} must be > 0")
-            if value > _CANONICAL_CEILINGS[field.name]:
-                raise DriverImpactGateInputError(
-                    f"{field.name}={value} widens canonical limit "
-                    f"{_CANONICAL_CEILINGS[field.name]}"
-                )
+            if value > field.default:  # the defaults are the canonical ceilings
+                raise DriverImpactGateInputError(f"{field.name} widens {field.default}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,9 +144,7 @@ def _ball_track(
     """Validate the post-impact ball track (PRE-02) and return float64 copies."""
     t = _require_float64_array(timestamps_s, "timestamps_s", ndim=1)
     if t.shape[0] < 2 or not np.all(np.diff(t) > 0.0):
-        raise DriverImpactGateInputError(
-            "timestamps_s needs >= 2 strictly increasing samples"
-        )
+        raise DriverImpactGateInputError("timestamps_s: need >= 2 increasing")
     p = _require_float64_array(ball_pos_m, "ball_pos_m", ndim=2, last_dim=3)
     if p.shape[0] != t.shape[0]:
         raise DriverImpactGateInputError("ball_pos_m must have shape (T, 3)")
@@ -196,11 +167,7 @@ def evaluate_driver_impact_contact(
     frame_id: str = CANONICAL_FRAME_ID,
     config: DriverImpactAndTeeConfig | None = None,
 ) -> DriverImpactContactVerdict:
-    """B2: on-face strike plus a visible, physically continuous ball launch.
-
-    Raises:
-        DriverImpactGateInputError: on any precondition violation.
-    """
+    """B2: on-face strike plus a visible, physically continuous ball launch."""
     cfg = config or DriverImpactAndTeeConfig()
     _require_frame(frame_id)
     dy = _require_finite_scalar(dy_heel_toe_m, "dy_heel_toe_m")
@@ -263,13 +230,7 @@ def evaluate_tee_height_precondition(
         reasons.append("B4_TEE_HEIGHT_EXCEEDS_USGA_LIMIT")
     if abs(seat_error) > TEE_SEAT_TOL_M:
         reasons.append("B4_BALL_TEE_SEAT_MISMATCH")
-    return TeeHeightVerdict(
-        passed=not reasons,
-        tee_height_m=tee,
-        excess_m=excess,
-        seat_error_m=seat_error,
-        failure_reasons=tuple(reasons),
-    )
+    return TeeHeightVerdict(not reasons, tee, excess, seat_error, tuple(reasons))
 
 
 def evaluate_second_hand_grip_weld(
@@ -285,19 +246,13 @@ def evaluate_second_hand_grip_weld(
     hand = _require_float64_array(p_hand2_m, "p_hand2_m", ndim=2, last_dim=3)
     grip = _require_float64_array(p_grip2_m, "p_grip2_m", ndim=2, last_dim=3)
     if hand.shape != grip.shape or hand.shape[0] < 2:
-        raise DriverImpactGateInputError(
-            "p_hand2_m and p_grip2_m must share shape (T, 3) with T >= 2"
-        )
+        raise DriverImpactGateInputError("hand/grip need equal (T, 3), T >= 2")
     separation = np.linalg.norm(hand - grip, axis=1)
     detached = np.flatnonzero(separation > cfg.max_grip_separation_m)
     first = int(detached[0]) if detached.size else None
     reasons = ("B4_GRIP_WELD_DETACHMENT",) if first is not None else ()
-    return GripWeldVerdict(
-        passed=not reasons,
-        max_separation_m=float(np.max(separation)) + 0.0,
-        first_detachment_frame=first,
-        failure_reasons=reasons,
-    )
+    max_sep = float(np.max(separation)) + 0.0
+    return GripWeldVerdict(not reasons, max_sep, first, reasons)
 
 
 def evaluate_driver_impact_and_tee_gate(

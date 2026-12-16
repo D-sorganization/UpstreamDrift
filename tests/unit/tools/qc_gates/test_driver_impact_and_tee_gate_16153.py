@@ -6,6 +6,8 @@ behaves identically under ``python -O``.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -30,9 +32,9 @@ def _flight(n: int = 5) -> tuple[np.ndarray, np.ndarray]:
     return t, t[:, None] * _VEL[None, :]
 
 
-def _impact_kwargs(**overrides: object) -> dict[str, object]:
+def _impact_kwargs(**overrides: Any) -> dict[str, Any]:
     t, p = _flight()
-    kwargs: dict[str, object] = {
+    kwargs: dict[str, Any] = {
         "dy_heel_toe_m": 0.004,
         "dz_sole_crown_m": -0.003,
         "ball_visibility_mode": "physical_flight",
@@ -42,48 +44,55 @@ def _impact_kwargs(**overrides: object) -> dict[str, object]:
         "ball_pos_m": p,
         "ball_visible": np.ones(5, dtype=np.bool_),
     }
-    kwargs.update(overrides)
-    return kwargs
+    return {**kwargs, **overrides}
 
 
 def _grip(sep_per_frame: list[float]) -> tuple[np.ndarray, np.ndarray]:
     n = len(sep_per_frame)
-    grip = np.column_stack(
-        [np.linspace(0.0, 0.5, n), np.zeros(n), np.full(n, 1.0)]
-    ).astype(np.float64)
+    grip = np.column_stack([np.linspace(0.0, 0.5, n), np.zeros(n), np.ones(n)])
     hand = grip + np.column_stack([np.zeros(n), np.zeros(n), sep_per_frame])
     return hand, grip
 
 
+def _hit(**overrides: Any) -> Any:
+    return evaluate_driver_impact_contact(**_impact_kwargs(**overrides))
+
+
+def _tee(tee: Any, ball_z: Any, **overrides: Any) -> Any:
+    return evaluate_tee_height_precondition(
+        tee_height_m=tee, ground_z_m=0.0, ball_center_z0_m=ball_z, **overrides
+    )
+
+
+def _weld(seps: list[float] | None = None, **overrides: Any) -> Any:
+    hand, grip = _grip(seps or [0.003] * 6)
+    kwargs = {"p_hand2_m": hand, "p_grip2_m": grip, **overrides}
+    return evaluate_second_hand_grip_weld(**kwargs)
+
+
 def test_b2_valid_driver_strike_and_ballistic_flight_passes() -> None:
-    verdict = evaluate_driver_impact_contact(**_impact_kwargs())
+    verdict = _hit()
     assert verdict.passed is True
     assert verdict.failure_reasons == ()
     assert verdict.max_teleport_excess_m <= 1e-12
     assert verdict.hidden_frame_count == 0
-    assert verdict.post_impact_speed_mps == pytest.approx(
-        float(np.linalg.norm(_VEL)), abs=1e-12
-    )
+    speed = float(np.linalg.norm(_VEL))
+    assert verdict.post_impact_speed_mps == pytest.approx(speed, abs=1e-12)
 
 
 def test_b2_rejects_documented_off_face_miss_and_teleport_or_hide() -> None:
-    off_face = evaluate_driver_impact_contact(
-        **_impact_kwargs(dy_heel_toe_m=-0.034, dz_sole_crown_m=-0.106)
-    )
+    off_face = _hit(dy_heel_toe_m=-0.034, dz_sole_crown_m=-0.106)
     assert off_face.passed is False
     assert "B2_OFF_FACE_STRIKE" in off_face.failure_reasons
 
     t, p = _flight()
-    p = p.copy()
     p[3:] += np.array([0.50, 0.0, 0.0]) - (p[3] - p[2])
     visible = np.array([True, True, False, True, True], dtype=np.bool_)
-    hidden = evaluate_driver_impact_contact(
-        **_impact_kwargs(
-            ball_visibility_mode="hidden",
-            ball_visible=visible,
-            timestamps_s=t,
-            ball_pos_m=p,
-        )
+    hidden = _hit(
+        ball_visibility_mode="hidden",
+        ball_visible=visible,
+        timestamps_s=t,
+        ball_pos_m=p,
     )
     assert hidden.passed is False
     assert {
@@ -97,56 +106,38 @@ def test_b2_rejects_documented_off_face_miss_and_teleport_or_hide() -> None:
 
 
 def test_b2_rejects_zero_impulse_or_stationary_post_impact_ball() -> None:
-    verdict = evaluate_driver_impact_contact(
-        **_impact_kwargs(
-            normal_impulse_ns=0.0, ball_vel_after_mps=np.zeros(3, dtype=np.float64)
-        )
-    )
+    verdict = _hit(normal_impulse_ns=0.0, ball_vel_after_mps=np.zeros(3))
     assert verdict.passed is False
     assert "B2_ZERO_COLLISION_IMPULSE" in verdict.failure_reasons
     assert "B2_ZERO_POST_IMPACT_VELOCITY" in verdict.failure_reasons
 
 
 def test_b4_tee_height_accepts_usga_ceiling_and_rejects_106_3mm_breach() -> None:
-    ceiling = evaluate_tee_height_precondition(
-        tee_height_m=0.1016, ground_z_m=0.0, ball_center_z0_m=0.122935
-    )
+    ceiling = _tee(0.1016, 0.122935)
     assert ceiling.passed is True
     assert abs(ceiling.seat_error_m) <= 1e-12
     assert ceiling.excess_m == 0.0
 
-    breach = evaluate_tee_height_precondition(
-        tee_height_m=0.1063, ground_z_m=0.0, ball_center_z0_m=0.127635
-    )
+    breach = _tee(0.1063, 0.127635)
     assert breach.passed is False
     assert "B4_TEE_HEIGHT_EXCEEDS_USGA_LIMIT" in breach.failure_reasons
     assert breach.excess_m == pytest.approx(0.0047, abs=1e-12)
 
-    unseated = evaluate_tee_height_precondition(
-        tee_height_m=0.070, ground_z_m=0.0, ball_center_z0_m=0.095
-    )
-    assert unseated.passed is False
+    unseated = _tee(0.070, 0.095)
     assert unseated.failure_reasons == ("B4_BALL_TEE_SEAT_MISMATCH",)
     assert unseated.seat_error_m == pytest.approx(0.003665, abs=1e-12)
 
-
-def test_b4_tee_height_rejects_non_positive_tee() -> None:
-    verdict = evaluate_tee_height_precondition(
-        tee_height_m=0.0, ground_z_m=0.0, ball_center_z0_m=0.021335
-    )
-    assert verdict.passed is False
-    assert "B4_TEE_HEIGHT_NOT_POSITIVE" in verdict.failure_reasons
+    flat = _tee(0.0, 0.021335)
+    assert flat.failure_reasons == ("B4_TEE_HEIGHT_NOT_POSITIVE",)
 
 
 def test_b4_second_hand_grip_weld_accepts_5mm_and_rejects_detachment() -> None:
-    hand, grip = _grip([0.0049] * 6)
-    ok = evaluate_second_hand_grip_weld(p_hand2_m=hand, p_grip2_m=grip)
+    ok = _weld([0.0049] * 6)
     assert ok.passed is True
     assert ok.max_separation_m == pytest.approx(0.0049, abs=1e-12)
     assert ok.first_detachment_frame is None
 
-    hand, grip = _grip([0.002] * 4 + [0.012] * 2)
-    bad = evaluate_second_hand_grip_weld(p_hand2_m=hand, p_grip2_m=grip)
+    bad = _weld([0.002] * 4 + [0.012] * 2)
     assert bad.passed is False
     assert "B4_GRIP_WELD_DETACHMENT" in bad.failure_reasons
     assert bad.max_separation_m == pytest.approx(0.012, abs=1e-12)
@@ -156,45 +147,22 @@ def test_b4_second_hand_grip_weld_accepts_5mm_and_rejects_detachment() -> None:
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: evaluate_tee_height_precondition(
-            tee_height_m=True, ground_z_m=0.0, ball_center_z0_m=0.1
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(dy_heel_toe_m=np.bool_(False))
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(normal_impulse_ns=float("nan"))
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(ball_pos_m=np.full((5, 3), np.inf))
-        ),
-        lambda: evaluate_second_hand_grip_weld(
-            p_hand2_m=np.ones((6, 3), dtype=np.bool_), p_grip2_m=np.zeros((6, 3))
-        ),
-        lambda: evaluate_tee_height_precondition(
-            tee_height_m=0.05, ground_z_m=0.0, ball_center_z0_m=0.07, frame_id="y_up"
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(timestamps_s=np.array([0.0, 0.002, 0.002, 0.004, 0.006]))
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(ball_visible=np.ones(5, dtype=np.float64))
-        ),
-        lambda: evaluate_driver_impact_contact(
-            **_impact_kwargs(ball_pos_m=np.zeros((4, 3)))
-        ),
-        lambda: evaluate_second_hand_grip_weld(
-            p_hand2_m=np.zeros((1, 3)), p_grip2_m=np.zeros((1, 3))
-        ),
-        lambda: evaluate_second_hand_grip_weld(
-            p_hand2_m=np.array([[0.0, 0.0, "a"]], dtype=object),
-            p_grip2_m=np.zeros((1, 3)),
-        ),
+        lambda: _tee(True, 0.1),
+        lambda: _tee(0.05, 0.071335, frame_id="y_up"),
+        lambda: _hit(dy_heel_toe_m=np.bool_(False)),
+        lambda: _hit(normal_impulse_ns=float("nan")),
+        lambda: _hit(ball_pos_m=np.full((5, 3), np.inf)),
+        lambda: _hit(ball_pos_m=np.zeros((4, 3))),
+        lambda: _hit(timestamps_s=np.array([0.0, 0.002, 0.002, 0.004, 0.006])),
+        lambda: _hit(ball_visible=np.ones(5, dtype=np.float64)),
+        lambda: _weld(p_hand2_m=np.ones((6, 3), dtype=np.bool_)),
+        lambda: _weld(p_hand2_m=np.zeros((1, 3)), p_grip2_m=np.zeros((1, 3))),
+        lambda: _weld(p_hand2_m=np.array([[0.0, 0.0, "a"]] * 6, dtype=object)),
     ],
 )
-def test_pre_coercion_rejects_bool_nan_inf_and_wrong_frame(call: object) -> None:
+def test_pre_coercion_rejects_bool_nan_inf_and_wrong_frame(call: Any) -> None:
     with pytest.raises(DriverImpactGateInputError):
-        call()  # type: ignore[operator]
+        call()
     assert issubclass(DriverImpactGateInputError, DriverImpactGateError)
     assert issubclass(DriverImpactGateError, ValueError)
 
@@ -217,40 +185,27 @@ def test_config_cannot_widen_canonical_limits(overrides: dict[str, float]) -> No
 def test_combined_gate_preserves_3a_hold_and_never_mutates_inputs() -> None:
     kwargs = _impact_kwargs()
     hand, grip = _grip([0.003] * 6)
-    snapshots = {
-        k: np.array(v, copy=True)
-        for k, v in kwargs.items()
-        if isinstance(v, np.ndarray)
-    }
-    hand0, grip0 = hand.copy(), grip.copy()
+    arrays = [v for v in kwargs.values() if isinstance(v, np.ndarray)] + [hand, grip]
+    snapshots = [a.copy() for a in arrays]
 
     report = evaluate_driver_impact_and_tee_gate(
         impact_verdict=evaluate_driver_impact_contact(**kwargs),
-        tee_verdict=evaluate_tee_height_precondition(
-            tee_height_m=0.05, ground_z_m=0.0, ball_center_z0_m=0.071335
-        ),
+        tee_verdict=_tee(0.05, 0.071335),
         grip_verdict=evaluate_second_hand_grip_weld(p_hand2_m=hand, p_grip2_m=grip),
     )
     assert report.passed is True
     assert report.failure_reasons == ()
     assert report.qualification_status == "unqualified_appearance_only"
     assert report.owner_3a_hold_active is True
-    for key, snap in snapshots.items():
-        assert np.array_equal(kwargs[key], snap)
-    assert np.array_equal(hand, hand0)
-    assert np.array_equal(grip, grip0)
+    for arr, snap in zip(arrays, snapshots, strict=True):
+        assert np.array_equal(arr, snap)
 
 
 def test_combined_gate_concatenates_failures_in_canonical_order() -> None:
-    hand, grip = _grip([0.002] * 4 + [0.012] * 2)
     report = evaluate_driver_impact_and_tee_gate(
-        impact_verdict=evaluate_driver_impact_contact(
-            **_impact_kwargs(dy_heel_toe_m=-0.034)
-        ),
-        tee_verdict=evaluate_tee_height_precondition(
-            tee_height_m=0.1063, ground_z_m=0.0, ball_center_z0_m=0.127635
-        ),
-        grip_verdict=evaluate_second_hand_grip_weld(p_hand2_m=hand, p_grip2_m=grip),
+        impact_verdict=_hit(dy_heel_toe_m=-0.034),
+        tee_verdict=_tee(0.1063, 0.127635),
+        grip_verdict=_weld([0.002] * 4 + [0.012] * 2),
     )
     assert report.passed is False
     assert report.failure_reasons == (
