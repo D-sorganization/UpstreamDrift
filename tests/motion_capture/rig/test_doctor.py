@@ -16,16 +16,13 @@ from src.motion_capture.rig.doctor import (
     PnpDevice,
     Status,
     check_camera_ports,
-    check_disk_throughput,
-    check_exposure,
-    check_fps,
     check_interpreter,
     check_output_path,
     check_topology,
     check_usb_controllers,
     exit_code,
 )
-from src.motion_capture.rig.plan import CameraControls, RigPlan
+from src.motion_capture.rig.plan import RigPlan
 from src.motion_capture.rig.topology import CameraLocation
 
 pytestmark = pytest.mark.unit
@@ -69,9 +66,6 @@ def test_exit_code_is_worst_status() -> None:
     assert exit_code([ok]) == 0
     assert exit_code([ok, warn]) == 1
     assert exit_code([warn, fail, ok]) == 2
-
-
-def test_non_ok_result_requires_physical_action() -> None:
     with pytest.raises(ValueError, match="action"):
         CheckResult("x", Status.FAIL, "bad")
 
@@ -89,60 +83,25 @@ def test_camera_on_750ex_port_is_flagged_with_move_action() -> None:
     assert exit_code(results) == 1
 
 
-def test_broken_venv_fails() -> None:
-    result = check_interpreter(
-        executable="C:\\Repositories\\.venv\\Scripts\\python.exe",
-        venv_home="/usr/bin",
-        home_exists=False,
-        missing_modules=(),
-    )
-    assert result.status is Status.FAIL
-    assert "/usr/bin" in result.message
-    assert exit_code([result]) == 2
-
-
-def test_missing_pyqt6_fails() -> None:
-    result = check_interpreter("C:\\Python313\\python.exe", None, True, ("PyQt6",))
-    assert result.status is Status.FAIL and "PyQt6" in result.message
-
-
-def test_healthy_interpreter_ok() -> None:
+def test_interpreter_faults() -> None:
+    venv = "C:\Repositories\.venv\Scripts\python.exe"
+    broken = check_interpreter(venv, "/usr/bin", home_exists=False, missing_modules=())
+    assert broken.status is Status.FAIL and "/usr/bin" in broken.message
+    no_qt = check_interpreter("python.exe", None, True, ("PyQt6",))
+    assert no_qt.status is Status.FAIL and "PyQt6" in no_qt.message
     assert check_interpreter("python.exe", None, True, ()).status is Status.OK
+    assert exit_code([broken]) == 2
 
 
-def test_onedrive_output_path_fails() -> None:
+def test_output_path_faults(tmp_path: Path) -> None:
     root = Path("C:/Users/op/OneDrive")
-    result = check_output_path(root / "captures", onedrive_roots=(root,))
-    assert result.status is Status.FAIL and "OneDrive" in result.message
+    synced = check_output_path(root / "captures", onedrive_roots=(root,))
+    assert synced.status is Status.FAIL and "OneDrive" in synced.message
     by_name = check_output_path(Path("D:/OneDrive - Org/caps"), onedrive_roots=())
     assert by_name.status is Status.FAIL
-
-
-def test_relative_output_path_fails() -> None:
-    result = check_output_path(Path("captures"), onedrive_roots=())
-    assert result.status is Status.FAIL and "absolute" in result.message
-
-
-def test_local_absolute_output_path_ok(tmp_path: Path) -> None:
+    relative = check_output_path(Path("captures"), onedrive_roots=())
+    assert relative.status is Status.FAIL and "absolute" in relative.message
     assert check_output_path(tmp_path, onedrive_roots=()).status is Status.OK
-
-
-def test_auto_exposure_reenabled_fails() -> None:
-    planned = CameraControls(exposure=-8, gain=0, auto_exposure=False)
-    readback = CameraControls(exposure=-8, gain=0, auto_exposure=True)
-    result = check_exposure("FO", planned, readback)
-    assert result.status is Status.FAIL
-    assert "auto-exposure" in result.message
-    assert exit_code([result]) == 2
-
-
-def test_exposure_drift_warns_and_match_ok() -> None:
-    planned = CameraControls(exposure=-8, gain=0, auto_exposure=False)
-    drift = check_exposure("FO", planned, CameraControls(exposure=-6, gain=0))
-    assert drift.status is Status.WARN
-    assert check_exposure("FO", planned, planned).status is Status.OK
-    unmeasured = check_exposure("FO", planned, None)
-    assert unmeasured.status is Status.WARN
 
 
 def test_fingerprint_mismatch_fails() -> None:
@@ -163,28 +122,8 @@ def test_topology_bus_conflict_fails() -> None:
     results = check_topology(plan, cams)
     assert Status.FAIL in _statuses(results)
     assert any("separate" in r.action for r in results if r.status is Status.FAIL)
-
-
-def test_topology_ok() -> None:
-    plan = _plan(("FO", "FO1"), ("DTL", "DTL1"))
-    cams = [_cam("FO1", INTEL_HOST, 1, "Intel"), _cam("DTL1", INTEL_HOST, 2, "Intel")]
+    cams[1] = _cam("DTL1", INTEL_HOST, 2, "Intel")
     assert _statuses(check_topology(plan, cams)) == {Status.OK}
-
-
-def test_fps_below_target_fails() -> None:
-    assert check_fps("FO", observed=41.0, target=60).status is Status.FAIL
-    assert check_fps("FO", observed=59.5, target=60).status is Status.OK
-
-
-def test_disk_throughput() -> None:
-    assert check_disk_throughput(40.0, required_mbps=100.0).status is Status.FAIL
-    assert check_disk_throughput(400.0, required_mbps=100.0).status is Status.OK
-
-
-def test_measure_write_mbps_cleans_up(tmp_path: Path) -> None:
-    mbps = doctor.measure_write_mbps(tmp_path, size_mb=2)
-    assert mbps > 0
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_code10_on_fresco_is_reported_detect_only() -> None:

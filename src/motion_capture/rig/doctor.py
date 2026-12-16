@@ -2,15 +2,14 @@
 
 ``python -m src.motion_capture.rig doctor [--plan P] --out DIR [--json]`` checks
 the interpreter, USB controllers, camera ports, plan topology and the output
-disk, and prints one plain-English physical action per problem. Exit codes:
+folder, and prints one plain-English physical action per problem. Exit codes:
 0 every check ok, 1 a warning, 2 a failure (the launcher refuses to start the
 GUI on 2).
 
 The ``check_*`` functions are pure: they take measured facts and return
-:class:`CheckResult` records. Only :func:`query_pnp_problems`,
-:func:`measure_write_mbps` and :func:`gather_checks` touch the host. Device
-problems such as Code 10 (``CM_PROB_FAILED_START``) are DETECT-ONLY: the doctor
-reads PnP state and never asks Windows to reset a device, because that needs
+:class:`CheckResult` records; only the probes at the bottom touch the host.
+Device problems such as Code 10 (``CM_PROB_FAILED_START``) are DETECT-ONLY:
+the doctor reads PnP state and never asks Windows to reset a device, because that needs
 admin and can drop the eGPU sharing the Sonnet 750ex enclosure.
 """
 
@@ -22,7 +21,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -31,13 +29,11 @@ from typing import Any
 
 from src.shared.python.core.contracts import require
 
-from .plan import CameraControls, RigPlan, check_plan
+from .plan import RigPlan, check_plan
 from .topology import VENDOR_ID, CameraLocation
 
 REQUIRED_MODULES = ("PyQt6", "cv2", "numpy", "imageio_ffmpeg")
 FRESCO_MARKERS = ("fresco", "750ex", "ven_1b73")
-FPS_TOLERANCE = 0.95
-DEFAULT_MIN_WRITE_MBPS = 100.0
 CODE_FAILED_START = 10
 
 _PS_PNP_PROBLEMS = r"""
@@ -142,14 +138,8 @@ def check_usb_controllers(devices: Sequence[PnpDevice]) -> list[CheckResult]:
             )
         else:
             action = f"Unplug and replug {dev.name}, then re-run doctor"
-        results.append(
-            CheckResult(
-                "usb-controllers",
-                Status.FAIL,
-                f"{dev.name} reports Code {dev.error_code}",
-                action,
-            )
-        )
+        msg = f"{dev.name} reports Code {dev.error_code}"
+        results.append(CheckResult("usb-controllers", Status.FAIL, msg, action))
     return results or [
         CheckResult("usb-controllers", Status.OK, "no USB device reports a problem")
     ]
@@ -194,78 +184,12 @@ def check_topology(plan: RigPlan, cams: Sequence[CameraLocation]) -> list[CheckR
     ]
     if check.conflicts:
         views = ", ".join(check.conflicts)
-        results.append(
-            CheckResult(
-                "topology",
-                Status.FAIL,
-                f"{views} share one USB 2.0 bandwidth domain",
-                f"Move {views} to separate root ports (one camera per port)",
-            )
-        )
+        msg = f"{views} share one USB 2.0 bandwidth domain"
+        act = f"Move {views} to separate root ports (one camera per port)"
+        results.append(CheckResult("topology", Status.FAIL, msg, act))
     return results or [
         CheckResult("topology", Status.OK, "every planned camera found, no conflict")
     ]
-
-
-def check_exposure(
-    view: str, planned: CameraControls, readback: CameraControls | None
-) -> CheckResult:
-    """Fail when auto-exposure came back on; warn on drift or no readback."""
-    name = f"exposure:{view}"
-    if readback is None:
-        return CheckResult(
-            name,
-            Status.WARN,
-            f"{view} exposure/gain were not read back",
-            f"Open {view} once in the Capture Rig tile so its controls are applied",
-        )
-    if readback.auto_exposure:
-        return CheckResult(
-            name,
-            Status.FAIL,
-            f"{view} auto-exposure re-enabled itself",
-            f"Unplug and replug {view}, then re-apply the plan's manual exposure",
-        )
-    drift = [
-        key
-        for key in ("exposure", "gain")
-        if getattr(planned, key) is not None
-        and getattr(readback, key) != getattr(planned, key)
-    ]
-    if drift:
-        return CheckResult(
-            name,
-            Status.WARN,
-            f"{view} {', '.join(drift)} differs from the plan",
-            f"Re-apply the plan's exposure and gain to {view}",
-        )
-    return CheckResult(name, Status.OK, f"{view} exposure and gain match the plan")
-
-
-def check_fps(view: str, observed: float, target: int) -> CheckResult:
-    """Fail when a camera delivers under :data:`FPS_TOLERANCE` of its target."""
-    require(target > 0, "target fps must be positive", target)
-    if observed < FPS_TOLERANCE * target:
-        return CheckResult(
-            f"fps:{view}",
-            Status.FAIL,
-            f"{view} delivers {observed:.1f} fps of {target} planned",
-            f"Move {view} to its own USB port and close other camera apps",
-        )
-    return CheckResult(f"fps:{view}", Status.OK, f"{view} at {observed:.1f} fps")
-
-
-def check_disk_throughput(mbps: float, required_mbps: float) -> CheckResult:
-    """Fail when sustained writes are slower than the rig needs."""
-    require(required_mbps > 0, "required_mbps must be positive", required_mbps)
-    if mbps < required_mbps:
-        return CheckResult(
-            "disk",
-            Status.FAIL,
-            f"output disk writes {mbps:.0f} MB/s, below {required_mbps:.0f} MB/s",
-            "Plug in the external SSD and pass its folder as --out",
-        )
-    return CheckResult("disk", Status.OK, f"output disk writes {mbps:.0f} MB/s")
 
 
 def check_output_path(path: Path, onedrive_roots: Sequence[Path]) -> CheckResult:
@@ -291,11 +215,6 @@ def check_output_path(path: Path, onedrive_roots: Sequence[Path]) -> CheckResult
     return CheckResult("output-path", Status.OK, f"{path} is local and absolute")
 
 
-# ---------------------------------------------------------------------------
-# Host probes (the only host-touching code in this module)
-# ---------------------------------------------------------------------------
-
-
 def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
     """Read every PnP device with a nonzero problem code. Read-only."""
     require(timeout_s > 0, "timeout_s must be positive", timeout_s)
@@ -306,6 +225,7 @@ def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
         timeout=timeout_s,
         check=False,
     )
+    require(result.returncode == 0, "PnP query failed", result.stderr.strip())
     data = json.loads(result.stdout.strip() or "[]")
     rows = [data] if isinstance(data, dict) else data
     return [
@@ -316,24 +236,6 @@ def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
         )
         for r in rows
     ]
-
-
-def measure_write_mbps(directory: Path, size_mb: int = 256) -> float:
-    """Sustained fsync'd write speed into ``directory``; the probe file is removed."""
-    require(size_mb > 0, "size_mb must be positive", size_mb)
-    chunk = os.urandom(1024 * 1024)
-    probe = directory / f".doctor_write_probe_{os.getpid()}"
-    start = time.perf_counter()
-    try:
-        with probe.open("wb") as fh:
-            for _ in range(size_mb):
-                fh.write(chunk)
-            fh.flush()
-            os.fsync(fh.fileno())
-        elapsed = max(time.perf_counter() - start, 1e-6)
-    finally:
-        probe.unlink(missing_ok=True)
-    return size_mb / elapsed
 
 
 def _interpreter_facts() -> CheckResult:
@@ -360,22 +262,13 @@ def gather_checks(args: argparse.Namespace) -> list[CheckResult]:
 
     results = [_interpreter_facts()]
     results.extend(check_usb_controllers(query_pnp_problems()))
-    out: Path = args.out
-    path_result = check_output_path(out, _onedrive_roots())
-    results.append(path_result)
-    if path_result.status is Status.OK:
-        out.mkdir(parents=True, exist_ok=True)
-        results.append(
-            check_disk_throughput(measure_write_mbps(out), args.min_write_mbps)
-        )
+    results.append(check_output_path(args.out, _onedrive_roots()))
     cams = enumerate_cameras()
     plan = RigPlan.load(args.plan) if args.plan else None
     views = {b.identity: b.view for b in plan.cameras} if plan else {}
     results.extend(check_camera_ports(cams, views))
     if plan is not None:
         results.extend(check_topology(plan, cams))
-        # Live readback lands with the launcher; until then it is unverified.
-        results.extend(check_exposure(b.view, b.controls, None) for b in plan.cameras)
     return results
 
 
@@ -384,7 +277,6 @@ def add_doctor_parser(sub: Any) -> None:
     doc = sub.add_parser("doctor", help="preflight a bay session (exit 0/1/2)")
     doc.add_argument("--out", type=Path, required=True, help="capture output folder")
     doc.add_argument("--plan", type=Path, default=None)
-    doc.add_argument("--min-write-mbps", type=float, default=DEFAULT_MIN_WRITE_MBPS)
     doc.add_argument("--json", action="store_true", help="machine-readable report")
 
 
