@@ -44,6 +44,7 @@ class SegmentFitToleranceSpec:
     max_marker_rms_regression_m: float
     expected_baseline_nq: int
     required_identifiability_pairs: list[str]
+    min_identifiable_frames: int
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,10 @@ def _number(value: Any) -> float:
 def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
     """Load and validate the segment-fit tolerance configuration."""
     t = SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+    _require(
+        type(t.min_identifiable_frames) is int and t.min_identifiable_frames >= 1,
+        "min_identifiable_frames",
+    )
     _require(
         t.schema_version == "segment-fit-tolerances/1" and t.issue_ref == "#15296",
         "config",
@@ -345,24 +350,34 @@ def build_segment_fit_receipt(
 
 def evaluate_arm_sizing_against_preset(
     sizing: ArmSizing,
-    preset_path: Path,
+    preset_path: str | Path,
     *,
     lead_side: str = "L",
-    min_identifiable_frames: int = 300,
+    min_identifiable_frames: int | None = None,
     tolerances: SegmentFitToleranceSpec | None = None,
 ) -> tuple[SegmentLengthComparison, ...]:
-    """Compare per-side marker arm sizing against a subject preset (#15296)."""
+    """Compare per-side marker arm sizing against a subject preset (#15296).
+
+    ``preset_path`` may be a ``str`` or ``Path``. ``min_identifiable_frames``
+    defaults to the ``min_identifiable_frames`` setting in the tolerance
+    configuration. Raises ``SegmentFitAcceptanceError`` when a marker length
+    is missing for either side.
+    """
     from .anthropometry import segment_parameters
     from .execution.subject_preset import load_subject_preset
     from .marker_arm_sizing import SIDES
 
     _require(lead_side in SIDES, "lead_side")
+    _require(isinstance(preset_path, (str, Path)), "preset_path must be str or Path")
+    preset_path = Path(preset_path)
+    _require(preset_path.is_file(), "preset_path")
+    tol = tolerances or load_segment_fit_tolerances()
+    if min_identifiable_frames is None:
+        min_identifiable_frames = tol.min_identifiable_frames
     _require(
         type(min_identifiable_frames) is int and min_identifiable_frames >= 1,
         "min_identifiable_frames",
     )
-    _require(preset_path.is_file(), "preset_path")
-    tol = tolerances or load_segment_fit_tolerances()
     try:
         preset = load_subject_preset(preset_path)
     except (ValueError, TypeError, KeyError, json.JSONDecodeError, OSError) as exc:
@@ -388,6 +403,10 @@ def evaluate_arm_sizing_against_preset(
         )
         for side_code in side_order:
             side_label = "lead" if side_code == lead_side else "trail"
+            _require(
+                side_code in marker_map,
+                f"{group} marker length missing for side {side_code}",
+            )
             marker_length = _number(marker_map[side_code])
             _require(
                 tol.min_segment_length_m <= marker_length <= tol.max_segment_length_m,

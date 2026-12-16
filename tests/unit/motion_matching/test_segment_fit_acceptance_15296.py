@@ -213,3 +213,68 @@ def test_arm_segments_within_tolerance_rejects_inconsistent_error() -> None:
     )
     with pytest.raises(fit.SegmentFitAcceptanceError, match="inconsistent"):
         fit.arm_segments_within_tolerance([inconsistent])
+
+
+def test_min_identifiable_frames_comes_from_settings() -> None:
+    raw = json.loads((ROOT / fit.CONFIG).read_text(encoding="utf-8"))
+    limits = fit.load_segment_fit_tolerances()
+    assert limits.min_identifiable_frames == raw["min_identifiable_frames"]
+    sizing = _valid_arm_sizing()
+    # Lead side used 600 frames: a stricter setting must relabel it.
+    strict = replace(limits, min_identifiable_frames=601)
+    labels = {
+        c.segment_id: c.identifiability
+        for c in fit.evaluate_arm_sizing_against_preset(
+            sizing,  # type: ignore[arg-type]
+            PRESET,
+            tolerances=strict,
+        )
+    }
+    assert labels["upper_arm_lead"] == "limited_marker_window"
+    loose = replace(limits, min_identifiable_frames=128)
+    labels = {
+        c.segment_id: c.identifiability
+        for c in fit.evaluate_arm_sizing_against_preset(
+            sizing,  # type: ignore[arg-type]
+            PRESET,
+            tolerances=loose,
+        )
+    }
+    assert labels["upper_arm_trail"] == "identified_full_window"
+
+
+@pytest.mark.parametrize("bad", [True, 0, -5, 300.0, "300", None])
+def test_min_identifiable_frames_setting_rejects_bad_values(
+    tmp_path: Path, bad: object
+) -> None:
+    raw = json.loads((ROOT / fit.CONFIG).read_text(encoding="utf-8"))
+    raw["min_identifiable_frames"] = bad
+    path = tmp_path / "segment_fit_acceptance.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(fit.SegmentFitAcceptanceError, match="min_identifiable"):
+        fit.load_segment_fit_tolerances(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "marker"), [("upper_arm_m", "upper_arm"), ("forearm_m", "forearm")]
+)
+def test_missing_marker_side_raises_contract_error(field: str, marker: str) -> None:
+    base = _valid_arm_sizing()
+    bad = replace(base, **{field: {"L": 0.30}})  # type: ignore[type-var]
+    with pytest.raises(
+        fit.SegmentFitAcceptanceError, match=rf"{marker}.*missing.*side R"
+    ):
+        fit.evaluate_arm_sizing_against_preset(bad, PRESET)  # type: ignore[arg-type]
+
+
+def test_preset_path_accepts_str_and_path() -> None:
+    sizing = _valid_arm_sizing()
+    from_path = fit.evaluate_arm_sizing_against_preset(sizing, PRESET)  # type: ignore[arg-type]
+    from_str = fit.evaluate_arm_sizing_against_preset(sizing, str(PRESET))  # type: ignore[arg-type]
+    assert from_str == from_path
+
+
+@pytest.mark.parametrize("bad", [None, 42, b"preset.json"])
+def test_preset_path_rejects_non_path_types(bad: object) -> None:
+    with pytest.raises(fit.SegmentFitAcceptanceError, match="preset_path"):
+        fit.evaluate_arm_sizing_against_preset(_valid_arm_sizing(), bad)  # type: ignore[arg-type]
