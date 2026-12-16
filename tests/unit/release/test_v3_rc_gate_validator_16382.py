@@ -18,6 +18,8 @@ from src.shared.python.release.v3_rc_gate_validator import (
     validate_release_zip_gate,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -135,7 +137,8 @@ _FORBIDDEN = [
     ".github/workflows/package-standalone-sidekick.yml",
     "src/engines/mujoco/assets/driver-head-460cc.xml",
     "src/engines/mujoco/assets/capsuled-hand.xml",
-    "src/engines/pinocchio/data/club_swing_dataset/GW_ProV1.mat",
+    # A neutral name: the hygiene guard (#16772) forbids naming removed payloads.
+    "src/engines/pinocchio/data/club_swing_dataset/held_capture.mat",
     "src/__pycache__/mod.cpython-311.pyc",
     "src/legacy.pyo",
     ".pytest_cache/v/cache/nodeids",
