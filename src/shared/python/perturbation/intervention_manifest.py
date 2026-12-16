@@ -1,9 +1,10 @@
 """Sealed intervention manifest for cold open-loop perturbation runs (#16159 slice 4).
 
 Pins the anchor, model hash, zero-gain/zero-reset cold open-loop gate, torque
-residual bound (<= 1e-12 N*m), pre-flight impact-state boundary (no post-impact
-carry/spin/launch/dispersion keys), training-eligibility gate, and a canonical
-SHA-256 JSON seal verified in constant time.
+residual bound, impact-state allowlist (flight outputs are rejected), training-
+eligibility gate, and a canonical SHA-256 JSON seal verified in constant time.
+The residual tolerance and the allowlist live in
+``src/config/perturbation_intervention_manifest.json``, each with its basis.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -23,21 +25,46 @@ from .dataset_v1 import EVIDENCE_LEVELS, EvidenceLevel
 from .trial_evidence import _require_digest, _require_stable_id
 
 MANIFEST_SCHEMA_ID = "swing-perturbation-intervention-manifest/v1"
-TORQUE_RESIDUAL_TOL_NM = 1e-12
-POST_IMPACT_KEYS = frozenset({"carry", "spin", "launch", "dispersion"})
+SETTINGS_PATH = (
+    Path(__file__).resolve().parents[3] / "config" / "perturbation_intervention_manifest.json"
+)
 TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
 _COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_KEY_TOKEN_SPLIT = re.compile(r"[_\-.]+")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
-_LOCAL_ROOTS = "home|Users|tmp|var|root|opt|mnt|private|Volumes"
-# A local path may follow any non-word character (``out=/home/x``, ``[/opt/x]``),
-# but a root name inside a relative path (``docs/tmp/x``) is not machine-local.
+# Any absolute POSIX path, home-relative form, UNC path, drive path or file URL is
+# machine-local; ``relative/home/x``, ``kp/kd`` and ``https://x.org/home/y`` are not.
 _LOCAL_PATH_RE = re.compile(
     r"file://"
-    r"|(?<![\w.])(?:~/|\\\\|/(?:" + _LOCAL_ROOTS + r")/)"
+    r"|(?<![\w./])/[A-Za-z]"
+    r"|(?<!\w)~[A-Za-z_]*/"
+    r"|\$HOME|%USERPROFILE%|\\\\"
     r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]"
 )
+
+
+def load_manifest_settings(path: Path | str | None = None) -> tuple[float, frozenset[str]]:
+    """Read ``(torque residual tolerance in N*m, allowed impact-state keys)``."""
+    if path is not None and not isinstance(path, str | Path):
+        raise TypeError(f"path must be a str or Path, got {path!r}")
+    raw = json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    tol = raw["torque_residual_tol_nm"]["value"]
+    keys = raw["impact_state_allowed_keys"]["keys"]
+    if isinstance(tol, bool) or not isinstance(tol, int | float):
+        raise ValueError(f"torque_residual_tol_nm must be a real number, got {tol!r}")
+    if not (math.isfinite(tol) and tol > 0.0):
+        raise ValueError(f"torque_residual_tol_nm must be finite and positive, got {tol!r}")
+    if not (
+        isinstance(keys, list)
+        and keys
+        and all(isinstance(k, str) and k and k == k.strip() for k in keys)
+        and len(set(keys)) == len(keys)
+    ):
+        raise ValueError("impact_state_allowed_keys must be unique non-empty trimmed strings")
+    return float(tol), frozenset(keys)
+
+
+TORQUE_RESIDUAL_TOL_NM, IMPACT_STATE_ALLOWED_KEYS = load_manifest_settings()
 
 
 class InterventionManifestError(ValueError):
@@ -80,15 +107,20 @@ def _validate_impact_state(impact_state: object) -> tuple[tuple[str, float], ...
     for raw_key, raw_val in impact_state.items():
         if not isinstance(raw_key, str) or not raw_key.strip():
             raise InterventionManifestError("impact_state keys must be non-empty str")
-        _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
-        snake = _CAMEL_BOUNDARY.sub("_", raw_key).lower()
-        tokens = {tok for tok in _KEY_TOKEN_SPLIT.split(snake) if tok}
-        if tokens & POST_IMPACT_KEYS:
+        if raw_key != raw_key.strip():
             raise InterventionManifestError(
-                f"impact_state rejects post-impact key {raw_key!r}"
+                f"impact_state key {raw_key!r} has leading or trailing whitespace"
             )
-        val = _require_finite_float(raw_val, f"impact_state[{raw_key}]")
-        items.append((raw_key, val))
+        _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
+        key = _CAMEL_BOUNDARY.sub("_", raw_key).lower()
+        if key not in IMPACT_STATE_ALLOWED_KEYS:
+            raise InterventionManifestError(
+                f"impact_state rejects post-impact or non-allowlisted key {raw_key!r}"
+            )
+        val = _require_finite_float(raw_val, f"impact_state[{key}]")
+        items.append((key, val))
+    if len({k for k, _ in items}) != len(items):
+        raise InterventionManifestError("impact_state keys collide after normalization")
     return tuple(sorted(items, key=lambda pair: pair[0]))
 
 
@@ -129,9 +161,7 @@ def _validate_manifest(m: InterventionManifest) -> None:
     except ValueError as exc:
         raise InterventionManifestError(str(exc)) from exc
     if not isinstance(m.evidence_level, str) or m.evidence_level not in EVIDENCE_LEVELS:
-        raise InterventionManifestError(
-            f"evidence_level must be one of {sorted(EVIDENCE_LEVELS)}"
-        )
+        raise InterventionManifestError(f"evidence_level must be one of {sorted(EVIDENCE_LEVELS)}")
     if type(m.training_eligible) is not bool:
         raise InterventionManifestError("training_eligible must be a bool")
     if m.training_eligible and m.evidence_level in TRAINING_BLOCKED_LEVELS:
@@ -158,8 +188,7 @@ def _payload_dict(manifest: InterventionManifest) -> dict[str, Any]:
         "anchor_id": manifest.anchor_id,
         "evidence_level": manifest.evidence_level,
         "impact_state": {
-            k: _require_finite_float(v, f"impact_state[{k}]")
-            for k, v in manifest.impact_state
+            k: _require_finite_float(v, f"impact_state[{k}]") for k, v in manifest.impact_state
         },
         "kd": _require_finite_float(manifest.kd, "kd"),
         "kp": _require_finite_float(manifest.kp, "kp"),
@@ -167,9 +196,7 @@ def _payload_dict(manifest: InterventionManifest) -> dict[str, Any]:
         "model_hash": manifest.model_hash,
         "notes": manifest.notes,
         "schema": manifest.schema,
-        "state_reset_count": _require_int(
-            manifest.state_reset_count, "state_reset_count"
-        ),
+        "state_reset_count": _require_int(manifest.state_reset_count, "state_reset_count"),
         "torque_residual_nm": _require_finite_float(
             manifest.torque_residual_nm, "torque_residual_nm"
         ),
@@ -224,9 +251,7 @@ def build_intervention_manifest(spec: InterventionSpec) -> InterventionManifest:
         kp=_require_finite_float(spec.kp, "kp"),
         kd=_require_finite_float(spec.kd, "kd"),
         state_reset_count=_require_int(spec.state_reset_count, "state_reset_count"),
-        torque_residual_nm=_require_finite_float(
-            spec.torque_residual_nm, "torque_residual_nm"
-        ),
+        torque_residual_nm=_require_finite_float(spec.torque_residual_nm, "torque_residual_nm"),
         impact_state=_validate_impact_state(spec.impact_state),
         notes=spec.notes,
         seal_sha256="",
@@ -253,9 +278,7 @@ def verify_intervention_manifest(manifest: InterventionManifest) -> bool:
         raise InterventionManifestError(
             "manifest.impact_state is unsorted, duplicated, or non-canonical"
         )
-    expected = hashlib.sha256(
-        canonical_manifest_json(manifest).encode("utf-8")
-    ).hexdigest()
+    expected = hashlib.sha256(canonical_manifest_json(manifest).encode("utf-8")).hexdigest()
     if (
         not isinstance(manifest.seal_sha256, str)
         or not _HEX64.fullmatch(manifest.seal_sha256)
