@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -22,6 +21,9 @@ SCHEMA = "ud/parity-integrity/v1"
 GENESIS = "0" * 64
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _OPERATION = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+_BODY_KEYS = ("schema", "payload", "arrays", "prev")
+_BUNDLE_KEYS = frozenset((*_BODY_KEYS, "digest"))
+_REAL_SCALARS = (int, float, np.integer, np.floating)
 __all__ = [
     "GENESIS",
     "IntegrityError",
@@ -73,13 +75,16 @@ def _finite_vector(values: object, name: str) -> np.ndarray:
     if len(items) == 0:
         raise IntegrityError(f"{name} must not be empty")
     for item in items:
-        if isinstance(item, (bool, np.bool_)) or not isinstance(
-            item, (int, float, np.number)
-        ):
-            raise IntegrityError(f"{name} holds a non-numeric or bool value")
-        if not math.isfinite(float(item)):
-            raise IntegrityError(f"{name} holds a NaN or infinite value")
-    return np.asarray(items, dtype="<f8") + 0.0  # + 0.0 folds -0.0 into 0.0
+        # Complex is excluded explicitly: float() would drop the imaginary part.
+        if isinstance(item, (bool, np.bool_)) or not isinstance(item, _REAL_SCALARS):
+            raise IntegrityError(f"{name} holds a non-real, non-numeric or bool value")
+    try:
+        vec = np.asarray(items, dtype="<f8") + 0.0  # + 0.0 folds -0.0 into 0.0
+    except OverflowError as exc:
+        raise IntegrityError(f"{name} holds a value outside float64 range") from exc
+    if not bool(np.isfinite(vec).all()):
+        raise IntegrityError(f"{name} holds a NaN, infinite or out-of-range value")
+    return vec
 
 
 def array_digest(values: object, name: str = "array") -> str:
@@ -114,7 +119,28 @@ def candidate_id(
 
 
 def _body(bundle: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: bundle[k] for k in ("schema", "payload", "arrays", "prev")}
+    return {k: bundle[k] for k in _BODY_KEYS}
+
+
+def _check_structure(bundle: object) -> Mapping[str, Any]:
+    """Require exactly the sealed keys, a mapping payload and hex array digests."""
+    if not isinstance(bundle, Mapping):
+        raise IntegrityError("bundle must be a mapping")
+    keys = set(bundle)
+    if keys != _BUNDLE_KEYS:
+        missing = sorted(_BUNDLE_KEYS - keys, key=str)
+        extra = sorted(keys - _BUNDLE_KEYS, key=str)
+        raise IntegrityError(f"bundle keys invalid: missing={missing} extra={extra}")
+    if not isinstance(bundle["payload"], Mapping):
+        raise IntegrityError("bundle payload must be a mapping")
+    arrays = bundle["arrays"]
+    if not isinstance(arrays, Mapping):
+        raise IntegrityError("bundle arrays must be a mapping of digests")
+    for key, digest in arrays.items():
+        if not isinstance(key, str):
+            raise IntegrityError("bundle arrays keys must be strings")
+        _digest_text(digest, f"arrays[{key!r}]")
+    return bundle
 
 
 def seal_bundle(
@@ -140,6 +166,7 @@ def verify_bundle(
     bundle: Mapping[str, Any], arrays: Mapping[str, object] | None = None
 ) -> str:
     """Recompute a bundle digest; optionally check supplied arrays against it."""
+    bundle = _check_structure(bundle)
     try:
         if bundle["schema"] != SCHEMA:
             raise IntegrityError("unsupported bundle schema")
@@ -163,8 +190,9 @@ def verify_chain(bundles: Sequence[Mapping[str, Any]]) -> str:
     if len(bundles) == 0:
         raise IntegrityError("chain is empty")
     expected = GENESIS
-    for index, bundle in enumerate(bundles):
-        if bundle.get("prev") != expected:
+    for index, raw in enumerate(bundles):
+        bundle = _check_structure(raw)
+        if bundle["prev"] != expected:
             kind = "genesis" if index == 0 else "link"
             raise IntegrityError(f"broken chain {kind} at bundle {index}")
         expected = verify_bundle(bundle)
@@ -175,14 +203,32 @@ def _reject_constant(token: str) -> Any:
     raise IntegrityError(f"non-finite JSON constant {token!r} is not allowed")
 
 
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise IntegrityError(f"duplicate JSON key {key!r} is not allowed")
+        out[key] = value
+    return out
+
+
 def load_bundle(data: bytes) -> dict[str, Any]:
-    """Load a bundle as strict JSON; pickle and other formats fail closed."""
+    """Load a bundle as strict JSON; pickle and other formats fail closed.
+
+    Duplicate keys at any depth, non-finite constants and a key set other than
+    the sealed one are refused before the caller sees the bundle.
+    """
     try:
-        parsed = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
+        parsed = json.loads(
+            data.decode("utf-8"),
+            parse_constant=_reject_constant,
+            object_pairs_hook=_unique_pairs,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise IntegrityError(
             "bundle must be strict UTF-8 JSON (pickle is refused)"
         ) from exc
     if not isinstance(parsed, dict):
         raise IntegrityError("bundle JSON must be an object")
+    _check_structure(parsed)
     return parsed

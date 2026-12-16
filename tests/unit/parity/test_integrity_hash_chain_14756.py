@@ -171,3 +171,137 @@ def test_broken_link_reorder_truncation_and_empty_chain_fail_closed() -> None:
 def test_envelope_rejects_non_finite_payload_numbers() -> None:
     with pytest.raises(ic.IntegrityError):
         ic.seal_bundle({"x": float("nan")}, {"q": Q_A}, prev_digest=None)
+
+
+def _reseal(body: dict) -> dict:
+    """Re-digest a tampered body so only the structure check can catch it."""
+    import hashlib
+
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {**body, "digest": hashlib.sha256(text.encode("ascii")).hexdigest()}
+
+
+def _without_digest(bundle: dict) -> dict:
+    return {k: v for k, v in bundle.items() if k != "digest"}
+
+
+# --- Defect 1 (review 6369643593): unauthenticated keys and structure ---------
+
+
+def test_unauthenticated_top_level_key_is_rejected() -> None:
+    bundle = _bundle("x", None)
+    forged = {**bundle, "verdict": "ACCEPTED"}
+    with pytest.raises(ic.IntegrityError, match="keys"):
+        ic.verify_bundle(forged)
+    chain = _chain(2)
+    chain[1] = {**chain[1], "verdict": "ACCEPTED"}
+    with pytest.raises(ic.IntegrityError, match="keys"):
+        ic.verify_chain(chain)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("payload", [1, 2]),
+        ("payload", "text"),
+        ("payload", None),
+        ("arrays", ["q"]),
+        ("arrays", None),
+        ("arrays", {"q": "not-a-digest"}),
+        ("arrays", {"q": "A" * 64}),
+        ("arrays", {"q": 7}),
+    ],
+)
+def test_resealed_malformed_payload_or_arrays_is_rejected(
+    field: str, value: object
+) -> None:
+    body = _without_digest(_bundle("x", None))
+    body[field] = value
+    forged = _reseal(body)
+    with pytest.raises(ic.IntegrityError, match=field):
+        ic.verify_bundle(forged)
+    with pytest.raises(ic.IntegrityError, match=field):
+        ic.verify_chain([forged])
+
+
+@pytest.mark.parametrize("bad", [None, [], "bundle", 7])
+def test_non_mapping_bundle_is_rejected(bad: object) -> None:
+    with pytest.raises(ic.IntegrityError, match="mapping"):
+        ic.verify_bundle(bad)  # type: ignore[arg-type]
+    with pytest.raises(ic.IntegrityError, match="mapping"):
+        ic.verify_chain([bad])  # type: ignore[list-item]
+
+
+# --- Defect 2: complex truncation and OverflowError leak ----------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [np.complex128(1.0 + 2.0j)],
+        [0.1, np.complex64(1.0)],
+        [np.complex128(1.0 + 0.0j)],
+        np.array([1.0 + 2.0j]),
+        [1.0 + 2.0j],
+    ],
+)
+def test_complex_values_are_rejected_not_truncated(bad: object) -> None:
+    with pytest.raises(ic.IntegrityError, match="state_a"):
+        _id(state_a=bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [[10**400], [0.1, -(10**400)], [np.longdouble("1e4000")]],
+)
+def test_overflowing_values_raise_integrity_error(bad: object) -> None:
+    wide = np.finfo(np.longdouble).max > np.finfo(np.float64).max
+    if isinstance(bad[-1], np.longdouble) and not wide:  # type: ignore[index]
+        pytest.skip("longdouble is float64 on this platform")
+    with pytest.raises(ic.IntegrityError, match="state_a"):
+        _id(state_a=bad)
+
+
+# --- Defect 3: missing prev and duplicate JSON keys ---------------------------
+
+
+def test_verify_chain_rejects_a_missing_prev() -> None:
+    chain = _chain(2)
+    for index in (0, 1):
+        broken = copy.deepcopy(chain)
+        del broken[index]["prev"]
+        with pytest.raises(ic.IntegrityError, match="prev"):
+            ic.verify_chain(broken)
+
+
+def test_load_bundle_rejects_a_missing_prev() -> None:
+    bundle = _bundle("x", None)
+    del bundle["prev"]
+    with pytest.raises(ic.IntegrityError, match="prev"):
+        ic.load_bundle(json.dumps(bundle).encode())
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        ', "prev": "' + "0" * 64 + '"}',
+        ', "digest": "' + "e" * 64 + '"}',
+    ],
+)
+def test_load_bundle_rejects_duplicate_top_level_keys(suffix: str) -> None:
+    text = json.dumps(_bundle("x", None))
+    with pytest.raises(ic.IntegrityError, match="duplicate"):
+        ic.load_bundle((text[:-1] + suffix).encode())
+
+
+def test_load_bundle_rejects_duplicate_nested_keys() -> None:
+    text = json.dumps(_bundle("x", None)).replace(
+        '"label": "x"', '"label": "x", "label": "evil"'
+    )
+    with pytest.raises(ic.IntegrityError, match="duplicate"):
+        ic.load_bundle(text.encode())
+
+
+def test_verify_chain_accepts_a_loaded_chain() -> None:
+    chain = [ic.load_bundle(json.dumps(b).encode()) for b in _chain(3)]
+    assert ic.verify_chain(chain) == chain[-1]["digest"]
