@@ -418,6 +418,13 @@ def set_camera(
 
 
 def main(job_path: str) -> None:
+    """Render one worker job's frames with the OpenSim simbody visualizer.
+
+    Precondition: the OpenSim 4.6 headless contract admits the display
+    (:func:`require_virtual_display` raises otherwise, before OpenSim loads).
+    Postcondition: one ``fit_to_size`` RGB frame per job view and sample is
+    saved to ``job.frame_path(view, pos)``.
+    """
     require_virtual_display()
     osim = import_opensim()
 
