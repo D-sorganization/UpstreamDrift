@@ -39,7 +39,10 @@ from src.shared.python.engine_core.capabilities import (
     CapabilityLevel,
     EngineCapabilities,
 )
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.engine_core.mujoco_compat import (
+    actuation_disabled,
+    full_mass_matrix,
+)
 from src.shared.python.force_overlay.contracts import ForceTorqueFrame
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
@@ -757,7 +760,11 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
             self.data.xfrc_applied[:] = 0.0
             if generalized_force is not None:
                 self.data.qfrc_applied[:] = generalized_force
-            mujoco.mj_forward(self.model, self.data)
+            # Zero torque: ctrl=0 still drives position servos (kp>0, q!=0).
+            with actuation_disabled(
+                self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+            ):
+                mujoco.mj_forward(self.model, self.data)
             return self.data.qacc.copy()
         finally:
             self.data.ctrl[:] = saved_ctrl
@@ -928,8 +935,12 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
             self.data.qfrc_applied[:] = 0
             self.data.xfrc_applied[:] = 0
 
-            # Compute forward dynamics with zero control
-            mujoco.mj_forward(self.model, self.data)
+            # Compute forward dynamics at zero torque (ctrl=0 alone still
+            # drives position servos with kp>0 at q!=0; SPEC section 4).
+            with actuation_disabled(
+                self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+            ):
+                mujoco.mj_forward(self.model, self.data)
 
             # Extract acceleration (this is the drift acceleration)
             a_ztcf = self.data.qacc.copy()
@@ -960,7 +971,10 @@ class MuJoCoPhysicsEngine(BasePhysicsEngine, MuJoCoDomainRandomizationMixin):
             self.data.qpos[:] = q
             self.data.qvel[:] = 0
             self.data.ctrl[:] = 0
-            mujoco.mj_forward(self.model, self.data)
+            with actuation_disabled(
+                self.model, int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+            ):
+                mujoco.mj_forward(self.model, self.data)
             self.data.qvel[:] = 0
             return cast(np.ndarray, self.data.qacc.copy())
         finally:

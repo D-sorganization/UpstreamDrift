@@ -19,6 +19,7 @@ from .ledger_schema import ArtefactPaths, Ledger, LedgerRow, SharedMetrics
 
 __all__ = [
     "DEFAULT_ROOTS",
+    "NON_SWING_RECEIPT_SCHEMAS",
     "Ledger",
     "LedgerRow",
     "SharedMetrics",
@@ -43,6 +44,13 @@ DEFAULT_ROOTS: tuple[Path, ...] = (
     Path("docs/plans/tour_baselines/evidence"),
     Path("artifacts/tour_baselines"),
     Path("evidence"),
+)
+
+#: Receipt schemas that record something other than a matched-swing execution
+#: (e.g. a MATLAB unit-test run of an appearance file). They carry no swing
+#: metrics or verdicts, so indexing them would only add unclassified rows.
+NON_SWING_RECEIPT_SCHEMAS: frozenset[str] = frozenset(
+    {"simscape-appearance-receipt/v1"}
 )
 
 
@@ -181,6 +189,22 @@ def extract_horizon_s(data: Mapping[str, Any]) -> float | None:
     return None
 
 
+_ENGINE_CANDIDATES = ("mujoco", "drake", "pinocchio", "simscape", "opensim")
+
+
+def _engine_from_path(rel_path: str) -> str:
+    """Return the first known engine name in the path, else "unknown".
+
+    DbC:
+        precondition: ``rel_path`` is a normalized (forward-slash) receipt path.
+        postcondition: the result is one of ``_ENGINE_CANDIDATES`` or "unknown".
+    """
+    for eng in _ENGINE_CANDIDATES:
+        if eng in rel_path:
+            return eng
+    return "unknown"
+
+
 def classify_receipt(
     rel_path: str,
     data: Mapping[str, Any],
@@ -206,43 +230,31 @@ def classify_receipt(
     elif "fb4_calibration" in p:
         lane = "fb4_calibration"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb6_parity" in p:
         lane = "fb6_parity"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb5_matching" in p:
         lane = "fb5_matching"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "replays" in p:
         lane = "replays"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "fb3_" in p:
         lane = "fb3_kinematics"
         capture = "driver"
-        for eng in ("mujoco", "drake", "pinocchio", "simscape", "opensim"):
-            if eng in p:
-                engine = eng
-                break
+        engine = _engine_from_path(p)
     elif "setup_parity" in p:
         lane, engine = "setup_parity", "mujoco"
         capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
     elif "anthropometry" in p:
         lane, engine, capture = "anthropometry", "mujoco", "driver"
+    elif "subject_presets" in p:
+        lane, engine = "anthropometry", "opensim"
+        capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
     elif "visual_layer" in p:
         lane, engine = "visual_layer", "mujoco"
         capture = "driver" if "driver" in p else ("iron" if "iron" in p else None)
@@ -398,6 +410,14 @@ def extract_acceptance(
                 f"self-reported accepted={bool(inner.get('accepted'))}; "
                 "not evaluated by acceptance.py",
             )
+    if data.get("schema_version") == "segment-fit-receipt/1" and isinstance(
+        data.get("verdict"), str
+    ):
+        return _unverified(
+            "G1",
+            f"segment-fit-receipt/1 verdict={data['verdict']}; "
+            "diagnostic segment-fit audit, not an MS-01 execution receipt",
+        )
     return None
 
 
@@ -476,6 +496,9 @@ def scan(
                     reason=f"Failed to parse receipt JSON: {exc}",
                 )
             )
+            continue
+
+        if data.get("schema_version") in NON_SWING_RECEIPT_SCHEMAS:
             continue
 
         engine, lane, capture, reason = classify_receipt(rel_str, data)

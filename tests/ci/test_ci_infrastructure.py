@@ -2223,3 +2223,53 @@ class TestPyprojectTomlConsistency:
         assert "src/shared/python/ai/tests" in pytest_config["testpaths"]
         assert "src/shared/python/sidekick/tests" in pytest_config["testpaths"]
         assert "src" not in pytest_config["norecursedirs"]
+
+
+class TestCIEngineModelsPinnedToolsCheckout:
+    """The drake URDF drift gate must materialise vendor/ud-tools itself.
+
+    Push run 49552089214 went RED on runner-4 once its reused workspace was
+    recreated: the job checked out only the superproject, but
+    scripts/build_humanoid_models.py imports the retired
+    ``src.shared.python.grip_contact`` cluster through
+    ``tools.model_converter.urdf_exporter``, and the ``src/__init__.py``
+    bootstrap fails fast when the pinned Tools tree is absent (#9733).
+    Every earlier green run of this gate depended on leftover submodule
+    content from other workflows in a reused workspace -- the exact fragility
+    documented by .github/actions/fetch-pinned-tools. Issue #16752.
+    """
+
+    def test_drake_urdf_gate_fetches_pinned_tools_before_check(self) -> None:
+        """The job must use the fetch-pinned-tools action before regenerating."""
+        data = yaml.safe_load(
+            (REPO_ROOT / ".github" / "workflows" / "ci-engine-models.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        steps = data["jobs"]["drake-urdf-drift"]["steps"]
+
+        fetch_index = next(
+            i
+            for i, step in enumerate(steps)
+            if step.get("uses") == "./.github/actions/fetch-pinned-tools"
+        )
+        check_index = next(
+            i
+            for i, step in enumerate(steps)
+            if "build_humanoid_models.py --engine drake --check"
+            in str(step.get("run", ""))
+        )
+        checkout_index = next(
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+
+        assert checkout_index < fetch_index < check_index, (
+            "drake-urdf-drift must materialise the pinned Tools tree via "
+            "./.github/actions/fetch-pinned-tools before running the "
+            "regeneration check (#16752)"
+        )
+        assert (
+            REPO_ROOT / ".github" / "actions" / "fetch-pinned-tools" / "action.yml"
+        ).is_file()

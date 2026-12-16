@@ -1,20 +1,52 @@
-% ZTCF and ZVCF Data Generation Script
+function results = MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR(opts)
+% MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR Single entry point for the WSCG
+% presentation pipeline: BASE, ZTCF, DELTA and ZVCF tables plus all plots.
+%
 % The ZTCF is the Zero Torque Counterfactual. It represents the passive
 % effect of all things that are not joint torques on the interaction forces
 % within the system. It is calculated by step changing the forces to zero
 % at time varying points in the model. The interaction forces are
 % determined for the time in which the model has the same position and
 % velocity as in the swing but the joint torques are zero.
+%
+% Usage (from any folder, no manual directory changes needed):
+%   results = MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR();
+%   results = MASTER_SCRIPT_ZTCF_ZVCF_PLOT_GENERATOR(RenderPlots=false);
+%
+% Options:
+%   RenderPlots        - run SCRIPT_AllPlots after the tables (default true)
+%   KillDampFinalValue - 0 includes dampening in the killswitch (default),
+%                        1 excludes it
+%
+% Contract:
+%   require: options validated by the arguments block below.
+%   ensure:  results holds the computed tables, which are also saved to
+%            <this folder>/Tables exactly as before.
+%   invariant: the caller's pwd, MATLAB path and warning state are
+%            restored on exit (including on error) via onCleanup; no
+%            variables are written to the base workspace.
+arguments
+    opts.RenderPlots (1,1) logical = true
+    opts.KillDampFinalValue (1,1) double {mustBeMember(opts.KillDampFinalValue, [0 1])} = 0
+end
 
-cd(fileparts(mfilename('fullpath')));
+root_dir = fileparts(mfilename('fullpath'));
+scripts_dir = fullfile(root_dir, 'Scripts');
+tables_dir = fullfile(root_dir, 'Tables');
+
+caller_dir = pwd;
+caller_path = path;
+caller_warnings = warning;
+restore_caller = onCleanup(@() restore_caller_state(caller_dir, caller_path, caller_warnings));
+
+cd(root_dir);
 GolfSwing
 
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_mdlWks_Generate;
 
-% Turn on / off dampening in the killswitch
-assignin(mdlWks,'KillDampFinalValue',Simulink.Parameter(0)) % Dampening Included in Killswitch
-%assignin(mdlWks,'KillDampFinalValue',Simulink.Parameter(1)) % Dampening Excluded in Killswitch
+% Turn on / off dampening in the killswitch (0 = included, 1 = excluded)
+assignin(mdlWks,'KillDampFinalValue',Simulink.Parameter(opts.KillDampFinalValue))
 
 %Set the stop time to 0.28 seconds so table generation works in the loop
 assignin(mdlWks,'StopTime',Simulink.Parameter(0.28));
@@ -40,7 +72,7 @@ set_param(GolfSwing,"MaxStep","0.001");
 out=sim(GolfSwing);
 
 % Run Table Generation Script on "out"
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_TableGeneration;
 
 % Create table called BaseData with the "Data" Table from run with no
@@ -53,45 +85,27 @@ ZTCFTable(:,:)=[]; %Delete All Data in ZTCF Table and Replace with Blanks
 
 % Begin Generation of ZTCF Data by Looping
 
-%for i=0:280
-for i=0:28    
-     
+for i=0:28
+
     %Scale counter to match desired times
-    %j=i/1000;
     j=i/100;
 
     %Display Percentage
-    %ZTCFPercentComplete=i/280*100
     ZTCFPercentComplete=i/28*100
-   
+
     %Write step time to model workspace
-    assignin(mdlWks,'KillswitchStepTime',Simulink.Parameter(j));     
+    assignin(mdlWks,'KillswitchStepTime',Simulink.Parameter(j));
     out=sim(GolfSwing);
     SCRIPT_TableGeneration;
     ZTCFData=Data;
-    
-    %Find the row where the KillswitchState first becomes zero  
-    row=find(ZTCFData.KillswitchState==0,1);
 
-    %Copy ZTCF Data Table to ZTCF
-    ZTCF=ZTCFData;
-    
-    %Rewrite first row in ZTCF to the values in "row" calculated above
-    ZTCF(1,:)=ZTCFData(row,:);
-    
-    %Find height of table and subtract 1 (number of rows to delete)
-    H=height(ZTCF)-1;
-
-    %Clear all rows from 2 to height of table using a loop
-    for k=1:H;
-        DelRow=H+2-k;
-        ZTCF(DelRow,:)=[];
+    %Index the first zero-killswitch row once instead of deleting the rest
+    ZTCF=extract_ztcf_row(ZTCFData);
+    if isempty(ZTCF)
+        warning('No killswitch state change found at time %.3f', j);
+        continue
     end
 
-    clear k;
-    clear H;
-    clear DelRow;
-    
     %This has generated the table row and labels for ZTCF. Now it needs to
     %get compiled and added to the ZTCFTable generated earlier
     ZTCFTable=[ZTCFTable;ZTCF];
@@ -200,35 +214,34 @@ clear ZTCFTime;
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Run the correction program for linear work and linear impulse for ZTCF and
 % DELTA.
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_UpdateCalcsforImpulseandWork;
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Run the Q spacing program for the plots:
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_QTableTimeChange;
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Run the Calculation for Total Work and Power at Each Joint
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_TotalWorkandPowerCalculation;
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Generate Club and Hand Path Vectors in the Tables
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_CHPandMPPCalculation;
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Run Table of Values Script and Generate Data for Shaft Quivers at Times
 % of interest
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_TableofValues;
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Save the tables
-cd(fileparts(mfilename('fullpath')));
-mkdir 'Tables';
-cd(fullfile(fileparts(mfilename('fullpath')), 'Tables'));
+mkdir(tables_dir);
+cd(tables_dir);
 save('BASE.mat',"BASE");
 save('ZTCF.mat',"ZTCF");
 save('DELTA.mat',"DELTA");
@@ -243,32 +256,43 @@ save("SummaryTable.mat","SummaryTable");
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Run the ZVCF Script:
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
+cd(scripts_dir);
 SCRIPT_ZVCF_GENERATOR;
 
 % Save the ZVCF Tables
-cd(fileparts(mfilename('fullpath')));
-mkdir 'Tables';
-cd(fullfile(fileparts(mfilename('fullpath')), 'Tables'));
+mkdir(tables_dir);
+cd(tables_dir);
 save('ZVCFTable.mat',"ZVCFTable");
 save('ZVCFTableQ.mat',"ZVCFTableQ");
 
 % %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-% Run the Plotting Script:
-cd(fullfile(fileparts(mfilename('fullpath')), 'Scripts'));
-SCRIPT_AllPlots;
+% Run the Plotting Script (skip with RenderPlots=false for headless runs):
+if opts.RenderPlots
+    cd(scripts_dir);
+    SCRIPT_AllPlots;
+end
 
-clear ZTCFPercentComplete;
+% Hand the computed tables back to the caller instead of leaving them in a
+% shared workspace. The caller's folder is restored by onCleanup.
+results = struct();
+results.BASE = BASE;
+results.ZTCF = ZTCF;
+results.DELTA = DELTA;
+results.BASEQ = BASEQ;
+results.ZTCFQ = ZTCFQ;
+results.DELTAQ = DELTAQ;
+results.ZVCFTable = ZVCFTable;
+results.ZVCFTableQ = ZVCFTableQ;
+results.SummaryTable = SummaryTable;
+results.TablesDir = tables_dir;
 
-%Retun to 2DModel home page
-cd(fileparts(mfilename('fullpath')));
+fprintf('Done plotting. Tables saved to %s\n', tables_dir);
+end
 
-clear ClubQuiverAlphaReversal;
-clear ClubQuiverMaxCHS;
-clear ClubQuiverZTCFAlphaReversal;
-clear ClubQuiverDELTAAlphaReversal;
-clear SummaryTable;
 
-PlotStatus="Done Plotting"
-clear PlotStatus;
-
+function restore_caller_state(caller_dir, caller_path, caller_warnings)
+% Restore the caller's folder, path and warning state (onCleanup target).
+cd(caller_dir);
+path(caller_path);
+warning(caller_warnings);
+end

@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.shared.python.model_appearance.hand_backends.joint_angles import FINGERS
+from src.shared.python.rendering.geometry import area_weighted_vertex_normals
 
 Array = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -44,6 +45,7 @@ class SkinnedHandAsset:
     rest_flexion_rad: Array  # (B,)
 
     def bone_index(self, name: str) -> int:
+        """Index of ``name`` in :attr:`bone_names`."""
         try:
             return self.bone_names.index(name)
         except ValueError:
@@ -165,12 +167,7 @@ def face_normals(vertices: Array, faces: IntArray) -> Array:
 
 def vertex_normals(vertices: Array, faces: IntArray) -> Array:
     """Unit area-weighted vertex normals, for smooth shading."""
-    normals = np.zeros_like(vertices)
-    fn = face_normals(vertices, faces)
-    for k in range(3):
-        np.add.at(normals, faces[:, k], fn)
-    length = np.linalg.norm(normals, axis=1, keepdims=True)
-    return normals / np.maximum(length, 1e-30)
+    return area_weighted_vertex_normals(vertices, faces)
 
 
 def degenerate_face_count(

@@ -99,6 +99,10 @@ class ImpactZonePlayback:
         """Change speed without moving: the current frame stays current."""
         self._active.set_speed(speed, now_s)
 
+    def media_time_at(self, now_s: float) -> float:
+        """The run time shown at wall time ``now_s`` (looping)."""
+        return self._active.media_time_at(now_s)
+
     def frame_at(self, now_s: float) -> int:
         """Index of the sample shown at wall time ``now_s``."""
         return self._active.frame_at(now_s)

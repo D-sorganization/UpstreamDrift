@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T09:40:42Z",
+  "generated_at": "2026-12-16T06:18:19Z",
   "rows": [
     {
       "acceptance": null,
@@ -3592,6 +3592,36 @@
       "sha256": "d06949d671a20564450998ca1d9ea1406cb75f86530275988f5dc759c98d51ad"
     },
     {
+      "acceptance": {
+        "horizon": "G1",
+        "is_physically_accepted": false,
+        "qualification_note": "segment-fit-receipt/1 verdict=BLOCKED; diagnostic segment-fit audit, not an MS-01 execution receipt",
+        "status": "UNVERIFIED"
+      },
+      "artefacts": {
+        "gif": null,
+        "mot": null,
+        "npz": null
+      },
+      "candidate_sha": null,
+      "capture": "driver",
+      "engine": "opensim",
+      "horizon_s": null,
+      "lane": "anthropometry",
+      "metrics": {
+        "club_marker_rmse_m": null,
+        "early_marker_rmse_m": null,
+        "fd_address_to_impact_rmse_m": null,
+        "fd_after_impact_rmse_m": null,
+        "pelvis_yaw_rmse_rad": null,
+        "terminal_marker_rmse_m": null,
+        "whole_marker_rmse_m": null
+      },
+      "reason": null,
+      "receipt_path": "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+      "sha256": "4e0f30147cf9afc966329d7e8101c801d55ee81122f3b5e3d3efd505546d8948"
+    },
+    {
       "acceptance": null,
       "artefacts": {
         "gif": null,
@@ -6609,5 +6639,5 @@
     }
   ],
   "schema_version": "1.0.0",
-  "total_receipts": 163
+  "total_receipts": 164
 }

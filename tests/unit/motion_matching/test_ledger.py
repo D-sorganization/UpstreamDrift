@@ -14,6 +14,7 @@ import pytest
 
 from src.shared.python.motion_matching.ledger import (
     DEFAULT_ROOTS,
+    NON_SWING_RECEIPT_SCHEMAS,
     Ledger,
     LedgerRow,
     default_ledger_path,
@@ -41,7 +42,10 @@ def test_scan_finds_every_committed_receipt():
         p.resolve()
         for root in roots
         for p in root.rglob("*.json")
-        if p.is_file() and "receipt" in p.name.lower()
+        if p.is_file()
+        and "receipt" in p.name.lower()
+        and json.loads(p.read_text(encoding="utf-8")).get("schema_version")
+        not in NON_SWING_RECEIPT_SCHEMAS
     ]
     assert len(disk_receipts) >= 40, (
         f"Expected at least 40 receipts on disk, found {len(disk_receipts)}"
@@ -177,6 +181,26 @@ def test_unknown_receipt_shape_is_listed_not_dropped(tmp_path: Path):
 
 
 @pytest.mark.unit
+def test_non_swing_receipt_schemas_are_not_indexed(tmp_path: Path) -> None:
+    """An appearance unit-test receipt is not a matched-swing execution receipt."""
+    evidence = tmp_path / "evidence_misc"
+    evidence.mkdir(parents=True)
+    (evidence / "appearance_receipt.json").write_text(
+        json.dumps({"schema_version": "simscape-appearance-receipt/v1"}),
+        encoding="utf-8",
+    )
+    (evidence / "weird_receipt.json").write_text(
+        json.dumps({"arbitrary_key": "some_value"}), encoding="utf-8"
+    )
+
+    ledger = scan(roots=[evidence])
+
+    assert [Path(row.receipt_path).name for row in ledger.rows] == [
+        "weird_receipt.json"
+    ]
+
+
+@pytest.mark.unit
 def test_postcondition_contract():
     """Every row has receipt_path relative to repo root and valid sha256."""
     ledger = scan()
@@ -238,3 +262,34 @@ def test_extract_horizon_s_prefers_dynamics_duration_over_elapsed_s() -> None:
         "elapsed_s": 326.2,
     }
     assert extract_horizon_s(payload_no_dynamics) is None
+
+
+@pytest.mark.unit
+def test_subject_presets_segment_fit_receipt_is_classified_and_unverified() -> None:
+    """Subject-preset segment-fit receipts classify under anthropometry with UNVERIFIED status."""
+    from src.shared.python.motion_matching.ledger import (
+        classify_receipt,
+        extract_acceptance,
+    )
+
+    payload = {
+        "schema_version": "segment-fit-receipt/1",
+        "verdict": "BLOCKED",
+    }
+    engine, lane, capture, reason = classify_receipt(
+        "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+        payload,
+    )
+    assert lane == "anthropometry"
+    assert engine == "opensim"
+    assert capture == "driver"
+    assert reason is None
+
+    block = extract_acceptance(
+        "docs/development/full_body_models/evidence/subject_presets/tour_average_driver_fit_receipt.json",
+        payload,
+        None,
+    )
+    assert block is not None
+    assert block["is_physically_accepted"] is False
+    assert block["status"] == "UNVERIFIED"

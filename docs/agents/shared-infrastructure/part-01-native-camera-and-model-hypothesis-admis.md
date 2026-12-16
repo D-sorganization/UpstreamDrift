@@ -124,6 +124,12 @@ records import identity, fitting compatibility and reproduction checks.
 - `cost.py`, `final_cost.py` — cost terms and aggregators.
 - `validators.py`, `validate_theta.py` — DbC checks for inputs.
 - `metrics.py` — RMSE, peak-velocity match, etc.
+- `anchor_contract.py` — `AdmittedAnchor` immutable evidence-gated
+  forward-dynamics anchor contract (q, v, a, tau, lambda) preserving the
+  G1 / G2 / G3 horizon locks from `acceptance.py` (#14918).
+- `independent_replay.py` — deterministic open-loop RK4 replay verifier
+  (`verify_independent_open_loop_replay`) with zero feedback-gain or
+  state-reset leakage (#14918).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.

@@ -34,7 +34,7 @@ This document is split into 2 parts under [`shared-infrastructure/`](shared-infr
    - Launcher Base
    - Launcher Embedding + Cross-Tool IPC
    - Tools Sidebar (Optional)
-2. [Part 2: Sidekick (AI Chat / Agentic Assistant)](shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md) through Motion Datasets
+2. [Part 2: Sidekick (AI Chat / Agentic Assistant)](shared-infrastructure/part-02-sidekick-ai-chat-agentic-assistant.md) through Flight and Rollout Unit Gate
    - Sidekick (AI Chat / Agentic Assistant)
    - Rust Kernels
    - Shared Model and Video Analysis
@@ -58,3 +58,6 @@ This document is split into 2 parts under [`shared-infrastructure/`](shared-infr
    - Putting Analytics
    - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
    - Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
+   - Capture Evidence Integrity
+   - Verification Runs Protocol
+   - Flight and Rollout Unit Gate

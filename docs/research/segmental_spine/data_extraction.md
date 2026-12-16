@@ -25,7 +25,9 @@ Extraction date: 2026-10-15.
   is one of `primary_pdf_text`, `primary_html_full_text`, `primary_abstract`,
   `secondary` or `not_accessed`. A verified block needs rows and a primary
   channel, and a block with no rows is `not_accessed`
-  (`tests/shared/python/spine/test_data_extraction_citations.py`).
+  (`tests/shared/python/spine/test_data_extraction_citations.py`). A block
+  whose numbers are kept in a sibling file names that file in `rows_in` and
+  leaves `rows` empty, so no table is copied by hand twice.
 
 ## Source Index
 
@@ -81,15 +83,23 @@ verified_from_primary: true (main text only)
 
 ### Table B2: Per-Joint Coupling Ratios T1-L5 (Supplemental Table 2)
 
-Not obtained. The main text states that Supplemental Table 2 gives the
-distribution of movement at each intervertebral joint, but the supplement
-(ASME Supplementary_Material_BIO-14-1531.zip) is behind a bot check and the
-per-level values are not in the main text. No numbers are reported.
+Read from the primary supplement PDF (PR #16298). The ratios for T1/T2
+through L5/S1 on three axes are kept in one place only,
+[`bruno_2015_extraction.md`](bruno_2015_extraction.md), which
+`tests/shared/python/spine/test_bruno_2015_extraction.py` locks. This entry
+names that file in `rows_in` and holds no second copy of the numbers.
 
-verified_from_primary: false
+The axial rotation and lateral bending columns each sum to 1 and reproduce
+the Table B1 lumbar shares (17 and 27 percent). The flexion/extension column
+sums to about 2: the thoracic levels sum to about 1, but the five lumbar
+levels sum to 0.973, more than three-decimal rounding explains. The page
+does not say how that column is normalised, so the per-level coupling law
+stays pending (`bruno2015_per_level` in `src/config/spine_coupling_laws.json`).
+
+verified_from_primary: true
 
 ```json
-{"source_id":"bruno2015","table_id":"B2_per_joint_coupling_supplemental_table_2","locator":"Supplemental Table 2 (supplement zip not obtained)","access_channel":"not_accessed","verified_from_primary":false,"rows":[]}
+{"source_id":"bruno2015","table_id":"B2_per_joint_coupling_supplemental_table_2","locator":"Supplemental Table 2, supplementary material BIO-14-1531, page 50","access_channel":"primary_pdf_text","verified_from_primary":true,"rows_in":"bruno_2015_extraction.md","rows":[]}
 ```
 
 ### Table B3: Model Conventions Stated in the Main Text
@@ -403,6 +413,48 @@ verified_from_primary: true (abstract only)
 {"quantity":"peak_medial_shear","value_approx":0.6}]}
 ```
 
+### Table G2-Table I: Lim, Chow and Chae 2012 L4-L5 Phase Loads (Full Text)
+
+From the full-text PDF the owner supplied on 2026-12-15, Table I, p. 207.
+The transcription was made by the OpenBot lane from that PDF and posted on
+issue #12737 the same day; this entry copies it. Five male NCAA Division I
+right-handed golfers (19.4 ± 0.9 yr, 1.84 ± 0.07 m, 74 ± 8 kg), own drivers,
+one best swing of ten each (pp. 198-200). Loads act on the L4-L5 disc in the
+L5 local frame (Z right, X forward, Y up), from a 44-muscle EMG-assisted
+optimisation model (pp. 201-203).
+
+Values are mean ± SD across subjects in body weights. Table I notes:
+compression is negative, A-P shear is forward positive, M-L shear is right
+positive. Swing events: BA address, EB end of backswing, MD mid-downswing,
+IM impact, MF mid follow-through, EF end of follow-through.
+
+| Phase | Compression avg | Compression peak | A-P min | A-P max | M-L min | M-L max |
+|---|---|---|---|---|---|---|
+| Backswing (BA-EB) | -3.69 ± 0.47 | -4.77 ± 0.72 | -0.21 ± 0.07 | 0.41 ± 0.12 | -0.05 ± 0.09 | 0.57 ± 0.27 |
+| Forward swing (EB-MD) | -4.11 ± 0.45 | -6.53 ± 1.00 | 0.01 ± 0.29 | 0.80 ± 0.25 | -0.23 ± 0.25 | 0.44 ± 0.24 |
+| Acceleration (MD-IM) | -6.05 ± 1.26 | -6.29 ± 1.46 | 0.55 ± 0.35 | 0.70 ± 0.38 | -0.40 ± 0.43 | -0.04 ± 0.42 |
+| Early follow-through (IM-MF) | -5.31 ± 0.81 | -5.57 ± 0.94 | 0.71 ± 0.28 | 0.97 ± 0.35 | -0.60 ± 0.63 | -0.44 ± 0.56 |
+| Late follow-through (MF-EF) | -2.98 ± 0.46 | -5.07 ± 0.89 | 0.45 ± 0.12 | 1.64 ± 0.35 | -0.49 ± 0.64 | -0.30 ± 0.14 |
+
+These are means of each subject's phase values, so they are not the peaks of
+the ensemble-mean curve. The text reports that curve separately (p. 205):
+peak compression 4400 N (6.1 BW) soon after impact, minimum 1482 N (2.0 BW)
+at EF, peak anterior shear 1203 N (1.6 BW) near 75 percent of swing time, and
+peak leftward M-L shear 323 N (0.44 BW) near MF. Spinal moments are not
+reported. The Table G2 abstract block above is unchanged, because
+`src/config/spine_golf_context_bands.json` cites it.
+
+verified_from_primary: true (full text, transcribed by the OpenBot lane)
+
+```json
+{"source_id":"lim2012","table_id":"G2_L4L5_loads_table_I","locator":"Table I, p. 207 (full text)","access_channel":"primary_pdf_text","verified_from_primary":true,"unit":"BW","sign_convention":{"compression":-1,"ap_shear_forward":1,"ml_shear_right":1},"rows":[
+{"phase":"backswing","events":"BA-EB","compression_avg":[-3.69,0.47],"compression_peak":[-4.77,0.72],"ap_shear_min":[-0.21,0.07],"ap_shear_max":[0.41,0.12],"ml_shear_min":[-0.05,0.09],"ml_shear_max":[0.57,0.27]},
+{"phase":"forward_swing","events":"EB-MD","compression_avg":[-4.11,0.45],"compression_peak":[-6.53,1.00],"ap_shear_min":[0.01,0.29],"ap_shear_max":[0.80,0.25],"ml_shear_min":[-0.23,0.25],"ml_shear_max":[0.44,0.24]},
+{"phase":"acceleration","events":"MD-IM","compression_avg":[-6.05,1.26],"compression_peak":[-6.29,1.46],"ap_shear_min":[0.55,0.35],"ap_shear_max":[0.70,0.38],"ml_shear_min":[-0.40,0.43],"ml_shear_max":[-0.04,0.42]},
+{"phase":"early_follow_through","events":"IM-MF","compression_avg":[-5.31,0.81],"compression_peak":[-5.57,0.94],"ap_shear_min":[0.71,0.28],"ap_shear_max":[0.97,0.35],"ml_shear_min":[-0.60,0.63],"ml_shear_max":[-0.44,0.56]},
+{"phase":"late_follow_through","events":"MF-EF","compression_avg":[-2.98,0.46],"compression_peak":[-5.07,0.89],"ap_shear_min":[0.45,0.12],"ap_shear_max":[1.64,0.35],"ml_shear_min":[-0.49,0.64],"ml_shear_max":[-0.30,0.14]}]}
+```
+
 ## Crunch Factor and ISB Spine Recommendation
 
 - Crunch factor (Sugaya et al.): instantaneous product of lateral trunk
@@ -421,12 +473,11 @@ verified_from_primary: true (abstract only)
 
 ## Owner Action: Primary PDFs Needed
 
-1. Bruno 2015 Supplemental Tables 1-4 (zip
-   `Supplementary_Material_BIO-14-1531.zip`; the PMC and ASME downloads
-   returned a bot check, and Europe PMC's API reports the article as not open
-   access). Needed: per-joint T1-L5 coupling ratios for flexion, lateral
-   bending and axial rotation (Supplemental Table 2) for SPN-3. Also the
-   main-text PDF to re-confirm Tables B1-B5.
+1. Bruno 2015: Supplemental Table 2 is transcribed from the primary
+   supplement PDF (`bruno_2015_extraction.md`, PR #16298); Supplemental
+   Tables 1, 3 and 4 in the same PDF are not transcribed. Still needed: how
+   the Supplemental Table 2 flexion/extension column is normalised (see Table
+   B2), and the main-text PDF to re-confirm Tables B1-B5.
 2. Pearcy and Tibrewal 1984, Spine 9:582-587, full text with per-level axial
    rotation and coupled bend tables.
 3. Fujii 2007 PDF leaf page for Table 1. The author rows are read from the
@@ -438,6 +489,7 @@ verified_from_primary: true (abstract only)
    the paper's figures or text if SPN-11a needs them.
 5. Hosea, Gatt and Galli 1990 chapter (Science and Golf, E and FN Spon),
    L3-L4 compressive, shear, lateral-bend and torque loads.
-6. Lim, Chow and Chae 2012 full text for tabulated peak loads and timing.
+6. Lim, Chow and Chae 2012: done for Table I and the text peaks (Table
+   G2-Table I). Figure 4 curves are plotted only and are not transcribed.
 7. Sugaya et al. 1999 (Science and Golf III) or the original crunch factor
    paper for the exact definition; Wu et al. 2002 for the ISB spine axes.
