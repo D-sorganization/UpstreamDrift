@@ -547,6 +547,58 @@ def test_opts_values_must_be_finite_positive_numbers(
 
 
 @pytest.mark.parametrize(
+    ("value", "error", "match"),
+    [
+        (5, TypeError, r"cfg.json.*unmapped_reasons\[Subject1:T10\]"),
+        ("", ValueError, r"cfg.json.*unmapped_reasons\[Subject1:T10\].*non-empty"),
+        ("   ", ValueError, r"cfg.json.*unmapped_reasons\[Subject1:T10\].*non-empty"),
+        (None, TypeError, r"cfg.json.*unmapped_reasons\[Subject1:T10\]"),
+    ],
+)
+def test_unmapped_reason_values_must_be_non_empty_strings(
+    tmp_path: Path, value: object, error: type[Exception], match: str
+) -> None:
+    raw = _raw_config()
+    if "Subject1:T10" not in raw["unmapped_reasons"]:
+        pytest.fail("fixture premise: T10 must be a documented unmapped marker")
+    raw["unmapped_reasons"]["Subject1:T10"] = value
+    with pytest.raises(error, match=match):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+
+
+def test_empty_trials_table_is_rejected(tmp_path: Path) -> None:
+    raw = _raw_config()
+    raw["trials"] = {}
+    with pytest.raises(ValueError, match=r"cfg.json.*trials.*non-empty"):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+
+
+def test_malformed_json_names_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "cfg.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"cfg.json.*not valid JSON"):
+        load_cmu_subject64_config(path)
+
+
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (-0.1, ValueError),
+        (True, TypeError),
+        ("0.25", TypeError),
+    ],
+)
+def test_opts_impact_target_must_be_a_finite_non_negative_number(
+    value: object, error: type[Exception]
+) -> None:
+    opts = replace(_explicit_opts(), impact_target_t_s=value)  # type: ignore[arg-type]
+    with pytest.raises(error, match="impact_target_t_s"):
+        load_cmu_subject64_body_target(CMU_64_01, opts)
+
+
+@pytest.mark.parametrize(
     ("marker_map", "match"),
     [
         ({}, "non-empty"),

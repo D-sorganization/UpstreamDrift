@@ -103,6 +103,15 @@ def _positive_finite(value: object, name: str) -> float:
     return float(value)
 
 
+def _non_negative_finite(value: object, name: str) -> float:
+    """Return ``value`` as float; require a finite real number >= 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return float(value)
+
+
 def _unit_fraction(value: object, name: str) -> float:
     """Return ``value`` as float; require a finite number in (0, 1]."""
     fraction = _positive_finite(value, name)
@@ -179,7 +188,11 @@ def load_cmu_subject64_config(
         ValueError / TypeError: If any setting is missing, mistyped or invalid.
     """
     where = Path(path).name
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{where}: not valid JSON ({exc})") from exc
     if _field(raw, "schema_version", str, where) != _SCHEMA:
         raise ValueError(f"{where}: schema_version must be {_SCHEMA!r}")
     up_axis = _field(raw, "source_up_axis", str, where)
@@ -211,6 +224,12 @@ def load_cmu_subject64_config(
     if not all(basis.values()):
         raise ValueError(f"{where}: every marker_map entry needs a non-empty basis")
     reasons = _field(raw, "unmapped_reasons", dict, where)
+    for marker in reasons:
+        reason = _field(reasons, marker, str, f"{where}: unmapped_reasons[{marker}]")
+        if not reason.strip():
+            raise ValueError(
+                f"{where}: unmapped_reasons[{marker}] must be a non-empty reason"
+            )
     if set(reasons) & (set(marker_map) | set(club_markers)):
         raise ValueError(f"{where}: unmapped_reasons overlaps mapped or club markers")
     orient = (
@@ -222,7 +241,10 @@ def load_cmu_subject64_config(
             f"{where}: orientation targets must be non-empty mapped targets"
         )
     trials: dict[str, tuple[str, str]] = {}
-    for trial_id, spec in _field(raw, "trials", dict, where).items():
+    trial_specs = _field(raw, "trials", dict, where)
+    if not trial_specs:
+        raise ValueError(f"{where}: trials must be non-empty")
+    for trial_id, spec in trial_specs.items():
         at = f"{where}: trials[{trial_id}]"
         kind = _field(spec, "kind", str, at)
         digest = _field(spec, "sha256", str, at)
@@ -280,6 +302,7 @@ def _validate_opts(opts: object) -> AlignOptions:
         raise TypeError(f"opts must be AlignOptions, got {type(opts).__name__}")
     _positive_finite(opts.sample_rate_hz, "sample_rate_hz")
     _positive_finite(opts.simulation_time_s, "simulation_time_s")
+    _non_negative_finite(opts.impact_target_t_s, "impact_target_t_s")
     return opts
 
 
