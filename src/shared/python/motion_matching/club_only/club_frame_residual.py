@@ -121,7 +121,7 @@ def _cholesky(cov: F64, settings: ClubFrameResidualSettings) -> F64:
     if np.max(np.abs(cov - sym)) > settings.symmetry_rtol * scale:
         raise ValueError("covariance must be symmetric")
     try:
-        return np.linalg.cholesky(cov)
+        return np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
     except np.linalg.LinAlgError as error:
         raise ValueError("covariance must be positive definite") from error
 
