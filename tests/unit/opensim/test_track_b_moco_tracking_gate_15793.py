@@ -15,6 +15,8 @@ from src.shared.python.opensim_parity.moco_tracking_gate import (
     evaluate_track_b_moco_gate,
 )
 
+pytestmark = pytest.mark.unit
+
 TRAIN_SUBJ_SHA = "a" * 64
 
 
