@@ -134,9 +134,14 @@ def _finite_f64(value: object, name: str, unit: str, bound: str = "") -> np.floa
     coerced = np.float64(value)  # type: ignore[arg-type]
     _check(math.isfinite(coerced), f"{name} ({unit}) must be finite, got {coerced}")
     if bound == "positive":
-        _check(coerced > 0.0, f"{name} ({unit}) must be > 0.0 {unit}, got {coerced}")
+        _check(
+            bool(coerced > 0.0), f"{name} ({unit}) must be > 0.0 {unit}, got {coerced}"
+        )
     elif bound == "non_negative":
-        _check(coerced >= 0.0, f"{name} ({unit}) must be >= 0.0 {unit}, got {coerced}")
+        _check(
+            bool(coerced >= 0.0),
+            f"{name} ({unit}) must be >= 0.0 {unit}, got {coerced}",
+        )
     return coerced
 
 
