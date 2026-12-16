@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 from src.engines.simscape._cache import _ResultCache, make_cache_key
+from src.engines.simscape._counterfactuals import SimscapeCounterfactualMixin
 from src.engines.simscape._errors import (
     SimscapeChannelUnavailableError,
     SimscapeModelNotFoundError,
@@ -112,7 +113,7 @@ _METADATA_FILENAME = "PolynomialInputValues.mat"
     lambda self: self._cache_max_entries >= 0,
     "cache_max_entries must be non-negative (0 = disabled)",
 )
-class SimscapeAdapter:
+class SimscapeAdapter(SimscapeCounterfactualMixin):
     """Protocol-compliant skeleton for the Simscape Multibody adapter.
 
     The adapter satisfies the full
@@ -823,19 +824,6 @@ class SimscapeAdapter:
             operation="compute_ztcf",
         )
         return self._deferred_array("compute_ztcf")
-
-    @precondition(
-        lambda self, q: isinstance(q, np.ndarray) and q.ndim == 1,
-        "q must be a 1-D numpy array",
-    )
-    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:  # noqa: ARG002
-        """Zero-Velocity Counterfactual — deferred to #4006."""
-        self._lifecycle.require(
-            AdapterState.LOADED,
-            AdapterState.RUNNING,
-            operation="compute_zvcf",
-        )
-        return self._deferred_array("compute_zvcf")
 
     # ------------------------------------------------------------------
     # Recordable
