@@ -21,9 +21,10 @@ from __future__ import annotations
 import ast
 import itertools
 import re
-import xml.etree.ElementTree as ET  # nosec B405 - parses only XML built in-process
+import xml.etree.ElementTree as ET  # noqa: S405  # nosec B405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only; parsing uses defusedxml
 from pathlib import Path
 
+import defusedxml.ElementTree as DefusedET
 import pytest
 
 from src.engines.physics_engines.mujoco.python.appearance_layer import _Assets
@@ -141,7 +142,7 @@ def test_exported_head_geoms_carry_no_normal_map(head: dict) -> None:
     xml, meta = full_body_mjcf.export_full_body_mjcf(
         DRIVER.read_bytes(), appearance=_doc(head)
     )
-    root = ET.fromstring(xml)  # nosec B314 - XML produced by the exporter above
+    root = DefusedET.fromstring(xml)
     materials = _head_materials(root)
     assert meta["visual_layer"]["head"]["enabled"] is True
     assert materials and "" not in materials
