@@ -19,6 +19,7 @@ measurement.  Leg-muscle forces inherit that uncertainty.
 
 from __future__ import annotations
 
+import math
 import numbers
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +32,7 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_swing import (
     ROOT_COORDINATES,
     write_sto,
 )
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PreconditionError, ensure, require
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 
 DEFAULT_FRICTION = 1.0
@@ -42,6 +43,10 @@ DEFAULT_TEMPORAL_WEIGHT = 0.0
 #: and temporal rows. Justified in the ground-reaction calculation reference
 #: (manuals/upstreamdrift/chapters/10-ground-reaction.qmd, "Kinematic Estimate").
 DEFAULT_WRENCH_EQUALITY_SCALE = 1e4
+#: Upper bounds on temporal and ridge weights relative to ``wrench_equality_scale**2``
+#: so regularization cannot trade away net-wrench preservation.
+MAX_TEMPORAL_TO_EQUALITY_RATIO = 1e-6
+MAX_RIDGE_TO_EQUALITY_RATIO = 1e-1
 DEFAULT_CONTACT_HEIGHT_TOL_M = 0.12
 _FD_STEP = 1e-5
 
@@ -56,6 +61,41 @@ class ContactPoint:
     foot: str = "r"
 
 
+def _has_bool_element(obj: object) -> bool:
+    """Return True if a Python sequence contains any bool element."""
+    if isinstance(obj, bool):
+        return True
+    if isinstance(obj, (list, tuple)):
+        return any(_has_bool_element(item) for item in obj)
+    return False
+
+
+def _validated_prev_forces(prev_forces: object) -> np.ndarray:
+    """Return a read-only finite float64 ``(n, 3)`` copy of ``prev_forces``."""
+    if not isinstance(prev_forces, np.ndarray) and _has_bool_element(prev_forces):
+        raise PreconditionError(
+            "prev_forces must have real numeric dtype (not bool)",
+            type(prev_forces).__name__,
+        )
+    raw = np.asarray(prev_forces)
+    if (
+        raw.dtype == bool
+        or np.issubdtype(raw.dtype, np.bool_)
+        or not (
+            np.issubdtype(raw.dtype, np.floating)
+            or np.issubdtype(raw.dtype, np.integer)
+        )
+    ):
+        raise PreconditionError(
+            f"prev_forces must have real numeric dtype (not bool), got {raw.dtype}"
+        )
+    arr = np.array(raw, dtype=float, copy=True)
+    if arr.ndim != 2 or arr.shape[1] != 3 or not bool(np.all(np.isfinite(arr))):
+        raise PreconditionError("prev_forces must have finite shape (n, 3)", arr.shape)
+    arr.setflags(write=False)
+    return arr
+
+
 @dataclass(frozen=True)
 class TemporalWrenchConfig:
     """Settings for temporal continuity regularization and exact net-wrench preservation."""
@@ -66,31 +106,37 @@ class TemporalWrenchConfig:
 
     def __post_init__(self) -> None:
         if self.prev_forces is not None:
-            arr = np.array(self.prev_forces, dtype=float, copy=True)
-            arr.setflags(write=False)
-            object.__setattr__(self, "prev_forces", arr)
-        _require_real(self.temporal_weight, "temporal_weight", minimum=0.0)
-        _require_real(
+            object.__setattr__(
+                self, "prev_forces", _validated_prev_forces(self.prev_forces)
+            )
+        tw = _require_real(self.temporal_weight, "temporal_weight", minimum=0.0)
+        scale = _require_real(
             self.wrench_equality_scale, "wrench_equality_scale", strictly=True
         )
+        if math.sqrt(tw / MAX_TEMPORAL_TO_EQUALITY_RATIO) > scale:
+            raise PreconditionError(
+                "temporal_weight exceeds maximum ratio of wrench_equality_scale**2",
+                tw,
+            )
 
 
 def _require_real(
     value: object, name: str, *, minimum: float = 0.0, strictly: bool = False
-) -> None:
+) -> float:
     """Require a finite real (not bool) at or above ``minimum`` (above if strict)."""
-    is_real = isinstance(value, numbers.Real) and not isinstance(value, bool)
-    require(is_real, f"{name} must be a real number, not {type(value).__name__}")
-    if not is_real:
-        return
-    number = float(value)  # type: ignore[arg-type]
+    if not (isinstance(value, numbers.Real) and not isinstance(value, bool)):
+        raise PreconditionError(
+            f"{name} must be a real number, not {type(value).__name__}"
+        )
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise PreconditionError(f"{name} overflows float64: {value!r}") from exc
     above = number > minimum if strictly else number >= minimum
     bound = ">" if strictly else ">="
-    require(
-        bool(np.isfinite(number)) and above,
-        f"{name} must be finite and {bound} {minimum}",
-        value,
-    )
+    if not (math.isfinite(number) and above):
+        raise PreconditionError(f"{name} must be finite and {bound} {minimum}", value)
+    return number
 
 
 @dataclass(frozen=True)
@@ -116,12 +162,21 @@ class GroundReactionSettings:
     def __post_init__(self) -> None:
         _require_real(self.mu, "mu", strictly=True)
         _require_real(self.height_tol_m, "height_tol_m")
-        _require_real(self.ridge, "ridge", strictly=True)
-        require(isinstance(self.keep_external, bool), "keep_external must be a bool")
-        TemporalWrenchConfig(
+        ridge_val = _require_real(self.ridge, "ridge", strictly=True)
+        if not isinstance(self.keep_external, bool):
+            raise PreconditionError("keep_external must be a bool", self.keep_external)
+        cfg = TemporalWrenchConfig(
             temporal_weight=self.temporal_weight,
             wrench_equality_scale=self.wrench_equality_scale,
         )
+        if (
+            math.sqrt(ridge_val / MAX_RIDGE_TO_EQUALITY_RATIO)
+            > cfg.wrench_equality_scale
+        ):
+            raise PreconditionError(
+                "ridge exceeds maximum ratio of wrench_equality_scale**2",
+                ridge_val,
+            )
 
     def temporal(self, prev_forces: np.ndarray | None) -> TemporalWrenchConfig:
         """Per-frame temporal config carrying these weights."""
@@ -232,20 +287,27 @@ def solve_contact_forces(
     Raises:
         ValueError: on inconsistent shapes or invalid regularization settings.
     """
-    require(required.shape == (6,), "required must have shape (6,)")
-    require(
-        jacobians.ndim == 3 and jacobians.shape[1:] == (3, 6),
-        "jacobians must have shape (n, 3, 6)",
-    )
+    if required.shape != (6,):
+        raise PreconditionError("required must have shape (6,)", required.shape)
+    if jacobians.ndim != 3 or jacobians.shape[1:] != (3, 6):
+        raise PreconditionError("jacobians must have shape (n, 3, 6)", jacobians.shape)
     n = jacobians.shape[0]
-    require(active.shape == (n,), "active must have shape (n,)")
-    require(ridge > 0.0, "ridge must be positive")
+    if active.shape != (n,):
+        raise PreconditionError("active must have shape (n,)", active.shape)
+    ridge_val = _require_real(ridge, "ridge", strictly=True)
+    if temporal is not None and not isinstance(temporal, TemporalWrenchConfig):
+        raise TypeError(
+            f"temporal must be TemporalWrenchConfig or None, got {type(temporal).__name__}"
+        )
     cfg = temporal or TemporalWrenchConfig()
-    if cfg.prev_forces is not None:
-        require(
-            cfg.prev_forces.shape == (n, 3)
-            and bool(np.all(np.isfinite(cfg.prev_forces))),
-            "prev_forces must have finite shape (n, 3)",
+    if math.sqrt(ridge_val / MAX_RIDGE_TO_EQUALITY_RATIO) > cfg.wrench_equality_scale:
+        raise PreconditionError(
+            "ridge exceeds maximum ratio of wrench_equality_scale**2",
+            ridge_val,
+        )
+    if cfg.prev_forces is not None and cfg.prev_forces.shape != (n, 3):
+        raise PreconditionError(
+            "prev_forces must have finite shape (n, 3)", cfg.prev_forces.shape
         )
     gens = friction_generators(mu)
     forces = np.zeros((n, 3))
@@ -429,11 +491,11 @@ def estimate_ground_reactions(
         dict with ``forces (N, P, 3)``, ``spins (N, P)``, ``points_world (N, P, 3)``, ``floor_y``,
         ``residual_norm (N,)``, ``required (N, 6)``, ``active (N, P)``.
     """
-    cfg = settings or GroundReactionSettings()
-    require(
-        isinstance(cfg, GroundReactionSettings),
-        "settings must be a GroundReactionSettings",
-    )
+    cfg = GroundReactionSettings() if settings is None else settings
+    if not isinstance(cfg, GroundReactionSettings):
+        raise PreconditionError(
+            "settings must be a GroundReactionSettings", type(cfg).__name__
+        )
     import_opensim()
     pts = points or default_contact_points()
     n = len(times)

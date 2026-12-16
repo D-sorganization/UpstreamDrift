@@ -215,6 +215,93 @@ def test_temporal_wrench_config_stores_readonly_copy_of_prev_forces() -> None:
     assert cfg.prev_forces.flags.writeable is False
 
 
+def test_large_temporal_weight_cannot_degrade_net_wrench() -> None:
+    """Large temporal_weight relative to wrench_equality_scale**2 is refused."""
+    with pytest.raises(PreconditionError, match="temporal_weight"):
+        TemporalWrenchConfig(temporal_weight=1e8, wrench_equality_scale=1e4)
+    with pytest.raises(PreconditionError, match="temporal_weight"):
+        GroundReactionSettings(temporal_weight=1e4, wrench_equality_scale=1e4)
+    with pytest.raises(PreconditionError, match="ridge"):
+        solve_contact_forces(
+            np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0]),
+            _vertical_jacobian(),
+            np.array([True]),
+            ridge=1e6,
+            temporal=TemporalWrenchConfig(wrench_equality_scale=1.0),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_prev",
+    [
+        [[True, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        np.ones((2, 3), dtype=bool),
+        np.array([["1.0", "0.0", "0.0"]]),
+        np.zeros((2, 2)),
+        np.zeros((2,)),
+        np.array([[0.0, np.nan, 0.0]]),
+        np.array([[0.0, np.inf, 0.0]]),
+    ],
+)
+def test_temporal_config_rejects_bad_prev_forces_in_post_init(bad_prev: Any) -> None:
+    with pytest.raises(PreconditionError, match="prev_forces"):
+        TemporalWrenchConfig(prev_forces=bad_prev)
+
+
+def test_solve_contact_forces_rejects_non_config_temporal() -> None:
+    with pytest.raises(TypeError, match="TemporalWrenchConfig"):
+        solve_contact_forces(
+            np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0]),
+            _vertical_jacobian(),
+            np.array([True]),
+            temporal={"temporal_weight": 1.0},  # type: ignore[arg-type]
+        )
+
+
+def test_new_preconditions_still_raise_when_contracts_are_off() -> None:
+    """All new validation must hold under python -O / ContractLevel.OFF."""
+    import src.engines.physics_engines.opensim.python.musculoskeletal_grf as grf_mod
+
+    previous = get_contract_level()
+    set_contract_level(ContractLevel.OFF)
+    try:
+        for bad_tw in (True, float("nan"), "1", 1e8):
+            with pytest.raises(PreconditionError):
+                TemporalWrenchConfig(temporal_weight=bad_tw)  # type: ignore[arg-type]
+        for bad_scale in (0.0, float("inf")):
+            with pytest.raises(PreconditionError):
+                TemporalWrenchConfig(wrench_equality_scale=bad_scale)
+        with pytest.raises(PreconditionError):
+            GroundReactionSettings(mu=float("nan"))
+        with pytest.raises(PreconditionError):
+            GroundReactionSettings(keep_external=1)  # type: ignore[arg-type]
+        with pytest.raises(PreconditionError, match="prev_forces"):
+            solve_contact_forces(
+                np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0]),
+                _vertical_jacobian(),
+                np.array([True]),
+                temporal=TemporalWrenchConfig(
+                    prev_forces=np.zeros((3, 3)), temporal_weight=1.0
+                ),
+            )
+        with pytest.raises(TypeError, match="TemporalWrenchConfig"):
+            solve_contact_forces(
+                np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0]),
+                _vertical_jacobian(),
+                np.array([True]),
+                temporal={"temporal_weight": 1.0},  # type: ignore[arg-type]
+            )
+        with pytest.raises(PreconditionError, match="GroundReactionSettings"):
+            grf_mod.estimate_ground_reactions(
+                None,
+                np.zeros(15),
+                {},
+                settings="bad",  # type: ignore[arg-type]
+            )
+    finally:
+        set_contract_level(previous)
+
+
 def test_default_wrench_equality_scale_achieves_near_zero_residual() -> None:
     required = np.array([0.0, 0.0, 0.0, 50.0, 800.0, 0.0])
     jac = np.zeros((2, 3, 6))
