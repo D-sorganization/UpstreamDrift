@@ -3,7 +3,10 @@
   "issue_ref": "#15786",
   "trial_kind_source": "data/cmu_mocap/subject_64/README.md trial-to-motion table; each trial pinned to the sha256 of its committed C3D file.",
   "sample_rate_hz": 120.0,
-  "default_simulation_time_s": 3.0,
+  "default_time_alignment": "address",
+  "default_time_alignment_basis": "Address alignment over the trial's own duration keeps the whole capture (backswing included); an impact-aligned fixed window drops the backswing (#15786 review 6381148277).",
+  "min_valid_frame_fraction": 0.95,
+  "min_valid_frame_fraction_basis": "Every committed Subject 64 trial loads at 1.000 valid frames with the default window; 0.95 admits a few gap-filled edge frames while rejecting a window that runs past the data.",
   "source_up_axis": "+z",
   "source_up_axis_basis": "Raw 64_01.c3d is Z-up: mean LFHD z 1.557 m, C7 z 1.475 m, LTOE z 0.034 m.",
   "orientation_upper_targets": ["LShoulderTop", "RShoulderTop"],
@@ -12,87 +15,87 @@
   "marker_map": {
     "Subject1:LFWT": {
       "target": "WaistLeft",
-      "basis": "WaistLeft: src/config/cov_landmark_correspondence.json defines \"Midpoint of front waist markers and back waist markers\"; CMU LFWT is the left front waist (anterior superior iliac spine) marker."
+      "basis": "WaistLeft is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU LFWT is the left front waist (anterior superior iliac spine) marker."
     },
     "Subject1:RFWT": {
       "target": "WaistRight",
-      "basis": "WaistRight: src/config/cov_landmark_correspondence.json defines \"Midpoint of front waist markers and back waist markers\"; CMU RFWT is the right front waist (anterior superior iliac spine) marker."
+      "basis": "WaistRight is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU RFWT is the right front waist (anterior superior iliac spine) marker."
     },
     "Subject1:LBWT": {
       "target": "WaistLBack",
-      "basis": "WaistLBack: src/config/cov_landmark_correspondence.json defines \"Midpoint of front waist markers and back waist markers\"; CMU LBWT is the left back waist (posterior superior iliac spine) marker."
+      "basis": "WaistLBack is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU LBWT is the left back waist (posterior superior iliac spine) marker."
     },
     "Subject1:RBWT": {
       "target": "WaistRBack",
-      "basis": "WaistRBack: src/config/cov_landmark_correspondence.json defines \"Midpoint of front waist markers and back waist markers\"; CMU RBWT is the right back waist (posterior superior iliac spine) marker."
+      "basis": "WaistRBack is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU RBWT is the right back waist (posterior superior iliac spine) marker."
     },
     "Subject1:C7": {
       "target": "BackTop",
-      "basis": "BackTop: src/config/cov_landmark_correspondence.json defines \"BackTop C7 spinous process marker\"; CMU C7 is the seventh cervical spinous process marker."
+      "basis": "BackTop is a source marker of the neck joint centre in src/config/cov_landmark_correspondence.json (derivation: \"BackTop C7 spinous process marker translated anterior-superior toward cervical joint centre\"); CMU C7 is the seventh cervical spinous process marker."
     },
     "Subject1:LSHO": {
       "target": "LShoulderTop",
-      "basis": "LShoulderTop: src/config/cov_landmark_correspondence.json defines \"LShoulderTop acromion marker\"; CMU LSHO is the acromio-clavicular (acromion) marker."
+      "basis": "LShoulderTop is a source marker of the left_shoulder joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LShoulderTop acromion marker shifted downward by shoulder drop in thorax frame\"); CMU LSHO is the acromio-clavicular (acromion) marker."
     },
     "Subject1:LUPA": {
       "target": "LUArmHigh",
-      "basis": "LUArmHigh: src/config/cov_landmark_correspondence.json defines \"Humeral tracking marker to resolve axial arm twist\"; CMU LUPA is the lateral upper-arm (humeral) tracking marker."
+      "basis": "LUArmHigh is the marker itself in src/config/cov_landmark_correspondence.json excluded_mappings (rationale: \"Humeral tracking marker to resolve axial arm twist; no anatomical keypoint in 2D detectors\"); CMU LUPA is the lateral upper-arm (humeral) tracking marker."
     },
     "Subject1:LELB": {
       "target": "LElbowOut",
-      "basis": "LElbowOut: src/config/cov_landmark_correspondence.json defines \"LElbowOut lateral epicondyle marker proxy\"; CMU LELB is the lateral humeral epicondyle marker."
+      "basis": "LElbowOut is a source marker of the left_elbow joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LElbowOut lateral epicondyle marker proxy\"); CMU LELB is the lateral humeral epicondyle marker."
     },
     "Subject1:LWRB": {
       "target": "LWristTop",
-      "basis": "LWristTop: src/config/cov_landmark_correspondence.json defines \"LWristTop distal radius/ulna surface marker proxy\"; CMU LWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
+      "basis": "LWristTop is a source marker of the left_wrist joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LWristTop distal radius/ulna surface marker proxy\"); CMU LWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
     },
     "Subject1:LKNE": {
       "target": "LKneeOut",
-      "basis": "LKneeOut: src/config/cov_landmark_correspondence.json defines \"LKneeOut lateral epicondyle marker\"; CMU LKNE is the lateral femoral epicondyle marker."
+      "basis": "LKneeOut is a source marker of the left_knee joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LKneeOut lateral epicondyle marker shifted inset toward body midline\"); CMU LKNE is the lateral femoral epicondyle marker."
     },
     "Subject1:LANK": {
       "target": "LAnkleOut",
-      "basis": "LAnkleOut: src/config/cov_landmark_correspondence.json defines \"LAnkleOut lateral malleolus marker\"; CMU LANK is the lateral malleolus marker."
+      "basis": "LAnkleOut is a source marker of the left_ankle joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LAnkleOut lateral malleolus marker shifted inset toward body midline\"); CMU LANK is the lateral malleolus marker."
     },
     "Subject1:LTOE": {
       "target": "LToeIn",
-      "basis": "LToeIn: src/config/cov_landmark_correspondence.json defines \"Midpoint of medial and lateral metatarsal head markers\"; CMU LTOE is the second metatarsal head marker, the medial one of the pair."
+      "basis": "LToeIn is a source marker of the left_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU LTOE is the second metatarsal head marker, the medial one of the pair."
     },
     "Subject1:LMT5": {
       "target": "LToeOut",
-      "basis": "LToeOut: src/config/cov_landmark_correspondence.json defines \"Midpoint of medial and lateral metatarsal head markers\"; CMU LMT5 is the fifth metatarsal head marker, the lateral one of the pair."
+      "basis": "LToeOut is a source marker of the left_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU LMT5 is the fifth metatarsal head marker, the lateral one of the pair."
     },
     "Subject1:RSHO": {
       "target": "RShoulderTop",
-      "basis": "RShoulderTop: src/config/cov_landmark_correspondence.json defines \"RShoulderTop acromion marker\"; CMU RSHO is the acromio-clavicular (acromion) marker."
+      "basis": "RShoulderTop is a source marker of the right_shoulder joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RShoulderTop acromion marker shifted downward by shoulder drop (reconstructed via RShoulderBack when top is occluded)\"); CMU RSHO is the acromio-clavicular (acromion) marker."
     },
     "Subject1:RUPA": {
       "target": "RUArmHigh",
-      "basis": "RUArmHigh: src/config/cov_landmark_correspondence.json defines \"Humeral tracking marker to resolve axial arm twist\"; CMU RUPA is the lateral upper-arm (humeral) tracking marker."
+      "basis": "RUArmHigh is the marker itself in src/config/cov_landmark_correspondence.json excluded_mappings (rationale: \"Humeral tracking marker to resolve axial arm twist; no anatomical keypoint in 2D detectors\"); CMU RUPA is the lateral upper-arm (humeral) tracking marker."
     },
     "Subject1:RELB": {
       "target": "RElbowOut",
-      "basis": "RElbowOut: src/config/cov_landmark_correspondence.json defines \"RElbowOut lateral epicondyle marker proxy\"; CMU RELB is the lateral humeral epicondyle marker."
+      "basis": "RElbowOut is a source marker of the right_elbow joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RElbowOut lateral epicondyle marker proxy\"); CMU RELB is the lateral humeral epicondyle marker."
     },
     "Subject1:RWRB": {
       "target": "RWristTop",
-      "basis": "RWristTop: src/config/cov_landmark_correspondence.json defines \"RWristTop distal radius/ulna surface marker proxy\"; CMU RWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
+      "basis": "RWristTop is a source marker of the right_wrist joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RWristTop distal radius/ulna surface marker proxy\"); CMU RWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
     },
     "Subject1:RKNE": {
       "target": "RKneeOut",
-      "basis": "RKneeOut: src/config/cov_landmark_correspondence.json defines \"RKneeOut lateral epicondyle marker\"; CMU RKNE is the lateral femoral epicondyle marker."
+      "basis": "RKneeOut is a source marker of the right_knee joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RKneeOut lateral epicondyle marker shifted inset toward body midline\"); CMU RKNE is the lateral femoral epicondyle marker."
     },
     "Subject1:RANK": {
       "target": "RAnkleOut",
-      "basis": "RAnkleOut: src/config/cov_landmark_correspondence.json defines \"RAnkleOut lateral malleolus marker\"; CMU RANK is the lateral malleolus marker."
+      "basis": "RAnkleOut is a source marker of the right_ankle joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RAnkleOut lateral malleolus marker shifted inset toward body midline\"); CMU RANK is the lateral malleolus marker."
     },
     "Subject1:RTOE": {
       "target": "RToeIn",
-      "basis": "RToeIn: src/config/cov_landmark_correspondence.json defines \"Midpoint of medial and lateral metatarsal head markers\"; CMU RTOE is the second metatarsal head marker, the medial one of the pair."
+      "basis": "RToeIn is a source marker of the right_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU RTOE is the second metatarsal head marker, the medial one of the pair."
     },
     "Subject1:RMT5": {
       "target": "RToeOut",
-      "basis": "RToeOut: src/config/cov_landmark_correspondence.json defines \"Midpoint of medial and lateral metatarsal head markers\"; CMU RMT5 is the fifth metatarsal head marker, the lateral one of the pair."
+      "basis": "RToeOut is a source marker of the right_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU RMT5 is the fifth metatarsal head marker, the lateral one of the pair."
     }
   },
   "unmapped_reasons": {

@@ -14,7 +14,11 @@ Every setting lives in ``src/config/cmu_subject64_marker_map.json``:
   is applied) and checked against the data: the mean shoulder-over-ankle
   offset of the output must point along +Z;
 * the trial kind is pinned to the sha256 of each committed C3D file, so a
-  renamed copy cannot change it.
+  renamed copy cannot change it;
+* by default the output window covers the whole trial (``address``
+  alignment, duration taken from the data), so the backswing is kept; any
+  window whose valid-frame fraction falls below ``min_valid_frame_fraction``
+  (for example an impact-aligned window that runs past the data) is rejected.
 
 All contract checks are explicit ``raise`` statements and hold under
 ``python -O``.
@@ -33,7 +37,7 @@ from typing import Any
 import numpy as np
 
 from ..body_target import BodyTarget
-from ..club_target import AlignOptions
+from ..club_target import AlignOptions, ValidAlignment
 from ._marker_clusters import fill_short_gaps, y_up_to_z_up
 from .c3d_body import (
     assemble_body_target_on_own_clock,
@@ -51,6 +55,11 @@ _UP_AXIS_TRANSFORMS: Mapping[str, Callable[[np.ndarray], np.ndarray]] = (
     MappingProxyType({"+z": lambda xyz: xyz, "+y": y_up_to_z_up})
 )
 _Z = 2
+#: Alignments whose window starts at the first source frame, so a window of the
+#: trial's own length covers the whole trial.
+_WHOLE_TRIAL_ALIGNMENTS: Mapping[str, ValidAlignment] = MappingProxyType(
+    {"address": "address", "none": "none"}
+)
 
 
 @dataclass(frozen=True)
@@ -58,7 +67,8 @@ class CmuSubject64Config:
     """Validated CMU Subject 64 mapping settings (see the module docstring)."""
 
     sample_rate_hz: float
-    default_simulation_time_s: float
+    default_time_alignment: ValidAlignment
+    min_valid_frame_fraction: float
     source_up_axis: str
     orientation_upper_targets: tuple[str, ...]
     orientation_lower_targets: tuple[str, ...]
@@ -91,6 +101,45 @@ def _positive_finite(value: object, name: str) -> float:
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{name} must be finite and > 0, got {value!r}")
     return float(value)
+
+
+def _unit_fraction(value: object, name: str) -> float:
+    """Return ``value`` as float; require a finite number in (0, 1]."""
+    fraction = _positive_finite(value, name)
+    if fraction > 1.0:
+        raise ValueError(f"{name} must be in (0, 1], got {value!r}")
+    return fraction
+
+
+def _field(container: object, key: str, kind: type, where: str) -> Any:
+    """Return ``container[key]`` after checking presence and type.
+
+    Raises ``ValueError`` naming ``where`` and ``key`` when the field is missing
+    and ``TypeError`` when it has the wrong type, so a malformed settings file
+    never escapes as a bare ``KeyError`` or ``TypeError``.
+    """
+    if not isinstance(container, dict):
+        raise TypeError(
+            f"{where} must be a JSON object, got {type(container).__name__}"
+        )
+    if key not in container:
+        raise ValueError(f"{where}: missing required field {key!r}")
+    value = container[key]
+    if not isinstance(value, kind) or (
+        isinstance(value, bool) and kind not in (bool, object)
+    ):
+        raise TypeError(
+            f"{where}.{key} must be {kind.__name__}, got {type(value).__name__}"
+        )
+    return value
+
+
+def _str_tuple(container: object, key: str, where: str) -> tuple[str, ...]:
+    """Return ``container[key]`` as a tuple of strings (a JSON list of strings)."""
+    items = _field(container, key, list, where)
+    if not all(isinstance(item, str) for item in items):
+        raise TypeError(f"{where}.{key} must be a list of strings, got {items!r}")
+    return tuple(items)
 
 
 def _validate_marker_map(
@@ -129,45 +178,69 @@ def load_cmu_subject64_config(
     Raises:
         ValueError / TypeError: If any setting is missing, mistyped or invalid.
     """
-    raw: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
-    if raw.get("schema_version") != _SCHEMA:
-        raise ValueError(f"schema_version must be {_SCHEMA!r}")
-    if raw["source_up_axis"] not in _UP_AXIS_TRANSFORMS:
+    where = Path(path).name
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if _field(raw, "schema_version", str, where) != _SCHEMA:
+        raise ValueError(f"{where}: schema_version must be {_SCHEMA!r}")
+    up_axis = _field(raw, "source_up_axis", str, where)
+    if up_axis not in _UP_AXIS_TRANSFORMS:
         raise ValueError(
-            f"source_up_axis must be one of {sorted(_UP_AXIS_TRANSFORMS)}, "
-            f"got {raw['source_up_axis']!r}"
+            f"{where}: source_up_axis must be one of {sorted(_UP_AXIS_TRANSFORMS)}, "
+            f"got {up_axis!r}"
         )
-    club_markers = tuple(raw["club_markers"])
-    entries: dict[str, dict[str, str]] = raw["marker_map"]
+    alignment = _field(raw, "default_time_alignment", str, where)
+    if alignment not in _WHOLE_TRIAL_ALIGNMENTS:
+        raise ValueError(
+            f"{where}: default_time_alignment must be one of "
+            f"{sorted(_WHOLE_TRIAL_ALIGNMENTS)} (a whole-trial window), got "
+            f"{alignment!r}"
+        )
+    club_markers = _str_tuple(raw, "club_markers", where)
+    entries = _field(raw, "marker_map", dict, where)
     marker_map = _validate_marker_map(
-        {src: e["target"] for src, e in entries.items()}, club_markers
+        {
+            src: _field(e, "target", str, f"{where}: marker_map[{src}]")
+            for src, e in entries.items()
+        },
+        club_markers,
     )
-    basis = {src: e["basis"] for src, e in entries.items()}
-    if not all(isinstance(b, str) and b for b in basis.values()):
-        raise ValueError("every marker_map entry needs a non-empty basis")
-    reasons: dict[str, str] = raw["unmapped_reasons"]
+    basis = {
+        src: _field(e, "basis", str, f"{where}: marker_map[{src}]")
+        for src, e in entries.items()
+    }
+    if not all(basis.values()):
+        raise ValueError(f"{where}: every marker_map entry needs a non-empty basis")
+    reasons = _field(raw, "unmapped_reasons", dict, where)
     if set(reasons) & (set(marker_map) | set(club_markers)):
-        raise ValueError("unmapped_reasons overlaps mapped or club markers")
+        raise ValueError(f"{where}: unmapped_reasons overlaps mapped or club markers")
     orient = (
-        tuple(raw["orientation_upper_targets"]),
-        tuple(raw["orientation_lower_targets"]),
+        _str_tuple(raw, "orientation_upper_targets", where),
+        _str_tuple(raw, "orientation_lower_targets", where),
     )
     if not all(orient) or not set(orient[0] + orient[1]) <= set(marker_map.values()):
-        raise ValueError("orientation targets must be non-empty mapped targets")
+        raise ValueError(
+            f"{where}: orientation targets must be non-empty mapped targets"
+        )
     trials: dict[str, tuple[str, str]] = {}
-    for trial_id, spec in raw["trials"].items():
-        kind, digest = spec["kind"], spec["sha256"]
+    for trial_id, spec in _field(raw, "trials", dict, where).items():
+        at = f"{where}: trials[{trial_id}]"
+        kind = _field(spec, "kind", str, at)
+        digest = _field(spec, "sha256", str, at)
         if kind not in _TRIAL_KINDS:
-            raise ValueError(f"trials[{trial_id}].kind must be in {_TRIAL_KINDS}")
+            raise ValueError(f"{at}.kind must be in {sorted(_TRIAL_KINDS)}")
         if len(digest) != 64 or set(digest) - set("0123456789abcdef"):
-            raise ValueError(f"trials[{trial_id}].sha256 must be a hex sha256")
+            raise ValueError(f"{at}.sha256 must be a hex sha256")
         trials[trial_id] = (kind, digest)
     return CmuSubject64Config(
-        sample_rate_hz=_positive_finite(raw["sample_rate_hz"], "sample_rate_hz"),
-        default_simulation_time_s=_positive_finite(
-            raw["default_simulation_time_s"], "default_simulation_time_s"
+        sample_rate_hz=_positive_finite(
+            _field(raw, "sample_rate_hz", object, where), "sample_rate_hz"
         ),
-        source_up_axis=raw["source_up_axis"],
+        default_time_alignment=_WHOLE_TRIAL_ALIGNMENTS[alignment],
+        min_valid_frame_fraction=_unit_fraction(
+            _field(raw, "min_valid_frame_fraction", object, where),
+            "min_valid_frame_fraction",
+        ),
+        source_up_axis=up_axis,
         orientation_upper_targets=orient[0],
         orientation_lower_targets=orient[1],
         club_markers=club_markers,
@@ -180,7 +253,7 @@ def load_cmu_subject64_config(
 
 _CONFIG = load_cmu_subject64_config()
 CMU_SUBJECT64_SAMPLE_RATE_HZ: float = _CONFIG.sample_rate_hz
-CMU_SUBJECT64_DEFAULT_SIM_TIME_S: float = _CONFIG.default_simulation_time_s
+CMU_SUBJECT64_MIN_VALID_FRAME_FRACTION: float = _CONFIG.min_valid_frame_fraction
 CMU_SUBJECT64_CLUB_MARKERS: tuple[str, ...] = _CONFIG.club_markers
 CMU_SUBJECT64_MARKER_MAP: Mapping[str, str] = _CONFIG.marker_map
 
@@ -208,6 +281,30 @@ def _validate_opts(opts: object) -> AlignOptions:
     _positive_finite(opts.sample_rate_hz, "sample_rate_hz")
     _positive_finite(opts.simulation_time_s, "simulation_time_s")
     return opts
+
+
+def _whole_trial_opts(cfg: CmuSubject64Config, raw_time: np.ndarray) -> AlignOptions:
+    """Default options: the configured rate over the trial's own duration."""
+    return _validate_opts(
+        AlignOptions(
+            sample_rate_hz=cfg.sample_rate_hz,
+            simulation_time_s=float(raw_time[-1] - raw_time[0]),
+            time_alignment=cfg.default_time_alignment,
+        )
+    )
+
+
+def _require_valid_frames(
+    target: BodyTarget, cfg: CmuSubject64Config, source: str
+) -> None:
+    """Raise unless enough output frames carry every marker (no window past data)."""
+    valid = float(np.isfinite(target.marker_xyz).all(axis=(1, 2)).mean())
+    if valid < cfg.min_valid_frame_fraction:
+        raise ValueError(
+            f"{source}: valid-frame fraction {valid:.3f} is below the floor "
+            f"{cfg.min_valid_frame_fraction:.3f}; the output window extends past "
+            "the captured data (use the default whole-trial window)"
+        )
 
 
 def _check_z_up(
@@ -262,7 +359,8 @@ def load_cmu_subject64_body_target(
 
     Args:
         path: The trial's ``.c3d`` file (``str`` or ``Path``).
-        opts: Resampling options; defaults to the configured rate and duration.
+        opts: Resampling options; defaults to the configured rate and alignment
+            over the trial's own duration, so the whole trial is kept.
         marker_map: Source-label -> canonical-target map; defaults to the
             configured, documented map.
         trial_id: Trial id; defaults to the file stem. Either way the file's
@@ -270,14 +368,16 @@ def load_cmu_subject64_body_target(
         config: Settings; defaults to ``cmu_subject64_marker_map.json``.
 
     Returns:
-        A :class:`CmuSubject64TrialMapping` whose ``body_target`` is Z-up and
+        A :class:`CmuSubject64TrialMapping` whose ``body_target`` is Z-up, has
+        a valid-frame fraction of at least ``min_valid_frame_fraction``, and
         whose provenance lists every unmapped marker with its reason.
 
     Raises:
         TypeError: For a mistyped ``path``, ``opts``, ``marker_map`` or ``trial_id``.
         FileNotFoundError: If ``path`` is not a file.
         ValueError: For invalid options or map entries, an unknown trial, a
-            digest mismatch, missing source markers or a failed up axis check.
+            digest mismatch, missing source markers, a failed up axis check
+            or a window whose valid-frame fraction is below the floor.
     """
     cfg = config or _CONFIG
     if not isinstance(path, (str, Path)):
@@ -285,14 +385,7 @@ def load_cmu_subject64_body_target(
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"CMU Subject 64 C3D file not found: {p}")
-    effective_opts = _validate_opts(
-        AlignOptions(
-            sample_rate_hz=cfg.sample_rate_hz,
-            simulation_time_s=cfg.default_simulation_time_s,
-        )
-        if opts is None
-        else opts
-    )
+    explicit_opts = None if opts is None else _validate_opts(opts)
     effective_map = _validate_marker_map(
         cfg.marker_map if marker_map is None else marker_map, cfg.club_markers
     )
@@ -305,9 +398,11 @@ def load_cmu_subject64_body_target(
         effective_map[src]: to_z_up(fill_short_gaps(raw_dict[src])) for src in src_names
     }
     _check_z_up(z_up, cfg, p.name)
+    effective_opts = explicit_opts or _whole_trial_opts(cfg, raw_time)
     body_target = assemble_body_target_on_own_clock(
         p, metadata, raw_time, z_up, tuple(effective_map.values()), effective_opts
     )
+    _require_valid_frames(body_target, cfg, p.name)
 
     available = list(metadata.marker_labels)
     club_present = tuple(m for m in cfg.club_markers if m in set(available))
