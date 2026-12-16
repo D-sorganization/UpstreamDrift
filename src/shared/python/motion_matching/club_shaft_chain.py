@@ -635,6 +635,30 @@ def shaft_model(spec: Mapping[str, Any]) -> str:
     return str(model)
 
 
+def checked_stiffness_scale(value: object) -> float:
+    """A recorded ``club.shaft.stiffness_scale`` as a finite positive float.
+
+    The one definition the Model Explorer summary and the native viewer
+    model card share, so the two surfaces accept and refuse the same values.
+
+    Raises:
+        ValueError: ``value`` is a bool, not an ``int`` or ``float``, too large
+            for a float, NaN, infinite, zero or negative.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        kind = type(value).__name__
+        raise ValueError(f"club.shaft.stiffness_scale must be a number, got {kind}")
+    try:
+        scale = float(value)
+    except OverflowError as exc:
+        raise ValueError("club.shaft.stiffness_scale overflows a float") from exc
+    if not (math.isfinite(scale) and scale > 0.0):
+        raise ValueError(
+            f"club.shaft.stiffness_scale must be finite and positive, got {scale!r}"
+        )
+    return scale
+
+
 def passive_coordinates(spec: Mapping[str, Any]) -> tuple[str, ...]:
     """Chain coordinates of ``spec`` (unactuated springs); empty when rigid."""
     if shaft_model(spec) == "rigid":

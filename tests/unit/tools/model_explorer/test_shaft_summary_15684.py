@@ -8,6 +8,9 @@ guessing when fields are absent.
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Mapping
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +20,7 @@ from src.shared.python.motion_matching.same_input import InputBundle
 from src.tools.model_explorer.shaft_summary import (
     SHAFT_DISPLAY_UNKNOWN,
     OpenSwingShaftSummary,
+    ShaftSummarySettings,
     format_shaft_label,
     load_shaft_summary_settings,
     summarize_open_swing_shaft,
@@ -40,7 +44,7 @@ def _make_swing(shaft: dict[str, object] | None) -> SwingInput:
     return _swing_of(_make_spec(shaft))
 
 
-def _swing_of(spec: dict[str, object]) -> SwingInput:
+def _swing_of(spec: Mapping[str, object]) -> SwingInput:
     q = np.zeros((11, 2))
     bundle = InputBundle(
         spec_bytes=json.dumps(spec).encode("utf-8"),
@@ -152,8 +156,8 @@ def test_display_strings_come_from_settings() -> None:
 def test_summarize_open_swing_shaft_reports_unknown_when_club_missing() -> None:
     """Missing club/shaft record reports explicit unknown rather than guessing."""
     summary = summarize_open_swing_shaft(_make_spec(None))
-    assert summary.shaft_model == SHAFT_DISPLAY_UNKNOWN
-    assert summary.flex == SHAFT_DISPLAY_UNKNOWN
+    assert summary.shaft_model is None
+    assert summary.flex is None
     assert summary.stiffness_scale is None
     assert SHAFT_DISPLAY_UNKNOWN in format_shaft_label(summary)
 
@@ -180,3 +184,82 @@ def test_model_card_club_field_includes_stiffness_scale() -> None:
     )
     card = mc.model_card_of(swing, ExportSettings(), None)
     assert card.club.value["stiffness_scale"] == pytest.approx(1.2)
+
+
+_BAD_SCALES = (True, -1, "abc", math.nan)
+
+
+@pytest.mark.parametrize("bad", _BAD_SCALES)
+def test_model_card_rejects_the_scales_the_summary_rejects(bad: object) -> None:
+    """ModelCard.club never echoes a scale the Model Explorer summary refuses."""
+    spec = _make_spec({"model": "chain", "flex": "Stiff", "stiffness_scale": bad})
+    with pytest.raises(PreconditionError):
+        summarize_open_swing_shaft(spec)
+    club = mc.model_card_of(_swing_of(spec), ExportSettings(), None).club
+    assert club.value == mc.UNKNOWN
+    assert club.tag == mc.UNKNOWN
+    assert "stiffness_scale" in club.source
+    json.dumps(club.value, allow_nan=False)
+
+
+@pytest.mark.parametrize("fmt", ["{0[0]}", "{0.foo}", "{:d}", "{x}"])
+def test_bad_stiffness_format_is_a_value_error(fmt: str) -> None:
+    """Every unusable format string surfaces as ValueError, as documented."""
+    with pytest.raises(ValueError, match="stiffness_format"):
+        ShaftSummarySettings("unknown", fmt)
+
+
+def test_settings_file_that_is_not_an_object_is_a_value_error(tmp_path: Path) -> None:
+    """A JSON list is an invalid settings file: ValueError, not TypeError."""
+    path = tmp_path / "settings.json"
+    path.write_text("[1]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        load_shaft_summary_settings(path)
+
+
+def test_settings_path_may_be_a_str() -> None:
+    """A str path reads the same file as the Path."""
+    from src.tools.model_explorer.shaft_summary import SETTINGS_PATH
+
+    by_str = load_shaft_summary_settings(str(SETTINGS_PATH))  # type: ignore[arg-type]
+    assert by_str == load_shaft_summary_settings(SETTINGS_PATH)
+
+
+def test_settings_path_of_another_type_is_a_type_error() -> None:
+    """A path that is neither str nor os.PathLike is refused by type."""
+    with pytest.raises(TypeError, match="path"):
+        load_shaft_summary_settings(42)  # type: ignore[arg-type]
+
+
+def test_custom_unknown_text_applies_to_every_field() -> None:
+    """One unknown text for the whole label, the one in the active settings."""
+    custom = ShaftSummarySettings("n/a", "{:.3g}x")
+    summary = summarize_open_swing_shaft({"club": {"shaft": {"model": "chian"}}})
+    label = format_shaft_label(summary, custom)
+    assert label == "Shaft: n/a | Flex: n/a | Stiffness: n/a"
+
+
+@pytest.mark.parametrize(
+    ("model", "flex", "scale"),
+    [
+        ("chain", "Stiff", math.nan),
+        ("chain", "Stiff", math.inf),
+        ("chain", "Stiff", True),
+        ("chain", "Stiff", -1.0),
+        (True, None, None),
+        ("chian", None, None),
+        ("chain", "Wobbly", None),
+    ],
+)
+def test_summary_checks_its_own_fields(
+    model: object, flex: object, scale: object
+) -> None:
+    """A summary built directly holds the same contract as summarize_*."""
+    with pytest.raises(PreconditionError):
+        OpenSwingShaftSummary(model, flex, scale)  # type: ignore[arg-type]
+
+
+def test_format_shaft_label_refuses_a_non_summary() -> None:
+    """The formatter takes an OpenSwingShaftSummary, nothing else."""
+    with pytest.raises(TypeError, match="OpenSwingShaftSummary"):
+        format_shaft_label("x")  # type: ignore[arg-type]

@@ -16,7 +16,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.shared.python.motion_matching.club_shaft_chain import shaft_model
+from src.shared.python.motion_matching.club_shaft_chain import (
+    checked_stiffness_scale,
+    shaft_model,
+)
 from src.tools.native_viewer_export.replay_mode import ReplayMode, replay_mode_of
 
 if TYPE_CHECKING:
@@ -140,11 +143,13 @@ def _club(club_name: str, spec: dict[str, Any]) -> CardField:
     club = spec.get("club")
     if not isinstance(club, dict):
         return CardField.unknown("bundle spec has no club record")
+    shaft = club.get("shaft") or {}
     try:
         model = shaft_model(spec)
+        if shaft.get("stiffness_scale") is not None:
+            checked_stiffness_scale(shaft["stiffness_scale"])
     except ValueError as exc:
         return CardField.unknown(f"bundle spec club.shaft: {exc}")
-    shaft = club.get("shaft") or {}
     value = {"club": club_name, "shaft_model": model}
     value.update(
         {
