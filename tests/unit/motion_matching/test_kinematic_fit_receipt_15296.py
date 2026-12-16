@@ -1,9 +1,7 @@
-"""Phased kinematic-fit receipt gate for the tour driver (Refs #15296).
+"""Phased kinematic-fit receipt gate (Refs #15296).
 
-The receipts built here are synthetic fixtures that exercise the gate. They are
-not evidence: the committed fit receipt stays BLOCKED (see
-``test_segment_fit_acceptance_15296.py``) and test_tv07 checks that the real
-whole-swing numbers are still rejected by this gate.
+Receipts here are synthetic fixtures, not evidence; test_tv07 keeps the real,
+BLOCKED whole-swing numbers rejected.
 """
 
 from __future__ import annotations

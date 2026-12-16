@@ -1,14 +1,9 @@
-"""Phased kinematic-fit receipt gate for the tour driver (Refs #15296).
+"""Sealed phased kinematic-fit receipt gate (Refs #15296).
 
-A sibling of :mod:`segment_fit_acceptance`: that module gates the full-swing
-segment-length receipt, this one gates a sealed receipt that reports lead elbow
-flexion at address and impact and marker RMS before and after fitting over the
-``whole_swing``, ``address`` and ``to_impact`` phases. Every threshold is read
-from ``src/config/segment_fit_acceptance.json`` through the shared loader, so no
-tolerance is duplicated here. Units are SI (m, rad) in a right-handed Z-up frame.
-
-Passing this gate accepts a kinematic fit only; it never qualifies forward
-dynamics.
+Sibling of :mod:`segment_fit_acceptance`: gates lead elbow flexion at address and
+impact and marker RMS before/after fitting over ``whole_swing``, ``address`` and
+``to_impact``. Thresholds come from the shared config loader (SI, Z-up). Passing
+accepts a kinematic fit only; it never qualifies forward dynamics.
 """
 
 from __future__ import annotations
@@ -27,19 +22,6 @@ import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, ensure
 from src.shared.python.motion_matching import segment_fit_acceptance as _shared
-
-__all__ = [
-    "ELBOW_EVENTS",
-    "EMPTY_SHA256",
-    "RMS_PHASES",
-    "SCHEMA_VERSION",
-    "KinematicFitReceiptError",
-    "KinematicFitTolerances",
-    "KinematicFitVerdict",
-    "canonical_receipt_sha256",
-    "evaluate_kinematic_fit_receipt",
-    "load_kinematic_fit_tolerances",
-]
 
 SCHEMA_VERSION = "kinematic-fit-receipt/1"
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
