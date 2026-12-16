@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-import pickle
 
 import numpy as np
 import pytest
@@ -120,10 +119,15 @@ def test_malformed_hashes_and_operation_are_rejected() -> None:
 
 def test_pickle_payload_fails_closed() -> None:
     bundle = _bundle("x", None)
+    # Raw non-JSON bytes shaped like pickle streams; nothing here deserializes them.
+    binary_pickle_stream = (
+        b"\x80\x04\x95\x08\x00\x00\x00\x00\x00\x00\x00}\x94."  # not UTF-8
+    )
+    text_pickle_stream = b"cbuiltins\nobject\n."  # valid UTF-8, not JSON
     with pytest.raises(ic.IntegrityError, match="JSON"):
-        ic.load_bundle(pickle.dumps(bundle))
+        ic.load_bundle(binary_pickle_stream)
     with pytest.raises(ic.IntegrityError, match="JSON"):
-        ic.load_bundle(pickle.dumps(np.array([object()], dtype=object)))
+        ic.load_bundle(text_pickle_stream)
     assert ic.load_bundle(json.dumps(bundle).encode()) == bundle
     with pytest.raises(ic.IntegrityError):
         ic.load_bundle(b'{"digest": NaN}')
