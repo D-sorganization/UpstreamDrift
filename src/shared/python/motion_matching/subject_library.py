@@ -24,6 +24,7 @@ twice, so "segment masses add up to the body" was not checkable anywhere.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from types import MappingProxyType
 
 from src.shared.python.contracts import require, require_positive
@@ -31,7 +32,12 @@ from src.shared.python.motion_matching.anthropometry import (
     SegmentParameters,
     whole_body,
 )
-from src.shared.python.motion_matching.model_library_contracts import SubjectProfile
+from src.shared.python.motion_matching.model_library_contracts import (
+    ModelLibraryManifest,
+    ModelLibraryResolver,
+    SubjectProfile,
+    save_artifact,
+)
 
 __all__ = [
     "BILATERAL_SEGMENTS",
@@ -46,6 +52,7 @@ __all__ = [
     "UnknownSubjectError",
     "body_mass_closure_kg",
     "capture_o_profile",
+    "register_subject_profile",
     "require_body_mass_closure",
     "segment_set",
     "subject_profile_for_capture",
@@ -194,3 +201,24 @@ def require_body_mass_closure(
             f"(tolerance {rel_tol:.1e} relative)"
         )
     return closure
+
+
+def register_subject_profile(
+    library_root: Path,
+    profile: SubjectProfile,
+    *,
+    rel_tol: float = MASS_CLOSURE_REL_TOL,
+) -> tuple[SubjectProfile, ModelLibraryManifest]:
+    """Verify mass closure, persist ``profile`` into the manifest, and verify loadback."""
+    if not isinstance(profile, SubjectProfile):
+        raise SubjectLibraryError(
+            f"expected SubjectProfile, got {type(profile).__name__}"
+        )
+    require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=rel_tol)
+    save_artifact(library_root, profile)
+    manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
+    manifest.save(library_root)
+    ModelLibraryResolver.from_directory(library_root).resolve(
+        profile.content_sha256, expected_kind="subject_profile"
+    )
+    return profile, manifest

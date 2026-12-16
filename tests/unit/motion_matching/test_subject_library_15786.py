@@ -8,6 +8,7 @@ that profile closes on the subject's own body mass.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,6 +23,8 @@ from src.shared.python.motion_matching.anthropometry import (
     whole_body,
 )
 from src.shared.python.motion_matching.model_library_contracts import (
+    ModelLibraryManifest,
+    ModelLibraryResolver,
     SubjectProfile,
     validate_immutable_ref,
 )
@@ -36,6 +39,7 @@ from src.shared.python.motion_matching.subject_library import (
     UnknownSubjectError,
     body_mass_closure_kg,
     capture_o_profile,
+    register_subject_profile,
     require_body_mass_closure,
     segment_set,
     subject_profile_for_capture,
@@ -181,3 +185,37 @@ def test_error_hierarchy_has_one_catchable_base() -> None:
     assert issubclass(SubjectProfileUnavailable, SubjectLibraryError)
     assert issubclass(SubjectMassClosureError, SubjectLibraryError)
     assert issubclass(SubjectLibraryError, ValueError)
+
+
+def test_register_subject_profile_verifies_closure_and_persists_manifest(
+    tmp_path: Path,
+) -> None:
+    """register_subject_profile checks mass closure, writes manifest, and resolves."""
+    profile = capture_o_profile()
+    saved, manifest = register_subject_profile(tmp_path, profile)
+    assert saved == profile
+    assert isinstance(manifest, ModelLibraryManifest)
+    assert profile.content_sha256 in manifest.entries
+
+    resolved = ModelLibraryResolver.from_directory(tmp_path).resolve(
+        profile.content_sha256, expected_kind="subject_profile"
+    )
+    assert resolved == profile
+
+
+def test_register_subject_profile_rejects_bad_type_and_failed_closure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invalid profile type or failed mass closure prevents manifest write."""
+    with pytest.raises(SubjectLibraryError):
+        register_subject_profile(tmp_path, "not-a-profile")  # type: ignore[arg-type]
+    profile = capture_o_profile()
+    broken = dict(segment_set(profile))
+    broken.pop("shank")
+    monkeypatch.setattr(
+        "src.shared.python.motion_matching.subject_library.segment_set",
+        lambda _p: broken,
+    )
+    with pytest.raises(SubjectMassClosureError):
+        register_subject_profile(tmp_path, profile)
+    assert not (tmp_path / "manifest.json").exists()
