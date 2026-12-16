@@ -75,6 +75,7 @@ class ModelCard:
     impact_model: CardField
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the model card to a JSON-compatible dictionary."""
         doc: dict[str, Any] = {"schema": self.schema}
         for item in fields(self)[1:]:
             entry = getattr(self, item.name)
