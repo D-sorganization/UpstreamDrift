@@ -1,0 +1,187 @@
+import { useMemo, useState } from 'react';
+
+export interface ComparisonRunMeta {
+  id: string;
+  label: string;
+}
+
+export interface ComparisonProvenance {
+  sourceRepo: string;
+  upstreamCommit: string;
+  allowlisted: boolean;
+}
+
+export interface ComparisonFrame {
+  tS: number;
+  trunkAngleDeg: [number, number];
+  skeletons2d: [Array<[number, number]>, Array<[number, number]>];
+}
+
+export interface ComparisonReplayFixture {
+  version: string;
+  provenance: ComparisonProvenance;
+  runs: [ComparisonRunMeta, ComparisonRunMeta];
+  events: {
+    topOfSwingS: number;
+    impactS: number;
+  };
+  frames: ComparisonFrame[];
+}
+
+export interface ComparisonReplayViewerProps {
+  fixture: ComparisonReplayFixture;
+}
+
+function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): number {
+  if (frames.length === 0) {
+    return 0;
+  }
+  let bestIdx = 0;
+  let bestDiff = Math.abs(frames[0].tS - targetS);
+  for (let i = 1; i < frames.length; i += 1) {
+    const diff = Math.abs(frames[i].tS - targetS);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+function formatSignedDelta(delta: number): string {
+  const sign = delta >= 0 ? '+' : '';
+  return `${sign}${delta.toFixed(1)} deg`;
+}
+
+function toPolylinePoints(coords: Array<[number, number]>): string {
+  return coords
+    .map(([x, y]) => `${(100 + x * 80).toFixed(1)},${(140 - y * 100).toFixed(1)}`)
+    .join(' ');
+}
+
+export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps) {
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [showClaudePayload, setShowClaudePayload] = useState(false);
+
+  const safeIndex = Math.min(Math.max(frameIndex, 0), Math.max(fixture.frames.length - 1, 0));
+  const frame = fixture.frames[safeIndex];
+  const [runA, runB] = fixture.runs;
+
+  const deltaDeg = frame ? frame.trunkAngleDeg[1] - frame.trunkAngleDeg[0] : 0;
+
+  const activeEvent = useMemo(() => {
+    if (!frame) {
+      return 'none';
+    }
+    if (Math.abs(frame.tS - fixture.events.impactS) < 1e-6) {
+      return 'impact';
+    }
+    if (Math.abs(frame.tS - fixture.events.topOfSwingS) < 1e-6) {
+      return 'topOfSwing';
+    }
+    return 'scrub';
+  }, [frame, fixture.events.impactS, fixture.events.topOfSwingS]);
+
+  const handoffPayload = useMemo(
+    () =>
+      frame
+        ? {
+            event: activeEvent,
+            timeS: frame.tS,
+            anglesDeg: {
+              [runA.id]: frame.trunkAngleDeg[0],
+              [runB.id]: frame.trunkAngleDeg[1],
+            },
+            deltaDeg: Number(deltaDeg.toFixed(2)),
+            provenance: fixture.provenance,
+          }
+        : null,
+    [activeEvent, deltaDeg, fixture.provenance, frame, runA.id, runB.id],
+  );
+
+  if (!frame) {
+    return (
+      <section aria-label="Comparison Replay Viewer">
+        <p>No replay frames available.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Comparison Replay Viewer" className="space-y-4 rounded border p-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-4 text-sm font-medium">
+          <span className="text-sky-600">{runA.label}</span>
+          <span className="text-amber-600">{runB.label}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setFrameIndex(findNearestFrameIndex(fixture.frames, fixture.events.topOfSwingS))
+            }
+          >
+            Top of Swing
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setFrameIndex(findNearestFrameIndex(fixture.frames, fixture.events.impactS))
+            }
+          >
+            Impact
+          </button>
+        </div>
+      </header>
+
+      <svg
+        data-testid="comparison-skeleton-svg"
+        viewBox="0 0 200 160"
+        className="h-48 w-full rounded bg-slate-950"
+      >
+        <polyline
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth="3"
+          strokeOpacity="0.6"
+          points={toPolylinePoints(frame.skeletons2d[0])}
+        />
+        <polyline
+          fill="none"
+          stroke="#f59e0b"
+          strokeWidth="3"
+          points={toPolylinePoints(frame.skeletons2d[1])}
+        />
+      </svg>
+
+      <div className="flex items-center gap-3">
+        <label htmlFor="comparison-scrubber" className="text-xs">
+          t = {frame.tS.toFixed(2)}s
+        </label>
+        <input
+          id="comparison-scrubber"
+          type="range"
+          min={0}
+          max={fixture.frames.length - 1}
+          value={safeIndex}
+          onChange={(e) => setFrameIndex(Number(e.target.value))}
+          className="flex-1"
+        />
+        <span data-testid="frame-delta-deg" className="text-sm font-semibold">
+          {formatSignedDelta(deltaDeg)}
+        </span>
+      </div>
+
+      <div>
+        <button type="button" onClick={() => setShowClaudePayload((prev) => !prev)}>
+          Ask Claude about this frame
+        </button>
+        {showClaudePayload && handoffPayload && (
+          <pre data-testid="claude-handoff-payload" className="mt-2 overflow-x-auto text-xs">
+            {JSON.stringify(handoffPayload, null, 2)}
+          </pre>
+        )}
+      </div>
+    </section>
+  );
+}
