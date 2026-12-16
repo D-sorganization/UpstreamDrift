@@ -13,12 +13,20 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 _MIN_RING_VERTICES = 4
 _MIN_NORMAL_NORM = 1e-9
+_SEQUENCE_FIELDS = ("wrist_bend_sweep_deg", "swing_phases")
+# (sample field, config floor) pairs checked at every swing phase.
+_MARGIN_FLOORS = (
+    ("trail_wrist_margin_deg", "min_trail_wrist_margin_deg"),
+    ("trail_elbow_margin_deg", "min_trail_elbow_margin_deg"),
+    ("trail_elbow_flexion_deg", "min_trail_elbow_flexion_deg"),
+)
 
 
 def _require_finite_float(name: str, value: object) -> float:
@@ -31,18 +39,17 @@ def _require_finite_float(name: str, value: object) -> float:
     return out
 
 
-def _require_positive(name: str, value: object) -> float:
+def _require_positive(name: str, value: object, *, allow_zero: bool = False) -> float:
     out = _require_finite_float(name, value)
-    if out <= 0.0:
+    if out < 0.0 or (out == 0.0 and not allow_zero):
         raise ValueError(f"{name} must be positive, got {out}")
     return out
 
 
-def _require_non_negative(name: str, value: object) -> float:
-    out = _require_finite_float(name, value)
-    if out < 0.0:
-        raise ValueError(f"{name} must be non-negative, got {out}")
-    return out
+def _require_list(name: str, value: object) -> tuple[object, ...]:
+    if not isinstance(value, list | tuple) or not value:
+        raise ValueError(f"{name} must be a non-empty list")
+    return tuple(value)
 
 
 @dataclass(frozen=True)
@@ -66,32 +73,23 @@ class WristBlendGateConfig:
         missing = sorted(set(names) - set(raw))
         if missing:
             raise ValueError(f"blended wrist gate config is missing {missing}")
-        sweep = raw["wrist_bend_sweep_deg"]
-        phases = raw["swing_phases"]
-        if not isinstance(sweep, list | tuple) or not sweep:
-            raise ValueError("wrist_bend_sweep_deg must be a non-empty list")
-        if not isinstance(phases, list | tuple) or not phases:
-            raise ValueError("swing_phases must be a non-empty list")
+        sweep, phases = (_require_list(n, raw[n]) for n in _SEQUENCE_FIELDS)
         if not all(isinstance(p, str) and p for p in phases):
             raise TypeError("swing_phases must be non-empty strings")
         if len(set(phases)) != len(phases):
             raise ValueError(f"swing_phases has duplicates: {list(phases)}")
-        scalars = {
-            n: _require_positive(n, raw[n])
-            for n in names
-            if n not in ("wrist_bend_sweep_deg", "swing_phases")
+        fields: dict[str, Any] = {
+            n: _require_positive(n, raw[n]) for n in names if n not in _SEQUENCE_FIELDS
         }
-        lo = scalars["min_longitudinal_edge_stretch"]
-        hi = scalars["max_longitudinal_edge_stretch"]
+        lo = fields["min_longitudinal_edge_stretch"]
+        hi = fields["max_longitudinal_edge_stretch"]
         if not lo < 1.0 < hi:
             raise ValueError(f"edge stretch band [{lo}, {hi}] must contain 1")
-        return cls(
-            wrist_bend_sweep_deg=tuple(
-                _require_non_negative("wrist_bend_sweep_deg", b) for b in sweep
-            ),
-            swing_phases=tuple(phases),
-            **scalars,
+        fields["swing_phases"] = phases
+        fields["wrist_bend_sweep_deg"] = tuple(
+            _require_positive("wrist_bend_sweep_deg", b, allow_zero=True) for b in sweep
         )
+        return cls(**fields)
 
 
 @dataclass(frozen=True)
@@ -117,11 +115,7 @@ class SwingPhaseMarginSample:
     def __post_init__(self) -> None:
         if not isinstance(self.phase, str) or not self.phase:
             raise TypeError("phase must be a non-empty string")
-        for name in (
-            "trail_wrist_margin_deg",
-            "trail_elbow_margin_deg",
-            "trail_elbow_flexion_deg",
-        ):
+        for name, _ in _MARGIN_FLOORS:
             _require_finite_float(name, getattr(self, name))
 
 
@@ -135,7 +129,10 @@ class SwingMarginReport:
     min_elbow_flexion_deg: float
 
 
-def _require_ring(name: str, ring: object, shape: tuple[int, ...] | None) -> NDArray:
+def _require_ring(
+    name: str, ring: object, shape: tuple[int, ...] | None, *, unit: bool = False
+) -> NDArray:
+    """Finite ``(N>=4, 3)`` float64 copy; rows normalised when ``unit``."""
     arr = np.asarray(ring, dtype=np.float64)
     if arr.ndim != 2 or arr.shape[1] != 3 or arr.shape[0] < _MIN_RING_VERTICES:
         raise ValueError(
@@ -145,14 +142,12 @@ def _require_ring(name: str, ring: object, shape: tuple[int, ...] | None) -> NDA
         raise ValueError(f"{name} shape {arr.shape} differs from {shape}")
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be finite")
-    return arr
-
-
-def _unit_rows(name: str, normals: NDArray) -> NDArray:
-    norms = np.linalg.norm(normals, axis=1)
+    if not unit:
+        return arr
+    norms = np.linalg.norm(arr, axis=1)
     if np.any(norms <= _MIN_NORMAL_NORM):
         raise ValueError(f"{name} has a zero-length normal")
-    return normals / norms[:, None]
+    return arr / norms[:, None]
 
 
 def _radii(ring: NDArray, axis: NDArray) -> NDArray:
@@ -177,17 +172,12 @@ def measure_cuff_surface_step(
     step, the largest turn between paired normals and the stretch band of the
     longitudinal edges against ``rest_edge_length_m``. Inputs are not modified.
     """
-    bend = _require_non_negative("wrist_bend_deg", wrist_bend_deg)
+    bend = _require_positive("wrist_bend_deg", wrist_bend_deg, allow_zero=True)
     rest = _require_positive("rest_edge_length_m", rest_edge_length_m)
     prox = _require_ring("proximal_ring_m", proximal_ring_m, None)
     dist = _require_ring("distal_ring_m", distal_ring_m, prox.shape)
-    n_prox = _unit_rows(
-        "proximal_normals",
-        _require_ring("proximal_normals", proximal_normals, prox.shape),
-    )
-    n_dist = _unit_rows(
-        "distal_normals", _require_ring("distal_normals", distal_normals, prox.shape)
-    )
+    n_prox = _require_ring("proximal_normals", proximal_normals, prox.shape, unit=True)
+    n_dist = _require_ring("distal_normals", distal_normals, prox.shape, unit=True)
     axis = dist.mean(axis=0) - prox.mean(axis=0)
     axis_len = float(np.linalg.norm(axis))
     if axis_len <= _MIN_NORMAL_NORM:
@@ -246,20 +236,13 @@ def verify_blended_wrist_swing_margins(
         raise ValueError(
             f"swing phases {phases} must be exactly {list(cfg.swing_phases)} once each"
         )
-    failures = []
-    for s in samples:
-        if s.trail_wrist_margin_deg < cfg.min_trail_wrist_margin_deg:
-            failures.append(
-                f"{s.phase}: trail wrist margin {s.trail_wrist_margin_deg:.4g} deg"
-            )
-        if s.trail_elbow_margin_deg < cfg.min_trail_elbow_margin_deg:
-            failures.append(
-                f"{s.phase}: trail elbow margin {s.trail_elbow_margin_deg:.4g} deg"
-            )
-        if s.trail_elbow_flexion_deg < cfg.min_trail_elbow_flexion_deg:
-            failures.append(
-                f"{s.phase}: trail elbow locked at {s.trail_elbow_flexion_deg:.4g} deg"
-            )
+    failures = [
+        f"{s.phase}: {field.removesuffix('_deg').replace('_', ' ')} "
+        f"{getattr(s, field):.4g} deg < {getattr(cfg, floor):.4g}"
+        for s in samples
+        for field, floor in _MARGIN_FLOORS
+        if getattr(s, field) < getattr(cfg, floor)
+    ]
     if failures:
         raise ValueError("blended wrist swing margins: " + "; ".join(failures))
     return SwingMarginReport(

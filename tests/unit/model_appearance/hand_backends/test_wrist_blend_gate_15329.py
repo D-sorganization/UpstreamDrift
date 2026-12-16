@@ -79,15 +79,12 @@ def _samples(**override: float) -> list[SwingPhaseMarginSample]:
     return [SwingPhaseMarginSample(phase=p, **values) for p in _CFG.swing_phases]
 
 
-def test_config_block_covers_bends_past_twenty_degrees_and_four_phases() -> None:
+def test_config_covers_bends_past_twenty_degrees_and_keeps_default_seat() -> None:
     assert min(_CFG.wrist_bend_sweep_deg) >= 20.0
     assert set(_CFG.swing_phases) == {"address", "top", "impact", "finish"}
     assert _CFG.min_longitudinal_edge_stretch < 1.0
     assert _CFG.max_longitudinal_edge_stretch > 1.0
-
-
-def test_default_trail_seat_stays_palm_on_thumb() -> None:
-    assert _Q["owner_trail_seat"] == "palm_on_thumb"
+    assert _Q["owner_trail_seat"] == "palm_on_thumb"  # default seat untouched
 
 
 @pytest.mark.parametrize("bend_deg", _CFG.wrist_bend_sweep_deg)
