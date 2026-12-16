@@ -129,6 +129,43 @@ def test_contact_force_validates_shapes() -> None:
         friction_generators(0.0)
 
 
+def test_solve_contact_forces_temporal_regularization_preserves_exact_net_wrench() -> (
+    None
+):
+    jac = np.zeros((2, 3, 6))
+    jac[0, :, 3:] = np.eye(3)
+    jac[1, :, 3:] = np.eye(3)
+    required = np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0])
+    prev_forces = np.array([[0.0, 500.0, 0.0], [0.0, 300.0, 0.0]])
+
+    forces, _, resid = solve_contact_forces(
+        required,
+        jac,
+        np.array([True, True]),
+        prev_forces=prev_forces,
+        temporal_weight=10.0,
+    )
+    assert resid < 1e-6
+    assert np.linalg.norm(forces - prev_forces) < 5.0
+    assert forces[:, 1].sum() == pytest.approx(800.0, abs=1e-6)
+
+
+def test_solve_contact_forces_validates_temporal_preconditions() -> None:
+    required = np.array([0.0, 0.0, 0.0, 0.0, 800.0, 0.0])
+    jac = _vertical_jacobian()
+    active = np.array([True])
+    with pytest.raises(ValueError, match="temporal_weight"):
+        solve_contact_forces(required, jac, active, temporal_weight=-1.0)
+    with pytest.raises(ValueError, match="wrench_equality_scale"):
+        solve_contact_forces(required, jac, active, wrench_equality_scale=0.0)
+    with pytest.raises(ValueError, match="prev_forces"):
+        solve_contact_forces(required, jac, active, prev_forces=np.zeros((2, 3)))
+    with pytest.raises(ValueError, match="prev_forces"):
+        solve_contact_forces(
+            required, jac, active, prev_forces=np.array([[0.0, np.nan, 0.0]])
+        )
+
+
 def test_default_contact_points_cover_both_feet() -> None:
     pts = default_contact_points()
     assert len(pts) == 8
