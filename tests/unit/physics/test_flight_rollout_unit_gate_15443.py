@@ -25,17 +25,6 @@ from src.shared.python.core.contracts.flight_rollout_unit_gate import (
 
 pytestmark = pytest.mark.unit
 
-_SI_FIELDS = (
-    "club_speed_mps",
-    "ball_speed_mps",
-    "launch_angle_rad",
-    "backspin_rad_s",
-    "sidespin_rad_s",
-    "carry_m",
-    "roll_m",
-    "total_m",
-)
-
 
 def _canonical_tour_driver_si() -> dict[str, object]:
     """Tour driver: 112 mph club, 167 mph ball, 10.9 deg, 2680 rpm, 265 + 22 yd."""
@@ -78,7 +67,7 @@ def test_tv01_si_admission_and_imperial_round_trip_float64() -> None:
         assert math.isclose(getattr(disp, name), value, rel_tol=1e-12, abs_tol=1e-12)
 
     recovered = reconstruct_si_from_imperial_display(disp)
-    for name in _SI_FIELDS:
+    for name in si_rec.__slots__[1:]:  # every numeric field
         assert math.isclose(
             getattr(recovered, name),
             getattr(si_rec, name),
@@ -215,11 +204,8 @@ def test_tv06_zero_roll_and_zero_club_speed_edge_bounds() -> None:
     assert disp.smash_factor == 0.0
 
 
-def test_tv07_records_are_immutable() -> None:
+def test_tv07_records_are_immutable_and_error_is_value_error() -> None:
     si_rec = admit_si_flight_rollout(_canonical_tour_driver_si())
     with pytest.raises(AttributeError):
         si_rec.carry_m = 1.0  # type: ignore[misc]
-
-
-def test_tv08_error_is_value_error() -> None:
     assert issubclass(DimensionalGateError, ValueError)

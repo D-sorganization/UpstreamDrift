@@ -1,23 +1,12 @@
-"""Fail-closed SI ↔ imperial dimensional gate for flight and rollout results.
+"""Fail-closed SI <-> imperial dimensional gate for flight and rollout results.
 
-Issue #15443 (parent #15150). The solvers work in SI (m, s, rad, m/s, rad/s);
-the display surfaces show yards, mph, degrees and rpm. This module is the one
-boundary between the two:
-
-- :func:`admit_si_flight_rollout` admits a mapping tagged ``unit_system="SI"``
-  and returns an immutable float64 :class:`SiFlightRolloutRecord`.
-- :func:`project_to_imperial_display` turns an SI record into a terminal
-  :class:`ImperialFlightRolloutDisplay` DTO.
-- :func:`reconstruct_si_from_imperial_display` inverts the projection exactly
-  (``rtol=1e-12``) and re-admits the result through the same SI gate.
-
-Every check is an explicit ``if``/``raise`` so enforcement survives
-``python -O``. The SI envelope doubles as a unit-leak sentinel: an mph value in
-an m/s field, degrees in a radian field, rpm in a rad/s field or a yards-scale
-distance past 450 m all fall outside it.
-
-Conversion factors are reused from :mod:`src.shared.python.core.physics_constants`
-(NIST exact definitions) rather than redefined; only rpm → rad/s is new here.
+Issue #15443 (parent #15150). Solvers work in SI; displays show yd, mph, deg
+and rpm. :func:`admit_si_flight_rollout` admits an ``unit_system="SI"`` mapping
+into a frozen float64 record whose envelope doubles as an un-converted
+imperial leak sentinel; :func:`project_to_imperial_display` and
+:func:`reconstruct_si_from_imperial_display` convert exactly (rtol 1e-12).
+Checks are explicit ``if``/``raise`` so they survive ``python -O``; factors are
+reused from :mod:`src.shared.python.core.physics_constants`.
 """
 
 from __future__ import annotations
