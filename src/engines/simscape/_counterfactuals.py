@@ -8,7 +8,7 @@ Simscape adapter defers ZTCF and ZVCF to MATLAB (#4006), so it declares
   ``M^-1 tau``, a ``zvcf/1`` value or zeros, and it refuses before touching
   any model state, so the refusal does not depend on the lifecycle.
 - ``compute_zvbl`` is the rest baseline ``zvbl/1 = a(q, 0, 0)``. It is still
-  deferred to #4006 and fails with the canonical ``NotImplementedError``.
+  deferred to #4006 and fails with :class:`SimscapeUnsupportedOperationError`.
 - ``compute_zvcf`` is the deprecated ``zvcf/1`` call site. It warns and
   delegates to ``compute_zvbl``, the same rename every other adapter carries.
 
@@ -71,7 +71,7 @@ class SimscapeCounterfactualMixin:
         Raises:
             SimscapeStateError: if no model is loaded.
             ZvcfContractError: if ``q`` is not a finite real ``(dof,)`` array.
-            NotImplementedError: always, once the inputs are valid.
+            SimscapeUnsupportedOperationError: always, once the inputs are valid.
         """
         self._lifecycle.require(
             AdapterState.LOADED, AdapterState.RUNNING, operation="compute_zvbl"

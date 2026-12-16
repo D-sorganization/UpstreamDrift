@@ -14,7 +14,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.engines.simscape._errors import SimscapeStateError
+from src.engines.simscape._errors import (
+    SimscapeStateError,
+    SimscapeUnsupportedOperationError,
+)
 from src.engines.simscape.adapter import SimscapeAdapter
 from src.shared.python.simulation_backends.zvcf_v2 import (
     AdapterCapability,
@@ -72,7 +75,7 @@ def test_zvcf_v2_raises_the_typed_refusal(loaded: SimscapeAdapter) -> None:
     with pytest.raises(ZvcfUnsupportedError) as excinfo:
         loaded.compute_zvcf_v2(q, q, np.ones(loaded.dof))
     assert isinstance(excinfo.value, UnsupportedCounterfactualError)
-    assert not isinstance(excinfo.value, NotImplementedError)
+    assert not isinstance(excinfo.value, SimscapeUnsupportedOperationError)
 
 
 def test_zvcf_v2_refuses_without_a_loaded_model() -> None:
@@ -86,13 +89,13 @@ def test_legacy_zvcf_warns_and_delegates_to_the_rest_baseline(
 ) -> None:
     with (
         pytest.warns(DeprecationWarning, match="compute_zvbl"),
-        pytest.raises(NotImplementedError, match="compute_zvbl"),
+        pytest.raises(SimscapeUnsupportedOperationError, match="compute_zvbl"),
     ):
         loaded.compute_zvcf(_zeros(loaded))
 
 
 def test_zvbl_is_deferred_to_matlab(loaded: SimscapeAdapter) -> None:
-    with pytest.raises(NotImplementedError, match="compute_zvbl"):
+    with pytest.raises(SimscapeUnsupportedOperationError, match="compute_zvbl"):
         loaded.compute_zvbl(_zeros(loaded))
 
 
