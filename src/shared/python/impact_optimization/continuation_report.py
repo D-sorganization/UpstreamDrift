@@ -25,8 +25,10 @@ a breach never prints as 100%.  Limits are never altered here; a limit with a pr
 table so a binding limit is never read as a measured over-rotation.
 
 Design by Contract:
-    Preconditions: one list of bindings per rung of ``result``.
-    Postconditions: the text has exactly one table row per rung.
+    Preconditions: one list of bindings per rung of ``result``; raised in the
+    body as ``PreconditionError``, so they also hold under ``python -O``.
+    Postconditions: the text has exactly one table row per rung and one
+    ``Max feasible:`` line (SHOW-C5, #14561).
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
-from src.shared.python.contracts import require
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.impact_optimization.kinematic_binding import KinematicBinding
 from src.shared.python.impact_optimization.physiological_envelope import is_assumed
 from src.shared.python.impact_optimization.speed_continuation import (
@@ -133,6 +135,60 @@ def _warm_start_line(result: ContinuationResult) -> str | None:
     return "Warm start: " + "; ".join(seeded)
 
 
+def _require_one_list_per_rung(
+    result: ContinuationResult, kinematic_by_rung: Sequence[Sequence[KinematicBinding]]
+) -> None:
+    """Raise ``PreconditionError`` (also under ``python -O``) on a rung-count mismatch."""
+    if len(kinematic_by_rung) != len(result.points):
+        raise PreconditionError(
+            "need one kinematic-binding list per rung",
+            (len(kinematic_by_rung), len(result.points)),
+        )
+
+
+def _stop_bindings(point: ContinuationPoint, hits: Sequence[KinematicBinding]) -> str:
+    """Every torque and kinematic binding of the stop rung, or an explicit none."""
+    named = [f"{joint} torque" for joint in point.solution.binding_joints]
+    named += [f"{h.joint} {h.kind}" for h in hits]
+    return ", ".join(named) or "no binding constraint named (tolerances not met)"
+
+
+def max_feasible_line(
+    result: ContinuationResult, kinematic_by_rung: Sequence[Sequence[KinematicBinding]]
+) -> str:
+    """One line: the top target reached, or where the ladder stopped and why (#14561).
+
+    The top target is the last rung's target.  When it is not reached, the stop
+    rung is the first infeasible rung above ``result.reached_mph`` and every
+    torque and kinematic binding on it is named; a rung that failed with no
+    binding says so rather than inventing one.  The reached speed is a staged
+    checkpoint below the target, never a replacement for it.
+
+    Preconditions (raised in the body, so they hold under ``python -O``): at
+    least one rung, and one kinematic-binding list per rung.
+    """
+    if not result.points:
+        raise PreconditionError("need at least one rung", len(result.points))
+    _require_one_list_per_rung(result, kinematic_by_rung)
+    target = result.points[-1].speed_target_mph
+    if result.reached_mph >= target:
+        return f"Max feasible: {target:.0f} mph target reached"
+    point, hits = next(
+        (p, h)
+        for p, h in zip(result.points, kinematic_by_rung, strict=True)
+        if not p.feasible and p.speed_target_mph > result.reached_mph
+    )
+    reached = (
+        f"{result.reached_mph:.0f} mph, a checkpoint below the {target:.0f} mph target"
+        if result.reached_mph > 0.0
+        else f"no rung accepted below the {target:.0f} mph target"
+    )
+    return (
+        f"Max feasible: {reached}; stopped at {point.speed_target_mph:.0f} mph, "
+        f"binding: {_stop_bindings(point, hits)}"
+    )
+
+
 def render_continuation_report(
     result: ContinuationResult,
     kinematic_by_rung: Sequence[Sequence[KinematicBinding]],
@@ -156,21 +212,17 @@ def render_continuation_report(
     never bind there, and the report says so under the table.  A rung whose
     ``warm_start_mph`` is set adds one ``Warm start:`` line naming that source.
     """
-    require(
-        len(kinematic_by_rung) == len(result.points),
-        "need one kinematic-binding list per rung",
-        (len(kinematic_by_rung), len(result.points)),
-    )
-    require(
-        len(set(unchecked_rom)) == len(unchecked_rom),
-        "unchecked_rom joints must be unique",
-        tuple(unchecked_rom),
-    )
+    _require_one_list_per_rung(result, kinematic_by_rung)
+    if len(set(unchecked_rom)) != len(unchecked_rom):
+        raise PreconditionError(
+            "unchecked_rom joints must be unique", tuple(unchecked_rom)
+        )
     rows = [
         _row(p, hits, assumed_limits)
         for p, hits in zip(result.points, kinematic_by_rung, strict=True)
     ]
     lines = [_HEADER, "|" + " --- |" * 10, *rows, ""]
+    lines.append(max_feasible_line(result, kinematic_by_rung))
     warm = _warm_start_line(result)
     if warm is not None:
         lines.append(warm)
