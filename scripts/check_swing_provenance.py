@@ -10,6 +10,10 @@ never on bundle hashes: the 2026-10-15 re-fit showed ``bundle.npz`` sha256
 differs across hosts while a same-host repeat is bit-identical. A missing or
 malformed hash fails closed (incomplete, therefore unrecoverable).
 
+Exit status: 0 when every record is complete (a complete swing that did not
+reproduce is reported but does not fail); 1 when any record is incomplete;
+2 for a command-line usage error (argparse).
+
 Usage::
 
     python3 -m scripts.check_swing_provenance path/to/provenance.json [...]
