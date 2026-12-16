@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -27,17 +29,21 @@ COORDINATE_FRAME: str = "z_up_rh"
 UNITS: str = "SI"
 MAX_FRICTION_COEFF: float = 2.0
 
-#: Canonical ceilings. The first three mirror ``src/config/kinetic_match.json``
-#: (a unit test pins them against that file so the two cannot drift).
-CANONICAL_CEILINGS: dict[str, float] = {
-    "root_force_limit_n": 50.0,
-    "root_moment_limit_nm": 35.0,
-    "max_joint_torque_nm": 500.0,
-    "max_grip_force_n": 1500.0,
-    "newton_euler_closure_nm": 1e-10,
-    "friction_cone_tol_n": 1e-11,
-    "unloaded_contact_tol_n": 1e-12,
-}
+#: Canonical ceilings, read-only so no caller can widen them at runtime.
+#: ``root_force_limit_n``, ``max_joint_torque_nm`` and ``max_grip_force_n``
+#: mirror ``src/config/kinetic_match.json`` (a unit test pins them against that
+#: file so the two cannot drift).
+CANONICAL_CEILINGS: Mapping[str, float] = MappingProxyType(
+    {
+        "root_force_limit_n": 50.0,
+        "root_moment_limit_nm": 35.0,
+        "max_joint_torque_nm": 500.0,
+        "max_grip_force_n": 1500.0,
+        "newton_euler_closure_nm": 1e-10,
+        "friction_cone_tol_n": 1e-11,
+        "unloaded_contact_tol_n": 1e-12,
+    }
+)
 
 
 class KineticResidualContractError(ValueError):
@@ -170,7 +176,12 @@ _SERIES_FIELDS: tuple[str, ...] = (
     "ground_reaction_force_n",
 )
 _VECTOR3_FIELDS: frozenset[str] = frozenset(
-    {"root_force_residual_n", "root_moment_residual_nm", "ground_reaction_force_n"}
+    {
+        "root_force_residual_n",
+        "root_moment_residual_nm",
+        "grip_force_n",
+        "ground_reaction_force_n",
+    }
 )
 
 
@@ -273,11 +284,20 @@ def evaluate_kinetic_residuals(
     """Audit one kinetic match against the non-widening residual contract.
 
     Raises:
+        TypeError: ``series`` or a non-``None`` ``contract`` has the wrong type
+            (a duck-typed contract would skip the non-widening check).
         ResidualHygieneError: an input is malformed (see module docstring).
         KineticResidualContractError: ``strict`` and the verdict is FAIL.
     """
     if not isinstance(series, KineticResidualSeries):
         raise TypeError("series must be a KineticResidualSeries")
+    if contract is not None and not isinstance(
+        contract, KineticResidualToleranceContract
+    ):
+        raise TypeError(
+            "contract must be a KineticResidualToleranceContract or None, got "
+            f"{type(contract).__name__}"
+        )
     limits = contract if contract is not None else KineticResidualToleranceContract()
     peaks = _peaks(_clean_inputs(series), limits.friction_coeff)
     reasons = _reasons(peaks, limits)

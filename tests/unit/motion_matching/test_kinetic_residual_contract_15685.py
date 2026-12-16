@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from src.shared.python.motion_matching.kinetic_residual_contract import (
+    CANONICAL_CEILINGS,
     KineticResidualContractError,
     KineticResidualSeries,
     KineticResidualToleranceContract,
@@ -187,3 +189,33 @@ def test_tv06_canonical_json_normalizes_negative_zero_for_digest_parity() -> Non
     parsed = json.loads(v_neg.to_canonical_json())
     assert parsed["schema_version"] == "kinetic-residual-contract/1"
     assert "receipt_sha256" not in parsed
+
+
+@pytest.mark.parametrize(
+    "fake_contract",
+    [
+        SimpleNamespace(**dict.fromkeys(CANONICAL_CEILINGS, 1e9), friction_coeff=0.8),
+        {"root_force_limit_n": 1e9},
+        "canonical",
+    ],
+)
+def test_contract_must_be_a_tolerance_contract_instance(fake_contract: object) -> None:
+    """A duck-typed contract would skip __post_init__ and widen every ceiling."""
+    with pytest.raises(TypeError, match="KineticResidualToleranceContract"):
+        evaluate_kinetic_residuals(_clean_series(), fake_contract)  # type: ignore[arg-type]
+
+
+def test_canonical_ceilings_cannot_be_widened_at_runtime() -> None:
+    with pytest.raises(TypeError):
+        CANONICAL_CEILINGS["root_force_limit_n"] = 1e9  # type: ignore[index]
+    with pytest.raises(TypeError):
+        CANONICAL_CEILINGS["new_ceiling"] = 1.0  # type: ignore[index]
+    with pytest.raises(ToleranceWideningError):
+        KineticResidualToleranceContract(root_force_limit_n=1e9)
+
+
+@pytest.mark.parametrize("width", [6, 2, 1])
+def test_grip_force_must_be_a_width_three_vector(width: int) -> None:
+    """An unsliced (T, 6) grip wrench would mix N and N*m in one norm."""
+    with pytest.raises(ResidualHygieneError, match="grip_force_n"):
+        evaluate_kinetic_residuals(_clean_series(grip_force_n=np.ones((10, width))))
