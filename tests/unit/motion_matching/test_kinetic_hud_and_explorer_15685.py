@@ -23,6 +23,7 @@ from src.shared.python.motion_matching.kinetic_hud_provenance import (
     REPLAY_MODES,
     SHAFT_SOURCES,
     SINGLE_ANCHOR_NOTE,
+    KineticForceSplit,
     KineticHudContractError,
     build_kinetic_hud_provenance,
     verify_ztcf_zvcf_hud_closure,
@@ -35,6 +36,7 @@ from src.tools.model_explorer.kinetic_match_controller import (
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_SPLIT_FIELDS = ("ztcf_force_n", "zvcf_force_n", "total_force_n", "scale_m_per_n")
 
 
 def _hud(**overrides: object):
@@ -50,6 +52,8 @@ def _hud(**overrides: object):
         "total_force_n": np.array([60.0, -145.0, 309.0]),
     }
     kwargs.update(overrides)
+    split = {name: kwargs.pop(name) for name in _SPLIT_FIELDS if name in kwargs}
+    kwargs["force_split"] = KineticForceSplit(**split)  # type: ignore[arg-type]
     return build_kinetic_hud_provenance(**kwargs)  # type: ignore[arg-type]
 
 

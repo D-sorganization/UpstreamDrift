@@ -29,6 +29,7 @@ __all__ = [
     "REPLAY_MODES",
     "SHAFT_SOURCES",
     "SINGLE_ANCHOR_NOTE",
+    "KineticForceSplit",
     "KineticHudContractError",
     "KineticHudProvenance",
     "ZtcfZvcfHudClosure",
@@ -148,14 +149,28 @@ def verify_ztcf_zvcf_hud_closure(
     return result
 
 
-def _split_closure(
-    ztcf: Any, zvcf: Any, total: Any, scale_m_per_n: float
-) -> ZtcfZvcfHudClosure | None:
-    parts = (ztcf, zvcf, total)
+@dataclass(frozen=True)
+class KineticForceSplit:
+    """ZTCF (drift) and ZVCF (control) force split with its total, SI (N).
+
+    Give all three forces or none; ``scale_m_per_n`` is the requested glyph
+    scale, capped by :func:`verify_ztcf_zvcf_hud_closure`.
+    """
+
+    ztcf_force_n: Any = None
+    zvcf_force_n: Any = None
+    total_force_n: Any = None
+    scale_m_per_n: float = 0.002
+
+
+def _split_closure(split: KineticForceSplit | None) -> ZtcfZvcfHudClosure | None:
+    if split is None:
+        return None
+    parts = (split.ztcf_force_n, split.zvcf_force_n, split.total_force_n)
     if all(p is None for p in parts):
         return None
     _require(all(p is not None for p in parts), "give all of ZTCF, ZVCF, total")
-    return verify_ztcf_zvcf_hud_closure(ztcf, zvcf, total, scale_m_per_n)
+    return verify_ztcf_zvcf_hud_closure(*parts, split.scale_m_per_n)
 
 
 def _peak_line(label: str, value: Any, unit: str) -> tuple[str, ...]:
@@ -172,19 +187,16 @@ def build_kinetic_hud_provenance(
     regularisation_grip: Any,
     peak_root_residual_n: Any = None,
     peak_grip_force_n: Any = None,
-    ztcf_force_n: Any = None,
-    zvcf_force_n: Any = None,
-    total_force_n: Any = None,
-    scale_m_per_n: float = 0.002,
+    force_split: KineticForceSplit | None = None,
 ) -> KineticHudProvenance:
-    """The HUD block for one kinetic match; the force split is optional."""
+    """The HUD block for one kinetic match; ``force_split`` is optional."""
     _require(replay_mode in REPLAY_MODES, f"replay_mode must be one of {REPLAY_MODES}")
     _require(
         shaft_source in SHAFT_SOURCES, f"shaft_source must be one of {SHAFT_SOURCES}"
     )
     _require(isinstance(bilateral_grip, bool), "bilateral_grip must be a bool")
     reg = _non_negative(regularisation_grip, "regularisation_grip")
-    closure = _split_closure(ztcf_force_n, zvcf_force_n, total_force_n, scale_m_per_n)
+    closure = _split_closure(force_split)
     note = BILATERAL_NOTE if bilateral_grip else SINGLE_ANCHOR_NOTE
     lines = (
         f"Replay Mode: {replay_mode}",
