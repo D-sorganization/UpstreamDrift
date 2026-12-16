@@ -59,12 +59,11 @@ def load_gate_config(path: Path = CONFIG_PATH) -> GateConfig:
         raw: Any = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ProvenanceGateError(f"gate config unreadable: {path}") from exc
-    lists = {
-        key: raw.get(key) if isinstance(raw, dict) else None for key in _CONFIG_LISTS
-    }
     if not isinstance(raw, dict) or type(raw.get("issue")) is not int:
         raise ProvenanceGateError(f"gate config needs an integer issue: {path}")
-    for key, value in lists.items():
+    lists: dict[str, list[str]] = {}
+    for key in _CONFIG_LISTS:
+        value = raw.get(key)
         if (
             not isinstance(value, list)
             or not value
@@ -73,6 +72,7 @@ def load_gate_config(path: Path = CONFIG_PATH) -> GateConfig:
             raise ProvenanceGateError(
                 f"gate config {key} must be a non-empty string list"
             )
+        lists[key] = value
     return GateConfig(
         issue=raw["issue"],
         allowed_licenses=frozenset(lists["allowed_licenses"]),
