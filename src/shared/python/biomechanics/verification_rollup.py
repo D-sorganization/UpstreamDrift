@@ -1,17 +1,8 @@
 """Cross-run rollup gate for the MuJoCo verification Runs 1-5 (#16735).
 
-Each run emits one receipt: a z-up, SI, float64 envelope carrying the run's
-``angular_speed_schema`` and ``energy_transfer_schema`` records from the
-merged #16739 Two-Schema Reporting Standard
-(:mod:`src.shared.python.biomechanics.two_schema_reporting`), sealed with a
-canonical SHA-256. :func:`evaluate_verification_rollup` admits a set of
-receipts only when it is an exact bijection onto ``run1``..``run5``, every run
-passed, every record satisfies the Two-Schema contract (including target
-energy-balance closure) and every digest recomputes. Its report is sealed with
-an order-independent digest.
-
-All guards are explicit ``raise`` statements, so they stay active under
-``python -O`` and under any contract level. The module imports no engine SDK.
+Each run emits one z-up, SI, float64 receipt embedding its merged #16739
+``angular_speed_schema`` and ``energy_transfer_schema`` records, sealed with a
+canonical SHA-256. Guards are explicit raises (active under ``python -O``).
 """
 
 from __future__ import annotations
@@ -21,7 +12,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -34,23 +25,6 @@ from src.shared.python.biomechanics.two_schema_reporting import (
 )
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
-
-__all__ = [
-    "EMPTY_SHA256",
-    "EXPECTED_RUN_IDS",
-    "ROLLUP_SCHEMA_VERSION",
-    "ReceiptDigestError",
-    "RollupCompletenessError",
-    "RollupHygieneError",
-    "RunReceiptSummaryV1",
-    "TwoSchemaInvariantError",
-    "VerificationRollupError",
-    "VerificationRollupReportV1",
-    "compute_receipt_sha256",
-    "evaluate_verification_rollup",
-    "validate_run_receipt",
-    "verify_rollup_report_digest",
-]
 
 ROLLUP_SCHEMA_VERSION: Final[str] = "mujoco-verification-rollup/v1"
 EXPECTED_RUN_IDS: Final[tuple[str, ...]] = ("run1", "run2", "run3", "run4", "run5")
@@ -70,6 +44,7 @@ _SCHEMA_KEYS: Final[dict[str, str]] = {
 _ENVELOPE_KEYS: Final[frozenset[str]] = frozenset(
     {"run_id", "issue_ref", "passed", "gravity_m_s2", DIGEST_KEY, *_ENVELOPE_TEXT}
 )
+_REAL: Final = (int, float, np.number)
 _SHA_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
 
 
@@ -127,9 +102,7 @@ class VerificationRollupReportV1:
 
     def to_canonical_json(self) -> str:
         """Return the full sealed report as canonical JSON."""
-        return _canonical_json(
-            {**self.unsealed_payload(), "rollup_sha256": self.rollup_sha256}
-        )
+        return _canonical_json(asdict(self))
 
 
 def _normalize(value: object, path: str) -> object:
@@ -146,16 +119,12 @@ def _normalize(value: object, path: str) -> object:
             raise ReceiptDigestError(f"{path}: non-finite value {number!r}")
         return 0.0 if number == 0.0 else number
     if isinstance(value, Mapping):
-        return {_key(k, path): _normalize(v, f"{path}.{k}") for k, v in value.items()}
+        if not all(isinstance(k, str) for k in value):
+            raise ReceiptDigestError(f"{path}: non-string key")
+        return {k: _normalize(v, f"{path}.{k}") for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_normalize(v, f"{path}[{i}]") for i, v in enumerate(value)]
     raise ReceiptDigestError(f"{path}: unsupported type {type(value).__name__}")
-
-
-def _key(key: object, path: str) -> str:
-    if not isinstance(key, str):
-        raise ReceiptDigestError(f"{path}: non-string key {key!r}")
-    return key
 
 
 def _canonical_json(payload: Mapping[str, object]) -> str:
@@ -170,11 +139,7 @@ def _sha256(payload: Mapping[str, object]) -> str:
 
 
 def compute_receipt_sha256(payload: Mapping[str, object]) -> str:
-    """Return the canonical digest of ``payload`` excluding ``canonical_sha256``.
-
-    Postcondition: 64 lowercase hex characters, independent of key order and
-    of the sign of zero.
-    """
+    """Return the key-order and zero-sign independent digest, sans ``DIGEST_KEY``."""
     if not isinstance(payload, Mapping):
         raise ReceiptDigestError(f"mapping expected, got {type(payload).__name__}")
     return _sha256({k: v for k, v in payload.items() if k != DIGEST_KEY})
@@ -182,9 +147,7 @@ def compute_receipt_sha256(payload: Mapping[str, object]) -> str:
 
 def _finite(raw: object, name: str) -> float:
     """Return ``raw`` as a finite float64, rejecting bools before coercion."""
-    if isinstance(raw, (bool, np.bool_)) or not isinstance(
-        raw, (int, float, np.number)
-    ):
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, _REAL):
         raise RollupHygieneError(f"{name}: real number expected, got {raw!r}")
     number = float(np.float64(raw))
     if not math.isfinite(number):
@@ -217,9 +180,7 @@ def _check_envelope(payload: Mapping[str, object]) -> None:
         raise RollupHygieneError(f"passed: bool expected, got {payload['passed']!r}")
     for name, expected in _ENVELOPE_TEXT.items():
         if payload[name] != expected:
-            raise RollupHygieneError(
-                f"{name}: expected {expected!r}, got {payload[name]!r}"
-            )
+            raise RollupHygieneError(f"{name}: {payload[name]!r} != {expected!r}")
     _check_gravity(payload["gravity_m_s2"])
 
 
@@ -297,9 +258,7 @@ def evaluate_verification_rollup(
     :func:`verify_rollup_report_digest` holds. Inputs are never mutated.
     """
     if isinstance(receipts, (str, bytes)) or not isinstance(receipts, Sequence):
-        raise RollupHygieneError(
-            f"receipts: sequence expected, got {type(receipts).__name__}"
-        )
+        raise RollupHygieneError(f"receipts: not a sequence: {receipts!r}")
     summaries = {s.run_id: s for s in (validate_run_receipt(r) for r in receipts)}
     _check_completeness(receipts)
     ordered = tuple(summaries[run_id] for run_id in EXPECTED_RUN_IDS)
@@ -312,16 +271,10 @@ def evaluate_verification_rollup(
         max_peak_angular_speed_rad_s=max(s.peak_angular_speed_rad_s for s in ordered),
         rollup_sha256="",
     )
-    sealed = VerificationRollupReportV1(
-        **{**_fields(draft), "rollup_sha256": _sha256(draft.unsealed_payload())}
-    )
+    sealed = replace(draft, rollup_sha256=_sha256(draft.unsealed_payload()))
     if not verify_rollup_report_digest(sealed):
         raise VerificationRollupError("postcondition: rollup digest does not recompute")
     return sealed
-
-
-def _fields(report: VerificationRollupReportV1) -> dict[str, Any]:
-    return {name: getattr(report, name) for name in report.__dataclass_fields__}
 
 
 def verify_rollup_report_digest(report: VerificationRollupReportV1) -> bool:

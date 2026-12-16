@@ -1,9 +1,4 @@
-"""Cross-run rollup gate for MuJoCo verification Runs 1-5 (#16735).
-
-Receipts embed the merged #16739 Two-Schema records (``angular_speed_schema``
-and ``energy_transfer_schema`` at ``SCHEMA_VERSION``) inside a z-up, SI,
-float64 envelope sealed with a canonical SHA-256.
-"""
+"""Cross-run rollup gate over #16739 receipts for MuJoCo Runs 1-5 (#16735)."""
 
 from __future__ import annotations
 
@@ -138,21 +133,15 @@ def test_negative_zero_digest_matches_positive_zero() -> None:
         lambda: [*_five()[:-1], _receipt("run1")],
         lambda: [*_five()[:2], _receipt("run3", passed=False), *_five()[3:]],
         list,
+        lambda: [*_five()[:4], _reseal({**_five()[4], "run_id": "run6"})],
     ],
-    ids=["missing", "duplicate", "failed", "empty"],
+    ids=["missing", "duplicate", "failed", "empty", "unknown"],
 )
 def test_incomplete_or_failed_rollup_rejected(
     build: Callable[[], list[dict[str, Any]]],
 ) -> None:
     with pytest.raises(RollupCompletenessError):
         evaluate_verification_rollup(build())
-
-
-def test_unknown_run_id_rejected() -> None:
-    runs = _five()
-    runs[4] = _reseal({**runs[4], "run_id": "run6"})
-    with pytest.raises(RollupCompletenessError):
-        evaluate_verification_rollup(runs)
 
 
 def test_two_schema_violations_rejected() -> None:
