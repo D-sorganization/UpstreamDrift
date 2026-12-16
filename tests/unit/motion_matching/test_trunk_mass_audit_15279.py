@@ -214,3 +214,37 @@ def test_bad_arguments_are_refused() -> None:
     for bad in (-1e-3, math.nan, math.inf):
         with pytest.raises(ValueError, match="tolerance_kg"):
             audit_trunk_girdle_mass(_compose(), tolerance_kg=bad)
+
+
+#: Setting: an int too large to convert to a float (OverflowError on float()).
+HUGE_INT = 10**400
+#: Non-real or non-finite solid masses that must be refused, not coerced.
+BAD_SOLID_MASSES = (True, False, "1.0", None, HUGE_INT, math.nan, -1.0)
+
+
+def _short_id(value: Any) -> str:
+    return "huge_int" if value is HUGE_INT else repr(value)
+
+
+@pytest.mark.parametrize("bad", BAD_SOLID_MASSES, ids=_short_id)
+def test_a_non_real_solid_mass_is_refused_without_coercion(bad: Any) -> None:
+    document = copy.deepcopy(_compose())
+    for body in document["bodies"]:
+        for solid in body["solids"]:
+            if solid["name"].endswith("/upper_trunk"):
+                solid["mass_kg"] = bad
+    with pytest.raises(ValueError, match="upper_trunk"):
+        audit_trunk_girdle_mass(document)
+
+
+@pytest.mark.parametrize("bad", (True, False, HUGE_INT, "0.05"), ids=_short_id)
+def test_a_non_real_tolerance_is_refused(bad: Any) -> None:
+    with pytest.raises(ValueError, match="tolerance_kg"):
+        audit_trunk_girdle_mass(_compose(), tolerance_kg=bad)
+
+
+def test_a_huge_int_subject_value_raises_value_error() -> None:
+    document = copy.deepcopy(_compose())
+    document["subject"]["mass_kg"] = HUGE_INT
+    with pytest.raises(ValueError, match="mass_kg"):
+        audit_trunk_girdle_mass(document)

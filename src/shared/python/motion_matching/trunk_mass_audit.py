@@ -90,13 +90,29 @@ class TrunkGirdleMassAudit:
         return "\n".join(lines)
 
 
-def _positive(subject: Mapping[str, Any], key: str) -> float:
-    value = subject.get(key)
+def _finite_real(value: Any, what: str) -> float:
+    """Return ``value`` as a finite float without coercing bool, str or None.
+
+    Raises ``ValueError`` naming ``what`` for a non-real type (``bool`` is
+    refused although it subclasses ``int``), an int too large for a float, or
+    a non-finite value.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"subject.{key} must be a number, got {value!r}")
-    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{what} must be a real number, got {value!r}")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{what} is too large for a float") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{what} must be finite, got {value!r}")
+    return number
+
+
+def _positive(subject: Mapping[str, Any], key: str) -> float:
+    value = _finite_real(subject.get(key), f"subject.{key}")
+    if value <= 0.0:
         raise ValueError(f"subject.{key} must be finite and positive, got {value!r}")
-    return float(value)
+    return value
 
 
 def _masses_by_suffix(
@@ -107,9 +123,10 @@ def _masses_by_suffix(
         for solid in body.get("solids", ()):
             suffix = str(solid.get("name", "")).rsplit("/", 1)[-1]
             if suffix in found:
-                mass = float(solid["mass_kg"])
-                if not (math.isfinite(mass) and mass >= 0.0):
-                    raise ValueError(f"solid {solid['name']!r} has mass {mass!r}")
+                what = f"solid {solid['name']!r} mass_kg"
+                mass = _finite_real(solid.get("mass_kg"), what)
+                if mass < 0.0:
+                    raise ValueError(f"{what} must be >= 0, got {mass!r}")
                 found[suffix].append(mass)
     return found
 
@@ -130,11 +147,8 @@ def audit_trunk_girdle_mass(
     """
     if not isinstance(document, Mapping):
         raise TypeError(f"document must be a mapping, got {type(document).__name__}")
-    if not (
-        isinstance(tolerance_kg, (int, float))
-        and math.isfinite(tolerance_kg)
-        and tolerance_kg >= 0.0
-    ):
+    tolerance_kg = _finite_real(tolerance_kg, "tolerance_kg")
+    if tolerance_kg < 0.0:
         raise ValueError(f"tolerance_kg must be finite and >= 0, got {tolerance_kg!r}")
     subject = document.get("subject")
     if not isinstance(subject, Mapping):
