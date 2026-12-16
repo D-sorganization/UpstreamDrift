@@ -174,38 +174,48 @@ def canonical_manifest_json(manifest: InterventionManifest) -> str:
     )
 
 
-def build_intervention_manifest(
-    *,
-    manifest_id: str,
-    anchor_id: str,
-    anchor_commit: str,
-    model_hash: str,
-    evidence_level: EvidenceLevel,
-    training_eligible: bool,
-    kp: float,
-    kd: float,
-    state_reset_count: int,
-    torque_residual_nm: float,
-    impact_state: Mapping[str, float],
-    notes: str = "",
-) -> InterventionManifest:
+@dataclass(frozen=True, slots=True)
+class InterventionSpec:
+    """Unvalidated inputs for :func:`build_intervention_manifest`.
+
+    A plain value object so the builder keeps one parameter; every field is
+    validated (bool/NaN/inf rejected, -0.0 normalized) when the manifest is built.
+    """
+
+    manifest_id: str
+    anchor_id: str
+    anchor_commit: str
+    model_hash: str
+    evidence_level: EvidenceLevel
+    training_eligible: bool
+    kp: float
+    kd: float
+    state_reset_count: int
+    torque_residual_nm: float
+    impact_state: Mapping[str, float]
+    notes: str = ""
+
+
+def build_intervention_manifest(spec: InterventionSpec) -> InterventionManifest:
     """Validate preconditions, normalize -0.0, and return a sealed manifest."""
+    if not isinstance(spec, InterventionSpec):
+        raise InterventionManifestError("spec must be an InterventionSpec")
     draft = InterventionManifest(
         schema=MANIFEST_SCHEMA_ID,
-        manifest_id=manifest_id,
-        anchor_id=anchor_id,
-        anchor_commit=anchor_commit,
-        model_hash=model_hash,
-        evidence_level=evidence_level,
-        training_eligible=training_eligible,
-        kp=_require_finite_float(kp, "kp"),
-        kd=_require_finite_float(kd, "kd"),
-        state_reset_count=_require_int(state_reset_count, "state_reset_count"),
+        manifest_id=spec.manifest_id,
+        anchor_id=spec.anchor_id,
+        anchor_commit=spec.anchor_commit,
+        model_hash=spec.model_hash,
+        evidence_level=spec.evidence_level,
+        training_eligible=spec.training_eligible,
+        kp=_require_finite_float(spec.kp, "kp"),
+        kd=_require_finite_float(spec.kd, "kd"),
+        state_reset_count=_require_int(spec.state_reset_count, "state_reset_count"),
         torque_residual_nm=_require_finite_float(
-            torque_residual_nm, "torque_residual_nm"
+            spec.torque_residual_nm, "torque_residual_nm"
         ),
-        impact_state=_validate_impact_state(impact_state),
-        notes=notes,
+        impact_state=_validate_impact_state(spec.impact_state),
+        notes=spec.notes,
         seal_sha256="",
     )
     _validate_manifest(draft)

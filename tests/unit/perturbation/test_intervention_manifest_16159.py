@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 from dataclasses import replace
@@ -13,6 +14,7 @@ from src.shared.python.perturbation.intervention_manifest import (
     TORQUE_RESIDUAL_TOL_NM,
     InterventionManifest,
     InterventionManifestError,
+    InterventionSpec,
     build_intervention_manifest,
     canonical_manifest_json,
     verify_intervention_manifest,
@@ -40,8 +42,12 @@ def _valid_kwargs(**overrides: object) -> dict[str, object]:
     return base
 
 
+def _build(**fields: object) -> InterventionManifest:
+    return build_intervention_manifest(InterventionSpec(**fields))  # type: ignore[arg-type]
+
+
 def test_build_and_verify_sealed_frozen_manifest() -> None:
-    manifest = build_intervention_manifest(**_valid_kwargs())  # type: ignore[arg-type]
+    manifest = _build(**_valid_kwargs())  # type: ignore[arg-type]
     assert isinstance(manifest, InterventionManifest)
     assert manifest.schema == MANIFEST_SCHEMA_ID
     assert verify_intervention_manifest(manifest) is True
@@ -50,10 +56,10 @@ def test_build_and_verify_sealed_frozen_manifest() -> None:
 
 
 def test_canonical_json_sorts_keys_forbids_nan_and_normalizes_neg_zero() -> None:
-    m_neg = build_intervention_manifest(
+    m_neg = _build(
         **_valid_kwargs(impact_state={"z_val": -0.0, "a_val": 1.5})  # type: ignore[arg-type]
     )
-    m_pos = build_intervention_manifest(
+    m_pos = _build(
         **_valid_kwargs(impact_state={"a_val": 1.5, "z_val": 0.0})  # type: ignore[arg-type]
     )
     raw = canonical_manifest_json(m_neg)
@@ -67,7 +73,7 @@ def test_canonical_json_sorts_keys_forbids_nan_and_normalizes_neg_zero() -> None
 def test_verify_rejects_mutated_field_with_constant_time_compare(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manifest = build_intervention_manifest(**_valid_kwargs())  # type: ignore[arg-type]
+    manifest = _build(**_valid_kwargs())  # type: ignore[arg-type]
     calls: list[tuple[str, str]] = []
     import hmac
 
@@ -87,16 +93,16 @@ def test_verify_rejects_mutated_field_with_constant_time_compare(
 
 
 def test_torque_residual_must_stay_within_tolerance() -> None:
-    ok = build_intervention_manifest(
+    ok = _build(
         **_valid_kwargs(torque_residual_nm=TORQUE_RESIDUAL_TOL_NM)  # type: ignore[arg-type]
     )
     assert verify_intervention_manifest(ok) is True
     with pytest.raises(InterventionManifestError, match="torque_residual_nm"):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(torque_residual_nm=1.1e-12)  # type: ignore[arg-type]
         )
     with pytest.raises(InterventionManifestError, match="torque_residual_nm"):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(torque_residual_nm=-1e-13)  # type: ignore[arg-type]
         )
 
@@ -107,7 +113,7 @@ def test_torque_residual_must_stay_within_tolerance() -> None:
 )
 def test_cold_open_loop_requires_zero_gains_and_resets(bad: dict[str, object]) -> None:
     with pytest.raises(InterventionManifestError):
-        build_intervention_manifest(**_valid_kwargs(**bad))  # type: ignore[arg-type]
+        _build(**_valid_kwargs(**bad))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -116,7 +122,7 @@ def test_cold_open_loop_requires_zero_gains_and_resets(bad: dict[str, object]) -
 )
 def test_impact_state_rejects_post_impact_keys(bad_key: str) -> None:
     with pytest.raises(InterventionManifestError, match="post-impact"):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(impact_state={"clubhead_speed_mps": 40.0, bad_key: 1.0})  # type: ignore[arg-type]
         )
 
@@ -124,10 +130,10 @@ def test_impact_state_rejects_post_impact_keys(bad_key: str) -> None:
 @pytest.mark.parametrize("level", ["synthetic", "native_sim"])
 def test_training_eligible_forbidden_for_synthetic_or_native_sim(level: str) -> None:
     with pytest.raises(InterventionManifestError, match="training_eligible"):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(evidence_level=level, training_eligible=True)  # type: ignore[arg-type]
         )
-    ok = build_intervention_manifest(
+    ok = _build(
         **_valid_kwargs(evidence_level=level, training_eligible=False)  # type: ignore[arg-type]
     )
     assert ok.training_eligible is False
@@ -136,11 +142,11 @@ def test_training_eligible_forbidden_for_synthetic_or_native_sim(level: str) -> 
 @pytest.mark.parametrize("bad_val", [True, False, math.nan, math.inf, -math.inf, "1.0"])
 def test_rejects_bool_nan_inf_before_float_conversion(bad_val: object) -> None:
     with pytest.raises(InterventionManifestError):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(torque_residual_nm=bad_val)  # type: ignore[arg-type]
         )
     with pytest.raises(InterventionManifestError):
-        build_intervention_manifest(
+        _build(
             **_valid_kwargs(impact_state={"speed": bad_val})  # type: ignore[arg-type]
         )
 
@@ -157,6 +163,21 @@ def test_rejects_bool_nan_inf_before_float_conversion(bad_val: object) -> None:
 )
 def test_rejects_machine_local_paths_in_text_fields(bad_path: str) -> None:
     with pytest.raises(InterventionManifestError, match="machine-local"):
-        build_intervention_manifest(**_valid_kwargs(notes=bad_path))  # type: ignore[arg-type]
+        _build(**_valid_kwargs(notes=bad_path))  # type: ignore[arg-type]
     with pytest.raises(InterventionManifestError, match="machine-local"):
-        build_intervention_manifest(**_valid_kwargs(manifest_id=bad_path))  # type: ignore[arg-type]
+        _build(**_valid_kwargs(manifest_id=bad_path))  # type: ignore[arg-type]
+
+
+def test_builder_stays_within_the_architecture_parameter_budget() -> None:
+    """CI's check_architecture_budget caps functions at 8 parameters (#16159 slice 4)."""
+    assert len(inspect.signature(build_intervention_manifest).parameters) <= 8
+
+
+def test_spec_is_a_frozen_value_object() -> None:
+    spec = InterventionSpec(**_valid_kwargs())  # type: ignore[arg-type]
+    with pytest.raises(AttributeError):
+        spec.kp = 1.0  # type: ignore[misc]
+    assert (
+        build_intervention_manifest(spec).seal_sha256
+        == _build(**_valid_kwargs()).seal_sha256
+    )
