@@ -111,6 +111,7 @@ def _make_synthetic_mat(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 def test_synthetic_fixture_loads_onto_sim_grid(tmp_path: Path) -> None:
     """The synthetic pair loads with a stamped impact and a driver-class speed."""
     from tests.fixtures.club_swing_synthetic.generate_fixture import write_fixture
