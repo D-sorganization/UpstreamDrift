@@ -85,3 +85,60 @@ def test_real_default_model() -> None:
     flex_xml, _ = export_full_body_mjcf(json.dumps(chain).encode())
     flex = mujoco.MjModel.from_xml_string(flex_xml)
     assert flex.nq == flex.nv == fit.load_segment_fit_tolerances().expected_baseline_nq
+
+
+def test_evaluate_arm_sizing_against_preset_reports_errors_and_tolerances() -> None:
+    from src.shared.python.motion_matching.anthropometry import segment_parameters
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    preset = json.loads(PRESET.read_text(encoding="utf-8"))["settings"]
+    ua_model = (
+        segment_parameters(preset["stature_m"], preset["mass_kg"], "upper_arm").length_m
+        * preset["arm_scale"]
+    )
+    fa_model = (
+        segment_parameters(preset["stature_m"], preset["mass_kg"], "forearm").length_m
+        * preset["arm_scale"]
+    )
+    sizing = ArmSizing(
+        upper_arm_m={"L": ua_model - 0.005, "R": ua_model + 0.025},
+        forearm_m={"L": fa_model + 0.004, "R": fa_model - 0.003},
+        upper_arm_scale={"L": 0.99, "R": 1.09},
+        forearm_scale={"L": 1.02, "R": 0.99},
+        arm_scale=1.02,
+        arm_scale_range=(0.95, 1.09),
+        marker_spread_m={"L": (0.002, 0.002), "R": (0.003, 0.003)},
+        frames_used={"L": 600, "R": 128},
+    )
+    comparisons = fit.evaluate_arm_sizing_against_preset(
+        sizing, PRESET, lead_side="L", min_identifiable_frames=300
+    )
+    assert [c.segment_id for c in comparisons] == [
+        "upper_arm_lead",
+        "upper_arm_trail",
+        "forearm_lead",
+        "forearm_trail",
+    ]
+    by_id = {c.segment_id: c for c in comparisons}
+    assert by_id["upper_arm_lead"].identifiability == "identified_full_window"
+    assert by_id["upper_arm_trail"].identifiability == "limited_marker_window"
+    assert by_id["upper_arm_lead"].abs_length_error_m == pytest.approx(0.005)
+    assert by_id["upper_arm_trail"].length_error_m == pytest.approx(-0.025)
+
+    limits = fit.load_segment_fit_tolerances()
+    assert not fit.arm_segments_within_tolerance(comparisons, limits)
+
+    within = fit.evaluate_arm_sizing_against_preset(
+        replace(sizing, upper_arm_m={"L": ua_model - 0.005, "R": ua_model + 0.004}),
+        PRESET,
+        lead_side="L",
+        min_identifiable_frames=300,
+    )
+    assert fit.arm_segments_within_tolerance(within, limits)
+
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(sizing, PRESET, lead_side="X")
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(
+            sizing, PRESET, min_identifiable_frames=0
+        )

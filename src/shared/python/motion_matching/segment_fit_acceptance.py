@@ -1,13 +1,18 @@
 """Kinematic evidence contracts for #15296. Missing observations cannot qualify."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .marker_arm_sizing import ArmSizing
 
 CONFIG = "src/config/segment_fit_acceptance.json"
 ROOT = Path(__file__).resolve().parents[4]
@@ -336,3 +341,77 @@ def build_segment_fit_receipt(
     receipt = load_segment_fit_receipt_from_mapping(raw)
     validate_segment_fit_receipt(receipt, load_segment_fit_tolerances(), preset_path)
     return receipt
+
+
+def evaluate_arm_sizing_against_preset(
+    sizing: ArmSizing,
+    preset_path: Path,
+    *,
+    lead_side: str = "L",
+    min_identifiable_frames: int = 300,
+) -> tuple[SegmentLengthComparison, ...]:
+    """Compare per-side marker arm sizing against a subject preset (#15296)."""
+    from .anthropometry import segment_parameters
+    from .marker_arm_sizing import SIDES
+
+    _require(lead_side in SIDES, "lead_side")
+    _require(
+        type(min_identifiable_frames) is int and min_identifiable_frames >= 1,
+        "min_identifiable_frames",
+    )
+    _require(preset_path.is_file(), "preset_path")
+    settings = json.loads(preset_path.read_text(encoding="utf-8")).get("settings", {})
+    stature_m = _number(float(settings["stature_m"]))
+    mass_kg = _number(float(settings["mass_kg"]))
+    default_arm_scale = _number(float(settings["arm_scale"]))
+
+    side_order = (lead_side, next(s for s in SIDES if s != lead_side))
+    comparisons: list[SegmentLengthComparison] = []
+    for group, marker_map in (
+        ("upper_arm", sizing.upper_arm_m),
+        ("forearm", sizing.forearm_m),
+    ):
+        base_length = segment_parameters(stature_m, mass_kg, group).length_m
+        group_scale = _number(float(settings.get(f"{group}_scale", default_arm_scale)))
+        model_length = base_length * group_scale
+        for side_code in side_order:
+            side_label = "lead" if side_code == lead_side else "trail"
+            marker_length = _number(float(marker_map[side_code]))
+            err = model_length - marker_length
+            ident = (
+                "identified_full_window"
+                if sizing.frames_used[side_code] >= min_identifiable_frames
+                else "limited_marker_window"
+            )
+            comparisons.append(
+                SegmentLengthComparison(
+                    segment_id=f"{group}_{side_label}",
+                    anatomical_group=group,
+                    side=side_label,
+                    model_length_m=model_length,
+                    marker_derived_length_m=marker_length,
+                    length_error_m=err,
+                    abs_length_error_m=abs(err),
+                    identifiability=ident,
+                )
+            )
+    return tuple(comparisons)
+
+
+def arm_segments_within_tolerance(
+    comparisons: Sequence[SegmentLengthComparison],
+    tolerances: SegmentFitToleranceSpec | None = None,
+) -> bool:
+    """Return True iff every arm segment comparison is within its named tolerance."""
+    spec = tolerances or load_segment_fit_tolerances()
+    _require(bool(comparisons), "comparisons")
+    for seg in comparisons:
+        _require(
+            seg.anatomical_group in spec.max_segment_length_error_m, seg.segment_id
+        )
+        if seg.abs_length_error_m is None:
+            return False
+        limit = spec.max_segment_length_error_m[seg.anatomical_group]
+        if _number(seg.abs_length_error_m) > limit:
+            return False
+    return True
