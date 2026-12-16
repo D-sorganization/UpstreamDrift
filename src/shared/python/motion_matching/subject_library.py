@@ -23,16 +23,18 @@ twice, so "segment masses add up to the body" was not checkable anywhere.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from src.shared.python.contracts import require, require_positive
+from src.shared.python.contracts import PreconditionError, require, require_positive
 from src.shared.python.motion_matching.anthropometry import (
     SegmentParameters,
     whole_body,
 )
 from src.shared.python.motion_matching.model_library_contracts import (
+    MANIFEST_FILENAME,
     ModelLibraryManifest,
     ModelLibraryResolver,
     SubjectProfile,
@@ -44,6 +46,7 @@ __all__ = [
     "CAPTURE_O_HANDEDNESS",
     "CAPTURE_O_MASS_KG",
     "CAPTURE_O_STATURE_M",
+    "MASS_CLOSURE_MAX_REL_TOL",
     "MASS_CLOSURE_REL_TOL",
     "TRUNK_PART_SEGMENTS",
     "SubjectLibraryError",
@@ -76,6 +79,10 @@ TRUNK_PART_SEGMENTS = frozenset({"upper_trunk", "middle_trunk", "lower_trunk"})
 #: de Leva prints each mass as a percentage to two decimals, so a correctly
 #: closed set can still differ from 1.0 by a few hundredths of a percent.
 MASS_CLOSURE_REL_TOL = 2e-4
+
+#: Largest tolerance the closure gate accepts. A looser value would let a model
+#: missing a whole limb register as closed, which defeats the gate.
+MASS_CLOSURE_MAX_REL_TOL = 1e-2
 
 
 class SubjectLibraryError(ValueError):
@@ -177,6 +184,30 @@ def body_mass_closure_kg(segments: Mapping[str, SegmentParameters]) -> float:
     return total
 
 
+def _validated_rel_tol(rel_tol: object) -> float:
+    """Return ``rel_tol`` when it is a finite real in ``(0, MASS_CLOSURE_MAX_REL_TOL]``.
+
+    Checked in the body, not only by a decorator, so it still holds under
+    ``python -O``. NaN, infinity, bool, non-numbers and oversized values would
+    otherwise make the closure comparison always pass.
+    """
+    if isinstance(rel_tol, bool) or not isinstance(rel_tol, int | float):
+        raise SubjectLibraryError(
+            f"rel_tol must be a real number, got {type(rel_tol).__name__}"
+        )
+    try:
+        value = float(rel_tol)
+    except OverflowError:
+        raise SubjectLibraryError(
+            f"rel_tol is out of float range: {type(rel_tol).__name__}"
+        ) from None
+    if not (math.isfinite(value) and 0.0 < value <= MASS_CLOSURE_MAX_REL_TOL):
+        raise SubjectLibraryError(
+            f"rel_tol must be finite and in (0, {MASS_CLOSURE_MAX_REL_TOL:g}], got {rel_tol!r}"
+        )
+    return value
+
+
 def require_body_mass_closure(
     segments: Mapping[str, SegmentParameters],
     mass_kg: float,
@@ -189,16 +220,22 @@ def require_body_mass_closure(
     reports forces and energies for a body that weighs something else, so this
     is checked before a model is trusted rather than after.
     """
+    tol = _validated_rel_tol(rel_tol)
+    # Explicit raises: ``require`` is a no-op under ``python -O``.
+    if not segments:
+        raise PreconditionError("at least one scaled segment is required")
+    if isinstance(mass_kg, bool) or not (math.isfinite(mass_kg) and mass_kg > 0.0):
+        raise PreconditionError(f"mass_kg must be finite and positive, got {mass_kg!r}")
     require(bool(segments), "at least one scaled segment is required")
     require_positive(mass_kg, "mass_kg")
 
     closure = body_mass_closure_kg(segments)
     deficit = closure - mass_kg
-    if abs(deficit) > rel_tol * mass_kg:
+    if abs(deficit) > tol * mass_kg:
         raise SubjectMassClosureError(
             f"scaled segment masses sum to {closure:.3f} kg, a deficit of "
             f"{deficit:+.3f} kg against body mass {mass_kg} kg "
-            f"(tolerance {rel_tol:.1e} relative)"
+            f"(tolerance {tol:.1e} relative)"
         )
     return closure
 
@@ -209,16 +246,56 @@ def register_subject_profile(
     *,
     rel_tol: float = MASS_CLOSURE_REL_TOL,
 ) -> tuple[SubjectProfile, ModelLibraryManifest]:
-    """Verify mass closure, persist ``profile`` into the manifest, and verify loadback."""
+    """Verify mass closure, persist ``profile`` into the manifest, and verify loadback.
+
+    Atomic with respect to the library directory: every check that can be made
+    before writing is made first (types, tolerance, closure, and a rebuild of the
+    existing library), and a failure after the write removes the profile file
+    this call created and restores the previous manifest.
+
+    Raises:
+        SubjectLibraryError: ``library_root``, ``profile`` or ``rel_tol`` has the
+            wrong type or value, or the segment set does not close on the mass.
+    """
+    if not isinstance(library_root, Path):
+        raise SubjectLibraryError(
+            f"library_root must be a pathlib.Path, got {type(library_root).__name__}"
+        )
     if not isinstance(profile, SubjectProfile):
         raise SubjectLibraryError(
             f"expected SubjectProfile, got {type(profile).__name__}"
         )
-    require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=rel_tol)
-    save_artifact(library_root, profile)
-    manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
-    manifest.save(library_root)
-    ModelLibraryResolver.from_directory(library_root).resolve(
-        profile.content_sha256, expected_kind="subject_profile"
-    )
+    tol = _validated_rel_tol(rel_tol)
+    require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=tol)
+    # Fails here, before anything is written, if a neighbouring artifact is invalid.
+    ModelLibraryManifest.rebuild_from_directory(library_root)
+
+    manifest_path = library_root / MANIFEST_FILENAME
+    prior_manifest = manifest_path.read_bytes() if manifest_path.is_file() else None
+    profile_existed = any(library_root.rglob(f"{profile.content_sha256}.json"))
+    profile_path = save_artifact(library_root, profile)
+    try:
+        manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
+        manifest.save(library_root)
+        ModelLibraryResolver.from_directory(library_root).resolve(
+            profile.content_sha256, expected_kind="subject_profile"
+        )
+    except BaseException:
+        _restore_library(profile_path, profile_existed, manifest_path, prior_manifest)
+        raise
     return profile, manifest
+
+
+def _restore_library(
+    profile_path: Path,
+    profile_existed: bool,
+    manifest_path: Path,
+    prior_manifest: bytes | None,
+) -> None:
+    """Undo a partial registration: drop the new profile file, restore the manifest."""
+    if not profile_existed:
+        profile_path.unlink(missing_ok=True)
+    if prior_manifest is None:
+        manifest_path.unlink(missing_ok=True)
+    else:
+        manifest_path.write_bytes(prior_manifest)

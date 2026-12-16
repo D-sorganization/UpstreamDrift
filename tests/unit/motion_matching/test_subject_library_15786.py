@@ -31,6 +31,8 @@ from src.shared.python.motion_matching.model_library_contracts import (
 from src.shared.python.motion_matching.subject_library import (
     BILATERAL_SEGMENTS,
     CAPTURE_O_MASS_KG,
+    MASS_CLOSURE_MAX_REL_TOL,
+    MASS_CLOSURE_REL_TOL,
     CAPTURE_O_STATURE_M,
     TRUNK_PART_SEGMENTS,
     SubjectLibraryError,
@@ -219,3 +221,155 @@ def test_register_subject_profile_rejects_bad_type_and_failed_closure(
     with pytest.raises(SubjectMassClosureError):
         register_subject_profile(tmp_path, profile)
     assert not (tmp_path / "manifest.json").exists()
+
+
+_BAD_REL_TOLS = (
+    float("nan"),
+    float("inf"),
+    float("-inf"),
+    True,
+    False,
+    -1.0,
+    0.0,
+    1e9,
+    10**400,
+    "x",
+    None,
+)
+
+
+def _files_under(root: Path) -> list[str]:
+    return sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+    )
+
+
+def _short_one_limb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make segment_set drop a shank so the closure gate has something to refuse."""
+    broken = dict(segment_set(capture_o_profile()))
+    broken.pop("shank")
+    monkeypatch.setattr(
+        "src.shared.python.motion_matching.subject_library.segment_set",
+        lambda _p: broken,
+    )
+
+
+@pytest.mark.parametrize("bad", _BAD_REL_TOLS, ids=repr)
+def test_register_rejects_invalid_rel_tol_before_writing(
+    tmp_path: Path, bad: Any
+) -> None:
+    """A NaN, inf, bool, non-positive, oversized or non-numeric rel_tol fails closed."""
+    with pytest.raises(SubjectLibraryError):
+        register_subject_profile(tmp_path, capture_o_profile(), rel_tol=bad)
+    assert _files_under(tmp_path) == []
+
+
+@pytest.mark.parametrize("bad", _BAD_REL_TOLS, ids=repr)
+def test_require_body_mass_closure_rejects_invalid_rel_tol(bad: Any) -> None:
+    """The closure gate itself cannot be switched off by a degenerate tolerance."""
+    profile = capture_o_profile()
+    with pytest.raises(SubjectLibraryError):
+        require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=bad)
+
+
+@pytest.mark.parametrize("bad", (float("nan"), float("inf"), True, 1e9))
+def test_degenerate_rel_tol_cannot_admit_a_short_segment_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: Any
+) -> None:
+    """With a limb missing, no degenerate tolerance lets the profile register."""
+    _short_one_limb(monkeypatch)
+    with pytest.raises(SubjectLibraryError):
+        register_subject_profile(tmp_path, capture_o_profile(), rel_tol=bad)
+    assert _files_under(tmp_path) == []
+
+
+def test_rel_tol_bounds_are_the_named_settings() -> None:
+    """The accepted range is (0, MASS_CLOSURE_MAX_REL_TOL] and includes the default."""
+    assert 0.0 < MASS_CLOSURE_REL_TOL <= MASS_CLOSURE_MAX_REL_TOL
+    profile = capture_o_profile()
+    for tol in (MASS_CLOSURE_REL_TOL, MASS_CLOSURE_MAX_REL_TOL):
+        require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=tol)
+    with pytest.raises(SubjectLibraryError):
+        require_body_mass_closure(
+            segment_set(profile),
+            profile.mass_kg,
+            rel_tol=MASS_CLOSURE_MAX_REL_TOL * 1.0001,
+        )
+
+
+@pytest.mark.parametrize("bad", ("a-string", None, 3))
+def test_register_rejects_non_path_library_root(bad: Any) -> None:
+    """A str root is a SubjectLibraryError, not a raw TypeError from save_artifact."""
+    with pytest.raises(SubjectLibraryError):
+        register_subject_profile(bad, capture_o_profile())
+
+
+def test_failed_closure_writes_no_profile_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused closure leaves the directory exactly as it was found."""
+    _short_one_limb(monkeypatch)
+    with pytest.raises(SubjectMassClosureError):
+        register_subject_profile(tmp_path, capture_o_profile())
+    assert _files_under(tmp_path) == []
+
+
+def test_register_is_idempotent(tmp_path: Path) -> None:
+    """Registering the same profile twice yields the same manifest and files."""
+    profile = capture_o_profile()
+    _, first = register_subject_profile(tmp_path, profile)
+    files = _files_under(tmp_path)
+    manifest_bytes = (tmp_path / "manifest.json").read_bytes()
+    _, second = register_subject_profile(tmp_path, profile)
+    assert second.manifest_sha256 == first.manifest_sha256
+    assert _files_under(tmp_path) == files
+    assert (tmp_path / "manifest.json").read_bytes() == manifest_bytes
+
+
+def test_corrupt_neighbour_leaves_no_orphan_profile_or_manifest(tmp_path: Path) -> None:
+    """A bad neighbouring artifact makes the rebuild fail; nothing new may be left behind."""
+    stray = tmp_path / "stray.json"
+    stray.write_text("{not json", encoding="utf-8")
+    before = _files_under(tmp_path)
+    with pytest.raises(Exception):  # noqa: B017 - the library's own integrity error type
+        register_subject_profile(tmp_path, capture_o_profile())
+    assert _files_under(tmp_path) == before
+
+
+def test_manifest_failure_after_write_rolls_back_the_profile_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If manifest persistence fails after the profile is written, the profile is removed."""
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
+    with pytest.raises(OSError, match="disk full"):
+        register_subject_profile(tmp_path, capture_o_profile())
+    assert _files_under(tmp_path) == []
+
+
+def test_failed_reregister_keeps_the_existing_library_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure on a re-register never deletes the previously registered profile."""
+    profile = capture_o_profile()
+    register_subject_profile(tmp_path, profile)
+    before = {p: (tmp_path / p).read_bytes() for p in _files_under(tmp_path)}
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
+    with pytest.raises(OSError, match="disk full"):
+        register_subject_profile(tmp_path, profile)
+    assert {p: (tmp_path / p).read_bytes() for p in _files_under(tmp_path)} == before
+
+
+@pytest.mark.parametrize("bad", (float("nan"), float("inf"), 0.0, -5.0, True))
+def test_require_body_mass_closure_rejects_degenerate_body_mass(bad: Any) -> None:
+    """A NaN, infinite, bool or non-positive body mass fails closed, also under -O."""
+    segments = segment_set(capture_o_profile())
+    with pytest.raises(PreconditionError):
+        require_body_mass_closure(segments, bad)
