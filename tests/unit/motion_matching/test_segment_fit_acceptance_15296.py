@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -268,9 +269,12 @@ def test_missing_marker_side_raises_contract_error(field: str, marker: str) -> N
 
 
 def test_preset_path_accepts_str_and_path() -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
     sizing = _valid_arm_sizing()
-    from_path = fit.evaluate_arm_sizing_against_preset(sizing, PRESET)  # type: ignore[arg-type]
-    from_str = fit.evaluate_arm_sizing_against_preset(sizing, str(PRESET))  # type: ignore[arg-type]
+    assert isinstance(sizing, ArmSizing)
+    from_path = fit.evaluate_arm_sizing_against_preset(sizing, PRESET)
+    from_str = fit.evaluate_arm_sizing_against_preset(sizing, str(PRESET))
     assert from_str == from_path
 
 
@@ -278,3 +282,71 @@ def test_preset_path_accepts_str_and_path() -> None:
 def test_preset_path_rejects_non_path_types(bad: object) -> None:
     with pytest.raises(fit.SegmentFitAcceptanceError, match="preset_path"):
         fit.evaluate_arm_sizing_against_preset(_valid_arm_sizing(), bad)  # type: ignore[arg-type]
+
+
+def test_arm_segments_within_tolerance_rejects_partial_duplicate_empty_and_invalid_items() -> (
+    None
+):
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    sizing = _valid_arm_sizing()
+    assert isinstance(sizing, ArmSizing)
+    c = fit.evaluate_arm_sizing_against_preset(sizing, PRESET)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance([c[0]])
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance([c[0]] * 4)
+    empty_iter: Any = iter(())
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance(empty_iter)
+    neg = replace(
+        c[0],
+        model_length_m=-0.3,
+        marker_derived_length_m=-0.3,
+        length_error_m=0.0,
+        abs_length_error_m=0.0,
+    )
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance([neg, c[1], c[2], c[3]])
+    wrong_group = replace(c[0], anatomical_group="thigh", segment_id="thigh_lead")
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance([wrong_group, c[1], c[2], c[3]])
+    wrong_side = replace(c[0], side="bilateral", segment_id="x")
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance([wrong_side, c[1], c[2], c[3]])
+
+
+def test_wrong_typed_inputs_raise_contract_error() -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    base = _valid_arm_sizing()
+    assert isinstance(base, ArmSizing)
+    bad_none: Any = None
+    bad_str: Any = "LR"
+    bad_dict: Any = {"min_identifiable_frames": 300}
+    bad_abc: Any = "abc"
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(bad_none, PRESET)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(
+            replace(base, frames_used=bad_none),
+            PRESET,
+        )
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(
+            replace(base, upper_arm_m=bad_str),
+            PRESET,
+        )
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(
+            replace(base, upper_arm_m=bad_none),
+            PRESET,
+        )
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(
+            base,
+            PRESET,
+            tolerances=bad_dict,
+        )
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance(bad_abc)

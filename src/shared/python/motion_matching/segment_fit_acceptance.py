@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -294,6 +294,27 @@ def validate_segment_fit_receipt(
     )
 
 
+def _validate_segment_comparison(
+    s: SegmentLengthComparison, t: SegmentFitToleranceSpec
+) -> tuple[float, float]:
+    _require(isinstance(s, SegmentLengthComparison), "segment")
+    g = s.anatomical_group
+    _require(g in t.max_segment_length_error_m, s.segment_id)
+    _require(
+        s.segment_id == (f"{g}_{s.side}" if g in PAIRED else g)
+        and bool(s.identifiability),
+        "segment",
+    )
+    a, b = _number(s.model_length_m), _number(s.marker_derived_length_m)
+    _require(
+        t.min_segment_length_m <= min(a, b) <= max(a, b) <= t.max_segment_length_m,
+        s.segment_id,
+    )
+    _matches(s.length_error_m, a - b)
+    _matches(s.abs_length_error_m, abs(a - b))
+    return a, b
+
+
 def _validate_geometry(
     r: SegmentFitAcceptanceReceipt, t: SegmentFitToleranceSpec
 ) -> None:
@@ -308,20 +329,10 @@ def _validate_geometry(
         "coverage",
     )
     for s in r.segments:
-        g = s.anatomical_group
+        a, b = _validate_segment_comparison(s, t)
         _require(
-            s.segment_id == (f"{g}_{s.side}" if g in PAIRED else g)
-            and bool(s.identifiability),
-            "segment",
+            abs(a - b) <= t.max_segment_length_error_m[s.anatomical_group], s.segment_id
         )
-        a, b = _number(s.model_length_m), _number(s.marker_derived_length_m)
-        _require(
-            t.min_segment_length_m <= min(a, b) <= max(a, b) <= t.max_segment_length_m,
-            s.segment_id,
-        )
-        _matches(s.length_error_m, a - b)
-        _matches(s.abs_length_error_m, abs(a - b))
-        _require(abs(a - b) <= t.max_segment_length_error_m[g], s.segment_id)
     _require(set(r.lead_elbow_flexion) == {"address", "impact"}, "events")
     for event, c in r.lead_elbow_flexion.items():
         a, b = _number(c.model_angle_rad), _number(c.marker_derived_angle_rad)
@@ -365,8 +376,17 @@ def evaluate_arm_sizing_against_preset(
     """
     from .anthropometry import segment_parameters
     from .execution.subject_preset import load_subject_preset
-    from .marker_arm_sizing import SIDES
+    from .marker_arm_sizing import SIDES, ArmSizing
 
+    _require(isinstance(sizing, ArmSizing), "sizing")
+    _require(isinstance(sizing.frames_used, Mapping), "frames_used")
+    _require(
+        isinstance(sizing.upper_arm_m, Mapping)
+        and isinstance(sizing.forearm_m, Mapping),
+        "marker_map",
+    )
+    if tolerances is not None:
+        _require(isinstance(tolerances, SegmentFitToleranceSpec), "tolerances")
     _require(lead_side in SIDES, "lead_side")
     _require(isinstance(preset_path, (str, Path)), "preset_path must be str or Path")
     preset_path = Path(preset_path)
@@ -433,29 +453,33 @@ def evaluate_arm_sizing_against_preset(
     return tuple(comparisons)
 
 
+_ARM_REQUIRED = frozenset(
+    (g, s) for g in ("upper_arm", "forearm") for s in ("lead", "trail")
+)
+
+
 def arm_segments_within_tolerance(
     comparisons: Sequence[SegmentLengthComparison],
     tolerances: SegmentFitToleranceSpec | None = None,
 ) -> bool:
     """Return True iff every arm segment comparison is within its named tolerance."""
+    if tolerances is not None:
+        _require(isinstance(tolerances, SegmentFitToleranceSpec), "tolerances")
     spec = tolerances or load_segment_fit_tolerances()
-    _require(bool(comparisons), "comparisons")
-    for seg in comparisons:
-        _require(
-            seg.anatomical_group in spec.max_segment_length_error_m, seg.segment_id
-        )
-        if (
-            seg.model_length_m is None
-            or seg.marker_derived_length_m is None
-            or seg.abs_length_error_m is None
-        ):
-            return False
-        model_len = _number(seg.model_length_m)
-        marker_len = _number(seg.marker_derived_length_m)
-        _matches(seg.abs_length_error_m, abs(model_len - marker_len))
-        if seg.length_error_m is not None:
-            _matches(seg.length_error_m, model_len - marker_len)
-        limit = spec.max_segment_length_error_m[seg.anatomical_group]
-        if _number(seg.abs_length_error_m) > limit:
-            return False
-    return True
+    _require(
+        isinstance(comparisons, Iterable)
+        and not isinstance(comparisons, (str, bytes, Mapping)),
+        "comparisons",
+    )
+    items = tuple(comparisons)
+    within = True
+    for seg in items:
+        a, b = _validate_segment_comparison(seg, spec)
+        if abs(a - b) > spec.max_segment_length_error_m[seg.anatomical_group]:
+            within = False
+    _require(
+        len(items) == len(_ARM_REQUIRED)
+        and {(s.anatomical_group, s.side) for s in items} == _ARM_REQUIRED,
+        "coverage",
+    )
+    return within
