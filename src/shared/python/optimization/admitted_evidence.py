@@ -34,9 +34,11 @@ from src.shared.python.optimization.admission import (
     FRAME_VALID,
     PREREGISTERED_TOLERANCES,
     TORQUE_CHANNELS,
-    validate_admission,
 )
-from src.shared.python.optimization.solution_bundle import SolutionBundle
+from src.shared.python.optimization.solution_bundle import (
+    SolutionBundle,
+    validate_bundle_admission,
+)
 
 __all__ = [
     "ALLOCATION_ONLY",
@@ -81,12 +83,7 @@ def _admitted_mask(
         raise AdmittedEvidenceError(
             "bundle has no admission block; no quantitative claim is admitted"
         )
-    validate_admission(
-        bundle.admission,
-        time=np.asarray(bundle.arrays["time"]),
-        n_joints=len(bundle.joint_order),
-        arrays=bundle.arrays,
-    )
+    validate_bundle_admission(bundle)
     return np.asarray(bundle.arrays[FRAME_VALID], dtype=bool), bundle.admission
 
 

@@ -27,7 +27,10 @@ from src.shared.python.optimization.admitted_evidence import (
     build_admitted_evidence,
     evidence_to_json,
 )
-from src.shared.python.optimization.solution_bundle import SolutionBundleError
+from src.shared.python.optimization.solution_bundle import (
+    SolutionBundleError,
+    validate_bundle_admission,
+)
 from tests.unit.optimization.test_solution_bundle import _bundle
 from tests.unit.optimization.test_solution_bundle_admission import _admitted
 
@@ -205,3 +208,17 @@ def test_evidence_to_json_rejects_non_finite_values() -> None:
     record["interval"]["t_start"] = float("nan")
     with pytest.raises(AdmittedEvidenceError, match="finite"):
         evidence_to_json(record)
+
+
+def test_evidence_and_bundle_share_one_admission_validator() -> None:
+    """The record reuses the bundle's own admission check, so the two cannot drift."""
+    admitted = _admitted()
+    validate_bundle_admission(admitted)
+    arrays = dict(admitted.arrays)
+    arrays[FRAME_VALID] = np.asarray(arrays[FRAME_VALID])[:-1]
+    broken = replace(admitted, arrays=arrays)
+    with pytest.raises(SolutionBundleError) as from_bundle:
+        validate_bundle_admission(broken)
+    with pytest.raises(SolutionBundleError) as from_evidence:
+        build_admitted_evidence(broken)
+    assert str(from_evidence.value) == str(from_bundle.value)
