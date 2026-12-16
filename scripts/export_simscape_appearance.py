@@ -362,6 +362,16 @@ def export(
     spec_path: Path = DEFAULT_SPEC,
     appearance_path: Path = DEFAULT_APPEARANCE,
 ) -> dict[str, Any]:
+    """Build the Simscape appearance payload from a spec and appearance file.
+
+    Args:
+        spec_path: JSON model spec; its repository-relative path names the
+            payload source (bare filename when outside the repository).
+        appearance_path: Engine-neutral appearance document.
+
+    Returns:
+        The payload dictionary produced by ``build_payload``.
+    """
     from src.shared.python.model_appearance.schema import load_appearance
 
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
@@ -374,6 +384,11 @@ def export(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Write the appearance payload, or with ``--check`` verify it is fresh.
+
+    Returns:
+        0 on success; 1 when ``--check`` finds the committed file stale.
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC)
     parser.add_argument("--appearance", type=Path, default=DEFAULT_APPEARANCE)
