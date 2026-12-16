@@ -103,6 +103,13 @@ def _set(obj: object, name: str, value: Any) -> None:
     object.__setattr__(obj, name, value)
 
 
+def _coerce_floats(obj: object, attrs: tuple[str, ...], minimum: float | None) -> None:
+    for attr in attrs:
+        _set(
+            obj, attr, _require_finite_float(getattr(obj, attr), attr, minimum=minimum)
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class PreImpactMetrics:
     """Pre-impact replay residuals for one trial (SI, ``z_up_rh``)."""
@@ -117,12 +124,7 @@ class PreImpactMetrics:
     def __post_init__(self) -> None:
         _require_choice(self.ball_type, "ball_type", VALID_BALL_TYPES)
         _require_choice(self.frame_id, "frame_id", frozenset({FRAME_ID}))
-        for attr, _limit, _code in _PRE_IMPACT_GATES:
-            _set(
-                self,
-                attr,
-                _require_finite_float(getattr(self, attr), attr, minimum=0.0),
-            )
+        _coerce_floats(self, tuple(g[0] for g in _PRE_IMPACT_GATES), 0.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,16 +180,11 @@ class ImpactImpulseBounds:
     consistency_tol_ns: float = 1e-6
 
     def __post_init__(self) -> None:
-        j_min = _require_finite_float(self.j_min_ns, "j_min_ns", minimum=0.0)
-        j_max = _require_finite_float(self.j_max_ns, "j_max_ns", minimum=0.0)
-        tol = _require_finite_float(self.consistency_tol_ns, "consistency_tol_ns")
-        if j_min > j_max:
-            raise ValueError("j_min_ns must be <= j_max_ns")
-        if tol <= 0.0:
-            raise ValueError("consistency_tol_ns must be > 0")
-        _set(self, "j_min_ns", j_min)
-        _set(self, "j_max_ns", j_max)
-        _set(self, "consistency_tol_ns", tol)
+        _coerce_floats(self, ("j_min_ns", "j_max_ns", "consistency_tol_ns"), 0.0)
+        if self.j_min_ns > self.j_max_ns or self.consistency_tol_ns <= 0.0:
+            raise ValueError(
+                "require 0 <= j_min_ns <= j_max_ns and consistency_tol_ns > 0"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,12 +231,8 @@ def audit_impact_impulse_interval(
         raise TypeError("sample must be ImpactImpulseSample")
     if not isinstance(bounds, ImpactImpulseBounds):
         raise TypeError("bounds must be ImpactImpulseBounds")
-    mass, v_pre, v_post = (
-        sample.club_mass_kg,
-        sample.v_club_pre_mps,
-        sample.v_club_post_mps,
-    )
-    j_cand = sample.impulse_cand_ns
+    mass, j_cand = sample.club_mass_kg, sample.impulse_cand_ns
+    v_pre, v_post = sample.v_club_pre_mps, sample.v_club_post_mps
     residual = float(np.linalg.norm(j_cand - mass * (v_post - v_pre)))
     norm = float(np.linalg.norm(j_cand))
     delta_ke = 0.5 * mass * (float(v_post @ v_post) - float(v_pre @ v_pre))
@@ -251,12 +244,9 @@ def audit_impact_impulse_interval(
         failed.append("IMPULSE_OUT_OF_INTERVAL")
     if delta_ke > ENERGY_EPS_J or work > ENERGY_EPS_J:
         failed.append("IMPACT_ENERGY_GAIN")
-    report = ImpactImpulseReport(
-        not failed, tuple(failed), norm, residual, delta_ke, work
-    )
-    ensure(
-        report.passed == (report.failed_gates == ()), "passed must mirror failed_gates"
-    )
+    gates = tuple(failed)
+    report = ImpactImpulseReport(not gates, gates, norm, residual, delta_ke, work)
+    ensure(report.passed == (gates == ()), "passed must mirror failed_gates")
     return report
 
 
@@ -276,21 +266,11 @@ class ReplayBadgeInput:
     claimed_badge: str | None = None
 
     def __post_init__(self) -> None:
-        for attr in ("t_address_s", "t_impact_s", "t_finish_s"):
-            _set(self, attr, _require_finite_float(getattr(self, attr), attr))
+        _coerce_floats(self, ("t_address_s", "t_impact_s", "t_finish_s"), None)
         if not self.t_address_s < self.t_impact_s < self.t_finish_s:
             raise ValueError("require t_address_s < t_impact_s < t_finish_s")
-        for attr in (
-            "pre_drift_m",
-            "post_drift_m",
-            "pre_drift_budget_m",
-            "post_drift_budget_m",
-        ):
-            _set(
-                self,
-                attr,
-                _require_finite_float(getattr(self, attr), attr, minimum=0.0),
-            )
+        _coerce_floats(self, ("pre_drift_m", "post_drift_m"), 0.0)
+        _coerce_floats(self, ("pre_drift_budget_m", "post_drift_budget_m"), 0.0)
         for attr in ("pre_impact_passed", "post_impact_passed"):
             _set(self, attr, _require_flag(getattr(self, attr), attr))
         if self.claimed_badge is not None and self.claimed_badge not in VALID_BADGES:

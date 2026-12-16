@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import math
 from pathlib import Path
 
 import numpy as np
@@ -50,45 +51,24 @@ def _sample(v_post: float, j_cand: float) -> ImpactImpulseSample:
     )
 
 
+def _pre(ball: str, pos: float = 0.004, override: dict[str, float] | None = None):
+    metrics = PreImpactMetrics(ball, "z_up_rh", pos, 0.010, 0.30, 0.003)
+    return evaluate_pre_impact_equivalence(metrics, limits_override=override)
+
+
 def test_ac01_wiffle_prov1_pre_impact_equivalence_and_no_relaxation() -> None:
-    base: dict[str, object] = {
-        "frame_id": "z_up_rh",
-        "pos_rmse_m": 0.004,
-        "rot_rmse_rad": 0.010,
-        "speed_err_mps": 0.30,
-        "grip_closure_m": 0.003,
-    }
-    res_w = evaluate_pre_impact_equivalence(
-        PreImpactMetrics(ball_type="Wiffle", **base)
-    )
-    res_p = evaluate_pre_impact_equivalence(PreImpactMetrics(ball_type="ProV1", **base))
+    res_w, res_p = _pre("Wiffle"), _pre("ProV1")
     _check(res_w.passed is True and res_p.passed is True, "valid trials must pass")
     _check(res_w.applied_limits == res_p.applied_limits == CANONICAL_PRE_IMPACT_LIMITS)
 
-    breach = {**base, "pos_rmse_m": 0.006}
-    fail_w = evaluate_pre_impact_equivalence(
-        PreImpactMetrics(ball_type="Wiffle", **breach)
-    )
-    fail_p = evaluate_pre_impact_equivalence(
-        PreImpactMetrics(ball_type="ProV1", **breach)
-    )
+    fail_w, fail_p = _pre("Wiffle", pos=0.006), _pre("ProV1", pos=0.006)
     _check(fail_w.passed is False and fail_p.passed is False)
     _check(fail_w.failed_gates == fail_p.failed_gates == ("PRE_POS_RMSE",))
 
-    with pytest.raises(PreImpactThresholdRelaxationError):
-        evaluate_pre_impact_equivalence(
-            PreImpactMetrics(ball_type="Wiffle", **base),
-            limits_override={"pos_rmse_max_m": 0.008},
-        )
-    with pytest.raises(PreImpactThresholdRelaxationError):
-        evaluate_pre_impact_equivalence(
-            PreImpactMetrics(ball_type="Wiffle", **base),
-            limits_override={"unknown_limit": 0.001},
-        )
-    tightened = evaluate_pre_impact_equivalence(
-        PreImpactMetrics(ball_type="ProV1", **base),
-        limits_override={"pos_rmse_max_m": 0.003},
-    )
+    for override in ({"pos_rmse_max_m": 0.008}, {"unknown_limit": 0.001}):
+        with pytest.raises(PreImpactThresholdRelaxationError):
+            _pre("Wiffle", override=override)
+    tightened = _pre("ProV1", override={"pos_rmse_max_m": 0.003})
     _check(tightened.failed_gates == ("PRE_POS_RMSE",), "tightening must be honored")
 
 
@@ -114,25 +94,11 @@ def test_ac03_impact_impulse_rejects_bounds_mismatch_and_energy_gain() -> None:
 
 
 def test_ac04_deterministic_interval_scoped_badge_emission() -> None:
-    common: dict[str, object] = {
-        "t_address_s": 0.0,
-        "t_impact_s": 0.85,
-        "t_finish_s": 1.40,
-        "pre_drift_budget_m": 0.005,
-        "post_drift_budget_m": 0.015,
-    }
-
-    def emit(pre: bool, post: bool, pre_d: float, post_d: float, **kw: object):
-        return emit_interval_provenance_badge(
-            ReplayBadgeInput(
-                pre_impact_passed=pre,
-                post_impact_passed=post,
-                pre_drift_m=pre_d,
-                post_drift_m=post_d,
-                **common,  # type: ignore[arg-type]
-                **kw,  # type: ignore[arg-type]
-            )
+    def emit(pre: bool, post: bool, pre_d: float, post_d: float, claim=None):
+        inp = ReplayBadgeInput(
+            0.0, 0.85, 1.40, pre, post, pre_d, post_d, 0.005, 0.015, claim
         )
+        return emit_interval_provenance_badge(inp)
 
     r_full = emit(True, True, 0.003, 0.010)
     _check(r_full.provenance_badge == "full-swing-replayed")
@@ -154,57 +120,43 @@ def test_ac04_deterministic_interval_scoped_badge_emission() -> None:
     _check(emit(True, True, 0.009, 0.005).provenance_badge == "kinematic-only")
 
     with pytest.raises(ProvenanceBadgeContractError):
-        emit(False, False, 0.010, 0.020, claimed_badge="full-swing-replayed")
+        emit(False, False, 0.010, 0.020, "full-swing-replayed")
     with pytest.raises(ProvenanceBadgeContractError):
-        emit(True, True, 0.003, 0.010, claimed_badge="gold-star")
-    agreed = emit(True, True, 0.003, 0.010, claimed_badge="full-swing-replayed")
+        emit(True, True, 0.003, 0.010, "gold-star")
+    agreed = emit(True, True, 0.003, 0.010, "full-swing-replayed")
     _check(agreed.provenance_badge == "full-swing-replayed")
 
     with pytest.raises(ValueError):
-        emit_interval_provenance_badge(
-            ReplayBadgeInput(
-                t_address_s=1.0,
-                t_impact_s=0.85,
-                t_finish_s=1.40,
-                pre_impact_passed=True,
-                post_impact_passed=True,
-                pre_drift_m=0.0,
-                post_drift_m=0.0,
-                pre_drift_budget_m=0.005,
-                post_drift_budget_m=0.015,
-            )
-        )
+        ReplayBadgeInput(1.0, 0.85, 1.40, True, True, 0.0, 0.0, 0.005, 0.015)
 
 
 def test_ac05_pre_coercion_hygiene_frame_and_immutability() -> None:
     v_pre, v_post, j_cand = _vec(45.0), _vec(34.0), _vec(-2.2)
     snapshot = (v_pre.tobytes(), v_post.tobytes(), j_cand.tobytes())
-
-    audit_impact_impulse_interval(
-        ImpactImpulseSample("z_up_rh", "ProV1", 0.2, v_pre, v_post, j_cand), _BOUNDS
-    )
+    sample = ImpactImpulseSample("z_up_rh", "ProV1", 0.2, v_pre, v_post, j_cand)
+    audit_impact_impulse_interval(sample, _BOUNDS)
     _check((v_pre.tobytes(), v_post.tobytes(), j_cand.tobytes()) == snapshot)
 
-    with pytest.raises(TypeError):
-        PreImpactMetrics("Wiffle", "z_up_rh", True, 0.01, 0.2, 0.002)  # type: ignore[arg-type]
-    with pytest.raises(TypeError):
-        PreImpactMetrics("Wiffle", "z_up_rh", np.bool_(True), 0.01, 0.2, 0.002)  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
-        PreImpactMetrics("Wiffle", "z_up_rh", float("inf"), 0.01, 0.2, 0.002)
-    with pytest.raises(ValueError):
-        PreImpactMetrics("Range", "z_up_rh", 0.001, 0.01, 0.2, 0.002)
-    with pytest.raises(ValueError):
-        ImpactImpulseSample("y_up_lh", "ProV1", 0.2, v_pre, v_post, j_cand)
-    with pytest.raises(ValueError):
-        ImpactImpulseSample("z_up_rh", "ProV1", 0.2, _vec(float("nan")), v_post, j_cand)
-    with pytest.raises(TypeError):
-        ImpactImpulseSample(
-            "z_up_rh", "ProV1", 0.2, np.array([True, False, True]), v_post, j_cand
-        )
-    with pytest.raises(ValueError):
-        ImpactImpulseSample("z_up_rh", "ProV1", 0.0, v_pre, v_post, j_cand)
-    with pytest.raises(ValueError):
-        ImpactImpulseSample("z_up_rh", "ProV1", 0.2, np.zeros(4), v_post, j_cand)
+    metrics_cases: list[tuple[tuple[object, ...], type[Exception]]] = [
+        (("Wiffle", "z_up_rh", True, 0.0, 0.0, 0.0), TypeError),
+        (("Wiffle", "z_up_rh", np.bool_(True), 0.0, 0.0, 0.0), TypeError),
+        (("Wiffle", "z_up_rh", math.inf, 0.0, 0.0, 0.0), ValueError),
+        (("Range", "z_up_rh", 0.001, 0.0, 0.0, 0.0), ValueError),
+    ]
+    for args, exc in metrics_cases:
+        with pytest.raises(exc):
+            PreImpactMetrics(*args)  # type: ignore[arg-type]
+
+    sample_cases: list[tuple[tuple[object, ...], type[Exception]]] = [
+        (("y_up_lh", "ProV1", 0.2, v_pre), ValueError),
+        (("z_up_rh", "ProV1", 0.2, _vec(math.nan)), ValueError),
+        (("z_up_rh", "ProV1", 0.2, np.ones(3, dtype=bool)), TypeError),
+        (("z_up_rh", "ProV1", 0.0, v_pre), ValueError),
+        (("z_up_rh", "ProV1", 0.2, np.zeros(4)), ValueError),
+    ]
+    for args, exc in sample_cases:
+        with pytest.raises(exc):
+            ImpactImpulseSample(*args, v_post, j_cand)  # type: ignore[arg-type]
 
 
 def test_ac06_zero_bare_assert_or_print_in_src() -> None:
