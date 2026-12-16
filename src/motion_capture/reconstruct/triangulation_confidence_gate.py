@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -51,6 +52,7 @@ TIER_AUTHORITATIVE = "wp3_authoritative"
 TIER_DEGRADED = "degraded_fallback"
 ACTION_TRIANGULATE = "triangulate"
 ACTION_QUARANTINE = "quarantine_nan"
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
 RESTRICTED_TOKENS = (
     "smpl",
     "smplx",
@@ -58,7 +60,7 @@ RESTRICTED_TOKENS = (
     "gvhmr",
     "wham",
     "h36m",
-    "human3.6m",
+    "human36m",
     "amass",
 )
 
@@ -93,10 +95,12 @@ class TriangulationConfidenceInput:
 
     Attributes:
         keypoints_uv: ``(C, K, 2)`` pixel coordinates; NaN where unobserved.
-        confidences: ``(C, K)`` detector confidences in ``[0, 1]``.
+        confidences: ``(C, K)`` detector confidences in ``[0, 1]`` where
+            observed; may be NaN where unobserved.
         uncertainty_px: ``(C, K)`` pixel sigma, ``> 0``; NaN where unobserved.
         observed_mask: ``(C, K)`` boolean observation mask.
-        camera_ray_dirs: ``(C, K, 3)`` world-frame back-projected rays.
+        camera_ray_dirs: ``(C, K, 3)`` world-frame back-projected rays, finite
+            and non-zero where observed; may be NaN where unobserved.
         joint_names: ``K`` landmark names.
         core_joints: Required landmarks that fail closed.
         club_joints: Club landmarks using the club threshold.
@@ -164,7 +168,14 @@ def _as_mask(value: npt.ArrayLike, shape: tuple[int, ...]) -> BoolArray:
 def _validate_missingness(
     uv: Array, conf: Array, unc: Array, mask: BoolArray, rays: Array
 ) -> None:
-    """Enforce observed/missing parity (DBC-16390-CG-02)."""
+    """Enforce observed/missing parity (DBC-16390-CG-02).
+
+    Unobserved views (``~mask``) must carry ``NaN`` in ``uv`` and ``unc`` and
+    may carry ``NaN`` in ``conf`` and ``rays``. Observed views (``mask``) must
+    be finite across all four arrays with ``unc > 0``, ``conf in [0, 1]`` and
+    non-zero ``rays``. Any finite ``conf`` on an unobserved view must still lie
+    in ``[0, 1]``.
+    """
     missing = ~mask
     if not np.all(np.isnan(uv[missing])) or not np.all(np.isnan(unc[missing])):
         raise MissingnessContractError(
@@ -174,24 +185,50 @@ def _validate_missingness(
         raise MissingnessContractError("observed views must be finite")
     if np.any(unc[mask] <= 0.0):
         raise MissingnessContractError("observed uncertainty_px must be > 0")
-    if not np.all(np.isfinite(conf)) or np.any((conf < 0.0) | (conf > 1.0)):
+    if not np.all(np.isfinite(conf[mask])):
+        raise MissingnessContractError("observed confidences must be finite")
+    finite_conf = conf[np.isfinite(conf)]
+    if np.any((finite_conf < 0.0) | (finite_conf > 1.0)):
         raise MissingnessContractError("confidences must lie in [0, 1]")
-    if not np.all(np.isfinite(rays)):
-        raise NonFiniteOrBoolInputError("camera_ray_dirs must be finite")
-    if np.any(np.linalg.norm(rays, axis=-1)[mask] <= 0.0):
+    if not np.all(np.isfinite(rays[mask])):
+        raise NonFiniteOrBoolInputError("observed camera_ray_dirs must be finite")
+    if np.any(np.linalg.norm(rays[mask], axis=-1) <= 0.0):
         raise NonFiniteOrBoolInputError("observed camera rays must be non-zero")
 
 
 def _check_provenance(detector_tag: str) -> None:
-    folded = detector_tag.casefold()
-    hits = [tok for tok in RESTRICTED_TOKENS if tok in folded]
+    if not isinstance(detector_tag, str):
+        raise NonFiniteOrBoolInputError(
+            f"detector_tag must be a str, got {type(detector_tag).__name__}"
+        )
+    normalized = _NON_ALNUM_RE.sub("", detector_tag.lower())
+    hits = [tok for tok in RESTRICTED_TOKENS if tok in normalized]
     if hits:
         raise RestrictedProvenanceError(
             f"detector_tag {detector_tag!r} names restricted source(s) {hits}"
         )
 
 
+def _validate_joint_lists(inp: TriangulationConfidenceInput) -> None:
+    for label, seq in (
+        ("joint_names", inp.joint_names),
+        ("core_joints", inp.core_joints),
+        ("club_joints", inp.club_joints),
+    ):
+        if isinstance(seq, (str, bytes)) or not isinstance(seq, (tuple, list)):
+            raise NonFiniteOrBoolInputError(
+                f"{label} must be a sequence of joint names, got {type(seq).__name__}"
+            )
+        if not all(isinstance(name, str) and name for name in seq):
+            raise NonFiniteOrBoolInputError(f"{label} must contain non-empty str names")
+        if len(set(seq)) != len(seq):
+            raise NonFiniteOrBoolInputError(
+                f"{label} must not contain duplicate joint names"
+            )
+
+
 def _thresholds(inp: TriangulationConfidenceInput) -> Array:
+    _validate_joint_lists(inp)
     unknown = set(inp.core_joints + inp.club_joints) - set(inp.joint_names)
     if unknown:
         raise NonFiniteOrBoolInputError(f"unknown core/club joints {sorted(unknown)}")
@@ -216,7 +253,13 @@ def _compute_max_ray_angle_rad(rays_k: Array, admitted_k: BoolArray) -> float:
 def _coerce(
     inp: TriangulationConfidenceInput,
 ) -> tuple[Array, Array, BoolArray, Array]:
-    """Validate shapes, frame and camera count; return defensive copies."""
+    """Validate shapes, frame, fallback flag and camera count; return copies."""
+    if type(inp.allow_monocular_fallback) is not bool:
+        raise NonFiniteOrBoolInputError(
+            "allow_monocular_fallback must be a strict bool, "
+            f"got {type(inp.allow_monocular_fallback).__name__}"
+        )
+    _validate_joint_lists(inp)
     if inp.coordinate_frame != COORDINATE_FRAME:
         raise NonFiniteOrBoolInputError(
             f"coordinate_frame must be {COORDINATE_FRAME!r}"

@@ -173,8 +173,176 @@ def test_ac04_degraded_coverage_downgrades_or_fails_closed() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad_tag", ["smplx_lifter", "GVHMR_v1", "wham_amass_seed", "h36m_pose"]
+    "bad_tag",
+    [
+        "smplx_lifter",
+        "GVHMR_v1",
+        "wham_amass_seed",
+        "h36m_pose",
+        "H3.6M",
+        "human36m_pretrain",
+        "Human 3.6M",
+        "S.M.P.L-X",
+    ],
 )
 def test_ac05_rejects_restricted_detector_tags(bad_tag: str) -> None:
     with pytest.raises(RestrictedProvenanceError):
         evaluate_triangulation_confidence_gate(_nominal_input(detector_tag=bad_tag))
+
+
+@pytest.mark.parametrize("bad_flag", ["no", "yes", 1, 0, np.bool_(True), None])
+def test_rejects_non_bool_allow_monocular_fallback(bad_flag: object) -> None:
+    with pytest.raises(NonFiniteOrBoolInputError, match="allow_monocular_fallback"):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(allow_monocular_fallback=bad_flag)  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("bad_tag", [None, 123, 3.14])
+def test_rejects_non_string_detector_tag(bad_tag: object) -> None:
+    with pytest.raises(NonFiniteOrBoolInputError, match="detector_tag"):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(detector_tag=bad_tag)  # type: ignore[arg-type]
+        )
+
+
+def test_rejects_string_non_string_and_duplicate_joint_names() -> None:
+    base = _nominal_input()
+    with pytest.raises(NonFiniteOrBoolInputError, match="core_joints"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, core_joints="pelvis")  # type: ignore[arg-type]
+        )
+    with pytest.raises(NonFiniteOrBoolInputError, match="club_joints"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, club_joints="club_hosel")  # type: ignore[arg-type]
+        )
+    with pytest.raises(NonFiniteOrBoolInputError, match="joint_names"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, joint_names="pelvis")  # type: ignore[arg-type]
+        )
+    with pytest.raises(NonFiniteOrBoolInputError, match="joint_names"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(
+                base,
+                joint_names=("pelvis", 123, "left_wrist", "right_wrist", "club_hosel"),  # type: ignore[arg-type]
+            )
+        )
+    with pytest.raises(NonFiniteOrBoolInputError, match="duplicate"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(
+                base,
+                joint_names=(
+                    "pelvis",
+                    "pelvis",
+                    "left_wrist",
+                    "right_wrist",
+                    "club_hosel",
+                ),
+            )
+        )
+    with pytest.raises(NonFiniteOrBoolInputError, match="duplicate"):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, core_joints=("pelvis", "pelvis"))
+        )
+
+
+def test_missing_view_allows_nan_conf_and_ray_but_rejects_observed_nan() -> None:
+    mask = np.ones((4, 5), dtype=np.bool_)
+    mask[0, 2] = False
+    uv = np.full((4, 5, 2), 320.0)
+    uv[0, 2] = [np.nan, np.nan]
+    unc = np.full((4, 5), 1.5)
+    unc[0, 2] = np.nan
+    conf = np.full((4, 5), 0.90)
+    conf[0, 2] = np.nan
+    rays = _unit_rays((0.0, 45.0, 90.0, 135.0), 5)
+    rays[0, 2] = [np.nan, np.nan, np.nan]
+    res = evaluate_triangulation_confidence_gate(
+        dataclasses.replace(
+            _nominal_input(uv=uv, unc=unc, conf=conf, mask=mask), camera_ray_dirs=rays
+        )
+    )
+    assert not res.admitted_view_mask[0, 2]
+    assert res.triangulable_mask[2]
+
+    # Observed NaN in confidences or rays must still fail closed.
+    obs_nan_conf = np.full((4, 5), 0.90)
+    obs_nan_conf[1, 2] = np.nan
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(_nominal_input(conf=obs_nan_conf))
+
+    obs_nan_rays = _unit_rays((0.0, 45.0, 90.0, 135.0), 5)
+    obs_nan_rays[1, 2] = [np.nan, np.nan, np.nan]
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(_nominal_input(), camera_ray_dirs=obs_nan_rays)
+        )
+
+
+def test_guard_mutations_shapes_masks_uncertainty_conf_rays_and_tiers() -> None:
+    base = _nominal_input()
+
+    # _as_strict_float64: non-numeric dtype & wrong shape
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(conf=np.full((4, 5), "bad"))
+        )
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(_nominal_input(conf=np.ones((4, 4))))
+
+    # _as_mask: non-bool dtype & wrong shape
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(mask=np.ones((4, 5), dtype=np.int64))
+        )
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(mask=np.ones((4, 4), dtype=np.bool_))
+        )
+
+    # _validate_missingness: non-NaN unc on missing, NaN/<=0 unc on observed, out-of-range conf, zero ray
+    mask = np.ones((4, 5), dtype=np.bool_)
+    mask[0, 2] = False
+    uv = np.full((4, 5, 2), 320.0)
+    uv[0, 2] = [np.nan, np.nan]
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(_nominal_input(uv=uv, mask=mask))
+
+    unc_nan = np.full((4, 5), 1.5)
+    unc_nan[1, 1] = np.nan
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(_nominal_input(unc=unc_nan))
+
+    unc_zero = np.full((4, 5), 1.5)
+    unc_zero[1, 1] = 0.0
+    with pytest.raises(MissingnessContractError):
+        evaluate_triangulation_confidence_gate(_nominal_input(unc=unc_zero))
+
+    for bad_c in (-0.1, 1.1):
+        bad_conf = np.full((4, 5), 0.90)
+        bad_conf[1, 1] = bad_c
+        with pytest.raises(MissingnessContractError):
+            evaluate_triangulation_confidence_gate(_nominal_input(conf=bad_conf))
+
+    zero_rays = _unit_rays((0.0, 45.0, 90.0, 135.0), 5)
+    zero_rays[1, 1] = [0.0, 0.0, 0.0]
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, camera_ray_dirs=zero_rays)
+        )
+
+    # _thresholds: unknown core/club joint & overlap
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, core_joints=("pelvis", "unknown_joint"))
+        )
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            dataclasses.replace(base, club_joints=("pelvis",))
+        )
+
+    # _coerce: too many cameras (> MAX_CAMERAS)
+    with pytest.raises(NonFiniteOrBoolInputError):
+        evaluate_triangulation_confidence_gate(
+            _nominal_input(angles_deg=tuple(float(i * 10) for i in range(17)))
+        )
