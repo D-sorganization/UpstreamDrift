@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,10 +17,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6.QtWidgets")
 pytest.importorskip("cv2")
 
-from pytestqt.qtbot import QtBot  # noqa: E402
+from pytestqt.qtbot import QtBot
 
-from src.tools.capture_rig.layout_presets import LayoutStore  # noqa: E402
-from src.tools.capture_rig.plan_resolver import (  # noqa: E402
+from src.tools.capture_rig import styling
+from src.tools.capture_rig.layout_presets import LayoutStore
+from src.tools.capture_rig.plan_resolver import (
     ANGLES,
     PLAN_ID_KEY,
     BuiltinPlan,
@@ -31,8 +33,8 @@ from src.tools.capture_rig.plan_resolver import (  # noqa: E402
     SimpleStep,
     TakeVerdict,
 )
-from src.tools.capture_rig.playback import PlaybackPanel  # noqa: E402
-from src.tools.capture_rig.simple_steps import (  # noqa: E402
+from src.tools.capture_rig.playback import PlaybackPanel
+from src.tools.capture_rig.simple_steps import (
     RecordStep,
     ReviewStep,
     SimpleStepHost,
@@ -82,11 +84,15 @@ def _twin_catalog() -> PlanCatalog:
     )
 
 
-def _record(qtbot: QtBot, **kwargs: object) -> RecordStep:
-    step = RecordStep(**kwargs)  # type: ignore[arg-type]
+def _record(qtbot: QtBot, **kwargs: Any) -> RecordStep:
+    step = RecordStep(**kwargs)
     qtbot.addWidget(step)
     step.show()
     return step
+
+
+def _active_record_style() -> str:
+    return styling.record_button_style(False)
 
 
 def test_fake_host_satisfies_the_protocol() -> None:
@@ -107,6 +113,7 @@ def test_ambiguous_plan_disables_record_with_a_visible_reason(qtbot: QtBot) -> N
     step = _record(qtbot, catalog=_twin_catalog())
     step.set_assignments(TWO)
     assert not step.record_button.isEnabled()
+    assert step.record_button.styleSheet() != _active_record_style()
     assert step.reason_label.isVisible()
     assert "pick" in step.reason_label.text().lower()
     assert step.plan_picker.isVisible()
@@ -125,7 +132,9 @@ def test_picking_a_candidate_enables_record(qtbot: QtBot) -> None:
 
 def test_unmatched_view_set_names_the_assignment(qtbot: QtBot) -> None:
     step = _record(qtbot)
-    step.set_assignments((CameraAssignment("cam_a", DTL), CameraAssignment("cam_b", OH)))
+    step.set_assignments(
+        (CameraAssignment("cam_a", DTL), CameraAssignment("cam_b", OH))
+    )
     assert not step.record_button.isEnabled()
     assert "cam_a" in step.reason_label.text()
     assert not step.plan_picker.isVisible()
@@ -135,6 +144,7 @@ def test_unique_plan_auto_selects_and_writes_plan_id(qtbot: QtBot) -> None:
     step = _record(qtbot)
     step.set_assignments(THREE)
     assert step.record_button.isEnabled()
+    assert step.record_button.styleSheet() == _active_record_style()
     assert not step.plan_picker.isVisible()
     assert "three_view" in step.plan_label.text()
     with qtbot.waitSignal(step.record_requested) as blocker:
@@ -188,10 +198,10 @@ def test_reassignment_during_a_take_keeps_stop_enabled(qtbot: QtBot) -> None:
 
 
 @pytest.mark.parametrize("bad", [None, "cam_a", [THREE[0]]])
-def test_set_assignments_rejects_non_tuple_input(qtbot: QtBot, bad: object) -> None:
+def test_set_assignments_rejects_non_tuple_input(qtbot: QtBot, bad: Any) -> None:
     step = _record(qtbot)
     with pytest.raises(TypeError):
-        step.set_assignments(bad)  # type: ignore[arg-type]
+        step.set_assignments(bad)
 
 
 # -- resume ---------------------------------------------------------------------
@@ -227,7 +237,8 @@ def test_stalled_camera_at_resume_routes_to_step_two(qtbot: QtBot) -> None:
 def test_resume_rejects_a_host_without_the_protocol(qtbot: QtBot) -> None:
     step = _record(qtbot)
     with pytest.raises(TypeError, match="SimpleStepHost"):
-        resume_session(object(), step, SavedSession("three_view", THREE), _cameras())  # type: ignore[arg-type]
+        not_a_host: Any = object()
+        resume_session(not_a_host, step, SavedSession("three_view", THREE), _cameras())
 
 
 # -- Step 5 Review --------------------------------------------------------------
@@ -278,11 +289,11 @@ def test_review_without_a_host_still_emits(qtbot: QtBot, tmp_path: Path) -> None
 
 @pytest.mark.parametrize("bad", [None, "preview_only", True])
 def test_set_verdict_rejects_non_verdicts(
-    qtbot: QtBot, tmp_path: Path, bad: object
+    qtbot: QtBot, tmp_path: Path, bad: Any
 ) -> None:
     review = _review(qtbot, tmp_path)
     with pytest.raises(TypeError):
-        review.set_verdict(bad)  # type: ignore[arg-type]
+        review.set_verdict(bad)
 
 
 # -- settings -------------------------------------------------------------------
@@ -298,6 +309,6 @@ def test_set_verdict_rejects_non_verdicts(
         {"screenshot_size": (1600,)},
     ],
 )
-def test_bad_settings_raise(overrides: dict[str, object]) -> None:
+def test_bad_settings_raise(overrides: dict[str, Any]) -> None:
     with pytest.raises((TypeError, ValueError)):
-        SimpleStepSettings(**overrides)  # type: ignore[arg-type]
+        SimpleStepSettings(**overrides)

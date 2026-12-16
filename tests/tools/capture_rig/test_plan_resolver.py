@@ -36,6 +36,11 @@ pytestmark = pytest.mark.unit
 FO, DTL, OH = ANGLES
 
 
+def _untyped(value: Any) -> Any:
+    """Pass a deliberately wrong-typed value to a contract under test."""
+    return value
+
+
 def _assign(**angles: str | None) -> tuple[CameraAssignment, ...]:
     return tuple(CameraAssignment(device, angle) for device, angle in angles.items())
 
@@ -171,10 +176,10 @@ def test_stamp_refuses_to_overwrite_a_different_plan_id() -> None:
         (lambda: CameraAssignment("cam_a", "XYZ"), PlanResolverError),
         (lambda: CameraAssignment("", FO), PlanResolverError),
         (lambda: CameraAssignment(" cam_a", FO), PlanResolverError),
-        (lambda: CameraAssignment(7, FO), TypeError),
+        (lambda: CameraAssignment(_untyped(7), FO), TypeError),
         (lambda: BuiltinPlan("p", "P", frozenset()), PlanResolverError),
         (lambda: BuiltinPlan("p", "P", frozenset({"XYZ"})), PlanResolverError),
-        (lambda: BuiltinPlan("p", "P", {FO}), TypeError),
+        (lambda: BuiltinPlan("p", "P", _untyped({FO})), TypeError),
         (lambda: PlanCatalog(()), PlanResolverError),
         (
             lambda: PlanCatalog(
