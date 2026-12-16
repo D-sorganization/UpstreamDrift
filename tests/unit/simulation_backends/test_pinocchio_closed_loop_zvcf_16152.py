@@ -13,6 +13,8 @@ import numpy as np
 import pytest
 
 import src.engines.physics_engines.pinocchio.python.pinocchio_closed_loop_zvcf as cl
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+from src.shared.python.simulation_backends.constrained_ztcf_zvcf import AffineOperators
 
 pytestmark = [pytest.mark.unit, pytest.mark.scientific]
 
@@ -32,8 +34,16 @@ V = 1.7 * np.linalg.svd(_oracle(Q, np.zeros(3), np.zeros(3)).constraint_jacobian
 
 def _decompose(q: Any, v: Any, tau: Any, **override: Any) -> Any:
     oracle = _oracle(q, v, tau)
-    operators = {f: getattr(oracle, f) for f in _OPERATORS} | override
-    return cl.compute_pinocchio_closed_loop_decomposition(q, v, tau, **operators)
+    ops = {f: getattr(oracle, f) for f in _OPERATORS} | override
+    linear = AffineOperators(*(ops.pop(f) for f in _OPERATORS[:3]))
+    return cl.compute_pinocchio_closed_loop_decomposition(
+        q, v, tau, operators=linear, **ops
+    )
+
+
+def test_gravity_is_the_canonical_cross_engine_constant() -> None:
+    """One gravity source for every engine (#13791); no local literal."""
+    np.testing.assert_array_equal(cl.GRAVITY_Z_UP, [0.0, 0.0, -float(GRAVITY_M_S2)])
 
 
 close = np.testing.assert_allclose

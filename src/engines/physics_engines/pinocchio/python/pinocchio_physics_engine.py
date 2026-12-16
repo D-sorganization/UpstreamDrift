@@ -764,9 +764,9 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         jac = pin.getConstraintsJacobian(
             m, d, constraints, [c.createData() for c in constraints]
         )
+        operators = cl.AffineOperators(mass, np.eye(m.nv), jac)
         return cl.compute_pinocchio_closed_loop_decomposition(
-            q, v, tau, mass_matrix=mass, actuation_matrix=np.eye(m.nv),
-            constraint_jacobian=jac, bias_forces=bias,
+            q, v, tau, operators=operators, bias_forces=bias,
             static_bias_forces=static, jdot_v=jdot_v,
         )  # fmt: skip
 

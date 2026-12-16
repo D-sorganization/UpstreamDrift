@@ -2,7 +2,7 @@
 
 ``zvcf/2 = M^-1 P_c B tau`` (ADR-0062); the curvature ``-G Jdot(q, v) v`` stays in
 ``ztcf/1``. The KKT split is delegated to the P1 ``decompose_affine_constrained``.
-IEEE-754 float64, SI, Z-up gravity ``[0, 0, -9.80665]``, ``nq == nv``. Pure
+IEEE-754 float64, SI, Z-up standard gravity ``GRAVITY_M_S2``, ``nq == nv``. Pure
 NumPy: never imports ``pinocchio``.
 """
 
@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 from src.shared.python.simulation_backends.constrained_ztcf_zvcf import (
     AffineOperators,
     decompose_affine_constrained,
@@ -24,7 +25,7 @@ from src.shared.python.simulation_backends.zvcf_v2 import (
     real_array,
 )
 
-GRAVITY_Z_UP = (0.0, 0.0, -9.80665)  # m/s^2, right-handed, Z up
+GRAVITY_Z_UP = (0.0, 0.0, -float(GRAVITY_M_S2))  # m/s^2, right-handed, Z up
 FOUR_BAR_MASSES = (2.0, 1.5, 1.0)  # kg, crank / coupler / rocker
 FOUR_BAR_LENGTHS = (0.5, 0.4, 0.3)  # m
 FOUR_BAR_INERTIAS = (0.08, 0.04, 0.015)  # kg m^2 about each link centre
@@ -126,15 +127,19 @@ def evaluate_4bar_analytic_oracle(q: Any, v: Any, tau: Any) -> FourBarOracle:
     )  # fmt: skip
 
 
-# fmt: off
 def compute_pinocchio_closed_loop_decomposition(
-    q: Any, v: Any, tau: Any, *, mass_matrix: Any, actuation_matrix: Any,
-    constraint_jacobian: Any, bias_forces: Any, static_bias_forces: Any, jdot_v: Any,
+    q: Any,
+    v: Any,
+    tau: Any,
+    *,
+    operators: AffineOperators,
+    bias_forces: Any,
+    static_bias_forces: Any,
+    jdot_v: Any,
 ) -> AffineDecompositionResult:
-    # fmt: on
     """Validate closed-loop operators at ``(q, v)``, then split via P1.
 
-    ``bias_forces = h(q, v)`` with passive terms (damping ``+D v``),
+    ``operators`` carries ``M``, ``B`` and ``J``; ``bias_forces = h(q, v)`` with passive terms (damping ``+D v``),
     ``static_bias_forces = h(q, 0)``, ``jdot_v = Jdot(q, v) v``, all at ``q``.
     Postconditions: frozen result, read-only float64 arrays.
 
@@ -147,12 +152,14 @@ def compute_pinocchio_closed_loop_decomposition(
         raise PinocchioClosedLoopZvcfError(
             f"q must be a nonempty vector: {q_arr.shape}"
         )
+    if not isinstance(operators, AffineOperators):
+        raise PinocchioClosedLoopZvcfError("operators must be AffineOperators")
     n = q_arr.size
-    mass = _checked_mass(mass_matrix, n)
-    jac = _frozen(constraint_jacobian, "constraint_jacobian")
+    mass = _checked_mass(operators.mass_matrix, n)
+    jac = _frozen(operators.constraint_jacobian, "constraint_jacobian")
     if jac.ndim != 2 or jac.shape[1] != n:
         raise PinocchioClosedLoopZvcfError(f"constraint_jacobian must be (m, {n})")
-    actuation = _frozen(actuation_matrix, "actuation_matrix")
+    actuation = _frozen(operators.actuation_matrix, "actuation_matrix")
     if actuation.ndim != 2 or actuation.shape[0] != n:
         raise PinocchioClosedLoopZvcfError(f"actuation_matrix must be ({n}, nu)")
     try:
