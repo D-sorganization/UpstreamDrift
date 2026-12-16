@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
 
-from src.shared.python.contracts import ContractViolationError
+from src.shared.python.contracts import (
+    ContractLevel,
+    ContractViolationError,
+    get_contract_level,
+    set_contract_level,
+)
 from src.shared.python.impact_optimization.pareto_rollback_closure import (
     DECOMPOSITION_CONTRACT,
     C5RungOutcome,
@@ -19,6 +26,18 @@ pytestmark = pytest.mark.unit
 
 MPH = 0.44704
 _OK = {"accepted": True, "rom_ok": True, "torque_ok": True, "face_ok": True}
+
+
+@pytest.fixture(params=["default", "off"])
+def contract_level(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Run once as configured and once with ``require``/``ensure`` off (as ``-O``)."""
+    previous = get_contract_level()
+    if request.param == "off":
+        set_contract_level(ContractLevel.OFF)
+    try:
+        yield
+    finally:
+        set_contract_level(previous)
 
 
 def _rung(idx: int, mph: float, dev: float, **flags: bool) -> C5RungOutcome:
@@ -142,6 +161,7 @@ _BAD += [("club_speed_mps", 0.0)]
 
 
 @pytest.mark.parametrize("field,value", _BAD)
+@pytest.mark.usefixtures("contract_level")
 def test_rung_rejects_bad_numbers(field: str, value: object) -> None:
     base = {"target_speed_mps": 44.704, "club_speed_mps": 44.704}
     kwargs = {"rung_index": 0, "deviation_norm": 0.1, **base, **_OK, field: value}
@@ -149,6 +169,7 @@ def test_rung_rejects_bad_numbers(field: str, value: object) -> None:
         C5RungOutcome(**kwargs)  # type: ignore[arg-type]
 
 
+@pytest.mark.usefixtures("contract_level")
 def test_rejects_wrong_contract_bool_theta_and_bad_config() -> None:
     front = extract_speed_deviation_pareto((_rung(0, 100.0, 0.04),))
     good = _rung(0, 100.0, 0.1)

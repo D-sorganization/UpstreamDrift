@@ -26,12 +26,24 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PostconditionError, PreconditionError
 
 MPH_TO_MPS: float = 0.44704
 FIRM_TOP_SPEED_MPS: float = 125.0 * MPH_TO_MPS
 DECOMPOSITION_CONTRACT: str = "ztcf_drift_zvcf_control_14497"
 _FLAG_FIELDS = ("accepted", "rom_ok", "torque_ok", "face_ok", "assumed_limit_binding")
+
+
+def require(condition: bool, message: str, value: Any = None) -> None:
+    """Precondition that raises even under ``python -O`` (shared ``require`` is off then)."""
+    if not condition:
+        raise PreconditionError(message, value)
+
+
+def ensure(condition: bool, message: str, value: Any = None) -> None:
+    """Postcondition counterpart of :func:`require`, also enforced under ``python -O``."""
+    if not condition:
+        raise PostconditionError(message, value)
 
 
 def _require_finite_float(value: object, name: str) -> float:
