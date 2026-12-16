@@ -1,22 +1,13 @@
 """Scapula-follow and girdle skin-gap/stretch contract (#15279, refs #15150).
 
-Pure NumPy evaluator for the skinned_cc0 shoulder-girdle band. A rig snapshot
-(bind vertices, faces, per-bone linear-blend weights, seam pairs and the
-scapula joint range) is swept across fractions of the joint range; at every
-pose the girdle skin must stay a closed 2-manifold, its seam pairs must not
-open beyond ``max_seam_gap_m``, every edge's stretch ratio ``L(q) / L(q0)``
-must stay inside the configured band, and the band centroid must follow the
-scapula by at least ``min_scapula_follow_ratio``.
-
-The scapula coordinate is modelled as a translation along ``scapula_axis``
-(protraction); skinning is linear blend, so a vertex moves by the sum of its
-scapula weights times the scapula displacement. Callers pass flat mappings, so
-this module never reaches into MuJoCo or the spec builder.
-
-A second guardrail confirms the visual skin never feeds the physics model: the
-analytic mass, inertia, frame and joint arrays must match a baseline to
-``physics_atol``, the skin must not collide and no visual-mesh mass may be
-integrated. All bounds come from
+Pure-NumPy evaluator for the skinned_cc0 shoulder-girdle band. The scapula is
+swept (as a linear-blend translation along ``scapula_axis``) across fractions
+of its joint range; every pose must keep the girdle skin a closed 2-manifold,
+seam pairs may not open beyond their bind distance by ``max_seam_gap_m``, edge
+stretch ``L(q)/L(q0)`` stays inside the band, and the band centroid follows the
+scapula by ``min_scapula_follow_ratio``. A second guardrail keeps the visual
+skin out of the analytic physics model. Callers pass flat mappings (no MuJoCo
+or spec-builder reach-through). Bounds:
 ``assets/body_skin_cc0/scapula_follow_settings.json``.
 """
 
@@ -25,7 +16,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -36,15 +27,6 @@ from .body_skin_mesh import boundary_edges
 
 Array = NDArray[np.float64]
 
-_SCALAR_KEYS = (
-    "min_scapula_disp_m",
-    "min_scapula_follow_ratio",
-    "max_seam_gap_m",
-    "min_edge_stretch_ratio",
-    "max_edge_stretch_ratio",
-    "weight_sum_tol",
-    "physics_atol",
-)
 _ANALYTIC_ARRAY_KEYS = (
     "body_mass",
     "body_inertia",
@@ -56,10 +38,14 @@ _ANALYTIC_ARRAY_KEYS = (
 _NON_COLLIDING_KEYS = ("skin_contype", "skin_conaffinity")
 
 
-def _positive_float(name: str, value: Any) -> float:
+def _real(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    out = float(value)
+        raise TypeError(f"{name} must be a real number, got {value!r}")
+    return float(value)
+
+
+def _positive_float(name: str, value: Any) -> float:
+    out = _real(name, value)
     if not math.isfinite(out) or out <= 0.0:
         raise ValueError(f"{name} must be finite and > 0, got {value!r}")
     return out
@@ -86,7 +72,8 @@ class ScapulaFollowSettings:
         missing = [k for k in cls.__dataclass_fields__ if k not in raw]
         if missing:
             raise ValueError(f"scapula follow settings missing {missing}")
-        scalars = {k: _positive_float(k, raw[k]) for k in _SCALAR_KEYS}
+        names = [f.name for f in fields(cls) if f.type == "float"]
+        scalars = {k: _positive_float(k, raw[k]) for k in names}
         if scalars["min_scapula_follow_ratio"] > 1.0:
             raise ValueError("min_scapula_follow_ratio must be <= 1.0")
         if not scalars["min_edge_stretch_ratio"] < 1.0:
@@ -115,9 +102,7 @@ class ScapulaFollowSettings:
 
 
 def _unit_fraction(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError(f"sweep alpha must be a real number, got {value!r}")
-    if not 0.0 <= float(value) <= 1.0:
+    if not 0.0 <= _real("sweep alpha", value) <= 1.0:
         raise ValueError(f"sweep alpha must lie in [0, 1], got {value!r}")
     return float(value)
 
@@ -158,12 +143,6 @@ class ScapulaFollowReport:
     max_weight_sum_err: float
 
 
-def _unique_edges(faces: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[Any]]:
-    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    unique, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    return unique, counts
-
-
 def evaluate_girdle_surface_at_pose(
     bind_verts: Array,
     posed_verts: Array,
@@ -173,13 +152,10 @@ def evaluate_girdle_surface_at_pose(
     scapula_disp_vec: Array,
     alpha: float = 0.0,
 ) -> GirdlePoseMetrics:
-    """Measure topology, seam opening, edge stretch and follow at one pose.
-
-    ``max_seam_gap_m`` is how far any seam pair separated beyond its bind
-    distance; ``follow_ratio`` is the girdle centroid's displacement along the
-    scapula displacement divided by that displacement (0 when it is still).
-    """
-    edges, counts = _unique_edges(faces)
+    """Topology, seam opening beyond bind distance, edge stretch, and centroid
+    follow (projected on the scapula displacement; 0 when it is still)."""
+    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
     bind_len = np.linalg.norm(bind_verts[edges[:, 0]] - bind_verts[edges[:, 1]], axis=1)
     if np.any(bind_len <= 0.0):
         raise ValueError("faces contain a zero-length edge in the bind pose")
@@ -191,11 +167,7 @@ def evaluate_girdle_surface_at_pose(
     def _seam(verts: Array) -> Array:
         return np.linalg.norm(verts[seam_pairs[:, 0]] - verts[seam_pairs[:, 1]], axis=1)
 
-    gap = (
-        np.maximum(_seam(posed_verts) - _seam(bind_verts), 0.0)
-        if len(seam_pairs)
-        else np.zeros(1)
-    )
+    gap = np.append(np.maximum(_seam(posed_verts) - _seam(bind_verts), 0.0), 0.0)
     disp = float(np.linalg.norm(scapula_disp_vec))
     shift = posed_verts[girdle_ids].mean(axis=0) - bind_verts[girdle_ids].mean(axis=0)
     follow = float(shift @ scapula_disp_vec) / disp**2 if disp > 0.0 else 0.0
@@ -264,17 +236,9 @@ def _check_pose(pm: GirdlePoseMetrics, s: ScapulaFollowSettings) -> None:
         )
     if pm.max_seam_gap_m > s.max_seam_gap_m:
         failures.append(f"seam_gap {pm.max_seam_gap_m:.4g} m > {s.max_seam_gap_m}")
-    if not (
-        s.min_edge_stretch_ratio
-        <= pm.min_edge_stretch_ratio
-        <= pm.max_edge_stretch_ratio
-        <= s.max_edge_stretch_ratio
-    ):
-        failures.append(
-            f"edge stretch [{pm.min_edge_stretch_ratio:.3f}, "
-            f"{pm.max_edge_stretch_ratio:.3f}] outside "
-            f"[{s.min_edge_stretch_ratio}, {s.max_edge_stretch_ratio}]"
-        )
+    lo, hi = pm.min_edge_stretch_ratio, pm.max_edge_stretch_ratio
+    if lo < s.min_edge_stretch_ratio or hi > s.max_edge_stretch_ratio:
+        failures.append(f"edge stretch [{lo:.3f}, {hi:.3f}] outside settings band")
     moved = pm.scapula_disp_m > s.min_scapula_disp_m
     if moved and pm.follow_ratio < s.min_scapula_follow_ratio:
         failures.append(

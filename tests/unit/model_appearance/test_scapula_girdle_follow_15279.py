@@ -7,6 +7,7 @@ MuJoCo. Every bound is read from the settings JSON.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -28,36 +29,10 @@ def settings() -> sgf.ScapulaFollowSettings:
 
 def _closed_girdle_prism(scapula_weight: float = 0.85) -> dict[str, Any]:
     """Closed genus-0 prism skinned to thorax + left scapula."""
-    verts = np.array(
-        [
-            [0.00, 0.14, 1.38],
-            [0.06, 0.14, 1.38],
-            [0.06, 0.20, 1.38],
-            [0.00, 0.20, 1.38],
-            [0.00, 0.14, 1.44],
-            [0.06, 0.14, 1.44],
-            [0.06, 0.20, 1.44],
-            [0.00, 0.20, 1.44],
-        ],
-        dtype=np.float64,
-    )
-    faces = np.array(
-        [
-            [0, 2, 1],
-            [0, 3, 2],
-            [4, 5, 6],
-            [4, 6, 7],
-            [0, 1, 5],
-            [0, 5, 4],
-            [2, 3, 7],
-            [2, 7, 6],
-            [1, 2, 6],
-            [1, 6, 5],
-            [3, 0, 4],
-            [3, 4, 7],
-        ],
-        dtype=np.int64,
-    )
+    ring = [[0.00, 0.14], [0.06, 0.14], [0.06, 0.20], [0.00, 0.20]]
+    verts = np.array([[x, y, z] for z in (1.38, 1.44) for x, y in ring])
+    faces = np.array([int(c) for c in "021032456467015054237276126165304347"])
+    faces = faces.reshape(-1, 3)
     w_scap = np.full(len(verts), scapula_weight, dtype=np.float64)
     return {
         "bind_vertices_m": verts,
@@ -88,6 +63,10 @@ def test_settings_round_trip(settings: sgf.ScapulaFollowSettings) -> None:
     again = sgf.ScapulaFollowSettings.from_dict(settings.to_dict())
     assert again == settings
     assert settings.min_edge_stretch_ratio < 1.0 < settings.max_edge_stretch_ratio
+    raw = settings.to_dict()
+    raw.pop("physics_atol")
+    with pytest.raises(ValueError, match="physics_atol"):
+        sgf.ScapulaFollowSettings.from_dict(raw)
 
 
 @pytest.mark.parametrize(
@@ -114,13 +93,6 @@ def test_settings_fail_closed(
         sgf.ScapulaFollowSettings.from_dict(mutated)
 
 
-def test_settings_reject_missing_key(settings: sgf.ScapulaFollowSettings) -> None:
-    raw = settings.to_dict()
-    raw.pop("physics_atol")
-    with pytest.raises(ValueError, match="physics_atol"):
-        sgf.ScapulaFollowSettings.from_dict(raw)
-
-
 def test_sweep_follows_without_gap_or_excessive_stretch(
     settings: sgf.ScapulaFollowSettings,
 ) -> None:
@@ -143,61 +115,45 @@ def test_sweep_follows_without_gap_or_excessive_stretch(
         assert pm.follow_ratio == pytest.approx(0.85)
 
 
-def test_frozen_girdle_fails_follow(settings: sgf.ScapulaFollowSettings) -> None:
-    with pytest.raises(ValueError, match="follow_ratio"):
-        sgf.audit_scapula_follow_sweep(_closed_girdle_prism(0.0), settings)
+_UPPER = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.float64)
 
 
-def test_torn_girdle_fails_stretch(settings: sgf.ScapulaFollowSettings) -> None:
-    rig = _closed_girdle_prism(0.85)
-    upper = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.float64)
-    rig["weights"] = {"thorax": 1.0 - upper, "left_scapula": upper}
+def _torn(rig: dict[str, Any]) -> None:
+    rig["weights"] = {"thorax": 1.0 - _UPPER, "left_scapula": _UPPER}
     rig["jnt_range_m"] = (-0.08, 0.08)
-    with pytest.raises(ValueError, match="stretch|seam_gap"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
 
 
-def test_open_girdle_fails_topology(settings: sgf.ScapulaFollowSettings) -> None:
-    rig = _closed_girdle_prism(0.85)
-    rig["faces"] = rig["faces"][:-1]
-    with pytest.raises(ValueError, match="boundary_edges"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
+def _negative(rig: dict[str, Any]) -> None:
+    rig["weights"] = {"thorax": np.full(8, -0.1), "left_scapula": np.full(8, 1.1)}
 
 
-def test_weights_violating_partition_of_unity_fail(
-    settings: sgf.ScapulaFollowSettings,
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (
+            lambda r: r["weights"].update(thorax=np.ones(8), left_scapula=np.zeros(8)),
+            "follow_ratio",
+        ),
+        (_torn, "stretch|seam_gap"),
+        (lambda r: r.update(faces=r["faces"][:-1]), "boundary_edges"),
+        (
+            lambda r: r["weights"].update(thorax=r["weights"]["thorax"] + 0.01),
+            "partition of unity",
+        ),
+        (_negative, "negative"),
+        (lambda r: r.update(jnt_range_m=(0.01, -0.01)), "jnt_range_m"),
+        (lambda r: r.update(faces=r["faces"] + 10), "faces"),
+        (lambda r: r.update(weights={"thorax": np.ones(8)}), "scapula"),
+    ],
+    ids=["frozen", "torn", "open", "unity", "negative", "range", "faces", "bones"],
+)
+def test_defective_rig_fails_closed(
+    settings: sgf.ScapulaFollowSettings, mutate: Callable[..., Any], match: str
 ) -> None:
     rig = _closed_girdle_prism(0.85)
-    rig["weights"]["thorax"] = rig["weights"]["thorax"] + 0.01
-    with pytest.raises(ValueError, match="partition of unity"):
+    mutate(rig)
+    with pytest.raises(ValueError, match=match):
         sgf.audit_scapula_follow_sweep(rig, settings)
-    rig = _closed_girdle_prism(0.85)
-    rig["weights"]["thorax"] = np.full(8, -0.1)
-    rig["weights"]["left_scapula"] = np.full(8, 1.1)
-    with pytest.raises(ValueError, match="negative"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
-
-
-def test_malformed_rig_rejected(settings: sgf.ScapulaFollowSettings) -> None:
-    rig = _closed_girdle_prism(0.85)
-    rig["jnt_range_m"] = (0.01, -0.01)
-    with pytest.raises(ValueError, match="jnt_range_m"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
-    rig = _closed_girdle_prism(0.85)
-    rig["faces"] = rig["faces"] + 10
-    with pytest.raises(ValueError, match="faces"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
-    rig = _closed_girdle_prism(0.85)
-    rig["weights"] = {"thorax": np.ones(8)}
-    with pytest.raises(ValueError, match="scapula"):
-        sgf.audit_scapula_follow_sweep(rig, settings)
-
-
-def test_mass_guardrail_accepts_identical_snapshot(
-    settings: sgf.ScapulaFollowSettings,
-) -> None:
-    baseline = _mass_baseline()
-    sgf.verify_analytic_only_mass_guardrail(baseline, dict(baseline), settings)
 
 
 @pytest.mark.parametrize(
@@ -216,6 +172,7 @@ def test_mass_guardrail_rejects_drift(
     settings: sgf.ScapulaFollowSettings, change: dict[str, Any], match: str
 ) -> None:
     baseline = _mass_baseline()
+    sgf.verify_analytic_only_mass_guardrail(baseline, dict(baseline), settings)
     with pytest.raises(ValueError, match=match):
         sgf.verify_analytic_only_mass_guardrail(
             baseline, dict(baseline, **change), settings
