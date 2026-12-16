@@ -126,3 +126,31 @@ def test_preconditions_hold_with_contracts_off() -> None:
         max_feasible_line(_result(True, True, True), [[], []])
     with pytest.raises(PreconditionError, match="at least one rung"):
         max_feasible_line(ContinuationResult((), 0.0), [])
+
+
+@pytest.mark.usefixtures("contracts_off")
+@pytest.mark.parametrize("reached", [float("nan"), float("inf"), True, "120"])
+def test_a_non_finite_or_non_real_reached_speed_fails_closed(reached: object) -> None:
+    points = _result(True, True, False).points
+    bad = ContinuationResult(points, reached)  # type: ignore[arg-type]
+    with pytest.raises(PreconditionError, match="reached_mph"):
+        max_feasible_line(bad, [[], [], []])
+
+
+@pytest.mark.usefixtures("contracts_off")
+@pytest.mark.parametrize("target", [float("nan"), float("-inf"), True])
+def test_a_non_finite_or_non_real_rung_target_fails_closed(target: object) -> None:
+    good = _result(True, True, False)
+    points = (*good.points[:-1], _point(target, False))  # type: ignore[arg-type]
+    with pytest.raises(PreconditionError, match="speed_target_mph"):
+        max_feasible_line(ContinuationResult(points, good.reached_mph), [[], [], []])
+
+
+@pytest.mark.usefixtures("contracts_off")
+def test_a_shortfall_with_no_infeasible_rung_above_it_fails_closed() -> None:
+    # Inconsistent: reached is below the top target, yet every rung above it
+    # is feasible, so there is no stop rung to name.
+    points = _result(True, True, True).points
+    inconsistent = ContinuationResult(points, RUNGS_MPH[0])
+    with pytest.raises(PreconditionError, match="no infeasible rung above"):
+        max_feasible_line(inconsistent, [[], [], []])

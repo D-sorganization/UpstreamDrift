@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from numbers import Real
 
 from src.shared.python.contracts import PreconditionError
 from src.shared.python.impact_optimization.kinematic_binding import KinematicBinding
@@ -146,6 +147,30 @@ def _require_one_list_per_rung(
         )
 
 
+def _require_finite_mph(name: str, value: object) -> None:
+    """Raise ``PreconditionError`` (also under ``python -O``) unless a finite real.
+
+    ``bool`` is rejected even though it subclasses ``int``: a flag is not a speed.
+    """
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise PreconditionError(f"{name} must be a real number of mph", value)
+    if not math.isfinite(value):
+        raise PreconditionError(f"{name} must be finite", value)
+
+
+def _stop_rung(
+    result: ContinuationResult, kinematic_by_rung: Sequence[Sequence[KinematicBinding]]
+) -> tuple[ContinuationPoint, Sequence[KinematicBinding]]:
+    """First infeasible rung above ``result.reached_mph``, or ``PreconditionError``."""
+    for point, hits in zip(result.points, kinematic_by_rung, strict=True):
+        if not point.feasible and point.speed_target_mph > result.reached_mph:
+            return point, hits
+    raise PreconditionError(
+        "reached_mph is below the top target but there is no infeasible rung above it",
+        result.reached_mph,
+    )
+
+
 def _stop_bindings(point: ContinuationPoint, hits: Sequence[KinematicBinding]) -> str:
     """Every torque and kinematic binding of the stop rung, or an explicit none."""
     named = [f"{joint} torque" for joint in point.solution.binding_joints]
@@ -165,19 +190,20 @@ def max_feasible_line(
     checkpoint below the target, never a replacement for it.
 
     Preconditions (raised in the body, so they hold under ``python -O``): at
-    least one rung, and one kinematic-binding list per rung.
+    least one rung; one kinematic-binding list per rung; ``reached_mph`` and
+    every rung target are finite real numbers (``bool`` rejected); and when the
+    top target is not reached, some infeasible rung lies above ``reached_mph``.
     """
     if not result.points:
         raise PreconditionError("need at least one rung", len(result.points))
     _require_one_list_per_rung(result, kinematic_by_rung)
+    _require_finite_mph("reached_mph", result.reached_mph)
+    for rung in result.points:
+        _require_finite_mph("speed_target_mph", rung.speed_target_mph)
     target = result.points[-1].speed_target_mph
     if result.reached_mph >= target:
         return f"Max feasible: {target:.0f} mph target reached"
-    point, hits = next(
-        (p, h)
-        for p, h in zip(result.points, kinematic_by_rung, strict=True)
-        if not p.feasible and p.speed_target_mph > result.reached_mph
-    )
+    point, hits = _stop_rung(result, kinematic_by_rung)
     reached = (
         f"{result.reached_mph:.0f} mph, a checkpoint below the {target:.0f} mph target"
         if result.reached_mph > 0.0
