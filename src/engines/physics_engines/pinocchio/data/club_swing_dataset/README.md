@@ -45,3 +45,11 @@ must run without the payloads.
 | `Old Revs/TW_wiffle_data.mat` | 177264 | `b566a422135d3e5557a30567a94ef70a65647d9a0d2a605c050137ea7ece1144` |
 
 Plus `.MATLABDriveTag` in this directory and in `Old Revs/`.
+
+## Replacement Test Fixtures (#16772)
+
+Nothing in this directory is a loadable data payload any more. Tests and loaders that
+previously expected the `.mat` files above use the documented synthetic fixture under
+`tests/fixtures/club_swing_synthetic/` instead (generator, seed, source and licence are in
+its `PROVENANCE.md`). No `.mat` file may be restored here; the `.gitignore` and package
+exclusions listed above stay in force.

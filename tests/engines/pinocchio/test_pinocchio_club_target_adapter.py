@@ -4,9 +4,9 @@ Covers:
 
 * schema validation through ``ClubTarget.__post_init__``,
 * round-trip on a synthetic fixture (always runnable),
-* round-trip on each real swing-dataset trial under
-  ``src/engines/physics_engines/pinocchio/data/club_swing_dataset/`` when present
-  (skipped otherwise so this file is portable),
+* round-trip on the documented synthetic fixture in
+  ``tests/fixtures/club_swing_synthetic/`` (see its ``PROVENANCE.md``; the
+  unattributed real trials were removed under #16532),
 * edge cases: NaN frames, missing partner file, unknown path.
 """
 
@@ -427,26 +427,22 @@ def test_missing_resampled_fields_falls_back_to_raw(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Real-fixture tests (skipped when data/ is unavailable)
+# Documented synthetic fixture (#16772): replaces the removed real trials
 # ---------------------------------------------------------------------------
 
 
-def _repo_root_from_here() -> Path:
-    """Walk up to find the repo root (directory with ``pyproject.toml``)."""
-    p = Path(__file__).resolve()
-    for parent in p.parents:
-        if (parent / "pyproject.toml").is_file():
-            return parent
-    raise RuntimeError("could not locate repo root from test file")
+def test_documented_synthetic_fixture_round_trip(tmp_path: Path) -> None:
+    """The documented synthetic pair loads without any private payload."""
+    from tests.fixtures.club_swing_synthetic.generate_fixture import write_fixture
 
+    target = load_robneal_target(write_fixture(tmp_path)[0])
 
-_SWING_DATASET_DIR = (
-    _repo_root_from_here()
-    / "src"
-    / "engines"
-    / "physics_engines"
-    / "pinocchio"
-    / "data"
-    / "club_swing_dataset"
-)
-_REAL_TRIALS = ("TW_ProV1", "TW_wiffle", "GW_ProV1", "GW_wiffle")
+    assert target.source.subject_id == "SYN"
+    assert target.time.shape == (97,)
+    assert target.impact_idx == 73  # row of t = 0 in the raw time vector
+    # Grip stays on its 0.70 m radius about the (0, 0, 1.5) m pivot.
+    radii = np.linalg.norm(target.butt - np.array([0.0, 0.0, 1.5]), axis=1)
+    np.testing.assert_allclose(radii, 0.70, atol=1.0e-3)
+    np.testing.assert_allclose(
+        np.linalg.norm(target.club_quat, axis=1), 1.0, atol=1.0e-9
+    )
