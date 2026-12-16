@@ -172,7 +172,8 @@ def _confidences(value: npt.ArrayLike, name: str, frames: int) -> Array:
 
 
 def _finite_rows(points: Array) -> npt.NDArray[np.bool_]:
-    return np.isfinite(points).all(axis=1)
+    """Return a ``(T,)`` mask of the rows whose coordinates are all finite."""
+    return np.asarray(np.isfinite(points).all(axis=1), dtype=np.bool_)
 
 
 def recover_head_from_blur_streaks(
