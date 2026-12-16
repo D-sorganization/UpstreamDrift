@@ -33,6 +33,14 @@ pytestmark = pytest.mark.unit
 
 STATURE_M = 1.80
 MASS_KG = 84.0
+#: Setting: float comparison slack for masses that must be equal (kg).
+MASS_EQUAL_ABS_KG = 1e-9
+#: Setting: loosened tolerance used to show the tolerance is honoured (kg).
+LOOSE_MARGIN_KG = 1e-6
+#: Setting: tolerance and offsets for the boundary test (kg).
+BOUNDARY_TOLERANCE_KG = 0.05
+BOUNDARY_INSIDE_FRACTION = 0.5
+BOUNDARY_OUTSIDE_FACTOR = 2.0
 SPECS = Path(__file__).resolve().parents[3] / "docs/development/full_body_models"
 #: Committed anthropometric reference specs (all still on the default rule).
 REFERENCE_SPECS = (
@@ -81,8 +89,8 @@ def test_the_default_added_rule_is_flagged_by_exactly_the_girdle_mass() -> None:
     girdle = sum(_solids(document, "clavicle"))
     assert audit.rule == GIRDLE_MASS_ADDED
     assert girdle > DEFAULT_TOLERANCE_KG
-    assert audit.excess_kg == pytest.approx(girdle, abs=1e-9)
-    assert audit.double_counted_kg == pytest.approx(girdle, abs=1e-9)
+    assert audit.excess_kg == pytest.approx(girdle, abs=MASS_EQUAL_ABS_KG)
+    assert audit.double_counted_kg == pytest.approx(girdle, abs=MASS_EQUAL_ABS_KG)
     assert not audit.within_tolerance
 
 
@@ -114,7 +122,7 @@ def test_committed_reference_specs_report_their_rule_and_double_count(
     audit = audit_trunk_girdle_mass(document)
     assert audit.rule == GIRDLE_MASS_ADDED
     girdle = sum(_solids(document, "clavicle"))
-    assert audit.excess_kg == pytest.approx(girdle, abs=1e-9)
+    assert audit.excess_kg == pytest.approx(girdle, abs=MASS_EQUAL_ABS_KG)
     assert not audit.within_tolerance
 
 
@@ -130,8 +138,38 @@ def test_the_joint_carrier_is_reported_apart_from_the_anatomy() -> None:
 def test_the_tolerance_is_a_setting() -> None:
     document = _compose()
     girdle = sum(_solids(document, "clavicle"))
-    loose = audit_trunk_girdle_mass(document, tolerance_kg=girdle + 1e-6)
-    assert loose.within_tolerance and loose.tolerance_kg == girdle + 1e-6
+    loose = audit_trunk_girdle_mass(document, tolerance_kg=girdle + LOOSE_MARGIN_KG)
+    assert loose.within_tolerance
+    assert loose.tolerance_kg == girdle + LOOSE_MARGIN_KG
+
+
+def _shift_upper_trunk(document: dict[str, Any], delta_kg: float) -> dict[str, Any]:
+    shifted = copy.deepcopy(document)
+    for body in shifted["bodies"]:
+        for solid in body["solids"]:
+            if solid["name"].endswith("/upper_trunk"):
+                solid["mass_kg"] += delta_kg
+    return shifted
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0], ids=["heavier", "lighter"])
+def test_summed_mass_outside_the_tolerance_fails_and_inside_passes(
+    sign: float,
+) -> None:
+    """The verdict flips exactly at the tolerance, in either direction."""
+    base = _compose(GIRDLE_MASS_FROM_UPPER_TRUNK)
+    inside = _shift_upper_trunk(
+        base, sign * BOUNDARY_INSIDE_FRACTION * BOUNDARY_TOLERANCE_KG
+    )
+    outside = _shift_upper_trunk(
+        base, sign * BOUNDARY_OUTSIDE_FACTOR * BOUNDARY_TOLERANCE_KG
+    )
+    assert audit_trunk_girdle_mass(
+        inside, tolerance_kg=BOUNDARY_TOLERANCE_KG
+    ).within_tolerance
+    assert not audit_trunk_girdle_mass(
+        outside, tolerance_kg=BOUNDARY_TOLERANCE_KG
+    ).within_tolerance
 
 
 def test_report_lists_masses_table_and_verdict() -> None:
