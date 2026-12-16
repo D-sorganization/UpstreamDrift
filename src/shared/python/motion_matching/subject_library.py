@@ -28,7 +28,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from src.shared.python.contracts import PreconditionError, require, require_positive
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.anthropometry import (
     SegmentParameters,
     whole_body,
@@ -38,6 +38,7 @@ from src.shared.python.motion_matching.model_library_contracts import (
     ModelLibraryManifest,
     ModelLibraryResolver,
     SubjectProfile,
+    artifact_path,
     save_artifact,
 )
 
@@ -184,6 +185,21 @@ def body_mass_closure_kg(segments: Mapping[str, SegmentParameters]) -> float:
     return total
 
 
+def _real_float(value: object, name: str, error: type[Exception]) -> float:
+    """Return ``value`` as a float, or raise ``error`` when it is not a real number.
+
+    Rejects bool, strings, ``None``, sequences and integers too large for a
+    float (``float(10**400)`` raises ``OverflowError``). Explicit raises, so it
+    holds under ``python -O``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise error(f"{name} must be a real number, got {type(value).__name__}")
+    try:
+        return float(value)
+    except OverflowError:
+        raise error(f"{name} is out of float range: {type(value).__name__}") from None
+
+
 def _validated_rel_tol(rel_tol: object) -> float:
     """Return ``rel_tol`` when it is a finite real in ``(0, MASS_CLOSURE_MAX_REL_TOL]``.
 
@@ -191,16 +207,7 @@ def _validated_rel_tol(rel_tol: object) -> float:
     ``python -O``. NaN, infinity, bool, non-numbers and oversized values would
     otherwise make the closure comparison always pass.
     """
-    if isinstance(rel_tol, bool) or not isinstance(rel_tol, int | float):
-        raise SubjectLibraryError(
-            f"rel_tol must be a real number, got {type(rel_tol).__name__}"
-        )
-    try:
-        value = float(rel_tol)
-    except OverflowError:
-        raise SubjectLibraryError(
-            f"rel_tol is out of float range: {type(rel_tol).__name__}"
-        ) from None
+    value = _real_float(rel_tol, "rel_tol", SubjectLibraryError)
     if not (math.isfinite(value) and 0.0 < value <= MASS_CLOSURE_MAX_REL_TOL):
         raise SubjectLibraryError(
             f"rel_tol must be finite and in (0, {MASS_CLOSURE_MAX_REL_TOL:g}], got {rel_tol!r}"
@@ -221,17 +228,16 @@ def require_body_mass_closure(
     is checked before a model is trusted rather than after.
     """
     tol = _validated_rel_tol(rel_tol)
-    # Explicit raises: ``require`` is a no-op under ``python -O``.
+    # Explicit raises: contract decorators are no-ops under ``python -O``.
     if not segments:
         raise PreconditionError("at least one scaled segment is required")
-    if isinstance(mass_kg, bool) or not (math.isfinite(mass_kg) and mass_kg > 0.0):
+    mass = _real_float(mass_kg, "mass_kg", PreconditionError)
+    if not (math.isfinite(mass) and mass > 0.0):
         raise PreconditionError(f"mass_kg must be finite and positive, got {mass_kg!r}")
-    require(bool(segments), "at least one scaled segment is required")
-    require_positive(mass_kg, "mass_kg")
 
     closure = body_mass_closure_kg(segments)
-    deficit = closure - mass_kg
-    if abs(deficit) > tol * mass_kg:
+    deficit = closure - mass
+    if abs(deficit) > tol * mass:
         raise SubjectMassClosureError(
             f"scaled segment masses sum to {closure:.3f} kg, a deficit of "
             f"{deficit:+.3f} kg against body mass {mass_kg} kg "
@@ -272,8 +278,11 @@ def register_subject_profile(
 
     manifest_path = library_root / MANIFEST_FILENAME
     prior_manifest = manifest_path.read_bytes() if manifest_path.is_file() else None
-    profile_existed = any(library_root.rglob(f"{profile.content_sha256}.json"))
-    profile_path = save_artifact(library_root, profile)
+    # Ownership is decided by the exact file ``save_artifact`` is about to write,
+    # not by a same-named copy elsewhere in the library.
+    profile_path = artifact_path(library_root, profile)
+    profile_existed = profile_path.exists()
+    save_artifact(library_root, profile)
     try:
         manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
         manifest.save(library_root)

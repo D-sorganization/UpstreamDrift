@@ -23,9 +23,11 @@ from src.shared.python.motion_matching.anthropometry import (
     whole_body,
 )
 from src.shared.python.motion_matching.model_library_contracts import (
+    ArtifactIntegrityError,
     ModelLibraryManifest,
     ModelLibraryResolver,
     SubjectProfile,
+    save_artifact,
     validate_immutable_ref,
 )
 from src.shared.python.motion_matching.subject_library import (
@@ -331,7 +333,7 @@ def test_corrupt_neighbour_leaves_no_orphan_profile_or_manifest(tmp_path: Path) 
     stray = tmp_path / "stray.json"
     stray.write_text("{not json", encoding="utf-8")
     before = _files_under(tmp_path)
-    with pytest.raises(Exception):  # noqa: B017 - the library's own integrity error type
+    with pytest.raises(ArtifactIntegrityError, match="stray.json"):
         register_subject_profile(tmp_path, capture_o_profile())
     assert _files_under(tmp_path) == before
 
@@ -367,9 +369,61 @@ def test_failed_reregister_keeps_the_existing_library_intact(
     assert {p: (tmp_path / p).read_bytes() for p in _files_under(tmp_path)} == before
 
 
-@pytest.mark.parametrize("bad", (float("nan"), float("inf"), 0.0, -5.0, True))
+@pytest.mark.parametrize(
+    "bad",
+    (float("nan"), float("inf"), 0.0, -5.0, True, "80", None, [80.0], 10**400),
+)
 def test_require_body_mass_closure_rejects_degenerate_body_mass(bad: Any) -> None:
-    """A NaN, infinite, bool or non-positive body mass fails closed, also under -O."""
+    """A NaN, infinite, bool, non-numeric, overflowing or non-positive mass fails closed.
+
+    Every case is a ``PreconditionError`` (never a raw ``TypeError`` or
+    ``OverflowError``), also under ``python -O``.
+    """
     segments = segment_set(capture_o_profile())
     with pytest.raises(PreconditionError):
         require_body_mass_closure(segments, bad)
+
+
+def test_rollback_keeps_only_files_it_did_not_write_when_a_copy_lives_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """A same-digest copy outside ``subjects/`` must not stop the rollback.
+
+    The copy at ``archive/<sha>.json`` is a valid library member, so the
+    pre-write rebuild accepts it, but writing ``subjects/<sha>.json`` makes the
+    digest a duplicate and the second rebuild fails. The file this call wrote
+    is its own to remove, so the directory ends up exactly as it started.
+    """
+    profile = capture_o_profile()
+    staging = tmp_path / "staging"
+    written = save_artifact(staging, profile)
+    library = tmp_path / "library"
+    copy = library / "archive" / f"{profile.content_sha256}.json"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(written.read_bytes())
+    before = {p: (library / p).read_bytes() for p in _files_under(library)}
+    assert before == {f"archive/{profile.content_sha256}.json": copy.read_bytes()}
+
+    with pytest.raises(ArtifactIntegrityError, match="duplicate"):
+        register_subject_profile(library, profile)
+
+    assert {p: (library / p).read_bytes() for p in _files_under(library)} == before
+    assert not (library / "subjects" / f"{profile.content_sha256}.json").exists()
+
+
+def test_rollback_does_not_remove_a_profile_that_was_already_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The profile at ``subjects/<sha>.json`` that existed before stays on failure."""
+    profile = capture_o_profile()
+    register_subject_profile(tmp_path, profile)
+    target = tmp_path / "subjects" / f"{profile.content_sha256}.json"
+    kept = target.read_bytes()
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
+    with pytest.raises(OSError, match="disk full"):
+        register_subject_profile(tmp_path, profile)
+    assert target.read_bytes() == kept

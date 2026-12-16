@@ -269,11 +269,15 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
     return path
 
 
+def artifact_path(root: Path, artifact: LibraryArtifact) -> Path:
+    """Return the content-addressed path ``save_artifact`` writes ``artifact`` to."""
+    return root / _DIRS[_KIND_OF[type(artifact)]] / f"{artifact.content_sha256}.json"
+
+
 def save_artifact(root: Path, artifact: LibraryArtifact) -> Path:
     """Write an immutable artifact under its content-addressed path in root."""
-    kind = _KIND_OF[type(artifact)]
-    payload = {**_to_plain(artifact), "record_kind": kind}
-    return _write_json(root / _DIRS[kind] / f"{artifact.content_sha256}.json", payload)
+    payload = {**_to_plain(artifact), "record_kind": _KIND_OF[type(artifact)]}
+    return _write_json(artifact_path(root, artifact), payload)
 
 
 @dataclass(frozen=True)
