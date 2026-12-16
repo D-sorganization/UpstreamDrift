@@ -90,6 +90,22 @@ from .hand_geometry import (
     ModelHandFrameOffsets,
     resolve_hand_frame_offsets,
 )
+from .impact_badge_gate import (
+    CANONICAL_PRE_IMPACT_LIMITS,
+    ImpactBadgeGateError,
+    ImpactImpulseBounds,
+    ImpactImpulseReport,
+    ImpactImpulseSample,
+    PreImpactEquivalenceResult,
+    PreImpactMetrics,
+    PreImpactThresholdRelaxationError,
+    ProvenanceBadgeContractError,
+    ProvenanceBadgeReceipt,
+    ReplayBadgeInput,
+    audit_impact_impulse_interval,
+    emit_interval_provenance_badge,
+    evaluate_pre_impact_equivalence,
+)
 from .matrix_qualification import (
     MATRIX_SCHEMA,
     ExportedCandidatePackage,
@@ -248,6 +264,20 @@ from .workbook_identity import (
 )
 
 __all__ = [
+    "CANONICAL_PRE_IMPACT_LIMITS",
+    "ImpactBadgeGateError",
+    "ImpactImpulseBounds",
+    "ImpactImpulseReport",
+    "ImpactImpulseSample",
+    "PreImpactEquivalenceResult",
+    "PreImpactMetrics",
+    "PreImpactThresholdRelaxationError",
+    "ProvenanceBadgeContractError",
+    "ProvenanceBadgeReceipt",
+    "ReplayBadgeInput",
+    "audit_impact_impulse_interval",
+    "emit_interval_provenance_badge",
+    "evaluate_pre_impact_equivalence",
     "ALIAS_SHEETS",
     "AmbiguityStatus",
     "AmbiguityVerdict",
