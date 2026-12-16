@@ -27,8 +27,10 @@ TORQUE_RESIDUAL_TOL_NM = 1e-12
 POST_IMPACT_KEYS = frozenset({"carry", "spin", "launch", "dispersion"})
 TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
 _COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_KEY_TOKEN_SPLIT = re.compile(r"[_\-.]+")
 _LOCAL_PATH_RE = re.compile(
-    r"(?:^|[\s'\"(])(?:[A-Za-z]:\\|\\\\|file://|~/|/(?:home|Users|tmp|var)/)"
+    r"(?:^|[\s'\"(])(?:[A-Za-z]:[\\/]|\\\\|file://|~/|/(?:home|Users|tmp|var|root|opt|mnt|private|Volumes)/)"
 )
 
 
@@ -50,7 +52,10 @@ def _require_finite_float(value: object, name: str) -> float:
         raise InterventionManifestError(f"{name} must not be a bool")
     if not isinstance(value, (int, float, np.integer, np.floating)):
         raise InterventionManifestError(f"{name} must be a real number")
-    num = float(value)
+    try:
+        num = float(value)
+    except OverflowError as exc:
+        raise InterventionManifestError(f"{name} overflows float64") from exc
     if not math.isfinite(num):
         raise InterventionManifestError(f"{name} must be finite")
     return 0.0 if num == 0.0 else num
@@ -70,7 +75,8 @@ def _validate_impact_state(impact_state: object) -> tuple[tuple[str, float], ...
         if not isinstance(raw_key, str) or not raw_key.strip():
             raise InterventionManifestError("impact_state keys must be non-empty str")
         _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
-        if any(bad in raw_key.lower() for bad in POST_IMPACT_KEYS):
+        tokens = {tok for tok in _KEY_TOKEN_SPLIT.split(raw_key.lower()) if tok}
+        if tokens & POST_IMPACT_KEYS:
             raise InterventionManifestError(
                 f"impact_state rejects post-impact key {raw_key!r}"
             )
@@ -227,13 +233,25 @@ def verify_intervention_manifest(manifest: InterventionManifest) -> bool:
     """Re-validate contracts and verify ``seal_sha256`` in constant time."""
     if not isinstance(manifest, InterventionManifest):
         raise InterventionManifestError("manifest must be an InterventionManifest")
+    if not isinstance(manifest.impact_state, tuple) or not all(
+        isinstance(pair, tuple) and len(pair) == 2 for pair in manifest.impact_state
+    ):
+        raise InterventionManifestError(
+            "manifest.impact_state must be a tuple of (key, value) pairs"
+        )
     _validate_manifest(manifest)
-    _validate_impact_state(dict(manifest.impact_state))
+    canonical_state = _validate_impact_state(dict(manifest.impact_state))
+    if manifest.impact_state != canonical_state:
+        raise InterventionManifestError(
+            "manifest.impact_state is unsorted, duplicated, or non-canonical"
+        )
     expected = hashlib.sha256(
         canonical_manifest_json(manifest).encode("utf-8")
     ).hexdigest()
-    if not isinstance(manifest.seal_sha256, str) or not hmac.compare_digest(
-        expected, manifest.seal_sha256
+    if (
+        not isinstance(manifest.seal_sha256, str)
+        or not _HEX64.fullmatch(manifest.seal_sha256)
+        or not hmac.compare_digest(expected, manifest.seal_sha256)
     ):
         raise InterventionManifestError("manifest seal_sha256 mismatch")
     return True

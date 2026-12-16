@@ -181,3 +181,57 @@ def test_spec_is_a_frozen_value_object() -> None:
         build_intervention_manifest(spec).seal_sha256
         == _build(**_valid_kwargs()).seal_sha256
     )
+
+
+@pytest.mark.parametrize(
+    "good_key",
+    ["spine_tilt_rad", "prelaunch_wrist_angle_rad"],
+)
+def test_impact_state_accepts_pre_impact_keys_with_substring_overlap(
+    good_key: str,
+) -> None:
+    manifest = _build(
+        **_valid_kwargs(impact_state={"clubhead_speed_mps": 40.0, good_key: 0.3})  # type: ignore[arg-type]
+    )
+    assert verify_intervention_manifest(manifest) is True
+
+
+def test_verify_rejects_duplicate_or_unsorted_impact_state() -> None:
+    manifest = _build(
+        **_valid_kwargs(impact_state={"a_speed": 1.0, "b_angle": 0.2})  # type: ignore[arg-type]
+    )
+    dup = replace(
+        manifest,
+        impact_state=(("a_speed", 1.0), ("a_speed", 40.0), ("b_angle", 0.2)),
+    )
+    with pytest.raises(InterventionManifestError):
+        verify_intervention_manifest(dup)
+    unsorted = replace(manifest, impact_state=(("b_angle", 0.2), ("a_speed", 1.0)))
+    with pytest.raises(InterventionManifestError):
+        verify_intervention_manifest(unsorted)
+
+
+def test_contract_errors_wrap_non_ascii_seal_mapping_state_and_overflow() -> None:
+    manifest = _build(**_valid_kwargs())  # type: ignore[arg-type]
+    with pytest.raises(InterventionManifestError):
+        verify_intervention_manifest(replace(manifest, seal_sha256="é" * 64))
+    with pytest.raises(InterventionManifestError):
+        verify_intervention_manifest(replace(manifest, impact_state={"a": 1.0}))  # type: ignore[arg-type]
+    with pytest.raises(InterventionManifestError):
+        _build(**_valid_kwargs(torque_residual_nm=10**400))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "extra_path",
+    [
+        "/root/run.json",
+        "/opt/data/x",
+        "/mnt/c/x",
+        "/private/var/x",
+        "/Volumes/disk/x",
+        "C:/Users/me/x",
+    ],
+)
+def test_rejects_additional_machine_local_roots(extra_path: str) -> None:
+    with pytest.raises(InterventionManifestError, match="machine-local"):
+        _build(**_valid_kwargs(notes=extra_path))  # type: ignore[arg-type]
