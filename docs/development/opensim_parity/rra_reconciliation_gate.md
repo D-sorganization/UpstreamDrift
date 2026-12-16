@@ -1,0 +1,117 @@
+# Track B RRA Mass and Residual Reconciliation Gate — Calculation Reference
+
+Issue: #15793 (A5). Code:
+`src/shared/python/opensim_parity/rra_reconciliation_gate.py`, with shared
+helpers in `src/shared/python/opensim_parity/gate_common.py`.
+
+## Scope
+
+The gate checks a **precomputed** Residual Reduction Algorithm (RRA) result
+for the Track B Rajagopal model. It never runs OpenSim. It covers only the
+mass-adjustment and pelvis-residual bullet of A5. Scaling, mass and inertia
+differences, muscle checks and moment-arm checks are separate A5 work.
+
+This is a residual-reduction check on an inverse-dynamics pipeline. It is not
+inverse kinematics, feedback-assisted tracking, or an open-loop forward
+dynamics replay, and a pass says nothing about forward-dynamics
+qualification.
+
+## Assumptions, Frames and Units
+
+- Right-handed Z-up frame (`coordinate_frame` = `z_up_rh`). SI units: kg, m,
+  N, N·m. All arithmetic is float64.
+- The pre-RRA and post-RRA segment masses are given in the same segment order
+  as `segment_names`.
+- `com_shift_m` is the per-segment centre-of-mass displacement RRA applied.
+  Only its norm is used, so its frame orientation does not affect the gate.
+- The pelvis residual force and moment are sampled at the same `N` nodes.
+
+## Equations
+
+With pre masses `m_i`, post masses `m'_i`, COM shifts `d_i`, residual force
+rows `F_k` and moment rows `M_k` (k = 1..N):
+
+| Receipt field                | Definition                  |
+| ---------------------------- | --------------------------- |
+| `max_segment_mass_rel_delta` | max_i \|m'\_i − m_i\| / m_i |
+| `total_mass_abs_delta_kg`    | \|Σ m'\_i − Σ m_i\|         |
+| `total_mass_rel_delta`       | \|Σ m'\_i − Σ m_i\| / Σ m_i |
+| `max_com_shift_m`            | max_i ‖d_i‖                 |
+| `pelvis_force_rms_n`         | sqrt( (1/N) Σ_k ‖F_k‖² )    |
+| `pelvis_force_peak_n`        | max_k ‖F_k‖                 |
+| `pelvis_moment_rms_nm`       | sqrt( (1/N) Σ_k ‖M_k‖² )    |
+| `pelvis_moment_peak_nm`      | max_k ‖M_k‖                 |
+
+The RMS and peak metrics use `gate_common.row_norm_rms` and
+`gate_common.row_norm_peak`, which the Moco tracking gate shares.
+
+## Parameters and Provenance
+
+Every bound is a setting on `RraReconciliationSettings`. **None of the
+default values below has a cited source.** Issue #15793 does not state them,
+and no in-repo reference derives them. They are engineering placeholders
+chosen to the same order as the Track B Moco gate's pelvis RMS limits.
+`bounds_status` is therefore `provisional`, and every receipt carries that
+status.
+
+| Setting                       | Default                 | Unit | Provenance                                   |
+| ----------------------------- | ----------------------- | ---- | -------------------------------------------- |
+| `track_id`                    | `track_b_rajagopal_80m` | —    | Track B identity, same as the Moco gate      |
+| `coordinate_frame`            | `z_up_rh`               | —    | Repository frame convention                  |
+| `bounds_status`               | `provisional`           | —    | No cited source for the numeric bounds       |
+| `min_nodes`                   | `2`                     | —    | Fewest nodes for which an RMS is defined     |
+| `max_segment_mass_rel_delta`  | `0.05`                  | 1    | Provisional, no cited source                 |
+| `max_total_mass_rel_delta`    | `0.02`                  | 1    | Provisional, no cited source                 |
+| `max_total_mass_abs_delta_kg` | `1.5`                   | kg   | Provisional, no cited source                 |
+| `max_com_shift_m`             | `0.025`                 | m    | Provisional, no cited source                 |
+| `max_pelvis_force_rms_n`      | `10.0`                  | N    | Provisional; equals the Moco train RMS limit |
+| `max_pelvis_force_peak_n`     | `25.0`                  | N    | Provisional, no cited source                 |
+| `max_pelvis_moment_rms_nm`    | `5.0`                   | N·m  | Provisional; equals the Moco train RMS limit |
+| `max_pelvis_moment_peak_nm`   | `15.0`                  | N·m  | Provisional, no cited source                 |
+
+Settings contract: relative limits must be at most 1. Each RMS limit must not
+exceed its peak limit, because an RMS never exceeds the peak it summarises.
+Numeric limits must be finite and above 0, and bool is rejected.
+`min_nodes` must be an integer of at least 2.
+
+## Acceptance Criteria
+
+- A payload passes when the solver converged and every metric is at or below
+  its limit; a measured value equal to its limit passes.
+- **A receipt with `bounds_status` = `provisional` is not A5 acceptance
+  evidence.** It records the computation only. A cited source for each bound
+  is required first, and adding one means adding a new `bounds_status` value
+  and updating this table in the same change.
+- The receipt is bound to `model_sha256`, `track_id`, `coordinate_frame`,
+  `converged`, `segment_names`, `swing_id`, `bounds_status` and the full
+  settings. Two models or segment sets therefore never share a
+  `receipt_sha256`.
+
+## Numerical Method
+
+No solver: closed-form reductions on validated float64 copies. Inputs that are
+bool, complex, object-typed, NaN or ±inf are rejected before any metric is
+computed. The receipt hash is SHA-256 over the sorted-key JSON of the receipt
+body and the settings, with −0.0 normalised to +0.0
+(`gate_common.receipt_sha256`).
+
+## Limitations
+
+- The default bounds are unsourced (see above).
+- The gate trusts that the payload arrays really come from the model named by
+  `model_sha256`. It cannot check that from the arrays alone.
+- Only pelvis residuals are gated. Reserve actuator demand is A6-1 work.
+
+## Reproduction
+
+```bash
+python3 -m pytest tests/unit/opensim/test_track_b_rra_reconciliation_gate_15793.py
+```
+
+```bash
+python3 -O -m pytest tests/unit/opensim/test_track_b_rra_reconciliation_gate_15793.py
+```
+
+## Failed Experiments
+
+None recorded. No live RRA run has been gated yet.

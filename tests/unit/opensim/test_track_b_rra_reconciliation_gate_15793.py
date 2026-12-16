@@ -1,11 +1,22 @@
-"""Failing-first tests for #15793 A5: Track B RRA mass & residual reconciliation gate."""
+"""Failing-first tests for #15793 A5: Track B RRA mass & residual reconciliation gate.
+
+Every contract check here must also hold under ``python -O``.
+"""
 
 from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
+from src.shared.python.opensim_parity import gate_common, moco_tracking_gate
+from src.shared.python.opensim_parity import rra_reconciliation_gate as rra
 from src.shared.python.opensim_parity.rra_reconciliation_gate import (
+    RraGateError,
+    RraGateReceiptV1,
     RraNumericContractError,
     RraPayloadV1,
     RraReconciliationSettings,
@@ -15,30 +26,38 @@ from src.shared.python.opensim_parity.rra_reconciliation_gate import (
 
 pytestmark = pytest.mark.unit
 
+ROOT = Path(__file__).resolve().parents[3]
 MODEL_SHA = "b" * 64
+N_NODES = 41
+DEFAULTS = RraReconciliationSettings()
 
 
-def _make_payload(**overrides: object) -> RraPayloadV1:
-    n_nodes = 41
+def _base_fields() -> dict[str, Any]:
     segments = ("pelvis", "torso", "femur_r", "femur_l")
-    pre_masses = np.array([11.8, 26.5, 9.3, 9.3], dtype=np.float64)
-    post_masses = np.array([11.9, 26.7, 9.35, 9.25], dtype=np.float64)
-    com_shifts = np.full((len(segments), 3), 0.004, dtype=np.float64)
-    base: dict[str, object] = {
-        "track_id": "track_b_rajagopal_80m",
-        "coordinate_frame": "z_up_rh",
+    return {
+        "track_id": DEFAULTS.track_id,
+        "coordinate_frame": DEFAULTS.coordinate_frame,
         "swing_id": "swing_rra_01",
         "model_sha256": MODEL_SHA,
         "converged": True,
         "segment_names": segments,
-        "pre_rra_masses_kg": pre_masses,
-        "post_rra_masses_kg": post_masses,
-        "com_shift_m": com_shifts,
-        "pelvis_residual_force_n": np.full((n_nodes, 3), 3.0, dtype=np.float64),
-        "pelvis_residual_moment_nm": np.full((n_nodes, 3), 1.5, dtype=np.float64),
+        "pre_rra_masses_kg": np.array([11.8, 26.5, 9.3, 9.3], dtype=np.float64),
+        "post_rra_masses_kg": np.array([11.9, 26.7, 9.35, 9.25], dtype=np.float64),
+        "com_shift_m": np.full((len(segments), 3), 0.004, dtype=np.float64),
+        "pelvis_residual_force_n": np.full((N_NODES, 3), 3.0, dtype=np.float64),
+        "pelvis_residual_moment_nm": np.full((N_NODES, 3), 1.5, dtype=np.float64),
     }
-    base.update(overrides)
-    return RraPayloadV1(**base)  # type: ignore[arg-type]
+
+
+def _make_payload(**overrides: Any) -> RraPayloadV1:
+    fields = _base_fields()
+    fields.update(overrides)
+    return RraPayloadV1(**fields)
+
+
+# ---------------------------------------------------------------------------
+# Pass path, determinism and receipt identity (defect 1)
+# ---------------------------------------------------------------------------
 
 
 def test_rra_gate_passes_within_default_bounds_and_emits_deterministic_receipt() -> (
@@ -55,72 +74,337 @@ def test_rra_gate_passes_within_default_bounds_and_emits_deterministic_receipt()
     assert len(r1.receipt_sha256) == 64
     assert r1.receipt_sha256 == r2.receipt_sha256
     assert r1.n_segments == 4
-    assert r1.n_nodes == 41
-    assert r1.pelvis_force_rms_n == pytest.approx(
-        np.sqrt(3.0) * 3.0, rel=0.0, abs=1e-12
-    )
-    assert r1.pelvis_moment_rms_nm == pytest.approx(
-        np.sqrt(3.0) * 1.5, rel=0.0, abs=1e-12
-    )
-    assert r1.max_com_shift_m == pytest.approx(np.sqrt(3.0) * 0.004, rel=0.0, abs=1e-12)
+    assert r1.n_nodes == N_NODES
+    assert r1.pelvis_force_rms_n == pytest.approx(np.sqrt(3.0) * 3.0, abs=1e-12)
+    assert r1.pelvis_moment_rms_nm == pytest.approx(np.sqrt(3.0) * 1.5, abs=1e-12)
+    assert r1.max_com_shift_m == pytest.approx(np.sqrt(3.0) * 0.004, abs=1e-12)
     np.testing.assert_array_equal(payload.pre_rra_masses_kg, pre_copy)
+
+
+def test_receipt_identifies_the_model_track_frame_convergence_and_segments() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    assert receipt.model_sha256 == MODEL_SHA
+    assert receipt.track_id == DEFAULTS.track_id
+    assert receipt.coordinate_frame == DEFAULTS.coordinate_frame
+    assert receipt.converged is True
+    assert receipt.segment_names == ("pelvis", "torso", "femur_r", "femur_l")
+    assert receipt.bounds_status == DEFAULTS.bounds_status
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"model_sha256": "c" * 64},
+        {"segment_names": ("pelvis", "torso", "femur_l", "femur_r")},
+        {"swing_id": "swing_rra_02"},
+    ],
+)
+def test_distinct_models_or_runs_give_distinct_receipts(
+    override: dict[str, Any],
+) -> None:
+    base = evaluate_track_b_rra_gate(_make_payload())
+    other = evaluate_track_b_rra_gate(_make_payload(**override))
+    assert other.passed is base.passed
+    assert other.receipt_sha256 != base.receipt_sha256
+
+
+def test_distinct_settings_identity_gives_distinct_receipts() -> None:
+    settings = dataclasses.replace(DEFAULTS, track_id="track_b_alt")
+    base = evaluate_track_b_rra_gate(_make_payload())
+    other = evaluate_track_b_rra_gate(
+        _make_payload(track_id="track_b_alt"), settings=settings
+    )
+    assert other.track_id == "track_b_alt"
+    assert other.receipt_sha256 != base.receipt_sha256
+
+
+# ---------------------------------------------------------------------------
+# Provenance of the default bounds (defect 2)
+# ---------------------------------------------------------------------------
+
+
+def test_default_bounds_are_documented_in_the_calculation_reference() -> None:
+    doc = ROOT / rra.CALCULATION_REFERENCE
+    assert doc.is_file(), doc
+    text = doc.read_text(encoding="utf-8")
+    assert rra.CALCULATION_REFERENCE in (rra.__doc__ or "")
+    for field in dataclasses.fields(RraReconciliationSettings):
+        value = getattr(DEFAULTS, field.name)
+        assert f"`{field.name}`" in text, field.name
+        assert f"`{value}`" in text, (field.name, value)
+
+
+def test_default_bounds_are_marked_provisional_in_every_receipt() -> None:
+    assert DEFAULTS.bounds_status == "provisional"
+    assert evaluate_track_b_rra_gate(_make_payload()).bounds_status == "provisional"
+
+
+# ---------------------------------------------------------------------------
+# Failure reasons, including both peak checks (defect 6)
+# ---------------------------------------------------------------------------
+
+
+def _reason_labels(receipt: RraGateReceiptV1) -> set[str]:
+    return {r.split(":", 1)[0] for r in receipt.failure_reasons}
 
 
 def test_rra_gate_flags_mass_adjustment_and_residual_load_breaches() -> None:
     payload = _make_payload(
         post_rra_masses_kg=np.array([13.5, 30.0, 9.3, 9.3], dtype=np.float64),
         com_shift_m=np.full((4, 3), 0.020, dtype=np.float64),
-        pelvis_residual_force_n=np.full((41, 3), 10.0, dtype=np.float64),
-        pelvis_residual_moment_nm=np.full((41, 3), 6.0, dtype=np.float64),
+        pelvis_residual_force_n=np.full((N_NODES, 3), 10.0, dtype=np.float64),
+        pelvis_residual_moment_nm=np.full((N_NODES, 3), 6.0, dtype=np.float64),
     )
     receipt = evaluate_track_b_rra_gate(payload)
     assert receipt.passed is False
-    joined = " ".join(receipt.failure_reasons)
-    assert "max_segment_mass_rel_delta" in joined
-    assert "max_total_mass_rel_delta" in joined
-    assert "max_total_mass_abs_delta_kg" in joined
-    assert "max_com_shift_m" in joined
-    assert "pelvis_force_rms_n" in joined
-    assert "pelvis_moment_rms_nm" in joined
+    assert {
+        "max_segment_mass_rel_delta",
+        "max_total_mass_rel_delta",
+        "max_total_mass_abs_delta_kg",
+        "max_com_shift_m",
+        "pelvis_force_rms_n",
+        "pelvis_moment_rms_nm",
+    } <= _reason_labels(receipt)
+
+
+def test_peak_checks_fire_on_a_single_spike_below_the_rms_limit() -> None:
+    """One spike node breaches each peak limit while the RMS stays in bounds."""
+    force = np.full((N_NODES, 3), 3.0, dtype=np.float64)
+    moment = np.full((N_NODES, 3), 1.5, dtype=np.float64)
+    spike = 1.2  # spike norm as a multiple of the peak limit
+    force[N_NODES // 2] = [DEFAULTS.max_pelvis_force_peak_n * spike, 0.0, 0.0]
+    moment[N_NODES // 2] = [0.0, 0.0, DEFAULTS.max_pelvis_moment_peak_nm * spike]
+    receipt = evaluate_track_b_rra_gate(
+        _make_payload(pelvis_residual_force_n=force, pelvis_residual_moment_nm=moment)
+    )
+    assert receipt.pelvis_force_rms_n < DEFAULTS.max_pelvis_force_rms_n
+    assert receipt.pelvis_moment_rms_nm < DEFAULTS.max_pelvis_moment_rms_nm
+    assert _reason_labels(receipt) == {"pelvis_force_peak_n", "pelvis_moment_peak_nm"}
+
+
+def test_measured_equal_to_limit_passes() -> None:
+    measured = evaluate_track_b_rra_gate(_make_payload())
+    at_limit = RraReconciliationSettings(
+        max_segment_mass_rel_delta=measured.max_segment_mass_rel_delta,
+        max_total_mass_rel_delta=measured.total_mass_rel_delta,
+        max_total_mass_abs_delta_kg=measured.total_mass_abs_delta_kg,
+        max_com_shift_m=measured.max_com_shift_m,
+        max_pelvis_force_rms_n=measured.pelvis_force_rms_n,
+        max_pelvis_force_peak_n=measured.pelvis_force_peak_n,
+        max_pelvis_moment_rms_nm=measured.pelvis_moment_rms_nm,
+        max_pelvis_moment_peak_nm=measured.pelvis_moment_peak_nm,
+    )
+    assert evaluate_track_b_rra_gate(_make_payload(), settings=at_limit).passed
 
 
 def test_rra_gate_respects_custom_settings_and_non_convergence() -> None:
     strict = RraReconciliationSettings(
-        max_segment_mass_rel_delta=0.001,
-        max_pelvis_force_rms_n=2.0,
+        max_segment_mass_rel_delta=0.001, max_pelvis_force_rms_n=2.0
     )
     receipt = evaluate_track_b_rra_gate(_make_payload(), settings=strict)
-    assert receipt.passed is False
-    joined = " ".join(receipt.failure_reasons)
-    assert "max_segment_mass_rel_delta" in joined
-    assert "pelvis_force_rms_n" in joined
-
+    assert {"max_segment_mass_rel_delta", "pelvis_force_rms_n"} <= _reason_labels(
+        receipt
+    )
     unconverged = evaluate_track_b_rra_gate(_make_payload(converged=False))
     assert unconverged.passed is False
-    assert any("not_converged" in r for r in unconverged.failure_reasons)
+    assert unconverged.converged is False
+    assert "not_converged" in _reason_labels(unconverged)
 
 
-def test_rra_gate_rejects_invalid_numeric_inputs_and_settings() -> None:
+# ---------------------------------------------------------------------------
+# Numeric rejection (defect 6)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["pre_rra_masses_kg", "com_shift_m", "pelvis_residual_force_n"],
+)
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pytest.param(lambda a: np.where(a == a.flat[0], np.inf, a), id="inf"),
+        pytest.param(lambda a: np.where(a == a.flat[0], -np.inf, a), id="neg_inf"),
+        pytest.param(lambda a: np.where(a == a.flat[0], np.nan, a), id="nan"),
+        pytest.param(lambda a: a.astype(np.complex128), id="complex"),
+        pytest.param(lambda a: a.astype(object), id="object"),
+        pytest.param(lambda a: a > 0, id="bool"),
+    ],
+)
+def test_non_real_or_non_finite_arrays_are_rejected(field: str, bad: Any) -> None:
+    with pytest.raises(RraNumericContractError, match=field):
+        _make_payload(**{field: bad(_base_fields()[field])})
+
+
+def test_non_positive_masses_are_rejected() -> None:
+    with pytest.raises(RraNumericContractError, match="strictly positive"):
+        _make_payload(pre_rra_masses_kg=np.array([10.0, 0.0, 9.0, 9.0]))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("pre_rra_masses_kg", np.ones(3)),
+        ("com_shift_m", np.ones((4, 2))),
+        ("pelvis_residual_moment_nm", np.ones((N_NODES - 1, 3))),
+    ],
+)
+def test_shape_mismatches_are_rejected(field: str, value: np.ndarray) -> None:
     with pytest.raises(RraNumericContractError):
-        evaluate_track_b_rra_gate(
-            _make_payload(pre_rra_masses_kg=np.array([True, False, True, True]))
-        )
+        _make_payload(**{field: value})
 
-    bad_nan = np.full((41, 3), 1.0, dtype=np.float64)
-    bad_nan[0, 0] = np.nan
-    with pytest.raises(RraNumericContractError):
-        evaluate_track_b_rra_gate(_make_payload(pelvis_residual_force_n=bad_nan))
 
-    with pytest.raises(RraNumericContractError):
-        evaluate_track_b_rra_gate(
-            _make_payload(pre_rra_masses_kg=np.array([10.0, 0.0, 9.0, 9.0]))
-        )
+def test_min_nodes_setting_is_enforced() -> None:
+    settings = RraReconciliationSettings(min_nodes=N_NODES + 1)
+    with pytest.raises(RraNumericContractError, match="min_nodes"):
+        evaluate_track_b_rra_gate(_make_payload(), settings=settings)
 
-    with pytest.raises(RraNumericContractError):
-        evaluate_track_b_rra_gate(_make_payload(segment_names=("a", "a", "b", "c")))
 
+# ---------------------------------------------------------------------------
+# Payload identity contract (defect 4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("payload", [None, "payload", {"track_id": "x"}])
+def test_evaluate_rejects_non_payload(payload: object) -> None:
+    with pytest.raises(RraNumericContractError, match="RraPayloadV1"):
+        evaluate_track_b_rra_gate(payload)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [
+        ({"segment_names": "torso"}, "segment_names"),
+        ({"segment_names": ["pelvis", "torso", "femur_r", "femur_l"]}, "tuple"),
+        ({"segment_names": ()}, "segment_names"),
+        ({"segment_names": ("pelvis", "torso", "femur_r", 7)}, "segment_names"),
+        ({"segment_names": ("a", "a", "b", "c")}, "unique"),
+        ({"segment_names": (" pelvis", "torso", "femur_r", "femur_l")}, "padded"),
+        ({"swing_id": "  swing_rra_01 "}, "padded"),
+        ({"swing_id": ""}, "swing_id"),
+        ({"model_sha256": "B" * 64}, "model_sha256"),
+        ({"model_sha256": "b" * 63}, "model_sha256"),
+        ({"model_sha256": None}, "model_sha256"),
+        ({"converged": 1}, "converged"),
+        ({"converged": np.True_}, "converged"),
+        ({"track_id": None}, "track_id"),
+    ],
+)
+def test_payload_contract_is_checked_at_construction(
+    override: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(RraNumericContractError, match=match):
+        _make_payload(**override)
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [({"track_id": "track_a"}, "track_id"), ({"coordinate_frame": "y_up"}, "frame")],
+)
+def test_payload_identity_must_match_settings(
+    override: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(RraNumericContractError, match=match):
+        evaluate_track_b_rra_gate(_make_payload(**override))
+
+
+@pytest.mark.parametrize("settings", ["strict", {}, 3])
+def test_settings_must_be_a_settings_instance(settings: object) -> None:
+    with pytest.raises(RraSettingsError, match="RraReconciliationSettings"):
+        evaluate_track_b_rra_gate(_make_payload(), settings=settings)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Settings contract (defect 3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"max_total_mass_rel_delta": 50.0},
+        {"max_segment_mass_rel_delta": 1.5},
+        {"max_pelvis_force_rms_n": 100.0, "max_pelvis_force_peak_n": 1.0},
+        {"max_pelvis_moment_rms_nm": 20.0, "max_pelvis_moment_peak_nm": 15.0},
+        {"max_pelvis_force_rms_n": -1.0},
+        {"max_com_shift_m": float("inf")},
+        {"max_com_shift_m": True},
+        {"max_com_shift_m": np.True_},
+        {"max_com_shift_m": "0.025"},
+        {"min_nodes": 1},
+        {"min_nodes": 2.0},
+        {"min_nodes": True},
+        {"min_nodes": np.True_},
+        {"track_id": "  "},
+        {"track_id": " padded "},
+        {"bounds_status": "accepted"},
+    ],
+)
+def test_unusable_settings_are_rejected(overrides: dict[str, Any]) -> None:
     with pytest.raises(RraSettingsError):
-        RraReconciliationSettings(max_pelvis_force_rms_n=-1.0)
+        RraReconciliationSettings(**overrides)
 
-    with pytest.raises(RraSettingsError):
-        RraReconciliationSettings(min_nodes=1)
+
+def test_numpy_scalars_are_accepted_and_normalised() -> None:
+    settings = RraReconciliationSettings(
+        min_nodes=np.int64(3),  # type: ignore[arg-type]
+        max_com_shift_m=np.float32(0.02),  # type: ignore[arg-type]
+    )
+    assert type(settings.min_nodes) is int
+    assert settings.min_nodes == 3
+    assert type(settings.max_com_shift_m) is float
+    receipt = evaluate_track_b_rra_gate(_make_payload(), settings=settings)
+    assert receipt.passed is True
+
+
+# ---------------------------------------------------------------------------
+# Receipt postconditions (defects 6 and 7)
+# ---------------------------------------------------------------------------
+
+
+def _receipt_fields() -> dict[str, Any]:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    return {f.name: getattr(receipt, f.name) for f in dataclasses.fields(receipt)}
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"passed": False},
+        {"failure_reasons": ("x: 1 > 0",)},
+        {"pelvis_force_rms_n": float("nan")},
+        {"receipt_sha256": "Z" * 64},
+        {"model_sha256": "short"},
+    ],
+)
+def test_receipt_postconditions_raise(override: dict[str, Any]) -> None:
+    fields = _receipt_fields()
+    fields.update(override)
+    with pytest.raises(RraGateError):
+        RraGateReceiptV1(**fields)
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers instead of copies of the Moco gate (defect 5)
+# ---------------------------------------------------------------------------
+
+
+def test_both_gates_share_the_opensim_parity_helpers() -> None:
+    assert rra.SHA256_RE is gate_common.SHA256_RE
+    assert moco_tracking_gate.SHA256 is gate_common.SHA256_RE
+    for module in (rra, moco_tracking_gate):
+        assert not hasattr(module, "_receipt_hash"), module.__name__
+
+
+def test_gate_common_receipt_hash_normalises_negative_zero_and_tuples() -> None:
+    a = gate_common.receipt_sha256({"x": -0.0, "t": (1, 2), "d": {"y": 0.0}})
+    b = gate_common.receipt_sha256({"d": {"y": -0.0}, "t": [1, 2], "x": 0.0})
+    assert a == b
+
+
+def test_gate_common_row_norm_metrics_and_limit_failures() -> None:
+    rows = np.array([[3.0, 4.0, 0.0], [0.0, 0.0, 0.0]])
+    assert gate_common.row_norm_rms(rows) == pytest.approx(np.sqrt(12.5))
+    assert gate_common.row_norm_peak(rows) == pytest.approx(5.0)
+    reasons = gate_common.limit_failures([("a", 2.0, 1.0), ("b", 1.0, 1.0)])
+    assert reasons == ("a: 2 > 1.0",)
