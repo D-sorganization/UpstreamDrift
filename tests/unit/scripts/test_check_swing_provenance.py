@@ -7,6 +7,7 @@ the four 2026-10-11 matched swings recorded on issue #12642.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,24 @@ class TestClassifyRegeneration:
         with pytest.raises(ValueError, match="metric keys"):
             classify_regeneration({"fd": 1.0}, {"ik": 1.0})
 
+    @pytest.mark.parametrize(
+        ("recorded", "regenerated"),
+        [
+            ({}, {}),
+            ({"fd": True}, {"fd": 1.0}),
+            ({"fd": 1.0}, {"fd": True}),
+            ({"fd": "1.0"}, {"fd": 1.0}),
+            ({"fd": math.nan}, {"fd": math.nan}),
+            ({"fd": 1.0}, {"fd": math.inf}),
+        ],
+        ids=["empty", "bool-rec", "bool-regen", "str", "nan", "inf"],
+    )
+    def test_malformed_metrics_are_rejected(
+        self, recorded: dict[str, Any], regenerated: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="metrics_mm"):
+            classify_regeneration(recorded, regenerated)
+
     def test_negative_tolerance_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="tolerance"):
             classify_regeneration(_DRAKE_RECORDED, _DRAKE_REFIT, tolerance_mm=-0.1)
@@ -126,6 +145,35 @@ class TestAssessProvenance:
         result = assess_provenance(record)
         assert "artifacts[0].sha256" in result.missing
 
+    @pytest.mark.parametrize(
+        ("recorded", "regenerated", "field"),
+        [
+            ({}, {}, "recorded_metrics_mm"),
+            ({"fd": True}, {"fd": 1.0}, "recorded_metrics_mm"),
+            ({"fd": 1.0}, {"fd": True}, "regenerated_metrics_mm"),
+            ({"fd": "1.0"}, {"fd": 1.0}, "recorded_metrics_mm"),
+            ({"fd": math.nan}, {"fd": 1.0}, "recorded_metrics_mm"),
+            ({"fd": 1.0}, {"fd": math.inf}, "regenerated_metrics_mm"),
+            ({"fd": 1.0}, {"ik": 1.0}, "regenerated_metrics_mm"),
+            ([1.0], {"fd": 1.0}, "recorded_metrics_mm"),
+        ],
+        ids=["empty", "bool", "bool-regen", "str", "nan", "inf", "keys", "list"],
+    )
+    def test_malformed_metrics_fail_closed(
+        self, recorded: Any, regenerated: Any, field: str
+    ) -> None:
+        record = _record(
+            regeneration_check={
+                "recorded_metrics_mm": recorded,
+                "regenerated_metrics_mm": regenerated,
+            }
+        )
+        result = assess_provenance(record)
+        assert result.status is RegenerationStatus.INPUTS_LOST
+        assert f"regeneration_check.{field}" in result.missing
+        assert result.completeness < 1.0
+        assert result.unrecoverable is True
+
     def test_non_mapping_record_is_rejected(self) -> None:
         with pytest.raises(TypeError, match="mapping"):
             assess_provenance(["not", "a", "record"])  # type: ignore[arg-type]
@@ -146,3 +194,17 @@ class TestMain:
         del record["commit"]
         path = self._write(tmp_path / "provenance.json", record)
         assert main([str(path)]) == 1
+
+    def test_malformed_file_does_not_abort_multi_file_run(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        bad_json = tmp_path / "bad.json"
+        bad_json.write_text("{not json", encoding="utf-8")
+        not_mapping = tmp_path / "list.json"
+        not_mapping.write_text("[1, 2]", encoding="utf-8")
+        good = self._write(tmp_path / "good.json", _record())
+        assert main([str(bad_json), str(not_mapping), str(good)]) == 1
+        out = capsys.readouterr().out
+        assert "bad.json: error" in out
+        assert "list.json: error" in out
+        assert "good.json: swing=" in out
