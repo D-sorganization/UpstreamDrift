@@ -214,25 +214,11 @@ def _receipt_hash(body: dict[str, object], settings: RraReconciliationSettings) 
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def evaluate_track_b_rra_gate(
+def _extract_numeric_arrays(
     payload: RraPayloadV1,
-    *,
-    settings: RraReconciliationSettings | None = None,
-) -> RraGateReceiptV1:
-    """Gate Track B RRA mass adjustments and pelvis residual loads.
-
-    Raises:
-        RraSettingsError: If ``settings`` is not a valid :class:`RraReconciliationSettings`.
-        RraNumericContractError: If payload identity, shapes, dtypes, or values violate DbC.
-        RraGateError: If receipt postconditions fail.
-    """
-    cfg = RraReconciliationSettings() if settings is None else settings
-    if not isinstance(cfg, RraReconciliationSettings):
-        raise RraSettingsError("settings must be an RraReconciliationSettings instance")
-
-    _validate_identity(payload, cfg)
-    n_segments = len(payload.segment_names)
-
+    cfg: RraReconciliationSettings,
+    n_segments: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     pre_masses = _f64_array(
         "pre_rra_masses_kg",
         payload.pre_rra_masses_kg,
@@ -270,65 +256,120 @@ def evaluate_track_b_rra_gate(
         raise RraNumericContractError(
             f"pelvis residual arrays must share N >= {cfg.min_nodes} nodes"
         )
+    return pre_masses, post_masses, com_shift, force_n, moment_nm
 
-    seg_rel_delta = float(np.max(np.abs(post_masses - pre_masses) / pre_masses))
+
+def _compute_rra_metrics(
+    pre_masses: np.ndarray,
+    post_masses: np.ndarray,
+    com_shift: np.ndarray,
+    force_n: np.ndarray,
+    moment_nm: np.ndarray,
+) -> dict[str, float]:
     pre_total = float(np.sum(pre_masses))
     post_total = float(np.sum(post_masses))
     total_abs_delta = abs(post_total - pre_total)
-    total_rel_delta = total_abs_delta / pre_total
-    max_com_shift = float(np.max(np.linalg.norm(com_shift, axis=1)))
-
     force_norms = np.linalg.norm(force_n, axis=1)
     moment_norms = np.linalg.norm(moment_nm, axis=1)
-    force_rms = float(np.sqrt(np.mean(np.square(force_norms))))
-    force_peak = float(np.max(force_norms))
-    moment_rms = float(np.sqrt(np.mean(np.square(moment_norms))))
-    moment_peak = float(np.max(moment_norms))
+    return {
+        "max_segment_mass_rel_delta": float(
+            np.max(np.abs(post_masses - pre_masses) / pre_masses)
+        ),
+        "total_mass_rel_delta": total_abs_delta / pre_total,
+        "total_mass_abs_delta_kg": total_abs_delta,
+        "max_com_shift_m": float(np.max(np.linalg.norm(com_shift, axis=1))),
+        "pelvis_force_rms_n": float(np.sqrt(np.mean(np.square(force_norms)))),
+        "pelvis_force_peak_n": float(np.max(force_norms)),
+        "pelvis_moment_rms_nm": float(np.sqrt(np.mean(np.square(moment_norms)))),
+        "pelvis_moment_peak_nm": float(np.max(moment_norms)),
+    }
 
+
+def _collect_failure_reasons(
+    converged: bool,
+    metrics: dict[str, float],
+    cfg: RraReconciliationSettings,
+) -> tuple[str, ...]:
     reasons: list[str] = []
-    if not payload.converged:
+    if not converged:
         reasons.append("not_converged: RRA solver did not converge")
-
     checks = (
         (
             "max_segment_mass_rel_delta",
-            seg_rel_delta,
+            metrics["max_segment_mass_rel_delta"],
             cfg.max_segment_mass_rel_delta,
         ),
         (
             "max_total_mass_rel_delta",
-            total_rel_delta,
+            metrics["total_mass_rel_delta"],
             cfg.max_total_mass_rel_delta,
         ),
         (
             "max_total_mass_abs_delta_kg",
-            total_abs_delta,
+            metrics["total_mass_abs_delta_kg"],
             cfg.max_total_mass_abs_delta_kg,
         ),
-        ("max_com_shift_m", max_com_shift, cfg.max_com_shift_m),
-        ("pelvis_force_rms_n", force_rms, cfg.max_pelvis_force_rms_n),
-        ("pelvis_force_peak_n", force_peak, cfg.max_pelvis_force_peak_n),
-        ("pelvis_moment_rms_nm", moment_rms, cfg.max_pelvis_moment_rms_nm),
-        ("pelvis_moment_peak_nm", moment_peak, cfg.max_pelvis_moment_peak_nm),
+        ("max_com_shift_m", metrics["max_com_shift_m"], cfg.max_com_shift_m),
+        (
+            "pelvis_force_rms_n",
+            metrics["pelvis_force_rms_n"],
+            cfg.max_pelvis_force_rms_n,
+        ),
+        (
+            "pelvis_force_peak_n",
+            metrics["pelvis_force_peak_n"],
+            cfg.max_pelvis_force_peak_n,
+        ),
+        (
+            "pelvis_moment_rms_nm",
+            metrics["pelvis_moment_rms_nm"],
+            cfg.max_pelvis_moment_rms_nm,
+        ),
+        (
+            "pelvis_moment_peak_nm",
+            metrics["pelvis_moment_peak_nm"],
+            cfg.max_pelvis_moment_peak_nm,
+        ),
     )
     for label, measured, limit in checks:
         if measured > limit:
             reasons.append(f"{label}: {measured:.12g} > {limit}")
+    return tuple(reasons)
+
+
+def evaluate_track_b_rra_gate(
+    payload: RraPayloadV1,
+    *,
+    settings: RraReconciliationSettings | None = None,
+) -> RraGateReceiptV1:
+    """Gate Track B RRA mass adjustments and pelvis residual loads.
+
+    Raises:
+        RraSettingsError: If ``settings`` is not a valid :class:`RraReconciliationSettings`.
+        RraNumericContractError: If payload identity, shapes, dtypes, or values violate DbC.
+        RraGateError: If receipt postconditions fail.
+    """
+    cfg = RraReconciliationSettings() if settings is None else settings
+    if not isinstance(cfg, RraReconciliationSettings):
+        raise RraSettingsError("settings must be an RraReconciliationSettings instance")
+
+    _validate_identity(payload, cfg)
+    n_segments = len(payload.segment_names)
+    pre_masses, post_masses, com_shift, force_n, moment_nm = _extract_numeric_arrays(
+        payload, cfg, n_segments
+    )
+    metrics = _compute_rra_metrics(
+        pre_masses, post_masses, com_shift, force_n, moment_nm
+    )
+    reasons = _collect_failure_reasons(payload.converged, metrics, cfg)
 
     body: dict[str, object] = {
         "swing_id": payload.swing_id,
         "n_segments": n_segments,
         "n_nodes": int(force_n.shape[0]),
         "passed": len(reasons) == 0,
-        "failure_reasons": tuple(reasons),
-        "max_segment_mass_rel_delta": seg_rel_delta,
-        "total_mass_rel_delta": total_rel_delta,
-        "total_mass_abs_delta_kg": total_abs_delta,
-        "max_com_shift_m": max_com_shift,
-        "pelvis_force_rms_n": force_rms,
-        "pelvis_force_peak_n": force_peak,
-        "pelvis_moment_rms_nm": moment_rms,
-        "pelvis_moment_peak_nm": moment_peak,
+        "failure_reasons": reasons,
+        **metrics,
     }
     digest = _receipt_hash(body, cfg)
     return RraGateReceiptV1(**body, receipt_sha256=digest)  # type: ignore[arg-type]
