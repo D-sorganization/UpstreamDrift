@@ -7,6 +7,7 @@ the rings below are synthetic float64 cuffs, so the gate runs offline.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 
 import numpy as np
 import pytest
@@ -26,7 +27,10 @@ from src.shared.python.model_appearance.hand_backends.wrist_blend_gate import (
 pytestmark = pytest.mark.unit
 
 _Q = load_hand_visual_quality()
-_RAW = _Q["blended_wrist_gate_15329"]
+_RAW_SECTION = _Q["blended_wrist_gate_15329"]
+if not isinstance(_RAW_SECTION, Mapping):
+    raise TypeError("blended_wrist_gate_15329 must be a mapping")
+_RAW: Mapping[str, object] = _RAW_SECTION
 _CFG = WristBlendGateConfig.from_mapping(_RAW)
 _REST_EDGE_M = 0.010
 _CUFF_RADIUS_M = 0.028
@@ -220,3 +224,54 @@ def test_config_rejects_nan_bool_and_inverted_stretch() -> None:
     missing = {k: v for k, v in _RAW.items() if k != "max_cuff_dihedral_step_deg"}
     with pytest.raises(ValueError):
         WristBlendGateConfig.from_mapping(missing)
+
+
+# Review 6379951358: a metric that cannot be compared must not pass the gate.
+_CUFF_FIELDS = tuple(f.name for f in dataclasses.fields(CuffStepMetric))
+
+
+def _metric_kwargs() -> dict[str, object]:
+    metric = _measure(_smooth(), _CFG.wrist_bend_sweep_deg[-1])
+    return {name: getattr(metric, name) for name in _CUFF_FIELDS}
+
+
+@pytest.mark.parametrize("field", _CUFF_FIELDS)
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (-1.0, ValueError),
+        (True, TypeError),
+        (np.True_, TypeError),
+        ("0.1", TypeError),
+    ],
+)
+def test_cuff_metric_rejects_unusable_values(
+    field: str, bad: object, error: type[Exception]
+) -> None:
+    with pytest.raises(error, match=field):
+        CuffStepMetric(**{**_metric_kwargs(), field: bad})  # type: ignore[arg-type]
+
+
+def test_cuff_metric_rejects_an_inverted_stretch_band() -> None:
+    kwargs = _metric_kwargs()
+    kwargs["max_edge_stretch"] = 0.5 * float(kwargs["min_edge_stretch"])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="min_edge_stretch"):
+        CuffStepMetric(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("key", list(_smooth()))
+@pytest.mark.parametrize(
+    "convert",
+    [
+        pytest.param(lambda a: a > 0, id="bool"),
+        pytest.param(lambda a: a.astype(np.complex128), id="complex"),
+        pytest.param(lambda a: a.astype(object), id="object"),
+    ],
+)
+def test_measure_rejects_non_real_rings(key: str, convert: object) -> None:
+    rings = _smooth()
+    rings[key] = convert(rings[key])  # type: ignore[operator]
+    with pytest.raises(TypeError, match=key):
+        _measure(rings, _CFG.wrist_bend_sweep_deg[-1])

@@ -27,6 +27,12 @@ _MARGIN_FLOORS = (
     ("trail_elbow_margin_deg", "min_trail_elbow_margin_deg"),
     ("trail_elbow_flexion_deg", "min_trail_elbow_flexion_deg"),
 )
+_CUFF_NON_NEGATIVE_FIELDS = (
+    "wrist_bend_deg",
+    "max_radial_step_m",
+    "max_dihedral_step_deg",
+)
+_CUFF_STRETCH_FIELDS = ("min_edge_stretch", "max_edge_stretch")
 
 
 def _require_finite_float(name: str, value: object) -> float:
@@ -102,6 +108,18 @@ class CuffStepMetric:
     min_edge_stretch: float
     max_edge_stretch: float
 
+    def __post_init__(self) -> None:
+        """Fail closed: NaN would make every gate comparison silently false."""
+        for name in _CUFF_NON_NEGATIVE_FIELDS:
+            _require_positive(name, getattr(self, name), allow_zero=True)
+        for name in _CUFF_STRETCH_FIELDS:
+            _require_positive(name, getattr(self, name))
+        if self.min_edge_stretch > self.max_edge_stretch:
+            raise ValueError(
+                f"min_edge_stretch {self.min_edge_stretch} exceeds "
+                f"max_edge_stretch {self.max_edge_stretch}"
+            )
+
 
 @dataclass(frozen=True)
 class SwingPhaseMarginSample:
@@ -132,8 +150,14 @@ class SwingMarginReport:
 def _require_ring(
     name: str, ring: object, shape: tuple[int, ...] | None, *, unit: bool = False
 ) -> NDArray:
-    """Finite ``(N>=4, 3)`` float64 copy; rows normalised when ``unit``."""
-    arr = np.asarray(ring, dtype=np.float64)
+    """Finite ``(N>=4, 3)`` float64 copy; rows normalised when ``unit``.
+
+    Bool, complex and object arrays are a ``TypeError`` before any coercion.
+    """
+    raw = np.asarray(ring)
+    if raw.dtype.kind not in "iuf":
+        raise TypeError(f"{name} must be a real numeric array, got {raw.dtype}")
+    arr = np.array(raw, dtype=np.float64, copy=True)
     if arr.ndim != 2 or arr.shape[1] != 3 or arr.shape[0] < _MIN_RING_VERTICES:
         raise ValueError(
             f"{name} must be (N>={_MIN_RING_VERTICES}, 3), got {arr.shape}"
