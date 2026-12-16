@@ -52,6 +52,26 @@ class ContactPoint:
     foot: str = "r"
 
 
+@dataclass(frozen=True)
+class TemporalWrenchConfig:
+    """Settings for temporal continuity regularization and exact net-wrench preservation."""
+
+    prev_forces: np.ndarray | None = None
+    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT
+    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE
+
+    def __post_init__(self) -> None:
+        require(
+            bool(np.isfinite(self.temporal_weight)) and self.temporal_weight >= 0.0,
+            "temporal_weight must be finite and non-negative",
+        )
+        require(
+            bool(np.isfinite(self.wrench_equality_scale))
+            and self.wrench_equality_scale > 0.0,
+            "wrench_equality_scale must be finite and positive",
+        )
+
+
 def default_contact_points(
     sole_offset_m: float = DEFAULT_SOLE_OFFSET_M,
 ) -> tuple[ContactPoint, ...]:
@@ -88,6 +108,37 @@ def friction_generators(mu: float) -> np.ndarray:
     )
 
 
+def _build_contact_nnls_system(
+    required: np.ndarray,
+    cols: np.ndarray,
+    idx: list[int],
+    gens: np.ndarray,
+    ridge: float,
+    cfg: TemporalWrenchConfig,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assemble weighted NNLS system with exact net-wrench equality and temporal prior."""
+    prior = np.zeros(cols.shape[1])
+    prior[: 4 * len(idx)] = max(float(required[4]), 0.0) / (4.0 * len(idx))
+    a_blocks = [
+        cfg.wrench_equality_scale * cols,
+        np.sqrt(ridge) * np.eye(cols.shape[1]),
+    ]
+    b_blocks = [
+        cfg.wrench_equality_scale * required,
+        np.sqrt(ridge) * prior,
+    ]
+    if cfg.prev_forces is not None and cfg.temporal_weight > 0.0:
+        temp_mat = np.zeros((3 * len(idx), cols.shape[1]))
+        temp_rhs = np.zeros(3 * len(idx))
+        for slot, i in enumerate(idx):
+            temp_mat[3 * slot : 3 * slot + 3, 4 * slot : 4 * slot + 4] = gens.T
+            temp_rhs[3 * slot : 3 * slot + 3] = cfg.prev_forces[i]
+        sqrt_tw = np.sqrt(cfg.temporal_weight)
+        a_blocks.append(sqrt_tw * temp_mat)
+        b_blocks.append(sqrt_tw * temp_rhs)
+    return np.vstack(a_blocks), np.concatenate(b_blocks)
+
+
 def solve_contact_forces(
     required: np.ndarray,
     jacobians: np.ndarray,
@@ -97,9 +148,7 @@ def solve_contact_forces(
     spin_generalised: np.ndarray | None = None,
     mu: float = DEFAULT_FRICTION,
     ridge: float = 1e-4,
-    prev_forces: np.ndarray | None = None,
-    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT,
-    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE,
+    temporal: TemporalWrenchConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Find non-negative-vertical, friction-limited point forces for one frame.
 
@@ -113,11 +162,8 @@ def solve_contact_forces(
         mu: friction coefficient (pyramid half-width per unit normal force).
         ridge: Tikhonov weight pulling the pyramid weights towards an equal
             share of the required vertical force (tie-break prior).
-        prev_forces: optional ``(n_points, 3)`` point forces from the previous
-            frame for temporal continuity regularization ``lambda * ||w_k - w_{k-1}||^2``.
-        temporal_weight: non-negative weight on temporal continuity regularization.
-        wrench_equality_scale: positive scale on net-wrench equality rows so exact
-            net-wrench preservation dominates regularization when feasible.
+        temporal: optional ``TemporalWrenchConfig`` for temporal continuity
+            regularization ``lambda * ||w_k - w_{k-1}||^2`` and equality scaling.
 
     Returns:
         ``(forces (n, 3), spin (n,), residual_norm)``.  The spin moment of a foot
@@ -134,17 +180,11 @@ def solve_contact_forces(
     n = jacobians.shape[0]
     require(active.shape == (n,), "active must have shape (n,)")
     require(ridge > 0.0, "ridge must be positive")
-    require(
-        bool(np.isfinite(temporal_weight)) and temporal_weight >= 0.0,
-        "temporal_weight must be finite and non-negative",
-    )
-    require(
-        bool(np.isfinite(wrench_equality_scale)) and wrench_equality_scale > 0.0,
-        "wrench_equality_scale must be finite and positive",
-    )
-    if prev_forces is not None:
+    cfg = temporal or TemporalWrenchConfig()
+    if cfg.prev_forces is not None:
         require(
-            prev_forces.shape == (n, 3) and bool(np.all(np.isfinite(prev_forces))),
+            cfg.prev_forces.shape == (n, 3)
+            and bool(np.all(np.isfinite(cfg.prev_forces))),
             "prev_forces must have finite shape (n, 3)",
         )
     gens = friction_generators(mu)
@@ -161,30 +201,7 @@ def solve_contact_forces(
             spin_owner.append(owner)
             blocks.append(np.column_stack([spin_generalised, -spin_generalised]))
     cols = np.concatenate(blocks, axis=1)
-    # Prior: share the required vertical force equally over the active pyramid
-    # edges (mid-foot centre of pressure, equal loading) instead of min-norm,
-    # which would concentrate the load on a few edge points.
-    prior = np.zeros(cols.shape[1])
-    prior[: 4 * len(idx)] = max(float(required[4]), 0.0) / (4.0 * len(idx))
-    a_blocks = [
-        wrench_equality_scale * cols,
-        np.sqrt(ridge) * np.eye(cols.shape[1]),
-    ]
-    b_blocks = [
-        wrench_equality_scale * required,
-        np.sqrt(ridge) * prior,
-    ]
-    if prev_forces is not None and temporal_weight > 0.0:
-        temp_mat = np.zeros((3 * len(idx), cols.shape[1]))
-        temp_rhs = np.zeros(3 * len(idx))
-        for slot, i in enumerate(idx):
-            temp_mat[3 * slot : 3 * slot + 3, 4 * slot : 4 * slot + 4] = gens.T
-            temp_rhs[3 * slot : 3 * slot + 3] = prev_forces[i]
-        sqrt_tw = np.sqrt(temporal_weight)
-        a_blocks.append(sqrt_tw * temp_mat)
-        b_blocks.append(sqrt_tw * temp_rhs)
-    a = np.vstack(a_blocks)
-    b = np.concatenate(b_blocks)
+    a, b = _build_contact_nnls_system(required, cols, idx, gens, ridge, cfg)
     lam, _ = nnls(a, b, maxiter=4000)
     for slot, i in enumerate(idx):
         forces[i] = gens.T @ lam[4 * slot : 4 * slot + 4]
@@ -300,8 +317,6 @@ def estimate_ground_reactions(
     mu: float = DEFAULT_FRICTION,
     height_tol_m: float = DEFAULT_CONTACT_HEIGHT_TOL_M,
     ridge: float = DEFAULT_RIDGE,
-    temporal_weight: float = DEFAULT_TEMPORAL_WEIGHT,
-    wrench_equality_scale: float = DEFAULT_WRENCH_EQUALITY_SCALE,
     keep_external: bool = False,
 ) -> dict[str, Any]:
     """Estimate point ground-reaction forces from prescribed kinematics.
@@ -314,8 +329,6 @@ def estimate_ground_reactions(
         mu: friction coefficient.
         height_tol_m: a point is in contact when within this of the floor.
         ridge: min-norm weight spreading force over the available sole points.
-        temporal_weight: non-negative weight on temporal continuity regularization.
-        wrench_equality_scale: positive scale on net-wrench equality rows.
         keep_external: leave ``ExternalForce`` elements already in ``model``
             (e.g. a club hand wrench) applied, so the ground supplies only
             what they do not; the state time is then set per frame.
@@ -377,9 +390,7 @@ def estimate_ground_reactions(
             spin_generalised=spin_gen,
             mu=mu,
             ridge=ridge,
-            prev_forces=forces[k - 1] if k > 0 else None,
-            temporal_weight=temporal_weight,
-            wrench_equality_scale=wrench_equality_scale,
+            temporal=TemporalWrenchConfig(prev_forces=forces[k - 1] if k > 0 else None),
         )
     floor_y = float(world[:, :, 1].min())
     act = world[:, :, 1] <= floor_y + height_tol_m

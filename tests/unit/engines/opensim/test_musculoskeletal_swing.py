@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from src.engines.physics_engines.opensim.python import musculoskeletal_swing as ms
 from src.engines.physics_engines.opensim.python.musculoskeletal_grf import (
+    TemporalWrenchConfig,
     default_contact_points,
     friction_generators,
     solve_contact_forces,
@@ -142,8 +143,7 @@ def test_solve_contact_forces_temporal_regularization_preserves_exact_net_wrench
         required,
         jac,
         np.array([True, True]),
-        prev_forces=prev_forces,
-        temporal_weight=10.0,
+        temporal=TemporalWrenchConfig(prev_forces=prev_forces, temporal_weight=10.0),
     )
     assert resid < 1e-6
     assert np.linalg.norm(forces - prev_forces) < 5.0
@@ -155,14 +155,22 @@ def test_solve_contact_forces_validates_temporal_preconditions() -> None:
     jac = _vertical_jacobian()
     active = np.array([True])
     with pytest.raises(ValueError, match="temporal_weight"):
-        solve_contact_forces(required, jac, active, temporal_weight=-1.0)
+        TemporalWrenchConfig(temporal_weight=-1.0)
     with pytest.raises(ValueError, match="wrench_equality_scale"):
-        solve_contact_forces(required, jac, active, wrench_equality_scale=0.0)
-    with pytest.raises(ValueError, match="prev_forces"):
-        solve_contact_forces(required, jac, active, prev_forces=np.zeros((2, 3)))
+        TemporalWrenchConfig(wrench_equality_scale=0.0)
     with pytest.raises(ValueError, match="prev_forces"):
         solve_contact_forces(
-            required, jac, active, prev_forces=np.array([[0.0, np.nan, 0.0]])
+            required,
+            jac,
+            active,
+            temporal=TemporalWrenchConfig(prev_forces=np.zeros((2, 3))),
+        )
+    with pytest.raises(ValueError, match="prev_forces"):
+        solve_contact_forces(
+            required,
+            jac,
+            active,
+            temporal=TemporalWrenchConfig(prev_forces=np.array([[0.0, np.nan, 0.0]])),
         )
 
 
