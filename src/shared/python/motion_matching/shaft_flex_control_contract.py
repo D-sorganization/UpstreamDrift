@@ -239,6 +239,7 @@ class ShaftFlexControlController:
 
     @property
     def state(self) -> ShaftFlexControlState:
+        """Return the current committed, immutable shaft-flex control state."""
         return self._state
 
     def _commit(self, **changes: Any) -> ShaftFlexControlState:
