@@ -72,16 +72,20 @@ class HeadBaseHold(Protocol):
     """The export settings ``narrow_head_base`` reads, in metres."""
 
     @property
-    def head_base_height_m(self) -> float: ...
+    def head_base_height_m(self) -> float:
+        """Height above the neck joint below which the base is held, in metres."""
 
     @property
-    def head_base_jaw_height_m(self) -> float: ...
+    def head_base_jaw_height_m(self) -> float:
+        """Height of the jaw line above the neck joint on the neck axis, in metres."""
 
     @property
-    def head_base_jaw_slope(self) -> float: ...
+    def head_base_jaw_slope(self) -> float:
+        """Drop of the jaw line per metre forward (+x), dimensionless."""
 
     @property
-    def head_base_flare_m(self) -> float: ...
+    def head_base_flare_m(self) -> float:
+        """Band below the jaw line over which the hold lets go, in metres."""
 
 
 _BOUNDARY_FIELDS = (
