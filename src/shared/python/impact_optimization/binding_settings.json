@@ -1,0 +1,6 @@
+{
+  "binding_utilisation_threshold": 0.98,
+  "sources": {
+    "binding_utilisation_threshold": "Fraction of a joint's torque capacity (PhysiologicalEnvelope.utilisation) at or above which SHOW-C3 (#14559) reports the joint as a binding constraint. 0.98 is the value the envelope, the matched-model solver and the reduced-plant facade each hard-coded before this setting; it is a reporting margin chosen so a projected torque that sits at the clip still reads as binding despite interpolation and rounding, not a measured quantity. It changes only what is reported, never the search."
+  }
+}
