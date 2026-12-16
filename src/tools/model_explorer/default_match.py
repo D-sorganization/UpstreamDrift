@@ -26,6 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.tools.model_explorer.demo_bundle_contract import (
+    FallbackResolution,
+    resolve_bundle_with_legacy_fallback,
+)
 
 BUNDLE_ENV = "UD_DEFAULT_MATCH_BUNDLE"
 CONFIG_ENV = "UD_MATCHED_SWINGS_CONFIG"
@@ -34,6 +38,9 @@ CONFIG_FILE_NAME = "matched_swings.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEMO_BUNDLE = REPO_ROOT / "docs/development/full_body_models/evidence/trunk_visuals"
 DEMO_BUNDLE /= "driver_v2_bundle.npz"
+#: Where the current-model (skinned) demo bundle lands (#15648, plan item 4).
+DEMO_BUNDLE_SKINNED = DEMO_BUNDLE.with_name("driver_skinned_v2_bundle.npz")
+LEGACY_ASSETS = REPO_ROOT / "src/config/golfer_model_legacy_assets.json"
 DEMO_NAME = "Demo driver swing (committed evidence, not the best match)"
 DEFAULT_NAME = "Default matched swing"
 logger = get_logger(__name__)
@@ -116,6 +123,20 @@ def match_scenarios(environ: Mapping[str, str] | None = None) -> list[MatchScena
     if not unique and DEMO_BUNDLE.is_file():
         unique.append(MatchScenario(DEMO_NAME, DEMO_BUNDLE, "demo"))
     return unique
+
+
+def resolve_demo_bundle() -> FallbackResolution:
+    """The committed demo bundle, preferring the current golfer model.
+
+    Falls back to the legacy trunk-visual bundle with a ``DeprecationWarning``
+    until the skinned demo bundle is committed (#15648).
+    """
+    return resolve_bundle_with_legacy_fallback(
+        DEMO_BUNDLE_SKINNED,
+        DEMO_BUNDLE,
+        repo_root=REPO_ROOT,
+        legacy_assets_path=LEGACY_ASSETS,
+    )
 
 
 def default_match(environ: Mapping[str, str] | None = None) -> MatchScenario | None:
