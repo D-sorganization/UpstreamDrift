@@ -137,10 +137,15 @@ class FrameParityReceipt:
     def __post_init__(self) -> None:
         if self.passed != (not self.failure_reasons):
             raise OpenSimFrameParityError("passed must equal (no failure_reasons)")
-        if self.point_errors_m.flags.writeable:
+        if _is_writeable(self.point_errors_m):
             raise OpenSimFrameParityError("point_errors_m must be read-only")
         if self.worst_point not in self.point_names:
             raise OpenSimFrameParityError("worst_point must be one of point_names")
+
+
+def _is_writeable(array: FloatVector) -> bool:
+    """Return True when ``array`` can still be modified in place."""
+    return bool(array.flags.writeable)
 
 
 def _point_names(names: object, n_min: int) -> tuple[str, ...]:

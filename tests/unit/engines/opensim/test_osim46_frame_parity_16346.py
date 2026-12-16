@@ -211,6 +211,17 @@ def test_caller_arrays_are_not_mutated_and_receipt_is_read_only() -> None:
     assert not receipt.point_errors_m.flags.writeable
 
 
+def test_receipt_refuses_a_writeable_error_array() -> None:
+    """A receipt built around a still-writeable error array breaks its read-only contract."""
+    receipt = _verify(
+        opensim_points_y_up=_opensim_y_up(), reference_points_z_up=REFERENCE_Z_UP
+    )
+    writeable = np.array(receipt.point_errors_m, dtype=np.float64)
+    assert writeable.flags.writeable
+    with pytest.raises(OpenSimFrameParityError, match="read-only"):
+        replace(receipt, point_errors_m=writeable)
+
+
 # ---------------------------------------------------------------------------
 # Input contract
 # ---------------------------------------------------------------------------
