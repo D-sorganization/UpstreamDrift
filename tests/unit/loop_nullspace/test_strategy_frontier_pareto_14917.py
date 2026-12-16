@@ -163,3 +163,12 @@ def test_point_and_front_preconditions_fail_closed() -> None:
         nondominated_front([(1.0, 2.0)])  # type: ignore[list-item]
     with pytest.raises(ValueError, match="dimension"):
         check_relaxation_monotone([_pt("x", 1.0)], [_pt("y", 1.0, 2.0)])
+
+
+def test_integers_too_large_for_float_fail_closed_as_value_error() -> None:
+    # math.isfinite/float() raise OverflowError (not a ValueError) on such ints.
+    huge = 10**400
+    with pytest.raises(ValueError, match="objectives"):
+        FrontierPoint("x", (1.0, huge))
+    with pytest.raises(ValueError, match="atol"):
+        check_relaxation_monotone(TIGHT, TIGHT, atol=huge)

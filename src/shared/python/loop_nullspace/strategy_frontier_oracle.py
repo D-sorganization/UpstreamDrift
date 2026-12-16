@@ -45,13 +45,27 @@ class FrontierOracleError(ValueError):
     """A front property the oracle checks was violated."""
 
 
+def _finite_real(value: object, name: str) -> float:
+    """Return ``value`` as a finite ``float``; reject bool, non-real, NaN and inf.
+
+    An integer too large for a ``float`` makes ``float()`` raise
+    ``OverflowError``; it is re-raised as ``ValueError`` so every non-finite
+    input fails closed with the same exception type.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real number, not {type(value).__name__}")
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite, got an out-of-range value") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return result
+
+
 def _finite_objective(value: object) -> float:
     """Return ``value`` as ``float``; reject bool, non-real, NaN and inf first."""
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
-        raise TypeError(f"objectives must be real numbers, not {type(value).__name__}")
-    if not math.isfinite(value):
-        raise ValueError(f"objectives must be finite, got {value!r}")
-    return float(value)
+    return _finite_real(value, "objectives")
 
 
 @dataclass(frozen=True)
@@ -141,11 +155,10 @@ def nondominated_front(points: Iterable[FrontierPoint]) -> tuple[FrontierPoint, 
 
 
 def _validated_atol(atol: object) -> float:
-    if isinstance(atol, (bool, np.bool_)) or not isinstance(atol, Real):
-        raise TypeError("atol must be a real number")
-    if not math.isfinite(atol) or atol < 0:
+    tol = _finite_real(atol, "atol")
+    if tol < 0:
         raise ValueError(f"atol must be finite and non-negative, got {atol!r}")
-    return float(atol)
+    return tol
 
 
 def check_relaxation_monotone(
