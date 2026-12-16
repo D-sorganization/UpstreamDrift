@@ -52,7 +52,8 @@ def _chain() -> DeliveryMetrics:
 def _rigid(
     *, logged: bool = True, reason: str = "F2_rigid_baseline"
 ) -> DeliveryMetrics:
-    return DeliveryMetrics(
+    return dataclasses.replace(
+        _chain(),
         head_speed_mps=np.float64(48.1),
         dynamic_loft_rad=np.float64(0.2182),
         launch_rad=np.float64(0.1920),
@@ -60,8 +61,6 @@ def _rigid(
         carry_m=np.float64(236.0),
         tracking_rmse_m=np.float64(0.0079),
         shaft_mode="ballpark_rigid",
-        flex_rating="Stiff",
-        ei_profile_provenance="default_not_measured",
         fallback_logged=logged,
         fallback_reason=reason,
     )
@@ -161,12 +160,6 @@ def test_negative_non_negative_metrics_rejected(field: str, unit: str) -> None:
         compare_chain_vs_rigid_delivery("driver", _chain(), bad)
 
 
-def test_blank_club_id_rejected() -> None:
-    """AC-04: club_id must be a non-empty string."""
-    with pytest.raises(ValueError, match="club_id"):
-        compare_chain_vs_rigid_delivery("  ", _chain(), _rigid())
-
-
 def test_f5_envelope_passes_with_all_disclosures_and_zero_grip_drift() -> None:
     """AC-03: the valid envelope passes and echoes the verified flags."""
     verdict = verify_flex_sweep_disclosure_envelope(_envelope())
@@ -183,14 +176,8 @@ def test_f5_envelope_passes_with_all_disclosures_and_zero_grip_drift() -> None:
             {"disclosure_flags": frozenset({"prescribed_hands_no_adaptation"})},
             "disclosure",
         ),
-        (
-            {
-                "disclosure_texts": dict.fromkeys(
-                    ("prescribed_hands_no_adaptation",), "x"
-                )
-            },
-            "disclosure text",
-        ),
+        ({"disclosure_texts": {}}, "disclosure text"),
+        ({"club_id": "  "}, "club_id"),
         ({"max_grip_deviation_m": np.float64(1e-6)}, r"max_grip_deviation_m.*m"),
         ({"max_grip_deviation_m": float("nan")}, r"max_grip_deviation_m \(m\)"),
         ({"ei_profile_provenance": "measured_bench_ei_v1"}, "default_not_measured"),

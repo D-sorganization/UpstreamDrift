@@ -1,19 +1,10 @@
 """Rigid-vs-flexible comparison and disclosure envelope gate (#15684 Slice 5).
 
-F2: :func:`compare_chain_vs_rigid_delivery` compares the canonical Stiff chain
-shaft delivery against an explicit ``ballpark_rigid`` fallback and returns the
-signed SI deltas ``chain - rigid`` in the ``z_up_rh`` frame. The rigid side must
-be logged with a reason, and every comparison emits one WARNING, so a rigid
-fallback is never silent.
-
-F5: :func:`verify_flex_sweep_disclosure_envelope` passes an open-loop flex sweep
-only when the prescribed grip track is replayed exactly (``0.0`` m grip
-deviation), the EI profile is the ``default_not_measured`` default, and all
-three modeling-limit disclosures are present with non-blank text.
-
-Checks raise ``ValueError`` directly instead of using ``contracts.require``,
-because that helper is disabled under ``python -O`` and these gates must not be.
-Headless: no Qt, no printing.
+F2 compares the canonical Stiff chain against an explicit, logged
+``ballpark_rigid`` fallback (signed SI deltas ``chain - rigid``, ``z_up_rh``).
+F5 passes an open-loop flex sweep only with exactly 0.0 m grip deviation,
+``default_not_measured`` EI and all three modeling-limit disclosures. Checks
+raise ``ValueError`` directly: ``contracts.require`` is off under ``python -O``.
 """
 
 from __future__ import annotations
@@ -42,15 +33,15 @@ REQUIRED_DISCLOSURE_FLAGS: frozenset[str] = frozenset(
     }
 )
 
-# (field, unit, bound) per delivery metric; bound is "positive", "non_negative"
+# (field, unit, bound) per delivery metric; bound is ">" or ">=" against 0.0,
 # or "" (finite only). Order fixes the order of the comparison deltas.
 _METRIC_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("head_speed_mps", "m/s", "positive"),
+    ("head_speed_mps", "m/s", ">"),
     ("dynamic_loft_rad", "rad", ""),
     ("launch_rad", "rad", ""),
-    ("spin_rpm", "rpm", "non_negative"),
-    ("carry_m", "m", "non_negative"),
-    ("tracking_rmse_m", "m", "non_negative"),
+    ("spin_rpm", "rpm", ">="),
+    ("carry_m", "m", ">="),
+    ("tracking_rmse_m", "m", ">="),
 )
 
 
@@ -121,28 +112,22 @@ def _check(condition: bool, message: str) -> None:
 
 
 def _finite_f64(value: object, name: str, unit: str, bound: str = "") -> np.float64:
-    """Validate a real scalar before coercion and return it as ``np.float64``.
-
-    Rejects bool, None and non-numeric types before coercion, then NaN/Inf, then
-    the *bound* (``"positive"``, ``"non_negative"`` or ``""``).
-    """
+    """Reject bool/None/non-numeric before coercion, then NaN/Inf, then *bound*."""
     _check(
         not isinstance(value, bool)
         and isinstance(value, (int, float, np.integer, np.floating)),
         f"{name} ({unit}) must be a real numeric scalar, got {type(value).__name__}",
     )
-    coerced = np.float64(value)  # type: ignore[arg-type]
-    _check(math.isfinite(coerced), f"{name} ({unit}) must be finite, got {coerced}")
-    if bound == "positive":
-        _check(
-            bool(coerced > 0.0), f"{name} ({unit}) must be > 0.0 {unit}, got {coerced}"
-        )
-    elif bound == "non_negative":
-        _check(
-            bool(coerced >= 0.0),
-            f"{name} ({unit}) must be >= 0.0 {unit}, got {coerced}",
-        )
-    return coerced
+    x = float(value)  # type: ignore[arg-type]
+    _check(math.isfinite(x), f"{name} ({unit}) must be finite, got {x}")
+    if bound:
+        ok = x > 0.0 if bound == ">" else x >= 0.0
+        _check(ok, f"{name} ({unit}) must be {bound} 0.0 {unit}, got {x}")
+    return np.float64(x)
+
+
+def _expect(actual: object, expected: object, name: str) -> None:
+    _check(actual == expected, f"{name} must be '{expected}', got '{actual}'")
 
 
 def _club_id(club_id: object) -> str:
@@ -153,54 +138,25 @@ def _club_id(club_id: object) -> str:
     return str(club_id).strip()
 
 
-def _frame(frame: str) -> None:
-    _check(
-        frame == CANONICAL_FRAME,
-        f"coordinate_frame must be '{CANONICAL_FRAME}', got '{frame}'",
-    )
-
-
-def _ei_default(provenance: str) -> None:
-    _check(
-        provenance == EI_PROVENANCE_DEFAULT,
-        f"ei_profile_provenance must be '{EI_PROVENANCE_DEFAULT}', got '{provenance}'",
-    )
-
-
-def _check_provenance(m: DeliveryMetrics, mode: str) -> None:
-    """Shaft-mode, flex and fallback provenance of one side of the comparison."""
-    _check(m.shaft_mode == mode, f"shaft_mode must be '{mode}', got '{m.shaft_mode}'")
+def _validated_metrics(m: DeliveryMetrics, mode: str) -> tuple[np.float64, ...]:
+    """Validate frame, EI and fallback provenance of one side; return its metrics."""
+    _expect(m.coordinate_frame, CANONICAL_FRAME, "coordinate_frame")
+    _expect(m.ei_profile_provenance, EI_PROVENANCE_DEFAULT, "ei_profile_provenance")
+    _expect(m.shaft_mode, mode, "shaft_mode")
     _check(isinstance(m.fallback_logged, bool), "fallback_logged must be a bool")
     if mode == CHAIN_MODE:
+        _expect(m.flex_rating, CANONICAL_FLEX, "canonical chain flex_rating")
+        _check(not m.fallback_logged, "canonical chain must have fallback_logged=False")
+    else:
         _check(
-            m.flex_rating == CANONICAL_FLEX,
-            f"canonical chain flex_rating must be '{CANONICAL_FLEX}', "
-            f"got '{m.flex_rating}'",
+            m.fallback_logged,
+            f"{RIGID_MODE} fallback must be logged (fallback_logged=True)",
         )
         _check(
-            m.fallback_logged is False,
-            "canonical chain delivery must have fallback_logged=False",
+            isinstance(m.fallback_reason, str) and bool(m.fallback_reason.strip()),
+            f"{RIGID_MODE} fallback requires a non-blank fallback_reason",
         )
-        return
-    _check(
-        m.fallback_logged is True,
-        f"{RIGID_MODE} fallback must be logged (fallback_logged=True)",
-    )
-    _check(
-        isinstance(m.fallback_reason, str) and bool(m.fallback_reason.strip()),
-        f"{RIGID_MODE} fallback requires a non-blank fallback_reason",
-    )
-
-
-def _validated_metrics(m: DeliveryMetrics, mode: str) -> tuple[np.float64, ...]:
-    """Validate one side and return its metrics in ``_METRIC_SPECS`` order."""
-    _frame(m.coordinate_frame)
-    _ei_default(m.ei_profile_provenance)
-    _check_provenance(m, mode)
-    return tuple(
-        _finite_f64(getattr(m, name), name, unit, bound)
-        for name, unit, bound in _METRIC_SPECS
-    )
+    return tuple(_finite_f64(getattr(m, n), n, u, b) for n, u, b in _METRIC_SPECS)
 
 
 def compare_chain_vs_rigid_delivery(
@@ -219,8 +175,7 @@ def compare_chain_vs_rigid_delivery(
     ``chain - rigid``, and exactly one WARNING naming ``ballpark_rigid`` and the
     reason is logged.
 
-    Raises:
-        ValueError: On any violated precondition; the message names the unit.
+    Raises ``ValueError`` on any violated precondition, naming the unit.
     """
     name = _club_id(club_id)
     chain_values = _validated_metrics(chain, CHAIN_MODE)
@@ -239,14 +194,14 @@ def compare_chain_vs_rigid_delivery(
     return ChainVsRigidComparisonReport(
         club_id=name,
         coordinate_frame=CANONICAL_FRAME,
+        rigid_fallback_logged=True,
+        rigid_fallback_reason=reason,
         delta_head_speed_mps=deltas[0],
         delta_dynamic_loft_rad=deltas[1],
         delta_launch_rad=deltas[2],
         delta_spin_rpm=deltas[3],
         delta_carry_m=deltas[4],
         delta_tracking_rmse_m=deltas[5],
-        rigid_fallback_logged=True,
-        rigid_fallback_reason=reason,
     )
 
 
@@ -273,21 +228,19 @@ def verify_flex_sweep_disclosure_envelope(
 
     Postconditions: ``passed`` is True, ``verified_flags`` equals
     :data:`REQUIRED_DISCLOSURE_FLAGS` and the grip deviation is ``0.0``.
-
-    Raises:
-        ValueError: On any violated precondition.
+    Raises ``ValueError`` on any violated precondition.
     """
     name = _club_id(envelope.club_id)
-    _frame(envelope.coordinate_frame)
+    _expect(envelope.coordinate_frame, CANONICAL_FRAME, "coordinate_frame")
     count = envelope.point_count
     _check(
         not isinstance(count, bool) and isinstance(count, int) and count >= 1,
         f"point_count must be an integer >= 1, got {count!r}",
     )
-    _ei_default(envelope.ei_profile_provenance)
-    grip = _finite_f64(
-        envelope.max_grip_deviation_m, "max_grip_deviation_m", "m", "non_negative"
+    _expect(
+        envelope.ei_profile_provenance, EI_PROVENANCE_DEFAULT, "ei_profile_provenance"
     )
+    grip = _finite_f64(envelope.max_grip_deviation_m, "max_grip_deviation_m", "m", ">=")
     _check(
         grip == 0.0,
         f"max_grip_deviation_m must be 0.0 m for open-loop prescribed hands, "
