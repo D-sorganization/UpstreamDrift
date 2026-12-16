@@ -273,6 +273,10 @@ class HeadIdentity:
         return cls(points, np.zeros_like(points), boundary, max_shift)
 
 
+# Halvings bound the safe-scale search: 64 resolve t to 2**-64 of its bracket.
+_SAFE_SCALE_BISECTIONS = 64
+
+
 def largest_safe_scale(
     bind: object, deltas: object, boundary: IdentityBoundary = IdentityBoundary()
 ) -> float:
@@ -301,7 +305,7 @@ def largest_safe_scale(
         ]
     )
     rate = np.stack([d[:, 2] + slope * d[:, 0], d[:, 2]])
-    if np.any(clear < 0.0):
+    if np.any(clear < 0.0) or _crosses_seal(p, d, 0.0, boundary):
         return 0.0
     if not _crosses_seal(p, d, 1.0, boundary):
         return 1.0
@@ -309,9 +313,33 @@ def largest_safe_scale(
     exits = np.full(clear.shape, np.inf)
     np.divide(clear, -rate, out=exits, where=leaving)
     scale = min(1.0, float(exits.min()))
-    while scale > 0.0 and _crosses_seal(p, d, scale, boundary):
-        scale = math.nextafter(scale, 0.0)
-    return scale
+    if not _crosses_seal(p, d, scale, boundary):
+        return scale
+    return _bisect_safe_scale(p, d, scale, boundary)
+
+
+def _bisect_safe_scale(
+    points: Array, deltas: Array, crossing: float, boundary: IdentityBoundary
+) -> float:
+    """Largest safe ``t`` in ``[0, crossing)`` found in at most 64 halvings.
+
+    Rounding can leave the analytic exit still reading as a crossing, and a slow
+    or exactly zero exit rate makes the first safe float lie millions of ULPs
+    lower (#16719 review), so a one-ULP backoff does not terminate in practice.
+    Precondition: ``t = 0`` is safe and ``crossing`` is not. Postcondition: the
+    returned ``t`` is safe; the search stops once no float lies strictly between
+    the bracket ends or after ``_SAFE_SCALE_BISECTIONS`` halvings.
+    """
+    safe = 0.0
+    for _ in range(_SAFE_SCALE_BISECTIONS):
+        mid = 0.5 * (safe + crossing)
+        if not safe < mid < crossing:
+            break
+        if _crosses_seal(points, deltas, mid, boundary):
+            crossing = mid
+        else:
+            safe = mid
+    return safe
 
 
 def _crosses_seal(
