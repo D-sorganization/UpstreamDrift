@@ -1,0 +1,229 @@
+"""Sealed intervention manifest for cold open-loop perturbation runs (#16159 slice 4).
+
+Pins the anchor, model hash, zero-gain/zero-reset cold open-loop gate, torque
+residual bound (<= 1e-12 N*m), pre-flight impact-state boundary (no post-impact
+carry/spin/launch/dispersion keys), training-eligibility gate, and a canonical
+SHA-256 JSON seal verified in constant time.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+import numpy as np
+
+from .dataset_v1 import EVIDENCE_LEVELS, EvidenceLevel
+from .trial_evidence import _require_digest, _require_stable_id
+
+MANIFEST_SCHEMA_ID = "swing-perturbation-intervention-manifest/v1"
+TORQUE_RESIDUAL_TOL_NM = 1e-12
+POST_IMPACT_KEYS = frozenset({"carry", "spin", "launch", "dispersion"})
+TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
+_COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
+_LOCAL_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(])(?:[A-Za-z]:\\|\\\\|file://|~/|/(?:home|Users|tmp|var)/)"
+)
+
+
+class InterventionManifestError(ValueError):
+    """Raised when an intervention manifest violates its contract or seal."""
+
+
+def _require_no_local_path(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise InterventionManifestError(f"{name} must be a str")
+    if _LOCAL_PATH_RE.search(value):
+        raise InterventionManifestError(f"{name} must not contain a machine-local path")
+    return value
+
+
+def _require_finite_float(value: object, name: str) -> float:
+    """Coerce a finite real (rejecting bool, str, NaN, inf) and normalize -0.0."""
+    if isinstance(value, (bool, np.bool_)):
+        raise InterventionManifestError(f"{name} must not be a bool")
+    if not isinstance(value, (int, float, np.integer, np.floating)):
+        raise InterventionManifestError(f"{name} must be a real number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise InterventionManifestError(f"{name} must be finite")
+    return 0.0 if num == 0.0 else num
+
+
+def _require_int(value: object, name: str) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise InterventionManifestError(f"{name} must be an int")
+    return int(value)
+
+
+def _validate_impact_state(impact_state: object) -> tuple[tuple[str, float], ...]:
+    if not isinstance(impact_state, Mapping) or not impact_state:
+        raise InterventionManifestError("impact_state must be a non-empty mapping")
+    items: list[tuple[str, float]] = []
+    for raw_key, raw_val in impact_state.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            raise InterventionManifestError("impact_state keys must be non-empty str")
+        _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
+        if any(bad in raw_key.lower() for bad in POST_IMPACT_KEYS):
+            raise InterventionManifestError(
+                f"impact_state rejects post-impact key {raw_key!r}"
+            )
+        val = _require_finite_float(raw_val, f"impact_state[{raw_key}]")
+        items.append((raw_key, val))
+    return tuple(sorted(items, key=lambda pair: pair[0]))
+
+
+@dataclass(frozen=True)
+class InterventionManifest:
+    """Frozen, SHA-256-sealed cold open-loop perturbation manifest."""
+
+    schema: str
+    manifest_id: str
+    anchor_id: str
+    anchor_commit: str
+    model_hash: str
+    evidence_level: EvidenceLevel
+    training_eligible: bool
+    kp: float
+    kd: float
+    state_reset_count: int
+    torque_residual_nm: float
+    impact_state: tuple[tuple[str, float], ...]
+    notes: str
+    seal_sha256: str
+
+
+def _validate_manifest(m: InterventionManifest) -> None:
+    if m.schema != MANIFEST_SCHEMA_ID:
+        raise InterventionManifestError(f"schema must be {MANIFEST_SCHEMA_ID!r}")
+    for name, val in (("manifest_id", m.manifest_id), ("anchor_id", m.anchor_id)):
+        _require_no_local_path(val, name)
+        try:
+            _require_stable_id(val, name)
+        except ValueError as exc:
+            raise InterventionManifestError(str(exc)) from exc
+    _require_no_local_path(m.notes, "notes")
+    if not isinstance(m.anchor_commit, str) or not _COMMIT40.fullmatch(m.anchor_commit):
+        raise InterventionManifestError("anchor_commit must be a 40-char lowercase hex")
+    try:
+        _require_digest(m.model_hash, "model_hash")
+    except ValueError as exc:
+        raise InterventionManifestError(str(exc)) from exc
+    if not isinstance(m.evidence_level, str) or m.evidence_level not in EVIDENCE_LEVELS:
+        raise InterventionManifestError(
+            f"evidence_level must be one of {sorted(EVIDENCE_LEVELS)}"
+        )
+    if type(m.training_eligible) is not bool:
+        raise InterventionManifestError("training_eligible must be a bool")
+    if m.training_eligible and m.evidence_level in TRAINING_BLOCKED_LEVELS:
+        raise InterventionManifestError(
+            f"training_eligible cannot be True for evidence_level={m.evidence_level!r}"
+        )
+    kp = _require_finite_float(m.kp, "kp")
+    kd = _require_finite_float(m.kd, "kd")
+    resets = _require_int(m.state_reset_count, "state_reset_count")
+    if kp != 0.0 or kd != 0.0 or resets != 0:
+        raise InterventionManifestError(
+            "cold open-loop manifest requires kp=0, kd=0, state_reset_count=0"
+        )
+    res = _require_finite_float(m.torque_residual_nm, "torque_residual_nm")
+    if res < 0.0 or res > TORQUE_RESIDUAL_TOL_NM:
+        raise InterventionManifestError(
+            f"torque_residual_nm must be in [0, {TORQUE_RESIDUAL_TOL_NM}]"
+        )
+
+
+def _payload_dict(manifest: InterventionManifest) -> dict[str, Any]:
+    return {
+        "anchor_commit": manifest.anchor_commit,
+        "anchor_id": manifest.anchor_id,
+        "evidence_level": manifest.evidence_level,
+        "impact_state": {
+            k: _require_finite_float(v, f"impact_state[{k}]")
+            for k, v in manifest.impact_state
+        },
+        "kd": _require_finite_float(manifest.kd, "kd"),
+        "kp": _require_finite_float(manifest.kp, "kp"),
+        "manifest_id": manifest.manifest_id,
+        "model_hash": manifest.model_hash,
+        "notes": manifest.notes,
+        "schema": manifest.schema,
+        "state_reset_count": _require_int(
+            manifest.state_reset_count, "state_reset_count"
+        ),
+        "torque_residual_nm": _require_finite_float(
+            manifest.torque_residual_nm, "torque_residual_nm"
+        ),
+        "training_eligible": manifest.training_eligible,
+    }
+
+
+def canonical_manifest_json(manifest: InterventionManifest) -> str:
+    """Serialize manifest fields to canonical sorted JSON (no NaN, no -0.0)."""
+    return json.dumps(
+        _payload_dict(manifest),
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+
+
+def build_intervention_manifest(
+    *,
+    manifest_id: str,
+    anchor_id: str,
+    anchor_commit: str,
+    model_hash: str,
+    evidence_level: EvidenceLevel,
+    training_eligible: bool,
+    kp: float,
+    kd: float,
+    state_reset_count: int,
+    torque_residual_nm: float,
+    impact_state: Mapping[str, float],
+    notes: str = "",
+) -> InterventionManifest:
+    """Validate preconditions, normalize -0.0, and return a sealed manifest."""
+    draft = InterventionManifest(
+        schema=MANIFEST_SCHEMA_ID,
+        manifest_id=manifest_id,
+        anchor_id=anchor_id,
+        anchor_commit=anchor_commit,
+        model_hash=model_hash,
+        evidence_level=evidence_level,
+        training_eligible=training_eligible,
+        kp=_require_finite_float(kp, "kp"),
+        kd=_require_finite_float(kd, "kd"),
+        state_reset_count=_require_int(state_reset_count, "state_reset_count"),
+        torque_residual_nm=_require_finite_float(
+            torque_residual_nm, "torque_residual_nm"
+        ),
+        impact_state=_validate_impact_state(impact_state),
+        notes=notes,
+        seal_sha256="",
+    )
+    _validate_manifest(draft)
+    digest = hashlib.sha256(canonical_manifest_json(draft).encode("utf-8")).hexdigest()
+    return replace(draft, seal_sha256=digest)
+
+
+def verify_intervention_manifest(manifest: InterventionManifest) -> bool:
+    """Re-validate contracts and verify ``seal_sha256`` in constant time."""
+    if not isinstance(manifest, InterventionManifest):
+        raise InterventionManifestError("manifest must be an InterventionManifest")
+    _validate_manifest(manifest)
+    _validate_impact_state(dict(manifest.impact_state))
+    expected = hashlib.sha256(
+        canonical_manifest_json(manifest).encode("utf-8")
+    ).hexdigest()
+    if not isinstance(manifest.seal_sha256, str) or not hmac.compare_digest(
+        expected, manifest.seal_sha256
+    ):
+        raise InterventionManifestError("manifest seal_sha256 mismatch")
+    return True
