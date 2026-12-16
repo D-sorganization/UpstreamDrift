@@ -201,3 +201,51 @@ def test_fit_rejects_bad_frame_weights(
         fit_shaft_bend(
             geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
         )
+
+
+BOOL_FRAME_WEIGHTS: list[Any] = [
+    np.ones(FRAMES, dtype=bool),
+    [True] * FRAMES,
+    np.array([True] + [1.0] * (FRAMES - 1), dtype=object),
+]
+
+
+@pytest.mark.parametrize("frame_weights", BOOL_FRAME_WEIGHTS)
+def test_fit_rejects_boolean_frame_weights(
+    geometry: ChainGeometry, frame_weights: Any, contract_level: None
+) -> None:
+    markers, _ = _kicked_markers(geometry)
+    with pytest.raises(TypeError, match="frame_weights"):
+        fit_shaft_bend(
+            geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
+        )
+
+
+@pytest.mark.parametrize("field", ["peak_gain", "half_width_s"])
+def test_weighting_rejects_huge_int_with_contract_error(
+    field: str, contract_level: None
+) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        dataclasses.replace(load_impact_weighting(), **{field: 10**400})
+
+
+def test_profile_rejects_huge_int_rate_with_contract_error(
+    contract_level: None,
+) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        impact_frame_weights(FRAMES, CONTACT, 10**400, load_impact_weighting())
+
+
+def test_load_impact_weighting_accepts_str_path(contract_level: None) -> None:
+    from src.shared.python.motion_matching.shaft_bend_fit import SETTINGS_PATH
+
+    assert load_impact_weighting(str(SETTINGS_PATH)) == load_impact_weighting()
+    assert load_bend_settings(str(SETTINGS_PATH)) == load_bend_settings()
+
+
+@pytest.mark.parametrize("path", [3, b"x", ["a"]])
+def test_load_impact_weighting_rejects_non_path(
+    path: Any, contract_level: None
+) -> None:
+    with pytest.raises(TypeError, match="path"):
+        load_impact_weighting(path)

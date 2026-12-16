@@ -66,9 +66,16 @@ class BendSettings:
             raise ValueError(f"invalid shaft-bend settings: {self}")
 
 
-def load_bend_settings(path: Path | None = None) -> BendSettings:
+def _read_settings(path: Path | str | None) -> dict[str, Any]:
+    """The settings JSON at ``path`` (``str`` or ``Path``); default file if ``None``."""
+    if path is not None and not isinstance(path, str | Path):
+        raise TypeError(f"path must be a str or Path, got {path!r}")
+    return json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
+
+
+def load_bend_settings(path: Path | str | None = None) -> BendSettings:
     """Read the settings file; ``KeyError`` for a missing key, else as the class."""
-    raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    raw = _read_settings(path)
     return BendSettings(**{k: raw[k] for k in BendSettings.__dataclass_fields__})
 
 
@@ -76,7 +83,10 @@ def _require_finite_real(value: object, what: str) -> float:
     """``value`` as a float; ``TypeError`` for bool or non-real, else finite."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{what} must be a real number, got {value!r}")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
     if not math.isfinite(number):
         raise ValueError(f"{what} must be finite, got {value!r}")
     return number
@@ -101,9 +111,9 @@ class ImpactWeighting:
             raise ValueError(f"invalid impact weighting: {self}")
 
 
-def load_impact_weighting(path: Path | None = None) -> ImpactWeighting:
+def load_impact_weighting(path: Path | str | None = None) -> ImpactWeighting:
     """Read the ``impact_weight_*`` keys of the settings file."""
-    raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    raw = _read_settings(path)
     return ImpactWeighting(
         peak_gain=raw["impact_weight_peak_gain"],
         half_width_s=raw["impact_weight_half_width_s"],
@@ -136,7 +146,12 @@ def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
     """Validated ``(frames,)`` non-negative finite weights; ones when ``None``."""
     if frame_weights is None:
         return np.ones(frames)
-    weights = np.asarray(frame_weights, dtype=float)
+    raw = np.asarray(frame_weights)
+    if raw.dtype.kind == "b" or (
+        raw.dtype.kind == "O" and any(isinstance(w, bool | np.bool_) for w in raw.flat)
+    ):
+        raise TypeError("frame_weights must be real numbers, not bool")
+    weights = raw.astype(float)
     if weights.shape != (frames,):
         raise ValueError(f"frame_weights must be ({frames},), got {weights.shape}")
     if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
