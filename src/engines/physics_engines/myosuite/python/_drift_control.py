@@ -24,7 +24,8 @@ class DriftControlMixin:
         sim: Any
 
         @property
-        def is_initialized(self) -> bool: ...
+        def is_initialized(self) -> bool:
+            """Whether the host engine has loaded a model (provided by the host)."""
 
         get_state: Callable[[], tuple[np.ndarray, np.ndarray]]
         set_state: Callable[[np.ndarray, np.ndarray], None]
