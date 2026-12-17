@@ -27,6 +27,8 @@ from src.shared.python.motion_matching.provenance_retention_record import (
     verify_ledger_digest,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _sha(tag: str) -> str:
     return hashlib.sha256(tag.encode("utf-8")).hexdigest()
