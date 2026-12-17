@@ -69,9 +69,7 @@ from . import commands, styling, workflow
 from .action_grid import ActionGrid
 from .annotate_widget import AnnotateDialog, BaseSet
 from .commands import (
-    ESTIMATOR_OPTIONS,
     MODE_PRESETS,
-    OptionSpec,
     PlanSelection,
     mode_text,
 )
@@ -95,6 +93,7 @@ from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
 from .step_rail import StepRail
 from .simple_panel import ModeShell
+from .estimator_settings import EstimatorSettings
 from .session import SessionMedia, flatten_numbers, load_session
 
 logger = logging.getLogger(__name__)
@@ -166,6 +165,7 @@ class WorkflowPanel(QGroupBox):
         self.guidance.setHtml("".join(html))
 
     def statuses(self) -> dict[str, workflow.Status]:
+        """``{step key: status}`` of every workflow step shown in the panel."""
         return {s.step.key: s.status for s in self._states}
 
 
@@ -245,6 +245,7 @@ class CapturePanel(QGroupBox):
         return self.pending_import
 
     def controls(self) -> CameraControls:
+        """The UVC controls entered here; a blank field keeps the camera default."""
         auto = self.auto_exposure_combo.currentText()
         return CameraControls(
             exposure=_optional_float(self.exposure_edit.text()),
@@ -264,75 +265,17 @@ class CapturePanel(QGroupBox):
         )
 
     def set_session_path(self, path: Path | str) -> None:
+        """Show ``path`` as the session folder."""
         self.session_edit.setText(str(path))
 
     def session_dir(self) -> Path:
+        """The chosen session folder (``PreconditionError`` when it is blank)."""
         require(self.session_edit.text().strip() != "", "choose a session folder")
         return Path(self.session_edit.text().strip())
 
     def dry_run(self) -> bool:
+        """Whether commands are printed instead of run."""
         return self.dry_run_check.isChecked()
-
-
-class EstimatorSettings(QWidget):
-    """One form per estimator built from :data:`ESTIMATOR_OPTIONS`."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._fields: dict[str, dict[str, QWidget]] = {}
-        self._forms: dict[str, QWidget] = {}
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        for name, specs in ESTIMATOR_OPTIONS.items():
-            form_widget = QWidget()
-            form = QFormLayout(form_widget)
-            form.setContentsMargins(0, 0, 0, 0)
-            self._fields[name] = {}
-            for spec in specs:
-                field = self._field(spec)
-                self._fields[name][spec.name] = field
-                form.addRow(f"{spec.name} ({spec.help})", field)
-            form_widget.hide()
-            self._forms[name] = form_widget
-            self._layout.addWidget(form_widget)
-
-    @staticmethod
-    def _field(spec: OptionSpec) -> QWidget:
-        if spec.kind == "bool":
-            box = QCheckBox()
-            box.setChecked(bool(spec.default))
-            return box
-        if spec.kind == "int":
-            spin = QSpinBox()
-            spin.setRange(int(spec.minimum or 0), int(spec.maximum or 10_000))
-            spin.setValue(int(spec.default))
-            return spin
-        if spec.kind == "float":
-            dspin = QDoubleSpinBox()
-            dspin.setDecimals(3)
-            dspin.setSingleStep(0.05)
-            dspin.setRange(float(spec.minimum or 0.0), float(spec.maximum or 1e6))
-            dspin.setValue(float(spec.default))
-            return dspin
-        return QLineEdit(str(spec.default))
-
-    def show_for(self, estimator: str) -> None:
-        for name, form in self._forms.items():
-            form.setVisible(name == estimator)
-
-    def values(self, estimator: str) -> dict[str, float | int | bool | str]:
-        """The current settings for ``estimator`` (empty for one without a form)."""
-        out: dict[str, float | int | bool | str] = {}
-        for key, field in self._fields.get(estimator, {}).items():
-            if isinstance(field, QCheckBox):
-                out[key] = field.isChecked()
-            elif isinstance(field, QSpinBox):
-                out[key] = int(field.value())
-            elif isinstance(field, QDoubleSpinBox):
-                out[key] = float(field.value())
-            elif isinstance(field, QLineEdit):
-                out[key] = field.text().strip()
-        return out
 
 
 class ProcessPanel(QGroupBox):
@@ -416,24 +359,30 @@ class ProcessPanel(QGroupBox):
         self.settings.show_for(self.estimator())
 
     def estimator(self) -> str:
+        """Name of the selected estimator."""
         return str(self.estimator_combo.currentData())
 
     def options(self) -> dict[str, float | int | bool | str]:
+        """The settings entered for the selected estimator."""
         return self.settings.values(self.estimator())
 
     def ingest_out(self, session: Path) -> Path | None:
+        """``observations_<estimator>`` under ``session`` when a separate set is ticked, else ``None``."""
         if self.separate_set_check.isChecked():
             return session / f"observations_{self.estimator()}"
         return None
 
     def max_frames(self) -> int | None:
+        """The frame cap, or ``None`` for all frames (0 in the spin box)."""
         value = int(self.max_frames_spin.value())
         return value or None
 
     def exclude_joints(self) -> tuple[str, ...]:
+        """Joints to leave out of the fit, from the comma-separated field."""
         return _csv(self.exclude_edit.text())
 
     def suggest_exclusions(self, joints: Sequence[str]) -> None:
+        """Pre-fill the exclusions with ``joints`` unless the operator typed some."""
         if not self.exclude_edit.text().strip():
             self.exclude_edit.setText(",".join(joints))
 
@@ -455,6 +404,7 @@ class ProcessPanel(QGroupBox):
         return path, None
 
     def suggest_start(self, intrinsics: Path | None) -> None:
+        """Pre-fill the start file with ``intrinsics`` unless one is already named."""
         if intrinsics is not None and not self.start_edit.text().strip():
             self.start_edit.setText(str(intrinsics))
 
@@ -463,29 +413,37 @@ class ProcessPanel(QGroupBox):
         self.start_edit.setText(str(path))
 
     def board(self) -> tuple[str, float]:
+        """``(inner corners, square size in metres)`` of the calibration board."""
         return self.board_edit.text().strip(), float(self.square_spin.value())
 
     def clip_speed(self) -> float:
+        """Playback speed of exported clips (1 is real time)."""
         return float(self.clip_speed_spin.value())
 
     def model_name(self) -> str:
+        """Name of the selected body model."""
         return str(self.model_combo.currentData())
 
     def fit_lengths(self) -> bool:
+        """Whether the fit learns the model's segment lengths."""
         return self.fit_lengths_check.isChecked()
 
     def body_mass(self) -> float:
+        """Body mass in kilograms used for the kinetics."""
         return float(self.body_mass_spin.value())
 
     def other_session(self) -> Path:
+        """The session folder to compare against (``PreconditionError`` when blank)."""
         text = self.other_session_edit.text().strip()
         require(text != "", "name the session folder to compare against")
         return Path(text)
 
     def other_view(self) -> str | None:
+        """The view to compare, or ``None`` for the same view name."""
         return self.other_view_edit.text().strip() or None
 
     def align_event(self) -> str:
+        """The swing event the comparison aligns on."""
         return self.align_combo.currentText()
 
 
@@ -500,6 +458,7 @@ class ResultsTable(QTableWidget):
             header.setStretchLastSection(True)
 
     def fill(self, payload: dict[str, Any] | None) -> None:
+        """Show ``payload`` as ``key | value`` rows (empty for ``None``)."""
         rows = flatten_numbers(payload) if payload else []
         self.setRowCount(len(rows))
         for r, (key, value) in enumerate(rows):
@@ -955,6 +914,7 @@ class CaptureRigWidget(QWidget):
         )
 
     def trigger(self, action: str) -> None:
+        """Run the journey action named ``action``."""
         self.journey_actions.trigger(action)
 
     def _on_command_finished(self, code: int) -> None:
@@ -1128,6 +1088,7 @@ class CaptureRigWidget(QWidget):
             button.setToolTip(hints.get(action, ""))
 
     def enabled_actions(self) -> frozenset[str]:
+        """Names of the action buttons that are enabled now."""
         return frozenset(a for a, b in self.buttons.items() if b.isEnabled())
 
     @property
@@ -1165,6 +1126,7 @@ class CaptureRigWidget(QWidget):
         apply_responsive_mode(self.panes, mode)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Shut the running processes before the widget closes."""
         self.shutdown()
         super().closeEvent(event)
 
@@ -1188,6 +1150,7 @@ class CaptureRigWindow(QMainWindow):
         self._autostart_preview = autostart_preview
 
     def showEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Open the planned cameras on the first show when autostart is set."""
         super().showEvent(event)
         if self._autostart_preview:
             self._autostart_preview = False

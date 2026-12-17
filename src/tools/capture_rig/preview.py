@@ -184,7 +184,8 @@ class BinderThread(QThread):
         super().__init__()
         self._factory, self._plan = factory, plan
 
-    def run(self) -> None:  # noqa: D102 - QThread entry point
+    def run(self) -> None:
+        """Bind the planned cameras and emit them, or emit why binding failed."""
         try:
             self.bound.emit(dict(self._factory(self._plan)))
         except ImportError as exc:
@@ -238,7 +239,8 @@ class CameraWorker(QThread):
         ):
             self.source.close()
 
-    def run(self) -> None:  # noqa: D102 - QThread entry point
+    def run(self) -> None:
+        """Open the camera and stream its frames, or emit why it failed."""
         try:
             effective = self.source.open(self.mode)
         except (ValueError, OSError, RuntimeError) as exc:
@@ -370,6 +372,7 @@ class PreviewPanel(QWidget):
         return self._canvas
 
     def frames_seen(self, view: str) -> int:
+        """Frames received from ``view`` so far (0 for an unseen view)."""
         return self._frames.get(view, 0)
 
     def camera_states(self) -> dict[str, CameraState]:
@@ -389,6 +392,7 @@ class PreviewPanel(QWidget):
 
     @property
     def badge(self) -> str:
+        """Text stamped on every tile (empty for none)."""
         return self._badge
 
     def set_badge(self, text: str) -> None:
@@ -598,6 +602,7 @@ class PreviewPanel(QWidget):
             self.cameras_changed.emit()
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Redraw the tiles at the new size."""
         super().resizeEvent(event)
         self._redraw()
 
@@ -645,6 +650,7 @@ class PreviewPanel(QWidget):
         self._snapshot_timer.start()
 
     def stop_watching(self) -> None:
+        """Stop polling the snapshot folder; no-op when not watching."""
         if self._snapshot_dir is None:
             return
         self._snapshot_timer.stop()

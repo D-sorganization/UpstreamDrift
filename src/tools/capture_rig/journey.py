@@ -88,6 +88,7 @@ class JourneyPanel(QFrame):
         layout.addWidget(buttons)
 
     def set_capture(self, media: SessionMedia | None) -> None:
+        """Show the capture ``media`` (``None`` clears it and shuts its details)."""
         self._media = media
         self.details_button.setEnabled(media is not None)
         if media is None and self._details is not None:
@@ -117,6 +118,7 @@ class JourneyPanel(QFrame):
             self.show_details()
 
     def set_steps(self, states: tuple[workflow.StepState, ...], *, busy: bool) -> None:
+        """Point the Next button at the current step of ``states``."""
         current = workflow.current(states)
         self._next_action = None
         if current is not None:
@@ -131,6 +133,7 @@ class JourneyPanel(QFrame):
     def notice(
         self, text: str, *, busy: bool = False, retry: str | None = None
     ) -> None:
+        """Show ``text``, a progress bar while ``busy``, and a retry for ``retry``."""
         self.message.setText(text)
         self.progress.setVisible(busy)
         self._retry_action = retry

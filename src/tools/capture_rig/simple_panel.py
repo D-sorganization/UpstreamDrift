@@ -124,9 +124,11 @@ class ErrorBanner(QFrame):
         self.hide()
 
     def text(self) -> str:
+        """The banner's one-line message."""
         return self.label.text()
 
     def details(self) -> str:
+        """The banner's expandable details text."""
         return self.detail_view.toPlainText()
 
 
@@ -157,6 +159,7 @@ class CameraChips(QWidget):
         preview.cameras_changed.connect(self.refresh)
 
     def set_bind_timeout(self, seconds: float) -> None:
+        """Set how long binding may take before a chip reads as failed."""
         require(seconds > 0, "bind timeout must be positive", seconds)
         self._timer.setInterval(int(seconds * 1000))
 
@@ -170,12 +173,15 @@ class CameraChips(QWidget):
             self.rescan.show()
 
     def states(self) -> dict[str, CameraState]:
+        """``{view: state}`` of every camera, from the preview."""
         return self._preview.camera_states()
 
     def chip_text(self, view: str) -> str:
+        """The text on ``view``'s chip."""
         return self._chips[view].text()
 
     def refresh(self) -> None:
+        """Add a chip for any new view and update every chip from its state."""
         states = self.states()
         for view, state in states.items():
             if view not in self._chips:
@@ -256,9 +262,11 @@ class SimplePanel(QWidget):
             button.setChecked(key == step)
 
     def current_step(self) -> Step:
+        """The Simple-mode step shown now."""
         return Step(self.steps.currentIndex())
 
     def report_error(self, message: str, details: str = "") -> None:
+        """Show ``message`` (and ``details``) in the error banner."""
         self.banner.report(message, details)
 
     # -- events ---------------------------------------------------------------
@@ -299,6 +307,7 @@ class ModeShell(QWidget):
         self.set_mode(Mode(saved) if saved in {m.value for m in Mode} else DEFAULT_MODE)
 
     def mode(self) -> Mode:
+        """Which mode, Simple or Advanced, is shown."""
         return Mode.SIMPLE if self.stack.currentIndex() == 0 else Mode.ADVANCED
 
     def _other(self) -> Mode:
