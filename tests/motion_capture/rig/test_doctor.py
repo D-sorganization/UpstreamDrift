@@ -70,6 +70,12 @@ def test_exit_code_is_worst_status() -> None:
         CheckResult("x", Status.FAIL, "bad")
 
 
+def test_status_label_is_the_upper_case_status_name() -> None:
+    assert CheckResult("a", Status.OK, "fine").status_label == "OK"
+    assert CheckResult("b", Status.WARN, "meh", "do x").status_label == "WARN"
+    assert CheckResult("c", Status.FAIL, "bad", "do y").status_label == "FAIL"
+
+
 def test_camera_on_750ex_port_is_flagged_with_move_action() -> None:
     cams = [
         _cam("FO1", FRESCO_HOST, 1, "Fresco Logic xHCI (USB3) Controller FL1100"),

@@ -365,6 +365,7 @@ def _device_refs(plan: RigPlan) -> dict[str, str]:
 
 
 def cmd_plan_check(args: argparse.Namespace) -> int:
+    """Match the plan's views to enumerated cameras; 0 ok, 1 problems, 2 none found."""
     plan = _load_plan(args)
     cams = attach_capture_indices(query_topology(), dshow_order())
     if not cams:
@@ -385,6 +386,7 @@ def cmd_plan_check(args: argparse.Namespace) -> int:
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
+    """Record every planned view; the exit code follows the manifest outcome."""
     plan = _load_plan(args)
     if args.synthetic:
         sources: dict[str, FrameSource] = {
@@ -527,6 +529,7 @@ def cmd_record(
 
 
 def cmd_session_check(args: argparse.Namespace) -> int:
+    """Validate a captured session bundle; 0 when it has no problems, else 1."""
     check = check_bundle(args.session)
     for problem in check.problems:
         logger.error("%s", problem)
@@ -535,6 +538,7 @@ def cmd_session_check(args: argparse.Namespace) -> int:
 
 
 def cmd_proxy(args: argparse.Namespace) -> int:
+    """Encode review proxies for each recording; 0 when all succeed, else 1."""
     index = make_proxies(args.session, encoder=args.encoder, crf=args.crf)
     for entry in index.proxies:
         logger.info(
@@ -571,6 +575,7 @@ def parse_options(items: list[str]) -> dict[str, bool | int | float | str]:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
+    """Import existing videos as a session bundle; 1 when the import is blocked."""
     from .importer import import_videos, parse_view_spec
 
     views = [parse_view_spec(v) for v in args.view]
@@ -580,6 +585,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 
 def cmd_board(args: argparse.Namespace) -> int:
+    """Write a printable ChArUco calibration board image; return 0."""
     import cv2
 
     from src.motion_capture.reconstruct.intrinsics import CharucoBoard, parse_board_spec
@@ -597,6 +603,7 @@ def cmd_board(args: argparse.Namespace) -> int:
 
 
 def cmd_clip(args: argparse.Namespace) -> int:
+    """Cut a clip of one view from a session; return 0."""
     # The tool package owns playback and overlays; imported lazily (Qt-free modules).
     from src.tools.capture_rig.clips import clip_from_session
 
@@ -620,6 +627,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_takes(args: argparse.Namespace) -> int:
+    """Render two takes side by side, optionally aligned; return 0."""
     from src.tools.capture_rig.clips import compare_from_sessions
 
     result = compare_from_sessions(
@@ -641,6 +649,7 @@ def cmd_compare_takes(args: argparse.Namespace) -> int:
 
 
 def cmd_multipicture(args: argparse.Namespace) -> int:
+    """Export a multi-view mosaic of a session; return 0."""
     from src.tools.capture_rig.mosaic import (
         MosaicOptions,
         export_from_session,
@@ -674,6 +683,7 @@ def cmd_multipicture(args: argparse.Namespace) -> int:
 
 
 def cmd_fit_model(args: argparse.Namespace) -> int:
+    """Fit the named body model to a variant; 1 on velocity violations."""
     from src.motion_capture.reconstruct.model import FitOptions
     from src.motion_capture.reconstruct.model.registry import get_model
     from src.motion_capture.reconstruct.model.session import fit_session_model
@@ -727,6 +737,7 @@ def cmd_fit_model(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_models(args: argparse.Namespace) -> int:
+    """Fit and compare registered body models on a variant; return 0."""
     from src.motion_capture.reconstruct.model import FitOptions
     from src.motion_capture.reconstruct.model.compare import compare_models
 
@@ -744,6 +755,7 @@ def cmd_compare_models(args: argparse.Namespace) -> int:
 
 
 def cmd_kinetics(args: argparse.Namespace) -> int:
+    """Write the inverse-dynamics kinetics report for a fit; return 0."""
     import json
 
     import numpy as np
@@ -791,6 +803,7 @@ def cmd_kinetics(args: argparse.Namespace) -> int:
 
 
 def cmd_overlay(args: argparse.Namespace) -> int:
+    """Render an overlay video of a view for the given variants; return 0."""
     from src.tools.capture_rig.overlay_render import ClipRange, export_overlay
 
     sidecar = export_overlay(
@@ -814,6 +827,7 @@ def cmd_overlay(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_variants(args: argparse.Namespace) -> int:
+    """Log a markdown comparison of a session's variants; return 0."""
     from src.motion_capture.compare_variants import compare_variants, markdown
 
     payload = compare_variants(
@@ -824,6 +838,7 @@ def cmd_compare_variants(args: argparse.Namespace) -> int:
 
 
 def cmd_annotations_to_observations(args: argparse.Namespace) -> int:
+    """Convert manual annotations to an observation set; return 0."""
     from src.motion_capture.annotate.store import AnnotationSet, annotation_path
     from src.motion_capture.annotate.to_observations import (
         DEFAULT_OUT,
@@ -877,6 +892,7 @@ def cmd_annotations_to_observations(args: argparse.Namespace) -> int:
 
 
 def cmd_lineage(args: argparse.Namespace) -> int:
+    """Write the provenance lineage of a session artefact; return 0."""
     from src.motion_capture.provenance import lineage, lineage_markdown
 
     path = args.path if args.path.is_absolute() else args.session / args.path
@@ -889,6 +905,7 @@ def cmd_lineage(args: argparse.Namespace) -> int:
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
+    """Write 2-D events and tempo analysis per ingested view; return 0."""
     from src.motion_capture.reconstruct.analytics2d import analyze_session_2d
 
     written = analyze_session_2d(
@@ -902,6 +919,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_reliability(args: argparse.Namespace) -> int:
+    """Write the session's measurement reliability report; return 0."""
     from .reliability import reliability_report, write_reliability
 
     report = reliability_report(args.session, min_confidence=args.min_confidence)
@@ -912,6 +930,7 @@ def cmd_reliability(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
+    """Export a reconstruction as TRC/JSON (and Simscape CSV); return 0."""
     from src.motion_capture.reconstruct.export import export_reconstruction
 
     root = variant_dir(args.session, args.variant)
@@ -929,6 +948,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
+    """Run a pose estimator over every view; 0 all, 1 some, 2 none produced."""
     # Imported here: the pose stack (MediaPipe, simulation backends) takes
     # seconds to import and no other command needs it.
     from .ingest import ingest_bundle, registry_estimator_factory
@@ -961,6 +981,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
+    """Ingest and compare one or two estimators per view; 1 when incomplete."""
     from .compare import compare_view, load_series
     from .ingest import ingest_bundle, registry_estimator_factory
 
@@ -996,6 +1017,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_reconstruct(args: argparse.Namespace) -> int:
+    """Triangulate a 3-D reconstruction from the session's views; return 0."""
     from src.motion_capture.reconstruct.lens import lens_corrections_from
     from src.motion_capture.reconstruct.pipeline import (
         MatchSpec,
@@ -1052,6 +1074,7 @@ def cmd_reconstruct(args: argparse.Namespace) -> int:
 
 
 def cmd_calibrate_intrinsics(args: argparse.Namespace) -> int:
+    """Calibrate intrinsics from board videos; 0 when every view succeeds."""
     from src.motion_capture.reconstruct.intrinsics import (
         calibrate_video,
         parse_board_spec,
@@ -1114,6 +1137,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse ``argv``, dispatch the chosen rig command and return its exit code."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = _parser().parse_args(argv)
     return _COMMANDS[args.command](args)

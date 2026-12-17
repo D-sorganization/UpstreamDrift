@@ -70,7 +70,13 @@ class CheckResult:
         if self.status is not Status.OK:
             require(bool(self.action), "a non-ok check needs an action", self.name)
 
+    @property
+    def status_label(self) -> str:
+        """The status as an upper-case label, e.g. ``"WARN"``."""
+        return self.status.upper()
+
     def to_dict(self) -> dict[str, str]:
+        """Return the result as plain strings for the JSON report."""
         data = asdict(self)
         data["status"] = self.status.value
         return data
@@ -284,7 +290,7 @@ def render_text(results: Sequence[CheckResult]) -> str:
     """One line per check; non-ok lines carry the action to take."""
     lines = []
     for r in results:
-        line = f"[{r.status.value.upper():4}] {r.name}: {r.message}"
+        line = f"[{r.status_label:4}] {r.name}: {r.message}"
         lines.append(f"{line}\n       -> {r.action}" if r.action else line)
     return "\n".join(lines)
 
