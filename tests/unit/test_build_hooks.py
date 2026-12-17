@@ -707,3 +707,127 @@ def test_register_ui_bundle_skips_editable_installs(tmp_path) -> None:
     hook._register_ui_bundle("editable", build_data)
 
     assert build_data == {}
+
+
+# ── #16701: a submodule-less CI checkout must resolve the pinned Tools roots ──
+
+
+def _git(cwd, *args: str) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=str(cwd), check=True, capture_output=True, text=True
+    )
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def _local_git_identity(monkeypatch) -> None:
+    """Allow file:// submodules and commits inside throwaway repositories."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "always")
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "build-hook-test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "build-hook-test@example.invalid")
+
+
+def _tools_origin(tmp_path):
+    """Create a Tools repository holding every required package root."""
+    origin = tmp_path / "tools-origin"
+    for relative in (
+        "src/shared/python/sidekick/__init__.py",
+        "src/shared/python/chat/__init__.py",
+        "src/shared/python/chat_contracts/__init__.py",
+        "src/sidekick/__init__.py",
+        "src/chat/__init__.py",
+        "src/python/src/utils/__init__.py",
+        "src/contracts.py",
+    ):
+        _write_package_file(origin, relative)
+    _git(origin, "init", "-q")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "tools")
+    return origin, _git(origin, "rev-parse", "HEAD")
+
+
+def _ci_checkout(tmp_path, *, with_tools_gitlink: bool):
+    """Clone a superproject without submodules, as actions/checkout does."""
+    superproject = tmp_path / "superproject"
+    _write_package_file(superproject / "src" / "bunkershot3d", "__init__.py")
+    _write_ownership_manifest(
+        superproject, {"sidekick/fixture_extension.py": "UpstreamDrift"}
+    )
+    _git(superproject, "init", "-q")
+    pinned = None
+    if with_tools_gitlink:
+        origin, pinned = _tools_origin(tmp_path)
+        _git(superproject, "submodule", "add", "-q", str(origin), "vendor/ud-tools")
+    _git(superproject, "add", "-A")
+    _git(superproject, "commit", "-q", "-m", "superproject")
+    checkout = tmp_path / "ci-checkout"
+    _git(
+        tmp_path,
+        "clone",
+        "-q",
+        "--no-recurse-submodules",
+        str(superproject),
+        str(checkout),
+    )
+    return checkout, pinned
+
+
+@pytest.mark.usefixtures("_local_git_identity")
+def test_ci_build_without_tools_checkout_fetches_the_pinned_gitlink(
+    tmp_path, monkeypatch
+) -> None:
+    """The weekly heavy lane died here: CI install, empty vendor/ud-tools (#16701)."""
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("UPSTREAMDRIFT_NO_TOOLS_AUTOFETCH", raising=False)
+    checkout, pinned = _ci_checkout(tmp_path, with_tools_gitlink=True)
+    tools_src = checkout / "vendor" / "ud-tools" / "src"
+    assert not (tools_src / "contracts.py").exists()
+
+    build_data: dict = {}
+    hook = build_hooks.UIBuildHook(str(checkout), {})
+    hook._register_tools_packages("1.0.0", build_data)
+
+    assert _git(checkout / "vendor" / "ud-tools", "rev-parse", "HEAD") == pinned
+    assert build_data["force_include"][str(tools_src / "contracts.py")] == (
+        "contracts.py"
+    )
+
+
+@pytest.mark.usefixtures("_local_git_identity")
+def test_ci_build_without_tools_gitlink_still_fails_closed(
+    tmp_path, monkeypatch
+) -> None:
+    """With no pin recorded there is nothing exact to fetch, so refuse."""
+    monkeypatch.setenv("CI", "true")
+    checkout, _ = _ci_checkout(tmp_path, with_tools_gitlink=False)
+    hook = build_hooks.UIBuildHook(str(checkout), {})
+
+    with pytest.raises(RuntimeError, match="Pinned Tools package roots"):
+        hook._register_tools_packages("1.0.0", {})
+
+
+@pytest.mark.usefixtures("_local_git_identity")
+def test_tools_autofetch_opt_out_keeps_the_strict_refusal(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("UPSTREAMDRIFT_NO_TOOLS_AUTOFETCH", "1")
+    checkout, _ = _ci_checkout(tmp_path, with_tools_gitlink=True)
+    hook = build_hooks.UIBuildHook(str(checkout), {})
+
+    with pytest.raises(RuntimeError, match="Pinned Tools package roots"):
+        hook._register_tools_packages("1.0.0", {})
+    assert not (checkout / "vendor" / "ud-tools" / "src").exists()
+
+
+def test_repository_records_the_pinned_tools_gitlink() -> None:
+    """The fetch above is only exact while this repository pins Tools (#16701)."""
+    repo_root = build_hooks.Path(build_hooks.__file__).resolve().parent
+    fields = _git(repo_root, "ls-tree", "HEAD", "--", "vendor/ud-tools").split()
+    assert fields[:2] == ["160000", "commit"], "vendor/ud-tools gitlink is missing"
+    assert len(fields[2]) == 40
+    gitmodules = (repo_root / ".gitmodules").read_text(encoding="utf-8")
+    assert "path = vendor/ud-tools" in gitmodules
