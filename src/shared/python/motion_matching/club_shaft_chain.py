@@ -172,10 +172,12 @@ class ShaftChain:
 
     @property
     def span_m(self) -> float:
+        """Flexible span: club length less the rigid grip length, in metres."""
         return self.club.length_m - self.club.grip_length_m
 
     @property
     def torsion(self) -> bool:
+        """Whether the chain carries torsion springs (a non-empty twist set)."""
         return bool(self.twist_stiffness)
 
     def coordinates(self) -> tuple[str, ...]:
