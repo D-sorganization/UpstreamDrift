@@ -158,9 +158,33 @@ def _number(value: Any) -> float:
     return float(value)
 
 
+def _require_string_sequence(value: Any, field: str) -> None:
+    _require(
+        isinstance(value, Iterable)
+        and not isinstance(value, (str, bytes, Mapping))
+        and all(isinstance(item, str) for item in value),
+        field,
+    )
+
+
+def _require_string_mapping(value: Any, field: str) -> None:
+    _require(
+        isinstance(value, Mapping) and all(isinstance(key, str) for key in value),
+        field,
+    )
+
+
 def _validate_tolerances(t: SegmentFitToleranceSpec) -> SegmentFitToleranceSpec:
     """Reject a malformed tolerance spec, whether loaded or caller-supplied."""
     _require(isinstance(t, SegmentFitToleranceSpec), "tolerances")
+    _require_string_mapping(t.max_segment_length_error_m, "max_segment_length_error_m")
+    _require_string_mapping(
+        t.max_lead_elbow_flexion_error_rad, "max_lead_elbow_flexion_error_rad"
+    )
+    _require_string_sequence(t.required_segment_groups, "required_segment_groups")
+    _require_string_sequence(
+        t.required_identifiability_pairs, "required_identifiability_pairs"
+    )
     _require(
         type(t.min_identifiable_frames) is int and t.min_identifiable_frames >= 1,
         "min_identifiable_frames",

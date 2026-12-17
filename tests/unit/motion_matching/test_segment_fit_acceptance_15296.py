@@ -377,11 +377,46 @@ def _malformed_tolerance_specs() -> list[Any]:
                 "upper_arm": -1.0,
             },
         ),
+        replace(limits, required_segment_groups=None),  # type: ignore[arg-type]
+        replace(limits, required_segment_groups=5),  # type: ignore[arg-type]
+        replace(limits, required_segment_groups="upper_arm"),  # type: ignore[arg-type]
+        replace(limits, max_segment_length_error_m=None),  # type: ignore[arg-type]
+        replace(
+            limits,
+            max_segment_length_error_m=list(limits.max_segment_length_error_m),  # type: ignore[arg-type]
+        ),
+        replace(limits, max_lead_elbow_flexion_error_rad=None),  # type: ignore[arg-type]
+        replace(
+            limits,
+            max_lead_elbow_flexion_error_rad={1: 0.1, "impact": 0.1},  # type: ignore[dict-item]
+        ),
+        replace(limits, required_identifiability_pairs=None),  # type: ignore[arg-type]
+        replace(limits, required_identifiability_pairs="abc"),  # type: ignore[arg-type]
+        replace(
+            limits,
+            required_identifiability_pairs=[[1], [2], [3]],  # type: ignore[list-item]
+        ),
     ]
 
 
+_MALFORMED_TOLERANCE_IDS = [
+    "str-bound",
+    "negative-group-limit",
+    "groups-none",
+    "groups-int",
+    "groups-str",
+    "length-map-none",
+    "length-map-list",
+    "elbow-map-none",
+    "elbow-map-non-str-key",
+    "pairs-none",
+    "pairs-str",
+    "pairs-unhashable",
+]
+
+
 @pytest.mark.parametrize(
-    "bad", _malformed_tolerance_specs(), ids=["str-bound", "negative-group-limit"]
+    "bad", _malformed_tolerance_specs(), ids=_MALFORMED_TOLERANCE_IDS
 )
 def test_evaluate_arm_sizing_rejects_malformed_tolerance_spec(bad: Any) -> None:
     from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
@@ -393,7 +428,7 @@ def test_evaluate_arm_sizing_rejects_malformed_tolerance_spec(bad: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", _malformed_tolerance_specs(), ids=["str-bound", "negative-group-limit"]
+    "bad", _malformed_tolerance_specs(), ids=_MALFORMED_TOLERANCE_IDS
 )
 def test_arm_segments_within_tolerance_rejects_malformed_tolerance_spec(
     bad: Any,
