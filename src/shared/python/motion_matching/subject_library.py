@@ -38,7 +38,9 @@ from src.shared.python.motion_matching.model_library_contracts import (
     ModelLibraryManifest,
     ModelLibraryResolver,
     SubjectProfile,
+    artifact_bytes,
     artifact_path,
+    atomic_write_bytes,
     save_artifact,
 )
 
@@ -255,13 +257,17 @@ def register_subject_profile(
     """Verify mass closure, persist ``profile`` into the manifest, and verify loadback.
 
     Atomic with respect to the library directory: every check that can be made
-    before writing is made first (types, tolerance, closure, and a rebuild of the
-    existing library), and a failure after the write removes the profile file
-    this call created and restores the previous manifest.
+    before writing is made first (types, tolerance, closure, directory layout,
+    and a rebuild of the existing library). Files are written through a temp
+    file and an atomic rename, and a profile file that already holds exactly
+    these bytes is not rewritten. A failure after the first write restores the
+    profile file and manifest to their previous bytes (or removes them) and
+    removes the directories this call created.
 
     Raises:
         SubjectLibraryError: ``library_root``, ``profile`` or ``rel_tol`` has the
-            wrong type or value, or the segment set does not close on the mass.
+            wrong type or value (including a ``library_root`` that is, or lies
+            under, a regular file), or the segment set does not close on the mass.
     """
     if not isinstance(library_root, Path):
         raise SubjectLibraryError(
@@ -273,38 +279,66 @@ def register_subject_profile(
         )
     tol = _validated_rel_tol(rel_tol)
     require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=tol)
+    profile_path = artifact_path(library_root, profile)
+    created_dirs = _missing_directories(profile_path.parent)
+    if profile_path.exists() and not profile_path.is_file():
+        raise SubjectLibraryError(f"{profile_path} exists but is not a regular file")
     # Fails here, before anything is written, if a neighbouring artifact is invalid.
     ModelLibraryManifest.rebuild_from_directory(library_root)
 
     manifest_path = library_root / MANIFEST_FILENAME
-    prior_manifest = manifest_path.read_bytes() if manifest_path.is_file() else None
-    # Ownership is decided by the exact file ``save_artifact`` is about to write,
-    # not by a same-named copy elsewhere in the library.
-    profile_path = artifact_path(library_root, profile)
-    profile_existed = profile_path.exists()
-    save_artifact(library_root, profile)
+    prior = {
+        path: path.read_bytes() if path.is_file() else None
+        for path in (profile_path, manifest_path)
+    }
     try:
+        # An identical file was already verified by the rebuild above;
+        # rewriting it could only risk corrupting it.
+        if prior[profile_path] != artifact_bytes(profile):
+            save_artifact(library_root, profile)
         manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
         manifest.save(library_root)
         ModelLibraryResolver.from_directory(library_root).resolve(
             profile.content_sha256, expected_kind="subject_profile"
         )
     except BaseException:
-        _restore_library(profile_path, profile_existed, manifest_path, prior_manifest)
+        _restore_library(prior, created_dirs)
         raise
     return profile, manifest
 
 
+def _missing_directories(target: Path) -> tuple[Path, ...]:
+    """Return the directories from ``target`` up that do not exist yet, deepest first.
+
+    Raises ``SubjectLibraryError`` when the nearest existing ancestor (or
+    ``target`` itself) is not a directory, before anything is written.
+    """
+    missing: list[Path] = []
+    current = target
+    while not current.exists() and current != current.parent:
+        missing.append(current)
+        current = current.parent
+    if not current.is_dir():
+        raise SubjectLibraryError(
+            f"library path {current} must be a directory, not a regular file"
+        )
+    return tuple(missing)
+
+
 def _restore_library(
-    profile_path: Path,
-    profile_existed: bool,
-    manifest_path: Path,
-    prior_manifest: bytes | None,
+    prior: Mapping[Path, bytes | None], created_dirs: tuple[Path, ...]
 ) -> None:
-    """Undo a partial registration: drop the new profile file, restore the manifest."""
-    if not profile_existed:
-        profile_path.unlink(missing_ok=True)
-    if prior_manifest is None:
-        manifest_path.unlink(missing_ok=True)
-    else:
-        manifest_path.write_bytes(prior_manifest)
+    """Undo a partial registration.
+
+    Each file goes back to its previous bytes (or is removed if it did not
+    exist), then the directories this call created are removed, deepest first,
+    when they are empty.
+    """
+    for path, before in prior.items():
+        if before is None:
+            path.unlink(missing_ok=True)
+        elif not (path.is_file() and path.read_bytes() == before):
+            atomic_write_bytes(path, before)
+    for directory in created_dirs:
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()

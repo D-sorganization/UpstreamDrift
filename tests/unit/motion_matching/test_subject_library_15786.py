@@ -7,6 +7,7 @@ that profile closes on the subject's own body mass.
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from src.shared.python.motion_matching.model_library_contracts import (
     ModelLibraryManifest,
     ModelLibraryResolver,
     SubjectProfile,
+    artifact_path,
     save_artifact,
     validate_immutable_ref,
 )
@@ -241,9 +243,23 @@ _BAD_REL_TOLS = (
 
 
 def _files_under(root: Path) -> list[str]:
+    """Every file and directory under ``root``; directories end in ``/``.
+
+    Directories are listed too, so a rollback that leaves an empty ``subjects/``
+    behind is visible to the "directory ends up as it started" assertions.
+    """
     return sorted(
-        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+        p.relative_to(root).as_posix() + ("/" if p.is_dir() else "")
+        for p in root.rglob("*")
     )
+
+
+def _snapshot(root: Path) -> dict[str, bytes | None]:
+    """Map every entry under ``root`` to its bytes (``None`` for a directory)."""
+    return {
+        name: None if name.endswith("/") else (root / name).read_bytes()
+        for name in _files_under(root)
+    }
 
 
 def _short_one_limb(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -358,7 +374,7 @@ def test_failed_reregister_keeps_the_existing_library_intact(
     """A failure on a re-register never deletes the previously registered profile."""
     profile = capture_o_profile()
     register_subject_profile(tmp_path, profile)
-    before = {p: (tmp_path / p).read_bytes() for p in _files_under(tmp_path)}
+    before = _snapshot(tmp_path)
 
     def _boom(self: ModelLibraryManifest, root: Path) -> Path:
         raise OSError("disk full")
@@ -366,7 +382,7 @@ def test_failed_reregister_keeps_the_existing_library_intact(
     monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
     with pytest.raises(OSError, match="disk full"):
         register_subject_profile(tmp_path, profile)
-    assert {p: (tmp_path / p).read_bytes() for p in _files_under(tmp_path)} == before
+    assert _snapshot(tmp_path) == before
 
 
 @pytest.mark.parametrize(
@@ -401,13 +417,16 @@ def test_rollback_keeps_only_files_it_did_not_write_when_a_copy_lives_elsewhere(
     copy = library / "archive" / f"{profile.content_sha256}.json"
     copy.parent.mkdir(parents=True)
     copy.write_bytes(written.read_bytes())
-    before = {p: (library / p).read_bytes() for p in _files_under(library)}
-    assert before == {f"archive/{profile.content_sha256}.json": copy.read_bytes()}
+    before = _snapshot(library)
+    assert before == {
+        "archive/": None,
+        f"archive/{profile.content_sha256}.json": copy.read_bytes(),
+    }
 
     with pytest.raises(ArtifactIntegrityError, match="duplicate"):
         register_subject_profile(library, profile)
 
-    assert {p: (library / p).read_bytes() for p in _files_under(library)} == before
+    assert _snapshot(library) == before
     assert not (library / "subjects" / f"{profile.content_sha256}.json").exists()
 
 
@@ -427,3 +446,144 @@ def test_rollback_does_not_remove_a_profile_that_was_already_registered(
     with pytest.raises(OSError, match="disk full"):
         register_subject_profile(tmp_path, profile)
     assert target.read_bytes() == kept
+
+
+def _fail_writes_partway_under(
+    directory_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make every write into a ``directory_name`` folder stop halfway (disk full)."""
+    real_write_text = Path.write_text
+    real_write_bytes = Path.write_bytes
+
+    def _partial_text(self: Path, data: str, *args: Any, **kwargs: Any) -> int:
+        if self.parent.name != directory_name:
+            return real_write_text(self, data, *args, **kwargs)
+        real_write_text(self, data[: len(data) // 2], *args, **kwargs)
+        raise OSError("disk full mid-write")
+
+    def _partial_bytes(self: Path, data: bytes) -> int:
+        if self.parent.name != directory_name:
+            return real_write_bytes(self, data)
+        real_write_bytes(self, data[: len(data) // 2])
+        raise OSError("disk full mid-write")
+
+    monkeypatch.setattr(Path, "write_text", _partial_text)
+    monkeypatch.setattr(Path, "write_bytes", _partial_bytes)
+
+
+def test_a_write_that_fails_partway_leaves_the_library_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk-full error mid-write leaves no truncated profile, and a retry works."""
+    profile = capture_o_profile()
+    with monkeypatch.context() as patch:
+        _fail_writes_partway_under("subjects", patch)
+        with pytest.raises(OSError, match="mid-write"):
+            register_subject_profile(tmp_path, profile)
+    assert _files_under(tmp_path) == []
+    register_subject_profile(tmp_path, profile)
+    ModelLibraryResolver.from_directory(tmp_path).resolve(
+        profile.content_sha256, expected_kind="subject_profile"
+    )
+
+
+def test_reregister_does_not_rewrite_an_identical_registered_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-registering never rewrites the verified file, so it cannot corrupt it."""
+    profile = capture_o_profile()
+    register_subject_profile(tmp_path, profile)
+    before = _snapshot(tmp_path)
+    _fail_writes_partway_under("subjects", monkeypatch)
+    register_subject_profile(tmp_path, profile)
+    assert _snapshot(tmp_path) == before
+    ModelLibraryResolver.from_directory(tmp_path).resolve(
+        profile.content_sha256, expected_kind="subject_profile"
+    )
+
+
+def test_failed_rewrite_of_a_differently_formatted_profile_restores_its_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A same-digest file with other bytes is rewritten, and restored on failure."""
+    profile = capture_o_profile()
+    target = save_artifact(tmp_path, profile)
+    reformatted = json.dumps(json.loads(target.read_bytes()), indent=None).encode()
+    target.write_bytes(reformatted)
+    before = _snapshot(tmp_path)
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ModelLibraryManifest, "save", _boom)
+        with pytest.raises(OSError, match="disk full"):
+            register_subject_profile(tmp_path, profile)
+    assert _snapshot(tmp_path) == before
+    register_subject_profile(tmp_path, profile)
+    assert target.read_bytes() != reformatted
+    assert (
+        target.read_bytes() == save_artifact(tmp_path / "fresh", profile).read_bytes()
+    )
+
+
+def test_rollback_removes_a_library_root_this_call_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root (and its parents) that did not exist before are gone after a rollback."""
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
+    root = tmp_path / "new" / "library"
+    with pytest.raises(OSError, match="disk full"):
+        register_subject_profile(root, capture_o_profile())
+    assert _files_under(tmp_path) == []
+
+
+def test_rollback_keeps_directories_that_already_existed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing, empty ``subjects/`` is not removed by a rollback."""
+    (tmp_path / "subjects").mkdir()
+
+    def _boom(self: ModelLibraryManifest, root: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ModelLibraryManifest, "save", _boom)
+    with pytest.raises(OSError, match="disk full"):
+        register_subject_profile(tmp_path, capture_o_profile())
+    assert _files_under(tmp_path) == ["subjects/"]
+
+
+@pytest.mark.parametrize(
+    "layout", ("root_is_file", "parent_is_file", "subjects_is_file")
+)
+def test_register_rejects_a_library_root_that_is_not_a_directory(
+    tmp_path: Path, layout: str
+) -> None:
+    """A regular file where a directory must be is a SubjectLibraryError."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    root = {
+        "root_is_file": blocker,
+        "parent_is_file": blocker / "library",
+        "subjects_is_file": tmp_path,
+    }[layout]
+    if layout == "subjects_is_file":
+        blocker.rename(tmp_path / "subjects")
+    before = _snapshot(tmp_path)
+    with pytest.raises(SubjectLibraryError, match="directory"):
+        register_subject_profile(root, capture_o_profile())
+    assert _snapshot(tmp_path) == before
+
+
+def test_register_rejects_a_directory_at_the_profile_path(tmp_path: Path) -> None:
+    """A directory squatting on ``subjects/<sha>.json`` is refused before writing."""
+    profile = capture_o_profile()
+    artifact_path(tmp_path, profile).mkdir(parents=True)
+    before = _snapshot(tmp_path)
+    with pytest.raises(SubjectLibraryError, match="file"):
+        register_subject_profile(tmp_path, profile)
+    assert _snapshot(tmp_path) == before

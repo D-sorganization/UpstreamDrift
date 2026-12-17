@@ -6,7 +6,9 @@ import copy
 import hashlib
 import json
 import math
+import os
 import re
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -261,12 +263,37 @@ def _parse_artifact(d: Mapping[str, Any]) -> tuple[str, LibraryArtifact]:
     raise ArtifactIntegrityError(f"unknown artifact record_kind {kind!r}")
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
-    """Write canonical JSON to disk and return the path."""
+def atomic_write_bytes(path: Path, data: bytes) -> Path:
+    """Write ``data`` to ``path`` through a sibling temp file and an atomic rename.
+
+    Postcondition: ``path`` holds either its previous state (absent or its old
+    bytes) or exactly ``data``, never a truncated mix; a failure part-way also
+    removes the temp file. Parent directories are created as needed.
+    """
+    if not isinstance(path, Path):
+        raise TypeError(f"path must be a pathlib.Path, got {type(path).__name__}")
+    if not isinstance(data, bytes):
+        raise TypeError(f"data must be bytes, got {type(data).__name__}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(_to_plain(payload), sort_keys=True, indent=2, allow_nan=False)
-    path.write_text(text + "\n", encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
+
+
+def _json_bytes(payload: Mapping[str, Any]) -> bytes:
+    """Return the canonical JSON encoding written for every library file."""
+    text = json.dumps(_to_plain(payload), sort_keys=True, indent=2, allow_nan=False)
+    return (text + "\n").encode("utf-8")
+
+
+def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
+    """Write canonical JSON to disk atomically and return the path."""
+    return atomic_write_bytes(path, _json_bytes(payload))
 
 
 def artifact_path(root: Path, artifact: LibraryArtifact) -> Path:
@@ -274,10 +301,14 @@ def artifact_path(root: Path, artifact: LibraryArtifact) -> Path:
     return root / _DIRS[_KIND_OF[type(artifact)]] / f"{artifact.content_sha256}.json"
 
 
+def artifact_bytes(artifact: LibraryArtifact) -> bytes:
+    """Return the exact bytes ``save_artifact`` writes for ``artifact``."""
+    return _json_bytes({**_to_plain(artifact), "record_kind": _KIND_OF[type(artifact)]})
+
+
 def save_artifact(root: Path, artifact: LibraryArtifact) -> Path:
     """Write an immutable artifact under its content-addressed path in root."""
-    payload = {**_to_plain(artifact), "record_kind": _KIND_OF[type(artifact)]}
-    return _write_json(artifact_path(root, artifact), payload)
+    return atomic_write_bytes(artifact_path(root, artifact), artifact_bytes(artifact))
 
 
 @dataclass(frozen=True)
