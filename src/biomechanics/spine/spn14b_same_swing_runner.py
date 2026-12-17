@@ -1,0 +1,318 @@
+"""SPN-14b Slice C: Same-swing OpenSim 4.6 runner and y_up_rh -> z_up_rh bridge."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import re
+from collections.abc import MutableMapping
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from src.shared.python.contracts import ContractViolationError, ensure, require
+
+logger = logging.getLogger(__name__)
+LUMBAR_LEVELS: tuple[str, ...] = ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1")
+REQUIRED_ARMS = (
+    ("bruno_2015_3dof", 3),
+    ("senteler_2016_3dof", 3),
+    ("senteler_2016_30dof", 6),
+)
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_G = 9.80665
+_R = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+_T6 = np.zeros((6, 6), dtype=np.float64)
+_T6[:3, :3], _T6[3:, 3:] = _R, _R
+_T6.setflags(write=False)
+
+
+class Spn14bRunnerContractError(ContractViolationError):
+    """Base contract error."""
+
+
+class HeadlessContractError(Spn14bRunnerContractError):
+    """Interactive GUI backend error."""
+
+
+class SameSwingSyncError(Spn14bRunnerContractError):
+    """Trajectory sync error."""
+
+
+class AxisAlignmentContractError(Spn14bRunnerContractError):
+    """Anatomical axis alignment error."""
+
+
+class TranslationalLockError(Spn14bRunnerContractError):
+    """3-DOF translation lock error."""
+
+
+_Err = type[Spn14bRunnerContractError]
+
+
+def _req(c: bool, m: str, exc: _Err = Spn14bRunnerContractError) -> None:
+    if not c:
+        raise exc("pre-condition", m)
+    require(True, m)
+
+
+def _ens(c: bool, m: str) -> None:
+    if not c:
+        raise Spn14bRunnerContractError("post-condition", m)
+    ensure(True, m)
+
+
+def _arr(
+    raw: Any,
+    nm: str,
+    shp: tuple[int, ...] | None = None,
+    nd: int | None = None,
+    exc: _Err = Spn14bRunnerContractError,
+) -> np.ndarray:
+    r = np.asarray(raw)
+    _req(not np.issubdtype(r.dtype, np.bool_), nm, exc)
+    if r.dtype == object:
+        _req(not any(isinstance(x, (bool, np.bool_)) for x in r.flat), nm, exc)
+    try:
+        out = np.array(r, dtype=np.float64, copy=True)
+    except (TypeError, ValueError) as e:
+        raise exc("pre-condition", f"{nm}: {e}") from e
+    _req(bool(np.all(np.isfinite(out))), nm, exc)
+    _req((shp is None or out.shape == shp) and (nd is None or out.ndim == nd), nm, exc)
+    out.setflags(write=False)
+    return out
+
+
+def _flt(raw: Any, nm: str, exc: _Err = Spn14bRunnerContractError) -> float:
+    _req(not isinstance(raw, (bool, np.bool_)), nm, exc)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as e:
+        raise exc("pre-condition", f"{nm}: {e}") from e
+    _req(math.isfinite(val), nm, exc)
+    return val
+
+
+def _ro(a: np.ndarray) -> np.ndarray:
+    a.setflags(write=False)
+    return a
+
+
+@dataclass(frozen=True, slots=True)
+class PassiveWrenchDecomposition:
+    """Separated linearized bushing wrench and stop wrench."""
+
+    bushing_wrench_6: np.ndarray
+    stop_wrench_6: np.ndarray
+    stop_torque_share: float
+    stop_contaminated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SameSwingArmTrace:
+    """Normalized same-swing trace for one lumbar arm in z_up_rh."""
+
+    arm_id: str
+    dof_per_level: int
+    swing_input_sha256: str
+    timestamps_s: np.ndarray
+    level_axes_z_up: np.ndarray
+    translations_m: np.ndarray
+    bushing_wrenches_z_up: np.ndarray
+    max_reserve_share: float = 0.0
+
+    def __post_init__(self) -> None:
+        t = _arr(self.timestamps_s, "t", nd=1, exc=SameSwingSyncError)
+        n = t.shape[0]
+        ax = _arr(self.level_axes_z_up, "ax", (5, 3, 3), exc=AxisAlignmentContractError)
+        tr = _arr(self.translations_m, "tr", (n, 5, 3))
+        wr = _arr(self.bushing_wrenches_z_up, "wr", (n, 5, 6))
+        res = _flt(self.max_reserve_share, "res")
+        _req(res >= 0.0, "res >= 0")
+        ks = (
+            "timestamps_s",
+            "level_axes_z_up",
+            "translations_m",
+            "bushing_wrenches_z_up",
+            "max_reserve_share",
+        )
+        for k, v in zip(ks, (t, ax, tr, wr, res), strict=True):
+            object.__setattr__(self, k, v)
+
+
+@dataclass(frozen=True, slots=True)
+class SameSwingCohortVerdict:
+    """Admission and qualification verdict across the three SPN-14b arms."""
+
+    cohort_qualified: bool
+    swing_input_sha256: str
+    max_axis_misalignment_deg: float
+    max_reserve_share: float
+    max_30dof_translation_m: float
+    disqualification_reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSimComplianceProbeResult:
+    """Equilibrium probe comparing 3-DOF PinJoint vs 6-DOF BushingForce."""
+
+    pin_translation_z_m: float
+    bushing_translation_z_m: float
+    equilibrium_accel_residual_m_s2: float
+
+
+def enforce_headless_runtime_env(
+    env: MutableMapping[str, str] | None = None,
+) -> None:
+    """Enforce offscreen Qt and Agg Matplotlib backends."""
+    tgt: MutableMapping[str, str] = os.environ if env is None else env
+    for key, req_val in (("QT_QPA_PLATFORM", "offscreen"), ("MPLBACKEND", "Agg")):
+        cur = tgt.get(key, "")
+        if not cur:
+            tgt[key] = req_val
+        elif cur != req_val:
+            raise HeadlessContractError("pre-condition", f"{key}={cur!r}")
+
+
+def transform_osim_disp6_to_z_up(vec6: np.ndarray) -> np.ndarray:
+    """Transform OpenSim [dx, dy, dz, rx, ry, rz] from y_up_rh to z_up_rh."""
+    return _ro(_T6 @ _arr(vec6, "vec6", (6,)))
+
+
+def transform_osim_spatial_vec_to_z_up_wrench(spatial_vec6: np.ndarray) -> np.ndarray:
+    """Convert OpenSim moment-first SpatialVec to canonical z_up_rh [f; tau]."""
+    sv = _arr(spatial_vec6, "spatial_vec6", (6,))
+    return _ro(_T6 @ np.concatenate([sv[3:], sv[:3]]))
+
+
+def transform_osim_bushing_stiffness_to_z_up(k_osim_6x6: np.ndarray) -> np.ndarray:
+    """Transform 6x6 bushing stiffness K_UD = T_6 K_OSIM T_6^T."""
+    k_in = _arr(k_osim_6x6, "k_osim_6x6", (6, 6))
+    k_ud = _T6 @ k_in @ _T6.T
+    a_u = float(np.max(np.abs(k_ud - k_ud.T)))
+    a_i = float(np.max(np.abs(k_in - k_in.T)))
+    _ens(abs(a_u - a_i) <= 1e-12, "Symmetry")
+    return _ro(k_ud)
+
+
+def decompose_passive_level_wrench(
+    k_ud_6x6: np.ndarray,
+    c_ud_6x6: np.ndarray,
+    delta_ud_6: np.ndarray,
+    delta_dot_ud_6: np.ndarray,
+    total_passive_ud_6: np.ndarray,
+    *,
+    stop_torque_tol_nm: float = 0.5,
+) -> PassiveWrenchDecomposition:
+    """Separate linearized bushing wrench from coordinate-limit stop wrench."""
+    k, c = _arr(k_ud_6x6, "k", (6, 6)), _arr(c_ud_6x6, "c", (6, 6))
+    d, dd = _arr(delta_ud_6, "d", (6,)), _arr(delta_dot_ud_6, "dd", (6,))
+    wp = _arr(total_passive_ud_6, "wp", (6,))
+    tol = _flt(stop_torque_tol_nm, "tol")
+    _req(0.0 < tol <= 0.5, "tol in (0, 0.5]")
+    wb = k @ d + c @ dd
+    ws = wp - wb
+    _ens(float(np.max(np.abs((wb + ws) - wp))) <= 1e-11, "Closure")
+    ts, tt = float(np.linalg.norm(ws[3:])), float(np.linalg.norm(wp[3:]))
+    wb.setflags(write=False)
+    ws.setflags(write=False)
+    return PassiveWrenchDecomposition(wb, ws, ts / tt if tt > 0.0 else 0.0, ts > tol)
+
+
+def validate_same_swing_arm_cohort(
+    arm_bruno3: SameSwingArmTrace,
+    arm_sent3: SameSwingArmTrace,
+    arm_sent30: SameSwingArmTrace,
+    *,
+    owner_assets_verified: bool = False,
+    max_axis_tol_deg: float = 1.0,
+    max_reserve_tol: float = 0.05,
+) -> SameSwingCohortVerdict:
+    """Validate same-swing synchronization, axis alignment, and 3-DOF locks."""
+    _req(isinstance(owner_assets_verified, bool), "owner_assets_verified bool")
+    ax_tol, res_tol = _flt(max_axis_tol_deg, "ax"), _flt(max_reserve_tol, "res")
+    _req(0.0 < ax_tol <= 1.0 and 0.0 < res_tol <= 0.05, "Invalid gate ceiling")
+    arms, eye3 = (arm_bruno3, arm_sent3, arm_sent30), np.eye(3, dtype=np.float64)
+    sha, t0 = arm_bruno3.swing_input_sha256, arm_bruno3.timestamps_s
+    for a, (eid, edof) in zip(arms, REQUIRED_ARMS, strict=True):
+        _req(a.arm_id == eid and a.dof_per_level == edof, eid)
+        s, t = a.swing_input_sha256, a.timestamps_s
+        _req(
+            bool(_SHA_RE.match(s)) and s != _EMPTY and s == sha,
+            "SHA",
+            SameSwingSyncError,
+        )
+        dt_ok = len(t) >= 2 and bool(np.all(np.diff(t) > 0)) and t.shape == t0.shape
+        _req(dt_ok and float(np.max(np.abs(t - t0))) <= 1e-12, "t", SameSwingSyncError)
+        for m in a.level_axes_z_up:
+            o = float(np.max(np.abs(m.T @ m - eye3))) <= 1e-9 and np.linalg.det(m) > 0
+            _req(o, "Axes", AxisAlignmentContractError)
+        if edof == 3:
+            tr_ok = float(np.max(np.abs(a.translations_m))) <= 1e-12
+            _req(tr_ok, eid, TranslationalLockError)
+    ang, b_ax = 0.0, arm_bruno3.level_axes_z_up
+    for a in (arm_sent3, arm_sent30):
+        for i in range(5):
+            for j in range(3):
+                dot = np.dot(a.level_axes_z_up[i, :, j], b_ax[i, :, j])
+                ang = max(ang, math.degrees(math.acos(float(np.clip(dot, -1, 1)))))
+    _req(ang <= ax_tol, "Axis misalignment", AxisAlignmentContractError)
+    m_res = max(a.max_reserve_share for a in arms)
+    r1, r2 = "RESERVE_SHARE_EXCEEDED", "OWNER_ASSETS_UNVERIFIED"
+    rsn = tuple(
+        r for r, c in ((r1, m_res > res_tol), (r2, not owner_assets_verified)) if c
+    )
+    q = not rsn
+    _ens(q == (owner_assets_verified and m_res <= res_tol and not rsn), "Verdict")
+    m_tr = float(np.max(np.abs(arm_sent30.translations_m)))
+    return SameSwingCohortVerdict(q, sha, ang, m_res, m_tr, rsn)
+
+
+class OpenSim46LumbarSwingAdapter:
+    """Single-hop headless OpenSim 4.6 wrapper (setUseVisualizer(False), <=2 hops)."""
+
+    def probe_pin_vs_bushing_axial_compliance(
+        self, *, axial_load_n: float, axial_stiffness_n_per_m: float
+    ) -> OpenSimComplianceProbeResult:
+        """Compare 3-DOF PinJoint vs 6-DOF BushingForce axial equilibrium."""
+        enforce_headless_runtime_env()
+        ld, st = _flt(axial_load_n, "load"), _flt(axial_stiffness_n_per_m, "stiff")
+        _req(ld > 0.0 and st > 0.0, "Load and stiffness > 0")
+        import opensim as osim  # type: ignore[import-not-found]
+
+        m_kg, y_eq, g0, z0 = ld / _G, -ld / st, osim.Vec3(0, -_G, 0), osim.Vec3(0)
+        pm, bm = osim.Model(), osim.Model()
+        pb, bb = (
+            osim.Body("lumbar", m_kg, z0, osim.Inertia(0.1)),
+            osim.Body("lumbar", m_kg, z0, osim.Inertia(0.1)),
+        )
+        for mdl, bdy in ((pm, pb), (bm, bb)):
+            mdl.setUseVisualizer(False)
+            mdl.setGravity(g0)
+            mdl.addBody(bdy)
+        pm.addJoint(osim.PinJoint("pin", pm.getGround(), z0, z0, pb, z0, z0))
+        fj = osim.FreeJoint("free", bm.getGround(), z0, z0, bb, z0, z0)
+        bm.addJoint(fj)
+        kv, cv = osim.Vec3(st, st, st), osim.Vec3(100.0, 100.0, 100.0)
+        bm.addForce(
+            osim.BushingForce("b", "ground", z0, z0, "lumbar", z0, z0, kv, cv, z0, z0)
+        )
+        ps, bs = pm.initSystem(), bm.initSystem()
+        pm.realizePosition(ps)
+        fj.getCoordinate(4).setValue(bs, y_eq)
+        bm.realizeAcceleration(bs)
+        pp, bp = pb.getPositionInGround(ps), bb.getPositionInGround(bs)
+        pu = transform_osim_disp6_to_z_up(
+            np.array([pp.get(0), pp.get(1), pp.get(2), 0, 0, 0])
+        )
+        bu = transform_osim_disp6_to_z_up(
+            np.array([bp.get(0), bp.get(1), bp.get(2), 0, 0, 0])
+        )
+        return OpenSimComplianceProbeResult(
+            float(pu[2]),
+            float(bu[2]),
+            abs(float(fj.getCoordinate(4).getAccelerationValue(bs))),
+        )
