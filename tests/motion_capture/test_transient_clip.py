@@ -12,6 +12,7 @@ import ast
 import dataclasses
 import hashlib
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -72,7 +73,13 @@ def test_processor_sees_the_clip_in_a_private_directory_then_it_is_deleted(
     clip_path = seen["path"]
     assert isinstance(clip_path, Path)
     assert seen["bytes"] == CLIP
-    assert seen["mode"] == 0o700
+    if os.name == "posix":
+        assert seen["mode"] == 0o700
+    else:
+        # Windows honours no POSIX mode on mkdtemp; privacy there rests on the
+        # user-profile ACL of the temp directory, and the directory is always
+        # removed before the call returns.
+        assert clip_path.parent.name.startswith(policy.temp_prefix)
     assert clip_path.name.endswith(_suffix(policy))
     assert not clip_path.exists()
     assert not clip_path.parent.exists()
@@ -151,6 +158,25 @@ def test_dataclass_output_is_scanned_for_references(policy) -> None:
         _run(policy, lambda path: Output(label=f"from {path}"))
 
 
+def test_object_attribute_output_is_scanned_for_references(policy) -> None:
+    class Output:
+        def __init__(self, location: str) -> None:
+            self.location = location
+
+    with pytest.raises(TransientClipError, match="references the transient clip"):
+        _run(policy, lambda path: Output(str(path)))
+
+
+def test_cyclic_output_is_rejected_instead_of_recursing(policy) -> None:
+    def processor(path: Path) -> object:
+        cycle: list[object] = []
+        cycle.append(cycle)
+        return cycle
+
+    with pytest.raises(TransientClipError, match="cyclic"):
+        _run(policy, processor)
+
+
 @pytest.mark.parametrize(
     ("data", "overrides", "match"),
     [
@@ -220,6 +246,8 @@ def test_settings_file_loads_a_positive_policy(policy) -> None:
         lambda s: s.__setitem__("allowed_suffixes", ["mp4"]),
         lambda s: s.__setitem__("temp_prefix", "../escape_"),
         lambda s: s.__setitem__("temp_prefix", ""),
+        lambda s: s.__setitem__("allowed_suffixes", [".mp4\\evil"]),
+        lambda s: s.__setitem__("allowed_suffixes", ["..mp4"]),
     ],
     ids=[
         "missing",
@@ -230,6 +258,8 @@ def test_settings_file_loads_a_positive_policy(policy) -> None:
         "dotless-suffix",
         "prefix-sep",
         "empty-prefix",
+        "suffix-backslash",
+        "suffix-traversal",
     ],
 )
 def test_malformed_settings_are_rejected(tmp_path, mutate) -> None:

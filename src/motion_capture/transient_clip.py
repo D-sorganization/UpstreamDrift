@@ -7,12 +7,15 @@ is personal data, so it may exist only for the duration of one processing call.
 * validates the clip against :class:`TransientClipPolicy` before anything is
   written. The policy covers non-empty bytes, size, trimmed duration and the
   container suffix allowlist, and comes from ``transient_clip_settings.json``.
-* writes it to a fresh ``0o700`` temporary directory and hands the path to the
-  processor.
+* writes it to a fresh temporary directory made private explicitly: mode
+  ``0o700`` on POSIX, while Windows applies no POSIX mode and falls back to the
+  user-profile ACL of the temp directory.
 * removes the directory whether or not the processor succeeds, and raises if
   the directory survives the cleanup.
-* rejects any output that still points at the deleted clip (a path or a string
-  containing its directory), so no downstream artifact can name it.
+* rejects any output that still points at the deleted clip (a path, a string
+  containing its directory, or an attribute of a plain object holding either),
+  scanning strings, paths, mappings, sequences, dataclass fields and object
+  attributes. A cyclic output raises instead of recursing.
 
 Only a :class:`TransientClipReceipt` (SHA-256, size, duration and suffix)
 survives. Every check raises :class:`TransientClipError` in the function body,
@@ -25,6 +28,7 @@ import dataclasses
 import hashlib
 import json
 import math
+import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
@@ -35,6 +39,8 @@ from typing import Generic, TypeVar
 SETTINGS_PATH = Path(__file__).with_name("transient_clip_settings.json")
 RETENTION = "transient_deleted"
 CLIP_STEM = "clip"
+MAX_SCAN_DEPTH = 50
+PRIVATE_DIR_MODE = 0o700
 
 T = TypeVar("T")
 
@@ -70,7 +76,13 @@ class TransientClipPolicy:
         if not self.allowed_suffixes:
             raise TransientClipError("allowed_suffixes: at least one suffix required")
         for suffix in self.allowed_suffixes:
-            if not suffix.startswith(".") or suffix != suffix.lower() or "/" in suffix:
+            if (
+                not suffix.startswith(".")
+                or suffix != suffix.lower()
+                or "/" in suffix
+                or "\\" in suffix
+                or ".." in suffix
+            ):
                 raise TransientClipError(
                     f"allowed_suffixes: {suffix!r} must be a lower-case '.ext'"
                 )
@@ -151,20 +163,34 @@ def _validated_receipt(
     )
 
 
-def _references(value: object, marker: str) -> bool:
+def _references(
+    value: object, marker: str, ancestors: frozenset[int] = frozenset()
+) -> bool:
     if isinstance(value, (str, Path)):
         return marker in str(value)
+    if len(ancestors) >= MAX_SCAN_DEPTH:
+        raise TransientClipError(
+            "processor output is nested too deeply to prove it is free of the clip"
+        )
+    if id(value) in ancestors:
+        raise TransientClipError(
+            "processor output is cyclic, so it cannot be proven free of the clip"
+        )
+    nested = ancestors | {id(value)}
     if isinstance(value, Mapping):
         return any(
-            _references(k, marker) or _references(v, marker) for k, v in value.items()
+            _references(key, marker, nested) or _references(item, marker, nested)
+            for key, item in value.items()
         )
     if isinstance(value, (list, tuple, set, frozenset)):
-        return any(_references(item, marker) for item in value)
+        return any(_references(item, marker, nested) for item in value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return any(
-            _references(getattr(value, field.name), marker)
+            _references(getattr(value, field.name), marker, nested)
             for field in dataclasses.fields(value)
         )
+    if hasattr(value, "__dict__") and not isinstance(value, type):
+        return any(_references(item, marker, nested) for item in vars(value).values())
     return False
 
 
@@ -188,6 +214,8 @@ def process_transient_clip(
     if not callable(processor):
         raise TransientClipError(f"processor: callable required, got {processor!r}")
     directory = Path(tempfile.mkdtemp(prefix=active.temp_prefix))
+    if os.name == "posix":
+        directory.chmod(PRIVATE_DIR_MODE)
     try:
         clip = directory / f"{CLIP_STEM}{receipt.suffix}"
         clip.write_bytes(data)
