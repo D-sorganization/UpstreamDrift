@@ -6,12 +6,14 @@ import dataclasses
 import json
 import math
 import re
+from typing import Any
 
 import numpy as np
 import pytest
 
 from src.shared.python.impact_parameters.face_launch_contract import (
     LAUNCH_STATE_SCHEMA_VERSION,
+    BallLaunchInputV1,
     FaceLaunchContractError,
     build_validated_launch_state,
     validate_clubhead_face_frame,
@@ -42,21 +44,34 @@ def _nominal_rotation_and_normal() -> tuple[np.ndarray, np.ndarray]:
     return r_mat, r_mat @ _X
 
 
+_BALL_FIELDS = {f.name for f in dataclasses.fields(BallLaunchInputV1)}
+
+
 def _state(engine: str, r_mat: np.ndarray, vel: np.ndarray, **kw: object) -> object:
-    pos = np.array([0.0, 0.0, 0.06], dtype=np.float64)
-    spin = np.array([0.0, 255.0, -20.0], dtype=np.float64)
-    args: dict[str, object] = {
-        "engine_id": engine,
-        "r_club_to_world": r_mat,
-        "face_normal_world": r_mat @ _X,
-        "ball_pos_m": pos,
+    ball: dict[str, object] = {
+        "ball_pos_m": np.array([0.0, 0.0, 0.06], dtype=np.float64),
         "ball_vel_mps": vel,
-        "ball_spin_rad_s": spin,
+        "ball_spin_rad_s": np.array([0.0, 255.0, -20.0], dtype=np.float64),
         "clubhead_speed_mps": 55.88,
         "cor": 0.83,
     }
-    args.update(kw)
-    return build_validated_launch_state(**args)  # type: ignore[arg-type]
+    frame: dict[str, object] = {
+        "r_club_to_world": r_mat,
+        "face_normal_world": r_mat @ _X,
+    }
+    engine_id = str(kw.pop("engine_id", engine))
+    for key, value in kw.items():
+        (ball if key in _BALL_FIELDS else frame)[key] = value
+    return build_validated_launch_state(
+        engine_id, ball=BallLaunchInputV1(**ball), **frame
+    )
+
+
+@pytest.mark.parametrize("ball", [None, {"ball_pos_m": (0.0, 0.0, 0.06)}, (1, 2, 3)])
+def test_launch_state_requires_a_ball_launch_input(ball: Any) -> None:
+    r_mat, n_world = _nominal_rotation_and_normal()
+    with pytest.raises(FaceLaunchContractError, match="BallLaunchInputV1"):
+        build_validated_launch_state("mujoco", r_mat, n_world, ball)
 
 
 def test_tv01_so3_and_unit_face_normal_accepts_valid_and_rejects_defects() -> None:

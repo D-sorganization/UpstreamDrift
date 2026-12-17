@@ -43,6 +43,7 @@ Mat3 = tuple[Vec3, Vec3, Vec3]
 
 __all__ = [
     "COORDINATE_FRAME",
+    "BallLaunchInputV1",
     "LAUNCH_STATE_SCHEMA_VERSION",
     "SUPPORTED_ENGINES",
     "ClubheadFaceFrameV1",
@@ -136,6 +137,21 @@ class ClubheadFaceFrameV1:
 
 
 @dataclass(frozen=True, slots=True)
+class BallLaunchInputV1:
+    """Raw post-impact ball state and impact scalars, as the extractor reports them.
+
+    Holds caller values unchanged; :func:`build_validated_launch_state` checks
+    and copies every field (bool/NaN/Inf refused, shapes and ranges enforced).
+    """
+
+    ball_pos_m: Any
+    ball_vel_mps: Any
+    ball_spin_rad_s: Any
+    clubhead_speed_mps: Any
+    cor: Any
+
+
+@dataclass(frozen=True, slots=True)
 class ValidatedLaunchStateV1:
     """Immutable SI launch state in the ``z_up_rh`` frame."""
 
@@ -215,26 +231,32 @@ def build_validated_launch_state(
     engine_id: str,
     r_club_to_world: Any,
     face_normal_world: Any,
-    ball_pos_m: Any,
-    ball_vel_mps: Any,
-    ball_spin_rad_s: Any,
-    clubhead_speed_mps: Any,
-    cor: Any,
+    ball: BallLaunchInputV1,
     face_normal_local: Any = DEFAULT_FACE_NORMAL_LOCAL,
 ) -> ValidatedLaunchStateV1:
     """Build an immutable launch state; caller arrays are never mutated.
 
+    Raises:
+        FaceLaunchContractError: on an unsupported engine, a ``ball`` that is
+            not a :class:`BallLaunchInputV1`, any face-frame defect, or any
+            invalid ball field.
+
     Postconditions: ``launch_speed_mps > 0`` and ``n . v_hat > 0``.
     """
     _require(engine_id in SUPPORTED_ENGINES, "engine_id is unsupported", engine_id)
+    _require(
+        isinstance(ball, BallLaunchInputV1),
+        "ball must be a BallLaunchInputV1",
+        type(ball).__name__,
+    )
     frame = validate_clubhead_face_frame(
         r_club_to_world, face_normal_world, face_normal_local
     )
-    pos = _as_finite_f64_array(ball_pos_m, "ball_pos_m", (3,))
-    vel = _as_finite_f64_array(ball_vel_mps, "ball_vel_mps", (3,))
-    spin = _as_finite_f64_array(ball_spin_rad_s, "ball_spin_rad_s", (3,))
-    speed = _as_finite_f64_scalar(clubhead_speed_mps, "clubhead_speed_mps")
-    cor_f = _as_finite_f64_scalar(cor, "cor")
+    pos = _as_finite_f64_array(ball.ball_pos_m, "ball_pos_m", (3,))
+    vel = _as_finite_f64_array(ball.ball_vel_mps, "ball_vel_mps", (3,))
+    spin = _as_finite_f64_array(ball.ball_spin_rad_s, "ball_spin_rad_s", (3,))
+    speed = _as_finite_f64_scalar(ball.clubhead_speed_mps, "clubhead_speed_mps")
+    cor_f = _as_finite_f64_scalar(ball.cor, "cor")
     _require(speed > 0.0, "clubhead_speed_mps must be > 0", speed)
     _require(0.0 < cor_f <= 1.0, "cor must lie in (0, 1]", cor_f)
     _require(pos[2] >= 0.0, "ball_pos_m[2] must be >= 0 (ground)", float(pos[2]))
