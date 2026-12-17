@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from .execution.subject_preset import SubjectPreset
     from .marker_arm_sizing import ArmSizing
 
 CONFIG = "src/config/segment_fit_acceptance.json"
@@ -366,6 +367,27 @@ def build_segment_fit_receipt(
     return receipt
 
 
+def _load_arm_sizing_preset(preset_path: Path) -> SubjectPreset:
+    """Load the subject preset, mapping every malformed-file error to the contract.
+
+    Raises ``SegmentFitAcceptanceError`` for unreadable files, invalid JSON, a
+    non-object top level, or a preset that fails ``load_subject_preset``.
+    """
+    from .execution.subject_preset import load_subject_preset
+
+    try:
+        return load_subject_preset(preset_path)
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        json.JSONDecodeError,
+        OSError,
+        AttributeError,
+    ) as exc:
+        raise SegmentFitAcceptanceError(f"invalid subject preset: {exc}") from exc
+
+
 def evaluate_arm_sizing_against_preset(
     sizing: ArmSizing,
     preset_path: str | Path,
@@ -382,7 +404,6 @@ def evaluate_arm_sizing_against_preset(
     is missing for either side.
     """
     from .anthropometry import segment_parameters
-    from .execution.subject_preset import load_subject_preset
     from .marker_arm_sizing import SIDES, ArmSizing
 
     _require(isinstance(sizing, ArmSizing), "sizing")
@@ -407,17 +428,7 @@ def evaluate_arm_sizing_against_preset(
         type(min_identifiable_frames) is int and min_identifiable_frames >= 1,
         "min_identifiable_frames",
     )
-    try:
-        preset = load_subject_preset(preset_path)
-    except (
-        ValueError,
-        TypeError,
-        KeyError,
-        json.JSONDecodeError,
-        OSError,
-        AttributeError,
-    ) as exc:
-        raise SegmentFitAcceptanceError(f"invalid subject preset: {exc}") from exc
+    preset = _load_arm_sizing_preset(preset_path)
 
     side_order = (lead_side, next(s for s in SIDES if s != lead_side))
     for side_code in side_order:
