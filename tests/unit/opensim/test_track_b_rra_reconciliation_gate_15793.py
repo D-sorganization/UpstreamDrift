@@ -443,10 +443,18 @@ def test_tampered_receipts_are_rejected(override: dict[str, Any]) -> None:
         dataclasses.replace(receipt, **override)
 
 
-def test_receipt_rejects_a_non_str_failure_reason() -> None:
+@pytest.mark.parametrize(
+    "bad",
+    [
+        cast("tuple[str, ...]", ("ok", 5)),
+        None,
+        5,
+        "some: reason",
+    ],
+)
+def test_receipt_rejects_a_non_str_failure_reason(bad: object) -> None:
     receipt = evaluate_track_b_rra_gate(_make_payload(converged=False))
     assert receipt.failure_reasons
-    bad = cast("tuple[str, ...]", (*receipt.failure_reasons, 5))
     with pytest.raises(RraGateError, match="failure_reasons"):
         dataclasses.replace(receipt, failure_reasons=bad)
 
@@ -455,8 +463,12 @@ def test_receipt_rejects_json_sequences_until_tuples_are_restored() -> None:
     stored = json.loads(
         json.dumps(dataclasses.asdict(evaluate_track_b_rra_gate(_make_payload())))
     )
+    # failure_reasons is restored first: the receipt validates it before the
+    # identity fields, so leaving it a list would name that field instead.
     with pytest.raises(RraGateError, match="segment_names"):
-        RraGateReceiptV1(**stored)
+        RraGateReceiptV1(
+            **{**stored, "failure_reasons": tuple(stored["failure_reasons"])}
+        )
 
 
 @pytest.mark.parametrize("converged", [True, False])

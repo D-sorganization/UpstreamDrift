@@ -277,6 +277,12 @@ class RraGateReceiptV1:
         for name in ("passed", "converged"):
             if type(getattr(self, name)) is not bool:
                 raise RraGateError(f"{name} must be a bool")
+        # Runs before any len()/iteration so an unsized payload fails with
+        # RraGateError, not a raw TypeError.
+        if not isinstance(self.failure_reasons, tuple) or any(
+            not isinstance(reason, str) for reason in self.failure_reasons
+        ):
+            raise RraGateError("failure_reasons must be a tuple of str")
         if self.passed != (len(self.failure_reasons) == 0):
             raise RraGateError("passed must equal (len(failure_reasons) == 0)")
         if self.passed and not self.converged:
@@ -285,10 +291,6 @@ class RraGateReceiptV1:
             "bounds_status", self.bounds_status, RraGateError, BOUNDS_STATUSES
         )
         _identity_fields(self, RraGateError)
-        if not isinstance(self.failure_reasons, tuple) or any(
-            not isinstance(reason, str) for reason in self.failure_reasons
-        ):
-            raise RraGateError("failure_reasons must be a tuple of str")
         for name in _METRIC_FIELDS:
             value = getattr(self, name)
             if not isinstance(value, float) or not value >= 0.0 or value == math.inf:
