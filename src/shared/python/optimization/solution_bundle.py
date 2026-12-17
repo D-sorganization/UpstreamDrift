@@ -37,6 +37,7 @@ __all__ = [
     "validate_model_lock",
     "load_solution_bundle",
     "save_solution_bundle",
+    "validate_bundle_admission",
 ]
 
 SCHEMA_VERSION = 1
@@ -249,8 +250,15 @@ def _manifest(bundle: SolutionBundle, digest: str) -> dict[str, Any]:
     }
 
 
-def _validate_admission_block(bundle: SolutionBundle) -> None:
-    """Check the optional WP-0c admission block against the recorded arrays."""
+def validate_bundle_admission(bundle: SolutionBundle) -> None:
+    """Check the optional WP-0c admission block against the recorded arrays.
+
+    The one admission check for a bundle; save, load and the WP-4 evidence
+    record all call it, so they cannot drift apart.
+
+    Raises:
+        SolutionBundleError: the admission block contradicts the arrays.
+    """
     validate_admission(
         bundle.admission,
         time=np.asarray(bundle.arrays["time"]),
@@ -272,7 +280,7 @@ def save_solution_bundle(bundle: SolutionBundle, directory: str | Path) -> Path:
     target = Path(directory)
     _validate_metadata(bundle)
     _validate_arrays(bundle)
-    _validate_admission_block(bundle)
+    validate_bundle_admission(bundle)
     if target.exists():
         raise SolutionBundleError(f"{target} already exists; bundles are immutable")
     # Serialise the manifest before touching disk so a bad value leaves nothing.
@@ -367,5 +375,5 @@ def load_solution_bundle(
         raise SolutionBundleError(f"manifest is missing field {exc}") from exc
     _validate_metadata(bundle)
     _validate_arrays(bundle)
-    _validate_admission_block(bundle)
+    validate_bundle_admission(bundle)
     return bundle

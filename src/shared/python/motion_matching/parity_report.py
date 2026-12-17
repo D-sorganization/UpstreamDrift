@@ -23,7 +23,11 @@ import zipfile
 
 import numpy as np
 
-from src.shared.python.contracts import postcondition, precondition
+from src.shared.python.contracts import (
+    PreconditionError,
+    postcondition,
+    precondition,
+)
 from src.shared.python.motion_matching.candidate import (
     CandidateProfile,
     MatchedSwingCandidate,
@@ -107,15 +111,26 @@ def evaluate_pointwise_trajectory_parity(
     )
 
 
+def _is_positive_finite_real(value: object) -> bool:
+    """True for a finite real number above zero; bool and str are not real here."""
+    if isinstance(value, (bool, np.bool_)):
+        return False
+    if not isinstance(value, (int, float, np.integer, np.floating)):
+        return False
+    return bool(np.isfinite(value) and value > 0.0)
+
+
 @precondition(
-    lambda tau_a, tau_b, floor_nm=1.0, tolerance_pct=2.0: (
+    lambda tau_a, tau_b, floor_nm=1.0, tolerance_pct=2.0, max_tolerance_pct=None: (
         isinstance(tau_a, np.ndarray)
         and isinstance(tau_b, np.ndarray)
         and tau_a.shape == tau_b.shape
         and floor_nm > 0.0
         and tolerance_pct > 0.0
+        and (max_tolerance_pct is None or _is_positive_finite_real(max_tolerance_pct))
     ),
-    "Torques must be numpy arrays of identical shape with positive floor and tolerance",
+    "Torques must be numpy arrays of identical shape with positive floor and tolerance; "
+    "max_tolerance_pct must be None or a positive finite real",
 )
 @postcondition(
     lambda r: isinstance(r, PointwiseDifference), "Must return PointwiseDifference"
@@ -125,8 +140,28 @@ def evaluate_pointwise_torque_parity(
     tau_b: np.ndarray,
     floor_nm: float = 1.0,
     tolerance_pct: float = 2.0,
+    max_tolerance_pct: float | None = None,
 ) -> PointwiseDifference:
-    """Compare joint torques with an absolute floor near zero to prevent divide-by-zero."""
+    """Compare joint torques with an absolute floor near zero to prevent divide-by-zero.
+
+    The gate bounds the mean percentage difference by ``tolerance_pct``. When the caller
+    predeclares ``max_tolerance_pct`` it also bounds the worst frame, so a single large
+    spike cannot hide inside a small mean (#14756 P7). The default ``None`` keeps the
+    mean-only verdict; choosing the statistic is the owner's decision, not this function's.
+
+    Raises:
+        PreconditionError: if ``max_tolerance_pct`` is not ``None`` or a positive finite
+            real (``bool``, ``str``, NaN, inf and non-positive values are refused). This
+            check runs in the body as well as in the decorator, so it holds under
+            ``python -O``, where decorator contracts are off.
+    """
+    if max_tolerance_pct is not None and not _is_positive_finite_real(
+        max_tolerance_pct
+    ):
+        raise PreconditionError(
+            "max_tolerance_pct must be None or a positive finite real",
+            max_tolerance_pct,
+        )
     a = np.asarray(tau_a, dtype=np.float64)
     b = np.asarray(tau_b, dtype=np.float64)
     abs_diff = np.abs(a - b)
@@ -137,6 +172,8 @@ def evaluate_pointwise_torque_parity(
     rms_pct = float(np.sqrt(np.mean(pct_diff**2)))
     mean_pct = float(np.mean(pct_diff))
     pass_gate = bool(mean_pct <= tolerance_pct)
+    if max_tolerance_pct is not None:
+        pass_gate = bool(pass_gate and max_pct <= max_tolerance_pct)
 
     return PointwiseDifference(
         metric_name="torque_diff_pct",

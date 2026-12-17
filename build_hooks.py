@@ -91,6 +91,27 @@ def _env_flag(name: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _missing_tools_roots_message(canonical_src: Path, missing: list[str]) -> str:
+    """Explain a pinned-Tools refusal: what is missing, where, and the remedy.
+
+    The bare ``missing: ...`` list let the weekly heavy lane fail nine
+    scheduled runs before anyone saw that the job never fetched
+    ``vendor/ud-tools`` (#16701), so the message names both fixes.
+
+    Raises:
+        ValueError: If ``missing`` is empty (nothing to refuse).
+    """
+    if not missing:
+        raise ValueError("missing must name at least one Tools package root")
+    return (
+        "Pinned Tools package roots are required for release/CI builds; "
+        f"missing: {', '.join(missing)} under {canonical_src}. In GitHub "
+        "Actions add `uses: ./.github/actions/fetch-pinned-tools` before the "
+        "project install; locally run `git submodule update --init "
+        "vendor/ud-tools`."
+    )
+
+
 class UIBuildHook(BuildHookInterface):
     """Build the React UI and include it in the wheel."""
 
@@ -350,10 +371,7 @@ class UIBuildHook(BuildHookInterface):
             if not (canonical_src / source_name).is_file()
         )
         if missing:
-            message = (
-                "Pinned Tools package roots are required for release/CI builds; "
-                f"missing: {', '.join(missing)}"
-            )
+            message = _missing_tools_roots_message(canonical_src, missing)
             if version != "editable" or _env_flag("CI"):
                 raise RuntimeError(message)
             logger.warning("%s; skipping editable force-includes", message)
