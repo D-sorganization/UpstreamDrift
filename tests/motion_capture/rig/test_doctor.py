@@ -90,7 +90,7 @@ def test_camera_on_750ex_port_is_flagged_with_move_action() -> None:
 
 
 def test_interpreter_faults() -> None:
-    venv = "C:\Repositories\.venv\Scripts\python.exe"
+    venv = r"C:\Repositories\.venv\Scripts\python.exe"
     broken = check_interpreter(venv, "/usr/bin", home_exists=False, missing_modules=())
     assert broken.status is Status.FAIL and "/usr/bin" in broken.message
     no_qt = check_interpreter("python.exe", None, True, ("PyQt6",))
