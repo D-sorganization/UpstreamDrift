@@ -73,6 +73,17 @@ def _is_bool(raw: Any) -> bool:
     return isinstance(raw, (bool, np.bool_))
 
 
+def _contains_bool(raw: Any) -> bool:
+    """Report a bool anywhere in a scalar or nested list/tuple.
+
+    ``np.asarray`` promotes ``[True, 0.0, 0.1]`` to float64, so a mixed
+    sequence has to be inspected before coercion.
+    """
+    if isinstance(raw, (list, tuple)):
+        return any(_contains_bool(item) for item in raw)
+    return _is_bool(raw)
+
+
 def _as_finite_f64_scalar(raw: Any, name: str) -> float:
     """Coerce one real scalar after refusing bool, non-numbers and non-finite."""
     _require(not _is_bool(raw), f"{name} must not be a bool", raw)
@@ -88,7 +99,7 @@ def _as_finite_f64_scalar(raw: Any, name: str) -> float:
 
 def _as_finite_f64_array(raw: Any, name: str, shape: tuple[int, ...]) -> np.ndarray:
     """Return a float64 copy after refusing bool dtype, bad shape, NaN and Inf."""
-    _require(not _is_bool(raw), f"{name} must not be a bool", raw)
+    _require(not _contains_bool(raw), f"{name} must not contain a bool", raw)
     arr = np.asarray(raw)
     _require(arr.dtype.kind in "iuf", f"{name} must be a real numeric array")
     _require(arr.shape == shape, f"{name} must have shape {shape}", arr.shape)
@@ -243,7 +254,11 @@ def build_validated_launch_state(
 
     Postconditions: ``launch_speed_mps > 0`` and ``n . v_hat > 0``.
     """
-    _require(engine_id in SUPPORTED_ENGINES, "engine_id is unsupported", engine_id)
+    _require(
+        isinstance(engine_id, str) and engine_id in SUPPORTED_ENGINES,
+        "engine_id is unsupported",
+        engine_id,
+    )
     _require(
         isinstance(ball, BallLaunchInputV1),
         "ball must be a BallLaunchInputV1",

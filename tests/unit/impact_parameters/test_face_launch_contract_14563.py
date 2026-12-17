@@ -179,3 +179,49 @@ def test_tv04_cross_engine_face_launch_parity_pass_and_reject() -> None:
 def test_tv06_export_refuses_unvalidated_payload() -> None:
     with pytest.raises(TypeError, match="ValidatedLaunchStateV1"):
         export_validated_launch_state({"launch_speed_mps": 1.0})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "ball_vel",
+    [
+        [True, 0.0, 0.1],
+        (40.0, np.bool_(False), 10.0),
+        [np.float64(40.0), 0, True],
+    ],
+)
+def test_mixed_sequence_with_a_bool_is_refused_before_coercion(ball_vel: Any) -> None:
+    """Review 6383930401 item 1: np.asarray would promote the bool to 1.0."""
+    r_mat, _ = _nominal_rotation_and_normal()
+    with pytest.raises(FaceLaunchContractError, match="bool"):
+        _state("mujoco", r_mat, ball_vel)
+
+
+def test_nested_rotation_rows_with_a_bool_are_refused_before_coercion() -> None:
+    r_mat, n_world = _nominal_rotation_and_normal()
+    rows: list[list[Any]] = [list(map(float, row)) for row in r_mat]
+    rows[2][2] = True
+    with pytest.raises(FaceLaunchContractError, match="bool"):
+        validate_clubhead_face_frame(rows, n_world)
+
+
+def test_plain_numeric_sequences_are_still_accepted() -> None:
+    r_mat, n_world = _nominal_rotation_and_normal()
+    frame = validate_clubhead_face_frame(
+        [list(map(float, row)) for row in r_mat], [float(v) for v in n_world]
+    )
+    assert frame.det_r == pytest.approx(1.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("engine_id", [["mujoco"], {}, {"mujoco": 1}, None, 3])
+def test_wrong_type_engine_id_raises_the_contract_error(engine_id: Any) -> None:
+    """Review 6383930401 item 2: unhashable ids raised a bare TypeError."""
+    r_mat, n_world = _nominal_rotation_and_normal()
+    ball = BallLaunchInputV1(
+        ball_pos_m=np.array([0.0, 0.0, 0.06]),
+        ball_vel_mps=np.array([60.0, -2.0, 12.0]),
+        ball_spin_rad_s=np.array([0.0, 255.0, -20.0]),
+        clubhead_speed_mps=55.88,
+        cor=0.83,
+    )
+    with pytest.raises(FaceLaunchContractError, match="engine_id"):
+        build_validated_launch_state(engine_id, r_mat, n_world, ball)
