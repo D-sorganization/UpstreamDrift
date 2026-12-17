@@ -604,16 +604,16 @@
     },
     {
       "feature_id": "motion_matching.kinetic_match",
-      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP)",
+      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer)",
       "status": "gap",
-      "pyqt": "src/shared/python/motion_matching/kinetic_match.py",
+      "pyqt": "src/tools/model_explorer/kinetic_match_dialog.py",
       "api": "src/api/routes/agent_sim_run.py",
       "web": null,
       "issue": 15150,
       "reason": null,
       "pending_decision": false,
       "tiles": [],
-      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. No PyQt6 control (the Model Explorer is the remaining D10 surface) and no browser page run it yet.",
+      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. The Model Explorer runs the same capability from Tools > Kinetic Match... (kinetic_match_dialog.py over the headless kinetic_match_controller.py, #15685 K6): bundle and output pre-filled from a loaded .npz run, optional shaft-source and method overrides, the solve on a background worker polled by a timer, and the receipt shown with the HUD provenance and grip null-space note. Paths follow the capability's input and output roots. No browser page runs it yet.",
       "id": "motion_matching.kinetic_match"
     },
     {
@@ -3719,7 +3719,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "0fa8daf446d0da69b0c422322f4c6c9a3f7b4f6abd100ac24851bc0b0f80e314",
+    "src/config/feature_parity.json": "d33c681d8299cd46f3748f141af04343f8a1148800a9ef09cda3e588d4069144",
     "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
     "src/tools/capture_rig/workflow.py": "816a2932ee0bfea69aa244eb005abba3de938bdfc956b2632910258b30b1ee29"
   }
