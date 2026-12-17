@@ -18,6 +18,8 @@ from src.shared.python.release.v3_rc_relocation_provenance import (
     verify_zero_dev_path_leakage,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _pep376_sha256(data: bytes) -> str:
     digest = hashlib.sha256(data).digest()

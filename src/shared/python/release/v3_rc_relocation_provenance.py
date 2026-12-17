@@ -129,7 +129,8 @@ def verify_zero_dev_path_leakage(
         if path.is_dir():
             _check(path.name != ".git", _LEAK, f"forbidden .git dir: {path.name}")
             continue
-        is_record = path.name == "RECORD" and path.parent.name.endswith(".dist-info")
+        parent_name = path.parent.name
+        is_record = path.name == "RECORD" and parent_name.endswith(".dist-info")
         if path.suffix.lower() not in _TEXT_SUFFIXES and not is_record:
             continue
         total_bytes += path.stat().st_size
@@ -198,7 +199,9 @@ def verify_native_binary_provenance(
     matched_anchors: set[str] = set()
 
     for record_file in sorted(site_pkgs.glob("*.dist-info/RECORD")):
-        dist_name = record_file.parent.name.removesuffix(".dist-info").split("-", 1)[0]
+        dist_dir_name = record_file.parent.name
+        dist_stripped = dist_dir_name.removesuffix(".dist-info")
+        dist_name = dist_stripped.split("-", 1)[0]
         anchor = _match_anchor(dist_name, required_anchors)
         with record_file.open("r", encoding="utf-8", newline="") as handle:
             for row in csv.reader(handle):
