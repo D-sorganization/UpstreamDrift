@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from src.tools.capture_rig.camera_health import (
     SETTINGS_PATH,
     UNAVAILABLE,
     CameraCounters,
+    HealthSettings,
     HudThrottle,
     Verdict,
     format_fps,
@@ -78,6 +80,36 @@ def test_settings_loader_rejects_inverted_thresholds(tmp_path: Path) -> None:
 def test_settings_loader_rejects_non_path() -> None:
     with pytest.raises(TypeError, match="path"):
         load_health_settings(3)  # type: ignore[arg-type]
+
+
+def test_settings_loader_rejects_an_empty_path() -> None:
+    with pytest.raises(ValueError, match="path"):
+        load_health_settings("")
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("hud_repaint_hz", 0.0),
+        ("hud_repaint_hz", math.nan),
+        ("hud_repaint_hz", SETTINGS.hud_max_hz + 1.0),
+        ("hud_min_hz", True),
+        ("fps_window_s", math.nan),
+        ("fps_window_s", -1.0),
+        ("max_frames_tracked", 1),
+        ("max_frames_tracked", True),
+        ("fps_warn_below", math.inf),
+        ("drop_fail_fraction", -0.5),
+        ("skew_fail_ms", SETTINGS.skew_warn_ms / 2),
+    ],
+)
+def test_health_settings_reject_bad_direct_construction(field: str, bad: Any) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        replace(SETTINGS, **{field: bad})
+
+
+def test_health_settings_accept_valid_direct_construction() -> None:
+    assert HealthSettings(**asdict(SETTINGS)) == SETTINGS
 
 
 def test_fps_matches_the_feed_rate_over_the_window() -> None:
@@ -217,6 +249,30 @@ def test_unknown_readings_give_an_unknown_verdict_never_ready() -> None:
 def test_verdict_rejects_a_bad_requested_rate(bad: Any) -> None:
     with pytest.raises((ValueError, TypeError)):
         verdict_for({"a": _snap(1.0, 0.0)}, None, bad, SETTINGS)
+
+
+@pytest.mark.parametrize(
+    ("fps", "drop"),
+    [
+        (math.nan, 0.0),
+        (math.inf, 0.0),
+        (-1.0, 0.0),
+        (True, 0.0),
+        ("60", 0.0),
+        (REQUESTED_FPS, math.nan),
+        (REQUESTED_FPS, -0.5),
+        (REQUESTED_FPS, 1.5),
+    ],
+)
+def test_verdict_rejects_bad_camera_readings(fps: Any, drop: Any) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        verdict_for({"a": _snap(fps, drop)}, 0.0, REQUESTED_FPS, SETTINGS)
+
+
+@pytest.mark.parametrize("bad", [True, math.nan, math.inf, -1.0, "1"])
+def test_verdict_rejects_a_bad_skew(bad: Any) -> None:
+    with pytest.raises((ValueError, TypeError)):
+        verdict_for({"a": _snap(REQUESTED_FPS, 0.0)}, bad, REQUESTED_FPS, SETTINGS)
 
 
 def test_throttle_repaints_at_the_configured_cadence() -> None:

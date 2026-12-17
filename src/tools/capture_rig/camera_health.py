@@ -66,6 +66,37 @@ class HealthSettings:
     skew_warn_ms: float
     skew_fail_ms: float
 
+    def __post_init__(self) -> None:
+        """Hold every threshold invariant, however the settings were built."""
+        for name in (
+            "hud_repaint_hz",
+            "hud_min_hz",
+            "hud_max_hz",
+            "fps_window_s",
+            "fps_warn_below",
+            "fps_fail_below",
+            "drop_warn_fraction",
+            "drop_fail_fraction",
+            "skew_warn_ms",
+            "skew_fail_ms",
+        ):
+            _positive(getattr(self, name), name)
+        _capacity(self.max_frames_tracked)
+        if not self.hud_min_hz <= self.hud_repaint_hz <= self.hud_max_hz:
+            raise ValueError(
+                f"hud_repaint_hz {self.hud_repaint_hz} outside "
+                f"[{self.hud_min_hz}, {self.hud_max_hz}]"
+            )
+        for warn, fail, name in (
+            (self.fps_fail_below, self.fps_warn_below, "fps"),
+            (self.drop_warn_fraction, self.drop_fail_fraction, "drop"),
+            (self.skew_warn_ms, self.skew_fail_ms, "skew"),
+        ):
+            if warn >= fail:
+                raise ValueError(
+                    f"{name} thresholds must satisfy the warn level before the fail level"
+                )
+
 
 @dataclass(frozen=True)
 class CameraSnapshot:
@@ -95,6 +126,18 @@ def _positive(value: object, name: str) -> float:
     return number
 
 
+def _capacity(value: object) -> int:
+    """``value`` as a ring capacity: an ``int`` of at least two, never a bool."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 2:
+        raise ValueError(f"max_frames_tracked must be an int >= 2, got {value!r}")
+    return value
+
+
+def _reading(value: float | None, name: str) -> float | None:
+    """A camera reading: ``None`` stays unknown; anything else must be real."""
+    return None if value is None else _real(value, name)
+
+
 def _setting(raw: Mapping[str, Mapping[str, object]], key: str) -> object:
     return raw[key]["value"]
 
@@ -103,21 +146,18 @@ def load_health_settings(path: Path | str | None = None) -> HealthSettings:
     """Read and validate the thresholds file (``str`` or ``Path``; default file)."""
     if path is not None and not isinstance(path, str | Path):
         raise TypeError(f"path must be a str or Path, got {path!r}")
-    raw = json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
+    if isinstance(path, str) and not path:
+        raise ValueError("path must not be empty")
+    raw = json.loads(
+        Path(SETTINGS_PATH if path is None else path).read_text(encoding="utf-8")
+    )
     hud = raw["hud_repaint_hz"]
-    hz_min, hz_max = _positive(hud["min"], "hud min"), _positive(hud["max"], "hud max")
-    hz = _positive(hud["value"], "hud_repaint_hz")
-    if not hz_min <= hz <= hz_max:
-        raise ValueError(f"hud_repaint_hz {hz} outside [{hz_min}, {hz_max}]")
-    capacity = _setting(raw, "max_frames_tracked")
-    if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 2:
-        raise ValueError(f"max_frames_tracked must be an int >= 2, got {capacity!r}")
-    settings = HealthSettings(
-        hud_repaint_hz=hz,
-        hud_min_hz=hz_min,
-        hud_max_hz=hz_max,
+    return HealthSettings(
+        hud_repaint_hz=_positive(hud["value"], "hud_repaint_hz"),
+        hud_min_hz=_positive(hud["min"], "hud min"),
+        hud_max_hz=_positive(hud["max"], "hud max"),
         fps_window_s=_positive(_setting(raw, "fps_window_s"), "fps_window_s"),
-        max_frames_tracked=capacity,
+        max_frames_tracked=_capacity(_setting(raw, "max_frames_tracked")),
         fps_warn_below=_positive(_setting(raw, "fps_warn_below"), "fps_warn_below"),
         fps_fail_below=_positive(_setting(raw, "fps_fail_below"), "fps_fail_below"),
         drop_warn_fraction=_positive(
@@ -129,16 +169,6 @@ def load_health_settings(path: Path | str | None = None) -> HealthSettings:
         skew_warn_ms=_positive(_setting(raw, "skew_warn_ms"), "skew_warn_ms"),
         skew_fail_ms=_positive(_setting(raw, "skew_fail_ms"), "skew_fail_ms"),
     )
-    for warn, fail, name in (
-        (settings.fps_fail_below, settings.fps_warn_below, "fps"),
-        (settings.drop_warn_fraction, settings.drop_fail_fraction, "drop"),
-        (settings.skew_warn_ms, settings.skew_fail_ms, "skew"),
-    ):
-        if warn >= fail:
-            raise ValueError(
-                f"{name} thresholds must satisfy the warn level before the fail level"
-            )
-    return settings
 
 
 class CameraCounters:
@@ -218,19 +248,27 @@ def _camera_level(
     snap: CameraSnapshot, requested_fps: float, s: HealthSettings
 ) -> Verdict:
     """Verdict contributed by one camera's frame rate and drop fraction."""
+    fps = _reading(snap.fps, "fps")
+    drop = _reading(snap.drop_fraction, "drop_fraction")
+    if fps is not None and fps < 0.0:
+        raise ValueError(f"fps must not be negative, got {snap.fps!r}")
+    if drop is not None and not 0.0 <= drop <= 1.0:
+        raise ValueError(
+            f"drop_fraction must be within [0, 1], got {snap.drop_fraction!r}"
+        )
     level = Verdict.READY
-    if snap.fps is None or snap.drop_fraction is None:
+    if fps is None or drop is None:
         level = Verdict.UNKNOWN
-    if snap.fps is not None:
-        ratio = snap.fps / requested_fps
+    if fps is not None:
+        ratio = fps / requested_fps
         if ratio < s.fps_fail_below:
             return Verdict.NOT_READY
         if ratio < s.fps_warn_below:
             level = Verdict.WARNING
-    if snap.drop_fraction is not None:
-        if snap.drop_fraction > s.drop_fail_fraction:
+    if drop is not None:
+        if drop > s.drop_fail_fraction:
             return Verdict.NOT_READY
-        if snap.drop_fraction > s.drop_warn_fraction:
+        if drop > s.drop_warn_fraction:
             level = Verdict.WARNING
     return level
 
@@ -248,6 +286,8 @@ def verdict_for(
         levels.append(Verdict.UNKNOWN)
     else:
         skew = _real(skew_ms, "skew_ms")
+        if skew < 0.0:
+            raise ValueError(f"skew_ms must not be negative, got {skew_ms!r}")
         levels.append(
             Verdict.NOT_READY
             if skew > settings.skew_fail_ms
