@@ -53,6 +53,9 @@ function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): numb
  * Returns a message naming the offending field, or null when the fixture is valid.
  */
 function validateFixture(fixture: ComparisonReplayFixture): string | null {
+  if (!Array.isArray(fixture.runs) || fixture.runs.length !== 2) {
+    return 'runs: expected two runs';
+  }
   const [runA, runB] = fixture.runs;
   if (runA.id === runB.id) {
     return `runs: duplicate run id "${runA.id}"`;
@@ -129,7 +132,12 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
 
   const safeIndex = Math.min(Math.max(frameIndex, 0), Math.max(fixture.frames.length - 1, 0));
   const frame = fixture.frames[safeIndex];
-  const [runA, runB] = fixture.runs;
+  // A malformed `runs` list is a refusal, not a render: destructuring an absent
+  // second run here would blank the component on `undefined.id` before
+  // `validateFixture` can name the field.
+  const [runA, runB]: Array<ComparisonRunMeta | undefined> = Array.isArray(fixture.runs)
+    ? fixture.runs
+    : [];
 
   const deltaDeg = frame ? frame.trunkAngleDeg[1] - frame.trunkAngleDeg[0] : 0;
 
@@ -148,7 +156,7 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
 
   const handoffPayload = useMemo(
     () =>
-      frame
+      frame && runA && runB
         ? {
             event: selectedEvent ?? 'scrub',
             eventTimeS,
@@ -161,14 +169,15 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
             provenance: fixture.provenance,
           }
         : null,
-    [selectedEvent, eventTimeS, deltaDeg, fixture.provenance, frame, runA.id, runB.id],
+    [selectedEvent, eventTimeS, deltaDeg, fixture.provenance, frame, runA, runB],
   );
 
   const fixtureError = validateFixture(fixture);
-  if (fixtureError) {
+  const refusal = fixtureError ?? (!runA || !runB ? 'runs: expected two runs' : null);
+  if (refusal !== null || !runA || !runB) {
     return (
       <section aria-label="Comparison Replay Viewer">
-        <p data-testid="fixture-refusal">Invalid replay fixture: {fixtureError}.</p>
+        <p data-testid="fixture-refusal">Invalid replay fixture: {refusal}.</p>
       </section>
     );
   }
@@ -188,8 +197,8 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-4 text-sm font-medium">
-          <span className="text-token-primary">{runA.label}</span>
-          <span className="text-token-secondary">{runB.label}</span>
+          <span className="text-token-text">{runA.label}</span>
+          <span className="text-token-muted">{runB.label}</span>
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => jumpToEvent('topOfSwing')}>

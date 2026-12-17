@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { ComparisonReplayViewer, type ComparisonReplayFixture } from './ComparisonReplayViewer';
@@ -278,6 +280,48 @@ describe('ComparisonReplayViewer (#15800)', () => {
       expectRefusal(withSkeletons(1, skeletons), field);
     },
   );
+
+  it.each([
+    ['a single run', [{ id: 'coupled', label: 'Coupled Trunk' }]],
+    [
+      'three runs',
+      [
+        { id: 'coupled', label: 'Coupled Trunk' },
+        { id: 'free', label: 'Free Trunk' },
+        { id: 'extra', label: 'Extra Trunk' },
+      ],
+    ],
+  ] as const)(
+    'refuses a fixture with %s instead of blanking on an undefined run',
+    (_name, runs) => {
+      expectRefusal(
+        { ...SAMPLE_FIXTURE, runs: runs as unknown as ComparisonReplayFixture['runs'] },
+        /runs: expected two runs/,
+      );
+    },
+  );
+
+  it('uses only token utilities the Tailwind theme defines', () => {
+    // vitest runs with the ui/ directory as cwd; import.meta.url is an http URL
+    // under the jsdom environment, so resolve the sources from disk instead.
+    const uiRoot = process.cwd();
+    const componentSource = readFileSync(
+      path.join(uiRoot, 'src/components/analysis/ComparisonReplayViewer.tsx'),
+      'utf8',
+    );
+    const tailwindSource = readFileSync(path.join(uiRoot, 'tailwind.config.js'), 'utf8');
+    // The `token` colour map is the one theme block every `*-token-*` utility
+    // must resolve against; an undefined key silently yields two identical
+    // colours instead of a build error.
+    const tokenBlock = /token:\s*\{([\s\S]*?)\}/.exec(tailwindSource)?.[1] ?? '';
+    const definedTokens = new Set([...tokenBlock.matchAll(/(\w+):/g)].map((m) => m[1]));
+    const usedTokens = new Set(
+      [...componentSource.matchAll(/(?:text|bg|border)-token-([a-z]+)/g)].map((m) => m[1]),
+    );
+
+    expect(usedTokens.size).toBeGreaterThan(0);
+    expect([...usedTokens].filter((token) => !definedTokens.has(token))).toEqual([]);
+  });
 
   it('refuses a fixture that is not allowlisted', () => {
     expectRefusal(
