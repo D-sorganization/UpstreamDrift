@@ -77,6 +77,27 @@ function validateFixture(fixture: ComparisonReplayFixture): string | null {
     if (!Number.isFinite(frame.trunkAngleDeg[1])) {
       return `frames[${i}].trunkAngleDeg[1] must be a finite number`;
     }
+    const skeletonError = validateSkeletons(frame.skeletons2d, i);
+    if (skeletonError !== null) {
+      return skeletonError;
+    }
+  }
+  return null;
+}
+
+/**
+ * Every skeleton point must be an [x, y] pair of finite numbers: a NaN or
+ * infinite coordinate makes the browser drop the polyline from that point on,
+ * so one run's skeleton would vanish while the readout still looks valid.
+ */
+function validateSkeletons(skeletons: ComparisonFrame['skeletons2d'], i: number): string | null {
+  for (let r = 0; r < skeletons.length; r += 1) {
+    for (let j = 0; j < skeletons[r].length; j += 1) {
+      const point = skeletons[r][j];
+      if (point.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+        return `frames[${i}].skeletons2d[${r}][${j}] must be a pair of finite numbers`;
+      }
+    }
   }
   return null;
 }

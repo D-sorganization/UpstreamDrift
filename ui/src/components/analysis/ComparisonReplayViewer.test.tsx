@@ -214,6 +214,36 @@ describe('ComparisonReplayViewer (#15800)', () => {
     );
   });
 
+  const withSkeletonPoint = (
+    frameIdx: number,
+    run: 0 | 1,
+    pointIdx: number,
+    point: number[],
+  ): ComparisonReplayFixture => ({
+    ...SAMPLE_FIXTURE,
+    frames: SAMPLE_FIXTURE.frames.map((f, i) => {
+      if (i !== frameIdx) {
+        return f;
+      }
+      const skeletons = f.skeletons2d.map((coords, r) =>
+        r === run ? coords.map((c, j) => (j === pointIdx ? point : c)) : coords,
+      ) as ComparisonReplayFixture['frames'][number]['skeletons2d'];
+      return { ...f, skeletons2d: skeletons };
+    }),
+  });
+
+  it.each([
+    ['NaN x in run A', 0, 0, 0, [Number.NaN, 0], /frames\[0\]\.skeletons2d\[0\]\[0\]/],
+    ['Infinity y in run B', 1, 1, 1, [0, Number.POSITIVE_INFINITY], /frames\[1\]\.skeletons2d\[1\]\[1\]/],
+    ['-Infinity x in run A', 2, 0, 1, [Number.NEGATIVE_INFINITY, 0], /frames\[2\]\.skeletons2d\[0\]\[1\]/],
+    ['a one-coordinate point', 0, 1, 0, [0], /frames\[0\]\.skeletons2d\[1\]\[0\]/],
+  ] as const)(
+    'refuses a fixture with %s instead of drawing a broken polyline',
+    (_name, frameIdx, run, pointIdx, point, field) => {
+      expectRefusal(withSkeletonPoint(frameIdx, run, pointIdx, [...point]), field);
+    },
+  );
+
   it('refuses a fixture that is not allowlisted', () => {
     expectRefusal(
       {
