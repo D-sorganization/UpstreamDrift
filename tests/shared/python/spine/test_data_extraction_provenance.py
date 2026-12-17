@@ -15,6 +15,8 @@ from src.shared.python.spine.data_extraction_provenance import (
     parse_and_validate_data_extraction,
 )
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 LIVE_DOC = REPO_ROOT / "docs" / "research" / "segmental_spine" / "data_extraction.md"
 VALIDATOR_SRC = (
