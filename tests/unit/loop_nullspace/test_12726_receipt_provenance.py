@@ -12,9 +12,11 @@ from scripts.ci.verify_12726_receipt_provenance import (
     LeakageAuditError,
     NonCircularityError,
     ProvenanceHashError,
+    ReceiptProvenanceError,
     SessionSplitIntegrityError,
     compute_receipt_sha256,
     main,
+    verify_receipt_file,
     verify_receipt_payload,
 )
 
@@ -81,7 +83,6 @@ def test_ac01_valid_receipt_passes_and_tamper_fails_closed() -> None:
     "bad_sha,bad_size",
     [
         (EMPTY_SHA256, 1024),
-        ("e3b0c442" + "0" * 56, 1024),
         ("A" * 64, 1024),
         ("not-hex", 1024),
         (SHA_A, 0),
@@ -128,6 +129,12 @@ def test_ac02_rejects_empty_overlapping_or_orphan_session_splits() -> None:
         ("external_ref", r"C:\Users\dev\captures\cap_001.json"),
         ("external_ref", "file:///home/user/cap_001.json"),
         ("external_ref", "../outside/cap_001.json"),
+        ("external_ref", "~/captures/cap.json"),
+        ("external_ref", "raw/swing_01.c3d.gz"),
+        ("external_ref", "raw/swing_01.c3d.zip"),
+        ("external_ref", "raw/swing.trc.bz2"),
+        ("external_ref", "raw/swing_01.c3d."),
+        ("external_ref", "private_vault/cap_001.tar"),
         ("subject_id", "john.doe @example.com"),
         ("subject_id", "Tiger_Woods_01"),
     ],
@@ -146,7 +153,15 @@ def test_ac03_rejects_raw_capture_local_paths_and_pii(
 
 
 @pytest.mark.parametrize(
-    "mut_kind", ["synthetic_flag", "wrong_origin", "circular_eval_fit", "epoch_zero"]
+    "mut_kind",
+    [
+        "synthetic_flag",
+        "wrong_origin",
+        "circular_eval_fit",
+        "epoch_zero",
+        "epoch_offset",
+        "epoch_future",
+    ],
 )
 def test_ac04_ac05_rejects_synthetic_substitution_circularity_and_epoch_zero(
     mut_kind: str,
@@ -158,11 +173,52 @@ def test_ac04_ac05_rejects_synthetic_substitution_circularity_and_epoch_zero(
         receipt["data_origin"] = "model_scenario"
     elif mut_kind == "circular_eval_fit":
         receipt["non_circularity"]["manifold_fit_session_ids"] = ["sess_eval_01"]  # type: ignore[index]
+    elif mut_kind == "epoch_offset":
+        receipt["capture_epoch_utc"] = "2026-11-15T18:00:00+05:00"
+    elif mut_kind == "epoch_future":
+        receipt["capture_epoch_utc"] = "9999-12-31T23:59:59Z"
     else:
         receipt["capture_epoch_utc"] = "1970-01-01T00:00:00Z"
     receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
     with pytest.raises(NonCircularityError):
         verify_receipt_payload(receipt)
+
+
+@pytest.mark.parametrize(
+    "mut_kind",
+    [
+        "empty_subjects",
+        "duplicate_subjects",
+        "unlisted_subject",
+        "duplicate_artifact",
+        "duplicate_sha",
+    ],
+)
+def test_ac01_rejects_inconsistent_subject_and_artifact_inventory(
+    mut_kind: str,
+) -> None:
+    receipt = _valid_receipt()
+    artifacts = receipt["capture_artifacts"]  # type: ignore[assignment]
+    if mut_kind == "empty_subjects":
+        receipt["subject_ids"] = []
+    elif mut_kind == "duplicate_subjects":
+        receipt["subject_ids"] = ["anon_s001", "anon_s001"]
+    elif mut_kind == "unlisted_subject":
+        receipt["subject_ids"] = ["anon_zzzz", "anon_s002"]
+    elif mut_kind == "duplicate_artifact":
+        artifacts.append(copy.deepcopy(artifacts[0]))  # type: ignore[attr-defined,index]
+    else:
+        artifacts[1]["sha256"] = SHA_A  # type: ignore[index]
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(ReceiptProvenanceError):
+        verify_receipt_payload(receipt)
+
+
+def test_ac01_accepts_real_digest_sharing_empty_prefix() -> None:
+    receipt = _valid_receipt()
+    receipt["capture_artifacts"][0]["sha256"] = "e3b0c442" + "1" * 56  # type: ignore[index]
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    assert verify_receipt_payload(receipt).passed is True
 
 
 def test_ac06_cli_exits_zero_on_valid_and_nonzero_on_invalid(tmp_path: Path) -> None:
@@ -176,3 +232,34 @@ def test_ac06_cli_exits_zero_on_valid_and_nonzero_on_invalid(tmp_path: Path) -> 
     bad_file = tmp_path / "bad_receipt.json"
     bad_file.write_text(json.dumps(bad, sort_keys=True), encoding="utf-8")
     assert main([str(bad_file)]) == 2
+
+
+def test_ac06_cli_exits_two_on_undecodable_or_deeply_nested_input(
+    tmp_path: Path,
+) -> None:
+    non_utf8 = tmp_path / "non_utf8.json"
+    non_utf8.write_bytes(b"\xff\xfe{}")
+    assert main([str(non_utf8)]) == 2
+
+    nested = tmp_path / "nested.json"
+    nested.write_text("[" * 100_000, encoding="utf-8")
+    assert main([str(nested)]) == 2
+
+
+def test_ac06_loader_rejects_duplicate_keys(tmp_path: Path) -> None:
+    dup = tmp_path / "duplicate.json"
+    text = json.dumps(_valid_receipt())
+    dup.write_text(
+        text.replace(
+            '"is_synthetic": false',
+            '"is_synthetic": true, "is_synthetic": false',
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReceiptProvenanceError, match="duplicate"):
+        verify_receipt_file(dup)
+
+
+def test_ac06_loader_rejects_non_path_argument() -> None:
+    with pytest.raises(ReceiptProvenanceError, match="Path"):
+        verify_receipt_file("receipt.json")  # type: ignore[arg-type]

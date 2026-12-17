@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
 import json
@@ -20,6 +20,12 @@ EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
     {".c3d", ".trc", ".mat", ".h5", ".hdf5", ".mp4", ".mov", ".avi", ".xlsx", ".xls"}
 )
+# Archives are refused outright: their contents cannot be audited for raw captures.
+FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
+    {".gz", ".zip", ".bz2", ".xz", ".7z", ".tar"}
+)
+# The study protocol's earliest plausible capture date; anything older is bogus.
+MIN_CAPTURE_EPOCH_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=UTC)
 _VERDICT_SCHEMA = "nsx97-provenance-gate-verdict/1"
 _LOCAL_MARKERS = (
     "/users/",
@@ -81,7 +87,7 @@ def _tokens(value: object, field: str) -> tuple[str, ...]:
 def _hex64(value: object, field: str) -> str:
     if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
         raise ProvenanceHashError(f"{field} must be a lowercase 64-hex sha256")
-    if value == EMPTY_SHA256 or value.startswith(EMPTY_SHA256[:8]):
+    if value == EMPTY_SHA256:
         raise ProvenanceHashError(f"{field} must not be the empty-payload digest")
     return value
 
@@ -98,12 +104,16 @@ def _audit_capture(artifacts: object, subjects: object) -> tuple[str, ...]:
     if not sequence:
         raise ReceiptProvenanceError("capture_artifacts must not be empty")
     session_ids: list[str] = []
+    artifact_ids: list[str] = []
+    artifact_hashes: list[str] = []
+    artifact_subjects: list[str] = []
     for index, raw in enumerate(sequence):
         prefix = f"capture_artifacts[{index}]"
         artifact = _map(raw, prefix)
         for field in ("artifact_id", "session_id", "subject_id", "external_ref"):
             _text(artifact.get(field), f"{prefix}.{field}")
-        _hex64(artifact.get("sha256"), f"{prefix}.sha256")
+        artifact_ids.append(str(artifact["artifact_id"]))
+        artifact_hashes.append(_hex64(artifact.get("sha256"), f"{prefix}.sha256"))
         size = artifact.get("size_bytes")
         if isinstance(size, bool) or type(size).__name__ == "bool_":
             raise ProvenanceHashError(f"{prefix}.size_bytes must not be boolean")
@@ -111,16 +121,32 @@ def _audit_capture(artifacts: object, subjects: object) -> tuple[str, ...]:
             raise ProvenanceHashError(f"{prefix}.size_bytes must be an integer >= 1")
         ref = str(artifact["external_ref"])
         folded = ref.casefold()
-        if any(mark in folded for mark in _LOCAL_MARKERS) or folded.startswith("/"):
+        if any(mark in folded for mark in _LOCAL_MARKERS) or folded.startswith(
+            ("/", "~")
+        ):
             raise LeakageAuditError(f"external_ref {ref!r} is machine-local")
         if "\\" in ref or "://" in ref or (ref[1:2] == ":" and ref[:1].isalpha()):
             raise LeakageAuditError(f"external_ref {ref!r} must be POSIX-relative")
-        if PurePosixPath(ref).suffix.casefold() in FORBIDDEN_RAW_EXTS:
+        suffixes = [s.casefold() for s in PurePosixPath(ref.rstrip(".")).suffixes]
+        if any(s in FORBIDDEN_RAW_EXTS for s in suffixes):
             raise LeakageAuditError(f"external_ref {ref!r} commits a raw capture")
-        _audit_subject(str(artifact["subject_id"]))
-        session_ids.append(str(artifact["session_id"]))
-    for subject_id in _tokens(subjects, "subject_ids"):
+        if any(s in FORBIDDEN_ARCHIVE_EXTS for s in suffixes):
+            raise LeakageAuditError(f"external_ref {ref!r} is an unauditable archive")
+        subject_id = str(artifact["subject_id"])
         _audit_subject(subject_id)
+        artifact_subjects.append(subject_id)
+        session_ids.append(str(artifact["session_id"]))
+    declared = _tokens(subjects, "subject_ids")
+    if not declared:
+        raise ReceiptProvenanceError("subject_ids must not be empty")
+    if len(set(declared)) != len(declared):
+        raise ReceiptProvenanceError("subject_ids must be unique")
+    if set(declared) != set(artifact_subjects):
+        raise ReceiptProvenanceError("subject_ids must match artifact subject_ids")
+    if len(set(artifact_ids)) != len(artifact_ids):
+        raise ReceiptProvenanceError("artifact_id must be unique across artifacts")
+    if len(set(artifact_hashes)) != len(artifact_hashes):
+        raise ProvenanceHashError("sha256 must be unique across artifacts")
     return tuple(session_ids)
 
 
@@ -160,8 +186,12 @@ def _audit_non_circular(payload: Mapping[str, object], cal: _Ids, ev: _Ids) -> N
         epoch = datetime.fromisoformat(text)
     except ValueError as exc:
         raise NonCircularityError(f"invalid capture_epoch_utc: {text!r}") from exc
-    if epoch.tzinfo is None or epoch < datetime(2000, 1, 1, tzinfo=UTC):
-        raise NonCircularityError("capture_epoch_utc must be UTC and >= 2000-01-01")
+    if epoch.tzinfo is None or epoch.utcoffset() != timedelta(0):
+        raise NonCircularityError("capture_epoch_utc must be UTC")
+    if epoch < MIN_CAPTURE_EPOCH_UTC:
+        raise NonCircularityError("capture_epoch_utc must be >= 2000-01-01")
+    if epoch > datetime.now(UTC):
+        raise NonCircularityError("capture_epoch_utc must not be in the future")
 
 
 def compute_receipt_sha256(payload: Mapping[str, object]) -> str:
@@ -197,11 +227,24 @@ def verify_receipt_payload(payload: Mapping[str, object]) -> ProvenanceGateVerdi
     return verdict
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ReceiptProvenanceError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
 def verify_receipt_file(path: Path) -> ProvenanceGateVerdictV1:
     """Load a receipt JSON file and verify it; unreadable or invalid JSON raises."""
+    if not isinstance(path, Path):
+        raise ReceiptProvenanceError(f"path must be a Path, got {type(path).__name__}")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys
+        )
+    except (OSError, UnicodeDecodeError, RecursionError, json.JSONDecodeError) as exc:
         raise ReceiptProvenanceError(f"cannot load receipt {path}: {exc}") from exc
     return verify_receipt_payload(_map(payload, "receipt JSON root"))
 
