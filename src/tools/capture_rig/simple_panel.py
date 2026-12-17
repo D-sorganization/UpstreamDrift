@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from enum import Enum, IntEnum
 from typing import Any
 
-from PyQt6.QtCore import QSettings, QTimer
+from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -88,6 +88,7 @@ class ErrorBanner(QFrame):
         self._count = 0
         self.label = QLabel()
         self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.TextFormat.PlainText)  # messages carry raw errors
         self.label.setStyleSheet(styling.chip_style("record"))
         self.details_button = QPushButton("Show details")
         self.details_button.setCheckable(True)
@@ -193,6 +194,7 @@ class CameraChips(QWidget):
         cell = QWidget()
         column = QVBoxLayout(cell)
         self._thumbs[view], self._chips[view] = QLabel(), QLabel()
+        self._chips[view].setTextFormat(Qt.TextFormat.PlainText)
         column.addWidget(self._thumbs[view])
         column.addWidget(self._chips[view])
         self._flow.addWidget(cell)
