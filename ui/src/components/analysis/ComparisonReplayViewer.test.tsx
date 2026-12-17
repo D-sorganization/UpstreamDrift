@@ -170,4 +170,57 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.queryByRole('button', { name: /Ask Claude/i })).toBeNull();
   });
+
+  const expectRefusal = (fixture: ComparisonReplayFixture, field: RegExp): void => {
+    render(<ComparisonReplayViewer fixture={fixture} />);
+    expect(screen.getByTestId('fixture-refusal')).toHaveTextContent(field);
+    expect(screen.queryByTestId('comparison-skeleton-svg')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ask Claude/i })).toBeNull();
+  };
+
+  it('refuses a fixture whose runs share an id', () => {
+    expectRefusal(
+      {
+        ...SAMPLE_FIXTURE,
+        runs: [
+          { id: 'same', label: 'Run A' },
+          { id: 'same', label: 'Run B' },
+        ],
+      },
+      /runs.*duplicate run id.*same/i,
+    );
+  });
+
+  it('refuses a fixture with a NaN trunk angle instead of rendering NaN deg', () => {
+    const frames = SAMPLE_FIXTURE.frames.map((f, i) =>
+      i === 1
+        ? { ...f, trunkAngleDeg: [Number.NaN, f.trunkAngleDeg[1]] as [number, number] }
+        : f,
+    );
+    expectRefusal({ ...SAMPLE_FIXTURE, frames }, /frames\[1\]\.trunkAngleDeg\[0\]/);
+  });
+
+  it('refuses a fixture with a non-finite frame time', () => {
+    const frames = SAMPLE_FIXTURE.frames.map((f, i) =>
+      i === 2 ? { ...f, tS: Number.POSITIVE_INFINITY } : f,
+    );
+    expectRefusal({ ...SAMPLE_FIXTURE, frames }, /frames\[2\]\.tS/);
+  });
+
+  it('refuses a fixture with a non-finite event time', () => {
+    expectRefusal(
+      { ...SAMPLE_FIXTURE, events: { topOfSwingS: 0.15, impactS: Number.NaN } },
+      /events\.impactS/,
+    );
+  });
+
+  it('refuses a fixture that is not allowlisted', () => {
+    expectRefusal(
+      {
+        ...SAMPLE_FIXTURE,
+        provenance: { ...SAMPLE_FIXTURE.provenance, allowlisted: false },
+      },
+      /provenance\.allowlisted/,
+    );
+  });
 });

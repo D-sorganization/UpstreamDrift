@@ -48,6 +48,39 @@ function findNearestFrameIndex(frames: ComparisonFrame[], targetS: number): numb
   return bestIdx;
 }
 
+/**
+ * Rejects fixtures that cannot be rendered or previewed honestly.
+ * Returns a message naming the offending field, or null when the fixture is valid.
+ */
+function validateFixture(fixture: ComparisonReplayFixture): string | null {
+  const [runA, runB] = fixture.runs;
+  if (runA.id === runB.id) {
+    return `runs: duplicate run id "${runA.id}"`;
+  }
+  if (fixture.provenance.allowlisted !== true) {
+    return 'provenance.allowlisted must be true';
+  }
+  if (!Number.isFinite(fixture.events.topOfSwingS)) {
+    return 'events.topOfSwingS must be a finite number';
+  }
+  if (!Number.isFinite(fixture.events.impactS)) {
+    return 'events.impactS must be a finite number';
+  }
+  for (let i = 0; i < fixture.frames.length; i += 1) {
+    const frame = fixture.frames[i];
+    if (!Number.isFinite(frame.tS)) {
+      return `frames[${i}].tS must be a finite number`;
+    }
+    if (!Number.isFinite(frame.trunkAngleDeg[0])) {
+      return `frames[${i}].trunkAngleDeg[0] must be a finite number`;
+    }
+    if (!Number.isFinite(frame.trunkAngleDeg[1])) {
+      return `frames[${i}].trunkAngleDeg[1] must be a finite number`;
+    }
+  }
+  return null;
+}
+
 function formatSignedDelta(delta: number): string {
   const sign = delta >= 0 ? '+' : '';
   return `${sign}${delta.toFixed(1)} deg`;
@@ -104,6 +137,15 @@ export function ComparisonReplayViewer({ fixture }: ComparisonReplayViewerProps)
         : null,
     [selectedEvent, eventTimeS, deltaDeg, fixture.provenance, frame, runA.id, runB.id],
   );
+
+  const fixtureError = validateFixture(fixture);
+  if (fixtureError) {
+    return (
+      <section aria-label="Comparison Replay Viewer">
+        <p data-testid="fixture-refusal">Invalid replay fixture: {fixtureError}.</p>
+      </section>
+    );
+  }
 
   if (!frame) {
     return (
