@@ -113,8 +113,10 @@ class SessionManifest(BaseModel):
     reasons: tuple[str, ...] = ()
     timing: dict[str, Any] = Field(default_factory=dict)  # strobe alignment (sync)
     tools_schema: dict[str, Any] = Field(default_factory=dict)
+    imu: dict[str, Any] = Field(default_factory=dict)  # record --hackmotion (#16853)
 
     def save(self, path: Path) -> Path:
+        """Write the manifest as JSON to ``path`` and return ``path``."""
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(self.model_dump_json(indent=2), encoding="utf-8")
         return path
@@ -140,14 +142,17 @@ class _Worker:
 
     @property
     def view(self) -> str:
+        """The bound camera's view name."""
         return self.binding.view
 
     @property
     def nominal_fps(self) -> int:
+        """The requested frame rate of the bound mode."""
         mode = self.binding.mode
         return mode.fps
 
     def open(self) -> bool:
+        """Open the source in its mode; record the error and return False on failure."""
         try:
             self.effective = self.source.open(self.binding.mode, self.binding.controls)
         except (StateError, OSError, RuntimeError, ValueError) as exc:
@@ -157,6 +162,7 @@ class _Worker:
         return True
 
     def run(self, barrier: threading.Barrier, deadline_ns: int) -> None:
+        """Read frames until the deadline after the shared barrier releases."""
         barrier.wait()
         consecutive = 0
         limit = self.tuning.max_frames
@@ -194,6 +200,7 @@ class _Worker:
             self.brightness.append(float(frame.image.mean()))
 
     def stats(self) -> CameraStats:
+        """What this camera delivered, as ``CameraStats``."""
         fps = 0.0
         if self.first_ns is not None and self.last_ns is not None and self.frames > 1:
             fps = (self.frames - 1) / ((self.last_ns - self.first_ns) / 1e9)
@@ -266,6 +273,7 @@ class CaptureSession:
         self._workers = [_Worker(b, sources[b.view], self.tuning) for b in plan.cameras]
 
     def run(self) -> SessionManifest:
+        """Open every bound camera, capture together and return the manifest."""
         started = datetime.now(UTC).isoformat(timespec="seconds")
         live = []
         for worker in self._workers:
