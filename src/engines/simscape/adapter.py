@@ -12,8 +12,9 @@ Design notes
   file can be imported on hosts without a MATLAB licence and without
   ``matlabengine`` installed. Only :meth:`SimscapeAdapter.step` and
   :meth:`SimscapeAdapter.simulate_with_coefficients` would ever require
-  the engine, and those methods raise ``NotImplementedError`` in this
-  skeleton (deferred to issue #4006).
+  the engine, and those methods raise
+  :class:`SimscapeUnsupportedOperationError` in this skeleton (deferred to
+  issue #4006).
 - **Lifecycle.** State transitions are guarded by
   :class:`src.engines.simscape._lifecycle.LifecycleGuard`. Methods that
   read state require ``LOADED`` or ``RUNNING``; methods that mutate state
@@ -26,8 +27,8 @@ Design notes
   ``option4_python_bridge/TESTING.md``). The real MATLAB-backed metadata
   query lands with #4006.
 - **DRY.** Method bodies that genuinely depend on MATLAB delegate to the
-  private :meth:`_deferred` helper, which raises the canonical
-  ``NotImplementedError`` with a stable message format.
+  private :meth:`_deferred` helper, which raises the typed
+  :class:`SimscapeUnsupportedOperationError` with a stable message format.
 - **Law of Demeter.** The adapter exposes delegating helpers
   (``model_loaded``, ``state_summary``) rather than letting callers reach
   into ``_lifecycle``.
@@ -42,12 +43,14 @@ from typing import Any
 import numpy as np
 
 from src.engines.simscape._cache import _ResultCache, make_cache_key
+from src.engines.simscape._counterfactuals import SimscapeCounterfactualMixin
 from src.engines.simscape._errors import (
     SimscapeChannelUnavailableError,
     SimscapeModelNotFoundError,
     SimscapeNotInstalledError,
     SimscapeSimulationError,
     SimscapeStateError,
+    SimscapeUnsupportedOperationError,
 )
 from src.engines.simscape._lifecycle import AdapterState, LifecycleGuard
 from src.engines.simscape._output import SimscapeOutput
@@ -112,14 +115,14 @@ _METADATA_FILENAME = "PolynomialInputValues.mat"
     lambda self: self._cache_max_entries >= 0,
     "cache_max_entries must be non-negative (0 = disabled)",
 )
-class SimscapeAdapter:
+class SimscapeAdapter(SimscapeCounterfactualMixin):
     """Protocol-compliant skeleton for the Simscape Multibody adapter.
 
     The adapter satisfies the full
     :class:`src.shared.python.engine_core.interfaces.PhysicsEngine` protocol
     (which composes ``SimulationInterface``, ``DynamicsInterface``, and
     ``Checkpointable``). Methods that require MATLAB to do useful work
-    raise :class:`NotImplementedError` with the message
+    raise :class:`SimscapeUnsupportedOperationError` with the reason
     ``"deferred to #4006"`` after a successful lifecycle check, so the
     state-machine and protocol-conformance tests pass while the
     simulation-bound work documents itself as outstanding.
@@ -396,15 +399,21 @@ class SimscapeAdapter:
         content: str,
         extension: str | None = None,
     ) -> None:
-        """Not supported. .slx is a binary archive; raises ``NotImplementedError``.
+        """Not supported. .slx is a binary archive.
 
         We deliberately do not gate this with ``@precondition`` because we
-        always want callers to see the explicit ``NotImplementedError`` —
-        a precondition violation would obscure the intent.
+        always want callers to see the explicit typed error — a precondition
+        violation would obscure the intent.
+
+        Raises:
+            SimscapeUnsupportedOperationError: always.
         """
-        raise NotImplementedError(
-            "SimscapeAdapter cannot load from a string — .slx is binary. "
-            "Use load_from_path with an .slx file on disk."
+        raise SimscapeUnsupportedOperationError(
+            "load_from_string",
+            reason=(
+                "cannot load from a string: .slx is binary. "
+                "Use load_from_path with an .slx file on disk."
+            ),
         )
 
     # ------------------------------------------------------------------
@@ -824,19 +833,6 @@ class SimscapeAdapter:
         )
         return self._deferred_array("compute_ztcf")
 
-    @precondition(
-        lambda self, q: isinstance(q, np.ndarray) and q.ndim == 1,
-        "q must be a 1-D numpy array",
-    )
-    def compute_zvcf(self, q: np.ndarray) -> np.ndarray:  # noqa: ARG002
-        """Zero-Velocity Counterfactual — deferred to #4006."""
-        self._lifecycle.require(
-            AdapterState.LOADED,
-            AdapterState.RUNNING,
-            operation="compute_zvcf",
-        )
-        return self._deferred_array("compute_zvcf")
-
     # ------------------------------------------------------------------
     # Recordable
     # ------------------------------------------------------------------
@@ -1169,7 +1165,7 @@ class SimscapeAdapter:
     @staticmethod
     def _deferred(operation: str) -> None:
         """Raise the canonical deferred-work error for ``operation``."""
-        raise NotImplementedError(f"SimscapeAdapter.{operation} {_DEFERRED_MESSAGE}")
+        raise SimscapeUnsupportedOperationError(operation, reason=_DEFERRED_MESSAGE)
 
     @staticmethod
     def _deferred_array(operation: str) -> np.ndarray:
