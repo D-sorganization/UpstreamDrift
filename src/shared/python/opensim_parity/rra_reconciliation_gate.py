@@ -90,6 +90,32 @@ def _unpadded_str(name: str, value: object, error: type[Exception]) -> str:
     return text
 
 
+def _segment_names(value: object, error: type[Exception]) -> tuple[str, ...]:
+    """Return ``value`` if it is a non-empty tuple of unique, unpadded names."""
+    if not isinstance(value, tuple) or not value:
+        raise error(
+            "segment_names must be a non-empty tuple of str, got "
+            f"{type(value).__name__}"
+        )
+    names = [
+        _unpadded_str(f"segment_names[{i}]", name, error)
+        for i, name in enumerate(value)
+    ]
+    if len(set(names)) != len(names):
+        raise error("segment_names must be unique")
+    return tuple(names)
+
+
+def _identity_fields(
+    obj: RraPayloadV1 | RraGateReceiptV1, error: type[Exception]
+) -> None:
+    """Check the identity fields shared by the payload and the receipt."""
+    for name in ("track_id", "coordinate_frame", "swing_id"):
+        _unpadded_str(name, getattr(obj, name), error)
+    require_sha256("model_sha256", obj.model_sha256, error)
+    _segment_names(obj.segment_names, error)
+
+
 def _is_bool(value: object) -> bool:
     return isinstance(value, (bool, np.bool_))
 
@@ -202,22 +228,9 @@ class RraPayloadV1:
     pelvis_residual_moment_nm: Array
 
     def __post_init__(self) -> None:
-        for name in ("track_id", "coordinate_frame", "swing_id"):
-            _unpadded_str(name, getattr(self, name), RraNumericContractError)
-        require_sha256("model_sha256", self.model_sha256, RraNumericContractError)
+        _identity_fields(self, RraNumericContractError)
         if type(self.converged) is not bool:
             raise RraNumericContractError("converged must be a bool")
-        if not isinstance(self.segment_names, tuple) or not self.segment_names:
-            raise RraNumericContractError(
-                "segment_names must be a non-empty tuple of str, got "
-                f"{type(self.segment_names).__name__}"
-            )
-        names = [
-            _unpadded_str(f"segment_names[{i}]", n, RraNumericContractError)
-            for i, n in enumerate(self.segment_names)
-        ]
-        if len(set(names)) != len(names):
-            raise RraNumericContractError("segment_names must be unique")
         _extract_arrays(self)
 
 
@@ -232,8 +245,10 @@ class RraGateReceiptV1:
 
     Postconditions: ``passed`` and ``converged`` are ``bool``, a receipt that
     did not converge never passes, ``passed`` matches ``failure_reasons``,
-    ``bounds_status`` is a known status, every metric is a finite float >= 0,
-    ``n_nodes >= 2`` and ``n_segments == len(segment_names)``.
+    ``bounds_status`` is a known status, the identity fields hold the same
+    contract as the payload's, ``failure_reasons`` is a tuple of ``str``,
+    every metric is a finite float >= 0, ``n_nodes >= 2`` and
+    ``n_segments == len(segment_names)``.
     """
 
     track_id: str
@@ -269,6 +284,11 @@ class RraGateReceiptV1:
         require_non_empty_str(
             "bounds_status", self.bounds_status, RraGateError, BOUNDS_STATUSES
         )
+        _identity_fields(self, RraGateError)
+        if not isinstance(self.failure_reasons, tuple) or any(
+            not isinstance(reason, str) for reason in self.failure_reasons
+        ):
+            raise RraGateError("failure_reasons must be a tuple of str")
         for name in _METRIC_FIELDS:
             value = getattr(self, name)
             if not isinstance(value, float) or not value >= 0.0 or value == math.inf:
@@ -278,7 +298,7 @@ class RraGateReceiptV1:
                 raise RraGateError(f"{name} must be an int")
         if self.n_nodes < _MIN_NODES:
             raise RraGateError(f"n_nodes must be >= {_MIN_NODES}, got {self.n_nodes}")
-        for name in ("model_sha256", "settings_sha256", "receipt_sha256"):
+        for name in ("settings_sha256", "receipt_sha256"):
             require_sha256(name, getattr(self, name), RraGateError)
         if self.n_segments != len(self.segment_names):
             raise RraGateError("n_segments must equal len(segment_names)")
@@ -469,9 +489,10 @@ def verify_rra_receipt(
     Raises:
         RraSettingsError: If ``settings`` is not an :class:`RraReconciliationSettings`.
         RraGateError: If ``receipt`` is not an :class:`RraGateReceiptV1`, was
-            made with other settings or another track or frame, its
-            ``receipt_sha256`` does not match its fields, or its verdict does
-            not follow from its metrics under ``settings``.
+            made with other settings or another track or frame, has fewer
+            nodes than ``settings.min_nodes``, its ``receipt_sha256`` does not
+            match its fields, or its verdict does not follow from its metrics
+            under ``settings``.
     """
     cfg = RraReconciliationSettings() if settings is None else settings
     if not isinstance(cfg, RraReconciliationSettings):
@@ -485,6 +506,10 @@ def verify_rra_receipt(
     for name in ("track_id", "coordinate_frame", "bounds_status"):
         if getattr(receipt, name) != getattr(cfg, name):
             raise RraGateError(f"receipt {name} does not match the settings")
+    if receipt.n_nodes < cfg.min_nodes:
+        raise RraGateError(
+            f"receipt n_nodes={receipt.n_nodes} is below min_nodes={cfg.min_nodes}"
+        )
     if receipt.receipt_sha256 != _receipt_digest(receipt):
         raise RraGateError("receipt_sha256 does not match the receipt fields")
     metrics = {name: getattr(receipt, name) for name in _METRIC_FIELDS}

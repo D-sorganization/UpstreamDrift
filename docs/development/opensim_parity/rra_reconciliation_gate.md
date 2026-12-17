@@ -87,10 +87,14 @@ Numeric limits must be finite and above 0, and bool is rejected.
   settings. Two models or segment sets therefore never share a
   `receipt_sha256`.
 - A receipt never passes without convergence, and every metric on it is a
-  finite float ≥ 0. `verify_rra_receipt(receipt, settings=...)` re-checks a
-  stored receipt: the settings digest, the track, frame and bounds status,
-  the receipt digest, and that the recorded verdict follows from the
-  recorded metrics under those settings.
+  finite float ≥ 0. Its identity fields hold the same contract as the
+  payload's, and `failure_reasons` is a tuple of `str`.
+  `verify_rra_receipt(receipt, settings=...)` re-checks a stored receipt: the
+  settings digest, the track, frame and bounds status, `n_nodes` against
+  `min_nodes`, the receipt digest, and that the recorded verdict follows from
+  the recorded metrics under those settings. A receipt reloaded from JSON
+  needs its sequence fields restored to tuples first; raw JSON lists are
+  rejected at construction.
 
 ## Numerical Method
 

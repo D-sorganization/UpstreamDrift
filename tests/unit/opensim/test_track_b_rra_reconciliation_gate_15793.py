@@ -6,8 +6,9 @@ Every contract check here must also hold under ``python -O``.
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -428,6 +429,11 @@ def test_gate_common_row_norm_metrics_and_limit_failures() -> None:
         {"passed": 1},
         {"bounds_status": "accepted"},
         {"settings_sha256": "short"},
+        {"segment_names": "abc"},
+        {"segment_names": ("pelvis", "pelvis", "femur_r", "femur_l")},
+        {"segment_names": ["pelvis", "torso", "femur_r", "femur_l"]},
+        {"swing_id": ""},
+        {"swing_id": 5},
     ],
 )
 def test_tampered_receipts_are_rejected(override: dict[str, Any]) -> None:
@@ -435,6 +441,59 @@ def test_tampered_receipts_are_rejected(override: dict[str, Any]) -> None:
     assert receipt.passed is True
     with pytest.raises(RraGateError):
         dataclasses.replace(receipt, **override)
+
+
+def test_receipt_rejects_a_non_str_failure_reason() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload(converged=False))
+    assert receipt.failure_reasons
+    bad = cast("tuple[str, ...]", (*receipt.failure_reasons, 5))
+    with pytest.raises(RraGateError, match="failure_reasons"):
+        dataclasses.replace(receipt, failure_reasons=bad)
+
+
+def test_receipt_rejects_json_sequences_until_tuples_are_restored() -> None:
+    stored = json.loads(
+        json.dumps(dataclasses.asdict(evaluate_track_b_rra_gate(_make_payload())))
+    )
+    with pytest.raises(RraGateError, match="segment_names"):
+        RraGateReceiptV1(**stored)
+
+
+@pytest.mark.parametrize("converged", [True, False])
+def test_a_stored_receipt_round_trips_through_json_and_verifies(
+    converged: bool,
+) -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload(converged=converged))
+    stored = json.loads(json.dumps(dataclasses.asdict(receipt)))
+    reloaded = RraGateReceiptV1(
+        **{
+            **stored,
+            "segment_names": tuple(stored["segment_names"]),
+            "failure_reasons": tuple(stored["failure_reasons"]),
+        }
+    )
+    verify_rra_receipt(reloaded, settings=DEFAULTS)
+
+
+def _resealed(receipt: RraGateReceiptV1, **override: Any) -> RraGateReceiptV1:
+    tampered = dataclasses.replace(receipt, **override)
+    body = {
+        k: v for k, v in dataclasses.asdict(tampered).items() if k != "receipt_sha256"
+    }
+    return dataclasses.replace(
+        tampered, receipt_sha256=gate_common.receipt_sha256(body)
+    )
+
+
+def test_verify_rejects_a_resealed_receipt_below_the_settings_min_nodes() -> None:
+    receipt = evaluate_track_b_rra_gate(_make_payload())
+    settings = dataclasses.replace(DEFAULTS, min_nodes=receipt.n_nodes + 1)
+    forged = _resealed(
+        receipt,
+        settings_sha256=gate_common.receipt_sha256(dataclasses.asdict(settings)),
+    )
+    with pytest.raises(RraGateError, match="min_nodes"):
+        verify_rra_receipt(forged, settings=settings)
 
 
 def test_receipt_carries_the_settings_digest() -> None:
