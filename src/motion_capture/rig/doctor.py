@@ -234,14 +234,19 @@ def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
     require(result.returncode == 0, "PnP query failed", result.stderr.strip())
     data = json.loads(result.stdout.strip() or "[]")
     rows = [data] if isinstance(data, dict) else data
-    return [
-        PnpDevice(
-            str(r.get("Name") or ""),
-            str(r.get("PNPDeviceID") or ""),
-            int(r.get("ConfigManagerErrorCode") or 0),
-        )
-        for r in rows
-    ]
+    return [_pnp_row(r) for r in rows]
+
+
+def _pnp_row(row: object) -> PnpDevice:
+    """Parse one problem row; the query returns only nonzero codes, so fail closed."""
+    require(isinstance(row, dict), "PnP row must be a JSON object", row)
+    fields: dict[str, object] = row if isinstance(row, dict) else {}
+    code = fields.get("ConfigManagerErrorCode")
+    number = code if isinstance(code, int) and not isinstance(code, bool) else 0
+    require(number != 0, "PnP row must carry a nonzero integer problem code", row)
+    return PnpDevice(
+        str(fields.get("Name") or ""), str(fields.get("PNPDeviceID") or ""), number
+    )
 
 
 def _interpreter_facts() -> CheckResult:
