@@ -1,0 +1,26 @@
+{
+  "torque_residual_tol_nm": {
+    "value": 1e-12,
+    "basis": "#16159 slice 4: open-loop replay must reproduce the logged torque to numerical round-off; a larger residual means the run was not cold open-loop. Ceiling 1e-6 N*m (the loader rejects more): a larger tolerance would stop the gate from distinguishing a cold open-loop replay."
+  },
+  "impact_state_allowed_keys": {
+    "keys": [
+      "clubhead_speed_mps",
+      "clubhead_velocity_x_mps",
+      "clubhead_velocity_y_mps",
+      "clubhead_velocity_z_mps",
+      "face_angle_rad",
+      "path_angle_rad",
+      "dynamic_loft_rad",
+      "strike_offset_x_m",
+      "strike_offset_y_m",
+      "shaft_deflection_m",
+      "shaft_deflection_rad",
+      "constraint_margin_m",
+      "constraint_margin_rad",
+      "spine_tilt_rad",
+      "prelaunch_wrist_angle_rad"
+    ],
+    "basis": "#16159 epic: the learned model stops at the impact state (clubhead velocity, face and path, dynamic loft, strike location, shaft deflection, constraint margins) plus pre-impact posture. Flight outputs come from deterministic physics, so any other name is rejected."
+  }
+}
