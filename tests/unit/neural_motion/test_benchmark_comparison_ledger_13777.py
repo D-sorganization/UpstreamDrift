@@ -119,3 +119,38 @@ def test_tv05_pre_coercion_bool_nan_inf_and_neg_zero_digest() -> None:
     bad_nan = replace(drv, warm_wall_time_s=float("nan"))
     with pytest.raises(ValueError):
         evaluate_lbfgs60_comparison_ledger((bad_nan, irn))
+
+
+def test_tv06_non_bool_gate_flags_raise_type_error() -> None:
+    drv = _club_sub("canonical_driver", 0.02, 0.0408, 0.01)
+    irn = _club_sub("canonical_7iron", 0.0220, 0.0426, 0.02)
+    for bad in (
+        replace(drv, proposal_only="false"),  # type: ignore[arg-type]
+        replace(drv, native_replay_verified="yes"),  # type: ignore[arg-type]
+        replace(drv, rk4_anchor_verified=1),  # type: ignore[arg-type]
+        replace(drv, ood_flagged=0),  # type: ignore[arg-type]
+        replace(drv, warm_converged=np.bool_(True)),  # type: ignore[arg-type]
+        replace(drv, training_invoked=0),  # type: ignore[arg-type]
+        replace(drv, hand_fix_13758_merged="no"),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(TypeError):
+            evaluate_lbfgs60_comparison_ledger((bad, irn))
+
+
+def test_tv07_complex_knot_arrays_are_rejected_not_truncated() -> None:
+    t_real = np.array([0.0, 0.5], dtype=np.float64)
+    q_real = np.array([[0.0, 1.0], [0.5, 2.0]], dtype=np.float64)
+    q_complex = q_real.astype(np.complex128)
+    q_complex[0, 1] = 1.0 + 9.0j
+    with pytest.raises(TypeError):
+        hash_stub_knot_proposal(t_real, q_complex)
+    with pytest.raises(TypeError):
+        hash_stub_knot_proposal(t_real.astype(np.complex128), q_real)
+
+
+def test_tv08_speedup_overflow_raises_contract_error_not_bare_json_error() -> None:
+    drv = _club_sub("canonical_driver", 0.02, 0.0408, 0.01)
+    irn = _club_sub("canonical_7iron", 0.0220, 0.0426, 0.02)
+    extreme = replace(drv, warm_wall_time_s=1e-308, cold_wall_time_s=1e308)
+    with pytest.raises(BenchmarkLedgerContractError):
+        evaluate_lbfgs60_comparison_ledger((extreme, irn))

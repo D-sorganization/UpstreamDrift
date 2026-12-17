@@ -113,6 +113,12 @@ def _require_clean_f64(
     return _normalize_neg_zero(coerced)
 
 
+def _require_bool(value: object, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, got {type(value).__name__}")
+    return value
+
+
 def _require_bounded_int(value: object, name: str) -> int:
     if isinstance(value, (bool, np.bool_)):
         raise TypeError(f"{name} must be an int, got bool")
@@ -153,6 +159,10 @@ def hash_stub_knot_proposal(knot_times_s: np.ndarray, qpos_knots: np.ndarray) ->
         raise TypeError("knot_times_s and qpos_knots must be numpy.ndarray")
     if t_arr.dtype == np.bool_ or q_arr.dtype == np.bool_:
         raise TypeError("knot_times_s and qpos_knots must not be boolean")
+    if np.issubdtype(t_arr.dtype, np.complexfloating) or np.issubdtype(
+        q_arr.dtype, np.complexfloating
+    ):
+        raise TypeError("knot_times_s and qpos_knots must be real, not complex")
     if not (
         np.issubdtype(t_arr.dtype, np.number) and np.issubdtype(q_arr.dtype, np.number)
     ):
@@ -191,36 +201,56 @@ def _evaluate_single_submission(sub: ClubBenchmarkSubmissionV1) -> ClubCompariso
     )
     warm_iters = _require_bounded_int(sub.warm_lbfgs_iters, "warm_lbfgs_iters")
     cold_iters = _require_bounded_int(sub.cold_lbfgs_iters, "cold_lbfgs_iters")
+    proposal_only = _require_bool(sub.proposal_only, "proposal_only")
+    training_invoked = _require_bool(sub.training_invoked, "training_invoked")
+    corpus_invoked = _require_bool(
+        sub.corpus_generation_invoked, "corpus_generation_invoked"
+    )
+    hand_fix_merged = _require_bool(sub.hand_fix_13758_merged, "hand_fix_13758_merged")
+    native_verified = _require_bool(
+        sub.native_replay_verified, "native_replay_verified"
+    )
+    rk4_verified = _require_bool(sub.rk4_anchor_verified, "rk4_anchor_verified")
+    ood_flagged = _require_bool(sub.ood_flagged, "ood_flagged")
+    warm_converged = _require_bool(sub.warm_converged, "warm_converged")
 
-    if sub.training_invoked or sub.corpus_generation_invoked:
+    if training_invoked or corpus_invoked:
         raise BlockedPre13758ArtifactError("training/corpus_generation must be False")
-    if not sub.hand_fix_13758_merged and (
-        sub.model_kind != "stub_deterministic" or not sub.proposal_only
+    if not hand_fix_merged and (
+        sub.model_kind != "stub_deterministic" or not proposal_only
     ):
         raise BlockedPre13758ArtifactError("pre-#13758 requires stub_deterministic")
 
     pinned = PINNED_LBFGS60_BASELINES_M[sub.club_id]
     checks = (
         (sub.replay_engine == "mujoco_native_full_body", "non_native_replay_engine"),
-        (sub.native_replay_verified, "native_replay_unverified"),
-        (sub.rk4_anchor_verified, "rk4_anchor_unverified"),
-        (not sub.ood_flagged, "ood_flagged"),
-        (sub.warm_converged, "warm_not_converged"),
+        (native_verified, "native_replay_unverified"),
+        (rk4_verified, "rk4_anchor_unverified"),
+        (not ood_flagged, "ood_flagged"),
+        (warm_converged, "warm_not_converged"),
         (warm_rmse <= G1_GATE_CEILING_M, "g1_ceiling_exceeded"),
         (warm_rmse < pinned, "did_not_beat_pinned_baseline"),
         (warm_iters <= cold_iters, "lbfgs_iter_regression"),
     )
     reasons = tuple(msg for ok, msg in checks if not ok)
+    derived = (
+        _normalize_neg_zero(warm_rmse - pinned),
+        _normalize_neg_zero(warm_rmse - cold_rmse),
+        _normalize_neg_zero(G1_GATE_CEILING_M - warm_rmse),
+        _normalize_neg_zero(cold_wall / warm_wall),
+    )
+    if not all(math.isfinite(value) for value in derived):
+        raise BenchmarkLedgerContractError("derived comparison values must be finite")
     return ClubComparisonRowV1(
         club_id=sub.club_id,
         pinned_baseline_m=pinned,
         warm_native_rmse_m=warm_rmse,
         cold_native_rmse_m=cold_rmse,
-        delta_vs_pinned_baseline_m=_normalize_neg_zero(warm_rmse - pinned),
-        delta_vs_cold_arm_m=_normalize_neg_zero(warm_rmse - cold_rmse),
-        g1_margin_m=_normalize_neg_zero(G1_GATE_CEILING_M - warm_rmse),
+        delta_vs_pinned_baseline_m=derived[0],
+        delta_vs_cold_arm_m=derived[1],
+        g1_margin_m=derived[2],
         iter_reduction=cold_iters - warm_iters,
-        speedup_ratio=_normalize_neg_zero(cold_wall / warm_wall),
+        speedup_ratio=derived[3],
         club_r05_promoted=not reasons,
         rejection_reasons=reasons,
         stub_proposal_sha256=sha,
