@@ -1,0 +1,40 @@
+{
+  "hud_repaint_hz": {
+    "value": 3.0,
+    "min": 2.0,
+    "max": 4.0,
+    "basis": "#16851: the HUD repaints at 2-4 Hz so it stays readable and cheap; the value is the midpoint."
+  },
+  "fps_window_s": {
+    "value": 2.0,
+    "basis": "Frames are counted over this trailing window; long enough to smooth jitter, short enough to show a stall within a repaint or two."
+  },
+  "fps_warn_below": {
+    "value": 0.9,
+    "basis": "Fraction of the camera's requested rate; below it the live verdict reads Warning."
+  },
+  "fps_fail_below": {
+    "value": 0.7,
+    "basis": "Fraction of the camera's requested rate; below it the live verdict reads Not ready."
+  },
+  "drop_warn_fraction": {
+    "value": 0.01,
+    "basis": "Dropped frames over total frames; above it the verdict reads Warning."
+  },
+  "drop_fail_fraction": {
+    "value": 0.05,
+    "basis": "Dropped frames over total frames; above it the verdict reads Not ready."
+  },
+  "skew_warn_ms": {
+    "value": 8.0,
+    "basis": "Inter-camera timestamp spread of the newest frames; about one frame at 120 fps, so views may mis-pair."
+  },
+  "skew_fail_ms": {
+    "value": 17.0,
+    "basis": "Inter-camera timestamp spread; about one frame at 60 fps, so multi-view triangulation would pair the wrong frames."
+  },
+  "max_frames_tracked": {
+    "value": 4096,
+    "basis": "Capacity of the per-camera timestamp ring; must cover fps_window_s at the fastest supported camera rate."
+  }
+}
