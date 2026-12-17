@@ -271,3 +271,9 @@ def test_update_baseline_blocked_on_regression(ratchet_env):
     assert mod.main(["--update-baseline"]) == 1
     new = json.loads(baseline_path.read_text(encoding="utf-8"))
     assert new["counts"]["noqa_BLE001"] == 5  # unchanged
+
+
+def test_repository_stays_within_the_recorded_baseline() -> None:
+    """The real tree must not exceed the baseline (#15786 added a BLE001 noqa)."""
+    mod = _load_ratchet_module()
+    assert mod.main([]) == 0  # type: ignore[attr-defined]

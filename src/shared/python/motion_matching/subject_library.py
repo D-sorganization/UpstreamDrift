@@ -23,6 +23,7 @@ twice, so "segment masses add up to the body" was not checkable anywhere.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -327,6 +328,20 @@ def _missing_directories(target: Path) -> tuple[Path, ...]:
     return tuple(missing)
 
 
+def _restore_file(path: Path, before: bytes | None) -> None:
+    """Put ``path`` back to ``before``, or remove it when it did not exist."""
+    if before is None:
+        path.unlink(missing_ok=True)
+    elif not (path.is_file() and path.read_bytes() == before):
+        atomic_write_bytes(path, before)
+
+
+def _remove_if_empty(directory: Path) -> None:
+    """Remove ``directory`` when it exists and is empty."""
+    if directory.is_dir() and not any(directory.iterdir()):
+        directory.rmdir()
+
+
 def _restore_library(
     prior: Mapping[Path, bytes | None], created_dirs: tuple[Path, ...]
 ) -> None:
@@ -337,21 +352,13 @@ def _restore_library(
     when they are empty. Every step is attempted even if an earlier one fails;
     the first failure is re-raised once the rollback is complete.
     """
+    steps = [functools.partial(_restore_file, p, b) for p, b in prior.items()]
+    steps += [functools.partial(_remove_if_empty, d) for d in created_dirs]
     first_error: BaseException | None = None
-    for path, before in prior.items():
+    for step in steps:
         try:
-            if before is None:
-                path.unlink(missing_ok=True)
-            elif not (path.is_file() and path.read_bytes() == before):
-                atomic_write_bytes(path, before)
-        except BaseException as exc:  # noqa: BLE001 - keep restoring the rest
-            if first_error is None:
-                first_error = exc
-    for directory in created_dirs:
-        try:
-            if directory.is_dir() and not any(directory.iterdir()):
-                directory.rmdir()
-        except BaseException as exc:  # noqa: BLE001 - reported after the loop
+            step()
+        except BaseException as exc:  # noqa: BLE001 - keep restoring; re-raised below
             if first_error is None:
                 first_error = exc
     if first_error is not None:

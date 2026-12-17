@@ -618,3 +618,23 @@ def test_rollback_continues_after_one_restore_step_fails(tmp_path: Path) -> None
 
     assert not profile.exists()
     assert not created[0].exists()
+
+
+def test_rollback_reraises_the_first_failure_after_running_every_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a file step and a directory step both failing, the first error wins."""
+    blocker = tmp_path / "manifest.json"
+    blocker.mkdir()
+    created = tmp_path / "extra"
+    created.mkdir()
+    calls: list[Path] = []
+
+    def _rmdir(self: Path) -> None:
+        calls.append(self)
+        raise PermissionError("rmdir denied")
+
+    monkeypatch.setattr(Path, "rmdir", _rmdir)
+    with pytest.raises(IsADirectoryError):
+        _restore_library({blocker: None}, (created,))
+    assert calls == [created]
