@@ -94,22 +94,35 @@ class CmuSubject64TrialMapping:
     club_marker_status: str
 
 
-def _positive_finite(value: object, name: str) -> float:
-    """Return ``value`` as float; reject bool, non-numbers, inf, NaN and <= 0."""
+def _finite_float(value: object, name: str) -> float:
+    """Return ``value`` as a finite float, naming ``name`` when it is not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
-    if not math.isfinite(value) or value <= 0:
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"{name} must be finite, got an integer too large for a float"
+        ) from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+def _positive_finite(value: object, name: str) -> float:
+    """Return ``value`` as float; reject bool, non-numbers, inf, NaN and <= 0."""
+    number = _finite_float(value, name)
+    if number <= 0:
         raise ValueError(f"{name} must be finite and > 0, got {value!r}")
-    return float(value)
+    return number
 
 
 def _non_negative_finite(value: object, name: str) -> float:
     """Return ``value`` as float; require a finite real number >= 0."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
-    if not math.isfinite(value) or value < 0:
+    number = _finite_float(value, name)
+    if number < 0:
         raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
-    return float(value)
+    return number
 
 
 def _unit_fraction(value: object, name: str) -> float:
@@ -118,6 +131,13 @@ def _unit_fraction(value: object, name: str) -> float:
     if fraction > 1.0:
         raise ValueError(f"{name} must be in (0, 1], got {value!r}")
     return fraction
+
+
+def _non_empty_text(value: str, name: str) -> str:
+    """Return ``value`` when it has content beyond whitespace, else raise."""
+    if not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
 
 
 def _field(container: object, key: str, kind: type, where: str) -> Any:
@@ -218,18 +238,18 @@ def load_cmu_subject64_config(
         club_markers,
     )
     basis = {
-        src: _field(e, "basis", str, f"{where}: marker_map[{src}]")
+        src: _non_empty_text(
+            _field(e, "basis", str, f"{where}: marker_map[{src}]"),
+            f"{where}: marker_map[{src}].basis",
+        )
         for src, e in entries.items()
     }
-    if not all(basis.values()):
-        raise ValueError(f"{where}: every marker_map entry needs a non-empty basis")
     reasons = _field(raw, "unmapped_reasons", dict, where)
     for marker in reasons:
-        reason = _field(reasons, marker, str, f"{where}: unmapped_reasons[{marker}]")
-        if not reason.strip():
-            raise ValueError(
-                f"{where}: unmapped_reasons[{marker}] must be a non-empty reason"
-            )
+        _non_empty_text(
+            _field(reasons, marker, str, f"{where}: unmapped_reasons[{marker}]"),
+            f"{where}: unmapped_reasons[{marker}]",
+        )
     if set(reasons) & (set(marker_map) | set(club_markers)):
         raise ValueError(f"{where}: unmapped_reasons overlaps mapped or club markers")
     orient = (
@@ -280,16 +300,28 @@ CMU_SUBJECT64_CLUB_MARKERS: tuple[str, ...] = _CONFIG.club_markers
 CMU_SUBJECT64_MARKER_MAP: Mapping[str, str] = _CONFIG.marker_map
 
 
+def _config_or_default(config: object) -> CmuSubject64Config:
+    """Return ``config`` when given, else the module default; reject non-configs."""
+    if config is None:
+        return _CONFIG
+    if not isinstance(config, CmuSubject64Config):
+        raise TypeError(
+            f"config must be CmuSubject64Config, got {type(config).__name__}"
+        )
+    return config
+
+
 def classify_cmu_subject64_trial(
     trial_id: str, *, config: CmuSubject64Config | None = None
 ) -> str:
     """Return the pinned kind (``'golf_swing'`` or ``'putt'``) of ``trial_id``.
 
     Raises:
-        TypeError: If ``trial_id`` is not a ``str``.
+        TypeError: If ``trial_id`` is not a ``str`` or ``config`` is not a
+            :class:`CmuSubject64Config`.
         ValueError: If ``trial_id`` is not one of the pinned trial ids.
     """
-    cfg = config or _CONFIG
+    cfg = _config_or_default(config)
     if not isinstance(trial_id, str):
         raise TypeError(f"trial_id must be str, got {type(trial_id).__name__}")
     if trial_id not in cfg.trials:
@@ -298,11 +330,17 @@ def classify_cmu_subject64_trial(
 
 
 def _validate_opts(opts: object) -> AlignOptions:
+    """Return ``opts`` after checking its types, finiteness and window fit."""
     if not isinstance(opts, AlignOptions):
         raise TypeError(f"opts must be AlignOptions, got {type(opts).__name__}")
     _positive_finite(opts.sample_rate_hz, "sample_rate_hz")
-    _positive_finite(opts.simulation_time_s, "simulation_time_s")
-    _non_negative_finite(opts.impact_target_t_s, "impact_target_t_s")
+    duration = _positive_finite(opts.simulation_time_s, "simulation_time_s")
+    impact = _non_negative_finite(opts.impact_target_t_s, "impact_target_t_s")
+    if opts.time_alignment == "impact" and impact > duration:
+        raise ValueError(
+            "impact_target_t_s must be <= simulation_time_s under impact "
+            f"alignment, got {impact} > {duration}"
+        )
     return opts
 
 
@@ -396,13 +434,14 @@ def load_cmu_subject64_body_target(
         whose provenance lists every unmapped marker with its reason.
 
     Raises:
-        TypeError: For a mistyped ``path``, ``opts``, ``marker_map`` or ``trial_id``.
+        TypeError: For a mistyped ``path``, ``opts``, ``marker_map``,
+            ``trial_id`` or ``config``.
         FileNotFoundError: If ``path`` is not a file.
         ValueError: For invalid options or map entries, an unknown trial, a
             digest mismatch, missing source markers, a failed up axis check
             or a window whose valid-frame fraction is below the floor.
     """
-    cfg = config or _CONFIG
+    cfg = _config_or_default(config)
     if not isinstance(path, (str, Path)):
         raise TypeError(f"path must be str or Path, got {type(path).__name__}")
     p = Path(path)

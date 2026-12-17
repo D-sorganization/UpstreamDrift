@@ -518,6 +518,14 @@ def test_non_path_raises_type_error() -> None:
         load_cmu_subject64_body_target(42)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("config", [{}, "x"])
+def test_config_must_be_a_cmu_subject64_config(config: object) -> None:
+    with pytest.raises(TypeError, match="CmuSubject64Config"):
+        classify_cmu_subject64_trial("64_01", config=config)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="CmuSubject64Config"):
+        load_cmu_subject64_body_target(CMU_64_01, config=config)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("opts", ["fast", {"sample_rate_hz": 120.0}])
 def test_opts_must_be_align_options(opts: object) -> None:
     with pytest.raises(TypeError, match="AlignOptions"):
@@ -566,6 +574,26 @@ def test_unmapped_reason_values_must_be_non_empty_strings(
         load_cmu_subject64_config(_write_config(tmp_path, raw))
 
 
+@pytest.mark.parametrize(
+    ("value", "error"),
+    [("", ValueError), ("   ", ValueError), (None, TypeError)],
+)
+def test_basis_values_must_be_non_empty_strings(
+    tmp_path: Path, value: object, error: type[Exception]
+) -> None:
+    raw = _raw_config()
+    raw["marker_map"]["Subject1:LFWT"]["basis"] = value
+    with pytest.raises(error, match=r"cfg.json.*Subject1:LFWT.*basis"):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+
+
+def test_huge_int_config_value_names_the_field(tmp_path: Path) -> None:
+    raw = _raw_config()
+    raw["sample_rate_hz"] = 10**400
+    with pytest.raises(ValueError, match="sample_rate_hz"):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+
+
 def test_empty_trials_table_is_rejected(tmp_path: Path) -> None:
     raw = _raw_config()
     raw["trials"] = {}
@@ -595,6 +623,24 @@ def test_opts_impact_target_must_be_a_finite_non_negative_number(
 ) -> None:
     opts = replace(_explicit_opts(), impact_target_t_s=value)  # type: ignore[arg-type]
     with pytest.raises(error, match="impact_target_t_s"):
+        load_cmu_subject64_body_target(CMU_64_01, opts)
+
+
+def test_opts_impact_target_must_fit_the_window() -> None:
+    opts = replace(
+        _explicit_opts(),
+        time_alignment="impact",
+        simulation_time_s=0.5,
+        impact_target_t_s=0.75,
+    )
+    with pytest.raises(ValueError, match="impact_target_t_s"):
+        load_cmu_subject64_body_target(CMU_64_01, opts)
+
+
+@pytest.mark.parametrize("field", ["sample_rate_hz", "impact_target_t_s"])
+def test_huge_int_opts_value_names_the_field(field: str) -> None:
+    opts = replace(_explicit_opts(), **{field: 10**400})
+    with pytest.raises(ValueError, match=field):
         load_cmu_subject64_body_target(CMU_64_01, opts)
 
 
