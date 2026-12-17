@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -91,7 +91,7 @@ def test_camera_on_750ex_port_is_flagged_with_move_action() -> None:
 
 
 def test_interpreter_faults() -> None:
-    venv = "C:\Repositories\.venv\Scripts\python.exe"
+    venv = r"C:\Repositories\.venv\Scripts\python.exe"
     broken = check_interpreter(venv, "/usr/bin", home_exists=False, missing_modules=())
     assert broken.status is Status.FAIL and "/usr/bin" in broken.message
     no_qt = check_interpreter("python.exe", None, True, ("PyQt6",))
@@ -208,6 +208,36 @@ def test_pnp_probe_fails_closed_on_malformed_rows(
 
     monkeypatch.setattr(doctor.subprocess, "run", fake_run)
     with pytest.raises(PreconditionError, match="PnP row"):
+        doctor.query_pnp_problems()
+
+
+@pytest.mark.parametrize(
+    "timeout_s", [True, False, 0, -1.0, float("inf"), float("nan"), "120", None]
+)
+def test_pnp_probe_rejects_a_bad_timeout_before_running(
+    monkeypatch: pytest.MonkeyPatch, timeout_s: object
+) -> None:
+    """A bool, non-finite, non-positive or non-numeric timeout never reaches PowerShell."""
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError("the probe must not run with an invalid timeout")
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    with pytest.raises(PreconditionError, match="timeout_s"):
+        doctor.query_pnp_problems(cast(Any, timeout_s))
+
+
+@pytest.mark.parametrize("stdout", ["null", "5", '"text"', "true", "3.5"])
+def test_pnp_probe_fails_closed_on_non_array_output(
+    monkeypatch: pytest.MonkeyPatch, stdout: str
+) -> None:
+    """PowerShell output that is neither a JSON array nor an object fails closed."""
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    with pytest.raises(PreconditionError, match="JSON array or object"):
         doctor.query_pnp_problems()
 
 
