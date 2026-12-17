@@ -1,0 +1,1 @@
+- Added `src/shared/python/model_appearance/simscape_evidence_bundle_verifier.py` and failing-first unit tests in `tests/unit/model_appearance/test_simscape_evidence_bundle_verifier_12690.py` for R9c Simscape GS3DX R2025b appearance evidence bundle verification (Refs #12690, #12678).
