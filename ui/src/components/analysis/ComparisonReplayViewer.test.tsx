@@ -244,6 +244,41 @@ describe('ComparisonReplayViewer (#15800)', () => {
     },
   );
 
+  const withSkeletons = (frameIdx: number, skeletons: unknown): ComparisonReplayFixture => ({
+    ...SAMPLE_FIXTURE,
+    frames: SAMPLE_FIXTURE.frames.map((f, i) =>
+      i === frameIdx
+        ? {
+            ...f,
+            skeletons2d: skeletons as ComparisonReplayFixture['frames'][number]['skeletons2d'],
+          }
+        : f,
+    ),
+  });
+
+  it.each([
+    [
+      'a missing run B point list',
+      [[[0, 0], [0, 1]]],
+      /frames\[1\]\.skeletons2d\[1\] must be a list of at least two points/,
+    ],
+    [
+      'an empty run A point list',
+      [[], [[0, 0], [0, 1]]],
+      /frames\[1\]\.skeletons2d\[0\] must be a list of at least two points/,
+    ],
+    [
+      'a one-point run B point list',
+      [[[0, 0], [0, 1]], [[0, 0]]],
+      /frames\[1\]\.skeletons2d\[1\] must be a list of at least two points/,
+    ],
+  ] as const)(
+    'refuses a fixture with %s instead of silently dropping a polyline',
+    (_name, skeletons, field) => {
+      expectRefusal(withSkeletons(1, skeletons), field);
+    },
+  );
+
   it('refuses a fixture that is not allowlisted', () => {
     expectRefusal(
       {

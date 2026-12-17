@@ -86,14 +86,19 @@ function validateFixture(fixture: ComparisonReplayFixture): string | null {
 }
 
 /**
- * Every skeleton point must be an [x, y] pair of finite numbers: a NaN or
- * infinite coordinate makes the browser drop the polyline from that point on,
- * so one run's skeleton would vanish while the readout still looks valid.
+ * Each run needs a point list long enough to be drawn, and every skeleton
+ * point must be an [x, y] pair of finite numbers: a missing run list, a NaN or
+ * infinite coordinate makes the browser drop the polyline, so one run's
+ * skeleton would vanish while the readout still looks valid.
  */
 function validateSkeletons(skeletons: ComparisonFrame['skeletons2d'], i: number): string | null {
-  for (let r = 0; r < skeletons.length; r += 1) {
-    for (let j = 0; j < skeletons[r].length; j += 1) {
-      const point = skeletons[r][j];
+  for (let r = 0; r < 2; r += 1) {
+    const points = skeletons[r];
+    if (!Array.isArray(points) || points.length < 2) {
+      return `frames[${i}].skeletons2d[${r}] must be a list of at least two points`;
+    }
+    for (let j = 0; j < points.length; j += 1) {
+      const point = points[j];
       if (point.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
         return `frames[${i}].skeletons2d[${r}][${j}] must be a pair of finite numbers`;
       }
