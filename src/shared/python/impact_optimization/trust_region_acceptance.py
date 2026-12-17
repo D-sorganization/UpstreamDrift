@@ -23,7 +23,9 @@ from scipy.optimize import least_squares
 from src.shared.python.contracts import ensure, require
 from src.shared.python.impact_optimization.impact_target import ImpactTarget
 from src.shared.python.impact_optimization.physiological_envelope import (
+    BINDING_UTILISATION_THRESHOLD,
     PhysiologicalEnvelope,
+    validate_binding_threshold,
 )
 from src.shared.python.impact_optimization.spline_controls import SplineTorqueControl
 from src.shared.python.impact_optimization.trajectory_optimiser import (
@@ -173,9 +175,11 @@ class TrustRegionTargetSpec:
     max_nfev: int = 1000
     restarts: int = 0
     bound_tol: float = 1e-6
+    binding_utilisation: float = BINDING_UTILISATION_THRESHOLD
 
     def __post_init__(self) -> None:
         """Validate tolerances, trust radius, solver counts, and bounds."""
+        validate_binding_threshold(self.binding_utilisation)
         for name in ("speed_tol_mph", "trust_radius", "bound_tol"):
             _require_positive_finite(name, getattr(self, name))
         require(self.max_nfev >= 1, "max_nfev must be >= 1", self.max_nfev)
@@ -236,8 +240,8 @@ def _collect_bindings(
         x2, l2, u2 = x_fin.reshape(-1, nj), e_lb.reshape(-1, nj), e_ub.reshape(-1, nj)
         for j, name in enumerate(env.names):
             col = out.torque_nm[:, j]
-            n_lim = -float(env.tau_max_negative_nm[j]) * 0.98
-            p_lim = float(env.tau_max_positive_nm[j]) * 0.98
+            n_lim = -float(env.tau_max_negative_nm[j]) * cfg.binding_utilisation
+            p_lim = float(env.tau_max_positive_nm[j]) * cfg.binding_utilisation
             if np.any(x2[:, j] <= l2[:, j] + tol) or float(np.min(col)) <= n_lim:
                 hits.append(f"envelope:{name}:lower")
             if np.any(x2[:, j] >= u2[:, j] + tol) or float(np.max(col)) >= p_lim:
@@ -378,6 +382,7 @@ class MatchedSwingAcceptanceSpec:
     restarts: int = 0
     restart_scale_nm: float = 5.0
     binding_tol: float = 1e-6
+    binding_utilisation: float = BINDING_UTILISATION_THRESHOLD
 
     def __post_init__(self) -> None:
         """Validate the acceptance scalars and the solver settings at once."""
@@ -398,6 +403,7 @@ class MatchedSwingAcceptanceSpec:
             restarts=self.restarts,
             restart_scale_nm=self.restart_scale_nm,
             tolerance=self.tolerance,
+            binding_utilisation=self.binding_utilisation,
         )
 
 
