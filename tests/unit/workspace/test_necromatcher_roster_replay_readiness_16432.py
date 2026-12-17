@@ -1,0 +1,135 @@
+"""Failing-first offline TDD suite for NecroMatcher 19-golfer replay readiness (#16432)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import numpy as np
+import pytest
+
+from src.shared.python.workspace.necromatcher_roster_replay_readiness import (
+    GolferPeriodSlotV1,
+    KinematicReplayClipV1,
+    PhysicsImmutabilityError,
+    ReplayCompatibilityError,
+    RosterHonestyContractError,
+    RosterReplayReadinessError,
+    evaluate_golfer_replay_compatibility,
+    evaluate_roster_replay_readiness,
+)
+
+SHA_PHYS = "a1" * 32
+SHA_DROP = "b2" * 32
+EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def _make_replay_clip(
+    nq: int = 52, handedness: str = "right_handed"
+) -> KinematicReplayClipV1:
+    n_t = 30
+    qpos = np.zeros((n_t, nq))
+    qpos[:, 2] = np.linspace(0.91, 0.94, n_t)
+    qpos[:, 3] = 1.0
+    qpos[8, 7:11] = [0.45, 0.30, -0.20, 0.25]
+    qpos[14, 7:11] = [0.20, 0.10, 0.15, -0.05]
+    qpos[19, 7:11] = [-0.15, -0.10, 0.30, -0.20]
+    qpos[29, 7:11] = [-0.55, -0.35, 0.45, -0.40]
+    return KinematicReplayClipV1(
+        "driver-replay-16499-rh",
+        "z_up_rh",
+        "SI",
+        handedness,
+        False,
+        np.linspace(0.0, 1.50, n_t),
+        qpos,
+        np.full(nq - 7, -1.50),
+        np.full(nq - 7, 1.50),
+        (0, 8, 14, 19, 29),
+        np.full(n_t, 0.004),
+        np.full(n_t, 0.005),
+        np.full(n_t, 0.095),
+    )
+
+
+def _make_slot(idx: int) -> GolferPeriodSlotV1:
+    waves = ("wave_a", "wave_b", "wave_c")
+    eras = (1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020)
+    moe = idx == 18
+    note = "1950s-1990s historical mass estimate; direct scale record absent."
+    return GolferPeriodSlotV1(
+        "moe-norman" if moe else f"golfer-{idx + 1:02d}-period",
+        "wave_c" if moe else waves[idx % 3],
+        1960 if moe else eras[idx % len(eras)],
+        "right_handed",
+        1.73 if moe else 1.78,
+        84.0 if moe else 77.6,
+        52 if (moe or idx % 2 == 0) else 44,
+        "de_leva_1996_table4",
+        "unmeasured_historical_estimate" if moe else "measured_direct",
+        not moe,
+        "model_scenario" if moe else "derived",
+        note if moe else "",
+        SHA_DROP,
+        SHA_PHYS,
+        SHA_PHYS,
+        f"manifests/necromatcher/{'moe-norman/rev1' if moe else f'golfer-{idx + 1:02d}'}/MANIFEST.json",
+    )
+
+
+def test_ac01_ac02_full_19_golfer_roster_passes_and_preserves_buffers() -> None:
+    slots = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
+    q0_copy = clips["golfer-01-period"].qpos.copy()
+    r = evaluate_roster_replay_readiness(slots, clips, require_full_roster=True)
+    assert r.ready is True and r.golfer_count == 19
+    assert r.wave_counts == {"wave_a": 6, "wave_b": 6, "wave_c": 7}
+    assert len(r.receipt_sha256) == 64
+    assert np.array_equal(clips["golfer-01-period"].qpos, q0_copy)
+    assert "moe-norman" in json.dumps(r.to_dict(), allow_nan=False)
+    with pytest.raises(RosterReplayReadinessError, match="19"):
+        evaluate_roster_replay_readiness(slots[:18], clips, require_full_roster=True)
+
+
+def test_ac02_ac03_rejects_bad_nq_quat_grip_saturation_and_collapse() -> None:
+    slot, ev = _make_slot(0), evaluate_golfer_replay_compatibility
+    with pytest.raises(ReplayCompatibilityError, match="nq"):
+        ev(slot, _make_replay_clip(nq=44))
+    bad_quat = _make_replay_clip(nq=52)
+    bad_quat.qpos[5, 3:7] = [0.2, 0.0, 0.0, 0.0]
+    with pytest.raises(ReplayCompatibilityError, match="quaternion"):
+        ev(slot, bad_quat)
+    saturated = _make_replay_clip(nq=52)
+    saturated.qpos[:, 12] = 1.50
+    with pytest.raises(ReplayCompatibilityError, match="saturation|clamp"):
+        ev(slot, saturated)
+    detached = _make_replay_clip(nq=52)
+    detached.trail_grip_error_m[19] = 0.022
+    with pytest.raises(ReplayCompatibilityError, match="trail_grip"):
+        ev(slot, detached)
+
+
+def test_ac04_rejects_physics_mutation_unhonest_historical_and_handedness() -> None:
+    slot, clip, raises = _make_slot(0), _make_replay_clip(nq=52), pytest.raises
+    rep, ev = dataclasses.replace, evaluate_golfer_replay_compatibility
+    with raises(PhysicsImmutabilityError, match="physics_sha256"):
+        ev(rep(slot, physics_sha256_after=SHA_DROP), clip)
+    with raises(RosterHonestyContractError, match="unmeasured_historical_estimate"):
+        ev(rep(_make_slot(18), anatomy_qualified=True), clip)
+    with raises(ReplayCompatibilityError, match="handedness"):
+        ev(rep(slot, handedness="left_handed"), clip)
+
+
+def test_ac05_rejects_bool_nan_empty_sha_and_local_paths() -> None:
+    slot, clip = _make_slot(0), _make_replay_clip(nq=52)
+    rep, ev = dataclasses.replace, evaluate_golfer_replay_compatibility
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        ev(rep(slot, stature_m=True), clip)  # type: ignore[arg-type]
+    bad_nan = _make_replay_clip(nq=52)
+    bad_nan.lead_grip_error_m[3] = np.nan
+    with pytest.raises(RosterReplayReadinessError, match="finite"):
+        ev(slot, bad_nan)
+    with pytest.raises(RosterReplayReadinessError, match="empty|sha256"):
+        ev(rep(slot, physics_sha256_before=EMPTY_SHA), clip)
+    with pytest.raises(RosterReplayReadinessError, match="path"):
+        ev(rep(slot, manifest_rel_path=r"C:\Users\dev\m.json"), clip)
