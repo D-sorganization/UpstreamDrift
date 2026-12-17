@@ -168,3 +168,68 @@ def test_pinned_tools_step_matches_the_engine_selection_gate() -> None:
         "the fetch step must carry the same engine-selection condition as the "
         "install step it protects"
     )
+
+
+def _coverage_shard_commands() -> list[str]:
+    """Return the shell commands the coverage-shard job runs, in order."""
+    commands: list[str] = []
+    for step in _job_steps("coverage-shard"):
+        script = str(step.get("run", "")).replace("\\\n", " ")
+        for line in script.splitlines():
+            commands.extend(part.strip() for part in line.split("&&") if part.strip())
+    return commands
+
+
+def test_coverage_shard_installs_project_dependencies_and_fails_loudly() -> None:
+    """The shard must install the project's runtime dependencies (#16701).
+
+    ``pip install -e . --no-deps || true`` left ``numpy`` and every other
+    runtime dependency missing, so every shard test errored at collection and
+    the masked install never surfaced why.
+    """
+    installs = [
+        c for c in _coverage_shard_commands() if re.search(r"pip install -e \.", c)
+    ]
+    assert installs, "coverage-shard no longer installs the project"
+    for command in installs:
+        assert "--no-deps" not in command, (
+            "coverage-shard installs the project without its dependencies; "
+            f"tests cannot import numpy et al.: {command!r}"
+        )
+        assert "|| true" not in command, (
+            f"coverage-shard masks a failed project install: {command!r}"
+        )
+
+
+def test_coverage_shard_pytest_writes_data_despite_collection_errors() -> None:
+    """One collection error must not erase a shard's coverage (#16701).
+
+    pytest-cov saves data only after the test loop runs, and a collection
+    error interrupts the session before it. Without
+    ``--continue-on-collection-errors``, pytest exits 2 and writes no
+    ``COVERAGE_FILE``, so the artifact upload finds nothing and
+    ``Combine Coverage and Ratchet Gate`` fails on a missing directory.
+    """
+    pytest_runs = [c for c in _coverage_shard_commands() if "-m pytest" in c]
+    assert pytest_runs, "coverage-shard no longer runs pytest"
+    for command in pytest_runs:
+        assert "--continue-on-collection-errors" in command, command
+
+
+def test_coverage_shard_upload_includes_hidden_files_and_fails_if_missing() -> None:
+    """Upload step must include hidden ``.coverage_shards/.coverage.*`` files (#16701).
+
+    ``actions/upload-artifact`` defaults to ``include-hidden-files: false``,
+    which silently drops ``.coverage_shards/.coverage.*`` (dot-prefixed dir
+    and file), leaving ``Combine Coverage and Ratchet Gate`` with 0 artifacts.
+    """
+    steps = _job_steps("coverage-shard")
+    upload_idx = _step_index(steps, "Upload coverage shard")
+    assert upload_idx is not None, "coverage-shard missing Upload coverage shard step"
+    with_cfg = steps[upload_idx].get("with", {})
+    assert with_cfg.get("include-hidden-files") is True, (
+        "Upload coverage shard must set include-hidden-files: true for .coverage_shards/.coverage.*"
+    )
+    assert with_cfg.get("if-no-files-found") == "error", (
+        "Upload coverage shard must set if-no-files-found: error so missing coverage fails loudly"
+    )

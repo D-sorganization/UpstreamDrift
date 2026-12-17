@@ -11,7 +11,8 @@ differs across hosts while a same-host repeat is bit-identical. A missing or
 malformed hash fails closed (incomplete, therefore unrecoverable).
 
 Exit status: 0 when every record is complete (a complete swing that did not
-reproduce is reported but does not fail); 1 when any record is incomplete;
+reproduce is reported but does not fail); 1 when any record is incomplete,
+unreadable, or not a JSON object;
 2 for a command-line usage error (argparse).
 
 Usage::
@@ -35,6 +36,11 @@ from typing import Any, Final
 DEFAULT_TOLERANCE_MM: Final[float] = 0.1
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
 _REQUIRED_TEXT_FIELDS: Final[tuple[str, ...]] = ("swing_id", "commit", "command")
+# Metric slots counted toward completeness (recorded and regenerated).
+_METRIC_FIELDS: Final[tuple[str, ...]] = (
+    "recorded_metrics_mm",
+    "regenerated_metrics_mm",
+)
 
 
 class RegenerationStatus(Enum):
@@ -65,6 +71,24 @@ class ProvenanceAssessment:
         return bool(self.missing) or self.status is not RegenerationStatus.REPRODUCED
 
 
+def _is_finite_real(value: Any) -> bool:
+    # bool is an int subclass; reject it so ``True`` never stands in for 1.0 mm.
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _is_metric_mapping(value: Any) -> bool:
+    """True iff ``value`` is a non-empty mapping of str to finite real (mm)."""
+    return (
+        isinstance(value, Mapping)
+        and bool(value)
+        and all(isinstance(k, str) and _is_finite_real(v) for k, v in value.items())
+    )
+
+
 def classify_regeneration(
     recorded: Mapping[str, float],
     regenerated: Mapping[str, float] | None,
@@ -73,15 +97,28 @@ def classify_regeneration(
 ) -> RegenerationStatus:
     """Compare recorded and regenerated marker RMS metrics (mm).
 
-    Preconditions: ``tolerance_mm`` is finite and non-negative; when
-    ``regenerated`` is given it has exactly the keys of ``recorded``.
+    Preconditions: ``tolerance_mm`` is finite and non-negative; ``recorded``
+    is a non-empty mapping of metric name to finite real (``bool`` and ``str``
+    rejected); when ``regenerated`` is given it satisfies the same and has
+    exactly the keys of ``recorded``. Violations raise ``ValueError`` so an
+    empty or non-numeric record can never read as ``REPRODUCED``.
     Postcondition: ``REPRODUCED`` iff every metric agrees within
     ``tolerance_mm``; ``INPUTS_LOST`` iff ``regenerated`` is ``None``.
     """
     if not math.isfinite(tolerance_mm) or tolerance_mm < 0.0:
         raise ValueError(f"tolerance_mm must be finite and >= 0, got {tolerance_mm}")
+    if not _is_metric_mapping(recorded):
+        raise ValueError(
+            f"recorded_metrics_mm must be a non-empty mapping of finite reals, "
+            f"got {recorded!r}"
+        )
     if regenerated is None:
         return RegenerationStatus.INPUTS_LOST
+    if not _is_metric_mapping(regenerated):
+        raise ValueError(
+            f"regenerated_metrics_mm must be a non-empty mapping of finite reals, "
+            f"got {regenerated!r}"
+        )
     if set(recorded) != set(regenerated):
         raise ValueError(
             "recorded and regenerated metric keys differ: "
@@ -117,13 +154,31 @@ def _missing_fields(record: Mapping[str, Any]) -> list[str]:
     return missing
 
 
-def _regeneration_status(record: Mapping[str, Any]) -> RegenerationStatus:
+def _regeneration_status(
+    record: Mapping[str, Any],
+) -> tuple[RegenerationStatus, list[str]]:
+    """Return the regeneration status and any malformed metric fields.
+
+    Fails closed: a present but malformed ``recorded_metrics_mm`` or
+    ``regenerated_metrics_mm`` (empty, non-mapping, bool/str/non-finite
+    values, or mismatched keys) yields ``INPUTS_LOST`` and is reported in the
+    returned list, never ``REPRODUCED``.
+    """
     check = record.get("regeneration_check")
     if not isinstance(check, Mapping) or "recorded_metrics_mm" not in check:
-        return RegenerationStatus.INPUTS_LOST
-    return classify_regeneration(
-        check["recorded_metrics_mm"], check.get("regenerated_metrics_mm")
-    )
+        return RegenerationStatus.INPUTS_LOST, []
+    recorded = check["recorded_metrics_mm"]
+    regenerated = check.get("regenerated_metrics_mm")
+    bad: list[str] = []
+    if not _is_metric_mapping(recorded):
+        bad.append(f"regeneration_check.{_METRIC_FIELDS[0]}")
+    if regenerated is not None and not (
+        _is_metric_mapping(regenerated) and (bad or set(regenerated) == set(recorded))
+    ):
+        bad.append(f"regeneration_check.{_METRIC_FIELDS[1]}")
+    if bad:
+        return RegenerationStatus.INPUTS_LOST, bad
+    return classify_regeneration(recorded, regenerated), []
 
 
 def assess_provenance(record: Mapping[str, Any]) -> ProvenanceAssessment:
@@ -134,22 +189,24 @@ def assess_provenance(record: Mapping[str, Any]) -> ProvenanceAssessment:
     """
     if not isinstance(record, Mapping):
         raise TypeError(f"provenance record must be a mapping, got {type(record)}")
-    missing = _missing_fields(record)
+    status, bad_metrics = _regeneration_status(record)
+    missing = _missing_fields(record) + bad_metrics
     artifacts = record.get("artifacts")
     n_artifacts = len(artifacts) if isinstance(artifacts, list) else 0
-    # Fields checked: text fields + inputs hash + one per artifact (at least 1).
-    # len(missing) never exceeds this, so completeness stays in [0, 1).
-    checked = len(_REQUIRED_TEXT_FIELDS) + 1 + max(1, n_artifacts)
+    # Fields checked: text fields + inputs hash + one per artifact (at least 1)
+    # + the two metric slots. len(missing) never exceeds this, so completeness
+    # stays in [0, 1] and equals 1.0 only when nothing is missing.
+    checked = len(_REQUIRED_TEXT_FIELDS) + 1 + max(1, n_artifacts) + len(_METRIC_FIELDS)
     return ProvenanceAssessment(
         swing_id=str(record.get("swing_id", "<unknown>")),
         completeness=(checked - len(missing)) / checked,
         missing=tuple(missing),
-        status=_regeneration_status(record),
+        status=status,
     )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI: exit 1 if any record is incomplete, else 0.
+    """CLI: exit 1 if any record is incomplete or unreadable, else 0.
 
     A complete record whose swing did not reproduce is reported but does not
     fail the check: accepting it as unrecoverable is an owner decision.
@@ -159,7 +216,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     exit_code = 0
     for path in args.paths:
-        result = assess_provenance(json.loads(path.read_text(encoding="utf-8")))
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            result = assess_provenance(record)
+        except (OSError, ValueError, TypeError) as exc:
+            # One unreadable or malformed file must not abort a multi-file run.
+            print(f"{path}: error: {exc}")
+            exit_code = 1
+            continue
         print(
             f"{path}: swing={result.swing_id} completeness={result.completeness:.2f} "
             f"status={result.status.value} unrecoverable={result.unrecoverable}"

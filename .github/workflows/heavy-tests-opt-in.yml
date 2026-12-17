@@ -468,23 +468,36 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
-      # `pip install -e . --no-deps` below runs build_hooks.py, which requires
+      # `pip install -e .` below runs build_hooks.py, which requires
       # the pinned Tools package roots; without them the install fails, the
       # shard uploads no coverage file, and the combine step dies on a missing
       # coverage.json (#16701).
       - name: Fetch pinned Tools packages
         uses: ./.github/actions/fetch-pinned-tools
+      # The shard needs the project's runtime dependencies: `--no-deps`
+      # left numpy et al. missing, every test errored at collection, and the
+      # masked install hid why (#16701). A failed install now fails the shard.
+      - name: Install project for coverage
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-cov coverage
+          pip install -e .
+      # pytest-cov saves data only after the test loop, which a collection
+      # error skips, so one bad import used to erase the whole shard and the
+      # combine job then died on a missing directory (#16701).
       - name: Measure and save coverage shard
         run: |
-          pip install --upgrade pip && pip install pytest pytest-cov coverage && pip install -e . --no-deps || true
           mkdir -p .coverage_shards
           COVERAGE_FILE=".coverage_shards/.coverage.${{ matrix.shard }}" \
-            python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q || true
+            python -m pytest "--cov=${{ matrix.path }}" "${{ matrix.tests }}" -q \
+              --continue-on-collection-errors || true
       - name: Upload coverage shard
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: coverage-shard-${{ matrix.shard }}
           path: .coverage_shards/.coverage.*
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
 
   coverage-combine-ratchet:
