@@ -15,6 +15,7 @@ from typing import Literal
 import numpy as np
 
 from src.shared.python.contracts import ContractViolationError
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 
 ModelRole = Literal["track_a_canonical_v2", "track_b_rajagopal_80m"]
 _QUARANTINED_PATH = (
@@ -26,7 +27,7 @@ R_UD_FROM_OSIM: np.ndarray = np.array(
 )
 R_UD_FROM_OSIM.setflags(write=False)
 
-_GRAVITY_Z_UP = np.array([0.0, 0.0, -9.80665], dtype=np.float64)
+_GRAVITY_Z_UP = np.array([0.0, 0.0, -GRAVITY_M_S2], dtype=np.float64)
 _DTD_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _ROLES: frozenset[str] = frozenset({"track_a_canonical_v2", "track_b_rajagopal_80m"})
 
@@ -202,7 +203,9 @@ def inspect_osim_xml_model(osim_path: Path) -> OsimModelSummaryV1:
     g_osim = _parse_tokens(model_el.findtext("gravity"), 3, "Model.gravity")
     g_ud = np.asarray(R_UD_FROM_OSIM @ g_osim, dtype=np.float64)
     if not np.allclose(g_ud, _GRAVITY_Z_UP, rtol=0.0, atol=1e-4):
-        raise OsimPhysicalInvariantError(f"Gravity z_up_rh != -9.80665 Z: {g_ud}")
+        raise OsimPhysicalInvariantError(
+            f"Gravity z_up_rh != {-GRAVITY_M_S2} Z: {g_ud}"
+        )
     g_ud.setflags(write=False)
     bodies = tuple(
         _parse_body(e) for e in _set_children(model_el, "BodySet") if e.tag == "Body"
