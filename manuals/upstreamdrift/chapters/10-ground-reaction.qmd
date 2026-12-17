@@ -66,10 +66,70 @@ than the same 10 N.
 The module is pure numpy with no engine imports. Engines supply the contact
 forces and points; the per-engine adapters are outside this chapter.
 
+## Kinematic Estimate From Prescribed Motion (OpenSim)
+
+The OpenSim musculoskeletal swing has no measured ground forces, so
+`estimate_ground_reactions` (`src/engines/physics_engines/opensim/python/musculoskeletal_grf.py`)
+estimates the point forces $F_i$ that the reduction above consumes. Per frame
+$k$, inverse dynamics with every force element off gives the required root
+generalised force $w_k \in \mathbb R^6$. Each active sole point $i$ carries
+non-negative friction-pyramid weights $\lambda_i \in \mathbb R^4_{\ge 0}$ with
+$F_i = G^{\mathsf T}\lambda_i$, where $G$ holds the four edges
+$(\pm\mu, 1, \pm\mu)$. The weights solve one NNLS problem:
+$$\min_{\lambda \ge 0}\; s^2 \lVert A\lambda - w_k \rVert^2
+  + \rho \lVert \lambda - \bar\lambda \rVert^2
+  + \lambda_t \sum_i \lVert G^{\mathsf T}\lambda_i - F_{i,k-1} \rVert^2$$
+
+| Symbol | Meaning | Setting (`GroundReactionSettings`) |
+| --- | --- | --- |
+| $A$ | Root generalised force of each pyramid edge (and foot spin) | — |
+| $s$ | Row weight of the net-wrench equality block | `wrench_equality_scale`, default `DEFAULT_WRENCH_EQUALITY_SCALE` ($10^4$) |
+| $\rho$, $\bar\lambda$ | Ridge weight and its equal-share prior | `ridge`, default `DEFAULT_RIDGE` |
+| $\lambda_t$ | Temporal continuity weight (0 turns the term off) | `temporal_weight`, default `DEFAULT_TEMPORAL_WEIGHT` (0) |
+
+Why $s = 10^4$: the ridge and temporal rows exist only to choose among the
+force distributions that already supply $w_k$. They must not trade the net
+wrench away. For a frame where an exact non-negative solution exists, the
+unconstrained balance leaves a wrench residual of order $\rho / s^2$ relative
+to the ridge pull, so $s$ sets how closely the net wrench is honoured. Measured
+on the two-point frame of
+`test_default_wrench_equality_scale_achieves_near_zero_residual`
+($w = (0, 0, 0, 50, 800, 0)$, $\rho$ = `DEFAULT_RIDGE`):
+
+| $s$ | $10^2$ | $10^3$ | $10^4$ | $10^5$ |
+| --- | --- | --- | --- | --- |
+| Residual $\lVert A\lambda - w \rVert$ | $7.8\times10^{-4}$ | $7.8\times10^{-6}$ | $7.8\times10^{-8}$ | $7.8\times10^{-10}$ |
+| Vertical forces (N) | 525.0 / 275.0 | 525 / 275 | 525 / 275 | 525 / 275 |
+
+At $s = 10^4$ the net wrench is met to well below any force a viewer or report
+resolves. The distribution matches the exact split. Raising $s$ further only
+worsens the conditioning of the stacked system. At $s = 1$ the same frame is
+refused by the preservation guard below (its residual would be 6.76). Where no
+non-negative, friction-limited solution exists, the scaling cannot create one.
+The residual is then reported, never hidden: `residual_norm` is always computed
+on the unscaled system $A\lambda - w_k$.
+
+The regularization is bounded and guarded. `temporal_weight` and `ridge` are
+capped at ratios of $s^2$ (`MAX_TEMPORAL_TO_EQUALITY_RATIO` and
+`MAX_RIDGE_TO_EQUALITY_RATIO`), and each frame is checked after the solve: the
+best net-wrench residual reachable by any non-negative weights is solved
+without regularization (`lsq_linear`), and a frame whose regularized residual
+exceeds it by more than `WRENCH_PRESERVATION_RTOL` ($10^{-4}$) of the
+required-wrench norm raises instead of returning a degraded wrench. With the
+default settings the guard never fires; it is what makes "exact net-wrench
+preservation" checkable rather than a hope. At the largest accepted temporal
+weight the two-point frame above still returns 649.99 / 150.01 N.
+
+Limitations: the split between feet and between heel and ball is statically
+indeterminate. The minimum-norm and temporal priors are assumptions, not
+measurements, and leg-muscle forces inherit that uncertainty. $s$ is a
+numerical weighting setting, not a value fitted to force-plate data.
+
 ## Tests and Reproduction
 
 ```bash
 python3 -m pytest tests/unit/biomechanics/test_ground_reaction.py -q
+python3 -m pytest tests/unit/engines/opensim/test_musculoskeletal_swing.py -q
 ```
 
 These tests check the algebra against hand-computed wrenches and the stated
