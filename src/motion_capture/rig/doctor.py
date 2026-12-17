@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
@@ -223,7 +224,14 @@ def check_output_path(path: Path, onedrive_roots: Sequence[Path]) -> CheckResult
 
 def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
     """Read every PnP device with a nonzero problem code. Read-only."""
-    require(timeout_s > 0, "timeout_s must be positive", timeout_s)
+    require(
+        isinstance(timeout_s, (int, float))
+        and not isinstance(timeout_s, bool)
+        and math.isfinite(timeout_s)
+        and timeout_s > 0,
+        "timeout_s must be a finite positive number",
+        timeout_s,
+    )
     result = subprocess.run(
         ["powershell", "-NoProfile", "-Command", _PS_PNP_PROBLEMS],
         capture_output=True,
@@ -234,6 +242,11 @@ def query_pnp_problems(timeout_s: float = 120) -> list[PnpDevice]:
     require(result.returncode == 0, "PnP query failed", result.stderr.strip())
     data = json.loads(result.stdout.strip() or "[]")
     rows = [data] if isinstance(data, dict) else data
+    require(
+        isinstance(rows, list),
+        "PnP query must return a JSON object or array",
+        rows,
+    )
     return [_pnp_row(r) for r in rows]
 
 

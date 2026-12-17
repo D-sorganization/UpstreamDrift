@@ -91,7 +91,7 @@ def test_camera_on_750ex_port_is_flagged_with_move_action() -> None:
 
 
 def test_interpreter_faults() -> None:
-    venv = "C:\Repositories\.venv\Scripts\python.exe"
+    venv = r"C:\Repositories\.venv\Scripts\python.exe"
     broken = check_interpreter(venv, "/usr/bin", home_exists=False, missing_modules=())
     assert broken.status is Status.FAIL and "/usr/bin" in broken.message
     no_qt = check_interpreter("python.exe", None, True, ("PyQt6",))
@@ -208,6 +208,34 @@ def test_pnp_probe_fails_closed_on_malformed_rows(
 
     monkeypatch.setattr(doctor.subprocess, "run", fake_run)
     with pytest.raises(PreconditionError, match="PnP row"):
+        doctor.query_pnp_problems()
+
+
+def test_pnp_probe_rejects_bool_or_non_finite_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bool or non-finite timeout must fail the contract before the probe runs."""
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError("subprocess.run must not run with an invalid timeout")
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    for bad in (0, -1, True, float("inf"), float("nan")):
+        with pytest.raises(PreconditionError, match="timeout_s"):
+            doctor.query_pnp_problems(timeout_s=bad)
+
+
+@pytest.mark.parametrize("payload", ["null", "42", '"USB Root Hub"'])
+def test_pnp_probe_fails_closed_on_non_list_payload(
+    monkeypatch: pytest.MonkeyPatch, payload: str
+) -> None:
+    """A JSON payload that is neither object nor array must not leak TypeError."""
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, payload, "")
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    with pytest.raises(PreconditionError, match="PnP query"):
         doctor.query_pnp_problems()
 
 
