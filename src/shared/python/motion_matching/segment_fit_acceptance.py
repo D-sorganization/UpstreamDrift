@@ -157,9 +157,9 @@ def _number(value: Any) -> float:
     return float(value)
 
 
-def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
-    """Load and validate the segment-fit tolerance configuration."""
-    t = SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+def _validate_tolerances(t: SegmentFitToleranceSpec) -> SegmentFitToleranceSpec:
+    """Reject a malformed tolerance spec, whether loaded or caller-supplied."""
+    _require(isinstance(t, SegmentFitToleranceSpec), "tolerances")
     _require(
         type(t.min_identifiable_frames) is int and t.min_identifiable_frames >= 1,
         "min_identifiable_frames",
@@ -191,6 +191,13 @@ def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleran
         "policy",
     )
     return t
+
+
+def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
+    """Load and validate the segment-fit tolerance configuration."""
+    return _validate_tolerances(
+        SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+    )
 
 
 def load_segment_fit_receipt_from_mapping(
@@ -385,13 +392,15 @@ def evaluate_arm_sizing_against_preset(
         and isinstance(sizing.forearm_m, Mapping),
         "marker_map",
     )
-    if tolerances is not None:
-        _require(isinstance(tolerances, SegmentFitToleranceSpec), "tolerances")
     _require(lead_side in SIDES, "lead_side")
     _require(isinstance(preset_path, (str, Path)), "preset_path must be str or Path")
     preset_path = Path(preset_path)
     _require(preset_path.is_file(), "preset_path")
-    tol = tolerances or load_segment_fit_tolerances()
+    tol = (
+        _validate_tolerances(tolerances)
+        if tolerances is not None
+        else load_segment_fit_tolerances()
+    )
     if min_identifiable_frames is None:
         min_identifiable_frames = tol.min_identifiable_frames
     _require(
@@ -400,7 +409,14 @@ def evaluate_arm_sizing_against_preset(
     )
     try:
         preset = load_subject_preset(preset_path)
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError, OSError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        json.JSONDecodeError,
+        OSError,
+        AttributeError,
+    ) as exc:
         raise SegmentFitAcceptanceError(f"invalid subject preset: {exc}") from exc
 
     side_order = (lead_side, next(s for s in SIDES if s != lead_side))
@@ -463,9 +479,11 @@ def arm_segments_within_tolerance(
     tolerances: SegmentFitToleranceSpec | None = None,
 ) -> bool:
     """Return True iff every arm segment comparison is within its named tolerance."""
-    if tolerances is not None:
-        _require(isinstance(tolerances, SegmentFitToleranceSpec), "tolerances")
-    spec = tolerances or load_segment_fit_tolerances()
+    spec = (
+        _validate_tolerances(tolerances)
+        if tolerances is not None
+        else load_segment_fit_tolerances()
+    )
     _require(
         isinstance(comparisons, Iterable)
         and not isinstance(comparisons, (str, bytes, Mapping)),

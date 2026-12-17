@@ -350,3 +350,58 @@ def test_wrong_typed_inputs_raise_contract_error() -> None:
         )
     with pytest.raises(fit.SegmentFitAcceptanceError):
         fit.arm_segments_within_tolerance(bad_abc)
+
+
+@pytest.mark.parametrize("body", [[], 5, None, "x"])
+def test_evaluate_arm_sizing_rejects_non_object_preset(
+    tmp_path: Path, body: object
+) -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    bad_preset = tmp_path / "bad_preset.json"
+    bad_preset.write_text(json.dumps(body), encoding="utf-8")
+    sizing = _valid_arm_sizing()
+    assert isinstance(sizing, ArmSizing)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(sizing, bad_preset)
+
+
+def _malformed_tolerance_specs() -> list[Any]:
+    limits = fit.load_segment_fit_tolerances()
+    return [
+        replace(limits, min_segment_length_m="x"),  # type: ignore[arg-type]
+        replace(
+            limits,
+            max_segment_length_error_m={
+                **limits.max_segment_length_error_m,
+                "upper_arm": -1.0,
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad", _malformed_tolerance_specs(), ids=["str-bound", "negative-group-limit"]
+)
+def test_evaluate_arm_sizing_rejects_malformed_tolerance_spec(bad: Any) -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    sizing = _valid_arm_sizing()
+    assert isinstance(sizing, ArmSizing)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.evaluate_arm_sizing_against_preset(sizing, PRESET, tolerances=bad)
+
+
+@pytest.mark.parametrize(
+    "bad", _malformed_tolerance_specs(), ids=["str-bound", "negative-group-limit"]
+)
+def test_arm_segments_within_tolerance_rejects_malformed_tolerance_spec(
+    bad: Any,
+) -> None:
+    from src.shared.python.motion_matching.marker_arm_sizing import ArmSizing
+
+    sizing = _valid_arm_sizing()
+    assert isinstance(sizing, ArmSizing)
+    comparisons = fit.evaluate_arm_sizing_against_preset(sizing, PRESET)
+    with pytest.raises(fit.SegmentFitAcceptanceError):
+        fit.arm_segments_within_tolerance(comparisons, bad)
