@@ -176,6 +176,40 @@ def test_tv04_cross_engine_face_launch_parity_pass_and_reject() -> None:
         verify_cross_engine_face_launch_parity(ref, ref)  # type: ignore[arg-type]
 
 
+def test_tv07_mixed_sequence_bool_and_unhashable_engine_id_fail_closed() -> None:
+    r_mat, n_world = _nominal_rotation_and_normal()
+    vel = np.array([70.0, 0.0, 14.0], dtype=np.float64)
+
+    mixed_bool_ball = BallLaunchInputV1(
+        ball_pos_m=[True, 0.0, 0.06],
+        ball_vel_mps=vel,
+        ball_spin_rad_s=np.zeros(3),
+        clubhead_speed_mps=55.0,
+        cor=0.83,
+    )
+    with pytest.raises(FaceLaunchContractError, match="bool"):
+        build_validated_launch_state("mujoco", r_mat, n_world, mixed_bool_ball)
+
+    nested_bool = [[True, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    with pytest.raises(FaceLaunchContractError, match="bool"):
+        validate_clubhead_face_frame(nested_bool, (1.0, 0.0, 0.0))
+
+    good_ball = BallLaunchInputV1(
+        ball_pos_m=(0.0, 0.0, 0.06),
+        ball_vel_mps=vel,
+        ball_spin_rad_s=(0.0, 0.0, 0.0),
+        clubhead_speed_mps=55.0,
+        cor=0.83,
+    )
+    for bad_engine in (["mujoco"], {"mujoco": 1}, 42, None):
+        with pytest.raises(FaceLaunchContractError, match="engine_id"):
+            build_validated_launch_state(  # type: ignore[arg-type]
+                bad_engine, r_mat, n_world, good_ball
+            )
+    with pytest.raises(FaceLaunchContractError, match="engine_id"):
+        build_validated_launch_state("bullet", r_mat, n_world, good_ball)
+
+
 def test_tv06_export_refuses_unvalidated_payload() -> None:
     with pytest.raises(TypeError, match="ValidatedLaunchStateV1"):
         export_validated_launch_state({"launch_speed_mps": 1.0})  # type: ignore[arg-type]
