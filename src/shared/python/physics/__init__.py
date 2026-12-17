@@ -47,6 +47,20 @@ from src.shared.python.physics.cross_engine_parity_contract import (
     evaluate_cross_engine_parity,
     verify_spatial_inertia_spd,
 )
+from src.shared.python.physics.induced_accel_gravity_audit import (
+    CANONICAL_FRAME_ID,
+    GRAVITY_Z_UP_MPS2,
+    InducedAccelAuditError,
+    InducedAccelAuditVerdict,
+    InducedAccelFrameError,
+    InducedAccelInputError,
+    InducedAccelMassMatrixError,
+    InducedAccelSample,
+    TwoLinkPendulumParams,
+    audit_induced_accel_pointwise,
+    audit_induced_accel_rollout,
+    two_link_analytic_decomposition,
+)
 
 __all__: list[str] = [
     "ContactReactionDecomposition",
@@ -87,4 +101,17 @@ __all__: list[str] = [
     "canonicalize_quaternion_wxyz",
     "evaluate_cross_engine_parity",
     "verify_spatial_inertia_spd",
+    # Induced-acceleration gravity-sign & 2-link pendulum audit (#15008)
+    "CANONICAL_FRAME_ID",
+    "GRAVITY_Z_UP_MPS2",
+    "InducedAccelAuditError",
+    "InducedAccelAuditVerdict",
+    "InducedAccelFrameError",
+    "InducedAccelInputError",
+    "InducedAccelMassMatrixError",
+    "InducedAccelSample",
+    "TwoLinkPendulumParams",
+    "audit_induced_accel_pointwise",
+    "audit_induced_accel_rollout",
+    "two_link_analytic_decomposition",
 ]
