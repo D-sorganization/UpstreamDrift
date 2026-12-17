@@ -55,9 +55,11 @@ dynamics or scientific qualification.
 
 \paragraph{Reproduction.}
 \begin{verbatim}
-python3 -m pytest tests/shared/python/spine/test_data_extraction_citations.py -q
+python3 -m pytest tests/shared/python/spine/test_data_extraction_citations.py \
+  tests/shared/python/spine/test_data_extraction_provenance.py -q
 python3 scripts/check_document_title_case.py
 \end{verbatim}
 The primary Wilke PDF text was extracted with \texttt{pdftotext -layout}.
 Fujii Table 1 was read from the PMC HTML; the PDF download interstitial
-was not bypassed.
+was not bypassed. Schema and anti-silent-promotion invariants are enforced
+by \texttt{src/shared/python/spine/data\_extraction\_provenance.py}.
