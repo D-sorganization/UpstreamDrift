@@ -14,6 +14,8 @@ from src.shared.python.simulation_backends.zvcf_nullspace_optimizer import (
     optimize_zvcf_nullspace,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _a(vals: object) -> np.ndarray:
     return np.array(vals, dtype=np.float64)
