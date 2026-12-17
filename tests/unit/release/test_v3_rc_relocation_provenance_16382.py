@@ -1,0 +1,190 @@
+"""Failing-first TDD suite for UpstreamDrift#16382 extracted zip relocation & DLL provenance."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.release.v3_rc_relocation_provenance import (
+    BundleRelocationReport,
+    RelocationProvenanceError,
+    audit_extracted_rc_bundle,
+    verify_bundled_model_assets,
+    verify_launcher_relocatability,
+    verify_native_binary_provenance,
+    verify_zero_dev_path_leakage,
+)
+
+
+def _pep376_sha256(data: bytes) -> str:
+    digest = hashlib.sha256(data).digest()
+    return "sha256=" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _stage_minimal_rc_bundle(root: Path) -> Path:
+    """Create a synthetic, relocatable extracted v3.0-rc bundle on disk (zero mocks)."""
+    bundle = root / "Üpstrëam Drîft v3.0-rc 日本語"
+    site_pkgs = bundle / "python" / "Lib" / "site-packages"
+    mujoco_dir = site_pkgs / "mujoco"
+    pyqt_dir = site_pkgs / "PyQt6" / "Qt6" / "bin"
+    mj_dist = site_pkgs / "mujoco-3.2.0.dist-info"
+    qt_dist = site_pkgs / "PyQt6-6.7.1.dist-info"
+    assets_dir = bundle / "src" / "engines" / "physics_engines" / "mujoco" / "assets"
+    cfg_dir = bundle / "src" / "config"
+    for d in (mujoco_dir, pyqt_dir, mj_dist, qt_dist, assets_dir, cfg_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Root-relative launchers
+    (bundle / "launch_upstream_drift.bat").write_text(
+        '@echo off\r\n"%~dp0python\\python.exe" "%~dp0launch_upstream_drift.py" %*\r\n',
+        encoding="utf-8",
+    )
+    (bundle / "launch_upstream_drift.py").write_text(
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parent\n",
+        encoding="utf-8",
+    )
+    (site_pkgs / "upstream_drift_src.pth").write_text(
+        "..\\..\\..\\src\n", encoding="utf-8"
+    )
+
+    # Native binaries + PEP 376 RECORD ledgers
+    mj_dll = b"MZ\x90\x00MUJOCO_WIN64_DLL_PAYLOAD"
+    mj_pyd = b"MZ\x90\x00MUJOCO_STRUCTS_PYD_PAYLOAD"
+    qt_dll = b"MZ\x90\x00QT6CORE_WIN64_DLL_PAYLOAD"
+    qt_pyd = b"MZ\x90\x00QT6WIDGETS_PYD_PAYLOAD"
+    (mujoco_dir / "mujoco.dll").write_bytes(mj_dll)
+    (mujoco_dir / "_structs.cp311-win_amd64.pyd").write_bytes(mj_pyd)
+    (pyqt_dir / "Qt6Core.dll").write_bytes(qt_dll)
+    (site_pkgs / "PyQt6" / "QtWidgets.pyd").write_bytes(qt_pyd)
+
+    (mj_dist / "RECORD").write_text(
+        f"mujoco/mujoco.dll,{_pep376_sha256(mj_dll)},{len(mj_dll)}\n"
+        f"mujoco/_structs.cp311-win_amd64.pyd,{_pep376_sha256(mj_pyd)},{len(mj_pyd)}\n"
+        "mujoco-3.2.0.dist-info/RECORD,,\n",
+        encoding="utf-8",
+    )
+    (qt_dist / "RECORD").write_text(
+        f"PyQt6/Qt6/bin/Qt6Core.dll,{_pep376_sha256(qt_dll)},{len(qt_dll)}\n"
+        f"PyQt6/QtWidgets.pyd,{_pep376_sha256(qt_pyd)},{len(qt_pyd)}\n"
+        "PyQt6-6.7.1.dist-info/RECORD,,\n",
+        encoding="utf-8",
+    )
+
+    # Model registry + bundled XML asset (with held C3 model unbundled on disk)
+    pendulum_xml = assets_dir / "double_pendulum.xml"
+    pendulum_xml.write_text("<mujoco model='dp'/>\n", encoding="utf-8")
+    (cfg_dir / "models.yaml").write_text(
+        "models:\n"
+        "  - id: double_pendulum\n"
+        "    path: src/engines/physics_engines/mujoco/assets/double_pendulum.xml\n"
+        "  - id: held_driver_c3\n"
+        "    held: true\n"
+        "    path: src/engines/physics_engines/mujoco/assets/driver-head-460cc.xml\n",
+        encoding="utf-8",
+    )
+    return bundle
+
+
+def test_clean_relocatable_bundle_passes_full_audit(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    report = audit_extracted_rc_bundle(bundle)
+    assert isinstance(report, BundleRelocationReport)
+    assert report.verified_native_binaries == 4
+    assert report.verified_model_assets == 1
+    assert report.anchor_distributions == frozenset({"mujoco", "PyQt6"})
+
+
+@pytest.mark.parametrize(
+    ("rel_file", "leaked_content"),
+    [
+        (
+            "launch_upstream_drift.bat",
+            '@"C:\\Users\\buildbot\\venv\\Scripts\\python.exe" app.py\n',
+        ),
+        (
+            "python/pyvenv.cfg",
+            "home = D:\\a\\UpstreamDrift\\UpstreamDrift\\.venv\\Scripts\n",
+        ),
+        (
+            "python/Lib/site-packages/mujoco-3.2.0.dist-info/direct_url.json",
+            '{"url": "file:///C:/Users/dev/wheels/mujoco.whl"}',
+        ),
+        (
+            "python/Lib/site-packages/editable_leak.pth",
+            "/home/runner/work/UpstreamDrift/src\n",
+        ),
+    ],
+)
+def test_zero_dev_path_leakage_rejects_host_paths(
+    tmp_path: Path, rel_file: str, leaked_content: str
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    target = bundle / Path(rel_file)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(leaked_content, encoding="utf-8")
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_zero_dev_path_leakage(bundle)
+    assert exc_info.value.code == "DEV_PATH_LEAK"
+
+
+def test_launcher_relocatability_rejects_missing_dp0_anchor(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    (bundle / "launch_upstream_drift.bat").write_text(
+        "@echo off\r\npython.exe launch_upstream_drift.py\r\n", encoding="utf-8"
+    )
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        verify_launcher_relocatability(bundle)
+    assert exc_info.value.code == "NON_RELOCATABLE_LAUNCHER"
+
+
+def test_native_binary_provenance_detects_tampered_and_untracked_dll(
+    tmp_path: Path,
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    site_pkgs = bundle / "python" / "Lib" / "site-packages"
+
+    # Case 1: Untracked rogue DLL injected into PyQt6
+    rogue = site_pkgs / "PyQt6" / "Qt6" / "bin" / "rogue_inject.dll"
+    rogue.write_bytes(b"MZ_ROGUE")
+    with pytest.raises(RelocationProvenanceError) as exc_untracked:
+        verify_native_binary_provenance(bundle)
+    assert exc_untracked.value.code == "UNTRACKED_NATIVE_BINARY"
+    rogue.unlink()
+
+    # Case 2: Single-byte tamper in mujoco.dll breaks PEP 376 RECORD digest
+    mj_dll_path = site_pkgs / "mujoco" / "mujoco.dll"
+    mj_dll_path.write_bytes(mj_dll_path.read_bytes() + b"\x00")
+    with pytest.raises(RelocationProvenanceError) as exc_tamper:
+        verify_native_binary_provenance(bundle)
+    assert exc_tamper.value.code == "NATIVE_HASH_MISMATCH"
+
+
+def test_model_asset_verifier_catches_missing_xml_and_held_c3_leak(
+    tmp_path: Path,
+) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    assets_dir = bundle / "src" / "engines" / "physics_engines" / "mujoco" / "assets"
+
+    # Held C3 file physically present on disk must fail closed
+    c3_file = assets_dir / "driver-head-460cc.xml"
+    c3_file.write_text("<mujoco/>", encoding="utf-8")
+    with pytest.raises(RelocationProvenanceError) as exc_hold:
+        verify_bundled_model_assets(bundle)
+    assert exc_hold.value.code == "HELD_ASSET_PRESENT"
+    c3_file.unlink()
+
+    # Deleting required non-held asset must fail closed
+    (assets_dir / "double_pendulum.xml").unlink()
+    with pytest.raises(RelocationProvenanceError) as exc_missing:
+        verify_bundled_model_assets(bundle)
+    assert exc_missing.value.code == "MISSING_MODEL_ASSET"
+
+
+def test_audit_rejects_bool_max_scan_bytes_pre_coercion(tmp_path: Path) -> None:
+    bundle = _stage_minimal_rc_bundle(tmp_path)
+    with pytest.raises(RelocationProvenanceError) as exc_info:
+        audit_extracted_rc_bundle(bundle, max_scan_bytes=True)  # type: ignore[arg-type]
+    assert exc_info.value.code == "INVALID_SCAN_BUDGET"
