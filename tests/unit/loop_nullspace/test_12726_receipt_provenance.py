@@ -18,6 +18,8 @@ from scripts.ci.verify_12726_receipt_provenance import (
     verify_receipt_payload,
 )
 
+pytestmark = pytest.mark.unit
+
 SHA_A = "a" * 64
 SHA_B = "b" * 64
 

@@ -177,6 +177,7 @@ def compute_receipt_sha256(payload: Mapping[str, object]) -> str:
 
 
 def verify_receipt_payload(payload: Mapping[str, object]) -> ProvenanceGateVerdictV1:
+    """Verify a parsed receipt and return its verdict, or raise on any violation."""
     receipt = _map(payload, "receipt payload")
     if receipt.get("schema_version") != "nsx97-private-capture-receipt/1":
         raise ReceiptProvenanceError("schema_version mismatch")
@@ -197,6 +198,7 @@ def verify_receipt_payload(payload: Mapping[str, object]) -> ProvenanceGateVerdi
 
 
 def verify_receipt_file(path: Path) -> ProvenanceGateVerdictV1:
+    """Load a receipt JSON file and verify it; unreadable or invalid JSON raises."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
