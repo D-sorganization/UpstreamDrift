@@ -1,0 +1,196 @@
+"""Failing-first offline TDD suite for UpstreamDrift#16527 spatial inertia & extent gate."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from src.shared.python.physics.spatial_inertia_extent_gate import (
+    EMPTY_SHA256,
+    ExtentConversionParityError,
+    HeldAssetBoundaryError,
+    InertiaTriangleInequalityError,
+    QuaternionManifoldError,
+    RightHandedFrameError,
+    SpatialGateContractError,
+    build_spatial_rigor_receipt,
+    compute_rotated_rotational_ke_j,
+    validate_floating_base_pose,
+    validate_spatial_inertia,
+    verify_spatial_receipt_digest,
+    verify_urdf_mjcf_extent_parity,
+)
+
+
+def _check(condition: bool, message: str) -> None:
+    """python -O safe assertion helper (zero bare assert dependency)."""
+    if not condition:
+        raise AssertionError(message)
+
+
+def test_ac01_inertia_accepts_physical_box_and_rejects_spd_triangle_violation() -> None:
+    """AC-01: Uniform 2 kg box (0.2 x 0.3 x 0.4 m) passes; SPD diag(0.02, 0.02, 0.05) fails."""
+    # Exact box moments: Ixx = 2/12*(0.09+0.16)=0.25/6, Iyy = 0.20/6, Izz = 0.13/6
+    valid_inertia = np.diag(
+        np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0], dtype=np.float64)
+    )
+    audit = validate_spatial_inertia("pelvis", 2.0, valid_inertia)
+    _check(audit.passed is True, "Valid uniform box inertia should pass")
+    _check(
+        abs(audit.triangle_margin_kgm2 - (0.08 / 6.0)) <= 1.0e-12,
+        f"Unexpected triangle margin: {audit.triangle_margin_kgm2}",
+    )
+
+    # Strictly SPD (all eigenvalues > 0), yet unphysical: 0.02 + 0.02 < 0.05
+    unphysical_spd = np.diag(np.array([0.02, 0.02, 0.05], dtype=np.float64))
+    with pytest.raises(InertiaTriangleInequalityError, match="triangle"):
+        validate_spatial_inertia("upper_shank_r", 1.5, unphysical_spd)
+
+
+def test_ac02_ac03_urdf_to_mjcf_half_extents_and_held_driver_head_boundary() -> None:
+    """AC-02/AC-03: Enforces half-extent conversion and protects held driver-head-460cc.xml."""
+    box_ok = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.40, 0.20, 0.60], dtype=np.float64),
+        np.array([0.20, 0.10, 0.30], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(
+        box_ok.status == "VERIFIED" and box_ok.max_abs_err_m <= 1.0e-12,
+        "Box parity failed",
+    )
+
+    cyl_ok = verify_urdf_mjcf_extent_parity(
+        "cylinder",
+        np.array([0.04, 0.50], dtype=np.float64),
+        np.array([0.04, 0.25], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+    _check(
+        cyl_ok.status == "VERIFIED" and cyl_ok.max_abs_err_m <= 1.0e-12,
+        "Cylinder failed",
+    )
+
+    # Unhalved URDF length leaked into MJCF half-length must fail loud
+    with pytest.raises(ExtentConversionParityError, match="half-extent"):
+        verify_urdf_mjcf_extent_parity(
+            "capsule",
+            np.array([0.04, 0.50], dtype=np.float64),
+            np.array([0.04, 0.50], dtype=np.float64),
+            asset_relpath="models/golfer.xml",
+        )
+
+    # Standing hold #16387 skip in read-only audit vs hard refusal when skip disabled
+    held_skip = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.10, 0.10, 0.10], dtype=np.float64),
+        np.array([0.05, 0.05, 0.05], dtype=np.float64),
+        asset_relpath="assets/club_heads/driver-head-460cc.xml",
+        allow_held_skip=True,
+    )
+    _check(
+        held_skip.status == "SKIPPED_STANDING_HOLD",
+        f"Unexpected status: {held_skip.status}",
+    )
+
+    with pytest.raises(HeldAssetBoundaryError, match="16387"):
+        verify_urdf_mjcf_extent_parity(
+            "box",
+            np.array([0.10, 0.10, 0.10], dtype=np.float64),
+            np.array([0.05, 0.05, 0.05], dtype=np.float64),
+            asset_relpath="assets/club_heads/driver-head-460cc.xml",
+            allow_held_skip=False,
+        )
+
+
+def test_ac04_right_handed_so3_and_rotated_anisotropic_rotational_ke() -> None:
+    """AC-04: Rz(pi/2) swaps X/Y principal moments (10.0 J vs unrotated 5.0 J); rejects det=-1."""
+    inertia_body = np.diag(np.array([0.10, 0.20, 0.25], dtype=np.float64))
+    rz_90 = np.array(
+        [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    omega_world = np.array([10.0, 0.0, 0.0], dtype=np.float64)
+    ke_j = compute_rotated_rotational_ke_j(rz_90, inertia_body, omega_world)
+    _check(abs(ke_j - 10.0) <= 1.0e-12, f"Expected 10.0 J under Rz(pi/2), got {ke_j}")
+
+    reflection_lh = np.diag(np.array([1.0, -1.0, 1.0], dtype=np.float64))
+    with pytest.raises(RightHandedFrameError, match="right-handed"):
+        compute_rotated_rotational_ke_j(reflection_lh, inertia_body, omega_world)
+
+
+def test_ac05_se3_quaternion_manifold_and_pre_coercion_hygiene() -> None:
+    """AC-05: Unit scalar-first quaternion passes; unnormalized/bool/NaN/Inf/bad-frame fail."""
+    pos = np.array([0.0, 0.0, 0.95], dtype=np.float64)
+    quat_ok = np.array([0.5, 0.5, 0.5, 0.5], dtype=np.float64)
+    pose_ok = validate_floating_base_pose(pos, quat_ok, frame_id="z_up_rh", units="SI")
+    _check(
+        abs(pose_ok.quat_norm - 1.0) <= 1.0e-12, "Normalized quaternion check failed"
+    )
+
+    with pytest.raises(QuaternionManifoldError, match="unit quaternion"):
+        validate_floating_base_pose(
+            pos,
+            np.array([1.0, 0.2, 0.0, 0.0], dtype=np.float64),
+            frame_id="z_up_rh",
+            units="SI",
+        )
+
+    for bad_mass in (True, np.bool_(True), float("nan"), float("inf"), -1.0):
+        with pytest.raises(SpatialGateContractError):
+            validate_spatial_inertia(
+                "thorax",
+                bad_mass,  # type: ignore[arg-type]
+                np.diag(np.array([0.10, 0.12, 0.15], dtype=np.float64)),
+            )
+
+    with pytest.raises(SpatialGateContractError, match="z_up_rh"):
+        validate_floating_base_pose(pos, quat_ok, frame_id="y_up_rh", units="SI")
+
+
+def test_ac06_deterministic_sha256_receipt_and_16387_hold_lock() -> None:
+    """AC-06: Canonical JSON receipt is order-independent, tamper-evident, and hold-aware."""
+    inertia_ok = validate_spatial_inertia(
+        "pelvis",
+        2.0,
+        np.diag(np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0], dtype=np.float64)),
+    )
+    extent_ok = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.4, 0.2, 0.6], dtype=np.float64),
+        np.array([0.2, 0.1, 0.3], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+
+    r1 = build_spatial_rigor_receipt(
+        inertia_audits=(inertia_ok,),
+        extent_audits=(extent_ok,),
+        rotational_ke_samples_j=(-0.0, 10.0),
+        active_holds=("#16387",),
+    )
+    r2 = build_spatial_rigor_receipt(
+        inertia_audits=(inertia_ok,),
+        extent_audits=(extent_ok,),
+        rotational_ke_samples_j=(0.0, 10.0),
+        active_holds=("#16387",),
+    )
+    _check(r1.receipt_sha256 == r2.receipt_sha256, "-0.0 vs +0.0 digest drift")
+    _check(
+        r1.receipt_sha256 != EMPTY_SHA256 and len(r1.receipt_sha256) == 64,
+        "Bad SHA-256",
+    )
+    _check(
+        verify_spatial_receipt_digest(r1) is True, "Receipt self-verification failed"
+    )
+    _check(
+        r1.epic_ready_to_close is False,
+        "Epic must remain open while #16387 is held",
+    )
+
+    payload = json.loads(r1.to_canonical_json())
+    _check(
+        payload["coordinate_frame"] == "z_up_rh" and payload["units"] == "SI",
+        "Bad metadata",
+    )
