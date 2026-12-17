@@ -10,6 +10,8 @@ import pytest
 
 from src.shared.python.motion_matching import stage1_cross_engine_replay_drift_gate as g
 
+pytestmark = pytest.mark.unit
+
 MODEL_SHA, CAPTURE_SHA, EMPTY = "a" * 64, "b" * 64, g.EMPTY_SHA256
 ev, vr, r = (
     g.evaluate_cross_engine_replay_drift,
@@ -34,7 +36,7 @@ def _base_trace(engine_id: str = "mujoco") -> g.EngineRolloutTraceV1:
         "swing_stage1_001",
         engine_id,
         "z_up_rh",
-        (0.0, 0.0, -9.80665),
+        g.CANONICAL_GRAVITY_M_S2,
         MODEL_SHA,
         CAPTURE_SHA,
         t_s,
@@ -92,7 +94,7 @@ def test_ac01_rejects_same_engine_clock_mask_frame_and_sha_mismatches() -> None:
         ev(anc, anc)
     for k, val in (
         ("frame_id", "y_up_rh"),
-        ("gravity_m_s2", (0.0, -9.80665, 0.0)),
+        ("gravity_m_s2", (0.0, g.CANONICAL_GRAVITY_M_S2[2], 0.0)),
         ("capture_sha256", "c" * 64),
         ("model_sha256", g.EMPTY_SHA256),
         ("timestamps_s", bad_clock),
@@ -129,3 +131,18 @@ def test_ac04_ac05_rejects_tolerance_widening_and_bool_nan_inf_pre_coercion() ->
     for k, val in (("kp_max", True), ("marker_pos_m", nan_pos), ("q", bq)):
         with pytest.raises(g.CrossEngineContractError):
             ev(anc, r(anc, engine_id="pinocchio", **{k: val}))  # type: ignore[arg-type]
+
+
+def test_ac06_verifier_fails_closed_on_non_finite_and_non_string_fields() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    _req(vr(rec) is True, "Sealed receipt must verify")
+    for bad in (
+        r(rec, pos_rms_m=float("nan")),
+        r(rec, energy_max_drift_j=float("inf")),
+        r(rec, terminal_pos_rms_m=float("-inf")),
+        r(rec, receipt_sha256=None),  # type: ignore[arg-type]
+        r(rec, receipt_sha256=b"0" * 32),  # type: ignore[arg-type]
+        r(rec, pos_peak_m=True),  # type: ignore[arg-type]
+    ):
+        _req(vr(bad) is False, f"Verifier must fail closed on {bad!r}")

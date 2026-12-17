@@ -11,12 +11,22 @@ import re
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
 SCHEMA_ID: str = "stage1-cross-engine-replay-drift/v1"
-CANONICAL_GRAVITY_M_S2: tuple[float, float, float] = (0.0, 0.0, -9.80665)
+CANONICAL_GRAVITY_M_S2: tuple[float, float, float] = (0.0, 0.0, -float(GRAVITY_M_S2))
 EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _NUM_T = (int, float, np.integer, np.floating)
 _PROV_KEYS = ("capture_id", "model_sha256", "capture_sha256")
+_METRIC_KEYS = (
+    "q_max_drift_rad",
+    "v_max_drift_rad_s",
+    "pos_rms_m",
+    "terminal_pos_rms_m",
+    "pos_peak_m",
+    "energy_max_drift_j",
+)
 
 
 class CrossEngineContractError(ValueError):
@@ -257,12 +267,23 @@ def evaluate_cross_engine_replay_drift(
 
 
 def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> bool:
-    """Verify the RFC-8259 canonical JSON SHA-256 seal on a drift receipt."""
+    """Verify the RFC-8259 canonical JSON SHA-256 seal on a drift receipt.
+
+    Postcondition: any tampered or malformed receipt yields ``False``; the
+    verifier never raises.
+    """
     if not isinstance(receipt, CrossEngineDriftReceiptV1):
         return False
     s = receipt.receipt_sha256
-    return (
-        bool(_SHA256_RE.match(s))
-        and s != EMPTY_SHA256
-        and hmac.compare_digest(_canonical_sha256(receipt), s)
-    )
+    if not isinstance(s, str) or _SHA256_RE.match(s) is None or s == EMPTY_SHA256:
+        return False
+    for key in _METRIC_KEYS:
+        val = getattr(receipt, key)
+        if isinstance(val, (bool, np.bool_)) or not isinstance(val, _NUM_T):
+            return False
+        if not math.isfinite(float(val)):
+            return False
+    try:
+        return hmac.compare_digest(_canonical_sha256(receipt), s)
+    except (TypeError, ValueError):
+        return False
