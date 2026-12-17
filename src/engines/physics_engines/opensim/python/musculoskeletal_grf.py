@@ -67,9 +67,11 @@ class ContactPoint:
 
 
 def _has_bool_element(obj: object) -> bool:
-    """Return True if a Python sequence contains any bool element."""
-    if isinstance(obj, bool):
+    """Return True if a sequence or array contains any bool element."""
+    if isinstance(obj, (bool, np.bool_)):
         return True
+    if isinstance(obj, np.ndarray):
+        return obj.dtype == bool
     if isinstance(obj, (list, tuple)):
         return any(_has_bool_element(item) for item in obj)
     return False

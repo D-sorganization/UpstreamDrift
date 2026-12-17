@@ -281,6 +281,8 @@ def test_large_temporal_weight_cannot_degrade_net_wrench() -> None:
     "bad_prev",
     [
         [[True, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        [[np.True_, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        [np.array([True, False, False]), np.zeros(3)],
         np.ones((2, 3), dtype=bool),
         np.array([["1.0", "0.0", "0.0"]]),
         np.zeros((2, 2)),
