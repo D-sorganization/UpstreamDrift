@@ -14,6 +14,7 @@ import importlib.util
 import json
 import pathlib
 import sys
+import types
 
 import pytest
 
@@ -21,7 +22,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "ci" / "check_error_handling_ratchet.py"
 
 
-def _load_ratchet_module() -> object:
+def _load_ratchet_module() -> types.ModuleType:
     """Load the script as a module (it lives outside the package tree)."""
     spec = importlib.util.spec_from_file_location("ratchet", SCRIPT_PATH)
     assert spec is not None and spec.loader is not None
@@ -277,4 +278,4 @@ def test_update_baseline_blocked_on_regression(ratchet_env):
 def test_repository_stays_within_the_recorded_baseline() -> None:
     """The real tree must not exceed the baseline (#15786 added a BLE001 noqa)."""
     mod = _load_ratchet_module()
-    assert mod.main([]) == 0  # type: ignore[attr-defined]
+    assert mod.main([]) == 0
