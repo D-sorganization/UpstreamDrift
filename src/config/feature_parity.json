@@ -87,13 +87,13 @@
       "tiles": []
     },
     "motion_matching.kinetic_match": {
-      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP)",
-      "pyqt": "src/shared/python/motion_matching/kinetic_match.py",
+      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer)",
+      "pyqt": "src/tools/model_explorer/kinetic_match_dialog.py",
       "api": "src/api/routes/agent_sim_run.py",
       "web": null,
       "status": "gap",
       "issue": 15150,
-      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. No PyQt6 control (the Model Explorer is the remaining D10 surface) and no browser page run it yet.",
+      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. The Model Explorer runs the same capability from Tools > Kinetic Match... (kinetic_match_dialog.py over the headless kinetic_match_controller.py, #15685 K6): bundle and output pre-filled from a loaded .npz run, optional shaft-source and method overrides, the solve on a background worker polled by a timer, and the receipt shown with the HUD provenance and grip null-space note. Paths follow the capability's input and output roots. No browser page runs it yet.",
       "tiles": []
     },
     "tools.golf_environment": {
