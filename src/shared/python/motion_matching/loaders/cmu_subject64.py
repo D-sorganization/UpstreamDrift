@@ -36,7 +36,7 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.contracts import require_mapping_field
+from src.shared.python._contracts_validators import require_mapping_field
 
 from ..body_target import BodyTarget
 from ..club_target import AlignOptions, ValidAlignment

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from src.shared.python.contracts import require_mapping_field
+from src.shared.python._contracts_validators import require_mapping_field
 
 HACKMOTION_SETTINGS_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "capture_rig_hackmotion.json"

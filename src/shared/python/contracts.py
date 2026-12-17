@@ -665,25 +665,6 @@ def require_positive(value: float, name: str = "value") -> None:
         raise PreconditionError(f"{name} must be positive (got {value})")
 
 
-def require_mapping_field(container: object, key: str, where: str) -> Any:
-    """Return ``container[key]``, requiring a JSON object that has ``key``.
-
-    Unlike :func:`require`, this helper raises explicitly, so the checks hold
-    under ``python -O`` and at every :class:`ContractLevel`.
-
-    Raises:
-        TypeError: If *container* is not a ``dict``, naming *where*.
-        ValueError: If *key* is missing, naming *where* and *key*.
-    """
-    if not isinstance(container, dict):
-        raise TypeError(
-            f"{where} must be a JSON object, got {type(container).__name__}"
-        )
-    if key not in container:
-        raise ValueError(f"{where}: missing required field {key!r}")
-    return container[key]
-
-
 def require_finite(array: Any, name: str = "array") -> None:
     """Require all elements of *array* to be finite (no NaN / Inf).
 
