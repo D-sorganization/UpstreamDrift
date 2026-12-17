@@ -281,6 +281,10 @@ def test_relative_paths_that_contain_a_root_name_are_not_machine_local(
         "%HOMEPATH%\\x",
         "$env:USERPROFILE\\x",
         "/1000/x",
+        "$TMPDIR/x",
+        "$XDG_DATA_HOME/x",
+        "$PWD/out",
+        "${USERPROFILE}\\x",
     ],
 )
 def test_rejects_env_var_and_numeric_root_paths(env_path: str) -> None:

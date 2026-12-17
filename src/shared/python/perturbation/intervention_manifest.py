@@ -52,6 +52,7 @@ _LOCAL_PATH_RE = re.compile(
     rf"|(?<![\w./])/(?:(?:{_POSIX_ROOTS})(?:{_POSIX_PATH_END})|[A-Za-z0-9_][\w.-]*/)"
     r"|(?<!\w)~[A-Za-z_]*/"
     r"|(?i:\$HOME)\b"
+    r"|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[\\/]"
     r"|%[A-Za-z_][A-Za-z0-9_]*%[\\/]"
     r"|(?i:\$env:)[A-Za-z_][A-Za-z0-9_]*[\\/]"
     r"|\\\\"
