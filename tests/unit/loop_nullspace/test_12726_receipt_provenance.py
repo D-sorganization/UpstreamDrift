@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import ast
+from collections.abc import Callable
 import copy
+import importlib
+import inspect
 import json
 from pathlib import Path
+import pkgutil
 from typing import cast
 import pytest
 
 from src.shared.python.pose_estimation.video_files import VIDEO_SUFFIXES
+import src.shared.python.motion_pipeline.sources as motion_sources
 from scripts.ci.verify_12726_receipt_provenance import (
+    ALLOWED_DERIVED_EXTS,
     EMPTY_SHA256,
     FORBIDDEN_RAW_EXTS,
     LeakageAuditError,
@@ -336,3 +343,95 @@ def test_ac03_rejects_every_repo_video_container(video_ref: str) -> None:
 def test_forbidden_raw_exts_cover_the_repo_video_suffixes() -> None:
     """VIDEO_SUFFIXES is the single definition of a video file; pin the gate to it."""
     assert set(VIDEO_SUFFIXES) <= FORBIDDEN_RAW_EXTS
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ORCHESTRATOR_SOURCE = REPO_ROOT / "src/shared/python/motion_pipeline/orchestrator.py"
+FORMAT_MATRIX_DOC = REPO_ROOT / "docs/motion_pipeline/formats.md"
+
+
+def _adapter_file_extensions() -> set[str]:
+    """Every suffix a motion-pipeline source adapter declares, registered or not."""
+    found: set[str] = set()
+    for module_info in pkgutil.iter_modules(motion_sources.__path__):
+        module = importlib.import_module(
+            f"{motion_sources.__name__}.{module_info.name}"
+        )
+        for _, cls in inspect.getmembers(module, inspect.isclass):
+            declared = cls.__dict__.get("file_extensions")
+            if cls.__module__ == module.__name__ and isinstance(declared, tuple):
+                found.update(ext.lower() for ext in declared)
+    return found
+
+
+def _orchestrator_capture_extensions() -> set[str]:
+    """The suffix keys of the orchestrator's ``_detect_format`` map, read without importing it."""
+    tree = ast.parse(ORCHESTRATOR_SOURCE.read_text(encoding="utf-8"))
+    detect = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_detect_format"
+    )
+    keys = (
+        key.value
+        for node in ast.walk(detect)
+        if isinstance(node, ast.Dict)
+        for key in node.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    )
+    return {key.lower() for key in keys}
+
+
+def _documented_format_extensions() -> set[str]:
+    """The Extension column of the hand-maintained format matrix."""
+    found: set[str] = set()
+    for line in FORMAT_MATRIX_DOC.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not cells[0].startswith("**"):
+            continue
+        found.update(tok.lower() for tok in cells[1].split("`") if tok.startswith("."))
+    return found
+
+
+@pytest.mark.parametrize(
+    "capture_ref",
+    [
+        "raw/swing_01.bvh",  # BVHAdapter input
+        "raw/swing_01.qtm",  # native Qualisys capture
+        "raw/swing_01.fbx",  # orchestrator capture source
+        "raw/swing_01.sto",  # OpenSimSTOMOTAdapter input
+        "raw/swing_01.mot",
+        "raw/swing_01.BVH",
+    ],
+)
+def test_ac03_rejects_every_repo_motion_capture_format(capture_ref: str) -> None:
+    """A raw capture in any format the motion pipeline ingests is refused."""
+    receipt = _valid_receipt()
+    artifacts = cast("list[dict[str, object]]", receipt["capture_artifacts"])
+    artifacts[0]["external_ref"] = capture_ref
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(LeakageAuditError, match="raw capture"):
+        verify_receipt_payload(receipt)
+
+
+@pytest.mark.parametrize(
+    "source,anchor",
+    [
+        (_adapter_file_extensions, ".bvh"),
+        (_orchestrator_capture_extensions, ".fbx"),
+        (_documented_format_extensions, ".qtm"),
+    ],
+)
+def test_forbidden_raw_exts_cover_the_repo_motion_capture_formats(
+    source: Callable[[], set[str]], anchor: str
+) -> None:
+    """Pin the gate to every motion-capture input format; only derived tables are allowed."""
+    extensions = source()
+    assert anchor in extensions, f"{anchor} missing: the format source moved"
+    assert extensions - ALLOWED_DERIVED_EXTS <= FORBIDDEN_RAW_EXTS
+
+
+def test_allowed_derived_exts_are_explicit_and_disjoint() -> None:
+    """Only derived keypoint tables may be referenced; widening this needs a test change."""
+    assert frozenset({".json", ".csv"}) == ALLOWED_DERIVED_EXTS
+    assert not ALLOWED_DERIVED_EXTS & FORBIDDEN_RAW_EXTS

@@ -19,13 +19,20 @@ from src.shared.python.contracts import ContractViolationError, ensure
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 # The video entries must cover src/shared/python/pose_estimation/video_files.py
-# VIDEO_SUFFIXES (pinned by a unit test): any container the pose pipeline ingests
-# can hold raw subject video. Listed here rather than imported so this preflight
-# does not load the pose-estimation package.
+# VIDEO_SUFFIXES, and the motion-capture entries must cover every input format of
+# the motion pipeline (the source adapters' file_extensions, the orchestrator's
+# _detect_format map and docs/motion_pipeline/formats.md) minus
+# ALLOWED_DERIVED_EXTS. Unit tests pin both. Listed here rather than imported so
+# this preflight does not load the pose-estimation or motion-pipeline packages.
 FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
     {
         ".c3d",
         ".trc",
+        ".bvh",
+        ".qtm",
+        ".fbx",
+        ".sto",
+        ".mot",
         ".mat",
         ".h5",
         ".hdf5",
@@ -39,6 +46,9 @@ FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
         ".xls",
     }
 )
+# Motion-pipeline input suffixes a receipt may still reference: they carry derived
+# keypoint tables (pose-estimator JSON, keypoint CSV), not raw captures.
+ALLOWED_DERIVED_EXTS: Final[frozenset[str]] = frozenset({".json", ".csv"})
 # Archives are refused outright: their contents cannot be audited for raw captures.
 FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
     {
