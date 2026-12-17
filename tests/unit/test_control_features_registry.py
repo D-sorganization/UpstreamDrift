@@ -106,9 +106,13 @@ class TestFeatureAvailability:
         """Test ZTCF is available."""
         assert registry.is_available("compute_ztcf")
 
-    def test_zvcf_available(self, registry: ControlFeaturesRegistry) -> None:
-        """Test ZVCF is available."""
-        assert registry.is_available("compute_zvcf")
+    @pytest.mark.unit
+    def test_v1_zvcf_name_not_advertised(
+        self, registry: ControlFeaturesRegistry
+    ) -> None:
+        """ADR-0062 P2: the v1 name is renamed to compute_zvbl, with no alias."""
+        assert registry.get_feature("compute_zvcf") is None
+        assert registry.get_feature("compute_zvbl") is not None
 
     def test_nonexistent_not_available(self, registry: ControlFeaturesRegistry) -> None:
         """Test non-existent feature is not available."""
