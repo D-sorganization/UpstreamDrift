@@ -194,6 +194,7 @@ class CameraAssignment:
             _angle(f"angle of {self.device_id}", self.angle)
 
     def label(self) -> str:
+        """Return ``device_id=angle``, the form used in resolver messages."""
         return f"{self.device_id}={self.angle}"
 
 
@@ -232,14 +233,17 @@ class PlanResolution:
 
     @property
     def record_allowed(self) -> bool:
+        """True only for a ``SELECTED`` resolution: Record needs exactly one plan."""
         return self.status is ResolutionStatus.SELECTED
 
     @classmethod
     def selected(cls, plan_id: str) -> PlanResolution:
+        """Build the ``SELECTED`` verdict for ``plan_id`` (its only candidate)."""
         return cls(ResolutionStatus.SELECTED, plan_id, (plan_id,), "")
 
     @classmethod
     def blocked(cls, reason: str) -> PlanResolution:
+        """Build the ``BLOCKED`` verdict; ``reason`` tells the user what to fix."""
         return cls(ResolutionStatus.BLOCKED, None, (), reason)
 
 

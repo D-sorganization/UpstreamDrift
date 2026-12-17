@@ -213,10 +213,12 @@ class RecordStep(QWidget):
     # -- state --------------------------------------------------------------------
     @property
     def resolution(self) -> PlanResolution:
+        """The plan resolution Record is currently showing."""
         return self._resolution
 
     @property
     def recording(self) -> bool:
+        """True while a take is being recorded."""
         return self._started is not None
 
     def set_assignments(self, assignments: tuple[CameraAssignment, ...]) -> None:
@@ -224,6 +226,7 @@ class RecordStep(QWidget):
         self.set_resolution(resolve_plan(assignments, self._catalog))
 
     def set_resolution(self, resolution: PlanResolution) -> None:
+        """Show ``resolution``; a ``CHOOSE`` verdict fills the plan picker."""
         if not isinstance(resolution, PlanResolution):
             raise TypeError("resolution must be a PlanResolution")
         self._offer = (
@@ -280,10 +283,12 @@ class RecordStep(QWidget):
         self._render()
 
     def tick(self) -> None:
+        """Refresh the elapsed-time readout (driven by the recording timer)."""
         self._render()
 
     # -- view ---------------------------------------------------------------------
     def restyle(self, *_theme: object) -> None:
+        """Re-apply theme styles to the REC chip, reason chip and buttons."""
         self.rec_indicator.setStyleSheet(styling.chip_style("record"))
         self.reason_label.setStyleSheet(styling.chip_style("warning"))
         for button, stop in ((self.record_button, False), (self.stop_button, True)):
@@ -341,6 +346,7 @@ class ReviewStep(QWidget):
         self.restyle()
 
     def bind_host(self, host: SimpleStepHost) -> None:
+        """Attach the step host that Record Next navigates through."""
         self._host = _require_host(host)
 
     def load(self, media: SessionMedia) -> None:
@@ -357,6 +363,7 @@ class ReviewStep(QWidget):
         self.restyle()
 
     def restyle(self, *_theme: object) -> None:
+        """Re-apply theme styles to the verdict banner and Record Next button."""
         kind = VERDICT_CHIP[self._verdict] if self._verdict is not None else "neutral"
         self.verdict_banner.setStyleSheet(styling.chip_style(kind))
         self.next_button.setStyleSheet(styling.rail_action_style(True))
