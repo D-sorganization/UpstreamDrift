@@ -101,11 +101,16 @@ def _isolated_theme_manager() -> Iterator[ThemeManager]:
     try:
         yield manager
     finally:
+        if prior is not None:
+            # Persist the prior choice through this manager: re-emitting
+            # ``themeChanged`` on ``prior`` would fire slots that earlier tests'
+            # deleted windows left connected to it.
+            _forget_deleted_windows(manager)
+            manager.change_theme(prior_theme)
         ThemeManager.reset_instance()
         if prior is not None:
             ThemeManager._instance = prior
             _forget_deleted_windows(prior)
-            prior.change_theme(prior_theme)
 
 
 @pytest.fixture
@@ -166,6 +171,39 @@ def test_fixture_survives_a_singleton_orphaned_by_app_teardown() -> None:
         assert ThemeManager._instance is not orphan
     finally:
         ThemeManager.reset_instance()
+
+
+def test_fixture_teardown_does_not_fire_stale_theme_menu_slots() -> None:
+    """A deleted window's theme menu must not break the fixture's teardown.
+
+    ``create_theme_menu`` connects an ``update_checkmarks`` closure to the
+    process-wide manager's ``themeChanged`` and never disconnects it. Once an
+    earlier test on the same xdist worker deleted that window, re-emitting
+    ``themeChanged`` on the restored manager raised ``RuntimeError: wrapped
+    C/C++ object of type QActionGroup has been deleted`` in the Qt event loop
+    at this fixture's teardown (unit-test-gate shard 1 on #16823).
+    """
+    from PyQt6.QtWidgets import QMainWindow
+
+    from src.shared.python.theme.integration import create_theme_menu
+
+    _app()
+    ThemeManager.reset_instance()
+    prior = ThemeManager.instance()
+    window = QMainWindow()
+    create_theme_menu(window, window.menuBar())
+    sip.delete(window)
+    raised: list[BaseException] = []
+    previous_hook = sys.excepthook
+    sys.excepthook = lambda _type, value, _tb: raised.append(value)
+    try:
+        with _isolated_theme_manager() as manager:
+            manager.change_theme("Light")
+        assert ThemeManager._instance is prior
+    finally:
+        sys.excepthook = previous_hook
+        ThemeManager.reset_instance()
+    assert raised == []
 
 
 def test_theme_manager_fixture_ignores_stale_singleton(
