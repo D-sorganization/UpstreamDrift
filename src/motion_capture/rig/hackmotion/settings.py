@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.contracts import require_mapping_field
+
 HACKMOTION_SETTINGS_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "capture_rig_hackmotion.json"
 )
@@ -68,13 +70,8 @@ class HackmotionSettings:
 
 
 def _field(container: object, key: str, where: str) -> Any:
-    if not isinstance(container, dict):
-        raise TypeError(
-            f"{where} must be a JSON object, got {type(container).__name__}"
-        )
-    if key not in container:
-        raise ValueError(f"{where}: missing required field {key!r}")
-    return container[key]
+    """Return ``container[key]``, naming ``where`` when the object or key is bad."""
+    return require_mapping_field(container, key, where)
 
 
 def _positive(value: object, name: str) -> float:

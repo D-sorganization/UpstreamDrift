@@ -36,6 +36,8 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.contracts import require_mapping_field
+
 from ..body_target import BodyTarget
 from ..club_target import AlignOptions, ValidAlignment
 from ._marker_clusters import fill_short_gaps, y_up_to_z_up
@@ -147,13 +149,7 @@ def _field(container: object, key: str, kind: type, where: str) -> Any:
     and ``TypeError`` when it has the wrong type, so a malformed settings file
     never escapes as a bare ``KeyError`` or ``TypeError``.
     """
-    if not isinstance(container, dict):
-        raise TypeError(
-            f"{where} must be a JSON object, got {type(container).__name__}"
-        )
-    if key not in container:
-        raise ValueError(f"{where}: missing required field {key!r}")
-    value = container[key]
+    value = require_mapping_field(container, key, where)
     if not isinstance(value, kind) or (
         isinstance(value, bool) and kind not in (bool, object)
     ):
