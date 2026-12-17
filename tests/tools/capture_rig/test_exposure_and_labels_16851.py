@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+
+from src.tools.capture_rig.exposure_and_labels import (
+    REQUIRED_JARGON_KEYS,
+    BindCachedExposureController,
+    CameraExposureSpec,
+    ExposureContractError,
+    compute_effective_max_exposure_us,
+    format_exposure_units,
+    load_advanced_label_catalog,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def test_ac01_ac02_exposure_si_units_and_fps_shutter_ceiling() -> None:
+    ceiling_us = compute_effective_max_exposure_us(hw_max_us=10_000.0, fps_hz=200.0)
+    if not math.isclose(ceiling_us, 4750.0, rel_tol=1e-12, abs_tol=1e-12):
+        raise AssertionError(f"Expected 4750.0 us ceiling at 200 Hz, got {ceiling_us}")
+
+    readout = format_exposure_units(exposure_us=1500.0, gain_db=6.0)
+    if not math.isclose(readout.exposure_s, 0.0015, rel_tol=1e-12):
+        raise AssertionError(f"Expected 0.0015 s SI, got {readout.exposure_s}")
+    if not math.isclose(readout.exposure_ms, 1.5, rel_tol=1e-12):
+        raise AssertionError(f"Expected 1.5 ms, got {readout.exposure_ms}")
+    if readout.shutter_denominator != 667:
+        raise AssertionError(
+            f"Expected ~1/667 s denominator, got {readout.shutter_denominator}"
+        )
+    if readout.display_text != "1.50 ms (1500 us | ~1/667 s), Gain 6.0 dB":
+        raise AssertionError(f"Unexpected display_text: {readout.display_text!r}")
+
+
+def test_ac03_ac04_bind_cached_sliders_suppress_duplicate_driver_writes() -> None:
+    calls: list[tuple[str, bool, float, float]] = []
+    ctrl = BindCachedExposureController(
+        apply_fn=lambda cam, auto, exp_us, gain_db: calls.append(
+            (cam, auto, exp_us, gain_db)
+        )
+    )
+    spec = CameraExposureSpec(
+        camera_id="face_on",
+        fps_hz=200.0,
+        min_exposure_us=100.0,
+        hw_max_exposure_us=10_000.0,
+        exposure_step_us=50.0,
+        min_gain_db=0.0,
+        max_gain_db=24.0,
+        gain_step_db=0.5,
+    )
+    binding = ctrl.bind_camera(spec)
+    if binding.exposure_slider.tick_count != 93:  # (4750 - 100) / 50
+        raise AssertionError(
+            f"Expected 93 ticks, got {binding.exposure_slider.tick_count}"
+        )
+    if len(calls) != 0:
+        raise AssertionError("Initial bind_camera should not spam hardware writes")
+
+    # Re-binding identical spec returns cached binding without side effects
+    if ctrl.bind_camera(spec) is not binding:
+        raise AssertionError(
+            "Expected bind-cached identity on unchanged CameraExposureSpec"
+        )
+
+    # Cannot move manual slider while auto_exposure is still enabled (default True)
+    with pytest.raises(ExposureContractError, match="auto_exposure"):
+        ctrl.set_exposure_tick("face_on", 28)
+
+    ctrl.set_auto_exposure("face_on", False)
+    if len(calls) != 1:
+        raise AssertionError(
+            f"Expected 1 write disabling auto-exposure, got {len(calls)}"
+        )
+
+    state = ctrl.set_exposure_tick("face_on", 28)  # 100 + 28*50 = 1500.0 us
+    if len(calls) != 2 or not math.isclose(state.exposure_us, 1500.0, rel_tol=1e-12):
+        raise AssertionError(f"Expected write #2 at 1500.0 us, got {calls}, {state}")
+
+    # Same tick and sub-step jitter (1512 us -> tick 28) are suppressed by bind cache
+    ctrl.set_exposure_tick("face_on", 28)
+    ctrl.set_exposure_us("face_on", 1512.0)
+    ctrl.set_gain_db("face_on", 0.1)  # rounds to tick 0 (0.0 dB, already cached)
+    if len(calls) != 2:
+        raise AssertionError(f"Bind cache failed to suppress redundant writes: {calls}")
+
+    ctrl.set_gain_db("face_on", 6.0)
+    if len(calls) != 3 or not math.isclose(calls[-1][3], 6.0, rel_tol=1e-12):
+        raise AssertionError(f"Expected write #3 at 6.0 dB, got {calls}")
+
+
+def test_ac05_advanced_label_catalog_covers_all_ten_jargon_terms() -> None:
+    catalog = load_advanced_label_catalog()
+    expected = {
+        "mode",
+        "views",
+        "gain",
+        "auto_exposure",
+        "proxies",
+        "ingest",
+        "plan",
+        "reconstruct",
+        "kinetics",
+        "provenance",
+    }
+    if set(REQUIRED_JARGON_KEYS) != expected or set(catalog.keys()) != expected:
+        raise AssertionError(f"Catalog keys mismatch: {catalog.keys()}")
+
+    for key in expected:
+        entry = catalog.resolve(key)
+        if entry.plain_label.strip().casefold() == entry.jargon_term.strip().casefold():
+            raise AssertionError(f"Term {key!r} was not renamed: {entry.plain_label!r}")
+        if len(entry.tooltip.strip()) < 25:
+            raise AssertionError(f"Tooltip too short for {key!r}: {entry.tooltip!r}")
+
+    if "db" not in catalog.resolve("gain").tooltip.lower():
+        raise AssertionError("Gain tooltip must explain decibel (dB) units")
+    if "ms" not in catalog.resolve("auto_exposure").tooltip.lower():
+        raise AssertionError(
+            "Auto-exposure tooltip must reference shutter time units (ms/us)"
+        )
+
+
+def test_ac06_dbc_rejects_bool_nan_and_private_tokens(tmp_path: Path) -> None:
+    with pytest.raises(ExposureContractError):
+        format_exposure_units(True, 0.0)  # type: ignore[arg-type]
+    with pytest.raises(ExposureContractError):
+        compute_effective_max_exposure_us(float("nan"), 200.0)
+
+    bad_json = tmp_path / "bad_labels.json"
+    bad_json.write_text(
+        '{"schema_version": "1.0.0", "labels": {"mode": '
+        '{"jargon_term": "Mode", "plain_label": "Workflow", '
+        '"tooltip": "Leaked hacking-motion/owner path /Users/alice"}}}',
+        encoding="utf-8",
+    )
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(bad_json)
