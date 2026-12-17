@@ -113,7 +113,8 @@ def test_chain_shaft_flex_is_assumed_from_the_spec() -> None:
     card = mc.model_card_of(_swing(_chain_spec()), ExportSettings(), None)
     value = card.club.value
     assert value["club"] == "Driver" and value["shaft_model"] == "chain"
-    assert value["flex"] == "stiff" and value["flex_cpm"] == 258.0
+    # The recorded "stiff" resolves to the canonical rating the chain key uses.
+    assert value["flex"] == "Stiff" and value["flex_cpm"] == 258.0
     assert card.club.tag == "assumed"
     assert "default_not_measured" in card.club.source
 
