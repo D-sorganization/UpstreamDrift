@@ -199,16 +199,30 @@ def _validate_marker_map(
     return marker_map
 
 
+def _require_file(path: object, label: str) -> Path:
+    """Return ``path`` as a file ``Path``, or raise a labelled contract error."""
+    if not isinstance(path, (str, Path)):
+        raise TypeError(f"path must be str or Path, got {type(path).__name__}")
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"{label} not found: {p}")
+    return p
+
+
 def load_cmu_subject64_config(
     path: Path = CMU_SUBJECT64_CONFIG_PATH,
 ) -> CmuSubject64Config:
     """Load and validate the CMU Subject 64 mapping settings.
 
     Raises:
-        ValueError / TypeError: If any setting is missing, mistyped or invalid.
+        TypeError: If ``path`` is not a ``str`` or ``Path``, or a setting is
+            mistyped.
+        FileNotFoundError: If ``path`` is not a file.
+        ValueError: If a setting is missing or invalid, or the file is not JSON.
     """
-    where = Path(path).name
-    text = Path(path).read_text(encoding="utf-8")
+    p = _require_file(path, "CMU Subject 64 config")
+    where = p.name
+    text = p.read_text(encoding="utf-8")
     try:
         raw = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -442,11 +456,7 @@ def load_cmu_subject64_body_target(
             or a window whose valid-frame fraction is below the floor.
     """
     cfg = _config_or_default(config)
-    if not isinstance(path, (str, Path)):
-        raise TypeError(f"path must be str or Path, got {type(path).__name__}")
-    p = Path(path)
-    if not p.is_file():
-        raise FileNotFoundError(f"CMU Subject 64 C3D file not found: {p}")
+    p = _require_file(path, "CMU Subject 64 C3D file")
     explicit_opts = None if opts is None else _validate_opts(opts)
     effective_map = _validate_marker_map(
         cfg.marker_map if marker_map is None else marker_map, cfg.club_markers

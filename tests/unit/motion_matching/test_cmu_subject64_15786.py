@@ -15,7 +15,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -503,6 +503,22 @@ def test_non_object_config_is_rejected(tmp_path: Path) -> None:
         load_cmu_subject64_config(_write_config(tmp_path, []))
 
 
+def test_config_missing_file_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="cfg.json"):
+        load_cmu_subject64_config(tmp_path / "cfg.json")
+
+
+def test_config_directory_path_raises_file_not_found(tmp_path: Path) -> None:
+    (tmp_path / "cfg.json").mkdir()
+    with pytest.raises(FileNotFoundError, match="cfg.json"):
+        load_cmu_subject64_config(tmp_path / "cfg.json")
+
+
+def test_config_non_path_raises_type_error() -> None:
+    with pytest.raises(TypeError, match="path"):
+        load_cmu_subject64_config(cast(Any, 42))
+
+
 # ---------------------------------------------------------------------------
 # Contract checks (must hold under python -O)
 # ---------------------------------------------------------------------------
@@ -521,9 +537,9 @@ def test_non_path_raises_type_error() -> None:
 @pytest.mark.parametrize("config", [{}, "x"])
 def test_config_must_be_a_cmu_subject64_config(config: object) -> None:
     with pytest.raises(TypeError, match="CmuSubject64Config"):
-        classify_cmu_subject64_trial("64_01", config=config)  # type: ignore[arg-type]
+        classify_cmu_subject64_trial("64_01", config=cast(Any, config))
     with pytest.raises(TypeError, match="CmuSubject64Config"):
-        load_cmu_subject64_body_target(CMU_64_01, config=config)  # type: ignore[arg-type]
+        load_cmu_subject64_body_target(CMU_64_01, config=cast(Any, config))
 
 
 @pytest.mark.parametrize("opts", ["fast", {"sample_rate_hz": 120.0}])
@@ -639,7 +655,7 @@ def test_opts_impact_target_must_fit_the_window() -> None:
 
 @pytest.mark.parametrize("field", ["sample_rate_hz", "impact_target_t_s"])
 def test_huge_int_opts_value_names_the_field(field: str) -> None:
-    opts = replace(_explicit_opts(), **{field: 10**400})
+    opts = replace(_explicit_opts(), **cast(Any, {field: 10**400}))
     with pytest.raises(ValueError, match=field):
         load_cmu_subject64_body_target(CMU_64_01, opts)
 
