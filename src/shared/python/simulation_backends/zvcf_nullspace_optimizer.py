@@ -1,0 +1,277 @@
+"""Reduced-k ZVCF null-space basis, QP optimizer, and benchmark harness (#13624)."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from src.shared.python.contracts import ContractViolationError
+from . import zvcf_v2
+from .constrained_ztcf_zvcf import constraint_operators
+
+
+class ZvcfNullspaceContractError(ContractViolationError, ValueError):
+    """Contract violation in ZVCF null-space basis or optimization."""
+
+    def __init__(self, message: str, value: object = None) -> None:
+        super().__init__("zvcf-nullspace", message, value)
+
+
+class ZvcfInfeasibleBoundsError(ZvcfNullspaceContractError):
+    """Box torque bounds admit no ZVCF-consistent torque in the null space."""
+
+
+@dataclass(frozen=True, slots=True)
+class ZvcfNullspaceBasis:
+    """Orthonormal right-nullspace basis of ``A = H(q) B(q)``."""
+
+    a_op: np.ndarray
+    null_basis: np.ndarray
+    singular_values: np.ndarray
+    rank: int
+    nullity: int
+
+
+@dataclass(frozen=True, slots=True)
+class ZvcfNullspaceProblem:
+    """Pointwise ZVCF null-space QP specification (``zvcf/2``, ``z_up_rh``)."""
+
+    m_mat: np.ndarray
+    b_mat: np.ndarray
+    j_c: np.ndarray
+    a_zvcf: np.ndarray
+    tau_particular: np.ndarray
+    weight_mat: np.ndarray
+    tau_prior: np.ndarray
+    tau_min: np.ndarray
+    tau_max: np.ndarray
+    rcond: float = 1e-11
+    frame_id: str = "z_up_rh"
+    decomposition_id: str = "zvcf/2"
+
+
+@dataclass(frozen=True, slots=True)
+class ZvcfNullspaceResult:
+    """Optimal ZVCF-consistent torque and null-space coordinates."""
+
+    tau_opt: np.ndarray
+    null_coords: np.ndarray
+    nullity: int
+    objective_value: float
+    zvcf_residual_inf: float
+    is_box_active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ZvcfSolverBenchmarkReport:
+    """Parity and operation-count report: reduced-k vs full-nu KKT QP."""
+
+    dim_full: int
+    dim_nullspace: int
+    max_tau_diff_inf: float
+    objective_diff_abs: float
+    nullspace_zvcf_residual_inf: float
+    full_zvcf_residual_inf: float
+    nullspace_kkt_linear_ops: int
+    full_kkt_linear_ops: int
+    median_nullspace_time_s: float
+    median_full_time_s: float
+
+
+_Err = ZvcfNullspaceContractError
+
+
+def _f64(val: object, name: str, shape: tuple[int, ...] | None = None) -> np.ndarray:
+    try:
+        arr = np.array(
+            zvcf_v2.real_array(val, name, shape), dtype=np.float64, copy=True
+        )
+    except (zvcf_v2.ZvcfNonFiniteInputError, zvcf_v2.ZvcfShapeMismatchError) as exc:
+        raise _Err(str(exc)) from exc
+    arr.flags.writeable = False
+    return arr
+
+
+def _spd(mat: np.ndarray, name: str) -> None:
+    if mat.ndim != 2 or mat.shape[0] == 0 or mat.shape[0] != mat.shape[1]:
+        raise _Err(f"{name} must be nonempty square")
+    if float(np.max(np.abs(mat - mat.T))) > 1e-12:
+        raise _Err(f"{name} must be symmetric within 1e-12")
+    sym = 0.5 * (mat + mat.T)
+    try:
+        np.linalg.cholesky(sym)
+    except np.linalg.LinAlgError as exc:
+        raise _Err(f"{name} must be positive definite") from exc
+    if float(np.linalg.cond(sym)) > 1e12:
+        raise _Err(f"{name} condition number exceeds 1e12")
+
+
+def compute_zvcf_nullspace_basis(
+    *, m_mat: np.ndarray, b_mat: np.ndarray, j_c: np.ndarray, rcond: float = 1e-11
+) -> ZvcfNullspaceBasis:
+    """Compute ``A = H B`` via KKT projector and its orthonormal SVD null basis."""
+    if isinstance(rcond, (bool, np.bool_)) or not np.isfinite(rcond) or rcond <= 0.0:
+        raise _Err("rcond must be a positive finite float")
+    m = _f64(m_mat, "m_mat")
+    _spd(m, "m_mat")
+    nv = m.shape[0]
+    b = _f64(b_mat, "b_mat")
+    if b.ndim != 2 or b.shape[0] != nv or b.shape[1] < 1:
+        raise _Err(f"b_mat must have shape ({nv}, nu>=1)")
+    nu, j = b.shape[1], _f64(j_c, "j_c")
+    if j.ndim != 2 or j.shape[1] != nv or j.shape[0] > nv:
+        raise _Err(f"j_c must have shape (m<={nv}, {nv})")
+    a_op = constraint_operators(m, j)[0] @ b
+    _, s, vt = np.linalg.svd(a_op, full_matrices=True)
+    rank = int(np.sum(s > float(rcond) * max(1.0, float(s[0]) if s.size else 0.0)))
+    n_mat = vt[rank:].T.copy() if rank < nu else np.zeros((nu, 0))
+    for arr in (a_op, n_mat, s):
+        arr.flags.writeable = False
+    return ZvcfNullspaceBasis(a_op, n_mat, s, rank, nu - rank)
+
+
+def _find_z(
+    n: np.ndarray, lb: np.ndarray, ub: np.ndarray, z0: np.ndarray
+) -> np.ndarray:
+    nu, k = n.shape
+    nsq = np.sum(n * n, axis=1)
+    if np.any((nsq <= 1e-24) & ((lb > 1e-12) | (ub < -1e-12))):
+        raise ZvcfInfeasibleBoundsError("Fixed actuator row violates bounds")
+    z, incs = z0.copy(), np.zeros((nu, k))
+    for _ in range(800):
+        for i in range(nu):
+            if nsq[i] > 1e-24:
+                prev = z + incs[i]
+                val = float(n[i] @ prev)
+                z = prev + ((float(np.clip(val, lb[i], ub[i])) - val) / nsq[i]) * n[i]
+                incs[i] = prev - z
+        nz = n @ z
+        if float(np.max(np.maximum(lb - nz, nz - ub))) <= 1e-10:
+            return z
+    raise ZvcfInfeasibleBoundsError("No ZVCF-consistent torque satisfies bounds")
+
+
+def _box_qp(
+    q: np.ndarray,
+    g: np.ndarray,
+    a_eq: np.ndarray,
+    c: np.ndarray,
+    lb: np.ndarray,
+    ub: np.ndarray,
+    x0: np.ndarray,
+) -> tuple[np.ndarray, int]:
+    a_in, b_in = np.vstack([-c, c]), np.concatenate([-lb, ub])
+    nd, neq, m = q.shape[0], a_eq.shape[0], a_in.shape[0]
+    x, ops = x0.copy(), 0
+    w: list[int] = []
+    for _ in range(max(40, 3 * m)):
+        a_w = a_in[w] if w else np.zeros((0, nd))
+        a_c = np.vstack([a_eq, a_w]) if neq + len(w) else np.zeros((0, nd))
+        nc = a_c.shape[0]
+        kkt = np.block([[q, a_c.T], [a_c, np.zeros((nc, nc))]])
+        rhs = np.concatenate([-(q @ x + g), np.zeros(nc)])
+        sol, *_ = np.linalg.lstsq(kkt, rhs, rcond=None)
+        ops += int((nd + nc) ** 3)
+        d, mu = sol[:nd], sol[nd + neq :]
+        if float(np.max(np.abs(d))) <= 1e-11:
+            if not w or float(np.min(mu)) >= -1e-10:
+                return x, ops
+            w.pop(int(np.argmin(mu)))
+            continue
+        ad = a_in @ d
+        mask = (ad > 1e-13) & ~np.isin(np.arange(m), w)
+        alpha, blk = 1.0, -1
+        if np.any(mask):
+            denom = np.where(mask, ad, 1.0)
+            steps = np.where(mask, np.maximum(0.0, (b_in - a_in @ x) / denom), np.inf)
+            cand = int(np.argmin(steps))
+            if float(steps[cand]) < 1.0:
+                alpha, blk = float(steps[cand]), cand
+        x = x + alpha * d
+        if blk >= 0:
+            if np.linalg.matrix_rank(np.vstack([a_c, a_in[blk : blk + 1]])) > nc:
+                w.append(blk)
+    return x, ops
+
+
+def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
+    if p.frame_id != "z_up_rh" or p.decomposition_id != "zvcf/2":
+        raise _Err(
+            f"Invalid frame/decomposition: {p.frame_id!r}, {p.decomposition_id!r}"
+        )
+    basis = compute_zvcf_nullspace_basis(
+        m_mat=p.m_mat, b_mat=p.b_mat, j_c=p.j_c, rcond=p.rcond
+    )
+    nv, nu = basis.a_op.shape
+    a_zvcf = _f64(p.a_zvcf, "a_zvcf", (nv,))
+    w = _f64(p.weight_mat, "weight_mat", (nu, nu))
+    _spd(w, "weight_mat")
+    keys = ("tau_particular", "tau_prior", "tau_min", "tau_max")
+    tp, tpr, tmin, tmax = (_f64(getattr(p, k), k, (nu,)) for k in keys)
+    if not np.all(tmin <= tmax):
+        raise _Err("tau_min must be <= tau_max elementwise")
+    if float(np.max(np.abs(basis.a_op @ tp - a_zvcf))) > 1e-10:
+        raise _Err("tau_particular does not reconstruct a_zvcf within 1e-10")
+    k = basis.nullity
+    if k == 0:
+        if np.any(tp < tmin - 1e-12) or np.any(tp > tmax + 1e-12):
+            raise ZvcfInfeasibleBoundsError("Zero-nullity bounds violated")
+        tau_opt, z_opt, active, ops = np.array(tp, copy=True), np.zeros(0), False, 0
+    else:
+        n = basis.null_basis
+        qr = n.T @ w @ n
+        qz, gz = 0.5 * (qr + qr.T), n.T @ w @ (tp - tpr)
+        z_u, ops = -np.linalg.solve(qz, gz), int(k**3)
+        tu = tp + n @ z_u
+        if np.all(tu >= tmin - 1e-12) and np.all(tu <= tmax + 1e-12):
+            z_opt, active = z_u, False
+        else:
+            lb, ub = tmin - tp, tmax - tp
+            z0 = _find_z(n, lb, ub, z_u)
+            z_opt, a_ops = _box_qp(qz, gz, np.zeros((0, k)), n, lb, ub, z0)
+            ops, active = ops + a_ops, True
+        tau_opt = np.array(tp + n @ z_opt, copy=True)
+    df = tau_opt - tpr
+    obj = float(0.5 * (df @ w @ df))
+    res = float(np.max(np.abs(basis.a_op @ tau_opt - a_zvcf)))
+    if not np.isfinite(tau_opt).all() or res > 1e-11:
+        raise _Err("Postcondition failed: ZVCF residual exceeded 1e-11")
+    tau_opt.flags.writeable, z_opt.flags.writeable = False, False
+    out = ZvcfNullspaceResult(tau_opt, z_opt, k, obj, res, active)
+    return out, ops, basis, a_zvcf, w, tpr, tmin, tmax
+
+
+def optimize_zvcf_nullspace(problem: ZvcfNullspaceProblem) -> ZvcfNullspaceResult:
+    """Solve the reduced-k ZVCF null-space QP with box bounds."""
+    res: ZvcfNullspaceResult = _opt_ops(problem)[0]
+    return res
+
+
+def benchmark_nullspace_vs_full_solver(
+    problem: ZvcfNullspaceProblem, *, n_repeats: int = 5
+) -> ZvcfSolverBenchmarkReport:
+    """Compare reduced-k null-space QP against full-nu KKT QP."""
+    if isinstance(n_repeats, bool) or not isinstance(n_repeats, int) or n_repeats < 1:
+        raise _Err("n_repeats must be an integer >= 1")
+    nt, ft, n_ops, f_ops = [], [], 0, 0
+    for _ in range(n_repeats):
+        t0 = time.perf_counter()
+        n_res, n_ops, basis, a_zvcf, w, tpr, tmin, tmax = _opt_ops(problem)
+        nt.append(time.perf_counter() - t0)
+        nu, r = w.shape[0], basis.rank
+        _, sv, vt = np.linalg.svd(basis.a_op, full_matrices=False)
+        a_eq = np.diag(sv[:r]) @ vt[:r] if r > 0 else np.zeros((0, nu))
+        t1 = time.perf_counter()
+        x0 = np.array(n_res.tau_opt, copy=True)
+        tau_f, f_ops = _box_qp(w, -w @ tpr, a_eq, np.eye(nu), tmin, tmax, x0)
+        ft.append(time.perf_counter() - t1)
+    df = tau_f - tpr
+    d_tau = float(np.max(np.abs(n_res.tau_opt - tau_f)))
+    d_obj = abs(n_res.objective_value - float(0.5 * (df @ w @ df)))
+    res_f = float(np.max(np.abs(basis.a_op @ tau_f - a_zvcf)))
+    m_n, m_f = float(np.median(nt)), float(np.median(ft))
+    args = (nu, n_res.nullity, d_tau, d_obj, n_res.zvcf_residual_inf, res_f)
+    return ZvcfSolverBenchmarkReport(*args, n_ops, f_ops, m_n, m_f)
