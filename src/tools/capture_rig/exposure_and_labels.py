@@ -120,6 +120,7 @@ class BindCachedSliderSpec:
             raise ExposureContractError(f"invalid tick_count: {self.tick_count!r}")
 
     def tick_to_value(self, tick: int) -> float:
+        """Return the physical value for ``tick``, clamped to ``max_value``."""
         if (
             isinstance(tick, bool)
             or not isinstance(tick, int)
@@ -131,6 +132,7 @@ class BindCachedSliderSpec:
         return min(self.min_value + tick * self.step_value, self.max_value)
 
     def value_to_tick(self, value: float) -> int:
+        """Return the nearest slider tick for a physical ``value``."""
         val = min(max(_req(value, "slider value"), self.min_value), self.max_value)
         return min(
             max(round((val - self.min_value) / self.step_value), 0), self.tick_count
@@ -223,6 +225,7 @@ class BindCachedExposureController:
         self._applied: dict[str, tuple[bool, int, int]] = {}
 
     def bind_camera(self, spec: CameraExposureSpec) -> CameraExposureBinding:
+        """Bind ``spec`` and return its binding, reusing an identical one."""
         if not isinstance(spec, CameraExposureSpec):
             raise ExposureContractError("spec must be CameraExposureSpec")
         if self._specs.get(spec.camera_id) == spec:
@@ -259,6 +262,7 @@ class BindCachedExposureController:
         return binding
 
     def state(self, camera_id: str) -> CameraExposureState:
+        """Return the current exposure/gain state for ``camera_id``."""
         if camera_id not in self._states:
             raise ExposureContractError(f"camera {camera_id!r} is not bound")
         return self._states[camera_id]
@@ -293,12 +297,14 @@ class BindCachedExposureController:
         return self._bindings[cam], st
 
     def set_auto_exposure(self, camera_id: str, enabled: bool) -> CameraExposureState:
+        """Enable or disable auto-exposure for ``camera_id``."""
         if not isinstance(enabled, bool):
             raise ExposureContractError("enabled must be bool")
         st = self.state(camera_id)
         return self._commit(camera_id, enabled, st.exposure_tick, st.gain_tick)
 
     def set_exposure_tick(self, camera_id: str, tick: int) -> CameraExposureState:
+        """Set the manual exposure slider tick for ``camera_id``."""
         return self._commit(
             camera_id, False, tick, self._manual(camera_id)[1].gain_tick
         )
@@ -306,17 +312,20 @@ class BindCachedExposureController:
     def set_exposure_us(
         self, camera_id: str, exposure_us: float
     ) -> CameraExposureState:
+        """Set manual exposure in microseconds, quantized to a slider tick."""
         b, st = self._manual(camera_id)
         return self._commit(
             camera_id, False, b.exposure_slider.value_to_tick(exposure_us), st.gain_tick
         )
 
     def set_gain_tick(self, camera_id: str, tick: int) -> CameraExposureState:
+        """Set the manual gain slider tick for ``camera_id``."""
         return self._commit(
             camera_id, False, self._manual(camera_id)[1].exposure_tick, tick
         )
 
     def set_gain_db(self, camera_id: str, gain_db: float) -> CameraExposureState:
+        """Set manual gain in dB, quantized to a slider tick."""
         b, st = self._manual(camera_id)
         return self._commit(
             camera_id, False, st.exposure_tick, b.gain_slider.value_to_tick(gain_db)
@@ -340,9 +349,11 @@ class AdvancedLabelCatalog:
         self._entries = dict(entries)
 
     def keys(self) -> tuple[str, ...]:
+        """Return the catalog keys in insertion order."""
         return tuple(self._entries.keys())
 
     def resolve(self, key: str) -> AdvancedLabelEntry:
+        """Return the entry for ``key`` or raise ``ExposureContractError``."""
         if key not in self._entries:
             raise ExposureContractError(f"unknown Advanced label key: {key!r}")
         return self._entries[key]
