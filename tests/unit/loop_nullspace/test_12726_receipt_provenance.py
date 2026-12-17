@@ -153,6 +153,7 @@ def test_ac02_rejects_empty_overlapping_or_orphan_session_splits() -> None:
         ("external_ref", "raw/bundle.cab"),
         ("external_ref", "raw/disk.iso"),
         ("external_ref", "raw/disk.dmg"),
+        ("external_ref", "raw/SWING~1.HDF"),
         ("subject_id", "john.doe @example.com"),
         ("subject_id", "Tiger_Woods_01"),
     ],
@@ -167,6 +168,25 @@ def test_ac03_rejects_raw_capture_local_paths_and_pii(
         receipt["subject_ids"] = [bad_val, "anon_s002"]
     receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
     with pytest.raises(LeakageAuditError):
+        verify_receipt_payload(receipt)
+
+
+@pytest.mark.parametrize(
+    "short_name",
+    [
+        "raw/SWING~1.HDF",  # 8.3 alias of swing.hdf5 (raw capture)
+        "raw/BUNDLE~1.LZM",  # 8.3 alias of bundle.lzma (archive)
+        "raw/BUNDLE~1.TBZ",  # 8.3 alias of bundle.tbz2 (archive)
+        "raw/swing~2.json",  # any mid-ref tilde, whatever the suffix
+        "raw~1/cap.json",  # a short-named directory segment
+    ],
+)
+def test_ac03_rejects_ntfs_short_name_tilde_anywhere(short_name: str) -> None:
+    """An 8.3 short name hides the real suffix; a tilde anywhere is refused."""
+    receipt = _valid_receipt()
+    receipt["capture_artifacts"][0]["external_ref"] = short_name  # type: ignore[index]
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(LeakageAuditError, match="'~'"):
         verify_receipt_payload(receipt)
 
 

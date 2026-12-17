@@ -49,8 +49,10 @@ FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 # A POSIX-relative ref carries no whitespace, control characters, query, fragment
 # or colon; on NTFS ``name:stream`` (e.g. ``swing.c3d::$DATA``) opens a stream of
-# the named file, so a colon anywhere could address a raw capture.
-_REF_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f?#:]")
+# the named file, so a colon anywhere could address a raw capture. A tilde is
+# refused anywhere: an NTFS 8.3 short name (``SWING~1.HDF`` for ``swing.hdf5``)
+# truncates the real suffix, so it could address a raw capture or archive.
+_REF_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f?#:~]")
 # Unicode format characters (zero-width space/joiner, BOM) are invisible and have
 # no legitimate use in a ref; they only disguise the real suffix.
 _FORMAT_CATEGORY: Final[str] = "Cf"
@@ -162,7 +164,7 @@ def _audit_capture(artifacts: object, subjects: object) -> tuple[str, ...]:
         ):
             raise LeakageAuditError(
                 f"external_ref {ref!r} must not contain whitespace, control or "
-                "format characters, '?', '#' or ':'"
+                "format characters, '?', '#', ':' or '~'"
             )
         suffixes = [s.casefold() for s in PurePosixPath(ref.rstrip(".")).suffixes]
         if any(s in FORBIDDEN_RAW_EXTS for s in suffixes):
