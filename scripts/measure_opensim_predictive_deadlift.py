@@ -562,8 +562,8 @@ def reproduction_command(argv: list[str]) -> str:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for predictive deadlift measurement."""
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser for the predictive deadlift measurement."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--out", type=Path, default=None, help="Output receipts.json path"
@@ -628,7 +628,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Rebuild the comparison table of the existing receipt; no solve",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for predictive deadlift measurement."""
+    args = build_parser().parse_args(argv)
 
     out_dir = args.out_dir
     if args.out:

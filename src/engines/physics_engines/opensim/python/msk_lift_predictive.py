@@ -46,6 +46,7 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_solvers import (
     _moco_weld_joints,
 )
 from src.shared.python.contracts import require
+from src.shared.python.core.constants import GRAVITY_FLOAT
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.motion_matching.same_input import InputBundle
 
@@ -206,7 +207,7 @@ class PredictiveDeadliftConfig:
     def residual_optimal_force_n(self) -> float:
         """Residual optimal force: ``residual_force_scale`` times total weight."""
         total = self.body_mass_kg + self.bar_mass_kg
-        return self.residual_force_scale * total * 9.80665
+        return self.residual_force_scale * total * GRAVITY_FLOAT
 
     def to_dict(self) -> dict[str, Any]:
         """Convert configuration to dictionary."""
@@ -820,7 +821,7 @@ def solve_predictive_deadlift(
 
     iters = int(solution.getNumIterations())
     obj = float(solution.getObjective())
-    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * 9.80665
+    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * GRAVITY_FLOAT
     res_peak, res_rms, res_ratio, res_assisted = _extract_residual_metrics(
         solution, tot_weight, config.residual_optimal_force_n()
     )
@@ -874,7 +875,7 @@ def format_predictive_receipt(
     """
     spec = create_predictive_deadlift_spec(config)
     comp_table = build_comparison_table(solve_summary, config, bundle_path)
-    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * 9.80665
+    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * GRAVITY_FLOAT
     warm_start = solve_summary.get("warm_start")
     strategy_name = "contact-warm-start" if warm_start else "contact-smoothstep"
     require(
