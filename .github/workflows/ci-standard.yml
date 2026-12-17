@@ -710,7 +710,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            # Full fetch: the runner diffs from the merge base, which the
+            # depth-1 fetches in earlier steps sever (#16806).
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              git fetch --no-tags --unshallow origin "$BASE_REF"
+            else
+              git fetch --no-tags origin "$BASE_REF"
+            fi
           fi
           python3 scripts/ci/run_code_quality_check.py
 
