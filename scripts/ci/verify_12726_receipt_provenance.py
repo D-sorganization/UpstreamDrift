@@ -90,7 +90,7 @@ _VERDICT_SCHEMA = "nsx97-provenance-gate-verdict/1"
 _LOCAL_MARKERS = (
     "/users/",
     "/home/",
-    "/tmp/",
+    "/tmp/",  # nosec B108 -- denylist literal; this path is never opened as a temp dir
     "file://",
     "%userprofile%",
     "$home",
