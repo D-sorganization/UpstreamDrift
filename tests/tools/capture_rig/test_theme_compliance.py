@@ -26,7 +26,6 @@ pytest.importorskip("PyQt6")
 pytest.importorskip("cv2")
 
 from PyQt6 import sip
-from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from src.shared.python.theme.colors import BUILTIN_THEMES
@@ -102,14 +101,16 @@ def _isolated_theme_manager() -> Iterator[ThemeManager]:
     try:
         yield manager
     finally:
+        if prior is not None:
+            # Persist the prior choice through this manager: re-emitting
+            # ``themeChanged`` on ``prior`` would fire slots that earlier tests'
+            # deleted windows left connected to it.
+            _forget_deleted_windows(manager)
+            manager.change_theme(prior_theme)
         ThemeManager.reset_instance()
         if prior is not None:
             ThemeManager._instance = prior
             _forget_deleted_windows(prior)
-            # Re-persist and restyle without re-emitting: receivers that earlier
-            # tests left on the singleton may wrap deleted C++ objects.
-            with QSignalBlocker(prior):
-                prior.change_theme(prior_theme)
 
 
 @pytest.fixture
@@ -172,34 +173,37 @@ def test_fixture_survives_a_singleton_orphaned_by_app_teardown() -> None:
         ThemeManager.reset_instance()
 
 
-def test_restoring_prior_singleton_does_not_signal_its_receivers() -> None:
-    """Restoring the prior singleton must not emit ``themeChanged`` on it.
+def test_fixture_teardown_does_not_fire_stale_theme_menu_slots() -> None:
+    """A deleted window's theme menu must not break the fixture's teardown.
 
-    Earlier tests on the same xdist worker leave slots connected to the
-    process-wide manager: the launcher's ``_on_theme_changed`` and the theme
-    menu's ``update_checkmarks`` closure over a ``QActionGroup``. Their C++
-    objects are deleted by then, so re-emitting on restore raised ``wrapped
-    C/C++ object ... has been deleted`` at this fixture's teardown (order
-    dependent: unit-test-gate shard 1/3 on PRs #16800 and #16823). The prior
-    manager's theme never changed (the test used a fresh instance), so the
-    restore only has to re-persist the setting, not broadcast it.
+    ``create_theme_menu`` connects an ``update_checkmarks`` closure to the
+    process-wide manager's ``themeChanged`` and never disconnects it. Once an
+    earlier test on the same xdist worker deleted that window, re-emitting
+    ``themeChanged`` on the restored manager raised ``RuntimeError: wrapped
+    C/C++ object of type QActionGroup has been deleted`` in the Qt event loop
+    at this fixture's teardown (unit-test-gate shard 1 on #16823).
     """
+    from PyQt6.QtWidgets import QMainWindow
+
+    from src.shared.python.theme.integration import create_theme_menu
+
     _app()
     ThemeManager.reset_instance()
     prior = ThemeManager.instance()
-    prior_theme = prior.get_current_theme_name()
-    other_theme = next(name for name in BUILTIN_THEMES if name != prior_theme)
-    received: list[str] = []
-    prior.themeChanged.connect(received.append)
+    window = QMainWindow()
+    create_theme_menu(window, window.menuBar())
+    sip.delete(window)
+    raised: list[BaseException] = []
+    previous_hook = sys.excepthook
+    sys.excepthook = lambda _type, value, _tb: raised.append(value)
     try:
         with _isolated_theme_manager() as manager:
-            manager.change_theme(other_theme)
-        assert received == []
+            manager.change_theme("Light")
         assert ThemeManager._instance is prior
-        assert prior.get_current_theme_name() == prior_theme
     finally:
-        prior.themeChanged.disconnect(received.append)
+        sys.excepthook = previous_hook
         ThemeManager.reset_instance()
+    assert raised == []
 
 
 def test_theme_manager_fixture_ignores_stale_singleton(
