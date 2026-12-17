@@ -67,18 +67,23 @@ class ViewerFixtureSettings:
 
 
 def load_viewer_fixture_settings(path: Path | None = None) -> ViewerFixtureSettings:
-    """Read the settings file (``ValueError`` when it is not a valid JSON object)."""
+    """Read the settings file (``ValueError`` when it is not a valid settings object)."""
     raw = json.loads((path or SETTINGS_PATH).read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("viewer fixture settings must be a JSON object")
-    return ViewerFixtureSettings(
-        title=raw["title"],
-        trunk_channel=raw["trunk_channel"],
-        position_unit=raw["position_unit"],
-        time_unit=raw["time_unit"],
-        run_labels=raw["run_labels"],
-        marker_labels=raw["marker_labels"],
-    )
+    try:
+        return ViewerFixtureSettings(
+            title=raw["title"],
+            trunk_channel=raw["trunk_channel"],
+            position_unit=raw["position_unit"],
+            time_unit=raw["time_unit"],
+            run_labels=raw["run_labels"],
+            marker_labels=raw["marker_labels"],
+        )
+    except KeyError as exc:
+        raise ValueError(
+            f"viewer fixture settings missing required key {exc.args[0]!r}"
+        ) from exc
 
 
 @lru_cache(maxsize=1)

@@ -171,6 +171,14 @@ def test_settings_file_must_be_a_json_object(tmp_path: Path) -> None:
         load_viewer_fixture_settings(path)
 
 
+def test_settings_file_missing_a_key_is_refused_by_value(tmp_path: Path) -> None:
+    """A settings object lacking a required key raises ValueError, not KeyError."""
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"title": "Only Title"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="trunk_channel"):
+        load_viewer_fixture_settings(path)
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
