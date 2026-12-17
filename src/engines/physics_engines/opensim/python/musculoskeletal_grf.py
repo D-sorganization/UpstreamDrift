@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.optimize import nnls
+from scipy.optimize import lsq_linear, nnls
 
 from src.engines.physics_engines.opensim.python.musculoskeletal_swing import (
     ROOT_COORDINATES,
@@ -47,6 +47,11 @@ DEFAULT_WRENCH_EQUALITY_SCALE = 1e4
 #: so regularization cannot trade away net-wrench preservation.
 MAX_TEMPORAL_TO_EQUALITY_RATIO = 1e-6
 MAX_RIDGE_TO_EQUALITY_RATIO = 1e-1
+#: A frame is refused when the regularized net-wrench residual exceeds the best
+#: residual any non-negative weights can reach by more than this fraction of the
+#: required-wrench norm. Regularization may choose among exact distributions but
+#: may not trade the wrench away.
+WRENCH_PRESERVATION_RTOL = 1e-4
 DEFAULT_CONTACT_HEIGHT_TOL_M = 0.12
 _FD_STEP = 1e-5
 
@@ -254,6 +259,26 @@ def _build_contact_nnls_system(
     return np.vstack(a_blocks), np.concatenate(b_blocks)
 
 
+def _require_wrench_preservation(
+    cols: np.ndarray, required: np.ndarray, residual: float
+) -> None:
+    """Refuse a frame whose regularization traded the net wrench away.
+
+    The best residual any non-negative weight vector can reach is solved without
+    regularization. The regularized residual may exceed it by at most
+    ``WRENCH_PRESERVATION_RTOL`` of the required-wrench norm; beyond that the
+    regularization, not the friction cone, is what limits the wrench.
+    """
+    best = lsq_linear(cols, required, bounds=(0.0, np.inf))
+    minimum = float(np.linalg.norm(cols @ best.x - required))
+    tolerance = WRENCH_PRESERVATION_RTOL * max(1.0, float(np.linalg.norm(required)))
+    if residual > minimum + tolerance:
+        raise PreconditionError(
+            "regularization degrades net-wrench preservation beyond tolerance",
+            (residual, minimum),
+        )
+
+
 def solve_contact_forces(
     required: np.ndarray,
     jacobians: np.ndarray,
@@ -285,7 +310,9 @@ def solve_contact_forces(
         is reported on that foot's first active point; all in ground axes.
 
     Raises:
-        ValueError: on inconsistent shapes or invalid regularization settings.
+        ValueError: on inconsistent shapes or invalid regularization settings,
+            or when the regularization degrades net-wrench preservation beyond
+            ``WRENCH_PRESERVATION_RTOL`` of the required-wrench norm.
     """
     if required.shape != (6,):
         raise PreconditionError("required must have shape (6,)", required.shape)
@@ -331,6 +358,7 @@ def solve_contact_forces(
     for slot, owner in enumerate(spin_owner):
         spin[owner] = lam[base + 2 * slot] - lam[base + 2 * slot + 1]
     residual = float(np.linalg.norm(cols @ lam - required))
+    _require_wrench_preservation(cols, required, residual)
     ensure(bool(np.all(forces[:, 1] >= -1e-9)), "vertical force must be >= 0", forces)
     return forces, spin, residual
 

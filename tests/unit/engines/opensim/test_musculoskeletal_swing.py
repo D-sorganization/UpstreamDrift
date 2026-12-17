@@ -17,6 +17,8 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_grf import (
     DEFAULT_RIDGE,
     DEFAULT_TEMPORAL_WEIGHT,
     DEFAULT_WRENCH_EQUALITY_SCALE,
+    MAX_RIDGE_TO_EQUALITY_RATIO,
+    MAX_TEMPORAL_TO_EQUALITY_RATIO,
     GroundReactionSettings,
     TemporalWrenchConfig,
     default_contact_points,
@@ -215,6 +217,50 @@ def test_temporal_wrench_config_stores_readonly_copy_of_prev_forces() -> None:
     assert cfg.prev_forces.flags.writeable is False
 
 
+def _lever_frame() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Two points on a ±0.1 m lever: exact split of ``sum F_y = 800`` is 650/150 N."""
+    jac = np.zeros((2, 3, 6))
+    jac[:, 1, 4] = 1.0
+    jac[0, 1, 3] = 0.1
+    jac[1, 1, 3] = -0.1
+    required = np.array([0.0, 0.0, 0.0, 50.0, 800.0, 0.0])
+    prev_forces = np.array([[0.0, 300.0, 0.0], [0.0, 300.0, 0.0]])
+    return jac, required, prev_forces
+
+
+def test_max_temporal_weight_preserves_net_wrench() -> None:
+    """At the largest accepted temporal weight the exact net wrench is kept."""
+    scale = DEFAULT_WRENCH_EQUALITY_SCALE
+    jac, required, prev_forces = _lever_frame()
+    forces, _, resid = solve_contact_forces(
+        required,
+        jac,
+        np.array([True, True]),
+        temporal=TemporalWrenchConfig(
+            prev_forces=prev_forces,
+            temporal_weight=MAX_TEMPORAL_TO_EQUALITY_RATIO * scale**2,
+            wrench_equality_scale=scale,
+        ),
+    )
+    assert resid < 1e-2
+    assert forces[0, 1] == pytest.approx(650.0, abs=0.05)
+    assert forces[1, 1] == pytest.approx(150.0, abs=0.05)
+
+
+def test_regularization_that_would_degrade_net_wrench_is_refused() -> None:
+    """The largest accepted ridge may not pull the wrench away from the exact split."""
+    scale = DEFAULT_WRENCH_EQUALITY_SCALE
+    jac, required, prev_forces = _lever_frame()
+    with pytest.raises(PreconditionError, match="net-wrench"):
+        solve_contact_forces(
+            required,
+            jac,
+            np.array([True, True]),
+            ridge=MAX_RIDGE_TO_EQUALITY_RATIO * scale**2,
+            temporal=TemporalWrenchConfig(prev_forces=prev_forces),
+        )
+
+
 def test_large_temporal_weight_cannot_degrade_net_wrench() -> None:
     """Large temporal_weight relative to wrench_equality_scale**2 is refused."""
     with pytest.raises(PreconditionError, match="temporal_weight"):
@@ -309,16 +355,18 @@ def test_default_wrench_equality_scale_achieves_near_zero_residual() -> None:
     jac[0, 1, 3] = 0.2
     jac[1, 1, 3] = -0.2
     active = np.array([True, True])
-    _, _, resid_unscaled = solve_contact_forces(
-        required,
-        jac,
-        active,
-        ridge=5e-2,
-        temporal=TemporalWrenchConfig(wrench_equality_scale=1.0),
-    )
+    # At unit equality scale the default ridge outranks the wrench block; the
+    # preservation guard refuses the frame instead of returning it.
+    with pytest.raises(PreconditionError, match="net-wrench"):
+        solve_contact_forces(
+            required,
+            jac,
+            active,
+            ridge=5e-2,
+            temporal=TemporalWrenchConfig(wrench_equality_scale=1.0),
+        )
     _, _, resid_scaled = solve_contact_forces(required, jac, active, ridge=5e-2)
     assert resid_scaled < 1e-6
-    assert resid_scaled < resid_unscaled * 1e-4
 
 
 def test_estimate_ground_reactions_forwards_temporal_weight_and_scale(

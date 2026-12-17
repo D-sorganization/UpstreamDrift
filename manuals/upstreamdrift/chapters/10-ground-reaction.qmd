@@ -96,17 +96,29 @@ on the two-point frame of
 `test_default_wrench_equality_scale_achieves_near_zero_residual`
 ($w = (0, 0, 0, 50, 800, 0)$, $\rho$ = `DEFAULT_RIDGE`):
 
-| $s$ | 1 | $10^2$ | $10^3$ | $10^4$ | $10^5$ |
-| --- | --- | --- | --- | --- | --- |
-| Residual $\lVert A\lambda - w \rVert$ | 6.76 | $7.8\times10^{-4}$ | $7.8\times10^{-6}$ | $7.8\times10^{-8}$ | $7.8\times10^{-10}$ |
-| Vertical forces (N) | 508.1 / 291.9 | 525.0 / 275.0 | 525 / 275 | 525 / 275 | 525 / 275 |
+| $s$ | $10^2$ | $10^3$ | $10^4$ | $10^5$ |
+| --- | --- | --- | --- | --- |
+| Residual $\lVert A\lambda - w \rVert$ | $7.8\times10^{-4}$ | $7.8\times10^{-6}$ | $7.8\times10^{-8}$ | $7.8\times10^{-10}$ |
+| Vertical forces (N) | 525.0 / 275.0 | 525 / 275 | 525 / 275 | 525 / 275 |
 
 At $s = 10^4$ the net wrench is met to well below any force a viewer or report
 resolves. The distribution matches the exact split. Raising $s$ further only
-worsens the conditioning of the stacked system. Where no non-negative,
-friction-limited solution exists, the scaling cannot create one. The residual
-is then reported, never hidden: `residual_norm` is always computed on the
-unscaled system $A\lambda - w_k$.
+worsens the conditioning of the stacked system. At $s = 1$ the same frame is
+refused by the preservation guard below (its residual would be 6.76). Where no
+non-negative, friction-limited solution exists, the scaling cannot create one.
+The residual is then reported, never hidden: `residual_norm` is always computed
+on the unscaled system $A\lambda - w_k$.
+
+The regularization is bounded and guarded. `temporal_weight` and `ridge` are
+capped at ratios of $s^2$ (`MAX_TEMPORAL_TO_EQUALITY_RATIO` and
+`MAX_RIDGE_TO_EQUALITY_RATIO`), and each frame is checked after the solve: the
+best net-wrench residual reachable by any non-negative weights is solved
+without regularization (`lsq_linear`), and a frame whose regularized residual
+exceeds it by more than `WRENCH_PRESERVATION_RTOL` ($10^{-4}$) of the
+required-wrench norm raises instead of returning a degraded wrench. With the
+default settings the guard never fires; it is what makes "exact net-wrench
+preservation" checkable rather than a hope. At the largest accepted temporal
+weight the two-point frame above still returns 649.99 / 150.01 N.
 
 Limitations: the split between feet and between heel and ball is statically
 indeterminate. The minimum-norm and temporal priors are assumptions, not
