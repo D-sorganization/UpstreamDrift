@@ -34,6 +34,10 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+# ADR-0062 D5: callers read the adapter capability before asking for zvcf/2.
+_ZVCF_V2_FEATURE = "compute_zvcf_v2"
+_CAPABILITY_METHOD = "counterfactual_capability"
+
 
 class FeatureCategory(str, Enum):
     """Categories for grouping features."""
@@ -176,13 +180,15 @@ _FEATURE_DEFINITIONS: list[FeatureDescriptor] = [
         return_type="np.ndarray (n_v,)",
         section="Section G1: ZTCF",
     ),
+    # ADR-0062 P2: the v1 ``compute_zvcf`` static baseline is registered under
+    # its versioned name ``zvbl/1``; the old name is not advertised (no alias).
     FeatureDescriptor(
-        name="compute_zvcf",
-        display_name="Zero-Velocity Counterfactual (ZVCF)",
-        description="Compute acceleration with zero velocities and zero applied "
-        "control, preserving configuration. Isolates gravity/configuration "
-        "effects from Coriolis/centrifugal and control. "
-        "Velocity-dependent drift = a_ZTCF - a_ZVCF.",
+        name="compute_zvbl",
+        display_name="Zero-Velocity Baseline (ZVBL)",
+        description="zvbl/1 = a(q, 0, 0): acceleration with zero velocities and "
+        "zero applied control, preserving configuration. Isolates "
+        "gravity/configuration effects from Coriolis/centrifugal and control. "
+        "Velocity-dependent drift = a_ZTCF - a_ZVBL.",
         category=FeatureCategory.COUNTERFACTUAL,
         requires_args=True,
         arg_specs=[
@@ -190,6 +196,35 @@ _FEATURE_DEFINITIONS: list[FeatureDescriptor] = [
                 "name": "q",
                 "type": "np.ndarray (n_q,)",
                 "description": "Joint positions",
+            },
+        ],
+        return_type="np.ndarray (n_v,)",
+        section="Section G2: ZVBL",
+    ),
+    FeatureDescriptor(
+        name=_ZVCF_V2_FEATURE,
+        display_name="Zero-Velocity Counterfactual (zvcf/2)",
+        description="zvcf/2 = a(q, v, tau) - a(q, v, 0) = H B tau: acceleration "
+        "attributable to the applied input at a fixed state (ADR-0062). "
+        "Available only when the engine certifies direct_operator or "
+        "same_branch; unsupported adapters fail closed.",
+        category=FeatureCategory.COUNTERFACTUAL,
+        requires_args=True,
+        arg_specs=[
+            {
+                "name": "q",
+                "type": "np.ndarray (n_q,)",
+                "description": "Joint positions",
+            },
+            {
+                "name": "v",
+                "type": "np.ndarray (n_v,)",
+                "description": "Joint velocities",
+            },
+            {
+                "name": "tau",
+                "type": "np.ndarray (n_u,)",
+                "description": "Applied actuator input",
             },
         ],
         return_type="np.ndarray (n_v,)",
@@ -479,6 +514,8 @@ class ControlFeaturesRegistry:
             if available and fd.name in ("set_shaft_properties", "get_shaft_state"):
                 # These have default implementations that return False/None
                 available = True  # Always available since default exists
+            if available and fd.name == _ZVCF_V2_FEATURE:
+                available = self._counterfactual_certified()
 
             features.append(
                 FeatureDescriptor(
@@ -495,6 +532,26 @@ class ControlFeaturesRegistry:
             )
 
         return features
+
+    def _counterfactual_certified(self) -> bool:
+        """Return True when the engine certifies a zvcf/2 operator (ADR-0062 D5).
+
+        An engine with no capability declaration, or one declaring
+        ``unsupported``, is not certified. A declaration that is not an
+        ``AdapterCapability`` violates the engine contract and raises.
+        """
+        from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
+
+        declare = getattr(self.engine, _CAPABILITY_METHOD, None)
+        if not callable(declare):
+            return False
+        capability = declare()
+        if not isinstance(capability, AdapterCapability):
+            raise TypeError(
+                f"{type(self.engine).__name__}.{_CAPABILITY_METHOD}() must return "
+                f"an AdapterCapability, got {type(capability).__name__}"
+            )
+        return capability is not AdapterCapability.UNSUPPORTED
 
     def _serialize_result(self, result: Any) -> Any:
         """Serialize a feature result for API responses.
