@@ -24,6 +24,7 @@ from src.motion_capture.rig.doctor import (
 )
 from src.motion_capture.rig.plan import RigPlan
 from src.motion_capture.rig.topology import CameraLocation
+from src.shared.python.core.contracts import PreconditionError
 
 pytestmark = pytest.mark.unit
 
@@ -168,6 +169,46 @@ def test_pnp_probe_never_issues_reset(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     assert calls and not any(_RESET.search(c) for c in calls)
     assert not _RESET.search(Path(doctor.__file__).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"Name": "USB Root Hub", "PNPDeviceID": FRESCO_HOST},
+        {
+            "Name": "USB Root Hub",
+            "PNPDeviceID": FRESCO_HOST,
+            "ConfigManagerErrorCode": None,
+        },
+        {
+            "Name": "USB Root Hub",
+            "PNPDeviceID": FRESCO_HOST,
+            "ConfigManagerErrorCode": 0,
+        },
+        {
+            "Name": "USB Root Hub",
+            "PNPDeviceID": FRESCO_HOST,
+            "ConfigManagerErrorCode": "10",
+        },
+        {
+            "Name": "USB Root Hub",
+            "PNPDeviceID": FRESCO_HOST,
+            "ConfigManagerErrorCode": True,
+        },
+        "USB Root Hub",
+    ],
+)
+def test_pnp_probe_fails_closed_on_malformed_rows(
+    monkeypatch: pytest.MonkeyPatch, row: object
+) -> None:
+    """A problem row without a real nonzero code must not read as a healthy device."""
+
+    def fake_run(cmd: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, json.dumps([row]), "")
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    with pytest.raises(PreconditionError, match="PnP row"):
+        doctor.query_pnp_problems()
 
 
 def test_cli_doctor_json_and_exit_code(
