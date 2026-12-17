@@ -135,6 +135,15 @@ def test_ac02_rejects_empty_overlapping_or_orphan_session_splits() -> None:
         ("external_ref", "raw/swing.trc.bz2"),
         ("external_ref", "raw/swing_01.c3d."),
         ("external_ref", "private_vault/cap_001.tar"),
+        ("external_ref", "file:/etc/cap.json"),
+        ("external_ref", "file:C:/cap.json"),
+        ("external_ref", "raw/swing.c3d "),
+        ("external_ref", "raw/swing.c3d\t"),
+        ("external_ref", "raw/swing.c3d?dl=1"),
+        ("external_ref", "raw/swing.c3d#x"),
+        ("external_ref", "raw/bundle.tgz"),
+        ("external_ref", "raw/bundle.rar"),
+        ("external_ref", "raw/bundle.zst"),
         ("subject_id", "john.doe @example.com"),
         ("subject_id", "Tiger_Woods_01"),
     ],
@@ -244,6 +253,14 @@ def test_ac06_cli_exits_two_on_undecodable_or_deeply_nested_input(
     nested = tmp_path / "nested.json"
     nested.write_text("[" * 100_000, encoding="utf-8")
     assert main([str(nested)]) == 2
+
+
+def test_ac06_cli_exits_two_on_oversized_integer_and_nul_path(tmp_path: Path) -> None:
+    oversized = tmp_path / "oversized_int.json"
+    oversized.write_text('{"n": ' + "9" * 5001 + "}", encoding="utf-8")
+    assert main([str(oversized)]) == 2
+
+    assert main(["a\x00b"]) == 2
 
 
 def test_ac06_loader_rejects_duplicate_keys(tmp_path: Path) -> None:

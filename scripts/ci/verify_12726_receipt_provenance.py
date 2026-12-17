@@ -22,8 +22,29 @@ FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
 )
 # Archives are refused outright: their contents cannot be audited for raw captures.
 FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
-    {".gz", ".zip", ".bz2", ".xz", ".7z", ".tar"}
+    {
+        ".gz",
+        ".zip",
+        ".bz2",
+        ".xz",
+        ".7z",
+        ".tar",
+        ".tgz",
+        ".tbz2",
+        ".txz",
+        ".tlz",
+        ".rar",
+        ".zst",
+        ".lz4",
+        ".lzma",
+        ".z",
+    }
 )
+# Any URI scheme (file:, http:, or a Windows drive letter like C:) is not a
+# POSIX-relative reference, even with a single slash.
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+# A POSIX-relative ref carries no whitespace, control characters, query or fragment.
+_REF_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f?#]")
 # The study protocol's earliest plausible capture date; anything older is bogus.
 MIN_CAPTURE_EPOCH_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=UTC)
 _VERDICT_SCHEMA = "nsx97-provenance-gate-verdict/1"
@@ -125,8 +146,13 @@ def _audit_capture(artifacts: object, subjects: object) -> tuple[str, ...]:
             ("/", "~")
         ):
             raise LeakageAuditError(f"external_ref {ref!r} is machine-local")
-        if "\\" in ref or "://" in ref or (ref[1:2] == ":" and ref[:1].isalpha()):
+        if "\\" in ref or _URI_SCHEME.match(ref):
             raise LeakageAuditError(f"external_ref {ref!r} must be POSIX-relative")
+        if _REF_FORBIDDEN_CHARS.search(ref):
+            raise LeakageAuditError(
+                f"external_ref {ref!r} must not contain whitespace, control "
+                "characters, '?' or '#'"
+            )
         suffixes = [s.casefold() for s in PurePosixPath(ref.rstrip(".")).suffixes]
         if any(s in FORBIDDEN_RAW_EXTS for s in suffixes):
             raise LeakageAuditError(f"external_ref {ref!r} commits a raw capture")
@@ -244,7 +270,11 @@ def verify_receipt_file(path: Path) -> ProvenanceGateVerdictV1:
         payload = json.loads(
             path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys
         )
-    except (OSError, UnicodeDecodeError, RecursionError, json.JSONDecodeError) as exc:
+    except ReceiptProvenanceError:
+        raise
+    except (OSError, ValueError, RecursionError) as exc:
+        # JSONDecodeError and UnicodeDecodeError are ValueError subclasses; an
+        # oversized integer literal or a NUL in the path is a bare ValueError.
         raise ReceiptProvenanceError(f"cannot load receipt {path}: {exc}") from exc
     return verify_receipt_payload(_map(payload, "receipt JSON root"))
 
