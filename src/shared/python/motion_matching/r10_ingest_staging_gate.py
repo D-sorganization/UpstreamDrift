@@ -1,0 +1,346 @@
+"""R10 staging-only datastore ingest manifest & realism__ parity gate (#12692)."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import importlib.util
+import json
+import math
+import os
+import re
+import tempfile
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+import numpy as np
+
+from src.shared.python.contracts import ContractViolationError
+
+REQUIRED_CLUBS: Final = frozenset({"canonical_driver", "canonical_7iron"})
+REQUIRED_ENGINES: Final = frozenset(
+    {"mujoco", "pinocchio", "drake", "opensim", "myosuite"}
+)
+CANONICAL_KEYFRAMES: Final = ("address", "top", "downswing", "impact", "finish")
+HELD_DRIVER_HEAD_RELPATH: Final[str] = "assets/club_heads/driver-head-460cc.xml"
+MAX_POSE_SPREAD_RAD: Final[float] = 2.5e-3
+EMPTY_SHA256: Final[str] = (
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
+SCHEMA_VERSION: Final[str] = "r10-staging-ingest-manifest/1"
+
+_STAGING_RE: Final = re.compile(r"^staging/r10/[a-z0-9._-]+(?:/[a-z0-9._-]+)*$")
+_CLEAN_RE: Final = re.compile(r"^[a-z0-9._-]+(?:/[a-z0-9._-]+)*$")
+_SHA_RE: Final = re.compile(r"^[0-9a-f]{64}$")
+_RAW_EXTS: Final = (".c3d", ".mat", ".mp4", ".mov", ".avi")
+_PRIV_PRE: Final = ("/users/", "/home/", "/tmp/", "file://", "\\\\", "//")
+_MIN_UTC: Final = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+class R10StagingContractError(ContractViolationError, ValueError):
+    """Base contract violation for R10 staging ingest."""
+
+    def __init__(self, message: str, value: Any = None) -> None:
+        super().__init__("r10-staging", message, value)
+
+
+class R10StagingPathError(R10StagingContractError): ...
+
+
+class R10StagingBundleError(R10StagingContractError): ...
+
+
+class R10ContactSheetParityError(R10StagingContractError): ...
+
+
+class R10HeldAssetViolationError(R10StagingContractError): ...
+
+
+class R10ProvenanceDelegationError(R10StagingContractError): ...
+
+
+@dataclass(frozen=True, slots=True)
+class ContactSheetPanelSpecV1:
+    """Per-engine realism__ contact-sheet receipt and parity metrics."""
+
+    engine_id: str
+    contact_sheet_relpath: str
+    sheet_sha256: str
+    sheet_size_bytes: int
+    keyframe_labels: tuple[str, ...]
+    keyframe_indices: tuple[int, ...]
+    tile_pixel_stds: np.ndarray
+    adjacent_tile_l1_deltas: np.ndarray
+    cross_engine_pose_spread_rad: float
+
+
+@dataclass(frozen=True, slots=True)
+class StagingClubBundleV1:
+    """Staged canonical club bundle and provenance payload."""
+
+    club_id: str
+    frame_id: str
+    units: str
+    npz_relpath: str
+    npz_sha256: str
+    npz_size_bytes: int
+    provenance_relpath: str
+    provenance_sha256: str
+    provenance_size_bytes: int
+    clubhead_asset_relpath: str
+    clubhead_access_mode: str
+    clubhead_asset_sha256: str
+    provenance_payload: Mapping[str, object]
+    contact_sheet_panels: tuple[ContactSheetPanelSpecV1, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class R10StagingIngestManifestV1:
+    """Sealed R10 staging-only ingest manifest."""
+
+    schema_version: str
+    write_mode: str
+    live_datastore_write_permitted: bool
+    coordinate_frame: str
+    units: str
+    pinned_driver_head_sha256: str
+    generated_at_utc: str
+    clubs: Mapping[str, Mapping[str, object]]
+    manifest_sha256: str
+
+
+def _pos_int(v: Any, name: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+        raise R10StagingBundleError(f"{name} <= 0", v)
+    return v
+
+
+def _f64_scalar(v: Any, name: str) -> float:
+    if isinstance(v, (bool, np.bool_)) or not isinstance(
+        v, (int, float, np.integer, np.floating)
+    ):
+        raise R10StagingContractError(f"{name} not real", v)
+    out = float(v)
+    if not math.isfinite(out):
+        raise R10StagingContractError(f"{name} not finite", v)
+    return 0.0 if out == 0.0 else out
+
+
+def _f64_vec(arr: Any, name: str, n: int) -> np.ndarray:
+    if isinstance(arr, (bool, np.bool_, str, bytes)):
+        raise R10StagingContractError(f"{name} not 1D numeric")
+    raw = np.asarray(arr)
+    ok = np.issubdtype(raw.dtype, np.integer) or np.issubdtype(raw.dtype, np.floating)
+    if (
+        np.issubdtype(raw.dtype, np.bool_)
+        or not ok
+        or raw.shape != (n,)
+        or not bool(np.all(np.isfinite(raw)))
+    ):
+        raise R10StagingContractError(f"{name} invalid array")
+    out = np.array(raw, dtype=np.float64, copy=True)
+    out[out == 0.0] = 0.0
+    out.setflags(write=False)
+    return out
+
+
+def _hex64(v: Any, name: str) -> str:
+    if not isinstance(v, str) or not _SHA_RE.match(v) or v == EMPTY_SHA256:
+        raise R10StagingBundleError(f"{name} bad sha256", v)
+    return v
+
+
+def _staging_path(p: Any, name: str) -> str:
+    if not isinstance(p, str) or not p:
+        raise R10StagingPathError(f"{name} empty", p)
+    low = p.lower()
+    if (
+        "\\" in p
+        or ".." in p.split("/")
+        or (len(p) >= 2 and p[1] == ":")
+        or low.startswith(_PRIV_PRE)
+        or low.endswith(_RAW_EXTS)
+        or not _STAGING_RE.match(p)
+    ):
+        raise R10StagingPathError(f"{name} forbidden", p)
+    return p
+
+
+def _default_provenance_validator(payload: Mapping[str, object]) -> None:
+    script = (
+        Path(__file__).resolve().parents[4] / "scripts" / "check_swing_provenance.py"
+    )
+    spec = importlib.util.spec_from_file_location("check_swing_provenance", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load {script}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.assess_provenance(payload)
+    if res.missing or res.unrecoverable:
+        raise ValueError(f"provenance failed: {res.missing}, {res.status}")
+
+
+def _validate_panels(
+    panels: tuple[ContactSheetPanelSpecV1, ...],
+) -> tuple[float, list[dict[str, object]]]:
+    seen, max_spread, out = [], 0.0, []
+    for p in panels:
+        seen.append(p.engine_id)
+        rp = _staging_path(p.contact_sheet_relpath, "contact_sheet_relpath")
+        base = rp.rsplit("/", 1)[-1]
+        if not base.startswith("realism__") or not base.endswith(".png"):
+            raise R10ContactSheetParityError("must be realism__*.png", rp)
+        _hex64(p.sheet_sha256, "sheet_sha256")
+        _pos_int(p.sheet_size_bytes, "sheet_size_bytes")
+        if p.keyframe_labels != CANONICAL_KEYFRAMES:
+            raise R10ContactSheetParityError("keyframe_labels mismatch")
+        ix = p.keyframe_indices
+        bad_ix = any(isinstance(i, bool) or not isinstance(i, int) for i in ix)
+        if len(ix) != 5 or bad_ix or ix[0] < 0 or list(ix) != sorted(set(ix)):
+            raise R10ContactSheetParityError("keyframe_indices invalid")
+        stds = _f64_vec(p.tile_pixel_stds, "tile_pixel_stds", 5)
+        deltas = _f64_vec(p.adjacent_tile_l1_deltas, "adjacent_tile_l1_deltas", 4)
+        if float(np.min(stds)) < 1.0 or float(np.min(deltas)) < 1.0:
+            raise R10ContactSheetParityError("tiles lack variance/delta >= 1.0")
+        sp = _f64_scalar(p.cross_engine_pose_spread_rad, "cross_engine_pose_spread_rad")
+        if not 0.0 <= sp <= MAX_POSE_SPREAD_RAD:
+            raise R10ContactSheetParityError(f"cross_engine_pose_spread_rad {sp}")
+        max_spread = max(max_spread, sp)
+        rec_p = asdict(p)
+        rec_p["cross_engine_pose_spread_rad"] = sp
+        for k in list(rec_p)[4:8]:
+            rec_p.pop(k)
+        out.append(rec_p)
+    if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
+        raise R10ContactSheetParityError(
+            f"missing/extra engines: {sorted(REQUIRED_ENGINES - set(seen))}"
+        )
+    out.sort(key=lambda item: str(item["engine_id"]))
+    return max_spread, out
+
+
+def _validate_bundle(
+    b: StagingClubBundleV1, pinned_sha: str, val: Callable[[Mapping[str, object]], None]
+) -> dict[str, object]:
+    if b.frame_id != "z_up_rh" or b.units != "SI":
+        raise R10StagingBundleError("requires z_up_rh and SI")
+    npz_p = _staging_path(b.npz_relpath, "npz_relpath")
+    prov_p = _staging_path(b.provenance_relpath, "provenance_relpath")
+    if not npz_p.endswith(".npz") or not prov_p.endswith(".provenance.json"):
+        raise R10StagingBundleError("bad bundle extension")
+    for k in ("npz_sha256", "provenance_sha256"):
+        _hex64(getattr(b, k), k)
+    for k in ("npz_size_bytes", "provenance_size_bytes"):
+        _pos_int(getattr(b, k), k)
+    asset_sha = _hex64(b.clubhead_asset_sha256, "clubhead_asset_sha256")
+    if b.clubhead_access_mode != "readonly":
+        raise R10HeldAssetViolationError("HELD_DRIVER_HEAD requires readonly")
+    if b.club_id == "canonical_driver":
+        if (
+            b.clubhead_asset_relpath != HELD_DRIVER_HEAD_RELPATH
+            or not hmac.compare_digest(asset_sha, pinned_sha)
+        ):
+            raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
+    elif not _CLEAN_RE.match(b.clubhead_asset_relpath):
+        raise R10StagingPathError(
+            "bad clubhead_asset_relpath", b.clubhead_asset_relpath
+        )
+    try:
+        val(b.provenance_payload)
+    except Exception as exc:
+        raise R10ProvenanceDelegationError(f"provenance failed: {exc}") from exc
+    max_spread, panels_out = _validate_panels(b.contact_sheet_panels)
+    rec = asdict(b)
+    rec.pop("club_id", None)
+    rec.pop("provenance_payload", None)
+    rec.update(
+        provenance_verified=True,
+        max_pose_spread_rad=max_spread,
+        contact_sheet_panels=panels_out,
+    )
+    return rec
+
+
+def _seal_bytes(body: Mapping[str, object]) -> bytes:
+    return json.dumps(
+        body, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+
+
+def build_r10_staging_manifest(
+    bundles: Iterable[StagingClubBundleV1],
+    *,
+    pinned_driver_head_sha256: str,
+    generated_at_utc: str,
+    write_mode: str = "staging_only",
+    live_datastore_write_permitted: bool = False,
+    provenance_validator: Callable[[Mapping[str, object]], None] | None = None,
+) -> R10StagingIngestManifestV1:
+    """Validate paired canonical club bundles and seal an R10 staging-only manifest."""
+    if write_mode != "staging_only" or live_datastore_write_permitted is not False:
+        raise R10StagingPathError("R10 gate is staging_only")
+    pinned_sha = _hex64(pinned_driver_head_sha256, "pinned_driver_head_sha256")
+    if (
+        not isinstance(generated_at_utc, str)
+        or not generated_at_utc.endswith("Z")
+        or datetime.fromisoformat(generated_at_utc.replace("Z", "+00:00")) < _MIN_UTC
+    ):
+        raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
+    val = provenance_validator or _default_provenance_validator
+    blist = list(bundles)
+    cids = [b.club_id for b in blist]
+    if len(cids) != len(REQUIRED_CLUBS) or set(cids) != REQUIRED_CLUBS:
+        raise R10StagingBundleError(f"clubs must match {sorted(REQUIRED_CLUBS)}", cids)
+    clubs_out = {
+        b.club_id: _validate_bundle(b, pinned_sha, val)
+        for b in sorted(blist, key=lambda x: x.club_id)
+    }
+    body: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "write_mode": "staging_only",
+        "live_datastore_write_permitted": False,
+        "coordinate_frame": "z_up_rh",
+        "units": "SI",
+        "pinned_driver_head_sha256": pinned_sha,
+        "generated_at_utc": generated_at_utc,
+        "clubs": clubs_out,
+    }
+    return R10StagingIngestManifestV1(
+        **body, manifest_sha256=hashlib.sha256(_seal_bytes(body)).hexdigest()
+    )
+
+
+def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
+    """Verify the manifest SHA-256 seal in constant time."""
+    body = asdict(manifest)
+    body.pop("manifest_sha256", None)
+    return hmac.compare_digest(
+        hashlib.sha256(_seal_bytes(body)).hexdigest(), manifest.manifest_sha256
+    )
+
+
+def write_r10_staging_manifest(
+    manifest: R10StagingIngestManifestV1, output_path: Path
+) -> Path:
+    """Atomically write a verified R10 staging manifest to ``output_path``."""
+    if not verify_r10_staging_manifest_digest(manifest):
+        raise R10StagingContractError("invalid manifest digest")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as h:
+            h.write(
+                json.dumps(asdict(manifest), indent=2, sort_keys=True, allow_nan=False)
+                + "\n"
+            )
+            h.flush()
+            os.fsync(h.fileno())
+        os.replace(tmp, output_path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    return output_path

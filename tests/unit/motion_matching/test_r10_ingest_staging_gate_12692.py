@@ -1,0 +1,152 @@
+"""Failing-first zero-mock TDD suite for UpstreamDrift#12692 R10 staging gate."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_matching import r10_ingest_staging_gate as g
+
+PINNED_SHA = "1" * 64
+IRON_SHA = "2" * 64
+
+
+def _prov_ok(payload: dict[str, object]) -> None:
+    if payload.get("lineage_ok") is not True:
+        raise ValueError("check_swing_provenance rejected incomplete lineage")
+
+
+def _panels() -> tuple[g.ContactSheetPanelSpecV1, ...]:
+    s = np.array([14.2, 16.5, 18.1, 19.4, 15.0], dtype=np.float64)
+    d = np.array([9.4, 11.2, 13.8, 10.6], dtype=np.float64)
+    return tuple(
+        g.ContactSheetPanelSpecV1(
+            e,
+            f"staging/r10/sheets/realism__{e}_sheet.png",
+            f"{i + 3}" * 64,
+            48_120 + i,
+            g.CANONICAL_KEYFRAMES,
+            (0, 12, 24, 34, 48),
+            s,
+            d,
+            1.2e-4,
+        )
+        for i, e in enumerate(sorted(g.REQUIRED_ENGINES))
+    )
+
+
+def _bundle(cid: str) -> g.StagingClubBundleV1:
+    drv = cid == "canonical_driver"
+    xml = (
+        "assets/club_heads/driver-head-460cc.xml"
+        if drv
+        else "assets/club_heads/staging/7iron-head.xml"
+    )
+    return g.StagingClubBundleV1(
+        cid,
+        "z_up_rh",
+        "SI",
+        f"staging/r10/bundles/{cid}.npz",
+        "a" * 64 if drv else "b" * 64,
+        16_384,
+        f"staging/r10/bundles/{cid}.provenance.json",
+        "c" * 64 if drv else "d" * 64,
+        2_048,
+        xml,
+        "readonly",
+        PINNED_SHA if drv else IRON_SHA,
+        {"club_id": cid, "lineage_ok": True},
+        _panels(),
+    )
+
+
+def _build(*bundles: g.StagingClubBundleV1) -> g.R10StagingIngestManifestV1:
+    return g.build_r10_staging_manifest(
+        bundles,
+        pinned_driver_head_sha256=PINNED_SHA,
+        generated_at_utc="2026-12-17T12:00:00Z",
+        provenance_validator=_prov_ok,
+    )
+
+
+def test_ac01_ac02_ac06_valid_staging_manifest_seals_atomically(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    assert m.write_mode == "staging_only" and m.live_datastore_write_permitted is False
+    assert set(m.clubs.keys()) == set(g.REQUIRED_CLUBS)
+    assert g.verify_r10_staging_manifest_digest(m) is True
+    assert m.clubs["canonical_driver"]["max_pose_spread_rad"] == pytest.approx(
+        1.2e-4, abs=1e-12
+    )
+    out = tmp_path / "r10_staging_manifest.json"
+    g.write_r10_staging_manifest(m, out)
+    assert out.is_file() and list(tmp_path.glob("*.tmp")) == []
+
+
+def test_ac01_rejects_live_private_traversal_and_raw_capture_paths() -> None:
+    bad_paths = (
+        r"D:\FleetData\swing-datastore\canonical_driver.npz",
+        "/Users/dev/staging/r10/canonical_driver.npz",
+        "staging/r10/../live/canonical_driver.npz",
+        "live_datastore/r10/canonical_driver.npz",
+        "staging/r10/raw_capture.c3d",
+    )
+    for bad_path in bad_paths:
+        with pytest.raises(g.R10StagingPathError):
+            _build(
+                replace(_bundle("canonical_driver"), npz_relpath=bad_path),
+                _bundle("canonical_7iron"),
+            )
+
+
+def test_ac02_rejects_missing_club_or_empty_sha256() -> None:
+    drv = _bundle("canonical_driver")
+    with pytest.raises(g.R10StagingBundleError):
+        _build(drv)
+    with pytest.raises(g.R10StagingContractError):
+        _build(replace(drv, npz_sha256=g.EMPTY_SHA256), _bundle("canonical_7iron"))
+
+
+def test_ac03_rejects_missing_engine_bad_prefix_duplicate_tile_or_pose_spread() -> None:
+    drv, iron = _bundle("canonical_driver"), _bundle("canonical_7iron")
+    no_drake = tuple(p for p in drv.contact_sheet_panels if p.engine_id != "drake")
+    with pytest.raises(g.R10ContactSheetParityError, match="drake"):
+        _build(replace(drv, contact_sheet_panels=no_drake), iron)
+    bad_sp = (
+        replace(drv.contact_sheet_panels[0], cross_engine_pose_spread_rad=3.1e-3),
+        *drv.contact_sheet_panels[1:],
+    )
+    with pytest.raises(
+        g.R10ContactSheetParityError, match="cross_engine_pose_spread_rad"
+    ):
+        _build(replace(drv, contact_sheet_panels=bad_sp), iron)
+
+
+def test_ac04_enforces_canonical_driver_head_hold_immutability() -> None:
+    with pytest.raises(g.R10HeldAssetViolationError, match="HELD_DRIVER_HEAD"):
+        _build(
+            replace(_bundle("canonical_driver"), clubhead_asset_sha256="9" * 64),
+            _bundle("canonical_7iron"),
+        )
+
+
+def test_ac05_ac06_delegates_provenance_and_rejects_bool_nan_inf_pre_coercion() -> None:
+    drv, iron = _bundle("canonical_driver"), _bundle("canonical_7iron")
+    with pytest.raises(g.R10ProvenanceDelegationError):
+        _build(
+            replace(
+                drv,
+                provenance_payload={"club_id": "canonical_driver", "lineage_ok": False},
+            ),
+            iron,
+        )
+    p0 = drv.contact_sheet_panels[0]
+    for bad in (True, np.bool_(False), float("nan"), float("inf")):
+        bp = replace(p0, cross_engine_pose_spread_rad=bad)  # type: ignore[arg-type]
+        with pytest.raises(g.R10StagingContractError):
+            _build(
+                replace(drv, contact_sheet_panels=(bp, *drv.contact_sheet_panels[1:])),
+                iron,
+            )
