@@ -1,0 +1,176 @@
+"""Failing-first zero-mock TDD suite for UpstreamDrift#12726 receipt provenance gate."""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import pytest
+
+from scripts.ci.verify_12726_receipt_provenance import (
+    EMPTY_SHA256,
+    LeakageAuditError,
+    NonCircularityError,
+    ProvenanceHashError,
+    SessionSplitIntegrityError,
+    compute_receipt_sha256,
+    main,
+    verify_receipt_payload,
+)
+
+SHA_A = "a" * 64
+SHA_B = "b" * 64
+
+
+def _valid_receipt() -> dict[str, object]:
+    payload: dict[str, object] = {
+        "schema_version": "nsx97-private-capture-receipt/1",
+        "issue_ref": "UpstreamDrift#12726",
+        "data_origin": "private_anonymous_capture",
+        "is_synthetic": False,
+        "capture_epoch_utc": "2026-11-15T18:00:00Z",
+        "subject_ids": ["anon_s001", "anon_s002"],
+        "capture_artifacts": [
+            {
+                "artifact_id": "cap_001",
+                "session_id": "sess_cal_01",
+                "subject_id": "anon_s001",
+                "external_ref": "private_vault/cohort_2026_q4/cap_001.sha256_ref",
+                "sha256": SHA_A,
+                "size_bytes": 245760,
+            },
+            {
+                "artifact_id": "cap_002",
+                "session_id": "sess_eval_01",
+                "subject_id": "anon_s002",
+                "external_ref": "private_vault/cohort_2026_q4/cap_002.sha256_ref",
+                "sha256": SHA_B,
+                "size_bytes": 311296,
+            },
+        ],
+        "session_split": {
+            "calibration_session_ids": ["sess_cal_01"],
+            "evaluation_session_ids": ["sess_eval_01"],
+        },
+        "non_circularity": {
+            "non_circular_fit": True,
+            "manifold_fit_session_ids": ["sess_cal_01"],
+            "reference_basis": "calibration_split_jacobian_v1",
+        },
+    }
+    payload["receipt_sha256"] = compute_receipt_sha256(payload)
+    return payload
+
+
+def test_ac01_valid_receipt_passes_and_tamper_fails_closed() -> None:
+    receipt = _valid_receipt()
+    verdict = verify_receipt_payload(receipt)
+    assert verdict.passed is True
+    assert verdict.artifact_count == 2
+    assert verdict.receipt_sha256 == receipt["receipt_sha256"]
+
+    tampered = copy.deepcopy(receipt)
+    tampered["capture_artifacts"][0]["size_bytes"] = 245761  # type: ignore[index]
+    with pytest.raises(ProvenanceHashError, match="receipt_sha256"):
+        verify_receipt_payload(tampered)
+
+
+@pytest.mark.parametrize(
+    "bad_sha,bad_size",
+    [
+        (EMPTY_SHA256, 1024),
+        ("e3b0c442" + "0" * 56, 1024),
+        ("A" * 64, 1024),
+        ("not-hex", 1024),
+        (SHA_A, 0),
+        (SHA_A, True),
+    ],
+)
+def test_ac01_rejects_empty_sha_malformed_hash_and_invalid_size(
+    bad_sha: str, bad_size: object
+) -> None:
+    receipt = _valid_receipt()
+    receipt["capture_artifacts"][0]["sha256"] = bad_sha  # type: ignore[index]
+    receipt["capture_artifacts"][0]["size_bytes"] = bad_size  # type: ignore[index]
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(ProvenanceHashError):
+        verify_receipt_payload(receipt)
+
+
+def test_ac02_rejects_empty_overlapping_or_orphan_session_splits() -> None:
+    overlap = _valid_receipt()
+    overlap["session_split"] = {
+        "calibration_session_ids": ["sess_cal_01", "sess_eval_01"],
+        "evaluation_session_ids": ["sess_eval_01"],
+    }
+    overlap["receipt_sha256"] = compute_receipt_sha256(overlap)
+    with pytest.raises(SessionSplitIntegrityError, match="disjoint"):
+        verify_receipt_payload(overlap)
+
+    empty_eval = _valid_receipt()
+    empty_eval["session_split"] = {
+        "calibration_session_ids": ["sess_cal_01", "sess_eval_01"],
+        "evaluation_session_ids": [],
+    }
+    empty_eval["receipt_sha256"] = compute_receipt_sha256(empty_eval)
+    with pytest.raises(SessionSplitIntegrityError, match="non-empty"):
+        verify_receipt_payload(empty_eval)
+
+
+@pytest.mark.parametrize(
+    "field_mut",
+    [
+        ("external_ref", "data/raw/swing_01.c3d"),
+        ("external_ref", "captures/session_01.mat"),
+        ("external_ref", "/Users/athlete/captures/cap_001.json"),
+        ("external_ref", r"C:\Users\dev\captures\cap_001.json"),
+        ("external_ref", "file:///home/user/cap_001.json"),
+        ("external_ref", "../outside/cap_001.json"),
+        ("subject_id", "john.doe @example.com"),
+        ("subject_id", "Tiger_Woods_01"),
+    ],
+)
+def test_ac03_rejects_raw_capture_local_paths_and_pii(
+    field_mut: tuple[str, str],
+) -> None:
+    key, bad_val = field_mut
+    receipt = _valid_receipt()
+    receipt["capture_artifacts"][0][key] = bad_val  # type: ignore[index]
+    if key == "subject_id":
+        receipt["subject_ids"] = [bad_val, "anon_s002"]
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(LeakageAuditError):
+        verify_receipt_payload(receipt)
+
+
+@pytest.mark.parametrize(
+    "mut_kind", ["synthetic_flag", "wrong_origin", "circular_eval_fit", "epoch_zero"]
+)
+def test_ac04_ac05_rejects_synthetic_substitution_circularity_and_epoch_zero(
+    mut_kind: str,
+) -> None:
+    receipt = _valid_receipt()
+    if mut_kind == "synthetic_flag":
+        receipt["is_synthetic"] = True
+    elif mut_kind == "wrong_origin":
+        receipt["data_origin"] = "model_scenario"
+    elif mut_kind == "circular_eval_fit":
+        receipt["non_circularity"]["manifold_fit_session_ids"] = ["sess_eval_01"]  # type: ignore[index]
+    else:
+        receipt["capture_epoch_utc"] = "1970-01-01T00:00:00Z"
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(NonCircularityError):
+        verify_receipt_payload(receipt)
+
+
+def test_ac06_cli_exits_zero_on_valid_and_nonzero_on_invalid(tmp_path: Path) -> None:
+    good_file = tmp_path / "valid_receipt.json"
+    good_file.write_text(json.dumps(_valid_receipt(), sort_keys=True), encoding="utf-8")
+    assert main([str(good_file)]) == 0
+
+    bad = _valid_receipt()
+    bad["is_synthetic"] = True
+    bad["receipt_sha256"] = compute_receipt_sha256(bad)
+    bad_file = tmp_path / "bad_receipt.json"
+    bad_file.write_text(json.dumps(bad, sort_keys=True), encoding="utf-8")
+    assert main([str(bad_file)]) == 2
