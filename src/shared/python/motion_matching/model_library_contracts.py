@@ -19,6 +19,7 @@ from src.shared.python.model_appearance.canonical_golfer_gate import (
     plant_hash as compute_plant_hash,
     require_canonical_golfer,
 )
+from src.shared.python.motion_matching.jobs.io_atomic import atomic_write_bytes
 
 SCHEMA_VERSION = "model-library/1.0.0"
 MANIFEST_FILENAME = "manifest.json"
@@ -261,19 +262,30 @@ def _parse_artifact(d: Mapping[str, Any]) -> tuple[str, LibraryArtifact]:
     raise ArtifactIntegrityError(f"unknown artifact record_kind {kind!r}")
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
-    """Write canonical JSON to disk and return the path."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _json_bytes(payload: Mapping[str, Any]) -> bytes:
+    """Return the canonical JSON encoding written for every library file."""
     text = json.dumps(_to_plain(payload), sort_keys=True, indent=2, allow_nan=False)
-    path.write_text(text + "\n", encoding="utf-8")
-    return path
+    return (text + "\n").encode("utf-8")
+
+
+def _write_json(path: Path, payload: Mapping[str, Any]) -> Path:
+    """Write canonical JSON to disk atomically and return the path."""
+    return atomic_write_bytes(path, _json_bytes(payload))
+
+
+def artifact_path(root: Path, artifact: LibraryArtifact) -> Path:
+    """Return the content-addressed path ``save_artifact`` writes ``artifact`` to."""
+    return root / _DIRS[_KIND_OF[type(artifact)]] / f"{artifact.content_sha256}.json"
+
+
+def artifact_bytes(artifact: LibraryArtifact) -> bytes:
+    """Return the exact bytes ``save_artifact`` writes for ``artifact``."""
+    return _json_bytes({**_to_plain(artifact), "record_kind": _KIND_OF[type(artifact)]})
 
 
 def save_artifact(root: Path, artifact: LibraryArtifact) -> Path:
     """Write an immutable artifact under its content-addressed path in root."""
-    kind = _KIND_OF[type(artifact)]
-    payload = {**_to_plain(artifact), "record_kind": kind}
-    return _write_json(root / _DIRS[kind] / f"{artifact.content_sha256}.json", payload)
+    return atomic_write_bytes(artifact_path(root, artifact), artifact_bytes(artifact))
 
 
 @dataclass(frozen=True)

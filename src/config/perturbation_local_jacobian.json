@@ -1,0 +1,8 @@
+{
+  "schema_version": "perturbation-local-jacobian/1",
+  "issue_ref": "#16159",
+  "bounds_status": "provisional",
+  "bounds_basis": "No cited source. max_relative_asymmetry bounds |s_plus - s_minus| / max(|s_plus|, |s_minus|, slope_floor), the disagreement between the one-sided slopes either side of the anchor; 0.1 accepts a 10 % change of slope across the probe, an engineering placeholder for 'locally linear' until the first native-replay wave measures it. slope_floor (feature units per normalized coefficient) keeps a feature that barely responds from turning round-off into a large relative disagreement; it applies across features in the phase-local normalized basis and is a placeholder.",
+  "max_relative_asymmetry": 0.1,
+  "slope_floor": 1e-9
+}

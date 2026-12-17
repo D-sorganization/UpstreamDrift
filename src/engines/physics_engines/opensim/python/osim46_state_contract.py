@@ -84,24 +84,35 @@ def _finite_time(time_s: object) -> float:
     return value
 
 
-def _frozen_vector(name: str, values: Sequence[float] | NDArray[Any]) -> FloatVector:
-    """Return a read-only float64 copy of one 1-D state vector."""
+def frozen_real_array(name: str, values: object, *, ndim: int) -> FloatVector:
+    """Return a read-only float64 copy of a finite real ``ndim``-D array.
+
+    Booleans are rejected before coercion, then non-real dtypes, the wrong
+    number of dimensions, and NaN or infinities. The caller's buffer is never
+    aliased.
+    """
     # Inspect elements as Python objects first: ``np.asarray([True, 0.5])`` would
     # already have coerced the bool to 1.0.
     elements = np.asarray(values, dtype=object).ravel()
     if any(_is_bool(item) for item in elements):
         raise OpenSim46NumericError(f"{name} must not hold booleans", name)
     raw = np.asarray(values)
-    if raw.ndim != 1 or raw.dtype.kind not in "iuf":
+    if raw.ndim != ndim or raw.dtype.kind not in "iuf":
         raise OpenSim46NumericError(
-            f"{name} must be a 1-D real vector, got dtype {raw.dtype} ndim {raw.ndim}",
+            f"{name} must be a {ndim}-D real array, got dtype {raw.dtype} "
+            f"ndim {raw.ndim}",
             name,
         )
-    vector = np.array(raw, dtype=np.float64, copy=True)
-    if not np.all(np.isfinite(vector)):
+    array = np.array(raw, dtype=np.float64, copy=True)
+    if not np.all(np.isfinite(array)):
         raise OpenSimNonFiniteStateError(f"{name} must be finite", name)
-    vector.flags.writeable = False
-    return vector
+    array.flags.writeable = False
+    return array
+
+
+def _frozen_vector(name: str, values: Sequence[float] | NDArray[Any]) -> FloatVector:
+    """Return a read-only float64 copy of one 1-D state vector."""
+    return frozen_real_array(name, values, ndim=1)
 
 
 def _stage_rank(label: str, rank: object) -> int:
