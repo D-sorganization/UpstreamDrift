@@ -83,11 +83,24 @@ class LocalJacobianSettings:
     slope_floor: float
     bounds_status: str
 
+    def __post_init__(self) -> None:
+        """Hold every construction to the settings file's contract (also ``-O``)."""
+        for name, positive in (
+            ("max_relative_asymmetry", True),
+            ("slope_floor", False),
+        ):
+            number = _require_real(getattr(self, name), name, positive=positive)
+            object.__setattr__(self, name, number)  # frozen: store the checked float
+        if not isinstance(self.bounds_status, str) or (
+            self.bounds_status not in BOUNDS_STATUSES
+        ):
+            raise LocalJacobianError(
+                f"bounds_status must be one of {BOUNDS_STATUSES}, "
+                f"got {self.bounds_status!r}"
+            )
 
-def _require_real(raw: dict[str, Any], key: str, *, positive: bool) -> float:
-    if key not in raw:
-        raise LocalJacobianError(f"missing setting {key}")
-    value = raw[key]
+
+def _require_real(value: object, key: str, *, positive: bool) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LocalJacobianError(f"{key} must be a real number, got {value!r}")
     number = float(value)
@@ -97,26 +110,32 @@ def _require_real(raw: dict[str, Any], key: str, *, positive: bool) -> float:
     return number
 
 
+def _require_key(raw: dict[str, Any], key: str) -> Any:
+    if key not in raw:
+        raise LocalJacobianError(f"missing setting {key}")
+    return raw[key]
+
+
 def load_local_jacobian_settings(
     path: Path = LOCAL_JACOBIAN_CONFIG_PATH,
 ) -> LocalJacobianSettings:
     """Load and validate the local Jacobian settings file.
 
     Raises:
-        LocalJacobianError: on a wrong schema or status, a missing key or a value
-            outside its documented range.
+        LocalJacobianError: on a file that is not a JSON object, a wrong schema
+            or status, a missing key or a value outside its documented range.
     """
-    raw: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise LocalJacobianError(
+            f"{Path(path).name} must hold a JSON object, got {type(raw).__name__}"
+        )
     if raw.get("schema_version") != _SCHEMA:
         raise LocalJacobianError(f"schema_version must be {_SCHEMA!r}")
-    if raw.get("bounds_status") not in BOUNDS_STATUSES:
-        raise LocalJacobianError(f"bounds_status must be one of {BOUNDS_STATUSES}")
     return LocalJacobianSettings(
-        max_relative_asymmetry=_require_real(
-            raw, "max_relative_asymmetry", positive=True
-        ),
-        slope_floor=_require_real(raw, "slope_floor", positive=False),
-        bounds_status=str(raw["bounds_status"]),
+        max_relative_asymmetry=_require_key(raw, "max_relative_asymmetry"),
+        slope_floor=_require_key(raw, "slope_floor"),
+        bounds_status=_require_key(raw, "bounds_status"),
     )
 
 

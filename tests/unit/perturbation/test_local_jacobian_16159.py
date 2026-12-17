@@ -166,6 +166,43 @@ def test_settings_reject_a_missing_key(tmp_path: Path) -> None:
         load_local_jacobian_settings(path)
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"max_relative_asymmetry": float("nan")},
+        {"max_relative_asymmetry": float("inf")},
+        {"max_relative_asymmetry": 0.0},
+        {"max_relative_asymmetry": True},
+        {"max_relative_asymmetry": "0.1"},
+        {"slope_floor": -1.0},
+        {"slope_floor": False},
+        {"slope_floor": float("nan")},
+        {"bounds_status": "invalid"},
+        {"bounds_status": None},
+    ],
+)
+def test_settings_constructed_directly_are_validated(changes: dict) -> None:
+    """A settings object built or replaced in code meets the file's contract."""
+    with pytest.raises(LocalJacobianError, match=next(iter(changes))):
+        dataclasses.replace(SETTINGS, **changes)
+
+
+def test_settings_store_checked_floats(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({**_raw(), "slope_floor": 0}), encoding="utf-8")
+    loaded = load_local_jacobian_settings(path)
+    assert type(loaded.slope_floor) is float
+    assert type(loaded.max_relative_asymmetry) is float
+
+
+@pytest.mark.parametrize("payload", [[], [1, 2], "settings", 3, None])
+def test_settings_file_must_hold_a_json_object(tmp_path: Path, payload: object) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(LocalJacobianError, match="JSON object"):
+        load_local_jacobian_settings(path)
+
+
 # --------------------------------------------------------------------- estimate
 
 
