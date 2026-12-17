@@ -1,0 +1,131 @@
+"""Failing-first offline zero-mock TDD suite for Stage 1 cross-engine replay drift (Refs #14918)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import math
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_matching import stage1_cross_engine_replay_drift_gate as g
+
+MODEL_SHA, CAPTURE_SHA, EMPTY = "a" * 64, "b" * 64, g.EMPTY_SHA256
+ev, vr, r = (
+    g.evaluate_cross_engine_replay_drift,
+    g.verify_cross_engine_drift_receipt,
+    replace,
+)
+
+
+def _req(cond: bool, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
+def _base_trace(engine_id: str = "mujoco") -> g.EngineRolloutTraceV1:
+    t_s = np.linspace(0.0, 0.20, 21)
+    q = np.column_stack([0.5 * t_s, -0.3 * t_s])
+    v = np.column_stack([np.full(21, 0.5), np.full(21, -0.3)])
+    pos = np.zeros((21, 2, 3))
+    pos[:, 0, 0], pos[:, 1, 2] = 0.40 + 0.10 * t_s, 1.10 - 0.05 * t_s
+    msk, ene = np.ones((21, 2), dtype=np.bool_), np.full(21, 42.0)
+    return g.EngineRolloutTraceV1(
+        "swing_stage1_001",
+        engine_id,
+        "z_up_rh",
+        (0.0, 0.0, -9.80665),
+        MODEL_SHA,
+        CAPTURE_SHA,
+        t_s,
+        q,
+        v,
+        pos,
+        msk,
+        ene,
+    )
+
+
+def test_ac01_ac03_ac06_admits_bounded_cross_engine_replay_and_seals_digest() -> None:
+    anc = _base_trace("mujoco")
+    q_r, v_r = anc.q.copy(), anc.v.copy()
+    p_r, e_r = anc.marker_pos_m.copy(), anc.total_energy_j.copy()
+    q_r[1:] += 1.0e-3
+    v_r[1:] -= 1.0e-2
+    p_r[1:, :, 2] += 1.0e-3
+    e_r[1:] += 0.012
+    q_orig = anc.q.copy()
+    rep = r(
+        anc, engine_id="pinocchio", q=q_r, v=v_r, marker_pos_m=p_r, total_energy_j=e_r
+    )
+    rec = ev(anc, rep)
+    _req(rec.admitted is True and rec.rejection_reasons == (), "Expected admitted")
+    _req(abs(rec.pos_rms_m - math.sqrt(40.0 / 42.0) * 1.0e-3) <= 1e-15, "Whole RMS")
+    _req(abs(rec.terminal_pos_rms_m - 1.0e-3) <= 1e-15, "Terminal RMS")
+    _req(abs(rec.pos_peak_m - 1.0e-3) <= 1e-15, "Peak drift")
+    _req(abs(rec.q_max_drift_rad - 1.0e-3) <= 1e-15, "q drift")
+    _req(abs(rec.v_max_drift_rad_s - 1.0e-2) <= 1e-15, "v drift")
+    _req(abs(rec.energy_max_drift_j - 0.012) <= 1e-14, "Energy drift")
+    _req(np.array_equal(anc.q, q_orig) and rec.receipt_sha256 != EMPTY, "Immut")
+    _req(vr(rec) and not vr(r(rec, admitted=False)), "Seal")
+
+
+def test_ac03_ac04_rejects_terminal_phase_spike_masked_by_low_whole_rms() -> None:
+    anc = _base_trace("mujoco")
+    pos_rep = anc.marker_pos_m.copy()
+    pos_rep[19:, :, 2] += 6.0e-3
+    rec = ev(anc, r(anc, engine_id="drake", marker_pos_m=pos_rep))
+    _req(rec.pos_rms_m < 2.0e-3, "Fixture must satisfy whole-horizon RMS")
+    _req(abs(rec.terminal_pos_rms_m - 6e-3 * math.sqrt(0.4)) <= 1e-15, "Terminal")
+    _req(rec.admitted is False, "Must fail closed on terminal spike")
+    _req("TERMINAL_POS_RMS_DRIFT_EXCEEDED" in rec.rejection_reasons, "Terminal code")
+    _req("POS_PEAK_DRIFT_EXCEEDED" in rec.rejection_reasons, "Missing peak code")
+
+
+def test_ac01_rejects_same_engine_clock_mask_frame_and_sha_mismatches() -> None:
+    anc = _base_trace("mujoco")
+    rep = r(anc, engine_id="pinocchio")
+    bad_clock, bad_mask = anc.timestamps_s.copy(), anc.valid_marker_mask.copy()
+    bad_clock[10] += 1.0e-4
+    bad_mask[3, 0] = False
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(anc, anc)
+    for k, val in (
+        ("frame_id", "y_up_rh"),
+        ("gravity_m_s2", (0.0, -9.80665, 0.0)),
+        ("capture_sha256", "c" * 64),
+        ("model_sha256", g.EMPTY_SHA256),
+        ("timestamps_s", bad_clock),
+        ("valid_marker_mask", bad_mask),
+    ):
+        with pytest.raises(g.CrossEngineContextMismatchError):
+            ev(anc, r(rep, **{k: val}))  # type: ignore[arg-type]
+    em = np.zeros_like(anc.valid_marker_mask)
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(r(anc, valid_marker_mask=em), r(rep, valid_marker_mask=em))
+
+
+def test_ac02_rejects_feedback_leakage_state_resets_and_frame0_offset() -> None:
+    anc = _base_trace("mujoco")
+    q_bad0 = anc.q.copy()
+    q_bad0[0, 0] += 1.0e-5
+    for k, val in (
+        ("kp_max", 2.5),
+        ("kd_max", 0.1),
+        ("state_reset_count", 1),
+        ("q", q_bad0),
+    ):
+        with pytest.raises(g.OpenLoopIsolationViolationError):
+            ev(anc, r(anc, engine_id="pinocchio", **{k: val}))  # type: ignore[arg-type]
+
+
+def test_ac04_ac05_rejects_tolerance_widening_and_bool_nan_inf_pre_coercion() -> None:
+    with pytest.raises(g.DriftToleranceWideningError):
+        g.CrossEngineDriftBudgetsV1(max_pos_rms_m=3.0e-3)
+    anc = _base_trace("mujoco")
+    nan_pos = anc.marker_pos_m.copy()
+    nan_pos[2, 0, 1] = np.nan
+    bq = np.ones_like(anc.q, dtype=np.bool_)
+    for k, val in (("kp_max", True), ("marker_pos_m", nan_pos), ("q", bq)):
+        with pytest.raises(g.CrossEngineContractError):
+            ev(anc, r(anc, engine_id="pinocchio", **{k: val}))  # type: ignore[arg-type]
