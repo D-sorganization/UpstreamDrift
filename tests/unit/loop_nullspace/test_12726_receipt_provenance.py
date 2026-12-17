@@ -5,10 +5,13 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from typing import cast
 import pytest
 
+from src.shared.python.pose_estimation.video_files import VIDEO_SUFFIXES
 from scripts.ci.verify_12726_receipt_provenance import (
     EMPTY_SHA256,
+    FORBIDDEN_RAW_EXTS,
     LeakageAuditError,
     NonCircularityError,
     ProvenanceHashError,
@@ -309,3 +312,27 @@ def test_ac06_loader_rejects_duplicate_keys(tmp_path: Path) -> None:
 def test_ac06_loader_rejects_non_path_argument() -> None:
     with pytest.raises(ReceiptProvenanceError, match="Path"):
         verify_receipt_file("receipt.json")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "video_ref",
+    [
+        "raw/swing_01.mkv",  # the capture rig records MJPEG in Matroska
+        "raw/swing_01.webm",
+        "raw/swing_01.m4v",
+        "raw/swing_01.MKV",
+    ],
+)
+def test_ac03_rejects_every_repo_video_container(video_ref: str) -> None:
+    """Raw subject video in any container the pose pipeline ingests is refused."""
+    receipt = _valid_receipt()
+    artifacts = cast("list[dict[str, object]]", receipt["capture_artifacts"])
+    artifacts[0]["external_ref"] = video_ref
+    receipt["receipt_sha256"] = compute_receipt_sha256(receipt)
+    with pytest.raises(LeakageAuditError, match="raw capture"):
+        verify_receipt_payload(receipt)
+
+
+def test_forbidden_raw_exts_cover_the_repo_video_suffixes() -> None:
+    """VIDEO_SUFFIXES is the single definition of a video file; pin the gate to it."""
+    assert set(VIDEO_SUFFIXES) <= FORBIDDEN_RAW_EXTS

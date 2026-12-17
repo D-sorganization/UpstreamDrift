@@ -18,8 +18,26 @@ import unicodedata
 from src.shared.python.contracts import ContractViolationError, ensure
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+# The video entries must cover src/shared/python/pose_estimation/video_files.py
+# VIDEO_SUFFIXES (pinned by a unit test): any container the pose pipeline ingests
+# can hold raw subject video. Listed here rather than imported so this preflight
+# does not load the pose-estimation package.
 FORBIDDEN_RAW_EXTS: Final[frozenset[str]] = frozenset(
-    {".c3d", ".trc", ".mat", ".h5", ".hdf5", ".mp4", ".mov", ".avi", ".xlsx", ".xls"}
+    {
+        ".c3d",
+        ".trc",
+        ".mat",
+        ".h5",
+        ".hdf5",
+        ".mp4",
+        ".mov",
+        ".avi",
+        ".mkv",
+        ".webm",
+        ".m4v",
+        ".xlsx",
+        ".xls",
+    }
 )
 # Archives are refused outright: their contents cannot be audited for raw captures.
 FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
