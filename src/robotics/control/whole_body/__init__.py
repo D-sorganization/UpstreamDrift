@@ -6,6 +6,16 @@ using quadratic programming for constraint optimization.
 
 from __future__ import annotations
 
+from src.robotics.control.whole_body.contact_task_stack_wbc import (
+    ContactDynamicsOperators,
+    TaskSpec,
+    UnilateralContactViolationError,
+    WbcContractError,
+    WbcPlantState,
+    WbcSolution,
+    build_contact_dynamics_operators,
+    solve_contact_hierarchical_wbc,
+)
 from src.robotics.control.whole_body.qp_solver import (
     QPProblem,
     QPSolution,
@@ -38,4 +48,12 @@ __all__ = [
     "QPSolver",
     "QPProblem",
     "QPSolution",
+    "WbcPlantState",
+    "TaskSpec",
+    "WbcSolution",
+    "ContactDynamicsOperators",
+    "WbcContractError",
+    "UnilateralContactViolationError",
+    "build_contact_dynamics_operators",
+    "solve_contact_hierarchical_wbc",
 ]
