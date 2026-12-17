@@ -6,7 +6,8 @@ two surfaces agree for one spec:
 
 * the model comes from :func:`club_shaft_chain.shaft_model` (``"rigid"`` when
   the club has no shaft record); a model it rejects is shown as unknown;
-* the flex is shown only when it is one of :func:`club_shaft_chain.flex_ratings`;
+* the flex comes from :func:`club_shaft_chain.checked_flex`, the check
+  ``ModelCard.club`` applies too, so both surfaces show one canonical rating;
 * an omitted ``stiffness_scale`` is unknown, never a guessed default; a
   recorded one must pass :func:`club_shaft_chain.checked_stiffness_scale`,
   the check ``ModelCard.club`` applies too.
@@ -33,6 +34,7 @@ from typing import Any
 from src.shared.python.contracts import PreconditionError, postcondition
 from src.shared.python.motion_matching.club_shaft_chain import (
     SHAFT_MODELS,
+    checked_flex,
     checked_stiffness_scale,
     flex_ratings,
     shaft_model,
@@ -83,9 +85,6 @@ def load_shaft_summary_settings(
 def default_shaft_summary_settings() -> ShaftSummarySettings:
     """The shipped settings, read once."""
     return load_shaft_summary_settings()
-
-
-SHAFT_DISPLAY_UNKNOWN: str = default_shaft_summary_settings().unknown_text
 
 
 @dataclass(frozen=True)
@@ -142,8 +141,14 @@ def _model(spec: Mapping[str, Any]) -> str | None:
 
 
 def _flex(shaft: Mapping[str, Any]) -> str | None:
+    """Recorded flex as its canonical rating; ``None`` when omitted or invalid."""
     flex = shaft.get("flex")
-    return flex if _is_member(flex, flex_ratings()) else None
+    if flex is None:
+        return None
+    try:
+        return checked_flex(flex)
+    except ValueError:
+        return None
 
 
 @postcondition(

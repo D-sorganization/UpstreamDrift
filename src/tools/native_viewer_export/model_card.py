@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.shared.python.motion_matching.club_shaft_chain import (
+    checked_flex,
     checked_stiffness_scale,
     shaft_model,
 )
@@ -143,20 +144,24 @@ def _club(club_name: str, spec: dict[str, Any]) -> CardField:
     club = spec.get("club")
     if not isinstance(club, dict):
         return CardField.unknown("bundle spec has no club record")
-    shaft = club.get("shaft") or {}
+    shaft = club.get("shaft")
+    if shaft is None:
+        shaft = {}
+    elif not isinstance(shaft, dict):
+        return CardField.unknown("bundle spec club.shaft is not a record")
     try:
         model = shaft_model(spec)
-        if shaft.get("stiffness_scale") is not None:
-            checked_stiffness_scale(shaft["stiffness_scale"])
+        flex = UNKNOWN if shaft.get("flex") is None else checked_flex(shaft["flex"])
+        scale = (
+            UNKNOWN
+            if shaft.get("stiffness_scale") is None
+            else checked_stiffness_scale(shaft["stiffness_scale"])
+        )
     except ValueError as exc:
         return CardField.unknown(f"bundle spec club.shaft: {exc}")
-    value = {"club": club_name, "shaft_model": model}
-    value.update(
-        {
-            k: shaft.get(k, UNKNOWN)
-            for k in ("flex", "flex_cpm", "n_links", "stiffness_scale")
-        }
-    )
+    value: dict[str, Any] = {"club": club_name, "shaft_model": model, "flex": flex}
+    value.update({k: shaft.get(k, UNKNOWN) for k in ("flex_cpm", "n_links")})
+    value["stiffness_scale"] = scale
     status = shaft.get("profile_status", "no shaft profile (rigid club)")
     source = f"bundle spec club.shaft ({status}): {_source('club_tag')}"
     return CardField(value, load_card_settings()["club_tag"], source)

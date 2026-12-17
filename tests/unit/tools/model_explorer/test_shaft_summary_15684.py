@@ -18,9 +18,9 @@ import pytest
 from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.tools.model_explorer.shaft_summary import (
-    SHAFT_DISPLAY_UNKNOWN,
     OpenSwingShaftSummary,
     ShaftSummarySettings,
+    default_shaft_summary_settings,
     format_shaft_label,
     load_shaft_summary_settings,
     summarize_open_swing_shaft,
@@ -29,6 +29,8 @@ from src.tools.native_viewer_export import model_card as mc
 from src.tools.native_viewer_export.core import ExportSettings, SwingInput
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+UNKNOWN_TEXT = default_shaft_summary_settings().unknown_text
 
 
 def _make_spec(shaft: dict[str, object] | None) -> dict[str, object]:
@@ -92,8 +94,8 @@ def test_omitted_stiffness_scale_is_unknown_like_the_model_card() -> None:
     assert summary.flex == "Regular"
     assert summary.stiffness_scale is None
     card = mc.model_card_of(_make_swing(shaft), ExportSettings(), None)
-    assert card.club.value["stiffness_scale"] == SHAFT_DISPLAY_UNKNOWN
-    assert f"Stiffness: {SHAFT_DISPLAY_UNKNOWN}" in format_shaft_label(summary)
+    assert card.club.value["stiffness_scale"] == UNKNOWN_TEXT
+    assert f"Stiffness: {UNKNOWN_TEXT}" in format_shaft_label(summary)
 
 
 def test_club_without_shaft_is_rigid_like_the_model_card() -> None:
@@ -119,7 +121,7 @@ def test_garbage_model_or_flex_is_unknown_not_echoed(
 ) -> None:
     """A model outside SHAFT_MODELS or a flex outside the ratings is never shown raw."""
     label = format_shaft_label(summarize_open_swing_shaft(_make_spec(shaft)))
-    assert f"{label_key}: {SHAFT_DISPLAY_UNKNOWN} |" in label
+    assert f"{label_key}: {UNKNOWN_TEXT} |" in label
 
 
 def test_huge_int_stiffness_scale_raises_the_documented_precondition_error() -> None:
@@ -149,7 +151,7 @@ def test_tiny_valid_stiffness_scale_does_not_print_as_zero() -> None:
 def test_display_strings_come_from_settings() -> None:
     """The unknown text and the stiffness format are settings, not literals."""
     settings = load_shaft_summary_settings()
-    assert settings.unknown_text == SHAFT_DISPLAY_UNKNOWN
+    assert settings.unknown_text == UNKNOWN_TEXT
     assert "{" in settings.stiffness_format
 
 
@@ -159,7 +161,7 @@ def test_summarize_open_swing_shaft_reports_unknown_when_club_missing() -> None:
     assert summary.shaft_model is None
     assert summary.flex is None
     assert summary.stiffness_scale is None
-    assert SHAFT_DISPLAY_UNKNOWN in format_shaft_label(summary)
+    assert UNKNOWN_TEXT in format_shaft_label(summary)
 
 
 def test_summarize_open_swing_shaft_rejects_invalid_stiffness_scale() -> None:
@@ -263,3 +265,41 @@ def test_format_shaft_label_refuses_a_non_summary() -> None:
     """The formatter takes an OpenSwingShaftSummary, nothing else."""
     with pytest.raises(TypeError, match="OpenSwingShaftSummary"):
         format_shaft_label("x")  # type: ignore[arg-type]
+
+
+def test_explorer_and_card_agree_on_the_card_fixture_flex() -> None:
+    """The card fixture's lowercase 'stiff' is the Stiff rating on both surfaces."""
+    shaft = {
+        "model": "chain",
+        "flex": "stiff",
+        "flex_cpm": 258.0,
+        "n_links": 6,
+        "profile_status": "default_not_measured",
+    }
+    summary = summarize_open_swing_shaft(_make_spec(shaft))
+    card = mc.model_card_of(_make_swing(shaft), ExportSettings(), None)
+    assert summary.flex == card.club.value["flex"] == "Stiff"
+    assert "Flex: Stiff |" in format_shaft_label(summary)
+
+
+@pytest.mark.parametrize("bad", ["banana", ["S"], True, ""])
+def test_explorer_and_card_agree_on_a_garbage_flex(bad: object) -> None:
+    """A flex outside the ratings is unknown on both surfaces, never echoed."""
+    shaft = {"model": "chain", "flex": bad}
+    summary = summarize_open_swing_shaft(_make_spec(shaft))
+    card = mc.model_card_of(_make_swing(shaft), ExportSettings(), None)
+    assert summary.flex is None
+    assert card.club.value == mc.UNKNOWN
+    assert card.club.tag == mc.UNKNOWN
+
+
+@pytest.mark.parametrize("shaft", [[1], "chain"])
+def test_model_card_reports_unknown_for_a_non_mapping_shaft(shaft: object) -> None:
+    """A shaft record that is not a mapping is unknown, not a raw AttributeError."""
+    spec = {
+        "coordinate_order": ["A", "B"],
+        "club": {"name": "Driver", "shaft": shaft},
+    }
+    assert summarize_open_swing_shaft(spec).shaft_model is None
+    card = mc.model_card_of(_swing_of(spec), ExportSettings(), None)
+    assert card.club.value == mc.UNKNOWN
