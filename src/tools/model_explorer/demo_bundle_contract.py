@@ -88,9 +88,38 @@ def _read_bundle(bundle_path: Path) -> tuple[Mapping[str, Any], np.ndarray]:
         _require(_SPEC_KEY in data.files, "bundle must embed a spec", data.files)
         _require(_EFFORTS_KEY in data.files, "bundle must carry efforts", data.files)
         spec = json.loads(data[_SPEC_KEY].tobytes())
-        efforts = np.asarray(data[_EFFORTS_KEY], dtype=np.float64)
+        raw_efforts = data[_EFFORTS_KEY]
+        _require(
+            raw_efforts.dtype.kind in "iuf",
+            "efforts must be a real numeric array",
+            raw_efforts.dtype.name,
+        )
+        efforts = np.asarray(raw_efforts, dtype=np.float64)
     _require(isinstance(spec, dict), "embedded spec must be a JSON object")
     return spec, efforts
+
+
+def _subject_selectors(spec: Mapping[str, Any]) -> tuple[str, str]:
+    """``(hand, body)`` visual backend selectors, validated as non-empty strings."""
+    _require(
+        "subject" in spec and isinstance(spec["subject"], Mapping),
+        "embedded spec must carry a subject mapping",
+        spec.get("subject"),
+    )
+    subject: Mapping[str, Any] = spec["subject"]
+    hand = subject.get("hand_visual_backend")
+    body = subject.get("body_visual_backend")
+    _require(
+        isinstance(hand, str) and bool(hand),
+        "subject.hand_visual_backend must be a non-empty string",
+        hand,
+    )
+    _require(
+        isinstance(body, str) and bool(body),
+        "subject.body_visual_backend must be a non-empty string",
+        body,
+    )
+    return str(hand), str(body)
 
 
 def _max_abs_effort(efforts: np.ndarray, min_effort_abs: float) -> float:
@@ -111,13 +140,17 @@ def audit_demo_bundle(
     """Prove ``bundle_path`` is a current-model bundle with real efforts.
 
     Preconditions (``ValueError`` on violation): the file exists inside
-    ``repo_root``, is not in ``legacy_bundles``, embeds a spec resolving to no
-    deprecated golfer part, and has finite efforts peaking above
-    ``min_effort_abs``. Postcondition: ``max_abs_effort > min_effort_abs``.
+    ``repo_root``, is not in ``legacy_bundles``, embeds a spec with non-empty
+    string subject selectors resolving to no deprecated golfer part, and has
+    finite efforts peaking above ``min_effort_abs``. Postcondition:
+    ``max_abs_effort > min_effort_abs``.
     """
     _require(
-        bool(np.isfinite(min_effort_abs)) and min_effort_abs > 0.0,
-        "min_effort_abs must be finite and positive",
+        isinstance(min_effort_abs, (int, float))
+        and not isinstance(min_effort_abs, bool)
+        and bool(np.isfinite(min_effort_abs))
+        and min_effort_abs > 0.0,
+        "min_effort_abs must be a finite positive number",
         min_effort_abs,
     )
     _require(bundle_path.is_file(), "bundle file must exist", str(bundle_path))
@@ -131,11 +164,11 @@ def audit_demo_bundle(
     stale = [f"{item.field}={item.value}" for item in deprecated_parts(spec)]
     _require(not stale, f"bundle spec uses deprecated golfer parts {stale}", rel)
     peak = _max_abs_effort(efforts, min_effort_abs)
-    subject = spec["subject"]
+    hand, body = _subject_selectors(spec)
     audit = DemoBundleAudit(
         bundle_rel_path=rel,
-        hand_visual_backend=str(subject["hand_visual_backend"]),
-        body_visual_backend=str(subject["body_visual_backend"]),
+        hand_visual_backend=hand,
+        body_visual_backend=body,
         max_abs_effort=peak,
     )
     _ensure(audit.max_abs_effort > min_effort_abs, "audited peak effort", peak)

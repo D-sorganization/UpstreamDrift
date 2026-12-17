@@ -11,11 +11,12 @@ from __future__ import annotations
 import json
 import warnings
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
 
-from src.tools.model_explorer import default_match
+from src.tools.model_explorer import default_match, demo_bundle_contract
 from src.tools.model_explorer.demo_bundle_contract import (
     MIN_NONZERO_EFFORT_ABS,
     audit_demo_bundle,
@@ -38,17 +39,21 @@ def _subject(**overrides: str) -> dict[str, str]:
     return subject
 
 
-def _write_bundle(
-    path: Path, efforts: np.ndarray, subject: dict[str, str] | None = None
-) -> Path:
+def _write_raw_bundle(path: Path, efforts: np.ndarray, spec: object) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    spec = {"subject": _subject() if subject is None else subject, "joints": []}
     np.savez(
         path,
         spec=np.frombuffer(json.dumps(spec).encode("utf-8"), dtype=np.uint8),
-        efforts=np.asarray(efforts, dtype=np.float64),
+        efforts=efforts,
     )
     return path
+
+
+def _write_bundle(
+    path: Path, efforts: np.ndarray, subject: dict[str, str] | None = None
+) -> Path:
+    spec = {"subject": _subject() if subject is None else subject, "joints": []}
+    return _write_raw_bundle(path, np.asarray(efforts, dtype=np.float64), spec)
 
 
 def _legacy_cfg(root: Path, entries: list[str]) -> Path:
@@ -104,6 +109,34 @@ def test_audit_rejects_zero_subthreshold_or_nonfinite_efforts(
         audit_demo_bundle(bundle, tmp_path, _legacy_cfg(tmp_path, []))
 
 
+def test_audit_rejects_bool_efforts_instead_of_coercing_them(
+    tmp_path: Path,
+) -> None:
+    bundle = _write_raw_bundle(
+        tmp_path / "skinned" / "bool.npz",
+        np.array([True, False, True]),
+        {"subject": _subject()},
+    )
+
+    with pytest.raises(ValueError, match="efforts"):
+        audit_demo_bundle(bundle, tmp_path, _legacy_cfg(tmp_path, []))
+
+
+@pytest.mark.parametrize("bad_min", [True, "0.5", None])
+def test_audit_rejects_non_numeric_min_effort_abs(
+    tmp_path: Path, bad_min: object
+) -> None:
+    bundle = _write_bundle(tmp_path / "skinned" / "driver.npz", np.array([2.0]))
+
+    with pytest.raises(ValueError, match="min_effort_abs"):
+        audit_demo_bundle(
+            bundle,
+            tmp_path,
+            _legacy_cfg(tmp_path, []),
+            min_effort_abs=cast(float, bad_min),
+        )
+
+
 @pytest.mark.parametrize(
     "subject",
     [
@@ -119,6 +152,61 @@ def test_audit_rejects_deprecated_golfer_parts(
 
     with pytest.raises(ValueError, match="deprecated"):
         audit_demo_bundle(bundle, tmp_path, _legacy_cfg(tmp_path, []))
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        {"hand_visual_backend": 7, "body_visual_backend": "skinned_cc0"},
+        {"hand_visual_backend": "skinned_human", "body_visual_backend": 7},
+        {
+            "hand_visual_backend": ["skinned_human"],
+            "body_visual_backend": "skinned_cc0",
+        },
+    ],
+)
+def test_audit_rejects_non_string_subject_selectors(
+    tmp_path: Path, subject: dict[str, object]
+) -> None:
+    bundle = _write_raw_bundle(
+        tmp_path / "skinned" / "bad.npz", np.array([5.0]), {"subject": subject}
+    )
+
+    with pytest.raises(ValueError, match="subject"):
+        audit_demo_bundle(bundle, tmp_path, _legacy_cfg(tmp_path, []))
+
+
+def test_audit_rejects_missing_subject_even_when_nothing_is_deprecated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The subject extraction is guarded on its own, not by the registry defaults."""
+    monkeypatch.setattr(demo_bundle_contract, "deprecated_parts", lambda spec: ())
+    bundle = _write_raw_bundle(tmp_path / "skinned" / "bad.npz", np.array([5.0]), {})
+
+    with pytest.raises(ValueError, match="subject"):
+        audit_demo_bundle(bundle, tmp_path, _legacy_cfg(tmp_path, []))
+
+
+def test_fallback_treats_malformed_primary_subject_as_contract_failure(
+    tmp_path: Path,
+) -> None:
+    fallback = _write_bundle(tmp_path / LEGACY_REL, np.zeros(2), {})
+    primary = _write_raw_bundle(
+        tmp_path / "skinned" / "bad.npz",
+        np.array([5.0]),
+        {"subject": {"hand_visual_backend": 7, "body_visual_backend": "skinned_cc0"}},
+    )
+
+    with pytest.warns(DeprecationWarning):
+        res = resolve_bundle_with_legacy_fallback(
+            primary,
+            fallback,
+            repo_root=tmp_path,
+            legacy_assets_path=_legacy_cfg(tmp_path, [LEGACY_REL]),
+        )
+
+    assert res.used_legacy_fallback is True
+    assert res.bundle_path == fallback.resolve()
 
 
 def test_fallback_returns_primary_without_warning(tmp_path: Path) -> None:
