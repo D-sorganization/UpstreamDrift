@@ -35,6 +35,7 @@ class JourneyPanel(QFrame):
     action_requested = pyqtSignal(str)
     step_requested = pyqtSignal(str)
     source_requested = pyqtSignal(object)
+    failure_noticed = pyqtSignal(str)  # a notice that offers a retry (#16849)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -135,6 +136,8 @@ class JourneyPanel(QFrame):
         self._retry_action = retry
         self.retry_button.setEnabled(retry is not None and not busy)
         self.next_button.setEnabled(not busy)
+        if retry is not None:
+            self.failure_noticed.emit(text)
 
     def _next(self) -> None:
         if self._next_action:

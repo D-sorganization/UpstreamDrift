@@ -68,6 +68,11 @@ class LayoutStore:
     def __init__(self, settings: QSettings | None = None) -> None:
         self._settings = settings if settings is not None else default_settings()
 
+    @property
+    def settings(self) -> QSettings:
+        """The store every tile preference shares (also the Simple/Advanced mode)."""
+        return self._settings
+
     @staticmethod
     def _check_name(name: str) -> None:
         require(bool(name.strip()), "layout name must be non-empty")

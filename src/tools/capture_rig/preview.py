@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+from enum import Enum
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,17 @@ from .multiview import (
 )
 
 SourceFactory = Callable[[RigPlan], Mapping[str, FrameSource]]
+
+
+class CameraState(str, Enum):
+    """What an operator needs to know about one planned view (#16849)."""
+
+    LIVE = "Live"
+    STALLED = "Stalled"
+    MISSING = "Missing"
+
+
+STALLED_NOTE = "stalled: camera released"
 FastFactory = Callable[[RigPlan, Mapping[str, str]], Mapping[str, FrameSource]]
 DISPLAY_INTERVAL_S = 1 / 15  # UI refresh cap; the camera keeps its own rate
 STALL_TIMEOUT_S = 20.0  # a live view silent this long has stopped delivering;
@@ -270,6 +282,7 @@ class PreviewPanel(QWidget):
     """
 
     state_changed = pyqtSignal(bool)  # active
+    cameras_changed = pyqtSignal()  # a view went live, stalled or failed
 
     def __init__(
         self,
@@ -358,6 +371,21 @@ class PreviewPanel(QWidget):
 
     def frames_seen(self, view: str) -> int:
         return self._frames.get(view, 0)
+
+    def camera_states(self) -> dict[str, CameraState]:
+        """``{view: state}`` for every planned view, from the stall detector.
+
+        Postcondition: a view is LIVE only while its worker runs and has
+        delivered a frame; a view the watchdog released is STALLED.
+        """
+        return {view: self._camera_state(view) for view in self._views}
+
+    def _camera_state(self, view: str) -> CameraState:
+        if self._notes.get(view) == STALLED_NOTE:
+            return CameraState.STALLED
+        if view in self._workers and self._frames.get(view, 0) > 0:
+            return CameraState.LIVE
+        return CameraState.MISSING
 
     @property
     def badge(self) -> str:
@@ -567,6 +595,7 @@ class PreviewPanel(QWidget):
                 "recording (view from the recorder): " if self.watching else "live: "
             )
             self.status.setText(prefix + live)
+            self.cameras_changed.emit()
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -676,9 +705,10 @@ class PreviewPanel(QWidget):
             self._disconnect_worker(worker)
             worker.stop()
             _retire_thread(worker, WORKER_JOIN_MS)
-            self._notes[view] = "stalled: camera released"
+            self._notes[view] = STALLED_NOTE
         if not stalled:
             return
+        self.cameras_changed.emit()
         self._show_notes()
         self.status.setText(
             "stalled, camera released: "
@@ -693,6 +723,7 @@ class PreviewPanel(QWidget):
         if view in self._views:
             self._notes[view] = message
             self._show_notes()
+            self.cameras_changed.emit()
         self.status.setText(f"{view} failed: {message}")
         worker = self._workers.pop(view, None)
         if worker is not None:

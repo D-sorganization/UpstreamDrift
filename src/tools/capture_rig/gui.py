@@ -94,6 +94,7 @@ from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
 from .step_rail import StepRail
+from .simple_panel import ModeShell
 from .session import SessionMedia, flatten_numbers, load_session
 
 logger = logging.getLogger(__name__)
@@ -716,8 +717,8 @@ class CaptureRigWidget(QWidget):
         layout.setContentsMargins(margin, margin, margin, margin)
         layout.setSpacing(LayoutMetrics.SPACING_SM)
         layout.addWidget(self.header)
-        layout.addWidget(self.journey)
-        layout.addWidget(self.panes, 1)
+        self.mode_shell = ModeShell(self, advanced=(self.journey, self.panes))
+        layout.addWidget(self.mode_shell, 1)
 
     def _input_tabs(self) -> QTabWidget:
         """Capture, Process and Match settings as one tabbed dock."""
