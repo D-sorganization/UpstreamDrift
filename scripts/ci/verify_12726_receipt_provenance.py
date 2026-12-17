@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 from typing import Final
+import unicodedata
 
 from src.shared.python.contracts import ContractViolationError, ensure
 
@@ -38,13 +39,21 @@ FORBIDDEN_ARCHIVE_EXTS: Final[frozenset[str]] = frozenset(
         ".lz4",
         ".lzma",
         ".z",
+        ".cab",
+        ".iso",
+        ".dmg",
     }
 )
 # Any URI scheme (file:, http:, or a Windows drive letter like C:) is not a
 # POSIX-relative reference, even with a single slash.
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-# A POSIX-relative ref carries no whitespace, control characters, query or fragment.
-_REF_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f?#]")
+# A POSIX-relative ref carries no whitespace, control characters, query, fragment
+# or colon; on NTFS ``name:stream`` (e.g. ``swing.c3d::$DATA``) opens a stream of
+# the named file, so a colon anywhere could address a raw capture.
+_REF_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f?#:]")
+# Unicode format characters (zero-width space/joiner, BOM) are invisible and have
+# no legitimate use in a ref; they only disguise the real suffix.
+_FORMAT_CATEGORY: Final[str] = "Cf"
 # The study protocol's earliest plausible capture date; anything older is bogus.
 MIN_CAPTURE_EPOCH_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=UTC)
 _VERDICT_SCHEMA = "nsx97-provenance-gate-verdict/1"
@@ -148,10 +157,12 @@ def _audit_capture(artifacts: object, subjects: object) -> tuple[str, ...]:
             raise LeakageAuditError(f"external_ref {ref!r} is machine-local")
         if "\\" in ref or _URI_SCHEME.match(ref):
             raise LeakageAuditError(f"external_ref {ref!r} must be POSIX-relative")
-        if _REF_FORBIDDEN_CHARS.search(ref):
+        if _REF_FORBIDDEN_CHARS.search(ref) or any(
+            unicodedata.category(ch) == _FORMAT_CATEGORY for ch in ref
+        ):
             raise LeakageAuditError(
-                f"external_ref {ref!r} must not contain whitespace, control "
-                "characters, '?' or '#'"
+                f"external_ref {ref!r} must not contain whitespace, control or "
+                "format characters, '?', '#' or ':'"
             )
         suffixes = [s.casefold() for s in PurePosixPath(ref.rstrip(".")).suffixes]
         if any(s in FORBIDDEN_RAW_EXTS for s in suffixes):
