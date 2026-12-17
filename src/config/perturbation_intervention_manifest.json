@@ -1,7 +1,7 @@
 {
   "torque_residual_tol_nm": {
     "value": 1e-12,
-    "basis": "#16159 slice 4: open-loop replay must reproduce the logged torque to numerical round-off; a larger residual means the run was not cold open-loop."
+    "basis": "#16159 slice 4: open-loop replay must reproduce the logged torque to numerical round-off; a larger residual means the run was not cold open-loop. Ceiling 1e-6 N*m (the loader rejects more): a larger tolerance would stop the gate from distinguishing a cold open-loop replay."
   },
   "impact_state_allowed_keys": {
     "keys": [

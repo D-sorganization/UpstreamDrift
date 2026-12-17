@@ -31,45 +31,118 @@ SETTINGS_PATH = (
     / "perturbation_intervention_manifest.json"
 )
 TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
+# Ceiling for the torque-residual tolerance: above it the cold open-loop gate
+# cannot tell a replay from any run, so the loader rejects the setting.
+TORQUE_RESIDUAL_TOL_MAX_NM = 1e-6
 _COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
-# Any absolute POSIX path, home-relative form, UNC path, drive path or file URL is
-# machine-local; ``relative/home/x``, ``kp/kd`` and ``https://x.org/home/y`` are not.
+_ALLOWED_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# A POSIX path is machine-local when it names a known root or has a second
+# segment; a lone ``/s`` stays a unit. Home-relative forms, env-var paths, UNC
+# paths, drive paths and file URLs are machine-local too.
+_POSIX_ROOTS = (
+    "Applications|Library|Network|System|Users|Volumes|bin|boot|cores|data|"
+    "dev|etc|home|lib|lib64|media|mnt|nix|opt|private|proc|root|run|sbin|snap|"
+    "srv|sys|tmp|usr|var|workspace"
+)
+_POSIX_PATH_END = r"[/\s.,;:)\]}'\"]|$"
 _LOCAL_PATH_RE = re.compile(
     r"file://"
-    r"|(?<![\w./])/[A-Za-z]"
+    rf"|(?<![\w./])/(?:(?:{_POSIX_ROOTS})(?:{_POSIX_PATH_END})|[A-Za-z0-9_][\w.-]*/)"
     r"|(?<!\w)~[A-Za-z_]*/"
-    r"|\$HOME|%USERPROFILE%|\\\\"
+    r"|(?i:\$HOME)\b"
+    r"|%[A-Za-z_][A-Za-z0-9_]*%[\\/]"
+    r"|(?i:\$env:)[A-Za-z_][A-Za-z0-9_]*[\\/]"
+    r"|\\\\"
     r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]"
 )
+
+
+class ManifestSettingsError(ValueError):
+    """Raised when the intervention-manifest settings file is missing or invalid."""
+
+
+def _normalize_impact_key(key: str) -> str:
+    """Normalize an impact-state key to its canonical snake_case form."""
+    return _CAMEL_BOUNDARY.sub("_", key).lower()
 
 
 def load_manifest_settings(
     path: Path | str | None = None,
 ) -> tuple[float, frozenset[str]]:
     """Read ``(torque residual tolerance in N*m, allowed impact-state keys)``."""
-    if path is not None and not isinstance(path, str | Path):
+    if path is None:
+        settings_path = SETTINGS_PATH
+    elif isinstance(path, str):
+        if not path.strip():
+            raise ValueError("path must be a non-empty str or Path")
+        settings_path = Path(path)
+    elif isinstance(path, Path):
+        settings_path = path
+    else:
         raise TypeError(f"path must be a str or Path, got {path!r}")
-    raw = json.loads(Path(path or SETTINGS_PATH).read_text(encoding="utf-8"))
-    tol = raw["torque_residual_tol_nm"]["value"]
-    keys = raw["impact_state_allowed_keys"]["keys"]
+    try:
+        raw = json.loads(settings_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ManifestSettingsError(
+            f"cannot read manifest settings {settings_path}: {exc}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path} is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(raw, dict):
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path} must be a JSON object"
+        )
+    tol_entry = raw.get("torque_residual_tol_nm")
+    keys_entry = raw.get("impact_state_allowed_keys")
+    if not isinstance(tol_entry, dict) or "value" not in tol_entry:
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: torque_residual_tol_nm must be "
+            "an object with a 'value'"
+        )
+    if not isinstance(keys_entry, dict) or "keys" not in keys_entry:
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: impact_state_allowed_keys must "
+            "be an object with 'keys'"
+        )
+    tol = tol_entry["value"]
+    keys = keys_entry["keys"]
     if isinstance(tol, bool) or not isinstance(tol, int | float):
-        raise ValueError(f"torque_residual_tol_nm must be a real number, got {tol!r}")
-    if not (math.isfinite(tol) and tol > 0.0):
-        raise ValueError(
-            f"torque_residual_tol_nm must be finite and positive, got {tol!r}"
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: torque_residual_tol_nm must be "
+            f"a real number, got {tol!r}"
+        )
+    try:
+        tol_f = float(tol)
+    except OverflowError as exc:
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: torque_residual_tol_nm overflows "
+            "float64"
+        ) from exc
+    if not (math.isfinite(tol_f) and 0.0 < tol_f <= TORQUE_RESIDUAL_TOL_MAX_NM):
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: torque_residual_tol_nm must be "
+            f"finite and in (0, {TORQUE_RESIDUAL_TOL_MAX_NM}], got {tol!r}"
         )
     if not (
         isinstance(keys, list)
         and keys
-        and all(isinstance(k, str) and k and k == k.strip() for k in keys)
+        and all(
+            isinstance(k, str)
+            and _ALLOWED_KEY_RE.fullmatch(k) is not None
+            and _normalize_impact_key(k) == k
+            for k in keys
+        )
         and len(set(keys)) == len(keys)
     ):
-        raise ValueError(
-            "impact_state_allowed_keys must be unique non-empty trimmed strings"
+        raise ManifestSettingsError(
+            f"manifest settings {settings_path}: impact_state_allowed_keys must "
+            "be unique canonical snake_case strings"
         )
-    return float(tol), frozenset(keys)
+    return tol_f, frozenset(keys)
 
 
 TORQUE_RESIDUAL_TOL_NM, IMPACT_STATE_ALLOWED_KEYS = load_manifest_settings()
@@ -120,7 +193,7 @@ def _validate_impact_state(impact_state: object) -> tuple[tuple[str, float], ...
                 f"impact_state key {raw_key!r} has leading or trailing whitespace"
             )
         _require_no_local_path(raw_key, f"impact_state[{raw_key!r}]")
-        key = _CAMEL_BOUNDARY.sub("_", raw_key).lower()
+        key = _normalize_impact_key(raw_key)
         if key not in IMPACT_STATE_ALLOWED_KEYS:
             raise InterventionManifestError(
                 f"impact_state rejects post-impact or non-allowlisted key {raw_key!r}"

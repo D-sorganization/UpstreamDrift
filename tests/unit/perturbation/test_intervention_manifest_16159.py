@@ -14,7 +14,9 @@ from src.shared.python.perturbation.intervention_manifest import (
     MANIFEST_SCHEMA_ID,
     IMPACT_STATE_ALLOWED_KEYS,
     SETTINGS_PATH,
+    TORQUE_RESIDUAL_TOL_MAX_NM,
     TORQUE_RESIDUAL_TOL_NM,
+    ManifestSettingsError,
     load_manifest_settings,
     InterventionManifest,
     InterventionManifestError,
@@ -272,6 +274,27 @@ def test_relative_paths_that_contain_a_root_name_are_not_machine_local(
 
 
 @pytest.mark.parametrize(
+    "env_path",
+    [
+        "%APPDATA%\\x",
+        "%LOCALAPPDATA%\\x",
+        "%HOMEPATH%\\x",
+        "$env:USERPROFILE\\x",
+        "/1000/x",
+    ],
+)
+def test_rejects_env_var_and_numeric_root_paths(env_path: str) -> None:
+    with pytest.raises(InterventionManifestError, match="machine-local"):
+        _build(**_valid_kwargs(notes=env_path))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("unit_note", ["torque 3 N*m /s", "units m /s^2"])
+def test_unit_notation_is_not_a_machine_local_path(unit_note: str) -> None:
+    manifest = _build(**_valid_kwargs(notes=unit_note))  # type: ignore[arg-type]
+    assert verify_intervention_manifest(manifest) is True
+
+
+@pytest.mark.parametrize(
     "camel_key", ["spinRate", "ballSpin", "carryM", "launchAngleDeg"]
 )
 def test_impact_state_rejects_camel_case_post_impact_keys(camel_key: str) -> None:
@@ -367,13 +390,13 @@ def test_settings_come_from_the_config_file(tmp_path: Path) -> None:
     custom.write_text(
         json.dumps(
             {
-                "torque_residual_tol_nm": {"value": 0.5, "basis": "t"},
+                "torque_residual_tol_nm": {"value": 5e-13, "basis": "t"},
                 "impact_state_allowed_keys": {"keys": ["only_key"], "basis": "t"},
             }
         ),
         encoding="utf-8",
     )
-    assert load_manifest_settings(str(custom)) == (0.5, frozenset({"only_key"}))
+    assert load_manifest_settings(str(custom)) == (5e-13, frozenset({"only_key"}))
 
 
 @pytest.mark.parametrize("tol", [0, -1.0, True, math.nan, math.inf, "1e-12"])
@@ -390,3 +413,69 @@ def test_settings_loader_rejects_bad_tolerance(tol: object, tmp_path: Path) -> N
     )
     with pytest.raises(ValueError):
         load_manifest_settings(bad)
+
+
+@pytest.mark.parametrize("empty_path", ["", "   "])
+def test_settings_loader_rejects_empty_path(empty_path: str) -> None:
+    with pytest.raises(ValueError):
+        load_manifest_settings(empty_path)
+    assert load_manifest_settings(None) == load_manifest_settings()
+
+
+def test_settings_loader_maps_missing_and_malformed_files_to_domain_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(tmp_path / "missing.json")
+    bad = tmp_path / "s.json"
+    bad.write_text("not json", encoding="utf-8")
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(bad)
+    bad.write_text(json.dumps([1, 2]), encoding="utf-8")
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(bad)
+    bad.write_text(
+        json.dumps({"torque_residual_tol_nm": {"value": 1e-12}}), encoding="utf-8"
+    )
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(bad)
+
+
+@pytest.mark.parametrize("bad_key", ["clubheadSpeed", "CARRY_M", " clubhead_speed_mps"])
+def test_settings_loader_rejects_non_canonical_allowlist_keys(
+    bad_key: str, tmp_path: Path
+) -> None:
+    bad = tmp_path / "s.json"
+    bad.write_text(
+        json.dumps(
+            {
+                "torque_residual_tol_nm": {"value": 1e-12},
+                "impact_state_allowed_keys": {"keys": [bad_key]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(bad)
+
+
+def test_settings_loader_rejects_tolerance_above_the_gate_ceiling(
+    tmp_path: Path,
+) -> None:
+    bad = tmp_path / "s.json"
+    bad.write_text(
+        json.dumps(
+            {
+                "torque_residual_tol_nm": {"value": 1e6},
+                "impact_state_allowed_keys": {"keys": ["k"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ManifestSettingsError):
+        load_manifest_settings(bad)
+
+
+def test_shipped_settings_stay_canonical_and_within_the_gate_ceiling() -> None:
+    assert 0.0 < TORQUE_RESIDUAL_TOL_NM <= TORQUE_RESIDUAL_TOL_MAX_NM
+    assert all(k == k.strip() and k == k.lower() for k in IMPACT_STATE_ALLOWED_KEYS)
