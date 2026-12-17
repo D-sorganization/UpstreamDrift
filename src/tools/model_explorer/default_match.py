@@ -60,6 +60,7 @@ class MatchScenario:
 
     @property
     def is_demo(self) -> bool:
+        """True only for the committed demo fallback (``origin == "demo"``)."""
         return self.origin == "demo"
 
     @property

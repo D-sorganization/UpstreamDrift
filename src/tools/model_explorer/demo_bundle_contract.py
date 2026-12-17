@@ -20,12 +20,24 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PostconditionError, PreconditionError
 from src.shared.python.model_appearance.golfer_model_versions import deprecated_parts
 
 MIN_NONZERO_EFFORT_ABS = 1e-6
 _EFFORTS_KEY = "efforts"
 _SPEC_KEY = "spec"
+
+
+def _require(condition: bool, message: str, value: Any = None) -> None:
+    """Precondition that holds under ``python -O`` (``PreconditionError``)."""
+    if not condition:
+        raise PreconditionError(message, value)
+
+
+def _ensure(condition: bool, message: str, value: Any = None) -> None:
+    """Postcondition that holds under ``python -O`` (``PostconditionError``)."""
+    if not condition:
+        raise PostconditionError(message, value)
 
 
 @dataclass(frozen=True)
@@ -49,10 +61,10 @@ class FallbackResolution:
 
 def load_legacy_bundle_set(legacy_assets_path: Path) -> frozenset[str]:
     """Repo-relative POSIX paths of every committed legacy bundle."""
-    require(legacy_assets_path.is_file(), "legacy assets file must exist")
+    _require(legacy_assets_path.is_file(), "legacy assets file must exist")
     document = json.loads(legacy_assets_path.read_text(encoding="utf-8"))
     entries = document.get("legacy_bundles") if isinstance(document, dict) else None
-    require(
+    _require(
         isinstance(entries, list)
         and all(isinstance(item, str) and item for item in entries),
         "legacy_bundles must be a list of non-empty strings",
@@ -63,7 +75,7 @@ def load_legacy_bundle_set(legacy_assets_path: Path) -> frozenset[str]:
 
 def _rel_posix(bundle_path: Path, repo_root: Path) -> str:
     resolved, root = bundle_path.resolve(), repo_root.resolve()
-    require(
+    _require(
         resolved.is_relative_to(root),
         f"bundle must lie inside repo_root {root}",
         str(resolved),
@@ -73,19 +85,19 @@ def _rel_posix(bundle_path: Path, repo_root: Path) -> str:
 
 def _read_bundle(bundle_path: Path) -> tuple[Mapping[str, Any], np.ndarray]:
     with np.load(bundle_path, allow_pickle=False) as data:
-        require(_SPEC_KEY in data.files, "bundle must embed a spec", data.files)
-        require(_EFFORTS_KEY in data.files, "bundle must carry efforts", data.files)
+        _require(_SPEC_KEY in data.files, "bundle must embed a spec", data.files)
+        _require(_EFFORTS_KEY in data.files, "bundle must carry efforts", data.files)
         spec = json.loads(data[_SPEC_KEY].tobytes())
         efforts = np.asarray(data[_EFFORTS_KEY], dtype=np.float64)
-    require(isinstance(spec, dict), "embedded spec must be a JSON object")
+    _require(isinstance(spec, dict), "embedded spec must be a JSON object")
     return spec, efforts
 
 
 def _max_abs_effort(efforts: np.ndarray, min_effort_abs: float) -> float:
-    require(efforts.size > 0, "efforts must be non-empty", efforts.shape)
-    require(bool(np.all(np.isfinite(efforts))), "efforts must all be finite")
+    _require(efforts.size > 0, "efforts must be non-empty", efforts.shape)
+    _require(bool(np.all(np.isfinite(efforts))), "efforts must all be finite")
     peak = float(np.max(np.abs(efforts)))
-    require(peak > min_effort_abs, "efforts must not be all zero", peak)
+    _require(peak > min_effort_abs, "efforts must not be all zero", peak)
     return peak
 
 
@@ -103,21 +115,21 @@ def audit_demo_bundle(
     deprecated golfer part, and has finite efforts peaking above
     ``min_effort_abs``. Postcondition: ``max_abs_effort > min_effort_abs``.
     """
-    require(
+    _require(
         bool(np.isfinite(min_effort_abs)) and min_effort_abs > 0.0,
         "min_effort_abs must be finite and positive",
         min_effort_abs,
     )
-    require(bundle_path.is_file(), "bundle file must exist", str(bundle_path))
+    _require(bundle_path.is_file(), "bundle file must exist", str(bundle_path))
     rel = _rel_posix(bundle_path, repo_root)
-    require(
+    _require(
         rel not in load_legacy_bundle_set(legacy_assets_path),
         "bundle is listed in legacy_bundles; migrate it to the current model",
         rel,
     )
     spec, efforts = _read_bundle(bundle_path)
     stale = [f"{item.field}={item.value}" for item in deprecated_parts(spec)]
-    require(not stale, f"bundle spec uses deprecated golfer parts {stale}", rel)
+    _require(not stale, f"bundle spec uses deprecated golfer parts {stale}", rel)
     peak = _max_abs_effort(efforts, min_effort_abs)
     subject = spec["subject"]
     audit = DemoBundleAudit(
@@ -126,7 +138,7 @@ def audit_demo_bundle(
         body_visual_backend=str(subject["body_visual_backend"]),
         max_abs_effort=peak,
     )
-    ensure(audit.max_abs_effort > min_effort_abs, "audited peak effort", peak)
+    _ensure(audit.max_abs_effort > min_effort_abs, "audited peak effort", peak)
     return audit
 
 
@@ -169,5 +181,5 @@ def resolve_bundle_with_legacy_fallback(
             stacklevel=2,
         )
         resolution = FallbackResolution(fallback_path.resolve(), True, failure)
-    ensure(resolution.bundle_path.is_file(), "resolved bundle must exist")
+    _ensure(resolution.bundle_path.is_file(), "resolved bundle must exist")
     return resolution
