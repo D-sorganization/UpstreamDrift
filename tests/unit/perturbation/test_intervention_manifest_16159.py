@@ -175,7 +175,10 @@ def test_spec_is_a_frozen_value_object() -> None:
     spec = InterventionSpec(**_valid_kwargs())  # type: ignore[arg-type]
     with pytest.raises(AttributeError):
         spec.kp = 1.0  # type: ignore[misc]
-    assert build_intervention_manifest(spec).seal_sha256 == _build(**_valid_kwargs()).seal_sha256
+    assert (
+        build_intervention_manifest(spec).seal_sha256
+        == _build(**_valid_kwargs()).seal_sha256
+    )
 
 
 @pytest.mark.parametrize(
@@ -217,7 +220,12 @@ def test_contract_errors_wrap_non_ascii_seal_mapping_state_and_overflow() -> Non
     with pytest.raises(InterventionManifestError):
         verify_intervention_manifest(replace(manifest, seal_sha256="é" * 64))
     with pytest.raises(InterventionManifestError):
-        verify_intervention_manifest(replace(manifest, impact_state={"clubhead_speed_mps": 1.0}))  # type: ignore[arg-type]
+        verify_intervention_manifest(
+            replace(
+                manifest,
+                impact_state={"clubhead_speed_mps": 1.0},  # type: ignore[arg-type]
+            )
+        )
     with pytest.raises(InterventionManifestError):
         _build(**_valid_kwargs(torque_residual_nm=10**400))  # type: ignore[arg-type]
 
@@ -253,7 +261,9 @@ def test_rejects_machine_local_paths_after_punctuation(embedded_path: str) -> No
         _build(**_valid_kwargs(notes=embedded_path))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("relative", ["relative/home/x", "docs/tmp/notes", "v1.0/opt/x"])
+@pytest.mark.parametrize(
+    "relative", ["relative/home/x", "docs/tmp/notes", "v1.0/opt/x"]
+)
 def test_relative_paths_that_contain_a_root_name_are_not_machine_local(
     relative: str,
 ) -> None:
@@ -261,7 +271,9 @@ def test_relative_paths_that_contain_a_root_name_are_not_machine_local(
     assert verify_intervention_manifest(manifest) is True
 
 
-@pytest.mark.parametrize("camel_key", ["spinRate", "ballSpin", "carryM", "launchAngleDeg"])
+@pytest.mark.parametrize(
+    "camel_key", ["spinRate", "ballSpin", "carryM", "launchAngleDeg"]
+)
 def test_impact_state_rejects_camel_case_post_impact_keys(camel_key: str) -> None:
     with pytest.raises(InterventionManifestError, match="post-impact"):
         _build(
@@ -300,7 +312,10 @@ def test_impact_state_rejects_every_name_off_the_allowlist(bad_key: str) -> None
 
 def test_impact_state_accepts_the_allowlisted_epic_quantities() -> None:
     state = dict.fromkeys(sorted(IMPACT_STATE_ALLOWED_KEYS), 0.5)
-    assert verify_intervention_manifest(_build(**_valid_kwargs(impact_state=state))) is True  # type: ignore[arg-type]
+    assert (
+        verify_intervention_manifest(_build(**_valid_kwargs(impact_state=state)))
+        is True
+    )  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -315,12 +330,16 @@ def test_rejects_any_absolute_or_home_relative_path(path: str) -> None:
         _build(**_valid_kwargs(notes=path))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("text", ["kp/kd ratio", "https://x.org/home/y", "relative/home/x"])
+@pytest.mark.parametrize(
+    "text", ["kp/kd ratio", "https://x.org/home/y", "relative/home/x"]
+)
 def test_benign_slashes_are_not_machine_local(text: str) -> None:
     assert verify_intervention_manifest(_build(**_valid_kwargs(notes=text))) is True  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("key", [" clubhead_speed_mps", "clubhead_speed_mps ", "\tface_angle_rad"])
+@pytest.mark.parametrize(
+    "key", [" clubhead_speed_mps", "clubhead_speed_mps ", "\tface_angle_rad"]
+)
 def test_impact_state_rejects_keys_with_surrounding_whitespace(key: str) -> None:
     with pytest.raises(InterventionManifestError, match="whitespace"):
         _build(**_valid_kwargs(impact_state={key: 1.0}))  # type: ignore[arg-type]
@@ -328,7 +347,9 @@ def test_impact_state_rejects_keys_with_surrounding_whitespace(key: str) -> None
 
 def test_camel_and_snake_duplicates_collide() -> None:
     with pytest.raises(InterventionManifestError, match="collide"):
-        _build(**_valid_kwargs(impact_state={"faceAngleRad": 1.0, "face_angle_rad": 2.0}))  # type: ignore[arg-type]
+        _build(
+            **_valid_kwargs(impact_state={"faceAngleRad": 1.0, "face_angle_rad": 2.0})
+        )  # type: ignore[arg-type]
 
 
 def test_settings_come_from_the_config_file(tmp_path: Path) -> None:
@@ -338,7 +359,10 @@ def test_settings_come_from_the_config_file(tmp_path: Path) -> None:
         frozenset(raw["impact_state_allowed_keys"]["keys"]),
     )
     assert raw["torque_residual_tol_nm"]["value"] == TORQUE_RESIDUAL_TOL_NM
-    assert raw["torque_residual_tol_nm"]["basis"] and raw["impact_state_allowed_keys"]["basis"]
+    assert (
+        raw["torque_residual_tol_nm"]["basis"]
+        and raw["impact_state_allowed_keys"]["basis"]
+    )
     custom = tmp_path / "s.json"
     custom.write_text(
         json.dumps(

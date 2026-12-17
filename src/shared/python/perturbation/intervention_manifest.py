@@ -26,7 +26,9 @@ from .trial_evidence import _require_digest, _require_stable_id
 
 MANIFEST_SCHEMA_ID = "swing-perturbation-intervention-manifest/v1"
 SETTINGS_PATH = (
-    Path(__file__).resolve().parents[3] / "config" / "perturbation_intervention_manifest.json"
+    Path(__file__).resolve().parents[3]
+    / "config"
+    / "perturbation_intervention_manifest.json"
 )
 TRAINING_BLOCKED_LEVELS = frozenset({"synthetic", "native_sim"})
 _COMMIT40 = re.compile(r"^[0-9a-f]{40}$")
@@ -43,7 +45,9 @@ _LOCAL_PATH_RE = re.compile(
 )
 
 
-def load_manifest_settings(path: Path | str | None = None) -> tuple[float, frozenset[str]]:
+def load_manifest_settings(
+    path: Path | str | None = None,
+) -> tuple[float, frozenset[str]]:
     """Read ``(torque residual tolerance in N*m, allowed impact-state keys)``."""
     if path is not None and not isinstance(path, str | Path):
         raise TypeError(f"path must be a str or Path, got {path!r}")
@@ -53,14 +57,18 @@ def load_manifest_settings(path: Path | str | None = None) -> tuple[float, froze
     if isinstance(tol, bool) or not isinstance(tol, int | float):
         raise ValueError(f"torque_residual_tol_nm must be a real number, got {tol!r}")
     if not (math.isfinite(tol) and tol > 0.0):
-        raise ValueError(f"torque_residual_tol_nm must be finite and positive, got {tol!r}")
+        raise ValueError(
+            f"torque_residual_tol_nm must be finite and positive, got {tol!r}"
+        )
     if not (
         isinstance(keys, list)
         and keys
         and all(isinstance(k, str) and k and k == k.strip() for k in keys)
         and len(set(keys)) == len(keys)
     ):
-        raise ValueError("impact_state_allowed_keys must be unique non-empty trimmed strings")
+        raise ValueError(
+            "impact_state_allowed_keys must be unique non-empty trimmed strings"
+        )
     return float(tol), frozenset(keys)
 
 
@@ -161,7 +169,9 @@ def _validate_manifest(m: InterventionManifest) -> None:
     except ValueError as exc:
         raise InterventionManifestError(str(exc)) from exc
     if not isinstance(m.evidence_level, str) or m.evidence_level not in EVIDENCE_LEVELS:
-        raise InterventionManifestError(f"evidence_level must be one of {sorted(EVIDENCE_LEVELS)}")
+        raise InterventionManifestError(
+            f"evidence_level must be one of {sorted(EVIDENCE_LEVELS)}"
+        )
     if type(m.training_eligible) is not bool:
         raise InterventionManifestError("training_eligible must be a bool")
     if m.training_eligible and m.evidence_level in TRAINING_BLOCKED_LEVELS:
@@ -188,7 +198,8 @@ def _payload_dict(manifest: InterventionManifest) -> dict[str, Any]:
         "anchor_id": manifest.anchor_id,
         "evidence_level": manifest.evidence_level,
         "impact_state": {
-            k: _require_finite_float(v, f"impact_state[{k}]") for k, v in manifest.impact_state
+            k: _require_finite_float(v, f"impact_state[{k}]")
+            for k, v in manifest.impact_state
         },
         "kd": _require_finite_float(manifest.kd, "kd"),
         "kp": _require_finite_float(manifest.kp, "kp"),
@@ -196,7 +207,9 @@ def _payload_dict(manifest: InterventionManifest) -> dict[str, Any]:
         "model_hash": manifest.model_hash,
         "notes": manifest.notes,
         "schema": manifest.schema,
-        "state_reset_count": _require_int(manifest.state_reset_count, "state_reset_count"),
+        "state_reset_count": _require_int(
+            manifest.state_reset_count, "state_reset_count"
+        ),
         "torque_residual_nm": _require_finite_float(
             manifest.torque_residual_nm, "torque_residual_nm"
         ),
@@ -251,7 +264,9 @@ def build_intervention_manifest(spec: InterventionSpec) -> InterventionManifest:
         kp=_require_finite_float(spec.kp, "kp"),
         kd=_require_finite_float(spec.kd, "kd"),
         state_reset_count=_require_int(spec.state_reset_count, "state_reset_count"),
-        torque_residual_nm=_require_finite_float(spec.torque_residual_nm, "torque_residual_nm"),
+        torque_residual_nm=_require_finite_float(
+            spec.torque_residual_nm, "torque_residual_nm"
+        ),
         impact_state=_validate_impact_state(spec.impact_state),
         notes=spec.notes,
         seal_sha256="",
@@ -278,7 +293,9 @@ def verify_intervention_manifest(manifest: InterventionManifest) -> bool:
         raise InterventionManifestError(
             "manifest.impact_state is unsorted, duplicated, or non-canonical"
         )
-    expected = hashlib.sha256(canonical_manifest_json(manifest).encode("utf-8")).hexdigest()
+    expected = hashlib.sha256(
+        canonical_manifest_json(manifest).encode("utf-8")
+    ).hexdigest()
     if (
         not isinstance(manifest.seal_sha256, str)
         or not _HEX64.fullmatch(manifest.seal_sha256)
