@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from src.shared.python.motion_matching.subject_library import (
     SubjectMassClosureError,
     SubjectProfileUnavailable,
     UnknownSubjectError,
+    _restore_library,
     body_mass_closure_kg,
     capture_o_profile,
     register_subject_profile,
@@ -451,24 +453,19 @@ def test_rollback_does_not_remove_a_profile_that_was_already_registered(
 def _fail_writes_partway_under(
     directory_name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Make every write into a ``directory_name`` folder stop halfway (disk full)."""
-    real_write_text = Path.write_text
-    real_write_bytes = Path.write_bytes
+    """Make every atomic promotion into a ``directory_name`` folder fail (disk full).
 
-    def _partial_text(self: Path, data: str, *args: Any, **kwargs: Any) -> int:
-        if self.parent.name != directory_name:
-            return real_write_text(self, data, *args, **kwargs)
-        real_write_text(self, data[: len(data) // 2], *args, **kwargs)
-        raise OSError("disk full mid-write")
+    The write itself goes through the shared atomic helper, so the failure is
+    injected at the promotion step: the data is staged, then the rename fails.
+    """
+    real_replace = os.replace
 
-    def _partial_bytes(self: Path, data: bytes) -> int:
-        if self.parent.name != directory_name:
-            return real_write_bytes(self, data)
-        real_write_bytes(self, data[: len(data) // 2])
-        raise OSError("disk full mid-write")
+    def _replace(src: Any, dst: Any) -> None:
+        if Path(dst).parent.name == directory_name:
+            raise OSError("disk full mid-write")
+        real_replace(src, dst)
 
-    monkeypatch.setattr(Path, "write_text", _partial_text)
-    monkeypatch.setattr(Path, "write_bytes", _partial_bytes)
+    monkeypatch.setattr(os, "replace", _replace)
 
 
 def test_a_write_that_fails_partway_leaves_the_library_as_it_was(
@@ -587,3 +584,37 @@ def test_register_rejects_a_directory_at_the_profile_path(tmp_path: Path) -> Non
     with pytest.raises(SubjectLibraryError, match="file"):
         register_subject_profile(tmp_path, profile)
     assert _snapshot(tmp_path) == before
+
+
+def test_register_rejects_a_directory_at_the_manifest_path(tmp_path: Path) -> None:
+    """A directory squatting on ``manifest.json`` is refused before writing.
+
+    Otherwise the profile is written first and the manifest save fails with a
+    raw ``IsADirectoryError``, leaving an unindexed artifact behind.
+    """
+    (tmp_path / "manifest.json").mkdir()
+    before = _snapshot(tmp_path)
+    with pytest.raises(SubjectLibraryError, match="file"):
+        register_subject_profile(tmp_path, capture_o_profile())
+    assert _snapshot(tmp_path) == before
+
+
+def test_rollback_continues_after_one_restore_step_fails(tmp_path: Path) -> None:
+    """One failing restore step must not skip the remaining restore steps.
+
+    A directory squatting on a file to restore makes ``unlink`` raise; the
+    directories this call created still have to be removed.
+    """
+    profile = tmp_path / "subjects" / "a.json"
+    profile.parent.mkdir()
+    profile.write_bytes(b"{}")
+    blocker = tmp_path / "manifest.json"
+    blocker.mkdir()
+    created = (tmp_path / "extra",)
+    created[0].mkdir()
+
+    with pytest.raises(IsADirectoryError):
+        _restore_library({profile: None, blocker: None}, created)
+
+    assert not profile.exists()
+    assert not created[0].exists()

@@ -283,10 +283,12 @@ def register_subject_profile(
     created_dirs = _missing_directories(profile_path.parent)
     if profile_path.exists() and not profile_path.is_file():
         raise SubjectLibraryError(f"{profile_path} exists but is not a regular file")
+    manifest_path = library_root / MANIFEST_FILENAME
+    if manifest_path.exists() and not manifest_path.is_file():
+        raise SubjectLibraryError(f"{manifest_path} exists but is not a regular file")
     # Fails here, before anything is written, if a neighbouring artifact is invalid.
     ModelLibraryManifest.rebuild_from_directory(library_root)
 
-    manifest_path = library_root / MANIFEST_FILENAME
     prior = {
         path: path.read_bytes() if path.is_file() else None
         for path in (profile_path, manifest_path)
@@ -332,13 +334,25 @@ def _restore_library(
 
     Each file goes back to its previous bytes (or is removed if it did not
     exist), then the directories this call created are removed, deepest first,
-    when they are empty.
+    when they are empty. Every step is attempted even if an earlier one fails;
+    the first failure is re-raised once the rollback is complete.
     """
+    first_error: BaseException | None = None
     for path, before in prior.items():
-        if before is None:
-            path.unlink(missing_ok=True)
-        elif not (path.is_file() and path.read_bytes() == before):
-            atomic_write_bytes(path, before)
+        try:
+            if before is None:
+                path.unlink(missing_ok=True)
+            elif not (path.is_file() and path.read_bytes() == before):
+                atomic_write_bytes(path, before)
+        except BaseException as exc:  # noqa: BLE001 - keep restoring the rest
+            if first_error is None:
+                first_error = exc
     for directory in created_dirs:
-        if directory.is_dir() and not any(directory.iterdir()):
-            directory.rmdir()
+        try:
+            if directory.is_dir() and not any(directory.iterdir()):
+                directory.rmdir()
+        except BaseException as exc:  # noqa: BLE001 - reported after the loop
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error

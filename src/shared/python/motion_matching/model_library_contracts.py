@@ -6,9 +6,7 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
-import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -21,6 +19,7 @@ from src.shared.python.model_appearance.canonical_golfer_gate import (
     plant_hash as compute_plant_hash,
     require_canonical_golfer,
 )
+from src.shared.python.motion_matching.jobs.io_atomic import atomic_write_bytes
 
 SCHEMA_VERSION = "model-library/1.0.0"
 MANIFEST_FILENAME = "manifest.json"
@@ -261,28 +260,6 @@ def _parse_artifact(d: Mapping[str, Any]) -> tuple[str, LibraryArtifact]:
         )
         return kind, MatchArtifact(**kw)
     raise ArtifactIntegrityError(f"unknown artifact record_kind {kind!r}")
-
-
-def atomic_write_bytes(path: Path, data: bytes) -> Path:
-    """Write ``data`` to ``path`` through a sibling temp file and an atomic rename.
-
-    Postcondition: ``path`` holds either its previous state (absent or its old
-    bytes) or exactly ``data``, never a truncated mix; a failure part-way also
-    removes the temp file. Parent directories are created as needed.
-    """
-    if not isinstance(path, Path):
-        raise TypeError(f"path must be a pathlib.Path, got {type(path).__name__}")
-    if not isinstance(data, bytes):
-        raise TypeError(f"data must be bytes, got {type(data).__name__}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return path
 
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
