@@ -195,7 +195,7 @@ def write_staging_manifest(
 ) -> Path:
     """Validate staging isolation and texture digests, then write MANIFEST.json."""
     _chk(bool(_SLUG_RE.match(golfer_slug)), "golfer_slug invalid")
-    _chk(".." not in staging_dir.parts and "\\" not in str(staging_dir), "staging")
+    _chk(".." not in staging_dir.parts, "staging")
     res = staging_dir.resolve()
     for sub in settings.forbidden_repo_subdirs:
         root = (_ROOT / sub).resolve()

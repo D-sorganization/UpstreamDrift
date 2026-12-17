@@ -14,6 +14,8 @@ import pytest
 
 from src.shared.python.model_appearance import face_match_staging_orchestrator as m
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MOD_PATH = Path(m.__file__)
 CFG_PATH = REPO_ROOT / "src/config/face_match_staging_orchestrator_16719.json"
@@ -89,6 +91,7 @@ def test_rejects_bool_nan_luminance_physics_and_repo(tmp_path: Path) -> None:
         (err, "normal_source", tmp_path, fit, phys, lum),
         (err, "nq|52", tmp_path, fit, c53, tex),
         (err, "staging", REPO_ROOT / "assets/staged", fit, phys, tex),
+        (err, "staging", tmp_path / ".." / "staging_out", fit, phys, tex),
     ):
         with pytest.raises(exc, match=pat):
             m.run_staged_face_match("golfer_alpha", out, qc, f_i, phys, cand, t, s)
