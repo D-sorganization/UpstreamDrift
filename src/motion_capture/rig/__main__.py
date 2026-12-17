@@ -35,6 +35,9 @@ Commands:
   with each named estimator and write ``comparison_<view>.json`` / ``.md``
   (coverage, confidence, jitter, cross-detector agreement). Exit 0 when every
   estimator produced every view.
+- ``record ... --hackmotion``: also run the hacking-motion wrist app as a
+  supervised sidecar (API v1, 127.0.0.1:8765) for one take; the manifest gains
+  an ``imu`` block with the wrist verdict and ADR-0041 timing quality (#16853).
 - ``ingest --session DIR [--out DIR] [--estimator NAME] [--max-frames N]``: run the
   registered pose estimator over every recording and write per-view 2-D
   observations with provenance and the session's timing block. Exit 0 when
@@ -312,6 +315,12 @@ def _parser() -> argparse.ArgumentParser:
         help="number of back-to-back takes to record (default 1)",
     )
     rec.add_argument(
+        "--hackmotion",
+        action="store_true",
+        help="also record the HackMotion wrists through the hacking-motion app "
+        "(API v1 sidecar on 127.0.0.1:8765); one take (#16853)",
+    )
+    rec.add_argument(
         "--pause",
         type=float,
         default=2.0,
@@ -361,6 +370,7 @@ def _device_refs(plan: RigPlan) -> dict[str, str]:
 
 
 def cmd_plan_check(args: argparse.Namespace) -> int:
+    """Run the ``plan-check`` command; return its exit code."""
     plan = _load_plan(args)
     cams = attach_capture_indices(query_topology(), dshow_order())
     if not cams:
@@ -381,6 +391,7 @@ def cmd_plan_check(args: argparse.Namespace) -> int:
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
+    """Run the ``capture`` command; return its exit code."""
     plan = _load_plan(args)
     if args.synthetic:
         sources: dict[str, FrameSource] = {
@@ -495,6 +506,13 @@ def cmd_record(
         raise SystemExit(f"--pause must be >= 0, got {args.pause}")
 
     plan = _load_plan(args)
+    if args.hackmotion:
+        from .hackmotion import session_run
+
+        manifest = session_run.run_cli_take(
+            args, lambda: _record_one_take(args, plan, args.out)
+        )
+        return _EXIT_BY_OUTCOME[manifest.outcome]
     if args.repeat == 1:
         manifest = _record_one_take(args, plan, args.out)
         return _EXIT_BY_OUTCOME[manifest.outcome]
@@ -523,6 +541,7 @@ def cmd_record(
 
 
 def cmd_session_check(args: argparse.Namespace) -> int:
+    """Run the ``session-check`` command; return its exit code."""
     check = check_bundle(args.session)
     for problem in check.problems:
         logger.error("%s", problem)
@@ -531,6 +550,7 @@ def cmd_session_check(args: argparse.Namespace) -> int:
 
 
 def cmd_proxy(args: argparse.Namespace) -> int:
+    """Run the ``proxy`` command; return its exit code."""
     index = make_proxies(args.session, encoder=args.encoder, crf=args.crf)
     for entry in index.proxies:
         logger.info(
@@ -567,6 +587,7 @@ def parse_options(items: list[str]) -> dict[str, bool | int | float | str]:
 
 
 def cmd_import(args: argparse.Namespace) -> int:
+    """Run the ``import`` command; return its exit code."""
     from .importer import import_videos, parse_view_spec
 
     views = [parse_view_spec(v) for v in args.view]
@@ -576,6 +597,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 
 def cmd_board(args: argparse.Namespace) -> int:
+    """Run the ``board`` command; return its exit code."""
     import cv2
 
     from src.motion_capture.reconstruct.intrinsics import CharucoBoard, parse_board_spec
@@ -594,6 +616,7 @@ def cmd_board(args: argparse.Namespace) -> int:
 
 def cmd_clip(args: argparse.Namespace) -> int:
     # The tool package owns playback and overlays; imported lazily (Qt-free modules).
+    """Run the ``clip`` command; return its exit code."""
     from src.tools.capture_rig.clips import clip_from_session
 
     result = clip_from_session(
@@ -616,6 +639,7 @@ def cmd_clip(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_takes(args: argparse.Namespace) -> int:
+    """Run the ``compare-takes`` command; return its exit code."""
     from src.tools.capture_rig.clips import compare_from_sessions
 
     result = compare_from_sessions(
@@ -637,6 +661,7 @@ def cmd_compare_takes(args: argparse.Namespace) -> int:
 
 
 def cmd_multipicture(args: argparse.Namespace) -> int:
+    """Run the ``multipicture`` command; return its exit code."""
     from src.tools.capture_rig.mosaic import (
         MosaicOptions,
         export_from_session,
@@ -670,6 +695,7 @@ def cmd_multipicture(args: argparse.Namespace) -> int:
 
 
 def cmd_fit_model(args: argparse.Namespace) -> int:
+    """Run the ``fit-model`` command; return its exit code."""
     from src.motion_capture.reconstruct.model import FitOptions
     from src.motion_capture.reconstruct.model.registry import get_model
     from src.motion_capture.reconstruct.model.session import fit_session_model
@@ -723,6 +749,7 @@ def cmd_fit_model(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_models(args: argparse.Namespace) -> int:
+    """Run the ``compare-models`` command; return its exit code."""
     from src.motion_capture.reconstruct.model import FitOptions
     from src.motion_capture.reconstruct.model.compare import compare_models
 
@@ -740,6 +767,7 @@ def cmd_compare_models(args: argparse.Namespace) -> int:
 
 
 def cmd_kinetics(args: argparse.Namespace) -> int:
+    """Run the ``kinetics`` command; return its exit code."""
     import json
 
     import numpy as np
@@ -787,6 +815,7 @@ def cmd_kinetics(args: argparse.Namespace) -> int:
 
 
 def cmd_overlay(args: argparse.Namespace) -> int:
+    """Run the ``overlay`` command; return its exit code."""
     from src.tools.capture_rig.overlay_render import ClipRange, export_overlay
 
     sidecar = export_overlay(
@@ -810,6 +839,7 @@ def cmd_overlay(args: argparse.Namespace) -> int:
 
 
 def cmd_compare_variants(args: argparse.Namespace) -> int:
+    """Run the ``compare-variants`` command; return its exit code."""
     from src.motion_capture.compare_variants import compare_variants, markdown
 
     payload = compare_variants(
@@ -820,6 +850,7 @@ def cmd_compare_variants(args: argparse.Namespace) -> int:
 
 
 def cmd_annotations_to_observations(args: argparse.Namespace) -> int:
+    """Run the ``annotations-to-observations`` command; return its exit code."""
     from src.motion_capture.annotate.store import AnnotationSet, annotation_path
     from src.motion_capture.annotate.to_observations import (
         DEFAULT_OUT,
@@ -873,6 +904,7 @@ def cmd_annotations_to_observations(args: argparse.Namespace) -> int:
 
 
 def cmd_lineage(args: argparse.Namespace) -> int:
+    """Run the ``lineage`` command; return its exit code."""
     from src.motion_capture.provenance import lineage, lineage_markdown
 
     path = args.path if args.path.is_absolute() else args.session / args.path
@@ -885,6 +917,7 @@ def cmd_lineage(args: argparse.Namespace) -> int:
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
+    """Run the ``analyze`` command; return its exit code."""
     from src.motion_capture.reconstruct.analytics2d import analyze_session_2d
 
     written = analyze_session_2d(
@@ -898,6 +931,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_reliability(args: argparse.Namespace) -> int:
+    """Run the ``reliability`` command; return its exit code."""
     from .reliability import reliability_report, write_reliability
 
     report = reliability_report(args.session, min_confidence=args.min_confidence)
@@ -908,6 +942,7 @@ def cmd_reliability(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
+    """Run the ``export`` command; return its exit code."""
     from src.motion_capture.reconstruct.export import export_reconstruction
 
     root = variant_dir(args.session, args.variant)
@@ -927,6 +962,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 def cmd_ingest(args: argparse.Namespace) -> int:
     # Imported here: the pose stack (MediaPipe, simulation backends) takes
     # seconds to import and no other command needs it.
+    """Run the ``ingest`` command; return its exit code."""
     from .ingest import ingest_bundle, registry_estimator_factory
 
     out_dir = args.out or (args.session / "observations")
@@ -957,6 +993,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
+    """Run the ``compare`` command; return its exit code."""
     from .compare import compare_view, load_series
     from .ingest import ingest_bundle, registry_estimator_factory
 
@@ -992,6 +1029,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_reconstruct(args: argparse.Namespace) -> int:
+    """Run the ``reconstruct`` command; return its exit code."""
     from src.motion_capture.reconstruct.lens import lens_corrections_from
     from src.motion_capture.reconstruct.pipeline import (
         MatchSpec,
@@ -1048,6 +1086,7 @@ def cmd_reconstruct(args: argparse.Namespace) -> int:
 
 
 def cmd_calibrate_intrinsics(args: argparse.Namespace) -> int:
+    """Run the ``calibrate-intrinsics`` command; return its exit code."""
     from src.motion_capture.reconstruct.intrinsics import (
         calibrate_video,
         parse_board_spec,
@@ -1109,6 +1148,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse ``argv`` and run the chosen command; return its exit code."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = _parser().parse_args(argv)
     return _COMMANDS[args.command](args)
