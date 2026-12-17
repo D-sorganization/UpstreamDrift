@@ -40,7 +40,7 @@ def test_face_weights_are_exactly_zero_on_every_excluded_band(skin: Mesh) -> Non
     excluded = (
         (v[:, 2] >= BOUNDARY.hairline_z)
         | (np.abs(v[:, 1]) >= BOUNDARY.ear_abs_y)
-        | (v[:, 2] <= BOUNDARY.neck_ring_z)
+        | (v[:, 2] <= BOUNDARY.seal_z(v))
     )
     assert excluded.sum() > 200
     assert np.all(weights[excluded] == 0.0)
