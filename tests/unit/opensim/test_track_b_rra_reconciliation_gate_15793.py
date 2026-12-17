@@ -456,7 +456,7 @@ def test_receipt_rejects_a_non_str_failure_reason(bad: object) -> None:
     receipt = evaluate_track_b_rra_gate(_make_payload(converged=False))
     assert receipt.failure_reasons
     with pytest.raises(RraGateError, match="failure_reasons"):
-        dataclasses.replace(receipt, failure_reasons=bad)
+        dataclasses.replace(receipt, failure_reasons=cast(Any, bad))
 
 
 def test_receipt_rejects_json_sequences_until_tuples_are_restored() -> None:
