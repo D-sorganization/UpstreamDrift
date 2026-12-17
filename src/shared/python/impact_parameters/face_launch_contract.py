@@ -5,20 +5,12 @@ consumers (flight export, ``FlightVideo``, headless loaders).  It accepts a
 clubhead orientation, a face normal and the post-impact ball state, checks
 them fail-closed, and emits one immutable, SI, Z-up right-handed launch state.
 
-Contract (binding)
-------------------
-* ``R_club_to_world`` is a proper rotation: ``max|R^T R - I| <= 1e-9`` and
-  ``|det R - 1| <= 1e-9``.  Reflections and sheared matrices are refused.
-* ``face_normal_world`` is unit to ``1e-9`` (never silently renormalized) and
-  equals ``R @ face_normal_local`` to ``1e-9`` (L-inf).
-* bool / ``np.bool_`` / NaN / +-Inf are refused **before** float64 coercion.
-* ``clubhead_speed_mps > 0``, ``0 < cor <= 1``, ``ball_pos_m[2] >= 0``,
-  ``launch_speed_mps > 0`` and the ball leaves into the face's forward
-  half-space: ``n . v_hat > 0``.
-
-These checks always raise :class:`FaceLaunchContractError`; they are not
-gated by ``DBC_LEVEL`` because this is a data boundary, not a debug assert.
-No engine SDK and no GUI toolkit is imported here.
+Contract (binding): ``R_club_to_world`` is proper SO(3) to ``1e-9``; the
+world face normal is unit and equals ``R @ face_normal_local`` to ``1e-9``
+(never renormalized); bool/NaN/Inf are refused before float64 coercion; the
+ball leaves into the face's forward half-space.  Checks always raise
+:class:`FaceLaunchContractError` (a data boundary, not gated by ``DBC_LEVEL``).
+No engine SDK or GUI toolkit is imported here.
 """
 
 from __future__ import annotations
@@ -110,6 +102,10 @@ def _vec(arr: np.ndarray) -> Vec3:
 
 def _mat(arr: np.ndarray) -> Mat3:
     return (_vec(arr[0]), _vec(arr[1]), _vec(arr[2]))
+
+
+def _l2_diff(a: Vec3, b: Vec3) -> float:
+    return float(np.linalg.norm(np.subtract(a, b)))
 
 
 def _angle_between(a: np.ndarray, b: np.ndarray) -> float:
@@ -291,14 +287,8 @@ def verify_cross_engine_face_launch_parity(
         np.asarray(ref_frame.face_normal_world),
         np.asarray(cand_frame.face_normal_world),
     )
-    vel_err = float(
-        np.linalg.norm(np.subtract(reference.ball_vel_mps, candidate.ball_vel_mps))
-    )
-    spin_err = float(
-        np.linalg.norm(
-            np.subtract(reference.ball_spin_rad_s, candidate.ball_spin_rad_s)
-        )
-    )
+    vel_err = _l2_diff(reference.ball_vel_mps, candidate.ball_vel_mps)
+    spin_err = _l2_diff(reference.ball_spin_rad_s, candidate.ball_spin_rad_s)
     passed = (
         so3_err <= PARITY_SO3_TOL_RAD
         and normal_err <= PARITY_NORMAL_TOL_RAD

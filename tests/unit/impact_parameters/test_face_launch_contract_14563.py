@@ -106,6 +106,8 @@ def test_tv02_launch_state_schema_export_and_forward_halfspace_guard() -> None:
         math.atan2(16.0, math.hypot(75.0, -1.5)), abs=1e-12
     )
     assert np.array_equal(pos, pos_orig) and np.array_equal(vel, vel_orig)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        state.cor = 0.5  # type: ignore[attr-defined]
 
     with pytest.raises(FaceLaunchContractError, match="half-space"):
         _state("mujoco", r_mat, -vel)
@@ -157,13 +159,6 @@ def test_tv04_cross_engine_face_launch_parity_pass_and_reject() -> None:
 
     with pytest.raises(FaceLaunchContractError, match="distinct"):
         verify_cross_engine_face_launch_parity(ref, ref)  # type: ignore[arg-type]
-
-
-def test_tv05_dtos_are_frozen() -> None:
-    r_mat, _ = _nominal_rotation_and_normal()
-    state = _state("mujoco", r_mat, np.array([70.0, 0.0, 14.0]))
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        state.cor = 0.5  # type: ignore[attr-defined]
 
 
 def test_tv06_export_refuses_unvalidated_payload() -> None:
