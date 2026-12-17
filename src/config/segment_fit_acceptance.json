@@ -30,6 +30,7 @@
   "max_marker_rms_after_m": 0.025,
   "max_marker_rms_regression_m": 0.0,
   "expected_baseline_nq": 52,
+  "min_identifiable_frames": 300,
   "required_identifiability_pairs": [
     "thigh_length_vs_hip_centre_depth_and_hip_half_spacing",
     "shoulder_breadth_and_lead_elbow_flexion_vs_humeral_rotation_and_marker_standoff",
