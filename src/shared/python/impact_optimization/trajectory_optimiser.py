@@ -39,7 +39,9 @@ from src.shared.python.impact_optimization.impact_target import (
     MeasuredImpact,
 )
 from src.shared.python.impact_optimization.physiological_envelope import (
+    BINDING_UTILISATION_THRESHOLD,
     PhysiologicalEnvelope,
+    validate_binding_threshold,
 )
 from src.shared.python.impact_optimization.spline_controls import SplineTorqueControl
 from src.shared.python.impact_optimization.trust_region import TrustRegion
@@ -74,8 +76,10 @@ class OptimiserConfig:
     restart_scale_nm: float = 5.0
     trust_penalty_weight: float = 1.0e3
     tolerance: ImpactTolerance = ImpactTolerance()
+    binding_utilisation: float = BINDING_UTILISATION_THRESHOLD
 
     def __post_init__(self) -> None:
+        validate_binding_threshold(self.binding_utilisation)
         require(self.n_knots >= 2, "n_knots must be >= 2", self.n_knots)
         require(self.max_iterations >= 1, "max_iterations must be >= 1")
         require(self.restarts >= 0, "restarts must be >= 0")
@@ -275,7 +279,9 @@ def solve_impact_trajectory(
         np.stack([envelope.utilisation(row) for row in out.torque_nm]), axis=0
     )
     binding = tuple(
-        name for name, u in zip(envelope.names, util, strict=True) if u >= 0.98
+        name
+        for name, u in zip(envelope.names, util, strict=True)
+        if u >= cfg.binding_utilisation
     )
     errors = impact_errors_deg(out.impact, target)
     sol = ImpactSolution(
