@@ -7,12 +7,17 @@ records the model's SHA-256 and the MuJoCo version, and there is no stand-in
 model: a missing ``myo_sim`` checkout raises.  The committed artifact
 is validated in CI without engine installs; regeneration skips cleanly when an
 engine is missing.
+
+Every entry also carries the qualification of each frame its engine swept, so
+a frame whose reserves carry the load is flagged ``NOT_QUALIFIED`` with the
+reasons instead of being dropped from the evidence.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +65,13 @@ _MYOSUITE_FLEXION_RAD = 1.0
 _MYOSUITE_FIXTURE = "pinned-myoelbow-1dof6muscles"
 _MYOSUITE_ELBOW = Path("elbow") / "myoelbow_1dof6muscles.xml"
 _SHA256_HEX_LEN = 64
+# Frames the pinned elbow was exercised at by #13717: the two computed ones and
+# the 200 N m frame where the reserve carries the load.
+_MYOSUITE_ACCOUNTING_TORQUES_NM = (2.0, _MYOSUITE_TORQUE_NM, 200.0)
+# The constructed Millard elbow has only been generated on an OpenSim 4.6 host,
+# so its accounting stays at the reported frame until that host regenerates it.
+_OPENSIM_ACCOUNTING_TORQUES_NM = (_OPENSIM_TORQUE_NM,)
+_ACCOUNTING_STATUSES = frozenset({"COMPUTED", "NOT_QUALIFIED"})
 
 
 @dataclass(frozen=True)
@@ -67,6 +79,7 @@ class _EngineSpec:
     engine: str
     torque_nm: float
     fixture: str
+    accounting_torques_nm: tuple[float, ...]
 
 
 def _sweep_config(frame: MuscleFrame) -> SweepConfig:
@@ -79,13 +92,17 @@ def _sweep_config(frame: MuscleFrame) -> SweepConfig:
     )
 
 
-def _run_sweep(frame: MuscleFrame, torque_nm: float) -> CocontractionSweep:
-    sweep = cocontraction_sweep(
+def _sweep_at(frame: MuscleFrame, torque_nm: float) -> CocontractionSweep:
+    return cocontraction_sweep(
         frame,
         np.array([torque_nm], dtype=np.float64),
         total_activation(frame.n_muscles),
         _sweep_config(frame),
     )
+
+
+def _run_sweep(frame: MuscleFrame, torque_nm: float) -> CocontractionSweep:
+    sweep = _sweep_at(frame, torque_nm)
     if sweep.status is not SweepStatus.COMPUTED:
         reasons = "; ".join(sweep.reasons) or "unknown"
         raise ValueError(f"sweep not qualified for report: {reasons}")
@@ -119,6 +136,42 @@ def _entry_from_sweep(
         "fiber_nullity": sweep.fiber_nullity,
         "non_claims": NON_CLAIMS,
     }
+
+
+def _frame_accounting(
+    frame: MuscleFrame, torques_nm: Sequence[float]
+) -> list[dict[str, Any]]:
+    """Qualification of every swept frame, ``NOT_QUALIFIED`` frames included.
+
+    Preconditions: ``torques_nm`` non-empty, positive and finite (``ValueError``).
+    Postcondition: one row per declared torque, in declaration order, carrying
+    the sweep's own status and reasons -- a frame whose reserves carry the load
+    is flagged, never dropped.
+    """
+    if not torques_nm:
+        raise ValueError("frame accounting needs at least one net torque")
+    rows: list[dict[str, Any]] = []
+    for torque_nm in torques_nm:
+        if not (math.isfinite(torque_nm) and torque_nm > 0.0):
+            raise ValueError(f"net torque must be positive and finite, got {torque_nm}")
+        sweep = _sweep_at(frame, float(torque_nm))
+        rows.append(
+            {
+                "net_torque_N_m": float(torque_nm),
+                "status": sweep.status.value,
+                "reasons": list(sweep.reasons),
+            }
+        )
+    return rows
+
+
+def _require_reported_frame_computed(
+    engine: str, torque_nm: float, rows: Sequence[dict[str, Any]]
+) -> None:
+    """The entry's traces must come from a frame the sweep qualified."""
+    computed = {row["net_torque_N_m"] for row in rows if row["status"] == "COMPUTED"}
+    if float(torque_nm) not in computed:
+        raise ValueError(f"{engine}: reported frame {torque_nm} N m is not COMPUTED")
 
 
 def _opensim_elbow_frame() -> MuscleFrame:
@@ -195,13 +248,27 @@ def build_tradeoff_report(
     *,
     engines: Sequence[str] = ("opensim", "myosuite"),
 ) -> dict[str, Any]:
-    """Run sweeps and return the report dict (may import heavy engines)."""
+    """Run sweeps and return the report dict (may import heavy engines).
+
+    Postcondition: every entry carries ``frame_accounting`` for each frame its
+    engine swept, and the entry's traces come from a ``COMPUTED`` frame.
+    """
     unknown = set(engines) - _REQUIRED_ENGINES
     if unknown:
         raise ValueError(f"unknown engines: {sorted(unknown)}")
     specs = (
-        _EngineSpec("opensim", _OPENSIM_TORQUE_NM, "constructed-millard-elbow"),
-        _EngineSpec("myosuite", _MYOSUITE_TORQUE_NM, _MYOSUITE_FIXTURE),
+        _EngineSpec(
+            "opensim",
+            _OPENSIM_TORQUE_NM,
+            "constructed-millard-elbow",
+            _OPENSIM_ACCOUNTING_TORQUES_NM,
+        ),
+        _EngineSpec(
+            "myosuite",
+            _MYOSUITE_TORQUE_NM,
+            _MYOSUITE_FIXTURE,
+            _MYOSUITE_ACCOUNTING_TORQUES_NM,
+        ),
     )
     entries: list[dict[str, Any]] = []
     for spec in specs:
@@ -212,11 +279,13 @@ def build_tradeoff_report(
             frame = _opensim_elbow_frame()
         else:
             frame, provenance = _myosuite_elbow_frame()
+        accounting = _frame_accounting(frame, spec.accounting_torques_nm)
+        _require_reported_frame_computed(spec.engine, spec.torque_nm, accounting)
         sweep = _run_sweep(frame, spec.torque_nm)
         entry = _entry_from_sweep(
             spec.engine, provenance["fixture"], spec.torque_nm, sweep
         )
-        entries.append({**entry, **provenance})
+        entries.append({**entry, **provenance, "frame_accounting": accounting})
     entries.sort(key=lambda row: row["engine"])
     return {
         "schema": _SCHEMA,
@@ -266,6 +335,62 @@ def _validate_myosuite_provenance(entry: dict[str, Any]) -> None:
         raise ValueError("myosuite: engine_version must be a non-empty string")
 
 
+def _validate_accounting_row(engine: str, row: object) -> float:
+    """Check one frame of the per-engine qualification accounting."""
+    if not isinstance(row, dict):
+        raise ValueError(f"{engine}: each frame_accounting row must be a mapping")
+    torque = row.get("net_torque_N_m")
+    if not isinstance(torque, (int, float)) or isinstance(torque, bool):
+        raise ValueError(f"{engine}: frame_accounting net_torque_N_m must be a number")
+    if not math.isfinite(float(torque)) or float(torque) <= 0.0:
+        raise ValueError(
+            f"{engine}: frame_accounting net_torque_N_m must be positive and finite"
+        )
+    status = row.get("status")
+    if status not in _ACCOUNTING_STATUSES:
+        raise ValueError(
+            f"{engine}: frame_accounting status must be COMPUTED or NOT_QUALIFIED"
+        )
+    reasons = row.get("reasons")
+    if not isinstance(reasons, list) or not all(
+        isinstance(reason, str) and reason.strip() for reason in reasons
+    ):
+        raise ValueError(
+            f"{engine}: frame_accounting reasons must be non-empty strings"
+        )
+    if status == "NOT_QUALIFIED" and not reasons:
+        raise ValueError(f"{engine}: a NOT_QUALIFIED frame must record its reasons")
+    if status == "COMPUTED" and reasons:
+        raise ValueError(f"{engine}: a COMPUTED frame must not record reasons")
+    return float(torque)
+
+
+def _validate_frame_accounting(entry: dict[str, Any]) -> None:
+    """Each engine flags every frame it swept, qualified or not.
+
+    Postcondition: the rows name distinct positive net torques, a
+    ``NOT_QUALIFIED`` row carries its reasons, and the entry's own traces come
+    from a ``COMPUTED`` frame.
+    """
+    engine = str(entry.get("engine"))
+    rows = entry.get("frame_accounting")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{engine}: frame_accounting must be a non-empty list")
+    torques = [_validate_accounting_row(engine, row) for row in rows]
+    if len(set(torques)) != len(torques):
+        raise ValueError(f"{engine}: frame_accounting repeats a net torque")
+    computed = {
+        torque
+        for torque, row in zip(torques, rows, strict=True)
+        if row["status"] == "COMPUTED"
+    }
+    reported = entry.get("net_torque_N_m")
+    if not isinstance(reported, (int, float)) or float(reported) not in computed:
+        raise ValueError(
+            f"{engine}: the reported net_torque_N_m must appear as a COMPUTED frame"
+        )
+
+
 def validate_tradeoff_report(doc: object) -> None:
     """Fail closed on schema, engine coverage, and trade-off invariants."""
     if not isinstance(doc, dict):
@@ -305,6 +430,7 @@ def validate_tradeoff_report(doc: object) -> None:
         resid = entry.get("torque_residual_max")
         if not isinstance(resid, (int, float)) or float(resid) >= 1e-12:
             raise ValueError(f"{engine}: torque_residual_max must be below 1e-12")
+        _validate_frame_accounting(entry)
     missing = _REQUIRED_ENGINES - seen
     if missing:
         raise ValueError(f"missing engines in report: {sorted(missing)}")
