@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -172,10 +173,12 @@ class ShaftChain:
 
     @property
     def span_m(self) -> float:
+        """Flexible span: club length less the rigid grip length, in metres."""
         return self.club.length_m - self.club.grip_length_m
 
     @property
     def torsion(self) -> bool:
+        """Whether the chain carries torsion springs (a non-empty twist set)."""
         return bool(self.twist_stiffness)
 
     def coordinates(self) -> tuple[str, ...]:
@@ -633,6 +636,49 @@ def shaft_model(spec: Mapping[str, Any]) -> str:
     if model not in SHAFT_MODELS:
         raise ValueError(f"unknown club.shaft.model {model!r}")
     return str(model)
+
+
+def checked_stiffness_scale(value: object) -> float:
+    """A recorded ``club.shaft.stiffness_scale`` as a finite positive float.
+
+    The one definition the Model Explorer summary and the native viewer
+    model card share, so the two surfaces accept and refuse the same values.
+
+    Raises:
+        ValueError: ``value`` is a bool, not a real number, too large for a
+            float, NaN, infinite, zero or negative.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        kind = type(value).__name__
+        raise ValueError(f"club.shaft.stiffness_scale must be a number, got {kind}")
+    try:
+        scale = float(value)
+    except OverflowError as exc:
+        raise ValueError("club.shaft.stiffness_scale overflows a float") from exc
+    if not (math.isfinite(scale) and scale > 0.0):
+        raise ValueError(
+            f"club.shaft.stiffness_scale must be finite and positive, got {scale!r}"
+        )
+    return scale
+
+
+def checked_flex(value: object) -> str:
+    """A recorded ``club.shaft.flex`` as one of :func:`flex_ratings`.
+
+    The one definition the Model Explorer summary and the native viewer
+    model card share. The rating is matched ignoring case (a spec spelling
+    ``"stiff"`` means ``"Stiff"``) and returned in its canonical spelling,
+    the key :func:`flex_frequency_hz` and the chain builder require.
+
+    Raises:
+        ValueError: ``value`` is not a string or not a flex rating.
+    """
+    ratings = flex_ratings()
+    if isinstance(value, str):
+        for rating in ratings:
+            if rating.casefold() == value.casefold():
+                return rating
+    raise ValueError(f"club.shaft.flex must be one of {ratings}, got {value!r}")
 
 
 def passive_coordinates(spec: Mapping[str, Any]) -> tuple[str, ...]:

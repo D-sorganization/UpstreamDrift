@@ -38,6 +38,8 @@ from src.shared.python.motion_matching.club_shaft_chain import (
     ShaftChainUnsupportedError,
     apply_shaft_chain,
     build_shaft_chain,
+    checked_flex,
+    checked_stiffness_scale,
     clamped_head_frequencies,
     flex_frequency_hz,
     passive_coordinates,
@@ -326,3 +328,40 @@ def test_recorded_club_refuses_unknown_or_foreign_records() -> None:
         recorded_club({}, "putter")
     with pytest.raises(ValueError, match="not 'driver'"):
         recorded_club({"club": {"name": "iron7"}}, "driver")
+
+
+@pytest.mark.parametrize(
+    ("recorded", "canonical"),
+    [
+        ("Stiff", "Stiff"),
+        ("stiff", "Stiff"),
+        ("X-STIFF", "X-Stiff"),
+        ("regular", "Regular"),
+    ],
+)
+def test_checked_flex_resolves_a_rating_in_any_case(
+    recorded: str, canonical: str
+) -> None:
+    """A recorded flex is the canonical rating, whatever its case."""
+    assert checked_flex(recorded) == canonical
+
+
+@pytest.mark.parametrize("bad", ["banana", ["S"], True, None, "", 3])
+def test_checked_flex_rejects_a_non_rating(bad: object) -> None:
+    """Anything outside flex_ratings() is refused, naming the expected field."""
+    with pytest.raises(ValueError, match="club.shaft.flex"):
+        checked_flex(bad)
+
+
+def test_checked_stiffness_scale_accepts_numpy_reals() -> None:
+    """A numeric-dtype scale from a numpy-built spec is the same number."""
+    assert checked_stiffness_scale(np.float32(1.5)) == pytest.approx(1.5)
+    assert checked_stiffness_scale(np.float64(2.5)) == pytest.approx(2.5)
+    assert checked_stiffness_scale(np.int64(3)) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("bad", [True, np.bool_(True), 1 + 2j, np.complex64(1)])
+def test_checked_stiffness_scale_rejects_bool_and_complex(bad: object) -> None:
+    """A bool or a complex is not a stiffness scale, whatever its dtype."""
+    with pytest.raises(ValueError, match="club.shaft.stiffness_scale"):
+        checked_stiffness_scale(bad)
