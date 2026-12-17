@@ -113,6 +113,7 @@ class ImuRun:
         self._settings = settings
         self._console = console
         self._clock = clock
+        self._tap = settings.tap
         self._detector = TapWindowDetector(settings.expected_wrists, settings.tap)
         self._lock = threading.Lock()
         self._present: set[str] = set()
@@ -160,7 +161,7 @@ class ImuRun:
         """Prompt one tap and wait for it, for at most the window."""
         if self.lost:
             return
-        window_s = self._settings.tap.window_s
+        window_s = self._tap.window_s
         before = len(self._detector.anchors)
         start = self._clock()
         self._detector.open_window(start)
@@ -192,7 +193,7 @@ class ImuRun:
         with self._lock:
             reasons = list(self._reasons)
             present = sorted(self._present)
-        timing = assess_timing(self._detector.anchors, self._settings.tap).to_dict()
+        timing = assess_timing(self._detector.anchors, self._tap).to_dict()
         timing["rejected_taps"] = self._detector.rejected_taps
         timing["malformed_tap_events"] = self._malformed
         block = _base_block(self._settings) | {
