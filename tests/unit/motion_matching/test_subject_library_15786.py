@@ -11,7 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -216,7 +216,7 @@ def test_register_subject_profile_rejects_bad_type_and_failed_closure(
 ) -> None:
     """Invalid profile type or failed mass closure prevents manifest write."""
     with pytest.raises(SubjectLibraryError):
-        register_subject_profile(tmp_path, "not-a-profile")  # type: ignore[arg-type]
+        register_subject_profile(tmp_path, cast(Any, "not-a-profile"))
     profile = capture_o_profile()
     broken = dict(segment_set(profile))
     broken.pop("shank")
