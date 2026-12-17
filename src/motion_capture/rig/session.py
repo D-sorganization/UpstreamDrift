@@ -113,6 +113,7 @@ class SessionManifest(BaseModel):
     reasons: tuple[str, ...] = ()
     timing: dict[str, Any] = Field(default_factory=dict)  # strobe alignment (sync)
     tools_schema: dict[str, Any] = Field(default_factory=dict)
+    imu: dict[str, Any] = Field(default_factory=dict)  # record --hackmotion (#16853)
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)

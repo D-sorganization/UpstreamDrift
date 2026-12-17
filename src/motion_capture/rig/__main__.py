@@ -35,6 +35,9 @@ Commands:
   with each named estimator and write ``comparison_<view>.json`` / ``.md``
   (coverage, confidence, jitter, cross-detector agreement). Exit 0 when every
   estimator produced every view.
+- ``record ... --hackmotion``: also run the hacking-motion wrist app as a
+  supervised sidecar (API v1, 127.0.0.1:8765) for one take; the manifest gains
+  an ``imu`` block with the wrist verdict and ADR-0041 timing quality (#16853).
 - ``ingest --session DIR [--out DIR] [--estimator NAME] [--max-frames N]``: run the
   registered pose estimator over every recording and write per-view 2-D
   observations with provenance and the session's timing block. Exit 0 when
@@ -312,6 +315,12 @@ def _parser() -> argparse.ArgumentParser:
         help="number of back-to-back takes to record (default 1)",
     )
     rec.add_argument(
+        "--hackmotion",
+        action="store_true",
+        help="also record the HackMotion wrists through the hacking-motion app "
+        "(API v1 sidecar on 127.0.0.1:8765); one take (#16853)",
+    )
+    rec.add_argument(
         "--pause",
         type=float,
         default=2.0,
@@ -495,6 +504,13 @@ def cmd_record(
         raise SystemExit(f"--pause must be >= 0, got {args.pause}")
 
     plan = _load_plan(args)
+    if args.hackmotion:
+        from .hackmotion import session_run
+
+        manifest = session_run.run_cli_take(
+            args, lambda: _record_one_take(args, plan, args.out)
+        )
+        return _EXIT_BY_OUTCOME[manifest.outcome]
     if args.repeat == 1:
         manifest = _record_one_take(args, plan, args.out)
         return _EXIT_BY_OUTCOME[manifest.outcome]
