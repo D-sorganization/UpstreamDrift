@@ -90,6 +90,7 @@ class HmClient:
         return follower
 
     def close(self) -> None:
+        """Close the HTTP connection pool."""
         self._http.close()
 
 
@@ -112,6 +113,7 @@ class EventFollower(threading.Thread):
         self._ws: ClientConnection | None = None
 
     def run(self) -> None:
+        """Follow the event stream until it closes; report a loss unless stopped."""
         reason = "the wrist app closed its event stream"
         try:
             ws = connect(

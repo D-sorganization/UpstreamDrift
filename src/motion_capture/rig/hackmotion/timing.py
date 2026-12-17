@@ -104,11 +104,13 @@ class TapWindowDetector:
 
     @property
     def anchors(self) -> tuple[TapAnchor, ...]:
+        """Anchors formed so far, in time order."""
         with self._lock:
             return tuple(self._anchors)
 
     @property
     def rejected_taps(self) -> int:
+        """Taps that fell outside a window or repeated a wrist."""
         with self._lock:
             return self._rejected
 

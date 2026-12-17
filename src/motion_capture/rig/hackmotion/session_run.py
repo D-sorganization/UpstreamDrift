@@ -58,6 +58,7 @@ class Console:
 
     @classmethod
     def terminal(cls) -> Console:
+        """Console on the process terminal: stdout lines and ``input``."""
         return cls(say=_write_line, ask=input)
 
 
@@ -126,6 +127,7 @@ class ImuRun:
 
     @property
     def lost(self) -> bool:
+        """Whether anything was lost (the verdict is then ``partial_imu``)."""
         with self._lock:
             return bool(self._reasons)
 

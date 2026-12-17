@@ -101,13 +101,16 @@ class Sidecar:
 
     @property
     def token(self) -> str:
+        """The session token handed to the sidecar over stdin."""
         return self._token
 
     @property
     def argv(self) -> tuple[str, ...]:
+        """The guarded command line (it never contains the token)."""
         return tuple(self._argv)
 
     def alive(self) -> bool:
+        """Whether the guarded sidecar process is still running."""
         return self._proc is not None and self._proc.poll() is None
 
     def start(self) -> HmClient:
