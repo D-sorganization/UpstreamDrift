@@ -1,0 +1,42 @@
+{
+  "_comment": "Club Fitting panel columns (#15684 F4). Display settings only; values come from club_fitting.flex_sweep rows. source 'row' reads a FlexRow field, 'shot' a key of the row's shot model.",
+  "missing_text": "n/a",
+  "columns": [
+    {
+      "key": "head_speed_mph",
+      "title": "Head Speed",
+      "unit": "mph",
+      "source": "row",
+      "field": "impact_head_speed_mph",
+      "decimals": 1
+    },
+    {
+      "key": "dynamic_loft_deg",
+      "title": "Dynamic Loft",
+      "unit": "deg",
+      "source": "shot",
+      "decimals": 1
+    },
+    {
+      "key": "launch_deg",
+      "title": "Launch",
+      "unit": "deg",
+      "source": "shot",
+      "decimals": 1
+    },
+    {
+      "key": "spin_rpm",
+      "title": "Spin",
+      "unit": "rpm",
+      "source": "shot",
+      "decimals": 0
+    },
+    {
+      "key": "carry_yd",
+      "title": "Carry",
+      "unit": "yd",
+      "source": "shot",
+      "decimals": 1
+    }
+  ]
+}

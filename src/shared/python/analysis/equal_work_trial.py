@@ -401,6 +401,47 @@ def _blocked(out: Path, status: str, detail: dict[str, Any]) -> int:
     return 2
 
 
+RELAXED_PROBE_BOUND = float(4.0 * np.pi)
+
+
+def _relaxed_start_probe(
+    base_model: Any,
+    bodies: Sequence[int],
+    dof: int,
+    t1: float,
+    t_end: float,
+    amp0: float,
+    moved: Mapping[str, float],
+) -> dict[str, Any]:
+    """Diagnostic only: would lifting the displacement bound unblock Run 3?
+
+    Measures the noise-floor gate from the nearest feasible start with the
+    bound removed. The result is never used to run the sweep: it records
+    evidence for the owner of the exporter grip, and any failure is recorded
+    in the probe rather than raised.
+    """
+    probe: dict[str, Any] = {
+        "diagnostic_only": True,
+        "max_abs_displacement_rad": max((abs(v) for v in moved.values()), default=0.0),
+    }
+    try:
+        floor = _noise_floor(
+            base_model,
+            bodies,
+            dof,
+            t1,
+            t_end,
+            amp0,
+            max_displacement=RELAXED_PROBE_BOUND,
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostic must never mask the block
+        probe["error"] = f"{type(exc).__name__}: {exc}"
+        return probe
+    probe["eta_floor"] = floor["eta_floor"]
+    probe["gate_pass"] = floor["gate_pass"]
+    return probe
+
+
 LIMITATIONS = (
     "gravity off; translation/hip/neck/leg dofs locked via armature",
     "initial state is the equality-feasible rest state nearest qpos0 (qvel=0); "
@@ -420,6 +461,7 @@ def _noise_floor(
     t1: float,
     t_end: float,
     amp0: float,
+    max_displacement: float | None = None,
 ) -> dict[str, Any]:
     """Measure the noise floor on the baseline configuration.
 
@@ -427,7 +469,7 @@ def _noise_floor(
     value is phase-sensitive, the peak is the trial's reported quantity.
     Raises :class:`InfeasibleStartError` when the start state is unreachable.
     """
-    qpos_s, qvel_s = settle(base_model)
+    qpos_s, qvel_s = settle(base_model, max_displacement=max_displacement)
 
     def peak_club_ke(dt: float) -> float:
         r = simulate(
@@ -499,6 +541,9 @@ def main(out_dir: str) -> int:
                 "reason": str(exc),
                 "max_displacement": SETTLE_MAX_DISPLACEMENT,
                 "nearest_feasible_displacement": exc.displacement,
+                "relaxed_start_probe": _relaxed_start_probe(
+                    base_model, bodies, dof, t1, t_end, amp0, exc.displacement
+                ),
             },
         )
     (out / "run3_noise_floor.json").write_text(json.dumps(floor, indent=2))

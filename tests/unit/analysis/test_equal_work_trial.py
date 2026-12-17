@@ -271,3 +271,46 @@ def test_main_skips_the_sweep_when_the_noise_floor_gate_fails(
     assert floor["gate_pass"] is False
     assert results["status"] == "blocked_noise_floor"
     assert "conditions" not in results
+
+
+def test_blocked_start_records_a_diagnostic_probe_of_the_relaxed_start(
+    tmp_path, monkeypatch
+) -> None:
+    """A blocked start also reports whether relaxing the bound would unblock Run 3."""
+    _toy_golfer(monkeypatch)
+    monkeypatch.setattr(ewt, "SETTLE_MAX_DISPLACEMENT", 1e-12)
+    assert ewt.main(str(tmp_path)) == 2
+    results = json.loads((tmp_path / "run3_results.json").read_text())
+    probe = results["relaxed_start_probe"]
+    assert results["status"] == "blocked_infeasible_start"
+    assert "conditions" not in results
+    assert probe["diagnostic_only"] is True
+    assert probe["max_abs_displacement_rad"] > 1e-12
+    assert probe["gate_pass"] is (probe["eta_floor"] <= 0.001)
+
+
+def test_probe_failure_is_recorded_not_raised(tmp_path, monkeypatch) -> None:
+    _toy_golfer(monkeypatch)
+    monkeypatch.setattr(ewt, "SETTLE_MAX_DISPLACEMENT", 1e-12)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(ewt, "simulate", boom)
+    assert ewt.main(str(tmp_path)) == 2
+    probe = json.loads((tmp_path / "run3_results.json").read_text())[
+        "relaxed_start_probe"
+    ]
+    assert probe["diagnostic_only"] is True
+    assert "probe exploded" in probe["error"]
+
+
+def test_exported_golfer_relaxed_start_still_fails_the_noise_floor(tmp_path) -> None:
+    """Evidence for #16737: relaxing the 5 deg bound alone cannot unblock Run 3."""
+    pytest.importorskip("mujoco")
+    assert ewt.main(str(tmp_path)) == 2
+    probe = json.loads((tmp_path / "run3_results.json").read_text())[
+        "relaxed_start_probe"
+    ]
+    assert probe["gate_pass"] is False
+    assert probe["eta_floor"] > 0.001
