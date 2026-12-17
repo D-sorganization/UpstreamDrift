@@ -17,6 +17,8 @@ from src.shared.python.lifting.predictive_continuation_contract import (
     validate_continuation_ledger,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _valid_policy() -> MeshContinuationPolicy:
     return MeshContinuationPolicy(
