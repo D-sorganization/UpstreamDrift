@@ -273,6 +273,7 @@ def test_update_baseline_blocked_on_regression(ratchet_env):
     assert new["counts"]["noqa_BLE001"] == 5  # unchanged
 
 
+@pytest.mark.unit
 def test_repository_stays_within_the_recorded_baseline() -> None:
     """The real tree must not exceed the baseline (#15786 added a BLE001 noqa)."""
     mod = _load_ratchet_module()
