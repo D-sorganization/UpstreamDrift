@@ -31,13 +31,17 @@ The Capture Rig workbench configures, calibrates, and monitors multi-camera spat
 
 Multi-camera calibration uses bundle adjustment with Levenberg-Marquardt optimization to minimize 2D-to-3D reprojection errors across simultaneous views. Epipolar geometry constraints ensure rigorous 3D spatial reconstruction.
 
+With `python -m src.motion_capture.rig record ... --hackmotion`, the rig also starts the hacking-motion wrist app as a supervised sidecar on `127.0.0.1:8765` and opens its diagnostics page. It owns the session and swing IDs, prompts a wrist tap before and after the take, and writes an `imu` block into `session_manifest.json`. That block holds the wrist verdict (`complete`, `partial_imu` or `cameras_only`) and the ADR-0041 timing quality (`anchored_2tap`, `anchored_1tap_offset_only` or `unanchored`) with offsets, drift and uncertainty. Stop shows a one-screen summary.
+
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/markerless-mocap-camera-selection.html): *Markerless Motion Capture Camera Selection*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/markerless-mocap-camera-selection.html): _Markerless Motion Capture Camera Selection_.
 
 ## Limitations
 
 Requires adequate spatial coverage and non-coplanar views. Extreme wide-angle or fisheye lenses require specialized distortion modeling.
+
+Wrist timestamps are host arrival times, not exposure times. Only taps inside a prompted window count, and a take stays `unanchored` until the wrist app reports tap events. If the wrist app stops mid-take, the cameras keep recording and the manifest keeps a `partial_imu` verdict.
 
 ## See Also
 
