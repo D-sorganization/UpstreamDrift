@@ -472,6 +472,16 @@ def _valid_waiver_entry(entry: Mapping[str, Any]) -> bool:
         date.fromisoformat(expires.strip())
     except ValueError:
         return False
+    if "path" in entry:
+        waiver_path = entry.get("path")
+        if not isinstance(waiver_path, str) or not waiver_path.strip():
+            return False
+    if "paths" in entry:
+        waiver_paths = entry.get("paths")
+        if not isinstance(waiver_paths, list) or not all(
+            isinstance(item, str) and item.strip() for item in waiver_paths
+        ):
+            return False
     return True
 
 
@@ -499,11 +509,18 @@ def _waiver_matches(
     if waiver.get("rule") != issue.rule:
         return False
     waiver_path = waiver.get("path")
+    if "path" in waiver and not isinstance(waiver_path, str):
+        return False
     if isinstance(waiver_path, str) and waiver_path != issue.path:
         return False
-    waiver_paths = waiver.get("paths")
-    if isinstance(waiver_paths, list) and issue.path not in waiver_paths:
-        return False
+    if "paths" in waiver:
+        waiver_paths = waiver.get("paths")
+        if not isinstance(waiver_paths, list) or not all(
+            isinstance(item, str) for item in waiver_paths
+        ):
+            return False
+        if issue.path not in waiver_paths:
+            return False
     expires = waiver.get("expires")
     if not isinstance(expires, str) or not expires.strip():
         return False

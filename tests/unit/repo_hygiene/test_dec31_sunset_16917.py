@@ -13,7 +13,6 @@ Contract (Design by Contract):
 from __future__ import annotations
 
 import json
-import sys
 from datetime import date
 from pathlib import Path
 
@@ -100,11 +99,42 @@ def test_ownership_exceptions_pass_across_boundary(
 
 
 def test_ownership_negative_control_review_date_expires(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    relative = "chat/legacy_owner.py"
+    manifest = tmp_path / "shared_python_ownership_exceptions.yaml"
+    manifest.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "paths": {
+                    relative: {
+                        "owner": "UpstreamDrift",
+                        "rationale": "negative-control fixture expiring 2026-12-31",
+                        "tracking_issue": 16917,
+                        "review_date": "2026-12-31",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ownership_guard, "_OWNERSHIP_MANIFEST", manifest)
+    monkeypatch.setattr(
+        ownership_guard, "_require_tools_shared_paths", lambda _paths: set()
+    )
+    monkeypatch.setattr(
+        ownership_guard,
+        "_local_only_chat_sidekick_paths",
+        lambda _tools_paths: {relative},
+    )
+
+    _freeze_ownership_clock(_DEC31, monkeypatch)
+    ownership_guard.test_no_counterpart_files_have_file_level_ownership_manifest()
+
     _freeze_ownership_clock(_JAN01, monkeypatch)
-    # A 2026-12-31 review_date is in the past on 2027-01-01 by the guard rule.
-    assert date.fromisoformat("2026-12-31") < _JAN01
+    with pytest.raises(AssertionError, match=relative):
+        ownership_guard.test_no_counterpart_files_have_file_level_ownership_manifest()
 
 
 @pytest.mark.parametrize("as_of", _BOUNDARY)
@@ -118,6 +148,10 @@ def test_evidence_waivers_pass_across_boundary(as_of: date) -> None:
         # (blocked-owner: ledger pins receipt SHA-256 digests), so the
         # only active issues allowed here are those host-path rows.
         assert {i.rule for i in report.issues} == {"host_absolute_provenance"}
+        assert {i.path for i in report.issues} == {
+            "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json",
+            "evidence/matched/driver_g1_crocoddyl_rk45_b100/receipt.json",
+        }
 
 
 def test_evidence_waivers_scoped_to_enumerated_legacy_paths() -> None:
@@ -189,4 +223,47 @@ def test_evidence_negative_control_expires_after_dec31(tmp_path: Path) -> None:
     assert on_jan01.failed
     assert any(
         issue.path.endswith("legacy_receipt/receipt.json") for issue in on_jan01.issues
+    )
+
+
+@pytest.mark.parametrize(
+    "malformed_paths",
+    [
+        "evidence/matched/legacy_receipt/receipt.json",
+        None,
+        [123],
+        {"evidence/matched/legacy_receipt/receipt.json": True},
+    ],
+)
+def test_malformed_waiver_paths_fails_closed(
+    tmp_path: Path, malformed_paths: object
+) -> None:
+    repo = tmp_path / "repo"
+    receipt_dir = repo / "evidence" / "matched" / "legacy_receipt"
+    receipt_dir.mkdir(parents=True)
+    (receipt_dir / "receipt.json").write_text(
+        json.dumps({"engine": "mujoco", "lane": "matched"}), encoding="utf-8"
+    )
+    waivers_path = tmp_path / "waivers.json"
+    waivers_path.write_text(
+        json.dumps(
+            {
+                "waivers": [
+                    {
+                        "id": "malformed-paths-waiver",
+                        "rule": "missing_taxonomy",
+                        "paths": malformed_paths,
+                        "expires": "2027-02-26",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = validate_committed_evidence(repo, waivers_path=waivers_path, today=_DEC31)
+    assert report.failed
+    assert any(
+        issue.rule == "missing_taxonomy"
+        and issue.path == "evidence/matched/legacy_receipt/receipt.json"
+        for issue in report.issues
     )
