@@ -197,6 +197,41 @@ def test_model_asset_verifier_catches_missing_xml_and_held_c3_leak(
     assert exc_missing.value.code == "MISSING_MODEL_ASSET"
 
 
+def test_model_asset_verifier_passes_on_real_shipped_manifest(tmp_path: Path) -> None:
+    """AC-04 against the shipped launcher registry, not only a synthetic fixture."""
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[3]
+    real_yaml = repo_root / "src" / "config" / "models.yaml"
+    data = yaml.safe_load(real_yaml.read_text(encoding="utf-8"))
+    bundle = tmp_path / "bundle"
+    cfg_dir = bundle / "src" / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "models.yaml").write_text(
+        real_yaml.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    staged = 0
+    for item in data["models"]:
+        if not isinstance(item, dict) or item.get("hidden") is True:
+            continue
+        if "provider" in item or "source_root" in item:
+            continue
+        raw = item.get("path")
+        if not isinstance(raw, str) or "://" in raw:
+            continue
+        if Path(raw).suffix == "":
+            continue
+        source = repo_root / raw
+        if not source.is_file() or source.name == "driver-head-460cc.xml":
+            continue
+        target = bundle / raw
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+        staged += 1
+    assert staged > 40
+    assert verify_bundled_model_assets(bundle) == staged
+
+
 def test_audit_rejects_bool_max_scan_bytes_pre_coercion(tmp_path: Path) -> None:
     bundle = _stage_minimal_rc_bundle(tmp_path)
     with pytest.raises(RelocationProvenanceError) as exc_info:

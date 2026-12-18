@@ -8,7 +8,7 @@ import hashlib
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
@@ -232,8 +232,36 @@ def verify_native_binary_provenance(
     return len(recorded), frozenset(matched_anchors)
 
 
+def _file_asset_path(item: object) -> str | None:
+    """Return the plain relative file path an entry names, or None to skip it.
+
+    The shipped ``models.yaml`` is a launcher registry, not a pure asset list:
+    entries may omit ``path`` (shortcut forwards), use ``tools://`` URIs,
+    declare an external ``provider``/``source_root`` sibling checkout, point
+    at ``virtual/`` placeholders or bare sibling directories
+    (``MuJoCo_Models``), or be ``hidden:`` legacy aliases.  Only entries that
+    syntactically name a plain relative file must exist inside the bundle;
+    the held-C3 disk scan below stays fail-closed regardless.
+    """
+    if not isinstance(item, dict):
+        return None
+    if item.get("held") is True or item.get("hidden") is True:
+        return None
+    if "provider" in item or "source_root" in item:
+        return None
+    raw = item.get("path")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    posix = raw.strip().replace("\\", "/")
+    if "://" in posix or posix.startswith("virtual/"):
+        return None
+    if PurePosixPath(posix).suffix == "":
+        return None
+    return posix
+
+
 def verify_bundled_model_assets(bundle_root: Path) -> int:
-    """Verify models.yaml relative assets exist inside bundle_root with zero held C3 files."""
+    """Verify models.yaml plain-file assets exist inside bundle_root; zero held C3 files."""
     root = _require_bundle_dir(bundle_root)
     for entry in root.rglob("*"):
         _check(entry.name not in _HELD_C3_NAMES, "HELD_ASSET_PRESENT", entry.name)
@@ -245,11 +273,9 @@ def verify_bundled_model_assets(bundle_root: Path) -> int:
         raise RelocationProvenanceError(_ASSET, "models.yaml must define models list")
     verified = 0
     for item in models:
-        if not isinstance(item, dict) or item.get("held") is True:
+        asset_rel = _file_asset_path(item)
+        if asset_rel is None:
             continue
-        asset_rel = item.get("path")
-        if not isinstance(asset_rel, str):
-            raise RelocationProvenanceError(_ASSET, "model entry missing path")
         target = _resolve_inside_bundle(root, asset_rel, code="ASSET_ESCAPES_ROOT")
         _check(target.is_file() and target.stat().st_size > 0, _ASSET, asset_rel)
         verified += 1
