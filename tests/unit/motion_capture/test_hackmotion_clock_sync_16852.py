@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -147,3 +148,73 @@ def test_tv06_ast_zero_hacking_motion_imports_and_no_p1_coupling() -> None:
                 "hacking_motion" not in node.module
                 and "hackmotion_p1_sync" not in node.module
             )
+
+
+def _m2() -> hcs.ClockSyncModelV1:
+    t1 = _t(1, "end_tap", 110 * _G + 2_000_000, 102 * _G)
+    return _fit((_t(0, "start_tap", 10 * _G, 2 * _G), t1))
+
+
+def _bm(
+    cs: hcs.ClockSyncModelV1, meta: object = None
+) -> hcs.HackMotionBundleManifestV1:
+    sw = _Sw(_SWID, 25 * _G, 8.0, "swings/s.json", 512, "a" * 64)
+    kw: dict[str, object] = {"clock_sync": cs, "swings": (sw,), "metadata": meta}
+    return _bld(session_id=_SID, bundle_created_rx_host_ns=120 * _G, **kw)  # type: ignore[arg-type]
+
+
+def test_tv07_sanitizer_is_case_separator_and_pattern_insensitive() -> None:
+    bad_m = (
+        {"deviceSerial": "HM12"},
+        {"SerialNumber": "HM12"},
+        {"device-serial": "HM12"},
+        {"rawCapture": "x"},
+        {"BLE.MAC": "x"},
+        {"note": "AA.BB.CC.DD.EE.FF"},
+        {"note": "aabb.ccdd.eeff"},
+        {"note": "~/capture/session1"},
+        {"nested": [{"Bd_Addr": "x"}]},
+    )
+    for bm in bad_m:
+        with pytest.raises(hcs.ManifestSanitizationError):
+            _bm(_m2(), bm)
+    assert hcs.verify_bundle_manifest_digest(_bm(_m2(), {"machine": "rig_a"}))
+
+
+def test_tv08_builder_rejects_forged_clock_sync_models() -> None:
+    m = _m2()
+    forged = (
+        replace(m, uncertainty_s=9.9),
+        replace(m, anchor_count=5),
+        replace(m, sync_label="unanchored"),
+        replace(m, rms_residual_s=float("nan")),
+        replace(m, max_abs_residual_s=0.5),
+        replace(m, adr0041_timing_authority="sensor"),  # type: ignore[arg-type]
+    )
+    for fm in forged:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _bm(fm)
+    assert hcs.verify_bundle_manifest_digest(_bm(_fit(())))
+
+
+def test_tv09_sealed_metadata_is_deep_frozen_and_verifier_fails_closed() -> None:
+    meta: dict[str, object] = {"rig": {"name": "a", "tags": ["x"]}}
+    mf = _bm(_m2(), meta)
+    meta["rig"]["name"] = "b"  # type: ignore[index]
+    meta["rig"]["tags"].append("y")  # type: ignore[index]
+    assert mf.metadata["rig"]["name"] == "a"  # type: ignore[index]
+    assert hcs.verify_bundle_manifest_digest(mf) is True
+    with pytest.raises(TypeError):
+        mf.metadata["rig"]["name"] = "c"  # type: ignore[index]
+    nan_cs = replace(mf.clock_sync, uncertainty_s=float("nan"))
+    assert hcs.verify_bundle_manifest_digest(replace(mf, clock_sync=nan_cs)) is False
+
+
+def test_tv10_fitter_rejects_duplicate_tap_index_and_prompt_kind() -> None:
+    t0 = _t(0, "start_tap", 10 * _G, 2 * _G)
+    for t1 in (
+        _t(0, "end_tap", 110 * _G, 102 * _G),
+        _t(1, "start_tap", 110 * _G, 102 * _G),
+    ):
+        with pytest.raises(hcs.ClockSyncContractError):
+            _fit((t0, t1))

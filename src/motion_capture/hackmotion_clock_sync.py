@@ -24,13 +24,16 @@ EMPTY_SHA256: Final[str] = (
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 )
 SyncLabel = Literal["anchored_2tap", "anchored_1tap_offset_only", "unanchored"]
-_MAC_RE = re.compile(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
-_PATH_RE = re.compile(r"(?:/Users/|/home/|/tmp/|file://|[A-Za-z]:\\|\\\\)")
+_MAC_RE = re.compile(
+    r"(?:[0-9A-Fa-f]{2}[:.-]){5}[0-9A-Fa-f]{2}|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}"
+)
+_PATH_RE = re.compile(
+    r"(?:/Users/|/home/|/tmp/|/var/|/mnt/|/root/|/private/|file://"
+    r"|(?:^|[\s=:'\"])~[/\\]|[A-Za-z]:\\|\\\\)"
+)
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_BAD_K = frozenset(
-    {"serial", "serial_number", "device_serial", "ble_mac", "mac_address", "bdaddr"}
-)
+_BAD_K_SUB = ("serial", "bdaddr", "macaddr")
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
@@ -93,8 +96,9 @@ def _scan(val: object, path: str) -> None:
         for k, v in val.items():
             if not isinstance(k, str):
                 raise ManifestSanitizationError(f"non-str key at {path}")
-            low = k.lower()
-            if low in _BAD_K or low.startswith("raw_"):
+            low = re.sub(r"[^a-z0-9]", "", k.lower())
+            bad = any(t in low for t in _BAD_K_SUB)
+            if bad or low.startswith("raw") or low.endswith("mac"):
                 raise ManifestSanitizationError(f"forbidden key {k!r} at {path}")
             _scan(v, f"{path}.{k}")
     elif isinstance(val, (Sequence, Set)):
@@ -200,6 +204,9 @@ def fit_wrist_tap_clock_sync(
     mt = _fin_f(config.max_uncertainty_threshold_s, "mt")
     _guard(0.0 < mt <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S, "thresh > 0.015", mt)
     sp = _fin_f(session_span_s, "session_span_s")
+    _guard(len({t.tap_index for t in taps}) == len(taps), "duplicate tap_index")
+    ends = [t.prompt_kind for t in taps if t.prompt_kind != "mid_tap"]
+    _guard(len(set(ends)) == len(ends), "duplicate start/end prompt_kind", ends)
     for i, t in enumerate(taps):
         b = isinstance(t.tap_index, (bool, np.bool_))
         _guard(not b and isinstance(t.tap_index, int) and t.tap_index >= 0, "bad idx")
@@ -246,6 +253,43 @@ def fit_wrist_tap_clock_sync(
     return m2
 
 
+def _check_model(cs: ClockSyncModelV1) -> None:
+    """Re-validate fitted-model invariants so forged models are never sealed."""
+    _guard(isinstance(cs, ClockSyncModelV1), "bad clock_sync", cs)
+    _guard(cs.adr0041_timing_authority == _AUTH, "bad timing authority")
+    n, lab, res = cs.anchor_count, cs.sync_label, cs.residuals_s
+    nums: tuple[float | None, ...] = (cs.offset_at_ref_s, cs.drift_ppm)
+    nums += (cs.rms_residual_s, cs.max_abs_residual_s, cs.uncertainty_s)
+    refs = (cs.ref_rx_host_ns, cs.ref_sensor_ns)
+    if lab == "unanchored":
+        empty = all(v is None for v in (*nums, *refs)) and res == ()
+        _guard(n == 0 and empty and cs.meets_15ms_threshold is False, "bad 0-tap")
+        return
+    want = 1 if lab == "anchored_1tap_offset_only" else 2
+    ok_n = isinstance(n, int) and (n == 1 if want == 1 else n >= 2)
+    _guard(lab in ("anchored_1tap_offset_only", "anchored_2tap") and ok_n, "label/n")
+    _guard(isinstance(res, tuple) and len(res) == n, "residual count", res)
+    for i, rv in enumerate(refs):
+        _pos_int(rv, f"ref[{i}]")
+    _, dr = (_fin_f(v, "model", non_neg=False) for v in nums[:2])
+    rms, mx, unc = (_fin_f(v, "model") for v in nums[2:])
+    rs = [_fin_f(v, "residual", non_neg=False) for v in res]
+    _guard(want == 2 or (dr == 0.0 and rs == [0.0]), "1-tap must be offset-only")
+    _guard(math.isclose(mx, max(abs(v) for v in rs), abs_tol=1e-12), "max_abs")
+    rms_c = math.sqrt(math.fsum(v * v for v in rs) / n)
+    rms_ok = math.isclose(rms, rms_c, abs_tol=1e-12)
+    _guard(rms_ok and unc + 1e-12 >= rms, "rms/uncertainty inconsistent", (rms, unc))
+    meets = cs.meets_15ms_threshold
+    _guard(isinstance(meets, bool), "meets flag must be bool", meets)
+    _guard(not meets or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S, "forged meets", unc)
+
+
+def _freeze(v: object) -> object:
+    if isinstance(v, Mapping):
+        return MappingProxyType({k: _freeze(x) for k, x in v.items()})
+    return tuple(_freeze(x) for x in v) if isinstance(v, (list, tuple)) else v
+
+
 def _norm(v: object) -> object:
     if isinstance(v, float):
         return 0.0 if v == 0.0 else v
@@ -284,9 +328,10 @@ def build_clock_sync_bundle_manifest(
 ) -> HackMotionBundleManifestV1:
     """Validate and seal an ADR-0041 HackMotion capture bundle manifest."""
     sid, c_ns = _uuid_str(session_id, "sid"), _pos_int(bundle_created_rx_host_ns, "ns")
-    _guard(isinstance(clock_sync, ClockSyncModelV1), "bad clock_sync", clock_sync)
-    meta = MappingProxyType(dict(metadata) if metadata is not None else {})
-    sanitize_manifest_mapping(meta)
+    _check_model(clock_sync)
+    _guard(metadata is None or isinstance(metadata, Mapping), "bad metadata")
+    sanitize_manifest_mapping(metadata or {})
+    meta = MappingProxyType({k: _freeze(v) for k, v in (metadata or {}).items()})
     seen: set[str] = set()
     for i, sw in enumerate(swings):
         sw_id = _uuid_str(sw.swing_id, f"sw[{i}].id")
@@ -321,12 +366,17 @@ def build_clock_sync_bundle_manifest(
 
 
 def verify_bundle_manifest_digest(manifest: HackMotionBundleManifestV1) -> bool:
-    """Verify the SHA-256 seal of a HackMotionBundleManifestV1."""
-    _, dig = _digest(
-        manifest.session_id,
-        manifest.bundle_created_rx_host_ns,
-        manifest.clock_sync,
-        manifest.swings,
-        manifest.metadata,
-    )
-    return hmac.compare_digest(dig, manifest.manifest_sha256)
+    """Verify the SHA-256 seal; tampered or unserializable manifests are False."""
+    m = manifest
+    try:
+        _, dig = _digest(
+            m.session_id,
+            m.bundle_created_rx_host_ns,
+            m.clock_sync,
+            m.swings,
+            m.metadata,
+        )
+    except (ValueError, TypeError):
+        return False
+    sealed = m.manifest_sha256
+    return isinstance(sealed, str) and hmac.compare_digest(dig, sealed)
