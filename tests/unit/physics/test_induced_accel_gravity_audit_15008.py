@@ -184,3 +184,13 @@ def test_t6_rejects_non_canonical_frame_and_non_monotonic_time() -> None:
     z = np.zeros((3, 2), dtype=np.float64)
     with pytest.raises(InducedAccelAuditError):
         InducedAccelRolloutInputs(t_bad, z, z, z, z, z, z)
+
+
+def test_t7_overflowing_scalar_parameter_raises_input_error() -> None:
+    with pytest.raises(InducedAccelInputError):
+        TwoLinkPendulumParams(m1=10**400)
+
+
+def test_t7b_overflowing_array_entry_raises_input_error() -> None:
+    with pytest.raises(InducedAccelInputError):
+        two_link_analytic_decomposition([0.1, 10**400], np.zeros(2), np.zeros(2))

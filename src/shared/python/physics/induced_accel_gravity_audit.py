@@ -53,7 +53,10 @@ def _req_pos(raw: object, name: str) -> float:
         raw, (int, float, np.number)
     ):
         raise InducedAccelInputError(f"{name} must be a real scalar")
-    val = float(raw)
+    try:
+        val = float(raw)
+    except OverflowError as exc:
+        raise InducedAccelInputError(f"{name} overflows float64") from exc
     if not np.isfinite(val) or val <= 0.0:
         raise InducedAccelInputError(f"{name} must be finite and > 0, got {val}")
     return val
@@ -89,7 +92,7 @@ def _req_f64(raw: object, shape: tuple[int, ...] | None, name: str) -> np.ndarra
     _reject_non_real_input(raw, name)
     try:
         arr = np.array(raw, dtype=np.float64, copy=True)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise InducedAccelInputError(f"{name} invalid float64") from exc
     if shape is not None and arr.shape != shape:
         raise InducedAccelInputError(f"{name} shape {arr.shape} != {shape}")
