@@ -602,3 +602,28 @@ def test_golfer_slug_with_trailing_newline_is_refused(tmp_path: Path) -> None:
     s, _, _, _, tex = _fixture(tmp_path)
     with pytest.raises(m.FaceStagingContractError, match="golfer_slug"):
         m.write_staging_manifest("golfer_alpha\n", tmp_path, tex, s, False, None)
+
+
+def test_texture_path_must_not_name_the_manifest_temp_file(tmp_path: Path) -> None:
+    """A texture that is the atomic-write temp file would be overwritten and lost."""
+    s, _, _, _, tex = _fixture(tmp_path)
+    raw = (tmp_path / "albedo_lin.bin").read_bytes()
+    (tmp_path / "albedo_lin.bin").unlink()
+    (tmp_path / ".MANIFEST.json.tmp").write_bytes(raw)
+    for rel in (".MANIFEST.json.tmp", ".manifest.JSON.tmp"):
+        with pytest.raises(m.FaceStagingContractError):
+            m.write_staging_manifest(
+                "golfer_alpha",
+                tmp_path,
+                replace(tex, rel_posix_path=rel),
+                s,
+                False,
+                None,
+            )
+        assert (tmp_path / ".MANIFEST.json.tmp").read_bytes() == raw
+        assert not (tmp_path / "MANIFEST.json").exists()
+    (tmp_path / ".MANIFEST.json.tmp").unlink()
+    (tmp_path / "albedo_lin.bin").write_bytes(raw)
+    ok = m.write_staging_manifest("golfer_alpha", tmp_path, tex, s, False, None)
+    man = json.loads(ok.read_text(encoding="utf-8"))
+    assert man["texture"]["rel_posix_path"] == "albedo_lin.bin"

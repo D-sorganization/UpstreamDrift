@@ -19,6 +19,7 @@ _ROOT = Path(__file__).resolve().parents[4]
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_NAME = "MANIFEST.json"
+_TMP_NAME = f".{_MANIFEST_NAME}.tmp"
 
 
 class FaceStagingContractError(ValueError):
@@ -335,7 +336,11 @@ def verify_appearance_only_parity(
 
 
 def _check_rel_posix_path(rel: str) -> None:
-    """Require a relative POSIX path with no empty, '.' or '..' parts, not the manifest."""
+    """Require a relative POSIX path with no empty, '.' or '..' parts.
+
+    The path must not name the manifest nor its atomic-write temp file, either of
+    which the writer would overwrite and lose.
+    """
     _chk("\\" not in rel, "backslash in rel_posix_path")
     _chk("\x00" not in rel, "NUL in rel_posix_path")
     _chk(
@@ -347,6 +352,10 @@ def _check_rel_posix_path(rel: str) -> None:
     _chk(
         not (len(parts) == 1 and parts[0].casefold() == _MANIFEST_NAME.casefold()),
         "rel_posix_path must not name the manifest",
+    )
+    _chk(
+        not (len(parts) == 1 and parts[0].casefold() == _TMP_NAME.casefold()),
+        "rel_posix_path must not name the manifest temp file",
     )
 
 
@@ -401,9 +410,11 @@ def write_staging_manifest(
     _chk(bool(_HEX64_RE.fullmatch(texture_ref.sha256)), "ref")
     _check_rel_posix_path(rel)
     mp = res / _MANIFEST_NAME
+    tmp = res / _TMP_NAME
     tp = (res / rel).resolve()
     _chk(res in tp.parents and tp.is_file(), "staged texture missing")
     _chk(tp != mp.resolve(), "staged texture must not be the manifest")
+    _chk(tp != tmp.resolve(), "staged texture must not be the manifest temp file")
     data = tp.read_bytes()
     h = hashlib.sha256(data).hexdigest()
     _chk(len(data) == texture_ref.byte_size and h == texture_ref.sha256, "digest")
@@ -417,7 +428,7 @@ def write_staging_manifest(
         "texture": asdict(texture_ref),
         "used_fallback": used_fallback,
     }
-    tmp = res / f".{_MANIFEST_NAME}.tmp"
+    tmp = res / _TMP_NAME
     tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, mp)
     return mp
