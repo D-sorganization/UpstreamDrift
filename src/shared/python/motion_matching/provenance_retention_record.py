@@ -77,8 +77,12 @@ def _nz(v: float) -> float:
 
 def _pos(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
     _req(not isinstance(raw, (bool, np.bool_)), f"{name}: bool", exc)
-    _req(isinstance(raw, (int, float, np.integer, np.floating)), f"{name}: num", exc)
-    v = float(np.float64(raw))  # type: ignore[arg-type]
+    if not isinstance(raw, (int, float, np.integer, np.floating)):
+        raise exc(f"{name}: num")
+    try:
+        v = float(raw)
+    except OverflowError as err:
+        raise exc(f"{name}: overflows float64") from err
     _req(math.isfinite(v) and v > 0.0, f"{name}: <= 0 or non-finite", exc)
     return _nz(v)
 
@@ -247,10 +251,10 @@ def authorize_run_input_deletion(
     _sha(request.datastore_record_sha256, "ds_sha", DeletionBlockedError)
     rcpt = _sha(request.provenance_receipt_sha256, "rcpt_sha", DeletionBlockedError)
     try:
-        ok = bool(provenance_validator(rel, rcpt))
+        verdict = provenance_validator(rel, rcpt)
     except Exception as err:
         raise DeletionBlockedError(f"validator raised: {err}") from err
-    _blk(ok, "delegated validator rejected deletion")
+    _blk(verdict is True, "delegated validator did not return True")
     return DeletionPermitV1(sid, True, _canon_sha(request.to_dict()))
 
 
@@ -258,27 +262,42 @@ def _eval_entry(
     e: SwingRegenerationEntryV1, tol_mm: float, validator: ProvenanceValidatorFn
 ) -> SwingCohortOutcomeV1:
     try:
-        ok = bool(validator(e.artifact_relpath, e.provenance_sha256))
+        verdict = validator(e.artifact_relpath, e.provenance_sha256)
     except ProvenanceDelegationError:
         raise
     except Exception as err:
         raise ProvenanceDelegationError(f"validator raised: {err}") from err
-    _req(ok, f"validator failed: {e.swing_id}", ProvenanceDelegationError)
+    _req(verdict is True, f"validator failed: {e.swing_id}", ProvenanceDelegationError)
     reg = e.regenerated_fd_mm
     d_mm = None if reg is None else _nz(abs(reg - e.recorded_fd_mm))
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
     repro = e.brick_inputs_present and d_mm is not None and d_mm <= tol_mm
     _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
-    if repro:
-        st, rc, dc = "reproduced", "recoverable", "not_required"
-    else:
+    if not repro:
         _req(bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
-        st, rc, dc = "not_reproduced", "unrecoverable", "pending_owner_ruling"
-    if st == "reproduced":
-        _req(d_mm is not None and d_m is not None, "missing delta")
-        _req(abs(d_m - d_mm * MM_TO_M) <= 1e-15, "SI coupling")  # type: ignore[operator]
-    args = (e.swing_id, e.recorded_fd_mm, reg, d_mm, d_m, st, rc, dc)
-    return SwingCohortOutcomeV1(*args)  # type: ignore[arg-type]
+        return SwingCohortOutcomeV1(
+            e.swing_id,
+            e.recorded_fd_mm,
+            reg,
+            d_mm,
+            d_m,
+            "not_reproduced",
+            "unrecoverable",
+            "pending_owner_ruling",
+        )
+    if d_mm is None or d_m is None:
+        raise ProvenanceRetentionError("missing delta")
+    _req(abs(d_m - d_mm * MM_TO_M) <= 1e-15, "SI coupling")
+    return SwingCohortOutcomeV1(
+        e.swing_id,
+        e.recorded_fd_mm,
+        reg,
+        d_mm,
+        d_m,
+        "reproduced",
+        "recoverable",
+        "not_required",
+    )
 
 
 def evaluate_2026_10_11_cohort_record(

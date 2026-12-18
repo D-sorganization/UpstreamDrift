@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import hashlib
 import math
-from typing import Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 import pytest
@@ -56,7 +56,7 @@ def _e(
         rc,
         gp,
         f"provenance/2026-10-11/{sid}.json",
-        _sha(sid),  # type: ignore[arg-type]
+        _sha(sid),
     )
     return replace(base, **over) if over else base  # type: ignore[arg-type]
 
@@ -111,7 +111,7 @@ def test_tv01_retention_guard_blocks_until_datastore_and_receipt_verified() -> N
         {"datastore_record_sha256": EMPTY_SHA256},
     ):
         with pytest.raises(DeletionBlockedError):
-            authorize_run_input_deletion(replace(req, **bad), provenance_validator=ok)  # type: ignore[arg-type]
+            authorize_run_input_deletion(replace(req, **bad), provenance_validator=ok)
 
 
 def test_tv02_cohort_3_reproduced_within_0p1mm_and_1_unrecoverable() -> None:
@@ -172,3 +172,38 @@ def test_tv06_pre_coercion_rejects_bool_nan_inf_and_negative_fd(
 def test_tv07_rejects_private_paths_and_raw_capture_extensions(bad_path: str) -> None:
     with pytest.raises(ProvenanceRetentionError):
         _e(artifact_relpath=bad_path)
+
+
+def _verdict_fn(verdict: object) -> ProvenanceValidatorFn:
+    """Build a validator that returns ``verdict`` regardless of its type."""
+    return cast(ProvenanceValidatorFn, lambda _p, _d: cast(Any, verdict))
+
+
+@pytest.mark.parametrize("verdict", ["False", "True", 1, np.bool_(True), None])
+def test_tv08_deletion_gate_fails_closed_on_non_bool_validator_verdict(
+    verdict: object,
+) -> None:
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2026-12-17T05:00:00Z",
+    )
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(verdict))
+
+
+@pytest.mark.parametrize("verdict", ["False", 1, np.bool_(True), None])
+def test_tv09_cohort_fails_closed_on_non_bool_validator_verdict(
+    verdict: object,
+) -> None:
+    with pytest.raises(ProvenanceDelegationError):
+        _eval(_cohort(), fn=_verdict_fn(verdict))
+
+
+def test_tv10_overflowing_integer_fd_raises_contract_error() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _e(recorded_fd_mm=10**400)
