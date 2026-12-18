@@ -284,11 +284,12 @@ class BindCachedExposureController:
             )
         key = (auto, exp_t, gain_t)
         if self._applied.get(cam) != key:
+            # Write first: a failed driver write must leave state and cache untouched.
+            self._apply_fn(cam, auto, exp_us, gain_db)
             self._states[cam] = CameraExposureState(
                 cam, auto, exp_us, exp_t, gain_db, gain_t
             )
             self._applied[cam] = key
-            self._apply_fn(cam, auto, exp_us, gain_db)
         return self._states[cam]
 
     def _manual(self, cam: str) -> tuple[CameraExposureBinding, CameraExposureState]:
@@ -370,7 +371,10 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
     raw = target.read_text(encoding="utf-8")
     if any(tok in raw.lower() for tok in _BAD_TOKENS):
         raise ExposureContractError("forbidden private token in label catalog")
-    payload = json.loads(raw)
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ExposureContractError(f"label catalog is not valid JSON: {exc}") from exc
     labels = payload.get("labels") if isinstance(payload, dict) else None
     if not isinstance(labels, dict) or set(labels.keys()) != set(REQUIRED_JARGON_KEYS):
         raise ExposureContractError(
@@ -381,11 +385,10 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
         item = labels[key]
         if not isinstance(item, dict):
             raise ExposureContractError(f"label entry {key!r} must be a JSON object")
-        jargon, plain, tip = (
-            str(item.get("jargon_term", "")).strip(),
-            str(item.get("plain_label", "")).strip(),
-            str(item.get("tooltip", "")).strip(),
-        )
+        fields = (item.get("jargon_term"), item.get("plain_label"), item.get("tooltip"))
+        if not all(isinstance(field, str) for field in fields):
+            raise ExposureContractError(f"label entry {key!r} fields must be strings")
+        jargon, plain, tip = (str(field).strip() for field in fields)
         if (
             not jargon
             or not plain

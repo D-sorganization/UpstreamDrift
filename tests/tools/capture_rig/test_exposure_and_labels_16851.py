@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
 import pytest
 
 from src.tools.capture_rig.exposure_and_labels import (
+    DEFAULT_LABELS_PATH,
     REQUIRED_JARGON_KEYS,
     BindCachedExposureController,
     CameraExposureSpec,
@@ -185,3 +187,38 @@ def test_rebind_with_changed_spec_invalidates_the_write_cache() -> None:
     ctrl.set_auto_exposure("face_on", True)
     if len(calls) != written + 1 or calls[-1][1] is not True:
         raise AssertionError(f"Expected a fresh auto write after re-bind: {calls}")
+
+
+def test_failed_hardware_write_is_not_cached_and_retry_rewrites() -> None:
+    calls: list[bool] = []
+
+    def flaky(_cam: str, auto: bool, _exp_us: float, _gain_db: float) -> None:
+        calls.append(auto)
+        if len(calls) == 1:
+            raise RuntimeError("driver write failed")
+
+    ctrl = BindCachedExposureController(apply_fn=flaky)
+    ctrl.bind_camera(_face_on_spec(200.0))
+    with pytest.raises(RuntimeError):
+        ctrl.set_auto_exposure("face_on", False)
+    if ctrl.state("face_on").auto_exposure is not True:
+        raise AssertionError("A failed write must not change the reported state")
+    ctrl.set_auto_exposure("face_on", False)
+    if calls != [False, False] or ctrl.state("face_on").auto_exposure is not False:
+        raise AssertionError(f"Retry must re-emit the write: {calls}")
+
+
+def test_malformed_label_catalog_json_raises_contract_error(tmp_path: Path) -> None:
+    bad = tmp_path / "labels.json"
+    bad.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(bad)
+
+
+def test_non_string_label_field_raises_contract_error(tmp_path: Path) -> None:
+    payload = json.loads(DEFAULT_LABELS_PATH.read_text(encoding="utf-8"))
+    payload["labels"]["gain"]["plain_label"] = 123456
+    bad = tmp_path / "labels.json"
+    bad.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(bad)
