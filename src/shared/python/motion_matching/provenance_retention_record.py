@@ -243,6 +243,10 @@ def authorize_run_input_deletion(
     provenance_validator: ProvenanceValidatorFn = default_script_provenance_validator,
 ) -> DeletionPermitV1:
     """Block Brick run-input deletion unless datastore and receipt checks pass."""
+    _blk(
+        isinstance(request, DeletionAuthorizationRequestV1),
+        "request must be DeletionAuthorizationRequestV1",
+    )
     sid = _txt(request.swing_id, "swing_id", DeletionBlockedError)
     rel = _txt(request.run_input_relpath, "relpath", DeletionBlockedError, rel=True)
     _utc(request.verified_at_utc, "verified_at_utc", DeletionBlockedError)
@@ -311,6 +315,11 @@ def evaluate_2026_10_11_cohort_record(
     tol_mm = _pos(repro_tol_mm, "repro_tol_mm")
     _req(tol_mm <= REPRO_TOL_CEILING_MM, f"tol {tol_mm} > 0.1", ToleranceWideningError)
     tol_m, ts = _nz(tol_mm * MM_TO_M), _utc(evaluated_at_utc, "evaluated_at_utc")
+    _req(
+        isinstance(entries, (list, tuple))
+        and all(isinstance(e, SwingRegenerationEntryV1) for e in entries),
+        "entries must be a list or tuple of SwingRegenerationEntryV1",
+    )
     ids = {e.swing_id for e in entries}
     _req(len(entries) == 4 and ids == set(CANONICAL_2026_10_11_SWINGS_MM), "bad IDs")
     for e in entries:
@@ -339,6 +348,10 @@ def evaluate_2026_10_11_cohort_record(
 
 def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
     """Verify the tamper-evident SHA-256 digest of a cohort retention ledger."""
+    _req(
+        isinstance(ledger, CohortRetentionLedgerV1),
+        "ledger must be CohortRetentionLedgerV1",
+    )
     payload = asdict(ledger)
     payload.pop("ledger_sha256", None)
     return hmac.compare_digest(_canon_sha(payload), ledger.ledger_sha256)

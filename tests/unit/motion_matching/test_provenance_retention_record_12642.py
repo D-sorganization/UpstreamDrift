@@ -207,3 +207,25 @@ def test_tv09_cohort_fails_closed_on_non_bool_validator_verdict(
 def test_tv10_overflowing_integer_fd_raises_contract_error() -> None:
     with pytest.raises(ProvenanceRetentionError):
         _e(recorded_fd_mm=10**400)
+
+
+def test_tv11_non_request_argument_raises_contract_error() -> None:
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(
+            cast(Any, {}), provenance_validator=_verdict_fn(True)
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_entries",
+    [[{}] * 4, None, iter(()), "abcd"],
+    ids=["dicts", "none", "generator", "str"],
+)
+def test_tv12_malformed_entries_raise_contract_error(bad_entries: object) -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        _eval(cast(Any, bad_entries))
+
+
+def test_tv13_verify_ledger_digest_rejects_non_ledger() -> None:
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(cast(Any, "x"))
