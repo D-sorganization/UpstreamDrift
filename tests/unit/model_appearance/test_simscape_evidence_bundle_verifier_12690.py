@@ -19,6 +19,8 @@ from src.shared.python.model_appearance.simscape_evidence_bundle_verifier import
     verify_simscape_evidence_bundle,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _write_minimal_png(path: Path, width: int = 800, height: int = 600) -> str:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
