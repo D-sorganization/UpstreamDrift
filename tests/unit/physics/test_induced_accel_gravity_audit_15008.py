@@ -17,6 +17,8 @@ from src.shared.python.physics.induced_accel_gravity_audit import (
     two_link_analytic_decomposition,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _rk4_rollout(
     q0: np.ndarray,
