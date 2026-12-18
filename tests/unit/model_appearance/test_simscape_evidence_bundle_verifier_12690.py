@@ -6,6 +6,7 @@ import json
 import struct
 import zlib
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -255,3 +256,52 @@ def test_rejects_foot_asymmetry_beyond_named_constant(tmp_path: Path) -> None:
     with pytest.raises(SimscapeEvidenceBundleError, match="Foot asym"):
         verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
     assert FOOT_SYMMETRY_ATOL_M <= 1.0e-8
+
+
+@pytest.mark.parametrize(
+    ("field", "widened"),
+    [
+        ("so3_atol", 10.0),
+        ("so3_atol", 1.0e-11),
+        ("inertia_atol", 100.0),
+        ("inertia_atol", 1.0e-11),
+        ("min_trunk_ml_ap_ratio", 1.10),
+        ("min_preset_visual_diff", 1.0e-4),
+        ("min_viewport_width_px", 639),
+        ("min_viewport_height_px", 479),
+    ],
+)
+def test_settings_reject_thresholds_wider_than_canonical(
+    field: str, widened: float
+) -> None:
+    with pytest.raises(SimscapeEvidenceBundleError, match=field):
+        BundleVerificationSettings(**cast(dict[str, Any], {field: widened}))
+
+
+@pytest.mark.parametrize(
+    ("field", "tightened"),
+    [
+        ("so3_atol", 1.0e-13),
+        ("inertia_atol", 1.0e-13),
+        ("min_trunk_ml_ap_ratio", 1.20),
+        ("min_preset_visual_diff", 1.0e-2),
+        ("min_viewport_width_px", 1280),
+        ("min_viewport_height_px", 720),
+    ],
+)
+def test_settings_accept_tighter_thresholds(field: str, tightened: float) -> None:
+    settings = BundleVerificationSettings(**cast(dict[str, Any], {field: tightened}))
+    assert getattr(settings, field) == tightened
+
+
+def test_large_finite_inertia_atol_cannot_hide_cross_preset_drift(
+    tmp_path: Path,
+) -> None:
+    bundle = _seed_bundle(tmp_path)
+    preset_b = json.loads((bundle / "preset_b.json").read_text(encoding="utf-8"))
+    preset_b["dynamics"]["bodies"]["head"]["mass_kg"] = 99.0
+    (bundle / "preset_b.json").write_text(json.dumps(preset_b), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError):
+        verify_simscape_evidence_bundle(
+            bundle, BundleVerificationSettings(inertia_atol=100.0)
+        )

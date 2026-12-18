@@ -83,29 +83,57 @@ def _settings_px(val: Any, name: str) -> int:
     return int(val)
 
 
+#: Canonical R9c thresholds. Caller settings may tighten these but never widen them.
+CANONICAL_MIN_TRUNK_ML_AP_RATIO = 1.15
+CANONICAL_MIN_VIEWPORT_WIDTH_PX = 640
+CANONICAL_MIN_VIEWPORT_HEIGHT_PX = 480
+CANONICAL_SO3_ATOL = 1.0e-12
+CANONICAL_INERTIA_ATOL = 1.0e-12
+CANONICAL_MIN_PRESET_VISUAL_DIFF = 1.0e-3
+
+
 @dataclass(frozen=True)
 class BundleVerificationSettings:
     """Thresholds and tolerances for R2025b Simscape evidence verification."""
 
-    min_trunk_ml_ap_ratio: float = 1.15
-    min_viewport_width_px: int = 640
-    min_viewport_height_px: int = 480
-    so3_atol: float = 1.0e-12
-    inertia_atol: float = 1.0e-12
-    min_preset_visual_diff: float = 1.0e-3
+    min_trunk_ml_ap_ratio: float = CANONICAL_MIN_TRUNK_ML_AP_RATIO
+    min_viewport_width_px: int = CANONICAL_MIN_VIEWPORT_WIDTH_PX
+    min_viewport_height_px: int = CANONICAL_MIN_VIEWPORT_HEIGHT_PX
+    so3_atol: float = CANONICAL_SO3_ATOL
+    inertia_atol: float = CANONICAL_INERTIA_ATOL
+    min_preset_visual_diff: float = CANONICAL_MIN_PRESET_VISUAL_DIFF
 
     def __post_init__(self) -> None:
         """Reject caller thresholds that would weaken the fail-closed gates."""
         ratio = _settings_number(self.min_trunk_ml_ap_ratio, "min_trunk_ml_ap_ratio")
-        require(ratio >= 1.0, "min_trunk_ml_ap_ratio < 1.0")
+        require(
+            ratio >= CANONICAL_MIN_TRUNK_ML_AP_RATIO,
+            f"min_trunk_ml_ap_ratio < canonical {CANONICAL_MIN_TRUNK_ML_AP_RATIO}",
+        )
         so3 = _settings_number(self.so3_atol, "so3_atol")
         require(so3 > 0.0, "so3_atol <= 0")
+        require(so3 <= CANONICAL_SO3_ATOL, f"so3_atol > canonical {CANONICAL_SO3_ATOL}")
         inertia = _settings_number(self.inertia_atol, "inertia_atol")
         require(inertia > 0.0, "inertia_atol <= 0")
+        require(
+            inertia <= CANONICAL_INERTIA_ATOL,
+            f"inertia_atol > canonical {CANONICAL_INERTIA_ATOL}",
+        )
         visual = _settings_number(self.min_preset_visual_diff, "min_preset_visual_diff")
-        require(visual > 0.0, "min_preset_visual_diff <= 0")
-        _settings_px(self.min_viewport_width_px, "min_viewport_width_px")
-        _settings_px(self.min_viewport_height_px, "min_viewport_height_px")
+        require(
+            visual >= CANONICAL_MIN_PRESET_VISUAL_DIFF,
+            f"min_preset_visual_diff < canonical {CANONICAL_MIN_PRESET_VISUAL_DIFF}",
+        )
+        width = _settings_px(self.min_viewport_width_px, "min_viewport_width_px")
+        require(
+            width >= CANONICAL_MIN_VIEWPORT_WIDTH_PX,
+            f"min_viewport_width_px < canonical {CANONICAL_MIN_VIEWPORT_WIDTH_PX}",
+        )
+        height = _settings_px(self.min_viewport_height_px, "min_viewport_height_px")
+        require(
+            height >= CANONICAL_MIN_VIEWPORT_HEIGHT_PX,
+            f"min_viewport_height_px < canonical {CANONICAL_MIN_VIEWPORT_HEIGHT_PX}",
+        )
 
 
 @dataclass(frozen=True)
