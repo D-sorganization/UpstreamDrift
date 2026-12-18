@@ -4,15 +4,38 @@ Only capture discovery and OS file pickers are replaced. FK skeletons,
 transforms, CSV loading, rendering, JSON export and Qt timers remain real.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import json
 from pathlib import Path
+import time
 from typing import Any
 
 import numpy as np
 import pytest
 
 pytestmark = pytest.mark.unit
+
+
+def _wait_until(predicate: Callable[[], bool], *, timeout_s: float = 5.0) -> None:
+    """Pump the Qt event loop until ``predicate`` holds or ``timeout_s`` passes.
+
+    A single ``QTest.qWait`` slice is not enough for timer-driven playback: on a
+    starved xdist worker the slice can elapse without dispatching the playback
+    timer, so the frame index is still 0 when the assertion runs (observed in
+    unit-test-gate 2/3 for PR 16800).  Keep pumping the loop until the effect is
+    actually observed instead of trusting one wall-clock slice.
+    """
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    assert app is not None, "a QApplication must exist before waiting"
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        app.processEvents()
+        time.sleep(0.005)
+    assert predicate(), f"condition not met within {timeout_s:.1f}s"
 
 
 @pytest.fixture
@@ -130,7 +153,7 @@ def test_csv_playback_stops_when_standalone_window_closes(
     QTest.keyClick(matcher.combo_playback_target, Qt.Key.Key_Down)
     assert matcher.playback_target == "Skeleton"
     QTest.mouseClick(matcher.btn_play, Qt.MouseButton.LeftButton)
-    QTest.qWait(150)
+    _wait_until(lambda: slot.trajectory_frame_index > 0)
     assert matcher._timer.isActive()
     assert slot.trajectory_frame_index > 0
     QTest.mouseClick(matcher.btn_play, Qt.MouseButton.LeftButton)

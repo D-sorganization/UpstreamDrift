@@ -45,6 +45,15 @@ def test_no_code_quality_step_continues_on_error() -> None:
     assert tolerant == [], tolerant
 
 
+def test_code_quality_step_keeps_merge_base_history() -> None:
+    """A depth-1 base fetch severs the merge base the diff anchors at."""
+    script = str(_step("Code Quality Check")["run"])
+    assert "run_code_quality_check.py" in script
+    assert "--depth=1" not in script, script
+    assert "--depth 1" not in script, script
+    assert "--unshallow" in script, script
+
+
 def test_matlab_quality_check_fails_the_job() -> None:
     """A non-zero MATLAB check must fail code-quality instead of being touched."""
     step = _step("MATLAB Quality Check")

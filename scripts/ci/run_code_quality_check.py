@@ -81,7 +81,14 @@ def python_paths(changed_paths: list[str]) -> list[str]:
 def changed_python_files(base: str) -> list[str]:
     """Return added or modified Python paths between ``base`` and HEAD.
 
-    Preconditions: ``base`` is a non-empty git revision.
+    The diff is anchored at the merge base (three-dot), not at the base
+    tip: a branch behind ``main`` otherwise lists every file ``main``
+    touched since divergence as a PR change and the checker audits
+    untouched files (#16806). When no merge base exists (a shallow fetch
+    severed the history) git fails and the caller fails closed.
+
+    Preconditions: ``base`` is a non-empty git revision with a merge base
+    against HEAD.
     """
     if not isinstance(base, str) or not base.strip():
         raise ValueError("base must be a non-empty git revision")
@@ -91,8 +98,7 @@ def changed_python_files(base: str) -> list[str]:
             "diff",
             "--name-only",
             "--diff-filter=ACMRT",
-            base,
-            "HEAD",
+            f"{base.strip()}...HEAD",
             "--",
             "*.py",
         ],

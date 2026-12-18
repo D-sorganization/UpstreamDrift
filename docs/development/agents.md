@@ -107,6 +107,10 @@ used to be duplicated in `AGENTS.md`.
   parent shutdown, and on `closeEvent` — sometimes more than once during
   teardown. Drop the widget reference first, then tear down resources, and
   guard with `if widget is None: return` at the top.
+- **A kinematic best match has zero efforts.** Its forces and torques come
+  from the kinetic match, not from a replay; follow
+  [Forces and Torques for a New Best Match](../motion_pipeline/kinetic_match.md)
+  (#15685).
 - **Local listener authentication hardening** is tracked in private
   Repository_Management records; public documentation does not describe that
   surface beyond this pointer.
