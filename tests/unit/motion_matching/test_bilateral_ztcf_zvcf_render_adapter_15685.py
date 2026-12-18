@@ -25,6 +25,9 @@ from src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter import
     build_bilateral_tip_to_tail_payload,
     serialize_bilateral_payload_receipt_json,
 )
+from src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter import (
+    _check_superposition,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -217,6 +220,27 @@ def test_ac03_zvcf_on_zero_torque_frame_is_a_leak(ch: str) -> None:
     base = _make_valid_series()
     with pytest.raises(BilateralWrenchClosureError, match="zt leak"):
         _build(replace(base, lead=_bump(base.lead, ch, 0, 1.0e-6)))
+
+
+def _anchor_superposition_break(sp: HandWrenchSplit, ch: str) -> HandWrenchSplit:
+    """Break only one channel's ZTCF+ZVCF superposition, leaving every other field."""
+    zv = f"{ch}_zvcf_{'n' if ch == 'f' else 'nm'}"
+    arr = getattr(sp, zv).copy()
+    arr[1, 0] += 1.0e-4
+    return replace(sp, **{zv: arr})
+
+
+@pytest.mark.parametrize("ch", ["f", "m"])
+def test_ac01_anchor_superposition_guard_rejects_force_and_moment_legs(
+    ch: str,
+) -> None:
+    # A one-anchor superposition break necessarily breaks a second invariant
+    # (lead+trail=club and per-anchor ztcf+zvcf=total are redundant), so the
+    # force and moment legs are pinned directly instead of through the payload.
+    with pytest.raises(BilateralWrenchClosureError, match="lead super"):
+        _check_superposition(
+            _anchor_superposition_break(_make_valid_series().lead, ch), "lead", None
+        )
 
 
 def _hygiene_cases() -> list[tuple[str, BilateralAnchorWrenchSeries, dict[str, Any]]]:
