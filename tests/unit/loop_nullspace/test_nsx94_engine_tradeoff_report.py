@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -272,7 +273,7 @@ def test_producer_rejects_a_non_real_frame_torque() -> None:
     from tests.unit.loop_nullspace._muscle_fixtures import pair_frame
 
     with pytest.raises(ValueError, match="net torque"):
-        report._frame_accounting(pair_frame(), ["x"])
+        report._frame_accounting(pair_frame(), cast(list[float], ["x"]))
 
 
 def test_producer_rejects_a_frame_torque_beyond_float_range() -> None:
