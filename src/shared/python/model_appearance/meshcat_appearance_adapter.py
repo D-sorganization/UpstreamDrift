@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ _SEG_TOKENS = {
 }
 _CC0_TOKENS = {"head": "skin", "hair": "hair", "headwear": "headwear"}
 _SCHEMA_VERSION = "model-appearance/1"
+_PARITY_ATOL_MAX = 1e-12
 
 
 class MeshCatAppearanceContractError(ValueError):
@@ -82,7 +84,12 @@ def _vec3(raw: Any, name: str, *, unit: bool = False, pos: bool = False) -> np.n
         for x in items
     ):
         raise TypeError(f"{name} must contain real non-bool numbers")
-    arr = np.asarray(items, dtype=np.float64)
+    try:
+        arr = np.asarray(items, dtype=np.float64)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise MeshCatAppearanceContractError(
+            f"{name} must be finite shape (3,)"
+        ) from exc
     if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
         raise MeshCatAppearanceContractError(f"{name} must be finite shape (3,)")
     if pos and not bool(np.all(arr > 0.0)):
@@ -147,6 +154,8 @@ def build_meshcat_scene_descriptor(
     cid = shared_spec.get("capture_id")
     nq = shared_spec.get("nq")
     sha = shared_spec.get("inertial_sha256")
+    if not isinstance(viewer, str) or not isinstance(cid, str):
+        raise MeshCatAppearanceContractError("Invalid viewer or capture_id")
     if viewer not in _VIEWERS or cid not in _CAPTURES:
         raise MeshCatAppearanceContractError("Invalid viewer or capture_id")
     if shared_spec.get("axes") != "z_up_rh" or shared_spec.get("units") != "SI_meters":
@@ -222,6 +231,19 @@ def build_meshcat_scene_descriptor(
     )
 
 
+def _validated_atol(atol: Any) -> float:
+    if isinstance(atol, bool) or not isinstance(
+        atol, (int, float, np.integer, np.floating)
+    ):
+        raise MeshCatAppearanceContractError("atol must be a real non-bool number")
+    value = float(atol)
+    if not math.isfinite(value) or value < 0.0 or value > _PARITY_ATOL_MAX:
+        raise MeshCatAppearanceContractError(
+            f"atol must be finite and within [0, {_PARITY_ATOL_MAX}]"
+        )
+    return value
+
+
 def verify_drake_pinocchio_parity(
     drake_desc: MeshCatSceneDescriptor,
     pin_desc: MeshCatSceneDescriptor,
@@ -229,6 +251,11 @@ def verify_drake_pinocchio_parity(
     atol: float = 1e-12,
 ) -> None:
     """Verify cross-viewer parity between Drake and Pinocchio MeshCat descriptors."""
+    if not isinstance(drake_desc, MeshCatSceneDescriptor) or not isinstance(
+        pin_desc, MeshCatSceneDescriptor
+    ):
+        raise TypeError("drake_desc and pin_desc must be MeshCatSceneDescriptor")
+    atol = _validated_atol(atol)
     if drake_desc.viewer != "drake_meshcat" or pin_desc.viewer != "pinocchio_meshcat":
         raise MeshCatAppearanceContractError("Expected drake and pinocchio viewers")
     if drake_desc.appearance_only is not True:

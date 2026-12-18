@@ -150,6 +150,67 @@ def test_dbc_pre_coercion_and_geometry_guards_fail_closed(
         maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
 
 
+def _descriptor_pair() -> tuple[maa.MeshCatSceneDescriptor, maa.MeshCatSceneDescriptor]:
+    spec = _shared_spec()
+    return (
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat"),
+        maa.build_meshcat_scene_descriptor(spec, viewer="pinocchio_meshcat"),
+    )
+
+
+_OVERFLOW_CASES = [
+    lambda s: s["segments_m"]["head"].update({"semi_axes_m": [10**400, 1.0, 1.0]}),
+    lambda s: s["colors_srgb"].update({"skin": [10**400, 0.0, 0.0]}),
+]
+
+
+@pytest.mark.parametrize("mutator", _OVERFLOW_CASES)
+def test_overflowing_python_ints_fail_closed_as_contract_errors(mutator) -> None:
+    spec = copy.deepcopy(_shared_spec())
+    mutator(spec)
+    with pytest.raises(ERR):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+@pytest.mark.parametrize("viewer", [[1], {"a": 1}, 7, None])
+def test_unhashable_or_non_string_viewer_fails_closed(viewer) -> None:
+    with pytest.raises(ERR):
+        maa.build_meshcat_scene_descriptor(_shared_spec(), viewer=viewer)
+
+
+@pytest.mark.parametrize("capture_id", [[1], {"a": 1}, 7, None])
+def test_unhashable_or_non_string_capture_id_fails_closed(capture_id) -> None:
+    spec = _shared_spec()
+    spec["capture_id"] = capture_id
+    with pytest.raises(ERR):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+@pytest.mark.parametrize("bad", [None, "drake_meshcat"])
+def test_parity_requires_descriptor_instances(bad) -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(TypeError):
+        maa.verify_drake_pinocchio_parity(bad, pin)
+    with pytest.raises(TypeError):
+        maa.verify_drake_pinocchio_parity(drake, bad)
+
+
+@pytest.mark.parametrize(
+    "bad_atol",
+    [-1.0, float("nan"), float("inf"), True, "1e-12", None, 1e-3, 1e9],
+)
+def test_parity_atol_must_be_finite_non_negative_and_capped(bad_atol) -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(drake, pin, atol=bad_atol)
+
+
+def test_parity_accepts_zero_and_contract_tolerance() -> None:
+    drake, pin = _descriptor_pair()
+    maa.verify_drake_pinocchio_parity(drake, pin, atol=0.0)
+    maa.verify_drake_pinocchio_parity(drake, pin, atol=1e-12)
+
+
 def test_static_viewer_guard_and_src_hygiene() -> None:
     maa.audit_viewer_no_local_constants("d = build_meshcat_scene_descriptor(s)")
     with pytest.raises(ERR):
