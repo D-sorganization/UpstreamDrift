@@ -562,8 +562,8 @@ def reproduction_command(argv: list[str]) -> str:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for predictive deadlift measurement."""
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser for the predictive deadlift measurement."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--out", type=Path, default=None, help="Output receipts.json path"
@@ -606,6 +606,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Final-time bounds; equal values fix the duration",
     )
     parser.add_argument(
+        "--run-budget-runs",
+        type=int,
+        default=2,
+        help="Run budget: maximum solves in this measurement (stage 1 + stage 2)",
+    )
+    parser.add_argument(
+        "--run-budget-hours",
+        type=float,
+        default=4.0,
+        help="Run budget: maximum wall-clock hours for this measurement",
+    )
+    parser.add_argument(
         "--stage1-guess",
         type=Path,
         default=None,
@@ -616,7 +628,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Rebuild the comparison table of the existing receipt; no solve",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for predictive deadlift measurement."""
+    args = build_parser().parse_args(argv)
 
     out_dir = args.out_dir
     if args.out:
@@ -642,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
             "finite_difference_scheme": args.fd_scheme,
             "multibody_dynamics_mode": args.dynamics_mode,
             "planted_feet_weight": args.planted_feet_weight,
+            "run_budget_runs": args.run_budget_runs,
+            "run_budget_wall_clock_h": args.run_budget_hours,
             **(
                 {"duration_bounds": tuple(args.duration_bounds)}
                 if args.duration_bounds
