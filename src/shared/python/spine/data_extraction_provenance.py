@@ -166,15 +166,43 @@ def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> boo
     """
     if not isinstance(name, str) or not name.strip():
         return False
-    _check(base_dir is not None, f"{key}: rows_in {name!r} cannot be verified")
-    assert base_dir is not None
-    target = base_dir / name.strip()
-    _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
+    if base_dir is None:
+        raise ProvenanceValidationError(f"{key}: rows_in {name!r} cannot be verified")
+    root = base_dir.resolve()
+    rel = Path(name.strip())
+    target = (root / rel).resolve()
     _check(
-        bool(re.search(r"\d", target.read_text(encoding="utf-8"))),
-        f"{key}: rows_in {name!r} carries no numbers",
+        not rel.is_absolute() and target.is_relative_to(root),
+        f"{key}: rows_in {name!r} escapes the document directory",
     )
+    _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
+    try:
+        body = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ProvenanceValidationError(f"{key}: rows_in {name!r} unreadable") from exc
+    _check(bool(re.search(r"\d", body)), f"{key}: rows_in {name!r} carries no numbers")
     return True
+
+
+def _owner_action_names(owner_items: list[str], source_id: str) -> bool:
+    """Return True when one Owner Action item names ``source_id``.
+
+    An item names a source by its exact backtick key, or by the source's
+    author token and year as whole words (``lim2012`` -> ``Lim ... 2012``).
+    """
+    name, year = (
+        source_id.rstrip("0123456789"),
+        source_id[len(source_id.rstrip("0123456789")) :],
+    )
+    if len(name) < 2:
+        return any(source_id in _OWNER_KEY_RE.findall(item) for item in owner_items)
+    pats = [re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)]
+    if year:
+        pats.append(re.compile(rf"\b{re.escape(year)}\b"))
+    return any(
+        source_id in _OWNER_KEY_RE.findall(item) or all(p.search(item) for p in pats)
+        for item in owner_items
+    )
 
 
 def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAuditReport:
@@ -254,7 +282,8 @@ def _audit_live_json_extraction(
         if len(c := [x.strip() for x in line.strip().strip("|").split("|")]) == 3
         and c[0] not in ("source_id", "---")
     }
-    owner_lower = text.split("## Owner Action", 1)[1].lower()
+    owner_sec = text.split("## Owner Action", 1)[1].split("\n## ", 1)[0]
+    owner_items = re.split(r"(?m)^\s*(?:\d+\.|[-*])\s+", owner_sec)[1:]
     raw_blocks = re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL)
     _check(bool(raw_blocks), "No JSON citation blocks found in data_extraction.md")
     blocks: list[CitationBlockProvenance] = []
@@ -294,7 +323,7 @@ def _audit_live_json_extraction(
                 post=True,
             )
             _check(
-                sid.rstrip("0123456789") in owner_lower,
+                _owner_action_names(owner_items, sid),
                 f"{key}: missing Owner Action",
                 post=True,
             )

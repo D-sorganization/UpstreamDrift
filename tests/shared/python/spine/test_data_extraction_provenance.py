@@ -275,3 +275,36 @@ def test_json_verified_rows_in_existing_sibling_file_is_accepted(
     report = audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
     assert [b.numeric_row_count for b in report.blocks] == [0]
     assert is_spn0b_fully_verified(report) is True
+
+
+def test_json_rows_in_must_stay_inside_the_document_directory(tmp_path: Path) -> None:
+    docdir = tmp_path / "doc"
+    docdir.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("| downswing | 6.1 |\n", encoding="utf-8")
+    for name in (str(outside), "../outside.md"):
+        block = _json_block(rows=[], rows_in=name)
+        with pytest.raises(ProvenanceValidationError, match="rows_in"):
+            audit_repo_data_extraction(_write_json_doc(docdir, block))
+
+
+def _owner_doc(tmp_path: Path, owner_section: str) -> Path:
+    unverified = _json_block(
+        verified_from_primary=False, rows=[], access_channel="abstract_only"
+    )
+    doc = _write_json_doc(tmp_path, unverified)
+    head = doc.read_text(encoding="utf-8").split("## Owner Action", 1)[0]
+    doc.write_text(head + "## Owner Action\n" + owner_section, encoding="utf-8")
+    return doc
+
+
+def test_json_owner_action_must_name_the_unverified_source(tmp_path: Path) -> None:
+    for unrelated in ("- Re-check the limit of foo bar in 2012.\n", "- foo bar\n"):
+        with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+            audit_repo_data_extraction(_owner_doc(tmp_path, unrelated))
+    for listed in (
+        "- `lim2012`: supply the PDF.\n",
+        "1. Lim, Chow and Chae 2012: PDF.\n",
+    ):
+        report = audit_repo_data_extraction(_owner_doc(tmp_path, listed))
+        assert report.owner_action_keys == {"lim2012:G2_L4L5_loads_table_I"}
