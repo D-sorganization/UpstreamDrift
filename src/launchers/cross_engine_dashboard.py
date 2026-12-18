@@ -1,29 +1,25 @@
 """Cross-Engine Perturbation Comparison Dashboard.
 
-Addresses GH2020: provides a PyQt6 interactive dashboard (and optional CLI)
-for configuring and running ``CrossEnginePerturbationRunner`` across multiple
-physics engines, then visualising the results as Matplotlib bar charts.
+Addresses GH2020: a PyQt6 dashboard (and optional CLI) to configure and run
+``CrossEnginePerturbationRunner`` across engines and chart results (Matplotlib).
 
 Features
 --------
 - Engine selection checkboxes (mujoco, drake, pinocchio, pendulum stub)
 - Configurable ``CrossEngineSimConfig`` parameters via spin-boxes
-- Robustness Score bar chart (1 - CV, per engine, per metric)
-- CV bar chart (per metric across engines)
+- Robustness Score (1 - CV) and CV bar charts, per engine and per metric
 - CLI mode via ``--no-gui`` for headless / CI use
 
 Design by Contract
 ------------------
 - At least one engine must be checked before "Run Comparison" is clicked.
-- All heavy imports (PyQt6, Matplotlib, engine modules) are deferred to
-  runtime to ensure strict lazy-loading at import time.
+- Heavy imports (PyQt6, Matplotlib, engines) are deferred to runtime.
 - No print() calls; all output uses logging.
 
 DRY
 ---
-- The compute path (engine construction, comparison run, CV summary,
-  robustness score) lives in ``src.shared.python.analysis.cross_engine``
-  (issue #7455) and is shared with the web API.
+- The compute path (engines, comparison, CV, robustness) lives in
+  ``src.shared.python.analysis.cross_engine`` (issue #7455), shared with the web API.
 - Style constants match existing dark-theme widgets in the codebase.
 """
 
