@@ -9,7 +9,7 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal
@@ -41,6 +41,9 @@ _PRIV_RE: Final = re.compile(
 )
 _RAW_RE: Final = re.compile(r"\.(?:mp4|mov|c3d|avi|mkv)(?:\b|$)", re.IGNORECASE)
 _MIN_UTC: Final[datetime] = datetime(2000, 1, 1, tzinfo=timezone.utc)
+_FUTURE_SKEW: Final[timedelta] = timedelta(days=1)
+_SI_COUPLING_TOL_M: Final[float] = 1e-15
+_BASELINE_TOL_MM: Final[float] = 1e-9
 ProvenanceValidatorFn = Callable[[str, str], bool]
 
 
@@ -116,6 +119,11 @@ def _utc(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
         exc,
     )
     _req(dt >= _MIN_UTC, f"{name}: < 2000", exc)
+    _req(
+        dt <= datetime.now(timezone.utc) + _FUTURE_SKEW,
+        f"{name}: in the future",
+        exc,
+    )
     return s
 
 
@@ -291,7 +299,7 @@ def _eval_entry(
         )
     if d_mm is None or d_m is None:
         raise ProvenanceRetentionError("missing delta")
-    _req(abs(d_m - d_mm * MM_TO_M) <= 1e-15, "SI coupling")
+    _req(abs(d_m - d_mm * MM_TO_M) <= _SI_COUPLING_TOL_M, "SI coupling")
     return SwingCohortOutcomeV1(
         e.swing_id,
         e.recorded_fd_mm,
@@ -325,7 +333,7 @@ def evaluate_2026_10_11_cohort_record(
     for e in entries:
         _req(e.commit_sha == CANONICAL_COMMIT_SHA, "bad commit_sha")
         base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
-        _req(abs(e.recorded_fd_mm - base_mm) <= 1e-9, "baseline")
+        _req(abs(e.recorded_fd_mm - base_mm) <= _BASELINE_TOL_MM, "baseline")
     outcomes = tuple(_eval_entry(e, tol_mm, provenance_validator) for e in entries)
     repro_n = sum(1 for o in outcomes if o.reproduction_status == "reproduced")
     unrec_n = sum(1 for o in outcomes if o.recoverability == "unrecoverable")
@@ -353,6 +361,12 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
         "ledger must be CohortRetentionLedgerV1",
     )
     sealed = _sha(ledger.ledger_sha256, "ledger_sha256")
-    payload = asdict(ledger)
-    payload.pop("ledger_sha256", None)
-    return hmac.compare_digest(_canon_sha(payload), sealed)
+    try:
+        payload = asdict(ledger)
+        payload.pop("ledger_sha256", None)
+        digest = _canon_sha(payload)
+    except (TypeError, ValueError) as err:
+        raise ProvenanceRetentionError(
+            f"ledger payload not canonically serializable: {err}"
+        ) from err
+    return hmac.compare_digest(digest, sealed)

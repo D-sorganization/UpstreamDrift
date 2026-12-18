@@ -58,7 +58,7 @@ def _e(
         f"provenance/2026-10-11/{sid}.json",
         _sha(sid),
     )
-    return replace(base, **over) if over else base  # type: ignore[arg-type]
+    return replace(base, **cast(Any, over)) if over else base
 
 
 def _cohort(
@@ -126,8 +126,11 @@ def test_tv02_cohort_3_reproduced_within_0p1mm_and_1_unrecoverable() -> None:
     assert hip.reproduction_status == "not_reproduced"
     assert hip.recoverability == "unrecoverable"
     assert hip.owner_refit_decision == "pending_owner_ruling"
-    assert math.isclose(by_id["canonical_driver"].abs_fd_delta_mm, 0.06, abs_tol=1e-12)  # type: ignore[arg-type]
-    assert math.isclose(by_id["canonical_driver"].abs_fd_delta_m, 6.0e-5, abs_tol=1e-15)  # type: ignore[arg-type]
+    delta_mm = by_id["canonical_driver"].abs_fd_delta_mm
+    delta_m = by_id["canonical_driver"].abs_fd_delta_m
+    assert delta_mm is not None and delta_m is not None
+    assert math.isclose(delta_mm, 0.06, abs_tol=1e-12)
+    assert math.isclose(delta_m, 6.0e-5, abs_tol=1e-15)
     assert verify_ledger_digest(ledger) is True
 
 
@@ -229,6 +232,40 @@ def test_tv12_malformed_entries_raise_contract_error(bad_entries: object) -> Non
 def test_tv13_verify_ledger_digest_rejects_non_ledger() -> None:
     with pytest.raises(ProvenanceRetentionError):
         verify_ledger_digest(cast(Any, "x"))
+
+
+def test_tv15_verify_ledger_digest_rejects_nonserializable_payload() -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, repro_tol_mm=cast(Any, object()))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
+
+
+def test_tv16_verify_ledger_digest_rejects_nonserializable_outcomes() -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, outcomes=cast(Any, (object(),)))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
+
+
+def test_tv17_future_verification_timestamp_is_rejected() -> None:
+    req = DeletionAuthorizationRequestV1(
+        "canonical_driver",
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2999-01-01T00:00:00+00:00",
+    )
+    with pytest.raises(DeletionBlockedError):
+        authorize_run_input_deletion(req, provenance_validator=_verdict_fn(True))
+    with pytest.raises(ProvenanceRetentionError):
+        evaluate_2026_10_11_cohort_record(
+            _cohort(),
+            evaluated_at_utc="2999-01-01T00:00:00+00:00",
+            provenance_validator=_verdict_fn(True),
+        )
 
 
 @pytest.mark.parametrize(
