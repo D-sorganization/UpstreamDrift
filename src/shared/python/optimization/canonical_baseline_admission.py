@@ -63,6 +63,26 @@ def _mask(mask: ArrayLike | None, n: int) -> NDArray[np.bool_]:
     return arr
 
 
+def _phase_windows(phases: object) -> dict[str, tuple[float, float]]:
+    """Validate named ``(start_s, end_s)`` swing-phase windows, start < end."""
+    if not isinstance(phases, Mapping) or not phases:
+        raise ValueError("swing phases must be a non-empty mapping of windows")
+    windows: dict[str, tuple[float, float]] = {}
+    for name, window in phases.items():
+        if not isinstance(name, str) or not name:
+            raise TypeError(f"phase names must be non-empty strings, got {name!r}")
+        if not isinstance(window, Sequence) or len(window) != 2:
+            raise ValueError(f"phase {name!r} needs a (start_s, end_s) pair")
+        for bound in window:
+            if isinstance(bound, bool) or not isinstance(bound, int | float):
+                raise TypeError(f"phase {name!r} bounds must be real numbers")
+        lo, hi = float(window[0]), float(window[1])
+        if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
+            raise ValueError(f"phase {name!r} needs finite start < end")
+        windows[name] = (lo, hi)
+    return windows
+
+
 @dataclass(frozen=True)
 class BaselineAdmissionThresholds:
     """Preregistered admission thresholds for a canonical-v2 MuJoCo baseline."""
@@ -137,6 +157,31 @@ class TorqueChannelDecomposition:
             raise ValueError(f"torque_capacity_nm must be positive scalar or ({j},)")
         r = self.balance_correction[_mask(mask, n)] / cap
         return float(np.sqrt(np.mean(r * r)))
+
+    def phase_feedback_rms_normalized(
+        self,
+        cap_nm: float | ArrayLike,
+        times_s: ArrayLike,
+        phases: Mapping[str, tuple[float, float]],
+        mask: ArrayLike | None = None,
+    ) -> dict[str, float]:
+        """Capacity-normalized ``balance_correction`` RMS for each swing phase.
+
+        Preconditions: ``phases`` maps non-empty names to finite
+        ``(start_s, end_s)`` windows with start < end, and every phase holds at
+        least two samples inside ``mask`` (else ``ValueError`` naming it; a
+        phase outside the admitted interval is not silently skipped).
+        Postcondition: one value per phase, in the mapping's order.
+        """
+        t = _times(times_s, self.balance_correction.shape[0])
+        base = _mask(mask, t.size)
+        rms: dict[str, float] = {}
+        for name, (lo, hi) in _phase_windows(phases).items():
+            sel = base & (t >= lo) & (t <= hi)
+            if int(np.count_nonzero(sel)) < 2:
+                raise ValueError(f"phase {name!r} has fewer than 2 admitted samples")
+            rms[name] = self.feedback_rms_normalized(cap_nm, sel)
+        return rms
 
     def mechanical_work_audit(
         self, times_s: ArrayLike, qd_rad_s: ArrayLike, mask: ArrayLike | None = None
@@ -241,6 +286,7 @@ class BaselineAdmissionInput:
     external_wrench_com: ArrayLike
     candidate_interval_s: tuple[float, float] | None = None
     root_wrench_causes: Mapping[str, ArrayLike] = field(default_factory=dict)
+    swing_phases_s: Mapping[str, tuple[float, float]] | None = None
 
 
 @dataclass(frozen=True)
@@ -349,6 +395,12 @@ def evaluate_canonical_baseline_admission(
         "feedback_rms_capacity": fb,
     }
     out = [name for name, k, attr in _GATES if m[k] >= getattr(cfg, attr)]
+    if inp.swing_phases_s is not None:
+        cap, phases = inp.torque_capacity_nm, inp.swing_phases_s
+        for name, v in tq.phase_feedback_rms_normalized(cap, t, phases, mask).items():
+            m[f"feedback_rms_capacity.{name}"] = v
+            if v >= cfg.feedback_rms_capacity_fraction:
+                out.append(f"phase_feedback_rms:{name}")
     if not rep_ok:
         out.append("replay_joint_rms")
     if loaded == 0 or exc > 0:
