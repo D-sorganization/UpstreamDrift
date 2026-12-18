@@ -70,7 +70,12 @@ def _settings_number(val: Any, name: str) -> float:
     """Return a settings field as a float, rejecting bools and non-numbers."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise TypeError(f"BundleVerificationSettings.{name} must be a real number")
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError:
+        raise SimscapeEvidenceBundleError(
+            f"BundleVerificationSettings.{name} out of float64 range"
+        ) from None
     require(math.isfinite(fval), f"BundleVerificationSettings.{name} !finite")
     return fval
 

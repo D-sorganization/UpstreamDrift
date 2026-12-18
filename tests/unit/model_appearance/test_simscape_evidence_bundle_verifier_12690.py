@@ -305,3 +305,12 @@ def test_large_finite_inertia_atol_cannot_hide_cross_preset_drift(
         verify_simscape_evidence_bundle(
             bundle, BundleVerificationSettings(inertia_atol=100.0)
         )
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["min_trunk_ml_ap_ratio", "so3_atol", "inertia_atol", "min_preset_visual_diff"],
+)
+def test_settings_reject_huge_integers_with_the_contract_error(field: str) -> None:
+    with pytest.raises(SimscapeEvidenceBundleError):
+        BundleVerificationSettings(**{field: 10**400})
