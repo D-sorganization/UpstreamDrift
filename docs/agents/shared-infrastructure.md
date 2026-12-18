@@ -1,6 +1,6 @@
 # Shared Infrastructure Directory
 
-This document is split into 2 parts under [`shared-infrastructure/`](shared-infrastructure/) to stay under the documentation size budget (`scripts/config/doc_size_budget.json`). The parts are in reading order and together hold the full original text. Append new sections to the last part; start a new part when it nears the budget.
+This document is split into 3 parts under [`shared-infrastructure/`](shared-infrastructure/) to stay under the documentation size budget (`scripts/config/doc_size_budget.json`). The parts are in reading order and together hold the full original text. Append new sections to the last part; start a new part when it nears the budget.
 
 ## Parts
 
@@ -61,3 +61,5 @@ This document is split into 2 parts under [`shared-infrastructure/`](shared-infr
    - Capture Evidence Integrity
    - Verification Runs Protocol
    - Flight and Rollout Unit Gate
+3. [Part 3: AffineDrift Comparison Fixtures](shared-infrastructure/part-03-affinedrift-comparison-fixtures.md)
+   - AffineDrift Comparison Fixtures
