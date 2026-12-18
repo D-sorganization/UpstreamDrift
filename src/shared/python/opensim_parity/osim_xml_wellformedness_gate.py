@@ -36,6 +36,7 @@ _IDENTITY.setflags(write=False)
 _GRAVITY_Z_UP = np.array([0.0, 0.0, -GRAVITY_M_S2], dtype=np.float64)
 _GRAVITY_Y_UP = np.array([0.0, -GRAVITY_M_S2, 0.0], dtype=np.float64)
 _DTD_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 _ROLES: frozenset[str] = frozenset({"track_a_canonical_v2", "track_b_rajagopal_80m"})
 
 
@@ -260,7 +261,11 @@ def inspect_osim_xml_model(osim_path: Path) -> OsimModelSummaryV1:
     )
     if not bodies:
         raise OsimPhysicalInvariantError(f"No <Body> elements found in {rel}")
-    total_mass = float(sum(b.mass_kg for b in bodies))
+    total_mass = 0.0
+    for b in bodies:
+        total_mass += b.mass_kg
+        if not math.isfinite(total_mass):
+            raise OsimPhysicalInvariantError(f"Total mass overflows float64 in {rel}")
     if total_mass <= 0.0:
         raise OsimPhysicalInvariantError(f"Total mass must be > 0: {total_mass}")
     coords = _count_coordinates(model_el)
@@ -309,6 +314,14 @@ def admit_osim_model_for_role(
     """Gate an .osim file for Track A/B execution and return a sealed receipt."""
     if not isinstance(role, str) or role not in _ROLES:
         raise OsimRoleAdmissionError(f"Unsupported OpenSim model role: {role!r}")
+    if not isinstance(osim_path, Path):
+        raise OsimXmlParseError(
+            str(osim_path), 1, 1, "osim_path must be a pathlib.Path"
+        )
+    if repo_root is not None and not isinstance(repo_root, Path):
+        raise OsimParityGateError(
+            f"repo_root must be a pathlib.Path or None: {type(repo_root).__name__}"
+        )
     atol = _require_finite(mass_atol_kg, "mass_atol_kg", pos=True)
     exp = (
         _require_finite(expected_total_mass_kg, "expected_total_mass_kg", pos=True)
@@ -364,15 +377,17 @@ def verify_scaled_distinct_from_unscaled(
 def verify_admission_receipt_sha256(receipt: OsimModelAdmissionReceiptV1) -> bool:
     """Verify deterministic RFC-8259 SHA-256 seal on OsimModelAdmissionReceiptV1.
 
-    Fails closed: returns ``False`` for a non-receipt, a non-str seal or a field
-    that cannot be serialised, instead of raising a builtin exception.
+    Fails closed: returns ``False`` for a non-receipt, a seal that is not 64
+    lowercase hex characters or a field that cannot be serialised, instead of
+    raising a builtin exception.
     """
-    if not isinstance(receipt, OsimModelAdmissionReceiptV1) or not isinstance(
-        receipt.receipt_sha256, str
-    ):
+    if not isinstance(receipt, OsimModelAdmissionReceiptV1):
+        return False
+    seal = receipt.receipt_sha256
+    if not isinstance(seal, str) or _SHA256_HEX_RE.fullmatch(seal) is None:
         return False
     try:
         digest = _receipt_digest(receipt)
     except (TypeError, ValueError, OverflowError):
         return False
-    return hmac.compare_digest(digest, receipt.receipt_sha256)
+    return hmac.compare_digest(digest, seal)

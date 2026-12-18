@@ -12,6 +12,7 @@ import pytest
 from src.shared.python.opensim_parity.osim_xml_wellformedness_gate import (
     QUARANTINED_BROKEN_OSIM_RELPATHS,
     OsimNumericContractError,
+    OsimParityGateError,
     OsimPhysicalInvariantError,
     OsimQuarantinedAssetError,
     OsimRoleAdmissionError,
@@ -276,3 +277,40 @@ def test_receipt_verifier_fails_closed_on_hostile_receipts(tmp_path: Path) -> No
         replace(r, model_name=cast(Any, object())),
     ):
         _check(verify_admission_receipt_sha256(bad) is False, f"accepted {bad!r}")
+
+
+def test_total_mass_overflow_to_inf_is_refused(tmp_path: Path) -> None:
+    huge = _write_two_body_osim(tmp_path / "huge.osim", m1="1e308", m2="1e308")
+    with pytest.raises(OsimPhysicalInvariantError):
+        inspect_osim_xml_model(huge)
+    with pytest.raises(OsimPhysicalInvariantError):
+        admit_osim_model_for_role(huge, role="track_a_canonical_v2")
+
+
+def test_admit_rejects_non_path_inputs_with_the_contract_error(tmp_path: Path) -> None:
+    valid = _write_two_body_osim(tmp_path / "valid.osim")
+    for bad_path in (str(valid), None, 5):
+        with pytest.raises(OsimXmlParseError):
+            admit_osim_model_for_role(cast(Any, bad_path), role="track_a_canonical_v2")
+    for bad_root in (str(tmp_path), 5):
+        with pytest.raises(OsimParityGateError):
+            admit_osim_model_for_role(
+                valid, role="track_a_canonical_v2", repo_root=cast(Any, bad_root)
+            )
+
+
+def test_receipt_verifier_returns_false_on_non_ascii_or_non_hex_seal(
+    tmp_path: Path,
+) -> None:
+    valid = _write_two_body_osim(tmp_path / "valid.osim")
+    r = admit_osim_model_for_role(valid, role="track_a_canonical_v2")
+    for seal in (
+        "\u00e9" * 64,
+        "z" * 64,
+        r.receipt_sha256.upper(),
+        r.receipt_sha256 + "0",
+    ):
+        _check(
+            verify_admission_receipt_sha256(replace(r, receipt_sha256=seal)) is False,
+            f"accepted seal {seal!r}",
+        )
