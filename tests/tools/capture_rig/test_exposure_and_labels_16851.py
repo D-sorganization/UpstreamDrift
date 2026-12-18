@@ -331,3 +331,20 @@ def test_non_utf8_label_catalog_raises_contract_error(tmp_path: Path) -> None:
 def test_unreadable_label_catalog_path_raises_contract_error(tmp_path: Path) -> None:
     with pytest.raises(ExposureContractError):
         load_advanced_label_catalog(tmp_path)
+
+
+@pytest.mark.parametrize("exposure_us", [16004237.79, 66368069.53, 999_999_999.0])
+def test_long_exposures_pass_the_si_precision_invariant(exposure_us: float) -> None:
+    """Exposures past ~16 s must not trip the seconds round-trip check."""
+    readout = format_exposure_units(exposure_us=exposure_us, gain_db=0.0)
+    assert math.isclose(readout.exposure_s, exposure_us / 1_000_000.0, rel_tol=1e-15)
+    assert readout.exposure_s >= 1.0
+
+
+def test_si_precision_invariant_holds_across_a_seeded_sweep() -> None:
+    """Deterministic log-spaced sweep from 1 ns to ~16.7 min; none may raise."""
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    for exposure_us in 10.0 ** rng.uniform(-3.0, 9.0, size=20_000):
+        format_exposure_units(exposure_us=float(exposure_us), gain_db=0.0)

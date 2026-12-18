@@ -219,7 +219,9 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
     exp_us = _req(exposure_us, "exposure_us", 0.0, False)
     gain = _req(gain_db, "gain_db", 0.0)
     exp_s, exp_ms = exp_us / 1_000_000.0, exp_us / 1_000.0
-    if abs(exp_s * 1_000_000.0 - exp_us) > 1e-9:
+    # Relative check: an absolute 1e-9 us bound is below float round-off for
+    # exposures from about 16 s up, so it rejected valid inputs.
+    if not math.isclose(exp_s * 1_000_000.0, exp_us, rel_tol=1e-12, abs_tol=1e-9):
         raise ExposureContractError(
             "SI exposure_s conversion violated precision invariant"
         )
