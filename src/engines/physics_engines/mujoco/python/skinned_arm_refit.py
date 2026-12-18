@@ -17,7 +17,6 @@ angle left between a forearm and its hand is reported, not hidden.
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -28,6 +27,10 @@ from numpy.typing import NDArray
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from src.engines.physics_engines.mujoco.python.address_posture_settings import (
+    load_address_posture_settings,
+    posture_targets_rad,
+)
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
@@ -65,14 +68,11 @@ _CLOSING_STIFFNESS = 1000.0
 #: Address posture (deg, flexion positive), owner 2026-11-18 (#15277): the lower
 #: back near neutral and a slight forward bend in the thoracic region, not an
 #: arch in the lumbar joint. Pass ``address_posture()`` as ``posture``.
-ADDRESS_POSTURE_DEG: dict[str, float] = {
-    "lumbar_flexion": 2.0,
-    "thoracic_flexion": 10.0,
-}
+ADDRESS_POSTURE_DEG: dict[str, float] = load_address_posture_settings()["targets_deg"]
 #: Default pull of a posture coordinate toward its target (per radian): a
 #: degree off counts like a third of a millimetre of club error, far more than
 #: the forearm pull, far less than closing the hands.
-POSTURE_WEIGHT = 20.0
+POSTURE_WEIGHT: float = load_address_posture_settings()["posture_weight"]
 
 
 def isb_address_arm_priors_deg() -> dict[str, float]:
@@ -333,8 +333,8 @@ def _report(
 
 
 def address_posture() -> dict[str, float]:
-    """``ADDRESS_POSTURE_DEG`` in radians, as ``refit_arms_to_club`` takes it."""
-    return {name: math.radians(deg) for name, deg in ADDRESS_POSTURE_DEG.items()}
+    """The address posture targets (settings) in radians, as the refit takes them."""
+    return dict(posture_targets_rad())
 
 
 def refit_arms_to_club(
