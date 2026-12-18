@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -165,3 +166,73 @@ def test_receipt_binds_applied_budgets_frame_and_gravity() -> None:
     _req(
         vr(r(rec, applied_budgets=(0.0,) * 6)) is False, "Budget tamper must fail seal"
     )
+
+
+def _drifted(**arrays: np.ndarray) -> g.CrossEngineDriftReceiptV1:
+    anc = _base_trace("mujoco")
+    return ev(anc, r(anc, engine_id="pinocchio", **arrays))
+
+
+def test_ac03_each_drift_code_fires_alone_on_its_own_fixture() -> None:
+    anc = _base_trace("mujoco")
+    q_r, v_r, e_r = anc.q.copy(), anc.v.copy(), anc.total_energy_j.copy()
+    q_r[1:] += 1.0e-2
+    v_r[1:] += 1.0e-1
+    e_r[1:] += 1.0e-1
+    for kw, code in (
+        ({"q": q_r}, "Q_DRIFT_EXCEEDED"),
+        ({"v": v_r}, "V_DRIFT_EXCEEDED"),
+        ({"total_energy_j": e_r}, "ENERGY_DRIFT_EXCEEDED"),
+    ):
+        rec = _drifted(**kw)
+        _req(rec.admitted is False and rec.rejection_reasons == (code,), code)
+
+
+def test_ac02_ac05_rejects_v0_only_offset_clock_empty_sha_and_bool_gain() -> None:
+    anc = _base_trace("mujoco")
+    rep = r(anc, engine_id="pinocchio")
+    v_bad0 = anc.v.copy()
+    v_bad0[0, 1] += 1.0e-5
+    with pytest.raises(g.OpenLoopIsolationViolationError):
+        ev(anc, r(rep, v=v_bad0))
+    clock = anc.timestamps_s.copy()
+    clock[[5, 6]] = clock[[6, 5]]
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(r(anc, timestamps_s=clock), r(rep, timestamps_s=clock))
+    for k in ("model_sha256", "capture_sha256"):
+        with pytest.raises(g.CrossEngineContextMismatchError):
+            ev(r(anc, **{k: EMPTY}), r(rep, **{k: EMPTY}))
+    with pytest.raises(g.CrossEngineContractError):
+        ev(anc, r(rep, kp_max=cast(Any, False)))
+
+
+def test_verifier_rejects_forged_admission_with_recomputed_seal() -> None:
+    q_r = _base_trace("mujoco").q.copy()
+    q_r[1:] += 1.0e-2
+    rec = _drifted(q=q_r)
+    _req(vr(rec) and rec.admitted is False, "Rejected receipt must verify as-is")
+    forged = r(rec, admitted=True, rejection_reasons=())
+    forged = r(forged, receipt_sha256=g._canonical_sha256(forged))
+    _req(vr(forged) is False, "Re-sealed forged admission must not verify")
+    widened = r(rec, applied_budgets=(1.0,) * 6, admitted=True, rejection_reasons=())
+    widened = r(widened, receipt_sha256=g._canonical_sha256(widened))
+    _req(vr(widened) is False, "Re-sealed widened budgets must not verify")
+    legacy = r(rec, applied_budgets=())
+    legacy = r(legacy, receipt_sha256=g._canonical_sha256(legacy))
+    _req(vr(legacy) is False, "Receipt without bound budgets must not verify")
+
+
+def test_ac01_engine_and_capture_ids_are_typed_and_case_normalised() -> None:
+    anc = _base_trace("mujoco")
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(anc, r(anc, engine_id="MuJoCo"))
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(anc, r(anc, engine_id=" mujoco "))
+    for a_id, r_id in ((1, 2), ("mujoco", 2), ("", "pinocchio")):
+        with pytest.raises(g.CrossEngineContractError):
+            ev(r(anc, engine_id=cast(Any, a_id)), r(anc, engine_id=cast(Any, r_id)))
+    with pytest.raises(g.CrossEngineContractError):
+        ev(
+            r(anc, capture_id=cast(Any, 7)),
+            r(anc, engine_id="drake", capture_id=cast(Any, 7)),
+        )

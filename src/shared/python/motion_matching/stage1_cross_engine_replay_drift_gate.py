@@ -69,6 +69,12 @@ def _req_arr(val: object, name: str, ndim: int) -> np.ndarray:
     return arr
 
 
+def _req_id(val: object, name: str) -> str:
+    if not isinstance(val, str) or not val.strip():
+        raise CrossEngineContractError(f"{name} must be a non-empty str")
+    return val.strip().casefold()
+
+
 def _req_sha(val: object, name: str) -> str:
     if not isinstance(val, str) or not _SHA256_RE.match(val) or val == EMPTY_SHA256:
         raise CrossEngineContextMismatchError(f"{name} invalid sha256")
@@ -151,6 +157,31 @@ class CrossEngineDriftReceiptV1:
     gravity_m_s2: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
+_BUDGET_FIELDS = (
+    "max_q_drift_rad",
+    "max_v_drift_rad_s",
+    "max_pos_rms_m",
+    "max_terminal_pos_rms_m",
+    "max_pos_peak_m",
+    "max_energy_drift_j",
+)
+_REASON_CODES = (
+    "Q_DRIFT_EXCEEDED",
+    "V_DRIFT_EXCEEDED",
+    "POS_RMS_DRIFT_EXCEEDED",
+    "TERMINAL_POS_RMS_DRIFT_EXCEEDED",
+    "POS_PEAK_DRIFT_EXCEEDED",
+    "ENERGY_DRIFT_EXCEEDED",
+)
+
+
+def _reasons(metrics: tuple[float, ...], limits: tuple[float, ...]) -> tuple[str, ...]:
+    """Rejection codes, in canonical order, for metrics above their limits."""
+    return tuple(
+        c for m, lim, c in zip(metrics, limits, _REASON_CODES, strict=True) if m > lim
+    )
+
+
 def _canonical_sha256(r: CrossEngineDriftReceiptV1) -> str:
     d = {
         k: _nz(v) if isinstance(v, float) else list(v) if isinstance(v, tuple) else v
@@ -218,12 +249,12 @@ def evaluate_cross_engine_replay_drift(
         raise CrossEngineContractError("Invalid trace or budget type")
     t_a, q_a, v_a, p_a, m_a, e_a = _validate_trace(anchor, "anchor")
     t_r, q_r, v_r, p_r, m_r, e_r = _validate_trace(replay, "replay")
-    ae, re_id = anchor.engine_id, replay.engine_id
-    if not ae or not re_id or ae == re_id:
-        raise CrossEngineContextMismatchError("Distinct non-empty engine_ids required")
-    if not anchor.capture_id or any(
-        getattr(anchor, k) != getattr(replay, k) for k in _PROV_KEYS
-    ):
+    ae = _req_id(anchor.engine_id, "anchor.engine_id")
+    if ae == _req_id(replay.engine_id, "replay.engine_id"):
+        raise CrossEngineContextMismatchError("Distinct engine_ids required")
+    _req_id(anchor.capture_id, "anchor.capture_id")
+    _req_id(replay.capture_id, "replay.capture_id")
+    if any(getattr(anchor, k) != getattr(replay, k) for k in _PROV_KEYS):
         raise CrossEngineContextMismatchError("Provenance mismatch")
     if t_a.shape != t_r.shape or _max_abs(t_a, t_r) > 1e-12:
         raise CrossEngineContextMismatchError("Clock alignment mismatch")
@@ -241,15 +272,8 @@ def evaluate_cross_engine_replay_drift(
     q_d, v_d = _max_abs(q_r, q_a), _max_abs(v_r, v_a)
     p_rms, t_rms = _rms(vd), _rms(td)
     p_pk, e_d = _nz(float(np.max(vd))), _max_abs(e_r - e_r[0], e_a - e_a[0])
-    lims = (
-        (q_d, budgets.max_q_drift_rad, "Q_DRIFT_EXCEEDED"),
-        (v_d, budgets.max_v_drift_rad_s, "V_DRIFT_EXCEEDED"),
-        (p_rms, budgets.max_pos_rms_m, "POS_RMS_DRIFT_EXCEEDED"),
-        (t_rms, budgets.max_terminal_pos_rms_m, "TERMINAL_POS_RMS_DRIFT_EXCEEDED"),
-        (p_pk, budgets.max_pos_peak_m, "POS_PEAK_DRIFT_EXCEEDED"),
-        (e_d, budgets.max_energy_drift_j, "ENERGY_DRIFT_EXCEEDED"),
-    )
-    reasons = tuple(code for val, lim, code in lims if val > lim)
+    applied = tuple(getattr(budgets, f) for f in _BUDGET_FIELDS)
+    reasons = _reasons((q_d, v_d, p_rms, t_rms, p_pk, e_d), applied)
     draft = CrossEngineDriftReceiptV1(
         SCHEMA_ID,
         anchor.capture_id,
@@ -266,14 +290,7 @@ def evaluate_cross_engine_replay_drift(
         e_d,
         reasons,
         "",
-        applied_budgets=(
-            budgets.max_q_drift_rad,
-            budgets.max_v_drift_rad_s,
-            budgets.max_pos_rms_m,
-            budgets.max_terminal_pos_rms_m,
-            budgets.max_pos_peak_m,
-            budgets.max_energy_drift_j,
-        ),
+        applied_budgets=applied,
         frame_id=anchor.frame_id,
         gravity_m_s2=CANONICAL_GRAVITY_M_S2,
     )
@@ -303,7 +320,11 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
 
     Fail-closed contract: any tampered or round-tripped receipt (non-str
     digest, non-finite or non-numeric metric, unserialisable field) returns
-    ``False``; this verifier never raises on receipt content.
+    ``False``; this verifier never raises on receipt content. The seal is an
+    unkeyed integrity digest, so the verdict is also recomputed: the bound
+    ``applied_budgets`` must be a valid non-widened budget set, and
+    ``admitted``/``rejection_reasons`` must equal what the sealed metrics
+    imply under them, else ``False`` (a re-sealed forged admission fails).
     """
     if not isinstance(receipt, CrossEngineDriftReceiptV1):
         return False
@@ -311,6 +332,21 @@ def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> boo
     if not isinstance(s, str) or not _SHA256_RE.match(s) or s == EMPTY_SHA256:
         return False
     if not all(_finite_metric(getattr(receipt, f)) for f in _METRIC_FIELDS):
+        return False
+    bud = receipt.applied_budgets
+    if not isinstance(bud, tuple) or len(bud) != len(_BUDGET_FIELDS):
+        return False
+    try:
+        limits = CrossEngineDriftBudgetsV1(*bud)
+    except CrossEngineContractError:
+        return False
+    expected_reasons = _reasons(
+        tuple(float(getattr(receipt, f)) for f in _METRIC_FIELDS),
+        tuple(getattr(limits, f) for f in _BUDGET_FIELDS),
+    )
+    if receipt.rejection_reasons != expected_reasons:
+        return False
+    if receipt.admitted is not (not expected_reasons):
         return False
     try:
         expected = _canonical_sha256(receipt)
