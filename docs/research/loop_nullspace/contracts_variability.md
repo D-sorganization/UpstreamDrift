@@ -262,7 +262,11 @@ add no new dynamics. Modules (all under `src/shared/python/loop_nullspace/`):
   unconstrained fronts), ranking, failure rate and `variance_budget_table`.
 - `strategy_campaign_catalogue.py` and `src/config/nsx_comparison_campaigns.json`:
   named campaigns; ``variability_toy_matched_chs`` is the first (fixture-backed)
-  suite; remaining rows are ``deferred`` with explicit reasons.
+  suite; remaining rows are ``deferred`` with explicit reasons. Implemented and
+  not-evaluated arms are derived from `CATALOGUE` (`IMPLEMENTED_STRATEGY_IDS`,
+  `not_evaluated_strategies()`), never restated; each exported row carries the
+  structured `not_evaluated` list. An ``available`` campaign that claims a
+  not-evaluated strategy is refused at construction.
 - `strategy_catalogue_data.py` and `src/config/nsx_strategy_catalogue.json`: JSON
   mirror of the S1–S12 registry (authoritative source remains `strategy_spec.py`).
 - `strategy_stability.py`: `rank_under_priors` (reversals between priors) and
