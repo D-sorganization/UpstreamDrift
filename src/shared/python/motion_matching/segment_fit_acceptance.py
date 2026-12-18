@@ -1,13 +1,19 @@
 """Kinematic evidence contracts for #15296. Missing observations cannot qualify."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .execution.subject_preset import SubjectPreset
+    from .marker_arm_sizing import ArmSizing
 
 CONFIG = "src/config/segment_fit_acceptance.json"
 ROOT = Path(__file__).resolve().parents[4]
@@ -39,6 +45,7 @@ class SegmentFitToleranceSpec:
     max_marker_rms_regression_m: float
     expected_baseline_nq: int
     required_identifiability_pairs: list[str]
+    min_identifiable_frames: int
 
 
 @dataclass(frozen=True)
@@ -151,9 +158,37 @@ def _number(value: Any) -> float:
     return float(value)
 
 
-def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
-    """Load and validate the segment-fit tolerance configuration."""
-    t = SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+def _require_string_sequence(value: Any, field: str) -> None:
+    _require(
+        isinstance(value, Iterable)
+        and not isinstance(value, (str, bytes, Mapping))
+        and all(isinstance(item, str) for item in value),
+        field,
+    )
+
+
+def _require_string_mapping(value: Any, field: str) -> None:
+    _require(
+        isinstance(value, Mapping) and all(isinstance(key, str) for key in value),
+        field,
+    )
+
+
+def _validate_tolerances(t: SegmentFitToleranceSpec) -> SegmentFitToleranceSpec:
+    """Reject a malformed tolerance spec, whether loaded or caller-supplied."""
+    _require(isinstance(t, SegmentFitToleranceSpec), "tolerances")
+    _require_string_mapping(t.max_segment_length_error_m, "max_segment_length_error_m")
+    _require_string_mapping(
+        t.max_lead_elbow_flexion_error_rad, "max_lead_elbow_flexion_error_rad"
+    )
+    _require_string_sequence(t.required_segment_groups, "required_segment_groups")
+    _require_string_sequence(
+        t.required_identifiability_pairs, "required_identifiability_pairs"
+    )
+    _require(
+        type(t.min_identifiable_frames) is int and t.min_identifiable_frames >= 1,
+        "min_identifiable_frames",
+    )
     _require(
         t.schema_version == "segment-fit-tolerances/1" and t.issue_ref == "#15296",
         "config",
@@ -181,6 +216,13 @@ def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleran
         "policy",
     )
     return t
+
+
+def load_segment_fit_tolerances(path: Path = ROOT / CONFIG) -> SegmentFitToleranceSpec:
+    """Load and validate the segment-fit tolerance configuration."""
+    return _validate_tolerances(
+        SegmentFitToleranceSpec(**json.loads(path.read_text(encoding="utf-8")))
+    )
 
 
 def load_segment_fit_receipt_from_mapping(
@@ -284,6 +326,27 @@ def validate_segment_fit_receipt(
     )
 
 
+def _validate_segment_comparison(
+    s: SegmentLengthComparison, t: SegmentFitToleranceSpec
+) -> tuple[float, float]:
+    _require(isinstance(s, SegmentLengthComparison), "segment")
+    g = s.anatomical_group
+    _require(g in t.max_segment_length_error_m, s.segment_id)
+    _require(
+        s.segment_id == (f"{g}_{s.side}" if g in PAIRED else g)
+        and bool(s.identifiability),
+        "segment",
+    )
+    a, b = _number(s.model_length_m), _number(s.marker_derived_length_m)
+    _require(
+        t.min_segment_length_m <= min(a, b) <= max(a, b) <= t.max_segment_length_m,
+        s.segment_id,
+    )
+    _matches(s.length_error_m, a - b)
+    _matches(s.abs_length_error_m, abs(a - b))
+    return a, b
+
+
 def _validate_geometry(
     r: SegmentFitAcceptanceReceipt, t: SegmentFitToleranceSpec
 ) -> None:
@@ -298,20 +361,10 @@ def _validate_geometry(
         "coverage",
     )
     for s in r.segments:
-        g = s.anatomical_group
+        a, b = _validate_segment_comparison(s, t)
         _require(
-            s.segment_id == (f"{g}_{s.side}" if g in PAIRED else g)
-            and bool(s.identifiability),
-            "segment",
+            abs(a - b) <= t.max_segment_length_error_m[s.anatomical_group], s.segment_id
         )
-        a, b = _number(s.model_length_m), _number(s.marker_derived_length_m)
-        _require(
-            t.min_segment_length_m <= min(a, b) <= max(a, b) <= t.max_segment_length_m,
-            s.segment_id,
-        )
-        _matches(s.length_error_m, a - b)
-        _matches(s.abs_length_error_m, abs(a - b))
-        _require(abs(a - b) <= t.max_segment_length_error_m[g], s.segment_id)
     _require(set(r.lead_elbow_flexion) == {"address", "impact"}, "events")
     for event, c in r.lead_elbow_flexion.items():
         a, b = _number(c.model_angle_rad), _number(c.marker_derived_angle_rad)
@@ -336,3 +389,150 @@ def build_segment_fit_receipt(
     receipt = load_segment_fit_receipt_from_mapping(raw)
     validate_segment_fit_receipt(receipt, load_segment_fit_tolerances(), preset_path)
     return receipt
+
+
+def _load_arm_sizing_preset(preset_path: Path) -> SubjectPreset:
+    """Load the subject preset, mapping every malformed-file error to the contract.
+
+    Raises ``SegmentFitAcceptanceError`` for unreadable files, invalid JSON, a
+    non-object top level, or a preset that fails ``load_subject_preset``.
+    """
+    from .execution.subject_preset import load_subject_preset
+
+    try:
+        return load_subject_preset(preset_path)
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        json.JSONDecodeError,
+        OSError,
+        AttributeError,
+    ) as exc:
+        raise SegmentFitAcceptanceError(f"invalid subject preset: {exc}") from exc
+
+
+def evaluate_arm_sizing_against_preset(
+    sizing: ArmSizing,
+    preset_path: str | Path,
+    *,
+    lead_side: str = "L",
+    min_identifiable_frames: int | None = None,
+    tolerances: SegmentFitToleranceSpec | None = None,
+) -> tuple[SegmentLengthComparison, ...]:
+    """Compare per-side marker arm sizing against a subject preset (#15296).
+
+    ``preset_path`` may be a ``str`` or ``Path``. ``min_identifiable_frames``
+    defaults to the ``min_identifiable_frames`` setting in the tolerance
+    configuration. Raises ``SegmentFitAcceptanceError`` when a marker length
+    is missing for either side.
+    """
+    from .anthropometry import segment_parameters
+    from .marker_arm_sizing import SIDES, ArmSizing
+
+    _require(isinstance(sizing, ArmSizing), "sizing")
+    _require(isinstance(sizing.frames_used, Mapping), "frames_used")
+    _require(
+        isinstance(sizing.upper_arm_m, Mapping)
+        and isinstance(sizing.forearm_m, Mapping),
+        "marker_map",
+    )
+    _require(lead_side in SIDES, "lead_side")
+    _require(isinstance(preset_path, (str, Path)), "preset_path must be str or Path")
+    preset_path = Path(preset_path)
+    _require(preset_path.is_file(), "preset_path")
+    tol = (
+        _validate_tolerances(tolerances)
+        if tolerances is not None
+        else load_segment_fit_tolerances()
+    )
+    if min_identifiable_frames is None:
+        min_identifiable_frames = tol.min_identifiable_frames
+    _require(
+        type(min_identifiable_frames) is int and min_identifiable_frames >= 1,
+        "min_identifiable_frames",
+    )
+    preset = _load_arm_sizing_preset(preset_path)
+
+    side_order = (lead_side, next(s for s in SIDES if s != lead_side))
+    for side_code in side_order:
+        frames = sizing.frames_used.get(side_code)
+        _require(type(frames) is int and frames >= 0, f"frames_used[{side_code}]")
+
+    comparisons: list[SegmentLengthComparison] = []
+    for group, marker_map in (
+        ("upper_arm", sizing.upper_arm_m),
+        ("forearm", sizing.forearm_m),
+    ):
+        base_length = segment_parameters(
+            preset.stature_m, preset.mass_kg, group
+        ).length_m
+        model_length = _number(base_length * preset.arm_scale)
+        _require(
+            tol.min_segment_length_m <= model_length <= tol.max_segment_length_m,
+            f"{group} model length out of bounds",
+        )
+        for side_code in side_order:
+            side_label = "lead" if side_code == lead_side else "trail"
+            _require(
+                side_code in marker_map,
+                f"{group} marker length missing for side {side_code}",
+            )
+            marker_length = _number(marker_map[side_code])
+            _require(
+                tol.min_segment_length_m <= marker_length <= tol.max_segment_length_m,
+                f"{group}_{side_label} marker length out of bounds",
+            )
+            err = model_length - marker_length
+            ident = (
+                "identified_full_window"
+                if sizing.frames_used[side_code] >= min_identifiable_frames
+                else "limited_marker_window"
+            )
+            comparisons.append(
+                SegmentLengthComparison(
+                    segment_id=f"{group}_{side_label}",
+                    anatomical_group=group,
+                    side=side_label,
+                    model_length_m=model_length,
+                    marker_derived_length_m=marker_length,
+                    length_error_m=err,
+                    abs_length_error_m=abs(err),
+                    identifiability=ident,
+                )
+            )
+    return tuple(comparisons)
+
+
+_ARM_REQUIRED = frozenset(
+    (g, s) for g in ("upper_arm", "forearm") for s in ("lead", "trail")
+)
+
+
+def arm_segments_within_tolerance(
+    comparisons: Sequence[SegmentLengthComparison],
+    tolerances: SegmentFitToleranceSpec | None = None,
+) -> bool:
+    """Return True iff every arm segment comparison is within its named tolerance."""
+    spec = (
+        _validate_tolerances(tolerances)
+        if tolerances is not None
+        else load_segment_fit_tolerances()
+    )
+    _require(
+        isinstance(comparisons, Iterable)
+        and not isinstance(comparisons, (str, bytes, Mapping)),
+        "comparisons",
+    )
+    items = tuple(comparisons)
+    within = True
+    for seg in items:
+        a, b = _validate_segment_comparison(seg, spec)
+        if abs(a - b) > spec.max_segment_length_error_m[seg.anatomical_group]:
+            within = False
+    _require(
+        len(items) == len(_ARM_REQUIRED)
+        and {(s.anatomical_group, s.side) for s in items} == _ARM_REQUIRED,
+        "coverage",
+    )
+    return within

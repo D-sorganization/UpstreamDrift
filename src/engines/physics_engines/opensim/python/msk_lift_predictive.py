@@ -46,6 +46,7 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_solvers import (
     _moco_weld_joints,
 )
 from src.shared.python.contracts import require
+from src.shared.python.core.constants import GRAVITY_FLOAT
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.motion_matching.same_input import InputBundle
 
@@ -116,6 +117,12 @@ TORQUE_ACTUATED_COORDINATES = (
     "ankle_angle_l",
 )
 
+#: Convergence strategies recorded in the predictive receipt.  Only the
+#: contact baselines exist today; the owner's options for Issue #13044
+#: (welded feet, mesh continuation, retuned spheres) join this set when they
+#: are implemented and measured.
+RECORDED_STRATEGIES = ("contact-smoothstep", "contact-warm-start")
+
 
 @dataclass(frozen=True)
 class PredictiveDeadliftConfig:
@@ -138,6 +145,12 @@ class PredictiveDeadliftConfig:
     residual_effort_weight: float = 10.0
     planted_feet_weight: float = 1.0e4
     multibody_dynamics_mode: str = "explicit"
+    #: Run budget for one measurement: at most this many solves (stage 1
+    #: then stage 2) and this many wall-clock hours.  The defaults cover the
+    #: two stages at the committed run's ~1.6 h each; the owner sets the real
+    #: budget with the convergence strategy (Issue #13044).
+    run_budget_runs: int = 2
+    run_budget_wall_clock_h: float = 4.0
     exploratory: bool = True
 
     def __post_init__(self) -> None:
@@ -174,6 +187,13 @@ class PredictiveDeadliftConfig:
             raise ValueError("scheme must be 'central' or 'forward'")
         if self.multibody_dynamics_mode not in {"explicit", "implicit"}:
             raise ValueError("multibody_dynamics_mode must be 'explicit' or 'implicit'")
+        if self.run_budget_runs <= 0:
+            raise ValueError(f"run_budget_runs must be > 0: {self.run_budget_runs}")
+        if self.run_budget_wall_clock_h <= 0.0:
+            raise ValueError(
+                "run_budget_wall_clock_h must be positive: "
+                f"{self.run_budget_wall_clock_h}"
+            )
         if self.residual_force_scale <= 0.0 or self.residual_effort_weight < 0.0:
             raise ValueError(
                 "residual_force_scale must be positive and residual_effort_weight "
@@ -187,7 +207,7 @@ class PredictiveDeadliftConfig:
     def residual_optimal_force_n(self) -> float:
         """Residual optimal force: ``residual_force_scale`` times total weight."""
         total = self.body_mass_kg + self.bar_mass_kg
-        return self.residual_force_scale * total * 9.80665
+        return self.residual_force_scale * total * GRAVITY_FLOAT
 
     def to_dict(self) -> dict[str, Any]:
         """Convert configuration to dictionary."""
@@ -206,6 +226,8 @@ class PredictiveDeadliftConfig:
             "terminal_lockout_weight": self.terminal_lockout_weight,
             "planted_feet_weight": self.planted_feet_weight,
             "finite_difference_scheme": self.finite_difference_scheme,
+            "run_budget_runs": self.run_budget_runs,
+            "run_budget_wall_clock_h": self.run_budget_wall_clock_h,
             "exploratory": self.exploratory,
         }
 
@@ -799,7 +821,7 @@ def solve_predictive_deadlift(
 
     iters = int(solution.getNumIterations())
     obj = float(solution.getObjective())
-    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * 9.80665
+    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * GRAVITY_FLOAT
     res_peak, res_rms, res_ratio, res_assisted = _extract_residual_metrics(
         solution, tot_weight, config.residual_optimal_force_n()
     )
@@ -845,10 +867,21 @@ def format_predictive_receipt(
     solve_summary: dict[str, Any],
     bundle_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Assemble final receipt dictionary according to RULES.md specification."""
+    """Assemble final receipt dictionary according to RULES.md specification.
+
+    The ``strategy`` entry records the convergence strategy the run used and
+    its run budget (Issue #13044); only names in ``RECORDED_STRATEGIES`` are
+    produced, so a receipt never claims an unimplemented option.
+    """
     spec = create_predictive_deadlift_spec(config)
     comp_table = build_comparison_table(solve_summary, config, bundle_path)
-    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * 9.80665
+    tot_weight = (config.body_mass_kg + config.bar_mass_kg) * GRAVITY_FLOAT
+    warm_start = solve_summary.get("warm_start")
+    strategy_name = "contact-warm-start" if warm_start else "contact-smoothstep"
+    require(
+        strategy_name in RECORDED_STRATEGIES,
+        f"unrecorded strategy: {strategy_name}",
+    )
     return {
         "exploratory": config.exploratory,
         "lift": "deadlift",
@@ -861,6 +894,19 @@ def format_predictive_receipt(
         "welded_joints": spec["welded_joints"],
         "actuators": spec["actuators"],
         "foot_contact": spec["foot_contact"],
+        "strategy": {
+            "name": strategy_name,
+            "foot_contact": spec["foot_contact"],
+            "multibody_dynamics_mode": config.multibody_dynamics_mode,
+            "finite_difference_scheme": config.finite_difference_scheme,
+            "mesh_intervals": config.mesh_intervals,
+            "max_iterations": config.max_iterations,
+            "warm_start": warm_start,
+            "run_budget": {
+                "max_runs": config.run_budget_runs,
+                "max_wall_clock_h": config.run_budget_wall_clock_h,
+            },
+        },
         "total_weight_n": tot_weight,
         "residual_peak_n": solve_summary.get("residual_peak_n"),
         "residual_rms_n": solve_summary.get("residual_rms_n"),

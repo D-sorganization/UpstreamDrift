@@ -46,6 +46,7 @@ class MypyError:
 
     @property
     def key(self) -> str:
+        """Return a canonical JSON identity string for baseline comparison."""
         return json.dumps(
             {
                 "path": self.path,
@@ -60,6 +61,7 @@ class MypyError:
         )
 
     def to_json(self) -> dict[str, object]:
+        """Return the diagnostic as a JSON-serialisable mapping."""
         return {
             "path": self.path,
             "line": self.line,
@@ -207,18 +209,62 @@ def _optional_str(raw_value: Any, field_name: str) -> str | None:
 def compare_to_baseline(
     current_errors: list[MypyError], baseline_errors: list[MypyError]
 ) -> tuple[list[MypyError], list[MypyError]]:
-    """Return ``(new_errors, stale_baseline_errors)``."""
-    current_by_key = {error.key: error for error in current_errors}
-    baseline_by_key = {error.key: error for error in baseline_errors}
-    new_errors = [
-        current_by_key[key]
-        for key in sorted(set(current_by_key) - set(baseline_by_key))
-    ]
-    stale_errors = [
-        baseline_by_key[key]
-        for key in sorted(set(baseline_by_key) - set(current_by_key))
-    ]
-    return new_errors, stale_errors
+    """Return ``(new_errors, stale_baseline_errors)``.
+
+    Diagnostics are matched by identity (path, severity, message and code),
+    not by line or column, so an edit that only moves a baselined error does
+    not report it as both new and stale (#16743). Each identity is counted:
+    a repeated diagnostic beyond the baselined count is new, and a baselined
+    copy mypy no longer reports is stale. Exact line matches pair first, so
+    the reported leftovers are the ones that really moved or appeared.
+    """
+    current_groups = _group_by_identity(current_errors)
+    baseline_groups = _group_by_identity(baseline_errors)
+    new_errors: list[MypyError] = []
+    stale_errors: list[MypyError] = []
+    for identity in sorted(set(current_groups) | set(baseline_groups)):
+        current, baseline = _unpaired(
+            current_groups.get(identity, []), baseline_groups.get(identity, [])
+        )
+        new_errors.extend(current)
+        stale_errors.extend(baseline)
+    return (
+        sorted(new_errors, key=lambda error: error.key),
+        sorted(stale_errors, key=lambda error: error.key),
+    )
+
+
+def _identity(error: MypyError) -> str:
+    return json.dumps(
+        [error.path, error.severity, error.message, error.code],
+        separators=(",", ":"),
+    )
+
+
+def _group_by_identity(errors: list[MypyError]) -> dict[str, list[MypyError]]:
+    groups: dict[str, list[MypyError]] = {}
+    for error in errors:
+        groups.setdefault(_identity(error), []).append(error)
+    return groups
+
+
+def _position(error: MypyError) -> tuple[int, int]:
+    return (error.line or 0, error.column or 0)
+
+
+def _unpaired(
+    current: list[MypyError], baseline: list[MypyError]
+) -> tuple[list[MypyError], list[MypyError]]:
+    """Pair one identity's diagnostics; return the unpaired current and baseline."""
+    remaining_baseline = sorted(baseline, key=_position)
+    unmatched_current: list[MypyError] = []
+    for error in sorted(current, key=_position):
+        if error in remaining_baseline:
+            remaining_baseline.remove(error)
+        else:
+            unmatched_current.append(error)
+    paired = min(len(unmatched_current), len(remaining_baseline))
+    return unmatched_current[paired:], remaining_baseline[paired:]
 
 
 def run_mypy(target: str, config_file: str) -> tuple[int, str]:

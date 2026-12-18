@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from src.engines.simscape._errors import (
+    SimscapeUnsupportedOperationError,
     SimscapeChannelUnavailableError,
     SimscapeModelNotFoundError,
     SimscapeNotInstalledError,
@@ -111,7 +112,7 @@ def test_load_from_path_empty_string() -> None:
 
 def test_load_from_string_not_supported() -> None:
     a = SimscapeAdapter()
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.load_from_string("blob")
 
 
@@ -205,7 +206,7 @@ def test_step_wraps_matlab_failure(slx_pair: Path) -> None:
 def test_forward_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError, match="deferred"):
+    with pytest.raises(SimscapeUnsupportedOperationError, match="deferred"):
         a.forward()
     a.close()
 
@@ -341,7 +342,7 @@ def test_get_capabilities(slx_pair: Path) -> None:
 def test_deferred_array_methods(slx_pair: Path, method: str, args: tuple) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError, match="deferred"):
+    with pytest.raises(SimscapeUnsupportedOperationError, match="deferred"):
         getattr(a, method)(*args)
     a.close()
 
@@ -349,7 +350,7 @@ def test_deferred_array_methods(slx_pair: Path, method: str, args: tuple) -> Non
 def test_compute_inverse_dynamics_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.compute_inverse_dynamics(np.zeros(a.dof))
     a.close()
 
@@ -357,7 +358,7 @@ def test_compute_inverse_dynamics_deferred(slx_pair: Path) -> None:
 def test_compute_control_acceleration_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.compute_control_acceleration(np.zeros(a.dof))
     a.close()
 
@@ -399,7 +400,7 @@ def test_set_shaft_returns_false() -> None:
 def test_compute_ztcf_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.compute_ztcf(np.zeros(a.dof), np.zeros(a.dof))
     a.close()
 
@@ -407,7 +408,7 @@ def test_compute_ztcf_deferred(slx_pair: Path) -> None:
 def test_compute_zvcf_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.compute_zvcf(np.zeros(a.dof))
     a.close()
 
@@ -415,11 +416,11 @@ def test_compute_zvcf_deferred(slx_pair: Path) -> None:
 def test_recordable_methods_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.get_time_series("q")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.get_induced_acceleration_series("Hip")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.set_analysis_config({"log_q": True})
     a.close()
 
@@ -427,7 +428,7 @@ def test_recordable_methods_deferred(slx_pair: Path) -> None:
 def test_set_link_masses_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.set_link_masses(np.ones(a.dof))
     a.close()
 
@@ -435,7 +436,7 @@ def test_set_link_masses_deferred(slx_pair: Path) -> None:
 def test_set_joint_damping_deferred(slx_pair: Path) -> None:
     a = SimscapeAdapter()
     a.load_from_path(str(slx_pair))
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(SimscapeUnsupportedOperationError):
         a.set_joint_damping(np.ones(a.dof))
     a.close()
 
@@ -676,3 +677,20 @@ def test_fetch_joint_metadata_malformed_struct() -> None:
     a._engine = eng
     with pytest.raises(SimscapeSimulationError, match="unexpected"):
         a._fetch_joint_metadata()
+
+
+@pytest.mark.unit
+def test_unsupported_operation_error_is_typed_and_names_the_operation() -> None:
+    """The deferral error is a SimulationError carrying operation and reason."""
+    from src.shared.python.core.error_utils import SimulationError
+
+    err = SimscapeUnsupportedOperationError("forward", reason="deferred to #4006")
+    assert isinstance(err, SimulationError)
+    assert isinstance(err, RuntimeError)
+    assert err.operation == "forward"
+    assert err.reason == "deferred to #4006"
+    assert "SimscapeAdapter.forward" in str(err)
+    with pytest.raises(ValueError, match="non-empty"):
+        SimscapeUnsupportedOperationError("", reason="x")
+    with pytest.raises(ValueError, match="non-empty"):
+        SimscapeUnsupportedOperationError("forward", reason="")
