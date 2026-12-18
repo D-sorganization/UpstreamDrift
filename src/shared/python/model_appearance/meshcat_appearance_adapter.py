@@ -22,6 +22,7 @@ _SEG_TOKENS = {
     **dict.fromkeys(("pelvis", "thigh_left", "thigh_right"), "trousers"),
 }
 _CC0_TOKENS = {"head": "skin", "hair": "hair", "headwear": "headwear"}
+_SCHEMA_VERSION = "model-appearance/1"
 
 
 class MeshCatAppearanceContractError(ValueError):
@@ -96,11 +97,17 @@ def _so3(raw: Any, name: str) -> np.ndarray:
     if raw is None:
         rot = np.eye(3, dtype=np.float64)
     else:
-        if isinstance(raw, np.ndarray) and raw.dtype == np.bool_:
-            raise TypeError(f"{name} must not have bool dtype")
-        rot = np.asarray(raw, dtype=np.float64)
-        if rot.shape != (3, 3) or not bool(np.all(np.isfinite(rot))):
+        if isinstance(raw, np.ndarray):
+            if raw.dtype.kind not in "fiu":
+                raise TypeError(f"{name} must have a real non-bool dtype")
+            rows = raw.tolist()
+        elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+            rows = list(raw)
+        else:
+            raise TypeError(f"{name} must be a sequence or ndarray")
+        if len(rows) != 3:
             raise MeshCatAppearanceContractError(f"{name} must be finite (3, 3)")
+        rot = np.vstack([_vec3(row, f"{name}[{i}]") for i, row in enumerate(rows)])
         ortho = float(np.linalg.norm(rot.T @ rot - np.eye(3), ord=np.inf))
         if ortho > 1e-12 or abs(float(np.linalg.det(rot)) - 1.0) > 1e-12:
             raise MeshCatAppearanceContractError(f"{name} must be in SO(3)")
@@ -133,6 +140,10 @@ def build_meshcat_scene_descriptor(
     """Build an immutable MeshCat scene appearance descriptor for Drake or Pinocchio."""
     if not isinstance(shared_spec, Mapping):
         raise TypeError("shared_spec must be a Mapping")
+    if shared_spec.get("schema_version") != _SCHEMA_VERSION:
+        raise MeshCatAppearanceContractError(
+            f"schema_version must be {_SCHEMA_VERSION!r}"
+        )
     cid = shared_spec.get("capture_id")
     nq = shared_spec.get("nq")
     sha = shared_spec.get("inertial_sha256")
@@ -200,7 +211,10 @@ def build_meshcat_scene_descriptor(
         s_sha = cfg.get("sha256")
         if not isinstance(s_sha, str) or not _HEX64.match(s_sha):
             raise MeshCatAppearanceContractError(f"{slot} sha256 invalid")
-        c_hex = srgb_to_meshcat_hex(palette[_CC0_TOKENS[slot]])
+        token = _CC0_TOKENS[slot]
+        if token not in palette:
+            raise MeshCatAppearanceContractError(f"{slot} needs colors_srgb[{token!r}]")
+        c_hex = srgb_to_meshcat_hex(palette[token])
         cc0_slots[slot] = MeshCatCC0Slot(slot, rel, "CC0-1.0", origin, c_hex, s_sha)
 
     return MeshCatSceneDescriptor(

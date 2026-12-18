@@ -108,6 +108,35 @@ _CASES = [
     (lambda s: s["cc0_slots"]["head"].update({"mesh_relpath": "../secret.obj"}), ERR),
     (lambda s: s["cc0_slots"]["hair"].update({"license_spdx": "GPL-3.0"}), ERR),
     (lambda s: s["cc0_slots"]["head"].update({"origin_m": _v(0.0, 0.0, 0.02)}), ERR),
+    (lambda s: s.update({"schema_version": "bogus/999"}), ERR),
+    (lambda s: s.pop("schema_version"), ERR),
+    (
+        lambda s: s["segments_m"]["torso"].update(
+            {
+                "rot_matrix": [
+                    [True, False, False],
+                    [False, True, False],
+                    [False, False, True],
+                ]
+            }
+        ),
+        TypeError,
+    ),
+    (
+        lambda s: s["segments_m"]["torso"].update(
+            {"rot_matrix": [["1", "0", "0"], ["0", "1", "0"], ["0", "0", "1"]]}
+        ),
+        TypeError,
+    ),
+    (
+        lambda s: (
+            s["cc0_slots"].update(
+                {"headwear": _slot("assets/head_cc0/cap.obj", 0.0, "d")}
+            ),
+            s["colors_srgb"].pop("headwear"),
+        ),
+        ERR,
+    ),
 ]
 
 
@@ -133,3 +162,13 @@ def test_static_viewer_guard_and_src_hygiene() -> None:
         isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"
         for n in ast.walk(tree)
     )
+
+
+def test_valid_rotation_matrices_are_accepted_as_lists_and_arrays() -> None:
+    quarter = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    for raw in (quarter, np.array(quarter)):
+        spec = copy.deepcopy(_shared_spec())
+        spec["segments_m"]["torso"]["rot_matrix"] = raw
+        desc = maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+        assert np.array_equal(desc.segments["torso"].rot_matrix, np.array(quarter))
+        assert not desc.segments["torso"].rot_matrix.flags.writeable
