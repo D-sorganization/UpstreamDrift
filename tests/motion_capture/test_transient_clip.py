@@ -181,8 +181,12 @@ def test_slots_object_output_is_scanned_for_references(policy) -> None:
 
 @pytest.mark.parametrize(
     "encode",
-    [lambda text: text.encode(), lambda text: bytearray(text.encode())],
-    ids=["bytes", "bytearray"],
+    [
+        lambda text: text.encode(),
+        lambda text: bytearray(text.encode()),
+        lambda text: memoryview(text.encode()),
+    ],
+    ids=["bytes", "bytearray", "memoryview"],
 )
 def test_bytes_output_is_scanned_for_references(policy, encode) -> None:
     with pytest.raises(TransientClipError, match="references the transient clip"):
@@ -298,6 +302,130 @@ def test_policy_rejects_non_string_shapes(overrides) -> None:
 def test_non_callable_processor_is_rejected(policy) -> None:
     with pytest.raises(TransientClipError, match="processor"):
         _run(policy, "not callable")
+
+
+def test_forged_policy_object_is_rejected_before_anything_is_written(
+    policy,
+) -> None:
+    class ForgedPolicy:
+        max_duration_s = 1e9
+        max_bytes = 1e9
+        allowed_suffixes = frozenset({".exe"})
+        temp_prefix = "../bad"
+
+    calls: list[Path] = []
+    forged: Any = ForgedPolicy()
+    with pytest.raises(TransientClipError, match="policy"):
+        process_transient_clip(
+            CLIP,
+            suffix=_suffix(policy),
+            duration_s=_duration(policy),
+            processor=calls.append,
+            policy=forged,
+        )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"sha256": "bad"},
+        {"sha256": "A" * 64},
+        {"size_bytes": -1},
+        {"size_bytes": True},
+        {"duration_s": float("nan")},
+        {"duration_s": float("inf")},
+        {"duration_s": 0.0},
+        {"duration_s": True},
+        {"suffix": ".EXE"},
+        {"suffix": "mp4"},
+        {"suffix": ".mp4\\evil"},
+        {"suffix": "..mp4"},
+        {"retention": "kept"},
+    ],
+    ids=[
+        "short-hash",
+        "upper-hash",
+        "negative-size",
+        "bool-size",
+        "nan-duration",
+        "inf-duration",
+        "zero-duration",
+        "bool-duration",
+        "upper-suffix",
+        "dotless-suffix",
+        "suffix-backslash",
+        "suffix-traversal",
+        "retention",
+    ],
+)
+def test_receipt_rejects_forged_or_invalid_fields(overrides) -> None:
+    fields: dict[str, Any] = {
+        "sha256": hashlib.sha256(CLIP).hexdigest(),
+        "size_bytes": len(CLIP),
+        "duration_s": 1.0,
+        "suffix": ".mp4",
+        "retention": "transient_deleted",
+    }
+    fields.update(overrides)
+    with pytest.raises(TransientClipError):
+        tc.TransientClipReceipt(**fields)
+
+
+def test_receipt_accepts_a_well_formed_record() -> None:
+    receipt = tc.TransientClipReceipt(
+        sha256=hashlib.sha256(CLIP).hexdigest(),
+        size_bytes=len(CLIP),
+        duration_s=1.0,
+        suffix=".mp4",
+    )
+    assert receipt.retention == "transient_deleted"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"duration_s": 10**400},
+        {"duration_s": float("inf")},
+        {"duration_s": float("-inf")},
+        {"duration_s": -1.0},
+    ],
+    ids=["huge-int", "inf", "neg-inf", "negative"],
+)
+def test_clip_duration_overflow_raises_contract_error(policy, overrides) -> None:
+    calls: list[Path] = []
+    with pytest.raises(TransientClipError, match="duration_s"):
+        _run(policy, calls.append, **overrides)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("max_duration_s", 10**400), ("max_bytes", 10**400)],
+    ids=["duration", "bytes"],
+)
+def test_policy_overflow_raises_contract_error(field, value) -> None:
+    fields: dict[str, Any] = {
+        "max_duration_s": 1.0,
+        "max_bytes": 10,
+        "allowed_suffixes": frozenset({".mp4"}),
+        "temp_prefix": "udclip_",
+    }
+    fields[field] = value
+    with pytest.raises(TransientClipError):
+        TransientClipPolicy(**fields)
+
+
+def test_settings_with_a_400_digit_integer_are_rejected(tmp_path) -> None:
+    raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    text = path.read_text(encoding="utf-8").replace(
+        '"max_duration_s": 2.0', '"max_duration_s": ' + "9" * 400
+    )
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(TransientClipError):
+        load_transient_clip_policy(path)
 
 
 def test_settings_file_loads_a_positive_policy(policy) -> None:

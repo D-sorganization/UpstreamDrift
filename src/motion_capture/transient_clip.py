@@ -13,15 +13,17 @@ is personal data, so it may exist only for the duration of one processing call.
 * removes the directory whether or not the processor succeeds, and raises if
   the directory survives the cleanup.
 * rejects any output that still points at the deleted clip (a path, a string
-  or bytes containing its directory, or an attribute of a plain or slotted
-  object holding either), scanning strings, bytes, paths, mappings,
-  sequences, dataclass fields and object attributes, with separators and
-  case normalized so a re-spelled path cannot slip past. A cyclic or
-  iterator output raises instead of being waved through unscanned.
+  or bytes-like buffer containing its directory, or an attribute of a plain or
+  slotted object holding either), scanning strings, bytes, bytearray,
+  memoryview, paths, mappings, sequences, dataclass fields and object
+  attributes, with separators and case normalized so a re-spelled path cannot
+  slip past. A cyclic or iterator output raises instead of being waved through
+  unscanned.
 
 Only a :class:`TransientClipReceipt` (SHA-256, size, duration and suffix)
-survives. Every check raises :class:`TransientClipError` in the function body,
-so it still holds under ``python -O``.
+survives, and it validates its own fields so a forged receipt cannot claim a
+clip that never existed. Every check raises :class:`TransientClipError` in the
+function body, so it still holds under ``python -O``.
 """
 
 from __future__ import annotations
@@ -54,9 +56,31 @@ class TransientClipError(ValueError):
 def _positive_number(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TransientClipError(f"{label}: number required, got {value!r}")
-    if not math.isfinite(value) or value <= 0:
+    try:
+        finite = math.isfinite(value)
+        number = float(value)
+    except OverflowError as exc:
+        raise TransientClipError(
+            f"{label}: must be positive and finite, got {value!r}"
+        ) from exc
+    if not finite or number <= 0:
         raise TransientClipError(f"{label}: must be positive and finite, got {value!r}")
-    return float(value)
+    return number
+
+
+def _validated_suffix(suffix: object, label: str) -> str:
+    if not isinstance(suffix, str):
+        raise TransientClipError(f"{label}: string required, got {suffix!r}")
+    if (
+        not suffix.startswith(".")
+        or len(suffix) < 2
+        or suffix != suffix.lower()
+        or "/" in suffix
+        or "\\" in suffix
+        or ".." in suffix
+    ):
+        raise TransientClipError(f"{label}: {suffix!r} must be a lower-case '.ext'")
+    return suffix
 
 
 @dataclass(frozen=True)
@@ -87,20 +111,7 @@ class TransientClipPolicy:
         if not suffixes:
             raise TransientClipError("allowed_suffixes: at least one suffix required")
         for suffix in self.allowed_suffixes:
-            if not isinstance(suffix, str):
-                raise TransientClipError(
-                    f"allowed_suffixes: suffix strings required, got {suffix!r}"
-                )
-            if (
-                not suffix.startswith(".")
-                or suffix != suffix.lower()
-                or "/" in suffix
-                or "\\" in suffix
-                or ".." in suffix
-            ):
-                raise TransientClipError(
-                    f"allowed_suffixes: {suffix!r} must be a lower-case '.ext'"
-                )
+            _validated_suffix(suffix, "allowed_suffixes")
         prefix = self.temp_prefix
         if not isinstance(prefix, str):
             raise TransientClipError(f"temp_prefix: string required, got {prefix!r}")
@@ -141,6 +152,30 @@ class TransientClipReceipt:
     duration_s: float
     suffix: str
     retention: str = RETENTION
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.sha256, str)
+            or len(self.sha256) != 64
+            or any(char not in "0123456789abcdef" for char in self.sha256)
+        ):
+            raise TransientClipError(
+                f"sha256: 64 lower-case hex characters required, got {self.sha256!r}"
+            )
+        if isinstance(self.size_bytes, bool) or not isinstance(self.size_bytes, int):
+            raise TransientClipError(
+                f"size_bytes: integer required, got {self.size_bytes!r}"
+            )
+        if self.size_bytes <= 0:
+            raise TransientClipError(
+                f"size_bytes: must be positive, got {self.size_bytes!r}"
+            )
+        _positive_number(self.duration_s, "duration_s")
+        _validated_suffix(self.suffix, "suffix")
+        if self.retention != RETENTION:
+            raise TransientClipError(
+                f"retention: must be {RETENTION!r}, got {self.retention!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -211,8 +246,14 @@ def _references(
 ) -> bool:
     if isinstance(value, (str, Path)):
         return _normalized_text(marker) in _normalized_text(str(value))
-    if isinstance(value, (bytes, bytearray)):
-        return _normalized_bytes(marker.encode()) in _normalized_bytes(bytes(value))
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        try:
+            raw = bytes(value)
+        except (TypeError, ValueError) as exc:
+            raise TransientClipError(
+                "processor output cannot be inspected for clip references"
+            ) from exc
+        return _normalized_bytes(marker.encode()) in _normalized_bytes(raw)
     if len(ancestors) >= MAX_SCAN_DEPTH:
         raise TransientClipError(
             "processor output is nested too deeply to prove it is free of the clip"
@@ -268,6 +309,10 @@ def process_transient_clip(
             still references the deleted clip.
     """
     active = policy if policy is not None else load_transient_clip_policy()
+    if not isinstance(active, TransientClipPolicy):
+        raise TransientClipError(
+            f"policy: TransientClipPolicy required, got {type(active).__name__}"
+        )
     receipt = _validated_receipt(data, suffix, duration_s, active)
     if not callable(processor):
         raise TransientClipError(f"processor: callable required, got {processor!r}")
