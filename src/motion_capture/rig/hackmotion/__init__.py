@@ -11,6 +11,7 @@ Modules:
 - :mod:`.sidecar` — port check, stdin token, start-up and the diagnostics page
 - :mod:`.client` — API v1 calls and the ``/v1/events`` follower
 - :mod:`.timing` — prompted tap windows and the ADR-0041 timing quality
+- :mod:`.shot_matching` — MLM2PRO shots matched to marked swings by receipt time
 - :mod:`.summary` — the missing-sensor offer and the one-screen Stop summary
 - :mod:`.session_run` — one take: cameras always, wrists best effort
 """
