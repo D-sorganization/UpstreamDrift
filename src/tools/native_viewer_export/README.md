@@ -588,7 +588,9 @@ simulated. The mode is determined from the bundle, never guessed
 ### How to Get Forces and Torques for a New Best Match
 
 A kinematic best match carries no efforts. Run the kinetic match on its
-saved bundle (#15685 K1; settings in `src/config/kinetic_match.json`):
+saved bundle (#15685 K1; settings in `src/config/kinetic_match.json`). The
+full procedure, with the receipt fields and what to check, is
+[Forces and Torques for a New Best Match](../../../docs/motion_pipeline/kinetic_match.md).
 
 ```text
 python -m src.shared.python.motion_matching.kinetic_match \
