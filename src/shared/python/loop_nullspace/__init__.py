@@ -3,6 +3,8 @@
 from src.shared.python.loop_nullspace import balance_swing_intervention
 from src.shared.python.loop_nullspace.nsx_r2_rank_gauge_verifier import (
     ConstraintGaugeComparison,
+    ConstraintRowGaugePair,
+    GaugeShiftInputs,
     MultiplierGaugeReport,
     NsxR2RankGaugeContractError,
     R2FourWayDecomposition,
@@ -13,6 +15,8 @@ from src.shared.python.loop_nullspace.nsx_r2_rank_gauge_verifier import (
 
 __all__ = [
     "ConstraintGaugeComparison",
+    "ConstraintRowGaugePair",
+    "GaugeShiftInputs",
     "MultiplierGaugeReport",
     "NsxR2RankGaugeContractError",
     "R2FourWayDecomposition",

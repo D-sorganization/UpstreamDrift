@@ -60,6 +60,27 @@ class ConstraintGaugeComparison:
     max_qddot_diff_rad_s2: float
 
 
+@dataclass(frozen=True, slots=True)
+class GaugeShiftInputs:
+    """Optional reference and perturbation vectors for the multiplier-gauge check.
+
+    ``bias_h_nm`` and ``gamma_c`` default to zero vectors; ``gauge_perturbation``
+    defaults to the all-ones multiplier shift.
+    """
+
+    bias_h_nm: np.ndarray | None = None
+    gamma_c: np.ndarray | None = None
+    gauge_perturbation: np.ndarray | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintRowGaugePair:
+    """Two row-basis parameterizations of the same constraint space."""
+
+    j_c_a: np.ndarray
+    j_c_b: np.ndarray
+
+
 def _check(cond: bool, msg: str, val: object = None, *, is_post: bool = False) -> None:
     """Enforce DbC contract under both normal mode and python -O."""
     if not cond:
@@ -195,9 +216,7 @@ def verify_multiplier_gauge_invariance(
     j_c: np.ndarray,
     tau_nm: np.ndarray,
     *,
-    bias_h_nm: np.ndarray | None = None,
-    gamma_c: np.ndarray | None = None,
-    gauge_perturbation: np.ndarray | None = None,
+    shift: GaugeShiftInputs | None = None,
     rcond: float = 1e-12,
     frame_id: str = "z_up_rh",
 ) -> MultiplierGaugeReport:
@@ -214,15 +233,16 @@ def verify_multiplier_gauge_invariance(
         "Shape mismatch",
     )
     m_rows = jc.shape[0]
+    shift_in = shift if shift is not None else GaugeShiftInputs()
     bias_h = (
         np.zeros(nv, dtype=np.float64)
-        if bias_h_nm is None
-        else _validate_array(bias_h_nm, "bias_h_nm", ndim=1)
+        if shift_in.bias_h_nm is None
+        else _validate_array(shift_in.bias_h_nm, "bias_h_nm", ndim=1)
     )
     gamma = (
         np.zeros(m_rows, dtype=np.float64)
-        if gamma_c is None
-        else _validate_array(gamma_c, "gamma_c", ndim=1)
+        if shift_in.gamma_c is None
+        else _validate_array(shift_in.gamma_c, "gamma_c", ndim=1)
     )
     _check(bias_h.shape[0] == nv and gamma.shape[0] == m_rows, "Vector length mismatch")
     m_inv, w_pinv, _ = _compute_h_and_w_pinv(m, jc, rcond_val)
@@ -233,8 +253,8 @@ def verify_multiplier_gauge_invariance(
     qddot = m_inv @ (gen_force + tau_c)
     eta_raw = (
         np.ones(m_rows, dtype=np.float64)
-        if gauge_perturbation is None
-        else _validate_array(gauge_perturbation, "gauge_perturbation", ndim=1)
+        if shift_in.gauge_perturbation is None
+        else _validate_array(shift_in.gauge_perturbation, "gauge_perturbation", ndim=1)
     )
     _check(eta_raw.shape[0] == m_rows, "gauge_perturbation len mismatch")
     tau_c_shift = jc.T @ (lam_min + p_gauge @ eta_raw)
@@ -272,8 +292,7 @@ def verify_multiplier_gauge_invariance(
 def compare_constraint_row_gauges(
     m_mat: np.ndarray,
     b_mat: np.ndarray,
-    j_c_a: np.ndarray,
-    j_c_b: np.ndarray,
+    gauge_pair: ConstraintRowGaugePair,
     j_t: np.ndarray,
     tau_nm: np.ndarray,
     *,
@@ -284,16 +303,16 @@ def compare_constraint_row_gauges(
     """Compare decompositions and KKT solutions across two constraint row gauges."""
     atol_val = _validate_scalar(atol, "atol", low=1e-15)
     dec_a = decompose_r2_four_way_nullspace(
-        m_mat, b_mat, j_c_a, j_t, rcond=rcond, frame_id=frame_id
+        m_mat, b_mat, gauge_pair.j_c_a, j_t, rcond=rcond, frame_id=frame_id
     )
     dec_b = decompose_r2_four_way_nullspace(
-        m_mat, b_mat, j_c_b, j_t, rcond=rcond, frame_id=frame_id
+        m_mat, b_mat, gauge_pair.j_c_b, j_t, rcond=rcond, frame_id=frame_id
     )
     rep_a = verify_multiplier_gauge_invariance(
-        m_mat, b_mat, j_c_a, tau_nm, rcond=rcond, frame_id=frame_id
+        m_mat, b_mat, gauge_pair.j_c_a, tau_nm, rcond=rcond, frame_id=frame_id
     )
     rep_b = verify_multiplier_gauge_invariance(
-        m_mat, b_mat, j_c_b, tau_nm, rcond=rcond, frame_id=frame_id
+        m_mat, b_mat, gauge_pair.j_c_b, tau_nm, rcond=rcond, frame_id=frame_id
     )
     max_proj = float(
         max(

@@ -4,11 +4,15 @@ import numpy as np
 import pytest
 
 from src.shared.python.loop_nullspace.nsx_r2_rank_gauge_verifier import (
+    ConstraintRowGaugePair,
+    GaugeShiftInputs,
     NsxR2RankGaugeContractError,
     compare_constraint_row_gauges,
     decompose_r2_four_way_nullspace,
     verify_multiplier_gauge_invariance,
 )
+
+pytestmark = pytest.mark.unit
 
 
 def _canonical_fixture() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -59,7 +63,12 @@ def test_multiplier_gauge_shift_leaves_reaction_and_accel_invariant() -> None:
     tau = np.array([5.0, 6.0, 4.0, 2.0], dtype=np.float64)
     eta = np.array([10.0, 0.0, -10.0], dtype=np.float64)
     rep = verify_multiplier_gauge_invariance(
-        m_mat, b_mat, j_c, tau, gauge_perturbation=eta, frame_id="z_up_rh"
+        m_mat,
+        b_mat,
+        j_c,
+        tau,
+        shift=GaugeShiftInputs(gauge_perturbation=eta),
+        frame_id="z_up_rh",
     )
     assert rep.constraint_rank == 2
     assert rep.gauge_nullity == 1
@@ -79,7 +88,12 @@ def test_invertible_constraint_row_reparameterization_invariance() -> None:
         [[2.0, 1.0, 0.0], [0.0, 3.0, 0.0], [1.0, 0.0, -1.0]], dtype=np.float64
     )
     cmp_rep = compare_constraint_row_gauges(
-        m_mat, b_mat, j_c, r_mix @ j_c, j_t, tau, frame_id="z_up_rh"
+        m_mat,
+        b_mat,
+        ConstraintRowGaugePair(j_c, r_mix @ j_c),
+        j_t,
+        tau,
+        frame_id="z_up_rh",
     )
     assert cmp_rep.passed is True
     assert cmp_rep.max_projector_diff <= 1e-11
@@ -95,7 +109,12 @@ def test_non_equivalent_constraint_rows_fail_gauge_comparison() -> None:
         dtype=np.float64,
     )
     cmp_rep = compare_constraint_row_gauges(
-        m_mat, b_mat, j_c, j_c_alt, j_t, tau, frame_id="z_up_rh"
+        m_mat,
+        b_mat,
+        ConstraintRowGaugePair(j_c, j_c_alt),
+        j_t,
+        tau,
+        frame_id="z_up_rh",
     )
     assert cmp_rep.passed is False
 
