@@ -11,6 +11,8 @@ import pytest
 
 from src.tools.capture_rig import simple_steps23_gate as g
 
+pytestmark = pytest.mark.unit
+
 A, R = g.CameraExposureAssignment, g.CameraExposureReadback
 V2, V3 = g.verify_step2_assignment_readback, g.evaluate_step3_calibration_lock
 SEAL, P = g.seal_steps23_setup_receipt, g.CalibrationProbeInput
