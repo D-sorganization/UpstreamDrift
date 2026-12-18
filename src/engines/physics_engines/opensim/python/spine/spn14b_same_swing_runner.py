@@ -6,14 +6,21 @@ import logging
 import math
 import os
 import re
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
+from src.engines.physics_engines.opensim.python.spine.assets import (
+    SpineAssetReceipt,
+    SpineAssetStatus,
+)
 from src.shared.python.contracts import ContractViolationError, ensure, require
 from src.shared.python.core.physics_constants import GRAVITY_M_S2 as _G
+from src.shared.python.motion_matching.loaders._marker_clusters import (
+    y_up_to_z_up_rotation,
+)
 
 logger = logging.getLogger(__name__)
 LUMBAR_LEVELS: tuple[str, ...] = ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1")
@@ -22,10 +29,15 @@ REQUIRED_ARMS = (
     ("senteler_2016_3dof", 3),
     ("senteler_2016_30dof", 6),
 )
+REQUIRED_ASSET_IDS: dict[str, str] = {
+    "bruno_2015_3dof": "bruno2015_fullbody_os4_v2",
+    "senteler_2016_3dof": "senteler2016_lumbspine_3dof",
+    "senteler_2016_30dof": "senteler2016_lumbspine_30dof",
+}
 MAX_INTERVERTEBRAL_TRANSLATION_M = 2.0e-2
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-_R = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+_R = y_up_to_z_up_rotation()
 _T6 = np.zeros((6, 6), dtype=np.float64)
 _T6[:3, :3], _T6[3:, 3:] = _R, _R
 _T6.setflags(write=False)
@@ -83,25 +95,23 @@ def _arr(
     nd: int | None = None,
     exc: _Err = Spn14bRunnerContractError,
 ) -> np.ndarray:
-    r = np.asarray(raw)
-    _req(not np.issubdtype(r.dtype, np.bool_), nm, exc)
-    _req(not np.issubdtype(r.dtype, np.complexfloating), nm, exc)
-    _req(
-        not (np.issubdtype(r.dtype, np.str_) or np.issubdtype(r.dtype, np.bytes_)),
-        nm,
-        exc,
-    )
-    if r.dtype == object:
+    try:
+        r = np.asarray(raw)
+        _req(not np.issubdtype(r.dtype, np.bool_), nm, exc)
+        _req(not np.issubdtype(r.dtype, np.complexfloating), nm, exc)
         _req(
-            not any(
-                isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat
-            ),
+            not (np.issubdtype(r.dtype, np.str_) or np.issubdtype(r.dtype, np.bytes_)),
             nm,
             exc,
         )
-    try:
+        if r.dtype == object:
+            _req(
+                not any(isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat),
+                nm,
+                exc,
+            )
         out = np.array(r, dtype=np.float64, copy=True)
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:
         raise exc("pre-condition", f"{nm}: {e}") from e
     _req(bool(np.all(np.isfinite(out))), nm, exc)
     _req((shp is None or out.shape == shp) and (nd is None or out.ndim == nd), nm, exc)
@@ -113,7 +123,7 @@ def _flt(raw: Any, nm: str, exc: _Err = Spn14bRunnerContractError) -> float:
     _req(not isinstance(raw, (bool, np.bool_, str, bytes, complex)), nm, exc)
     try:
         val = float(raw)
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:
         raise exc("pre-condition", f"{nm}: {e}") from e
     _req(math.isfinite(val), nm, exc)
     return val
@@ -148,6 +158,16 @@ class SameSwingArmTrace:
     max_reserve_share: float = 0.0
 
     def __post_init__(self) -> None:
+        _req(isinstance(self.arm_id, str), "arm_id")
+        _req(
+            isinstance(self.dof_per_level, int) and not isinstance(self.dof_per_level, bool),
+            "dof_per_level",
+        )
+        _req(
+            isinstance(self.swing_input_sha256, str),
+            "swing_input_sha256",
+            SameSwingSyncError,
+        )
         t = _arr(self.timestamps_s, "t", nd=1, exc=SameSwingSyncError)
         n = t.shape[0]
         ax = _arr(self.level_axes_z_up, "ax", (5, 3, 3), exc=AxisAlignmentContractError)
@@ -245,12 +265,34 @@ def decompose_passive_level_wrench(
     return PassiveWrenchDecomposition(wb, ws, ts / tt if tt > 0.0 else 0.0, ts > tol)
 
 
+def _receipts_qualified(
+    asset_receipts: Mapping[str, SpineAssetReceipt] | None,
+) -> bool:
+    if asset_receipts is None:
+        return False
+    _req(isinstance(asset_receipts, Mapping), "asset_receipts Mapping")
+    for key, rec in asset_receipts.items():
+        _req(
+            isinstance(key, str) and isinstance(rec, SpineAssetReceipt),
+            "asset_receipts entries must be (str, SpineAssetReceipt)",
+        )
+    for asset_id in REQUIRED_ASSET_IDS.values():
+        found = asset_receipts.get(asset_id)
+        if found is None or found.asset_id != asset_id:
+            return False
+        if found.status is not SpineAssetStatus.QUALIFIED:
+            return False
+        if not isinstance(found.model_sha256, str) or _SHA_RE.fullmatch(found.model_sha256) is None:
+            return False
+    return True
+
+
 def validate_same_swing_arm_cohort(
     arm_bruno3: SameSwingArmTrace,
     arm_sent3: SameSwingArmTrace,
     arm_sent30: SameSwingArmTrace,
     *,
-    owner_assets_verified: bool = False,
+    asset_receipts: Mapping[str, SpineAssetReceipt] | None = None,
     max_axis_tol_deg: float = 1.0,
     max_reserve_tol: float = 0.05,
     max_translation_m: float = MAX_INTERVERTEBRAL_TRANSLATION_M,
@@ -261,7 +303,7 @@ def validate_same_swing_arm_cohort(
     ``max_translation_m``; exceeding it disqualifies the cohort instead of
     raising, because a physically impossible trace is an admission outcome.
     """
-    _req(isinstance(owner_assets_verified, bool), "owner_assets_verified bool")
+    owner_assets_verified = _receipts_qualified(asset_receipts)
     ax_tol, res_tol = _flt(max_axis_tol_deg, "ax"), _flt(max_reserve_tol, "res")
     m_cap = _flt(max_translation_m, "max_translation_m")
     _req(
@@ -271,10 +313,14 @@ def validate_same_swing_arm_cohort(
         "Invalid gate ceiling",
     )
     arms, eye3 = (arm_bruno3, arm_sent3, arm_sent30), np.eye(3, dtype=np.float64)
+    for a, (eid, _) in zip(arms, REQUIRED_ARMS, strict=True):
+        _req(isinstance(a, SameSwingArmTrace), f"{eid}: expected SameSwingArmTrace")
     sha, t0 = arm_bruno3.swing_input_sha256, arm_bruno3.timestamps_s
+    _req(isinstance(sha, str), "SHA", SameSwingSyncError)
     for a, (eid, edof) in zip(arms, REQUIRED_ARMS, strict=True):
         _req(a.arm_id == eid and a.dof_per_level == edof, eid)
         s, t = a.swing_input_sha256, a.timestamps_s
+        _req(isinstance(s, str), "SHA", SameSwingSyncError)
         _req(
             bool(_SHA_RE.match(s)) and s != _EMPTY and s == sha,
             "SHA",
@@ -327,7 +373,7 @@ class OpenSim46LumbarSwingAdapter:
         enforce_headless_runtime_env()
         ld, st = _flt(axial_load_n, "load"), _flt(axial_stiffness_n_per_m, "stiff")
         _req(ld > 0.0 and st > 0.0, "Load and stiffness > 0")
-        import opensim as osim  # type: ignore[import-not-found]
+        import opensim as osim
 
         m_kg, y_eq, g0, z0 = ld / _G, -ld / st, osim.Vec3(0, -_G, 0), osim.Vec3(0)
         pm, bm = osim.Model(), osim.Model()
@@ -349,12 +395,8 @@ class OpenSim46LumbarSwingAdapter:
         fj.getCoordinate(4).setValue(bs, y_eq)
         bm.realizeAcceleration(bs)
         pp, bp = pb.getPositionInGround(ps), bb.getPositionInGround(bs)
-        pu = transform_osim_disp6_to_z_up(
-            np.array([pp.get(0), pp.get(1), pp.get(2), 0, 0, 0])
-        )
-        bu = transform_osim_disp6_to_z_up(
-            np.array([bp.get(0), bp.get(1), bp.get(2), 0, 0, 0])
-        )
+        pu = transform_osim_disp6_to_z_up(np.array([pp.get(0), pp.get(1), pp.get(2), 0, 0, 0]))
+        bu = transform_osim_disp6_to_z_up(np.array([bp.get(0), bp.get(1), bp.get(2), 0, 0, 0]))
         return OpenSimComplianceProbeResult(
             float(pu[2]),
             float(bu[2]),

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import dataclasses
 import math
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
-import src.biomechanics.spine.spn14b_same_swing_runner as r
+import src.engines.physics_engines.opensim.python.spine.spn14b_same_swing_runner as r
+from src.engines.physics_engines.opensim.python.spine.assets import (
+    SpineAssetReceipt,
+    SpineAssetStatus,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -13,6 +19,27 @@ pytestmark = pytest.mark.unit
 def _check(cond: bool) -> None:
     if not cond:
         raise AssertionError
+
+
+def _receipts(
+    status: SpineAssetStatus = SpineAssetStatus.QUALIFIED,
+) -> dict[str, SpineAssetReceipt]:
+    return {
+        aid: SpineAssetReceipt(
+            asset_id=aid,
+            status=status,
+            model_basename=f"{aid}.osim",
+            model_sha256="c3" * 32 if status is SpineAssetStatus.QUALIFIED else None,
+            resources=(),
+            licence_id="simtk-mit-use-agreement-unverified",
+            message=f"{status.value}: test receipt",
+        )
+        for aid in (
+            "bruno2015_fullbody_os4_v2",
+            "senteler2016_lumbspine_3dof",
+            "senteler2016_lumbspine_30dof",
+        )
+    }
 
 
 def _arm(
@@ -72,13 +99,11 @@ def test_tv02_passive_bushing_vs_stop_wrench_separation() -> None:
 def test_tv03_same_swing_cohort_admission_and_structural_gates() -> None:
     a, b = _arm("bruno_2015_3dof", 3), _arm("senteler_2016_3dof", 3)
     c = _arm("senteler_2016_30dof", 6, tr=2.1e-3)
-    v = r.validate_same_swing_arm_cohort(a, b, c, owner_assets_verified=True)
+    v = r.validate_same_swing_arm_cohort(a, b, c, asset_receipts=_receipts())
     _check(v.cohort_qualified and v.disqualification_reasons == ())
     _check(abs(v.max_axis_misalignment_deg) <= 1e-12 and len(r.LUMBAR_LEVELS) == 5)
     with pytest.raises(r.SameSwingSyncError):
-        r.validate_same_swing_arm_cohort(
-            a, _arm("senteler_2016_3dof", 3, sha="b2" * 32), c
-        )
+        r.validate_same_swing_arm_cohort(a, _arm("senteler_2016_3dof", 3, sha="b2" * 32), c)
     with pytest.raises(r.TranslationalLockError):
         r.validate_same_swing_arm_cohort(a, _arm("senteler_2016_3dof", 3, tr=1e-5), c)
     with pytest.raises(r.AxisAlignmentContractError):
@@ -88,7 +113,7 @@ def test_tv03_same_swing_cohort_admission_and_structural_gates() -> None:
 def test_tv04_reserve_share_unqualified_and_headless_guard() -> None:
     a, b = _arm("bruno_2015_3dof", 3, res=0.08), _arm("senteler_2016_3dof", 3)
     v = r.validate_same_swing_arm_cohort(
-        a, b, _arm("senteler_2016_30dof", 6, tr=1.5e-3), owner_assets_verified=False
+        a, b, _arm("senteler_2016_30dof", 6, tr=1.5e-3), asset_receipts=None
     )
     _check(
         not v.cohort_qualified
@@ -106,7 +131,7 @@ def test_tv05_precoercion_rejects_bool_nan_and_inf() -> None:
     bad_bool, bad_nan = np.eye(6, dtype=object), np.zeros(6, dtype=np.float64)
     bad_bool[0, 0], bad_nan[2] = True, np.nan
     with pytest.raises(r.Spn14bRunnerContractError):
-        r.transform_osim_bushing_stiffness_to_z_up(bad_bool)  # type: ignore[arg-type]
+        r.transform_osim_bushing_stiffness_to_z_up(cast(Any, bad_bool))
     with pytest.raises(r.Spn14bRunnerContractError):
         r.transform_osim_disp6_to_z_up(bad_nan)
 
@@ -122,15 +147,12 @@ def test_tv07_reserve_share_is_bounded_to_the_unit_interval() -> None:
 def test_tv08_30dof_translation_bound_disqualifies_the_cohort() -> None:
     a, b = _arm("bruno_2015_3dof", 3), _arm("senteler_2016_3dof", 3)
     v = r.validate_same_swing_arm_cohort(
-        a, b, _arm("senteler_2016_30dof", 6, tr=5.0), owner_assets_verified=True
+        a, b, _arm("senteler_2016_30dof", 6, tr=5.0), asset_receipts=_receipts()
     )
-    _check(
-        not v.cohort_qualified
-        and "TRANSLATION_OUT_OF_BOUNDS" in v.disqualification_reasons
-    )
+    _check(not v.cohort_qualified and "TRANSLATION_OUT_OF_BOUNDS" in v.disqualification_reasons)
     _check(abs(v.max_30dof_translation_m - 5.0) <= 1e-12)
     ok = r.validate_same_swing_arm_cohort(
-        a, b, _arm("senteler_2016_30dof", 6, tr=5e-3), owner_assets_verified=True
+        a, b, _arm("senteler_2016_30dof", 6, tr=5e-3), asset_receipts=_receipts()
     )
     _check(ok.cohort_qualified and ok.disqualification_reasons == ())
     with pytest.raises(r.Spn14bRunnerContractError):
@@ -138,7 +160,7 @@ def test_tv08_30dof_translation_bound_disqualifies_the_cohort() -> None:
             a,
             b,
             _arm("senteler_2016_30dof", 6),
-            owner_assets_verified=True,
+            asset_receipts=_receipts(),
             max_translation_m=5.0,
         )
 
@@ -159,7 +181,7 @@ def test_tv09_precoercion_rejects_complex_and_numeric_strings() -> None:
             np.zeros(6),
             np.zeros(6),
             np.zeros(6),
-            stop_torque_tol_nm="0.5",  # type: ignore[arg-type]
+            stop_torque_tol_nm=cast(Any, "0.5"),
         )
     with pytest.raises(r.Spn14bRunnerContractError):
         r.decompose_passive_level_wrench(
@@ -168,8 +190,66 @@ def test_tv09_precoercion_rejects_complex_and_numeric_strings() -> None:
             np.zeros(6),
             np.zeros(6),
             np.zeros(6),
-            stop_torque_tol_nm=0.1 + 0j,  # type: ignore[arg-type]
+            stop_torque_tol_nm=cast(Any, 0.1 + 0j),
         )
+
+
+def test_tv10_overflow_and_ragged_inputs_raise_contract_error() -> None:
+    huge = 10**400
+    k = np.eye(6)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.decompose_passive_level_wrench(
+            k,
+            k,
+            np.zeros(6),
+            np.zeros(6),
+            np.zeros(6),
+            stop_torque_tol_nm=cast(Any, huge),
+        )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        dataclasses.replace(_arm("bruno_2015_3dof", 3), max_reserve_share=cast(Any, huge))
+    a, b, c = (
+        _arm("bruno_2015_3dof", 3),
+        _arm("senteler_2016_3dof", 3),
+        _arm("senteler_2016_30dof", 6),
+    )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.validate_same_swing_arm_cohort(a, b, c, max_axis_tol_deg=cast(Any, huge))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, [[1], [1, 2]]))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(cast(Any, [huge, 0, 0, 0, 0, 0]))
+
+
+def test_tv11_cohort_type_checks_arms_and_sha_strings() -> None:
+    a, b, c = (
+        _arm("bruno_2015_3dof", 3),
+        _arm("senteler_2016_3dof", 3),
+        _arm("senteler_2016_30dof", 6),
+    )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.validate_same_swing_arm_cohort(cast(Any, None), b, c)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        bad_sha_arm = dataclasses.replace(a, swing_input_sha256=cast(Any, 7))
+        r.validate_same_swing_arm_cohort(bad_sha_arm, b, c)
+
+
+def test_tv12_owner_gate_requires_qualified_spine_asset_receipts() -> None:
+    a, b, c = (
+        _arm("bruno_2015_3dof", 3),
+        _arm("senteler_2016_3dof", 3),
+        _arm("senteler_2016_30dof", 6),
+    )
+    unpinned = _receipts(SpineAssetStatus.UNPINNED)
+    v_unpinned = r.validate_same_swing_arm_cohort(a, b, c, asset_receipts=unpinned)
+    _check(
+        not v_unpinned.cohort_qualified
+        and "OWNER_ASSETS_UNVERIFIED" in v_unpinned.disqualification_reasons
+    )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.validate_same_swing_arm_cohort(a, b, c, asset_receipts=cast(Any, True))
+    with pytest.raises(TypeError):
+        cast(Any, r.validate_same_swing_arm_cohort)(a, b, c, owner_assets_verified=True)
 
 
 @pytest.mark.requires_opensim
