@@ -313,7 +313,12 @@ def build_r10_staging_manifest(
     if stamped_utc < _MIN_UTC:
         raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
     val = provenance_validator or _default_provenance_validator
-    blist = list(bundles)
+    try:
+        blist = list(bundles)
+    except TypeError as exc:
+        raise R10StagingBundleError(
+            "bundles must be an iterable of StagingClubBundleV1"
+        ) from exc
     if not all(isinstance(b, StagingClubBundleV1) for b in blist):
         raise R10StagingBundleError("bundles must be StagingClubBundleV1 items")
     cids = [b.club_id for b in blist]
@@ -340,6 +345,8 @@ def build_r10_staging_manifest(
 
 def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
     """Verify the manifest SHA-256 seal in constant time."""
+    if not isinstance(manifest, R10StagingIngestManifestV1):
+        raise R10StagingContractError("manifest must be R10StagingIngestManifestV1")
     body = asdict(manifest)
     body.pop("manifest_sha256", None)
     return hmac.compare_digest(

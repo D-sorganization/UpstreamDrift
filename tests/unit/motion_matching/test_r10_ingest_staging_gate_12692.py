@@ -221,3 +221,17 @@ def test_ac08_str_output_path_raises_contract_error() -> None:
     m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
     with pytest.raises(g.R10StagingPathError):
         g.write_r10_staging_manifest(m, cast(Any, "out.json"))
+
+
+def test_non_iterable_bundles_raise_the_contract_error() -> None:
+    with pytest.raises(g.R10StagingBundleError):
+        g.build_r10_staging_manifest(
+            cast(Any, 5),
+            pinned_driver_head_sha256="a" * 64,
+            generated_at_utc="2026-12-18T00:00:00Z",
+        )
+
+
+def test_digest_verifier_rejects_non_manifest_with_the_contract_error() -> None:
+    with pytest.raises(g.R10StagingContractError):
+        g.verify_r10_staging_manifest_digest(cast(Any, "x"))
