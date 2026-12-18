@@ -100,6 +100,9 @@ class Nsx55OperatorGateReceiptV1:
     slx_sha256: str = ""
     export_sha256: str | None = None
     operator_sha256: str | None = None
+    # Ceilings the Track A verdict was judged under, in Nsx55ToleranceCeilingsV1
+    # field order; sealed so the verifier can recompute the verdict.
+    ceilings: tuple[float, ...] | None = None
 
 
 def _cz(value: float) -> float:
@@ -111,7 +114,10 @@ def _req_scalar(raw: Any, name: str) -> float:
     ok_t = isinstance(raw, (int, float, np.integer, np.floating))
     if isinstance(raw, (bool, np.bool_)) or not ok_t:
         raise Nsx55OperatorContractError(f"{name} must be a real non-bool scalar")
-    val = float(raw)
+    try:
+        val = float(raw)
+    except OverflowError as exc:
+        raise Nsx55OperatorContractError(f"{name} outside float64 range") from exc
     if not math.isfinite(val):
         raise Nsx55OperatorContractError(f"{name} must be finite")
     return _cz(val)
@@ -120,7 +126,10 @@ def _req_scalar(raw: Any, name: str) -> float:
 def _req_arr(raw: Any, name: str, ndim: int) -> np.ndarray:
     if isinstance(raw, (bool, np.bool_)):
         raise Nsx55OperatorContractError(f"{name} must not be boolean")
-    arr0 = raw if isinstance(raw, np.ndarray) else np.asarray(raw)
+    try:
+        arr0 = raw if isinstance(raw, np.ndarray) else np.asarray(raw)
+    except (ValueError, TypeError) as exc:
+        raise Nsx55OperatorContractError(f"{name} is not a rectangular array") from exc
     if arr0.dtype.kind in {"b", "O", "c", "U", "S", "V"}:
         raise Nsx55OperatorContractError(f"{name} has disallowed dtype {arr0.dtype}")
     arr = np.array(arr0, dtype=np.float64, copy=True)
@@ -183,6 +192,24 @@ def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
         raise Nsx55ProvenanceQuarantineError("Track B requires export_sha256=None")
 
 
+_REASON_CODES = (
+    "PROJECTOR_ORTHOGONALITY_EXCEEDED",
+    "NULLSPACE_TASK_LEAK_EXCEEDED",
+    "ZVCF_AFFINE_CLOSURE_EXCEEDED",
+    "KINEMATIC_CONSTRAINT_EXCEEDED",
+)
+
+
+def _failure_reasons(
+    metrics: tuple[float, ...], ceilings: tuple[float, ...]
+) -> tuple[str, ...]:
+    """Reason codes for metrics above their ceilings (ceiling field order)."""
+    if len(metrics) != len(_REASON_CODES) or len(ceilings) != len(_REASON_CODES):
+        raise Nsx55OperatorContractError("expected four metrics and four ceilings")
+    pairs = zip(_REASON_CODES, metrics, ceilings, strict=True)
+    return tuple(code for code, m, c in pairs if m > c)
+
+
 def _validate_ceilings(ceilings: Nsx55ToleranceCeilingsV1) -> None:
     if not isinstance(ceilings, Nsx55ToleranceCeilingsV1):
         raise Nsx55OperatorContractError("ceilings must be Nsx55ToleranceCeilingsV1")
@@ -193,6 +220,8 @@ def _validate_ceilings(ceilings: Nsx55ToleranceCeilingsV1) -> None:
 
 
 def _unpack_bundle(b: Nsx55OperatorBundleV1) -> list[np.ndarray]:
+    if not isinstance(b, Nsx55OperatorBundleV1):
+        raise Nsx55OperatorContractError("operators must be Nsx55OperatorBundleV1")
     ndims = (2, 1, 2, 1, 2, 1, 1, 1)
     arrs = [
         _req_arr(getattr(b, f.name), f.name, d)
@@ -226,12 +255,13 @@ def evaluate_nsx55_operator_gate(
     requires_owner_workstation_r2025b: bool = False,
 ) -> Nsx55OperatorGateReceiptV1:
     """Evaluate Track A operator closure or Track B DV-12583 deferral contract."""
-    if track not in {TRACK_EXPORTED, TRACK_DEFERRED}:
+    if not isinstance(track, str) or track not in {TRACK_EXPORTED, TRACK_DEFERRED}:
         raise Nsx55OperatorContractError(f"Unknown track: {track}")
     _validate_ceilings(ceilings)
     _validate_provenance(provenance, track)
     if track == TRACK_DEFERRED:
-        bad_d = catalog_id != "DV-12583" or deferred_reason not in _DEFERRED
+        bad_r = not isinstance(deferred_reason, str) or deferred_reason not in _DEFERRED
+        bad_d = catalog_id != "DV-12583" or bad_r
         if bad_d or not requires_owner_workstation_r2025b or operators is not None:
             raise Nsx55DeferredContractError("Invalid DV-12583 deferred contract")
         return _seal(
@@ -259,15 +289,8 @@ def evaluate_nsx55_operator_gate(
     leak_l2 = _cz(float(np.linalg.norm(j_c @ (p_mat @ u_probe), ord=2)))
     aff_inf = _cz(float(np.linalg.norm((a_ztcf + a_zvcf) - a_exp, ord=np.inf)))
     kin_inf = _cz(float(np.linalg.norm(j_c @ (a_ztcf + a_zvcf) + jdot_v, ord=np.inf)))
-    reasons: list[str] = []
-    if proj_inf > ceilings.max_projector_orthogonality_inf:
-        reasons.append("PROJECTOR_ORTHOGONALITY_EXCEEDED")
-    if leak_l2 > ceilings.max_nullspace_task_leak_l2:
-        reasons.append("NULLSPACE_TASK_LEAK_EXCEEDED")
-    if aff_inf > ceilings.max_zvcf_affine_closure_inf:
-        reasons.append("ZVCF_AFFINE_CLOSURE_EXCEEDED")
-    if kin_inf > ceilings.max_kinematic_constraint_inf:
-        reasons.append("KINEMATIC_CONSTRAINT_EXCEEDED")
+    ceil_t = tuple(_req_scalar(v, k) for k, v in asdict(ceilings).items())
+    reasons = _failure_reasons((proj_inf, leak_l2, aff_inf, kin_inf), ceil_t)
     passed = not reasons
     ztcf_t = tuple(_cz(v) for v in a_ztcf.tolist())
     zvcf_t = tuple(_cz(v) for v in a_zvcf.tolist())
@@ -287,12 +310,55 @@ def evaluate_nsx55_operator_gate(
         slx_sha256=provenance.slx_sha256,
         export_sha256=provenance.export_sha256,
         operator_sha256=_operator_digest(arrays),
+        ceilings=ceil_t,
     )
     return _seal(rec)
 
 
+def _verdict_consistent(r: Nsx55OperatorGateReceiptV1) -> bool:
+    """Recompute the verdict from the sealed metrics and ceilings (fail closed)."""
+    metrics = (
+        r.projector_orthogonality_inf,
+        r.nullspace_task_leak_l2,
+        r.zvcf_affine_closure_inf,
+        r.kinematic_constraint_inf,
+    )
+    if r.schema_id != SCHEMA_ID:
+        return False
+    if r.track == TRACK_DEFERRED:
+        empty = (r.a_ztcf, r.a_zvcf, r.ceilings, r.operator_sha256, r.export_sha256)
+        return (
+            r.conformance_passed is True
+            and r.epic_12583_evidence_satisfied is False
+            and all(v is None for v in (*metrics, *empty))
+            and r.failure_reasons == ()
+        )
+    if r.track != TRACK_EXPORTED or not isinstance(r.ceilings, tuple):
+        return False
+    _validate_ceilings(Nsx55ToleranceCeilingsV1(*r.ceilings))
+    vals = tuple(_req_scalar(v, "metric") for v in metrics)
+    reasons = _failure_reasons(
+        vals, tuple(_req_scalar(c, "ceiling") for c in r.ceilings)
+    )
+    passed = not reasons
+    return (
+        r.failure_reasons == reasons
+        and r.conformance_passed is passed
+        and r.epic_12583_evidence_satisfied is passed
+    )
+
+
 def verify_operator_gate_digest(receipt: Nsx55OperatorGateReceiptV1) -> bool:
-    """Verify RFC-8259 SHA-256 receipt seal using constant-time comparison."""
-    payload = asdict(receipt)
-    payload.pop("receipt_sha256")
-    return hmac.compare_digest(_sha256(payload), receipt.receipt_sha256)
+    """Verify the receipt seal and recompute its verdict; False on any bad input."""
+    if not isinstance(receipt, Nsx55OperatorGateReceiptV1) or not isinstance(
+        receipt.receipt_sha256, str
+    ):
+        return False
+    try:
+        payload = asdict(receipt)
+        payload.pop("receipt_sha256")
+        if not hmac.compare_digest(_sha256(payload), receipt.receipt_sha256):
+            return False
+        return _verdict_consistent(receipt)
+    except (TypeError, ValueError):
+        return False

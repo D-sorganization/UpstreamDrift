@@ -8,6 +8,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
+import src.shared.python.loop_nullspace.nsx55_small_export_operator_gate as gate
 from src.shared.python.loop_nullspace.nsx55_small_export_operator_gate import (
     EMPTY_SHA256,
     Nsx55DeferredContractError,
@@ -206,3 +207,69 @@ def test_non_dataclass_arguments_raise_the_contract_error() -> None:
             provenance=cast(Any, None),
             operators=_valid_bundle(),
         )
+
+
+def _deferred_kw(**over: object) -> dict[str, Any]:
+    kw: dict[str, Any] = {
+        "track": "DEFERRED_VALIDATION",
+        "provenance": replace(_valid_prov(), export_sha256=None),
+        "operators": None,
+        "catalog_id": "DV-12583",
+        "deferred_reason": "MATLAB_R2025B_UNAVAILABLE",
+        "requires_owner_workstation_r2025b": True,
+    }
+    return {**kw, **over}
+
+
+def test_unhashable_track_or_deferred_reason_raises_the_contract_error() -> None:
+    with pytest.raises(Nsx55OperatorContractError):
+        evaluate_nsx55_operator_gate(
+            track=cast(Any, [1]), provenance=_valid_prov(), operators=_valid_bundle()
+        )
+    with pytest.raises(Nsx55DeferredContractError):
+        evaluate_nsx55_operator_gate(**_deferred_kw(deferred_reason=[1]))
+
+
+def test_out_of_float_range_ceiling_raises_the_contract_error() -> None:
+    huge = Nsx55ToleranceCeilingsV1(max_projector_orthogonality_inf=cast(Any, 10**400))
+    with pytest.raises(Nsx55OperatorContractError):
+        _eval_a(_valid_bundle(), ceilings=huge)
+
+
+def test_ragged_or_wrong_type_operators_raise_the_contract_error() -> None:
+    ragged = replace(_valid_bundle(), mass_matrix=cast(Any, [[2.0, 0.0], [0.0]]))
+    with pytest.raises(Nsx55OperatorContractError):
+        _eval_a(ragged)
+    with pytest.raises(Nsx55OperatorContractError):
+        _eval_a(cast(Any, object()))
+
+
+def test_verifier_returns_false_on_malformed_receipts() -> None:
+    good = _eval_a(_valid_bundle())
+    _check(verify_operator_gate_digest(good) is True, "baseline must verify")
+    bad: list[object] = [
+        None,
+        "x",
+        replace(good, receipt_sha256=cast(Any, 7)),
+        replace(good, projector_orthogonality_inf=float("nan")),
+    ]
+    for item in bad:
+        _check(verify_operator_gate_digest(cast(Any, item)) is False, repr(item)[:60])
+
+
+def test_verifier_recomputes_the_verdict_and_rejects_a_resealed_forgery() -> None:
+    good = _eval_a(_valid_bundle())
+    forged = gate._seal(replace(good, projector_orthogonality_inf=9.0))
+    _check(verify_operator_gate_digest(forged) is False, "resealed 9.0 residual passed")
+    widened = gate._seal(replace(good, ceilings=(10.0, 1e-10, 1e-10, 1e-10)))
+    _check(
+        verify_operator_gate_digest(widened) is False, "resealed wide ceiling passed"
+    )
+    flipped = gate._seal(replace(good, conformance_passed=False))
+    _check(
+        verify_operator_gate_digest(flipped) is False, "resealed flipped verdict passed"
+    )
+    deferred = evaluate_nsx55_operator_gate(**_deferred_kw())
+    _check(verify_operator_gate_digest(deferred) is True, "deferral must verify")
+    claim = gate._seal(replace(deferred, epic_12583_evidence_satisfied=True))
+    _check(verify_operator_gate_digest(claim) is False, "deferral claimed evidence")
