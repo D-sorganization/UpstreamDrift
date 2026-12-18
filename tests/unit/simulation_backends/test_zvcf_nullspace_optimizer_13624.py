@@ -5,10 +5,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from scipy.linalg import orth
+from scipy.optimize import minimize
+
+from src.shared.python.simulation_backends import zvcf_nullspace_optimizer as zno
 from src.shared.python.simulation_backends.zvcf_nullspace_optimizer import (
     ZvcfInfeasibleBoundsError,
     ZvcfNullspaceContractError,
     ZvcfNullspaceProblem,
+    ZvcfSolverConvergenceError,
     benchmark_nullspace_vs_full_solver,
     compute_zvcf_nullspace_basis,
     optimize_zvcf_nullspace,
@@ -114,3 +119,63 @@ def test_t6_pre_coercion_rejects_bool_nan_inf_non_spd_and_legacy_v1() -> None:
     ):
         with pytest.raises(ZvcfNullspaceContractError):
             optimize_zvcf_nullspace(_prob(**{field: val}))
+
+
+def _t4_prob() -> ZvcfNullspaceProblem:
+    return _prob(
+        weight_mat=np.diag(_a([1.0, 2.5, 1.5, 3.0])),
+        tau_prior=_a([0.2, -0.1, 0.4, 0.0]),
+        tau_min=np.full(4, -5.0),
+        tau_max=_a([1.2, 5.0, 5.0, 5.0]),
+    )
+
+
+def test_t7_benchmark_reference_is_cold_started_and_catches_a_noop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = benchmark_nullspace_vs_full_solver(_t4_prob(), n_repeats=1)
+    assert (
+        report.full_cold_start_objective_gap > 1e-3
+    )  # never warm-started from the answer
+    real_box_qp = zno._box_qp
+
+    def noop_full_solve(*args: np.ndarray, **kw: object) -> tuple[np.ndarray, int]:
+        if args[2].shape[0] > 0:  # the full-nu solve carries the ZVCF equality rows
+            return np.array(args[6], copy=True), 0
+        return real_box_qp(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(zno, "_box_qp", noop_full_solve)
+    with pytest.raises(ZvcfNullspaceContractError):
+        benchmark_nullspace_vs_full_solver(_t4_prob(), n_repeats=1)
+
+
+def test_t8_active_set_budget_exhaustion_fails_closed() -> None:
+    basis = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J)
+    n = basis.null_basis
+    lb, ub = np.full(4, -5.0) - _TP, _a([1.0, 5.0, 1.0, 5.0]) - _TP
+    z0 = zno._find_z(n, lb, ub, np.zeros(3))
+    q, g = n.T @ n, n.T @ _TP
+    with pytest.raises(ZvcfSolverConvergenceError):
+        zno._box_qp(q, g, np.zeros((0, 3)), n, lb, ub, z0, max_iter=1)
+    z_opt, _ = zno._box_qp(q, g, np.zeros((0, 3)), n, lb, ub, z0)
+    assert np.all(n @ z_opt >= lb - 1e-9) and np.all(n @ z_opt <= ub + 1e-9)
+
+
+def test_t9_box_optimum_matches_an_independent_scipy_reference() -> None:
+    prob = _t4_prob()
+    res = optimize_zvcf_nullspace(prob)
+    a_op = compute_zvcf_nullspace_basis(m_mat=_M, b_mat=_B, j_c=_J).a_op
+    w, tpr = np.asarray(prob.weight_mat), np.asarray(prob.tau_prior)
+    u = orth(a_op)  # full-row-rank equivalent of the (rank-deficient) ZVCF rows
+    ref = minimize(
+        lambda t: 0.5 * (t - tpr) @ w @ (t - tpr),
+        x0=np.zeros(4),
+        jac=lambda t: w @ (t - tpr),
+        bounds=list(zip(prob.tau_min, prob.tau_max, strict=True)),
+        constraints=[{"type": "eq", "fun": lambda t: u.T @ (a_op @ t - _AZ)}],
+        method="SLSQP",
+        options={"ftol": 1e-14, "maxiter": 500},
+    )
+    assert ref.success and res.is_box_active
+    assert np.max(np.abs(res.tau_opt - ref.x)) <= 1e-6
+    assert res.objective_value <= float(ref.fun) + 1e-9

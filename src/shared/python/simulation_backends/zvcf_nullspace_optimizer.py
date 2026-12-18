@@ -24,6 +24,10 @@ class ZvcfInfeasibleBoundsError(ZvcfNullspaceContractError):
     """Box torque bounds admit no ZVCF-consistent torque in the null space."""
 
 
+class ZvcfSolverConvergenceError(ZvcfNullspaceContractError):
+    """The active-set QP exhausted its iteration budget or failed its KKT postconditions."""
+
+
 @dataclass(frozen=True, slots=True)
 class ZvcfNullspaceBasis:
     """Orthonormal right-nullspace basis of ``A = H(q) B(q)``."""
@@ -79,6 +83,7 @@ class ZvcfSolverBenchmarkReport:
     full_kkt_linear_ops: int
     median_nullspace_time_s: float
     median_full_time_s: float
+    full_cold_start_objective_gap: float
 
 
 _Err = ZvcfNullspaceContractError
@@ -162,12 +167,14 @@ def _box_qp(
     lb: np.ndarray,
     ub: np.ndarray,
     x0: np.ndarray,
+    *,
+    max_iter: int | None = None,
 ) -> tuple[np.ndarray, int]:
     a_in, b_in = np.vstack([-c, c]), np.concatenate([-lb, ub])
     nd, neq, m = q.shape[0], a_eq.shape[0], a_in.shape[0]
     x, ops = x0.copy(), 0
     w: list[int] = []
-    for _ in range(max(40, 3 * m)):
+    for _ in range(max(40, 3 * m) if max_iter is None else max_iter):
         a_w = a_in[w] if w else np.zeros((0, nd))
         a_c = np.vstack([a_eq, a_w]) if neq + len(w) else np.zeros((0, nd))
         nc = a_c.shape[0]
@@ -178,6 +185,7 @@ def _box_qp(
         d, mu = sol[:nd], sol[nd + neq :]
         if float(np.max(np.abs(d))) <= 1e-11:
             if not w or float(np.min(mu)) >= -1e-10:
+                _check_kkt(q, g, a_eq, a_c, a_in, b_in, x, x0, sol[nd:])
                 return x, ops
             w.pop(int(np.argmin(mu)))
             continue
@@ -194,7 +202,28 @@ def _box_qp(
         if blk >= 0:
             if np.linalg.matrix_rank(np.vstack([a_c, a_in[blk : blk + 1]])) > nc:
                 w.append(blk)
-    return x, ops
+    raise ZvcfSolverConvergenceError("Active-set QP exhausted its iteration budget")
+
+
+def _check_kkt(
+    q: np.ndarray,
+    g: np.ndarray,
+    a_eq: np.ndarray,
+    a_c: np.ndarray,
+    a_in: np.ndarray,
+    b_in: np.ndarray,
+    x: np.ndarray,
+    x0: np.ndarray,
+    lam: np.ndarray,
+) -> None:
+    """Fail closed unless ``x`` is box-feasible, equality-preserving and stationary."""
+    if float(np.max(a_in @ x - b_in)) > 1e-9:
+        raise ZvcfSolverConvergenceError("Active-set result violates the box")
+    if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > 1e-9:
+        raise ZvcfSolverConvergenceError("Active-set result left the equality set")
+    stationarity = float(np.max(np.abs(q @ x + g + a_c.T @ lam), initial=0.0))
+    if stationarity > 1e-8 * max(1.0, float(np.max(np.abs(g), initial=0.0))):
+        raise ZvcfSolverConvergenceError(f"KKT stationarity residual {stationarity}")
 
 
 def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
@@ -239,6 +268,8 @@ def _opt_ops(p: ZvcfNullspaceProblem) -> tuple[Any, ...]:
     res = float(np.max(np.abs(basis.a_op @ tau_opt - a_zvcf)))
     if not np.isfinite(tau_opt).all() or res > 1e-11:
         raise _Err("Postcondition failed: ZVCF residual exceeded 1e-11")
+    if np.any(tau_opt < tmin - 1e-9) or np.any(tau_opt > tmax + 1e-9):
+        raise _Err("Postcondition failed: tau_opt violates the torque box")
     tau_opt.flags.writeable, z_opt.flags.writeable = False, False
     out = ZvcfNullspaceResult(tau_opt, z_opt, k, obj, res, active)
     return out, ops, basis, a_zvcf, w, tpr, tmin, tmax
@@ -265,13 +296,35 @@ def benchmark_nullspace_vs_full_solver(
         _, sv, vt = np.linalg.svd(basis.a_op, full_matrices=False)
         a_eq = np.diag(sv[:r]) @ vt[:r] if r > 0 else np.zeros((0, nu))
         t1 = time.perf_counter()
-        x0 = np.array(n_res.tau_opt, copy=True)
+        x0 = _cold_start(problem, basis, tmin, tmax)
         tau_f, f_ops = _box_qp(w, -w @ tpr, a_eq, np.eye(nu), tmin, tmax, x0)
         ft.append(time.perf_counter() - t1)
-    df = tau_f - tpr
+    obj = lambda t: float(0.5 * ((t - tpr) @ w @ (t - tpr)))  # noqa: E731
+    obj_f = obj(tau_f)
     d_tau = float(np.max(np.abs(n_res.tau_opt - tau_f)))
-    d_obj = abs(n_res.objective_value - float(0.5 * (df @ w @ df)))
+    d_obj = abs(n_res.objective_value - obj_f)
     res_f = float(np.max(np.abs(basis.a_op @ tau_f - a_zvcf)))
+    if res_f > 1e-11 or np.any(tau_f < tmin - 1e-9) or np.any(tau_f > tmax + 1e-9):
+        raise _Err("Full-nu reference left the ZVCF equality set or the torque box")
+    if obj_f > n_res.objective_value + 1e-9 * max(1.0, abs(n_res.objective_value)):
+        raise _Err("Full-nu reference is worse than the reduced-k optimum")
     m_n, m_f = float(np.median(nt)), float(np.median(ft))
     args = (nu, n_res.nullity, d_tau, d_obj, n_res.zvcf_residual_inf, res_f)
-    return ZvcfSolverBenchmarkReport(*args, n_ops, f_ops, m_n, m_f)
+    return ZvcfSolverBenchmarkReport(*args, n_ops, f_ops, m_n, m_f, obj(x0) - obj_f)
+
+
+def _cold_start(
+    problem: ZvcfNullspaceProblem,
+    basis: ZvcfNullspaceBasis,
+    tmin: np.ndarray,
+    tmax: np.ndarray,
+) -> np.ndarray:
+    """Feasible projection of the box centre: independent of the reduced-k answer."""
+    tp = _f64(problem.tau_particular, "tau_particular", tmin.shape)
+    n = basis.null_basis
+    if basis.nullity == 0:
+        return np.array(tp, copy=True)
+    centre = n.T @ (0.5 * (tmin + tmax) - tp)
+    return np.asarray(
+        tp + n @ _find_z(n, tmin - tp, tmax - tp, centre), dtype=np.float64
+    )
