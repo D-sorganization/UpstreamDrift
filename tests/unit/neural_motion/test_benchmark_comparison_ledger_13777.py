@@ -126,13 +126,13 @@ def test_tv06_non_bool_gate_flags_raise_type_error() -> None:
     drv = _club_sub("canonical_driver", 0.02, 0.0408, 0.01)
     irn = _club_sub("canonical_7iron", 0.0220, 0.0426, 0.02)
     for bad in (
-        replace(drv, proposal_only="false"),  # type: ignore[arg-type]
-        replace(drv, native_replay_verified="yes"),  # type: ignore[arg-type]
-        replace(drv, rk4_anchor_verified=1),  # type: ignore[arg-type]
-        replace(drv, ood_flagged=0),  # type: ignore[arg-type]
-        replace(drv, warm_converged=np.bool_(True)),  # type: ignore[arg-type]
-        replace(drv, training_invoked=0),  # type: ignore[arg-type]
-        replace(drv, hand_fix_13758_merged="no"),  # type: ignore[arg-type]
+        replace(drv, proposal_only=cast(Any, "false")),
+        replace(drv, native_replay_verified=cast(Any, "yes")),
+        replace(drv, rk4_anchor_verified=cast(Any, 1)),
+        replace(drv, ood_flagged=cast(Any, 0)),
+        replace(drv, warm_converged=cast(Any, np.bool_(True))),
+        replace(drv, training_invoked=cast(Any, 0)),
+        replace(drv, hand_fix_13758_merged=cast(Any, "no")),
     ):
         with pytest.raises(TypeError):
             evaluate_lbfgs60_comparison_ledger((bad, irn))
