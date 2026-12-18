@@ -374,10 +374,37 @@ def build_r10_staging_manifest(
     )
 
 
-def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
-    """Verify the manifest SHA-256 seal in constant time.
+def _manifest_invariants_hold(manifest: R10StagingIngestManifestV1) -> bool:
+    """Re-check the staging-only invariants a forged, resealed body can flip."""
+    if manifest.schema_version != SCHEMA_VERSION:
+        return False
+    if manifest.write_mode != "staging_only":
+        return False
+    if manifest.live_datastore_write_permitted is not False:
+        return False
+    if manifest.coordinate_frame != "z_up_rh" or manifest.units != "SI":
+        return False
+    pinned = manifest.pinned_driver_head_sha256
+    if not isinstance(pinned, str) or not _SHA_RE.match(pinned):
+        return False
+    if pinned == EMPTY_SHA256:
+        return False
+    clubs = manifest.clubs
+    if not isinstance(clubs, Mapping):
+        return False
+    try:
+        return set(clubs) == set(REQUIRED_CLUBS)
+    except TypeError:
+        return False
 
-    Returns ``False`` for a malformed seal or an unserialisable payload; raises
+
+def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
+    """Verify the manifest SHA-256 seal and the staging-only invariants.
+
+    The seal is an unkeyed digest, so a payload can be resealed after editing;
+    the invariants are therefore re-checked here rather than trusted from the
+    sealed body. Returns ``False`` for a malformed seal, an unserialisable
+    payload, or any invariant the body no longer satisfies; raises
     ``R10StagingContractError`` only when ``manifest`` is not a manifest.
     """
     if not isinstance(manifest, R10StagingIngestManifestV1):
@@ -391,19 +418,36 @@ def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> 
         digest = hashlib.sha256(_seal_bytes(body)).hexdigest()
     except (TypeError, ValueError, OverflowError, RecursionError):
         return False
-    return hmac.compare_digest(digest, seal)
+    if not hmac.compare_digest(digest, seal):
+        return False
+    return _manifest_invariants_hold(manifest)
 
 
 def write_r10_staging_manifest(
-    manifest: R10StagingIngestManifestV1, output_path: Path
+    manifest: R10StagingIngestManifestV1, output_path: Path, *, staging_root: Path
 ) -> Path:
-    """Atomically write a verified R10 staging manifest to ``output_path``."""
+    """Atomically write a verified R10 staging manifest under ``staging_root``.
+
+    ``output_path`` must resolve inside ``staging_root``; a destination outside
+    it raises ``R10StagingPathError`` before any directory is created.
+    """
     if not verify_r10_staging_manifest_digest(manifest):
         raise R10StagingContractError("invalid manifest digest")
     if not isinstance(output_path, Path):
         raise R10StagingPathError("output_path must be pathlib.Path", output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, suffix=".tmp")
+    if not isinstance(staging_root, Path):
+        raise R10StagingPathError("staging_root must be pathlib.Path", staging_root)
+    try:
+        root = staging_root.resolve()
+        dest = output_path.resolve()
+    except OSError as exc:
+        raise R10StagingPathError(
+            "unresolvable staging destination", output_path
+        ) from exc
+    if dest == root or root not in dest.parents:
+        raise R10StagingPathError("output_path outside staging_root", output_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, suffix=".tmp")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as h:
@@ -413,8 +457,8 @@ def write_r10_staging_manifest(
             )
             h.flush()
             os.fsync(h.fileno())
-        os.replace(tmp, output_path)
+        os.replace(tmp, dest)
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
-    return output_path
+    return dest

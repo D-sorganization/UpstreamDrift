@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -84,9 +86,9 @@ def test_ac01_ac02_ac06_valid_staging_manifest_seals_atomically(tmp_path: Path) 
     assert m.clubs["canonical_driver"]["max_pose_spread_rad"] == pytest.approx(
         1.2e-4, abs=1e-12
     )
-    out = tmp_path / "r10_staging_manifest.json"
-    g.write_r10_staging_manifest(m, out)
-    assert out.is_file() and list(tmp_path.glob("*.tmp")) == []
+    out = tmp_path / "staging" / "r10_staging_manifest.json"
+    g.write_r10_staging_manifest(m, out, staging_root=tmp_path / "staging")
+    assert out.is_file() and list(out.parent.glob("*.tmp")) == []
 
 
 def test_ac01_rejects_live_private_traversal_and_raw_capture_paths() -> None:
@@ -220,7 +222,9 @@ def test_ac08_non_tuple_keyframe_indices_raise_contract_error() -> None:
 def test_ac08_str_output_path_raises_contract_error() -> None:
     m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
     with pytest.raises(g.R10StagingPathError):
-        g.write_r10_staging_manifest(m, cast(Any, "out.json"))
+        g.write_r10_staging_manifest(
+            m, cast(Any, "out.json"), staging_root=Path("staging")
+        )
 
 
 def test_non_iterable_bundles_raise_the_contract_error() -> None:
@@ -274,7 +278,9 @@ def test_digest_verifier_returns_false_on_a_malformed_seal_or_payload() -> None:
         assert g.verify_r10_staging_manifest_digest(bad) is False
     with pytest.raises(g.R10StagingContractError):
         g.write_r10_staging_manifest(
-            replace(m, manifest_sha256=cast(Any, 5)), Path("unused.json")
+            replace(m, manifest_sha256=cast(Any, 5)),
+            Path("unused.json"),
+            staging_root=Path("staging"),
         )
 
 
@@ -297,7 +303,71 @@ def test_forged_manifest_payload_with_valid_hex_seal_is_rejected(
     for forged in (forged_live, forged_mode, forged_clubs):
         assert g.verify_r10_staging_manifest_digest(forged) is False
         with pytest.raises(g.R10StagingContractError):
-            g.write_r10_staging_manifest(forged, tmp_path / "forged.json")
+            g.write_r10_staging_manifest(
+                forged, tmp_path / "forged.json", staging_root=tmp_path
+            )
+
+
+def _reseal(
+    m: g.R10StagingIngestManifestV1, **changes: object
+) -> g.R10StagingIngestManifestV1:
+    body = asdict(m)
+    body.pop("manifest_sha256", None)
+    body.update(changes)
+    seal = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    return replace(m, **changes, manifest_sha256=seal)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"write_mode": "live"},
+        {"live_datastore_write_permitted": True},
+        {"schema_version": "r10-live-ingest-manifest/9"},
+        {"coordinate_frame": "y_up_lh"},
+        {"units": "imperial"},
+        {"clubs": {}},
+    ],
+)
+def test_resealed_invariant_forgery_fails_the_verifier_and_the_writer(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    forged = _reseal(m, **changes)
+    assert forged.manifest_sha256 != m.manifest_sha256
+    assert g.verify_r10_staging_manifest_digest(forged) is False
+    with pytest.raises(g.R10StagingContractError):
+        g.write_r10_staging_manifest(
+            forged,
+            tmp_path / "staging" / "r10" / "MANIFEST.json",
+            staging_root=tmp_path / "staging",
+        )
+
+
+def test_writer_confines_the_destination_to_the_staging_root(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    root = tmp_path / "staging"
+    for outside in (
+        tmp_path / "live" / "datastore" / "MANIFEST.json",
+        root / ".." / "live" / "datastore" / "MANIFEST.json",
+        root,
+    ):
+        with pytest.raises(g.R10StagingPathError):
+            g.write_r10_staging_manifest(m, outside, staging_root=root)
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(
+            m, root / "MANIFEST.json", staging_root=cast(Any, str(root))
+        )
+    written = g.write_r10_staging_manifest(
+        m, root / "r10" / "MANIFEST.json", staging_root=root
+    )
+    payload = json.loads(written.read_text(encoding="utf-8"))
+    assert payload["write_mode"] == "staging_only"
+    assert payload["live_datastore_write_permitted"] is False
 
 
 @pytest.mark.parametrize(
