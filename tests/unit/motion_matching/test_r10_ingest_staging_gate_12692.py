@@ -10,6 +10,8 @@ import pytest
 
 from src.shared.python.motion_matching import r10_ingest_staging_gate as g
 
+pytestmark = pytest.mark.unit
+
 PINNED_SHA = "1" * 64
 IRON_SHA = "2" * 64
 
