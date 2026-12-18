@@ -261,6 +261,8 @@ def verify_appearance_only_parity(
     for lbl, snap in (("baseline", baseline), ("candidate", candidate)):
         if isinstance(snap.nq, bool):
             raise TypeError(f"{lbl}.nq must not be bool")
+        if not isinstance(snap.nq, (int, np.integer)):
+            raise FaceStagingContractError(f"{lbl}.nq has the wrong type")
         _chk(snap.nq == settings.expected_nq, f"{lbl}.nq != {settings.expected_nq}")
         mass = _req_f64(snap.body_mass_kg, f"{lbl}.body_mass_kg")
         _chk(mass.ndim == 1 and bool(np.all(mass > 0.0)), "body_mass_kg <= 0")
@@ -294,6 +296,12 @@ def write_staging_manifest(
     _check_type(staging_dir, Path, "staging_dir")
     _check_type(texture_ref, StagedTextureRef, "texture_ref")
     _check_type(settings, StagingOrchestratorSettings, "settings")
+    _check_type(texture_ref.rel_posix_path, str, "texture_ref.rel_posix_path")
+    _check_type(texture_ref.sha256, str, "texture_ref.sha256")
+    _check_type(texture_ref.color_space, str, "texture_ref.color_space")
+    _check_type(texture_ref.normal_source, str, "texture_ref.normal_source")
+    _check_type(texture_ref.license_spdx, str, "texture_ref.license_spdx")
+    _chk(type(texture_ref.byte_size) is int, "texture_ref.byte_size has the wrong type")
     _chk(bool(_SLUG_RE.match(golfer_slug)), "golfer_slug invalid")
     _chk(".." not in staging_dir.parts, "staging")
     res = staging_dir.resolve()

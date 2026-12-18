@@ -392,3 +392,42 @@ def test_wrong_typed_arguments_raise_contract_error(
     s, qc, fit, phys, tex = _fixture(tmp_path)
     with pytest.raises(m.FaceStagingContractError):
         call(s, qc, fit, phys, tex, tmp_path)
+
+
+def test_texture_ref_string_fields_must_be_str(tmp_path: Path) -> None:
+    """Non-str StagedTextureRef fields fail closed with the contract error."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    for fields in (
+        {"sha256": 7},
+        {"sha256": None},
+        {"rel_posix_path": 5},
+        {"rel_posix_path": ["albedo_lin.bin"]},
+        {"color_space": 3},
+        {"normal_source": ["canonical_cc0"]},
+        {"license_spdx": None},
+        {"byte_size": True},
+        {"byte_size": "28"},
+        {"byte_size": 28.0},
+    ):
+        with pytest.raises(m.FaceStagingContractError):
+            m.run_staged_face_match(
+                "golfer_alpha",
+                tmp_path,
+                qc,
+                fit,
+                phys,
+                phys,
+                replace(tex, **cast(Any, fields)),
+                s,
+            )
+
+
+def test_non_scalar_or_float_nq_is_a_contract_error_not_numpy_value_error(
+    tmp_path: Path,
+) -> None:
+    """A non-scalar/non-int nq raises FaceStagingContractError, never raw NumPy errors."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    for bad_nq in (np.array([52, 52]), 52.0, "52", None):
+        bad = replace(phys, nq=cast(Any, bad_nq))
+        with pytest.raises(m.FaceStagingContractError):
+            m.verify_appearance_only_parity(bad, phys, s)
