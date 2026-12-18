@@ -39,6 +39,10 @@ REQUIRED_SEGMENTS: tuple[str, ...] = (
     "foot_r",
 )
 ALLOWED_CAPTURE_IDS: frozenset[str] = frozenset({"capture-A", "capture-B", "capture-O"})
+SCHEMA_VERSION: str = "simscape-appearance/1"
+MODEL_NQ: int = 52
+FOOT_SYMMETRY_ATOL_M: float = 1.0e-9
+MOI_TRIANGLE_SLACK_KGM2: float = 1.0e-12
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -62,6 +66,23 @@ def ensure(condition: bool, message: str) -> None:
         raise SimscapeEvidenceBundleError(message)
 
 
+def _settings_number(val: Any, name: str) -> float:
+    """Return a settings field as a float, rejecting bools and non-numbers."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise TypeError(f"BundleVerificationSettings.{name} must be a real number")
+    fval = float(val)
+    require(math.isfinite(fval), f"BundleVerificationSettings.{name} !finite")
+    return fval
+
+
+def _settings_px(val: Any, name: str) -> int:
+    """Return a pixel-count settings field, rejecting bools and floats."""
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise TypeError(f"BundleVerificationSettings.{name} must be an int")
+    require(val > 0, f"BundleVerificationSettings.{name} <= 0")
+    return int(val)
+
+
 @dataclass(frozen=True)
 class BundleVerificationSettings:
     """Thresholds and tolerances for R2025b Simscape evidence verification."""
@@ -72,6 +93,19 @@ class BundleVerificationSettings:
     so3_atol: float = 1.0e-12
     inertia_atol: float = 1.0e-12
     min_preset_visual_diff: float = 1.0e-3
+
+    def __post_init__(self) -> None:
+        """Reject caller thresholds that would weaken the fail-closed gates."""
+        ratio = _settings_number(self.min_trunk_ml_ap_ratio, "min_trunk_ml_ap_ratio")
+        require(ratio >= 1.0, "min_trunk_ml_ap_ratio < 1.0")
+        so3 = _settings_number(self.so3_atol, "so3_atol")
+        require(so3 > 0.0, "so3_atol <= 0")
+        inertia = _settings_number(self.inertia_atol, "inertia_atol")
+        require(inertia > 0.0, "inertia_atol <= 0")
+        visual = _settings_number(self.min_preset_visual_diff, "min_preset_visual_diff")
+        require(visual > 0.0, "min_preset_visual_diff <= 0")
+        _settings_px(self.min_viewport_width_px, "min_viewport_width_px")
+        _settings_px(self.min_viewport_height_px, "min_viewport_height_px")
 
 
 @dataclass(frozen=True)
@@ -149,8 +183,13 @@ def read_verified_png_ihdr(
 ) -> tuple[int, int]:
     """Verify confined relative PNG path, SHA-256 digest, and IHDR viewport."""
     require(isinstance(rel_path, str) and bool(rel_path), "Empty PNG path")
-    bad = rel_path.startswith("/") or "\\" in rel_path or ":" in rel_path
-    require(not bad and ".." not in rel_path.split("/"), f"Bad path: {rel_path}")
+    bad = (
+        "\x00" in rel_path
+        or rel_path.startswith("/")
+        or "\\" in rel_path
+        or ":" in rel_path
+    )
+    require(not bad and ".." not in rel_path.split("/"), f"Bad path: {rel_path!r}")
     h_ok = isinstance(sha256, str) and len(sha256) == 64
     require(h_ok and all(c in "0123456789abcdefABCDEF" for c in sha256), "Bad SHA")
     root = bundle_dir.resolve()
@@ -180,6 +219,7 @@ def _validate_receipt(
             or not entry["id"]
         ):
             raise SimscapeEvidenceBundleError(f"Bad catalog item {idx}")
+        require(entry["id"] not in ids, f"Duplicate catalog id: {entry['id']}")
         ids.append(entry["id"])
 
     rec = _read_json(bundle_dir / "r2025b_receipt.json", "r2025b_receipt")
@@ -221,7 +261,11 @@ def _validate_preset(
     float,
     float,
 ]:
+    require(
+        preset.get("schema_version") == SCHEMA_VERSION, f"{lbl}: bad schema_version"
+    )
     require(preset.get("coordinate_frame") == "z_up_rh", f"{lbl}: bad frame")
+
     require(preset.get("units") == "SI_meters", f"{lbl}: bad units")
     no_d = (
         preset.get("fallback_applied") is not True
@@ -262,12 +306,14 @@ def _validate_preset(
         ap, ml, si = ext_map[ft]
         require(ap > ml > si > 0.0, f"{lbl}.{ft}: e_AP > e_ML > e_SI > 0")
     require(
-        float(np.max(np.abs(ext_map["foot_l"] - ext_map["foot_r"]))) <= 1.0e-9,
+        float(np.max(np.abs(ext_map["foot_l"] - ext_map["foot_r"])))
+        <= FOOT_SYMMETRY_ATOL_M,
         "Foot asym",
     )
 
     dyn = _as_dict(preset.get("dynamics"), f"{lbl}.dynamics")
-    require(_sint(dyn.get("nq"), f"{lbl}.nq") == 52, "nq != 52")
+    require(_sint(dyn.get("nq"), f"{lbl}.nq") == MODEL_NQ, "nq != 52")
+
     bodies = _as_dict(dyn.get("bodies"), f"{lbl}.bodies")
     dyn_map: dict[str, tuple[float, np.ndarray, np.ndarray]] = {}
     for seg in REQUIRED_SEGMENTS:
@@ -280,7 +326,11 @@ def _validate_preset(
         require(float(np.max(np.abs(moi - moi.T))) <= cfg.inertia_atol, f"{seg}: !sym")
         eigs = np.linalg.eigvalsh(0.5 * (moi + moi.T))
         require(bool(np.all(eigs > 0.0)), f"{lbl}.{seg}: moi !SPD")
-        require(float(eigs[0] + eigs[1]) >= float(eigs[2]) - 1.0e-12, f"{seg}: moi tri")
+        require(
+            float(eigs[0] + eigs[1]) >= float(eigs[2]) - MOI_TRIANGLE_SLACK_KGM2,
+            f"{seg}: moi tri",
+        )
+
         dyn_map[seg] = (m, com, moi)
     return mats, axes_map, dyn_map, th_r, pe_r
 
@@ -291,6 +341,8 @@ def verify_simscape_evidence_bundle(
     """Verify an on-disk R2025b Simscape GS3DX appearance evidence bundle."""
     require(isinstance(bundle_dir, Path), "bundle_dir must be pathlib.Path", TypeError)
     require(bundle_dir.is_dir(), f"bundle_dir missing: {bundle_dir}")
+    ok_cfg = settings is None or isinstance(settings, BundleVerificationSettings)
+    require(ok_cfg, "settings must be a BundleVerificationSettings", TypeError)
     cfg = settings if settings is not None else BundleVerificationSettings()
 
     m_ver, cap_id, cat_count, viewport_px = _validate_receipt(bundle_dir, cfg)

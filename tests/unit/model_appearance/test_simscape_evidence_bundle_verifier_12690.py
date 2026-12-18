@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from src.shared.python.model_appearance.simscape_evidence_bundle_verifier import (
+    FOOT_SYMMETRY_ATOL_M,
+    MODEL_NQ,
     REQUIRED_MATERIALS,
     REQUIRED_SEGMENTS,
     BundleVerificationSettings,
@@ -168,3 +170,88 @@ def test_module_is_python_o_safe_without_bare_asserts() -> None:
 
     tree = ast.parse(Path(mod.__file__).read_text(encoding="utf-8"))
     assert [n for n in ast.walk(tree) if isinstance(n, ast.Assert)] == []
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value", "exc"),
+    [
+        ("inertia_atol", float("inf"), SimscapeEvidenceBundleError),
+        ("inertia_atol", 0.0, SimscapeEvidenceBundleError),
+        ("inertia_atol", float("nan"), SimscapeEvidenceBundleError),
+        ("inertia_atol", "1e-12", TypeError),
+        ("inertia_atol", True, TypeError),
+        ("so3_atol", -1.0e-12, SimscapeEvidenceBundleError),
+        ("so3_atol", None, TypeError),
+        ("min_preset_visual_diff", -1.0, SimscapeEvidenceBundleError),
+        ("min_preset_visual_diff", 0.0, SimscapeEvidenceBundleError),
+        ("min_preset_visual_diff", False, TypeError),
+        ("min_trunk_ml_ap_ratio", 0.5, SimscapeEvidenceBundleError),
+        ("min_trunk_ml_ap_ratio", float("inf"), SimscapeEvidenceBundleError),
+        ("min_trunk_ml_ap_ratio", "1.15", TypeError),
+        ("min_viewport_width_px", -1, SimscapeEvidenceBundleError),
+        ("min_viewport_height_px", 0, SimscapeEvidenceBundleError),
+        ("min_viewport_height_px", 480.0, TypeError),
+        ("min_viewport_width_px", False, TypeError),
+    ],
+)
+def test_settings_reject_unsafe_thresholds(
+    field: str, bad_value: object, exc: type[Exception]
+) -> None:
+    with pytest.raises(exc):
+        BundleVerificationSettings(**{field: bad_value})  # type: ignore[arg-type]
+
+
+def test_verifier_rejects_non_settings_object(tmp_path: Path) -> None:
+    bundle = _seed_bundle(tmp_path)
+    with pytest.raises(TypeError, match="BundleVerificationSettings"):
+        verify_simscape_evidence_bundle(bundle, "x")  # type: ignore[arg-type]
+
+
+def test_rejects_nul_byte_in_render_path(tmp_path: Path) -> None:
+    bundle = _seed_bundle(tmp_path)
+    rec = json.loads((bundle / "r2025b_receipt.json").read_text(encoding="utf-8"))
+    rec["simscape_render_png"] = "a\x00.png"
+    (bundle / "r2025b_receipt.json").write_text(json.dumps(rec), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="Bad path"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+@pytest.mark.parametrize("mutation", ["foreign", "missing"])
+def test_rejects_unpinned_schema_version(tmp_path: Path, mutation: str) -> None:
+    bundle = _seed_bundle(tmp_path)
+    preset = json.loads((bundle / "preset_a.json").read_text(encoding="utf-8"))
+    if mutation == "missing":
+        del preset["schema_version"]
+    else:
+        preset["schema_version"] = "bogus/9"
+    (bundle / "preset_a.json").write_text(json.dumps(preset), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="schema_version"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+def test_rejects_duplicate_catalog_ids(tmp_path: Path) -> None:
+    bundle = _seed_bundle(tmp_path)
+    (bundle / "deferred_catalog.json").write_text(
+        json.dumps({"items": [{"id": "R9C-01"}, {"id": "R9C-01"}]}), encoding="utf-8"
+    )
+    with pytest.raises(SimscapeEvidenceBundleError, match="[Dd]uplicate"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+def test_rejects_nq_not_equal_to_model_constant(tmp_path: Path) -> None:
+    bundle = _seed_bundle(tmp_path)
+    preset = json.loads((bundle / "preset_a.json").read_text(encoding="utf-8"))
+    preset["dynamics"]["nq"] = MODEL_NQ + 1
+    (bundle / "preset_a.json").write_text(json.dumps(preset), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="nq"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+def test_rejects_foot_asymmetry_beyond_named_constant(tmp_path: Path) -> None:
+    bundle = _seed_bundle(tmp_path)
+    preset = json.loads((bundle / "preset_a.json").read_text(encoding="utf-8"))
+    preset["segments"]["foot_r"]["semi_axes_m"] = [0.138, 0.050 + 1.0e-8, 0.034]
+    (bundle / "preset_a.json").write_text(json.dumps(preset), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="Foot asym"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+    assert FOOT_SYMMETRY_ATOL_M <= 1.0e-8
