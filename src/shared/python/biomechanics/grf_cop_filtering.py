@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import TypeAlias
 
@@ -24,12 +24,17 @@ from src.shared.python.biomechanics.grf_cop_physics import (
 
 __all__ = [
     "FilterProvenance", "FilteredGrfCopStream", "GrfHysteresisConfig", "HysteresisGateResult",
-    "RawWrenchCopStream", "compute_raw_fz_hysteresis", "process_grf_cop_stream", "zero_phase_filter_wrench_6d",
+    "RawWrenchCopStream", "compute_raw_fz_hysteresis", "filter_wrench_per_stance", "process_grf_cop_stream",
+    "stance_intervals", "zero_phase_filter_wrench_6d",
 ]
 
 Array: TypeAlias = NDArray[np.float64]
 Vec3: TypeAlias = tuple[float, float, float]
 Point2D: TypeAlias = tuple[float, float]
+
+_DUAL_PASS_MODE = "zero_phase_butterworth_2nd_dual_pass"
+_PER_STANCE_MODE = _DUAL_PASS_MODE + "_per_stance"
+_RAW_FALLBACK_MODE = "raw_fallback"
 
 
 def _finite_nonneg(value: float, name: str) -> float:
@@ -251,10 +256,96 @@ def zero_phase_filter_wrench_6d(times_s: ArrayLike, wrench_6d: ArrayLike | None 
         if strict_nyquist: raise SinglePlateNyquistError(f"design cutoff {design_hz:.4f} Hz >= 0.95 * Nyquist {0.95 * nyq:.4f} Hz")
         reason = "nyquist_exceeded"
     else: reason = ""
-    prov = FilterProvenance("raw_fallback" if reason else "zero_phase_butterworth_2nd_dual_pass", not reason, cutoff, design_hz, int(order), 2, fs, int(t.size), reason, min_samples)
+    prov = FilterProvenance(_RAW_FALLBACK_MODE if reason else _DUAL_PASS_MODE, not reason, cutoff, design_hz, int(order), 2, fs, int(t.size), reason, min_samples)
     if reason: return w.copy(), prov
     sos = signal.butter(int(order), design_hz, fs=fs, btype="low", output="sos")
     return np.asarray(signal.sosfiltfilt(sos, w, axis=0), dtype=np.float64), prov
+
+# fmt: on
+def _as_contact_mask(in_contact: ArrayLike | None, n: int | None) -> NDArray[np.bool_]:
+    """Precondition: a 1-D boolean contact mask (of length ``n`` when given)."""
+    if in_contact is None:
+        raise GrfCopContractError("in_contact must be a 1-D boolean sequence, got None")
+    mask = np.asarray(in_contact)
+    if mask.ndim != 1 or mask.dtype != np.bool_:
+        raise GrfCopContractError(
+            "in_contact must be a 1-D boolean sequence, "
+            f"got dtype {mask.dtype} shape {mask.shape}"
+        )
+    if n is not None and mask.size != n:
+        raise GrfCopContractError(f"in_contact must have length {n}, got {mask.size}")
+    return mask
+
+
+def stance_intervals(in_contact: ArrayLike) -> tuple[tuple[int, int], ...]:
+    """Return the half-open ``(start, stop)`` runs where ``in_contact`` is True."""
+    mask = _as_contact_mask(in_contact, None)
+    padded = np.concatenate(([False], mask, [False])).astype(np.int8)
+    edges = np.diff(padded)
+    starts, stops = np.flatnonzero(edges > 0), np.flatnonzero(edges < 0)
+    return tuple((int(a), int(b)) for a, b in zip(starts, stops, strict=True))
+
+
+def filter_wrench_per_stance(
+    times_s: ArrayLike,
+    wrench_6d: ArrayLike,
+    in_contact: ArrayLike,
+    *,
+    effective_cutoff_hz: float,
+    fs_hz: float | None = None,
+) -> tuple[Array, FilterProvenance]:
+    """Zero-phase filter the 6-D wrench within each stance interval (#15776 WP-3).
+
+    Each contiguous ``in_contact`` run is filtered on its own (dual-pass Butterworth
+    with the filter's own edge padding), at the sample rate of the whole series, so
+    stance load is never smeared into flight frames and the stance edges are not
+    pulled toward the zero flight load. Flight frames keep the raw wrench. A run
+    too short to filter keeps its raw samples; the provenance ``fallback_reason``
+    records how many runs fell back and why (``"short_span:1/2"``). With no stance
+    run the result is an explicit raw fallback (``"no_stance"``). ``fs_hz``, when
+    given, is the known sample rate (otherwise it is derived from ``times_s``).
+
+    Preconditions (``GrfCopContractError``/``ValueError``): finite strictly
+    increasing ``times_s``; finite ``wrench_6d`` of shape ``(T, 6)``; a boolean
+    ``in_contact`` of length ``T``. Postcondition: the returned wrench has the
+    input shape and equals the input on every flight frame.
+    """
+    t = _validate_times(times_s)
+    w = _as_f64(wrench_6d, "wrench_6d")
+    if w.shape != (t.size, 6):
+        raise GrfCopContractError(f"wrench_6d must be finite with shape ({t.size}, 6)")
+    mask = _as_contact_mask(in_contact, t.size)
+    _, base = zero_phase_filter_wrench_6d(
+        t, w, fs_hz=fs_hz, effective_cutoff_hz=effective_cutoff_hz
+    )
+    out = w.copy()
+    runs = stance_intervals(mask)
+    if not runs or base.sample_rate_hz <= 0.0:
+        reason = "no_stance" if not runs else base.fallback_reason
+        return out, replace(
+            base, mode=_RAW_FALLBACK_MODE, applied=False, fallback_reason=reason
+        )
+    fallbacks: dict[str, int] = {}
+    for start, stop in runs:
+        seg, prov = zero_phase_filter_wrench_6d(
+            t[start:stop],
+            w[start:stop],
+            fs_hz=base.sample_rate_hz,
+            effective_cutoff_hz=effective_cutoff_hz,
+        )
+        out[start:stop] = seg
+        if not prov.applied:
+            fallbacks[prov.fallback_reason] = fallbacks.get(prov.fallback_reason, 0) + 1
+    applied = sum(fallbacks.values()) < len(runs)
+    reason = "; ".join(
+        f"{why}:{count}/{len(runs)}" for why, count in sorted(fallbacks.items())
+    )
+    mode = _PER_STANCE_MODE if applied else _RAW_FALLBACK_MODE
+    return out, replace(base, mode=mode, applied=applied, fallback_reason=reason)
+
+
+# fmt: off
+
 
 def _process_raw_wrench_stream(wrench_6d: ArrayLike, *, fs_hz: float, config: GrfHysteresisConfig, cutoff_hz: float, origin: Vec3, ground_z: float) -> RawWrenchCopStream:
     """Gate, filter and derive plane-z CoP from a raw (T, 6) wrench series (NaN when inactive)."""
@@ -263,8 +354,9 @@ def _process_raw_wrench_stream(wrench_6d: ArrayLike, *, fs_hz: float, config: Gr
     w = _as_f64(wrench_6d, "wrench_6d")
     if w.ndim != 2 or w.shape[1] != 6 or w.shape[0] < 1: raise GrfCopContractError(f"wrench_6d must have shape (T>=1, 6), got {w.shape}")
     n = w.shape[0]; t = np.arange(n, dtype=np.float64) / fs
-    filt_w, prov = zero_phase_filter_wrench_6d(t, w, fs_hz=fs, effective_cutoff_hz=cutoff_hz)
     cfg = config if config is not None else GrfHysteresisConfig(); rel = cfg.release_n
+    stance = compute_raw_fz_hysteresis(t, w[:, 2], cfg).in_contact
+    filt_w, prov = filter_wrench_per_stance(t, w, stance, effective_cutoff_hz=cutoff_hz, fs_hz=fs)
     gate = compute_raw_fz_hysteresis(t, w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     active = np.asarray(gate.in_contact, dtype=np.bool_) & (w[:, 2] > rel) & (filt_w[:, 2] > rel)
     alpha = np.asarray(gate.gate_alpha, dtype=np.float64)
@@ -363,7 +455,8 @@ def process_grf_cop_stream(
         raw_cops.append(r_cop)
         centroids.append(compute_pressure_centroid(fc, ground_z=ground_z))
 
-    filt_w, prov = zero_phase_filter_wrench_6d(t, raw_w, effective_cutoff_hz=cutoff_hz)
+    stance = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg).in_contact
+    filt_w, prov = filter_wrench_per_stance(t, raw_w, stance, effective_cutoff_hz=cutoff_hz)
     gate = compute_raw_fz_hysteresis(t, raw_w[:, 2], cfg, filtered_fz_n=filt_w[:, 2])
     g_raw_cops, filt_cops, bos_v, bos_m, states = [], [], [], [], []
     for idx, fc in enumerate(contacts_by_frame):
