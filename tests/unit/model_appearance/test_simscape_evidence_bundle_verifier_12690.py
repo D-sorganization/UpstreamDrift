@@ -314,3 +314,25 @@ def test_large_finite_inertia_atol_cannot_hide_cross_preset_drift(
 def test_settings_reject_huge_integers_with_the_contract_error(field: str) -> None:
     with pytest.raises(SimscapeEvidenceBundleError):
         BundleVerificationSettings(**{field: 10**400})
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["mass_kg", "semi_axes_m", "rgba", "moi_overflow"],
+)
+def test_preset_json_huge_integers_raise_contract_error(
+    tmp_path: Path, mutation: str
+) -> None:
+    bundle = _seed_bundle(tmp_path)
+    preset_a = json.loads((bundle / "preset_a.json").read_text(encoding="utf-8"))
+    if mutation == "mass_kg":
+        preset_a["dynamics"]["bodies"]["thorax"]["mass_kg"] = 10**400
+    elif mutation == "semi_axes_m":
+        preset_a["segments"]["thorax"]["semi_axes_m"] = [10**400, 0.168, 0.240]
+    elif mutation == "rgba":
+        preset_a["materials"]["skin"][0] = 10**400
+    else:
+        preset_a["dynamics"]["bodies"]["thorax"]["moi_kgm2"][0][0] = 1e308
+    (bundle / "preset_a.json").write_text(json.dumps(preset_a), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())

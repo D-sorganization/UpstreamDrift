@@ -156,7 +156,10 @@ class EvidenceBundleReport:
 
 def _flt(val: Any, lbl: str) -> float:
     require(isinstance(val, (int, float)) and not isinstance(val, bool), f"{lbl} !num")
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError:
+        raise SimscapeEvidenceBundleError(f"{lbl} out of float64 range") from None
     require(math.isfinite(fval), f"{lbl} !finite")
     return fval
 
@@ -207,7 +210,12 @@ def compute_rotated_support_extents_m(
     require(float(np.max(np.abs(rot.T @ rot - np.eye(3)))) <= so3_atol, "R^T R != I")
     require(abs(float(np.linalg.det(rot)) - 1.0) <= so3_atol, "det(R) != 1")
     ext = np.sqrt(np.sum((rot * ax[np.newaxis, :]) ** 2, axis=1))
-    ensure(ext.shape == (3,) and bool(np.all(ext > 0.0)), "Bad extents")
+    ensure(
+        ext.shape == (3,)
+        and bool(np.all(np.isfinite(ext)))
+        and bool(np.all(ext > 0.0)),
+        "Bad extents",
+    )
     return ext
 
 
@@ -357,8 +365,16 @@ def _validate_preset(
         com = _vec(b.get("com_m"), 3, f"{lbl}.{seg}.com_m")
         moi = _mat3(b.get("moi_kgm2"), f"{lbl}.{seg}.moi_kgm2")
         require(float(np.max(np.abs(moi - moi.T))) <= cfg.inertia_atol, f"{seg}: !sym")
-        eigs = np.linalg.eigvalsh(0.5 * (moi + moi.T))
-        require(bool(np.all(eigs > 0.0)), f"{lbl}.{seg}: moi !SPD")
+        sym = 0.5 * moi + 0.5 * moi.T
+        require(bool(np.all(np.isfinite(sym))), f"{lbl}.{seg}: moi !finite")
+        try:
+            eigs = np.linalg.eigvalsh(sym)
+        except np.linalg.LinAlgError as exc:
+            raise SimscapeEvidenceBundleError(f"{lbl}.{seg}: moi eig fail") from exc
+        require(
+            bool(np.all(np.isfinite(eigs))) and bool(np.all(eigs > 0.0)),
+            f"{lbl}.{seg}: moi !SPD",
+        )
         require(
             float(eigs[0] + eigs[1]) >= float(eigs[2]) - MOI_TRIANGLE_SLACK_KGM2,
             f"{seg}: moi tri",
