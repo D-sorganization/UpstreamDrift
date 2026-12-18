@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,6 +18,7 @@ _I64 = NDArray[np.int64]
 _ROOT = Path(__file__).resolve().parents[4]
 _SLUG_RE = re.compile(r"^[a-z0-9_]+$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_MANIFEST_NAME = "MANIFEST.json"
 
 
 class FaceStagingContractError(ValueError):
@@ -207,6 +209,11 @@ def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F
     )
     if isinstance(raw, bool) or arr.dtype == np.bool_ or has_obj_bool:
         raise TypeError(f"{name} must not be bool")
+    has_obj_complex = arr.dtype == object and any(
+        isinstance(x, (complex, np.complexfloating)) for x in arr.ravel()
+    )
+    if np.iscomplexobj(arr) or has_obj_complex:
+        raise FaceStagingContractError(f"{name} must be real, not complex")
     try:
         out = np.asarray(raw, dtype=np.float64)
     except OverflowError as exc:
@@ -327,6 +334,22 @@ def verify_appearance_only_parity(
         _chk(ba.shape == ca.shape and np.allclose(ba, ca, atol=atol, rtol=0.0), f)
 
 
+def _check_rel_posix_path(rel: str) -> None:
+    """Require a relative POSIX path with no empty, '.' or '..' parts, not the manifest."""
+    _chk("\\" not in rel, "backslash in rel_posix_path")
+    _chk("\x00" not in rel, "NUL in rel_posix_path")
+    _chk(
+        not rel.startswith("/") and not PureWindowsPath(rel).drive,
+        "rel_posix_path absolute",
+    )
+    parts = rel.split("/")
+    _chk(all(p not in ("", ".", "..") for p in parts), "rel_posix_path has bad parts")
+    _chk(
+        not (len(parts) == 1 and parts[0].casefold() == _MANIFEST_NAME.casefold()),
+        "rel_posix_path must not name the manifest",
+    )
+
+
 def write_staging_manifest(
     golfer_slug: str,
     staging_dir: Path,
@@ -359,7 +382,7 @@ def write_staging_manifest(
         )
     else:
         _chk(fallback_reason is None, "fallback_reason must be None without fallback")
-    _chk(bool(_SLUG_RE.match(golfer_slug)), "golfer_slug invalid")
+    _chk(bool(_SLUG_RE.fullmatch(golfer_slug)), "golfer_slug invalid")
     _chk(".." not in staging_dir.parts, "staging")
     res = staging_dir.resolve()
     try:
@@ -375,11 +398,12 @@ def write_staging_manifest(
     _chk(texture_ref.normal_source in settings.allowed_normal_sources, "normal_source")
     _chk(texture_ref.license_spdx in settings.allowed_spdx_licenses, "license_spdx")
     rel = texture_ref.rel_posix_path
-    _chk(bool(_HEX64_RE.match(texture_ref.sha256)) and ".." not in rel, "ref")
-    _chk("\\" not in rel, "backslash in rel_posix_path")
-    _chk("\x00" not in rel, "NUL in rel_posix_path")
+    _chk(bool(_HEX64_RE.fullmatch(texture_ref.sha256)), "ref")
+    _check_rel_posix_path(rel)
+    mp = res / _MANIFEST_NAME
     tp = (res / rel).resolve()
     _chk(res in tp.parents and tp.is_file(), "staged texture missing")
+    _chk(tp != mp.resolve(), "staged texture must not be the manifest")
     data = tp.read_bytes()
     h = hashlib.sha256(data).hexdigest()
     _chk(len(data) == texture_ref.byte_size and h == texture_ref.sha256, "digest")
@@ -393,8 +417,9 @@ def write_staging_manifest(
         "texture": asdict(texture_ref),
         "used_fallback": used_fallback,
     }
-    mp = res / "MANIFEST.json"
-    mp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = res / f".{_MANIFEST_NAME}.tmp"
+    tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, mp)
     return mp
 
 

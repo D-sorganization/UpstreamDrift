@@ -537,3 +537,68 @@ def test_manifest_fallback_fields_are_validated(tmp_path: Path) -> None:
     ok = m.write_staging_manifest("golfer_alpha", tmp_path, tex, s, True, "low_sface")
     man = json.loads(ok.read_text(encoding="utf-8"))
     assert man["used_fallback"] is True and man["fallback_reason"] == "low_sface"
+
+
+def test_complex_arrays_are_refused_not_silently_cast(tmp_path: Path) -> None:
+    """A complex fit or physics array must fail closed, not lose its imaginary part."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    err = m.FaceStagingContractError
+    for bad_fit in (
+        replace(fit, shape_basis_m=cast(Any, fit.shape_basis_m + 5j)),
+        replace(fit, v_base_m=cast(Any, fit.v_base_m + 1e9j)),
+        replace(fit, falloff_mask=fit.falloff_mask.astype(np.complex128)),
+    ):
+        with pytest.raises(err, match="complex"):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, qc, bad_fit, phys, phys, tex, s
+            )
+        assert not (tmp_path / "MANIFEST.json").exists()
+    for bad_phys in (
+        replace(phys, body_mass_kg=cast(Any, phys.body_mass_kg + 1e6j)),
+        replace(phys, jnt_range_rad=phys.jnt_range_rad.astype(np.complex64)),
+        replace(phys, body_inertia_kgm2=cast(Any, complex(1, 0))),
+    ):
+        with pytest.raises(err, match="complex"):
+            m.verify_appearance_only_parity(bad_phys, phys, s)
+
+
+def test_texture_path_must_be_a_safe_relative_non_manifest_path(tmp_path: Path) -> None:
+    """rel_posix_path is relative, has no empty/./.. parts and is never the manifest."""
+    s, _, _, _, tex = _fixture(tmp_path)
+    raw = b"clean-room-cc0-linear-albedo"
+    (tmp_path / "MANIFEST.json").write_bytes(raw)
+    (tmp_path / "alias.bin").symlink_to(tmp_path / "MANIFEST.json")
+    abs_in_staging = (tmp_path / "albedo_lin.bin").as_posix()
+    for rel in (
+        "MANIFEST.json",
+        "manifest.JSON",
+        "alias.bin",
+        abs_in_staging,
+        "./albedo_lin.bin",
+        "sub//albedo_lin.bin",
+        "C:albedo_lin.bin",
+    ):
+        with pytest.raises(m.FaceStagingContractError):
+            m.write_staging_manifest(
+                "golfer_alpha",
+                tmp_path,
+                replace(tex, rel_posix_path=rel),
+                s,
+                False,
+                None,
+            )
+        assert (tmp_path / "MANIFEST.json").read_bytes() == raw
+    (tmp_path / "MANIFEST.json").unlink()
+    ok = m.write_staging_manifest("golfer_alpha", tmp_path, tex, s, False, None)
+    man = json.loads(ok.read_text(encoding="utf-8"))
+    assert man["texture"]["rel_posix_path"] == "albedo_lin.bin"
+    assert (
+        hashlib.sha256((tmp_path / "albedo_lin.bin").read_bytes()).hexdigest()
+        == tex.sha256
+    )
+
+
+def test_golfer_slug_with_trailing_newline_is_refused(tmp_path: Path) -> None:
+    s, _, _, _, tex = _fixture(tmp_path)
+    with pytest.raises(m.FaceStagingContractError, match="golfer_slug"):
+        m.write_staging_manifest("golfer_alpha\n", tmp_path, tex, s, False, None)
