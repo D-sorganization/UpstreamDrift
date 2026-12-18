@@ -30,6 +30,18 @@ _CANONICAL_CLUB_ORDER: tuple[str, str] = ("canonical_driver", "canonical_7iron")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SCHEMA_VERSION = "1.0.0"
 _NEXT_BLOCKED_SLICE = "ml_ws_10_13787_blocked_on_13758"
+#: Largest integer magnitude a float64 represents exactly; larger integer knots
+#: would collide in the ``<f8`` digest.
+_MAX_EXACT_INT = 2**53
+#: Rejection reasons from submission flags that a sealed row does not carry, in
+#: the order the evaluator emits them (they always precede the metric reasons).
+_FLAG_REASONS: tuple[str, ...] = (
+    "non_native_replay_engine",
+    "native_replay_unverified",
+    "rk4_anchor_unverified",
+    "ood_flagged",
+    "warm_not_converged",
+)
 
 
 class BenchmarkLedgerContractError(ValueError):
@@ -138,6 +150,42 @@ def _require_bounded_int(value: object, name: str) -> int:
     return coerced
 
 
+def _require_str(value: object, name: str) -> str:
+    if type(value) is not str:
+        raise BenchmarkLedgerContractError(
+            f"{name} must be a str, got {type(value).__name__}"
+        )
+    return value
+
+
+def _metric_reasons(
+    warm_rmse: float, cold_rmse: float, pinned: float, iter_reduction: int
+) -> tuple[str, ...]:
+    """Rejection reasons recomputable from a row's own metrics, in emitted order."""
+    checks = (
+        (warm_rmse <= G1_GATE_CEILING_M, "g1_ceiling_exceeded"),
+        (warm_rmse < pinned, "did_not_beat_pinned_baseline"),
+        (iter_reduction >= 0, "lbfgs_iter_regression"),
+        (warm_rmse <= cold_rmse, "warm_rmse_regression_vs_cold_arm"),
+        (
+            abs(cold_rmse - pinned) <= COLD_ARM_PINNED_REL_TOL * pinned,
+            "cold_arm_off_pinned_baseline",
+        ),
+    )
+    return tuple(msg for ok, msg in checks if not ok)
+
+
+def _derived_deltas(
+    warm_rmse: float, cold_rmse: float, pinned: float
+) -> tuple[float, float, float]:
+    """(delta vs pinned baseline, delta vs cold arm, G1 margin), -0.0 normalised."""
+    return (
+        _normalize_neg_zero(warm_rmse - pinned),
+        _normalize_neg_zero(warm_rmse - cold_rmse),
+        _normalize_neg_zero(G1_GATE_CEILING_M - warm_rmse),
+    )
+
+
 def _clean_json_obj(obj: object) -> object:
     if isinstance(obj, float):
         return _normalize_neg_zero(obj)
@@ -173,6 +221,11 @@ def hash_stub_knot_proposal(knot_times_s: np.ndarray, qpos_knots: np.ndarray) ->
         np.issubdtype(t_arr.dtype, np.number) and np.issubdtype(q_arr.dtype, np.number)
     ):
         raise TypeError("knot_times_s and qpos_knots must be numeric")
+    for arr in (t_arr, q_arr):
+        if np.issubdtype(arr.dtype, np.integer) and bool(
+            np.any(arr > _MAX_EXACT_INT) or np.any(arr < -_MAX_EXACT_INT)
+        ):
+            raise ValueError("integer knots must satisfy |x| <= 2**53 (float64-exact)")
     if t_arr.ndim != 1 or t_arr.shape[0] < 2:
         raise ValueError("knot_times_s must be 1D with length >= 2")
     if q_arr.ndim != 2 or q_arr.shape[0] != t_arr.shape[0] or q_arr.shape[1] < 1:
@@ -219,35 +272,30 @@ def _evaluate_single_submission(sub: ClubBenchmarkSubmissionV1) -> ClubCompariso
     rk4_verified = _require_bool(sub.rk4_anchor_verified, "rk4_anchor_verified")
     ood_flagged = _require_bool(sub.ood_flagged, "ood_flagged")
     warm_converged = _require_bool(sub.warm_converged, "warm_converged")
+    model_kind = _require_str(sub.model_kind, "model_kind")
+    replay_engine = _require_str(sub.replay_engine, "replay_engine")
 
     if training_invoked or corpus_invoked:
         raise BlockedPre13758ArtifactError("training/corpus_generation must be False")
     if not hand_fix_merged and (
-        sub.model_kind != "stub_deterministic" or not proposal_only
+        model_kind != "stub_deterministic" or not proposal_only
     ):
         raise BlockedPre13758ArtifactError("pre-#13758 requires stub_deterministic")
 
     pinned = PINNED_LBFGS60_BASELINES_M[sub.club_id]
-    checks = (
-        (sub.replay_engine == "mujoco_native_full_body", "non_native_replay_engine"),
-        (native_verified, "native_replay_unverified"),
-        (rk4_verified, "rk4_anchor_unverified"),
-        (not ood_flagged, "ood_flagged"),
-        (warm_converged, "warm_not_converged"),
-        (warm_rmse <= G1_GATE_CEILING_M, "g1_ceiling_exceeded"),
-        (warm_rmse < pinned, "did_not_beat_pinned_baseline"),
-        (warm_iters <= cold_iters, "lbfgs_iter_regression"),
-        (warm_rmse <= cold_rmse, "warm_rmse_regression_vs_cold_arm"),
-        (
-            abs(cold_rmse - pinned) <= COLD_ARM_PINNED_REL_TOL * pinned,
-            "cold_arm_off_pinned_baseline",
-        ),
+    iter_reduction = cold_iters - warm_iters
+    flags = (
+        replay_engine == "mujoco_native_full_body",
+        native_verified,
+        rk4_verified,
+        not ood_flagged,
+        warm_converged,
     )
-    reasons = tuple(msg for ok, msg in checks if not ok)
+    reasons = tuple(
+        msg for ok, msg in zip(flags, _FLAG_REASONS, strict=True) if not ok
+    ) + _metric_reasons(warm_rmse, cold_rmse, pinned, iter_reduction)
     derived = (
-        _normalize_neg_zero(warm_rmse - pinned),
-        _normalize_neg_zero(warm_rmse - cold_rmse),
-        _normalize_neg_zero(G1_GATE_CEILING_M - warm_rmse),
+        *_derived_deltas(warm_rmse, cold_rmse, pinned),
         _normalize_neg_zero(cold_wall / warm_wall),
     )
     if not all(math.isfinite(value) for value in derived):
@@ -260,7 +308,7 @@ def _evaluate_single_submission(sub: ClubBenchmarkSubmissionV1) -> ClubCompariso
         delta_vs_pinned_baseline_m=derived[0],
         delta_vs_cold_arm_m=derived[1],
         g1_margin_m=derived[2],
-        iter_reduction=cold_iters - warm_iters,
+        iter_reduction=iter_reduction,
         speedup_ratio=derived[3],
         club_r05_promoted=not reasons,
         rejection_reasons=reasons,
@@ -319,8 +367,74 @@ def evaluate_lbfgs60_comparison_ledger(
     return ledger
 
 
+def _row_consistent(row: object, club_id: str) -> bool:
+    """Recompute everything a sealed row carries from its own metrics."""
+    if not isinstance(row, ClubComparisonRowV1) or row.club_id != club_id:
+        return False
+    pinned = PINNED_LBFGS60_BASELINES_M[club_id]
+    if type(row.pinned_baseline_m) is not float or row.pinned_baseline_m != pinned:
+        return False
+    warm = _require_clean_f64(row.warm_native_rmse_m, "warm_native_rmse_m")
+    cold = _require_clean_f64(row.cold_native_rmse_m, "cold_native_rmse_m")
+    speedup = _require_clean_f64(
+        row.speedup_ratio, "speedup_ratio", strictly_positive=True
+    )
+    iters = row.iter_reduction
+    if type(iters) is not int or abs(iters) > LBFGS60_MAX_ITERS - 1:
+        return False
+    sealed = (row.delta_vs_pinned_baseline_m, row.delta_vs_cold_arm_m, row.g1_margin_m)
+    if sealed != _derived_deltas(warm, cold, pinned) or speedup != row.speedup_ratio:
+        return False
+    sha = row.stub_proposal_sha256
+    if not isinstance(sha, str) or not _SHA256_RE.match(sha) or sha == EMPTY_SHA256:
+        return False
+    reasons = row.rejection_reasons
+    if not isinstance(reasons, tuple) or not all(type(r) is str for r in reasons):
+        return False
+    metric = _metric_reasons(warm, cold, pinned, iters)
+    n_flag = len(reasons) - len(metric)
+    flag_part = reasons[: max(n_flag, 0)]
+    expected_flags = tuple(r for r in _FLAG_REASONS if r in flag_part)
+    return (
+        n_flag >= 0
+        and reasons[n_flag:] == metric
+        and flag_part == expected_flags
+        and row.club_r05_promoted is (not reasons)
+    )
+
+
+def _ledger_consistent(ledger: WarmStartBenchmarkLedgerV1) -> bool:
+    """Re-check every invariant the evaluator establishes (fail closed)."""
+    rows = ledger.rows
+    if (
+        ledger.schema_version != _SCHEMA_VERSION
+        or ledger.next_blocked_slice != _NEXT_BLOCKED_SLICE
+        or not isinstance(rows, tuple)
+        or len(rows) != len(_CANONICAL_CLUB_ORDER)
+    ):
+        return False
+    if not all(
+        _row_consistent(r, c) for r, c in zip(rows, _CANONICAL_CLUB_ORDER, strict=True)
+    ):
+        return False
+    promoted = all(r.club_r05_promoted for r in rows)
+    status = "promoted_r05_paired" if promoted else "rejected_paired_gate"
+    return ledger.batch_r05_promoted is promoted and ledger.batch_status == status
+
+
 def verify_benchmark_ledger_digest(ledger: WarmStartBenchmarkLedgerV1) -> bool:
-    """Verify RFC-8259 canonical SHA-256 digest of a WarmStartBenchmarkLedgerV1."""
+    """Verify the canonical SHA-256 seal and every recomputable ledger invariant.
+
+    The seal is unkeyed, so a matching digest alone proves nothing: the verifier
+    also recomputes the club set and order, the pinned baselines, every derived
+    delta, each row's metric rejection reasons and promotion flag, and the batch
+    verdict. Returns ``False`` for any forged, inconsistent or unserialisable
+    ledger; raises ``BenchmarkLedgerContractError`` only for a non-ledger.
+
+    Limitation: a row does not carry the submission flags behind the
+    ``_FLAG_REASONS`` (replay engine, native/RK4 verification, OOD, convergence),
+    so those reasons are only checked for order and membership, not recomputed.
+    """
     if not isinstance(ledger, WarmStartBenchmarkLedgerV1):
         raise BenchmarkLedgerContractError(
             f"ledger must be WarmStartBenchmarkLedgerV1, got {type(ledger).__name__}"
@@ -328,6 +442,12 @@ def verify_benchmark_ledger_digest(ledger: WarmStartBenchmarkLedgerV1) -> bool:
     sha = ledger.ledger_sha256
     if not isinstance(sha, str) or not _SHA256_RE.match(sha):
         return False
-    payload = asdict(ledger)
-    payload.pop("ledger_sha256", None)
-    return hmac.compare_digest(_ledger_digest(payload), sha)
+    try:
+        if not _ledger_consistent(ledger):
+            return False
+        payload = asdict(ledger)
+        payload.pop("ledger_sha256", None)
+        digest = _ledger_digest(payload)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
+    return hmac.compare_digest(digest, sha)

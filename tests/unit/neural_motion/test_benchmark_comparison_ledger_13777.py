@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 import math
 from typing import Any, cast
 
 import numpy as np
 import pytest
 
+from src.shared.python.neural_motion import benchmark_comparison_ledger as bcl
 from src.shared.python.neural_motion.benchmark_comparison_ledger import (
     BenchmarkLedgerContractError,
     BlockedPre13758ArtifactError,
@@ -218,3 +219,94 @@ def test_tv14_out_of_float_range_integer_raises_contract_error(field: str) -> No
     huge: dict[str, Any] = {field: 10**400}
     with pytest.raises(BenchmarkLedgerContractError):
         evaluate_lbfgs60_comparison_ledger((replace(drv, **huge), irn))
+
+
+def _reseal(ledger: Any, **changes: Any) -> Any:
+    """Apply changes and recompute the unkeyed seal, as a forger could."""
+    forged = replace(ledger, **changes)
+    payload = asdict(forged)
+    payload.pop("ledger_sha256")
+    return replace(forged, ledger_sha256=bcl._ledger_digest(payload))
+
+
+def _rejected_ledger() -> Any:
+    drv, irn = _pair()
+    ledger = evaluate_lbfgs60_comparison_ledger(
+        (replace(drv, warm_native_rmse_m=0.03), irn)
+    )
+    assert ledger.rows[0].rejection_reasons == ("g1_ceiling_exceeded",)
+    return ledger
+
+
+def test_tv15_verifier_recomputes_invariants_and_refuses_resealed_forgeries() -> None:
+    ok = evaluate_lbfgs60_comparison_ledger(_pair())
+    bad = _rejected_ledger()
+    assert verify_benchmark_ledger_digest(_reseal(ok)) is True
+    assert verify_benchmark_ledger_digest(_reseal(bad)) is True
+    promoted = {"batch_r05_promoted": True, "batch_status": "promoted_r05_paired"}
+    cleared = replace(bad.rows[0], club_r05_promoted=True, rejection_reasons=())
+    r0, r1 = ok.rows
+    forgeries = [
+        _reseal(bad, **promoted),
+        _reseal(bad, rows=(cleared, bad.rows[1]), **promoted),
+        _reseal(ok, rows=(replace(r0, pinned_baseline_m=9.9), r1)),
+        _reseal(ok, rows=(r0,)),
+        _reseal(ok, rows=(r1, r0)),
+        _reseal(ok, rows=(r0, r0)),
+        _reseal(ok, schema_version="9.9.9"),
+        _reseal(ok, next_blocked_slice="unblocked"),
+        _reseal(ok, rows=(replace(r0, g1_margin_m=1.0), r1)),
+        _reseal(ok, rows=(replace(r0, delta_vs_pinned_baseline_m=-1.0), r1)),
+        _reseal(ok, rows=(replace(r0, delta_vs_cold_arm_m=-1.0), r1)),
+        _reseal(ok, rows=(replace(r0, iter_reduction=60), r1)),
+        _reseal(ok, rows=(replace(r0, iter_reduction=-1), r1)),
+        _reseal(ok, rows=(replace(r0, iter_reduction=cast(Any, True)), r1)),
+        _reseal(ok, rows=(replace(r0, speedup_ratio=0.0), r1)),
+        _reseal(ok, rows=(replace(r0, warm_native_rmse_m=0.0001), r1)),
+        _reseal(ok, rows=(replace(r0, rejection_reasons=("ood_flagged",)), r1)),
+        _reseal(ok, rows=(replace(r0, stub_proposal_sha256=bcl.EMPTY_SHA256), r1)),
+        _reseal(ok, rows=(replace(r0, club_id="canonical_putter"), r1)),
+    ]
+    for forged in forgeries:
+        assert verify_benchmark_ledger_digest(forged) is False, forged
+
+
+def test_tv16_verifier_returns_false_on_unserialisable_or_nan_fields() -> None:
+    ok = evaluate_lbfgs60_comparison_ledger(_pair())
+    r0, r1 = ok.rows
+    for broken in (
+        replace(ok, rows=(replace(r0, g1_margin_m=math.nan), r1)),
+        replace(ok, batch_status=cast(Any, object())),
+        replace(ok, rows=cast(Any, (r0, object()))),
+        replace(ok, rows=cast(Any, None)),
+    ):
+        assert verify_benchmark_ledger_digest(broken) is False
+
+
+@pytest.mark.parametrize("field", ["replay_engine", "model_kind"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        np.array(["mujoco_native_full_body", "x"]),
+        np.array("mujoco_native_full_body"),
+        np.array("stub_deterministic"),
+        ["stub_deterministic"],
+        None,
+    ],
+)
+def test_tv17_string_gate_fields_require_exact_str(field: str, bad: object) -> None:
+    drv, irn = _pair()
+    changes: dict[str, Any] = {field: bad}
+    with pytest.raises(BenchmarkLedgerContractError, match=field):
+        evaluate_lbfgs60_comparison_ledger((replace(drv, **changes), irn))
+
+
+def test_tv18_integer_knots_beyond_float64_precision_are_rejected() -> None:
+    q = np.zeros((2, 1))
+    big = np.array([0, 2**53 + 1], dtype=np.uint64)
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        hash_stub_knot_proposal(big, q)
+    with pytest.raises(ValueError, match="2\\*\\*53"):
+        hash_stub_knot_proposal(np.array([0.0, 1.0]), np.array([[0], [-(2**60)]]))
+    exact = np.array([0, 2**53], dtype=np.uint64)
+    assert len(hash_stub_knot_proposal(exact, q)) == 64
