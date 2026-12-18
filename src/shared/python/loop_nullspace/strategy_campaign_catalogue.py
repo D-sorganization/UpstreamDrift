@@ -9,6 +9,13 @@ The first campaign, ``variability_toy_matched_chs``, is the fixture-backed suite
 exercised in ``tests/unit/loop_nullspace/test_strategy_campaign.py``.  Campaigns
 that depend on not-yet-implemented catalogue arms stay ``DEFERRED`` with an
 explicit reason; no experimental numbers are invented here.
+
+Implemented and not-evaluated arms are *derived* from
+:data:`~.strategy_spec.CATALOGUE` (the single source of truth), never restated
+here: when a strategy becomes implemented in the catalogue, the campaign rows
+follow without a second edit.  :func:`not_evaluated_strategies` reports every
+``NOT_IMPLEMENTED`` / ``UNAVAILABLE`` entry with its declared reason, so a
+consumer never has to parse ``defer_reason`` prose to learn what cannot run.
 """
 
 from __future__ import annotations
@@ -19,29 +26,68 @@ from enum import Enum
 from types import MappingProxyType
 
 from src.shared.python.loop_nullspace.strategy_campaign import ComparisonMode
-from src.shared.python.loop_nullspace.strategy_spec import StrategyId
+from src.shared.python.loop_nullspace.strategy_spec import (
+    CATALOGUE,
+    Availability,
+    StrategyEntry,
+    StrategyId,
+)
 
 __all__ = [
     "CAMPAIGN_CATALOGUE",
     "CampaignStatus",
     "ComparisonCampaignSpec",
     "IMPLEMENTED_STRATEGY_IDS",
+    "NOT_EVALUATED_STRATEGY_IDS",
     "campaign_for",
     "export_campaign_catalogue",
+    "not_evaluated_strategies",
 ]
 
-_IMPLEMENTED: tuple[StrategyId, ...] = (
-    StrategyId.S1,
-    StrategyId.S2,
-    StrategyId.S3,
-    StrategyId.S5,
-    StrategyId.S7,
-    StrategyId.S8,
+_IMPLEMENTED: tuple[StrategyId, ...] = tuple(
+    entry.id for entry in CATALOGUE.values() if entry.availability.implemented
 )
 
 IMPLEMENTED_STRATEGY_IDS: tuple[str, ...] = tuple(s.value for s in _IMPLEMENTED)
 
-_DEFERRED_ARMS = "S4, S6, S9, S11, S12"
+_NOT_EVALUATED: tuple[StrategyEntry, ...] = tuple(
+    entry for entry in CATALOGUE.values() if not entry.availability.implemented
+)
+
+NOT_EVALUATED_STRATEGY_IDS: tuple[str, ...] = tuple(
+    entry.id.value for entry in _NOT_EVALUATED
+)
+
+_DEFERRED_ARMS = ", ".join(
+    entry.id.value
+    for entry in _NOT_EVALUATED
+    if entry.availability is Availability.NOT_IMPLEMENTED
+)
+
+
+def _not_evaluated_reason(entry: StrategyEntry) -> str:
+    """Declared reason of ``entry`` (first representation, rigid before muscle)."""
+    for representation in entry.representations:
+        if representation.reason.strip():
+            return representation.reason
+    raise ValueError(f"{entry.id.value}: a not-evaluated entry needs a reason")
+
+
+def not_evaluated_strategies() -> list[dict[str, str]]:
+    """Catalogue strategies with no evaluator, each with its declared reason.
+
+    Derived from :data:`~.strategy_spec.CATALOGUE`; covers both
+    ``NOT_IMPLEMENTED`` (evaluator does not exist yet) and ``UNAVAILABLE``
+    (the model class cannot represent the strategy, e.g. S10 on rigid clubs).
+    """
+    return [
+        {
+            "id": entry.id.value,
+            "availability": entry.availability.value,
+            "reason": _not_evaluated_reason(entry),
+        }
+        for entry in _NOT_EVALUATED
+    ]
 
 
 class CampaignStatus(str, Enum):
@@ -76,6 +122,21 @@ class ComparisonCampaignSpec:
             raise ValueError(f"{self.id}: comparison_modes must be non-empty")
         if self.status is CampaignStatus.DEFERRED and not self.defer_reason.strip():
             raise ValueError(f"{self.id}: a deferred campaign needs defer_reason")
+        if len(set(self.strategy_ids)) != len(self.strategy_ids):
+            raise ValueError(f"{self.id}: duplicate strategy_ids are not allowed")
+        known = {entry.id.value for entry in CATALOGUE.values()}
+        unknown = [sid for sid in self.strategy_ids if sid not in known]
+        if unknown:
+            raise ValueError(f"{self.id}: unknown strategy {unknown[0]!r}")
+        if self.status is CampaignStatus.AVAILABLE:
+            claimed = [
+                sid for sid in self.strategy_ids if sid in NOT_EVALUATED_STRATEGY_IDS
+            ]
+            if claimed:
+                raise ValueError(
+                    f"{self.id}: an available campaign cannot include "
+                    f"not-evaluated strategy {claimed[0]}"
+                )
 
 
 def _catalogue() -> dict[str, ComparisonCampaignSpec]:
@@ -161,6 +222,7 @@ def export_campaign_catalogue() -> list[dict[str, object]]:
                 "requires_prior_variants": spec.requires_prior_variants,
                 "strategy_ids": list(spec.strategy_ids),
                 "defer_reason": spec.defer_reason,
+                "not_evaluated": not_evaluated_strategies(),
             }
         )
     return rows

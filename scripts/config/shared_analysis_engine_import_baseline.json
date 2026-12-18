@@ -1,0 +1,45 @@
+{
+  "description": "#15794 B4 import-lint ratchet: shared analysis, reporting and playback must not import a physics engine directly. Grandfathered pairs predate the gate; the list may only shrink. Checked by scripts/ci/check_shared_analysis_engine_imports.py.",
+  "gated_roots": [
+    "src/shared/python/analysis",
+    "src/shared/python/reporting",
+    "src/shared/python/playback"
+  ],
+  "forbidden_top_level_modules": [
+    "mujoco",
+    "dm_control",
+    "pydrake",
+    "pinocchio",
+    "opensim",
+    "myosuite",
+    "matlab"
+  ],
+  "forbidden_module_prefixes": ["src.engines"],
+  "grandfathered": [
+    {
+      "path": "src/shared/python/analysis/cross_engine.py",
+      "module": "src.engines.physics_engines.drake.python.drake_physics_engine",
+      "reason": "pre-gate lazy engine factory for the cross-engine runner; migrate to DynamicsQuery under #15794 B4"
+    },
+    {
+      "path": "src/shared/python/analysis/cross_engine.py",
+      "module": "src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine",
+      "reason": "pre-gate lazy engine factory for the cross-engine runner; migrate to DynamicsQuery under #15794 B4"
+    },
+    {
+      "path": "src/shared/python/analysis/cross_engine.py",
+      "module": "src.engines.physics_engines.pinocchio.python.pinocchio_physics_engine",
+      "reason": "pre-gate lazy engine factory for the cross-engine runner; migrate to DynamicsQuery under #15794 B4"
+    },
+    {
+      "path": "src/shared/python/analysis/equal_work_trial.py",
+      "module": "mujoco",
+      "reason": "pre-gate MuJoCo-only equal-work trial; migrate to SimulationOutput under #15794 B4"
+    },
+    {
+      "path": "src/shared/python/analysis/equal_work_trial.py",
+      "module": "src.engines.physics_engines.mujoco.python.full_body_mjcf",
+      "reason": "pre-gate MuJoCo-only equal-work trial; migrate to SimulationOutput under #15794 B4"
+    }
+  ]
+}
