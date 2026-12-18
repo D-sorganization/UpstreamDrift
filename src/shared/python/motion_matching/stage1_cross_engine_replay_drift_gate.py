@@ -52,7 +52,10 @@ def _rms(x: np.ndarray) -> float:
 def _req_f64(val: object, name: str, allow_neg: bool = False) -> float:
     if isinstance(val, (bool, np.bool_)) or not isinstance(val, _NUM_T):
         raise CrossEngineContractError(f"{name} must be non-bool real scalar")
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise CrossEngineContractError(f"{name} overflows float64") from exc
     if not math.isfinite(fval) or (not allow_neg and fval < 0.0):
         raise CrossEngineContractError(f"{name} must be finite")
     return _nz(fval)

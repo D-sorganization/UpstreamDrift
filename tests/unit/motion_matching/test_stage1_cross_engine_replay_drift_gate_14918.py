@@ -256,3 +256,31 @@ def test_verifier_returns_false_for_an_out_of_range_integer_metric() -> None:
     rec = ev(anc, r(anc, engine_id="pinocchio"))
     for field in ("q_max_drift_rad", "pos_rms_m", "energy_max_drift_j"):
         _req(vr(r(rec, **{field: 10**400})) is False, f"huge int in {field}")
+
+
+_HUGE_INT = 10**400  # a Python int too large for float()
+
+
+def test_huge_int_budget_raises_the_contract_error() -> None:
+    with pytest.raises(g.CrossEngineContractError):
+        g.CrossEngineDriftBudgetsV1(max_q_drift_rad=_HUGE_INT)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"kp_max": _HUGE_INT}, {"gravity_m_s2": (0, 0, _HUGE_INT)}],
+    ids=["kp_max", "gravity_m_s2"],
+)
+def test_huge_int_trace_scalar_raises_the_contract_error(
+    fields: dict[str, Any],
+) -> None:
+    anc = _base_trace("mujoco")
+    with pytest.raises(g.CrossEngineContractError):
+        ev(r(anc, **fields), anc)
+
+
+def test_verifier_returns_false_for_a_huge_int_applied_budget() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    bud = (_HUGE_INT,) + tuple(rec.applied_budgets[1:])
+    _req(vr(r(rec, applied_budgets=bud)) is False, "huge int applied budget")
