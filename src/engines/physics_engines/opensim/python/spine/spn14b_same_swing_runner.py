@@ -106,7 +106,9 @@ def _arr(
         )
         if r.dtype == object:
             _req(
-                not any(isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat),
+                not any(
+                    isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat
+                ),
                 nm,
                 exc,
             )
@@ -160,7 +162,8 @@ class SameSwingArmTrace:
     def __post_init__(self) -> None:
         _req(isinstance(self.arm_id, str), "arm_id")
         _req(
-            isinstance(self.dof_per_level, int) and not isinstance(self.dof_per_level, bool),
+            isinstance(self.dof_per_level, int)
+            and not isinstance(self.dof_per_level, bool),
             "dof_per_level",
         )
         _req(
@@ -282,7 +285,10 @@ def _receipts_qualified(
             return False
         if found.status is not SpineAssetStatus.QUALIFIED:
             return False
-        if not isinstance(found.model_sha256, str) or _SHA_RE.fullmatch(found.model_sha256) is None:
+        if (
+            not isinstance(found.model_sha256, str)
+            or _SHA_RE.fullmatch(found.model_sha256) is None
+        ):
             return False
     return True
 
@@ -395,8 +401,12 @@ class OpenSim46LumbarSwingAdapter:
         fj.getCoordinate(4).setValue(bs, y_eq)
         bm.realizeAcceleration(bs)
         pp, bp = pb.getPositionInGround(ps), bb.getPositionInGround(bs)
-        pu = transform_osim_disp6_to_z_up(np.array([pp.get(0), pp.get(1), pp.get(2), 0, 0, 0]))
-        bu = transform_osim_disp6_to_z_up(np.array([bp.get(0), bp.get(1), bp.get(2), 0, 0, 0]))
+        pu = transform_osim_disp6_to_z_up(
+            np.array([pp.get(0), pp.get(1), pp.get(2), 0, 0, 0])
+        )
+        bu = transform_osim_disp6_to_z_up(
+            np.array([bp.get(0), bp.get(1), bp.get(2), 0, 0, 0])
+        )
         return OpenSimComplianceProbeResult(
             float(pu[2]),
             float(bu[2]),
