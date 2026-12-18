@@ -111,6 +111,67 @@ def test_tv05_precoercion_rejects_bool_nan_and_inf() -> None:
         r.transform_osim_disp6_to_z_up(bad_nan)
 
 
+def test_tv07_reserve_share_is_bounded_to_the_unit_interval() -> None:
+    _check(_arm("bruno_2015_3dof", 3, res=1.0).max_reserve_share == 1.0)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        _arm("bruno_2015_3dof", 3, res=7.0)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        _arm("bruno_2015_3dof", 3, res=-1e-9)
+
+
+def test_tv08_30dof_translation_bound_disqualifies_the_cohort() -> None:
+    a, b = _arm("bruno_2015_3dof", 3), _arm("senteler_2016_3dof", 3)
+    v = r.validate_same_swing_arm_cohort(
+        a, b, _arm("senteler_2016_30dof", 6, tr=5.0), owner_assets_verified=True
+    )
+    _check(
+        not v.cohort_qualified
+        and "TRANSLATION_OUT_OF_BOUNDS" in v.disqualification_reasons
+    )
+    _check(abs(v.max_30dof_translation_m - 5.0) <= 1e-12)
+    ok = r.validate_same_swing_arm_cohort(
+        a, b, _arm("senteler_2016_30dof", 6, tr=5e-3), owner_assets_verified=True
+    )
+    _check(ok.cohort_qualified and ok.disqualification_reasons == ())
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.validate_same_swing_arm_cohort(
+            a,
+            b,
+            _arm("senteler_2016_30dof", 6),
+            owner_assets_verified=True,
+            max_translation_m=5.0,
+        )
+
+
+def test_tv09_precoercion_rejects_complex_and_numeric_strings() -> None:
+    bad = np.array([1 + 2j, 0.0, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(bad)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(bad.astype(object))
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.transform_osim_disp6_to_z_up(np.array(["1", "0", "0", "0", "0", "0"]))
+    k = np.eye(6)
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.decompose_passive_level_wrench(
+            k,
+            k,
+            np.zeros(6),
+            np.zeros(6),
+            np.zeros(6),
+            stop_torque_tol_nm="0.5",  # type: ignore[arg-type]
+        )
+    with pytest.raises(r.Spn14bRunnerContractError):
+        r.decompose_passive_level_wrench(
+            k,
+            k,
+            np.zeros(6),
+            np.zeros(6),
+            np.zeros(6),
+            stop_torque_tol_nm=0.1 + 0j,  # type: ignore[arg-type]
+        )
+
+
 @pytest.mark.requires_opensim
 def test_tv06_opensim46_headless_pin_vs_6dof_bushing_adapter() -> None:
     pytest.importorskip("opensim")

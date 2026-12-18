@@ -22,6 +22,7 @@ REQUIRED_ARMS = (
     ("senteler_2016_3dof", 3),
     ("senteler_2016_30dof", 6),
 )
+MAX_INTERVERTEBRAL_TRANSLATION_M = 2.0e-2
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _R = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
@@ -54,15 +55,25 @@ _Err = type[Spn14bRunnerContractError]
 
 
 def _req(c: bool, m: str, exc: _Err = Spn14bRunnerContractError) -> None:
+    # The shared contract carries the real condition; its violation is
+    # re-raised as the module's typed error.  ``require`` is inert when
+    # contracts are disabled, so the trailing guard keeps the check live
+    # under ``python -O`` as AC-06 requires.
+    try:
+        require(c, m)
+    except ContractViolationError as e:
+        raise exc("pre-condition", m) from e
     if not c:
         raise exc("pre-condition", m)
-    require(True, m)
 
 
 def _ens(c: bool, m: str) -> None:
+    try:
+        ensure(c, m)
+    except ContractViolationError as e:
+        raise Spn14bRunnerContractError("post-condition", m) from e
     if not c:
         raise Spn14bRunnerContractError("post-condition", m)
-    ensure(True, m)
 
 
 def _arr(
@@ -74,8 +85,20 @@ def _arr(
 ) -> np.ndarray:
     r = np.asarray(raw)
     _req(not np.issubdtype(r.dtype, np.bool_), nm, exc)
+    _req(not np.issubdtype(r.dtype, np.complexfloating), nm, exc)
+    _req(
+        not (np.issubdtype(r.dtype, np.str_) or np.issubdtype(r.dtype, np.bytes_)),
+        nm,
+        exc,
+    )
     if r.dtype == object:
-        _req(not any(isinstance(x, (bool, np.bool_)) for x in r.flat), nm, exc)
+        _req(
+            not any(
+                isinstance(x, (bool, np.bool_, str, bytes, complex)) for x in r.flat
+            ),
+            nm,
+            exc,
+        )
     try:
         out = np.array(r, dtype=np.float64, copy=True)
     except (TypeError, ValueError) as e:
@@ -87,7 +110,7 @@ def _arr(
 
 
 def _flt(raw: Any, nm: str, exc: _Err = Spn14bRunnerContractError) -> float:
-    _req(not isinstance(raw, (bool, np.bool_)), nm, exc)
+    _req(not isinstance(raw, (bool, np.bool_, str, bytes, complex)), nm, exc)
     try:
         val = float(raw)
     except (TypeError, ValueError) as e:
@@ -131,7 +154,7 @@ class SameSwingArmTrace:
         tr = _arr(self.translations_m, "tr", (n, 5, 3))
         wr = _arr(self.bushing_wrenches_z_up, "wr", (n, 5, 6))
         res = _flt(self.max_reserve_share, "res")
-        _req(res >= 0.0, "res >= 0")
+        _req(0.0 <= res <= 1.0, "res in [0, 1]")
         ks = (
             "timestamps_s",
             "level_axes_z_up",
@@ -230,11 +253,23 @@ def validate_same_swing_arm_cohort(
     owner_assets_verified: bool = False,
     max_axis_tol_deg: float = 1.0,
     max_reserve_tol: float = 0.05,
+    max_translation_m: float = MAX_INTERVERTEBRAL_TRANSLATION_M,
 ) -> SameSwingCohortVerdict:
-    """Validate same-swing synchronization, axis alignment, and 3-DOF locks."""
+    """Validate same-swing synchronization, axis alignment, and 3-DOF locks.
+
+    The 30-DOF arm may translate between levels, so its envelope is bounded by
+    ``max_translation_m``; exceeding it disqualifies the cohort instead of
+    raising, because a physically impossible trace is an admission outcome.
+    """
     _req(isinstance(owner_assets_verified, bool), "owner_assets_verified bool")
     ax_tol, res_tol = _flt(max_axis_tol_deg, "ax"), _flt(max_reserve_tol, "res")
-    _req(0.0 < ax_tol <= 1.0 and 0.0 < res_tol <= 0.05, "Invalid gate ceiling")
+    m_cap = _flt(max_translation_m, "max_translation_m")
+    _req(
+        0.0 < ax_tol <= 1.0
+        and 0.0 < res_tol <= 0.05
+        and 0.0 < m_cap <= MAX_INTERVERTEBRAL_TRANSLATION_M,
+        "Invalid gate ceiling",
+    )
     arms, eye3 = (arm_bruno3, arm_sent3, arm_sent30), np.eye(3, dtype=np.float64)
     sha, t0 = arm_bruno3.swing_input_sha256, arm_bruno3.timestamps_s
     for a, (eid, edof) in zip(arms, REQUIRED_ARMS, strict=True):
@@ -261,13 +296,24 @@ def validate_same_swing_arm_cohort(
                 ang = max(ang, math.degrees(math.acos(float(np.clip(dot, -1, 1)))))
     _req(ang <= ax_tol, "Axis misalignment", AxisAlignmentContractError)
     m_res = max(a.max_reserve_share for a in arms)
-    r1, r2 = "RESERVE_SHARE_EXCEEDED", "OWNER_ASSETS_UNVERIFIED"
+    m_tr = float(np.max(np.abs(arm_sent30.translations_m)))
+    r1, r2, r3 = (
+        "RESERVE_SHARE_EXCEEDED",
+        "OWNER_ASSETS_UNVERIFIED",
+        "TRANSLATION_OUT_OF_BOUNDS",
+    )
     rsn = tuple(
-        r for r, c in ((r1, m_res > res_tol), (r2, not owner_assets_verified)) if c
+        r
+        for r, c in (
+            (r1, m_res > res_tol),
+            (r2, not owner_assets_verified),
+            (r3, m_tr > m_cap),
+        )
+        if c
     )
     q = not rsn
-    _ens(q == (owner_assets_verified and m_res <= res_tol and not rsn), "Verdict")
-    m_tr = float(np.max(np.abs(arm_sent30.translations_m)))
+    expected = owner_assets_verified and m_res <= res_tol and m_tr <= m_cap
+    _ens(q == expected, "Verdict")
     return SameSwingCohortVerdict(q, sha, ang, m_res, m_tr, rsn)
 
 
