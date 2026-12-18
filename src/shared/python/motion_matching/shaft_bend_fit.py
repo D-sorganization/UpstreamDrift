@@ -126,7 +126,10 @@ def load_impact_weighting(path: Path | str | None = None) -> ImpactWeighting:
 
 
 def impact_frame_weights(
-    frames: int, contact_frame: int, sample_rate_hz: float, weighting: ImpactWeighting
+    frames: int | np.integer[Any],
+    contact_frame: int | np.integer[Any],
+    sample_rate_hz: float | np.floating[Any],
+    weighting: ImpactWeighting,
 ) -> Array:
     """Per-frame marker weights ``(frames,)`` peaking at ``contact_frame``.
 
