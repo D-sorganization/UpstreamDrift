@@ -1,0 +1,11 @@
+{
+  "description": "CI jobs that install the project before fetching the pinned Tools, each tied to an open issue. Checked by scripts/ci/check_pinned_tools_install.py; an entry must be deleted once its job adds ./.github/actions/fetch-pinned-tools.",
+  "known_gaps": [
+    {
+      "workflow": "realtime-soak.yml",
+      "job": "soak",
+      "issue": 16701,
+      "reason": "Install Python deps runs pip install -e \".[dev]\" without fetching vendor/ud-tools. The lane is skipped unless SOAK_RUNNER_AVAILABLE is true or it is dispatched; the workflow edit needs workflows:write, which the fleet App lacks."
+    }
+  ]
+}
