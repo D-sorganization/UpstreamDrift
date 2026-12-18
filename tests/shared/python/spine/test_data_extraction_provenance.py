@@ -264,6 +264,18 @@ def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> 
         audit_repo_data_extraction(_write_json_doc(tmp_path, missing_sibling))
 
 
+def test_json_malformed_or_non_object_block_fails_closed(tmp_path: Path) -> None:
+    for raw in ("{not json", "[1, 2]", '"text"', "42"):
+        with pytest.raises(ProvenanceValidationError):
+            audit_repo_data_extraction(_write_json_doc(tmp_path, raw))
+
+
+def test_json_rows_in_with_nul_byte_fails_closed(tmp_path: Path) -> None:
+    block = _json_block(rows=[], rows_in="bad\x00name.md")
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
 @pytest.mark.parametrize("huge", [10**400, -(10**400)])
 def test_json_out_of_range_int_row_fails_closed(tmp_path: Path, huge: int) -> None:
     block = _json_block(rows=[{"value": huge}])

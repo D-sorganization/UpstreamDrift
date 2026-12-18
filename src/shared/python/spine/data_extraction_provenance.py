@@ -166,6 +166,7 @@ def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> boo
     """
     if not isinstance(name, str) or not name.strip():
         return False
+    _check("\x00" not in name, f"{key}: rows_in {name!r} is not a valid path")
     if base_dir is None:
         raise ProvenanceValidationError(f"{key}: rows_in {name!r} cannot be verified")
     root = base_dir.resolve()
@@ -220,7 +221,10 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
         re.MULTILINE | re.DOTALL,
     )
     _check(m is not None, "Missing '## Owner Action' section for pending PDFs")
-    assert m is not None
+    if m is None:  # pragma: no cover - _check above already raised
+        raise ProvenanceValidationError(
+            "Missing '## Owner Action' section for pending PDFs"
+        )
     owner_keys = frozenset(_OWNER_KEY_RE.findall(m.group(1)))
     secs = re.split(r"(?m)^###\s+", markdown_text)
     _check(len(secs) >= 2, "Document must contain at least one ### citation block")
@@ -288,8 +292,18 @@ def _audit_live_json_extraction(
     _check(bool(raw_blocks), "No JSON citation blocks found in data_extraction.md")
     blocks: list[CitationBlockProvenance] = []
     owner_keys: set[str] = set()
-    for raw in raw_blocks:
-        data: dict[str, Any] = json.loads(raw)
+    for block_index, raw in enumerate(raw_blocks, start=1):
+        try:
+            parsed: Any = json.loads(raw)
+        except (json.JSONDecodeError, ValueError) as err:
+            raise ProvenanceValidationError(
+                f"block {block_index}: invalid JSON ({err})"
+            ) from err
+        _check(
+            isinstance(parsed, dict),
+            f"block {block_index}: JSON block must be an object",
+        )
+        data: dict[str, Any] = parsed
         sid, tid = str(data.get("source_id", "")), str(data.get("table_id", ""))
         key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), str(data.get("locator", ""))
         _check(
