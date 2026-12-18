@@ -132,12 +132,28 @@ def _f64_scalar(v: Any, name: str) -> float:
     return 0.0 if out == 0.0 else out
 
 
+def _has_bool(obj: object) -> bool:
+    if isinstance(obj, (bool, np.bool_)):
+        return True
+    if isinstance(obj, (list, tuple)):
+        return any(_has_bool(v) for v in obj)
+    if isinstance(obj, np.ndarray) and obj.dtype == object:
+        return any(_has_bool(v) for v in obj.flat)
+    return False
+
+
 def _f64_vec(arr: Any, name: str, n: int) -> np.ndarray:
     if isinstance(arr, (bool, np.bool_, str, bytes)):
         raise R10StagingContractError(f"{name} not 1D numeric")
     try:
+        has_bool = _has_bool(arr)
+    except RecursionError as exc:
+        raise R10StagingContractError(f"{name} not 1D numeric") from exc
+    if has_bool:
+        raise R10StagingContractError(f"{name} must not contain bool")
+    try:
         raw = np.asarray(arr)
-    except (ValueError, TypeError, OverflowError) as exc:
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
         raise R10StagingContractError(f"{name} not 1D numeric") from exc
     ok = np.issubdtype(raw.dtype, np.integer) or np.issubdtype(raw.dtype, np.floating)
     if (
@@ -207,6 +223,8 @@ def _validate_panels(
     for p in panels:
         if not isinstance(p, ContactSheetPanelSpecV1):
             raise R10ContactSheetParityError("panel must be ContactSheetPanelSpecV1")
+        if not isinstance(p.engine_id, str):
+            raise R10ContactSheetParityError("engine_id must be str", p.engine_id)
         seen.append(p.engine_id)
         rp = _staging_path(p.contact_sheet_relpath, "contact_sheet_relpath")
         base = rp.rsplit("/", 1)[-1]
@@ -232,8 +250,13 @@ def _validate_panels(
         max_spread = max(max_spread, sp)
         rec_p = asdict(p)
         rec_p["cross_engine_pose_spread_rad"] = sp
-        for k in list(rec_p)[4:8]:
-            rec_p.pop(k)
+        for k in (
+            "keyframe_labels",
+            "keyframe_indices",
+            "tile_pixel_stds",
+            "adjacent_tile_l1_deltas",
+        ):
+            rec_p.pop(k, None)
         out.append(rec_p)
     if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
         raise R10ContactSheetParityError(

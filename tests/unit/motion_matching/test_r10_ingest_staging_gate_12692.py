@@ -276,3 +276,47 @@ def test_digest_verifier_returns_false_on_a_malformed_seal_or_payload() -> None:
         g.write_r10_staging_manifest(
             replace(m, manifest_sha256=cast(Any, 5)), Path("unused.json")
         )
+
+
+def test_forged_manifest_payload_with_valid_hex_seal_is_rejected(
+    tmp_path: Path,
+) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    forged_live = replace(m, live_datastore_write_permitted=True)
+    forged_mode = replace(m, write_mode="live")
+    forged_clubs = replace(
+        m,
+        clubs={
+            **m.clubs,
+            "canonical_driver": {
+                **m.clubs["canonical_driver"],
+                "max_pose_spread_rad": 9.9,
+            },
+        },
+    )
+    for forged in (forged_live, forged_mode, forged_clubs):
+        assert g.verify_r10_staging_manifest_digest(forged) is False
+        with pytest.raises(g.R10StagingContractError):
+            g.write_r10_staging_manifest(forged, tmp_path / "forged.json")
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_seq"),
+    [
+        ("tile_pixel_stds", [True, 14.2, 16.5, 18.1, 19.4]),
+        ("adjacent_tile_l1_deltas", (True, 9.4, 11.2, 13.8)),
+        ("tile_pixel_stds", np.array([True, 14.2, 16.5, 18.1, 19.4], dtype=object)),
+    ],
+)
+def test_plain_sequence_with_bool_element_is_refused(
+    field: str, bad_seq: object
+) -> None:
+    bad = _with_panel0(**{field: bad_seq})
+    with pytest.raises(g.R10StagingContractError):
+        _build(bad, _bundle("canonical_7iron"))
+
+
+def test_unhashable_engine_id_raises_contract_error() -> None:
+    bad = _with_panel0(engine_id=["mujoco"])
+    with pytest.raises(g.R10ContactSheetParityError):
+        _build(bad, _bundle("canonical_7iron"))
