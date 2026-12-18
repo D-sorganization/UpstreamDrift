@@ -20,6 +20,26 @@ ALLOWED_WAVES: frozenset[str] = frozenset({"wave_a", "wave_b", "wave_c"})
 # Wave C = 4 Modern Tour. Enforced for a full (19-slot) roster only.
 EXPECTED_WAVE_COUNTS: dict[str, int] = {"wave_a": 7, "wave_b": 8, "wave_c": 4}
 ALLOWED_NQ: frozenset[int] = frozenset({44, 52})
+# ADR 0041: an unknown provenance value or badge is refused, never passed through.
+ALLOWED_MASS_PROVENANCE: frozenset[str] = frozenset(
+    {"measured_direct", "unmeasured_historical_estimate"}
+)
+ALLOWED_PROVENANCE_BADGES: frozenset[str] = frozenset(
+    {"observed", "derived", "model_scenario"}
+)
+_SLOT_STR_FIELDS: tuple[str, ...] = (
+    "golfer_slug",
+    "wave_id",
+    "handedness",
+    "inertia_authority",
+    "mass_provenance",
+    "provenance_badge",
+    "uncertainty_note",
+    "appearance_manifest_sha256",
+    "physics_sha256_before",
+    "physics_sha256_after",
+    "manifest_rel_path",
+)
 _ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -77,7 +97,7 @@ class KinematicReplayClipV1:
     frame_id: str
     units: str
     handedness: str
-    mirrored_retarget_verified: bool
+    mirrored_retarget_verified: bool | np.bool_
     times_s: np.ndarray
     qpos: np.ndarray
     jnt_min_rad: np.ndarray
@@ -129,13 +149,25 @@ def _req_c(cond: bool, msg: str) -> None:
 
 def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    _req(isinstance(val, (int, float, np.integer, np.floating)), f"{name} not numeric")
-    f = float(val)  # type: ignore[arg-type]
+    if not isinstance(val, (int, float, np.integer, np.floating)):
+        raise RosterReplayReadinessError(f"{name} not numeric", val)
+    try:
+        f = float(val)
+    except OverflowError as exc:
+        raise RosterReplayReadinessError(f"{name} out of float range") from exc
     _req(math.isfinite(f) and lo <= f <= hi, f"{name} not finite in [{lo}, {hi}]")
     return 0.0 if f == 0.0 else f
 
 
+def _has_bool(obj: object) -> bool:
+    """Return True when a list or tuple (at any depth) holds a bool element."""
+    if isinstance(obj, (bool, np.bool_)):
+        return True
+    return isinstance(obj, (list, tuple)) and any(_has_bool(v) for v in obj)
+
+
 def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
+    _req(not _has_bool(arr), f"{name} must not contain bool elements")
     raw = np.asarray(arr)
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
     if raw.dtype == object:
@@ -169,6 +201,10 @@ def _req_rel_path(path: str, name: str) -> str:
 
 
 def _validate_slot(s: GolferPeriodSlotV1) -> None:
+    for field in _SLOT_STR_FIELDS:
+        _req(isinstance(getattr(s, field), str), f"{field} must be str")
+    _req(isinstance(s.anatomy_qualified, bool), "anatomy_qualified must be bool")
+    _req(isinstance(s.era_decade, int), "era_decade must be int")
     _req(bool(_SLUG_RE.match(s.golfer_slug)), "golfer_slug must be kebab-case")
     _req(s.wave_id in ALLOWED_WAVES, f"invalid wave_id: {s.wave_id}")
     _req(not isinstance(s.era_decade, bool) and s.era_decade in _ERAS, "bad era")
@@ -184,6 +220,10 @@ def _validate_slot(s: GolferPeriodSlotV1) -> None:
     if b != a:
         raise PhysicsImmutabilityError("physics_sha256 mutated")
     _req_rel_path(s.manifest_rel_path, "manifest_rel_path")
+    if s.mass_provenance not in ALLOWED_MASS_PROVENANCE:
+        raise RosterHonestyContractError("unknown mass_provenance", s.mass_provenance)
+    if s.provenance_badge not in ALLOWED_PROVENANCE_BADGES:
+        raise RosterHonestyContractError("unknown provenance_badge", s.provenance_badge)
     if s.mass_provenance == "unmeasured_historical_estimate" and (
         s.anatomy_qualified is not False or not s.uncertainty_note.strip()
     ):

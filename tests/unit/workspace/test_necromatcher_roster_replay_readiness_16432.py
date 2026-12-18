@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from typing import Any
 
 import numpy as np
 import pytest
@@ -126,7 +127,7 @@ def test_ac05_rejects_bool_nan_empty_sha_and_local_paths() -> None:
     slot, clip = _make_slot(0), _make_replay_clip(nq=52)
     rep, ev = dataclasses.replace, evaluate_golfer_replay_compatibility
     with pytest.raises(RosterReplayReadinessError, match="bool"):
-        ev(rep(slot, stature_m=True), clip)  # type: ignore[arg-type]
+        ev(rep(slot, stature_m=True), clip)
     bad_nan = _make_replay_clip(nq=52)
     bad_nan.lead_grip_error_m[3] = np.nan
     with pytest.raises(RosterReplayReadinessError, match="finite"):
@@ -167,3 +168,59 @@ def test_accepts_np_bool_mirrored_retarget_flag() -> None:
     )
     verdict = evaluate_golfer_replay_compatibility(slot, clip)
     assert verdict.compatible is True
+
+
+def _with(slot: GolferPeriodSlotV1, **changes: Any) -> GolferPeriodSlotV1:
+    """Return ``slot`` with ``changes`` applied (typed ``Any`` so bad values can be injected)."""
+    return dataclasses.replace(slot, **changes)
+
+
+@pytest.mark.parametrize("field", ["times_s", "lead_grip_error_m"])
+def test_plain_list_with_leading_bool_is_refused(field: str) -> None:
+    slot, clip = _make_slot(0), _make_replay_clip(nq=52)
+    plain = getattr(clip, field).tolist()
+    plain[0] = False
+    bad = dataclasses.replace(clip, **{field: plain})
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        evaluate_golfer_replay_compatibility(slot, bad)
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("mass_provenance", "made_up"),
+        ("mass_provenance", "unmeasured_historical_estimat"),
+        ("mass_provenance", ""),
+        ("provenance_badge", ""),
+        ("provenance_badge", "trust_me"),
+    ],
+)
+def test_honesty_rule_fails_closed_on_unknown_provenance(field: str, bad: str) -> None:
+    slot = _with(_make_slot(18), **{field: bad})
+    with pytest.raises(RosterHonestyContractError):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("golfer_slug", 7),
+        ("wave_id", None),
+        ("handedness", 3.0),
+        ("uncertainty_note", None),
+        ("provenance_badge", b"derived"),
+        ("manifest_rel_path", 5),
+        ("anatomy_qualified", 1),
+        ("era_decade", 1990.0),
+    ],
+)
+def test_slot_fields_have_typed_contract_errors(field: str, bad: object) -> None:
+    slot = _with(_make_slot(18), **{field: bad})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_huge_integer_scalar_is_a_contract_error_not_overflow() -> None:
+    slot = _with(_make_slot(0), stature_m=10**400)
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
