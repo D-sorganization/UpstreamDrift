@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -173,3 +174,47 @@ def test_tv10_cold_arm_must_reproduce_the_pinned_lbfgs60_baseline(
     ledger = evaluate_lbfgs60_comparison_ledger((drv, irn))
     assert ledger.batch_r05_promoted is False
     assert "cold_arm_off_pinned_baseline" in ledger.rows[0].rejection_reasons
+
+
+def _pair() -> tuple[ClubBenchmarkSubmissionV1, ClubBenchmarkSubmissionV1]:
+    return (
+        _club_sub("canonical_driver", 0.0218, 0.0408, 0.01),
+        _club_sub("canonical_7iron", 0.0236, 0.0426, 0.02),
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "ab",
+        [{}, {}],
+        None,
+        (s for s in range(2)),
+        [{}, {}, {}],
+    ],
+)
+def test_tv11_malformed_top_level_input_raises_contract_error(bad: object) -> None:
+    with pytest.raises(BenchmarkLedgerContractError):
+        evaluate_lbfgs60_comparison_ledger(cast(Any, bad))
+
+
+def test_tv12_non_str_club_id_raises_contract_error() -> None:
+    drv, irn = _pair()
+    with pytest.raises(BenchmarkLedgerContractError):
+        evaluate_lbfgs60_comparison_ledger((replace(drv, club_id=cast(Any, [1])), irn))
+
+
+@pytest.mark.parametrize("bad", ["x", None, object()])
+def test_tv13_digest_verifier_rejects_non_ledger_with_contract_error(
+    bad: object,
+) -> None:
+    with pytest.raises(BenchmarkLedgerContractError):
+        verify_benchmark_ledger_digest(cast(Any, bad))
+
+
+@pytest.mark.parametrize("field", ["warm_native_rmse_m", "cold_native_rmse_m"])
+def test_tv14_out_of_float_range_integer_raises_contract_error(field: str) -> None:
+    drv, irn = _pair()
+    huge: dict[str, Any] = {field: 10**400}
+    with pytest.raises(BenchmarkLedgerContractError):
+        evaluate_lbfgs60_comparison_ledger((replace(drv, **huge), irn))

@@ -106,7 +106,10 @@ def _require_clean_f64(
         raise TypeError(f"{name} must be a real number, got bool")
     if not isinstance(value, (int, float, np.integer, np.floating)):
         raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    coerced = float(value)
+    try:
+        coerced = float(value)
+    except OverflowError as exc:
+        raise BenchmarkLedgerContractError(f"{name} outside float64 range") from exc
     if not math.isfinite(coerced):
         raise ValueError(f"{name} must be finite, got {coerced!r}")
     if (strictly_positive and coerced <= 0.0) or (
@@ -269,10 +272,22 @@ def evaluate_lbfgs60_comparison_ledger(
     submissions: Sequence[ClubBenchmarkSubmissionV1],
 ) -> WarmStartBenchmarkLedgerV1:
     """Evaluate paired canonical_driver and canonical_7iron submissions into a sealed ledger."""
+    if not isinstance(submissions, (list, tuple)):
+        raise BenchmarkLedgerContractError(
+            f"submissions must be a list or tuple, got {type(submissions).__name__}"
+        )
     if len(submissions) != 2:
         raise BenchmarkLedgerContractError(f"expected 2 clubs, got {len(submissions)}")
     by_club: dict[str, ClubBenchmarkSubmissionV1] = {}
     for sub in submissions:
+        if not isinstance(sub, ClubBenchmarkSubmissionV1):
+            raise BenchmarkLedgerContractError(
+                f"submission must be ClubBenchmarkSubmissionV1, got {type(sub).__name__}"
+            )
+        if not isinstance(sub.club_id, str):
+            raise BenchmarkLedgerContractError(
+                f"club_id must be a str, got {type(sub.club_id).__name__}"
+            )
         if sub.club_id not in PINNED_LBFGS60_BASELINES_M or sub.club_id in by_club:
             raise BenchmarkLedgerContractError(f"bad club_id: {sub.club_id!r}")
         by_club[sub.club_id] = sub
@@ -306,6 +321,10 @@ def evaluate_lbfgs60_comparison_ledger(
 
 def verify_benchmark_ledger_digest(ledger: WarmStartBenchmarkLedgerV1) -> bool:
     """Verify RFC-8259 canonical SHA-256 digest of a WarmStartBenchmarkLedgerV1."""
+    if not isinstance(ledger, WarmStartBenchmarkLedgerV1):
+        raise BenchmarkLedgerContractError(
+            f"ledger must be WarmStartBenchmarkLedgerV1, got {type(ledger).__name__}"
+        )
     sha = ledger.ledger_sha256
     if not isinstance(sha, str) or not _SHA256_RE.match(sha):
         return False
