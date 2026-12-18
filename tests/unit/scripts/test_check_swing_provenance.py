@@ -178,6 +178,49 @@ class TestAssessProvenance:
         with pytest.raises(TypeError, match="mapping"):
             assess_provenance(["not", "a", "record"])  # type: ignore[arg-type]
 
+    def test_missing_for_regeneration_note_fails_closed(self) -> None:
+        record = _record(missing_for_regeneration=["ik_trajectory.npz", "bundle.npz"])
+        result = assess_provenance(record)
+        assert 0.0 <= result.completeness < 1.0
+        assert result.missing == (
+            "missing_for_regeneration: ik_trajectory.npz",
+            "missing_for_regeneration: bundle.npz",
+        )
+        assert result.unrecoverable is True
+
+    def test_empty_missing_for_regeneration_note_stays_complete(self) -> None:
+        result = assess_provenance(_record(missing_for_regeneration=[]))
+        assert result.completeness == 1.0
+        assert result.missing == ()
+
+    def test_many_notes_keep_completeness_within_unit_interval(self) -> None:
+        record = _record(
+            missing_for_regeneration=[f"file_{index}.npz" for index in range(50)]
+        )
+        result = assess_provenance(record)
+        assert 0.0 <= result.completeness < 1.0
+
+    @pytest.mark.parametrize(
+        "note",
+        [
+            "ik_trajectory.npz",
+            {"ik_trajectory.npz": "deleted"},
+            1,
+            True,
+            [""],
+            [1],
+            {},
+        ],
+        ids=["str", "dict", "int", "bool", "blank", "non-str", "empty-dict"],
+    )
+    def test_malformed_missing_for_regeneration_note_fails_closed(
+        self, note: Any
+    ) -> None:
+        result = assess_provenance(_record(missing_for_regeneration=note))
+        assert result.completeness < 1.0
+        assert "missing_for_regeneration" in result.missing
+        assert result.unrecoverable is True
+
 
 @pytest.mark.unit
 class TestMain:
@@ -192,6 +235,11 @@ class TestMain:
     def test_exits_one_for_incomplete_record(self, tmp_path: Path) -> None:
         record = _record()
         del record["commit"]
+        path = self._write(tmp_path / "provenance.json", record)
+        assert main([str(path)]) == 1
+
+    def test_exits_one_for_missing_for_regeneration_note(self, tmp_path: Path) -> None:
+        record = _record(missing_for_regeneration=["bundle.npz"])
         path = self._write(tmp_path / "provenance.json", record)
         assert main([str(path)]) == 1
 
