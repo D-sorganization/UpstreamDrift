@@ -43,6 +43,7 @@ from .predictive_continuation_contract import (
     build_stage2_initial_guess,
     convert_kinematics_y_up_to_z_up,
     validate_continuation_ledger,
+    verify_handoff_seal,
 )
 
 __all__ = [
@@ -81,4 +82,5 @@ __all__ = [
     "lift_via_pose_names",
     "standard_version",
     "validate_continuation_ledger",
+    "verify_handoff_seal",
 ]

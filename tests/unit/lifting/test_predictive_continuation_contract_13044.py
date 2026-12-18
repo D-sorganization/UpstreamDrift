@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from typing import Any, cast
+
 import numpy as np
 import pytest
 
@@ -11,10 +14,12 @@ from src.shared.python.lifting.predictive_continuation_contract import (
     MeshContinuationPolicy,
     MeshRungReceipt,
     Stage1ConvergedTrajectory,
+    Stage2HandoffBundle,
     StageHandoffConvergenceError,
     build_stage2_initial_guess,
     convert_kinematics_y_up_to_z_up,
     validate_continuation_ledger,
+    verify_handoff_seal,
 )
 
 pytestmark = pytest.mark.unit
@@ -119,8 +124,18 @@ def test_tv04_analytic_stage1_torque_to_stage2_muscle_handoff() -> None:
     assert bundle.activation_seed.shape == (52, 2)
     np.testing.assert_allclose(bundle.activation_seed[:, 0], 0.50, rtol=0.0, atol=1e-12)
     np.testing.assert_allclose(bundle.activation_seed[:, 1], 0.01, rtol=0.0, atol=1e-12)
-    np.testing.assert_allclose(bundle.reserve_torque_seed_nm, 0.0, rtol=0.0, atol=0.0)
+    # Joint 2 needs -20 N*m, which a single pulling muscle cannot produce: the clipped
+    # 0.01 activation yields +1 N*m, so the reserve must carry the -21 N*m remainder.
+    np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 0], 0.0, atol=1e-9)
+    np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 1], -21.0, atol=1e-9)
+    muscle_nm = bundle.activation_seed @ (moment_arm_m * f_iso_max_n).T
+    np.testing.assert_allclose(
+        muscle_nm + bundle.reserve_torque_seed_nm,
+        np.tile([100.0, -20.0], (52, 1)),
+        atol=1e-9,
+    )
     assert len(bundle.handoff_sha256) == 64
+    assert verify_handoff_seal(bundle)
 
 
 def test_tv05_pre_coercion_bool_nan_inf_rejected_under_python_o() -> None:
@@ -132,3 +147,61 @@ def test_tv05_pre_coercion_bool_nan_inf_rejected_under_python_o() -> None:
                 np.array([[0.0, bad, 0.0]], dtype=object),  # type: ignore[arg-type]
                 source_frame="y_up_rh",
             )
+
+
+def _single_joint_bundle(tau_nm: float) -> Stage2HandoffBundle:
+    rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
+    t1 = np.linspace(0.0, 1.0, 16, dtype=np.float64)
+    zeros = np.zeros((16, 1), dtype=np.float64)
+    stage1 = Stage1ConvergedTrajectory(
+        time_s=t1,
+        q_rad=zeros,
+        u_rad_s=zeros,
+        tau_nm=np.full((16, 1), tau_nm, dtype=np.float64),
+        barbell_pos_m=np.zeros((16, 3), dtype=np.float64),
+        source_frame="y_up_rh",
+        rungs=rungs,
+    )
+    return build_stage2_initial_guess(
+        stage1=stage1,
+        policy=_valid_policy(),
+        target_mesh_intervals=15,
+        moment_arm_matrix_m=np.array([[0.05]], dtype=np.float64),
+        max_isometric_force_n=np.array([1000.0], dtype=np.float64),
+    )
+
+
+def test_tv06_unrepresentable_torque_goes_to_reserve_not_dropped() -> None:
+    bundle = _single_joint_bundle(-1.0)
+    muscle_nm = 0.05 * 1000.0 * bundle.activation_seed[:, 0]
+    np.testing.assert_allclose(muscle_nm + bundle.reserve_torque_seed_nm[:, 0], -1.0)
+    np.testing.assert_allclose(bundle.reserve_torque_seed_nm[:, 0], -1.5, atol=1e-12)
+
+
+def test_tv07_direct_bundle_construction_enforces_seal_and_exploratory_lock() -> None:
+    bundle = _single_joint_bundle(0.5)
+    assert verify_handoff_seal(bundle)
+    with pytest.raises(ContinuationContractError):
+        replace(bundle, handoff_sha256="")
+    with pytest.raises(ContinuationContractError):
+        replace(bundle, q_seed_rad=np.ones_like(bundle.q_seed_rad))
+    with pytest.raises(ContinuationContractError):
+        replace(bundle, stage2_objective=0.12)
+    with pytest.raises(ContinuationContractError):
+        replace(bundle, tracked_comparison_rmse_rad=0.3)
+    object.__setattr__(bundle, "cumulative_iterations", 11)
+    assert not verify_handoff_seal(bundle)
+    with pytest.raises(ContinuationContractError):
+        verify_handoff_seal(cast(Any, object()))  # not a bundle: typed contract error
+
+
+def test_tv08_ledger_rejects_non_receipt_and_iteration_overrun() -> None:
+    policy = _valid_policy()
+    with pytest.raises(ContinuationContractError):
+        validate_continuation_ledger(cast(Any, [object()]), policy=policy)
+    over_iters = (
+        MeshRungReceipt(15, True, "Optimal", 1500, 1e-6, 12.0, 5.0, 10.0),
+        MeshRungReceipt(51, True, "Optimal", 1001, 1e-6, 10.0, 4.0, 10.0),
+    )
+    with pytest.raises(ContinuationBudgetExceededError):
+        validate_continuation_ledger(over_iters, policy=policy)

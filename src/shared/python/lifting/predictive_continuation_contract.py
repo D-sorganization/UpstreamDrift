@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -217,6 +217,59 @@ class Stage2HandoffBundle:
     stage2_objective: float | None = None
     tracked_comparison_rmse_rad: float | None = None
 
+    def __post_init__(self) -> None:
+        n = _int(self.mesh_intervals, "mesh_intervals")
+        _req(n >= 15, "mesh_intervals >= 15")
+        _set(self, "mesh_intervals", n)
+        t = _f64_arr(self.time_s, "time_s", ndim=1)
+        _req(t.shape[0] == n + 1 and bool(np.all(np.diff(t) > 0.0)), "bad time_s")
+        _set(self, "time_s", t)
+        q = _f64_arr(self.q_seed_rad, "q_seed_rad", ndim=2)
+        _req(q.shape[0] == n + 1 and q.shape[1] >= 1, "bad q_seed_rad")
+        _set(self, "q_seed_rad", q)
+        for nm in ("u_seed_rad_s", "reserve_torque_seed_nm"):
+            _set(self, nm, _f64_arr(getattr(self, nm), nm, shape=q.shape))
+        a = _f64_arr(self.activation_seed, "activation_seed", ndim=2)
+        _req(a.shape[0] == n + 1 and bool(np.all((a >= 0.0) & (a <= 1.0))), "act")
+        _set(self, "activation_seed", a)
+        e = _f64_arr(self.excitation_seed, "excitation_seed", shape=a.shape)
+        _req(bool(np.all((e >= 0.0) & (e <= 1.0))), "excitation_seed bounds")
+        _set(self, "excitation_seed", e)
+        bar = _f64_arr(self.barbell_pos_z_up_m, "barbell_pos_z_up_m", shape=(n + 1, 3))
+        _set(self, "barbell_pos_z_up_m", bar)
+        it = _int(self.cumulative_iterations, "cumulative_iterations")
+        _req(it >= 0, "cumulative_iterations >= 0")
+        _set(self, "cumulative_iterations", it)
+        _f64_rng(self, "cumulative_wall_clock_s", 0.0, inc=True)
+        meta = (self.frame_id, self.units, self.manuscript_label)
+        _req(meta == ("z_up_rh", "SI", "exploratory"), "exploratory lock")
+        cmp_unset = self.stage2_objective is None
+        _req(cmp_unset and self.tracked_comparison_rmse_rad is None, "exploratory lock")
+        _req(isinstance(self.handoff_sha256, str), "handoff_sha256 not str")
+        _req(self.handoff_sha256 == _seal_sha256(_seal_payload(self)), "seal mismatch")
+
+
+_SEAL_SKIP: Final = frozenset(
+    {"handoff_sha256", "stage2_objective", "tracked_comparison_rmse_rad"}
+)
+
+
+def _seal_payload(src: Any) -> dict[str, Any]:
+    """RFC-8259 payload of every sealed bundle field (``src``: bundle or kwargs)."""
+    get = src.get if isinstance(src, dict) else lambda k: getattr(src, k)
+    out: dict[str, Any] = {}
+    for f in fields(Stage2HandoffBundle):
+        if f.name not in _SEAL_SKIP:
+            v = get(f.name)
+            out[f.name] = v.tolist() if isinstance(v, np.ndarray) else v
+    return out
+
+
+def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
+    """Recompute the bundle digest; ``False`` (never raises) when it no longer matches."""
+    _req(isinstance(bundle, Stage2HandoffBundle), "not a Stage2HandoffBundle")
+    return bool(bundle.handoff_sha256 == _seal_sha256(_seal_payload(bundle)))
+
 
 def convert_kinematics_y_up_to_z_up(
     vectors: np.ndarray, *, source_frame: Literal["y_up_rh", "z_up_rh"] = "y_up_rh"
@@ -244,6 +297,7 @@ def validate_continuation_ledger(
     _bgt, _cvg = ContinuationBudgetExceededError, StageHandoffConvergenceError
     _dbc(require, isinstance(rungs, Sequence) and len(rungs) >= 1, "empty", _cvg)
     for idx, rung in enumerate(rungs):
+        _req(isinstance(rung, MeshRungReceipt), "ledger entry not MeshRungReceipt")
         _req(rung.mesh_intervals in policy.mesh_intervals, "rung not in pol")
         if idx > 0:
             _req(rungs[idx - 1].mesh_intervals < rung.mesh_intervals, "non-inc")
@@ -313,25 +367,36 @@ def build_stage2_initial_guess(
     qs, us, taus, bar_r = (_resample_f64(stage1.time_s, x, td) for x in src)
     bar_z = convert_kinematics_y_up_to_z_up(bar_r, source_frame=stage1.source_frame)
 
-    a_raw = taus @ np.linalg.pinv(r_m @ np.diag(f_m)).T
+    gain = r_m @ np.diag(f_m)
+    a_raw = taus @ np.linalg.pinv(gain).T
     act = np.clip(a_raw, policy.min_activation, 1.0).astype(np.float64)
     exc = np.array(act, dtype=np.float64, copy=True)
-    res = np.zeros_like(taus, dtype=np.float64)
+    # Torque the clipped muscles cannot produce is carried by the reserve, never dropped.
+    res = np.asarray(taus - act @ gain.T, dtype=np.float64)
+    _ens(bool(np.allclose(act @ gain.T + res, taus, rtol=0.0, atol=1e-9)), "tau split")
     for arr in (act, exc, res):
         arr.setflags(write=False)
-    b = Stage2HandoffBundle(tn, td, qs, us, exc, act, res, bar_z, it, wl)
-    skip = {"handoff_sha256", "stage2_objective", "tracked_comparison_rmse_rad"}
-    payload = {
-        f.name: v.tolist() if isinstance((v := getattr(b, f.name)), np.ndarray) else v
-        for f in fields(b)
-        if f.name not in skip
+    kw: dict[str, Any] = {
+        "mesh_intervals": tn,
+        "time_s": td,
+        "q_seed_rad": qs,
+        "u_seed_rad_s": us,
+        "excitation_seed": exc,
+        "activation_seed": act,
+        "reserve_torque_seed_nm": res,
+        "barbell_pos_z_up_m": bar_z,
+        "cumulative_iterations": it,
+        "cumulative_wall_clock_s": wl,
+        "frame_id": "z_up_rh",
+        "units": "SI",
+        "manuscript_label": "exploratory",
     }
-    b = replace(b, handoff_sha256=_seal_sha256(payload))
+    b = Stage2HandoffBundle(**kw, handoff_sha256=_seal_sha256(_seal_payload(kw)))
     _ens(b.frame_id == "z_up_rh" and b.units == "SI", "meta")
     _ens(b.manuscript_label == "exploratory", "label")
     _ens(b.stage2_objective is None and b.tracked_comparison_rmse_rad is None, "None")
     lo = policy.min_activation
     ok_a = bool(np.all((act >= lo) & (act <= 1.0)))
     ok_e = bool(np.all((exc >= lo) & (exc <= 1.0)))
-    _ens(ok_a and ok_e and bool(np.all(res == 0.0)), "bounds")
+    _ens(ok_a and ok_e, "bounds")
     return b
