@@ -267,17 +267,28 @@ def solve_masked_canonical_delta(
     _check_type(settings, StagingOrchestratorSettings, "settings")
     vb, vo, m, b = _validate_fit(fit_input, settings)
     bm, rm = b * np.repeat(m, 3)[:, None], ((vo - vb) * m[:, None]).reshape(-1)
-    gram = bm.T @ bm
-    scale = float(np.mean(np.diag(gram))) or 1.0
-    lhs = gram + (settings.ridge_lambda * scale) * np.eye(b.shape[1])
-    raw_b = np.linalg.solve(lhs, bm.T @ rm)
-    beta = np.clip(raw_b, -settings.max_morph_weight, settings.max_morph_weight)
-    delta = (b @ beta).reshape(vb.shape) * m[:, None]
-    delta[m == 0.0] = 0.0
-    norms = np.maximum(np.linalg.norm(delta, axis=1), 1e-30)
-    delta *= np.minimum(1.0, settings.max_vertex_delta_m / norms)[:, None]
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        gram = bm.T @ bm
+        _chk(bool(np.all(np.isfinite(gram))), "non-finite normal equations")
+        scale = float(np.mean(np.diag(gram))) or 1.0
+        lhs = gram + (settings.ridge_lambda * scale) * np.eye(b.shape[1])
+        try:
+            raw_b = np.linalg.solve(lhs, bm.T @ rm)
+        except np.linalg.LinAlgError as exc:
+            raise FaceStagingContractError("non-finite or singular solve") from exc
+        _chk(bool(np.all(np.isfinite(raw_b))), "non-finite morph weights")
+        beta = np.clip(raw_b, -settings.max_morph_weight, settings.max_morph_weight)
+        delta = (b @ beta).reshape(vb.shape) * m[:, None]
+        delta[m == 0.0] = 0.0
+        norms = np.maximum(np.linalg.norm(delta, axis=1), 1e-30)
+        delta *= np.minimum(1.0, settings.max_vertex_delta_m / norms)[:, None]
+        v_fit = vb + delta
     _chk(bool(np.all(delta[m == 0.0] == 0.0)), "locked boundary delta != 0")
-    return vb + delta, beta
+    _chk(
+        bool(np.all(np.isfinite(v_fit)) and np.all(np.isfinite(beta))),
+        "non-finite fit",
+    )
+    return v_fit, beta
 
 
 def verify_appearance_only_parity(
@@ -324,7 +335,12 @@ def write_staging_manifest(
     used_fallback: bool,
     fallback_reason: str | None,
 ) -> Path:
-    """Validate staging isolation and texture digests, then write MANIFEST.json."""
+    """Validate staging isolation and texture digests, then write MANIFEST.json.
+
+    Any ``staging_dir`` that resolves (symlinks included) inside the repository
+    root is refused. ``used_fallback`` must be exactly ``bool``; ``fallback_reason``
+    is a non-empty ``str`` when it is ``True`` and ``None`` otherwise.
+    """
     _check_type(golfer_slug, str, "golfer_slug")
     _check_type(staging_dir, Path, "staging_dir")
     _check_type(texture_ref, StagedTextureRef, "texture_ref")
@@ -335,9 +351,23 @@ def write_staging_manifest(
     _check_type(texture_ref.normal_source, str, "texture_ref.normal_source")
     _check_type(texture_ref.license_spdx, str, "texture_ref.license_spdx")
     _chk(type(texture_ref.byte_size) is int, "texture_ref.byte_size has the wrong type")
+    _chk(type(used_fallback) is bool, "used_fallback must be a bool")
+    if used_fallback:
+        _chk(
+            isinstance(fallback_reason, str) and bool(fallback_reason.strip()),
+            "fallback_reason must be a non-empty str when used_fallback is True",
+        )
+    else:
+        _chk(fallback_reason is None, "fallback_reason must be None without fallback")
     _chk(bool(_SLUG_RE.match(golfer_slug)), "golfer_slug invalid")
     _chk(".." not in staging_dir.parts, "staging")
     res = staging_dir.resolve()
+    try:
+        res.relative_to(_ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise FaceStagingContractError("staging_dir inside repo")
     for sub in settings.forbidden_repo_subdirs:
         root = (_ROOT / sub).resolve()
         _chk(res != root and root not in res.parents, "staging_dir inside repo")

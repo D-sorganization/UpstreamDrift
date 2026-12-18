@@ -477,3 +477,63 @@ def test_fit_axes_and_units_must_be_str(tmp_path: Path) -> None:
                 tex,
                 s,
             )
+
+
+def test_any_staging_dir_inside_the_repo_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-04: a staging dir anywhere under the repo root fails, even via a symlink."""
+    (tmp_path / "out").mkdir()
+    s, _, _, _, tex = _fixture(tmp_path / "out")
+    fake_repo = tmp_path / "repo"
+    raw = (tmp_path / "out" / "albedo_lin.bin").read_bytes()
+    monkeypatch.setattr(m, "_ROOT", fake_repo)
+    inside = [fake_repo, fake_repo / "docs" / "stage", fake_repo / "manuals" / "x"]
+    link = tmp_path / "link_to_docs"
+    for d in inside:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "albedo_lin.bin").write_bytes(raw)
+    link.symlink_to(fake_repo / "docs" / "stage", target_is_directory=True)
+    for d in (*inside, link):
+        with pytest.raises(m.FaceStagingContractError, match="inside repo"):
+            m.write_staging_manifest("golfer_alpha", d, tex, s, False, None)
+        assert not (d / "MANIFEST.json").exists()
+    out = m.write_staging_manifest(
+        "golfer_alpha", tmp_path / "out", tex, s, False, None
+    )
+    assert out == (tmp_path / "out" / "MANIFEST.json").resolve()
+
+
+def test_non_finite_solver_output_fails_before_any_manifest(tmp_path: Path) -> None:
+    """A finite but overflowing basis must not yield a non-finite fit or a manifest."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    big = replace(fit, shape_basis_m=fit.shape_basis_m * 1e200)
+    with pytest.raises(m.FaceStagingContractError, match="non-finite"):
+        m.solve_masked_canonical_delta(big, s)
+    with pytest.raises(m.FaceStagingContractError, match="non-finite"):
+        m.run_staged_face_match("golfer_alpha", tmp_path, qc, big, phys, phys, tex, s)
+    assert not (tmp_path / "MANIFEST.json").exists()
+
+
+def test_manifest_fallback_fields_are_validated(tmp_path: Path) -> None:
+    """used_fallback is exactly bool; a non-empty reason is required iff it is True."""
+    s, _, _, _, tex = _fixture(tmp_path)
+    for used, reason in (
+        ("yes", None),
+        (np.bool_(True), "low_sface"),
+        (1, "low_sface"),
+        (True, None),
+        (True, ""),
+        (True, "   "),
+        (True, object()),
+        (False, "low_sface"),
+        (False, object()),
+    ):
+        with pytest.raises(m.FaceStagingContractError, match="fallback"):
+            m.write_staging_manifest(
+                "golfer_alpha", tmp_path, tex, s, cast(Any, used), cast(Any, reason)
+            )
+        assert not (tmp_path / "MANIFEST.json").exists()
+    ok = m.write_staging_manifest("golfer_alpha", tmp_path, tex, s, True, "low_sface")
+    man = json.loads(ok.read_text(encoding="utf-8"))
+    assert man["used_fallback"] is True and man["fallback_reason"] == "low_sface"
