@@ -310,8 +310,14 @@ def _audit_live_json_extraction(
             units = (utok,)
         channel = str(data.get("access_channel", ""))
         numbers = [n for row in rows for n in _iter_numbers(row)]
+        try:
+            all_finite = all(math.isfinite(n) for n in numbers)
+        except OverflowError as err:
+            raise ProvenanceValidationError(
+                f"{key}: value outside finite float range"
+            ) from err
         _check(
-            all(math.isfinite(n) for n in numbers),
+            all_finite,
             f"{key}: non-finite value",
             post=True,
         )

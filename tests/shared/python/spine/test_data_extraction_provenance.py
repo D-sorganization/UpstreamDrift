@@ -264,6 +264,13 @@ def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> 
         audit_repo_data_extraction(_write_json_doc(tmp_path, missing_sibling))
 
 
+@pytest.mark.parametrize("huge", [10**400, -(10**400)])
+def test_json_out_of_range_int_row_fails_closed(tmp_path: Path, huge: int) -> None:
+    block = _json_block(rows=[{"value": huge}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, block))
+
+
 def test_json_verified_rows_in_existing_sibling_file_is_accepted(
     tmp_path: Path,
 ) -> None:
