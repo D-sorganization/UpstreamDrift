@@ -10,6 +10,10 @@ never on bundle hashes: the 2026-10-15 re-fit showed ``bundle.npz`` sha256
 differs across hosts while a same-host repeat is bit-identical. A missing or
 malformed hash fails closed (incomplete, therefore unrecoverable).
 
+A record carrying a non-empty ``missing_for_regeneration`` note (inputs whose
+originals are gone) is incomplete whatever its hashes say, so a swing with
+lost inputs can never read as 100 %.
+
 Exit status: 0 when every record is complete (a complete swing that did not
 reproduce is reported but does not fail); 1 when any record is incomplete,
 unreadable, or not a JSON object;
@@ -36,6 +40,7 @@ from typing import Any, Final
 DEFAULT_TOLERANCE_MM: Final[float] = 0.1
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
 _REQUIRED_TEXT_FIELDS: Final[tuple[str, ...]] = ("swing_id", "commit", "command")
+_NOTE_FIELD: Final[str] = "missing_for_regeneration"
 # Metric slots counted toward completeness (recorded and regenerated).
 _METRIC_FIELDS: Final[tuple[str, ...]] = (
     "recorded_metrics_mm",
@@ -154,6 +159,27 @@ def _missing_fields(record: Mapping[str, Any]) -> list[str]:
     return missing
 
 
+def _note_entries(record: Mapping[str, Any]) -> list[str]:
+    """Return one missing entry per ``missing_for_regeneration`` note.
+
+    The note is the record's top-level ``missing_for_regeneration`` field,
+    naming inputs whose originals are gone. Absent, ``None`` or empty means no
+    notes. A non-empty sequence of non-empty strings yields one
+    ``missing_for_regeneration: <name>`` entry per name; any other non-empty
+    value (a bare string, mapping, number, bool or sequence holding
+    non-strings) yields a single ``missing_for_regeneration`` entry, so a
+    malformed note fails closed.
+    """
+    note = record.get(_NOTE_FIELD)
+    if note is None or note == [] or note == ():
+        return []
+    if isinstance(note, (list, tuple)) and all(
+        isinstance(entry, str) and entry.strip() for entry in note
+    ):
+        return [f"{_NOTE_FIELD}: {entry}" for entry in note]
+    return [_NOTE_FIELD]
+
+
 def _regeneration_status(
     record: Mapping[str, Any],
 ) -> tuple[RegenerationStatus, list[str]]:
@@ -185,18 +211,28 @@ def assess_provenance(record: Mapping[str, Any]) -> ProvenanceAssessment:
     """Assess one provenance record.
 
     Precondition: ``record`` is a mapping (parsed ``provenance.json``).
-    Postcondition: see :class:`ProvenanceAssessment` invariants.
+    Postcondition: see :class:`ProvenanceAssessment` invariants. A
+    ``missing_for_regeneration`` note counts as an expected slot that is
+    missing, so any note keeps ``completeness`` below 1.0.
     """
     if not isinstance(record, Mapping):
         raise TypeError(f"provenance record must be a mapping, got {type(record)}")
     status, bad_metrics = _regeneration_status(record)
-    missing = _missing_fields(record) + bad_metrics
+    notes_missing = _note_entries(record)
+    missing = _missing_fields(record) + bad_metrics + notes_missing
     artifacts = record.get("artifacts")
     n_artifacts = len(artifacts) if isinstance(artifacts, list) else 0
     # Fields checked: text fields + inputs hash + one per artifact (at least 1)
-    # + the two metric slots. len(missing) never exceeds this, so completeness
-    # stays in [0, 1] and equals 1.0 only when nothing is missing.
-    checked = len(_REQUIRED_TEXT_FIELDS) + 1 + max(1, n_artifacts) + len(_METRIC_FIELDS)
+    # + the two metric slots + one per named missing input. len(missing) never
+    # exceeds this, so completeness stays in [0, 1] and equals 1.0 only when
+    # nothing is missing.
+    checked = (
+        len(_REQUIRED_TEXT_FIELDS)
+        + 1
+        + max(1, n_artifacts)
+        + len(_METRIC_FIELDS)
+        + len(notes_missing)
+    )
     return ProvenanceAssessment(
         swing_id=str(record.get("swing_id", "<unknown>")),
         completeness=(checked - len(missing)) / checked,
