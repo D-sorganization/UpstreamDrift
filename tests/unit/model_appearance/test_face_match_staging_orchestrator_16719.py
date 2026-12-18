@@ -276,3 +276,119 @@ def test_oversize_int_is_a_contract_error_not_overflow(
             m.run_staged_face_match(
                 "golfer_alpha", tmp_path, bad_qc, fit, phys, phys, tex, s
             )
+
+
+_WrongArgCall = Any
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha", tmp, qc, cast(Any, None), phys, phys, tex, s
+            ),
+            id="run-fit-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha", tmp, qc, fit, phys, phys, tex, cast(Any, None)
+            ),
+            id="run-settings-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha", tmp, qc, fit, phys, phys, cast(Any, None), s
+            ),
+            id="run-texture-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                cast(Any, ["x"]), tmp, qc, fit, phys, phys, tex, s
+            ),
+            id="run-slug-list",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha", cast(Any, str(tmp)), qc, fit, phys, phys, tex, s
+            ),
+            id="run-staging-str",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha",
+                tmp,
+                qc,
+                replace(fit, v_base_m=cast(Any, [[0, 0, 0], [1, 2]])),
+                phys,
+                phys,
+                tex,
+                s,
+            ),
+            id="run-ragged-vertices",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha",
+                tmp,
+                qc,
+                replace(fit, v_base_m=cast(Any, "abc")),
+                phys,
+                phys,
+                tex,
+                s,
+            ),
+            id="run-string-vertices",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.run_staged_face_match(
+                "golfer_alpha",
+                tmp,
+                qc,
+                replace(fit, faces=cast(Any, [[0, 1, 2], [0, 2]])),
+                phys,
+                phys,
+                tex,
+                s,
+            ),
+            id="run-ragged-faces",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.solve_masked_canonical_delta(
+                cast(Any, None), s
+            ),
+            id="solve-fit-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.verify_appearance_only_parity(
+                cast(Any, None), phys, s
+            ),
+            id="parity-baseline-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.verify_appearance_only_parity(
+                phys, cast(Any, 5), s
+            ),
+            id="parity-candidate-int",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.write_staging_manifest(
+                "golfer_alpha", tmp, cast(Any, None), s, False, None
+            ),
+            id="manifest-texture-none",
+        ),
+        pytest.param(
+            lambda s, qc, fit, phys, tex, tmp: m.load_staging_orchestrator_settings(
+                cast(Any, 5)
+            ),
+            id="settings-path-int",
+        ),
+    ],
+)
+def test_wrong_typed_arguments_raise_contract_error(
+    tmp_path: Path, call: _WrongArgCall
+) -> None:
+    """Wrong-typed DTO/str/Path/array arguments map to FaceStagingContractError."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    with pytest.raises(m.FaceStagingContractError):
+        call(s, qc, fit, phys, tex, tmp_path)

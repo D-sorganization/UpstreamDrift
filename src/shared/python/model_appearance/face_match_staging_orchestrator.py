@@ -28,6 +28,11 @@ def _chk(cond: bool | np.bool_, msg: str) -> None:
         raise FaceStagingContractError(msg)
 
 
+def _check_type(raw: object, kind: type | tuple[type, ...], name: str) -> None:
+    if not isinstance(raw, kind):
+        raise FaceStagingContractError(f"{name} has the wrong type")
+
+
 @dataclass(frozen=True)
 class StagingOrchestratorSettings:
     expected_nq: int
@@ -94,11 +99,12 @@ class StagedFaceMatchResult:
 
 
 def load_staging_orchestrator_settings(
-    config_path: Path,
+    config_path: Path | str,
 ) -> StagingOrchestratorSettings:
     """Load orchestrator settings from JSON, validating every field fail-closed."""
+    _check_type(config_path, (Path, str), "config_path")
     try:
-        r = json.loads(config_path.read_text(encoding="utf-8"))
+        r = json.loads(Path(config_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise FaceStagingContractError(f"settings unreadable: {exc}") from exc
     _chk(isinstance(r, dict), "settings must be a JSON object")
@@ -166,7 +172,10 @@ def _str_tuple(raw: object, name: str) -> tuple[str, ...]:
 
 
 def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F64:
-    arr = np.asarray(raw)
+    try:
+        arr = np.asarray(raw)
+    except (TypeError, ValueError) as exc:
+        raise FaceStagingContractError(f"{name} is not a numeric array") from exc
     has_obj_bool = arr.dtype == object and any(
         isinstance(x, (bool, np.bool_)) for x in arr.ravel()
     )
@@ -176,13 +185,18 @@ def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F
         out = np.asarray(raw, dtype=np.float64)
     except OverflowError as exc:
         raise FaceStagingContractError(f"{name} outside float range") from exc
+    except (TypeError, ValueError) as exc:
+        raise FaceStagingContractError(f"{name} is not a numeric array") from exc
     _chk(bool(np.all(np.isfinite(out))), f"{name} must be finite")
     _chk(shape is None or out.shape == shape, f"{name} shape mismatch")
     return out
 
 
 def _req_int(raw: object, name: str, ndim: int) -> _I64:
-    arr = np.asarray(raw)
+    try:
+        arr = np.asarray(raw)
+    except (TypeError, ValueError) as exc:
+        raise FaceStagingContractError(f"{name} is not an integer array") from exc
     is_bad = isinstance(raw, bool) or arr.dtype == np.bool_
     if is_bad or not np.issubdtype(arr.dtype, np.integer):
         raise TypeError(f"{name} must be integer")
@@ -217,6 +231,8 @@ def solve_masked_canonical_delta(
     fit_input: CanonicalBasisFitInput, settings: StagingOrchestratorSettings
 ) -> tuple[_F64, _F64]:
     """Solve bounded ridge least-squares on masked canonical delta basis."""
+    _check_type(fit_input, CanonicalBasisFitInput, "fit_input")
+    _check_type(settings, StagingOrchestratorSettings, "settings")
     vb, vo, m, b = _validate_fit(fit_input, settings)
     bm, rm = b * np.repeat(m, 3)[:, None], ((vo - vb) * m[:, None]).reshape(-1)
     gram = bm.T @ bm
@@ -238,6 +254,9 @@ def verify_appearance_only_parity(
     settings: StagingOrchestratorSettings,
 ) -> None:
     """Enforce nq == 52, mass/inertia/joint parity, and zero-contact geoms."""
+    _check_type(baseline, PhysicsInvarianceSnapshot, "baseline")
+    _check_type(candidate, PhysicsInvarianceSnapshot, "candidate")
+    _check_type(settings, StagingOrchestratorSettings, "settings")
     checked: list[dict[str, _F64]] = []
     for lbl, snap in (("baseline", baseline), ("candidate", candidate)):
         if isinstance(snap.nq, bool):
@@ -271,6 +290,10 @@ def write_staging_manifest(
     fallback_reason: str | None,
 ) -> Path:
     """Validate staging isolation and texture digests, then write MANIFEST.json."""
+    _check_type(golfer_slug, str, "golfer_slug")
+    _check_type(staging_dir, Path, "staging_dir")
+    _check_type(texture_ref, StagedTextureRef, "texture_ref")
+    _check_type(settings, StagingOrchestratorSettings, "settings")
     _chk(bool(_SLUG_RE.match(golfer_slug)), "golfer_slug invalid")
     _chk(".." not in staging_dir.parts, "staging")
     res = staging_dir.resolve()
@@ -315,6 +338,11 @@ def run_staged_face_match(
     settings: StagingOrchestratorSettings,
 ) -> StagedFaceMatchResult:
     """Run staging-only face-match pipeline with DbC physics and manifest gates."""
+    _check_type(golfer_slug, str, "golfer_slug")
+    _check_type(staging_dir, Path, "staging_dir")
+    _check_type(fit_input, CanonicalBasisFitInput, "fit_input")
+    _check_type(texture_ref, StagedTextureRef, "texture_ref")
+    _check_type(settings, StagingOrchestratorSettings, "settings")
     verify_appearance_only_parity(baseline_physics, candidate_physics, settings)
     _chk(isinstance(photo_qc, PhotoQcVerdict), "photo_qc must be PhotoQcVerdict")
     _chk(isinstance(photo_qc.passed, (bool, np.bool_)), "photo_qc.passed must be bool")
