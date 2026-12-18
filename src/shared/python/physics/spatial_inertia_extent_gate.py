@@ -8,7 +8,7 @@ import json
 import math
 import posixpath
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -311,14 +311,13 @@ def _check_extent_audit(audit: ExtentParityAudit) -> None:
         )
 
 
-def build_spatial_rigor_receipt(
-    *,
-    inertia_audits: tuple[SpatialInertiaAudit, ...],
-    extent_audits: tuple[ExtentParityAudit, ...],
-    rotational_ke_samples_j: tuple[float, ...],
-    active_holds: tuple[str, ...] = (),
-) -> SpatialRigorReceiptV1:
-    """Build a deterministic, hold-aware SHA-256 receipt for spatial audits."""
+def _validated_receipt_contents(
+    inertia_audits: object,
+    extent_audits: object,
+    rotational_ke_samples_j: object,
+    active_holds: object,
+) -> tuple[tuple[float, ...], tuple[str, ...], bool]:
+    """Re-check every receipt input and recompute the ready verdict from them."""
     for label, seq in (
         ("inertia_audits", inertia_audits),
         ("extent_audits", extent_audits),
@@ -330,27 +329,53 @@ def build_spatial_rigor_receipt(
             f"{label} must be a sequence of audits or samples",
             val=type(seq).__name__,
         )
-    for inertia_audit in inertia_audits:
-        if not isinstance(inertia_audit, SpatialInertiaAudit):
-            raise SpatialGateContractError("inertia audit has bad type")
+    inertia_items = tuple(cast(Any, inertia_audits))
+    extent_items = tuple(cast(Any, extent_audits))
+    for inertia_audit in inertia_items:
+        _req(
+            isinstance(inertia_audit, SpatialInertiaAudit),
+            "inertia audit has bad type",
+        )
         _check_inertia_audit(inertia_audit)
-    for extent_audit in extent_audits:
-        if not isinstance(extent_audit, ExtentParityAudit):
-            raise SpatialGateContractError("extent audit has bad type")
+    for extent_audit in extent_items:
+        _req(
+            isinstance(extent_audit, ExtentParityAudit),
+            "extent audit has bad type",
+        )
         _check_extent_audit(extent_audit)
-    ke = tuple(_nz(_real_float("ke", k)) for k in rotational_ke_samples_j)
+    ke = tuple(
+        _nz(_real_float("ke", k)) for k in tuple(cast(Any, rotational_ke_samples_j))
+    )
     _req(
         all(k >= 0.0 for k in ke),
         "receipt: rotational KE samples must be non-negative",
         val=ke,
     )
-    holds = tuple(str(h) for h in active_holds)
+    _req(
+        all(isinstance(h, str) for h in tuple(cast(Any, active_holds))),
+        "active_holds must contain only strings",
+    )
+    holds = cast(tuple[str, ...], tuple(cast(Any, active_holds)))
     ready = (
         len(holds) == 0
-        and len(inertia_audits) > 0
-        and len(extent_audits) > 0
-        and all(a.passed for a in inertia_audits)
-        and all(a.status == "VERIFIED" for a in extent_audits)
+        and len(inertia_items) > 0
+        and len(extent_items) > 0
+        and all(a.passed for a in inertia_items)
+        and all(a.status == "VERIFIED" for a in extent_items)
+    )
+    return ke, holds, ready
+
+
+def build_spatial_rigor_receipt(
+    *,
+    inertia_audits: tuple[SpatialInertiaAudit, ...],
+    extent_audits: tuple[ExtentParityAudit, ...],
+    rotational_ke_samples_j: tuple[float, ...],
+    active_holds: tuple[str, ...] = (),
+) -> SpatialRigorReceiptV1:
+    """Build a deterministic, hold-aware SHA-256 receipt for spatial audits."""
+    ke, holds, ready = _validated_receipt_contents(
+        inertia_audits, extent_audits, rotational_ke_samples_j, active_holds
     )
     i_audits, e_audits = tuple(inertia_audits), tuple(extent_audits)
     draft = SpatialRigorReceiptV1(
@@ -370,11 +395,44 @@ def build_spatial_rigor_receipt(
 
 
 def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
-    """Verify receipt SHA-256 integrity using constant-time comparison."""
+    """Verify receipt integrity, recomputing every verdict from its inputs.
+
+    A correct digest alone is not sufficient: a directly constructed receipt
+    can be sealed with a valid SHA-256, so the schema/frame/units, every
+    audit, the KE samples, and the ``epic_ready_to_close`` flag are all
+    re-checked here. Any forged or malformed content verifies as False.
+    """
     _req(
         isinstance(receipt, SpatialRigorReceiptV1),
         "receipt must be a SpatialRigorReceiptV1",
         val=type(receipt).__name__,
     )
-    expected = hashlib.sha256(receipt.to_canonical_json().encode("utf-8")).hexdigest()
+    if not isinstance(receipt.receipt_sha256, str):
+        return False
+    try:
+        _req(
+            receipt.schema_version == "spatial_rigor_receipt_v1"
+            and receipt.coordinate_frame == FRAME_ID
+            and receipt.units == UNITS,
+            "receipt metadata mismatch",
+        )
+        _req(
+            isinstance(receipt.epic_ready_to_close, bool),
+            "receipt ready flag must be bool",
+        )
+        _, _, ready = _validated_receipt_contents(
+            receipt.inertia_audits,
+            receipt.extent_audits,
+            receipt.rotational_ke_samples_j,
+            receipt.active_holds,
+        )
+        _req(
+            receipt.epic_ready_to_close == ready,
+            "receipt ready flag does not match recomputed verdict",
+        )
+        expected = hashlib.sha256(
+            receipt.to_canonical_json().encode("utf-8")
+        ).hexdigest()
+    except (SpatialGateContractError, TypeError, ValueError, AttributeError):
+        return False
     return hmac.compare_digest(expected, receipt.receipt_sha256)

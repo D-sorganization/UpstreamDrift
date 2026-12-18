@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import replace
 from typing import Any, cast
 
 import numpy as np
@@ -10,6 +12,8 @@ import pytest
 
 from src.shared.python.physics.spatial_inertia_extent_gate import (
     EMPTY_SHA256,
+    FRAME_ID,
+    UNITS,
     ExtentConversionParityError,
     ExtentParityAudit,
     HeldAssetBoundaryError,
@@ -18,6 +22,7 @@ from src.shared.python.physics.spatial_inertia_extent_gate import (
     RightHandedFrameError,
     SpatialGateContractError,
     SpatialInertiaAudit,
+    SpatialRigorReceiptV1,
     build_spatial_rigor_receipt,
     compute_rotated_rotational_ke_j,
     validate_floating_base_pose,
@@ -340,3 +345,76 @@ def test_review_receipt_api_type_guards() -> None:
         )
     with pytest.raises(SpatialGateContractError):
         verify_spatial_receipt_digest(cast(Any, None))
+
+
+def _sealed_forged_receipt(**overrides: Any) -> SpatialRigorReceiptV1:
+    """Build a directly-constructed receipt sealed with a correct digest."""
+    fields: dict[str, Any] = {
+        "schema_version": "spatial_rigor_receipt_v1",
+        "coordinate_frame": FRAME_ID,
+        "units": UNITS,
+        "inertia_audits": (
+            SpatialInertiaAudit("bad", -1.0, (-1.0, -1.0, 5.0), -7.0, True),
+        ),
+        "extent_audits": (ExtentParityAudit("a.xml", "box", "VERIFIED", 99.0),),
+        "rotational_ke_samples_j": (-5.0,),
+        "active_holds": (),
+        "epic_ready_to_close": True,
+        "receipt_sha256": "",
+    }
+    fields.update(overrides)
+    draft = SpatialRigorReceiptV1(**fields)
+    try:
+        digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
+    except ValueError:
+        digest = "0" * 64
+    return replace(draft, receipt_sha256=digest)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"rotational_ke_samples_j": (cast(Any, True),)},
+        {"rotational_ke_samples_j": (float("nan"),)},
+        {"schema_version": "forged_v99"},
+        {"coordinate_frame": "y_up_rh"},
+        {"units": "imperial"},
+        {"epic_ready_to_close": cast(Any, 1)},
+    ],
+    ids=["forged-audits", "bool-ke", "nan-ke", "schema", "frame", "units", "int-ready"],
+)
+def test_review_verify_recomputes_verdicts_and_refuses_forged_receipt(
+    overrides: dict[str, Any],
+) -> None:
+    """A correctly sealed but forged receipt must never verify as ready."""
+    forged = _sealed_forged_receipt(**overrides)
+    _check(
+        verify_spatial_receipt_digest(forged) is False,
+        "Forged receipt verified by digest alone",
+    )
+
+
+def test_review_verify_refuses_ready_flip_under_active_hold() -> None:
+    """Recomputing the verdict must catch a ready flip sealed with a new digest."""
+    honest = build_spatial_rigor_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(_verified_extent_audit(),),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=("#16387",),
+    )
+    flipped = replace(honest, epic_ready_to_close=True, receipt_sha256="")
+    resealed = replace(
+        flipped,
+        receipt_sha256=hashlib.sha256(
+            flipped.to_canonical_json().encode("utf-8")
+        ).hexdigest(),
+    )
+    _check(
+        verify_spatial_receipt_digest(resealed) is False,
+        "Ready flip under an active hold verified",
+    )
+    _check(
+        verify_spatial_receipt_digest(honest) is True,
+        "Honest receipt no longer verifies",
+    )
