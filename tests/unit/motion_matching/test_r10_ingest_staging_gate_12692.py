@@ -235,3 +235,44 @@ def test_non_iterable_bundles_raise_the_contract_error() -> None:
 def test_digest_verifier_rejects_non_manifest_with_the_contract_error() -> None:
     with pytest.raises(g.R10StagingContractError):
         g.verify_r10_staging_manifest_digest(cast(Any, "x"))
+
+
+def _with_panel0(**changes: object) -> g.StagingClubBundleV1:
+    drv = _bundle("canonical_driver")
+    p0 = replace(drv.contact_sheet_panels[0], **cast(Any, changes))
+    return replace(drv, contact_sheet_panels=(p0, *drv.contact_sheet_panels[1:]))
+
+
+def test_unhashable_club_id_raises_the_contract_error() -> None:
+    bad = replace(_bundle("canonical_driver"), club_id=cast(Any, ["x"]))
+    with pytest.raises(g.R10StagingBundleError):
+        _build(bad, _bundle("canonical_7iron"))
+
+
+def test_out_of_float_range_int_pose_spread_raises_the_contract_error() -> None:
+    bad = _with_panel0(cross_engine_pose_spread_rad=10**400)
+    with pytest.raises(g.R10StagingContractError):
+        _build(bad, _bundle("canonical_7iron"))
+
+
+@pytest.mark.parametrize("ragged", [[[1], [1, 2]], [10**400] * 5])
+def test_unconvertible_tile_array_raises_the_contract_error(ragged: object) -> None:
+    bad = _with_panel0(tile_pixel_stds=ragged)
+    with pytest.raises(g.R10StagingContractError):
+        _build(bad, _bundle("canonical_7iron"))
+
+
+def test_digest_verifier_returns_false_on_a_malformed_seal_or_payload() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    assert g.verify_r10_staging_manifest_digest(m) is True
+    for bad in (
+        replace(m, manifest_sha256=cast(Any, 5)),
+        replace(m, manifest_sha256="z" * 64),
+        replace(m, clubs={"a": cast(Any, object())}),
+        replace(m, clubs={"a": cast(Any, {"x": float("nan")})}),
+    ):
+        assert g.verify_r10_staging_manifest_digest(bad) is False
+    with pytest.raises(g.R10StagingContractError):
+        g.write_r10_staging_manifest(
+            replace(m, manifest_sha256=cast(Any, 5)), Path("unused.json")
+        )

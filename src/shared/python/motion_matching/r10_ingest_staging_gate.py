@@ -123,7 +123,10 @@ def _f64_scalar(v: Any, name: str) -> float:
         v, (int, float, np.integer, np.floating)
     ):
         raise R10StagingContractError(f"{name} not real", v)
-    out = float(v)
+    try:
+        out = float(v)
+    except OverflowError as exc:
+        raise R10StagingContractError(f"{name} out of float range") from exc
     if not math.isfinite(out):
         raise R10StagingContractError(f"{name} not finite", v)
     return 0.0 if out == 0.0 else out
@@ -132,7 +135,10 @@ def _f64_scalar(v: Any, name: str) -> float:
 def _f64_vec(arr: Any, name: str, n: int) -> np.ndarray:
     if isinstance(arr, (bool, np.bool_, str, bytes)):
         raise R10StagingContractError(f"{name} not 1D numeric")
-    raw = np.asarray(arr)
+    try:
+        raw = np.asarray(arr)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise R10StagingContractError(f"{name} not 1D numeric") from exc
     ok = np.issubdtype(raw.dtype, np.integer) or np.issubdtype(raw.dtype, np.floating)
     if (
         np.issubdtype(raw.dtype, np.bool_)
@@ -322,6 +328,8 @@ def build_r10_staging_manifest(
     if not all(isinstance(b, StagingClubBundleV1) for b in blist):
         raise R10StagingBundleError("bundles must be StagingClubBundleV1 items")
     cids = [b.club_id for b in blist]
+    if not all(isinstance(c, str) for c in cids):
+        raise R10StagingBundleError("club_id must be a str")
     if len(cids) != len(REQUIRED_CLUBS) or set(cids) != REQUIRED_CLUBS:
         raise R10StagingBundleError(f"clubs must match {sorted(REQUIRED_CLUBS)}", cids)
     clubs_out = {
@@ -344,14 +352,23 @@ def build_r10_staging_manifest(
 
 
 def verify_r10_staging_manifest_digest(manifest: R10StagingIngestManifestV1) -> bool:
-    """Verify the manifest SHA-256 seal in constant time."""
+    """Verify the manifest SHA-256 seal in constant time.
+
+    Returns ``False`` for a malformed seal or an unserialisable payload; raises
+    ``R10StagingContractError`` only when ``manifest`` is not a manifest.
+    """
     if not isinstance(manifest, R10StagingIngestManifestV1):
         raise R10StagingContractError("manifest must be R10StagingIngestManifestV1")
-    body = asdict(manifest)
-    body.pop("manifest_sha256", None)
-    return hmac.compare_digest(
-        hashlib.sha256(_seal_bytes(body)).hexdigest(), manifest.manifest_sha256
-    )
+    seal = manifest.manifest_sha256
+    if not isinstance(seal, str) or not _SHA_RE.match(seal):
+        return False
+    try:
+        body = asdict(manifest)
+        body.pop("manifest_sha256", None)
+        digest = hashlib.sha256(_seal_bytes(body)).hexdigest()
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
+    return hmac.compare_digest(digest, seal)
 
 
 def write_r10_staging_manifest(
