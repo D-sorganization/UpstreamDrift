@@ -301,5 +301,17 @@
   "thumb_rest_straightness_tolerance_deg": 0.25,
   "max_thumb_azimuth_error_deg": 5.0,
   "min_index_knuckle_flexion_deg": 15.0,
-  "max_index_segment_gap_m": 0.004
+  "max_index_segment_gap_m": 0.004,
+  "_blended_wrist_gate_15329": "#15329: gate for the opt-in blended trail wrist, read by wrist_blend_gate. Past 20 degrees of bend the cuff seam between forearm and hand must stay smooth: the paired boundary rings may differ in radius by at most max_cuff_surface_step_m, their paired normals may turn by at most max_cuff_dihedral_step_deg, and each longitudinal edge may stretch only within [min, max]_longitudinal_edge_stretch of its rest length. At every swing phase the trail wrist and elbow keep the given margin to their joint limits and the elbow keeps min_trail_elbow_flexion_deg so it never locks.",
+  "blended_wrist_gate_15329": {
+    "wrist_bend_sweep_deg": [20.0, 25.0, 30.0, 35.0],
+    "max_cuff_surface_step_m": 0.0015,
+    "max_cuff_dihedral_step_deg": 18.0,
+    "min_longitudinal_edge_stretch": 0.82,
+    "max_longitudinal_edge_stretch": 1.22,
+    "swing_phases": ["address", "top", "impact", "finish"],
+    "min_trail_wrist_margin_deg": 3.0,
+    "min_trail_elbow_margin_deg": 3.0,
+    "min_trail_elbow_flexion_deg": 8.0
+  }
 }

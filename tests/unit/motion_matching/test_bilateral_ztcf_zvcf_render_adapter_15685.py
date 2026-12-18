@@ -20,6 +20,8 @@ from src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter import
     serialize_bilateral_payload_receipt_json,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _a(rows: list[list[float]] | list[float]) -> np.ndarray:
     return np.array(rows, dtype=np.float64)

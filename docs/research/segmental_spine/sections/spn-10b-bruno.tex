@@ -5,8 +5,8 @@ This section records what was needed to run the static optimization of
 Section~\ref{sec:spn-10b} on a trunk model with 446 muscles, 105 locked
 coordinates and no coupling constraints (issue \#12761). Only dimensionless
 ratios and wall times are given; the licensed model and its numbers stay out
-of the repository, and its hash is unpinned, so such a receipt is
-\texttt{unqualified} by design.
+of the repository, and such a receipt is \texttt{unqualified} by design (the
+asset hash is pinned since \#13021; its scientific status is unchanged).
 
 \paragraph{Muscle Model Policy.}
 OpenSim~4.6 does not implement \texttt{ignore\_tendon\_compliance} for
@@ -45,9 +45,9 @@ in the stage provenance.
 
 \paragraph{Observed Behaviour and Limits.}
 Both $p=2$ and $p=3$ studies on a synthetic swing finished in about one
-minute with status \texttt{unqualified}: the asset hash is unpinned, the
-gravity-only pelvis residual exceeds its budget, and reserve shares were
-flagged on every event. The Fujii coupling law covers the lumbar levels only,
+minute with status \texttt{unqualified}: the gravity-only pelvis residual
+exceeds its budget, and reserve shares were flagged on every event. The Fujii
+coupling law covers the lumbar levels only,
 so on a T1--L5 model the drive fails; the regional law
 \texttt{bruno2015\_regional} with \texttt{restrict\_law\_to\_model} is used
 instead, and a lumbar-only sensitivity option is not provided. In an informal
