@@ -709,7 +709,9 @@ def test_no_counterpart_files_have_file_level_ownership_manifest() -> None:
         assert isinstance(issue, int) and issue > 0
         review_date = metadata.get("review_date")
         assert isinstance(review_date, str)
-        assert date.fromisoformat(review_date) >= date.today()
+        assert date.fromisoformat(review_date) >= date.today(), (
+            f"review_date for {relative_text} is expired: {review_date}"
+        )
 
     tools_paths = _require_tools_shared_paths(_tools_shared_paths())
     ambiguous_paths = _local_only_chat_sidekick_paths(tools_paths)
