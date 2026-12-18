@@ -162,7 +162,12 @@ class DeletionPermitV1:
 
 @dataclass(frozen=True, slots=True)
 class SwingRegenerationEntryV1:
-    """Candidate regeneration record for one swing in the 2026-10-11 cohort."""
+    """Candidate regeneration record for one swing in the 2026-10-11 cohort.
+
+    ``recoverability`` is a declaration checked against the outcome derived from
+    the numbers (reproduced -> recoverable, else unrecoverable); a contradicting
+    value is refused by :func:`evaluate_2026_10_11_cohort_record`.
+    """
 
     swing_id: str
     commit_sha: str
@@ -285,6 +290,8 @@ def _eval_entry(
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
     repro = e.brick_inputs_present and d_mm is not None and d_mm <= tol_mm
     _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
+    derived = "recoverable" if repro else "unrecoverable"
+    _req(e.recoverability == derived, f"recoverability contradicts: {e.swing_id}")
     if not repro:
         _req(bool(e.gap_reason), f"missing gap_reason: {e.swing_id}")
         return SwingCohortOutcomeV1(

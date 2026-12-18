@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 import hashlib
+import json
 import math
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -23,6 +25,7 @@ from src.shared.python.motion_matching.provenance_retention_record import (
     SwingRegenerationEntryV1,
     ToleranceWideningError,
     authorize_run_input_deletion,
+    default_script_provenance_validator,
     evaluate_2026_10_11_cohort_record,
     verify_ledger_digest,
 )
@@ -280,3 +283,96 @@ def test_tv14_verify_ledger_digest_rejects_malformed_seal(
     tampered = replace(ledger, ledger_sha256=cast(Any, bad_digest))
     with pytest.raises(ProvenanceRetentionError):
         verify_ledger_digest(tampered)
+
+
+@pytest.mark.parametrize(
+    "forge",
+    [
+        {"unrecoverable_count": 0},
+        {"owner_closure_gated": False},
+        {"outcome_status": "reproduced"},
+    ],
+    ids=["unrecoverable_count", "owner_closure_gated", "outcome_status"],
+)
+def test_tv18_verify_ledger_digest_returns_false_for_forged_content(
+    forge: dict[str, object],
+) -> None:
+    ledger = _eval(_cohort())
+    if "outcome_status" in forge:
+        hip = replace(ledger.outcomes[0], reproduction_status="reproduced")
+        forged = replace(ledger, outcomes=(hip, *ledger.outcomes[1:]))
+    else:
+        forged = replace(ledger, **cast(Any, forge))
+    assert forged != ledger and forged.ledger_sha256 == ledger.ledger_sha256
+    assert verify_ledger_digest(forged) is False
+
+
+def test_tv19_deleted_inputs_within_tolerance_claimed_reproduced_is_spoofed() -> None:
+    g = "brick_run_inputs_deleted_prior_to_datastore_ingest"
+    hip = _e("mujoco_hip_zero_twist_driver", 73.6, 73.65, False, gp=g)
+    with pytest.raises(ProvenanceRetentionError, match="spoofed"):
+        _eval((hip, *_cohort()[1:]))
+
+
+def _write_record(root: Path, record: object) -> tuple[str, str]:
+    rel = "provenance/2026-10-11/canonical_driver.json"
+    raw = json.dumps(record).encode("utf-8")
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_bytes(raw)
+    return rel, hashlib.sha256(raw).hexdigest()
+
+
+_COMPLETE_RECORD: dict[str, object] = {
+    "swing_id": "canonical_driver",
+    "commit": "ceffab6c07",
+    "command": "python3 -m motion_matching.fit canonical_driver",
+    "inputs_sha256": hashlib.sha256(b"inputs").hexdigest(),
+    "artifacts": [{"sha256": hashlib.sha256(b"artifact").hexdigest()}],
+}
+
+
+def test_tv20_default_validator_accepts_complete_matching_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rel, digest = _write_record(tmp_path, _COMPLETE_RECORD)
+    assert default_script_provenance_validator(rel, digest) is True
+    assert default_script_provenance_validator(rel, _sha("other")) is False
+
+
+def test_tv21_default_validator_rejects_incomplete_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    incomplete = {k: v for k, v in _COMPLETE_RECORD.items() if k != "command"}
+    rel, digest = _write_record(tmp_path, incomplete)
+    assert default_script_provenance_validator(rel, digest) is False
+
+
+def test_tv22_default_validator_refuses_traversal_to_a_valid_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _, digest = _write_record(tmp_path, _COMPLETE_RECORD)
+    dotted = "provenance/2026-10-11/../2026-10-11/canonical_driver.json"
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(dotted, digest)
+
+
+@pytest.mark.parametrize("case", ["missing", "non_mapping"])
+def test_tv22b_default_validator_raises_on_missing_or_non_mapping(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    rel, digest = _write_record(tmp_path, [_COMPLETE_RECORD])
+    target = "provenance/2026-10-11/absent.json" if case == "missing" else rel
+    with pytest.raises(ProvenanceDelegationError):
+        default_script_provenance_validator(target, digest)
+
+
+def test_tv23_recoverability_contradicting_derived_outcome_is_refused() -> None:
+    hip, *rest = _cohort()
+    with pytest.raises(ProvenanceRetentionError, match="recoverability"):
+        _eval((replace(hip, recoverability="recoverable"), *rest))
+    with pytest.raises(ProvenanceRetentionError, match="recoverability"):
+        _eval((hip, replace(rest[0], recoverability="unrecoverable"), *rest[1:]))
