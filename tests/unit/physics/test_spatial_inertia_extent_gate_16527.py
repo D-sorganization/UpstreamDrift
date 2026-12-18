@@ -23,6 +23,8 @@ from src.shared.python.physics.spatial_inertia_extent_gate import (
     verify_urdf_mjcf_extent_parity,
 )
 
+pytestmark = pytest.mark.unit
+
 
 def _check(condition: bool, message: str) -> None:
     """python -O safe assertion helper (zero bare assert dependency)."""
