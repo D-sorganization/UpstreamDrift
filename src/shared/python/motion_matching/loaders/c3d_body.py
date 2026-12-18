@@ -14,6 +14,10 @@ issue).
 Public API:
     DEFAULT_BODY_MARKER_EXCLUDES        -- markers always excluded by default.
     default_anatomical_marker_set       -- canonical 28-marker default subset.
+    canonical_body_marker_names         -- every canonical anatomical name.
+    file_sha256                         -- hex sha256 of a source file.
+    read_c3d_marker_arrays              -- raw named-marker arrays of a C3D.
+    assemble_body_target_on_own_clock   -- resample Z-up arrays to a BodyTarget.
     load_body_target_c3d                -- main entry point.
 """
 
@@ -100,6 +104,21 @@ def default_anatomical_marker_set() -> tuple[str, ...]:
     return tuple(
         m for m in _DEFAULT_ANATOMICAL_MARKERS if m not in DEFAULT_BODY_MARKER_EXCLUDES
     )
+
+
+def canonical_body_marker_names() -> tuple[str, ...]:
+    """Return every canonical anatomical ``BodyTarget`` marker name, unfiltered.
+
+    Unlike :func:`default_anatomical_marker_set` this keeps names that are
+    excluded by default for the reference traces (e.g. ``RShoulderTop``), so
+    other marker sets can map onto them.
+    """
+    return _DEFAULT_ANATOMICAL_MARKERS
+
+
+def file_sha256(path: Path | str) -> str:
+    """Return the hex sha256 digest of the file at ``path``."""
+    return _sha256_of(Path(path))
 
 
 def _sha256_of(path: Path) -> str:
@@ -449,6 +468,82 @@ def _c3d_source_provenance(p: Path) -> SourceProvenance:
     )
 
 
+def read_c3d_marker_arrays(
+    path: Path | str, marker_names: Sequence[str]
+) -> tuple[Any, np.ndarray, dict[str, np.ndarray]]:
+    """Read named markers of a C3D file in its own source frame, in metres.
+
+    Returns ``(metadata, raw_time, {name: (N, 3)})``; ``raw_time`` starts at 0
+    and frames missing for a marker stay ``NaN``. No gap filling or axis
+    conversion is applied.
+
+    Raises:
+        ValueError: If any requested marker is absent from the file.
+    """
+    p = Path(path)
+    reader = _import_c3d_reader_class()(p)
+    metadata = reader.get_metadata()
+    available = set(metadata.marker_labels)
+    missing = [m for m in marker_names if m not in available]
+    if missing:
+        raise ValueError(f"Markers missing from {p.name}: {missing}")
+    df = reader.points_dataframe(include_time=True, target_units="m")
+    raw_dict, raw_time = _pivot_marker_dict(
+        df, int(metadata.frame_count), list(marker_names)
+    )
+    return metadata, raw_time, raw_dict
+
+
+def assemble_body_target_on_own_clock(
+    path: Path | str,
+    metadata: Any,
+    raw_time: np.ndarray,
+    z_up: dict[str, np.ndarray],
+    marker_names: Sequence[str],
+    opts: AlignOptions,
+) -> BodyTarget:
+    """Align Z-up marker arrays on a grid built from ``opts`` into a ``BodyTarget``.
+
+    Impact comes from the wrist-speed heuristic; C3D events and file
+    provenance are attached. ``z_up`` must already be in the right-handed
+    Z-up frame and keyed by ``marker_names``.
+    """
+    sim_time, impact_idx_out, time_offset = _align_to_own_clock(
+        opts, raw_time, z_up, event_raw_idx=None
+    )
+    return _build_body_target(
+        Path(path),
+        metadata,
+        raw_time,
+        z_up,
+        tuple(marker_names),
+        (sim_time, impact_idx_out, time_offset),
+    )
+
+
+def _build_body_target(
+    p: Path,
+    metadata: Any,
+    raw_time: np.ndarray,
+    z_up: dict[str, np.ndarray],
+    chosen: tuple[str, ...],
+    clock: tuple[np.ndarray, int, float],
+) -> BodyTarget:
+    """Resample ``z_up`` onto ``clock`` and build the validated ``BodyTarget``."""
+    sim_time, impact_idx_out, time_offset = clock
+    marker_xyz = _resample_markers(
+        sim_time, raw_time - time_offset, z_up, chosen, float(metadata.frame_rate)
+    )
+    return BodyTarget(
+        time=sim_time,
+        marker_xyz=marker_xyz,
+        marker_names=chosen,
+        impact_idx=int(impact_idx_out),
+        events=_events_from_metadata(metadata, sim_time, time_offset),
+        source=_c3d_source_provenance(p),
+    )
+
+
 def _log_loaded(name: str, target: BodyTarget, pre_nan: int, post_nan: int) -> None:
     """Log the marker, sample, impact and gap-fill summary of a loaded target."""
     logger.info(
@@ -550,25 +645,12 @@ def load_body_target_c3d(
         metadata_events, raw_time, event_label_for_alignment, p.name
     )
     if impact_source is not None:
-        sim_time, impact_idx_out, time_offset = _align_to_club_clock(
+        clock = _align_to_club_clock(
             impact_source, opts, raw_time, z_up, chosen, event_raw_idx
         )
     else:
-        sim_time, impact_idx_out, time_offset = _align_to_own_clock(
-            opts, raw_time, z_up, event_raw_idx
-        )
+        clock = _align_to_own_clock(opts, raw_time, z_up, event_raw_idx)
 
-    marker_xyz = _resample_markers(
-        sim_time, raw_time - time_offset, z_up, chosen, float(metadata.frame_rate)
-    )
-
-    target = BodyTarget(
-        time=sim_time,
-        marker_xyz=marker_xyz,
-        marker_names=tuple(chosen),
-        impact_idx=int(impact_idx_out),
-        events=_events_from_metadata(metadata, sim_time, time_offset),
-        source=_c3d_source_provenance(p),
-    )
+    target = _build_body_target(p, metadata, raw_time, z_up, tuple(chosen), clock)
     _log_loaded(p.name, target, pre_nan_total, post_nan_total)
     return target
