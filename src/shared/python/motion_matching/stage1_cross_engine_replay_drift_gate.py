@@ -11,8 +11,10 @@ import re
 
 import numpy as np
 
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
 SCHEMA_ID: str = "stage1-cross-engine-replay-drift/v1"
-CANONICAL_GRAVITY_M_S2: tuple[float, float, float] = (0.0, 0.0, -9.80665)
+CANONICAL_GRAVITY_M_S2: tuple[float, float, float] = (0.0, 0.0, -float(GRAVITY_M_S2))
 EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _NUM_T = (int, float, np.integer, np.floating)
@@ -142,6 +144,11 @@ class CrossEngineDriftReceiptV1:
     energy_max_drift_j: float
     rejection_reasons: tuple[str, ...]
     receipt_sha256: str
+    # Gate configuration the verdict was adjudicated under (sealed like the
+    # metrics); defaults keep pre-existing positional constructions valid.
+    applied_budgets: tuple[float, ...] = ()
+    frame_id: str = ""
+    gravity_m_s2: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def _canonical_sha256(r: CrossEngineDriftReceiptV1) -> str:
@@ -195,7 +202,14 @@ def evaluate_cross_engine_replay_drift(
     replay: EngineRolloutTraceV1,
     budgets: CrossEngineDriftBudgetsV1 = CrossEngineDriftBudgetsV1(),
 ) -> CrossEngineDriftReceiptV1:
-    """Adjudicate cross-engine open-loop replay drift and seal a canonical receipt."""
+    """Adjudicate cross-engine open-loop replay drift and seal a canonical receipt.
+
+    Energy contract (AC-03, zero-reference): ``energy_max_drift_j`` compares
+    each trace against its own first sample, so a constant cross-engine
+    energy offset is invisible by design; only within-trace energy change
+    drift is gated. The sealed receipt binds the applied budgets, frame_id
+    and gravity so an auditor can tell which ceilings produced the verdict.
+    """
     if not (
         isinstance(anchor, EngineRolloutTraceV1)
         and isinstance(replay, EngineRolloutTraceV1)
@@ -252,17 +266,54 @@ def evaluate_cross_engine_replay_drift(
         e_d,
         reasons,
         "",
+        applied_budgets=(
+            budgets.max_q_drift_rad,
+            budgets.max_v_drift_rad_s,
+            budgets.max_pos_rms_m,
+            budgets.max_terminal_pos_rms_m,
+            budgets.max_pos_peak_m,
+            budgets.max_energy_drift_j,
+        ),
+        frame_id=anchor.frame_id,
+        gravity_m_s2=CANONICAL_GRAVITY_M_S2,
     )
     return replace(draft, receipt_sha256=_canonical_sha256(draft))
 
 
+_METRIC_FIELDS = (
+    "q_max_drift_rad",
+    "v_max_drift_rad_s",
+    "pos_rms_m",
+    "terminal_pos_rms_m",
+    "pos_peak_m",
+    "energy_max_drift_j",
+)
+
+
+def _finite_metric(val: object) -> bool:
+    return (
+        not isinstance(val, (bool, np.bool_))
+        and isinstance(val, _NUM_T)
+        and math.isfinite(float(val))
+    )
+
+
 def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> bool:
-    """Verify the RFC-8259 canonical JSON SHA-256 seal on a drift receipt."""
+    """Verify the RFC-8259 canonical JSON SHA-256 seal on a drift receipt.
+
+    Fail-closed contract: any tampered or round-tripped receipt (non-str
+    digest, non-finite or non-numeric metric, unserialisable field) returns
+    ``False``; this verifier never raises on receipt content.
+    """
     if not isinstance(receipt, CrossEngineDriftReceiptV1):
         return False
     s = receipt.receipt_sha256
-    return (
-        bool(_SHA256_RE.match(s))
-        and s != EMPTY_SHA256
-        and hmac.compare_digest(_canonical_sha256(receipt), s)
-    )
+    if not isinstance(s, str) or not _SHA256_RE.match(s) or s == EMPTY_SHA256:
+        return False
+    if not all(_finite_metric(getattr(receipt, f)) for f in _METRIC_FIELDS):
+        return False
+    try:
+        expected = _canonical_sha256(receipt)
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(expected, s)
