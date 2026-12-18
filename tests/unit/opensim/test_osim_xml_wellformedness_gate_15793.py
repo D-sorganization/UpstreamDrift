@@ -180,3 +180,19 @@ def test_ac5_pre_coercion_bool_nan_inf_rejected(tmp_path: Path) -> None:
     nan_osim = _write_two_body_osim(tmp_path / "nan_mass.osim", m1="NaN")
     with pytest.raises(OsimNumericContractError):
         inspect_osim_xml_model(nan_osim)
+
+
+def test_gate_parses_via_defusedxml_not_stdlib_elementtree() -> None:
+    """Merge-group Semgrep blocks stdlib ET (use-defused-xml); parse defused."""
+    gate_source = (
+        Path(__file__).resolve().parents[3]
+        / "src/shared/python/opensim_parity/osim_xml_wellformedness_gate.py"
+    ).read_text(encoding="utf-8")
+    _check(
+        "import xml.etree.ElementTree" not in gate_source,
+        "Gate must not import stdlib xml.etree.ElementTree (Semgrep blocking)",
+    )
+    _check(
+        "defusedxml.ElementTree" in gate_source,
+        "Gate must parse via defusedxml.ElementTree",
+    )

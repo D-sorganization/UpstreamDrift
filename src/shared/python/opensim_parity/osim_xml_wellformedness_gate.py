@@ -7,12 +7,13 @@ import hmac
 import json
 import math
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Literal
 
+import defusedxml.ElementTree as ET
 import numpy as np
+from defusedxml.common import DefusedXmlException
 
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
@@ -194,6 +195,8 @@ def inspect_osim_xml_model(osim_path: Path) -> OsimModelSummaryV1:
         root = ET.fromstring(raw.decode("utf-8"))
     except UnicodeDecodeError as exc:
         raise OsimXmlParseError(rel, 1, 1, f"Invalid UTF-8: {exc}") from exc
+    except DefusedXmlException as exc:
+        raise OsimXmlSecurityError(f"Forbidden XML construct in {rel}: {exc}") from exc
     except ET.ParseError as exc:
         ln, col = exc.position or (1, 1)
         raise OsimXmlParseError(rel, max(1, ln), max(1, col), str(exc)) from exc
