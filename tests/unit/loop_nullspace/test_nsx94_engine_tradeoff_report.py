@@ -234,3 +234,51 @@ def test_harness_rejects_not_qualified_frame_without_reasons() -> None:
     _myosuite_entry(bad)["frame_accounting"][-1]["reasons"] = []
     with pytest.raises(ValueError, match="reasons"):
         validate_tradeoff_report(bad)
+
+
+# An int this large has no float image: ``float(10**400)`` raises OverflowError.
+_UNREPRESENTABLE_TORQUE = 10**400
+
+
+def test_harness_rejects_an_accounting_row_torque_beyond_float_range() -> None:
+    """A hostile row torque fails closed with ``ValueError``, not OverflowError."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"][0]["net_torque_N_m"] = (
+        _UNREPRESENTABLE_TORQUE
+    )
+    with pytest.raises(ValueError, match="net_torque_N_m"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_reported_torque_beyond_float_range() -> None:
+    """The entry's own net torque fails closed even when it cannot be a float."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["net_torque_N_m"] = _UNREPRESENTABLE_TORQUE
+    with pytest.raises(ValueError, match="net_torque_N_m"):
+        validate_tradeoff_report(bad)
+
+
+def test_harness_rejects_a_non_string_accounting_status() -> None:
+    """An unhashable status fails closed instead of raising TypeError."""
+    bad = copy.deepcopy(load_tradeoff_report())
+    _myosuite_entry(bad)["frame_accounting"][0]["status"] = ["x"]
+    with pytest.raises(ValueError, match="status"):
+        validate_tradeoff_report(bad)
+
+
+def test_producer_rejects_a_non_real_frame_torque() -> None:
+    """The producer's documented ``ValueError`` covers non-numbers too."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+    from tests.unit.loop_nullspace._muscle_fixtures import pair_frame
+
+    with pytest.raises(ValueError, match="net torque"):
+        report._frame_accounting(pair_frame(), ["x"])
+
+
+def test_producer_rejects_a_frame_torque_beyond_float_range() -> None:
+    """The producer rejects a torque int too large to be a float torque."""
+    from src.shared.python.loop_nullspace import nsx94_tradeoff_report as report
+    from tests.unit.loop_nullspace._muscle_fixtures import pair_frame
+
+    with pytest.raises(ValueError, match="net torque"):
+        report._frame_accounting(pair_frame(), [_UNREPRESENTABLE_TORQUE])

@@ -82,6 +82,32 @@ class _EngineSpec:
     accounting_torques_nm: tuple[float, ...]
 
 
+def _finite_number(value: object, message: str) -> float:
+    """Coerce ``value`` to a finite float, or raise ``ValueError`` (never leak).
+
+    Postcondition: hostile inputs (bools, non-numbers, ints beyond float range)
+    fail closed with ``message`` instead of escaping as ``TypeError`` or
+    ``OverflowError``.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValueError(message)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(message) from None
+    if not math.isfinite(number):
+        raise ValueError(message)
+    return number
+
+
+def _positive_finite_torque(value: object, message: str) -> float:
+    """Coerce ``value`` to a positive finite torque in N m, or ``ValueError``."""
+    torque = _finite_number(value, message)
+    if torque <= 0.0:
+        raise ValueError(message)
+    return torque
+
+
 def _sweep_config(frame: MuscleFrame) -> SweepConfig:
     return SweepConfig(
         noise=muscle_noise_spec(frame, kappa=_KAPPA),
@@ -152,12 +178,13 @@ def _frame_accounting(
         raise ValueError("frame accounting needs at least one net torque")
     rows: list[dict[str, Any]] = []
     for torque_nm in torques_nm:
-        if not (math.isfinite(torque_nm) and torque_nm > 0.0):
-            raise ValueError(f"net torque must be positive and finite, got {torque_nm}")
-        sweep = _sweep_at(frame, float(torque_nm))
+        torque = _positive_finite_torque(
+            torque_nm, f"net torque must be positive and finite, got {torque_nm!r}"
+        )
+        sweep = _sweep_at(frame, torque)
         rows.append(
             {
-                "net_torque_N_m": float(torque_nm),
+                "net_torque_N_m": torque,
                 "status": sweep.status.value,
                 "reasons": list(sweep.reasons),
             }
@@ -339,15 +366,12 @@ def _validate_accounting_row(engine: str, row: object) -> float:
     """Check one frame of the per-engine qualification accounting."""
     if not isinstance(row, dict):
         raise ValueError(f"{engine}: each frame_accounting row must be a mapping")
-    torque = row.get("net_torque_N_m")
-    if not isinstance(torque, (int, float)) or isinstance(torque, bool):
-        raise ValueError(f"{engine}: frame_accounting net_torque_N_m must be a number")
-    if not math.isfinite(float(torque)) or float(torque) <= 0.0:
-        raise ValueError(
-            f"{engine}: frame_accounting net_torque_N_m must be positive and finite"
-        )
+    torque = _positive_finite_torque(
+        row.get("net_torque_N_m"),
+        f"{engine}: frame_accounting net_torque_N_m must be a positive finite number",
+    )
     status = row.get("status")
-    if status not in _ACCOUNTING_STATUSES:
+    if not isinstance(status, str) or status not in _ACCOUNTING_STATUSES:
         raise ValueError(
             f"{engine}: frame_accounting status must be COMPUTED or NOT_QUALIFIED"
         )
@@ -362,7 +386,7 @@ def _validate_accounting_row(engine: str, row: object) -> float:
         raise ValueError(f"{engine}: a NOT_QUALIFIED frame must record its reasons")
     if status == "COMPUTED" and reasons:
         raise ValueError(f"{engine}: a COMPUTED frame must not record reasons")
-    return float(torque)
+    return torque
 
 
 def _validate_frame_accounting(entry: dict[str, Any]) -> None:
@@ -384,8 +408,11 @@ def _validate_frame_accounting(entry: dict[str, Any]) -> None:
         for torque, row in zip(torques, rows, strict=True)
         if row["status"] == "COMPUTED"
     }
-    reported = entry.get("net_torque_N_m")
-    if not isinstance(reported, (int, float)) or float(reported) not in computed:
+    reported = _positive_finite_torque(
+        entry.get("net_torque_N_m"),
+        f"{engine}: the reported net_torque_N_m must be a positive finite number",
+    )
+    if reported not in computed:
         raise ValueError(
             f"{engine}: the reported net_torque_N_m must appear as a COMPUTED frame"
         )
@@ -427,8 +454,11 @@ def validate_tradeoff_report(doc: object) -> None:
             raise ValueError(f"{engine}: stiffness trace must be strictly monotone")
         if engine == "myosuite":
             _validate_myosuite_provenance(entry)
-        resid = entry.get("torque_residual_max")
-        if not isinstance(resid, (int, float)) or float(resid) >= 1e-12:
+        resid = _finite_number(
+            entry.get("torque_residual_max"),
+            f"{engine}: torque_residual_max must be a finite number",
+        )
+        if resid >= 1e-12:
             raise ValueError(f"{engine}: torque_residual_max must be below 1e-12")
         _validate_frame_accounting(entry)
     missing = _REQUIRED_ENGINES - seen
