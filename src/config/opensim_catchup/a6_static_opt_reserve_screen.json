@@ -1,0 +1,30 @@
+{
+  "schema": "opensim-catchup-a6-so-reserve-screen/v1",
+  "epic": 15793,
+  "package": "A6-1",
+  "track_id": "track_b_rajagopal_80m",
+  "n_muscles": {
+    "value": 80,
+    "basis": "#15793 Track B is the 80-muscle Rajagopal model; same count as the A6-2 Moco gate (moco_tracking_gate.N_MUSCLES)."
+  },
+  "reserve_ratio_max": {
+    "value": 0.05,
+    "basis": "Equals the A6-2 Moco train reserve_ratio limit, so Static Optimization screening never admits a swing whose reserve demand Moco would then reject. Applied to the whole model and to every coordinate."
+  },
+  "reserve_peak_nm_max": {
+    "value": 10.0,
+    "basis": "Equals the A6-2 Moco train reserve_peak_nm limit (N*m); applied to every coordinate."
+  },
+  "peak_id_floor_nm": {
+    "value": 5.0,
+    "basis": "Equals the A6-2 Moco PEAK_ID_FLOOR_NM (N*m): the reserve ratio divides by max(peak |ID|, floor) so near-idle coordinates cannot inflate it."
+  },
+  "activation_bound_tol": {
+    "value": 1e-12,
+    "basis": "Equals the A6-2 Moco BOUND_TOL: Static Optimization activations are bounded to [0, 1]; only float round-off is tolerated."
+  },
+  "moment_balance_rel_tol": {
+    "value": 1e-06,
+    "basis": "Static Optimization imposes muscle moments + reserve torques = inverse-dynamics moments as an equality constraint; a residual above 1e-6 of max(peak |ID|, floor) means the reported reserves do not account for the demand."
+  }
+}
