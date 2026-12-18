@@ -45,6 +45,32 @@ class StagingOrchestratorSettings:
     allowed_normal_sources: tuple[str, ...]
     forbidden_repo_subdirs: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        _chk(
+            type(self.expected_nq) is int and self.expected_nq > 0,
+            "expected_nq must be a positive int",
+        )
+        for fname in (
+            "max_vertex_delta_m",
+            "max_morph_weight",
+            "ridge_lambda",
+            "physics_parity_atol",
+            "skin_weight_sum_atol",
+        ):
+            object.__setattr__(self, fname, _pos_float(getattr(self, fname), fname))
+        for fname in (
+            "allowed_spdx_licenses",
+            "allowed_normal_sources",
+            "forbidden_repo_subdirs",
+        ):
+            raw = getattr(self, fname)
+            _chk(
+                isinstance(raw, tuple)
+                and len(raw) > 0
+                and all(isinstance(x, str) and x for x in raw),
+                f"{fname} must be a non-empty tuple of non-empty str",
+            )
+
 
 @dataclass(frozen=True)
 class PhotoQcVerdict:
@@ -207,7 +233,13 @@ def _req_int(raw: object, name: str, ndim: int) -> _I64:
 def _validate_fit(
     fit: CanonicalBasisFitInput, s: StagingOrchestratorSettings
 ) -> tuple[_F64, _F64, _F64, _F64]:
-    _chk(fit.axes == "z_up_rh" and fit.units == "SI_meters", "invalid axes/units")
+    _chk(
+        isinstance(fit.axes, str)
+        and isinstance(fit.units, str)
+        and fit.axes == "z_up_rh"
+        and fit.units == "SI_meters",
+        "invalid axes/units",
+    )
     vb = _req_f64(fit.v_base_m, "v_base_m")
     _chk(vb.ndim == 2 and vb.shape[1] == 3 and vb.shape[0] >= 1, "v_base_m shape")
     n = vb.shape[0]
@@ -269,7 +301,8 @@ def verify_appearance_only_parity(
         iner = _req_f64(snap.body_inertia_kgm2, f"{lbl}.body_inertia_kgm2")
         _chk(iner.ndim == 2 and iner.shape[1] == 3 and bool(np.all(iner > 0)), "iner")
         si = np.sort(iner, axis=1)
-        _chk(bool(np.all(si[:, 0] + si[:, 1] >= si[:, 2] - 1e-12)), "inertia tri")
+        tri_tol = 1e-12 * np.maximum(1.0, np.abs(si[:, 2]))
+        _chk(bool(np.all(si[:, 0] + si[:, 1] >= si[:, 2] - tri_tol)), "inertia tri")
         jr = _req_f64(snap.jnt_range_rad, f"{lbl}.jnt_range_rad")
         checked.append(
             {"body_mass_kg": mass, "body_inertia_kgm2": iner, "jnt_range_rad": jr}

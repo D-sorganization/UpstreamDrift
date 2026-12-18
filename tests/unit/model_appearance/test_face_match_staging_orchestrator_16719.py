@@ -431,3 +431,49 @@ def test_non_scalar_or_float_nq_is_a_contract_error_not_numpy_value_error(
         bad = replace(phys, nq=cast(Any, bad_nq))
         with pytest.raises(m.FaceStagingContractError):
             m.verify_appearance_only_parity(bad, phys, s)
+
+
+def test_settings_constructed_with_gate_disabling_values_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """Direct/replace construction validates settings like the JSON loader."""
+    s, _, _, _, _ = _fixture(tmp_path)
+    for fields in (
+        {"physics_parity_atol": float("nan")},
+        {"physics_parity_atol": "x"},
+        {"ridge_lambda": float("inf")},
+        {"ridge_lambda": "x"},
+        {"max_vertex_delta_m": 10**400},
+        {"skin_weight_sum_atol": -1.0},
+        {"skin_weight_sum_atol": True},
+        {"expected_nq": np.array([52, 52])},
+        {"expected_nq": 52.0},
+        {"forbidden_repo_subdirs": 5},
+        {"forbidden_repo_subdirs": [5]},
+        {"allowed_spdx_licenses": ()},
+    ):
+        with pytest.raises(m.FaceStagingContractError):
+            replace(s, **cast(Any, fields))
+
+
+def test_fit_axes_and_units_must_be_str(tmp_path: Path) -> None:
+    """Array-wrapped or non-str axes/units fail closed, never leak NumPy errors."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    for fields in (
+        {"axes": np.array(["z_up_rh"])},
+        {"axes": np.array(["z_up_rh", "x"])},
+        {"axes": 5},
+        {"units": np.array(["SI_meters"])},
+        {"units": None},
+    ):
+        with pytest.raises(m.FaceStagingContractError):
+            m.run_staged_face_match(
+                "golfer_alpha",
+                tmp_path,
+                qc,
+                replace(fit, **cast(Any, fields)),
+                phys,
+                phys,
+                tex,
+                s,
+            )
