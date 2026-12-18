@@ -185,7 +185,7 @@ def _box_qp(
         d, mu = sol[:nd], sol[nd + neq :]
         if float(np.max(np.abs(d))) <= 1e-11:
             if not w or float(np.min(mu)) >= -1e-10:
-                _check_kkt(q, g, a_eq, a_c, a_in, b_in, x, x0, sol[nd:])
+                _check_kkt(q, g, a_eq, a_c, (a_in, b_in), x, x0, sol[nd:])
                 return x, ops
             w.pop(int(np.argmin(mu)))
             continue
@@ -210,13 +210,13 @@ def _check_kkt(
     g: np.ndarray,
     a_eq: np.ndarray,
     a_c: np.ndarray,
-    a_in: np.ndarray,
-    b_in: np.ndarray,
+    ineq: tuple[np.ndarray, np.ndarray],
     x: np.ndarray,
     x0: np.ndarray,
     lam: np.ndarray,
 ) -> None:
     """Fail closed unless ``x`` is box-feasible, equality-preserving and stationary."""
+    a_in, b_in = ineq
     if float(np.max(a_in @ x - b_in)) > 1e-9:
         raise ZvcfSolverConvergenceError("Active-set result violates the box")
     if a_eq.shape[0] and float(np.max(np.abs(a_eq @ (x - x0)))) > 1e-9:
