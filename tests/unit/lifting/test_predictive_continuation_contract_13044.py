@@ -222,3 +222,24 @@ def test_tv09_verify_seal_returns_false_never_raises_on_tamper(
     bundle = _single_joint_bundle(0.5)
     object.__setattr__(bundle, field, value)
     assert verify_handoff_seal(bundle) is False
+
+
+@pytest.mark.parametrize(
+    "bad_int", [10**400, -(10**400)], ids=("1e400_int", "-1e400_int")
+)
+@pytest.mark.parametrize("target", ["receipt", "policy", "bundle"])
+def test_tv10_overflow_int_rejected_as_contract_error(
+    target: str, bad_int: int
+) -> None:
+    if target == "receipt":
+        with pytest.raises(ContinuationContractError):
+            MeshRungReceipt(
+                15, True, "Optimal", 10, 0.0, 0.0, 0.0, cast(float, bad_int)
+            )
+    elif target == "policy":
+        with pytest.raises(ContinuationContractError):
+            replace(_valid_policy(), max_total_wall_clock_s=cast(float, bad_int))
+    else:
+        bundle = _single_joint_bundle(0.5)
+        with pytest.raises(ContinuationContractError):
+            replace(bundle, cumulative_wall_clock_s=cast(float, bad_int))

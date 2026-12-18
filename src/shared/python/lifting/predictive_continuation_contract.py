@@ -66,7 +66,11 @@ def _int(val: Any, name: str) -> int:
 def _f64(val: Any, name: str) -> float:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} bool")
     _req(isinstance(val, (int, float, np.integer, np.floating)), f"{name} bad")
-    out = float(val)
+    try:
+        out = float(val)
+    except OverflowError:
+        _req(False, f"{name} overflow")
+        raise
     _req(math.isfinite(out), f"{name} not finite")
     return out
 
