@@ -82,6 +82,8 @@ class CopTraceSettings:
         if len(self.ramp_stops) < 2:
             raise ValueError("ramp stops need at least two entries")
         for stop in self.ramp_stops:
+            if not isinstance(stop, Sequence) or len(stop) != 3:
+                raise ValueError("each ramp stop must have exactly 3 channels")
             if any(not 0.0 <= _finite(c, "ramp stop") <= 1.0 for c in stop):
                 raise ValueError("ramp stop channels must lie in [0, 1]")
         if _finite(self.line_width_m, "line_width_m") <= 0.0:
@@ -165,48 +167,97 @@ class CopTraceGlyph:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CopTraceGlyph:
-        """Rebuild a glyph from ``to_dict`` output, validating every field."""
-        if data.get("kind") != GLYPH_KIND:
+        """Rebuild a glyph from ``to_dict`` output, validating every field.
+
+        Applies the same rules as the builder path: a positive line width,
+        rgba channels in [0, 1], real ``bool``/``int`` fields (no coercion),
+        ``min_n <= max_n`` and a legend only in Fz mode. Missing keys and bad
+        values raise ``ValueError``; wrong types raise ``TypeError``.
+        """
+        if _key(data, "kind", "glyph") != GLYPH_KIND:
             raise ValueError(f"kind must be {GLYPH_KIND!r}")
-        legend_raw = data["legend"]
-        legend = (
-            None
-            if legend_raw is None
-            else CopLegend(
-                _finite(legend_raw["min_n"], "min_n"),
-                _finite(legend_raw["max_n"], "max_n"),
-                str(legend_raw["unit"]),
-                str(legend_raw["colormap"]),
-            )
-        )
-        segments = tuple(
-            CopTraceSegment(
-                int(seg["segment_id"]),
-                tuple(
-                    CopTraceSample(
-                        _finite(s["time_s"], "time_s"),
-                        _vec3(s["position"], "position"),
-                        _rgba(s["rgba"]),
-                        bool(s["hollow"]),
-                        bool(s["dashed"]),
-                    )
-                    for s in seg["samples"]
-                ),
-            )
-            for seg in data["segments"]
-        )
+        width = _finite(_key(data, "line_width_m", "glyph"), "line_width_m")
+        if width <= 0.0:
+            raise ValueError("line_width_m must be positive")
+        mode_raw = _key(data, "color_mode", "glyph")
+        if not isinstance(mode_raw, str):
+            raise TypeError("color_mode must be a str")
+        mode = CopColorMode(mode_raw)
+        legend = _legend_from(_key(data, "legend", "glyph"), mode)
+        segments_raw = _key(data, "segments", "glyph")
+        if not isinstance(segments_raw, list):
+            raise TypeError("segments must be a list")
         return cls(
-            segments,
-            _finite(data["line_width_m"], "line_width_m"),
-            CopColorMode(data["color_mode"]),
-            legend,
+            tuple(_segment_from(seg) for seg in segments_raw), width, mode, legend
         )
+
+
+def _key(mapping: object, key: str, where: str) -> Any:
+    """Return ``mapping[key]``; a missing key is a ValueError, never KeyError."""
+    if not isinstance(mapping, dict):
+        raise TypeError(f"{where} must be a dict, got {type(mapping).__name__}")
+    if key not in mapping:
+        raise ValueError(f"{where} is missing required key {key!r}")
+    return mapping[key]
+
+
+def _strict_bool(value: object, name: str) -> bool:
+    if type(value) is not bool:
+        raise TypeError(f"{name} must be a bool, got {type(value).__name__}")
+    return value
+
+
+def _strict_int(value: object, name: str) -> int:
+    if type(value) is not int:
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    return value
+
+
+def _label(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty str")
+    return value
+
+
+def _legend_from(raw: object, mode: CopColorMode) -> CopLegend | None:
+    if raw is None:
+        return None
+    if mode is not CopColorMode.FZ:
+        raise ValueError("a legend is only valid in Fz colour mode")
+    min_n = _finite(_key(raw, "min_n", "legend"), "min_n")
+    max_n = _finite(_key(raw, "max_n", "legend"), "max_n")
+    if min_n > max_n:
+        raise ValueError(f"legend min_n {min_n} exceeds max_n {max_n}")
+    unit = _label(_key(raw, "unit", "legend"), "unit")
+    return CopLegend(
+        min_n, max_n, unit, _label(_key(raw, "colormap", "legend"), "colormap")
+    )
+
+
+def _segment_from(raw: object) -> CopTraceSegment:
+    seg_id = _strict_int(_key(raw, "segment_id", "segment"), "segment_id")
+    samples_raw = _key(raw, "samples", "segment")
+    if not isinstance(samples_raw, list):
+        raise TypeError("samples must be a list")
+    samples = tuple(
+        CopTraceSample(
+            _finite(_key(s, "time_s", "sample"), "time_s"),
+            _vec3(_key(s, "position", "sample"), "position"),
+            _rgba(_key(s, "rgba", "sample")),
+            _strict_bool(_key(s, "hollow", "sample"), "hollow"),
+            _strict_bool(_key(s, "dashed", "sample"), "dashed"),
+        )
+        for s in samples_raw
+    )
+    return CopTraceSegment(seg_id, samples)
 
 
 def _rgba(value: object) -> Rgba:
     if not isinstance(value, Sequence) or len(value) != 4:
         raise ValueError("rgba must have length 4")
     r, g, b, a = (_finite(c, "rgba") for c in value)
+    if any(not 0.0 <= c <= 1.0 for c in (r, g, b, a)):
+        raise ValueError("rgba channels must lie in [0, 1]")
     return (r, g, b, a)
 
 

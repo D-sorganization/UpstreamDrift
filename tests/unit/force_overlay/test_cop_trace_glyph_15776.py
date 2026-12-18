@@ -118,3 +118,97 @@ def test_dict_round_trip_is_lossless() -> None:
     assert CopTraceGlyph.from_dict(glyph.to_dict()) == glyph
     with pytest.raises(ValueError, match="kind"):
         CopTraceGlyph.from_dict({**glyph.to_dict(), "kind": "other"})
+
+
+def _fz_payload() -> dict[str, Any]:
+    return _build(color_mode=CopColorMode.FZ).to_dict()
+
+
+def _set(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
+    data = _fz_payload()
+    node: Any = data
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return data
+
+
+def _drop(path: tuple[Any, ...]) -> dict[str, Any]:
+    data = _fz_payload()
+    node: Any = data
+    for key in path[:-1]:
+        node = node[key]
+    del node[path[-1]]
+    return data
+
+
+_SAMPLE = ("segments", 0, "samples", 0)
+
+
+@pytest.mark.parametrize(
+    ("payload", "exc"),
+    [
+        (_set(("line_width_m",), -5.0), ValueError),
+        (_set(("line_width_m",), 0.0), ValueError),
+        (_set((*_SAMPLE, "rgba"), [9.0, 9.0, 9.0, 9.0]), ValueError),
+        (_set((*_SAMPLE, "rgba"), [0.5, 0.5, 0.5, -0.1]), ValueError),
+        (_set((*_SAMPLE, "hollow"), "not-a-bool"), TypeError),
+        (_set((*_SAMPLE, "dashed"), 1), TypeError),
+        (_set(("segments", 0, "segment_id"), 1.9), TypeError),
+        (_set(("segments", 0, "segment_id"), True), TypeError),
+        (_set(("legend", "min_n"), 500.0), ValueError),
+        (_set(("legend", "unit"), ""), ValueError),
+        (_set(("color_mode",), 1), TypeError),
+        (_drop(("legend",)), ValueError),
+        (_drop(("legend", "max_n")), ValueError),
+        (_drop((*_SAMPLE, "rgba")), ValueError),
+        (_drop(("segments", 0, "segment_id")), ValueError),
+        (_set(("segments",), "x"), TypeError),
+    ],
+    ids=[
+        "negative_width",
+        "zero_width",
+        "rgba_above_one",
+        "rgba_below_zero",
+        "hollow_str",
+        "dashed_int",
+        "segment_id_float",
+        "segment_id_bool",
+        "legend_min_above_max",
+        "legend_empty_unit",
+        "color_mode_int",
+        "missing_legend",
+        "missing_legend_max",
+        "missing_rgba",
+        "missing_segment_id",
+        "segments_not_list",
+    ],
+)
+def test_from_dict_rejects_invalid_payloads(
+    payload: dict[str, Any], exc: type[Exception]
+) -> None:
+    with pytest.raises(exc):
+        CopTraceGlyph.from_dict(payload)
+
+
+def test_from_dict_rejects_a_legend_in_time_mode() -> None:
+    data = _fz_payload()
+    data["color_mode"] = CopColorMode.TIME.value
+    with pytest.raises(ValueError, match="legend"):
+        CopTraceGlyph.from_dict(data)
+
+
+def test_fz_round_trip_with_legend_is_lossless() -> None:
+    glyph = _build(color_mode=CopColorMode.FZ)
+    assert glyph.legend is not None
+    assert CopTraceGlyph.from_dict(glyph.to_dict()) == glyph
+
+
+@pytest.mark.parametrize(
+    "stops",
+    [((0.0, 0.0), (1.0, 1.0)), ((0.0, 0.0, 0.0, 0.0), (1.0, 1.0, 1.0, 1.0))],
+    ids=["two_channels", "four_channels"],
+)
+def test_settings_require_three_channel_ramp_stops(stops: Any) -> None:
+    with pytest.raises(ValueError, match="3 channels"):
+        CopTraceSettings(ramp_stops=stops)
