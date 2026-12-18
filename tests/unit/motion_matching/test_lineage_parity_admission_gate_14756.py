@@ -9,6 +9,8 @@ import pytest
 
 import src.shared.python.motion_matching.lineage_parity_admission_gate as g
 
+pytestmark = pytest.mark.unit
+
 H1, H_TIP, H_TAU = "1" * 64, "4" * 64, "5" * 64
 _Z2, _Z3 = np.zeros((10, 2), dtype=np.float64), np.zeros((10, 3, 3), dtype=np.float64)
 _Q1 = np.full((10, 2), 0.01, dtype=np.float64)
