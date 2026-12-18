@@ -8,6 +8,7 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,7 +22,15 @@ MOD_PATH = Path(m.__file__)
 CFG_PATH = REPO_ROOT / "src/config/face_match_staging_orchestrator_16719.json"
 
 
-def _fixture(tmp_path: Path):  # type: ignore[no-untyped-def]
+def _fixture(
+    tmp_path: Path,
+) -> tuple[
+    m.StagingOrchestratorSettings,
+    m.PhotoQcVerdict,
+    m.CanonicalBasisFitInput,
+    m.PhysicsInvarianceSnapshot,
+    m.StagedTextureRef,
+]:
     a = np.array
     vb = a([[0, 0, 0], [0.1, 0.02, 0.12], [0.1, -0.02, 0.12], [0.11, 0, 0.09]])
     faces = a([[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]], dtype=np.int64)
@@ -127,3 +136,104 @@ def test_ast_hygiene_zero_gpl_imports_and_standing_holds() -> None:
             check=True,
         ).stdout
         assert out.strip() == ""
+
+
+def test_settings_loader_validates_every_field(tmp_path: Path) -> None:
+    """Config values are validated and bad ones raise the DbC error, not TypeError."""
+    base = json.loads(CFG_PATH.read_text(encoding="utf-8"))
+    err = m.FaceStagingContractError
+    good = m.load_staging_orchestrator_settings(CFG_PATH)
+    assert good.expected_nq == 52 and good.max_vertex_delta_m == 0.025
+    assert isinstance(good.allowed_spdx_licenses, tuple)
+    bad_cases = (
+        ("max_vertex_delta_m", -1.0),
+        ("physics_parity_atol", float("inf")),
+        ("max_morph_weight", float("inf")),
+        ("ridge_lambda", -5.0),
+        ("max_vertex_delta_m", "0.025"),
+        ("expected_nq", 52.0),
+        ("allowed_spdx_licenses", []),
+        ("allowed_normal_sources", "canonical_cc0"),
+    )
+    for key, bad in bad_cases:
+        cfg = tmp_path / f"cfg_{key}_{abs(hash(str(bad))) % 1000}.json"
+        cfg.write_text(json.dumps({**base, key: bad}), encoding="utf-8")
+        with pytest.raises(err, match=key):
+            m.load_staging_orchestrator_settings(cfg)
+    extra = tmp_path / "cfg_extra.json"
+    extra.write_text(json.dumps({**base, "mystery": 1}), encoding="utf-8")
+    with pytest.raises(err, match="mystery"):
+        m.load_staging_orchestrator_settings(extra)
+    missing = tmp_path / "cfg_missing.json"
+    dropped = {k: v for k, v in base.items() if k != "ridge_lambda"}
+    missing.write_text(json.dumps(dropped), encoding="utf-8")
+    with pytest.raises(err, match="ridge_lambda"):
+        m.load_staging_orchestrator_settings(missing)
+
+
+def test_rejects_object_dtype_bool_and_mesh_topology(tmp_path: Path) -> None:
+    """AC-01: object arrays of bools and out-of-range or ragged faces are rejected."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    err = m.FaceStagingContractError
+    obj_bool = replace(fit, v_base_m=np.array([[True, 0, 0]] * 4, dtype=object))
+    with pytest.raises(TypeError, match="bool"):
+        m.run_staged_face_match(
+            "golfer_alpha", tmp_path, qc, obj_bool, phys, phys, tex, s
+        )
+    for faces in (
+        np.array([[0, 1, 99]], dtype=np.int64),
+        np.array([[0, 1, -1]], dtype=np.int64),
+        np.array([[0, 1]], dtype=np.int64),
+    ):
+        with pytest.raises(err, match="faces"):
+            m.run_staged_face_match(
+                "golfer_alpha",
+                tmp_path,
+                qc,
+                replace(fit, faces=faces),
+                phys,
+                phys,
+                tex,
+                s,
+            )
+
+
+def test_photo_qc_gate_fails_closed(tmp_path: Path) -> None:
+    """AC-02: non-bool verdicts and non-finite scores never reach the identity fit."""
+    s, _, fit, phys, tex = _fixture(tmp_path)
+    err = m.FaceStagingContractError
+    not_bool: Any = "False"
+    truthy_int: Any = 1
+    for verdict in (
+        m.PhotoQcVerdict(not_bool, 0.52, 0.018),
+        m.PhotoQcVerdict(truthy_int, 0.52, 0.018),
+    ):
+        with pytest.raises(TypeError, match="passed"):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, verdict, fit, phys, phys, tex, s
+            )
+    for verdict in (
+        m.PhotoQcVerdict(True, float("nan"), 0.018),
+        m.PhotoQcVerdict(True, 0.52, float("inf")),
+    ):
+        with pytest.raises(err, match="finite"):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, verdict, fit, phys, phys, tex, s
+            )
+
+
+def test_parity_compares_validated_arrays_and_rejects_nul_path(tmp_path: Path) -> None:
+    """AC-03/AC-04: list inputs compare cleanly; a NUL path is a contract error."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    err = m.FaceStagingContractError
+    as_list = replace(phys, body_mass_kg=[11.2, 24.8, 6.4])
+    res = m.run_staged_face_match(
+        "golfer_alpha", tmp_path, qc, fit, as_list, phys, tex, s
+    )
+    assert res.used_fallback is False
+    drift = replace(phys, body_mass_kg=[11.2, 24.8, 6.5])
+    with pytest.raises(err, match="body_mass_kg"):
+        m.run_staged_face_match("golfer_alpha", tmp_path, qc, fit, drift, phys, tex, s)
+    nul = replace(tex, rel_posix_path="albedo\x00lin.bin")
+    with pytest.raises(err, match="NUL"):
+        m.run_staged_face_match("golfer_alpha", tmp_path, qc, fit, phys, phys, nul, s)

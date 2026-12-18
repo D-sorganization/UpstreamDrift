@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -92,17 +93,87 @@ class StagedFaceMatchResult:
     manifest_path: Path
 
 
+_SETTINGS_KEYS = frozenset(
+    {
+        "allowed_normal_sources",
+        "allowed_spdx_licenses",
+        "expected_nq",
+        "forbidden_repo_subdirs",
+        "max_morph_weight",
+        "max_vertex_delta_m",
+        "physics_parity_atol",
+        "ridge_lambda",
+        "skin_weight_sum_atol",
+    }
+)
+
+
+def _req_setting_f64(raw: object, name: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise FaceStagingContractError(f"{name} must be a number")
+    val = float(raw)
+    _chk(math.isfinite(val) and val > 0.0, f"{name} must be positive and finite")
+    return val
+
+
+def _req_setting_int(raw: object, name: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise FaceStagingContractError(f"{name} must be an integer")
+    _chk(raw > 0, f"{name} must be positive")
+    return int(raw)
+
+
+def _req_setting_str_tuple(raw: object, name: str) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple)):
+        raise FaceStagingContractError(f"{name} must be a list of strings")
+    items = tuple(raw)
+    if not items or any(not isinstance(x, str) or not x for x in items):
+        raise FaceStagingContractError(f"{name} must be a non-empty list of strings")
+    return items
+
+
 def load_staging_orchestrator_settings(
     config_path: Path,
 ) -> StagingOrchestratorSettings:
-    """Load orchestrator settings from JSON."""
-    r = json.loads(config_path.read_text(encoding="utf-8"))
-    kw = {k: tuple(v) if isinstance(v, list) else v for k, v in r.items()}
-    return StagingOrchestratorSettings(**kw)  # type: ignore[arg-type]
+    """Load orchestrator settings from JSON, validating every field."""
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    _chk(isinstance(raw, dict), "settings must be a JSON object")
+    keys = set(raw)
+    _chk(
+        keys == _SETTINGS_KEYS,
+        f"unknown or missing keys: {sorted(keys ^ _SETTINGS_KEYS)}",
+    )
+    return StagingOrchestratorSettings(
+        expected_nq=_req_setting_int(raw["expected_nq"], "expected_nq"),
+        max_vertex_delta_m=_req_setting_f64(
+            raw["max_vertex_delta_m"], "max_vertex_delta_m"
+        ),
+        max_morph_weight=_req_setting_f64(raw["max_morph_weight"], "max_morph_weight"),
+        ridge_lambda=_req_setting_f64(raw["ridge_lambda"], "ridge_lambda"),
+        physics_parity_atol=_req_setting_f64(
+            raw["physics_parity_atol"], "physics_parity_atol"
+        ),
+        skin_weight_sum_atol=_req_setting_f64(
+            raw["skin_weight_sum_atol"], "skin_weight_sum_atol"
+        ),
+        allowed_spdx_licenses=_req_setting_str_tuple(
+            raw["allowed_spdx_licenses"], "allowed_spdx_licenses"
+        ),
+        allowed_normal_sources=_req_setting_str_tuple(
+            raw["allowed_normal_sources"], "allowed_normal_sources"
+        ),
+        forbidden_repo_subdirs=_req_setting_str_tuple(
+            raw["forbidden_repo_subdirs"], "forbidden_repo_subdirs"
+        ),
+    )
 
 
 def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F64:
-    if isinstance(raw, bool) or np.asarray(raw).dtype == np.bool_:
+    arr = np.asarray(raw)
+    has_bool = isinstance(raw, bool) or arr.dtype == np.bool_
+    if not has_bool and arr.dtype == object:
+        has_bool = any(isinstance(x, (bool, np.bool_)) for x in arr.ravel())
+    if has_bool:
         raise TypeError(f"{name} must not be bool")
     out = np.asarray(raw, dtype=np.float64)
     _chk(bool(np.all(np.isfinite(out))), f"{name} must be finite")
@@ -127,7 +198,9 @@ def _validate_fit(
     _chk(vb.ndim == 2 and vb.shape[1] == 3 and vb.shape[0] >= 1, "v_base_m shape")
     n = vb.shape[0]
     vo = _req_f64(fit.observed_vertex_targets_m, "observed_targets", (n, 3))
-    _req_int(fit.faces, "faces", 2)
+    faces = _req_int(fit.faces, "faces", 2)
+    _chk(faces.shape[1] == 3, "faces must have 3 columns")
+    _chk(bool(np.all((faces >= 0) & (faces < n))), "faces index out of range")
     uvs = _req_f64(fit.uvs, "uvs", (n, 2))
     _chk(bool(np.all((uvs >= 0.0) & (uvs <= 1.0))), "uvs out of [0, 1]")
     w = _req_f64(fit.skin_weights, "skin_weights")
@@ -165,6 +238,7 @@ def verify_appearance_only_parity(
     settings: StagingOrchestratorSettings,
 ) -> None:
     """Enforce nq == 52, mass/inertia/joint parity, and zero-contact geoms."""
+    checked: dict[str, dict[str, _F64]] = {}
     for lbl, snap in (("baseline", baseline), ("candidate", candidate)):
         if isinstance(snap.nq, bool):
             raise TypeError(f"{lbl}.nq must not be bool")
@@ -175,14 +249,20 @@ def verify_appearance_only_parity(
         _chk(iner.ndim == 2 and iner.shape[1] == 3 and bool(np.all(iner > 0)), "iner")
         si = np.sort(iner, axis=1)
         _chk(bool(np.all(si[:, 0] + si[:, 1] >= si[:, 2] - 1e-12)), "inertia tri")
-        _req_f64(snap.jnt_range_rad, f"{lbl}.jnt_range_rad")
+        jnt = _req_f64(snap.jnt_range_rad, f"{lbl}.jnt_range_rad")
         for k in ("visual_geom_contype", "visual_geom_conaffinity"):
             arr = _req_int(getattr(snap, k), f"{lbl}.{k}", 1)
             _chk(bool(np.all(arr == 0)), "visual geom contact != 0")
+        checked[lbl] = {
+            "body_mass_kg": mass,
+            "body_inertia_kgm2": iner,
+            "jnt_range_rad": jnt,
+        }
     atol = settings.physics_parity_atol
     for f in ("body_mass_kg", "body_inertia_kgm2", "jnt_range_rad"):
-        ba, ca = getattr(baseline, f), getattr(candidate, f)
-        _chk(ba.shape == ca.shape and np.allclose(ba, ca, atol=atol, rtol=0.0), f)
+        ba, ca = checked["baseline"][f], checked["candidate"][f]
+        _chk(ba.shape == ca.shape, f"{f} shape mismatch")
+        _chk(bool(np.allclose(ba, ca, atol=atol, rtol=0.0)), f"{f} parity drift")
 
 
 def write_staging_manifest(
@@ -206,6 +286,7 @@ def write_staging_manifest(
     rel = texture_ref.rel_posix_path
     _chk(bool(_HEX64_RE.match(texture_ref.sha256)) and ".." not in rel, "ref")
     _chk("\\" not in rel, "backslash in rel_posix_path")
+    _chk("\x00" not in rel, "NUL in rel_posix_path")
     tp = (res / rel).resolve()
     _chk(res in tp.parents and tp.is_file(), "staged texture missing")
     data = tp.read_bytes()
@@ -226,6 +307,20 @@ def write_staging_manifest(
     return mp
 
 
+def _require_photo_qc_verdict(qc: PhotoQcVerdict) -> None:
+    if not isinstance(qc.passed, (bool, np.bool_)):
+        raise TypeError("photo_qc.passed must be bool")
+    for name, val in (
+        ("photo_qc.sface_cosine", qc.sface_cosine),
+        ("photo_qc.landmark_rms_norm", qc.landmark_rms_norm),
+    ):
+        is_num = isinstance(val, (int, float, np.floating)) and not isinstance(
+            val, (bool, np.bool_)
+        )
+        _chk(is_num, f"{name} must be a number")
+        _chk(math.isfinite(float(val)), f"{name} must be finite")
+
+
 def run_staged_face_match(
     golfer_slug: str,
     staging_dir: Path,
@@ -238,6 +333,7 @@ def run_staged_face_match(
 ) -> StagedFaceMatchResult:
     """Run staging-only face-match pipeline with DbC physics and manifest gates."""
     verify_appearance_only_parity(baseline_physics, candidate_physics, settings)
+    _require_photo_qc_verdict(photo_qc)
     used_fb = not photo_qc.passed
     fb_reason = (photo_qc.reason or "photo_qc_failed") if used_fb else None
     if not used_fb:
