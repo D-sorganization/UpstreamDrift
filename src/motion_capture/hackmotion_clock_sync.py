@@ -24,13 +24,17 @@ EMPTY_SHA256: Final[str] = (
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 )
 SyncLabel = Literal["anchored_2tap", "anchored_1tap_offset_only", "unanchored"]
-_MAC_RE = re.compile(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
-_PATH_RE = re.compile(r"(?:/Users/|/home/|/tmp/|file://|[A-Za-z]:\\|\\\\)")
+_MAC_RE = re.compile(
+    r"(?:[0-9A-Fa-f]{2}[:.-]){5}[0-9A-Fa-f]{2}"
+    r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}"
+    r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
+)
+_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_PATH_RE = re.compile(r"^(?:[/~\\])|(?:file://|[A-Za-z]:\\|\\\\|(?:^|/)\.\.(?:/|$))")
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_BAD_K = frozenset(
-    {"serial", "serial_number", "device_serial", "ble_mac", "mac_address", "bdaddr"}
-)
+_BAD_K_PARTS = ("serial", "bdaddr", "btaddr")
+_BAD_K_EDGES = ("raw", "mac")
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
@@ -62,12 +66,14 @@ def _pos_int(val: object, name: str) -> int:
 
 
 def _fin_f(val: object, name: str, *, non_neg: bool = True) -> float:
-    bad = isinstance(val, (bool, np.bool_)) or not isinstance(
+    if isinstance(val, (bool, np.bool_)) or not isinstance(
         val, (int, float, np.number)
-    )
-    if bad:
+    ):
         raise ClockSyncContractError(f"{name} not numeric", val, ct="pre-condition")
-    fv = float(val)  # type: ignore[arg-type]
+    try:
+        fv = float(val)
+    except OverflowError as exc:
+        raise ClockSyncContractError(f"{name} outside float64 range", val) from exc
     _guard(math.isfinite(fv) and (not non_neg or fv >= 0.0), name, val)
     return 0.0 if fv == 0.0 else fv
 
@@ -83,9 +89,18 @@ def _uuid_str(val: object, name: str) -> str:
     return val
 
 
+def _bad_key(key: str) -> bool:
+    """Return True when ``key`` is not a plain snake_case name or names a forbidden field."""
+    if not _KEY_RE.fullmatch(key):
+        return True
+    flat = key.replace("_", "")
+    if any(part in flat for part in _BAD_K_PARTS):
+        return True
+    return any(flat.startswith(e) or flat.endswith(e) for e in _BAD_K_EDGES)
+
+
 def _scan(val: object, path: str) -> None:
-    if isinstance(val, (bytes, bytearray, memoryview)):
-        raise ManifestSanitizationError(f"raw bytes forbidden at {path}")
+    """Fail closed: only plain JSON scalars, lists, tuples and snake_case-keyed mappings."""
     if isinstance(val, str):
         if _MAC_RE.search(val) or _PATH_RE.search(val):
             raise ManifestSanitizationError(f"forbidden MAC/path at {path}")
@@ -93,13 +108,22 @@ def _scan(val: object, path: str) -> None:
         for k, v in val.items():
             if not isinstance(k, str):
                 raise ManifestSanitizationError(f"non-str key at {path}")
-            low = k.lower()
-            if low in _BAD_K or low.startswith("raw_"):
+            if k == "contains_raw_capture":
+                _scan(v, f"{path}.{k}")
+                continue
+            if _bad_key(k):
                 raise ManifestSanitizationError(f"forbidden key {k!r} at {path}")
             _scan(v, f"{path}.{k}")
-    elif isinstance(val, (Sequence, Set)):
+    elif isinstance(val, (list, tuple)):
         for i, item in enumerate(val):
             _scan(item, f"{path}[{i}]")
+    elif isinstance(val, float):
+        if not math.isfinite(val):
+            raise ManifestSanitizationError(f"non-finite number at {path}")
+    elif val is not None and not isinstance(val, (bool, int)):
+        raise ManifestSanitizationError(
+            f"unsupported type {type(val).__name__} at {path}"
+        )
 
 
 def sanitize_manifest_mapping(payload: Mapping[str, object]) -> None:
@@ -208,15 +232,28 @@ def fit_wrist_tap_clock_sync(
         _pos_int(t.tap_sensor_ns, f"taps[{i}].s")
     mc = ClockSyncModelV1
     if not taps:
-        n4 = (None, None, None, None)
-        return mc("unanchored", 0, *n4, (), None, None, None, False, _AUTH)  # type: ignore[arg-type]
+        return mc(
+            "unanchored", 0, None, None, None, None, (), None, None, None, False, _AUTH
+        )
     if len(taps) == 1:
         t0 = taps[0]
         off = float(np.float64((t0.tap_rx_host_ns - t0.tap_sensor_ns) * 1e-9))
         unc = float(math.hypot(pj, sj, (ud * 1e-6) * sp))
         oz = 0.0 if off == 0.0 else off
-        a1 = (t0.tap_rx_host_ns, t0.tap_sensor_ns, oz, 0.0, (0.0,), 0.0, 0.0, unc)
-        return mc("anchored_1tap_offset_only", 1, *a1, unc <= mt, _AUTH)  # type: ignore[arg-type]
+        return mc(
+            "anchored_1tap_offset_only",
+            1,
+            t0.tap_rx_host_ns,
+            t0.tap_sensor_ns,
+            oz,
+            0.0,
+            (0.0,),
+            0.0,
+            0.0,
+            unc,
+            unc <= mt,
+            _AUTH,
+        )
     for p, c in zip(taps, taps[1:], strict=False):
         _guard(c.tap_rx_host_ns > p.tap_rx_host_ns, "rx_ns not monotonic")
         _guard(c.tap_sensor_ns > p.tap_sensor_ns, "sensor_ns not monotonic")
@@ -235,8 +272,9 @@ def fit_wrist_tap_clock_sync(
     off_r = float(np.float64((rrx - rs) * 1e-9) + (ym - beta * xm))
     unc = float(math.hypot(rms, pj, sj))
     oz, dz = 0.0 if off_r == 0.0 else off_r, 0.0 if dr == 0.0 else dr
-    a2 = (rrx, rs, oz, dz, res, rms, mr, unc, unc <= mt, _AUTH)
-    m2 = mc("anchored_2tap", len(taps), *a2)  # type: ignore[arg-type]
+    m2 = mc(
+        "anchored_2tap", len(taps), rrx, rs, oz, dz, res, rms, mr, unc, unc <= mt, _AUTH
+    )
     _guard(abs(math.fsum(res)) <= 1e-11, "OLS residuals not zero-mean", post=True)
     for t, r in zip(taps, res, strict=True):
         rec = t.tap_sensor_ns * 1e-9 + m2.map_sensor_ns_to_host_offset_s(
@@ -244,6 +282,64 @@ def fit_wrist_tap_clock_sync(
         )
         _guard(abs(rec - (t.tap_rx_host_ns * 1e-9 - r)) <= 1e-11, "bad map", post=True)
     return m2
+
+
+def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
+    """Re-check every invariant of a fitted model before it is sealed."""
+    _guard(isinstance(m, ClockSyncModelV1), "bad clock_sync", m)
+    _guard(m.adr0041_timing_authority == _AUTH, "bad timing authority", m)
+    if m.sync_label == "unanchored":
+        floats = (
+            m.offset_at_ref_s,
+            m.drift_ppm,
+            m.rms_residual_s,
+            m.max_abs_residual_s,
+        )
+        refs = (m.ref_rx_host_ns, m.ref_sensor_ns, m.uncertainty_s, *floats)
+        ok_un = (
+            m.anchor_count == 0 and not m.residuals_s and all(v is None for v in refs)
+        )
+        _guard(ok_un and not m.meets_15ms_threshold, "inconsistent unanchored model", m)
+        return m
+    _guard(
+        m.sync_label in ("anchored_1tap_offset_only", "anchored_2tap"),
+        "bad sync_label",
+        m.sync_label,
+    )
+    want = 1 if m.sync_label == "anchored_1tap_offset_only" else None
+    ok_n = m.anchor_count == want if want else m.anchor_count >= 2
+    _guard(ok_n, "anchor_count inconsistent with sync_label", m.anchor_count)
+    _guard(len(m.residuals_s) == m.anchor_count, "residual count != anchors", m)
+    _pos_int(m.ref_rx_host_ns, "ref_rx_host_ns")
+    _pos_int(m.ref_sensor_ns, "ref_sensor_ns")
+    for name in ("offset_at_ref_s", "drift_ppm"):
+        _fin_f(getattr(m, name), name, non_neg=False)
+    for r in m.residuals_s:
+        _fin_f(r, "residual", non_neg=False)
+    rms = _fin_f(m.rms_residual_s, "rms_residual_s")
+    mx = _fin_f(m.max_abs_residual_s, "max_abs_residual_s")
+    unc = _fin_f(m.uncertainty_s, "uncertainty_s")
+    _guard(rms <= mx + 1e-15 and unc >= rms, "residual/uncertainty inconsistent", m)
+    _guard(isinstance(m.meets_15ms_threshold, bool), "meets flag not bool", m)
+    _guard(
+        not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
+        "meets_15ms_threshold true above the 15 ms limit",
+        unc,
+    )
+    return m
+
+
+def _freeze(v: object) -> object:
+    """Deep-copy ``v`` into read-only mappings and tuples so the seal cannot be aliased."""
+    if isinstance(v, Mapping):
+        return _freeze_mapping(v)
+    if isinstance(v, (list, tuple)):
+        return tuple(_freeze(x) for x in v)
+    return v
+
+
+def _freeze_mapping(m: Mapping[str, object]) -> Mapping[str, object]:
+    return MappingProxyType({k: _freeze(x) for k, x in m.items()})
 
 
 def _norm(v: object) -> object:
@@ -284,9 +380,11 @@ def build_clock_sync_bundle_manifest(
 ) -> HackMotionBundleManifestV1:
     """Validate and seal an ADR-0041 HackMotion capture bundle manifest."""
     sid, c_ns = _uuid_str(session_id, "sid"), _pos_int(bundle_created_rx_host_ns, "ns")
-    _guard(isinstance(clock_sync, ClockSyncModelV1), "bad clock_sync", clock_sync)
-    meta = MappingProxyType(dict(metadata) if metadata is not None else {})
-    sanitize_manifest_mapping(meta)
+    clock_sync = _validate_clock_sync_model(clock_sync)
+    raw_meta = {} if metadata is None else metadata
+    _guard(isinstance(raw_meta, Mapping), "metadata must be a Mapping", metadata)
+    sanitize_manifest_mapping(raw_meta)
+    meta = _freeze_mapping(raw_meta)
     seen: set[str] = set()
     for i, sw in enumerate(swings):
         sw_id = _uuid_str(sw.swing_id, f"sw[{i}].id")

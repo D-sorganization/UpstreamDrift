@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -22,12 +24,12 @@ _ap = pytest.approx
 _f = np.float64
 
 
-def _t(i: int, k: str, rx: int, s: int) -> hcs.WristTapAnchorV1:
-    return _Tap(i, k, rx, s)  # type: ignore[arg-type]
+def _t(i: int, k: Any, rx: int, s: int) -> hcs.WristTapAnchorV1:
+    return _Tap(i, k, rx, s)
 
 
-def _c(pj: float = 0.003, sj: float = 0.004, **kw: object) -> hcs.ClockSyncConfigV1:
-    return _Cfg(prompt_jitter_s=_f(pj), sensor_peak_jitter_s=_f(sj), **kw)  # type: ignore[arg-type]
+def _c(pj: float = 0.003, sj: float = 0.004, **kw: Any) -> hcs.ClockSyncConfigV1:
+    return _Cfg(prompt_jitter_s=_f(pj), sensor_peak_jitter_s=_f(sj), **kw)
 
 
 def test_tv01_2tap_exact_linear_fit_meets_15ms_threshold() -> None:
@@ -116,7 +118,7 @@ def test_tv05_bundle_manifest_sanitizes_mac_serial_bytes_and_paths() -> None:
     assert hcs.verify_bundle_manifest_digest(mf) is True
     assert mf.clock_sync.adr0041_timing_authority == "host_perf_counter_ns"
     assert mf.contains_raw_capture is False
-    bad_m = (
+    bad_m: tuple[dict[str, object], ...] = (
         {"note": "AA:BB:CC:DD:EE:FF"},
         {"device_serial": "HM12"},
         {"blob": b"\x89PNG"},
@@ -147,3 +149,81 @@ def test_tv06_ast_zero_hacking_motion_imports_and_no_p1_coupling() -> None:
                 "hacking_motion" not in node.module
                 and "hackmotion_p1_sync" not in node.module
             )
+
+
+def _two_tap_model() -> hcs.ClockSyncModelV1:
+    return _fit(
+        (_t(0, "start_tap", 10 * _G, 2 * _G), _t(1, "end_tap", 110 * _G, 102 * _G))
+    )
+
+
+def _seal(model: hcs.ClockSyncModelV1, meta: dict[str, object] | None = None) -> Any:
+    return _bld(
+        session_id=_SID,
+        bundle_created_rx_host_ns=120 * _G,
+        clock_sync=model,
+        swings=(),
+        metadata=meta,
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"deviceSerial": "HM12"},
+        {"SerialNumber": "HM12"},
+        {"device-serial": "HM12"},
+        {"rawCapture": "x"},
+        {"mac": "x"},
+        {"BLE_MAC": "x"},
+        {"note": "AA.BB.CC.DD.EE.FF"},
+        {"note": "aabb.ccdd.eeff"},
+        {"note": "AABBCCDDEEFF"},
+        {"path": "~/capture/session1"},
+        {"path": "/var/data/cap"},
+        {"nested": {"inner": [{"deviceSerial": "HM12"}]}},
+        {"blob": {1, 2}},
+        {"Bad Key": "x"},
+    ],
+)
+def test_sanitizer_fails_closed_on_variants(payload: dict[str, object]) -> None:
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping(payload)
+
+
+def test_sanitizer_accepts_plain_metadata_and_uuid_values() -> None:
+    hcs.sanitize_manifest_mapping({"rig": "rig_a", "n": 3, "ok": True, "id": _SID})
+
+
+def test_builder_rejects_forged_clock_sync_model() -> None:
+    good = _two_tap_model()
+    _other_authority: dict[str, Any] = {"adr0041_timing_authority": "other"}
+    forged = (
+        dataclasses.replace(good, uncertainty_s=9.9, meets_15ms_threshold=True),
+        dataclasses.replace(good, anchor_count=1),
+        dataclasses.replace(good, **_other_authority),
+        dataclasses.replace(good, residuals_s=(0.0,)),
+        dataclasses.replace(good, drift_ppm=float("nan")),
+        dataclasses.replace(good, sync_label="unanchored"),
+    )
+    for model in forged:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(model)
+    assert hcs.verify_bundle_manifest_digest(_seal(good)) is True
+
+
+def test_sealed_manifest_does_not_alias_caller_metadata() -> None:
+    meta: dict[str, Any] = {"k": {"n": 1}, "xs": [1, 2]}
+    mf = _seal(_two_tap_model(), meta)
+    meta["k"]["n"] = 2
+    meta["xs"].append(3)
+    assert mf.metadata["k"]["n"] == 1
+    assert list(mf.metadata["xs"]) == [1, 2]
+    assert hcs.verify_bundle_manifest_digest(mf) is True
+    with pytest.raises(TypeError):
+        mf.metadata["k"]["n"] = 5
+
+
+def test_huge_integer_is_a_contract_error_not_overflow() -> None:
+    with pytest.raises(hcs.ClockSyncContractError):
+        _fit((), session_span_s=10**400)
