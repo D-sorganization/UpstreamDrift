@@ -44,9 +44,9 @@ repository root with OpenSim 4.6 installed, headless
 - The golf model `.osim` that the swing was matched on, for example
   `src/engines/physics_engines/opensim/models/golf_humanoid.osim`.
 - A segmental spine `.osim` whose level map exists in
-  `src/config/spine_model_level_maps.json`. Today only the `fixture` map is
-  verified. The licensed Bruno and Senteler maps are `UNVERIFIED` until the
-  owner downloads, licenses and pins the SimTK models (#12749, #12755).
+  `src/config/spine_model_level_maps.json`. The `fixture` and Bruno maps are
+  verified; the two Senteler maps stay `UNVERIFIED` until the owner supplies,
+  licenses and pins those SimTK models (#12749, deferred record `DV-12755`).
 
 To make the invented five-level fixture with lumped muscles (no SimTK data):
 
