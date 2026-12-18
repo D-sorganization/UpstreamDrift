@@ -7,25 +7,34 @@ Refs #16346
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
-from src.engines.physics_engines.opensim.plugin_discovery_abi_matrix_16346 import (
+from src.engines.physics_engines.opensim.python import osim46_plugin_discovery as disc
+from src.engines.physics_engines.opensim.python.osim46_plugin_contract import (
+    OpenSim46ContractError,
+)
+from src.engines.physics_engines.opensim.python.osim46_plugin_discovery import (
     CpythonAbiMismatchError,
     DuplicatePluginIdError,
     HostAbiEnvironmentV1,
     OpenSimHostVersionMismatchError as OsimVersionMismatch,
     PluginAbiMajorMinorError,
     PluginDescriptorSchemaError,
+    PluginDiscoveryAbiError,
+    PluginHostEnvironmentError,
     PluginPathSecurityError,
     SimbodyVersionMismatchError,
     ToolchainStdlibAbiError,
+    UnpairedPluginLibraryError,
     discover_and_verify_plugins,
 )
 
@@ -83,8 +92,8 @@ def test_ac01_zero_opensim_import_under_python_o() -> None:
     """AC-01: Importing the module under python -O never imports opensim."""
     probe = (
         "import sys; sys.modules['opensim'] = None; "
-        "import src.engines.physics_engines.opensim."
-        "plugin_discovery_abi_matrix_16346; "
+        "import src.engines.physics_engines.opensim.python."
+        "osim46_plugin_discovery; "
         "raise SystemExit(0 if sys.modules['opensim'] is None else 1)"
     )
     cmd = [sys.executable, "-O", "-c", probe]
@@ -106,7 +115,7 @@ def test_ac02_deterministic_multi_ext_discovery_and_digest(tmp_path: Path) -> No
     ok = len(r1.report_sha256) == 64 and r1.report_sha256 == r2.report_sha256
     _check(ok, "Digest missing or drifting across runs")
     with pytest.raises(dataclasses.FrozenInstanceError):
-        r1.scanned_count = 9  # INV-02: the report DTO is frozen
+        cast(Any, r1).scanned_count = 9  # INV-02: the report DTO is frozen
 
 
 @pytest.mark.parametrize("bad_relpath", _BAD_RELPATHS)
@@ -176,3 +185,100 @@ def test_ac06_pre_coercion_bool_and_nan_rejected(tmp_path, overrides) -> None:
     _write_plugin(tmp_path, "libud_bad.so", "bad_plug", overrides)
     with pytest.raises(PluginDescriptorSchemaError):
         discover_and_verify_plugins(tmp_path, _host())
+
+
+def test_ac01_module_source_imports_neither_ctypes_nor_opensim() -> None:
+    """AC-01: the module never imports ``ctypes`` or ``opensim`` at all."""
+    tree = ast.parse(Path(disc.__file__).read_text(encoding="utf-8"))
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            roots.add(node.module.split(".")[0])
+    _check(not roots & {"ctypes", "opensim"}, f"Forbidden imports: {roots}")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [b"\xff\xfe{", b"[" * 100000 + b"]" * 100000],
+    ids=["non_utf8", "deeply_nested"],
+)
+def test_ac06_unreadable_descriptor_raises_schema_error(
+    tmp_path: Path, payload: bytes
+) -> None:
+    """AC-06: undecodable or pathologically nested descriptors stay typed."""
+    _write_plugin(tmp_path, "libud_bad.so", "bad_plug")
+    (tmp_path / "libud_bad.so.abi.json").write_bytes(payload)
+    with pytest.raises(PluginDescriptorSchemaError):
+        discover_and_verify_plugins(tmp_path, _host())
+
+
+_BAD_HOSTS: list[tuple[str, Any]] = [
+    ("none", None),
+    ("list_tag", dataclasses.replace(_host(), stdlib_abi_tag=cast(Any, ["x"]))),
+    ("int_simbody_tag", dataclasses.replace(_host(), simbody_abi_tag=cast(Any, 5))),
+    ("empty_simbody_tag", dataclasses.replace(_host(), simbody_abi_tag="")),
+    ("bool_major", dataclasses.replace(_host(), opensim_major=cast(Any, True))),
+    ("opensim_47", dataclasses.replace(_host(), opensim_minor=7)),
+    ("inverted_window", dataclasses.replace(_host(), min_abi_minor=3)),
+    ("unlisted_cpython", dataclasses.replace(_host(), cpython_abi_tag="cp310-64")),
+]
+
+
+@pytest.mark.parametrize(
+    "host", [h for _, h in _BAD_HOSTS], ids=[i for i, _ in _BAD_HOSTS]
+)
+def test_host_env_violations_raise_typed_discovery_error(
+    tmp_path: Path, host: Any
+) -> None:
+    """PRE: every host-env violation is a PluginDiscoveryAbiError, as documented."""
+    _write_plugin(tmp_path)
+    with pytest.raises(PluginHostEnvironmentError) as exc_info:
+        discover_and_verify_plugins(tmp_path, host)
+    _check(isinstance(exc_info.value, PluginDiscoveryAbiError), "Untyped host error")
+
+
+@pytest.mark.parametrize("orphan", ["evil.so", "EVIL.DLL", "Lib.Dylib"])
+def test_library_without_descriptor_fails_closed(tmp_path: Path, orphan: str) -> None:
+    """A supported library with no descriptor is refused, not silently skipped."""
+    _write_plugin(tmp_path, "a.so", "a_plug")
+    (tmp_path / orphan).write_bytes(b"\x7fELF_STUB")
+    with pytest.raises(UnpairedPluginLibraryError) as exc_info:
+        discover_and_verify_plugins(tmp_path, _host())
+    _check(exc_info.value.plugin_id == orphan, "Orphan not named")
+
+
+def test_uppercase_extension_is_discovered(tmp_path: Path) -> None:
+    """Extensions match case-insensitively (Windows-typical ``.DLL``)."""
+    _write_plugin(tmp_path, "UD_GOLF.DLL", "ud_golf_win")
+    report = discover_and_verify_plugins(tmp_path, _host())
+    ids = tuple(p.plugin_id for p in report.admitted_plugins)
+    _check(ids == ("ud_golf_win",) and report.scanned_count == 1, f"Bad: {ids}")
+
+
+def test_dangling_symlinked_descriptor_fails_closed(tmp_path: Path) -> None:
+    """A dangling symlinked descriptor is a security failure, not a skip."""
+    (tmp_path / "libud.so").write_bytes(b"\x7fELF_STUB")
+    try:
+        os.symlink(tmp_path / "missing.json", tmp_path / "libud.so.abi.json")
+    except OSError:  # pragma: no cover - Windows without developer mode
+        pytest.skip("symlink privilege unavailable")
+    with pytest.raises(PluginPathSecurityError):
+        discover_and_verify_plugins(tmp_path, _host())
+
+
+def test_errors_join_the_osim46_contract_family_and_share_constants() -> None:
+    """DRY: one error family and one set of OpenSim 4.6 ABI constants."""
+    from src.engines.physics_engines.opensim.python import osim46_plugin_contract
+
+    _check(issubclass(PluginDiscoveryAbiError, OpenSim46ContractError), "Family")
+    for name in ("OPENSIM_46_MAJOR", "OPENSIM_46_MINOR", "REAL_SIZEOF_BYTES"):
+        same = getattr(disc, name) is getattr(osim46_plugin_contract, name)
+        _check(same, f"{name} is not the shared constant")
+
+
+def test_unknown_rule_kind_fails_closed() -> None:
+    """A mistyped rule kind raises instead of silently acting as the 'no' rule."""
+    with pytest.raises(PluginDiscoveryAbiError):
+        disc._rule_ok("typo", {"uses_cpython_c_api": False}, _host(), "x")

@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import stat
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Final, NoReturn
 
-from src.shared.python.contracts import ContractViolationError, PreconditionError
+from src.engines.physics_engines.opensim.python.osim46_plugin_contract import (
+    OPENSIM_46_MAJOR,
+    OPENSIM_46_MINOR,
+    REAL_SIZEOF_BYTES,
+    UD_OSIM_ABI_MAJOR,
+    OpenSim46ContractError,
+)
 
 SUPPORTED_PLUGIN_EXTENSIONS: Final = frozenset({".so", ".dylib", ".dll"})
 DESCRIPTOR_SUFFIX: Final = ".abi.json"
@@ -30,14 +37,14 @@ _HOST_KEYS: Final = (*_VER_KEYS, "abi_major", "min_abi_minor", "max_abi_minor")
 _D = dict[str, Any]
 
 
-class PluginDiscoveryAbiError(ContractViolationError):
+class PluginDiscoveryAbiError(OpenSim46ContractError):
     """Structured failure naming the plugin/field that broke the contract."""
 
     code, verb = "PLUGIN_DISCOVERY_ABI", "violates the discovery contract"
 
     def __init__(self, plugin_id: str, field: str, expected: str, actual: str) -> None:
         msg = f"plugin '{plugin_id}' {self.verb} at '{field}': {expected} != {actual}"
-        super().__init__(self.code, msg)
+        super().__init__(msg)
         self.plugin_id = plugin_id
         self.field = field
         self.expected = expected
@@ -74,6 +81,14 @@ class CpythonAbiMismatchError(PluginDiscoveryAbiError):
 
 class PluginAbiMajorMinorError(PluginDiscoveryAbiError):
     code, verb = "PLUGIN_ABI_RANGE", "breaks the plugin ABI version range"
+
+
+class PluginHostEnvironmentError(PluginDiscoveryAbiError):
+    code, verb = "HOST_ABI_ENVIRONMENT", "fails the host ABI preconditions"
+
+
+class UnpairedPluginLibraryError(PluginDiscoveryAbiError):
+    code, verb = "UNPAIRED_PLUGIN_LIBRARY", "is a library without a descriptor"
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +140,7 @@ ABI_COMPATIBILITY_RULES: Final = (
     ("uses_cpython_c_api", CpythonAbiMismatchError, "no"),
     ("abi_major", PluginAbiMajorMinorError, "eq"),
     ("abi_minor", PluginAbiMajorMinorError, "range"),
-    ("sizeof_real", PluginAbiMajorMinorError, "is8"),
+    ("sizeof_real", PluginAbiMajorMinorError, "real"),
 )
 
 
@@ -139,9 +154,11 @@ def _rule_ok(kind: str, d: _D, h: HostAbiEnvironmentV1, f: str) -> bool:
         return pinned == (h.opensim_major, h.opensim_minor)
     if kind == "range":
         return h.min_abi_minor <= d["abi_minor"] <= h.max_abi_minor
-    if kind == "is8":
-        return d["sizeof_real"] == 8
-    return d["uses_cpython_c_api"] is False
+    if kind == "real":
+        return d["sizeof_real"] == REAL_SIZEOF_BYTES
+    if kind == "no":
+        return d["uses_cpython_c_api"] is False
+    raise PluginDiscoveryAbiError("<rules>", f, "known rule kind", kind)
 
 
 def _expected(kind: str, f: str, h: HostAbiEnvironmentV1) -> str:
@@ -149,8 +166,8 @@ def _expected(kind: str, f: str, h: HostAbiEnvironmentV1) -> str:
         return f"{h.opensim_major}.{h.opensim_minor}"
     if kind == "range":
         return f"[{h.min_abi_minor}, {h.max_abi_minor}]"
-    if kind == "is8":
-        return "8"
+    if kind == "real":
+        return str(REAL_SIZEOF_BYTES)
     if kind == "no":
         return "False"
     return str(getattr(h, f, ""))
@@ -183,19 +200,29 @@ def _validate_root(plugin_dir: Path) -> tuple[Path, Path]:
     return root, root.resolve()
 
 
-def _validate_host_env(env: HostAbiEnvironmentV1) -> None:
+def _host_error(field: str, expected: str, actual: object) -> NoReturn:
+    raise PluginHostEnvironmentError("<host>", field, expected, repr(actual))
+
+
+def _validate_host_env(env: object) -> None:
+    if not isinstance(env, HostAbiEnvironmentV1):
+        _host_error("host_env", "HostAbiEnvironmentV1", type(env).__name__)
     for name in _HOST_KEYS:
         if not _is_plain_int(getattr(env, name)):
-            raise PreconditionError(f"host field '{name}' must be a plain int")
-    if (env.opensim_major, env.opensim_minor, env.abi_major) != (4, 6, 1):
-        raise PreconditionError("host must pin OpenSim 4.6 with plugin ABI 1")
+            _host_error(name, "plain int", getattr(env, name))
+    pinned = (env.opensim_major, env.opensim_minor, env.abi_major)
+    canonical = (OPENSIM_46_MAJOR, OPENSIM_46_MINOR, UD_OSIM_ABI_MAJOR)
+    if pinned != canonical:
+        _host_error("opensim_version", "OpenSim 4.6 with plugin ABI 1", pinned)
     if not 0 <= env.min_abi_minor <= env.max_abi_minor:
-        raise PreconditionError("host abi_minor window must be ordered")
-    if not env.simbody_abi_tag:
-        raise PreconditionError("host simbody_abi_tag must be a non-empty str")
+        _host_error("abi_minor_window", "0 <= min <= max", env.min_abi_minor)
+    for name in _TAG_KEYS:
+        tag = getattr(env, name)
+        if not isinstance(tag, str) or not tag:
+            _host_error(name, "non-empty str", tag)
     for name, allowed in _ALLOWED_TAGS.items():
         if getattr(env, name) not in allowed:
-            raise PreconditionError(f"host {name} is not an allowlisted tag")
+            _host_error(name, "allowlisted tag", getattr(env, name))
 
 
 def _ensure_regular_file(path: Path, pid: str, field: str) -> None:
@@ -205,11 +232,13 @@ def _ensure_regular_file(path: Path, pid: str, field: str) -> None:
 
 
 def _parse_descriptor(sidecar: Path, pid: str) -> _D:
-    text = sidecar.read_text(encoding="utf-8")
     try:
+        text = sidecar.read_text(encoding="utf-8")
         data = json.loads(text, parse_constant=_reject_json_constant)
-    except ValueError as err:
-        _schema_error(pid, "json", "canonical JSON object", str(err))
+    except (OSError, ValueError, RecursionError) as err:
+        # UnicodeDecodeError and JSONDecodeError are ValueError subclasses.
+        reason = type(err).__name__
+        _schema_error(pid, "json", "readable UTF-8 canonical JSON object", reason)
     if not isinstance(data, dict):
         _schema_error(pid, "json", "JSON object", type(data).__name__)
     return data
@@ -286,8 +315,12 @@ def discover_and_verify_plugins(
 ) -> DiscoveryMatrixReportV1:
     """Scan ``plugin_dir`` offline and admit only ABI-exact plugins.
 
-    PRE: plugin_dir is a real (non-symlink) directory and host_env passes the
-    host ABI preconditions; violations raise PluginDiscoveryAbiError early.
+    PRE: plugin_dir is a real (non-symlink) directory and host_env is a
+    HostAbiEnvironmentV1 that passes the host ABI preconditions; violations
+    raise PluginPathSecurityError / PluginHostEnvironmentError (both
+    PluginDiscoveryAbiError) early. Every library with a supported extension
+    (matched case-insensitively) must have a ``.abi.json`` descriptor, else
+    UnpairedPluginLibraryError.
     POST: unique plugin_ids sorted lexicographically, scanned_count ==
     len(admitted_plugins), and a 64-hex canonical RFC-8259 digest.
     """
@@ -295,10 +328,13 @@ def discover_and_verify_plugins(
     _validate_host_env(host_env)
     candidates: list[tuple[str, str, _D]] = []
     for lib_path in sorted(root.iterdir(), key=lambda p: p.name):
-        sidecar = root / f"{lib_path.name}{DESCRIPTOR_SUFFIX}"
-        if lib_path.suffix not in SUPPORTED_PLUGIN_EXTENSIONS or not sidecar.exists():
+        if lib_path.suffix.lower() not in SUPPORTED_PLUGIN_EXTENSIONS:
             continue
         name = lib_path.name
+        sidecar = root / f"{name}{DESCRIPTOR_SUFFIX}"
+        # lexists: a dangling symlinked descriptor must fail closed, not vanish.
+        if not os.path.lexists(sidecar):
+            raise UnpairedPluginLibraryError(name, "descriptor", DESCRIPTOR_SUFFIX, "")
         _ensure_regular_file(lib_path, name, "library")
         _ensure_regular_file(sidecar, name, "descriptor")
         data = _parse_descriptor(sidecar, name)
