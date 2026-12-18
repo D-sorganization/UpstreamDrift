@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -222,3 +223,25 @@ def test_non_string_label_field_raises_contract_error(tmp_path: Path) -> None:
     bad.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ExposureContractError):
         load_advanced_label_catalog(bad)
+
+
+def test_overflowing_exposure_int_raises_contract_error() -> None:
+    with pytest.raises(ExposureContractError):
+        format_exposure_units(cast(float, 10**400), 0.0)
+    ctrl, _calls = _recording_controller()
+    ctrl.bind_camera(_face_on_spec(200.0))
+    ctrl.set_auto_exposure("face_on", False)
+    with pytest.raises(ExposureContractError):
+        ctrl.set_exposure_us("face_on", cast(float, 10**400))
+
+
+@pytest.mark.parametrize("bad_camera_id", [[1], {"id": 1}], ids=["list", "dict"])
+def test_unhashable_camera_id_raises_contract_error(
+    bad_camera_id: object,
+) -> None:
+    ctrl, _calls = _recording_controller()
+    ctrl.bind_camera(_face_on_spec(200.0))
+    with pytest.raises(ExposureContractError):
+        ctrl.state(cast(str, bad_camera_id))
+    with pytest.raises(ExposureContractError):
+        ctrl.set_auto_exposure(cast(str, bad_camera_id), True)

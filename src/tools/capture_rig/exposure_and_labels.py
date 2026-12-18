@@ -74,7 +74,10 @@ def _req(
 ) -> float:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ExposureContractError(f"{name} must be real, got {type(raw).__name__}")
-    val = float(raw)
+    try:
+        val = float(raw)
+    except OverflowError as err:
+        raise ExposureContractError(f"{name} out of float range: {err}") from err
     if not math.isfinite(val):
         raise ExposureContractError(f"{name} must be finite, got {raw!r}")
     if lo is not None and (val < lo if eq else val <= lo):
@@ -266,6 +269,10 @@ class BindCachedExposureController:
 
     def state(self, camera_id: str) -> CameraExposureState:
         """Return the current exposure/gain state for ``camera_id``."""
+        if not isinstance(camera_id, str):
+            raise ExposureContractError(
+                f"camera_id must be str, got {type(camera_id).__name__}"
+            )
         if camera_id not in self._states:
             raise ExposureContractError(f"camera {camera_id!r} is not bound")
         return self._states[camera_id]
