@@ -118,6 +118,18 @@ def test_clean_relocatable_bundle_passes_full_audit(tmp_path: Path) -> None:
             "python/Lib/site-packages/editable_leak.pth",
             "/home/runner/work/UpstreamDrift/src\n",
         ),
+        (
+            "python/Lib/site-packages/forward_slash_leak.cfg",
+            "home = D:/a/UpstreamDrift/UpstreamDrift/.venv/Scripts\n",
+        ),
+        (
+            "python/Lib/site-packages/mujoco-3.2.0.dist-info/json_escaped.json",
+            '{"home": "C:\\\\Users\\\\buildbot\\\\venv"}',
+        ),
+        (
+            "launch_env_leak.bat",
+            '@set "PYTHONHOME=%USERPROFILE%\\venv"\r\n',
+        ),
     ],
 )
 def test_zero_dev_path_leakage_rejects_host_paths(

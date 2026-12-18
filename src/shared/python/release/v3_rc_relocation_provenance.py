@@ -19,8 +19,12 @@ _NATIVE_SUFFIXES = frozenset({".dll", ".pyd"})
 _HELD_C3_NAMES = frozenset(
     {"driver-head-460cc.xml", "capsuled-hand", "club_swing_dataset"}
 )
+# Drive-rooted Users/ and runner a/ dirs with any separator: one or two backslashes
+# (raw or JSON-escaped) or forward slashes, plus unexpanded %USERPROFILE%.
+_SEP = r"(?:\\{1,2}|/)"
 _HOST_PATH_RE = re.compile(
-    r"(?i)(?:[a-z]:\\Users\\|[a-z]:\\a\\|/home/|/Users/|\\\\\?\\|file:///|\.git/)"
+    rf"(?i)(?:[a-z]:{_SEP}(?:Users|a){_SEP}|%USERPROFILE%|/home/|/Users/"
+    r"|\\\\\?\\|file:///|\.git/)"
 )
 _ABS_OR_DRIVE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]{2}|/)")
 _LEAK = "DEV_PATH_LEAK"
