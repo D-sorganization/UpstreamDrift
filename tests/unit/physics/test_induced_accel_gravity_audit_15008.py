@@ -9,6 +9,7 @@ from src.shared.python.physics.induced_accel_gravity_audit import (
     InducedAccelAuditError,
     InducedAccelFrameError,
     InducedAccelInputError,
+    InducedAccelRolloutInputs,
     InducedAccelSample,
     TwoLinkPendulumParams,
     audit_induced_accel_pointwise,
@@ -128,13 +129,15 @@ def test_t4_rollout_energy_and_impulse_pass_exact_and_fail_on_sign_flip() -> Non
         steps=200,
     )
     ok = audit_induced_accel_rollout(
-        t, q_tr, qd_tr, tau_tr, ag_tr, ac_tr, at_tr, params
+        InducedAccelRolloutInputs(t, q_tr, qd_tr, tau_tr, ag_tr, ac_tr, at_tr),
+        params,
     )
     assert ok.passed is True
     assert ok.power_energy_err <= 1e-6
     assert ok.impulse_velocity_err <= 1e-5
     bad = audit_induced_accel_rollout(
-        t, q_tr, qd_tr, tau_tr, -ag_tr, ac_tr, at_tr, params
+        InducedAccelRolloutInputs(t, q_tr, qd_tr, tau_tr, -ag_tr, ac_tr, at_tr),
+        params,
     )
     assert bad.passed is False
     assert "GRAVITY_SIGN" in bad.failed_gates
@@ -164,4 +167,4 @@ def test_t6_rejects_non_canonical_frame_and_non_monotonic_time() -> None:
     t_bad = np.array([0.0, 0.02, 0.01], dtype=np.float64)
     z = np.zeros((3, 2), dtype=np.float64)
     with pytest.raises(InducedAccelAuditError):
-        audit_induced_accel_rollout(t_bad, z, z, z, z, z, z)
+        InducedAccelRolloutInputs(t_bad, z, z, z, z, z, z)

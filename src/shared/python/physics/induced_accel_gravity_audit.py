@@ -10,7 +10,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-GRAVITY_Z_UP_MPS2: tuple[float, float, float] = (0.0, 0.0, -9.80665)
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
+
+GRAVITY_Z_UP_MPS2: tuple[float, float, float] = (0.0, 0.0, -float(GRAVITY_M_S2))
 CANONICAL_FRAME_ID: str = "z_up_rh"
 _SINGULAR_G_TOL: float = 1e-12
 _SYM_TOL: float = 1e-14
@@ -83,7 +85,7 @@ class TwoLinkPendulumParams:
     lc2: float = 0.5
     i1: float = 1.0 / 12.0
     i2: float = 1.0 / 12.0
-    g_mps2: float = 9.80665
+    g_mps2: float = float(GRAVITY_M_S2)
 
     def __post_init__(self) -> None:
         for k in ("m1", "m2", "l1", "lc1", "lc2", "i1", "i2", "g_mps2"):
@@ -105,6 +107,34 @@ class InducedAccelSample:
     def __post_init__(self) -> None:
         for k in ("q", "qd", "tau", "a_grav", "a_cor", "a_tau", "a_total"):
             object.__setattr__(self, k, _req_f64(getattr(self, k), (2,), k))
+
+
+@dataclass(frozen=True, slots=True)
+class InducedAccelRolloutInputs:
+    """Time-indexed rollout arrays for the induced-acceleration audit."""
+
+    time_s: np.ndarray
+    q: np.ndarray
+    qd: np.ndarray
+    tau: np.ndarray
+    a_grav: np.ndarray
+    a_cor: np.ndarray
+    a_tau: np.ndarray
+
+    def __post_init__(self) -> None:
+        t_arr = _req_f64(self.time_s, None, "time_s")
+        if (
+            t_arr.ndim != 1
+            or t_arr.shape[0] < 2
+            or not bool(np.all(np.diff(t_arr) > 0.0))
+        ):
+            raise InducedAccelAuditError(
+                "time_s must be strictly increasing 1D (N >= 2)"
+            )
+        shape = (t_arr.shape[0], 2)
+        for k in ("q", "qd", "tau", "a_grav", "a_cor", "a_tau"):
+            object.__setattr__(self, k, _req_f64(getattr(self, k), shape, k))
+        object.__setattr__(self, "time_s", t_arr)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,13 +275,7 @@ def audit_induced_accel_pointwise(
 
 
 def audit_induced_accel_rollout(
-    time_s: object,
-    q_traj: object,
-    qd_traj: object,
-    tau_traj: object,
-    a_grav_traj: object,
-    a_cor_traj: object,
-    a_tau_traj: object,
+    inputs: InducedAccelRolloutInputs,
     params: TwoLinkPendulumParams = TwoLinkPendulumParams(),
     *,
     frame_id: str = CANONICAL_FRAME_ID,
@@ -264,15 +288,12 @@ def audit_induced_accel_rollout(
         _req_pos(energy_atol, "energy_atol"),
         _req_pos(impulse_atol, "impulse_atol"),
     )
-    t_arr = _req_f64(time_s, None, "time_s")
-    if t_arr.ndim != 1 or t_arr.shape[0] < 2 or not bool(np.all(np.diff(t_arr) > 0.0)):
-        raise InducedAccelAuditError("time_s must be strictly increasing 1D (N >= 2)")
-    n, sh = t_arr.shape[0], (t_arr.shape[0], 2)
-    q_tr, qd_tr = _req_f64(q_traj, sh, "q_traj"), _req_f64(qd_traj, sh, "qd_traj")
-    tau_tr = _req_f64(tau_traj, sh, "tau_traj")
-    ag_tr = _req_f64(a_grav_traj, sh, "a_grav_traj")
-    ac_tr = _req_f64(a_cor_traj, sh, "a_cor_traj")
-    at_tr = _req_f64(a_tau_traj, sh, "a_tau_traj")
+    if not isinstance(inputs, InducedAccelRolloutInputs):
+        raise InducedAccelInputError("inputs must be InducedAccelRolloutInputs")
+    t_arr = inputs.time_s
+    q_tr, qd_tr, tau_tr = inputs.q, inputs.qd, inputs.tau
+    ag_tr, ac_tr, at_tr = inputs.a_grav, inputs.a_cor, inputs.a_tau
+    n = t_arr.shape[0]
 
     energies, powers = np.empty(n, dtype=np.float64), np.empty(n, dtype=np.float64)
     g_ok, g_err = True, 0.0
