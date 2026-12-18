@@ -83,3 +83,60 @@ def test_ac6_pre_coercion_and_qt_free(monkeypatch: pytest.MonkeyPatch) -> None:
         P(("cam_fo", "cam_dtl"), 0.4, 10.0, g.EMPTY_SHA256)
     with pytest.raises(g.Steps23ContractError):
         A("aa:bb:cc:dd:ee:ff", "face_on", 0.0005, 120.0)
+
+
+def test_ac7_forged_step2_report_is_refused_before_tiering() -> None:
+    good = V2(A2, R2)
+    probe = P(("cam_dtl", "cam_fo"), 0.42, 600.0, "b" * 64)
+    forged = (
+        g.Step2ReadbackReport(True, good.verified_bindings, 9.9, ()),
+        g.Step2ReadbackReport(
+            True, good.verified_bindings, 0.02, ("cam_fo:exposure_drift",)
+        ),
+        g.Step2ReadbackReport(True, (), 0.0, ()),
+        g.Step2ReadbackReport(False, good.verified_bindings, 0.02, ()),
+    )
+    for rep in forged:
+        with pytest.raises(g.Steps23ContractError):
+            V3(rep, probe)
+
+
+def test_ac8_sealer_binds_verdict_report_and_extrinsics(tmp_path: Path) -> None:
+    rep, h = V2(A2, R2), "b" * 64
+    probe = P(("cam_dtl", "cam_fo"), 0.42, 600.0, h)
+    v3d = V3(rep, probe)
+    with pytest.raises(g.Steps23ContractError):
+        SEAL(tmp_path / "a", "s1", rep, v3d, calibration_probe=probe)
+    with pytest.raises(g.Steps23ContractError):
+        SEAL(tmp_path / "b", "s1", rep, v3d, extrinsics_sha256=h)
+    with pytest.raises(g.Steps23ContractError):
+        SEAL(
+            tmp_path / "c",
+            "s1",
+            rep,
+            v3d,
+            extrinsics_sha256="c" * 64,
+            calibration_probe=probe,
+        )
+    ok = SEAL(
+        tmp_path / "d", "s1", rep, v3d, extrinsics_sha256=h, calibration_probe=probe
+    )
+    _ok(ok.metric_3d_eligible and ok.extrinsics_sha256 == h, "calibrated seal")
+    blocked = V2(A2, (R("cam_fo", 0.002, 120.0, True), R2[1]))
+    forged_v = g.Step3CalibrationVerdict(
+        "calibrated_ready", True, False, "calibrated_multiview", True, "x"
+    )
+    with pytest.raises(g.Steps23ContractError):
+        SEAL(
+            tmp_path / "e",
+            "s1",
+            blocked,
+            forged_v,
+            extrinsics_sha256=h,
+            calibration_probe=probe,
+        )
+    lying_v = g.Step3CalibrationVerdict(
+        "preview_only", True, True, "preview_only", True, "calibration_missing"
+    )
+    with pytest.raises(g.Steps23ContractError):
+        SEAL(tmp_path / "f", "s1", rep, lying_v)

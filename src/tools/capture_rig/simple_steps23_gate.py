@@ -230,6 +230,45 @@ def verify_step2_assignment_readback(
     return Step2ReadbackReport(ready, tuple(bindings), max_obs, blocked)
 
 
+_VERDICT_FLAGS: dict[str, tuple[bool, bool, str, bool]] = {
+    "blocked_step2": (False, True, "unqualified", False),
+    "preview_only": (True, True, "preview_only", False),
+    "calibrated_ready": (True, False, "calibrated_multiview", True),
+}
+_MAX_REPORT_REL_ERR = 0.10
+
+
+def _check_report(rep: Any) -> tuple[str, ...]:
+    """Fail closed on a forged or internally inconsistent Step 2 report.
+
+    Returns the sorted bound camera ids. ``step2_ready`` must equal "no
+    blocking reasons, at least one binding and a bounded recomputed maximum
+    exposure error".
+    """
+    _dbc(isinstance(rep, Step2ReadbackReport), "step2_report type", type(rep))
+    binds = rep.verified_bindings
+    ok = isinstance(binds, tuple) and all(
+        isinstance(b, VerifiedCameraBinding) for b in binds
+    )
+    _dbc(ok, "verified_bindings must be a tuple of VerifiedCameraBinding")
+    cams = tuple(sorted(b.camera_id for b in binds))
+    _dbc(len(set(cams)) == len(cams), "duplicate camera in report", cams)
+    reasons = rep.blocking_reasons
+    ok = isinstance(reasons, tuple) and all(isinstance(r, str) for r in reasons)
+    _dbc(ok, "blocking_reasons must be a tuple of str")
+    _dbc(isinstance(rep.step2_ready, bool), "step2_ready must be bool")
+    if not binds:
+        _dbc(not rep.step2_ready, "step2_ready without bindings")
+        return cams
+    errs = [_f64(b.exposure_rel_err, "exposure_rel_err") for b in binds]
+    max_err = _f64(rep.max_exposure_rel_err, "max_exposure_rel_err")
+    _dbc(min(errs) >= 0.0, "negative exposure_rel_err", min(errs))
+    _dbc(abs(max_err - max(errs)) <= 1e-12, "max_exposure_rel_err mismatch", max_err)
+    expect = not reasons and max_err <= _MAX_REPORT_REL_ERR
+    _dbc(rep.step2_ready is expect, "step2_ready inconsistent with report", reasons)
+    return cams
+
+
 def evaluate_step3_calibration_lock(
     step2_report: Step2ReadbackReport,
     calibration_probe: CalibrationProbeInput | None = None,
@@ -243,7 +282,7 @@ def evaluate_step3_calibration_lock(
         _f64(max_calibration_age_s, "age"),
     )
     _dbc(0.0 < max_rms <= 1.5 and 0.0 < max_age <= 604800.0, "step3 bounds")
-    bound = tuple(sorted(b.camera_id for b in step2_report.verified_bindings))
+    bound = _check_report(step2_report)
     p, V = calibration_probe, Step3CalibrationVerdict
     t: Literal["calibrated_multiview"] = "calibrated_multiview"
     if not step2_report.step2_ready:
@@ -283,14 +322,33 @@ def seal_steps23_setup_receipt(
     step3_verdict: Step3CalibrationVerdict,
     *,
     extrinsics_sha256: str | None = None,
+    calibration_probe: CalibrationProbeInput | None = None,
 ) -> Steps23SetupReceiptV1:
-    """Atomically seal simple_steps23_receipt.json for Step 4 handoff."""
+    """Atomically seal simple_steps23_receipt.json for Step 4 handoff.
+
+    Preconditions: ``step2_report`` is internally consistent; ``step3_verdict``
+    carries the canonical flags for its verdict and agrees with the report; a
+    ``calibrated_ready`` verdict needs ``calibration_probe`` covering exactly
+    the bound cameras and ``extrinsics_sha256`` equal to the probe's digest.
+    """
     _tok(session_id, "session_id")
     path = Path(session_dir)
     _dbc(".." not in path.parts, "path traversal", str(session_dir))
     v = step3_verdict
+    _dbc(isinstance(v, Step3CalibrationVerdict), "step3_verdict type", type(v))
     _dbc(v.can_advance_to_record, "blocked", v.verdict, StepAdvanceBlockedError)
+    flags = (v.can_advance_to_record, v.preview_only, v.claim_tier)
+    canon = _VERDICT_FLAGS.get(v.verdict)
+    _dbc(canon == (*flags, v.metric_3d_eligible), "verdict flags", v.verdict)
+    cams = _check_report(step2_report)
+    _dbc(step2_report.step2_ready, "verdict advances a blocked Step 2 report")
     ext = _sha(extrinsics_sha256, "extrinsics") if extrinsics_sha256 else None
+    if v.verdict == "calibrated_ready":
+        p = calibration_probe
+        if not isinstance(p, CalibrationProbeInput):
+            raise _E("pre", "calibrated seal needs calibration_probe", type(p))
+        _dbc(len(cams) >= 2 and p.calibrated_camera_ids == cams, "probe cameras")
+        _dbc(ext is not None and ext == p.extrinsics_sha256, "extrinsics digest")
     binds = tuple(sorted(step2_report.verified_bindings, key=lambda b: b.camera_id))
     head = (SCHEMA_VERSION, session_id, binds, v.verdict, v.claim_tier)
     tail = (v.preview_only, v.metric_3d_eligible, v.reason_code, ext, "")
