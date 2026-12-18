@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -37,6 +39,7 @@ def _write_two_body_osim(
     m2: str = "29.69",
     inertia1: str = "1.2 1.5 1.8 0.0 0.0 0.0",
     n_muscles: int = 0,
+    gravity: str = "0.0 -9.80665 0.0",
 ) -> Path:
     muscles_xml = "".join(
         f'<DeGrooteFregly2016Muscle name="m_{k}"><max_isometric_force>500.0</max_isometric_force></DeGrooteFregly2016Muscle>'
@@ -45,7 +48,7 @@ def _write_two_body_osim(
     xml_text = f"""<?xml version="1.0" encoding="UTF-8" ?>
 <OpenSimDocument Version="40600">
   <Model name="test_golfer">
-    <gravity>0.0 -9.80665 0.0</gravity>
+    <gravity>{gravity}</gravity>
     <BodySet><objects>
       <Body name="pelvis">
         <mass>{m1}</mass>
@@ -174,7 +177,7 @@ def test_ac5_pre_coercion_bool_nan_inf_rejected(tmp_path: Path) -> None:
             admit_osim_model_for_role(
                 valid,
                 role="track_a_canonical_v2",
-                expected_total_mass_kg=bad_val,  # type: ignore[arg-type]
+                expected_total_mass_kg=cast(Any, bad_val),
             )
 
     nan_osim = _write_two_body_osim(tmp_path / "nan_mass.osim", m1="NaN")
@@ -196,3 +199,80 @@ def test_gate_parses_via_defusedxml_not_stdlib_elementtree() -> None:
         "defusedxml.ElementTree" in gate_source,
         "Gate must parse via defusedxml.ElementTree",
     )
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_MODELS = _REPO_ROOT / "src/engines/physics_engines/opensim/models"
+
+
+def test_opensim4_joint_coordinates_are_counted_on_the_real_golf_humanoid() -> None:
+    real = _MODELS / "golf_humanoid.osim"
+    if not real.is_file():
+        pytest.skip("golf_humanoid.osim is not in this checkout")
+    s = inspect_osim_xml_model(real)
+    _check(
+        (s.body_count, s.coordinate_count, s.muscle_count) == (23, 39, 0),
+        f"Expected (23, 39, 0), got {(s.body_count, s.coordinate_count)}",
+    )
+
+
+def test_z_up_source_is_kept_and_unsupported_gravity_is_refused(
+    tmp_path: Path,
+) -> None:
+    z_up = _write_two_body_osim(tmp_path / "z_up.osim", gravity="0 0 -9.80665")
+    s = inspect_osim_xml_model(z_up)
+    pelvis = s.bodies[0]
+    _check(
+        np.allclose(s.gravity_z_up_m_s2, (0.0, 0.0, -9.80665), atol=1e-15),
+        "z-up gravity must stay on -Z",
+    )
+    _check(np.allclose(pelvis.com_z_up_m, (0.1, 0.2, 0.3)), "z-up CoM rotated")
+    _check(
+        np.allclose(np.diag(pelvis.inertia_z_up_kgm2), (1.2, 1.5, 1.8)),
+        "z-up inertia rotated",
+    )
+    for g in ("0 0 0", "9.80665 0 0", "0 9.80665 0"):
+        bad = _write_two_body_osim(tmp_path / "bad_g.osim", gravity=g)
+        with pytest.raises(OsimPhysicalInvariantError):
+            inspect_osim_xml_model(bad)
+
+
+def test_malformed_generated_iron7_asset_is_quarantined(tmp_path: Path) -> None:
+    rel = "src/engines/physics_engines/opensim/models/generated/"
+    rel += "full_body_anthro_iron7.osim"
+    _check(rel in QUARANTINED_BROKEN_OSIM_RELPATHS, "iron7 must be quarantined")
+    fake = tmp_path / rel
+    fake.parent.mkdir(parents=True, exist_ok=True)
+    _write_two_body_osim(fake)
+    with pytest.raises(OsimQuarantinedAssetError):
+        admit_osim_model_for_role(fake, role="track_a_canonical_v2", repo_root=tmp_path)
+
+
+def test_huge_ints_and_unhashable_role_raise_the_contract_errors(
+    tmp_path: Path,
+) -> None:
+    valid = _write_two_body_osim(tmp_path / "valid.osim")
+    for kw in ({"mass_atol_kg": 10**400}, {"expected_total_mass_kg": 10**400}):
+        with pytest.raises(OsimNumericContractError):
+            admit_osim_model_for_role(
+                valid, role="track_a_canonical_v2", **cast(Any, kw)
+            )
+    s = inspect_osim_xml_model(valid)
+    with pytest.raises(OsimNumericContractError):
+        verify_scaled_distinct_from_unscaled(s, s, min_mass_delta_kg=10**400)
+    with pytest.raises(OsimRoleAdmissionError):
+        admit_osim_model_for_role(valid, role=cast(Any, ["x"]))
+
+
+def test_receipt_verifier_fails_closed_on_hostile_receipts(tmp_path: Path) -> None:
+    valid = _write_two_body_osim(tmp_path / "valid.osim")
+    r = admit_osim_model_for_role(valid, role="track_a_canonical_v2")
+    _check(verify_admission_receipt_sha256(r) is True, "valid receipt must verify")
+    for bad in (
+        cast(Any, None),
+        replace(r, total_mass_kg=cast(Any, "x")),
+        replace(r, total_mass_kg=float("nan")),
+        replace(r, receipt_sha256=cast(Any, 5)),
+        replace(r, model_name=cast(Any, object())),
+    ):
+        _check(verify_admission_receipt_sha256(bad) is False, f"accepted {bad!r}")

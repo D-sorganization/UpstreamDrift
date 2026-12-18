@@ -19,16 +19,22 @@ from src.shared.python.contracts import ContractViolationError
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
 
 ModelRole = Literal["track_a_canonical_v2", "track_b_rajagopal_80m"]
-_QUARANTINED_PATH = (
-    "src/engines/physics_engines/opensim/models/generated/full_body_anthro_driver.osim"
+_GENERATED_DIR = "src/engines/physics_engines/opensim/models/generated"
+QUARANTINED_BROKEN_OSIM_RELPATHS: frozenset[str] = frozenset(
+    {
+        f"{_GENERATED_DIR}/full_body_anthro_driver.osim",
+        f"{_GENERATED_DIR}/full_body_anthro_iron7.osim",
+    }
 )
-QUARANTINED_BROKEN_OSIM_RELPATHS: frozenset[str] = frozenset({_QUARANTINED_PATH})
 R_UD_FROM_OSIM: np.ndarray = np.array(
     [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64
 )
 R_UD_FROM_OSIM.setflags(write=False)
+_IDENTITY: np.ndarray = np.eye(3, dtype=np.float64)
+_IDENTITY.setflags(write=False)
 
 _GRAVITY_Z_UP = np.array([0.0, 0.0, -GRAVITY_M_S2], dtype=np.float64)
+_GRAVITY_Y_UP = np.array([0.0, -GRAVITY_M_S2, 0.0], dtype=np.float64)
 _DTD_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _ROLES: frozenset[str] = frozenset({"track_a_canonical_v2", "track_b_rajagopal_80m"})
 
@@ -115,7 +121,10 @@ def _require_finite(val: object, name: str, *, pos: bool = False) -> float:
         raise OsimNumericContractError(f"{name} must not be boolean: {val!r}")
     if not isinstance(val, (int, float, np.integer, np.floating)):
         raise OsimNumericContractError(f"{name} must be numeric: {type(val).__name__}")
-    scalar = float(np.float64(val))
+    try:
+        scalar = float(np.float64(val))
+    except OverflowError as exc:
+        raise OsimNumericContractError(f"{name} out of float64 range") from exc
     if not math.isfinite(scalar):
         raise OsimNumericContractError(f"{name} must be finite, got {val!r}")
     if pos and scalar <= 0.0:
@@ -138,10 +147,29 @@ def _parse_tokens(text: str | None, n: int, label: str) -> np.ndarray:
     return np.array(vals, dtype=np.float64)
 
 
-def _rotate_inertia(i6: np.ndarray, mass_kg: float, body: str) -> np.ndarray:
+def _source_rotation(g_osim: np.ndarray) -> np.ndarray:
+    """Return the rotation into z_up_rh for a y-up or an already z-up source file.
+
+    The source frame is read from the declared gravity: (0, -g, 0) is OpenSim's
+    y-up convention and is rotated by ``R_UD_FROM_OSIM``; (0, 0, -g) is already
+    z-up and is kept as is. Any other gravity is refused.
+    """
+    if np.allclose(g_osim, _GRAVITY_Y_UP, rtol=0.0, atol=1e-4):
+        return R_UD_FROM_OSIM
+    if np.allclose(g_osim, _GRAVITY_Z_UP, rtol=0.0, atol=1e-4):
+        return _IDENTITY
+    raise OsimPhysicalInvariantError(
+        f"Gravity must be (0, {-GRAVITY_M_S2}, 0) y-up or (0, 0, {-GRAVITY_M_S2}) "
+        f"z-up: {g_osim}"
+    )
+
+
+def _rotate_inertia(
+    i6: np.ndarray, mass_kg: float, body: str, rot: np.ndarray
+) -> np.ndarray:
     ixx, iyy, izz, ixy, ixz, iyz = (float(x) for x in i6)
     i_osim = np.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]])
-    i_ud = np.asarray(R_UD_FROM_OSIM @ i_osim @ R_UD_FROM_OSIM.T, dtype=np.float64)
+    i_ud = np.asarray(rot @ i_osim @ rot.T, dtype=np.float64)
     if np.max(np.abs(i_ud - i_ud.T)) > 1e-15:
         raise OsimPhysicalInvariantError(f"Inertia for {body!r} is not symmetric")
     if mass_kg > 0.0:
@@ -162,16 +190,30 @@ def _set_children(model_el: ET.Element, tag: str) -> list[ET.Element]:
     return list(objs if objs is not None else set_el)
 
 
-def _parse_body(el: ET.Element) -> OsimBodySummaryV1:
+def _count_coordinates(model_el: ET.Element) -> int:
+    """Count coordinates in a legacy CoordinateSet and in OpenSim 4.x joints."""
+    legacy = sum(
+        1 for e in _set_children(model_el, "CoordinateSet") if e.tag == "Coordinate"
+    )
+    in_joints = 0
+    for joint in _set_children(model_el, "JointSet"):
+        coords = joint.find("coordinates")
+        if coords is not None:
+            in_joints += sum(1 for e in coords if e.tag == "Coordinate")
+    return legacy + in_joints
+
+
+def _parse_body(el: ET.Element, rot: np.ndarray) -> OsimBodySummaryV1:
     name = el.attrib.get("name", "<unnamed>")
     mass_kg = float(_parse_tokens(el.findtext("mass"), 1, f"{name}.mass")[0])
     if mass_kg < 0.0:
         raise OsimPhysicalInvariantError(f"Body {name!r} negative mass: {mass_kg}")
     com_osim = _parse_tokens(el.findtext("mass_center"), 3, f"{name}.mass_center")
-    com_ud = np.asarray(R_UD_FROM_OSIM @ com_osim, dtype=np.float64)
+    com_ud = np.asarray(rot @ com_osim, dtype=np.float64)
     com_ud.setflags(write=False)
     i6 = _parse_tokens(el.findtext("inertia"), 6, f"{name}.inertia")
-    return OsimBodySummaryV1(name, mass_kg, com_ud, _rotate_inertia(i6, mass_kg, name))
+    inertia = _rotate_inertia(i6, mass_kg, name, rot)
+    return OsimBodySummaryV1(name, mass_kg, com_ud, inertia)
 
 
 def _receipt_digest(r: OsimModelAdmissionReceiptV1) -> str:
@@ -204,23 +246,24 @@ def inspect_osim_xml_model(osim_path: Path) -> OsimModelSummaryV1:
     if model_el is None:
         raise OsimXmlParseError(rel, 1, 1, "Missing <Model> element")
     g_osim = _parse_tokens(model_el.findtext("gravity"), 3, "Model.gravity")
-    g_ud = np.asarray(R_UD_FROM_OSIM @ g_osim, dtype=np.float64)
+    rot = _source_rotation(g_osim)
+    g_ud = np.asarray(rot @ g_osim, dtype=np.float64)
     if not np.allclose(g_ud, _GRAVITY_Z_UP, rtol=0.0, atol=1e-4):
         raise OsimPhysicalInvariantError(
             f"Gravity z_up_rh != {-GRAVITY_M_S2} Z: {g_ud}"
         )
     g_ud.setflags(write=False)
     bodies = tuple(
-        _parse_body(e) for e in _set_children(model_el, "BodySet") if e.tag == "Body"
+        _parse_body(e, rot)
+        for e in _set_children(model_el, "BodySet")
+        if e.tag == "Body"
     )
     if not bodies:
         raise OsimPhysicalInvariantError(f"No <Body> elements found in {rel}")
     total_mass = float(sum(b.mass_kg for b in bodies))
     if total_mass <= 0.0:
         raise OsimPhysicalInvariantError(f"Total mass must be > 0: {total_mass}")
-    coords = sum(
-        1 for e in _set_children(model_el, "CoordinateSet") if e.tag == "Coordinate"
-    )
+    coords = _count_coordinates(model_el)
     muscles = sum(
         1
         for e in _set_children(model_el, "ForceSet")
@@ -264,7 +307,7 @@ def admit_osim_model_for_role(
     repo_root: Path | None = None,
 ) -> OsimModelAdmissionReceiptV1:
     """Gate an .osim file for Track A/B execution and return a sealed receipt."""
-    if role not in _ROLES:
+    if not isinstance(role, str) or role not in _ROLES:
         raise OsimRoleAdmissionError(f"Unsupported OpenSim model role: {role!r}")
     atol = _require_finite(mass_atol_kg, "mass_atol_kg", pos=True)
     exp = (
@@ -319,5 +362,17 @@ def verify_scaled_distinct_from_unscaled(
 
 
 def verify_admission_receipt_sha256(receipt: OsimModelAdmissionReceiptV1) -> bool:
-    """Verify deterministic RFC-8259 SHA-256 seal on OsimModelAdmissionReceiptV1."""
-    return hmac.compare_digest(_receipt_digest(receipt), receipt.receipt_sha256)
+    """Verify deterministic RFC-8259 SHA-256 seal on OsimModelAdmissionReceiptV1.
+
+    Fails closed: returns ``False`` for a non-receipt, a non-str seal or a field
+    that cannot be serialised, instead of raising a builtin exception.
+    """
+    if not isinstance(receipt, OsimModelAdmissionReceiptV1) or not isinstance(
+        receipt.receipt_sha256, str
+    ):
+        return False
+    try:
+        digest = _receipt_digest(receipt)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return hmac.compare_digest(digest, receipt.receipt_sha256)
