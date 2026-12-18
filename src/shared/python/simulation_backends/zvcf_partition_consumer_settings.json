@@ -1,0 +1,5 @@
+{
+  "basis": "Consumer acceptance of a published ADR-0062 D4 zvcf/2 split (#16152 P4). The parts must reproduce the carried zvcf/2 within sum_atol + sum_rtol * max|zvcf/2|. sum_rtol matches the 1e-12 relative identity check the producer zvcf_control_partition applies before publishing; sum_atol admits the float64 rounding of a near-zero zvcf/2. Neither may be widened to accept a split that fails the producer check.",
+  "sum_rtol": 1e-12,
+  "sum_atol": 1e-14
+}
