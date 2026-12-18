@@ -8,6 +8,7 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -21,7 +22,16 @@ MOD_PATH = Path(m.__file__)
 CFG_PATH = REPO_ROOT / "src/config/face_match_staging_orchestrator_16719.json"
 
 
-def _fixture(tmp_path: Path):  # type: ignore[no-untyped-def]
+_Fixture = tuple[
+    m.StagingOrchestratorSettings,
+    m.PhotoQcVerdict,
+    m.CanonicalBasisFitInput,
+    m.PhysicsInvarianceSnapshot,
+    m.StagedTextureRef,
+]
+
+
+def _fixture(tmp_path: Path) -> _Fixture:
     a = np.array
     vb = a([[0, 0, 0], [0.1, 0.02, 0.12], [0.1, -0.02, 0.12], [0.11, 0, 0.09]])
     faces = a([[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]], dtype=np.int64)
@@ -127,3 +137,114 @@ def test_ast_hygiene_zero_gpl_imports_and_standing_holds() -> None:
             check=True,
         ).stdout
         assert out.strip() == ""
+
+
+def _cfg(tmp_path: Path, **over: object) -> Path:
+    raw = json.loads(CFG_PATH.read_text(encoding="utf-8"))
+    raw.update(over)
+    out = tmp_path / "cfg.json"
+    out.write_text(json.dumps(raw), encoding="utf-8")
+    return out
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"max_vertex_delta_m": -1.0},
+        {"max_vertex_delta_m": 0.0},
+        {"physics_parity_atol": float("inf")},
+        {"max_morph_weight": float("inf")},
+        {"ridge_lambda": -5.0},
+        {"max_vertex_delta_m": "0.025"},
+        {"skin_weight_sum_atol": True},
+        {"expected_nq": 52.0},
+        {"expected_nq": True},
+        {"expected_nq": 0},
+        {"allowed_spdx_licenses": []},
+        {"allowed_normal_sources": ["none", ""]},
+        {"forbidden_repo_subdirs": "src"},
+        {"unexpected_key": 1},
+    ],
+)
+def test_settings_loader_rejects_gate_disabling_values(
+    tmp_path: Path, over: dict[str, object]
+) -> None:
+    """Every settings field is validated on load (review 6403576321 item 1)."""
+    with pytest.raises(m.FaceStagingContractError):
+        m.load_staging_orchestrator_settings(_cfg(tmp_path, **over))
+    raw = json.loads(CFG_PATH.read_text(encoding="utf-8"))
+    del raw["ridge_lambda"]
+    (tmp_path / "missing.json").write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(m.FaceStagingContractError):
+        m.load_staging_orchestrator_settings(tmp_path / "missing.json")
+
+
+def test_photo_qc_verdict_must_be_strict_bool_with_finite_scores(
+    tmp_path: Path,
+) -> None:
+    """Truthy non-bool passed or NaN scores fail closed (item 2)."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    for bad in (
+        replace(qc, passed=cast(Any, "False")),
+        replace(qc, passed=cast(Any, 1)),
+        replace(qc, sface_cosine=float("nan")),
+        replace(qc, landmark_rms_norm=float("inf")),
+        replace(qc, reason=cast(Any, 3)),
+    ):
+        with pytest.raises(m.FaceStagingContractError, match="photo_qc"):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, bad, fit, phys, phys, tex, s
+            )
+    ok = m.run_staged_face_match(
+        "golfer_alpha",
+        tmp_path,
+        replace(qc, passed=cast(Any, np.bool_(True))),
+        fit,
+        phys,
+        phys,
+        tex,
+        s,
+    )
+    assert ok.used_fallback is False
+
+
+def test_object_array_bool_faces_topology_and_raw_errors(tmp_path: Path) -> None:
+    """Items 3-5: object-array bools, face topology, list snapshots, NUL path."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    obj_bool = np.array([[True, 0, 0]] * 4, dtype=object)
+    with pytest.raises(TypeError, match="bool"):
+        m.run_staged_face_match(
+            "golfer_alpha",
+            tmp_path,
+            qc,
+            replace(fit, v_base_m=obj_bool),
+            phys,
+            phys,
+            tex,
+            s,
+        )
+    for faces in ([[0, 1, 99]], [[0, 1, -1]], [[0, 1]]):
+        bad_fit = replace(fit, faces=np.array(faces, dtype=np.int64))
+        with pytest.raises(m.FaceStagingContractError, match="faces"):
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, qc, bad_fit, phys, phys, tex, s
+            )
+    as_lists = replace(
+        phys,
+        body_mass_kg=cast(Any, phys.body_mass_kg.tolist()),
+        body_inertia_kgm2=cast(Any, phys.body_inertia_kgm2.tolist()),
+        jnt_range_rad=cast(Any, phys.jnt_range_rad.tolist()),
+    )
+    m.verify_appearance_only_parity(as_lists, phys, s)
+    shifted = replace(as_lists, body_mass_kg=cast(Any, [11.2, 24.8, 6.5]))
+    with pytest.raises(m.FaceStagingContractError, match="body_mass_kg"):
+        m.verify_appearance_only_parity(shifted, phys, s)
+    with pytest.raises(m.FaceStagingContractError, match="NUL"):
+        m.write_staging_manifest(
+            "golfer_alpha",
+            tmp_path,
+            replace(tex, rel_posix_path="a\x00b"),
+            s,
+            False,
+            None,
+        )

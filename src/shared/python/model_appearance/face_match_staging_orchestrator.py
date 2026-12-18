@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -95,14 +96,74 @@ class StagedFaceMatchResult:
 def load_staging_orchestrator_settings(
     config_path: Path,
 ) -> StagingOrchestratorSettings:
-    """Load orchestrator settings from JSON."""
-    r = json.loads(config_path.read_text(encoding="utf-8"))
-    kw = {k: tuple(v) if isinstance(v, list) else v for k, v in r.items()}
-    return StagingOrchestratorSettings(**kw)  # type: ignore[arg-type]
+    """Load orchestrator settings from JSON, validating every field fail-closed."""
+    try:
+        r = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FaceStagingContractError(f"settings unreadable: {exc}") from exc
+    _chk(isinstance(r, dict), "settings must be a JSON object")
+    _chk(set(r) == set(_SETTINGS_FIELDS), f"settings keys must be {_SETTINGS_FIELDS}")
+    nq = r["expected_nq"]
+    _chk(type(nq) is int and nq > 0, "expected_nq must be a positive int")
+    pos = {k: _pos_float(r[k], k) for k in _SETTINGS_FIELDS[1:6]}
+    strs = {k: _str_tuple(r[k], k) for k in _SETTINGS_FIELDS[6:]}
+    return StagingOrchestratorSettings(
+        expected_nq=nq,
+        max_vertex_delta_m=pos["max_vertex_delta_m"],
+        max_morph_weight=pos["max_morph_weight"],
+        ridge_lambda=pos["ridge_lambda"],
+        physics_parity_atol=pos["physics_parity_atol"],
+        skin_weight_sum_atol=pos["skin_weight_sum_atol"],
+        allowed_spdx_licenses=strs["allowed_spdx_licenses"],
+        allowed_normal_sources=strs["allowed_normal_sources"],
+        forbidden_repo_subdirs=strs["forbidden_repo_subdirs"],
+    )
+
+
+_SETTINGS_FIELDS = (
+    "expected_nq",
+    "max_vertex_delta_m",
+    "max_morph_weight",
+    "ridge_lambda",
+    "physics_parity_atol",
+    "skin_weight_sum_atol",
+    "allowed_spdx_licenses",
+    "allowed_normal_sources",
+    "forbidden_repo_subdirs",
+)
+
+
+_REAL_T = (int, float, np.integer, np.floating)
+
+
+def _finite_real(raw: object) -> bool:
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, _REAL_T):
+        return False
+    return math.isfinite(float(raw))
+
+
+def _pos_float(raw: object, name: str) -> float:
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, _REAL_T):
+        raise FaceStagingContractError(f"{name} must be a non-bool real")
+    val = float(raw)
+    _chk(math.isfinite(val) and val > 0.0, f"{name} must be finite and > 0")
+    return val
+
+
+def _str_tuple(raw: object, name: str) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise FaceStagingContractError(f"{name} must be a non-empty list")
+    out = tuple(x for x in raw if isinstance(x, str) and x)
+    _chk(len(out) == len(raw), f"{name} entries must be non-empty str")
+    return out
 
 
 def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F64:
-    if isinstance(raw, bool) or np.asarray(raw).dtype == np.bool_:
+    arr = np.asarray(raw)
+    has_obj_bool = arr.dtype == object and any(
+        isinstance(x, (bool, np.bool_)) for x in arr.ravel()
+    )
+    if isinstance(raw, bool) or arr.dtype == np.bool_ or has_obj_bool:
         raise TypeError(f"{name} must not be bool")
     out = np.asarray(raw, dtype=np.float64)
     _chk(bool(np.all(np.isfinite(out))), f"{name} must be finite")
@@ -127,7 +188,9 @@ def _validate_fit(
     _chk(vb.ndim == 2 and vb.shape[1] == 3 and vb.shape[0] >= 1, "v_base_m shape")
     n = vb.shape[0]
     vo = _req_f64(fit.observed_vertex_targets_m, "observed_targets", (n, 3))
-    _req_int(fit.faces, "faces", 2)
+    faces = _req_int(fit.faces, "faces", 2)
+    ok_f = faces.shape[0] >= 1 and faces.shape[1] == 3
+    _chk(ok_f and bool(np.all((faces >= 0) & (faces < n))), "faces topology invalid")
     uvs = _req_f64(fit.uvs, "uvs", (n, 2))
     _chk(bool(np.all((uvs >= 0.0) & (uvs <= 1.0))), "uvs out of [0, 1]")
     w = _req_f64(fit.skin_weights, "skin_weights")
@@ -165,6 +228,7 @@ def verify_appearance_only_parity(
     settings: StagingOrchestratorSettings,
 ) -> None:
     """Enforce nq == 52, mass/inertia/joint parity, and zero-contact geoms."""
+    checked: list[dict[str, _F64]] = []
     for lbl, snap in (("baseline", baseline), ("candidate", candidate)):
         if isinstance(snap.nq, bool):
             raise TypeError(f"{lbl}.nq must not be bool")
@@ -175,13 +239,16 @@ def verify_appearance_only_parity(
         _chk(iner.ndim == 2 and iner.shape[1] == 3 and bool(np.all(iner > 0)), "iner")
         si = np.sort(iner, axis=1)
         _chk(bool(np.all(si[:, 0] + si[:, 1] >= si[:, 2] - 1e-12)), "inertia tri")
-        _req_f64(snap.jnt_range_rad, f"{lbl}.jnt_range_rad")
+        jr = _req_f64(snap.jnt_range_rad, f"{lbl}.jnt_range_rad")
+        checked.append(
+            {"body_mass_kg": mass, "body_inertia_kgm2": iner, "jnt_range_rad": jr}
+        )
         for k in ("visual_geom_contype", "visual_geom_conaffinity"):
             arr = _req_int(getattr(snap, k), f"{lbl}.{k}", 1)
             _chk(bool(np.all(arr == 0)), "visual geom contact != 0")
     atol = settings.physics_parity_atol
     for f in ("body_mass_kg", "body_inertia_kgm2", "jnt_range_rad"):
-        ba, ca = getattr(baseline, f), getattr(candidate, f)
+        ba, ca = checked[0][f], checked[1][f]
         _chk(ba.shape == ca.shape and np.allclose(ba, ca, atol=atol, rtol=0.0), f)
 
 
@@ -206,6 +273,7 @@ def write_staging_manifest(
     rel = texture_ref.rel_posix_path
     _chk(bool(_HEX64_RE.match(texture_ref.sha256)) and ".." not in rel, "ref")
     _chk("\\" not in rel, "backslash in rel_posix_path")
+    _chk("\x00" not in rel, "NUL in rel_posix_path")
     tp = (res / rel).resolve()
     _chk(res in tp.parents and tp.is_file(), "staged texture missing")
     data = tp.read_bytes()
@@ -238,7 +306,12 @@ def run_staged_face_match(
 ) -> StagedFaceMatchResult:
     """Run staging-only face-match pipeline with DbC physics and manifest gates."""
     verify_appearance_only_parity(baseline_physics, candidate_physics, settings)
-    used_fb = not photo_qc.passed
+    _chk(isinstance(photo_qc, PhotoQcVerdict), "photo_qc must be PhotoQcVerdict")
+    _chk(isinstance(photo_qc.passed, (bool, np.bool_)), "photo_qc.passed must be bool")
+    scores = (photo_qc.sface_cosine, photo_qc.landmark_rms_norm)
+    _chk(all(_finite_real(x) for x in scores), "photo_qc scores must be finite")
+    _chk(photo_qc.reason is None or isinstance(photo_qc.reason, str), "photo_qc.reason")
+    used_fb = not bool(photo_qc.passed)
     fb_reason = (photo_qc.reason or "photo_qc_failed") if used_fb else None
     if not used_fb:
         v_fit, weights = solve_masked_canonical_delta(fit_input, settings)
