@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import copy
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -151,6 +153,8 @@ def test_dbc_pre_coercion_and_geometry_guards_fail_closed(
 
 
 _STR_GATE_CASES = [
+    lambda s: s.update({"schema_version": np.array(["model-appearance/1"])}),
+    lambda s: s.update({"schema_version": np.array(["model-appearance/1", "x"])}),
     lambda s: s.update({"axes": np.array(["z_up_rh"])}),
     lambda s: s.update({"axes": np.array(["z_up_rh", "x"])}),
     lambda s: s.update({"units": np.array(["SI_meters"])}),
@@ -259,3 +263,44 @@ def test_valid_rotation_matrices_are_accepted_as_lists_and_arrays() -> None:
         desc = maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
         assert np.array_equal(desc.segments["torso"].rot_matrix, np.array(quarter))
         assert not desc.segments["torso"].rot_matrix.flags.writeable
+
+
+def _forged_pair_cases() -> list[dict[str, Any]]:
+    return [
+        {"nq": 7},
+        {"nq": True},
+        {"inertial_sha256": "0" * 63},
+        {"inertial_sha256": 5},
+        {"segments": {}},
+        {"cc0_slots": {}},
+        {"capture_id": "capture-Z"},
+        {"appearance_only": False},
+    ]
+
+
+def test_parity_rejects_the_hand_built_empty_descriptor_pair() -> None:
+    drake = maa.MeshCatSceneDescriptor(
+        "drake_meshcat", "capture-A", 7, "0" * 64, {}, {}
+    )
+    pin = maa.MeshCatSceneDescriptor(
+        "pinocchio_meshcat", "capture-A", 7, "0" * 64, {}, {}
+    )
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(drake, pin)
+
+
+@pytest.mark.parametrize("changes", _forged_pair_cases())
+def test_parity_reapplies_builder_invariants_to_both_descriptors(
+    changes: dict[str, Any],
+) -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(
+            replace(drake, **changes), replace(pin, **changes)
+        )
+
+
+def test_parity_checks_appearance_only_on_the_pinocchio_descriptor() -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(drake, replace(pin, appearance_only=False))

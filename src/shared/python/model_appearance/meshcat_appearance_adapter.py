@@ -147,16 +147,21 @@ def srgb_to_meshcat_hex(srgb: Sequence[float] | np.ndarray) -> int:
     return (r << 16) | (g << 8) | b
 
 
+def _require_schema_version(shared_spec: Mapping[str, Any]) -> None:
+    version = _require_str(shared_spec.get("schema_version"), "schema_version")
+    if version != _SCHEMA_VERSION:
+        raise MeshCatAppearanceContractError(
+            f"schema_version must be {_SCHEMA_VERSION!r}"
+        )
+
+
 def build_meshcat_scene_descriptor(
     shared_spec: Mapping[str, Any], *, viewer: str
 ) -> MeshCatSceneDescriptor:
     """Build an immutable MeshCat scene appearance descriptor for Drake or Pinocchio."""
     if not isinstance(shared_spec, Mapping):
         raise TypeError("shared_spec must be a Mapping")
-    if shared_spec.get("schema_version") != _SCHEMA_VERSION:
-        raise MeshCatAppearanceContractError(
-            f"schema_version must be {_SCHEMA_VERSION!r}"
-        )
+    _require_schema_version(shared_spec)
     cid = shared_spec.get("capture_id")
     nq = shared_spec.get("nq")
     sha = shared_spec.get("inertial_sha256")
@@ -266,6 +271,45 @@ def _validated_atol(atol: Any) -> float:
     return value
 
 
+def _require_built_invariants(desc: MeshCatSceneDescriptor) -> None:
+    """Re-check the builder's invariants: a descriptor may be constructed by hand."""
+    cid, sha = desc.capture_id, desc.inertial_sha256
+    if not isinstance(cid, str) or cid not in _CAPTURES:
+        raise MeshCatAppearanceContractError(f"{desc.viewer}: invalid capture_id")
+    if desc.appearance_only is not True or type(desc.nq) is not int or desc.nq != 52:
+        raise MeshCatAppearanceContractError(
+            f"{desc.viewer}: appearance_only=True and nq=52 required"
+        )
+    if not isinstance(sha, str) or not _HEX64.match(sha):
+        raise MeshCatAppearanceContractError(
+            f"{desc.viewer}: inertial_sha256 must be 64-char hex"
+        )
+    segs, slots = desc.segments, desc.cc0_slots
+    if not isinstance(segs, Mapping) or set(segs) != set(_SEG_TOKENS):
+        raise MeshCatAppearanceContractError(
+            f"{desc.viewer}: segments must be exactly {sorted(_SEG_TOKENS)}"
+        )
+    if not isinstance(slots, Mapping) or not (
+        {"head", "hair"} <= set(slots) <= set(_CC0_TOKENS)
+    ):
+        raise MeshCatAppearanceContractError(
+            f"{desc.viewer}: cc0_slots need head and hair (headwear optional)"
+        )
+    for name, seg in segs.items():
+        if (
+            not isinstance(seg, MeshCatSegmentVisual)
+            or seg.material_token != _SEG_TOKENS[name]
+        ):
+            raise MeshCatAppearanceContractError(
+                f"{desc.viewer}: segment {name!r} invalid"
+            )
+    for name, slot in slots.items():
+        if not isinstance(slot, MeshCatCC0Slot) or slot.license_spdx != "CC0-1.0":
+            raise MeshCatAppearanceContractError(
+                f"{desc.viewer}: cc0 slot {name!r} invalid"
+            )
+
+
 def verify_drake_pinocchio_parity(
     drake_desc: MeshCatSceneDescriptor,
     pin_desc: MeshCatSceneDescriptor,
@@ -280,8 +324,8 @@ def verify_drake_pinocchio_parity(
     atol = _validated_atol(atol)
     if drake_desc.viewer != "drake_meshcat" or pin_desc.viewer != "pinocchio_meshcat":
         raise MeshCatAppearanceContractError("Expected drake and pinocchio viewers")
-    if drake_desc.appearance_only is not True:
-        raise MeshCatAppearanceContractError("appearance_only must be True")
+    _require_built_invariants(drake_desc)
+    _require_built_invariants(pin_desc)
     for attr in ("capture_id", "nq", "inertial_sha256", "appearance_only"):
         if getattr(drake_desc, attr) != getattr(pin_desc, attr):
             raise MeshCatAppearanceContractError(f"Metadata {attr} mismatch")
