@@ -72,12 +72,19 @@ def test_ac1_ac3_track_a_exported_r2025b_operators_pass_closure() -> None:
     r = _eval_a(bundle)
     _check(r.conformance_passed is True, "Expected Track A conformance pass")
     _check(r.epic_12583_evidence_satisfied is True, "Track A must satisfy evidence")
-    _check(np.allclose(r.a_ztcf, (0.3, 0.7), atol=1e-12), f"Bad ZTCF: {r.a_ztcf}")
-    _check(np.allclose(r.a_zvcf, (1.0, 1.0), atol=1e-12), f"Bad ZVCF: {r.a_zvcf}")
-    _check(r.projector_orthogonality_inf <= 1e-12, "Projector residual breach")
-    _check(r.nullspace_task_leak_l2 <= 1e-10, "Nullspace leak breach")
-    _check(r.zvcf_affine_closure_inf <= 1e-10, "Affine closure breach")
-    _check(r.kinematic_constraint_inf <= 1e-10, "Kinematic closure breach")
+    ztcf, zvcf = r.a_ztcf, r.a_zvcf
+    proj, leak = r.projector_orthogonality_inf, r.nullspace_task_leak_l2
+    affine, kin = r.zvcf_affine_closure_inf, r.kinematic_constraint_inf
+    if ztcf is None or zvcf is None:
+        raise AssertionError("Track A must report ZTCF and ZVCF accelerations")
+    if proj is None or leak is None or affine is None or kin is None:
+        raise AssertionError("Track A must report every residual")
+    _check(np.allclose(ztcf, (0.3, 0.7), atol=1e-12), f"Bad ZTCF: {ztcf}")
+    _check(np.allclose(zvcf, (1.0, 1.0), atol=1e-12), f"Bad ZVCF: {zvcf}")
+    _check(proj <= 1e-12, "Projector residual breach")
+    _check(leak <= 1e-10, "Nullspace leak breach")
+    _check(affine <= 1e-10, "Affine closure breach")
+    _check(kin <= 1e-10, "Kinematic closure breach")
     _check(np.array_equal(bundle.mass_matrix, m_orig), "Input buffer mutated")
     _check(verify_operator_gate_digest(r) is True, "Digest verification failed")
 
