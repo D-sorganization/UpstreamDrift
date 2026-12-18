@@ -1,0 +1,16 @@
+{
+  "timeout_s": 600.0,
+  "required_flags": ["--background", "--factory-startup"],
+  "script_flag": "--python",
+  "forbidden_flags": ["--python-expr", "--python-console", "--addons"],
+  "min_output_bytes": 1,
+  "stderr_tail_chars": 2000,
+  "sources": {
+    "timeout_s": "Wall-clock limit for one out-of-process albedo bake. 600 s is an operating judgement for a single-head bake on a CPU-only fleet node, not a measurement; a bake that overruns is killed and reported as a failure, never left running.",
+    "required_flags": "Blender command-line options every bake must carry, before the script: --background runs without a window (headless lanes must never open a GUI) and --factory-startup ignores the user's startup file and add-ons, so the bake depends only on the shipped script. Both are documented Blender CLI options.",
+    "script_flag": "The Blender option that runs a Python file inside Blender's own interpreter. The bake script is GPL-side code that imports bpy there, in the Blender process, never in UpstreamDrift.",
+    "forbidden_flags": "Options that would run code that is not a reviewed file (--python-expr, --python-console) or load extra add-ons (--addons). Refused in the settings and in every built command.",
+    "min_output_bytes": "Smallest size of the baked albedo PNG that counts as output. 1 byte only rules out an empty file; image checks belong to the QC gates, not to the invocation.",
+    "stderr_tail_chars": "How much of the end of Blender's stderr is kept in a failure message: enough for the Python traceback of the bake script, short enough for a log line."
+  }
+}

@@ -42,6 +42,7 @@ from src.engines.physics_engines.opensim.python.msk_club import (
 from src.engines.physics_engines.opensim.python.musculoskeletal_grf import (
     ContactPoint,
     default_contact_points,
+    GroundReactionSettings,
     estimate_ground_reactions,
 )
 from src.engines.physics_engines.opensim.python.spine.drive import DriveResult
@@ -373,7 +374,7 @@ def _ground_loads(
             time_s,
             table,
             points,
-            keep_external=hands is not None,
+            settings=GroundReactionSettings(keep_external=hands is not None),
         )
     torques = np.zeros_like(estimate["forces"])
     torques[:, :, 1] = estimate["spins"]

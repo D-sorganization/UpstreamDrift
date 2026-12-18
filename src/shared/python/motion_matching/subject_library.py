@@ -23,21 +23,34 @@ twice, so "segment masses add up to the body" was not checkable anywhere.
 
 from __future__ import annotations
 
+import functools
+import math
 from collections.abc import Mapping
+from pathlib import Path
 from types import MappingProxyType
 
-from src.shared.python.contracts import require, require_positive
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.anthropometry import (
     SegmentParameters,
     whole_body,
 )
-from src.shared.python.motion_matching.model_library_contracts import SubjectProfile
+from src.shared.python.motion_matching.model_library_contracts import (
+    MANIFEST_FILENAME,
+    ModelLibraryManifest,
+    ModelLibraryResolver,
+    SubjectProfile,
+    artifact_bytes,
+    artifact_path,
+    atomic_write_bytes,
+    save_artifact,
+)
 
 __all__ = [
     "BILATERAL_SEGMENTS",
     "CAPTURE_O_HANDEDNESS",
     "CAPTURE_O_MASS_KG",
     "CAPTURE_O_STATURE_M",
+    "MASS_CLOSURE_MAX_REL_TOL",
     "MASS_CLOSURE_REL_TOL",
     "TRUNK_PART_SEGMENTS",
     "SubjectLibraryError",
@@ -46,6 +59,7 @@ __all__ = [
     "UnknownSubjectError",
     "body_mass_closure_kg",
     "capture_o_profile",
+    "register_subject_profile",
     "require_body_mass_closure",
     "segment_set",
     "subject_profile_for_capture",
@@ -69,6 +83,10 @@ TRUNK_PART_SEGMENTS = frozenset({"upper_trunk", "middle_trunk", "lower_trunk"})
 #: de Leva prints each mass as a percentage to two decimals, so a correctly
 #: closed set can still differ from 1.0 by a few hundredths of a percent.
 MASS_CLOSURE_REL_TOL = 2e-4
+
+#: Largest tolerance the closure gate accepts. A looser value would let a model
+#: missing a whole limb register as closed, which defeats the gate.
+MASS_CLOSURE_MAX_REL_TOL = 1e-2
 
 
 class SubjectLibraryError(ValueError):
@@ -170,6 +188,36 @@ def body_mass_closure_kg(segments: Mapping[str, SegmentParameters]) -> float:
     return total
 
 
+def _real_float(value: object, name: str, error: type[Exception]) -> float:
+    """Return ``value`` as a float, or raise ``error`` when it is not a real number.
+
+    Rejects bool, strings, ``None``, sequences and integers too large for a
+    float (``float(10**400)`` raises ``OverflowError``). Explicit raises, so it
+    holds under ``python -O``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise error(f"{name} must be a real number, got {type(value).__name__}")
+    try:
+        return float(value)
+    except OverflowError:
+        raise error(f"{name} is out of float range: {type(value).__name__}") from None
+
+
+def _validated_rel_tol(rel_tol: object) -> float:
+    """Return ``rel_tol`` when it is a finite real in ``(0, MASS_CLOSURE_MAX_REL_TOL]``.
+
+    Checked in the body, not only by a decorator, so it still holds under
+    ``python -O``. NaN, infinity, bool, non-numbers and oversized values would
+    otherwise make the closure comparison always pass.
+    """
+    value = _real_float(rel_tol, "rel_tol", SubjectLibraryError)
+    if not (math.isfinite(value) and 0.0 < value <= MASS_CLOSURE_MAX_REL_TOL):
+        raise SubjectLibraryError(
+            f"rel_tol must be finite and in (0, {MASS_CLOSURE_MAX_REL_TOL:g}], got {rel_tol!r}"
+        )
+    return value
+
+
 def require_body_mass_closure(
     segments: Mapping[str, SegmentParameters],
     mass_kg: float,
@@ -182,15 +230,136 @@ def require_body_mass_closure(
     reports forces and energies for a body that weighs something else, so this
     is checked before a model is trusted rather than after.
     """
-    require(bool(segments), "at least one scaled segment is required")
-    require_positive(mass_kg, "mass_kg")
+    tol = _validated_rel_tol(rel_tol)
+    # Explicit raises: contract decorators are no-ops under ``python -O``.
+    if not segments:
+        raise PreconditionError("at least one scaled segment is required")
+    mass = _real_float(mass_kg, "mass_kg", PreconditionError)
+    if not (math.isfinite(mass) and mass > 0.0):
+        raise PreconditionError(f"mass_kg must be finite and positive, got {mass_kg!r}")
 
     closure = body_mass_closure_kg(segments)
-    deficit = closure - mass_kg
-    if abs(deficit) > rel_tol * mass_kg:
+    deficit = closure - mass
+    if abs(deficit) > tol * mass:
         raise SubjectMassClosureError(
             f"scaled segment masses sum to {closure:.3f} kg, a deficit of "
             f"{deficit:+.3f} kg against body mass {mass_kg} kg "
-            f"(tolerance {rel_tol:.1e} relative)"
+            f"(tolerance {tol:.1e} relative)"
         )
     return closure
+
+
+def register_subject_profile(
+    library_root: Path,
+    profile: SubjectProfile,
+    *,
+    rel_tol: float = MASS_CLOSURE_REL_TOL,
+) -> tuple[SubjectProfile, ModelLibraryManifest]:
+    """Verify mass closure, persist ``profile`` into the manifest, and verify loadback.
+
+    Atomic with respect to the library directory: every check that can be made
+    before writing is made first (types, tolerance, closure, directory layout,
+    and a rebuild of the existing library). Files are written through a temp
+    file and an atomic rename, and a profile file that already holds exactly
+    these bytes is not rewritten. A failure after the first write restores the
+    profile file and manifest to their previous bytes (or removes them) and
+    removes the directories this call created.
+
+    Raises:
+        SubjectLibraryError: ``library_root``, ``profile`` or ``rel_tol`` has the
+            wrong type or value (including a ``library_root`` that is, or lies
+            under, a regular file), or the segment set does not close on the mass.
+    """
+    if not isinstance(library_root, Path):
+        raise SubjectLibraryError(
+            f"library_root must be a pathlib.Path, got {type(library_root).__name__}"
+        )
+    if not isinstance(profile, SubjectProfile):
+        raise SubjectLibraryError(
+            f"expected SubjectProfile, got {type(profile).__name__}"
+        )
+    tol = _validated_rel_tol(rel_tol)
+    require_body_mass_closure(segment_set(profile), profile.mass_kg, rel_tol=tol)
+    profile_path = artifact_path(library_root, profile)
+    created_dirs = _missing_directories(profile_path.parent)
+    if profile_path.exists() and not profile_path.is_file():
+        raise SubjectLibraryError(f"{profile_path} exists but is not a regular file")
+    manifest_path = library_root / MANIFEST_FILENAME
+    if manifest_path.exists() and not manifest_path.is_file():
+        raise SubjectLibraryError(f"{manifest_path} exists but is not a regular file")
+    # Fails here, before anything is written, if a neighbouring artifact is invalid.
+    ModelLibraryManifest.rebuild_from_directory(library_root)
+
+    prior = {
+        path: path.read_bytes() if path.is_file() else None
+        for path in (profile_path, manifest_path)
+    }
+    try:
+        # An identical file was already verified by the rebuild above;
+        # rewriting it could only risk corrupting it.
+        if prior[profile_path] != artifact_bytes(profile):
+            save_artifact(library_root, profile)
+        manifest = ModelLibraryManifest.rebuild_from_directory(library_root)
+        manifest.save(library_root)
+        ModelLibraryResolver.from_directory(library_root).resolve(
+            profile.content_sha256, expected_kind="subject_profile"
+        )
+    except BaseException:
+        _restore_library(prior, created_dirs)
+        raise
+    return profile, manifest
+
+
+def _missing_directories(target: Path) -> tuple[Path, ...]:
+    """Return the directories from ``target`` up that do not exist yet, deepest first.
+
+    Raises ``SubjectLibraryError`` when the nearest existing ancestor (or
+    ``target`` itself) is not a directory, before anything is written.
+    """
+    missing: list[Path] = []
+    current = target
+    while not current.exists() and current != current.parent:
+        missing.append(current)
+        current = current.parent
+    if not current.is_dir():
+        raise SubjectLibraryError(
+            f"library path {current} must be a directory, not a regular file"
+        )
+    return tuple(missing)
+
+
+def _restore_file(path: Path, before: bytes | None) -> None:
+    """Put ``path`` back to ``before``, or remove it when it did not exist."""
+    if before is None:
+        path.unlink(missing_ok=True)
+    elif not (path.is_file() and path.read_bytes() == before):
+        atomic_write_bytes(path, before)
+
+
+def _remove_if_empty(directory: Path) -> None:
+    """Remove ``directory`` when it exists and is empty."""
+    if directory.is_dir() and not any(directory.iterdir()):
+        directory.rmdir()
+
+
+def _restore_library(
+    prior: Mapping[Path, bytes | None], created_dirs: tuple[Path, ...]
+) -> None:
+    """Undo a partial registration.
+
+    Each file goes back to its previous bytes (or is removed if it did not
+    exist), then the directories this call created are removed, deepest first,
+    when they are empty. Every step is attempted even if an earlier one fails;
+    the first failure is re-raised once the rollback is complete.
+    """
+    steps = [functools.partial(_restore_file, p, b) for p, b in prior.items()]
+    steps += [functools.partial(_remove_if_empty, d) for d in created_dirs]
+    first_error: BaseException | None = None
+    for step in steps:
+        try:
+            step()
+        except BaseException as exc:  # noqa: BLE001 - keep restoring; re-raised below
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error
