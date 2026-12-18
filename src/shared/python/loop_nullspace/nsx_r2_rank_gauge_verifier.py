@@ -8,6 +8,11 @@ import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
 
+#: Largest absolute tolerance accepted when declaring two row gauges equivalent.
+MAX_GAUGE_COMPARE_ATOL = 1e-6
+#: Relative tolerance for treating ``gamma_c`` as lying in ``range(J_c)``.
+GAMMA_CONSISTENCY_RTOL = 1e-12
+
 
 class NsxR2RankGaugeContractError(ContractViolationError, ValueError):
     """Fail-closed DbC error for NSX R2 rank/nullity and gauge checks."""
@@ -94,7 +99,10 @@ def _validate_array(arr: np.ndarray, name: str, *, ndim: int) -> np.ndarray:
     """Validate non-bool, non-object, finite NumPy array without mutating caller."""
     _check(isinstance(arr, np.ndarray), f"{name} must be a numpy.ndarray")
     _check(arr.dtype != np.bool_, f"{name} must not have bool dtype")
-    _check(arr.dtype != np.object_, f"{name} must not have object dtype")
+    real_kind = np.issubdtype(arr.dtype, np.integer) or np.issubdtype(
+        arr.dtype, np.floating
+    )
+    _check(real_kind, f"{name} must have an integer or floating dtype", arr.dtype)
     _check(arr.ndim == ndim, f"{name} must be {ndim}D", arr.ndim)
     _check(all(d >= 1 for d in arr.shape), f"{name} dims must be >= 1", arr.shape)
     out = np.array(arr, dtype=np.float64, copy=True)
@@ -107,6 +115,8 @@ def _validate_scalar(
 ) -> float:
     """Validate finite non-bool float scalar within bounds."""
     _check(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool", val)
+    real = isinstance(val, (int, float, np.integer, np.floating))
+    _check(real, f"{name} must be a real number", val)
     fval = float(val)
     _check(bool(np.isfinite(fval)), f"{name} must be finite", val)
     _check(fval >= low, f"{name} must be >= {low}", fval)
@@ -233,6 +243,8 @@ def verify_multiplier_gauge_invariance(
         "Shape mismatch",
     )
     m_rows = jc.shape[0]
+    shift_ok = shift is None or isinstance(shift, GaugeShiftInputs)
+    _check(shift_ok, "shift must be GaugeShiftInputs or None", type(shift).__name__)
     shift_in = shift if shift is not None else GaugeShiftInputs()
     bias_h = (
         np.zeros(nv, dtype=np.float64)
@@ -266,16 +278,19 @@ def verify_multiplier_gauge_invariance(
         kkt_res,
         is_post=True,
     )
-    if float(np.max(np.abs(p_gauge @ gamma))) <= 1e-12 * max(
-        1.0, float(np.max(np.abs(gamma)))
-    ):
-        acc_res = float(np.max(np.abs(jc @ qddot - gamma)))
-        _check(
-            acc_res <= 1e-11 * max(1.0, float(np.max(np.abs(gamma)))),
-            "Constraint accel residual",
-            acc_res,
-            is_post=True,
-        )
+    gamma_scale = max(1.0, float(np.max(np.abs(gamma))))
+    _check(
+        float(np.max(np.abs(p_gauge @ gamma))) <= GAMMA_CONSISTENCY_RTOL * gamma_scale,
+        "gamma_c must lie in range(J_c); inconsistent constraint acceleration",
+        gamma,
+    )
+    acc_res = float(np.max(np.abs(jc @ qddot - gamma)))
+    _check(
+        acc_res <= 1e-11 * gamma_scale,
+        "Constraint accel residual",
+        acc_res,
+        is_post=True,
+    )
     return MultiplierGaugeReport(
         rank_c,
         m_rows - rank_c,
@@ -301,7 +316,12 @@ def compare_constraint_row_gauges(
     frame_id: str = "z_up_rh",
 ) -> ConstraintGaugeComparison:
     """Compare decompositions and KKT solutions across two constraint row gauges."""
-    atol_val = _validate_scalar(atol, "atol", low=1e-15)
+    atol_val = _validate_scalar(atol, "atol", low=1e-15, high=MAX_GAUGE_COMPARE_ATOL)
+    _check(
+        isinstance(gauge_pair, ConstraintRowGaugePair),
+        "gauge_pair must be ConstraintRowGaugePair",
+        type(gauge_pair).__name__,
+    )
     dec_a = decompose_r2_four_way_nullspace(
         m_mat, b_mat, gauge_pair.j_c_a, j_t, rcond=rcond, frame_id=frame_id
     )

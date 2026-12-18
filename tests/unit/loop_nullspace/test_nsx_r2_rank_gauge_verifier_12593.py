@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 import numpy as np
 import pytest
 
@@ -154,3 +156,56 @@ def test_rejects_invalid_frame_rcond_and_shape_without_mutation() -> None:
     assert np.array_equal(b_mat, b_orig)
     assert np.array_equal(j_c, jc_orig)
     assert np.array_equal(j_t, jt_orig)
+
+
+@pytest.mark.parametrize(
+    "bad_b",
+    [
+        np.eye(4) + 1j,
+        np.array([["1", "0", "0", "0"]] * 4),
+    ],
+    ids=["complex", "string"],
+)
+def test_rejects_non_real_numeric_array_dtypes(bad_b: np.ndarray) -> None:
+    m_mat, _, j_c, j_t = _canonical_fixture()
+    with pytest.raises(NsxR2RankGaugeContractError):
+        decompose_r2_four_way_nullspace(m_mat, bad_b, j_c, j_t)
+
+
+@pytest.mark.parametrize("bad_atol", [1.0, 1e300, float("inf")])
+def test_compare_rejects_atol_above_ceiling(bad_atol: float) -> None:
+    m_mat, b_mat, j_c, j_t = _canonical_fixture()
+    pair = ConstraintRowGaugePair(j_c, np.eye(4)[:3])
+    with pytest.raises(NsxR2RankGaugeContractError):
+        compare_constraint_row_gauges(
+            m_mat, b_mat, pair, j_t, np.ones(4), atol=bad_atol
+        )
+
+
+def test_inconsistent_constraint_acceleration_fails_closed() -> None:
+    m_mat, b_mat, j_c, _ = _canonical_fixture()
+    # Rows 0 and 2 are identical, so gamma must agree on them to be consistent.
+    shift = GaugeShiftInputs(gamma_c=np.array([1.0, 0.0, 2.0]))
+    with pytest.raises(NsxR2RankGaugeContractError):
+        verify_multiplier_gauge_invariance(m_mat, b_mat, j_c, np.ones(4), shift=shift)
+
+
+@pytest.mark.parametrize("bad_rcond", ["x", None, [1e-12]])
+def test_rejects_non_real_rcond_with_contract_error(bad_rcond: object) -> None:
+    m_mat, b_mat, j_c, j_t = _canonical_fixture()
+    with pytest.raises(NsxR2RankGaugeContractError):
+        decompose_r2_four_way_nullspace(
+            m_mat, b_mat, j_c, j_t, rcond=cast(Any, bad_rcond)
+        )
+
+
+def test_rejects_wrong_type_shift_and_gauge_pair() -> None:
+    m_mat, b_mat, j_c, j_t = _canonical_fixture()
+    with pytest.raises(NsxR2RankGaugeContractError):
+        verify_multiplier_gauge_invariance(
+            m_mat, b_mat, j_c, np.ones(4), shift=cast(Any, {})
+        )
+    with pytest.raises(NsxR2RankGaugeContractError):
+        compare_constraint_row_gauges(
+            m_mat, b_mat, cast(Any, (j_c, j_c)), j_t, np.ones(4)
+        )
