@@ -152,3 +152,34 @@ def test_ac05_ac06_delegates_provenance_and_rejects_bool_nan_inf_pre_coercion() 
                 replace(drv, contact_sheet_panels=(bp, *drv.contact_sheet_panels[1:])),
                 iron,
             )
+
+
+@pytest.mark.parametrize(
+    "bad_asset",
+    (
+        "assets/../../etc/passwd.xml",
+        "assets/./club_heads/7iron-head.xml",
+        "assets/club_heads/../live/7iron-head.xml",
+    ),
+)
+def test_ac04_rejects_clubhead_asset_traversal_for_non_driver(bad_asset: str) -> None:
+    with pytest.raises(g.R10StagingPathError):
+        _build(
+            _bundle("canonical_driver"),
+            replace(_bundle("canonical_7iron"), clubhead_asset_relpath=bad_asset),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_stamp", ("not-a-dateZ", "2026-13-45T99:99:99Z", "2026-02-30T00:00:00Z")
+)
+def test_ac06_rejects_malformed_generated_at_as_contract_error(
+    bad_stamp: str,
+) -> None:
+    with pytest.raises(g.R10StagingBundleError):
+        g.build_r10_staging_manifest(
+            (_bundle("canonical_driver"), _bundle("canonical_7iron")),
+            pinned_driver_head_sha256=PINNED_SHA,
+            generated_at_utc=bad_stamp,
+            provenance_validator=_prov_ok,
+        )

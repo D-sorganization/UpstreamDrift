@@ -169,6 +169,15 @@ def _staging_path(p: Any, name: str) -> str:
     return p
 
 
+def _asset_relpath(p: Any, name: str) -> str:
+    """Validate a repo-relative clubhead asset path, rejecting any traversal."""
+    if not isinstance(p, str) or not _CLEAN_RE.match(p):
+        raise R10StagingPathError(f"{name} forbidden", p)
+    if any(seg in (".", "..") for seg in p.split("/")):
+        raise R10StagingPathError(f"{name} traversal", p)
+    return p
+
+
 def _default_provenance_validator(payload: Mapping[str, object]) -> None:
     script = (
         Path(__file__).resolve().parents[4] / "scripts" / "check_swing_provenance.py"
@@ -244,10 +253,8 @@ def _validate_bundle(
             or not hmac.compare_digest(asset_sha, pinned_sha)
         ):
             raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
-    elif not _CLEAN_RE.match(b.clubhead_asset_relpath):
-        raise R10StagingPathError(
-            "bad clubhead_asset_relpath", b.clubhead_asset_relpath
-        )
+    else:
+        _asset_relpath(b.clubhead_asset_relpath, "clubhead_asset_relpath")
     try:
         val(b.provenance_payload)
     except Exception as exc:
@@ -283,11 +290,15 @@ def build_r10_staging_manifest(
     if write_mode != "staging_only" or live_datastore_write_permitted is not False:
         raise R10StagingPathError("R10 gate is staging_only")
     pinned_sha = _hex64(pinned_driver_head_sha256, "pinned_driver_head_sha256")
-    if (
-        not isinstance(generated_at_utc, str)
-        or not generated_at_utc.endswith("Z")
-        or datetime.fromisoformat(generated_at_utc.replace("Z", "+00:00")) < _MIN_UTC
-    ):
+    if not isinstance(generated_at_utc, str) or not generated_at_utc.endswith("Z"):
+        raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
+    try:
+        stamped_utc = datetime.fromisoformat(generated_at_utc.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise R10StagingBundleError(
+            "invalid generated_at_utc", generated_at_utc
+        ) from exc
+    if stamped_utc < _MIN_UTC:
         raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
     val = provenance_validator or _default_provenance_validator
     blist = list(bundles)
