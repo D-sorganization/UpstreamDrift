@@ -11,6 +11,8 @@ import pytest
 
 from src.shared.python.model_appearance import meshcat_appearance_adapter as maa
 
+pytestmark = pytest.mark.unit
+
 ADAPTER_PATH = Path(maa.__file__)
 ERR = maa.MeshCatAppearanceContractError
 
