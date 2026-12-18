@@ -19,6 +19,10 @@ from .cross_engine_trial_parity import (
     compare_cross_engine_trials,
 )
 from .cross_engine_runner import CanonicalCrossEngineReport
+from .local_jacobian import (
+    LocalJacobian,
+    estimate_local_jacobian,
+)
 from .dataset_v1 import (
     ADOPTION_METRIC_ID,
     PERTURBATION_DATASET_SCHEMA_ID,
@@ -84,6 +88,8 @@ from .trial_evidence_bundle import (
 )
 
 __all__ = [
+    "LocalJacobian",
+    "estimate_local_jacobian",
     "PerturbationAnalyzer",
     "PerturbationConfig",
     "PerturbationSummary",

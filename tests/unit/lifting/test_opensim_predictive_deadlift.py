@@ -335,6 +335,37 @@ def test_format_predictive_receipt() -> None:
         assert key in receipt
 
 
+def test_receipt_records_strategy_and_run_budget() -> None:
+    """The receipt records the strategy a run used and its run budget.
+
+    Only the contact baselines exist today; the owner's convergence options
+    (Issue #13044) join the recorded set when they are implemented.
+    """
+    from src.engines.physics_engines.opensim.python.msk_lift_predictive import (
+        RECORDED_STRATEGIES,
+    )
+
+    cfg = PredictiveDeadliftConfig(run_budget_runs=2, run_budget_wall_clock_h=4.0)
+    receipt = format_predictive_receipt(cfg, {"converged": False})
+    strategy = receipt["strategy"]
+
+    assert strategy["name"] in RECORDED_STRATEGIES
+    assert strategy["name"] == "contact-smoothstep"
+    assert strategy["foot_contact"] == receipt["foot_contact"]
+    assert strategy["multibody_dynamics_mode"] == cfg.multibody_dynamics_mode
+    assert strategy["finite_difference_scheme"] == cfg.finite_difference_scheme
+    assert strategy["mesh_intervals"] == cfg.mesh_intervals
+    assert strategy["max_iterations"] == cfg.max_iterations
+    assert strategy["warm_start"] is None
+    assert strategy["run_budget"] == {"max_runs": 2, "max_wall_clock_h": 4.0}
+
+    warm = format_predictive_receipt(
+        cfg, {"converged": False, "warm_start": "prior.sto"}
+    )
+    assert warm["strategy"]["name"] == "contact-warm-start"
+    assert warm["strategy"]["warm_start"] == "prior.sto"
+
+
 @pytest.mark.requires_opensim
 @pytest.mark.slow
 def test_compute_deadlift_poses() -> None:
@@ -457,6 +488,17 @@ def test_planted_feet_weight_is_validated() -> None:
     """A negative planted-feet weight is rejected."""
     with pytest.raises(ValueError, match="planted_feet_weight"):
         PredictiveDeadliftConfig(planted_feet_weight=-1.0)
+
+
+def test_config_run_budget_is_validated() -> None:
+    """A non-positive run budget is rejected (DbC precondition)."""
+    cfg = PredictiveDeadliftConfig(run_budget_runs=3, run_budget_wall_clock_h=1.5)
+    assert cfg.run_budget_runs == 3
+    assert cfg.run_budget_wall_clock_h == 1.5
+    with pytest.raises(ValueError, match="run_budget_runs"):
+        PredictiveDeadliftConfig(run_budget_runs=0)
+    with pytest.raises(ValueError, match="run_budget_wall_clock_h"):
+        PredictiveDeadliftConfig(run_budget_wall_clock_h=0.0)
 
 
 @pytest.mark.requires_opensim
@@ -828,6 +870,38 @@ def test_cli_duration_bounds_reach_the_stage1_config(
     assert seen["bounds"] == (2.0, 2.0)
     assert seen["feet"] == 500.0
     assert seen["mesh"] == (7, 9)
+
+
+def test_cli_run_budget_reaches_the_stage1_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``--run-budget-runs`` and ``--run-budget-hours`` reach stage 1."""
+    import importlib
+
+    mod = importlib.import_module("scripts.measure_opensim_predictive_deadlift")
+    seen: dict[str, object] = {}
+
+    def _stop(config: PredictiveDeadliftConfig, *args: object) -> dict[str, object]:
+        seen["runs"] = config.run_budget_runs
+        seen["hours"] = config.run_budget_wall_clock_h
+        raise SystemExit(0)
+
+    monkeypatch.setattr(mod, "run_stage1_solve", _stop)
+    with pytest.raises(SystemExit):
+        mod.main(
+            [
+                "--out-dir",
+                str(tmp_path),
+                "--log-dir",
+                str(tmp_path),
+                "--run-budget-runs",
+                "1",
+                "--run-budget-hours",
+                "0.5",
+            ]
+        )
+    assert seen["runs"] == 1
+    assert seen["hours"] == 0.5
 
 
 def test_bundle_pose_targets_read_the_optimizer_solution() -> None:
