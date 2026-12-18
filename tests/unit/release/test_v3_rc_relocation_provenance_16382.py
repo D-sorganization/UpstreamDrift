@@ -235,5 +235,5 @@ def test_model_asset_verifier_passes_on_real_shipped_manifest(tmp_path: Path) ->
 def test_audit_rejects_bool_max_scan_bytes_pre_coercion(tmp_path: Path) -> None:
     bundle = _stage_minimal_rc_bundle(tmp_path)
     with pytest.raises(RelocationProvenanceError) as exc_info:
-        audit_extracted_rc_bundle(bundle, max_scan_bytes=True)  # type: ignore[arg-type]
+        audit_extracted_rc_bundle(bundle, max_scan_bytes=True)
     assert exc_info.value.code == "INVALID_SCAN_BUDGET"
