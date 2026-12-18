@@ -9,6 +9,8 @@ import pytest
 
 import src.api.load_latency_budget_gate as g
 
+pytestmark = pytest.mark.unit
+
 _C, _Q, _EB = g.LoadBudgetConfigV1, g.CpuLoadAdmissionQueue, g.evaluate_latency_budget
 _CFG = _C()
 

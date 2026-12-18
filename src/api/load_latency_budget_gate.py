@@ -7,8 +7,10 @@ from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import math
+from typing import cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 SCHEMA_VERSION = "load-latency-receipt/1"
@@ -49,13 +51,14 @@ def _rn(v: object, nm: str, lo: float, hi: float, ii: bool, ic: bool) -> float:
     t = (int, np.integer) if ii else (int, float, np.integer, np.floating)
     if isinstance(v, (bool, np.bool_)) or not isinstance(v, t):
         raise LoadBudgetContractError(f"{nm} invalid type")
-    out = float(int(v)) if ii else _nz(float(np.float64(v)))  # type: ignore[call-overload, arg-type]
+    # isinstance against the runtime tuple ``t`` above does not narrow ``v`` for mypy.
+    out = float(int(cast("int", v))) if ii else _nz(float(np.float64(cast("float", v))))
     if not math.isfinite(out) or not ((out >= lo if ic else out > lo) and out <= hi):
         raise LoadBudgetContractError(f"{nm} out of bounds: {out}")
     return out
 
 
-def _rf64(vals: object, nm: str, min_len: int = 0) -> np.ndarray:
+def _rf64(vals: object, nm: str, min_len: int = 0) -> NDArray[np.float64]:
     if vals is None or isinstance(vals, (str, bytes)):
         raise LoadBudgetContractError(f"{nm} must be 1-D numeric")
     if not isinstance(vals, np.ndarray):
@@ -161,18 +164,22 @@ class CpuLoadAdmissionQueue:
 
     @property
     def epoch(self) -> int:
+        """Current worker epoch; completions from an older epoch are refused."""
         return self._ep
 
     @property
     def inflight_count(self) -> int:
+        """Number of jobs currently running."""
         return len(self._run)
 
     @property
     def queued_count(self) -> int:
+        """Number of jobs waiting for a running slot."""
         return len(self._q)
 
     @property
     def orphaned_count(self) -> int:
+        """Number of orphaned jobs in the current epoch."""
         return self._orph
 
     def _get(self, jid_obj: object) -> JobTicketV1:
@@ -187,6 +194,7 @@ class CpuLoadAdmissionQueue:
         return t
 
     def job_state(self, job_id: str) -> str:
+        """Return the lifecycle state of ``job_id``."""
         return self._get(job_id).state
 
     def _promote(self) -> None:
@@ -196,6 +204,7 @@ class CpuLoadAdmissionQueue:
             self._set(nxt, self._ep, "running")
 
     def submit(self, job_id: str) -> JobTicketV1:
+        """Admit ``job_id`` to run now or queue it, or raise when the queue is full."""
         jid = _rjid(job_id)
         if jid in self._tk:
             raise JobLifecycleStateError(f"Duplicate job_id: {jid}")
@@ -208,6 +217,7 @@ class CpuLoadAdmissionQueue:
         raise QueueCapacityExceededError("Full", retry_after_s=self._cfg.retry_after_s)
 
     def complete(self, job_id: str, *, epoch: int, duration_s: float) -> JobTicketV1:
+        """Complete a running job from the current epoch and promote the next queued job."""
         t = self._get(job_id)
         ep = int(_rn(epoch, "epoch", 1, 10**9, True, True))
         _rn(duration_s, "duration_s", 0.0, 86_400.0, False, True)
@@ -221,6 +231,7 @@ class CpuLoadAdmissionQueue:
         return out
 
     def cancel(self, job_id: str, *, cancel_latency_s: float) -> JobTicketV1:
+        """Cancel a running or queued job; a terminal job cannot be cancelled."""
         t = self._get(job_id)
         _rn(cancel_latency_s, "cancel_latency_s", 0.0, 86_400.0, False, True)
         if t.state in _TERM:
@@ -233,6 +244,7 @@ class CpuLoadAdmissionQueue:
         return self._set(t.job_id, t.epoch, "cancelled")
 
     def restart_epoch(self) -> int:
+        """Abort every running and queued job and start a new worker epoch."""
         prev = self._ep
         for jid in (*self._run, *self._q):
             self._set(jid, prev, "aborted_on_restart")
