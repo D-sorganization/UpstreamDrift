@@ -164,6 +164,19 @@ def _operator_digest(arrays: list[np.ndarray]) -> str:
     return h.hexdigest()
 
 
+def _relpath_ok(rel: object) -> bool:
+    """Allow-listed repo-relative ``.slx`` path (no URL, absolute, drive or ``..``)."""
+    if not isinstance(rel, str):
+        return False
+    lo = rel.lower()
+    bad_p = not rel.endswith(".slx") or rel.startswith("/") or "\\" in rel
+    bad_u = any(s in lo for s in ("file://", "/users/", "/home/")) or ".." in rel.split(
+        "/"
+    )
+    bad_p = bad_p or not _RELPATH.fullmatch(rel)  # allow-list: rejects URLs, spaces
+    return not (bad_p or bad_u or (len(rel) >= 2 and rel[1] == ":"))
+
+
 def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
     if not isinstance(prov, Nsx55ProvenanceV1):
         raise Nsx55ProvenanceQuarantineError("provenance must be Nsx55ProvenanceV1")
@@ -176,14 +189,10 @@ def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
         raise Nsx55ProvenanceQuarantineError("Expected R2025b, z_up_rh, and SI")
     if not prov.adapter_origin.strip() or "synthetic" in prov.adapter_origin.lower():
         raise Nsx55ProvenanceQuarantineError("Synthetic or empty origin quarantined")
-    rel, lo = prov.slx_relpath, prov.slx_relpath.lower()
-    bad_p = not rel.endswith(".slx") or rel.startswith("/") or "\\" in rel
-    bad_u = any(s in lo for s in ("file://", "/users/", "/home/")) or ".." in rel.split(
-        "/"
-    )
-    bad_p = bad_p or not _RELPATH.fullmatch(rel)  # allow-list: rejects URLs, spaces
-    if bad_p or bad_u or (len(rel) >= 2 and rel[1] == ":"):
-        raise Nsx55ProvenanceQuarantineError(f"Invalid repo-relative .slx path: {rel}")
+    if not _relpath_ok(prov.slx_relpath):
+        raise Nsx55ProvenanceQuarantineError(
+            f"Invalid repo-relative .slx path: {prov.slx_relpath}"
+        )
     if not _hex64_ok(prov.slx_sha256):
         raise Nsx55ProvenanceQuarantineError("Invalid or empty slx_sha256")
     if track == TRACK_EXPORTED and not _hex64_ok(prov.export_sha256):
@@ -315,6 +324,29 @@ def evaluate_nsx55_operator_gate(
     return _seal(rec)
 
 
+def _accel_ok(vec: object, n_v: int | None) -> bool:
+    if not isinstance(vec, tuple) or not vec or (n_v is not None and len(vec) != n_v):
+        return False
+    real = (isinstance(v, float) and math.isfinite(v) for v in vec)
+    return all(real)
+
+
+def _bindings_ok(r: Nsx55OperatorGateReceiptV1) -> bool:
+    """Re-apply the evaluator's provenance and binding contracts to a sealed receipt.
+
+    The seal is an unkeyed SHA-256, so it proves integrity, not authenticity: a
+    hand-built receipt can be resealed by anyone. The verifier therefore rejects any
+    receipt the evaluator could not have produced.
+    """
+    if not _relpath_ok(r.slx_relpath) or not _hex64_ok(r.slx_sha256):
+        return False
+    if r.track != TRACK_EXPORTED:
+        return True  # Track B emptiness is checked by the deferred branch
+    if not (_hex64_ok(r.export_sha256) and _hex64_ok(r.operator_sha256)):
+        return False
+    return _accel_ok(r.a_ztcf, None) and _accel_ok(r.a_zvcf, len(r.a_ztcf or ()))
+
+
 def _verdict_consistent(r: Nsx55OperatorGateReceiptV1) -> bool:
     """Recompute the verdict from the sealed metrics and ceilings (fail closed)."""
     metrics = (
@@ -323,7 +355,7 @@ def _verdict_consistent(r: Nsx55OperatorGateReceiptV1) -> bool:
         r.zvcf_affine_closure_inf,
         r.kinematic_constraint_inf,
     )
-    if r.schema_id != SCHEMA_ID:
+    if r.schema_id != SCHEMA_ID or not _bindings_ok(r):
         return False
     if r.track == TRACK_DEFERRED:
         empty = (r.a_ztcf, r.a_zvcf, r.ceilings, r.operator_sha256, r.export_sha256)
@@ -337,6 +369,8 @@ def _verdict_consistent(r: Nsx55OperatorGateReceiptV1) -> bool:
         return False
     _validate_ceilings(Nsx55ToleranceCeilingsV1(*r.ceilings))
     vals = tuple(_req_scalar(v, "metric") for v in metrics)
+    if any(v < 0.0 for v in vals):
+        return False  # every residual is a norm, so a negative one is forged
     reasons = _failure_reasons(
         vals, tuple(_req_scalar(c, "ceiling") for c in r.ceilings)
     )
@@ -349,7 +383,11 @@ def _verdict_consistent(r: Nsx55OperatorGateReceiptV1) -> bool:
 
 
 def verify_operator_gate_digest(receipt: Nsx55OperatorGateReceiptV1) -> bool:
-    """Verify the receipt seal and recompute its verdict; False on any bad input."""
+    """Verify the receipt seal and recompute its verdict; False on any bad input.
+
+    The seal is an unkeyed digest (integrity, not authenticity), so the receipt is
+    also re-checked against every provenance, binding and metric contract.
+    """
     if not isinstance(receipt, Nsx55OperatorGateReceiptV1) or not isinstance(
         receipt.receipt_sha256, str
     ):

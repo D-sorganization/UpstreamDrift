@@ -273,3 +273,51 @@ def test_verifier_recomputes_the_verdict_and_rejects_a_resealed_forgery() -> Non
     _check(verify_operator_gate_digest(deferred) is True, "deferral must verify")
     claim = gate._seal(replace(deferred, epic_12583_evidence_satisfied=True))
     _check(verify_operator_gate_digest(claim) is False, "deferral claimed evidence")
+
+
+def test_verifier_rejects_resealed_track_a_receipt_without_provenance() -> None:
+    good = _eval_a(_valid_bundle())
+    stripped = gate._seal(
+        replace(
+            good,
+            slx_sha256="",
+            export_sha256=None,
+            operator_sha256=None,
+            a_ztcf=None,
+            a_zvcf=None,
+        )
+    )
+    _check(verify_operator_gate_digest(stripped) is False, "unbound evidence passed")
+
+
+def test_verifier_rejects_resealed_negative_metrics_and_bad_bindings() -> None:
+    good = _eval_a(_valid_bundle())
+    negative = gate._seal(
+        replace(
+            good,
+            projector_orthogonality_inf=-5.0,
+            nullspace_task_leak_l2=-5.0,
+            zvcf_affine_closure_inf=-5.0,
+            kinematic_constraint_inf=-5.0,
+        )
+    )
+    _check(verify_operator_gate_digest(negative) is False, "negative residual passed")
+    forgeries: dict[str, Any] = {
+        "slx_relpath": "../../etc/x",
+        "slx_sha256": "not-hex",
+        "export_sha256": "not-hex",
+        "operator_sha256": "not-hex",
+        "a_ztcf": (1.0,),
+        "a_zvcf": (),
+    }
+    for field, val in forgeries.items():
+        resealed = gate._seal(replace(good, **{field: val}))
+        _check(verify_operator_gate_digest(resealed) is False, f"forged {field} passed")
+
+
+def test_verifier_rejects_resealed_track_b_receipt_with_bad_provenance() -> None:
+    deferred = evaluate_nsx55_operator_gate(**_deferred_kw())
+    forgeries: dict[str, Any] = {"slx_relpath": "/home/x/y.slx", "slx_sha256": ""}
+    for field, val in forgeries.items():
+        resealed = gate._seal(replace(deferred, **{field: val}))
+        _check(verify_operator_gate_digest(resealed) is False, f"forged {field} passed")
