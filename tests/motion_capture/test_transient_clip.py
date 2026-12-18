@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -167,6 +168,46 @@ def test_object_attribute_output_is_scanned_for_references(policy) -> None:
         _run(policy, lambda path: Output(str(path)))
 
 
+def test_slots_object_output_is_scanned_for_references(policy) -> None:
+    class Output:
+        __slots__ = ("location",)
+
+        def __init__(self, location: str) -> None:
+            self.location = location
+
+    with pytest.raises(TransientClipError, match="references the transient clip"):
+        _run(policy, lambda path: Output(str(path)))
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [lambda text: text.encode(), lambda text: bytearray(text.encode())],
+    ids=["bytes", "bytearray"],
+)
+def test_bytes_output_is_scanned_for_references(policy, encode) -> None:
+    with pytest.raises(TransientClipError, match="references the transient clip"):
+        _run(policy, lambda path: encode(str(path)))
+
+
+def test_output_with_swapped_separators_is_rejected(policy) -> None:
+    swapped = "/" if os.sep == "\\" else "\\"
+    with pytest.raises(TransientClipError, match="references the transient clip"):
+        _run(policy, lambda path: str(path).replace(os.sep, swapped))
+
+
+def test_output_with_uppercased_path_is_rejected(policy) -> None:
+    with pytest.raises(TransientClipError, match="references the transient clip"):
+        _run(policy, lambda path: str(path).upper())
+
+
+def test_iterator_output_is_rejected_as_unscannable(policy) -> None:
+    def processor(path: Path) -> object:
+        yield str(path)
+
+    with pytest.raises(TransientClipError, match="iterator"):
+        _run(policy, processor)
+
+
 def test_cyclic_output_is_rejected_instead_of_recursing(policy) -> None:
     def processor(path: Path) -> object:
         cycle: list[object] = []
@@ -223,6 +264,37 @@ def test_clip_larger_than_the_byte_cap_is_rejected(policy) -> None:
         _run(small, lambda path: None)
 
 
+@pytest.mark.parametrize(
+    "bad_suffix",
+    [[".mp4"], None, 42],
+    ids=["list-suffix", "none-suffix", "int-suffix"],
+)
+def test_non_string_suffix_is_rejected_with_policy_error(policy, bad_suffix) -> None:
+    with pytest.raises(TransientClipError, match="suffix"):
+        _run(policy, lambda path: None, suffix=bad_suffix)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"allowed_suffixes": frozenset({123})},
+        {"allowed_suffixes": ".mp4"},
+        {"temp_prefix": 123},
+    ],
+    ids=["int-suffix-entry", "string-suffixes", "int-prefix"],
+)
+def test_policy_rejects_non_string_shapes(overrides) -> None:
+    fields: dict[str, Any] = {
+        "max_duration_s": 1.0,
+        "max_bytes": 10,
+        "allowed_suffixes": frozenset({".mp4"}),
+        "temp_prefix": "udclip_",
+    }
+    fields.update(overrides)
+    with pytest.raises(TransientClipError):
+        TransientClipPolicy(**fields)
+
+
 def test_non_callable_processor_is_rejected(policy) -> None:
     with pytest.raises(TransientClipError, match="processor"):
         _run(policy, "not callable")
@@ -248,6 +320,7 @@ def test_settings_file_loads_a_positive_policy(policy) -> None:
         lambda s: s.__setitem__("temp_prefix", ""),
         lambda s: s.__setitem__("allowed_suffixes", [".mp4\\evil"]),
         lambda s: s.__setitem__("allowed_suffixes", ["..mp4"]),
+        lambda s: s.__setitem__("temp_prefix", 123),
     ],
     ids=[
         "missing",
@@ -260,6 +333,7 @@ def test_settings_file_loads_a_positive_policy(policy) -> None:
         "empty-prefix",
         "suffix-backslash",
         "suffix-traversal",
+        "prefix-nonstring",
     ],
 )
 def test_malformed_settings_are_rejected(tmp_path, mutate) -> None:

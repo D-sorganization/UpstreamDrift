@@ -13,9 +13,11 @@ is personal data, so it may exist only for the duration of one processing call.
 * removes the directory whether or not the processor succeeds, and raises if
   the directory survives the cleanup.
 * rejects any output that still points at the deleted clip (a path, a string
-  containing its directory, or an attribute of a plain object holding either),
-  scanning strings, paths, mappings, sequences, dataclass fields and object
-  attributes. A cyclic output raises instead of recursing.
+  or bytes containing its directory, or an attribute of a plain or slotted
+  object holding either), scanning strings, bytes, paths, mappings,
+  sequences, dataclass fields and object attributes, with separators and
+  case normalized so a re-spelled path cannot slip past. A cyclic or
+  iterator output raises instead of being waved through unscanned.
 
 Only a :class:`TransientClipReceipt` (SHA-256, size, duration and suffix)
 survives. Every check raises :class:`TransientClipError` in the function body,
@@ -73,9 +75,22 @@ class TransientClipPolicy:
                 f"max_bytes: integer required, got {self.max_bytes!r}"
             )
         _positive_number(self.max_bytes, "max_bytes")
-        if not self.allowed_suffixes:
+        if isinstance(self.allowed_suffixes, (str, bytes)) or not isinstance(
+            self.allowed_suffixes, (frozenset, set, list, tuple)
+        ):
+            raise TransientClipError(
+                "allowed_suffixes: a collection of suffix strings required, "
+                f"got {self.allowed_suffixes!r}"
+            )
+        suffixes = frozenset(self.allowed_suffixes)
+        object.__setattr__(self, "allowed_suffixes", suffixes)
+        if not suffixes:
             raise TransientClipError("allowed_suffixes: at least one suffix required")
         for suffix in self.allowed_suffixes:
+            if not isinstance(suffix, str):
+                raise TransientClipError(
+                    f"allowed_suffixes: suffix strings required, got {suffix!r}"
+                )
             if (
                 not suffix.startswith(".")
                 or suffix != suffix.lower()
@@ -87,6 +102,8 @@ class TransientClipPolicy:
                     f"allowed_suffixes: {suffix!r} must be a lower-case '.ext'"
                 )
         prefix = self.temp_prefix
+        if not isinstance(prefix, str):
+            raise TransientClipError(f"temp_prefix: string required, got {prefix!r}")
         if not prefix or "/" in prefix or "\\" in prefix or ".." in prefix:
             raise TransientClipError(
                 f"temp_prefix: plain name required, got {prefix!r}"
@@ -111,7 +128,7 @@ def load_transient_clip_policy(path: Path = SETTINGS_PATH) -> TransientClipPolic
         max_duration_s=raw["max_duration_s"],
         max_bytes=raw["max_bytes"],
         allowed_suffixes=frozenset(suffixes),
-        temp_prefix=str(raw["temp_prefix"]),
+        temp_prefix=raw["temp_prefix"],
     )
 
 
@@ -145,7 +162,9 @@ def _validated_receipt(
         raise TransientClipError(
             f"clip: {len(data)} bytes exceeds max_bytes {policy.max_bytes}"
         )
-    normalized = suffix.lower() if isinstance(suffix, str) else suffix
+    if not isinstance(suffix, str):
+        raise TransientClipError(f"suffix: string required, got {suffix!r}")
+    normalized = suffix.lower()
     if normalized not in policy.allowed_suffixes:
         raise TransientClipError(
             f"suffix: {suffix!r} not in {sorted(policy.allowed_suffixes)}"
@@ -163,11 +182,37 @@ def _validated_receipt(
     )
 
 
+def _normalized_text(text: str) -> str:
+    return text.replace("\\", "/").casefold()
+
+
+def _normalized_bytes(data: bytes) -> bytes:
+    return data.replace(b"\\", b"/").lower()
+
+
+def _slot_values(value: object) -> list[object]:
+    found: list[object] = []
+    for cls in type(value).__mro__:
+        slots = cls.__dict__.get("__slots__", ())
+        if isinstance(slots, str):
+            slots = (slots,)
+        for name in slots:
+            if name in ("__dict__", "__weakref__"):
+                continue
+            try:
+                found.append(getattr(value, name))
+            except AttributeError:
+                continue
+    return found
+
+
 def _references(
     value: object, marker: str, ancestors: frozenset[int] = frozenset()
 ) -> bool:
     if isinstance(value, (str, Path)):
-        return marker in str(value)
+        return _normalized_text(marker) in _normalized_text(str(value))
+    if isinstance(value, (bytes, bytearray)):
+        return _normalized_bytes(marker.encode()) in _normalized_bytes(bytes(value))
     if len(ancestors) >= MAX_SCAN_DEPTH:
         raise TransientClipError(
             "processor output is nested too deeply to prove it is free of the clip"
@@ -184,14 +229,27 @@ def _references(
         )
     if isinstance(value, (list, tuple, set, frozenset)):
         return any(_references(item, marker, nested) for item in value)
+    if hasattr(value, "__next__"):
+        raise TransientClipError(
+            "processor output is an iterator, so it cannot be proven free of the clip"
+        )
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return any(
             _references(getattr(value, field.name), marker, nested)
             for field in dataclasses.fields(value)
         )
-    if hasattr(value, "__dict__") and not isinstance(value, type):
-        return any(_references(item, marker, nested) for item in vars(value).values())
-    return False
+    if isinstance(value, type):
+        return False
+    stored: list[object] = []
+    if hasattr(value, "__dict__"):
+        try:
+            stored.extend(vars(value).values())
+        except TypeError as exc:
+            raise TransientClipError(
+                "processor output cannot be inspected for clip references"
+            ) from exc
+    stored.extend(_slot_values(value))
+    return any(_references(item, marker, nested) for item in stored)
 
 
 def process_transient_clip(
