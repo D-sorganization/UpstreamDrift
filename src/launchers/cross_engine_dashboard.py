@@ -1,7 +1,7 @@
 """Cross-Engine Perturbation Comparison Dashboard.
 
 Addresses GH2020: a PyQt6 dashboard (and optional CLI) to configure and run
-``CrossEnginePerturbationRunner`` across engines and chart results (Matplotlib).
+`CrossEnginePerturbationRunner` across engines and chart the results (Matplotlib).
 
 Features
 --------
@@ -19,7 +19,7 @@ Design by Contract
 DRY
 ---
 - The compute path (engines, comparison, CV, robustness) lives in
-  ``src.shared.python.analysis.cross_engine`` (issue #7455), shared with the web API.
+  `src.shared.python.analysis.cross_engine` (issue #7455), shared with the web API.
 - Style constants match existing dark-theme widgets in the codebase.
 """
 
