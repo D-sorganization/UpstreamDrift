@@ -122,6 +122,12 @@ def _so3(raw: Any, name: str) -> np.ndarray:
     return rot
 
 
+def _require_str(value: Any, name: str) -> str:
+    if not isinstance(value, str):
+        raise MeshCatAppearanceContractError(f"{name} must be a string")
+    return value
+
+
 def srgb_to_linear_rgb(
     srgb: Sequence[float] | np.ndarray,
 ) -> tuple[float, float, float]:
@@ -158,7 +164,10 @@ def build_meshcat_scene_descriptor(
         raise MeshCatAppearanceContractError("Invalid viewer or capture_id")
     if viewer not in _VIEWERS or cid not in _CAPTURES:
         raise MeshCatAppearanceContractError("Invalid viewer or capture_id")
-    if shared_spec.get("axes") != "z_up_rh" or shared_spec.get("units") != "SI_meters":
+    if (
+        _require_str(shared_spec.get("axes"), "axes") != "z_up_rh"
+        or _require_str(shared_spec.get("units"), "units") != "SI_meters"
+    ):
         raise MeshCatAppearanceContractError("Invalid axes or units")
     if (
         shared_spec.get("appearance_only") is not True
@@ -186,7 +195,11 @@ def build_meshcat_scene_descriptor(
     segments: dict[str, MeshCatSegmentVisual] = {}
     for name, tok in _SEG_TOKENS.items():
         cfg = raw_segs.get(name)
-        if not isinstance(cfg, Mapping) or cfg.get("material_token", tok) != tok:
+        if (
+            not isinstance(cfg, Mapping)
+            or _require_str(cfg.get("material_token", tok), f"{name}.material_token")
+            != tok
+        ):
             raise MeshCatAppearanceContractError(f"Segment {name!r} invalid")
         axes = _vec3(cfg.get("semi_axes_m"), f"{name}.semi_axes_m", pos=True)
         if name == "torso":
@@ -204,7 +217,11 @@ def build_meshcat_scene_descriptor(
         cfg = raw_cc0.get(slot)
         if cfg is None and slot == "headwear":
             continue
-        if not isinstance(cfg, Mapping) or cfg.get("license_spdx") != "CC0-1.0":
+        if (
+            not isinstance(cfg, Mapping)
+            or _require_str(cfg.get("license_spdx"), f"{slot}.license_spdx")
+            != "CC0-1.0"
+        ):
             raise MeshCatAppearanceContractError(f"{slot} must be CC0-1.0 mapping")
         rel = cfg.get("mesh_relpath")
         if (
@@ -236,7 +253,12 @@ def _validated_atol(atol: Any) -> float:
         atol, (int, float, np.integer, np.floating)
     ):
         raise MeshCatAppearanceContractError("atol must be a real non-bool number")
-    value = float(atol)
+    try:
+        value = float(atol)
+    except OverflowError as exc:
+        raise MeshCatAppearanceContractError(
+            f"atol must be finite and within [0, {_PARITY_ATOL_MAX}]"
+        ) from exc
     if not math.isfinite(value) or value < 0.0 or value > _PARITY_ATOL_MAX:
         raise MeshCatAppearanceContractError(
             f"atol must be finite and within [0, {_PARITY_ATOL_MAX}]"

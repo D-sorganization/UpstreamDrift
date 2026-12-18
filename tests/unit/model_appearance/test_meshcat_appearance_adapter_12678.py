@@ -150,6 +150,32 @@ def test_dbc_pre_coercion_and_geometry_guards_fail_closed(
         maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
 
 
+_STR_GATE_CASES = [
+    lambda s: s.update({"axes": np.array(["z_up_rh"])}),
+    lambda s: s.update({"axes": np.array(["z_up_rh", "x"])}),
+    lambda s: s.update({"units": np.array(["SI_meters"])}),
+    lambda s: s.update({"units": np.array(["SI_meters", "m"])}),
+    lambda s: s["segments_m"]["torso"].update({"material_token": np.array(["shirt"])}),
+    lambda s: s["segments_m"]["torso"].update(
+        {"material_token": np.array(["shirt", "x"])}
+    ),
+    lambda s: s["cc0_slots"]["head"].update({"license_spdx": np.array(["CC0-1.0"])}),
+    lambda s: s["cc0_slots"]["head"].update(
+        {"license_spdx": np.array(["CC0-1.0", "GPL"])}
+    ),
+]
+
+
+@pytest.mark.parametrize("mutator", _STR_GATE_CASES)
+def test_string_valued_gates_reject_non_str_entries_before_compare(
+    mutator,
+) -> None:
+    spec = copy.deepcopy(_shared_spec())
+    mutator(spec)
+    with pytest.raises(ERR):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
 def _descriptor_pair() -> tuple[maa.MeshCatSceneDescriptor, maa.MeshCatSceneDescriptor]:
     spec = _shared_spec()
     return (
@@ -197,7 +223,7 @@ def test_parity_requires_descriptor_instances(bad) -> None:
 
 @pytest.mark.parametrize(
     "bad_atol",
-    [-1.0, float("nan"), float("inf"), True, "1e-12", None, 1e-3, 1e9],
+    [-1.0, float("nan"), float("inf"), True, "1e-12", None, 1e-3, 1e9, 10**400],
 )
 def test_parity_atol_must_be_finite_non_negative_and_capped(bad_atol) -> None:
     drake, pin = _descriptor_pair()
