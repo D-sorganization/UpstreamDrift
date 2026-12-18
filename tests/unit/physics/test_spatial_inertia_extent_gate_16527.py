@@ -196,3 +196,37 @@ def test_ac06_deterministic_sha256_receipt_and_16387_hold_lock() -> None:
         payload["coordinate_frame"] == "z_up_rh" and payload["units"] == "SI",
         "Bad metadata",
     )
+
+
+def test_review_large_scale_rotational_ke_uses_scaled_tolerance() -> None:
+    """Frame invariance must hold for large magnitudes (roundoff only)."""
+    rng = np.random.default_rng(16527)
+    for _ in range(200):
+        q, _r = np.linalg.qr(rng.normal(size=(3, 3)))
+        if np.linalg.det(q) < 0.0:
+            q[:, 0] = -q[:, 0]
+        a = rng.normal(size=(3, 3)) * 1.0e3
+        inertia = a @ a.T + np.eye(3) * 1.0e3
+        omega = rng.normal(size=3) * 1.0e3
+        ke = compute_rotated_rotational_ke_j(q, inertia, omega)
+        _check(ke >= 0.0, "Rotational KE must be non-negative")
+
+
+def test_review_empty_audits_never_mark_epic_ready() -> None:
+    """A receipt with no inertia or extent audits must not be ready to close."""
+    receipt = build_spatial_rigor_receipt(
+        inertia_audits=(), extent_audits=(), rotational_ke_samples_j=()
+    )
+    _check(receipt.epic_ready_to_close is False, "Vacuous receipt marked ready")
+
+
+def test_review_degenerate_thin_rod_triangle_boundary_is_realizable() -> None:
+    """I3 == I1 + I2 is a physically realizable (planar) rigid-body boundary."""
+    audit = validate_spatial_inertia(
+        "thin_rod", 1.0, np.diag(np.array([0.01, 0.01, 0.02], dtype=np.float64))
+    )
+    _check(audit.passed is True, "Degenerate triangle boundary rejected")
+    with pytest.raises(InertiaTriangleInequalityError):
+        validate_spatial_inertia(
+            "bad", 1.0, np.diag(np.array([0.01, 0.01, 0.0201], dtype=np.float64))
+        )

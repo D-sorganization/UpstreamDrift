@@ -170,7 +170,9 @@ def validate_spatial_inertia(
     _req(l1 > 0.0, f"{link_name} not SPD ({l1})", InertiaTriangleInequalityError)
     margin = float(l1 + l2 - l3)
     msg = f"3D inertia triangle inequality violated for {link_name}: {margin}"
-    _req(margin > TOL, msg, InertiaTriangleInequalityError, margin)
+    # Rigid-body triangle law is I1 + I2 >= I3; equality is a realizable planar
+    # (thin-rod / lamina) boundary, so admit it within a magnitude-scaled bound.
+    _req(margin >= -TOL * max(1.0, l3), msg, InertiaTriangleInequalityError, margin)
     return SpatialInertiaAudit(link_name, mass, (l1, l2, l3), margin, True)
 
 
@@ -220,7 +222,12 @@ def compute_rotated_rotational_ke_j(
     ke_w = 0.5 * float(omega_w.T @ (rot @ inertia_b @ rot.T) @ omega_w)
     omega_b = rot.T @ omega_w
     ke_b = 0.5 * float(omega_b.T @ inertia_b @ omega_b)
-    _req(abs(ke_w - ke_b) <= TOL and ke_w >= 0.0, "Frame-invariance failed")
+    # Both forms are mathematically identical; bound roundoff relative to the
+    # magnitude scale |omega|^2 * ||I|| rather than with an absolute epsilon.
+    scale = float(omega_w @ omega_w) * float(np.linalg.norm(inertia_b))
+    inv_tol = TOL * max(1.0, scale)
+    _req(abs(ke_w - ke_b) <= inv_tol and ke_w >= -inv_tol, "Frame-invariance failed")
+    ke_w = max(ke_w, 0.0)
     return ke_w
 
 
@@ -256,6 +263,8 @@ def build_spatial_rigor_receipt(
     holds = tuple(str(h) for h in active_holds)
     ready = (
         len(holds) == 0
+        and len(inertia_audits) > 0
+        and len(extent_audits) > 0
         and all(a.passed for a in inertia_audits)
         and all(a.status == "VERIFIED" for a in extent_audits)
     )
