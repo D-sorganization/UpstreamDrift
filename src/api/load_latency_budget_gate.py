@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
@@ -13,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_MAX_EPOCH = 10**9
 SCHEMA_VERSION = "load-latency-receipt/1"
 _TERM = frozenset({"completed", "cancelled", "aborted_on_restart"})
 
@@ -62,7 +64,9 @@ def _rf64(vals: object, nm: str, min_len: int = 0) -> NDArray[np.float64]:
     if vals is None or isinstance(vals, (str, bytes)):
         raise LoadBudgetContractError(f"{nm} must be 1-D numeric")
     if not isinstance(vals, np.ndarray):
-        seq = list(vals)  # type: ignore[call-overload]
+        if not isinstance(vals, Iterable):
+            raise LoadBudgetContractError(f"{nm} must be 1-D numeric, not a scalar")
+        seq = list(vals)
         if any(isinstance(x, (bool, np.bool_)) for x in seq):
             raise LoadBudgetContractError(f"{nm} must not contain booleans")
         vals = np.asarray(seq)
@@ -73,6 +77,12 @@ def _rf64(vals: object, nm: str, min_len: int = 0) -> NDArray[np.float64]:
     if arr.size < min_len or not np.all(np.isfinite(arr)) or np.any(arr < 0.0):
         raise LoadBudgetContractError(f"{nm} violates length/finite/non-neg")
     arr[arr == 0.0] = 0.0
+    arr.setflags(write=False)
+    return arr
+
+
+def _ro(vals: list[float]) -> NDArray[np.float64]:
+    arr = np.array(vals, dtype=np.float64)
     arr.setflags(write=False)
     return arr
 
@@ -161,6 +171,8 @@ class CpuLoadAdmissionQueue:
         self._run: set[str] = set()
         self._q: deque[str] = deque()
         self._tk: dict[str, JobTicketV1] = {}
+        self._dur: list[float] = []
+        self._can: list[float] = []
 
     @property
     def epoch(self) -> int:
@@ -179,8 +191,18 @@ class CpuLoadAdmissionQueue:
 
     @property
     def orphaned_count(self) -> int:
-        """Number of orphaned jobs in the current epoch."""
+        """Total jobs drained by ``restart_epoch`` without completing, across all epochs."""
         return self._orph
+
+    @property
+    def completion_latencies_s(self) -> NDArray[np.float64]:
+        """Read-only copy of every validated ``complete`` duration, in completion order."""
+        return _ro(self._dur)
+
+    @property
+    def cancel_latencies_s(self) -> NDArray[np.float64]:
+        """Read-only copy of every validated ``cancel`` latency, in cancellation order."""
+        return _ro(self._can)
 
     def _get(self, jid_obj: object) -> JobTicketV1:
         jid = _rjid(jid_obj)
@@ -219,13 +241,14 @@ class CpuLoadAdmissionQueue:
     def complete(self, job_id: str, *, epoch: int, duration_s: float) -> JobTicketV1:
         """Complete a running job from the current epoch and promote the next queued job."""
         t = self._get(job_id)
-        ep = int(_rn(epoch, "epoch", 1, 10**9, True, True))
-        _rn(duration_s, "duration_s", 0.0, 86_400.0, False, True)
+        ep = int(_rn(epoch, "epoch", 1, _MAX_EPOCH, True, True))
+        dur = _rn(duration_s, "duration_s", 0.0, 86_400.0, False, True)
         if ep != self._ep or t.epoch != self._ep:
             raise StaleWorkerEpochError(f"Stale epoch {ep}; current is {self._ep}")
         if t.state != "running":
             raise JobLifecycleStateError(f"Cannot complete job in {t.state!r}")
         self._run.remove(t.job_id)
+        self._dur.append(dur)
         out = self._set(t.job_id, self._ep, "completed")
         self._promote()
         return out
@@ -233,9 +256,10 @@ class CpuLoadAdmissionQueue:
     def cancel(self, job_id: str, *, cancel_latency_s: float) -> JobTicketV1:
         """Cancel a running or queued job; a terminal job cannot be cancelled."""
         t = self._get(job_id)
-        _rn(cancel_latency_s, "cancel_latency_s", 0.0, 86_400.0, False, True)
+        lat = _rn(cancel_latency_s, "cancel_latency_s", 0.0, 86_400.0, False, True)
         if t.state in _TERM:
             raise JobLifecycleStateError(f"Cannot cancel job in {t.state!r}")
+        self._can.append(lat)
         if t.state == "running":
             self._run.remove(t.job_id)
             self._promote()
@@ -246,11 +270,14 @@ class CpuLoadAdmissionQueue:
     def restart_epoch(self) -> int:
         """Abort every running and queued job and start a new worker epoch."""
         prev = self._ep
-        for jid in (*self._run, *self._q):
+        if prev >= _MAX_EPOCH:
+            raise LoadBudgetContractError(f"epoch ceiling {_MAX_EPOCH} reached")
+        drained = (*self._run, *self._q)
+        for jid in drained:
             self._set(jid, prev, "aborted_on_restart")
         self._run.clear()
         self._q.clear()
-        self._ep, self._orph = prev + 1, 0
+        self._ep, self._orph = prev + 1, self._orph + len(drained)
         return self._ep
 
 
@@ -265,7 +292,7 @@ def evaluate_latency_budget(
     """Compute exact np.float64 quantiles, classify breaches, and seal receipt."""
     if not isinstance(config, LoadBudgetConfigV1):
         raise LoadBudgetContractError("config must be LoadBudgetConfigV1")
-    ep = int(_rn(worker_epoch, "worker_epoch", 1, 10**9, True, True))
+    ep = int(_rn(worker_epoch, "worker_epoch", 1, _MAX_EPOCH, True, True))
     o = int(_rn(orphaned_jobs, "orphaned_jobs", 0, 10**9, True, True))
     samples = _rf64(samples_s, "samples_s", config.min_samples)
     cancels = _rf64(cancel_latencies_s, "cancel_latencies_s", 0)

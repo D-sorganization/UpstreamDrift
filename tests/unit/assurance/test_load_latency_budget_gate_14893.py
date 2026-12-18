@@ -38,6 +38,11 @@ def test_tv01_pre_coercion_bool_nan_inf_and_inverted_budget_rejected() -> None:
     ):
         with pytest.raises(g.LoadBudgetContractError):
             _C(**kw)  # type: ignore[arg-type]
+    for scalar in (0.5, 3, np.float64(0.02), np.asarray(0.02)):
+        with pytest.raises(g.LoadBudgetContractError):
+            _EB(samples_s=scalar, cancel_latencies_s=(), config=_CFG)
+        with pytest.raises(g.LoadBudgetContractError):
+            _EB(samples_s=_s(), cancel_latencies_s=scalar, config=_CFG)
     for bad in (
         np.asarray([True] * 10, dtype=np.bool_),
         *(np.asarray([0.02] * 9 + [v], dtype=np.float64) for v in (np.nan, np.inf)),
@@ -78,10 +83,20 @@ def test_tv04_worker_restart_epoch_isolation_rejects_stale_commit() -> None:
     list(map(q.submit, ("job-old-1", "job-old-2")))
     _check(q.restart_epoch() == old_ep + 1, "Epoch did not increment by 1")
     cnts = (q.inflight_count, q.queued_count, q.orphaned_count)
-    _check(cnts == (0, 0, 0), "Leak")
+    _check(cnts == (0, 0, 2), f"Drained jobs must be counted as orphaned: {cnts}")
     _check(q.job_state("job-old-1") == "aborted_on_restart", "Expected aborted")
     with pytest.raises(g.StaleWorkerEpochError):
         q.complete("job-old-1", epoch=old_ep, duration_s=0.030)
+    q.submit("job-new-1")
+    q.restart_epoch()
+    _check(q.orphaned_count == 3, "orphaned_count must accumulate across restarts")
+    q.submit("job-cap")
+    q._ep = 10**9  # at the documented epoch ceiling
+    with pytest.raises(g.LoadBudgetContractError):
+        q.restart_epoch()
+    _check(
+        q.epoch == 10**9 and q.job_state("job-cap") == "running", "Mutated on refusal"
+    )
 
 
 def test_tv05_float64_p95_p99_quantiles_and_tail_breach_classification() -> None:
@@ -108,3 +123,29 @@ def test_tv06_canonical_receipt_neg_zero_normalization_and_tamper_guard() -> Non
     _check(g.verify_load_latency_receipt(r_neg) is True, "Valid receipt rejected")
     with pytest.raises(g.LoadReceiptTamperError):
         g.verify_load_latency_receipt(dataclasses.replace(r_neg, p99_s=0.050))
+
+
+def test_tv07_queue_records_its_own_latencies_and_feeds_the_budget_gate() -> None:
+    """The queue keeps the latencies it validates, so the gate is fed by measured values."""
+    q = _Q(_C(max_inflight=2, max_queued=2))
+    durs = [float(x) for x in _s(0.130)]
+    for k, d in enumerate(durs):
+        q.submit(f"job-{k}")
+        q.complete(f"job-{k}", epoch=q.epoch, duration_s=d)
+    q.submit("job-c")
+    q.cancel("job-c", cancel_latency_s=0.004)
+    _check(list(q.completion_latencies_s) == durs, "Completion latencies not recorded")
+    _check(list(q.cancel_latencies_s) == [0.004], "Cancel latency not recorded")
+    with pytest.raises(ValueError):
+        q.completion_latencies_s[0] = 9.0
+    q.submit("job-lost")
+    q.restart_epoch()
+    r = _EB(
+        samples_s=q.completion_latencies_s,
+        cancel_latencies_s=q.cancel_latencies_s,
+        config=_CFG,
+        worker_epoch=q.epoch,
+        orphaned_jobs=q.orphaned_count,
+    )
+    _check(r.breach_codes == ("ORPHANED_JOBS_DETECTED",), f"Got {r.breach_codes}")
+    _check(abs(r.p95_s - 0.080) <= 1e-12, "Queue-fed quantiles drifted")
