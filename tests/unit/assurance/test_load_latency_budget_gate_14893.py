@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -149,3 +150,24 @@ def test_tv07_queue_records_its_own_latencies_and_feeds_the_budget_gate() -> Non
     )
     _check(r.breach_codes == ("ORPHANED_JOBS_DETECTED",), f"Got {r.breach_codes}")
     _check(abs(r.p95_s - 0.080) <= 1e-12, "Queue-fed quantiles drifted")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda q: _C(max_inflight=10**400),
+        lambda q: _C(p95_budget_s=10**400),
+        lambda q: q.complete("a", epoch=1, duration_s=10**400),
+        lambda q: q.cancel("a", cancel_latency_s=10**400),
+    ],
+)
+def test_tv08_out_of_float_range_integers_raise_the_contract_error(
+    call: Callable[[g.CpuLoadAdmissionQueue], object],
+) -> None:
+    """A huge int must fail closed as LoadBudgetContractError, not leak OverflowError."""
+    q = _Q(_CFG)
+    q.submit("a")
+    with pytest.raises(g.LoadBudgetContractError) as exc:
+        call(q)
+    _check(not isinstance(exc.value, g.JobLifecycleStateError), "Wrong guard fired")
+    _check(q.job_state("a") == "running", "State mutated on refused input")

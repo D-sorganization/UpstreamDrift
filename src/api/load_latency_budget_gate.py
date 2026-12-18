@@ -54,7 +54,14 @@ def _rn(v: object, nm: str, lo: float, hi: float, ii: bool, ic: bool) -> float:
     if isinstance(v, (bool, np.bool_)) or not isinstance(v, t):
         raise LoadBudgetContractError(f"{nm} invalid type")
     # isinstance against the runtime tuple ``t`` above does not narrow ``v`` for mypy.
-    out = float(int(cast("int", v))) if ii else _nz(float(np.float64(cast("float", v))))
+    try:
+        out = (
+            float(int(cast("int", v)))
+            if ii
+            else _nz(float(np.float64(cast("float", v))))
+        )
+    except OverflowError as exc:
+        raise LoadBudgetContractError(f"{nm} outside float64 range") from exc
     if not math.isfinite(out) or not ((out >= lo if ic else out > lo) and out <= hi):
         raise LoadBudgetContractError(f"{nm} out of bounds: {out}")
     return out
