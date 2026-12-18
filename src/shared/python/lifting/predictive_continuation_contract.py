@@ -268,7 +268,13 @@ def _seal_payload(src: Any) -> dict[str, Any]:
 def verify_handoff_seal(bundle: Stage2HandoffBundle) -> bool:
     """Recompute the bundle digest; ``False`` (never raises) when it no longer matches."""
     _req(isinstance(bundle, Stage2HandoffBundle), "not a Stage2HandoffBundle")
-    return bool(bundle.handoff_sha256 == _seal_sha256(_seal_payload(bundle)))
+    try:
+        digest = _seal_sha256(_seal_payload(bundle))
+    except (TypeError, ValueError, OverflowError):
+        # A tampered field that is non-finite or not JSON-serialisable cannot
+        # match the seal written at construction: report a mismatch.
+        return False
+    return isinstance(bundle.handoff_sha256, str) and bundle.handoff_sha256 == digest
 
 
 def convert_kinematics_y_up_to_z_up(

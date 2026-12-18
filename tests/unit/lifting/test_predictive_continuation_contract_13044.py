@@ -205,3 +205,20 @@ def test_tv08_ledger_rejects_non_receipt_and_iteration_overrun() -> None:
     )
     with pytest.raises(ContinuationBudgetExceededError):
         validate_continuation_ledger(over_iters, policy=policy)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cumulative_wall_clock_s", float("nan")),
+        ("cumulative_wall_clock_s", float("inf")),
+        ("cumulative_iterations", object()),
+        ("handoff_sha256", None),
+    ],
+)
+def test_tv09_verify_seal_returns_false_never_raises_on_tamper(
+    field: str, value: object
+) -> None:
+    bundle = _single_joint_bundle(0.5)
+    object.__setattr__(bundle, field, value)
+    assert verify_handoff_seal(bundle) is False
