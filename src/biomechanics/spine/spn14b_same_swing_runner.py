@@ -297,9 +297,7 @@ class OpenSim46LumbarSwingAdapter:
         fj = osim.FreeJoint("free", bm.getGround(), z0, z0, bb, z0, z0)
         bm.addJoint(fj)
         kv, cv = osim.Vec3(st, st, st), osim.Vec3(100.0, 100.0, 100.0)
-        bm.addForce(
-            osim.BushingForce("b", "ground", z0, z0, "lumbar", z0, z0, kv, cv, z0, z0)
-        )
+        bm.addForce(osim.BushingForce("b", bm.getGround(), bb, kv, cv, z0, z0))
         ps, bs = pm.initSystem(), bm.initSystem()
         pm.realizePosition(ps)
         fj.getCoordinate(4).setValue(bs, y_eq)
