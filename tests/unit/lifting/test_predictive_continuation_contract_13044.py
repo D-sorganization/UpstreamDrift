@@ -43,7 +43,7 @@ def test_tv01_mesh_schedule_and_budget_enforcement() -> None:
     assert policy.mesh_intervals == (15, 31, 51)
     for bad_sched in ((10, 51), (25, 25, 51), (15, 45), (True, 51)):
         with pytest.raises(ContinuationContractError):
-            MeshContinuationPolicy(mesh_intervals=bad_sched)  # type: ignore[arg-type]
+            MeshContinuationPolicy(mesh_intervals=bad_sched)
 
     rungs_over_wall = (
         MeshRungReceipt(15, True, "Optimal", 400, 1e-6, 12.0, 5.0, 900.0),
@@ -141,10 +141,10 @@ def test_tv04_analytic_stage1_torque_to_stage2_muscle_handoff() -> None:
 def test_tv05_pre_coercion_bool_nan_inf_rejected_under_python_o() -> None:
     for bad in (True, np.bool_(False), np.nan, np.inf, -np.inf):
         with pytest.raises(ContinuationContractError):
-            MeshContinuationPolicy(max_total_wall_clock_s=bad)  # type: ignore[arg-type]
+            MeshContinuationPolicy(max_total_wall_clock_s=cast(Any, bad))
         with pytest.raises(ContinuationContractError):
             convert_kinematics_y_up_to_z_up(
-                np.array([[0.0, bad, 0.0]], dtype=object),  # type: ignore[arg-type]
+                np.array([[0.0, bad, 0.0]], dtype=object),
                 source_frame="y_up_rh",
             )
 
@@ -243,3 +243,47 @@ def test_tv10_overflow_int_rejected_as_contract_error(
         bundle = _single_joint_bundle(0.5)
         with pytest.raises(ContinuationContractError):
             replace(bundle, cumulative_wall_clock_s=cast(float, bad_int))
+
+
+_RAGGED = [[0.0]] * 15 + [[0.0, 1.0]]
+
+
+@pytest.mark.parametrize("field", ["q_rad", "u_rad_s", "tau_nm", "time_s"])
+def test_tv11_ragged_array_rejected_as_contract_error(field: str) -> None:
+    """A ragged list must raise the contract error, never numpy's raw ValueError."""
+    rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
+    zeros = np.zeros((16, 1), dtype=np.float64)
+    kwargs: dict[str, Any] = {
+        "time_s": np.linspace(0.0, 1.0, 16, dtype=np.float64),
+        "q_rad": zeros,
+        "u_rad_s": zeros,
+        "tau_nm": zeros,
+        "barbell_pos_m": np.zeros((16, 3), dtype=np.float64),
+        "source_frame": "y_up_rh",
+        "rungs": rungs,
+    }
+    kwargs[field] = _RAGGED
+    with pytest.raises(ContinuationContractError, match="ragged"):
+        Stage1ConvergedTrajectory(**kwargs)
+
+
+def test_tv11_ragged_moment_arm_matrix_rejected_as_contract_error() -> None:
+    rungs = (MeshRungReceipt(15, True, "Optimal", 10, 0.0, 0.0, 0.0, 1.0),)
+    zeros = np.zeros((16, 1), dtype=np.float64)
+    traj = Stage1ConvergedTrajectory(
+        time_s=np.linspace(0.0, 1.0, 16, dtype=np.float64),
+        q_rad=zeros,
+        u_rad_s=zeros,
+        tau_nm=zeros,
+        barbell_pos_m=np.zeros((16, 3), dtype=np.float64),
+        source_frame="y_up_rh",
+        rungs=rungs,
+    )
+    with pytest.raises(ContinuationContractError, match="ragged"):
+        build_stage2_initial_guess(
+            stage1=traj,
+            policy=_valid_policy(),
+            target_mesh_intervals=15,
+            moment_arm_matrix_m=cast(Any, [[0.05], [0.05, 0.1]]),
+            max_isometric_force_n=np.array([1000.0], dtype=np.float64),
+        )

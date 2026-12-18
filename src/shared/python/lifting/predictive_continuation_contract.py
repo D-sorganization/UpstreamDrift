@@ -79,7 +79,11 @@ def _f64_arr(
     val: Any, name: str, ndim: int | None = None, shape: tuple[int, ...] | None = None
 ) -> np.ndarray:
     _req(val is not None, f"{name} is None")
-    raw = np.asarray(val)
+    try:
+        raw = np.asarray(val)
+    except (TypeError, ValueError):
+        _req(False, f"{name} ragged or not array-like")
+        raise
     _req(raw.dtype != np.bool_, f"{name} bool dtype")
     if raw.dtype == object:
         for item in raw.flat:
