@@ -40,8 +40,9 @@ Integration Pattern (how shared tools are incorporated)
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -57,10 +58,37 @@ from src.shared.python.engine_core.checkpoint import StateCheckpoint
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.simulation_backends.zvcf_v2 import (
     AdapterCapability,
+    AffinePlantState,
+    ZvcfControlPartition,
     validated_fixed_state,
+    zvcf_control_partition,
 )
 
 logger = get_logger(__name__)
+
+# Actuated joints in the order of ``q`` and ``tau`` ([tau_shoulder, tau_wrist]).
+ACTUATOR_JOINTS: tuple[str, ...] = ("shoulder", "wrist")
+# ADR-0062 D4 actuator partition: the shoulder is the proximal set and the wrist
+# the distal set.
+PROXIMAL_DISTAL_JOINTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"proximal": ("shoulder",), "distal": ("wrist",)}
+)
+
+
+def proximal_distal_groups() -> Mapping[str, tuple[int, ...]]:
+    """Return the D4 partition as actuator indices, resolved by joint name.
+
+    Postcondition: a read-only mapping whose index sets cover
+    ``range(len(ACTUATOR_JOINTS))`` exactly once (``zvcf_control_partition``
+    re-checks the cover and raises ``ZvcfContractError`` otherwise).
+    """
+    return MappingProxyType(
+        {
+            part: tuple(ACTUATOR_JOINTS.index(joint) for joint in joints)
+            for part, joints in PROXIMAL_DISTAL_JOINTS.items()
+        }
+    )
+
 
 # ---------------------------------------------------------------------------
 # Lazy import guard
@@ -520,13 +548,40 @@ class GolfSwingPendulumEngine(BasePhysicsEngine):
         self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
         """ADR-0062 ``zvcf/2 = M(q)^-1 tau``; ``v`` cannot enter without constraints."""
+        mass, tau_arr = self._mass_and_tau_at("compute_zvcf_v2", q, v, tau)
+        return np.linalg.solve(mass, tau_arr)
+
+    def compute_zvcf_proximal_distal(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> ZvcfControlPartition:
+        """ADR-0062 D4: ``zvcf/2`` split into its proximal and distal parts.
+
+        With ``B = I`` the shoulder part is ``M^-1 (tau_0, 0)`` and the wrist part
+        ``M^-1 (0, tau_1)``; they sum to :meth:`compute_zvcf_v2`. Preconditions:
+        an initialised engine (``StateError``) and finite ``q``, ``v``, ``tau``
+        of shape ``(2,)`` (``ValueError``). The engine state is restored.
+        """
+        mass, tau_arr = self._mass_and_tau_at("compute_zvcf_proximal_distal", q, v, tau)
+        plant = AffinePlantState(mass=mass, actuation=np.eye(len(ACTUATOR_JOINTS)))
+        return zvcf_control_partition(
+            plant,
+            tau_arr,
+            proximal_distal_groups(),
+            capability=self.counterfactual_capability(),
+        )
+
+    def _mass_and_tau_at(
+        self, caller: str, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Validate a fixed state and return ``(M(q), tau)`` without moving the engine."""
         if not self._is_initialized:
-            raise StateError("compute_zvcf_v2: engine not initialized")
-        q_arr, v_arr, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+            raise StateError(f"{caller}: engine not initialized")
+        n = len(ACTUATOR_JOINTS)
+        q_arr, v_arr, tau_arr = validated_fixed_state(q, v, tau, nq=n, nv=n, n_act=n)
         orig = self._state.copy()
         try:
             self._state = np.concatenate([q_arr, v_arr])
-            return np.linalg.solve(self.compute_mass_matrix(), tau_arr)
+            return self.compute_mass_matrix(), tau_arr
         finally:
             self._state = orig
 

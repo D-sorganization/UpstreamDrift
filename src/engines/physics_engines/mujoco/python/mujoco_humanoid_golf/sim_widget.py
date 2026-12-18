@@ -283,7 +283,9 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         self.loader_thread.start()
 
     def _on_model_loaded_async(self, model: Any, data: Any, error_msg: str) -> None:
-        """Handle completion of async model loading."""
+        """Apply an async load result unless release_resources made it stale."""
+        if self.loader_thread is None or self.sender() is not self.loader_thread:
+            return  # finished after the widget was closed; do not revive it
         if error_msg:
             logger.error("Async load failed: %s", error_msg)
             self.label.setText(f"Error loading model: {error_msg}")
@@ -653,12 +655,14 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         Must run while the widget (and its GL context) is still alive, i.e.
         before Qt destroys it; otherwise the renderer is freed after its
         context and the process dies with an access violation (UD #12914).
-        Idempotent. Postcondition: ``self.renderer is None``.
+        Idempotent. Postcondition: ``renderer`` and ``loader_thread`` are None.
         """
         self.stop_simulation()
         thread = getattr(self, "loader_thread", None)
-        if thread is not None and thread.isRunning():
+        if thread is not None:
+            thread.setParent(self)  # outlives the join; its queued result is stale
             thread.wait(5000)
+        self.loader_thread = None
         release_renderer(self.renderer)
         self.renderer = None
 
