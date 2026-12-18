@@ -56,6 +56,7 @@ DOCK_FEATURES = (
 
 
 def default_settings() -> QSettings:
+    """The application's persistent ``QSettings`` store for layouts."""
     return QSettings(ORGANIZATION, APPLICATION)
 
 
@@ -67,6 +68,11 @@ class LayoutStore:
 
     def __init__(self, settings: QSettings | None = None) -> None:
         self._settings = settings if settings is not None else default_settings()
+
+    @property
+    def settings(self) -> QSettings:
+        """The store every tile preference shares (also the Simple/Advanced mode)."""
+        return self._settings
 
     @staticmethod
     def _check_name(name: str) -> None:
@@ -123,6 +129,7 @@ class LayoutStore:
             self._settings.endGroup()
 
     def delete(self, name: str) -> None:
+        """Remove the saved layout ``name``."""
         self._check_name(name)
         self._settings.remove(f"layouts/{name}")
         self._settings.sync()
@@ -171,6 +178,7 @@ class PaneDock(QDockWidget):
         self.activateWindow()
 
     def leave_fullscreen(self) -> None:
+        """Return a full-screen pane to where it was; no-op when none is."""
         if self._fullscreen_restore is None:
             return
         was_floating, geometry = self._fullscreen_restore
@@ -183,6 +191,7 @@ class PaneDock(QDockWidget):
         self.raise_()
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt API)
+        """Qt size hint widened to the preferred width when one is set."""
         hint = super().sizeHint()
         if self._preferred_width <= 0:
             return hint
@@ -303,6 +312,7 @@ class PaneHost(QMainWindow):
                 dock.show()
 
     def is_visible(self, key: str) -> bool:
+        """Whether the dock ``key`` is shown."""
         return not self.docks[key].isHidden()
 
     def set_visible(self, key: str, visible: bool) -> None:
@@ -311,9 +321,11 @@ class PaneHost(QMainWindow):
         self.docks[key].setVisible(visible)
 
     def is_floating(self, key: str) -> bool:
+        """Whether the dock ``key`` floats outside the window."""
         return self.docks[key].isFloating()
 
     def set_floating(self, key: str, floating: bool) -> None:
+        """Float the dock ``key`` (``True``) or dock it back (``False``)."""
         self.docks[key].setFloating(floating)
 
     def pop_out(self, key: str) -> None:
@@ -328,6 +340,7 @@ class PaneHost(QMainWindow):
             dock.activateWindow()
 
     def fullscreen(self, key: str) -> None:
+        """Show the live view or the dock ``key`` full screen."""
         if key == "live":
             self.central_view.fullscreen()
         else:
@@ -438,6 +451,7 @@ class LayoutBar(QWidget):
 
     # -- store <-> widgets ------------------------------------------------------
     def refresh(self) -> None:
+        """Reload the saved layout names, keeping the current choice."""
         current = self.combo.currentText()
         self.combo.clear()
         self.combo.addItems(self._store.names())
@@ -475,6 +489,7 @@ class LayoutBar(QWidget):
         return ok
 
     def delete(self, name: str) -> None:
+        """Delete the saved layout ``name`` and reload the list; blank is ignored."""
         if name:
             self._store.delete(name)
             self.refresh()
@@ -486,6 +501,7 @@ class LayoutBar(QWidget):
             self._store.save_extras(LAST_LAYOUT, self._extras.read())
 
     def restore_last(self) -> bool:
+        """Re-apply the layout saved on the last exit; ``True`` when it applied."""
         return self.apply(LAST_LAYOUT)
 
     # -- dialogs --------------------------------------------------------------------
