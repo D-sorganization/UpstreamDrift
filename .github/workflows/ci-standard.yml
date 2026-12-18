@@ -607,12 +607,20 @@ jobs:
       - name: Check for UI changes
         id: ui_changes
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --quiet "${{ github.event.pull_request.base.sha }}" HEAD -- ui; then
+          # Only real ui/ changes trigger the UI gate. Non-PR events must never
+          # force changed=true: that made live-network `npm audit` block every
+          # merge_group run (outages UD#11594, UD#16130).
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA" ;;
+            merge_group) base="$MG_BASE_SHA" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || git diff --quiet "$base" HEAD -- ui; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -632,8 +640,11 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # Live-network advisory lookups are non-deterministic, so this blocks on
+      # pull_request only; merge_group stays deterministic. Daily advisory
+      # reporting lives in ui-npm-audit-advisory.yml.
       - name: UI Security Audit
-        if: steps.ui_changes.outputs.changed == 'true'
+        if: github.event_name == 'pull_request' && steps.ui_changes.outputs.changed == 'true'
         working-directory: ui
         run: npm audit --audit-level=high
 

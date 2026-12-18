@@ -47,3 +47,7 @@ As of 2026-11-04. Public ready: no.
 - **not measured** means the metric was never computed for that fit.
 - Feedback-tracked forward dynamics is not open-loop replay; an animation or
   a low marker RMS does not establish physical acceptance.
+- A kinematic fit carries no forces or torques. To get them for a new best
+  match, follow
+  [Forces and Torques for a New Best Match](../../motion_pipeline/kinetic_match.md)
+  (#15685); the result is one null-space solution chosen by its settings.
