@@ -43,8 +43,12 @@ def _req_num(
         or (not is_int and not isinstance(v, (int, float, np.integer, np.floating)))
     ):
         raise TypeError(f"{name} invalid type")
-    out = int(v) if is_int else float(v)
-    if not math.isfinite(out) or (pos and out <= 0.0) or (not pos and out < min_v):
+    try:
+        out = int(v) if is_int else float(v)
+        finite = math.isfinite(out)
+    except OverflowError as exc:
+        raise LineageAdmissionContractError(f"{name} outside float64 range", v) from exc
+    if not finite or (pos and out <= 0.0) or (not pos and out < min_v):
         raise LineageAdmissionContractError(f"{name} out of range", out)
     return out if is_int else (0.0 if out == 0.0 else out)
 

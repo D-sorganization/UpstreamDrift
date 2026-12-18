@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import numpy as np
@@ -191,3 +192,26 @@ def test_receipt_replace_cannot_forge_admission() -> None:
     rec = _eval(_sub("mujoco"), _sub("drake"))
     with pytest.raises(g.LineageAdmissionContractError):
         replace(rec, admitted=True, reason_codes=("X",))
+
+
+_HUGE = 10**400
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: _anc(idx=_HUGE),
+        lambda: _tau(tot=_HUGE),
+        lambda: _tau(err=_HUGE),
+        lambda: _sub("drake", rmse=_HUGE),
+        lambda: _receipt(frame_count=_HUGE),
+        lambda: g.evaluate_lineage_parity_admission(
+            _sub("mujoco"), _sub("drake"), _tau(), H_TIP, _HUGE
+        ),
+    ],
+)
+def test_out_of_float_range_integers_raise_the_contract_error(
+    build: Callable[[], object],
+) -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        build()
