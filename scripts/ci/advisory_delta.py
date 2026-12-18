@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -31,6 +32,13 @@ from scripts.ci.check_pip_audit_waivers import (
 SEVERITIES: tuple[str, ...] = ("info", "low", "moderate", "high", "critical")
 DEFAULT_WAIVER_FILE = Path("scripts/config/npm_advisory_waivers.json")
 AUDIT_TIMEOUT_S = 300
+AUDIT_MAX_RETRIES = 2
+AUDIT_RETRY_DELAY_S = 5.0
+_TRANSIENT_RE = re.compile(
+    r"ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|"
+    r"\b5\d\d\b|network",
+    re.IGNORECASE,
+)
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 Finding = tuple[str, str]  # (advisory id, package)
@@ -128,21 +136,33 @@ def _git_show(repo: Path, rev: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def _audit_with_retries(root: Path) -> subprocess.CompletedProcess[str]:
+    """Run ``npm audit``; retry transient registry errors, fail closed on timeout."""
+    cmd = ["npm", "audit", "--package-lock-only", "--json"]
+    for attempt in range(AUDIT_MAX_RETRIES + 1):
+        try:
+            # Exit status 1 only means "vulnerabilities found"; JSON is the result.
+            result = subprocess.run(
+                cmd, cwd=root, capture_output=True, text=True, check=False,
+                timeout=AUDIT_TIMEOUT_S,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired as exc:
+            msg = f"npm audit timed out after {AUDIT_TIMEOUT_S}s"
+            raise AdvisoryDeltaError(msg) from exc
+        transient = not result.stdout.strip() and _TRANSIENT_RE.search(result.stderr)
+        if not transient or attempt == AUDIT_MAX_RETRIES:
+            break
+        time.sleep(AUDIT_RETRY_DELAY_S * (attempt + 1))
+    return result
+
+
 def _run_npm_audit(package_json: str, lockfile: str) -> dict[Finding, str]:
     """Audit one manifest/lockfile pair in a scratch directory (lock-only)."""
     with tempfile.TemporaryDirectory(prefix="advisory-delta-") as scratch:
         root = Path(scratch)
         (root / "package.json").write_text(package_json, encoding="utf-8")
         (root / "package-lock.json").write_text(lockfile, encoding="utf-8")
-        # Exit status 1 only means "vulnerabilities found"; the JSON is the result.
-        result = subprocess.run(
-            ["npm", "audit", "--package-lock-only", "--json"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=AUDIT_TIMEOUT_S,
-        )
+        result = _audit_with_retries(root)
     if not result.stdout.strip():
         raise AdvisoryDeltaError(
             f"npm audit produced no JSON (exit {result.returncode}): "
