@@ -10,7 +10,9 @@ import pytest
 from src.tools.capture_rig.exposure_and_labels import (
     DEFAULT_LABELS_PATH,
     REQUIRED_JARGON_KEYS,
+    AdvancedLabelCatalog,
     BindCachedExposureController,
+    BindCachedSliderSpec,
     CameraExposureSpec,
     ExposureContractError,
     compute_effective_max_exposure_us,
@@ -245,3 +247,87 @@ def test_unhashable_camera_id_raises_contract_error(
         ctrl.state(cast(str, bad_camera_id))
     with pytest.raises(ExposureContractError):
         ctrl.set_auto_exposure(cast(str, bad_camera_id), True)
+
+
+def test_tiny_finite_exposure_raises_contract_error() -> None:
+    with pytest.raises(ExposureContractError):
+        format_exposure_units(1e-310, 0.0)
+
+
+def test_sub_second_exposure_of_one_microsecond_still_renders_fraction() -> None:
+    readout = format_exposure_units(1.0, 0.0)
+    if readout.shutter_denominator != 1_000_000:
+        raise AssertionError(
+            f"Expected ~1/1000000 s for 1 us, got {readout.shutter_denominator}"
+        )
+
+
+def test_long_exposure_renders_seconds_instead_of_zero_denominator() -> None:
+    readout = format_exposure_units(2_000_000.0, 0.0)
+    if readout.shutter_denominator != 0:
+        raise AssertionError(
+            f"Expected no shutter fraction past 1 s, got {readout.shutter_denominator}"
+        )
+    if "~1/0" in readout.display_text or "2.00 s" not in readout.display_text:
+        raise AssertionError(
+            f"Unexpected long-exposure display: {readout.display_text!r}"
+        )
+
+
+def test_non_finite_slider_tick_count_raises_contract_error() -> None:
+    ctrl, _calls = _recording_controller()
+    tiny_exposure_step = CameraExposureSpec(
+        camera_id="tiny",
+        fps_hz=1.0,
+        min_exposure_us=1.0,
+        hw_max_exposure_us=1e6,
+        exposure_step_us=1e-310,
+        min_gain_db=0.0,
+        max_gain_db=24.0,
+        gain_step_db=0.5,
+    )
+    with pytest.raises(ExposureContractError):
+        ctrl.bind_camera(tiny_exposure_step)
+
+    tiny_gain_step = CameraExposureSpec(
+        camera_id="gainy",
+        fps_hz=1.0,
+        min_exposure_us=1.0,
+        hw_max_exposure_us=1e6,
+        exposure_step_us=50.0,
+        min_gain_db=0.0,
+        max_gain_db=1e308,
+        gain_step_db=1e-300,
+    )
+    with pytest.raises(ExposureContractError):
+        ctrl.bind_camera(tiny_gain_step)
+
+
+def test_unhashable_label_key_raises_contract_error() -> None:
+    catalog = load_advanced_label_catalog()
+    with pytest.raises(ExposureContractError):
+        catalog.resolve(cast(str, [1]))
+
+
+def test_hand_built_partial_label_catalog_raises_contract_error() -> None:
+    catalog = load_advanced_label_catalog()
+    partial = {key: catalog.resolve(key) for key in REQUIRED_JARGON_KEYS[:-1]}
+    with pytest.raises(ExposureContractError):
+        AdvancedLabelCatalog(partial)
+
+
+def test_non_string_slider_unit_raises_contract_error() -> None:
+    with pytest.raises(ExposureContractError):
+        BindCachedSliderSpec(cast(str, 5), 0.0, 10.0, 1.0, 10)
+
+
+def test_non_utf8_label_catalog_raises_contract_error(tmp_path: Path) -> None:
+    bad = tmp_path / "labels.json"
+    bad.write_bytes(b"\xff\xfe")
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(bad)
+
+
+def test_unreadable_label_catalog_path_raises_contract_error(tmp_path: Path) -> None:
+    with pytest.raises(ExposureContractError):
+        load_advanced_label_catalog(tmp_path)

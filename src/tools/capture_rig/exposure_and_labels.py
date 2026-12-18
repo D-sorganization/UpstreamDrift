@@ -48,6 +48,9 @@ DEFAULT_LABELS_PATH: Final[Path] = (
     Path(__file__).resolve().parents[2] / "config" / "capture_rig_advanced_labels.json"
 )
 _CAM_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# Above this a quantized slider stops being a UI control and the tick count is
+# almost certainly a degenerate step (e.g. 1e-310 us), not a real hardware range.
+_MAX_SLIDER_TICKS: Final[int] = 10_000_000
 _BAD_TOKENS: Final[tuple[str, ...]] = (
     "hacking-motion",
     "/users/",
@@ -87,6 +90,16 @@ def _req(
     return val
 
 
+def _tick_count(span: float, step: float, name: str) -> int:
+    """Return the inclusive slider tick count for ``span`` divided by ``step``."""
+    quotient = span / step
+    if not math.isfinite(quotient) or quotient > _MAX_SLIDER_TICKS:
+        raise ExposureContractError(
+            f"{name} tick count is not finite and bounded: {quotient!r}"
+        )
+    return int(math.floor(quotient))
+
+
 @dataclass(frozen=True, slots=True)
 class ExposureUnitReadout:
     """Canonical SI and operator-display exposure/gain readout."""
@@ -110,8 +123,8 @@ class BindCachedSliderSpec:
     tick_count: int
 
     def __post_init__(self) -> None:
-        if not self.unit:
-            raise ExposureContractError("slider unit must be non-empty")
+        if not isinstance(self.unit, str) or not self.unit:
+            raise ExposureContractError("slider unit must be a non-empty str")
         _req(self.min_value, "min_value")
         _req(self.max_value, "max_value", self.min_value, False)
         _req(self.step_value, "step_value", 0.0, False)
@@ -210,8 +223,18 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
         raise ExposureContractError(
             "SI exposure_s conversion violated precision invariant"
         )
-    denom = round(1.0 / exp_s)
-    text = f"{exp_ms:.2f} ms ({exp_us:.0f} us | ~1/{denom} s), Gain {gain:.1f} dB"
+    if exp_s >= 1.0:
+        # Past one second the "1/N s" fraction stops carrying information.
+        denom = 0
+        text = f"{exp_s:.2f} s ({exp_us:.0f} us), Gain {gain:.1f} dB"
+    else:
+        reciprocal = 1.0 / exp_s
+        if not math.isfinite(reciprocal):
+            raise ExposureContractError(
+                f"exposure_us too small to render a shutter fraction: {exp_us!r}"
+            )
+        denom = round(reciprocal)
+        text = f"{exp_ms:.2f} ms ({exp_us:.0f} us | ~1/{denom} s), Gain {gain:.1f} dB"
     return ExposureUnitReadout(exp_s, exp_ms, exp_us, denom, gain, text)
 
 
@@ -240,11 +263,11 @@ class BindCachedExposureController:
             raise ExposureContractError(
                 f"min_exposure_us ({spec.min_exposure_us}) >= eff_max ({eff_max})"
             )
-        exp_n = int(
-            math.floor((eff_max - spec.min_exposure_us) / spec.exposure_step_us)
+        exp_n = _tick_count(
+            eff_max - spec.min_exposure_us, spec.exposure_step_us, "exposure"
         )
-        gain_n = int(
-            math.floor((spec.max_gain_db - spec.min_gain_db) / spec.gain_step_db)
+        gain_n = _tick_count(
+            spec.max_gain_db - spec.min_gain_db, spec.gain_step_db, "gain"
         )
         binding = CameraExposureBinding(
             spec.camera_id,
@@ -357,7 +380,12 @@ class AdvancedLabelCatalog:
     """Validated lookup table for the 10 Advanced-mode jargon renames."""
 
     def __init__(self, entries: dict[str, AdvancedLabelEntry]) -> None:
-        self._entries = dict(entries)
+        catalog = dict(entries)
+        if set(catalog.keys()) != set(REQUIRED_JARGON_KEYS):
+            raise ExposureContractError("catalog keys must match REQUIRED_JARGON_KEYS")
+        if not all(isinstance(entry, AdvancedLabelEntry) for entry in catalog.values()):
+            raise ExposureContractError("catalog entries must be AdvancedLabelEntry")
+        self._entries = catalog
 
     def keys(self) -> tuple[str, ...]:
         """Return the catalog keys in insertion order."""
@@ -365,6 +393,10 @@ class AdvancedLabelCatalog:
 
     def resolve(self, key: str) -> AdvancedLabelEntry:
         """Return the entry for ``key`` or raise ``ExposureContractError``."""
+        if not isinstance(key, str):
+            raise ExposureContractError(
+                f"label key must be str, got {type(key).__name__}"
+            )
         if key not in self._entries:
             raise ExposureContractError(f"unknown Advanced label key: {key!r}")
         return self._entries[key]
@@ -375,7 +407,10 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
     target = DEFAULT_LABELS_PATH if path is None else path
     if not isinstance(target, Path) or not target.is_file():
         raise ExposureContractError(f"label catalog file not found: {target!r}")
-    raw = target.read_text(encoding="utf-8")
+    try:
+        raw = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ExposureContractError(f"label catalog could not be read: {exc}") from exc
     if any(tok in raw.lower() for tok in _BAD_TOKENS):
         raise ExposureContractError("forbidden private token in label catalog")
     try:
