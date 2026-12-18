@@ -60,8 +60,10 @@ def _req_sha(v: Any, name: str) -> str:
 
 
 def _freeze(arr: Any, name: str, ndim: int) -> np.ndarray:
-    if not isinstance(arr, np.ndarray) or arr.dtype.kind == "b":
-        raise TypeError(f"{name} must be non-bool ndarray")
+    if not isinstance(arr, np.ndarray) or arr.dtype.kind not in "fiu":
+        raise TypeError(
+            f"{name} must be a real numeric ndarray (not bool, complex or object)"
+        )
     if arr.ndim != ndim or arr.size == 0:
         raise LineageAdmissionContractError(f"{name} bad shape", arr.shape)
     out = np.array(arr, dtype=np.float64, copy=True)
@@ -188,6 +190,7 @@ class EngineFitSubmissionV1:
                 raise LineageAdmissionContextError("Candidate/ref shapes must match")
         if float(np.max(np.abs(self.timestamps_s - ref.timestamps_s))) > max_skew_s:
             raise LineageAdmissionContextError("Timestamp skew exceeds bound")
+        _check_quat_slices(quat_slices, self.q_rad.shape[1])
         qc = self.q_rad.copy() if quat_slices else self.q_rad
         for s, e in quat_slices:
             neg = np.sum(qc[:, s:e] * ref.q_rad[:, s:e], axis=1, keepdims=True) < 0
@@ -205,9 +208,32 @@ class EngineFitSubmissionV1:
         )
 
 
+def _check_quat_slices(slices: Any, width: int) -> None:
+    """Require disjoint in-range width-4 ``(start, stop)`` quaternion column slices."""
+    if not isinstance(slices, tuple):
+        raise LineageAdmissionContextError("quat slices must be a tuple", slices)
+    last = 0
+    for sl in sorted(slices, key=lambda x: x[0] if isinstance(x, tuple) and x else -1):
+        ok = (
+            isinstance(sl, tuple)
+            and len(sl) == 2
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in sl)
+        )
+        if not ok or not (last <= sl[0] and sl[1] - sl[0] == 4 and sl[1] <= width):
+            raise LineageAdmissionContextError(
+                f"quat slice must be a disjoint in-range 4-wide (start, stop) within {width}",
+                sl,
+            )
+        last = sl[1]
+
+
 @dataclass(frozen=True, slots=True)
 class LineageParityAdmissionReceiptV1:
-    """Sealed admission receipt with deterministic RFC-8259 SHA-256."""
+    """Sealed admission receipt with deterministic RFC-8259 SHA-256.
+
+    Fields are validated at construction. The seal is an unkeyed integrity digest: it
+    detects accidental edits, not a forger who recomputes it.
+    """
 
     admitted: bool
     reason_codes: tuple[str, ...]
@@ -225,8 +251,36 @@ class LineageParityAdmissionReceiptV1:
     receipt_sha256: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.admitted, bool):
+            raise TypeError("admitted must be bool")
+        rc = self.reason_codes
+        if not isinstance(rc, tuple) or not all(isinstance(c, str) and c for c in rc):
+            raise TypeError("reason_codes must be a tuple of non-empty str")
+        if self.admitted != (not rc):
+            raise LineageAdmissionContractError(
+                "admitted must equal (no reason_codes)", rc
+            )
+        if (
+            self.reference_engine_id != "mujoco"
+            or self.candidate_engine_id not in CANDIDATE_ENGINES
+        ):
+            raise LineageAdmissionContextError("Invalid receipt engine pair")
+        _req_num(self.frame_count, "frame_count", is_int=True, min_v=4)
+        for k in (
+            "q_pairwise_rms_rad",
+            "q_pairwise_max_rad",
+            "pos_pairwise_rms_m",
+            "terminal_pos_rms_m",
+            "max_torque_rel_err",
+        ):
+            _req_num(getattr(self, k), k)
+        _req_num(self.chain_index, "chain_index", is_int=True, min_v=1)
+        _req_sha(self.chain_tip_sha256, "chain_tip_sha256")
+        _req_sha(self.torque_receipt_sha256, "torque_receipt_sha256")
         if not self.receipt_sha256:
             object.__setattr__(self, "receipt_sha256", _digest_receipt(self))
+        else:
+            _req_sha(self.receipt_sha256, "receipt_sha256")
 
 
 def _digest_receipt(r: LineageParityAdmissionReceiptV1) -> str:
@@ -252,6 +306,15 @@ def evaluate_lineage_parity_admission(
     quat_wxyz_slices: tuple[tuple[int, int], ...] = (),
 ) -> LineageParityAdmissionReceiptV1:
     """Evaluate lineage-bound cross-engine parity and #10350 negative-control gate."""
+    for name, val, kind in (
+        ("reference", reference, EngineFitSubmissionV1),
+        ("candidate", candidate, EngineFitSubmissionV1),
+        ("torque_summary", torque_summary, BoundedTorqueSummaryV1),
+    ):
+        if not isinstance(val, kind):
+            raise TypeError(f"{name} must be {kind.__name__}, got {type(val).__name__}")
+    if policy is not None and not isinstance(policy, AdmissionPolicyV1):
+        raise TypeError("policy must be AdmissionPolicyV1 or None")
     if reference.engine_id != "mujoco" or candidate.engine_id not in CANDIDATE_ENGINES:
         raise LineageAdmissionContextError("Invalid reference/candidate engine pair")
     tip = _req_sha(expected_chain_tip_sha256, "tip")

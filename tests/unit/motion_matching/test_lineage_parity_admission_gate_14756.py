@@ -42,7 +42,9 @@ def test_tv01_nominal_admission_passes_and_seals_receipt() -> None:
     ok = (
         rec.admitted and not rec.reason_codes and g.verify_admission_receipt_sha256(rec)
     )
-    if not ok or g.verify_admission_receipt_sha256(replace(rec, admitted=False)):
+    if not ok or g.verify_admission_receipt_sha256(
+        replace(rec, q_pairwise_rms_rad=0.5)
+    ):
         raise AssertionError(f"Nominal receipt check failed: {rec}")
 
 
