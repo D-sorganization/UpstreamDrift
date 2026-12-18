@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -16,7 +18,7 @@ PINNED_SHA = "1" * 64
 IRON_SHA = "2" * 64
 
 
-def _prov_ok(payload: dict[str, object]) -> None:
+def _prov_ok(payload: Mapping[str, object]) -> None:
     if payload.get("lineage_ok") is not True:
         raise ValueError("check_swing_provenance rejected incomplete lineage")
 
@@ -146,7 +148,7 @@ def test_ac05_ac06_delegates_provenance_and_rejects_bool_nan_inf_pre_coercion() 
         )
     p0 = drv.contact_sheet_panels[0]
     for bad in (True, np.bool_(False), float("nan"), float("inf")):
-        bp = replace(p0, cross_engine_pose_spread_rad=bad)  # type: ignore[arg-type]
+        bp = replace(p0, cross_engine_pose_spread_rad=cast(Any, bad))
         with pytest.raises(g.R10StagingContractError):
             _build(
                 replace(drv, contact_sheet_panels=(bp, *drv.contact_sheet_panels[1:])),
@@ -183,3 +185,39 @@ def test_ac06_rejects_malformed_generated_at_as_contract_error(
             generated_at_utc=bad_stamp,
             provenance_validator=_prov_ok,
         )
+
+
+def test_ac07_validator_returning_false_fails_closed() -> None:
+    with pytest.raises(g.R10ProvenanceDelegationError):
+        g.build_r10_staging_manifest(
+            (_bundle("canonical_driver"), _bundle("canonical_7iron")),
+            pinned_driver_head_sha256=PINNED_SHA,
+            generated_at_utc="2026-12-17T12:00:00Z",
+            provenance_validator=cast(Any, lambda _p: False),
+        )
+
+
+def test_ac08_non_bundle_item_raises_contract_error() -> None:
+    with pytest.raises(g.R10StagingBundleError):
+        _build(_bundle("canonical_driver"), cast(Any, {}))
+
+
+def test_ac08_non_panel_item_raises_contract_error() -> None:
+    drv = _bundle("canonical_driver")
+    panels = (cast(Any, {}), *drv.contact_sheet_panels[1:])
+    with pytest.raises(g.R10ContactSheetParityError):
+        _build(replace(drv, contact_sheet_panels=panels), _bundle("canonical_7iron"))
+
+
+def test_ac08_non_tuple_keyframe_indices_raise_contract_error() -> None:
+    drv = _bundle("canonical_driver")
+    p0 = replace(drv.contact_sheet_panels[0], keyframe_indices=cast(Any, None))
+    panels = (p0, *drv.contact_sheet_panels[1:])
+    with pytest.raises(g.R10ContactSheetParityError):
+        _build(replace(drv, contact_sheet_panels=panels), _bundle("canonical_7iron"))
+
+
+def test_ac08_str_output_path_raises_contract_error() -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    with pytest.raises(g.R10StagingPathError):
+        g.write_r10_staging_manifest(m, cast(Any, "out.json"))

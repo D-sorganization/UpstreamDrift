@@ -196,7 +196,11 @@ def _validate_panels(
     panels: tuple[ContactSheetPanelSpecV1, ...],
 ) -> tuple[float, list[dict[str, object]]]:
     seen, max_spread, out = [], 0.0, []
+    if not isinstance(panels, tuple):
+        raise R10ContactSheetParityError("contact_sheet_panels must be a tuple")
     for p in panels:
+        if not isinstance(p, ContactSheetPanelSpecV1):
+            raise R10ContactSheetParityError("panel must be ContactSheetPanelSpecV1")
         seen.append(p.engine_id)
         rp = _staging_path(p.contact_sheet_relpath, "contact_sheet_relpath")
         base = rp.rsplit("/", 1)[-1]
@@ -207,6 +211,8 @@ def _validate_panels(
         if p.keyframe_labels != CANONICAL_KEYFRAMES:
             raise R10ContactSheetParityError("keyframe_labels mismatch")
         ix = p.keyframe_indices
+        if not isinstance(ix, tuple):
+            raise R10ContactSheetParityError("keyframe_indices must be a tuple")
         bad_ix = any(isinstance(i, bool) or not isinstance(i, int) for i in ix)
         if len(ix) != 5 or bad_ix or ix[0] < 0 or list(ix) != sorted(set(ix)):
             raise R10ContactSheetParityError("keyframe_indices invalid")
@@ -232,7 +238,9 @@ def _validate_panels(
 
 
 def _validate_bundle(
-    b: StagingClubBundleV1, pinned_sha: str, val: Callable[[Mapping[str, object]], None]
+    b: StagingClubBundleV1,
+    pinned_sha: str,
+    val: Callable[[Mapping[str, object]], object],
 ) -> dict[str, object]:
     if b.frame_id != "z_up_rh" or b.units != "SI":
         raise R10StagingBundleError("requires z_up_rh and SI")
@@ -256,9 +264,13 @@ def _validate_bundle(
     else:
         _asset_relpath(b.clubhead_asset_relpath, "clubhead_asset_relpath")
     try:
-        val(b.provenance_payload)
+        verdict = val(b.provenance_payload)
     except Exception as exc:
         raise R10ProvenanceDelegationError(f"provenance failed: {exc}") from exc
+    if verdict is not None:
+        raise R10ProvenanceDelegationError(
+            "provenance validator must raise on failure and return None", verdict
+        )
     max_spread, panels_out = _validate_panels(b.contact_sheet_panels)
     rec = asdict(b)
     rec.pop("club_id", None)
@@ -284,7 +296,7 @@ def build_r10_staging_manifest(
     generated_at_utc: str,
     write_mode: str = "staging_only",
     live_datastore_write_permitted: bool = False,
-    provenance_validator: Callable[[Mapping[str, object]], None] | None = None,
+    provenance_validator: Callable[[Mapping[str, object]], object] | None = None,
 ) -> R10StagingIngestManifestV1:
     """Validate paired canonical club bundles and seal an R10 staging-only manifest."""
     if write_mode != "staging_only" or live_datastore_write_permitted is not False:
@@ -302,6 +314,8 @@ def build_r10_staging_manifest(
         raise R10StagingBundleError("invalid generated_at_utc", generated_at_utc)
     val = provenance_validator or _default_provenance_validator
     blist = list(bundles)
+    if not all(isinstance(b, StagingClubBundleV1) for b in blist):
+        raise R10StagingBundleError("bundles must be StagingClubBundleV1 items")
     cids = [b.club_id for b in blist]
     if len(cids) != len(REQUIRED_CLUBS) or set(cids) != REQUIRED_CLUBS:
         raise R10StagingBundleError(f"clubs must match {sorted(REQUIRED_CLUBS)}", cids)
@@ -339,6 +353,8 @@ def write_r10_staging_manifest(
     """Atomically write a verified R10 staging manifest to ``output_path``."""
     if not verify_r10_staging_manifest_digest(manifest):
         raise R10StagingContractError("invalid manifest digest")
+    if not isinstance(output_path, Path):
+        raise R10StagingPathError("output_path must be pathlib.Path", output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, suffix=".tmp")
     tmp = Path(tmp_name)
