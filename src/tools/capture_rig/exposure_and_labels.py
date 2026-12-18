@@ -258,7 +258,10 @@ class BindCachedExposureController:
         self._states[spec.camera_id] = CameraExposureState(
             spec.camera_id, True, spec.min_exposure_us, 0, spec.min_gain_db, 0
         )
-        self._applied[spec.camera_id] = (True, 0, 0)
+        # The driver state is unknown until this controller writes it (it may have
+        # come up in manual, or kept a previous binding's ticks), so the next
+        # commit must always reach the hardware.
+        self._applied.pop(spec.camera_id, None)
         return binding
 
     def state(self, camera_id: str) -> CameraExposureState:

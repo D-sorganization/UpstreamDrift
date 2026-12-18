@@ -127,7 +127,7 @@ def test_ac05_advanced_label_catalog_covers_all_ten_jargon_terms() -> None:
 
 def test_ac06_dbc_rejects_bool_nan_and_private_tokens(tmp_path: Path) -> None:
     with pytest.raises(ExposureContractError):
-        format_exposure_units(True, 0.0)  # type: ignore[arg-type]
+        format_exposure_units(True, 0.0)
     with pytest.raises(ExposureContractError):
         compute_effective_max_exposure_us(float("nan"), 200.0)
 
@@ -140,3 +140,48 @@ def test_ac06_dbc_rejects_bool_nan_and_private_tokens(tmp_path: Path) -> None:
     )
     with pytest.raises(ExposureContractError):
         load_advanced_label_catalog(bad_json)
+
+
+def _face_on_spec(fps_hz: float) -> CameraExposureSpec:
+    return CameraExposureSpec(
+        camera_id="face_on",
+        fps_hz=fps_hz,
+        min_exposure_us=100.0,
+        hw_max_exposure_us=10_000.0,
+        exposure_step_us=50.0,
+        min_gain_db=0.0,
+        max_gain_db=24.0,
+        gain_step_db=0.5,
+    )
+
+
+def _recording_controller() -> tuple[
+    BindCachedExposureController, list[tuple[str, bool, float, float]]
+]:
+    calls: list[tuple[str, bool, float, float]] = []
+    ctrl = BindCachedExposureController(
+        apply_fn=lambda cam, auto, exp_us, gain_db: calls.append(
+            (cam, auto, exp_us, gain_db)
+        )
+    )
+    return ctrl, calls
+
+
+def test_first_commit_after_bind_writes_because_hardware_state_is_unknown() -> None:
+    ctrl, calls = _recording_controller()
+    ctrl.bind_camera(_face_on_spec(200.0))
+    ctrl.set_auto_exposure("face_on", True)
+    if len(calls) != 1 or calls[0][1] is not True:
+        raise AssertionError(f"Expected one auto-exposure write after bind: {calls}")
+
+
+def test_rebind_with_changed_spec_invalidates_the_write_cache() -> None:
+    ctrl, calls = _recording_controller()
+    ctrl.bind_camera(_face_on_spec(200.0))
+    ctrl.set_auto_exposure("face_on", False)
+    ctrl.set_exposure_tick("face_on", 28)
+    written = len(calls)
+    ctrl.bind_camera(_face_on_spec(100.0))
+    ctrl.set_auto_exposure("face_on", True)
+    if len(calls) != written + 1 or calls[-1][1] is not True:
+        raise AssertionError(f"Expected a fresh auto write after re-bind: {calls}")
