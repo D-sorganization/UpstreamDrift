@@ -394,6 +394,37 @@
       "activation_issue": null
     },
     {
+      "id": "DV-12755",
+      "title": "SPN-8c: Licensed Spine Model Inventory and Coupler/Stiffness Extraction (Bruno OS4 v2; Senteler 3-DOF and 30-DOF)",
+      "source_issue": "https://github.com/D-sorganization/UpstreamDrift/issues/12755",
+      "source_snapshot": "source-12755.json",
+      "record": "DV-12755.md",
+      "disposition": "split",
+      "kind": "external-review",
+      "status": "deferred",
+      "rationale": "The software pathway merged in #12896 and #16242, but the acceptance needs the two Senteler 2016 models, which only the owner can download, licence-accept and pin, and a run on the owner's OpenSim 4.6 workstation; CI can only skip with UNQUALIFIED, and a skip is not acceptance.",
+      "prerequisites": [
+        {
+          "name": "Owner-provided Senteler 2016 3-DOF and 30-DOF models from SimTK intervertebr_jr, with licence acceptance and SHA-256 pinning (#12749)",
+          "evidence": null
+        },
+        {
+          "name": "Owner workstation with OpenSim 4.6 and the repository .venv to run the inventory and the Bruno coupler-fraction report",
+          "evidence": null
+        }
+      ],
+      "acceptance": [
+        "On the owner workstation the three licensed models inventory with axis alignment within 1 degree per level, and the redacted output is pasted in the issue or PR.",
+        "Bruno's extracted regional fractions are reported against bruno2015_regional, with the redacted output pasted.",
+        "CI keeps skipping the licensed tests as UNQUALIFIED; a skipped test is never acceptance, and no SimTK file or transcribed value is committed."
+      ],
+      "board": {
+        "decision": "pending",
+        "evidence": null
+      },
+      "activation_issue": null
+    },
+    {
       "id": "DV-13061",
       "title": "Open-FP Force Plate Hardware Qualification for Measured Vertical GRF",
       "source_issue": "https://github.com/D-sorganization/UpstreamDrift/issues/13061",
