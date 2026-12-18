@@ -17,6 +17,7 @@ SCHEMA_ID = "nsx55_operator_gate_receipt_v1"
 TRACK_EXPORTED = "SNAPSHOT_EXPORTED_R2025B"
 TRACK_DEFERRED = "DEFERRED_VALIDATION"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_RELPATH = re.compile(r"^[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*$")
 _DEFERRED = {"MATLAB_R2025B_UNAVAILABLE", "EXPORTED_SNAPSHOT_NOT_PROVISIONED"}
 
 
@@ -93,6 +94,12 @@ class Nsx55OperatorGateReceiptV1:
     kinematic_constraint_inf: float | None = None
     failure_reasons: tuple[str, ...] = ()
     receipt_sha256: str = ""
+    # Provenance the verdict is bound to (sealed with the metrics): which export,
+    # of which .slx, with which operator arrays.
+    slx_relpath: str = ""
+    slx_sha256: str = ""
+    export_sha256: str | None = None
+    operator_sha256: str | None = None
 
 
 def _cz(value: float) -> float:
@@ -135,11 +142,27 @@ def _seal(rec: Nsx55OperatorGateReceiptV1) -> Nsx55OperatorGateReceiptV1:
     return replace(rec, receipt_sha256=_sha256(payload))
 
 
-def _hex64_ok(val: str | None) -> bool:
-    return val is not None and bool(_HEX64.fullmatch(val)) and val != EMPTY_SHA256
+def _hex64_ok(val: object) -> bool:
+    return isinstance(val, str) and bool(_HEX64.fullmatch(val)) and val != EMPTY_SHA256
+
+
+def _operator_digest(arrays: list[np.ndarray]) -> str:
+    """SHA-256 over the operator arrays (name order, shape, float64 bytes)."""
+    h = hashlib.sha256()
+    for arr in arrays:
+        h.update(repr(arr.shape).encode("ascii"))
+        h.update(np.ascontiguousarray(arr, dtype="<f8").tobytes())
+    return h.hexdigest()
 
 
 def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
+    if not isinstance(prov, Nsx55ProvenanceV1):
+        raise Nsx55ProvenanceQuarantineError("provenance must be Nsx55ProvenanceV1")
+    strs = (prov.matlab_release, prov.adapter_origin, prov.slx_relpath, prov.slx_sha256)
+    if not all(isinstance(v, str) for v in strs) or not (
+        prov.export_sha256 is None or isinstance(prov.export_sha256, str)
+    ):
+        raise Nsx55ProvenanceQuarantineError("provenance fields must be strings")
     if (prov.matlab_release, prov.frame_id, prov.units) != ("R2025b", "z_up_rh", "SI"):
         raise Nsx55ProvenanceQuarantineError("Expected R2025b, z_up_rh, and SI")
     if not prov.adapter_origin.strip() or "synthetic" in prov.adapter_origin.lower():
@@ -149,6 +172,7 @@ def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
     bad_u = any(s in lo for s in ("file://", "/users/", "/home/")) or ".." in rel.split(
         "/"
     )
+    bad_p = bad_p or not _RELPATH.fullmatch(rel)  # allow-list: rejects URLs, spaces
     if bad_p or bad_u or (len(rel) >= 2 and rel[1] == ":"):
         raise Nsx55ProvenanceQuarantineError(f"Invalid repo-relative .slx path: {rel}")
     if not _hex64_ok(prov.slx_sha256):
@@ -160,6 +184,8 @@ def _validate_provenance(prov: Nsx55ProvenanceV1, track: str) -> None:
 
 
 def _validate_ceilings(ceilings: Nsx55ToleranceCeilingsV1) -> None:
+    if not isinstance(ceilings, Nsx55ToleranceCeilingsV1):
+        raise Nsx55OperatorContractError("ceilings must be Nsx55ToleranceCeilingsV1")
     for k, lim in asdict(Nsx55ToleranceCeilingsV1()).items():
         val = _req_scalar(getattr(ceilings, k), k)
         if val <= 0.0 or val > lim:
@@ -208,10 +234,20 @@ def evaluate_nsx55_operator_gate(
         bad_d = catalog_id != "DV-12583" or deferred_reason not in _DEFERRED
         if bad_d or not requires_owner_workstation_r2025b or operators is not None:
             raise Nsx55DeferredContractError("Invalid DV-12583 deferred contract")
-        return _seal(Nsx55OperatorGateReceiptV1(SCHEMA_ID, track, True, False))
+        return _seal(
+            Nsx55OperatorGateReceiptV1(
+                SCHEMA_ID,
+                track,
+                True,
+                False,
+                slx_relpath=provenance.slx_relpath,
+                slx_sha256=provenance.slx_sha256,
+            )
+        )
     if operators is None:
         raise Nsx55OperatorContractError("Track A requires non-None operators")
-    m_mat, h_vec, j_c, jdot_v, b_mat, tau, a_exp, u_probe = _unpack_bundle(operators)
+    arrays = _unpack_bundle(operators)
+    m_mat, h_vec, j_c, jdot_v, b_mat, tau, a_exp, u_probe = arrays
     m_inv = np.linalg.inv(m_mat)
     g_inv = np.linalg.inv(j_c @ m_inv @ j_c.T)
     p_mat = np.eye(m_mat.shape[0], dtype=np.float64) - m_inv @ j_c.T @ g_inv @ j_c
@@ -247,6 +283,10 @@ def evaluate_nsx55_operator_gate(
         aff_inf,
         kin_inf,
         tuple(reasons),
+        slx_relpath=provenance.slx_relpath,
+        slx_sha256=provenance.slx_sha256,
+        export_sha256=provenance.export_sha256,
+        operator_sha256=_operator_digest(arrays),
     )
     return _seal(rec)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -146,3 +147,62 @@ def test_ac2_ac5_rejects_bool_nan_non_spd_rank_deficiency_and_widening() -> None
     _check(
         "ZVCF_AFFINE_CLOSURE_EXCEEDED" in breach.failure_reasons, "Missing breach code"
     )
+
+
+def test_track_a_receipt_is_bound_to_the_export_it_certifies() -> None:
+    """Different slx/export provenance must give a different seal."""
+    ops = _valid_bundle()
+    first = _eval_a(ops)
+    other = _eval_a(
+        ops,
+        Nsx55ProvenanceV1(
+            "R2025b",
+            "simscape_r2025b_batch_exporter",
+            "other/b.slx",
+            "c" * 64,
+            "d" * 64,
+        ),
+    )
+    _check(first.receipt_sha256 != other.receipt_sha256, "seal ignores provenance")
+    _check(
+        first.slx_sha256 == VALID_SHA_A and first.export_sha256 == VALID_SHA_B, "bound"
+    )
+    _check(first.slx_relpath == _valid_prov().slx_relpath, "slx_relpath bound")
+    _check(len(first.operator_sha256 or "") == 64, "operator digest sealed")
+    changed = replace(ops, tau=np.array([4.0, 0.5], dtype=np.float64))
+    _check(_eval_a(changed).operator_sha256 != first.operator_sha256, "operator digest")
+    _check(verify_operator_gate_digest(first), "seal verifies")
+    _check(
+        not verify_operator_gate_digest(replace(first, slx_sha256="e" * 64)), "tamper"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"adapter_origin": 7},
+        {"slx_relpath": 7},
+        {"slx_sha256": 7},
+        {"export_sha256": 7},
+        {"slx_relpath": "https://evil.example/x.slx"},
+        {"slx_relpath": "models/a b.slx"},
+        {"slx_relpath": "ftp://host/x.slx"},
+    ],
+)
+def test_provenance_fields_are_typed_and_the_path_is_an_allow_list(
+    bad: dict[str, Any],
+) -> None:
+    prov = replace(_valid_prov(), **bad)
+    with pytest.raises(Nsx55ProvenanceQuarantineError):
+        _eval_a(_valid_bundle(), prov)
+
+
+def test_non_dataclass_arguments_raise_the_contract_error() -> None:
+    with pytest.raises(Nsx55OperatorContractError):
+        _eval_a(_valid_bundle(), ceilings="x")
+    with pytest.raises(Nsx55OperatorContractError):
+        evaluate_nsx55_operator_gate(
+            track="SNAPSHOT_EXPORTED_R2025B",
+            provenance=cast(Any, None),
+            operators=_valid_bundle(),
+        )
