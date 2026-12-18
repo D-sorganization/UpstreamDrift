@@ -1,0 +1,186 @@
+{
+  "schema_version": "cmu-subject64-marker-map/1",
+  "issue_ref": "#15786",
+  "trial_kind_source": "data/cmu_mocap/subject_64/README.md trial-to-motion table; each trial pinned to the sha256 of its committed C3D file.",
+  "sample_rate_hz": 120.0,
+  "default_time_alignment": "address",
+  "default_time_alignment_basis": "Address alignment over the trial's own duration keeps the whole capture (backswing included); an impact-aligned fixed window drops the backswing (#15786 review 6381148277).",
+  "min_valid_frame_fraction": 0.95,
+  "min_valid_frame_fraction_basis": "Every committed Subject 64 trial loads at 1.000 valid frames with the default window; 0.95 admits a few gap-filled edge frames while rejecting a window that runs past the data.",
+  "source_up_axis": "+z",
+  "source_up_axis_basis": "Raw 64_01.c3d is Z-up: mean LFHD z 1.557 m, C7 z 1.475 m, LTOE z 0.034 m.",
+  "orientation_upper_targets": ["LShoulderTop", "RShoulderTop"],
+  "orientation_lower_targets": ["LAnkleOut", "RAnkleOut"],
+  "club_markers": ["Subject1:WEP1", "Subject1:WEP2", "Subject1:WEP3"],
+  "marker_map": {
+    "Subject1:LFWT": {
+      "target": "WaistLeft",
+      "basis": "WaistLeft is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU LFWT is the left front waist (anterior superior iliac spine) marker."
+    },
+    "Subject1:RFWT": {
+      "target": "WaistRight",
+      "basis": "WaistRight is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU RFWT is the right front waist (anterior superior iliac spine) marker."
+    },
+    "Subject1:LBWT": {
+      "target": "WaistLBack",
+      "basis": "WaistLBack is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU LBWT is the left back waist (posterior superior iliac spine) marker."
+    },
+    "Subject1:RBWT": {
+      "target": "WaistRBack",
+      "basis": "WaistRBack is a source marker of the pelvis joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of front waist markers and back waist markers\"); CMU RBWT is the right back waist (posterior superior iliac spine) marker."
+    },
+    "Subject1:C7": {
+      "target": "BackTop",
+      "basis": "BackTop is a source marker of the neck joint centre in src/config/cov_landmark_correspondence.json (derivation: \"BackTop C7 spinous process marker translated anterior-superior toward cervical joint centre\"); CMU C7 is the seventh cervical spinous process marker."
+    },
+    "Subject1:LSHO": {
+      "target": "LShoulderTop",
+      "basis": "LShoulderTop is a source marker of the left_shoulder joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LShoulderTop acromion marker shifted downward by shoulder drop in thorax frame\"); CMU LSHO is the acromio-clavicular (acromion) marker."
+    },
+    "Subject1:LUPA": {
+      "target": "LUArmHigh",
+      "basis": "LUArmHigh is the marker itself in src/config/cov_landmark_correspondence.json excluded_mappings (rationale: \"Humeral tracking marker to resolve axial arm twist; no anatomical keypoint in 2D detectors\"); CMU LUPA is the lateral upper-arm (humeral) tracking marker."
+    },
+    "Subject1:LELB": {
+      "target": "LElbowOut",
+      "basis": "LElbowOut is a source marker of the left_elbow joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LElbowOut lateral epicondyle marker proxy\"); CMU LELB is the lateral humeral epicondyle marker."
+    },
+    "Subject1:LWRB": {
+      "target": "LWristTop",
+      "basis": "LWristTop is a source marker of the left_wrist joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LWristTop distal radius/ulna surface marker proxy\"); CMU LWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
+    },
+    "Subject1:LKNE": {
+      "target": "LKneeOut",
+      "basis": "LKneeOut is a source marker of the left_knee joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LKneeOut lateral epicondyle marker shifted inset toward body midline\"); CMU LKNE is the lateral femoral epicondyle marker."
+    },
+    "Subject1:LANK": {
+      "target": "LAnkleOut",
+      "basis": "LAnkleOut is a source marker of the left_ankle joint centre in src/config/cov_landmark_correspondence.json (derivation: \"LAnkleOut lateral malleolus marker shifted inset toward body midline\"); CMU LANK is the lateral malleolus marker."
+    },
+    "Subject1:LTOE": {
+      "target": "LToeIn",
+      "basis": "LToeIn is a source marker of the left_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU LTOE is the second metatarsal head marker, the medial one of the pair."
+    },
+    "Subject1:LMT5": {
+      "target": "LToeOut",
+      "basis": "LToeOut is a source marker of the left_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU LMT5 is the fifth metatarsal head marker, the lateral one of the pair."
+    },
+    "Subject1:RSHO": {
+      "target": "RShoulderTop",
+      "basis": "RShoulderTop is a source marker of the right_shoulder joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RShoulderTop acromion marker shifted downward by shoulder drop (reconstructed via RShoulderBack when top is occluded)\"); CMU RSHO is the acromio-clavicular (acromion) marker."
+    },
+    "Subject1:RUPA": {
+      "target": "RUArmHigh",
+      "basis": "RUArmHigh is the marker itself in src/config/cov_landmark_correspondence.json excluded_mappings (rationale: \"Humeral tracking marker to resolve axial arm twist; no anatomical keypoint in 2D detectors\"); CMU RUPA is the lateral upper-arm (humeral) tracking marker."
+    },
+    "Subject1:RELB": {
+      "target": "RElbowOut",
+      "basis": "RElbowOut is a source marker of the right_elbow joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RElbowOut lateral epicondyle marker proxy\"); CMU RELB is the lateral humeral epicondyle marker."
+    },
+    "Subject1:RWRB": {
+      "target": "RWristTop",
+      "basis": "RWristTop is a source marker of the right_wrist joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RWristTop distal radius/ulna surface marker proxy\"); CMU RWRB is the ulnar-styloid wrist-bar marker on the distal ulna."
+    },
+    "Subject1:RKNE": {
+      "target": "RKneeOut",
+      "basis": "RKneeOut is a source marker of the right_knee joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RKneeOut lateral epicondyle marker shifted inset toward body midline\"); CMU RKNE is the lateral femoral epicondyle marker."
+    },
+    "Subject1:RANK": {
+      "target": "RAnkleOut",
+      "basis": "RAnkleOut is a source marker of the right_ankle joint centre in src/config/cov_landmark_correspondence.json (derivation: \"RAnkleOut lateral malleolus marker shifted inset toward body midline\"); CMU RANK is the lateral malleolus marker."
+    },
+    "Subject1:RTOE": {
+      "target": "RToeIn",
+      "basis": "RToeIn is a source marker of the right_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU RTOE is the second metatarsal head marker, the medial one of the pair."
+    },
+    "Subject1:RMT5": {
+      "target": "RToeOut",
+      "basis": "RToeOut is a source marker of the right_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU RMT5 is the fifth metatarsal head marker, the lateral one of the pair."
+    }
+  },
+  "unmapped_reasons": {
+    "Subject1:LFHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
+    "Subject1:RFHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
+    "Subject1:LBHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
+    "Subject1:RBHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
+    "Subject1:T10": "Midline tenth thoracic spinous process. The canonical BackLeft/BackRight are scapular tracking markers, so a midline marker is not a correspondence.",
+    "Subject1:RBAC": "Right scapula offset marker with no left counterpart in this set. Mapping only BackRight would make the map one-sided.",
+    "Subject1:CLAV": "Jugular notch (clavicle) marker; no canonical BodyTarget target.",
+    "Subject1:STRN": "Xiphoid process (sternum) marker; no canonical BodyTarget target.",
+    "Subject1:LWRA": "Radial-styloid wrist-bar marker. LWristTop is a single target already taken by LWRB; LWRA is kept as the unused alternate.",
+    "Subject1:LFRM": "Forearm tracking marker; no canonical BodyTarget target.",
+    "Subject1:LFIN": "Hand (second metacarpal head) marker; no canonical BodyTarget target.",
+    "Subject1:LTHI": "Lateral thigh tracking marker; no canonical BodyTarget target.",
+    "Subject1:LSHN": "Lateral shank tracking marker; no canonical BodyTarget target.",
+    "Subject1:LHEE": "Calcaneus (heel) marker; no canonical BodyTarget target.",
+    "Subject1:RWRA": "Radial-styloid wrist-bar marker. RWristTop is a single target already taken by RWRB; RWRA is kept as the unused alternate.",
+    "Subject1:RFRM": "Forearm tracking marker; no canonical BodyTarget target.",
+    "Subject1:RFIN": "Hand (second metacarpal head) marker; no canonical BodyTarget target.",
+    "Subject1:RTHI": "Lateral thigh tracking marker; no canonical BodyTarget target.",
+    "Subject1:RSHN": "Lateral shank tracking marker; no canonical BodyTarget target.",
+    "Subject1:RHEE": "Calcaneus (heel) marker; no canonical BodyTarget target.",
+    "Subject1:RHEE-1": "Duplicate RHEE label present only in 64_01; no canonical BodyTarget target."
+  },
+  "trials": {
+    "64_01": {
+      "kind": "golf_swing",
+      "sha256": "bfa60767b82a07a4494a988a0d35621187963c269e4a019d29fd1133cc065648"
+    },
+    "64_02": {
+      "kind": "golf_swing",
+      "sha256": "655bb604bcb6d1e3429e71f7542a5f8f5dc851355e6be6bfd647d8573626861f"
+    },
+    "64_03": {
+      "kind": "golf_swing",
+      "sha256": "469f05691852272243f0cb6fd843f0f7fe65b8c7f123d48050ca5a8b725918ef"
+    },
+    "64_04": {
+      "kind": "golf_swing",
+      "sha256": "7a055340c59b573864395f0494e675996bc66839ecd056e1566c24a8f1ed5e38"
+    },
+    "64_05": {
+      "kind": "golf_swing",
+      "sha256": "23fb2277e040200741a4c958292e79183a85789e167f86f47614ba07094e886c"
+    },
+    "64_06": {
+      "kind": "golf_swing",
+      "sha256": "ace6397ca3f305d70720dea3b53952c947b52bc3dfa518bd943e0f16048bd9a0"
+    },
+    "64_07": {
+      "kind": "golf_swing",
+      "sha256": "2e06f6d73a6f4b0de5157354948f66bb326998ab58e25966aca3f058447fb4c5"
+    },
+    "64_08": {
+      "kind": "golf_swing",
+      "sha256": "351b34f3f84f1bc19c04f4fd4f278264b29edfb84fcfdff477f51ec15fdfdcdc"
+    },
+    "64_09": {
+      "kind": "golf_swing",
+      "sha256": "fe40834b57ad5c287467e4d2672b17e0c35ae4e7f34c27dd5fff3f138bde05cc"
+    },
+    "64_10": {
+      "kind": "golf_swing",
+      "sha256": "0d9b87c56064524461ac1facb8d31641167ca2ba53d25cd012578fc1fe9b67b7"
+    },
+    "64_11": {
+      "kind": "putt",
+      "sha256": "e6b67989c9377ecd0d8016aa3ed3f068dad0befc98bbd0a7a5f32d15eb874043"
+    },
+    "64_12": {
+      "kind": "putt",
+      "sha256": "c4810cbbd267d02c73cac263fb9db3a5842bdeba8cfd5d00ac3269458267cd45"
+    },
+    "64_13": {
+      "kind": "putt",
+      "sha256": "2adda1172a7becbb7d20e73118d1acaef24acb1a5a806dece308fe1924bc247b"
+    },
+    "64_14": {
+      "kind": "putt",
+      "sha256": "c0a6e79c8c772b50be0e4fb6c11c8fd236e147a0880398fca8e7d9878921f04e"
+    },
+    "64_15": {
+      "kind": "putt",
+      "sha256": "45bfc659fc2a5d13e0c9c0641055ce34e85411db80a8313decde59bcaac325fe"
+    }
+  }
+}
