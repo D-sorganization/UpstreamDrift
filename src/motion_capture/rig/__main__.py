@@ -37,6 +37,8 @@ Commands:
   estimator produced every view.
 - ``doctor --out DIR [--plan P] [--json]``: preflight a bay session; one
   physical action per problem. Exit 0 ok, 1 warning, 2 failure.
+- ``launch --out DIR [--plan P] [--settings S]``: run ``doctor``, then start the
+  Capture Rig window only when the settings allow that exit code (2 never starts).
 - ``record ... --hackmotion``: also run the hacking-motion wrist app as a
   supervised sidecar (API v1, 127.0.0.1:8765) for one take; the manifest gains
   an ``imu`` block with the wrist verdict and ADR-0041 timing quality (#16853).
@@ -74,6 +76,7 @@ from ._cli_parsers import (
 )
 from .bundle import MANIFEST_FILE, build_index, check_bundle, write_bundle
 from .doctor import add_doctor_parser, cmd_doctor
+from .launcher import add_launch_parser, cmd_launch
 from .plan import CameraControls, RigPlan, check_plan, parse_mode
 from .probe import RecordingProbe, probe_recording
 from .proxy import DEFAULT_CRF, DEFAULT_ENCODER, ENCODERS, make_proxies
@@ -225,6 +228,7 @@ def _add_offline_parsers(sub: Any) -> None:
     _add_coaching_parsers(sub)
     _add_model_parsers(sub)
     add_doctor_parser(sub)
+    add_launch_parser(sub)
     ana = sub.add_parser("analyze", help="2-D events and tempo per ingested view")
     ana.add_argument("--session", type=Path, required=True)
     ana.add_argument("--observations", default="observations", help="set directory")
@@ -1149,6 +1153,7 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "multipicture": cmd_multipicture,
     "reliability": cmd_reliability,
     "doctor": cmd_doctor,
+    "launch": cmd_launch,
 }
 
 
