@@ -266,6 +266,21 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
     return DataExtractionAuditReport(blocks=tuple(blocks), owner_action_keys=owner_keys)
 
 
+def _parse_json_block(raw: str, block_index: int) -> dict[str, Any]:
+    """Parse one ````json`` citation block, failing closed on malformed input."""
+    try:
+        parsed: Any = json.loads(raw)
+    except (json.JSONDecodeError, ValueError) as err:
+        raise ProvenanceValidationError(
+            f"block {block_index}: invalid JSON ({err})"
+        ) from err
+    _check(
+        isinstance(parsed, dict),
+        f"block {block_index}: JSON block must be an object",
+    )
+    return parsed
+
+
 def _audit_live_json_extraction(
     text: str, base_dir: Path | None = None
 ) -> DataExtractionAuditReport:
@@ -293,17 +308,7 @@ def _audit_live_json_extraction(
     blocks: list[CitationBlockProvenance] = []
     owner_keys: set[str] = set()
     for block_index, raw in enumerate(raw_blocks, start=1):
-        try:
-            parsed: Any = json.loads(raw)
-        except (json.JSONDecodeError, ValueError) as err:
-            raise ProvenanceValidationError(
-                f"block {block_index}: invalid JSON ({err})"
-            ) from err
-        _check(
-            isinstance(parsed, dict),
-            f"block {block_index}: JSON block must be an object",
-        )
-        data: dict[str, Any] = parsed
+        data = _parse_json_block(raw, block_index)
         sid, tid = str(data.get("source_id", "")), str(data.get("table_id", ""))
         key, doi, loc = f"{sid}:{tid}", dois.get(sid, ""), str(data.get("locator", ""))
         _check(
