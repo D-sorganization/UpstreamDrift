@@ -191,7 +191,7 @@ def _read_json(path: Path, lbl: str) -> dict[str, Any]:
     require(path.is_file(), f"Missing: {lbl}")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise SimscapeEvidenceBundleError(f"Bad JSON: {lbl}") from exc
     return _as_dict(data, lbl)
 
@@ -277,17 +277,20 @@ def _validate_receipt(
     for item_id in ids:
         require(res.get(item_id) == "VERIFIED_R2025B", f"Unverified: {item_id}")
 
-    ss_px = read_verified_png_ihdr(
-        bundle_dir,
+    ss_png, ss_sha = (
         rec.get("simscape_render_png", ""),
         rec.get("simscape_render_sha256", ""),
-        cfg,
     )
-    mj_px = read_verified_png_ihdr(
-        bundle_dir,
+    mj_png, mj_sha = (
         rec.get("mujoco_render_png", ""),
         rec.get("mujoco_render_sha256", ""),
-        cfg,
+    )
+    ss_px = read_verified_png_ihdr(bundle_dir, ss_png, ss_sha, cfg)
+    mj_px = read_verified_png_ihdr(bundle_dir, mj_png, mj_sha, cfg)
+    same_file = (bundle_dir / ss_png).resolve() == (bundle_dir / mj_png).resolve()
+    require(not same_file, "Simscape and MuJoCo renders name the same PNG")
+    require(
+        ss_sha.lower() != mj_sha.lower(), "Simscape and MuJoCo renders are identical"
     )
     require(ss_px == mj_px, f"Viewport mismatch: {ss_px} vs {mj_px}")
     return str(m_ver), str(cap), len(ids), ss_px

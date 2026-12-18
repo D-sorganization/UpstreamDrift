@@ -25,7 +25,9 @@ from src.shared.python.model_appearance.simscape_evidence_bundle_verifier import
 pytestmark = pytest.mark.unit
 
 
-def _write_minimal_png(path: Path, width: int = 800, height: int = 600) -> str:
+def _write_minimal_png(
+    path: Path, width: int = 800, height: int = 600, text: bytes = b""
+) -> str:
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
 
     def _chunk(tag: bytes, data: bytes) -> bytes:
@@ -36,7 +38,8 @@ def _write_minimal_png(path: Path, width: int = 800, height: int = 600) -> str:
             + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
         )
 
-    raw = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IEND", b"")
+    extra = _chunk(b"tEXt", b"Source\x00" + text) if text else b""
+    raw = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + extra + _chunk(b"IEND", b"")
     path.write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
 
@@ -74,8 +77,10 @@ def _make_preset(skin_r: float, thorax_ml: float) -> dict[str, object]:
 
 
 def _seed_bundle(tmp_path: Path) -> Path:
-    ss_sha = _write_minimal_png(tmp_path / "simscape_capture_a.png", 800, 600)
-    mj_sha = _write_minimal_png(tmp_path / "mujoco_capture_a.png", 800, 600)
+    ss_sha = _write_minimal_png(
+        tmp_path / "simscape_capture_a.png", 800, 600, b"simscape"
+    )
+    mj_sha = _write_minimal_png(tmp_path / "mujoco_capture_a.png", 800, 600, b"mujoco")
     (tmp_path / "deferred_catalog.json").write_text(
         json.dumps({"items": [{"id": "R9C-01"}, {"id": "R9C-02"}]}), encoding="utf-8"
     )
@@ -199,13 +204,13 @@ def test_settings_reject_unsafe_thresholds(
     field: str, bad_value: object, exc: type[Exception]
 ) -> None:
     with pytest.raises(exc):
-        BundleVerificationSettings(**{field: bad_value})  # type: ignore[arg-type]
+        BundleVerificationSettings(**cast(dict[str, Any], {field: bad_value}))
 
 
 def test_verifier_rejects_non_settings_object(tmp_path: Path) -> None:
     bundle = _seed_bundle(tmp_path)
     with pytest.raises(TypeError, match="BundleVerificationSettings"):
-        verify_simscape_evidence_bundle(bundle, "x")  # type: ignore[arg-type]
+        verify_simscape_evidence_bundle(bundle, cast(Any, "x"))
 
 
 def test_rejects_nul_byte_in_render_path(tmp_path: Path) -> None:
@@ -332,7 +337,46 @@ def test_preset_json_huge_integers_raise_contract_error(
     elif mutation == "rgba":
         preset_a["materials"]["skin"][0] = 10**400
     else:
-        preset_a["dynamics"]["bodies"]["thorax"]["moi_kgm2"][0][0] = 1e308
+        # Mutate both presets so cross-preset drift cannot mask the per-preset gate.
+        preset_b = json.loads((bundle / "preset_b.json").read_text(encoding="utf-8"))
+        for preset in (preset_a, preset_b):
+            preset["dynamics"]["bodies"]["thorax"]["moi_kgm2"][0][0] = 1e308
+        (bundle / "preset_b.json").write_text(json.dumps(preset_b), encoding="utf-8")
     (bundle / "preset_a.json").write_text(json.dumps(preset_a), encoding="utf-8")
     with pytest.raises(SimscapeEvidenceBundleError):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+@pytest.mark.parametrize(
+    ("name", "payload"),
+    [
+        ("r2025b_receipt.json", "[" * 200000 + "]" * 200000),
+        ("preset_a.json", '{"a":' * 100000 + "1" + "}" * 100000),
+    ],
+    ids=["receipt_array", "preset_object"],
+)
+def test_deeply_nested_json_raises_contract_error(
+    tmp_path: Path, name: str, payload: str
+) -> None:
+    bundle = _seed_bundle(tmp_path)
+    (bundle / name).write_text(payload, encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="Bad JSON"):
+        verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
+
+
+@pytest.mark.parametrize("case", ["same_path", "same_digest_other_path", "upper_sha"])
+def test_rejects_one_png_reused_for_both_renders(tmp_path: Path, case: str) -> None:
+    bundle = _seed_bundle(tmp_path)
+    rec = json.loads((bundle / "r2025b_receipt.json").read_text(encoding="utf-8"))
+    if case == "same_path":
+        rec["mujoco_render_png"] = rec["simscape_render_png"]
+        rec["mujoco_render_sha256"] = rec["simscape_render_sha256"]
+    else:
+        raw = (bundle / rec["simscape_render_png"]).read_bytes()
+        (bundle / "copy.png").write_bytes(raw)
+        rec["mujoco_render_png"] = "copy.png"
+        sha = rec["simscape_render_sha256"]
+        rec["mujoco_render_sha256"] = sha.upper() if case == "upper_sha" else sha
+    (bundle / "r2025b_receipt.json").write_text(json.dumps(rec), encoding="utf-8")
+    with pytest.raises(SimscapeEvidenceBundleError, match="same PNG|identical"):
         verify_simscape_evidence_bundle(bundle, BundleVerificationSettings())
