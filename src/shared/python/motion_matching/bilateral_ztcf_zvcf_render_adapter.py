@@ -107,7 +107,8 @@ class BilateralTipToTailRenderPayloadV1:
     n_frames: int
     force_scale_m_per_n: float
     moment_scale_m_per_nm: float
-    max_glyph_length_m: float
+    max_glyph_length_m: float  # observed peak arrow length
+    glyph_length_limit_m: float  # applied ceiling (<= MAX_ARROW_GLYPH_LENGTH_M)
     max_club_force_closure_residual_n: float
     max_club_moment_closure_residual_nm: float
     internal_grip_squeeze_max_n: float
@@ -275,6 +276,11 @@ def build_bilateral_tip_to_tail_payload(
     sf = _req_f64_scalar(force_scale_m_per_n, "force_scale_m_per_n")
     sm = _req_f64_scalar(moment_scale_m_per_nm, "moment_scale_m_per_nm")
     lim = _req_f64_scalar(max_glyph_length_m, "max_glyph_length_m")
+    _hygiene(
+        lim <= MAX_ARROW_GLYPH_LENGTH_M,
+        f"max_glyph_length_m may not widen the {MAX_ARROW_GLYPH_LENGTH_M} m ceiling",
+        lim,
+    )
     _req_f64_scalar(series.regularisation_grip, "regularisation_grip", allow_zero=True)
     _hygiene(
         series.frame_id == "z_up_rh" and series.units == "SI",
@@ -322,6 +328,7 @@ def build_bilateral_tip_to_tail_payload(
         sf,
         sm,
         max(lpk, tpk, cpk),
+        lim,
         max_f_res,
         max_m_res,
         _internal_squeeze_max(lead, trail),

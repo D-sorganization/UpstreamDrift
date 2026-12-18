@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
+from src.shared.python.contracts import ContractViolationError
 from src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter import (
+    MAX_ARROW_GLYPH_LENGTH_M,
     BilateralAnchorWrenchSeries,
+    BilateralRenderContractError,
     BilateralRenderHygieneError,
     BilateralTipToTailRenderPayloadV1,
     BilateralWrenchClosureError,
@@ -21,6 +27,39 @@ from src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter import
 )
 
 pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+_ADAPTER = "src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter"
+# Exits 1 if any PyQt6 module is loaded, 2 if a contract guard is skipped; it
+# never relies on `assert`, so it stays meaningful in the `-O` child below.
+_QT_PROBE = (
+    "import sys\n"
+    f"import {_ADAPTER} as ad\n"
+    "if any(m == 'PyQt6' or m.startswith('PyQt6.') for m in sys.modules):\n"
+    "    sys.exit(1)\n"
+    "try:\n"
+    "    ad._req_f64_scalar(True, 'probe')\n"
+    "except ad.BilateralRenderHygieneError:\n"
+    "    sys.exit(0)\n"
+    "sys.exit(2)\n"
+)
+
+
+def _run_qt_probe(preamble: str = "") -> int:
+    """Run the probe in a `python -O` child pinned to the repo root."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (str(REPO_ROOT), env.get("PYTHONPATH", "")) if p
+    )
+    proc = subprocess.run(
+        [sys.executable, "-O", "-c", preamble + _QT_PROBE],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+        env=env,
+    )
+    return proc.returncode
 
 
 def _a(rows: list[list[float]] | list[float]) -> np.ndarray:
@@ -149,8 +188,96 @@ def test_ac05_canonical_sha256_receipt_and_headless_qt_free() -> None:
     ).encode("utf-8")
     _chk(p.receipt_sha256 == hashlib.sha256(raw).hexdigest(), "SHA-256 mismatch")
     _chk(len(p.receipt_sha256) == 64, "SHA-256 len")
-    cmd = "import sys, src.shared.python.motion_matching.bilateral_ztcf_zvcf_render_adapter; assert not any(m == 'PyQt6' or m.startswith('PyQt6.') for m in sys.modules)"
-    proc = subprocess.run(
-        [sys.executable, "-O", "-c", cmd], capture_output=True, text=True, check=False
+    _chk(_run_qt_probe() == 0, "PyQt6 imported or contract skipped under -O")
+    fake_qt = "import sys, types\nsys.modules['PyQt6'] = types.ModuleType('PyQt6')\n"
+    _chk(_run_qt_probe(fake_qt) == 1, "Qt probe must fail when PyQt6 is loaded")
+
+
+def _bump(sp: HandWrenchSplit, ch: str, row: int, delta: float) -> HandWrenchSplit:
+    """Add ``delta`` to the ZVCF and total ``ch`` wrench at ``row`` (superposition holds)."""
+    zv, tot = (
+        f"{ch}_zvcf_{'n' if ch == 'f' else 'nm'}",
+        f"{ch}_total_{'n' if ch == 'f' else 'nm'}",
     )
-    _chk(proc.returncode == 0, f"PyQt6 imported: {proc.stderr}")
+    a, b = getattr(sp, zv).copy(), getattr(sp, tot).copy()
+    a[row, 0] += delta
+    b[row, 0] += delta
+    return replace(sp, **{zv: a, tot: b})
+
+
+@pytest.mark.parametrize("ch", ["f", "m"])
+def test_ac02_loop_break_isolated_per_force_and_moment_leg(ch: str) -> None:
+    base = _make_valid_series()
+    with pytest.raises(BilateralWrenchClosureError, match="loop"):
+        _build(replace(base, club=_bump(base.club, ch, 1, 1.0e-4)))
+
+
+@pytest.mark.parametrize("ch", ["f", "m"])
+def test_ac03_zvcf_on_zero_torque_frame_is_a_leak(ch: str) -> None:
+    base = _make_valid_series()
+    with pytest.raises(BilateralWrenchClosureError, match="zt leak"):
+        _build(replace(base, lead=_bump(base.lead, ch, 0, 1.0e-6)))
+
+
+def _hygiene_cases() -> list[tuple[str, BilateralAnchorWrenchSeries, dict[str, Any]]]:
+    b = _make_valid_series()
+    nan = b.lead.f_ztcf_n.copy()
+    nan[1, 1] = np.nan
+    return [
+        ("non-finite", replace(b, lead=replace(b.lead, f_ztcf_n=nan)), {}),
+        ("shape", replace(b, lead=replace(b.lead, anchor_pos_m=np.zeros((2, 2)))), {}),
+        ("not increasing", replace(b, timestamps_s=_a([0.01, 0.0])), {}),
+        ("frame_id", replace(b, frame_id="y_up_rh"), {}),
+        ("units", replace(b, units="mm"), {}),
+        ("shaft_source", replace(b, shaft_source="bogus"), {}),
+        ("mask dtype", replace(b, zero_torque_mask=np.array([1, 0])), {}),
+        ("mask shape", replace(b, zero_torque_mask=np.ones(3, dtype=np.bool_)), {}),
+        ("regularisation", replace(b, regularisation_grip=-1.0), {}),
+        ("zero scale", b, {"sf": 0.0}),
+        ("negative scale", b, {"sm": -0.05}),
+        ("vector scale", b, {"sf": cast(Any, np.array([0.01]))}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "series", "kw"), _hygiene_cases(), ids=[c[0] for c in _hygiene_cases()]
+)
+def test_ac05_each_hygiene_guard_fails_closed(
+    label: str, series: BilateralAnchorWrenchSeries, kw: dict[str, Any]
+) -> None:
+    with pytest.raises(BilateralRenderHygieneError) as exc:
+        _build(series, **kw)
+    _chk(
+        isinstance(exc.value, ContractViolationError), f"{label}: not a contract error"
+    )
+
+
+def test_ac03_payload_arrays_are_read_only() -> None:
+    p = _build(_make_valid_series())
+    for arr in (p.lead_arrows.origin_m, p.club_arrows.m_total_tip_m):
+        with pytest.raises(ValueError):
+            arr[0, 0] = 1.0
+
+
+def test_glyph_ceiling_cannot_be_widened_and_applied_limit_is_bound() -> None:
+    series = _make_valid_series()
+    with pytest.raises(BilateralRenderContractError, match="widen"):
+        build_bilateral_tip_to_tail_payload(
+            series,
+            force_scale_m_per_n=0.01,
+            moment_scale_m_per_nm=0.05,
+            max_glyph_length_m=MAX_ARROW_GLYPH_LENGTH_M + 1.0e-9,
+        )
+    p = _build(series)
+    _chk(p.glyph_length_limit_m == MAX_ARROW_GLYPH_LENGTH_M, "default limit bound")
+    tight = build_bilateral_tip_to_tail_payload(
+        series,
+        force_scale_m_per_n=0.01,
+        moment_scale_m_per_nm=0.05,
+        max_glyph_length_m=2.0,
+    )
+    _chk(tight.glyph_length_limit_m == 2.0, "applied limit bound")
+    _chk(tight.max_glyph_length_m <= 2.0, "observed peak within applied limit")
+    _chk(tight.receipt_sha256 != p.receipt_sha256, "limit must change the receipt")
+    body = json.loads(serialize_bilateral_payload_receipt_json(tight))
+    _chk(body["glyph_length_limit_m"] == 2.0, "limit serialised")
