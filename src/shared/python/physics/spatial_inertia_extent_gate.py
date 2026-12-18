@@ -258,9 +258,8 @@ def validate_floating_base_pose(
     return FloatingBasePoseAudit(p, q, qnorm, frame_id, units)
 
 
-def _check_inertia_audit(audit: object) -> None:
+def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
     """Re-check a self-declared passing inertia audit before it can mark ready."""
-    _req(isinstance(audit, SpatialInertiaAudit), "inertia audit has bad type")
     if not audit.passed:
         return
     name = audit.link_name
@@ -286,9 +285,8 @@ def _check_inertia_audit(audit: object) -> None:
     )
 
 
-def _check_extent_audit(audit: object) -> None:
+def _check_extent_audit(audit: ExtentParityAudit) -> None:
     """Re-check an extent audit's declared error against its own status."""
-    _req(isinstance(audit, ExtentParityAudit), "extent audit has bad type")
     err = audit.max_abs_err_m
     _req(
         math.isfinite(err) and err >= 0.0,
@@ -323,10 +321,14 @@ def build_spatial_rigor_receipt(
             f"{label} must be a sequence of audits or samples",
             val=type(seq).__name__,
         )
-    for audit in inertia_audits:
-        _check_inertia_audit(audit)
-    for audit in extent_audits:
-        _check_extent_audit(audit)
+    for inertia_audit in inertia_audits:
+        if not isinstance(inertia_audit, SpatialInertiaAudit):
+            raise SpatialGateContractError("inertia audit has bad type")
+        _check_inertia_audit(inertia_audit)
+    for extent_audit in extent_audits:
+        if not isinstance(extent_audit, ExtentParityAudit):
+            raise SpatialGateContractError("extent audit has bad type")
+        _check_extent_audit(extent_audit)
     ke = tuple(_nz(_real_float("ke", k)) for k in rotational_ke_samples_j)
     _req(
         all(k >= 0.0 for k in ke),
