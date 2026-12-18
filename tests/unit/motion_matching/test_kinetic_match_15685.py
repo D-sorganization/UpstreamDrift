@@ -502,3 +502,50 @@ def test_feedback_rejects_unaligned_tracker_output() -> None:
 
     with pytest.raises(ValueError, match="spec order"):
         km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+
+
+def _track_with_closure(value: Any, *, omit: bool = False):
+    """The fake tracker with its recorded closure residual replaced (or removed)."""
+    inner, _ = _fake_track()
+
+    def track(spec_bytes, times, q_native, gains):
+        out = inner(spec_bytes, times, q_native, gains)
+        out.provenance = {} if omit else {"max_pose_drift_m": value}
+        return out
+
+    return track
+
+
+def _tracked_receipt(track: Any) -> dict[str, Any]:
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    _, receipt = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    return receipt
+
+
+@pytest.mark.parametrize(
+    "value",
+    [float("nan"), float("inf"), -1e-9, True, "1e-9", None],
+    ids=["nan", "inf", "negative", "bool", "string", "none"],
+)
+def test_tracked_receipt_fails_closed_on_unusable_closure_residual(value: Any) -> None:
+    """K1 (#15685): a closure residual that cannot be trusted is never plausible."""
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r for r in receipt["reasons"])
+    json.dumps(receipt)
+
+
+def test_tracked_receipt_fails_closed_when_closure_residual_is_missing() -> None:
+    receipt = _tracked_receipt(_track_with_closure(None, omit=True))
+    assert receipt["verdict"] == "implausible"
+    assert any("closure residual" in r for r in receipt["reasons"])
+
+
+@pytest.mark.parametrize("value", [0.0, 1e-9, 3])
+def test_tracked_receipt_accepts_a_finite_non_negative_closure_residual(
+    value: Any,
+) -> None:
+    receipt = _tracked_receipt(_track_with_closure(value))
+    assert receipt["verdict"] == "plausible"
+    assert receipt["closure_residual_m"] == pytest.approx(float(value))
