@@ -79,7 +79,14 @@ def _real_float(name: str, val: object) -> float:
 
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    raw = np.asarray(val)
+    try:
+        raw = np.asarray(val)
+    except (TypeError, ValueError) as exc:
+        # Ragged input raises before any dtype/shape guard can run, so it must be
+        # re-raised as the contract error instead of leaking a bare ValueError.
+        raise SpatialGateContractError(
+            f"{name} is not a homogeneous array", val
+        ) from exc
     _req(raw.dtype not in (np.bool_, object), f"{name} bad dtype {raw.dtype}")
     is_real = np.issubdtype(raw.dtype, np.number) and not np.issubdtype(
         raw.dtype, np.complexfloating
@@ -251,6 +258,52 @@ def validate_floating_base_pose(
     return FloatingBasePoseAudit(p, q, qnorm, frame_id, units)
 
 
+def _check_inertia_audit(audit: object) -> None:
+    """Re-check a self-declared passing inertia audit before it can mark ready."""
+    _req(isinstance(audit, SpatialInertiaAudit), "inertia audit has bad type")
+    if not audit.passed:
+        return
+    name = audit.link_name
+    _req(
+        math.isfinite(audit.mass_kg) and audit.mass_kg > 0.0,
+        f"receipt: non-positive mass_kg for {name}",
+        val=audit.mass_kg,
+    )
+    moments = audit.principal_moments_kgm2
+    _req(len(moments) == 3, f"receipt: bad principal moments for {name}")
+    _req(
+        all(math.isfinite(m) and m > 0.0 for m in moments),
+        f"receipt: non-positive principal moment for {name}",
+        val=moments,
+    )
+    margin = audit.triangle_margin_kgm2
+    scale = max(1.0, max(abs(m) for m in moments))
+    _req(
+        math.isfinite(margin) and margin >= -TOL * scale,
+        f"receipt: triangle margin violated for {name}",
+        InertiaTriangleInequalityError,
+        margin,
+    )
+
+
+def _check_extent_audit(audit: object) -> None:
+    """Re-check an extent audit's declared error against its own status."""
+    _req(isinstance(audit, ExtentParityAudit), "extent audit has bad type")
+    err = audit.max_abs_err_m
+    _req(
+        math.isfinite(err) and err >= 0.0,
+        f"receipt: bad parity error for {audit.asset_relpath}",
+        val=err,
+    )
+    if audit.status == "VERIFIED":
+        _req(
+            err <= TOL,
+            f"receipt: parity error {err} exceeds tolerance for {audit.asset_relpath}",
+            ExtentConversionParityError,
+            err,
+        )
+
+
 def build_spatial_rigor_receipt(
     *,
     inertia_audits: tuple[SpatialInertiaAudit, ...],
@@ -259,7 +312,27 @@ def build_spatial_rigor_receipt(
     active_holds: tuple[str, ...] = (),
 ) -> SpatialRigorReceiptV1:
     """Build a deterministic, hold-aware SHA-256 receipt for spatial audits."""
+    for label, seq in (
+        ("inertia_audits", inertia_audits),
+        ("extent_audits", extent_audits),
+        ("rotational_ke_samples_j", rotational_ke_samples_j),
+        ("active_holds", active_holds),
+    ):
+        _req(
+            isinstance(seq, (tuple, list)),
+            f"{label} must be a sequence of audits or samples",
+            val=type(seq).__name__,
+        )
+    for audit in inertia_audits:
+        _check_inertia_audit(audit)
+    for audit in extent_audits:
+        _check_extent_audit(audit)
     ke = tuple(_nz(_real_float("ke", k)) for k in rotational_ke_samples_j)
+    _req(
+        all(k >= 0.0 for k in ke),
+        "receipt: rotational KE samples must be non-negative",
+        val=ke,
+    )
     holds = tuple(str(h) for h in active_holds)
     ready = (
         len(holds) == 0
@@ -287,5 +360,10 @@ def build_spatial_rigor_receipt(
 
 def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
     """Verify receipt SHA-256 integrity using constant-time comparison."""
+    _req(
+        isinstance(receipt, SpatialRigorReceiptV1),
+        "receipt must be a SpatialRigorReceiptV1",
+        val=type(receipt).__name__,
+    )
     expected = hashlib.sha256(receipt.to_canonical_json().encode("utf-8")).hexdigest()
     return hmac.compare_digest(expected, receipt.receipt_sha256)
