@@ -19,6 +19,8 @@ from src.shared.python.workspace.necromatcher_roster_replay_readiness import (
     evaluate_roster_replay_readiness,
 )
 
+pytestmark = pytest.mark.unit
+
 SHA_PHYS = "a1" * 32
 SHA_DROP = "b2" * 32
 EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -53,13 +55,13 @@ def _make_replay_clip(
 
 
 def _make_slot(idx: int) -> GolferPeriodSlotV1:
-    waves = ("wave_a", "wave_b", "wave_c")
     eras = (1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020)
     moe = idx == 18
     note = "1950s-1990s historical mass estimate; direct scale record absent."
+    wave = "wave_a" if idx < 7 else "wave_b" if idx < 15 else "wave_c"
     return GolferPeriodSlotV1(
         "moe-norman" if moe else f"golfer-{idx + 1:02d}-period",
-        "wave_c" if moe else waves[idx % 3],
+        wave,
         1960 if moe else eras[idx % len(eras)],
         "right_handed",
         1.73 if moe else 1.78,
@@ -83,7 +85,7 @@ def test_ac01_ac02_full_19_golfer_roster_passes_and_preserves_buffers() -> None:
     q0_copy = clips["golfer-01-period"].qpos.copy()
     r = evaluate_roster_replay_readiness(slots, clips, require_full_roster=True)
     assert r.ready is True and r.golfer_count == 19
-    assert r.wave_counts == {"wave_a": 6, "wave_b": 6, "wave_c": 7}
+    assert r.wave_counts == {"wave_a": 7, "wave_b": 8, "wave_c": 4}
     assert len(r.receipt_sha256) == 64
     assert np.array_equal(clips["golfer-01-period"].qpos, q0_copy)
     assert "moe-norman" in json.dumps(r.to_dict(), allow_nan=False)
@@ -133,3 +135,35 @@ def test_ac05_rejects_bool_nan_empty_sha_and_local_paths() -> None:
         ev(rep(slot, physics_sha256_before=EMPTY_SHA), clip)
     with pytest.raises(RosterReplayReadinessError, match="path"):
         ev(rep(slot, manifest_rel_path=r"C:\Users\dev\m.json"), clip)
+
+
+def test_full_roster_rejects_wrong_wave_split() -> None:
+    slots = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
+    wrong = tuple(
+        dataclasses.replace(
+            s, wave_id="wave_a" if i < 6 else "wave_b" if i < 12 else "wave_c"
+        )
+        for i, s in enumerate(slots)
+    )
+    with pytest.raises(RosterReplayReadinessError, match="wave"):
+        evaluate_roster_replay_readiness(wrong, clips, require_full_roster=True)
+
+
+def test_rejects_bool_valued_object_array() -> None:
+    slot = _make_slot(0)
+    clip = dataclasses.replace(
+        _make_replay_clip(nq=52),
+        times_s=np.array([True] * 30, dtype=object),
+    )
+    with pytest.raises(RosterReplayReadinessError, match="bool"):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_accepts_np_bool_mirrored_retarget_flag() -> None:
+    slot = dataclasses.replace(_make_slot(0), handedness="left_handed")
+    clip = dataclasses.replace(
+        _make_replay_clip(nq=52), mirrored_retarget_verified=np.bool_(True)
+    )
+    verdict = evaluate_golfer_replay_compatibility(slot, clip)
+    assert verdict.compatible is True

@@ -16,6 +16,9 @@ from src.shared.python.contracts import ContractViolationError
 
 SCHEMA_VERSION: str = "necromatcher-roster-replay-readiness/1"
 ALLOWED_WAVES: frozenset[str] = frozenset({"wave_a", "wave_b", "wave_c"})
+# Issue #16432 roster split: Wave A = 7 Legends, Wave B = 8 Classic Tour Icons,
+# Wave C = 4 Modern Tour. Enforced for a full (19-slot) roster only.
+EXPECTED_WAVE_COUNTS: dict[str, int] = {"wave_a": 7, "wave_b": 8, "wave_c": 4}
 ALLOWED_NQ: frozenset[int] = frozenset({44, 52})
 _ERAS: frozenset[int] = frozenset({1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020})
 _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
@@ -135,6 +138,11 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
 def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
     raw = np.asarray(arr)
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
+    if raw.dtype == object:
+        _req(
+            not any(isinstance(v, (bool, np.bool_)) for v in raw.flat),
+            f"{name} must not have bool dtype",
+        )
     out = np.array(raw, dtype=np.float64, copy=True)
     _req_c(out.ndim == ndim, f"{name} must be {ndim}D")
     _req(bool(np.all(np.isfinite(out))), f"{name} must be finite")
@@ -189,7 +197,12 @@ def evaluate_golfer_replay_compatibility(
     _validate_slot(slot)
     _req_c(clip.frame_id == "z_up_rh" and clip.units == "SI", "invalid frame/units")
     _req_c(clip.handedness in _HANDED, "invalid clip handedness")
-    ok_hand = clip.handedness == slot.handedness or clip.mirrored_retarget_verified
+    _req_c(
+        isinstance(clip.mirrored_retarget_verified, (bool, np.bool_)),
+        "mirrored_retarget_verified must be bool",
+    )
+    mirrored = bool(clip.mirrored_retarget_verified)
+    ok_hand = clip.handedness == slot.handedness or mirrored
     _req_c(ok_hand is True, "handedness mismatch")
     ts, q = _req_arr(clip.times_s, "times_s", 1), _req_arr(clip.qpos, "qpos", 2)
     n_t, nq = q.shape
@@ -249,7 +262,10 @@ def evaluate_roster_replay_readiness(
         v = evaluate_golfer_replay_compatibility(s, clips_by_slug[s.golfer_slug])
         verdicts.append(v)
         waves[s.wave_id] += 1
-    _req(not require_full_roster or all(waves.values()), "bad wave split")
+    _req(
+        not require_full_roster or waves == EXPECTED_WAVE_COUNTS,
+        f"bad wave split: {waves} != {EXPECTED_WAVE_COUNTS}",
+    )
     rows = [(v.golfer_slug, v.wave_id, v.clip_id, v.compatible) for v in verdicts]
     raw = json.dumps(
         {"s": SCHEMA_VERSION, "w": waves, "v": rows}, separators=(",", ":")
