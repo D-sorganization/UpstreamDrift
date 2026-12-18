@@ -10,7 +10,9 @@ import pytest
 from src.shared.python.physics.spatial_inertia_extent_gate import (
     EMPTY_SHA256,
     ExtentConversionParityError,
+    ExtentParityAudit,
     HeldAssetBoundaryError,
+    SpatialInertiaAudit,
     InertiaTriangleInequalityError,
     QuaternionManifoldError,
     RightHandedFrameError,
@@ -230,3 +232,64 @@ def test_review_degenerate_thin_rod_triangle_boundary_is_realizable() -> None:
         validate_spatial_inertia(
             "bad", 1.0, np.diag(np.array([0.01, 0.01, 0.0201], dtype=np.float64))
         )
+
+
+def test_review_ragged_input_fails_closed_as_contract_error() -> None:
+    """Ragged arrays must raise SpatialGateContractError, never a raw ValueError."""
+    ragged_3x3 = [[1.0, 0.0, 0.0], [0.0, 1.0], [0.0, 0.0, 1.0]]
+    with pytest.raises(SpatialGateContractError):
+        validate_spatial_inertia("ragged", 1.0, ragged_3x3)
+    with pytest.raises(SpatialGateContractError):
+        compute_rotated_rotational_ke_j(
+            [[1.0, 0.0, 0.0], [0.0, 1.0]], np.eye(3), [1.0, 1.0, 1.0]
+        )
+
+
+def test_review_forged_audits_cannot_mark_epic_ready() -> None:
+    """The receipt builder re-validates audit magnitudes and fails closed."""
+    good_inertia = validate_spatial_inertia(
+        "pelvis", 2.0, np.diag(np.array([0.25 / 6.0, 0.20 / 6.0, 0.13 / 6.0]))
+    )
+    good_extent = verify_urdf_mjcf_extent_parity(
+        "box",
+        np.array([0.4, 0.2, 0.6], dtype=np.float64),
+        np.array([0.2, 0.1, 0.3], dtype=np.float64),
+        asset_relpath="models/golfer.xml",
+    )
+
+    forged_inertia = SpatialInertiaAudit("bad", -1.0, (-1.0, -1.0, 5.0), -7.0, True)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(forged_inertia,),
+            extent_audits=(good_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+    forged_extent = ExtentParityAudit("a.xml", "box", "VERIFIED", 99.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(good_inertia,),
+            extent_audits=(forged_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(good_inertia,),
+            extent_audits=(good_extent,),
+            rotational_ke_samples_j=(-5.0,),
+        )
+
+
+def test_review_receipt_helpers_type_guard_non_receipt_input() -> None:
+    """Builder rejects None audits and the verifier returns False, never raises."""
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=None,  # type: ignore[arg-type]
+            extent_audits=(),
+            rotational_ke_samples_j=(),
+        )
+    _check(
+        verify_spatial_receipt_digest(None) is False,  # type: ignore[arg-type]
+        "Non-receipt input must verify False",
+    )

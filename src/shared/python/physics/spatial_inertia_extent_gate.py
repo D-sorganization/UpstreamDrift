@@ -8,7 +8,7 @@ import json
 import math
 import posixpath
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -79,7 +79,12 @@ def _real_float(name: str, val: object) -> float:
 
 def _real_array(name: str, val: object, shape: tuple[int, ...]) -> NDArray[np.float64]:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    raw = np.asarray(val)
+    try:
+        raw = np.asarray(val)
+    except (TypeError, ValueError) as exc:
+        raise SpatialGateContractError(
+            f"{name} must be a rectangular real array", val
+        ) from exc
     _req(raw.dtype not in (np.bool_, object), f"{name} bad dtype {raw.dtype}")
     is_real = np.issubdtype(raw.dtype, np.number) and not np.issubdtype(
         raw.dtype, np.complexfloating
@@ -251,6 +256,78 @@ def validate_floating_base_pose(
     return FloatingBasePoseAudit(p, q, qnorm, frame_id, units)
 
 
+def _check_inertia_audit(audit: object) -> None:
+    """Re-validate an audit's magnitudes so forged records fail closed."""
+    _req(
+        isinstance(audit, SpatialInertiaAudit),
+        "inertia_audits entries must be SpatialInertiaAudit",
+    )
+    a = cast(SpatialInertiaAudit, audit)
+    mass = _real_float("mass_kg", a.mass_kg)
+    _req(mass > 0.0, f"audit mass must be positive for {a.link_name!r}", val=mass)
+    moments = a.principal_moments_kgm2
+    _req(
+        isinstance(moments, tuple) and len(moments) == 3,
+        "principal_moments_kgm2 must be a 3-tuple",
+    )
+    m1, m2, m3 = (_real_float("principal_moment_kgm2", m) for m in moments)
+    _req(
+        m1 > 0.0 and m2 > 0.0 and m3 > 0.0 and m1 <= m2 <= m3,
+        "principal moments must be positive and ascending",
+    )
+    margin = _real_float("triangle_margin_kgm2", a.triangle_margin_kgm2)
+    boundary = TOL * max(1.0, m3)
+    _req(
+        abs(margin - (m1 + m2 - m3)) <= boundary,
+        f"triangle margin {margin} inconsistent with moments for {a.link_name!r}",
+        val=margin,
+    )
+    msg = f"3D inertia triangle inequality violated for {a.link_name!r}: {margin}"
+    _req(margin >= -boundary, msg, InertiaTriangleInequalityError, margin)
+
+
+def _check_extent_audit(audit: object) -> None:
+    """Re-validate an extent audit's status and error so forged records fail closed."""
+    _req(
+        isinstance(audit, ExtentParityAudit),
+        "extent_audits entries must be ExtentParityAudit",
+    )
+    a = cast(ExtentParityAudit, audit)
+    _req(
+        isinstance(a.asset_relpath, str) and bool(a.asset_relpath.strip()),
+        "bad audit asset_relpath",
+    )
+    _req(
+        a.status in ("VERIFIED", "SKIPPED_STANDING_HOLD"),
+        f"bad audit status: {a.status!r}",
+    )
+    err = _real_float("max_abs_err_m", a.max_abs_err_m)
+    _req(err >= 0.0, "max_abs_err_m must be non-negative", val=err)
+    if a.status == "VERIFIED":
+        _req(
+            a.geom_kind in ("box", "cylinder", "capsule"),
+            f"bad audit kind: {a.geom_kind!r}",
+        )
+        _req(
+            not _is_held_16387(a.asset_relpath),
+            f"held #16387 asset cannot be VERIFIED: {a.asset_relpath}",
+            HeldAssetBoundaryError,
+        )
+        _req(
+            err <= TOL,
+            f"VERIFIED audit error {err} exceeds half-extent parity tolerance",
+            ExtentConversionParityError,
+            err,
+        )
+        return
+    _req(
+        _is_held_16387(a.asset_relpath),
+        "SKIPPED_STANDING_HOLD applies only to held #16387 assets",
+        HeldAssetBoundaryError,
+    )
+    _req(err == 0.0, "skipped audit must carry zero error", val=err)
+
+
 def build_spatial_rigor_receipt(
     *,
     inertia_audits: tuple[SpatialInertiaAudit, ...],
@@ -259,7 +336,20 @@ def build_spatial_rigor_receipt(
     active_holds: tuple[str, ...] = (),
 ) -> SpatialRigorReceiptV1:
     """Build a deterministic, hold-aware SHA-256 receipt for spatial audits."""
+    _req(isinstance(inertia_audits, tuple), "inertia_audits must be a tuple of audits")
+    _req(isinstance(extent_audits, tuple), "extent_audits must be a tuple of audits")
+    _req(
+        isinstance(rotational_ke_samples_j, tuple),
+        "rotational_ke_samples_j must be a tuple of floats",
+    )
+    _req(isinstance(active_holds, tuple), "active_holds must be a tuple of strings")
+    for audit in inertia_audits:
+        _check_inertia_audit(audit)
+    for extent_audit in extent_audits:
+        _check_extent_audit(extent_audit)
     ke = tuple(_nz(_real_float("ke", k)) for k in rotational_ke_samples_j)
+    for sample in ke:
+        _req(sample >= 0.0, f"rotational KE sample must be non-negative: {sample}")
     holds = tuple(str(h) for h in active_holds)
     ready = (
         len(holds) == 0
@@ -287,5 +377,12 @@ def build_spatial_rigor_receipt(
 
 def verify_spatial_receipt_digest(receipt: SpatialRigorReceiptV1) -> bool:
     """Verify receipt SHA-256 integrity using constant-time comparison."""
-    expected = hashlib.sha256(receipt.to_canonical_json().encode("utf-8")).hexdigest()
+    if not isinstance(receipt, SpatialRigorReceiptV1):
+        return False
+    try:
+        expected = hashlib.sha256(
+            receipt.to_canonical_json().encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
+        return False
     return hmac.compare_digest(expected, receipt.receipt_sha256)
