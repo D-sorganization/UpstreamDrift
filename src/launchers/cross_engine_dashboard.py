@@ -8,8 +8,7 @@ Features
 --------
 - Engine selection checkboxes (mujoco, drake, pinocchio, pendulum stub)
 - Configurable ``CrossEngineSimConfig`` parameters via spin-boxes
-- Robustness Score bar chart (1 - CV, per engine, per metric)
-- CV bar chart (per metric across engines)
+- Robustness Score (1 - CV) and CV bar charts, per engine and per metric
 - CLI mode via ``--no-gui`` for headless / CI use
 
 Design by Contract
@@ -62,10 +61,7 @@ from src.shared.python.plot_style import (
     PlotStyleSpec,
     PresetLibrary,
 )
-from src.launchers.cross_engine_dashboard_theme import (
-    bind_theme_manager,
-    dashboard_destroyed_slot,
-)
+from src.launchers.cross_engine_dashboard_theme import bind_theme_manager, dashboard_destroyed_slot  # noqa: E501
 from src.launchers.launcher_settings_store import persist_window_geometry
 from src.shared.python.logging_pkg.logging_config import get_logger
 
