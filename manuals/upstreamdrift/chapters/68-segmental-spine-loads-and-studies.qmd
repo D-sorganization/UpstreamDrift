@@ -696,9 +696,10 @@ The following are blocked on owner actions or licensed assets and are not
 claimed:
 
 - **Licensed models (#12749).** SimTK download, licence acceptance and hash
-  pinning of the Bruno 2015 full-body OS4 v2 and Senteler 2016 models. Until
-  then their level maps are `UNVERIFIED` and any study on them is
-  `unqualified`.
+  pinning of the Senteler 2016 models (the Bruno 2015 full-body OS4 v2 hash is
+  pinned and its level map verified, #13021). Until the Senteler assets arrive
+  their level maps are `UNVERIFIED` and any study on them is `unqualified`
+  (deferred record: `docs/development/planning/DV-12755.md`).
 - **Primary sources (#12737),** per the `data_extraction.md` Owner Action
   list:
   1. Bruno 2015 Supplemental Tables 1-4 and the main-text PDF re-check of
