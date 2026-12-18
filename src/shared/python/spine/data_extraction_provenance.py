@@ -7,7 +7,7 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
 
@@ -37,6 +37,12 @@ _ANCHOR_RE = re.compile(
     r"(?i)\b(?:table|fig\.?|figure|supplemental\s+table|supplement)\b"
 )
 _UNVERIFIED_RE = re.compile(r"(?i)\b(?:unverified|tbd|pending|unknown)\b")
+_SECTION_ANCHOR_RE = re.compile(
+    r"(?i)\b(?:main\s+text|sections?|results?|abstract|table|fig\.?|figure|supplement)"
+)
+_PRIMARY_TEXT_CHANNELS: frozenset[str] = frozenset(
+    {"primary_html_full_text", "primary_abstract"}
+)
 _BULLET_RE = re.compile(r"^-\s+\*\*([a-z_]+):\*\*\s*(.+?)\s*$", re.MULTILINE)
 _OWNER_KEY_RE = re.compile(r"`([A-Za-z0-9_]+)`")
 
@@ -117,6 +123,60 @@ def _count_rows(body: str) -> int:
     return n
 
 
+def _has_verified_locator(loc: str, access_channel: str) -> bool:
+    """Return True when a verified block cites a page or a concrete anchor.
+
+    Precondition: ``loc`` is the block's non-empty ``locator`` string.
+    Postcondition: returns False for any locator that is itself marked
+    unverified (``unknown``/``tbd``/``pending``), for a ``primary_pdf_text``
+    block without a printed page, and for a non-primary channel. HTML full
+    text and abstract channels carry no printed page break, so there a named
+    table, figure, section or abstract anchor is the strongest locator that
+    exists.
+    """
+    if _UNVERIFIED_RE.search(loc):
+        return False
+    if _is_page_loc(loc):
+        return True
+    if access_channel not in _PRIMARY_TEXT_CHANNELS:
+        return False
+    return bool(_SECTION_ANCHOR_RE.search(loc))
+
+
+def _iter_numbers(value: Any) -> Iterator[int | float]:
+    """Yield every numeric leaf of a parsed JSON row, skipping booleans."""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int | float):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_numbers(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _iter_numbers(item)
+
+
+def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> bool:
+    """Return True when ``rows_in`` names an existing sibling file with numbers.
+
+    A verified block may delegate its rows to a sibling file instead of
+    copying a table twice; the named file must exist beside the document and
+    actually carry numbers, so the delegation cannot hide an empty table.
+    """
+    if not isinstance(name, str) or not name.strip():
+        return False
+    _check(base_dir is not None, f"{key}: rows_in {name!r} cannot be verified")
+    assert base_dir is not None
+    target = base_dir / name.strip()
+    _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
+    _check(
+        bool(re.search(r"\d", target.read_text(encoding="utf-8"))),
+        f"{key}: rows_in {name!r} carries no numbers",
+    )
+    return True
+
+
 def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAuditReport:
     """Parse and validate a SPN-0b Markdown extraction document.
 
@@ -174,8 +234,19 @@ def parse_and_validate_data_extraction(markdown_text: str) -> DataExtractionAudi
     return DataExtractionAuditReport(blocks=tuple(blocks), owner_action_keys=owner_keys)
 
 
-def _audit_live_json_extraction(text: str) -> DataExtractionAuditReport:
-    """Validate the live ``data_extraction.md`` JSON-block + Source Index format."""
+def _audit_live_json_extraction(
+    text: str, base_dir: Path | None = None
+) -> DataExtractionAuditReport:
+    """Validate the live ``data_extraction.md`` JSON-block + Source Index format.
+
+    Preconditions: ``text`` holds a ``## Source Index`` table, ``## Owner
+    Action`` section and at least one ````json`` block; ``base_dir`` is the
+    document's directory, used to resolve a delegated ``rows_in`` file.
+    Postconditions: verified blocks carry a page-level (or, for HTML/abstract
+    channels, a concrete section) locator plus finite numeric data; unverified
+    blocks carry rows only as ``secondary`` citations and are queued in Owner
+    Action; an explicit non-canonical ``unit`` fails closed.
+    """
     idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
     dois = {
         c[0]: ("NO_DOI_BOOK_CHAPTER" if c[2] == "none" else c[2])
@@ -200,10 +271,28 @@ def _audit_live_json_extraction(text: str) -> DataExtractionAuditReport:
         verified = data.get("verified_from_primary")
         _check(type(verified) is bool, f"{key}: verified_from_primary must be bool")
         rows = data.get("rows", [])
-        utok = str(data.get("unit", "ratio"))
-        units = (utok,) if utok in CANONICAL_SPINE_UNITS else ("ratio",)
+        _check(isinstance(rows, list), f"{key}: rows must be a list")
+        raw_unit = data.get("unit")
+        if raw_unit is None:
+            units: tuple[str, ...] = ("ratio",)
+        else:
+            utok = str(raw_unit).strip()
+            _check(utok in CANONICAL_SPINE_UNITS, f"{key}: non-canonical unit {utok!r}")
+            units = (utok,)
+        channel = str(data.get("access_channel", ""))
+        numbers = [n for row in rows for n in _iter_numbers(row)]
+        _check(
+            all(math.isfinite(n) for n in numbers),
+            f"{key}: non-finite value",
+            post=True,
+        )
         if not verified:
             owner_keys.add(key)
+            _check(
+                not rows or channel == "secondary",
+                f"{key}: unverified block carries rows without a secondary citation",
+                post=True,
+            )
             _check(
                 sid.rstrip("0123456789") in owner_lower,
                 f"{key}: missing Owner Action",
@@ -211,18 +300,19 @@ def _audit_live_json_extraction(text: str) -> DataExtractionAuditReport:
             )
         else:
             _check(
-                bool(rows) or bool(data.get("rows_in")),
-                f"{key}: verified empty",
+                _has_verified_locator(loc, channel),
+                f"{key}: silent promotion",
+                SilentPromotionError,
+            )
+            _check(
+                bool(numbers)
+                or _rows_in_holds_numbers(data.get("rows_in"), base_dir, key),
+                f"{key}: verified block without a finite numeric row",
                 post=True,
             )
-            for row in rows:
-                for val in row.values() if isinstance(row, dict) else ():
-                    if isinstance(val, int | float) and not isinstance(val, bool):
-                        _check(math.isfinite(val), f"{key}: non-finite value")
-        nrows = len(rows) if isinstance(rows, list) else 0
         blocks.append(
             CitationBlockProvenance(
-                key, doi, loc, units, bool(verified), nrows, _is_page_loc(loc)
+                key, doi, loc, units, bool(verified), len(rows), _is_page_loc(loc)
             )
         )
     return DataExtractionAuditReport(
@@ -237,7 +327,7 @@ def audit_repo_data_extraction(doc_path: Path) -> DataExtractionAuditReport:
     )
     text = doc_path.read_text(encoding="utf-8")
     if "## Source Index" in text and "```json" in text:
-        return _audit_live_json_extraction(text)
+        return _audit_live_json_extraction(text, doc_path.parent)
     return parse_and_validate_data_extraction(text)
 
 

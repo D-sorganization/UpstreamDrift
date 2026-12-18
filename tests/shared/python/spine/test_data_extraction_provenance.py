@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -129,3 +130,148 @@ def test_live_data_extraction_md_and_clean_room_hygiene() -> None:
         if p.suffix.lower() in {".osim", ".vtp", ".stl"}
     ]
     assert forbidden == []
+
+
+JSON_DOC_TEMPLATE = """# Segmental Spine Data Extraction
+
+## Source Index
+
+| source_id | Citation | DOI |
+|---|---|---|
+| lim2012 | Lim YT, Chow JW, Chae WS. Sports Biomech 11(2):197-211 (2012). | 10.1080/14763141.2012.670662 |
+| pearcy1984 | Pearcy MJ, Tibrewal SB. Spine 9(6):582-587 (1984). | 10.1097/00007632-198409000-00008 |
+| hosea1990 | Hosea TM, Gatt CJ, Galli KM. Science and Golf (1990). | none |
+
+## Extracted Tables
+
+{blocks}
+
+## Owner Action / Awaiting Primary PDF
+- `pearcy1984`: Supply primary PDF for Spine 9(6):582-587.
+- `hosea1990`: Supply primary scan for Science and Golf pp. 43-48.
+- `lim2012`: Re-check the abstract block against the PDF.
+"""
+
+
+def _json_block(**overrides: object) -> str:
+    """Return one Source-Index JSON block with the live-document key set."""
+    block: dict[str, object] = {
+        "source_id": "lim2012",
+        "table_id": "G2_L4L5_loads_table_I",
+        "locator": "Table I, p. 207 (full text)",
+        "access_channel": "primary_pdf_text",
+        "verified_from_primary": True,
+        "unit": "BW",
+        "rows": [{"quantity": "peak_compression", "value": 6.0}],
+    }
+    for name, value in overrides.items():
+        if value is None:
+            block.pop(name, None)
+        else:
+            block[name] = value
+    return json.dumps(block)
+
+
+def _write_json_doc(tmp_path: Path, *blocks: str) -> Path:
+    """Write a ``data_extraction.md`` in the live JSON-block + Source Index format."""
+    joined = "\n\n".join(f"```json\n{block}\n```" for block in blocks)
+    doc = tmp_path / "data_extraction.md"
+    doc.write_text(JSON_DOC_TEMPLATE.replace("{blocks}", joined), encoding="utf-8")
+    return doc
+
+
+def test_json_verified_block_requires_page_level_locator(tmp_path: Path) -> None:
+    unknown = _json_block(locator="unknown")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, unknown))
+
+    no_page = _json_block(locator="Table 2")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, no_page))
+
+    bad_channel = _json_block(locator="Table 2", access_channel="not_accessed")
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, bad_channel))
+
+
+def test_json_html_full_text_block_needs_a_concrete_section_anchor(
+    tmp_path: Path,
+) -> None:
+    anchored = _json_block(
+        locator="Main text, model description",
+        access_channel="primary_html_full_text",
+    )
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, anchored))
+    assert report.blocks[0].has_page_level_locator is False
+    assert report.blocks[0].units == ("BW",)
+
+    vague = _json_block(
+        locator="somewhere in the paper", access_channel="primary_html_full_text"
+    )
+    with pytest.raises(SilentPromotionError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, vague))
+
+
+def test_json_unverified_block_with_rows_fails_closed(tmp_path: Path) -> None:
+    estimated = _json_block(
+        verified_from_primary=False,
+        access_channel="not_accessed",
+        rows=[{"v": 999.0}],
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, estimated))
+
+    no_channel = _json_block(
+        verified_from_primary=False, access_channel=None, rows=[{"v": 999.0}]
+    )
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, no_channel))
+
+
+def test_json_secondary_unverified_block_may_keep_cited_rows(tmp_path: Path) -> None:
+    cited = _json_block(
+        source_id="hosea1990",
+        verified_from_primary=False,
+        access_channel="secondary",
+        locator="Citing review PMC4335481; 1990 chapter not read",
+        rows=[{"group": "amateur", "compression_N": 6100.0}],
+    )
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, cited))
+    assert report.unverified_keys == frozenset({"hosea1990:G2_L4L5_loads_table_I"})
+
+
+def test_json_unknown_unit_fails_closed_instead_of_coercion(tmp_path: Path) -> None:
+    coerced = _json_block(unit="furlongs")
+    with pytest.raises(ProvenanceValidationError, match="unit"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, coerced))
+
+
+def test_json_verified_block_requires_one_finite_numeric_row(tmp_path: Path) -> None:
+    empty = _json_block(rows=[])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, empty))
+
+    labels_only = _json_block(rows=[{"quantity": "peak_compression"}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, labels_only))
+
+    non_finite = _json_block(rows=[{"value": float("nan")}])
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, non_finite))
+
+    missing_sibling = _json_block(rows=[], rows_in="lim_2012_extraction.md")
+    with pytest.raises(ProvenanceValidationError, match="lim2012"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, missing_sibling))
+
+
+def test_json_verified_rows_in_existing_sibling_file_is_accepted(
+    tmp_path: Path,
+) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text(
+        "| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n", encoding="utf-8"
+    )
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    report = audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+    assert [b.numeric_row_count for b in report.blocks] == [0]
+    assert is_spn0b_fully_verified(report) is True
