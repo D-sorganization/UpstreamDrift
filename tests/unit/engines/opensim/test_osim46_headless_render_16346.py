@@ -149,7 +149,9 @@ def test_parse_x_display(display: str, host: str, number: int, screen: int) -> N
     assert (parsed.host, parsed.number, parsed.screen) == (host, number, screen)
 
 
-@pytest.mark.parametrize("display", ["", "99", ":", ":x", ":1.", ":1.2.3", ": 1"])
+@pytest.mark.parametrize(
+    "display", ["", "99", ":", ":x", ":1.", ":1.2.3", ": 1", ":99\n", ":99\n\n"]
+)
 def test_parse_x_display_rejects_malformed_values(display: str) -> None:
     with pytest.raises(OpenSimHeadlessRenderError, match="DISPLAY"):
         parse_x_display(display)

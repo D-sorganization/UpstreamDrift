@@ -54,7 +54,7 @@ HEADLESS_RENDER_CONFIG_PATH = (
 )
 _SCHEMA = "osim46-headless-render/1"
 BOUNDS_STATUSES = ("provisional",)
-_DISPLAY_RE = re.compile(r"^(?P<host>[^:\s]*):(?P<number>\d+)(?:\.(?P<screen>\d+))?$")
+_DISPLAY_RE = re.compile(r"^(?P<host>[^:\s]*):(?P<number>\d+)(?:\.(?P<screen>\d+))?\Z")
 _RGB_CHANNELS = 3
 _UINT8_MAX = int(np.iinfo(np.uint8).max)
 
