@@ -44,6 +44,9 @@ trajectories**. See the normative contract in
 
 ## Feature Support Matrix
 
+The generated v2 cross-engine scorecard (verified, claimed and unsupported cells,
+with fixtures and tracking issues) is in [parity_scorecard.md](parity_scorecard.md).
+
 | Feature                         | MuJoCo        | Drake         | Pinocchio     | Pendulum     | OpenSim | MyoSuite |
 | ------------------------------- | ------------- | ------------- | ------------- | ------------ | ------- | -------- |
 | **A1. C3D Reader**              | N/A           | N/A           | N/A           | N/A          | N/A     | N/A      |
