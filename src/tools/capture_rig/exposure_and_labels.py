@@ -203,12 +203,23 @@ def format_exposure_units(exposure_us: float, gain_db: float) -> ExposureUnitRea
     exp_us = _req(exposure_us, "exposure_us", 0.0, False)
     gain = _req(gain_db, "gain_db", 0.0)
     exp_s, exp_ms = exp_us / 1_000_000.0, exp_us / 1_000.0
+    if exp_s <= 0.0:
+        raise ExposureContractError(
+            f"exposure_us {exp_us!r} underflows SI seconds (subnormal input)"
+        )
     if abs(exp_s * 1_000_000.0 - exp_us) > 1e-9:
         raise ExposureContractError(
             "SI exposure_s conversion violated precision invariant"
         )
-    denom = round(1.0 / exp_s)
-    text = f"{exp_ms:.2f} ms ({exp_us:.0f} us | ~1/{denom} s), Gain {gain:.1f} dB"
+    if exp_s >= 1.0:
+        # A 1/N shutter fraction loses meaning at or above one second
+        # (round(1/exp_s) reaches 0 and would render "~1/0 s").
+        denom = 0
+        shutter = f"~{exp_s:.1f} s"
+    else:
+        denom = round(1.0 / exp_s)
+        shutter = f"~1/{denom} s"
+    text = f"{exp_ms:.2f} ms ({exp_us:.0f} us | {shutter}), Gain {gain:.1f} dB"
     return ExposureUnitReadout(exp_s, exp_ms, exp_us, denom, gain, text)
 
 
@@ -258,7 +269,10 @@ class BindCachedExposureController:
         self._states[spec.camera_id] = CameraExposureState(
             spec.camera_id, True, spec.min_exposure_us, 0, spec.min_gain_db, 0
         )
-        self._applied[spec.camera_id] = (True, 0, 0)
+        # No hardware write happens here, so any previously cached key (from an
+        # earlier bind) is a claim about state we never verified: drop it so the
+        # first commit after (re-)bind always reaches the driver.
+        self._applied.pop(spec.camera_id, None)
         return binding
 
     def state(self, camera_id: str) -> CameraExposureState:
@@ -281,11 +295,14 @@ class BindCachedExposureController:
             )
         key = (auto, exp_t, gain_t)
         if self._applied.get(cam) != key:
+            # The driver write comes first: a failed write must leave neither
+            # the reported state nor the dedup cache advanced, so a retry
+            # re-emits instead of being suppressed as a duplicate.
+            self._apply_fn(cam, auto, exp_us, gain_db)
             self._states[cam] = CameraExposureState(
                 cam, auto, exp_us, exp_t, gain_db, gain_t
             )
             self._applied[cam] = key
-            self._apply_fn(cam, auto, exp_us, gain_db)
         return self._states[cam]
 
     def _manual(self, cam: str) -> tuple[CameraExposureBinding, CameraExposureState]:
@@ -367,7 +384,10 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
     raw = target.read_text(encoding="utf-8")
     if any(tok in raw.lower() for tok in _BAD_TOKENS):
         raise ExposureContractError("forbidden private token in label catalog")
-    payload = json.loads(raw)
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ExposureContractError(f"label catalog is not valid JSON: {exc}") from exc
     labels = payload.get("labels") if isinstance(payload, dict) else None
     if not isinstance(labels, dict) or set(labels.keys()) != set(REQUIRED_JARGON_KEYS):
         raise ExposureContractError(
@@ -378,10 +398,20 @@ def load_advanced_label_catalog(path: Path | None = None) -> AdvancedLabelCatalo
         item = labels[key]
         if not isinstance(item, dict):
             raise ExposureContractError(f"label entry {key!r} must be a JSON object")
+        fields = {
+            name: item.get(name, "")
+            for name in ("jargon_term", "plain_label", "tooltip")
+        }
+        for name, value in fields.items():
+            if not isinstance(value, str):
+                raise ExposureContractError(
+                    f"label entry {key!r} field {name!r} must be a string, "
+                    f"got {type(value).__name__}"
+                )
         jargon, plain, tip = (
-            str(item.get("jargon_term", "")).strip(),
-            str(item.get("plain_label", "")).strip(),
-            str(item.get("tooltip", "")).strip(),
+            fields["jargon_term"].strip(),
+            fields["plain_label"].strip(),
+            fields["tooltip"].strip(),
         )
         if (
             not jargon
