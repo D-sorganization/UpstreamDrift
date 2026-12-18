@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -140,3 +142,56 @@ def test_ac8_sealer_binds_verdict_report_and_extrinsics(tmp_path: Path) -> None:
     )
     with pytest.raises(g.Steps23ContractError):
         SEAL(tmp_path / "f", "s1", rep, lying_v)
+
+
+_HUGE = 10**400  # a Python int too large for float()
+_SHA = "a" * 64
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["pos", "neg"])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda h: A("cam_a", "ang_a", h, 60.0),
+        lambda h: A("cam_a", "ang_a", 0.004, h),
+        lambda h: R("cam_a", h, 60.0, False),
+        lambda h: R("cam_a", 0.004, h, False),
+        lambda h: P(("cam_a", "cam_b"), h, 10.0, _SHA),
+        lambda h: P(("cam_a", "cam_b"), 0.5, h, _SHA),
+        lambda h: V2(A2, R2, max_exposure_rel_err=h),
+        lambda h: V3(V2(A2, R2), max_reproj_rms_px=h),
+    ],
+    ids=[
+        "assign_exp",
+        "assign_fps",
+        "readback_exp",
+        "readback_fps",
+        "probe_rms",
+        "probe_age",
+        "max_exposure_rel_err",
+        "max_reproj_rms_px",
+    ],
+)
+def test_huge_int_raises_the_contract_error(
+    build: Callable[[int], object], sign: int
+) -> None:
+    with pytest.raises(g.Steps23ContractError):
+        build(sign * _HUGE)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: V2(cast(Any, (A2[0], "cam_dtl")), R2),
+        lambda: V2(A2, cast(Any, (R2[0], None))),
+        lambda: V2(cast(Any, None), R2),
+        lambda: P(cast(Any, (["cam_a"], "cam_b")), 0.5, 10.0, _SHA),
+        lambda: P(cast(Any, None), 0.5, 10.0, _SHA),
+    ],
+    ids=["assign_elem", "readback_elem", "assign_none", "probe_list_id", "probe_none"],
+)
+def test_wrong_type_elements_raise_the_contract_error(
+    build: Callable[[], object],
+) -> None:
+    with pytest.raises(g.Steps23ContractError):
+        build()

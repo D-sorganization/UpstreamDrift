@@ -56,7 +56,10 @@ def _dbc(c: bool, msg: str, val: Any = None, exc: Any = _E, pre: bool = True) ->
 def _f64(val: Any, name: str) -> float:
     _dbc(not isinstance(val, (bool, np.bool_)), f"{name} bool", val)
     _dbc(isinstance(val, (int, float, np.integer, np.floating)), f"{name} type", val)
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError:
+        fval = math.inf
     _dbc(math.isfinite(fval), f"{name} non-finite", val)
     return 0.0 if fval == 0.0 else fval
 
@@ -154,9 +157,10 @@ class CalibrationProbeInput:
 
     def __post_init__(self) -> None:
         cids = self.calibrated_camera_ids
-        _dbc(bool(cids) and len(set(cids)) == len(cids), "bad cam_ids")
+        _dbc(isinstance(cids, tuple) and bool(cids), "cam_ids must be a tuple", cids)
         for cid in cids:
             _tok(cid, "cid")
+        _dbc(len(set(cids)) == len(cids), "bad cam_ids")
         rms, age = _f64(self.reproj_rms_px, "rms"), _f64(self.calibration_age_s, "age")
         _dbc(rms > 0.0 and age >= 0.0, "bad rms/age", (rms, age))
         _sha(self.extrinsics_sha256, "sha")
@@ -204,6 +208,10 @@ def verify_step2_assignment_readback(
     max_err, min_fps = _f64(max_exposure_rel_err, "err"), _f64(min_fps_ratio, "fps")
     _dbc(0.0 < max_err <= 0.10 and 0.90 <= min_fps <= 1.0, "tolerance bounds")
     _dbc(bool(assignments) and bool(readbacks), "empty inputs")
+    typed = all(isinstance(a, CameraExposureAssignment) for a in assignments) and all(
+        isinstance(r, CameraExposureReadback) for r in readbacks
+    )
+    _dbc(typed, "assignments/readbacks element type")
     am, rm = {a.camera_id: a for a in assignments}, {r.camera_id: r for r in readbacks}
     ok = len(am) == len(assignments) and len(rm) == len(readbacks)
     _dbc(ok and set(am) == set(rm), "mismatch", None, CameraReadbackMismatchError)
