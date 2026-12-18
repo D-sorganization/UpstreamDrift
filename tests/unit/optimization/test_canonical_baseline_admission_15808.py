@@ -130,3 +130,40 @@ def test_each_gate_violation_fails_closed_with_named_blocker() -> None:
         assert not res.admitted and blocker in res.blockers
         assert res.interval_record.badge == badge and res.metrics
         assert res.mechanical_work_audit
+
+
+@pytest.mark.parametrize("value", [True, False, np.bool_(True)])
+@pytest.mark.parametrize(
+    "name", ["replay_joint_rms_deg", "cop_min_load_bw_fraction", "stance_slip_m"]
+)
+def test_thresholds_reject_boolean_values(name: str, value: Any) -> None:
+    """A bool is not a tolerance: True would silently become 1.0."""
+    with pytest.raises(TypeError, match=name):
+        cba.BaselineAdmissionThresholds(**{name: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(True)])
+def test_torque_identity_tolerance_rejects_boolean(value: Any) -> None:
+    """``identity_atol=True`` would loosen the torque identity to 1 N m."""
+    z, one = np.zeros((3, 2)), np.ones((3, 2))
+    with pytest.raises(TypeError, match="identity_atol"):
+        cba.TorqueChannelDecomposition(z, z, z, z, one, identity_atol=value)
+
+
+@pytest.mark.parametrize(
+    "name", ["body_weight_n", "height_m", "impact_time_s", "impact_window_s"]
+)
+@pytest.mark.parametrize("value", [True, np.bool_(True)])
+def test_admission_input_scalars_reject_boolean(name: str, value: Any) -> None:
+    """Body weight, height and the impact timing must be real numbers, not bools."""
+    with pytest.raises(TypeError, match=name):
+        cba.evaluate_canonical_baseline_admission(_valid_input(**{name: value}))
+
+
+def test_real_numbers_and_numpy_scalars_are_still_accepted() -> None:
+    """Fail-closed on bool must not reject ints or numpy floats."""
+    res = cba.evaluate_canonical_baseline_admission(
+        _valid_input(body_weight_n=np.float64(BW), height_m=H)
+    )
+    assert res.admitted
+    assert cba.BaselineAdmissionThresholds(replay_joint_rms_deg=np.float64(1.5))
