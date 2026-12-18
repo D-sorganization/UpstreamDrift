@@ -59,9 +59,34 @@ def _req_pos(raw: object, name: str) -> float:
     return val
 
 
+_REAL_DTYPE_KINDS: frozenset[str] = frozenset("iuf")
+
+
+def _reject_non_real_input(raw: object, name: str) -> None:
+    """Reject non-real (bool, complex, string, object) values before coercion."""
+    if isinstance(raw, np.ndarray):
+        if raw.dtype.kind not in _REAL_DTYPE_KINDS:
+            raise InducedAccelInputError(
+                f"{name} must be real numeric, got dtype {raw.dtype}"
+            )
+    elif isinstance(raw, (list, tuple)):
+        for item in raw:
+            _reject_non_real_input(item, name)
+    elif isinstance(raw, np.generic) and not isinstance(raw, np.bool_):
+        if raw.dtype.kind not in _REAL_DTYPE_KINDS:
+            raise InducedAccelInputError(
+                f"{name} must be real numeric, got dtype {raw.dtype}"
+            )
+    elif not isinstance(raw, (int, float)) or isinstance(raw, bool):
+        raise InducedAccelInputError(
+            f"{name} must contain real numbers, got {type(raw).__name__}"
+        )
+
+
 def _req_f64(raw: object, shape: tuple[int, ...] | None, name: str) -> np.ndarray:
     if _has_bool(raw):
         raise InducedAccelInputError(f"{name} must not contain boolean values")
+    _reject_non_real_input(raw, name)
     try:
         arr = np.array(raw, dtype=np.float64, copy=True)
     except (TypeError, ValueError) as exc:

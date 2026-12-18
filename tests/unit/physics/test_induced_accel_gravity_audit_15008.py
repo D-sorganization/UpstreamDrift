@@ -161,6 +161,20 @@ def test_t5_pre_coercion_rejects_bool_nonfinite_and_bad_shape(bad_q: object) -> 
         two_link_analytic_decomposition(bad_q, np.zeros(2), np.zeros(2))
 
 
+@pytest.mark.parametrize(
+    "bad_q",
+    [
+        ["0.5", "0.5"],
+        np.array(["0.5", "0.5"]),
+        [1 + 1j, 0.5],
+        np.array([1 + 1j, 0.5]),
+    ],
+)
+def test_t5b_pre_coercion_rejects_string_and_complex(bad_q: object) -> None:
+    with pytest.raises(InducedAccelInputError):
+        two_link_analytic_decomposition(bad_q, np.zeros(2), np.zeros(2))
+
+
 def test_t6_rejects_non_canonical_frame_and_non_monotonic_time() -> None:
     with pytest.raises(InducedAccelFrameError):
         two_link_analytic_decomposition(
