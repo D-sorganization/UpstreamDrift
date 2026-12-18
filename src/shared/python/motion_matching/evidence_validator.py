@@ -496,6 +496,9 @@ def _waiver_matches(
     waiver_path = waiver.get("path")
     if isinstance(waiver_path, str) and waiver_path != issue.path:
         return False
+    waiver_paths = waiver.get("paths")
+    if isinstance(waiver_paths, list) and issue.path not in waiver_paths:
+        return False
     expires = waiver.get("expires")
     if not isinstance(expires, str) or not expires.strip():
         return False
