@@ -21,6 +21,9 @@ PINNED_LBFGS60_BASELINES_M: Mapping[str, float] = MappingProxyType(
     {"canonical_driver": 0.0408, "canonical_7iron": 0.0426}
 )
 G1_GATE_CEILING_M: float = 0.0250
+#: Relative band within which a paired cold L-BFGS-60 re-run must reproduce the
+#: pinned baseline; outside it the submission is not the pinned benchmark.
+COLD_ARM_PINNED_REL_TOL: float = 0.05
 LBFGS60_MAX_ITERS: int = 60
 EMPTY_SHA256: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _CANONICAL_CLUB_ORDER: tuple[str, str] = ("canonical_driver", "canonical_7iron")
@@ -231,6 +234,11 @@ def _evaluate_single_submission(sub: ClubBenchmarkSubmissionV1) -> ClubCompariso
         (warm_rmse <= G1_GATE_CEILING_M, "g1_ceiling_exceeded"),
         (warm_rmse < pinned, "did_not_beat_pinned_baseline"),
         (warm_iters <= cold_iters, "lbfgs_iter_regression"),
+        (warm_rmse <= cold_rmse, "warm_rmse_regression_vs_cold_arm"),
+        (
+            abs(cold_rmse - pinned) <= COLD_ARM_PINNED_REL_TOL * pinned,
+            "cold_arm_off_pinned_baseline",
+        ),
     )
     reasons = tuple(msg for ok, msg in checks if not ok)
     derived = (

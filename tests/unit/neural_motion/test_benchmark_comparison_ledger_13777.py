@@ -113,7 +113,7 @@ def test_tv05_pre_coercion_bool_nan_inf_and_neg_zero_digest() -> None:
     assert hash_stub_knot_proposal(t_a, q_pos) == hash_stub_knot_proposal(t_a, q_neg)
     drv = _club_sub("canonical_driver", 0.02, 0.0408, 0.01)
     irn = _club_sub("canonical_7iron", 0.0220, 0.0426, 0.02)
-    bad_bool = replace(drv, warm_native_rmse_m=True)  # type: ignore[arg-type]
+    bad_bool = replace(drv, warm_native_rmse_m=True)
     with pytest.raises(TypeError):
         evaluate_lbfgs60_comparison_ledger((bad_bool, irn))
     bad_nan = replace(drv, warm_wall_time_s=float("nan"))
@@ -154,3 +154,22 @@ def test_tv08_speedup_overflow_raises_contract_error_not_bare_json_error() -> No
     extreme = replace(drv, warm_wall_time_s=1e-308, cold_wall_time_s=1e308)
     with pytest.raises(BenchmarkLedgerContractError):
         evaluate_lbfgs60_comparison_ledger((extreme, irn))
+
+
+def test_tv09_warm_arm_worse_than_its_paired_cold_arm_is_rejected() -> None:
+    drv = _club_sub("canonical_driver", 0.0240, 0.0100, 0.01)
+    irn = _club_sub("canonical_7iron", 0.0236, 0.0426, 0.02)
+    ledger = evaluate_lbfgs60_comparison_ledger((drv, irn))
+    assert ledger.batch_r05_promoted is False
+    assert "warm_rmse_regression_vs_cold_arm" in ledger.rows[0].rejection_reasons
+
+
+@pytest.mark.parametrize("cold_rmse_m", [40.8, 0.0300, 0.0500])
+def test_tv10_cold_arm_must_reproduce_the_pinned_lbfgs60_baseline(
+    cold_rmse_m: float,
+) -> None:
+    drv = _club_sub("canonical_driver", 0.0218, cold_rmse_m, 0.01)
+    irn = _club_sub("canonical_7iron", 0.0236, 0.0426, 0.02)
+    ledger = evaluate_lbfgs60_comparison_ledger((drv, irn))
+    assert ledger.batch_r05_promoted is False
+    assert "cold_arm_off_pinned_baseline" in ledger.rows[0].rejection_reasons
