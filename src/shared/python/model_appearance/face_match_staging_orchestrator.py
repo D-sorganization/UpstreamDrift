@@ -136,16 +136,23 @@ _SETTINGS_FIELDS = (
 _REAL_T = (int, float, np.integer, np.floating)
 
 
-def _finite_real(raw: object) -> bool:
+def _to_float(raw: int | float | np.integer | np.floating, name: str) -> float:
+    try:
+        return float(raw)
+    except OverflowError as exc:
+        raise FaceStagingContractError(f"{name} outside float range") from exc
+
+
+def _finite_real(raw: object, name: str = "value") -> bool:
     if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, _REAL_T):
         return False
-    return math.isfinite(float(raw))
+    return math.isfinite(_to_float(raw, name))
 
 
 def _pos_float(raw: object, name: str) -> float:
     if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, _REAL_T):
         raise FaceStagingContractError(f"{name} must be a non-bool real")
-    val = float(raw)
+    val = _to_float(raw, name)
     _chk(math.isfinite(val) and val > 0.0, f"{name} must be finite and > 0")
     return val
 
@@ -165,7 +172,10 @@ def _req_f64(raw: object, name: str, shape: tuple[int, ...] | None = None) -> _F
     )
     if isinstance(raw, bool) or arr.dtype == np.bool_ or has_obj_bool:
         raise TypeError(f"{name} must not be bool")
-    out = np.asarray(raw, dtype=np.float64)
+    try:
+        out = np.asarray(raw, dtype=np.float64)
+    except OverflowError as exc:
+        raise FaceStagingContractError(f"{name} outside float range") from exc
     _chk(bool(np.all(np.isfinite(out))), f"{name} must be finite")
     _chk(shape is None or out.shape == shape, f"{name} shape mismatch")
     return out
@@ -309,7 +319,10 @@ def run_staged_face_match(
     _chk(isinstance(photo_qc, PhotoQcVerdict), "photo_qc must be PhotoQcVerdict")
     _chk(isinstance(photo_qc.passed, (bool, np.bool_)), "photo_qc.passed must be bool")
     scores = (photo_qc.sface_cosine, photo_qc.landmark_rms_norm)
-    _chk(all(_finite_real(x) for x in scores), "photo_qc scores must be finite")
+    _chk(
+        all(_finite_real(x, "photo_qc score") for x in scores),
+        "photo_qc scores must be finite",
+    )
     _chk(photo_qc.reason is None or isinstance(photo_qc.reason, str), "photo_qc.reason")
     used_fb = not bool(photo_qc.passed)
     fb_reason = (photo_qc.reason or "photo_qc_failed") if used_fb else None

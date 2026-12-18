@@ -248,3 +248,31 @@ def test_object_array_bool_faces_topology_and_raw_errors(tmp_path: Path) -> None
             False,
             None,
         )
+
+
+@pytest.mark.parametrize("entry", ["settings", "fit", "parity", "photo_qc"])
+def test_oversize_int_is_a_contract_error_not_overflow(
+    tmp_path: Path, entry: str
+) -> None:
+    """An int beyond float range raises FaceStagingContractError, never OverflowError."""
+    s, qc, fit, phys, tex = _fixture(tmp_path)
+    huge = 10**400
+    with pytest.raises(m.FaceStagingContractError):
+        if entry == "settings":
+            m.load_staging_orchestrator_settings(
+                _cfg(tmp_path, max_vertex_delta_m=huge)
+            )
+        elif entry == "fit":
+            big = np.array([[huge, 0, 0]] * 4, dtype=object)
+            bad_fit = replace(fit, v_base_m=big)
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, qc, bad_fit, phys, phys, tex, s
+            )
+        elif entry == "parity":
+            bad = replace(phys, body_mass_kg=cast(Any, [huge, 1, 1]))
+            m.verify_appearance_only_parity(bad, phys, s)
+        else:
+            bad_qc = replace(qc, sface_cosine=cast(Any, huge))
+            m.run_staged_face_match(
+                "golfer_alpha", tmp_path, bad_qc, fit, phys, phys, tex, s
+            )
