@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -146,7 +147,7 @@ def test_ac05_se3_quaternion_manifold_and_pre_coercion_hygiene() -> None:
         with pytest.raises(SpatialGateContractError):
             validate_spatial_inertia(
                 "thorax",
-                bad_mass,  # type: ignore[arg-type]
+                cast(Any, bad_mass),
                 np.diag(np.array([0.10, 0.12, 0.15], dtype=np.float64)),
             )
 
@@ -271,8 +272,16 @@ def _verified_inertia_audit() -> SpatialInertiaAudit:
         SpatialInertiaAudit("bad", -1.0, (0.1, 0.1, 0.15), 0.05, True),
         SpatialInertiaAudit("bad", 1.0, (-1.0, -1.0, 5.0), 1.0, True),
         SpatialInertiaAudit("bad", 1.0, (0.02, 0.02, 0.05), -0.01, True),
+        SpatialInertiaAudit("bad", 1.0, (0.02, 0.02, 0.05), 0.5, True),
+        SpatialInertiaAudit("bad", cast(Any, True), (0.1, 0.1, 0.15), 0.05, True),
     ],
-    ids=["negative-mass", "negative-moment", "violated-margin"],
+    ids=[
+        "negative-mass",
+        "negative-moment",
+        "violated-margin",
+        "forged-positive-margin",
+        "bool-mass",
+    ],
 )
 def test_review_forged_inertia_audit_cannot_build_receipt(
     forged_inertia: SpatialInertiaAudit,
@@ -287,12 +296,19 @@ def test_review_forged_inertia_audit_cannot_build_receipt(
 
 
 def test_review_forged_extent_and_ke_cannot_build_receipt() -> None:
-    """A 99 m parity error or a negative KE sample must be refused by the builder."""
+    """A 99 m parity error, bool error, or negative KE sample must be refused."""
     forged_extent = ExtentParityAudit("a.xml", "box", "VERIFIED", 99.0)
     with pytest.raises(SpatialGateContractError):
         build_spatial_rigor_receipt(
             inertia_audits=(_verified_inertia_audit(),),
             extent_audits=(forged_extent,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    bool_extent = ExtentParityAudit("a.xml", "box", "VERIFIED", cast(Any, False))
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(bool_extent,),
             rotational_ke_samples_j=(1.0,),
         )
     with pytest.raises(SpatialGateContractError):
@@ -318,9 +334,9 @@ def test_review_receipt_api_type_guards() -> None:
     """None arguments must raise the contract error, not TypeError/AttributeError."""
     with pytest.raises(SpatialGateContractError):
         build_spatial_rigor_receipt(
-            inertia_audits=None,  # type: ignore[arg-type]
+            inertia_audits=cast(Any, None),
             extent_audits=(),
             rotational_ke_samples_j=(),
         )
     with pytest.raises(SpatialGateContractError):
-        verify_spatial_receipt_digest(None)  # type: ignore[arg-type]
+        verify_spatial_receipt_digest(cast(Any, None))

@@ -65,12 +65,10 @@ def _nz(v: float) -> float:
 
 def _real_float(name: str, val: object) -> float:
     _req(not isinstance(val, (bool, np.bool_)), f"{name} must not be bool")
-    _req(
-        isinstance(val, (int, float, np.integer, np.floating)),
-        f"{name} must be a real scalar",
-    )
+    if not isinstance(val, (int, float, np.integer, np.floating)):
+        raise SpatialGateContractError(f"{name} must be a real scalar", val)
     try:
-        num = float(val)  # type: ignore[arg-type]
+        num = float(val)
     except OverflowError as exc:
         raise SpatialGateContractError(f"{name} overflows float64", val) from exc
     _req(math.isfinite(num), f"{name} must be finite", val=num)
@@ -260,25 +258,36 @@ def validate_floating_base_pose(
 
 def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
     """Re-check a self-declared passing inertia audit before it can mark ready."""
+    _req(
+        isinstance(audit.passed, bool),
+        f"receipt: passed flag must be bool for {audit.link_name}",
+        val=audit.passed,
+    )
     if not audit.passed:
         return
     name = audit.link_name
-    _req(
-        math.isfinite(audit.mass_kg) and audit.mass_kg > 0.0,
-        f"receipt: non-positive mass_kg for {name}",
-        val=audit.mass_kg,
-    )
+    _req(isinstance(name, str) and bool(name.strip()), "receipt: bad link_name")
+    mass = _real_float("mass_kg", audit.mass_kg)
+    _req(mass > 0.0, f"receipt: non-positive mass_kg for {name}", val=mass)
     moments = audit.principal_moments_kgm2
-    _req(len(moments) == 3, f"receipt: bad principal moments for {name}")
     _req(
-        all(math.isfinite(m) and m > 0.0 for m in moments),
-        f"receipt: non-positive principal moment for {name}",
-        val=moments,
+        isinstance(moments, (tuple, list)) and len(moments) == 3,
+        f"receipt: bad principal moments for {name}",
     )
-    margin = audit.triangle_margin_kgm2
-    scale = max(1.0, max(abs(m) for m in moments))
+    vals = tuple(_real_float("principal_moment", m) for m in moments)
     _req(
-        math.isfinite(margin) and margin >= -TOL * scale,
+        all(m > 0.0 for m in vals),
+        f"receipt: non-positive principal moment for {name}",
+        val=vals,
+    )
+    l1, l2, l3 = sorted(vals)
+    actual_margin = l1 + l2 - l3
+    scale = max(1.0, l3)
+    margin = _real_float("triangle_margin_kgm2", audit.triangle_margin_kgm2)
+    _req(
+        actual_margin >= -TOL * scale
+        and margin >= -TOL * scale
+        and abs(margin - actual_margin) <= TOL * scale,
         f"receipt: triangle margin violated for {name}",
         InertiaTriangleInequalityError,
         margin,
@@ -287,9 +296,9 @@ def _check_inertia_audit(audit: SpatialInertiaAudit) -> None:
 
 def _check_extent_audit(audit: ExtentParityAudit) -> None:
     """Re-check an extent audit's declared error against its own status."""
-    err = audit.max_abs_err_m
+    err = _real_float("max_abs_err_m", audit.max_abs_err_m)
     _req(
-        math.isfinite(err) and err >= 0.0,
+        err >= 0.0,
         f"receipt: bad parity error for {audit.asset_relpath}",
         val=err,
     )
