@@ -267,11 +267,14 @@ def evaluate_cross_engine_replay_drift(
         raise CrossEngineContextMismatchError("No valid markers in terminal window")
     if _max_abs(q_r[0], q_a[0]) > 1e-12 or _max_abs(v_r[0], v_a[0]) > 1e-12:
         raise OpenLoopIsolationViolationError("Frame-0 initial-state mismatch")
-    dist = np.linalg.norm(p_r - p_a, axis=2)
-    vd, td = dist[m_a], dist[m_a & term_rows[:, None]]
-    q_d, v_d = _max_abs(q_r, q_a), _max_abs(v_r, v_a)
-    p_rms, t_rms = _rms(vd), _rms(td)
-    p_pk, e_d = _nz(float(np.max(vd))), _max_abs(e_r - e_r[0], e_a - e_a[0])
+    with np.errstate(over="ignore", invalid="ignore"):
+        dist = np.linalg.norm(p_r - p_a, axis=2)
+        vd, td = dist[m_a], dist[m_a & term_rows[:, None]]
+        q_d, v_d = _max_abs(q_r, q_a), _max_abs(v_r, v_a)
+        p_rms, t_rms = _rms(vd), _rms(td)
+        p_pk, e_d = _nz(float(np.max(vd))), _max_abs(e_r - e_r[0], e_a - e_a[0])
+    if not all(math.isfinite(x) for x in (q_d, v_d, p_rms, t_rms, p_pk, e_d)):
+        raise CrossEngineContractError("derived drift metric is not finite (overflow)")
     applied = tuple(getattr(budgets, f) for f in _BUDGET_FIELDS)
     reasons = _reasons((q_d, v_d, p_rms, t_rms, p_pk, e_d), applied)
     draft = CrossEngineDriftReceiptV1(
@@ -308,11 +311,12 @@ _METRIC_FIELDS = (
 
 
 def _finite_metric(val: object) -> bool:
-    return (
-        not isinstance(val, (bool, np.bool_))
-        and isinstance(val, _NUM_T)
-        and math.isfinite(float(val))
-    )
+    if isinstance(val, (bool, np.bool_)) or not isinstance(val, _NUM_T):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except OverflowError:
+        return False
 
 
 def verify_cross_engine_drift_receipt(receipt: CrossEngineDriftReceiptV1) -> bool:

@@ -236,3 +236,23 @@ def test_ac01_engine_and_capture_ids_are_typed_and_case_normalised() -> None:
             r(anc, capture_id=cast(Any, 7)),
             r(anc, engine_id="drake", capture_id=cast(Any, 7)),
         )
+
+
+def test_extreme_finite_traces_raise_the_contract_error_not_a_raw_value_error() -> None:
+    """Finite inputs whose derived drift overflows must fail closed with the gate's error."""
+    anc = _base_trace("mujoco")
+    q_a, q_r = anc.q.copy(), anc.q.copy()
+    q_a[3, 0], q_r[3, 0] = -1e308, 1e308
+    with pytest.raises(g.CrossEngineContractError):
+        ev(r(anc, q=q_a), r(anc, engine_id="drake", q=q_r))
+    pos = anc.marker_pos_m.copy()
+    pos[5, 0, 0] = 1e200
+    with pytest.raises(g.CrossEngineContractError):
+        ev(anc, r(anc, engine_id="drake", marker_pos_m=pos))
+
+
+def test_verifier_returns_false_for_an_out_of_range_integer_metric() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    for field in ("q_max_drift_rad", "pos_rms_m", "energy_max_drift_j"):
+        _req(vr(r(rec, **{field: 10**400})) is False, f"huge int in {field}")
