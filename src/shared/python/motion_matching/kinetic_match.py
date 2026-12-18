@@ -567,6 +567,20 @@ def _tracking_receipt(
     }
 
 
+def _closure_residual_reason(value: Any) -> str | None:
+    """Why ``value`` cannot be trusted as a closure residual (m), else ``None``.
+
+    The tracker records the largest hand-on-club pose drift. A missing,
+    boolean, non-numeric, non-finite or negative value says nothing about
+    the closure, so the receipt reports it instead of passing it silently.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | np.number):
+        return f"closure residual missing or not a number: {value!r}"
+    if not np.isfinite(value) or value < 0:
+        return f"closure residual must be finite and non-negative, got {value!r}"
+    return None
+
+
 def feedback_tracked_kinetic_match(
     bundle: Any,
     settings: KineticMatchSettings,
@@ -630,6 +644,10 @@ def feedback_tracked_kinetic_match(
     }
     if peaks["effort_n_m"] > settings.max_joint_torque_n_m:
         reasons.append(f"peak effort {peaks['effort_n_m']:.0f} N m over limit")
+    closure = tracked.provenance.get("max_pose_drift_m")
+    closure_reason = _closure_residual_reason(closure)
+    if closure_reason is not None:
+        reasons.append(closure_reason)
     receipt: dict[str, Any] = {
         "method": TRACKED_METHOD,
         "replay_mode": TRACKED_REPLAY_MODE,
@@ -642,7 +660,7 @@ def feedback_tracked_kinetic_match(
         "impact_time_s": bundle.provenance.get("impact_time_s"),
         "tracking_error": tracking,
         "peaks": peaks,
-        "closure_residual_m": tracked.provenance.get("max_pose_drift_m"),
+        "closure_residual_m": closure,
         "shaft_coordinates": list(passive_names),
         "verdict": "implausible" if reasons else "plausible",
         "reasons": reasons,

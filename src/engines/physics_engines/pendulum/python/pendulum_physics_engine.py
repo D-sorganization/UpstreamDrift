@@ -7,6 +7,8 @@ checkpoint save/restore, model name tracking, and engine initialization.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -31,10 +33,19 @@ from src.shared.python.engine_core.checkpoint import StateCheckpoint
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.simulation_backends.zvcf_v2 import (
     AdapterCapability,
+    AffinePlantState,
+    ZvcfControlPartition,
     validated_fixed_state,
+    zvcf_control_partition,
 )
 
 logger = get_logger(__name__)
+
+# ADR-0062 D4 actuator partition: the shoulder joint is the proximal set and the
+# wrist joint the distal set, by the joint order of ``q``.
+PROXIMAL_DISTAL_GROUPS: Mapping[str, tuple[int, ...]] = MappingProxyType(
+    {"proximal": (0,), "distal": (1,)}
+)
 
 
 class PendulumPhysicsEngine(BasePhysicsEngine):
@@ -453,6 +464,34 @@ class PendulumPhysicsEngine(BasePhysicsEngine):
         """ADR-0062 ``zvcf/2 = M(q)^-1 tau``; ``v`` cannot enter without constraints."""
         q_arr, _, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
         return self.compute_control_acceleration_at_state(q_arr, tau_arr)
+
+    def compute_zvcf_proximal_distal(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> ZvcfControlPartition:
+        """ADR-0062 D4: ``zvcf/2`` split into its proximal and distal parts.
+
+        The plant is unconstrained with ``B = I``, so the shoulder part is
+        ``M^-1 (tau_0, 0)`` and the wrist part ``M^-1 (0, tau_1)``; they sum to
+        :meth:`compute_zvcf_v2`. Preconditions: finite ``q``, ``v``, ``tau`` of
+        shape ``(2,)`` (``ValueError``). The engine state is restored afterwards.
+        """
+        q_arr, _, tau_arr = validated_fixed_state(q, v, tau, nq=2, nv=2, n_act=2)
+        theta1_orig = self._pendulum_state.theta1
+        theta2_orig = self._pendulum_state.theta2
+        try:
+            self._pendulum_state.theta1 = float(q_arr[0])
+            self._pendulum_state.theta2 = float(q_arr[1])
+            mass = self.compute_mass_matrix()
+        finally:
+            self._pendulum_state.theta1 = theta1_orig
+            self._pendulum_state.theta2 = theta2_orig
+        plant = AffinePlantState(mass=mass, actuation=np.eye(2))
+        return zvcf_control_partition(
+            plant,
+            tau_arr,
+            PROXIMAL_DISTAL_GROUPS,
+            capability=self.counterfactual_capability(),
+        )
 
     def compute_zvbl(self, q: np.ndarray) -> np.ndarray:
         """ADR-0062 ``zvbl/1 = a(q, 0, 0) = -M^-1 g``.
