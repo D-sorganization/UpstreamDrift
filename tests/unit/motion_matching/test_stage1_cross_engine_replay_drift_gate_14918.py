@@ -154,6 +154,98 @@ def test_verifier_returns_false_never_raises_on_tampered_receipts() -> None:
     _req(vr(None) is False, "Non-receipt must fail closed")  # type: ignore[arg-type]
 
 
+def test_ac02_rejects_frame0_velocity_only_offset() -> None:
+    anc = _base_trace("mujoco")
+    v_bad0 = anc.v.copy()
+    v_bad0[0, 1] += 1.0e-5
+    with pytest.raises(g.OpenLoopIsolationViolationError):
+        ev(anc, r(anc, engine_id="pinocchio", v=v_bad0))
+
+
+def test_ac03_ac04_rejects_each_drift_reason_code_in_isolation() -> None:
+    anc = _base_trace("mujoco")
+    q_bad, v_bad, e_bad = anc.q.copy(), anc.v.copy(), anc.total_energy_j.copy()
+    q_bad[1:] += 6.0e-3
+    v_bad[1:] += 6.0e-2
+    e_bad[1:] += 6.0e-2
+    for field, val, code in (
+        ("q", q_bad, "Q_DRIFT_EXCEEDED"),
+        ("v", v_bad, "V_DRIFT_EXCEEDED"),
+        ("total_energy_j", e_bad, "ENERGY_DRIFT_EXCEEDED"),
+    ):
+        rec = ev(anc, r(anc, engine_id="pinocchio", **{field: val}))  # type: ignore[arg-type]
+        _req(rec.admitted is False, f"{code}: must reject")
+        _req(rec.rejection_reasons == (code,), f"{code}: got {rec.rejection_reasons}")
+
+
+def test_ac01_rejects_non_monotonic_clock_shared_by_both_traces() -> None:
+    anc = _base_trace("mujoco")
+    bad = anc.timestamps_s.copy()
+    bad[10] = bad[9]
+    both = r(anc, timestamps_s=bad)
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(both, r(both, engine_id="pinocchio"))
+
+
+def test_ac01_rejects_empty_sha256_on_both_traces() -> None:
+    anc = _base_trace("mujoco")
+    for sha_field in ("model_sha256", "capture_sha256"):
+        with pytest.raises(g.CrossEngineContextMismatchError):
+            ev(
+                r(anc, **{sha_field: EMPTY}),  # type: ignore[arg-type]
+                r(anc, engine_id="pinocchio", **{sha_field: EMPTY}),  # type: ignore[arg-type]
+            )
+
+
+def test_ac05_rejects_bool_kp_max_false_before_coercion() -> None:
+    anc = _base_trace("mujoco")
+    with pytest.raises(g.CrossEngineContractError) as exc:
+        ev(anc, r(anc, engine_id="pinocchio", kp_max=False))  # type: ignore[arg-type]
+    _req(
+        not isinstance(exc.value, g.OpenLoopIsolationViolationError),
+        "False must be rejected as a bool, not coerced to 0.0",
+    )
+
+
+def test_ac01_normalizes_engine_and_capture_ids_and_requires_str() -> None:
+    anc = _base_trace("mujoco")
+    with pytest.raises(g.CrossEngineContextMismatchError):
+        ev(anc, r(anc, engine_id="MuJoCo"))
+    padded = ev(anc, r(anc, engine_id=" Pinocchio ", capture_id="swing_stage1_001 "))
+    _req(padded.admitted is True, "Padded ids must normalize, not mismatch")
+    for field in ("engine_id", "capture_id"):
+        ids: dict[str, object] = {"engine_id": "pinocchio", field: 7}
+        with pytest.raises(g.CrossEngineContractError):
+            ev(anc, r(anc, **ids))  # type: ignore[arg-type]
+
+
+def test_verify_rejects_forged_admission_and_reason_tuple_with_valid_seal() -> None:
+    anc = _base_trace("mujoco")
+    q_bad = anc.q.copy()
+    q_bad[1:] += 6.0e-3
+    rec = ev(anc, r(anc, engine_id="pinocchio", q=q_bad))
+    _req(
+        rec.admitted is False and rec.rejection_reasons == ("Q_DRIFT_EXCEEDED",),
+        "Fixture must be rejected for q drift",
+    )
+    for fields in (
+        {"admitted": True, "rejection_reasons": ()},
+        {"rejection_reasons": ()},
+    ):
+        forged = r(rec, **fields, receipt_sha256="")  # type: ignore[arg-type]
+        sealed = r(forged, receipt_sha256=g._canonical_sha256(forged))
+        _req(vr(sealed) is False, f"Re-sealed forgery must fail: {fields}")
+
+
+def test_verify_rejects_receipt_with_widened_sealed_budget() -> None:
+    anc = _base_trace("mujoco")
+    rec = ev(anc, r(anc, engine_id="pinocchio"))
+    wide = rec.applied_budgets[:2] + (9.0e-3,) + rec.applied_budgets[3:]
+    forged = r(rec, applied_budgets=wide, receipt_sha256="")
+    sealed = r(forged, receipt_sha256=g._canonical_sha256(forged))
+    _req(vr(sealed) is False, "Widened applied budget must fail closed")
+
+
 def test_receipt_binds_applied_budgets_frame_and_gravity() -> None:
     budgets = g.CrossEngineDriftBudgetsV1(max_pos_rms_m=1.0e-3)
     anc = _base_trace("mujoco")
