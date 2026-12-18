@@ -352,6 +352,7 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
         isinstance(ledger, CohortRetentionLedgerV1),
         "ledger must be CohortRetentionLedgerV1",
     )
+    sealed = _sha(ledger.ledger_sha256, "ledger_sha256")
     payload = asdict(ledger)
     payload.pop("ledger_sha256", None)
-    return hmac.compare_digest(_canon_sha(payload), ledger.ledger_sha256)
+    return hmac.compare_digest(_canon_sha(payload), sealed)

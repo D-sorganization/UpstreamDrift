@@ -229,3 +229,17 @@ def test_tv12_malformed_entries_raise_contract_error(bad_entries: object) -> Non
 def test_tv13_verify_ledger_digest_rejects_non_ledger() -> None:
     with pytest.raises(ProvenanceRetentionError):
         verify_ledger_digest(cast(Any, "x"))
+
+
+@pytest.mark.parametrize(
+    "bad_digest",
+    [5, None, "not-a-sha256", "", "0" * 63],
+    ids=["int", "none", "nonhex", "empty", "short"],
+)
+def test_tv14_verify_ledger_digest_rejects_malformed_seal(
+    bad_digest: object,
+) -> None:
+    ledger = _eval(_cohort())
+    tampered = replace(ledger, ledger_sha256=cast(Any, bad_digest))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(tampered)
