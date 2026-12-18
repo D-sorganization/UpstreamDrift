@@ -221,6 +221,58 @@ def test_fit_rejects_boolean_frame_weights(
         )
 
 
+NON_REAL_FRAME_WEIGHTS: list[Any] = [
+    np.ones(FRAMES, dtype=complex),
+    [1 + 2j] + [1.0] * (FRAMES - 1),
+    [True] + [1.0] * (FRAMES - 1),
+    np.array(["1.0"] * FRAMES),
+    ["1.0"] * FRAMES,
+]
+
+
+@pytest.mark.parametrize("frame_weights", NON_REAL_FRAME_WEIGHTS)
+def test_fit_rejects_non_real_frame_weights(
+    geometry: ChainGeometry, frame_weights: Any, contract_level: None
+) -> None:
+    markers, _ = _kicked_markers(geometry)
+    with pytest.raises(TypeError, match="frame_weights"):
+        fit_shaft_bend(
+            geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
+        )
+
+
+def test_fit_rejects_object_frame_weights_of_huge_ints(
+    geometry: ChainGeometry, contract_level: None
+) -> None:
+    markers, _ = _kicked_markers(geometry)
+    frame_weights = np.array([10**400] * FRAMES, dtype=object)
+    with pytest.raises(ValueError, match="finite"):
+        fit_shaft_bend(
+            geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
+        )
+
+
+def test_fit_accepts_object_frame_weights_of_numpy_floats(
+    geometry: ChainGeometry, contract_level: None
+) -> None:
+    markers, _ = _kicked_markers(geometry)
+    frame_weights = np.array([np.float32(1.0)] * FRAMES, dtype=object)
+    fitted = fit_shaft_bend(
+        geometry, markers, OFFSETS, load_bend_settings(), (), frame_weights
+    )
+    unweighted = fit_shaft_bend(geometry, markers, OFFSETS, load_bend_settings(), ())
+    assert fitted.bend == pytest.approx(unweighted.bend)
+
+
+def test_profile_accepts_numpy_scalars(contract_level: None) -> None:
+    weighting = load_impact_weighting()
+    weights = impact_frame_weights(
+        np.int64(FRAMES), np.int64(CONTACT), np.float32(SAMPLE_RATE_HZ), weighting
+    )
+    assert weights.shape == (FRAMES,)
+    assert weights[CONTACT] == pytest.approx(weighting.peak_gain)
+
+
 @pytest.mark.parametrize("field", ["peak_gain", "half_width_s"])
 def test_weighting_rejects_huge_int_with_contract_error(
     field: str, contract_level: None

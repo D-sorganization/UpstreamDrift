@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,8 +81,12 @@ def load_bend_settings(path: Path | str | None = None) -> BendSettings:
 
 
 def _require_finite_real(value: object, what: str) -> float:
-    """``value`` as a float; ``TypeError`` for bool or non-real, else finite."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    """``value`` as a float; ``TypeError`` for bool or non-real, else finite.
+
+    Any :class:`numbers.Real` is accepted, so a ``numpy`` integer or floating
+    scalar read from an array is a valid setting or rate.
+    """
+    if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
         raise TypeError(f"{what} must be a real number, got {value!r}")
     try:
         number = float(value)
@@ -130,7 +135,9 @@ def impact_frame_weights(
     weight lies in ``[1, peak_gain]`` with the maximum at ``contact_frame``.
     """
     for value, what in ((frames, "frames"), (contact_frame, "contact_frame")):
-        if isinstance(value, bool) or not isinstance(value, int):
+        if isinstance(value, bool | np.bool_) or not isinstance(
+            value, numbers.Integral
+        ):
             raise TypeError(f"{what} must be an integer, got {value!r}")
     if frames < 1 or not 0 <= contact_frame < frames:
         raise ValueError(f"contact_frame {contact_frame} not in 0..{frames - 1}")
@@ -143,15 +150,30 @@ def impact_frame_weights(
 
 
 def _checked_frame_weights(frame_weights: Array | None, frames: int) -> Array:
-    """Validated ``(frames,)`` non-negative finite weights; ones when ``None``."""
+    """Validated ``(frames,)`` non-negative finite weights; ones when ``None``.
+
+    Every element is a real number in the sense of :func:`_require_finite_real`:
+    bool, complex, string, datetime and object elements that are not real (or
+    that overflow a float) are refused with the same error types the scalar
+    checks raise. A Python sequence is inspected element-wise so that numpy
+    cannot silently coerce a mixed list such as ``[True, 1.0, ...]`` to floats.
+    """
     if frame_weights is None:
         return np.ones(frames)
-    raw = np.asarray(frame_weights)
-    if raw.dtype.kind == "b" or (
-        raw.dtype.kind == "O" and any(isinstance(w, bool | np.bool_) for w in raw.flat)
-    ):
-        raise TypeError("frame_weights must be real numbers, not bool")
-    weights = raw.astype(float)
+    source = (
+        frame_weights
+        if isinstance(frame_weights, np.ndarray)
+        else np.asarray(frame_weights, dtype=object)
+    )
+    if source.dtype.kind not in "fiuO":
+        raise TypeError(f"frame_weights must be real numbers, got dtype {source.dtype}")
+    if source.dtype.kind == "O":
+        weights = np.asarray(
+            [_require_finite_real(value, "frame_weights") for value in source.flat],
+            dtype=float,
+        ).reshape(source.shape)
+    else:
+        weights = source.astype(float)
     if weights.shape != (frames,):
         raise ValueError(f"frame_weights must be ({frames},), got {weights.shape}")
     if not np.all(np.isfinite(weights)) or np.any(weights < 0.0):
