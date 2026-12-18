@@ -7,6 +7,8 @@ import pytest
 
 import src.biomechanics.spine.spn14b_same_swing_runner as r
 
+pytestmark = pytest.mark.unit
+
 
 def _check(cond: bool) -> None:
     if not cond:

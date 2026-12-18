@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
+from src.shared.python.core.physics_constants import GRAVITY_M_S2 as _G
 
 logger = logging.getLogger(__name__)
 LUMBAR_LEVELS: tuple[str, ...] = ("L1_L2", "L2_L3", "L3_L4", "L4_L5", "L5_S1")
@@ -23,7 +24,6 @@ REQUIRED_ARMS = (
 )
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-_G = 9.80665
 _R = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
 _T6 = np.zeros((6, 6), dtype=np.float64)
 _T6[:3, :3], _T6[3:, 3:] = _R, _R
