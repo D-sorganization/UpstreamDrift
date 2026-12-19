@@ -135,7 +135,7 @@ def _require_str(value: Any, name: str) -> str:
 
 
 def _validate_hex64(value: Any, name: str) -> str:
-    if not isinstance(value, str) or not _HEX64.match(value):
+    if not isinstance(value, str) or not _HEX64.fullmatch(value):
         raise MeshCatAppearanceContractError(f"{name} must be 64-char hex")
     return value
 
@@ -383,6 +383,21 @@ def _require_built_invariants(desc: MeshCatSceneDescriptor) -> None:
         _validate_built_segment(desc.viewer, name, seg)
     for name, slot in slots.items():
         _validate_built_cc0_slot(desc.viewer, name, slot)
+    _require_token_color_binding(desc.viewer, segs, slots)
+
+
+def _require_token_color_binding(
+    viewer: str, segs: Mapping[str, Any], slots: Mapping[str, Any]
+) -> None:
+    """AC-03: every segment and CC0 slot sharing a material token shares a colour."""
+    bound: dict[str, int] = {}
+    pairs = [(_SEG_TOKENS[n], s.color_hex) for n, s in segs.items()]
+    pairs += [(_CC0_TOKENS[n], s.color_hex) for n, s in slots.items()]
+    for token, c_hex in pairs:
+        if bound.setdefault(token, c_hex) != c_hex:
+            raise MeshCatAppearanceContractError(
+                f"{viewer}: token {token!r} bound to more than one color_hex"
+            )
 
 
 def verify_drake_pinocchio_parity(

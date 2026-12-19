@@ -438,3 +438,56 @@ def test_parity_rejects_ndarray_viewer_without_raw_value_error() -> None:
         maa.verify_drake_pinocchio_parity(replace(drake, viewer=bad_drake), pin)
     with pytest.raises(ERR):
         maa.verify_drake_pinocchio_parity(drake, replace(pin, viewer=bad_pin))
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda s: s.update({"inertial_sha256": "b" * 64 + "\n"}),
+        lambda s: s["cc0_slots"]["head"].update({"sha256": "a" * 64 + "\n"}),
+    ],
+    ids=["inertial_sha256", "cc0_sha256"],
+)
+def test_builder_rejects_hex64_with_trailing_newline(mutate) -> None:
+    spec = _shared_spec()
+    mutate(spec)
+    with pytest.raises(ERR):
+        maa.build_meshcat_scene_descriptor(spec, viewer="drake_meshcat")
+
+
+def test_parity_rejects_hex64_with_trailing_newline() -> None:
+    drake, pin = _descriptor_pair()
+    bad = "b" * 64 + "\n"
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(
+            replace(drake, inertial_sha256=bad), replace(pin, inertial_sha256=bad)
+        )
+    with pytest.raises(ERR):
+        maa.verify_drake_pinocchio_parity(
+            _with_forged_slot(drake, "head", {"sha256": bad}),
+            _with_forged_slot(pin, "head", {"sha256": bad}),
+        )
+
+
+_RED = {"color_hex": 0xFF0000, "linear_rgb": (1.0, 0.0, 0.0)}
+
+
+def test_parity_rejects_segments_sharing_a_token_with_different_colors() -> None:
+    drake, pin = _descriptor_pair()
+    with pytest.raises(ERR) as exc_info:
+        maa.verify_drake_pinocchio_parity(
+            _with_forged_segment(drake, "pelvis", _RED),
+            _with_forged_segment(pin, "pelvis", _RED),
+        )
+    assert "mismatch" not in str(exc_info.value).lower()
+
+
+def test_parity_rejects_cc0_slot_color_unbound_from_its_segment_token() -> None:
+    drake, pin = _descriptor_pair()
+    red = {"color_hex": 0xFF0000}
+    with pytest.raises(ERR) as exc_info:
+        maa.verify_drake_pinocchio_parity(
+            _with_forged_slot(drake, "head", red),
+            _with_forged_slot(pin, "head", red),
+        )
+    assert "mismatch" not in str(exc_info.value).lower()
