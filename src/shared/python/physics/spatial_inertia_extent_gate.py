@@ -24,6 +24,7 @@ _HELD: tuple[str, ...] = (
     "driver-head-460cc.stl",
     "driver-head-460cc.obj",
 )
+_HELD_STEM: str = "driver-head-460cc"
 _VALID_GEOM_KINDS: tuple[str, ...] = ("box", "cylinder", "capsule")
 _VALID_EXTENT_STATUSES: tuple[str, ...] = ("VERIFIED", "SKIPPED_STANDING_HOLD")
 
@@ -120,19 +121,36 @@ def _validate_asset_relpath(asset_relpath: object, prefix: str = "") -> str:
     return asset_relpath
 
 
+def _windows_component(component: str) -> str:
+    """Return the name Windows opens for one path component.
+
+    Win32 drops everything from the first ``:`` (an NTFS alternate data stream
+    such as ``::$DATA``) and then strips trailing dots and spaces, so
+    ``driver-head-460cc.xml.`` and ``driver-head-460cc.xml::$DATA`` both open
+    ``driver-head-460cc.xml``.
+    """
+    return component.partition(":")[0].rstrip(". ")
+
+
 def _is_held_16387(asset_relpath: str) -> bool:
     """Return True if asset_relpath refers to the #16387 held driver-head-460cc asset.
 
-    Normalizes separators, case, ``..`` segments, and underscore variants
-    (covering ``.xml``, ``.stl``, and ``.obj``). Refuses whitespace edges and
-    control characters via ``_validate_asset_relpath``.
+    Normalizes separators, case, ``..`` segments, and underscore variants, then
+    reduces every component to the name Windows would open (no ``:stream``
+    suffix, no trailing dots or spaces). The asset is held whenever any
+    component's stem (the text before its first dot) is ``driver-head-460cc``,
+    which covers ``.xml``, ``.stl``, ``.obj``, ``.urdf`` and ``.mjcf.xml``.
+    Refuses whitespace edges and control characters via
+    ``_validate_asset_relpath``.
     """
     clean = _validate_asset_relpath(asset_relpath)
     norm = (
         posixpath.normpath(clean.strip().replace("\\", "/")).lower().replace("_", "-")
     )
-    parts = set(norm.split("/"))
-    return "driver-head-460cc" in parts or any(norm.endswith(t) for t in _HELD)
+    parts = [_windows_component(part) for part in norm.split("/")]
+    if any(part.partition(".")[0] == _HELD_STEM for part in parts):
+        return True
+    return any("/".join(parts).endswith(t) for t in _HELD)
 
 
 @dataclass(frozen=True, slots=True)

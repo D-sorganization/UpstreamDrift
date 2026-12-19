@@ -667,3 +667,52 @@ def test_review_skipped_hold_validates_geom_kind_and_sibling_held_spellings() ->
             res.status == "SKIPPED_STANDING_HOLD",
             f"Expected SKIPPED_STANDING_HOLD for {sibling}, got {res.status}",
         )
+
+
+_WINDOWS_HELD_ALIASES: tuple[str, ...] = (
+    "models/driver-head-460cc.xml.",
+    "models/driver-head-460cc.xml..",
+    "models/driver-head-460cc.xml::$DATA",
+    "models/driver-head-460cc.urdf",
+    "models/driver-head-460cc.mjcf.xml",
+)
+
+
+@pytest.mark.parametrize("alias", _WINDOWS_HELD_ALIASES)
+def test_review_windows_aliases_of_held_asset_are_held(alias: str) -> None:
+    """Blocker: spellings Windows opens as the held file must stay held (#16387).
+
+    Trailing dots and the NTFS ``::$DATA`` stream resolve to
+    ``driver-head-460cc.xml``; ``.urdf`` and ``.mjcf.xml`` share its stem.
+    """
+    full = np.array([2.0, 2.0, 2.0], dtype=np.float64)
+    half = np.array([1.0, 1.0, 1.0], dtype=np.float64)
+    res = verify_urdf_mjcf_extent_parity(
+        "box", full, half, asset_relpath=alias, allow_held_skip=True
+    )
+    _check(
+        res.status == "SKIPPED_STANDING_HOLD",
+        f"Expected SKIPPED_STANDING_HOLD for {alias!r}, got {res.status}",
+    )
+    with pytest.raises(HeldAssetBoundaryError):
+        verify_urdf_mjcf_extent_parity(
+            "box", full, half, asset_relpath=alias, allow_held_skip=False
+        )
+    forged = ExtentParityAudit(alias, "box", "VERIFIED", 0.0)
+    with pytest.raises(SpatialGateContractError):
+        build_spatial_rigor_receipt(
+            inertia_audits=(_verified_inertia_audit(),),
+            extent_audits=(forged,),
+            rotational_ke_samples_j=(1.0,),
+        )
+    sealed = _sealed_forged_receipt(
+        inertia_audits=(_verified_inertia_audit(),),
+        extent_audits=(forged,),
+        rotational_ke_samples_j=(1.0,),
+        active_holds=(),
+        epic_ready_to_close=True,
+    )
+    _check(
+        verify_spatial_receipt_digest(sealed) is False,
+        f"Forged VERIFIED on held alias {alias!r} verified True",
+    )
