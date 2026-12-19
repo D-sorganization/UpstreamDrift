@@ -180,11 +180,18 @@ from .observation import (
     orientation_residual_so3,
     scored_component_subset,
 )
+from .calibration_and_phase import (
+    ClubCalibration,
+    ClubCalibrationSpec,
+    PhaseAlignmentMap,
+    PhaseAnchorInterval,
+    calibrate_and_validate_club,
+)
 from .phase_alignment import (
     CANONICAL_EVENT_NAMES,
-    EventAnchor,
-    PhaseAlignmentMap,
     PhaseAlignmentVerification,
+    phase_alignment_from_record,
+    phase_alignment_to_record,
     verify_phase_alignment_record,
 )
 from .pendulum_match import (
@@ -289,8 +296,9 @@ __all__ = [
     "ControlRecoveryResult",
     "ControlReplayReport",
     "STATUS_SOFTWARE_CONTRACT_CONSISTENT",
+    "ClubCalibration",
+    "ClubCalibrationSpec",
     "DerivationMetadata",
-    "EventAnchor",
     "BranchScore",
     "CacheKeyMismatchError",
     "EmptyNeuralProposalProvider",
@@ -342,6 +350,10 @@ __all__ = [
     "PendulumMatchResult",
     "PhaseAlignmentMap",
     "PhaseAlignmentVerification",
+    "PhaseAnchorInterval",
+    "calibrate_and_validate_club",
+    "phase_alignment_from_record",
+    "phase_alignment_to_record",
     "PhaseCoverage",
     "PhysicalProfile",
     "PlausibilityProfile",

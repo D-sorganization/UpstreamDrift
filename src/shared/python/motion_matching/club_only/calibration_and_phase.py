@@ -7,6 +7,7 @@ import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Real
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,8 +21,17 @@ _SO3_TOL = 1.0e-6
 _SLOPE_EPS = 1.0e-12
 
 
+def _is_finite_real(value: object) -> bool:
+    """Return True only for finite non-bool real numbers."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        return False
+    return math.isfinite(float(value))
+
+
 def _finite(name: str, value: float) -> float:
-    """Convert ``value`` to float and reject NaN or infinity."""
+    """Convert ``value`` to float, rejecting bool/wrong types and NaN/infinity."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
     val = float(value)
     if not math.isfinite(val):
         raise ValueError(f"{name} must be finite, got {value!r}")
@@ -274,6 +284,14 @@ class PhaseAlignmentMap:
             slope = (phases[i + 1] - phases[i]) / (times[i + 1] - times[i])
             if slope < s_min - _SLOPE_EPS or slope > s_max + _SLOPE_EPS:
                 raise ValueError(f"segment {i} slope {slope:.4f} violates bounds")
+        object.__setattr__(self, "t_address_s", times[0])
+        object.__setattr__(self, "t_top_s", times[1])
+        object.__setattr__(self, "t_impact_s", times[2])
+        object.__setattr__(self, "t_finish_s", times[3])
+        object.__setattr__(self, "phi_top", p_top)
+        object.__setattr__(self, "phi_impact", p_imp)
+        object.__setattr__(self, "slope_min", s_min)
+        object.__setattr__(self, "slope_max", s_max)
 
     @classmethod
     @postcondition(lambda r: isinstance(r, PhaseAlignmentMap), "must return map")
@@ -295,13 +313,13 @@ class PhaseAlignmentMap:
         )
         return cls(t0, t1, t2, t3, phi_top, phi_impact, slope_min, slope_max)
 
-    @precondition(lambda self, t_s: math.isfinite(float(t_s)), "t_s must be finite")
+    @precondition(lambda self, t_s: _is_finite_real(t_s), "t_s must be finite")
     @postcondition(lambda r: 0.0 <= r[0] <= 1.0 and r[1] > 0.0, "phi in [0,1]")
     def evaluate_phase(self, t_s: float) -> tuple[float, float]:
         """Return ``(phi, dphi_dt)`` at physical time ``t_s``."""
         ta, tt = self.t_address_s, self.t_top_s
         ti, tf = self.t_impact_s, self.t_finish_s
-        t = float(t_s)
+        t = _finite("t_s", t_s)
         if t < ta - _SLOPE_EPS or t > tf + _SLOPE_EPS:
             raise ValueError(f"t_s={t} outside [{ta}, {tf}]")
         t = min(max(t, ta), tf)
