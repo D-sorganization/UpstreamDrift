@@ -22,7 +22,17 @@ def _anc(tip=H_TIP, idx=3, model=H1):  # type: ignore[no-untyped-def]
 
 
 def _tau(tot=10, ev=10, cap=None, err=4e-4, ok=True):  # type: ignore[no-untyped-def]
-    return g.BoundedTorqueSummaryV1(ok, tot, ev, cap, err, H_TAU)
+    return g.BoundedTorqueSummaryV1(
+        ok,
+        tot,
+        ev,
+        cap,
+        err,
+        H_TAU,
+        chain_tip_sha256=H_TIP,
+        chain_index=3,
+        engine_id="drake",
+    )
 
 
 def _sub(eng, q=_Z2, p=_Z3, rmse=0.01, anc=None, t=_T):  # type: ignore[no-untyped-def]
@@ -50,6 +60,9 @@ def _receipt(**kw):  # type: ignore[no-untyped-def]
         "chain_tip_sha256": H_TIP,
         "chain_index": 3,
         "torque_receipt_sha256": H_TAU,
+        "model_sha256": H1,
+        "source_capture_sha256": H1,
+        "fit_params_sha256": H1,
     }
     return g.LineageParityAdmissionReceiptV1(**{**base, **kw})
 
@@ -166,12 +179,16 @@ def test_terminal_residual_alone_and_whole_horizon_alone() -> None:
         (_tau(ok=False), {"TORQUE_GATE_FAILED_16812"}),
         (_tau(err=2e-3), {"TORQUE_GATE_FAILED_16812"}),
         (_tau(12, 12), TRUNC),
-        (_tau(10, 10, 5), TRUNC),
         (_tau(10, 9), TRUNC),
     ],
 )
 def test_each_torque_defect_alone(tau, expected) -> None:  # type: ignore[no-untyped-def]
     assert _reasons(_sub("mujoco"), _sub("drake"), tau) == expected
+
+
+def test_torque_cap_contradiction_rejected_at_construction() -> None:
+    with pytest.raises(g.LineageAdmissionContractError):
+        _tau(10, 10, 5)
 
 
 def test_context_and_input_checks_fail_closed() -> None:

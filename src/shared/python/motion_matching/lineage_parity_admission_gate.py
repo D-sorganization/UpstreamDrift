@@ -15,7 +15,7 @@ import numpy as np
 from src.shared.python.contracts import ContractViolationError
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 CANDIDATE_ENGINES = frozenset({"drake", "pinocchio", "opensim", "myosuite", "simscape"})
 
 
@@ -70,6 +70,16 @@ def _freeze(arr: Any, name: str, ndim: int) -> np.ndarray:
         )
     if arr.ndim != ndim or arr.size == 0:
         raise LineageAdmissionContractError(f"{name} bad shape", arr.shape)
+    if arr.dtype.kind in "iu" and arr.size:
+        too_big = (
+            bool(np.max(arr) > 2**53)
+            if arr.dtype.kind == "u"
+            else bool(np.max(arr) > 2**53 or np.min(arr) < -(2**53))
+        )
+        if too_big:
+            raise LineageAdmissionContractError(
+                f"{name} integer magnitude exceeds 2**53 for lossless float64"
+            )
     out = np.array(arr, dtype=np.float64, copy=True)
     if not np.all(np.isfinite(out)):
         raise LineageAdmissionContractError(f"{name} non-finite")
@@ -106,6 +116,9 @@ class BoundedTorqueSummaryV1:
     max_frames_bound: int | None
     max_torque_rel_err: float
     torque_receipt_sha256: str
+    chain_tip_sha256: str | None = None
+    chain_index: int | None = None
+    engine_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.gate_passed, bool):
@@ -114,17 +127,34 @@ class BoundedTorqueSummaryV1:
         ev = _req_num(self.evaluated_frames, "ev", is_int=True)
         if ev > tot:
             raise LineageAdmissionContractError("evaluated > total", ev)
+        if self.gate_passed and ev < 1:
+            raise LineageAdmissionContractError(
+                "gate_passed requires evaluated_frames >= 1", ev
+            )
         _set = object.__setattr__
         _set(self, "total_frames", tot)
         _set(self, "evaluated_frames", ev)
         if self.max_frames_bound is not None:
-            _set(
-                self,
-                "max_frames_bound",
-                _req_num(self.max_frames_bound, "cap", is_int=True, min_v=1),
-            )
+            cap = _req_num(self.max_frames_bound, "cap", is_int=True, min_v=1)
+            if ev > cap:
+                raise LineageAdmissionContractError("evaluated > max_frames_bound", ev)
+            _set(self, "max_frames_bound", cap)
         _set(self, "max_torque_rel_err", _req_num(self.max_torque_rel_err, "err"))
         _req_sha(self.torque_receipt_sha256, "torque_receipt_sha256")
+        if self.chain_tip_sha256 is not None:
+            _req_sha(self.chain_tip_sha256, "chain_tip_sha256")
+        if self.chain_index is not None:
+            _set(
+                self,
+                "chain_index",
+                _req_num(self.chain_index, "chain_index", is_int=True, min_v=1),
+            )
+        if self.engine_id is not None and self.engine_id not in (
+            CANDIDATE_ENGINES | {"mujoco"}
+        ):
+            raise LineageAdmissionContextError(
+                "Invalid torque engine_id", self.engine_id
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +192,10 @@ class EngineFitSubmissionV1:
     lineage: LineageChainAnchorV1
 
     def __post_init__(self) -> None:
+        if not isinstance(self.lineage, LineageChainAnchorV1):
+            raise TypeError(
+                f"lineage must be LineageChainAnchorV1, got {type(self.lineage).__name__}"
+            )
         if (
             self.engine_id not in (CANDIDATE_ENGINES | {"mujoco"})
             or self.frame_id != "z_up_rh"
@@ -189,10 +223,17 @@ class EngineFitSubmissionV1:
         quat_slices: tuple[tuple[int, int], ...] = (),
     ) -> tuple[int, float, float, float, float, float]:
         """Compute #10350 pairwise trajectory residuals against reference."""
+        if not isinstance(ref, EngineFitSubmissionV1):
+            raise TypeError(
+                f"ref must be EngineFitSubmissionV1, got {type(ref).__name__}"
+            )
+        skew = _req_num(max_skew_s, "max_skew_s", pos=True)
+        if skew > 1.0e-12:
+            raise LineageAdmissionContractError("max_skew_s exceeds 1e-12 bound", skew)
         for a in ("timestamps_s", "q_rad", "marker_pos_m"):
             if getattr(self, a).shape != getattr(ref, a).shape:
                 raise LineageAdmissionContextError("Candidate/ref shapes must match")
-        if float(np.max(np.abs(self.timestamps_s - ref.timestamps_s))) > max_skew_s:
+        if float(np.max(np.abs(self.timestamps_s - ref.timestamps_s))) > skew:
             raise LineageAdmissionContextError("Timestamp skew exceeds bound")
         _check_quat_slices(quat_slices, self.q_rad.shape[1])
         qc = self.q_rad.copy() if quat_slices else self.q_rad
@@ -200,12 +241,37 @@ class EngineFitSubmissionV1:
             neg = np.sum(qc[:, s:e] * ref.q_rad[:, s:e], axis=1, keepdims=True) < 0
             qc[:, s:e] = np.where(neg, -qc[:, s:e], qc[:, s:e])
         dq, dp = qc - ref.q_rad, self.marker_pos_m - ref.marker_pos_m
-        dp_t = dp[int(math.floor(0.8 * self.timestamps_s.shape[0])) :]
+        if quat_slices:
+            thetas: list[np.ndarray] = []
+            quat_cols = np.zeros(self.q_rad.shape[1], dtype=bool)
+            for s, e in quat_slices:
+                quat_cols[s:e] = True
+                for arr in (self.q_rad, ref.q_rad):
+                    norms = np.sqrt(np.sum(arr[:, s:e] ** 2, axis=1))
+                    if float(np.max(np.abs(norms - 1.0))) > 1.0e-10:
+                        raise LineageAdmissionContractError(
+                            "quaternion slices must be unit norm within 1e-10"
+                        )
+                dots = np.sum(self.q_rad[:, s:e] * ref.q_rad[:, s:e], axis=1)
+                thetas.append(2.0 * np.arccos(np.clip(np.abs(dots), 0.0, 1.0)))
+            q_resid = (
+                np.concatenate([dq[:, ~quat_cols].ravel(), *thetas])
+                if thetas
+                else dq.ravel()
+            )
+        else:
+            q_resid = dq.ravel()
+        t = self.timestamps_s
+        t_start = float(t[0] + 0.80 * (t[-1] - t[0]))
+        term_mask = t >= t_start
+        if not np.any(term_mask):
+            term_mask[-1] = True
+        dp_t = dp[term_mask]
         rms = lambda x: float(np.sqrt(np.mean(x * x)))  # noqa: E731
         return (
             int(self.timestamps_s.shape[0]),
-            rms(dq),
-            float(np.max(np.abs(dq))),
+            rms(q_resid),
+            float(np.max(np.abs(q_resid))),
             rms(dp),
             rms(dp_t),
             abs(self.target_q_rmse_rad - ref.target_q_rmse_rad),
@@ -216,13 +282,19 @@ def _check_quat_slices(slices: Any, width: int) -> None:
     """Require disjoint in-range width-4 ``(start, stop)`` quaternion column slices."""
     if not isinstance(slices, tuple):
         raise LineageAdmissionContextError("quat slices must be a tuple", slices)
-    last = 0
-    for sl in sorted(slices, key=lambda x: x[0] if isinstance(x, tuple) and x else -1):
-        ok = (
+    for sl in slices:
+        if not (
             isinstance(sl, tuple)
             and len(sl) == 2
             and all(isinstance(v, int) and not isinstance(v, bool) for v in sl)
-        )
+        ):
+            raise LineageAdmissionContextError(
+                f"quat slice must be a disjoint in-range 4-wide (start, stop) within {width}",
+                sl,
+            )
+    last = 0
+    for sl in sorted(slices, key=lambda x: x[0]):
+        ok = True
         if not ok or not (last <= sl[0] and sl[1] - sl[0] == 4 and sl[1] <= width):
             raise LineageAdmissionContextError(
                 f"quat slice must be a disjoint in-range 4-wide (start, stop) within {width}",
@@ -252,6 +324,9 @@ class LineageParityAdmissionReceiptV1:
     chain_tip_sha256: str
     chain_index: int
     torque_receipt_sha256: str
+    model_sha256: str = ""
+    source_capture_sha256: str = ""
+    fit_params_sha256: str = ""
     receipt_sha256: str = ""
 
     def __post_init__(self) -> None:
@@ -269,7 +344,12 @@ class LineageParityAdmissionReceiptV1:
             or self.candidate_engine_id not in CANDIDATE_ENGINES
         ):
             raise LineageAdmissionContextError("Invalid receipt engine pair")
-        _req_num(self.frame_count, "frame_count", is_int=True, min_v=4)
+        _set = object.__setattr__
+        _set(
+            self,
+            "frame_count",
+            _req_num(self.frame_count, "frame_count", is_int=True, min_v=4),
+        )
         for k in (
             "q_pairwise_rms_rad",
             "q_pairwise_max_rad",
@@ -277,10 +357,30 @@ class LineageParityAdmissionReceiptV1:
             "terminal_pos_rms_m",
             "max_torque_rel_err",
         ):
-            _req_num(getattr(self, k), k)
-        _req_num(self.chain_index, "chain_index", is_int=True, min_v=1)
+            _set(self, k, _req_num(getattr(self, k), k))
+        _set(
+            self,
+            "chain_index",
+            _req_num(self.chain_index, "chain_index", is_int=True, min_v=1),
+        )
+        if self.admitted:
+            ceilings = (2.0e-3, 5.0e-3, 1.0e-4, 1.5e-4, 1.0e-3)
+            metrics = (
+                self.q_pairwise_rms_rad,
+                self.q_pairwise_max_rad,
+                self.pos_pairwise_rms_m,
+                self.terminal_pos_rms_m,
+                self.max_torque_rel_err,
+            )
+            if any(v > c for v, c in zip(metrics, ceilings, strict=True)):
+                raise LineageAdmissionContractError(
+                    "admitted receipt metrics exceed canonical ceilings", metrics
+                )
         _req_sha(self.chain_tip_sha256, "chain_tip_sha256")
         _req_sha(self.torque_receipt_sha256, "torque_receipt_sha256")
+        _req_sha(self.model_sha256, "model_sha256")
+        _req_sha(self.source_capture_sha256, "source_capture_sha256")
+        _req_sha(self.fit_params_sha256, "fit_params_sha256")
         if not self.receipt_sha256:
             object.__setattr__(self, "receipt_sha256", _digest_receipt(self))
         else:
@@ -297,7 +397,27 @@ def _digest_receipt(r: LineageParityAdmissionReceiptV1) -> str:
 
 def verify_admission_receipt_sha256(receipt: LineageParityAdmissionReceiptV1) -> bool:
     """Verify RFC-8259 SHA-256 digest of an admission receipt."""
-    return hmac.compare_digest(receipt.receipt_sha256, _digest_receipt(receipt))
+    if not isinstance(receipt, LineageParityAdmissionReceiptV1):
+        return False
+    try:
+        if receipt.admitted:
+            ceilings = (2.0e-3, 5.0e-3, 1.0e-4, 1.5e-4, 1.0e-3)
+            metrics = (
+                receipt.q_pairwise_rms_rad,
+                receipt.q_pairwise_max_rad,
+                receipt.pos_pairwise_rms_m,
+                receipt.terminal_pos_rms_m,
+                receipt.max_torque_rel_err,
+            )
+            if any(v > c for v, c in zip(metrics, ceilings, strict=True)):
+                return False
+        _req_sha(receipt.receipt_sha256, "receipt_sha256")
+        _req_sha(receipt.model_sha256, "model_sha256")
+        _req_sha(receipt.source_capture_sha256, "source_capture_sha256")
+        _req_sha(receipt.fit_params_sha256, "fit_params_sha256")
+        return hmac.compare_digest(receipt.receipt_sha256, _digest_receipt(receipt))
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return False
 
 
 def evaluate_lineage_parity_admission(
@@ -327,6 +447,9 @@ def evaluate_lineage_parity_admission(
     eq = hmac.compare_digest
     ca, ra = candidate.lineage, reference.lineage
     flds = ("model_sha256", "source_capture_sha256", "fit_params_sha256")
+    for anc in (ca, ra):
+        for f in (*flds, "chain_tip_sha256"):
+            _req_sha(getattr(anc, f), f)
     lin_ok = (
         ca.chain_index == idx == ra.chain_index
         and all(eq(getattr(ca, f), getattr(ra, f)) for f in flds)
@@ -348,6 +471,17 @@ def evaluate_lineage_parity_admission(
     if any(v > c for v, c in zip(m[1:5], ceil, strict=True)):
         reasons.append("TRAJECTORY_DIVERGENCE_EQUAL_RMSE_10350")
     t = torque_summary
+    torque_bound = (
+        t.chain_tip_sha256 is not None
+        and t.chain_index is not None
+        and t.engine_id is not None
+        and hmac.compare_digest(t.chain_tip_sha256, tip)
+        and t.chain_index == idx
+        and t.engine_id == candidate.engine_id
+        and hmac.compare_digest(t.chain_tip_sha256, ca.chain_tip_sha256)
+    )
+    if not torque_bound and "STALE_LINEAGE_HASH_CHAIN_16789" not in reasons:
+        reasons.append("STALE_LINEAGE_HASH_CHAIN_16789")
     if (
         t.total_frames != m[0]
         or t.evaluated_frames < m[0]
@@ -367,6 +501,9 @@ def evaluate_lineage_parity_admission(
         c.lineage.chain_tip_sha256,
         c.lineage.chain_index,
         t.torque_receipt_sha256,
+        model_sha256=c.lineage.model_sha256,
+        source_capture_sha256=c.lineage.source_capture_sha256,
+        fit_params_sha256=c.lineage.fit_params_sha256,
     )
     if rec.admitted != (not rec.reason_codes) or not verify_admission_receipt_sha256(
         rec

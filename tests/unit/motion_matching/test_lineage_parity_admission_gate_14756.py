@@ -21,7 +21,17 @@ def _anc(tip=H_TIP, idx=3):  # type: ignore[no-untyped-def]
 
 
 def _tau(tot=10, ev=10, cap=None, err=4e-4):  # type: ignore[no-untyped-def]
-    return g.BoundedTorqueSummaryV1(True, tot, ev, cap, err, H_TAU)
+    return g.BoundedTorqueSummaryV1(
+        True,
+        tot,
+        ev,
+        cap,
+        err,
+        H_TAU,
+        chain_tip_sha256=H_TIP,
+        chain_index=3,
+        engine_id="drake",
+    )
 
 
 def _sub(eng, q, p, rmse=0.01, anc=None):  # type: ignore[no-untyped-def]
@@ -42,9 +52,14 @@ def test_tv01_nominal_admission_passes_and_seals_receipt() -> None:
     ok = (
         rec.admitted and not rec.reason_codes and g.verify_admission_receipt_sha256(rec)
     )
-    if not ok or g.verify_admission_receipt_sha256(
-        replace(rec, q_pairwise_rms_rad=0.5)
-    ):
+    forged_ok = True
+    try:
+        forged_ok = g.verify_admission_receipt_sha256(
+            replace(rec, q_pairwise_rms_rad=0.5)
+        )
+    except g.LineageAdmissionContractError:
+        forged_ok = False
+    if not ok or forged_ok:
         raise AssertionError(f"Nominal receipt check failed: {rec}")
 
 
