@@ -47,6 +47,7 @@ __all__ = [
     "AdmittedEvidenceError",
     "build_admitted_evidence",
     "evidence_to_json",
+    "verify_admitted_evidence",
 ]
 
 EVIDENCE_SCHEMA = "upstreamdrift.admitted_evidence.v1"
@@ -187,6 +188,52 @@ def build_admitted_evidence(bundle: SolutionBundle) -> dict[str, Any]:
     digest = hashlib.sha256(_canonical_json(record).encode("utf-8")).hexdigest()
     record[_DIGEST_KEY] = digest
     return record
+
+
+def verify_admitted_evidence(
+    bundle: SolutionBundle, record: dict[str, Any]
+) -> dict[str, Any]:
+    """Recompute ``record`` from ``bundle`` and fail closed on any drift.
+
+    A record is accepted only when its key set, its own SHA-256 digest, and
+    every value match a fresh :func:`build_admitted_evidence` result. Resealing
+    a forged statistic therefore still fails, as does a record built from a
+    different bundle. Comparison uses canonical JSON so ``True`` never passes
+    for ``1`` and a JSON round-tripped record still verifies.
+
+    Raises:
+        AdmittedEvidenceError: non-dict, non-finite, unknown/missing keys,
+            digest mismatch, or any value differing from recomputation.
+        SolutionBundleError: the bundle breaks the WP-0c admission contract.
+    """
+    if not isinstance(record, dict):
+        raise AdmittedEvidenceError("evidence record must be a dict")
+    _canonical_json(record)
+    expected = build_admitted_evidence(bundle)
+    if set(record) != set(expected):
+        raise AdmittedEvidenceError(
+            f"evidence record keys must be {sorted(expected)}, got {sorted(record)}"
+        )
+    digest = record[_DIGEST_KEY]
+    if not isinstance(digest, str):
+        raise AdmittedEvidenceError("evidence record digest_sha256 must be a string")
+    body = {k: v for k, v in record.items() if k != _DIGEST_KEY}
+    recomputed_digest = hashlib.sha256(
+        _canonical_json(body).encode("utf-8")
+    ).hexdigest()
+    if digest != recomputed_digest:
+        raise AdmittedEvidenceError("evidence record digest_sha256 mismatch")
+    if _canonical_json(record) != _canonical_json(expected):
+        differing = sorted(
+            k
+            for k in expected
+            if _canonical_json(record[k]) != _canonical_json(expected[k])
+        )
+        raise AdmittedEvidenceError(
+            "evidence record does not match recomputation from bundle: "
+            + ", ".join(differing)
+        )
+    return expected
 
 
 def evidence_to_json(record: dict[str, Any]) -> str:

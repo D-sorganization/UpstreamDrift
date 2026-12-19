@@ -26,6 +26,7 @@ from src.shared.python.optimization.admitted_evidence import (
     AdmittedEvidenceError,
     build_admitted_evidence,
     evidence_to_json,
+    verify_admitted_evidence,
 )
 from src.shared.python.optimization.solution_bundle import (
     SolutionBundleError,
@@ -222,3 +223,80 @@ def test_evidence_and_bundle_share_one_admission_validator() -> None:
     with pytest.raises(SolutionBundleError) as from_evidence:
         build_admitted_evidence(broken)
     assert str(from_evidence.value) == str(from_bundle.value)
+
+
+def test_verify_accepts_fresh_and_json_round_tripped_record() -> None:
+    bundle = _admitted()
+    record = build_admitted_evidence(bundle)
+    assert verify_admitted_evidence(bundle, record)["badge"] == record["badge"]
+    assert (
+        verify_admitted_evidence(bundle, json.loads(evidence_to_json(record))) == record
+    )
+
+
+def _resealed(record: dict) -> dict:
+    body = {k: v for k, v in record.items() if k != "digest_sha256"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    record["digest_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+    return record
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.update(badge=ALLOCATION_ONLY),
+        lambda r: r["torque_extrema"]["tau_feedforward"][r["joint_order"][0]].update(
+            max=999.0
+        ),
+        lambda r: r["replay"]["q"].update(rms_pooled=0.0),
+        lambda r: r["provenance"].update(git_sha="0" * 40),
+        lambda r: r["interval"].update(n_admitted=1),
+        lambda r: r.update(schema="upstreamdrift.admitted_evidence.v999"),
+    ],
+)
+def test_verify_rejects_forged_record_even_when_resealed(mutate) -> None:
+    """A forged statistic must fail recomputation, not just its own digest."""
+    bundle = _with_replay_offset(_admitted(), PASSING_FRACTION * REPLAY_TOL_RAD)
+    forged = build_admitted_evidence(bundle)
+    mutate(forged)
+    record = _resealed(forged)
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, record)
+
+
+def test_verify_rejects_forged_digest_and_mismatched_bundle() -> None:
+    bundle = _admitted()
+    record = build_admitted_evidence(bundle)
+    record["digest_sha256"] = "0" * 64
+    with pytest.raises(AdmittedEvidenceError, match="digest"):
+        verify_admitted_evidence(bundle, record)
+    _, inside = _outside_and_inside_indices(bundle)
+    forged = build_admitted_evidence(bundle)
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(
+            _with_feedforward_spike(bundle, inside, OUTLIER), forged
+        )
+
+
+@pytest.mark.parametrize("bad", [None, [], "record", 42, True])
+def test_verify_rejects_non_record_types(bad: object) -> None:
+    with pytest.raises(AdmittedEvidenceError, match="record"):
+        verify_admitted_evidence(_admitted(), bad)  # type: ignore[arg-type]
+
+
+def test_verify_rejects_extra_missing_and_non_finite_keys() -> None:
+    bundle = _admitted()
+    record = build_admitted_evidence(bundle)
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, {**record, "extra": 1})
+    missing = {k: v for k, v in record.items() if k != "replay"}
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, missing)
+    non_finite = build_admitted_evidence(bundle)
+    non_finite["interval"]["t_start"] = float("inf")
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, non_finite)
+    bool_count = build_admitted_evidence(bundle)
+    bool_count["interval"]["n_admitted"] = True
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, bool_count)
