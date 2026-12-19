@@ -225,6 +225,26 @@ def test_ac02_loop_break_isolated_per_force_and_moment_leg(ch: str) -> None:
 
 
 @pytest.mark.parametrize("ch", ["f", "m"])
+def test_ac02_superposition_break_isolated_from_club_loop(ch: str) -> None:
+    base = _make_valid_series()
+    if ch == "f":
+        delta = 1.0e-3 * (base.lead.anchor_pos_m[1] - base.trail.anchor_pos_m[1])
+        lf, tf = base.lead.f_total_n.copy(), base.trail.f_total_n.copy()
+        lf[1] += delta
+        tf[1] -= delta
+        ld = replace(base.lead, f_total_n=lf)
+        tr = replace(base.trail, f_total_n=tf)
+    else:
+        lm, tm = base.lead.m_total_nm.copy(), base.trail.m_total_nm.copy()
+        lm[1, 0] += 1.0e-4
+        tm[1, 0] -= 1.0e-4
+        ld = replace(base.lead, m_total_nm=lm)
+        tr = replace(base.trail, m_total_nm=tm)
+    with pytest.raises(BilateralWrenchClosureError, match="super"):
+        _build(replace(base, lead=ld, trail=tr))
+
+
+@pytest.mark.parametrize("ch", ["f", "m"])
 def test_ac03_zvcf_on_zero_torque_frame_is_a_leak(ch: str) -> None:
     base = _make_valid_series()
     with pytest.raises(BilateralWrenchClosureError, match="zt leak"):
