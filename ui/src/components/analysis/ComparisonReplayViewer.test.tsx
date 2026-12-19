@@ -515,6 +515,36 @@ describe('ComparisonReplayViewer (#15800)', () => {
     expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
   });
 
+  it('rejects booleans and numeric strings where a number is expected', () => {
+    const cases: Array<(fx: ComparisonReplayFixture) => void> = [
+      (fx) => {
+        fx.frames[0].tS = true as unknown as number;
+      },
+      (fx) => {
+        fx.frames[0].tS = '0.1' as unknown as number;
+      },
+      (fx) => {
+        fx.frames[0].trunkAngleDeg = [true as unknown as number, 20];
+      },
+      (fx) => {
+        fx.events.impactS = false as unknown as number;
+      },
+      (fx) => {
+        fx.events.topOfSwingS = '0.15' as unknown as number;
+      },
+      (fx) => {
+        fx.frames[0].skeletons2d[0][0] = [true as unknown as number, 0];
+      },
+    ];
+    for (const mutate of cases) {
+      const fx = makeValidFixture();
+      mutate(fx);
+      expect(() => render(<ComparisonReplayViewer fixture={fx} />)).not.toThrow();
+      expect(screen.getByTestId('fixture-refusal')).toBeTruthy();
+      cleanup();
+    }
+  });
+
   it('refuses skeleton coordinates that overflow the SVG projection', () => {
     for (const point of [
       [1e308, 0],
