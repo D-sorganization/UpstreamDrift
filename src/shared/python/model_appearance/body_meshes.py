@@ -96,6 +96,8 @@ from src.shared.python.motion_matching.visual_skeleton import (
 
 __all__ = [
     "SPEC_BODY_FRAME",
+    "BODY_VISUAL_BACKENDS",
+    "DEFAULT_BODY_VISUAL_BACKEND",
     "BodyMesh",
     "MeshReference",
     "ResolvedAppearance",
@@ -103,8 +105,31 @@ __all__ = [
     "body_meshes",
     "club_meshes",
     "resolve_appearance",
+    "resolve_body_visual_backend",
     "section_size",
 ]
+
+#: Body backends a spec can draw (``subject.body_visual_backend``, #15648):
+#: the deprecated loft fallback for unrevised specs, or the skinned CC0 body.
+BODY_VISUAL_BACKENDS = ("loft", "skinned_cc0")
+DEFAULT_BODY_VISUAL_BACKEND = "loft"
+
+
+def resolve_body_visual_backend(spec: Mapping[str, Any]) -> str:
+    """Body backend ``spec`` draws with (#15648 draw-time fallback).
+
+    An explicit ``body_visual_backend`` wins (``subject`` first, else the top
+    level); a spec carrying the
+    ``skinned_hand_wrists`` revision resolves ``skinned_cc0``; anything
+    else falls back to :data:`DEFAULT_BODY_VISUAL_BACKEND` and logs the
+    deprecation once per process. ``ValueError`` for an unknown backend.
+    """
+    from src.shared.python.model_appearance.golfer_model_versions import (
+        resolve_backend,
+    )
+
+    return resolve_backend(spec, "body_visual_backend")
+
 
 SPEC_BODY_FRAME = "spec_body"
 SIZING_SOURCES = ("visual_hints", "library_default")
@@ -185,9 +210,11 @@ class ResolvedAppearance:
     frame: str = field(default=SPEC_BODY_FRAME)
 
     def meshes_for(self, body: str) -> tuple[BodyMesh, ...]:
+        """Return all resolved meshes belonging to ``body``."""
         return tuple(m for m in self.meshes if m.body == body)
 
     def rgba(self, material_name: str) -> tuple[float, float, float, float]:
+        """Return the RGBA color tuple for ``material_name``."""
         if material_name not in self.materials:
             raise ValueError(f"Material {material_name!r} is not in the resolution")
         return self.materials[material_name].rgba

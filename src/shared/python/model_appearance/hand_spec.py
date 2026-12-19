@@ -28,7 +28,10 @@ from src.shared.python.hand_size import (
     resolve_hand_length_m,
     validate_hand_length_m,
 )
-from src.shared.python.model_appearance.golfer_model_versions import warn_if_deprecated
+from src.shared.python.model_appearance.golfer_model_versions import (
+    resolve_backend,
+    warn_if_deprecated,
+)
 from src.shared.python.model_appearance.grip_pose import (
     DEFAULT_GRIP_POSE,
     GripPose,
@@ -81,6 +84,18 @@ def wrist_follower_dorsal_axis(
 #: deprecated fallback for unrevised specs (``golfer_model_versions``, #15648).
 HAND_VISUAL_BACKENDS = ("capsule", "skinned_human")
 DEFAULT_HAND_VISUAL_BACKEND = "capsule"
+
+
+def resolve_hand_visual_backend(spec: Mapping[str, Any]) -> str:
+    """Hand backend ``spec`` draws with (#15648 draw-time fallback).
+
+    An explicit ``hand_visual_backend`` wins (``subject`` first, else the top
+    level); a spec carrying the
+    ``skinned_hand_wrists`` revision resolves ``skinned_human``; anything
+    else falls back to :data:`DEFAULT_HAND_VISUAL_BACKEND` and logs the
+    deprecation once per process. ``ValueError`` for an unknown backend.
+    """
+    return resolve_backend(spec, "hand_visual_backend")
 
 
 @dataclass(frozen=True)
@@ -169,8 +184,6 @@ def resolved_hand_spec(spec_document: Mapping[str, Any]) -> ResolvedHandSpec:
         pose=pose,
         hand_length_m=length,
         wrist_dorsal_axes=dorsal_axes,
-        visual_backend=str(
-            subject.get("hand_visual_backend", DEFAULT_HAND_VISUAL_BACKEND)
-        ),
+        visual_backend=resolve_hand_visual_backend(spec_document),
         grip_configured=configured is not None,
     )

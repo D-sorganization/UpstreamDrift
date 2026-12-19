@@ -156,14 +156,14 @@ def deprecated_values() -> tuple[DeprecatedValue, ...]:
 def deprecated_parts(spec: Mapping[str, Any]) -> tuple[DeprecatedValue, ...]:
     """Deprecated values ``spec`` resolves to (a missing selector's default too).
 
-    Postcondition: empty for a spec on the current model.
+    Postcondition: empty for a spec on the current model, including one that
+    declares its backends at the top level instead of under ``subject``.
     """
-    subject = spec.get("subject", {})
-    subject = subject if isinstance(subject, Mapping) else {}
-    resolved = {
-        field: str(subject.get(field, default))
-        for field, (_, default) in _FIELDS.items()
-    }
+    subject, flat = _spec_mapping(spec)
+    resolved: dict[str, str] = {}
+    for field, (_, default) in _FIELDS.items():
+        declared = _declared_backend(subject, flat, field)
+        resolved[field] = default if declared is None else declared
     return tuple(
         item for item in deprecated_values() if resolved[item.field] == item.value
     )
@@ -191,3 +191,67 @@ def warn_if_deprecated(spec: Mapping[str, Any], field: str) -> None:
 def reset_deprecation_warnings() -> None:
     """Forget which deprecations were logged (tests, long-lived hosts)."""
     _warn_once.cache_clear()
+
+
+def _spec_mapping(
+    spec: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """The ``subject`` block and ``spec`` itself, each a mapping or empty."""
+    if not isinstance(spec, Mapping):
+        raise TypeError(f"spec must be a mapping, got {type(spec).__name__}")
+    subject = spec.get("subject")
+    return (subject if isinstance(subject, Mapping) else {}), spec
+
+
+def _declared_backend(
+    subject: Mapping[str, Any], flat: Mapping[str, Any], field: str
+) -> str | None:
+    """The backend ``field`` the spec declares, ``subject`` winning over the top level.
+
+    ``None`` when the spec declares none, leaving the caller to pick its fallback.
+    Both the deprecation lookup and the draw-time resolver read through here so a
+    spec cannot be current to one and deprecated to the other (#16672 review).
+    """
+    value = subject.get(field, flat.get(field))
+    return None if value is None else str(value)
+
+
+def _is_revised(spec: Mapping[str, Any], subject: Mapping[str, Any]) -> bool:
+    """Whether ``spec`` carries the current model's wrist revision."""
+    current = _registry().current.spec_revision_configuration
+    revision = spec.get("spec_revision")
+    return (
+        spec.get("spec_revision_configuration") == current
+        or subject.get("spec_revision_configuration") == current
+        or (isinstance(revision, Mapping) and revision.get("configuration") == current)
+    )
+
+
+def resolve_backend(spec: Mapping[str, Any], field: str) -> str:
+    """The ``field`` backend a spec resolves to (#15648 draw-time fallback).
+
+    Preconditions: ``field`` is a known selector; a declared handedness is
+    ``"right"`` or ``"left"``; a declared backend is a known value.
+    Postconditions: an explicit backend wins; a revised spec gets the
+    current backend; an unrevised spec gets the deprecated default and
+    logs its deprecation once per process.
+
+    Raises:
+        ValueError: an unknown field, handedness or backend (fail-closed).
+    """
+    if field not in _FIELDS:
+        raise ValueError(f"unknown golfer model field {field!r}")
+    subject, flat = _spec_mapping(spec)
+    handedness = flat.get("handedness", subject.get("handedness"))
+    if handedness is not None and handedness not in ("right", "left"):
+        raise ValueError(f"handedness must be 'right' or 'left', got {handedness!r}")
+    _, default = _FIELDS[field]
+    explicit = _declared_backend(subject, flat, field)
+    if explicit is not None:
+        value = _known(field, explicit)
+        warn_if_deprecated(spec, field)
+        return value
+    if _is_revised(spec, subject):
+        return str(getattr(_registry().current, field))
+    warn_if_deprecated(spec, field)
+    return default
