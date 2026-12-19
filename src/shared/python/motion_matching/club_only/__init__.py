@@ -180,6 +180,13 @@ from .observation import (
     orientation_residual_so3,
     scored_component_subset,
 )
+from .phase_alignment import (
+    CANONICAL_EVENT_NAMES,
+    EventAnchor,
+    PhaseAlignmentMap,
+    PhaseAlignmentVerification,
+    verify_phase_alignment_record,
+)
 from .pendulum_match import (
     PendulumMatchRequest,
     PendulumMatchResult,
@@ -255,6 +262,7 @@ __all__ = [
     "BodyCandidateOptions",
     "BodyCandidateReport",
     "BodyCandidateResult",
+    "CANONICAL_EVENT_NAMES",
     "CANONICAL_TRIAL_SHEETS",
     "CANDIDATE_SCHEMA",
     "CLUB_DATA_SHA256",
@@ -282,6 +290,7 @@ __all__ = [
     "ControlReplayReport",
     "STATUS_SOFTWARE_CONTRACT_CONSISTENT",
     "DerivationMetadata",
+    "EventAnchor",
     "BranchScore",
     "CacheKeyMismatchError",
     "EmptyNeuralProposalProvider",
@@ -331,6 +340,8 @@ __all__ = [
     "PendulumMatchMatrix",
     "PendulumMatchRequest",
     "PendulumMatchResult",
+    "PhaseAlignmentMap",
+    "PhaseAlignmentVerification",
     "PhaseCoverage",
     "PhysicalProfile",
     "PlausibilityProfile",
@@ -466,6 +477,7 @@ __all__ = [
     "write_club_only_result_package",
     "validate_package_integrity",
     "verify_interval_timing",
+    "verify_phase_alignment_record",
     "verify_workbook_hash",
 ]
 
