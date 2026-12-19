@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections import deque
+from collections.abc import Sequence as AbcSequence
 from typing import Any
 
 import numpy as np
@@ -321,3 +323,147 @@ def test_self_referencing_list_raises_contract_error_not_hang() -> None:
     clip = dataclasses.replace(_make_replay_clip(nq=52), **changes)
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def _make_clip(changes: dict[str, Any]) -> KinematicReplayClipV1:
+    """Return the canonical 52-DOF replay clip with ``changes`` applied."""
+    return dataclasses.replace(_make_replay_clip(nq=52), **changes)
+
+
+@pytest.mark.parametrize(
+    "bad_arr",
+    [
+        deque([False] + [0.004] * 29),
+        np.full(30, 0.004 + 25.0j),
+        ["0.004"] * 30,
+        {0.004, 0.005},
+        np.fromiter(([True] for _ in range(30)), dtype=object, count=30),
+    ],
+)
+def test_audit_p0_1_req_arr_refuses_bool_deque_complex_str_set_and_object_payloads(
+    bad_arr: object,
+) -> None:
+    slot = _make_slot(0)
+    clip = _make_clip({"lead_grip_error_m": bad_arr})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+def test_audit_p0_2_refuses_negative_grip_bool_phase_indices_and_overflowing_time_span() -> (
+    None
+):
+    slot = _make_slot(0)
+    negative_grip = _make_clip({"lead_grip_error_m": np.full(30, -1.0)})
+    with pytest.raises(ReplayCompatibilityError):
+        evaluate_golfer_replay_compatibility(slot, negative_grip)
+    bool_phases = _make_clip({"phase_indices": (False, True, 14, 19, 29)})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, bool_phases)
+    inf_span = _make_clip({"times_s": np.linspace(-1e308, 1e308, 30)})
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, inf_span)
+
+
+def test_audit_p0_2_refuses_overflowing_joint_limit_span() -> None:
+    slot = _make_slot(0)
+    clip = _make_clip(
+        {
+            "jnt_min_rad": np.full(45, -1e308),
+            "jnt_max_rad": np.full(45, 1e308),
+        }
+    )
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, clip)
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "~/Dropbox/moe-norman/MANIFEST.json",
+        "$HOME/necromatcher/MANIFEST.json",
+        "%USERPROFILE%/necromatcher/MANIFEST.json",
+        "FILE:///tmp/MANIFEST.json",
+        "manifests\\necromatcher\\MANIFEST.json",
+        "manifests/moe\x00/MANIFEST.json",
+        "rel/users/dev/MANIFEST.json",
+        ".",
+        "manifests/./MANIFEST.json",
+    ],
+)
+def test_audit_p1_1_rel_path_refuses_home_uri_backslash_nul_dot_and_user_segments(
+    bad_path: str,
+) -> None:
+    slot = _with(_make_slot(0), manifest_rel_path=bad_path)
+    with pytest.raises(RosterReplayReadinessError, match="path"):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_audit_p1_2_roster_refuses_missing_orphan_and_non_str_clip_keys() -> None:
+    slots = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(slots, {}, require_full_roster=True)
+    orphan = {**clips, "orphan-golfer": _make_replay_clip(nq=52)}
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(slots, orphan, require_full_roster=True)
+    bad_key: Any = {**clips, 7: _make_replay_clip(nq=52)}
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_roster_replay_readiness(slots, bad_key, require_full_roster=True)
+
+
+def test_audit_p1_2_refuses_non_kebab_golfer_slug() -> None:
+    slot = _with(_make_slot(0), golfer_slug="Tiger Woods")
+    with pytest.raises(RosterReplayReadinessError):
+        evaluate_golfer_replay_compatibility(slot, _make_replay_clip(nq=52))
+
+
+def test_audit_p1_2_wave_counts_are_immutable_and_still_serialize() -> None:
+    slots = tuple(_make_slot(i) for i in range(19))
+    clips = {s.golfer_slug: _make_replay_clip(nq=s.expected_nq) for s in slots}
+    receipt = evaluate_roster_replay_readiness(slots, clips, require_full_roster=True)
+    with pytest.raises(TypeError):
+        receipt.wave_counts["wave_a"] = 999  # type: ignore[index]
+    payload = json.loads(json.dumps(receipt.to_dict(), allow_nan=False))
+    assert payload["wave_counts"] == {"wave_a": 7, "wave_b": 8, "wave_c": 4}
+
+
+class _SlotSequence(AbcSequence):
+    """Minimal read-only Sequence view over slots (not a list or tuple)."""
+
+    def __init__(self, items: tuple[GolferPeriodSlotV1, ...]) -> None:
+        self._items = items
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._items[index]
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+def test_audit_p2_1_slots_accepts_non_list_sequence_views() -> None:
+    slot = _make_slot(0)
+    clips = {slot.golfer_slug: _make_replay_clip(nq=52)}
+    receipt = evaluate_roster_replay_readiness(
+        _SlotSequence((slot,)), clips, require_full_roster=False
+    )
+    assert receipt.ready is True
+
+
+def test_audit_p2_1_roster_validates_each_slot_exactly_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.shared.python.workspace.necromatcher_roster_replay_readiness as mod
+
+    calls: list[str] = []
+    real_validate = mod._validate_slot
+
+    def _spy(slot: GolferPeriodSlotV1) -> None:
+        calls.append(slot.golfer_slug)
+        real_validate(slot)
+
+    monkeypatch.setattr(mod, "_validate_slot", _spy)
+    slot = _make_slot(0)
+    evaluate_roster_replay_readiness(
+        [slot], {slot.golfer_slug: _make_replay_clip(nq=52)}, require_full_roster=False
+    )
+    assert calls == [slot.golfer_slug]

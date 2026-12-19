@@ -7,8 +7,10 @@ import hashlib
 import json
 import math
 import re
+from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
 
@@ -51,7 +53,11 @@ _HANDED: frozenset[str] = frozenset({"right_handed", "left_handed"})
 _EMPTY_SHA: str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+# Repo-relative POSIX grammar: no drive/root prefix, no backslash, no scheme,
+# no `~`/`$`/`%`/NUL, and no `.`/`..` segments.
+_REL_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+_LOCAL_ROOT_SEGMENTS: frozenset[str] = frozenset({"users", "home"})
+_REAL_KINDS: frozenset[str] = frozenset({"f", "i", "u"})
 
 
 class RosterReplayReadinessError(ContractViolationError, ValueError):
@@ -134,13 +140,26 @@ class RosterReplayReadinessReceiptV1:
     schema_version: str
     ready: bool
     golfer_count: int
-    wave_counts: dict[str, int]
+    wave_counts: Mapping[str, int]
     verdicts: tuple[SlotReplayVerdictV1, ...]
     receipt_sha256: str
 
+    def __post_init__(self) -> None:
+        """Seal ``wave_counts`` so a sealed receipt cannot be mutated."""
+        object.__setattr__(
+            self, "wave_counts", MappingProxyType(dict(self.wave_counts))
+        )
+
     def to_dict(self) -> dict[str, object]:
         """Serialize receipt to a JSON-compatible dictionary."""
-        return dataclasses.asdict(self)
+        return {
+            "schema_version": self.schema_version,
+            "ready": self.ready,
+            "golfer_count": self.golfer_count,
+            "wave_counts": dict(self.wave_counts),
+            "verdicts": [dataclasses.asdict(v) for v in self.verdicts],
+            "receipt_sha256": self.receipt_sha256,
+        }
 
 
 def _req(cond: bool, msg: str) -> None:
@@ -166,10 +185,13 @@ def _req_f64(val: object, name: str, lo: float, hi: float) -> float:
 
 
 def _has_bool(obj: object) -> bool:
-    """Return True when a list or tuple (at any depth) holds a bool element.
+    """Return True when a container (at any depth) holds a bool element.
 
-    Containers already walked are skipped, so a self-referencing list (which
-    NumPy rejects as a non-array) terminates here instead of looping forever.
+    Every non-string container is walked, including object-dtype ndarrays, so a
+    ``deque`` or an object array cannot smuggle ``False``/``True`` past the
+    ``float64`` coercion. Containers already walked are skipped, so a
+    self-referencing list (which NumPy rejects as a non-array) terminates here
+    instead of looping forever.
     """
     stack: list[object] = [obj]
     seen: set[int] = set()
@@ -177,7 +199,12 @@ def _has_bool(obj: object) -> bool:
         cur = stack.pop()
         if isinstance(cur, (bool, np.bool_)):
             return True
-        if isinstance(cur, (list, tuple)):
+        if isinstance(cur, np.ndarray):
+            if cur.dtype != object or id(cur) in seen:
+                continue
+            seen.add(id(cur))
+            stack.extend(cur.flat)
+        elif isinstance(cur, (list, tuple, set, frozenset, deque)):
             if id(cur) in seen:
                 continue
             seen.add(id(cur))
@@ -185,17 +212,34 @@ def _has_bool(obj: object) -> bool:
     return False
 
 
+def _is_real_number(val: object) -> bool:
+    """Return True for a real numeric scalar that is not a bool."""
+    return isinstance(val, (int, float, np.integer, np.floating)) and not isinstance(
+        val, (bool, np.bool_)
+    )
+
+
 def _req_arr(arr: object, name: str, ndim: int) -> np.ndarray:
+    _req(
+        isinstance(arr, (np.ndarray, Sequence, deque))
+        and not isinstance(arr, (str, bytes, bytearray)),
+        f"{name} must be a numeric array or sequence",
+    )
     _req(not _has_bool(arr), f"{name} must not contain bool elements")
     try:
         raw = np.asarray(arr)
     except (TypeError, ValueError, OverflowError) as exc:
         raise RosterReplayReadinessError(f"{name} must be numeric array") from exc
     _req(raw.dtype != np.bool_, f"{name} must not have bool dtype")
-    if raw.dtype == object:
+    if raw.dtype.kind == "O":
         _req(
-            not any(isinstance(v, (bool, np.bool_)) for v in raw.flat),
-            f"{name} must not have bool dtype",
+            all(_is_real_number(v) for v in raw.flat),
+            f"{name} must not hold bool or non-numeric elements",
+        )
+    else:
+        _req(
+            raw.dtype.kind in _REAL_KINDS,
+            f"{name} must be a real numeric array, not {raw.dtype}",
         )
     try:
         out = np.array(raw, dtype=np.float64, copy=True)
@@ -216,11 +260,18 @@ def _req_sha(val: str, name: str) -> str:
 
 def _req_rel_path(path: str, name: str) -> str:
     _req(isinstance(path, str) and bool(path.strip()), f"{name} path empty")
-    norm = path.replace("\\", "/")
-    bad = norm.startswith("/") or bool(_DRIVE_RE.match(norm)) or ".." in norm.split("/")
+    _req(path == path.strip(), f"{name} bad path: surrounding whitespace")
     _req(
-        not bad and not any(s in norm for s in ("file://", "/Users/", "/home/")),
-        f"{name} bad path",
+        bool(_REL_PATH_RE.match(path)), f"{name} bad path: must be repo-relative POSIX"
+    )
+    segments = path.split("/")
+    _req(
+        all(seg not in {".", ".."} for seg in segments),
+        f"{name} bad path: dot segment",
+    )
+    _req(
+        not any(seg.casefold() in _LOCAL_ROOT_SEGMENTS for seg in segments),
+        f"{name} bad path: local users/home segment",
     )
     return path
 
@@ -266,6 +317,13 @@ def evaluate_golfer_replay_compatibility(
 ) -> SlotReplayVerdictV1:
     """Verify kinematic replay compatibility and physics/honesty invariants."""
     _validate_slot(slot)
+    return _evaluate_clip_for_valid_slot(slot, clip)
+
+
+def _evaluate_clip_for_valid_slot(
+    slot: GolferPeriodSlotV1, clip: KinematicReplayClipV1
+) -> SlotReplayVerdictV1:
+    """Evaluate a clip whose slot already passed ``_validate_slot`` (DRY roster path)."""
     _req(isinstance(clip, KinematicReplayClipV1), "clip must be KinematicReplayClipV1")
     for field in _CLIP_STR_FIELDS:
         _req(isinstance(getattr(clip, field), str), f"{field} must be str")
@@ -283,12 +341,23 @@ def evaluate_golfer_replay_compatibility(
     n_t, nq = q.shape
     _req_c(nq in ALLOWED_NQ and nq == slot.expected_nq, f"nq mismatch: {nq}")
     _req_c(n_t >= 25 and ts.shape == (n_t,), "invalid trajectory length")
-    mono = bool(np.all(np.diff(ts) > 0.0)) and float(ts[-1] - ts[0]) >= 1.20
-    _req_c(mono, "times_s must be monotonic and >= 1.20 s")
+    with np.errstate(over="ignore", invalid="ignore"):
+        steps = np.diff(ts)
+        span = float(ts[-1]) - float(ts[0])
+    mono = bool(np.all(np.isfinite(steps)) and np.all(steps > 0.0))
+    _req_c(
+        mono and math.isfinite(span) and span >= 1.20,
+        "times_s must be monotonic and >= 1.20 s",
+    )
     jmin = _req_arr(clip.jnt_min_rad, "jnt_min_rad", 1)
     jmax = _req_arr(clip.jnt_max_rad, "jnt_max_rad", 1)
-    ok_lim = jmin.shape == (nq - 7,) and jmax.shape == (nq - 7,)
-    _req_c(ok_lim and bool(np.all(jmin < jmax)), "bad limits")
+    _req_c(jmin.shape == (nq - 7,) and jmax.shape == (nq - 7,), "bad limits")
+    with np.errstate(over="ignore", invalid="ignore"):
+        lim_span = jmax - jmin
+    _req_c(
+        bool(np.all(np.isfinite(lim_span))) and bool(np.all(jmin < jmax)),
+        "bad limits",
+    )
     _req_c(0.55 <= float(q[0, 2]) <= 1.35, "address pelvis Z out of [0.55, 1.35]")
     q_err = float(np.max(np.abs(np.linalg.norm(q[:, 3:7], axis=1) - 1.0)))
     _req_c(q_err <= 1e-6, f"quaternion norm drift {q_err}")
@@ -308,9 +377,12 @@ def evaluate_golfer_replay_compatibility(
     i0, i1, i2, i3, i4 = clip.phase_indices
     ok_i = all(type(i) is int for i in clip.phase_indices)
     _req_c(ok_i and 0 <= i0 < i1 < i2 < i3 < i4 < n_t, "phase_indices")
-    nrm = np.linalg.norm
-    d0, d1, d2 = nrm(qa[i1] - qa[i0]), nrm(qa[i2] - qa[i1]), nrm(qa[i4] - qa[i1])
-    _req_c(bool(d0 >= 0.40 and d1 >= 0.25 and d2 >= 0.60), "phase collapse")
+    with np.errstate(over="ignore", invalid="ignore"):
+        d0 = float(np.linalg.norm(qa[i1] - qa[i0]))
+        d1 = float(np.linalg.norm(qa[i2] - qa[i1]))
+        d2 = float(np.linalg.norm(qa[i4] - qa[i1]))
+    norms_finite = all(math.isfinite(d) for d in (d0, d1, d2))
+    _req_c(norms_finite and d0 >= 0.40 and d1 >= 0.25 and d2 >= 0.60, "phase collapse")
     q_e, c_e = 0.0 if q_err == 0.0 else q_err, 0.0 if clamp == 0.0 else clamp
     g_e = float(max(np.max(lead), np.max(trail)))
     return SlotReplayVerdictV1(
@@ -326,8 +398,15 @@ def evaluate_roster_replay_readiness(
 ) -> RosterReplayReadinessReceiptV1:
     """Evaluate readiness across a single-slot probe or full 19-golfer Wave A/B/C roster."""
     _req(isinstance(require_full_roster, bool), "require_full_roster must be bool")
-    _req(isinstance(slots, (list, tuple)), "slots must be list or tuple")
+    _req(
+        isinstance(slots, Sequence) and not isinstance(slots, (str, bytes, bytearray)),
+        "slots must be a sequence",
+    )
     _req(isinstance(clips_by_slug, Mapping), "clips_by_slug must be a Mapping")
+    _req(
+        all(isinstance(k, str) and bool(k) for k in clips_by_slug),
+        "clips_by_slug keys must be non-empty str",
+    )
     _req(len(slots) > 0, "slots must not be empty")
     _req(not require_full_roster or len(slots) == 19, f"need 19, got {len(slots)}")
     seen: set[str] = set()
@@ -338,9 +417,13 @@ def evaluate_roster_replay_readiness(
         _req(s.golfer_slug not in seen, f"duplicate golfer_slug: {s.golfer_slug}")
         seen.add(s.golfer_slug)
         _req_c(s.golfer_slug in clips_by_slug, f"missing clip for {s.golfer_slug}")
-        v = evaluate_golfer_replay_compatibility(s, clips_by_slug[s.golfer_slug])
+        v = _evaluate_clip_for_valid_slot(s, clips_by_slug[s.golfer_slug])
         verdicts.append(v)
         waves[s.wave_id] += 1
+    _req(
+        not require_full_roster or set(clips_by_slug) == seen,
+        "clips_by_slug must match the roster exactly when require_full_roster",
+    )
     _req(
         not require_full_roster or waves == EXPECTED_WAVE_COUNTS,
         f"bad wave split: {waves} != {EXPECTED_WAVE_COUNTS}",
