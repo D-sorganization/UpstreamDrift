@@ -29,14 +29,14 @@ EMPTY_SHA256: Final[str] = (
 )
 SyncLabel = Literal["anchored_2tap", "anchored_1tap_offset_only", "unanchored"]
 _MAC_RE = re.compile(
-    r"(?:[0-9A-Fa-f]{2}[:.\- ]){5}[0-9A-Fa-f]{2}"
+    r"(?:[0-9A-Fa-f]{2}[:.\- ,_/]){5}[0-9A-Fa-f]{2}"
     r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}"
     r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _PATH_RE = re.compile(
     r"^(?:[/~\\])"
-    r"|(?:^|[\s'\"(=,;])(?:/(?=[^\s/])|~[\w.-]*[/\\]|\.\.(?:[/\\]|$))"
+    r"|(?:^|[^\w./\\-])(?:/(?=[^\s/])|~[\w.-]*[/\\]|\.\.(?:[/\\]|$))"
     r"|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$)"
     r"|(?:^|[\s'\"])[A-Za-z]:(?![/\\]{2})[^\s/\\])"
 )
@@ -56,6 +56,16 @@ _BAD_K_PARTS = (
     "eui64",
     "eui48",
     "imei",
+    "ethaddr",
+    "ethaddress",
+    "hardwareaddress",
+    "physicaladdress",
+    "nicaddress",
+    "adapteraddress",
+    "peripheraladdress",
+    "deviceaddress",
+    "hwid",
+    "hardwareid",
 )
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
@@ -235,6 +245,8 @@ class ClockSyncModelV1:
     prompt_jitter_s: float | None = None
     sensor_peak_jitter_s: float | None = None
     drift_growth_s: float | None = None
+    end_rx_host_ns: int | None = None
+    end_sensor_ns: int | None = None
 
     def map_sensor_ns_to_host_offset_s(self, sensor_ns: int) -> float:
         """Map a sensor ns timestamp to its host clock offset in seconds."""
@@ -396,6 +408,8 @@ def _fit_multi_tap_ols(
         prompt_jitter_s=pj,
         sensor_peak_jitter_s=sj,
         drift_growth_s=0.0,
+        end_rx_host_ns=taps[-1].tap_rx_host_ns,
+        end_sensor_ns=taps[-1].tap_sensor_ns,
     )
     for t, r in zip(taps, res, strict=True):
         mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
@@ -462,12 +476,31 @@ def _check_anchor_binding(m: ClockSyncModelV1, res_vals: list[float]) -> None:
     off = _fin_f(m.offset_at_ref_s, "offset_at_ref_s", non_neg=False, json_num=True)
     if m.sync_label == "anchored_1tap_offset_only":
         _guard(off == ref_off, "offset_at_ref_s not bound to its anchor", off)
+        _guard(
+            m.end_rx_host_ns is None and m.end_sensor_ns is None,
+            "1-tap model must not seal an end anchor",
+            m,
+        )
         return
     gap = (off + res_vals[0]) - ref_off
     _guard(
         math.isfinite(gap) and abs(gap) <= _closure_budget(ref_off, off, res_vals[0]),
         "offset_at_ref_s not bound to its anchor",
         gap,
+    )
+    erx = _pos_int(m.end_rx_host_ns, "end_rx_host_ns")
+    es = _pos_int(m.end_sensor_ns, "end_sensor_ns")
+    _guard(erx > rx and es > rs, "end anchor not after ref anchor", (erx, es))
+    drift = _fin_f(m.drift_ppm, "drift_ppm", non_neg=False, json_num=True)
+    dx = _ns_diff_s(es, rs, "end_dx_s")
+    mapped = float(np.float64(off) + np.float64(drift * 1e-6) * np.float64(dx))
+    actual = _ns_diff_s(erx, es, "end_off_s")
+    end_gap = (mapped + res_vals[-1]) - actual
+    _guard(
+        math.isfinite(end_gap)
+        and abs(end_gap) <= _closure_budget(actual, mapped, res_vals[-1], time_base=dx),
+        "drift_ppm not bound to its end anchor",
+        end_gap,
     )
 
 
@@ -526,6 +559,8 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             m.prompt_jitter_s,
             m.sensor_peak_jitter_s,
             m.drift_growth_s,
+            m.end_rx_host_ns,
+            m.end_sensor_ns,
             *floats,
         )
         ok_un = (

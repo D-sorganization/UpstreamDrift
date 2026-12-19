@@ -488,6 +488,12 @@ def test_sanitizer_keeps_benign_slash_text() -> None:
         {"hw_addr": "x"},
         {"ble_address": "x"},
         {"payload_rawbytes": "x"},
+        {"eth_address": "x"},
+        {"hardware_address": "x"},
+        {"physical_address": "x"},
+        {"nic_address": "x"},
+        {"adapter_address": "x"},
+        {"hw_id": "x"},
     ],
 )
 def test_sanitizer_rejects_identifier_key_synonyms(payload: dict[str, str]) -> None:
@@ -515,3 +521,56 @@ def test_builder_rejects_forged_jitter_terms() -> None:
     forged = dataclasses.replace(good, prompt_jitter_s=0.0, sensor_peak_jitter_s=0.0)
     with pytest.raises(hcs.ClockSyncContractError, match="uncertainty"):
         _seal(forged)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "path=[/home/alice/x]",
+        "path={/home/alice/x}",
+        "a|/home/alice/x",
+        "x>/home/alice",
+        "note:../up",
+        "dir [../up]",
+        "AA_BB_CC_DD_EE_FF",
+        "AA/BB/CC/DD/EE/FF",
+        "AA,BB,CC,DD,EE,FF",
+    ],
+)
+def test_sanitizer_rejects_embedded_paths_and_mac_separator_variants(
+    value: str,
+) -> None:
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping({"note": value})
+
+
+def test_builder_rejects_forged_drift_not_bound_to_end_anchor() -> None:
+    good = _fit(
+        (
+            _t(0, "start_tap", 10 * _G, 2 * _G),
+            _t(1, "end_tap", 110 * _G + 2_000_000, 102 * _G),
+        ),
+        config=_c(0.003, 0.004),
+    )
+    assert good.drift_ppm is not None
+    forged = (
+        dataclasses.replace(good, drift_ppm=-good.drift_ppm),
+        dataclasses.replace(good, drift_ppm=good.drift_ppm * 10.0),
+        dataclasses.replace(good, drift_ppm=0.0),
+        dataclasses.replace(good, drift_ppm=float("inf")),
+        dataclasses.replace(good, end_sensor_ns=None),
+        dataclasses.replace(
+            good,
+            end_sensor_ns=(good.end_sensor_ns or 0) + 1_000_000,
+        ),
+    )
+    for model in forged:
+        with pytest.raises(hcs.ClockSyncContractError):
+            _seal(model)
+    sealed = _seal(good)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged[0])
+        )
+        is False
+    )
