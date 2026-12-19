@@ -479,3 +479,39 @@ def test_sanitizer_rejects_embedded_machine_local_paths(value: str) -> None:
 def test_sanitizer_keeps_benign_slash_text() -> None:
     for value in ("and/or", "3 / 4 swings", "v1.2..3", "rig_a"):
         hcs.sanitize_manifest_mapping({"note": value})
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"mac_id": "x"},
+        {"hw_addr": "x"},
+        {"ble_address": "x"},
+        {"payload_rawbytes": "x"},
+    ],
+)
+def test_sanitizer_rejects_identifier_key_synonyms(payload: dict[str, str]) -> None:
+    with pytest.raises(hcs.ManifestSanitizationError):
+        hcs.sanitize_manifest_mapping(payload)
+
+
+def test_builder_rejects_understated_uncertainty() -> None:
+    good = _two_tap_model()
+    assert good.uncertainty_s is not None and good.uncertainty_s > 1e-3
+    forged = dataclasses.replace(good, uncertainty_s=1e-12, meets_15ms_threshold=True)
+    with pytest.raises(hcs.ClockSyncContractError, match="uncertainty"):
+        _seal(forged)
+    sealed = _seal(good)
+    assert (
+        hcs.verify_bundle_manifest_digest(
+            dataclasses.replace(sealed, clock_sync=forged)
+        )
+        is False
+    )
+
+
+def test_builder_rejects_forged_jitter_terms() -> None:
+    good = _two_tap_model()
+    forged = dataclasses.replace(good, prompt_jitter_s=0.0, sensor_peak_jitter_s=0.0)
+    with pytest.raises(hcs.ClockSyncContractError, match="uncertainty"):
+        _seal(forged)

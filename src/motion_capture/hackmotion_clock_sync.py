@@ -47,6 +47,12 @@ _BAD_K_PARTS = (
     "bdaddr",
     "btaddr",
     "bluetoothaddress",
+    "bleaddress",
+    "bleaddr",
+    "hwaddr",
+    "hwaddress",
+    "macaddress",
+    "macid",
     "eui64",
     "eui48",
     "imei",
@@ -145,7 +151,11 @@ def _bad_key(key: str) -> bool:
         return True
     if "macaddr" in flat or flat.endswith("mac") or flat == "mac":
         return True
-    return flat.startswith("raw") or flat.endswith("raw") or "raw" in key.split("_")
+    return (
+        flat.startswith("raw")
+        or flat.endswith("raw")
+        or any(tok.startswith("raw") for tok in key.split("_"))
+    )
 
 
 def _scan(val: object, path: str, *, allow_manifest_root: bool = False) -> None:
@@ -222,6 +232,9 @@ class ClockSyncModelV1:
     uncertainty_s: float | None
     meets_15ms_threshold: bool
     adr0041_timing_authority: Literal["host_perf_counter_ns"]
+    prompt_jitter_s: float | None = None
+    sensor_peak_jitter_s: float | None = None
+    drift_growth_s: float | None = None
 
     def map_sensor_ns_to_host_offset_s(self, sensor_ns: int) -> float:
         """Map a sensor ns timestamp to its host clock offset in seconds."""
@@ -368,7 +381,21 @@ def _fit_multi_tap_ols(
     unc = _fin_f(math.hypot(rms, pj, sj), "uncertainty_s")
     dz = 0.0 if dr == 0.0 else dr
     m2 = ClockSyncModelV1(
-        "anchored_2tap", len(taps), rrx, rs, oz, dz, res, rms, mr, unc, unc <= mt, _AUTH
+        "anchored_2tap",
+        len(taps),
+        rrx,
+        rs,
+        oz,
+        dz,
+        res,
+        rms,
+        mr,
+        unc,
+        unc <= mt,
+        _AUTH,
+        prompt_jitter_s=pj,
+        sensor_peak_jitter_s=sj,
+        drift_growth_s=0.0,
     )
     for t, r in zip(taps, res, strict=True):
         mapped_off = m2.map_sensor_ns_to_host_offset_s(t.tap_sensor_ns)
@@ -413,6 +440,9 @@ def fit_wrist_tap_clock_sync(
             unc,
             unc <= mt,
             _AUTH,
+            prompt_jitter_s=pj,
+            sensor_peak_jitter_s=sj,
+            drift_growth_s=(ud * 1e-6) * sp,
         )
     return _fit_multi_tap_ols(taps, min_sp=min_sp, max_dr=max_dr, pj=pj, sj=sj, mt=mt)
 
@@ -460,7 +490,15 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             m.rms_residual_s,
             m.max_abs_residual_s,
         )
-        refs = (m.ref_rx_host_ns, m.ref_sensor_ns, m.uncertainty_s, *floats)
+        refs = (
+            m.ref_rx_host_ns,
+            m.ref_sensor_ns,
+            m.uncertainty_s,
+            m.prompt_jitter_s,
+            m.sensor_peak_jitter_s,
+            m.drift_growth_s,
+            *floats,
+        )
         ok_un = (
             m.anchor_count == 0 and not m.residuals_s and all(v is None for v in refs)
         )
@@ -514,6 +552,24 @@ def _validate_clock_sync_model(m: ClockSyncModelV1) -> ClockSyncModelV1:
             m,
         )
     _check_anchor_binding(m, res_vals)
+    pj = _fin_f(m.prompt_jitter_s, "prompt_jitter_s", json_num=True)
+    sj = _fin_f(m.sensor_peak_jitter_s, "sensor_peak_jitter_s", json_num=True)
+    dg = _fin_f(m.drift_growth_s, "drift_growth_s", json_num=True)
+    _guard(
+        m.sync_label == "anchored_1tap_offset_only" or dg == 0.0,
+        "drift_growth_s must be zero for anchored_2tap",
+        dg,
+    )
+    exp_unc = (
+        math.hypot(pj, sj, dg)
+        if m.sync_label == "anchored_1tap_offset_only"
+        else math.hypot(rms, pj, sj)
+    )
+    _guard(
+        math.isfinite(exp_unc) and abs(unc - exp_unc) <= 1e-9 * max(unc, exp_unc),
+        "uncertainty_s does not recompute from sealed jitter terms",
+        m,
+    )
     _guard(unc >= rms, "uncertainty below rms residual", m)
     _guard(
         not m.meets_15ms_threshold or unc <= MAX_SYNC_UNCERTAINTY_THRESHOLD_S,
