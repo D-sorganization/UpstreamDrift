@@ -384,3 +384,28 @@ def test_tv23_recoverability_contradicting_derived_outcome_is_refused() -> None:
         _eval((replace(hip, recoverability="recoverable"), *rest))
     with pytest.raises(ProvenanceRetentionError, match="recoverability"):
         _eval((hip, replace(rest[0], recoverability="unrecoverable"), *rest[1:]))
+
+
+def test_tv24_verify_ledger_digest_rejects_cyclic_outcomes_payload() -> None:
+    ledger = _eval(_cohort())
+    circ: list[object] = []
+    circ.append(circ)
+    forged = replace(ledger, outcomes=cast(Any, (circ,)))
+    with pytest.raises(ProvenanceRetentionError):
+        verify_ledger_digest(forged)
+
+
+def test_tv25_deletion_request_to_dict_rejects_cyclic_payload() -> None:
+    circ: list[object] = []
+    circ.append(circ)
+    req = DeletionAuthorizationRequestV1(
+        cast(Any, circ),
+        "runs/2026-10-11/canonical_driver/manifest.json",
+        True,
+        True,
+        _sha("ds"),
+        _sha("rcpt"),
+        "2026-12-17T05:00:00Z",
+    )
+    with pytest.raises(ProvenanceRetentionError):
+        req.to_dict()

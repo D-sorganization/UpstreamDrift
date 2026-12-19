@@ -148,7 +148,12 @@ class DeletionAuthorizationRequestV1:
 
     def to_dict(self) -> dict[str, object]:
         """Return a shallow dictionary representation of the request."""
-        return asdict(self)
+        try:
+            return asdict(self)
+        except (TypeError, ValueError, RecursionError) as err:
+            raise ProvenanceRetentionError(
+                f"request payload not canonically serializable: {err}"
+            ) from err
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,7 +377,7 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
         payload = asdict(ledger)
         payload.pop("ledger_sha256", None)
         digest = _canon_sha(payload)
-    except (TypeError, ValueError) as err:
+    except (TypeError, ValueError, RecursionError) as err:
         raise ProvenanceRetentionError(
             f"ledger payload not canonically serializable: {err}"
         ) from err
