@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import sys
+from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
@@ -270,3 +272,93 @@ def test_tv06_opensim46_headless_pin_vs_6dof_bushing_adapter() -> None:
         and abs(p.bushing_translation_z_m - (-1.0e-3)) <= 1e-6
         and p.equilibrium_accel_residual_m_s2 <= 1e-8
     )
+
+
+def test_tv13_bushing_force_passes_damping_in_trans_damping_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[tuple[Any, ...]] = []
+
+    class _Vec3:
+        def __init__(
+            self, x: float = 0.0, y: float | None = None, z: float | None = None
+        ) -> None:
+            if y is None and z is None:
+                self.vals = (float(x), float(x), float(x))
+            else:
+                self.vals = (float(x), float(y or 0.0), float(z or 0.0))
+
+        def get(self, idx: int) -> float:
+            return self.vals[idx]
+
+    class _Coord:
+        def setValue(self, _s: Any, _v: float) -> None:
+            pass
+
+        def getAccelerationValue(self, _s: Any) -> float:
+            return 0.0
+
+    class _Joint:
+        def getCoordinate(self, _idx: int) -> _Coord:
+            return _Coord()
+
+    class _Body:
+        def __init__(self, *_args: Any) -> None:
+            pass
+
+        def getPositionInGround(self, _s: Any) -> _Vec3:
+            return _Vec3(0.0, -1.0e-3, 0.0)
+
+    class _Model:
+        def setUseVisualizer(self, _flag: bool) -> None:
+            pass
+
+        def setGravity(self, _g: Any) -> None:
+            pass
+
+        def addBody(self, _b: Any) -> None:
+            pass
+
+        def getGround(self) -> str:
+            return "ground"
+
+        def addJoint(self, _j: Any) -> None:
+            pass
+
+        def addForce(self, _f: Any) -> None:
+            pass
+
+        def initSystem(self) -> object:
+            return object()
+
+        def realizePosition(self, _s: Any) -> None:
+            pass
+
+        def realizeAcceleration(self, _s: Any) -> None:
+            pass
+
+    def _bushing_force(*args: Any) -> object:
+        captured.append(args)
+        return object()
+
+    fake_osim = SimpleNamespace(
+        Vec3=_Vec3,
+        Inertia=lambda *_a: object(),
+        Body=_Body,
+        Model=_Model,
+        PinJoint=lambda *_a: _Joint(),
+        FreeJoint=lambda *_a: _Joint(),
+        BushingForce=_bushing_force,
+    )
+    monkeypatch.setitem(sys.modules, "opensim", fake_osim)
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    r.OpenSim46LumbarSwingAdapter().probe_pin_vs_bushing_axial_compliance(
+        axial_load_n=850.0, axial_stiffness_n_per_m=8.5e5
+    )
+    _check(len(captured) == 1)
+    _, _, _, trans_k, rot_k, trans_c, rot_c = captured[0]
+    _check(trans_k.vals == (8.5e5, 8.5e5, 8.5e5))
+    _check(rot_k.vals == (0.0, 0.0, 0.0))
+    _check(trans_c.vals == (100.0, 100.0, 100.0))
+    _check(rot_c.vals == (0.0, 0.0, 0.0))
