@@ -360,7 +360,7 @@ def test_tv22_default_validator_refuses_traversal_to_a_valid_record(
 
 
 @pytest.mark.parametrize("case", ["missing", "non_mapping", "deeply_nested"])
-def test_tv22b_default_validator_raises_on_missing_or_non_mapping(
+def test_tv22b_default_validator_raises_on_unreadable_record(
     case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
