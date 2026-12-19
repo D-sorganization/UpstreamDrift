@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -249,6 +249,30 @@ def test_audit_p0_1_rejects_bool_foot_pose() -> None:
     bool_foot = FootPose(np.array([True, False, False]), np.eye(3, dtype=bool))
     feet = {"lead": bool_foot, "trail": bool_foot}
     with pytest.raises(AddressRefitConstraintError):
+        _refit(replace(_state(), feet=feet, feet_reference=feet))
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("spine_q", [0.30, False]),
+        ("spine_q", [0.30, np.bool_(True)]),
+        ("arm_q", [False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ("hand_error_m", [0.0, False, 0.0, 0.0, 0.0, 0.0]),
+    ],
+)
+def test_audit_p0_1_rejects_mixed_bool_sequences_pre_coercion(
+    field: str, bad: list
+) -> None:
+    with pytest.raises(AddressRefitConstraintError, match="bool"):
+        _refit(replace(_state(), **cast(dict[str, Any], {field: bad})))
+
+
+def test_audit_p0_1_rejects_mixed_bool_nested_sequence() -> None:
+    rotation = [[False, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    foot = FootPose(cast(Any, [0.2, 0.15, 0.0]), cast(Any, rotation))
+    feet = {"lead": foot, "trail": foot}
+    with pytest.raises(AddressRefitConstraintError, match="bool"):
         _refit(replace(_state(), feet=feet, feet_reference=feet))
 
 

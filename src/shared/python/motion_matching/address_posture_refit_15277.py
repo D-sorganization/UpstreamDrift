@@ -61,8 +61,22 @@ def _scalar(value: Any, name: str, *, positive: bool = False) -> float:
     return out
 
 
+def _contains_bool(value: Any) -> bool:
+    """Whether a sequence holds a bool element at any nesting depth."""
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (bool, np.bool_)):
+            return True
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
+
 def _numeric_array(value: Any, shape: tuple[int, ...], name: str) -> Array:
     """Real finite float64 copy of ``value``; bool/object/complex rejected first."""
+    if _contains_bool(value):
+        raise AddressRefitConstraintError(f"{name} must be real numeric, got bool")
     try:
         arr = np.asarray(value)
     except (TypeError, ValueError) as exc:
