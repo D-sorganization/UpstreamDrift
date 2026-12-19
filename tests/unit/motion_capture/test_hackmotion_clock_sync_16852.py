@@ -184,6 +184,11 @@ def _seal(model: hcs.ClockSyncModelV1, meta: dict[str, object] | None = None) ->
         {"nested": {"inner": [{"deviceSerial": "HM12"}]}},
         {"blob": {1, 2}},
         {"Bad Key": "x"},
+        {"note": "AA BB CC DD EE FF"},
+        {"bluetooth_address": "AA:BB:CC:DD:EE:FF"},
+        {"eui64": "00:11:22:33:44:55:66:77"},
+        {"imei": "352099001234567"},
+        {"path": "C:secret.json"},
     ],
 )
 def test_sanitizer_fails_closed_on_variants(payload: dict[str, object]) -> None:

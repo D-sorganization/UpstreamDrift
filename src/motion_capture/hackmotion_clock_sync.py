@@ -25,17 +25,26 @@ EMPTY_SHA256: Final[str] = (
 )
 SyncLabel = Literal["anchored_2tap", "anchored_1tap_offset_only", "unanchored"]
 _MAC_RE = re.compile(
-    r"(?:[0-9A-Fa-f]{2}[:.-]){5}[0-9A-Fa-f]{2}"
+    r"(?:[0-9A-Fa-f]{2}[:.\- ]){5}[0-9A-Fa-f]{2}"
     r"|(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}"
     r"|(?<![0-9A-Fa-f-])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
 )
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _PATH_RE = re.compile(
-    r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$))"
+    r"^(?:[/~\\])|(?:file://|[A-Za-z]:[/\\]|\\\\|(?:^|[/\\])\.\.(?:[/\\]|$)"
+    r"|(?:^|[\s'\"])[A-Za-z]:(?![/\\]{2})[^\s/\\])"
 )
 _REL_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_BAD_K_PARTS = ("serial", "bdaddr", "btaddr")
+_BAD_K_PARTS = (
+    "serial",
+    "bdaddr",
+    "btaddr",
+    "bluetoothaddress",
+    "eui64",
+    "eui48",
+    "imei",
+)
 _BAD_EXT = frozenset({".c3d", ".mat", ".mp4", ".h5"})
 _KINDS = frozenset({"start_tap", "end_tap", "mid_tap"})
 _AUTH: Literal["host_perf_counter_ns"] = "host_perf_counter_ns"
