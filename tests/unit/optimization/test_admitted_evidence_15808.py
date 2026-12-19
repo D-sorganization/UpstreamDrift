@@ -300,3 +300,22 @@ def test_verify_rejects_extra_missing_and_non_finite_keys() -> None:
     bool_count["interval"]["n_admitted"] = True
     with pytest.raises(AdmittedEvidenceError):
         verify_admitted_evidence(bundle, bool_count)
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("-inf"), object(), {1, 2}])
+def test_verify_rejects_non_finite_or_unserializable_values(bad_value: object) -> None:
+    record = build_admitted_evidence(_admitted())
+    record["interval"]["t_start"] = bad_value  # type: ignore[assignment]
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(_admitted(), record)
+
+
+def test_verify_rejects_non_string_keys_and_non_string_digest() -> None:
+    bundle = _admitted()
+    record = build_admitted_evidence(bundle)
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, {**record, 1: "extra"})  # type: ignore[dict-item]
+    bad_digest = build_admitted_evidence(bundle)
+    bad_digest["digest_sha256"] = True  # type: ignore[assignment]
+    with pytest.raises(AdmittedEvidenceError):
+        verify_admitted_evidence(bundle, bad_digest)

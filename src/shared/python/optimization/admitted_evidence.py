@@ -70,8 +70,10 @@ def _canonical_json(value: object) -> str:
     """Return compact, key-sorted strict JSON for ``value``."""
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    except ValueError as exc:
-        raise AdmittedEvidenceError(f"record values must be finite: {exc}") from exc
+    except (TypeError, ValueError) as exc:
+        raise AdmittedEvidenceError(
+            f"record values must be finite JSON: {exc}"
+        ) from exc
 
 
 def _admitted_mask(
@@ -212,7 +214,8 @@ def verify_admitted_evidence(
     expected = build_admitted_evidence(bundle)
     if set(record) != set(expected):
         raise AdmittedEvidenceError(
-            f"evidence record keys must be {sorted(expected)}, got {sorted(record)}"
+            f"evidence record keys must be {sorted(expected)}, "
+            f"got {sorted(record, key=repr)}"
         )
     digest = record[_DIGEST_KEY]
     if not isinstance(digest, str):
