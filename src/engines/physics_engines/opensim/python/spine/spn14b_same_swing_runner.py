@@ -18,6 +18,7 @@ from src.engines.physics_engines.opensim.python.spine.assets import (
 )
 from src.shared.python.contracts import ContractViolationError, ensure, require
 from src.shared.python.core.physics_constants import GRAVITY_M_S2 as _G
+from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.motion_matching.loaders._marker_clusters import (
     y_up_to_z_up_rotation,
 )
@@ -379,7 +380,7 @@ class OpenSim46LumbarSwingAdapter:
         enforce_headless_runtime_env()
         ld, st = _flt(axial_load_n, "load"), _flt(axial_stiffness_n_per_m, "stiff")
         _req(ld > 0.0 and st > 0.0, "Load and stiffness > 0")
-        import opensim as osim
+        osim = import_opensim()
 
         m_kg, y_eq, g0, z0 = ld / _G, -ld / st, osim.Vec3(0, -_G, 0), osim.Vec3(0)
         pm, bm = osim.Model(), osim.Model()

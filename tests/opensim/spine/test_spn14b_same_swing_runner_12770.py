@@ -14,6 +14,7 @@ from src.engines.physics_engines.opensim.python.spine.assets import (
     SpineAssetReceipt,
     SpineAssetStatus,
 )
+from tests.helpers.opensim_support import require_opensim
 
 pytestmark = pytest.mark.unit
 
@@ -263,7 +264,7 @@ def test_tv12_owner_gate_requires_qualified_spine_asset_receipts() -> None:
 
 @pytest.mark.requires_opensim
 def test_tv06_opensim46_headless_pin_vs_6dof_bushing_adapter() -> None:
-    pytest.importorskip("opensim")
+    require_opensim()
     p = r.OpenSim46LumbarSwingAdapter().probe_pin_vs_bushing_axial_compliance(
         axial_load_n=850.0, axial_stiffness_n_per_m=8.5e5
     )
