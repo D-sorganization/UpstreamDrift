@@ -37,6 +37,7 @@ from .gate_common import (
 __all__ = [
     "BOUNDS_STATUSES",
     "CALCULATION_REFERENCE",
+    "MOMENT_REFERENCE_POINTS",
     "SHA256_RE",
     "RraGateError",
     "RraGateReceiptV1",
@@ -54,6 +55,7 @@ BOUNDS_STATUSES = ("provisional",)
 _UNSEALED_DIGEST = "0" * 64
 _MAX_RELATIVE_DELTA = 1.0  # a relative mass change is a fraction of the mass
 _MIN_NODES = 2  # an RMS over residual nodes needs at least two samples
+MOMENT_REFERENCE_POINTS = ("pelvis_origin", "pelvis_com")
 _RELATIVE_FIELDS = ("max_segment_mass_rel_delta", "max_total_mass_rel_delta")
 _LIMIT_FIELDS = (
     *_RELATIVE_FIELDS,
@@ -226,12 +228,32 @@ class RraPayloadV1:
     com_shift_m: Array
     pelvis_residual_force_n: Array
     pelvis_residual_moment_nm: Array
+    moment_reference_point: str = "pelvis_origin"
 
     def __post_init__(self) -> None:
         _identity_fields(self, RraNumericContractError)
         if type(self.converged) is not bool:
             raise RraNumericContractError("converged must be a bool")
-        _extract_arrays(self)
+        require_non_empty_str(
+            "moment_reference_point",
+            self.moment_reference_point,
+            RraNumericContractError,
+            MOMENT_REFERENCE_POINTS,
+        )
+        arrays = _extract_arrays(self)
+        for name, arr in zip(
+            (
+                "pre_rra_masses_kg",
+                "post_rra_masses_kg",
+                "com_shift_m",
+                "pelvis_residual_force_n",
+                "pelvis_residual_moment_nm",
+            ),
+            arrays,
+            strict=True,
+        ):
+            arr.flags.writeable = False
+            object.__setattr__(self, name, arr)
 
 
 @dataclass(frozen=True)
@@ -272,6 +294,7 @@ class RraGateReceiptV1:
     pelvis_moment_peak_nm: float
     settings_sha256: str
     receipt_sha256: str
+    moment_reference_point: str = "pelvis_origin"
 
     def __post_init__(self) -> None:
         for name in ("passed", "converged"):
@@ -300,10 +323,43 @@ class RraGateReceiptV1:
                 raise RraGateError(f"{name} must be an int")
         if self.n_nodes < _MIN_NODES:
             raise RraGateError(f"n_nodes must be >= {_MIN_NODES}, got {self.n_nodes}")
+        require_non_empty_str(
+            "moment_reference_point",
+            self.moment_reference_point,
+            RraGateError,
+            MOMENT_REFERENCE_POINTS,
+        )
+        _check_receipt_metric_relations(self)
         for name in ("settings_sha256", "receipt_sha256"):
             require_sha256(name, getattr(self, name), RraGateError)
         if self.n_segments != len(self.segment_names):
             raise RraGateError("n_segments must equal len(segment_names)")
+
+
+def _exceeds(value: float, bound: float) -> bool:
+    """``value > bound`` allowing 1e-12 relative float64 rounding slack."""
+    return value > bound + 1e-12 * max(1.0, abs(bound))
+
+
+def _check_receipt_metric_relations(receipt: RraGateReceiptV1) -> None:
+    """Cross-metric conservation invariants every genuine receipt satisfies."""
+    for rms_name, peak_name in (
+        ("pelvis_force_rms_n", "pelvis_force_peak_n"),
+        ("pelvis_moment_rms_nm", "pelvis_moment_peak_nm"),
+    ):
+        if _exceeds(getattr(receipt, rms_name), getattr(receipt, peak_name)):
+            raise RraGateError(f"{rms_name} must not exceed {peak_name}")
+    if _exceeds(receipt.total_mass_rel_delta, receipt.max_segment_mass_rel_delta):
+        raise RraGateError(
+            "total_mass_rel_delta must not exceed max_segment_mass_rel_delta"
+        )
+    if (receipt.total_mass_abs_delta_kg == 0.0) != (
+        receipt.total_mass_rel_delta == 0.0
+    ):
+        raise RraGateError(
+            "total_mass_abs_delta_kg and total_mass_rel_delta must both be "
+            "zero or both be non-zero"
+        )
 
 
 def _extract_arrays(payload: RraPayloadV1) -> tuple[Array, Array, Array, Array, Array]:
@@ -324,6 +380,10 @@ def _extract_arrays(payload: RraPayloadV1) -> tuple[Array, Array, Array, Array, 
     force = _f64_array(
         "pelvis_residual_force_n", payload.pelvis_residual_force_n, shape=(None, 3)
     )
+    if force.shape[0] < _MIN_NODES:
+        raise RraNumericContractError(
+            f"pelvis_residual_force_n needs >= {_MIN_NODES} nodes, got {force.shape[0]}"
+        )
     moment = _f64_array(
         "pelvis_residual_moment_nm",
         payload.pelvis_residual_moment_nm,
@@ -477,6 +537,7 @@ def evaluate_track_b_rra_gate(
         pelvis_moment_peak_nm=metrics["pelvis_moment_peak_nm"],
         settings_sha256=_settings_digest(cfg),
         receipt_sha256=_UNSEALED_DIGEST,
+        moment_reference_point=payload.moment_reference_point,
     )
     return replace(receipt, receipt_sha256=_receipt_digest(receipt))
 

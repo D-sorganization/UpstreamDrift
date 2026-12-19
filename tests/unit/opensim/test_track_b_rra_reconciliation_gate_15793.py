@@ -537,7 +537,7 @@ def test_verify_rejects_a_receipt_made_with_other_settings() -> None:
 @pytest.mark.parametrize(
     ("override", "match"),
     [
-        ({"pelvis_force_rms_n": 999.0}, "receipt_sha256"),
+        ({"max_com_shift_m": 999.0}, "receipt_sha256"),
         ({"swing_id": "other_swing"}, "receipt_sha256"),
         ({"settings_sha256": "c" * 64}, "settings"),
     ],
@@ -551,6 +551,7 @@ def test_verify_rejects_an_edited_receipt(override: dict[str, Any], match: str) 
 def test_verify_rejects_a_resealed_receipt_whose_verdict_is_wrong() -> None:
     fields = _receipt_fields()
     fields["pelvis_force_rms_n"] = DEFAULTS.max_pelvis_force_rms_n * 2.0
+    fields["pelvis_force_peak_n"] = DEFAULTS.max_pelvis_force_rms_n * 2.0
     body = {k: v for k, v in fields.items() if k != "receipt_sha256"}
     fields["receipt_sha256"] = gate_common.receipt_sha256(body)
     forged = RraGateReceiptV1(**fields)
@@ -578,9 +579,9 @@ def test_verify_type_checks_its_arguments(receipt: object, settings: object) -> 
             "pre_rra_masses_kg",
             lambda base: np.concatenate(([1e-320], base[1:])),
         ),
-        ("pelvis_residual_force_n", lambda base: np.full_like(base, 1e308)),
-        ("pelvis_residual_moment_nm", lambda base: np.full_like(base, 1e308)),
-        ("com_shift_m", lambda base: np.full_like(base, 1e308)),
+        ("pelvis_residual_force_n", lambda base: np.full_like(base, 1.5e308)),
+        ("pelvis_residual_moment_nm", lambda base: np.full_like(base, 1.5e308)),
+        ("com_shift_m", lambda base: np.full_like(base, 1.5e308)),
     ],
 )
 def test_overflowing_metrics_raise_a_payload_error_naming_the_input(
@@ -590,3 +591,96 @@ def test_overflowing_metrics_raise_a_payload_error_naming_the_input(
     with pytest.raises(RraNumericContractError, match=field) as info:
         evaluate_track_b_rra_gate(payload)
     assert info.type is RraNumericContractError
+
+
+# ---------------------------------------------------------------------------
+# Audit 16810: bool coercion, receipt invariants, immutability, scaling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"pre_rra_masses_kg": [True, 26.5, 9.3, 9.3]},
+        {"pre_rra_masses_kg": [np.bool_(True), 26, 9, 9]},
+        {
+            "com_shift_m": [
+                [False, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ]
+        },
+        {"pre_rra_masses_kg": np.array([2**53, 2**53 + 1, 9, 9], dtype=np.int64)},
+        {"pre_rra_masses_kg": None},
+    ],
+)
+def test_mixed_bool_and_imprecise_int_inputs_rejected(override: dict[str, Any]) -> None:
+    with pytest.raises(RraNumericContractError):
+        _make_payload(**override)
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"pelvis_force_rms_n": 9.0, "pelvis_force_peak_n": 1.0},
+        {"pelvis_moment_rms_nm": 4.0, "pelvis_moment_peak_nm": 1.0},
+        {"total_mass_rel_delta": 0.02, "max_segment_mass_rel_delta": 0.001},
+        {"total_mass_abs_delta_kg": 0.0, "total_mass_rel_delta": 0.01},
+    ],
+)
+def test_receipt_rejects_physically_impossible_metric_relations(
+    override: dict[str, Any],
+) -> None:
+    base = evaluate_track_b_rra_gate(_make_payload())
+    with pytest.raises(RraGateError):
+        verify_rra_receipt(_resealed(base, **override), settings=DEFAULTS)
+
+
+def test_payload_stores_immutable_float64_copies() -> None:
+    arr = np.array([11.8, 26.5, 9.3, 9.3])
+    payload = _make_payload(pre_rra_masses_kg=arr)
+    arr[0] = np.nan
+    assert payload.pre_rra_masses_kg.dtype == np.float64
+    assert payload.pre_rra_masses_kg.flags.writeable is False
+    assert payload.pre_rra_masses_kg[0] == 11.8
+    for name in (
+        "post_rra_masses_kg",
+        "com_shift_m",
+        "pelvis_residual_force_n",
+        "pelvis_residual_moment_nm",
+    ):
+        stored = getattr(payload, name)
+        assert stored.dtype == np.float64
+        assert stored.flags.writeable is False
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_payload_rejects_empty_or_single_node_residuals(n: int) -> None:
+    with pytest.raises(RraNumericContractError):
+        _make_payload(
+            pelvis_residual_force_n=np.ones((n, 3)),
+            pelvis_residual_moment_nm=np.ones((n, 3)),
+        )
+
+
+def test_row_norm_rms_handles_large_and_tiny_finite_vectors() -> None:
+    large = gate_common.row_norm_rms(np.full((2, 3), 1e160))
+    tiny = gate_common.row_norm_rms(np.full((2, 3), 1e-200))
+    assert large == pytest.approx(np.sqrt(3.0) * 1e160, rel=1e-12)
+    assert tiny == pytest.approx(np.sqrt(3.0) * 1e-200, rel=1e-12)
+    peak = gate_common.row_norm_peak(np.full((2, 3), 1e160))
+    assert peak == pytest.approx(np.sqrt(3.0) * 1e160, rel=1e-12)
+
+
+def test_moment_reference_point_is_bound_into_receipt() -> None:
+    payload = _make_payload(moment_reference_point="pelvis_com")
+    receipt = evaluate_track_b_rra_gate(payload)
+    assert receipt.moment_reference_point == "pelvis_com"
+    verify_rra_receipt(receipt, settings=DEFAULTS)
+    assert (
+        receipt.receipt_sha256
+        != evaluate_track_b_rra_gate(_make_payload()).receipt_sha256
+    )
+    with pytest.raises(RraNumericContractError):
+        _make_payload(moment_reference_point="ground_origin")

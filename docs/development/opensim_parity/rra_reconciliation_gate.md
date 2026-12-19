@@ -24,7 +24,14 @@ qualification.
   as `segment_names`.
 - `com_shift_m` is the per-segment centre-of-mass displacement RRA applied.
   Only its norm is used, so its frame orientation does not affect the gate.
-- The pelvis residual force and moment are sampled at the same `N` nodes.
+- The pelvis residual force and moment are sampled at the same `N` nodes,
+  with `N` at least 2.
+- `moment_reference_point` declares the point the pelvis residual moment is
+  expressed about: `pelvis_origin` (default) or `pelvis_com`. Norms are
+  invariant to frame rotation but not to the reference point: transporting
+  the same wrench by `r` changes the moment by `r × F`. The value is carried
+  on the receipt and bound into `receipt_sha256`; callers must supply the
+  point their exporter actually used.
 
 ## Equations
 
@@ -100,8 +107,16 @@ Numeric limits must be finite and above 0, and bool is rejected.
 
 No solver: closed-form reductions on validated float64 copies. Inputs that are
 bool, complex, object-typed, NaN or ±inf are rejected before any metric is
-computed. A finite input so extreme that a metric overflows float64 (a
-subnormal pre-RRA mass, residual rows near 1e308) raises
+computed; booleans hiding in mixed Python sequences are rejected before
+NumPy promotion, and integers beyond 2\*\*53 are rejected instead of losing
+precision. Payload arrays are stored as read-only float64 copies. Row-norm
+RMS and peak are computed with max-abs scaling so finite vectors near
+1e160 or 1e-200 do not overflow or underflow spuriously. Receipt
+postconditions also enforce `pelvis_force_rms_n <= pelvis_force_peak_n`,
+`pelvis_moment_rms_nm <= pelvis_moment_peak_nm`,
+`total_mass_rel_delta <= max_segment_mass_rel_delta`, and that
+`total_mass_abs_delta_kg` is zero exactly when `total_mass_rel_delta` is. A finite input so extreme that a metric overflows float64 (a
+subnormal pre-RRA mass, residual rows whose norm exceeds the float64 range) raises
 `RraNumericContractError` naming that input. `settings_sha256` is SHA-256 over
 the sorted-key JSON of the settings, and `receipt_sha256` is SHA-256 over the
 sorted-key JSON of every other receipt field, with −0.0 normalised to +0.0
