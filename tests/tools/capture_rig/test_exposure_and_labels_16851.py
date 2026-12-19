@@ -11,6 +11,7 @@ from src.tools.capture_rig.exposure_and_labels import (
     DEFAULT_LABELS_PATH,
     REQUIRED_JARGON_KEYS,
     AdvancedLabelCatalog,
+    AdvancedLabelEntry,
     BindCachedExposureController,
     BindCachedSliderSpec,
     CameraExposureSpec,
@@ -324,6 +325,14 @@ def test_hand_built_partial_label_catalog_raises_contract_error() -> None:
     partial = {key: catalog.resolve(key) for key in REQUIRED_JARGON_KEYS[:-1]}
     with pytest.raises(ExposureContractError):
         AdvancedLabelCatalog(partial)
+
+
+@pytest.mark.parametrize("bad_entries", [None, [1], "mode", 42])
+def test_non_mapping_label_catalog_entries_raise_contract_error(
+    bad_entries: object,
+) -> None:
+    with pytest.raises(ExposureContractError):
+        AdvancedLabelCatalog(cast(dict[str, AdvancedLabelEntry], bad_entries))
 
 
 def test_non_string_slider_unit_raises_contract_error() -> None:

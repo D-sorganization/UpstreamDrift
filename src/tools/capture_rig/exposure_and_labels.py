@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -389,6 +389,10 @@ class AdvancedLabelCatalog:
     """Validated lookup table for the 10 Advanced-mode jargon renames."""
 
     def __init__(self, entries: dict[str, AdvancedLabelEntry]) -> None:
+        if not isinstance(entries, Mapping):
+            raise ExposureContractError(
+                f"catalog entries must be a Mapping, got {type(entries).__name__}"
+            )
         catalog = dict(entries)
         if set(catalog.keys()) != set(REQUIRED_JARGON_KEYS):
             raise ExposureContractError("catalog keys must match REQUIRED_JARGON_KEYS")
