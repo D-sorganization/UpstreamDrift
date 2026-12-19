@@ -147,6 +147,7 @@ class TestInertiaValidation:
         assert any("condition number" in w.lower() for w in result.warnings)
 
 
+@pytest.mark.unit
 class TestStaticStability:
     """Tests for static stability analysis."""
 
@@ -185,7 +186,7 @@ class TestStaticStability:
             self._grounded_link("payload", mass=10.0, x=100.0, y=0.0, z=5.0),
         ]
 
-        result = validator.check_static_stability(links)
+        result = validator.check_static_stability(_as_links(links))
 
         assert not result.is_stable
         assert result.margin_to_edge < 0
@@ -201,7 +202,7 @@ class TestStaticStability:
             self._grounded_link("payload", mass=10.0, x=100.0, y=0.0, z=5.0),
         ]
 
-        result = validator.check_static_stability(links)
+        result = validator.check_static_stability(_as_links(links))
 
         assert not result.is_stable
         assert result.margin_to_edge < 0
@@ -216,7 +217,7 @@ class TestStaticStability:
             self._grounded_link("payload", mass=10.0, x=1.0, y=0.0, z=5.0),
         ]
 
-        result = validator.check_static_stability(links)
+        result = validator.check_static_stability(_as_links(links))
 
         assert result.is_stable
         assert result.margin_to_edge == pytest.approx(0.0, abs=1e-9)
@@ -232,7 +233,7 @@ class TestStaticStability:
             self._grounded_link("payload", mass=10.0, x=100.0, y=0.0, z=5.0),
         ]
 
-        result = validator.check_static_stability(links)
+        result = validator.check_static_stability(_as_links(links))
 
         assert not result.is_stable
         # COM x = (0 + 1 + 2 + 1000) / 13; margin is minus its overshoot.
@@ -246,7 +247,7 @@ class TestStaticStability:
         link = self._grounded_link("base", mass=float("nan"), x=0.0, y=0.0, z=0.0)
 
         with pytest.raises(ValueError, match="finite"):
-            validator.check_static_stability([link])
+            validator.check_static_stability(_as_links([link]))
 
     @pytest.mark.parametrize("mass", [True, float("inf"), float("-inf"), "1.0", None])
     def test_invalid_mass_fails_with_typed_error(
@@ -256,7 +257,7 @@ class TestStaticStability:
         link = self._grounded_link("base", mass=cast(Any, mass), x=0.0, y=0.0, z=0.0)
 
         with pytest.raises(ValueError, match="finite"):
-            validator.check_static_stability([link])
+            validator.check_static_stability(_as_links([link]))
 
     @pytest.mark.parametrize("x", [True, float("nan"), float("inf"), "0.0", None])
     def test_invalid_origin_coordinate_fails_with_typed_error(
@@ -266,7 +267,7 @@ class TestStaticStability:
         link = self._grounded_link("base", mass=1.0, x=cast(Any, x), y=0.0, z=0.0)
 
         with pytest.raises(ValueError, match="finite"):
-            validator.check_static_stability([link])
+            validator.check_static_stability(_as_links([link]))
 
     @pytest.mark.parametrize(
         "com", [[True, 0.0, 0.0], ["0.0", 0.0, 0.0], [0.0, 0.0, float("nan")]]
