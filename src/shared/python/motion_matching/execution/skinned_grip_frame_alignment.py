@@ -196,6 +196,10 @@ def _compute_physics_delta(physics: object) -> float:
         physics.candidate_grip_contact, Mapping
     ):
         raise GripFrameAlignmentError("grip_contact parameters must be mappings")
+    for key in physics.baseline_grip_contact.keys():
+        _require_str(key, "baseline_grip_contact key")
+    for key in physics.candidate_grip_contact.keys():
+        _require_str(key, "candidate_grip_contact key")
     if set(physics.baseline_grip_contact.keys()) != set(
         physics.candidate_grip_contact.keys()
     ):
@@ -336,6 +340,7 @@ def validate_skinned_grip_frame_alignment(
             raise GripFrameAlignmentError(
                 f"visual_geoms[{idx}] must be a VisualGeomSpec"
             )
+        _require_str(geom.name, f"visual_geoms[{idx}].name")
         contype = _require_strict_int(geom.contype, f"visual_geoms[{idx}].contype")
         conaffinity = _require_strict_int(
             geom.conaffinity, f"visual_geoms[{idx}].conaffinity"

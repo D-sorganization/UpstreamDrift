@@ -10,6 +10,7 @@ import pytest
 from src.shared.python.motion_matching.execution.skinned_grip_frame_alignment import (
     GripFrameAlignmentError,
     GripFrameAlignmentReport,
+    VisualGeomSpec,
     validate_skinned_grip_frame_alignment,
 )
 from tests.unit.motion_matching.test_skinned_grip_frame_alignment_15251 import (
@@ -107,3 +108,50 @@ def test_left_handed_mirrored_frame_passes() -> None:
 def test_array_valued_string_fields_fail_closed_as_grip_frame_error(mutator) -> None:
     with pytest.raises(GripFrameAlignmentError):
         validate_skinned_grip_frame_alignment(mutator(_make_valid_obs()))
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    [None, 123, True, np.array(["lead_hand_skin"]), np.array(["a", "b"])],
+)
+def test_visual_geom_name_wrong_type_fails_closed(bad_name) -> None:
+    obs = replace(
+        _make_valid_obs(),
+        visual_geoms=(VisualGeomSpec(bad_name, contype=0, conaffinity=0, mass_kg=0.0),),
+    )
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(obs)
+
+
+@pytest.mark.parametrize("bad_key", [1, True, None, 0.5])
+def test_grip_contact_non_str_key_fails_closed(bad_key) -> None:
+    base = _make_valid_obs()
+    obs = replace(
+        base,
+        physics=replace(
+            base.physics,
+            baseline_grip_contact={bad_key: 0.02},
+            candidate_grip_contact={bad_key: 0.02},
+        ),
+    )
+    with pytest.raises(GripFrameAlignmentError):
+        validate_skinned_grip_frame_alignment(obs)
+
+
+def test_str_subclass_geom_name_and_contact_key_pass() -> None:
+    base = _make_valid_obs()
+    obs = replace(
+        base,
+        visual_geoms=(
+            VisualGeomSpec(
+                np.str_("lead_hand_skin"), contype=0, conaffinity=0, mass_kg=0.0
+            ),
+        ),
+        physics=replace(
+            base.physics,
+            baseline_grip_contact={np.str_("k"): 0.02},
+            candidate_grip_contact={np.str_("k"): 0.02},
+        ),
+    )
+    rep = validate_skinned_grip_frame_alignment(obs)
+    assert rep.passed is True
