@@ -100,6 +100,15 @@ def _txt(
     s = str(raw) if rel else str(raw).strip()
     _req(not _PRIV_RE.search(s) and not _RAW_RE.search(s), f"{name}: bad path", exc)
     _req(not rel or bool(_REL_RE.match(s)), f"{name}: relpath", exc)
+    if rel:
+        _req(
+            all(
+                seg not in ("", ".", "..") and not seg.startswith(".")
+                for seg in s.split("/")
+            ),
+            f"{name}: relpath segment",
+            exc,
+        )
     return s
 
 
@@ -109,7 +118,25 @@ def _sha(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
     return str(raw)
 
 
-def _utc(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
+def _nonneg(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> float:
+    _req(not isinstance(raw, (bool, np.bool_)), f"{name}: bool", exc)
+    if not isinstance(raw, (int, float, np.integer, np.floating)):
+        raise exc(f"{name}: num")
+    try:
+        v = float(raw)
+    except OverflowError as err:
+        raise exc(f"{name}: overflows float64") from err
+    _req(math.isfinite(v) and v >= 0.0, f"{name}: < 0 or non-finite", exc)
+    return _nz(v)
+
+
+def _utc(
+    raw: object,
+    name: str,
+    exc: _Exc = ProvenanceRetentionError,
+    *,
+    now_utc: datetime | None = None,
+) -> str:
     _req(isinstance(raw, str) and bool(raw.strip()), f"{name}: empty", exc)
     s = str(raw).strip()
     _req(bool(_UTC_RE.match(s)), f"{name}: RFC-3339", exc)
@@ -123,17 +150,64 @@ def _utc(raw: object, name: str, exc: _Exc = ProvenanceRetentionError) -> str:
         exc,
     )
     _req(dt >= _MIN_UTC, f"{name}: < 2000", exc)
+    if now_utc is not None:
+        _req(
+            isinstance(now_utc, datetime)
+            and now_utc.tzinfo is not None
+            and now_utc.utcoffset() == _MIN_UTC.utcoffset(),
+            f"{name}: now_utc must be aware UTC",
+            exc,
+        )
+        reference = now_utc
+    else:
+        reference = datetime.now(timezone.utc)
     _req(
-        dt <= datetime.now(timezone.utc) + _FUTURE_SKEW,
+        dt <= reference + _FUTURE_SKEW,
         f"{name}: in the future",
         exc,
     )
     return s
 
 
+def _utc_format_ok(raw: object) -> bool:
+    """Wall-clock-free RFC-3339 UTC format check (for digest verification)."""
+    if not isinstance(raw, str) or not _UTC_RE.match(raw):
+        return False
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    return (
+        dt.tzinfo is not None
+        and dt.utcoffset() == _MIN_UTC.utcoffset()
+        and dt >= _MIN_UTC
+    )
+
+
+def _normalize(obj: object) -> object:
+    if isinstance(obj, float):
+        return _nz(obj)
+    if isinstance(obj, Mapping):
+        return {k: _normalize(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_normalize(v) for v in obj]
+    return obj
+
+
+def _reject_json_constant(value: str) -> object:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
+def _strict_json_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError(f"non-finite JSON number: {value}")
+    return parsed
+
+
 def _canon_sha(payload: Mapping[str, object]) -> str:
     encoded = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        _normalize(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -149,6 +223,16 @@ class DeletionAuthorizationRequestV1:
     datastore_record_sha256: str
     provenance_receipt_sha256: str
     verified_at_utc: str
+
+    def __post_init__(self) -> None:
+        _req(
+            isinstance(self.datastore_ingested, bool),
+            "datastore_ingested: bool",
+        )
+        _req(
+            isinstance(self.provenance_complete_verified, bool),
+            "provenance_complete_verified: bool",
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Return a deep-copied dictionary representation of the request."""
@@ -167,6 +251,12 @@ class DeletionPermitV1:
     swing_id: str
     deletion_permitted: Literal[True]
     permit_sha256: str
+
+    def __post_init__(self) -> None:
+        s = object.__setattr__
+        s(self, "swing_id", _txt(self.swing_id, "swing_id"))
+        _req(self.deletion_permitted is True, "deletion_permitted: must be True")
+        s(self, "permit_sha256", _sha(self.permit_sha256, "permit_sha256"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +318,47 @@ class SwingCohortOutcomeV1:
     recoverability: Literal["recoverable", "unrecoverable"]
     owner_refit_decision: Literal["not_required", "pending_owner_ruling"]
 
+    def __post_init__(self) -> None:
+        s = object.__setattr__
+        s(self, "swing_id", _txt(self.swing_id, "swing_id"))
+        s(self, "recorded_fd_mm", _pos(self.recorded_fd_mm, "recorded_fd_mm"))
+        s(
+            self,
+            "regenerated_fd_mm",
+            None
+            if self.regenerated_fd_mm is None
+            else _pos(self.regenerated_fd_mm, "regenerated_fd_mm"),
+        )
+        d_mm = (
+            None
+            if self.abs_fd_delta_mm is None
+            else _nonneg(self.abs_fd_delta_mm, "abs_fd_delta_mm")
+        )
+        d_m = (
+            None
+            if self.abs_fd_delta_m is None
+            else _nonneg(self.abs_fd_delta_m, "abs_fd_delta_m")
+        )
+        s(self, "abs_fd_delta_mm", d_mm)
+        s(self, "abs_fd_delta_m", d_m)
+        _req(
+            self.reproduction_status in ("reproduced", "not_reproduced"),
+            "reproduction_status",
+        )
+        _req(
+            self.recoverability in ("recoverable", "unrecoverable"),
+            "recoverability",
+        )
+        _req(
+            self.owner_refit_decision in ("not_required", "pending_owner_ruling"),
+            "owner_refit_decision",
+        )
+        if d_mm is not None and d_m is not None:
+            _req(
+                abs(d_m - d_mm * MM_TO_M) <= 1e-15,
+                "abs_fd_delta_m/mm SI parity",
+            )
+
 
 @dataclass(frozen=True, slots=True)
 class CohortRetentionLedgerV1:
@@ -245,14 +376,24 @@ class CohortRetentionLedgerV1:
     ledger_sha256: str
 
 
-def default_script_provenance_validator(relpath: str, expected_sha256: str) -> bool:
-    """1-hop DRY adapter delegating to :mod:`scripts.check_swing_provenance`."""
-    _txt(relpath, "relpath", ProvenanceDelegationError, rel=True)
+def default_script_provenance_validator(
+    relpath: str,
+    expected_sha256: str,
+    *,
+    repo_root: Path | str | None = None,
+) -> bool:
+    """1-hop DRY adapter delegating to :mod:`scripts.check_swing_provenance`.
+
+    ``repo_root`` anchors resolution (defaults to the process working tree
+    for backwards compatibility); the resolved path must stay inside it.
+    """
+    rel = _txt(relpath, "relpath", ProvenanceDelegationError, rel=True)
     _sha(expected_sha256, "expected_sha256", ProvenanceDelegationError)
+    root = Path.cwd().resolve() if repo_root is None else Path(repo_root).resolve()
     try:
-        resolved = Path(relpath).resolve()
+        resolved = (root / rel).resolve()
         _req(
-            resolved.is_relative_to(Path.cwd().resolve()),
+            resolved.is_relative_to(root),
             "relpath escapes working tree",
             ProvenanceDelegationError,
         )
@@ -263,7 +404,13 @@ def default_script_provenance_validator(relpath: str, expected_sha256: str) -> b
             "record exceeds size cap",
             ProvenanceDelegationError,
         )
-        res = assess_provenance(json.loads(raw.decode("utf-8")))
+        res = assess_provenance(
+            json.loads(
+                raw.decode("utf-8"),
+                parse_constant=_reject_json_constant,
+                parse_float=_strict_json_float,
+            )
+        )
     except (
         OSError,
         RuntimeError,
@@ -285,6 +432,7 @@ def authorize_run_input_deletion(
     request: DeletionAuthorizationRequestV1,
     *,
     provenance_validator: ProvenanceValidatorFn = default_script_provenance_validator,
+    now_utc: datetime | None = None,
 ) -> DeletionPermitV1:
     """Block Brick run-input deletion unless datastore and receipt checks pass."""
     _blk(
@@ -293,7 +441,12 @@ def authorize_run_input_deletion(
     )
     sid = _txt(request.swing_id, "swing_id", DeletionBlockedError)
     rel = _txt(request.run_input_relpath, "relpath", DeletionBlockedError, rel=True)
-    _utc(request.verified_at_utc, "verified_at_utc", DeletionBlockedError)
+    _utc(
+        request.verified_at_utc,
+        "verified_at_utc",
+        DeletionBlockedError,
+        now_utc=now_utc,
+    )
     _blk(request.datastore_ingested is True, "datastore_ingested")
     _blk(request.provenance_complete_verified is True, "provenance_verified")
     _sha(request.datastore_record_sha256, "ds_sha", DeletionBlockedError)
@@ -317,7 +470,8 @@ def _eval_entry(
         raise ProvenanceDelegationError(f"validator raised: {err}") from err
     _req(verdict is True, f"validator failed: {e.swing_id}", ProvenanceDelegationError)
     reg = e.regenerated_fd_mm
-    d_mm = None if reg is None else _nz(abs(reg - e.recorded_fd_mm))
+    base_mm = CANONICAL_2026_10_11_SWINGS_MM[e.swing_id]
+    d_mm = None if reg is None else _nz(abs(reg - base_mm))
     d_m = None if d_mm is None else _nz(d_mm * MM_TO_M)
     repro = e.brick_inputs_present and d_mm is not None and d_mm <= tol_mm
     _req(not (e.claimed_status == "reproduced" and not repro), f"spoofed: {e.swing_id}")
@@ -359,11 +513,13 @@ def evaluate_2026_10_11_cohort_record(
     evaluated_at_utc: str,
     repro_tol_mm: float = REPRO_TOL_CEILING_MM,
     provenance_validator: ProvenanceValidatorFn = default_script_provenance_validator,
+    now_utc: datetime | None = None,
 ) -> CohortRetentionLedgerV1:
     """Evaluate the canonical 4-swing 2026-10-11 cohort and seal a ledger."""
     tol_mm = _pos(repro_tol_mm, "repro_tol_mm")
     _req(tol_mm <= REPRO_TOL_CEILING_MM, f"tol {tol_mm} > 0.1", ToleranceWideningError)
-    tol_m, ts = _nz(tol_mm * MM_TO_M), _utc(evaluated_at_utc, "evaluated_at_utc")
+    tol_m = _nz(tol_mm * MM_TO_M)
+    ts = _utc(evaluated_at_utc, "evaluated_at_utc", now_utc=now_utc)
     _req(
         isinstance(entries, (list, tuple))
         and all(isinstance(e, SwingRegenerationEntryV1) for e in entries),
@@ -395,8 +551,124 @@ def evaluate_2026_10_11_cohort_record(
     return replace(ledger, ledger_sha256=_canon_sha(payload))
 
 
+def _as_pos(value: object) -> float | None:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return None
+    try:
+        parsed = float(value)
+    except OverflowError:
+        return None
+    return parsed if math.isfinite(parsed) and parsed > 0.0 else None
+
+
+def _as_nonneg(value: object) -> float | None:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return None
+    try:
+        parsed = float(value)
+    except OverflowError:
+        return None
+    return parsed if math.isfinite(parsed) and parsed >= 0.0 else None
+
+
+def _outcome_semantics_ok(outcome: SwingCohortOutcomeV1, tol_mm: float) -> bool:
+    if not isinstance(outcome, SwingCohortOutcomeV1):
+        return False
+    if outcome.swing_id not in CANONICAL_2026_10_11_SWINGS_MM:
+        return False
+    base_mm = CANONICAL_2026_10_11_SWINGS_MM[outcome.swing_id]
+    recorded = _as_pos(outcome.recorded_fd_mm)
+    if recorded is None or abs(recorded - base_mm) > _BASELINE_TOL_MM:
+        return False
+    regenerated = (
+        None
+        if outcome.regenerated_fd_mm is None
+        else _as_pos(outcome.regenerated_fd_mm)
+    )
+    if outcome.regenerated_fd_mm is not None and regenerated is None:
+        return False
+    d_mm = (
+        None if outcome.abs_fd_delta_mm is None else _as_nonneg(outcome.abs_fd_delta_mm)
+    )
+    d_m = None if outcome.abs_fd_delta_m is None else _as_nonneg(outcome.abs_fd_delta_m)
+    if (outcome.abs_fd_delta_mm is None) != (outcome.abs_fd_delta_m is None):
+        return False
+    if outcome.abs_fd_delta_mm is not None and d_mm is None:
+        return False
+    if outcome.abs_fd_delta_m is not None and d_m is None:
+        return False
+    if (regenerated is None) != (d_mm is None):
+        return False
+    if d_mm is not None and d_m is not None:
+        if abs(d_m - d_mm * MM_TO_M) > 1e-15:
+            return False
+        if regenerated is None or abs(d_mm - abs(regenerated - base_mm)) > 1e-12:
+            return False
+    if outcome.reproduction_status == "reproduced":
+        return (
+            outcome.recoverability == "recoverable"
+            and outcome.owner_refit_decision == "not_required"
+            and d_mm is not None
+            and d_mm <= tol_mm
+        )
+    if outcome.reproduction_status == "not_reproduced":
+        return (
+            outcome.recoverability == "unrecoverable"
+            and outcome.owner_refit_decision == "pending_owner_ruling"
+        )
+    return False
+
+
+def _ledger_semantics_ok(ledger: CohortRetentionLedgerV1) -> bool:
+    if ledger.schema_version != "swing-provenance-retention-ledger/1":
+        return False
+    if ledger.commit_sha != CANONICAL_COMMIT_SHA:
+        return False
+    tol_mm = _as_pos(ledger.repro_tol_mm)
+    tol_m = _as_pos(ledger.repro_tol_m)
+    if tol_mm is None or tol_m is None or tol_mm > REPRO_TOL_CEILING_MM:
+        return False
+    if abs(tol_m - tol_mm * MM_TO_M) > 1e-15:
+        return False
+    if not _utc_format_ok(ledger.evaluated_at_utc):
+        return False
+    if not isinstance(ledger.outcomes, tuple) or len(ledger.outcomes) != 4:
+        return False
+    if {
+        o.swing_id for o in ledger.outcomes if isinstance(o, SwingCohortOutcomeV1)
+    } != set(CANONICAL_2026_10_11_SWINGS_MM):
+        return False
+    if not all(_outcome_semantics_ok(o, tol_mm) for o in ledger.outcomes):
+        return False
+    repro_n = sum(1 for o in ledger.outcomes if o.reproduction_status == "reproduced")
+    unrec_n = sum(1 for o in ledger.outcomes if o.recoverability == "unrecoverable")
+    if type(ledger.reproduced_count) is not int or ledger.reproduced_count != repro_n:
+        return False
+    if (
+        type(ledger.unrecoverable_count) is not int
+        or ledger.unrecoverable_count != unrec_n
+    ):
+        return False
+    if repro_n + unrec_n != len(ledger.outcomes):
+        return False
+    return type(ledger.owner_closure_gated) is bool and ledger.owner_closure_gated == (
+        unrec_n > 0
+    )
+
+
 def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
-    """Verify the tamper-evident SHA-256 digest of a cohort retention ledger."""
+    """Verify the tamper-evident SHA-256 digest of a cohort retention ledger.
+
+    A matching digest is necessary but not sufficient: the ledger must also
+    re-pass every semantic/SI invariant (schema, canonical commit, tolerance
+    ceiling and SI parity, count conservation, owner gating, and per-outcome
+    status/recoverability consistency), otherwise ``False`` is returned.
+    Malformed types and non-serializable payloads raise instead.
+    """
     _req(
         isinstance(ledger, CohortRetentionLedgerV1),
         "ledger must be CohortRetentionLedgerV1",
@@ -410,4 +682,6 @@ def verify_ledger_digest(ledger: CohortRetentionLedgerV1) -> bool:
         raise ProvenanceRetentionError(
             f"ledger payload not canonically serializable: {err}"
         ) from err
-    return hmac.compare_digest(digest, sealed)
+    if not hmac.compare_digest(digest, sealed):
+        return False
+    return _ledger_semantics_ok(ledger)
