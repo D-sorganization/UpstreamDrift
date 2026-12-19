@@ -502,7 +502,7 @@ def _report_with(block: CitationBlockProvenance) -> DataExtractionAuditReport:
             "10.1234/a",
             "p. 1",
             ("ratio",),
-            1,
+            1,  # type: ignore[arg-type]
             1,
             True,  # type: ignore[arg-type]
         ),
@@ -559,12 +559,14 @@ def test_json_verified_block_on_non_primary_channel_fails_closed(
 
 
 def test_json_deeply_nested_rows_fail_closed(tmp_path: Path) -> None:
-    nested: object = 1.0
-    for _ in range(2000):
-        nested = [nested]
-    doc = _write_json_doc(
-        tmp_path, _json_block(rows=[{"v": nested}], locator="p. 4 Table 2")
+    # Build the deep payload as raw JSON text: json.dumps of a 2000-deep
+    # object recurses in the test harness itself (RecursionError before the
+    # audit runs) on interpreters with a shallower stack than the parser.
+    nested_text = "[" * 2000 + "1.0" + "]" * 2000
+    raw_block = _json_block(rows=[{"v": 1.0}], locator="p. 4 Table 2").replace(
+        "1.0", nested_text, 1
     )
+    doc = _write_json_doc(tmp_path, raw_block)
     with pytest.raises(ProvenanceValidationError):
         audit_repo_data_extraction(doc)
 
