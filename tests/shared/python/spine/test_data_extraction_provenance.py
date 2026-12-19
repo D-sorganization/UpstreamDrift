@@ -317,6 +317,24 @@ def _owner_doc(tmp_path: Path, owner_section: str) -> Path:
     return doc
 
 
+def test_json_missing_owner_action_section_fails_closed(tmp_path: Path) -> None:
+    doc = _write_json_doc(tmp_path, _json_block())
+    head = doc.read_text(encoding="utf-8").split("## Owner Action", 1)[0]
+    doc.write_text(head, encoding="utf-8")
+    with pytest.raises(ProvenanceValidationError, match="Owner Action"):
+        audit_repo_data_extraction(doc)
+
+
+def test_json_rows_in_sibling_without_numeric_table_cell_fails_closed(
+    tmp_path: Path,
+) -> None:
+    sibling = tmp_path / "lim_2012_extraction.md"
+    sibling.write_text("v1 heading only, no extracted numbers\n", encoding="utf-8")
+    delegated = _json_block(rows=[], rows_in=sibling.name)
+    with pytest.raises(ProvenanceValidationError, match="rows_in"):
+        audit_repo_data_extraction(_write_json_doc(tmp_path, delegated))
+
+
 def test_json_owner_action_must_name_the_unverified_source(tmp_path: Path) -> None:
     for unrelated in ("- Re-check the limit of foo bar in 2012.\n", "- foo bar\n"):
         with pytest.raises(ProvenanceValidationError, match="Owner Action"):

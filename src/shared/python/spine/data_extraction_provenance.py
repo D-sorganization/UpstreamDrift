@@ -157,6 +157,35 @@ def _iter_numbers(value: Any) -> Iterator[int | float]:
             yield from _iter_numbers(item)
 
 
+_NUMERIC_CELL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _has_finite_numeric_table_cell(body: str) -> bool:
+    """Return True when a Markdown table cell holds a finite number.
+
+    A digit embedded in prose or an identifier (``v1``) does not count:
+    the delegated sibling must carry an actual extracted numeric value.
+    Cells outside finite float range (``inf`` from an over-range literal)
+    do not count either.
+    """
+    for line in body.splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if cells and all(set(c) <= set(":- ") for c in cells):
+            continue
+        for cell in cells:
+            if _NUMERIC_CELL_RE.match(cell):
+                try:
+                    value = float(cell)
+                except ValueError:
+                    continue
+                if math.isfinite(value):
+                    return True
+    return False
+
+
 def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> bool:
     """Return True when ``rows_in`` names an existing sibling file with numbers.
 
@@ -181,7 +210,10 @@ def _rows_in_holds_numbers(name: object, base_dir: Path | None, key: str) -> boo
         body = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ProvenanceValidationError(f"{key}: rows_in {name!r} unreadable") from exc
-    _check(bool(re.search(r"\d", body)), f"{key}: rows_in {name!r} carries no numbers")
+    _check(
+        _has_finite_numeric_table_cell(body),
+        f"{key}: rows_in {name!r} carries no numbers",
+    )
     return True
 
 
@@ -294,6 +326,14 @@ def _audit_live_json_extraction(
     blocks carry rows only as ``secondary`` citations and are queued in Owner
     Action; an explicit non-canonical ``unit`` fails closed.
     """
+    _check(
+        "## Source Index" in text,
+        "Missing '## Source Index' section in data_extraction.md",
+    )
+    _check(
+        "## Owner Action" in text,
+        "Missing '## Owner Action' section in data_extraction.md",
+    )
     idx = text.split("## Source Index", 1)[1].split("\n## ", 1)[0]
     dois = {
         c[0]: ("NO_DOI_BOOK_CHAPTER" if c[2] == "none" else c[2])
